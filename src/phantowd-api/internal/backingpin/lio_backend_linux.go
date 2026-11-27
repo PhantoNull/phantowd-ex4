@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -30,6 +31,7 @@ type lioBackend struct {
 	definitions                                      map[iscsipolicy.BackingID]iscsipolicy.Backing
 	fabric, core                                     *os.File // independently owned duplicates, not caller-closeable
 	fabricID, coreID                                 lioAuthIdentity
+	domain                                           *lioConfigDomain
 	entries                                          []*lioOwnedEntry
 	tpg                                              *os.File
 	auth                                             []*os.File
@@ -150,6 +152,9 @@ func (b *lioBackend) checkRoots() error {
 	c, err := lioConfigIdentity(b.core, true)
 	if err != nil || c != b.coreID {
 		return ErrReview
+	}
+	if b.domain != nil {
+		return b.domain.check(b)
 	}
 	return nil
 }
@@ -323,6 +328,8 @@ func (b *lioBackend) checkEntries() error {
 }
 
 func (b *lioBackend) PrepareCredentials(ctx context.Context, peers []iscsicredentials.Credential) error {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	if b == nil || ctx == nil || ctx.Err() != nil || b.prepareAttempted || b.stopAttempted || b.checkRoots() != nil {
 		return ErrUnavailable
 	}
@@ -406,7 +413,7 @@ func (b *lioBackend) PrepareCredentials(ctx context.Context, peers []iscsicreden
 	if err != nil {
 		return err
 	}
-	if b.sink.PrepareCredentials(ctx, peers) != nil {
+	if b.sink.PrepareCredentials(ctx, peers) != nil || b.checkRoots() != nil {
 		return ErrReview
 	}
 	b.prepared = true
@@ -428,6 +435,8 @@ func (b *lioBackend) matchMembers(members []targetBacking) bool {
 }
 
 func (b *lioBackend) startTarget(ctx context.Context, members []targetBacking) error {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	if b == nil || ctx == nil || ctx.Err() != nil || !b.prepared || b.started || b.stopAttempted || !b.matchMembers(members) || b.checkEntries() != nil || b.checkExpected(ctx) != nil || b.sink.verifyDisabled(ctx) != nil {
 		return ErrUnavailable
 	}
@@ -506,6 +515,8 @@ func (b *lioBackend) startTarget(ctx context.Context, members []targetBacking) e
 }
 
 func (b *lioBackend) running(ctx context.Context) (bool, error) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	if b == nil || ctx == nil || ctx.Err() != nil || !b.ready || b.stopAttempted || b.checkTopology(ctx) != nil || b.sink.verifyEnabled(ctx) != nil || b.checkExpected(ctx) != nil {
 		return false, ErrReview
 	}
@@ -516,6 +527,8 @@ func (b *lioBackend) running(ctx context.Context) (bool, error) {
 }
 
 func (b *lioBackend) stop(ctx context.Context) error {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	if b == nil || ctx == nil || ctx.Err() != nil || b.stopAttempted || b.stopped {
 		return ErrReview
 	}
@@ -562,7 +575,10 @@ func (b *lioBackend) stop(ctx context.Context) error {
 			return ErrReview
 		}
 	}
-	if b.fabric.Close() != nil || b.core.Close() != nil {
+	if b.checkRoots() != nil || b.fabric.Close() != nil || b.core.Close() != nil {
+		return ErrReview
+	}
+	if b.domain != nil && b.domain.close() != nil {
 		return ErrReview
 	}
 	b.stopped = true

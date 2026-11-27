@@ -172,6 +172,18 @@ exclusive writer/portal authority, pending-login fencing or product recovery.
 
 ### Exact owned-target directory census
 
+The guarded lane also requires a normal lifetime using the complete configfs
+domain. The launcher takes a nonblocking flock on the `target` subsystem
+directory, then checks canonical mount identity, the current thread's mount
+and network namespaces, and the exact fabric and FILEIO inventory. Independent
+opens through the original mount and a separate bind mount contend on the
+same inode. The normal case requires foreign objects to survive admission
+refusal, real client I/O while the lock is held, and reacquisition after
+complete teardown. Fault fixtures still use the raw adapter to exercise its
+own teardown behavior. The kernel advisory lock requires all privileged
+writers in the appliance to cooperate. Product network and recovery gates
+remain open.
+
 The private backend adds a point-in-time census of configurable rosters under
 its owned target: target/TPG, ACL/LUN/portal groups, per-peer mappings and owned
 LUN/mapping/portal directories. Names are generated from captured policy and

@@ -221,20 +221,16 @@ func runQEMULIOTargetCase(set *mountowner.MountedVolumeSet, workspace, kind stri
 		return err
 	}
 	defer func() { result = errors.Join(result, secrets.Close()) }()
-	fabric, err := os.Open("/sys/kernel/config/target/iscsi")
+	lio, err := qemuLIOBackendForCase(ctx, p, kind)
 	if err != nil {
 		return err
 	}
-	core, err := os.Open("/sys/kernel/config/target/core/fileio_0")
-	if err != nil {
-		_ = fabric.Close()
-		return err
-	}
-	lio, createErr := newLIOBackend(p, "fixture-target", fabric, core)
-	closeErr := errors.Join(fabric.Close(), core.Close()) // Constructor must retain independent roots.
-	if createErr != nil || closeErr != nil {
-		return ErrUnavailable
-	}
+	attached := false
+	defer func() {
+		if !attached {
+			result = errors.Join(result, lio.stop(ctx))
+		}
+	}()
 	backend := &qemuLIOTargetBackend{lioBackend: lio, uncertain: kind == "uncertain"}
 	var inputs []targetSelection
 	for i, path := range paths {
@@ -264,6 +260,7 @@ func runQEMULIOTargetCase(set *mountowner.MountedVolumeSet, workspace, kind stri
 	if err != nil {
 		return err
 	}
+	attached = true
 	backend.tracked = append([]targetBacking(nil), owner.group...)
 	if kind == "existing-target" || kind == "existing-second-storage" {
 		return qemuLIOSetupCollision(ctx, owner, backend, kind, paths)
@@ -273,6 +270,9 @@ func runQEMULIOTargetCase(set *mountowner.MountedVolumeSet, workspace, kind stri
 	}
 	if err := owner.observe(ctx); err != nil {
 		return err
+	}
+	if kind == "normal" && qemuLIOCheckWriterContention(ctx, p) != nil {
+		return ErrReview
 	}
 	if !errors.Is(policy.Close(), naspolicystore.ErrBusy) || !errors.Is(secrets.Close(), iscsicredentials.ErrBusy) || !errors.Is(lease.Close(), mountowner.ErrBusy) {
 		return ErrReview
@@ -422,6 +422,11 @@ func runQEMULIOTargetCase(set *mountowner.MountedVolumeSet, workspace, kind stri
 	}
 	if kind == "normal" {
 		// All original kernel consumers, backing FDs and credential claims are gone.
+		fresh, err := newLIOBackendInDomain(ctx, p, "fixture-target")
+		if err != nil || fresh.stop(ctx) != nil {
+			return ErrReview
+		}
+		fmt.Println("PHANTOWD_LIO_CONFIG_DOMAIN_READY foreign_target=refused foreign_storage=refused independent_writer=busy bind_alias=busy original_client_rw=verified idle_reacquisition=verified scope=disposable-qemu-only")
 		if err := policy.Commit(ctx, 1, next); err != nil {
 			return err
 		}

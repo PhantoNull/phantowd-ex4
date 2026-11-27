@@ -3340,6 +3340,16 @@ support per tested combination; refuse untested combinations without mutation.
   separately fence external/cross-protocol access, foreign target/session use,
   allocation and retained storage/network lifetimes. Distinct authorities do
   not coordinate; success is NOT complete global-use/writer exclusion.
+- **M9.1m — Cooperative configfs writer ownership (private prerequisite).**
+  Acquire a nonblocking flock on the actual configfs target subsystem inode
+  before mutation. Pin its named mount, FILEIO and fabric roles, and the
+  calling mount and network namespaces. Check the fixed global roster and
+  owned object names before transitions and release after verified teardown.
+  The guarded guest requires refusal of preexisting foreign targets and
+  storage, lock contention through independent opens and a real bind alias,
+  original client reads and writes, and clean reacquisition. Product
+  activation also needs exclusive control over privileged processes that can
+  bypass flock, endpoint admission, shared storage and recovery.
 - **M9.2 — Target model.** Stable target/LUN identity, backing volume/object,
   capacity/allocation policy, initiator access and protected authentication
   secrets. Secrets are not returned by read APIs or exposed in diagnostics.
