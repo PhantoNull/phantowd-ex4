@@ -349,15 +349,19 @@ This is not an entirely side-effect-free operation or a general mutation guard.
 `fixtures/patches/linux-lio-idle-disable.patch` adds default-off
 `CONFIG_ISCSI_TARGET_IDLE_DISABLE`, exposing a write-only `disable_if_idle`
 attribute only in an explicitly selected fresh research kernel. Writing the
-numeric value 1 takes the existing TPG access mutex, calls the non-forcing path
-and completes core RTPI/enabled bookkeeping on success before releasing the
-mutex. It returns the actual refusal error. Other values and inactive groups refuse;
-there is no fallback to forced disable, automatic enable or retry. Ordinary
-disable/delete, standard QEMU/EX4 kernels and product startup are unchanged.
+numeric value 1 takes the TPG access mutex, tries the login semaphore and
+checks the session roster. A busy login or session returns `EBUSY` before
+mutating either fabric or core state. When idle, the guard marks the group
+inactive with the semaphore held, and completes core RTPI/enabled bookkeeping
+before releasing the access mutex. It leaves portal threads running.
 
 The guarded fixture requires active-session refusal, unchanged enabled state
 and a fresh read on the **same** established client before retaining the
-ordinary forced-revocation test. With no sessions, guarded disable must succeed,
+ordinary forced-revocation test. A second case pauses after the first
+security-stage response and checks the empty session roster before the guarded
+write. It then completes CHAP and verifies data on the original socket, using
+the kernel socket cookie checked before and after. With no sessions or pending
+negotiation, guarded disable must succeed,
 new login must give the exact unavailable-TPG protocol status, and explicit
 re-enable must preserve the data. A short-lived portal-less second TPG must be
 able to reserve the exact released RTPI. Invalid values/repeated inactive disable also
@@ -380,11 +384,10 @@ and clears core enabled only after successful fabric disable, under its access
 mutex. The original assertion was preserved, not weakened. No production or
 legacy firmware defect is inferred from this new research-prototype bug.
 
-Pending-login and concurrent-writer races, multiple TPG/shared-portal behavior,
-production ownership, interrupted recovery and all other mutations remain
-unqualified. This research prerequisite does not complete M9.3 or select a
-production kernel patch/backend. Do not use normal forced disable as a fallback
-for a failed idle check.
+Production qualification still requires ingress fencing for sockets accepted
+before target selection, multiple TPG and shared-portal behavior, exclusive
+writer ownership and recovery after interruption. A failed idle check returns
+to the service coordinator with its existing claims held.
 
 ### Reproduce locally
 

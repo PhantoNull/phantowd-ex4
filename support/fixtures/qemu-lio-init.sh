@@ -141,6 +141,29 @@ else
 fi
 phase=rw
 "$client" rw
+if [ "$idle_mode" = phantowd.lio_idle=guarded ]; then
+    phase=idle-pending-login
+    "$client" idle-pending &
+    pending_pid=$!
+    attempt=0
+    while [ ! -f /run/phantowd-lio/pending-login-ready ] && [ "$attempt" -lt 5 ]; do
+        kill -0 "$pending_pid"
+        sleep 1
+        attempt=$((attempt + 1))
+    done
+    [ -f /run/phantowd-lio/pending-login-ready ]
+    grep -q '^No active iSCSI Session' "$acl/info"
+    if printf '1\n' > "$tpg/disable_if_idle" 2>/run/phantowd-lio/refusal-error; then
+        echo 'PHANTOWD_LIO_ERROR reason=pending-login-disabled'
+        exit 1
+    fi
+    [ "$(cat "$tpg/enable")" = 1 ]
+    touch /run/phantowd-lio/pending-login-resume
+    wait "$pending_pid"
+    grep -q '^No active iSCSI Session' "$acl/info"
+    rm /run/phantowd-lio/pending-login-ready /run/phantowd-lio/pending-login-resume
+    echo 'PHANTOWD_LIO_PENDING_LOGIN_READY negotiation=paused idle_disable=refused same_socket=verified chap=verified data=verified scope=disposable-qemu-only'
+fi
 phase=session-revocation
 "$client" hold &
 session_pid=$!

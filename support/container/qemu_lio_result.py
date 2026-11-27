@@ -40,6 +40,9 @@ DENIED = ("PHANTOWD_LIO_ERROR", "PHANTOWD_LIO_CLIENT_ERROR", "Kernel panic",
           "synthetic-chap-only-2026", "synthetic-outbound-only-2026",
           "synthetic-rotated-only-2026", "synthetic-peer-only-2026", "deliberately-wrong")
 IDLE_MARKERS = (
+    "PHANTOWD_LIO_CLIENT_READY case=idle-pending",
+    "PHANTOWD_LIO_PENDING_LOGIN_READY negotiation=paused idle_disable=refused same_socket=verified "
+    "chap=verified data=verified scope=disposable-qemu-only",
     "PHANTOWD_LIO_CONFIG_DOMAIN_READY foreign_target=refused foreign_storage=refused independent_writer=busy bind_alias=busy "
     "original_client_rw=verified idle_reacquisition=verified scope=disposable-qemu-only",
     "PHANTOWD_LIO_ORDERED_POLICY_READY original_owner=true ordered_writer=true client_rw=verified "

@@ -1,10 +1,13 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors */
 /* Test-only glue around upstream libiscsi, never a product initiator. */
+#define _DEFAULT_SOURCE
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/random.h>
+#include <sys/socket.h>
 #include <unistd.h>
 #include <iscsi.h>
 #include <scsi-lowlevel.h>
@@ -45,6 +48,75 @@ static int read_exact(struct iscsi_context *ctx, unsigned long long lba,
     if (task != NULL)
         scsi_free_scsi_task(task);
     return valid;
+}
+
+struct pending_login {
+    int done;
+    int status;
+};
+
+static void pending_login_done(struct iscsi_context *ctx, int status,
+                               void *data, void *opaque)
+{
+    struct pending_login *login = opaque;
+    (void)ctx;
+    (void)data;
+    login->done = 1;
+    login->status = status;
+}
+
+static int socket_cookie(int fd, uint64_t *cookie)
+{
+    socklen_t size = sizeof(*cookie);
+    return getsockopt(fd, SOL_SOCKET, SO_COOKIE, cookie, &size) == 0 &&
+           size == sizeof(*cookie) && *cookie != 0;
+}
+
+static const char *login_across_idle_refusal(struct iscsi_context *ctx,
+                                             struct pending_login *login)
+{
+    unsigned char header[48];
+    int fd = iscsi_get_fd(ctx), attempt;
+    uint64_t original, resumed;
+    struct pollfd socket = {.fd = fd, .events = POLLOUT};
+    FILE *ready;
+
+    if (!socket_cookie(fd, &original) || iscsi_login_async(ctx, pending_login_done, login) != 0 ||
+        poll(&socket, 1, 1000) != 1 || socket.revents != POLLOUT || iscsi_service(ctx, POLLOUT) != 0)
+        return "pending-login-send";
+
+    /* Observe the target's security-stage reply without consuming it or
+       sending the next authentication message. The target has selected the
+       normal TPG and holds its negotiation semaphore at this point. */
+    for (attempt = 0; attempt < 30; attempt++) {
+        if (recv(fd, header, sizeof(header), MSG_PEEK | MSG_DONTWAIT) == sizeof(header))
+            break;
+        poll(NULL, 0, 100);
+    }
+    if (attempt == 30 || header[0] != 0x23 || (header[1] & 0x8c) != 0 || header[36] != 0 || header[37] != 0)
+        return "pending-login-response";
+    ready = fopen("/run/phantowd-lio/pending-login-ready", "wx");
+    if (ready == NULL || fclose(ready) != 0)
+        return "pending-login-ready";
+    for (attempt = 0; attempt < 50; attempt++) {
+        if (access("/run/phantowd-lio/pending-login-resume", F_OK) == 0)
+            break;
+        poll(NULL, 0, 100);
+    }
+    if (attempt == 50)
+        return "pending-login-resume";
+
+    for (attempt = 0; attempt < 50 && !login->done; attempt++) {
+        int events;
+        socket.events = iscsi_which_events(ctx);
+        events = poll(&socket, 1, 100);
+        if (events < 0 || iscsi_service(ctx, events ? socket.revents : 0) != 0)
+            return "pending-login-service";
+    }
+    if (!login->done || login->status != SCSI_STATUS_GOOD || !iscsi_is_logged_in(ctx) ||
+        !socket_cookie(iscsi_get_fd(ctx), &resumed) || resumed != original)
+        return "pending-original-login";
+    return NULL;
 }
 
 static int refused_status(const char *error, const char *mode)
@@ -282,6 +354,7 @@ int main(int argc, char **argv)
     unsigned char seed[BLOCK] = {0}, written[BLOCK], denied[BLOCK];
     int refusal, login, write_ok;
     int peer, mutual, rotated, held;
+    struct pending_login pending = {0};
     unsigned char entropy[32];
     if (argc != 2)
         return failed(NULL, "arguments");
@@ -289,7 +362,7 @@ int main(int argc, char **argv)
     if (strcmp(mode, "rw") && strcmp(mode, "ro") && strcmp(mode, "check") &&
         strcmp(mode, "wrong") && strcmp(mode, "none") && strcmp(mode, "foreign") &&
         strcmp(mode, "hold") && strcmp(mode, "disabled") && strcmp(mode, "reenabled") &&
-        strcmp(mode, "idle-disabled") && strcmp(mode, "idle-reenabled") &&
+        strcmp(mode, "idle-disabled") && strcmp(mode, "idle-reenabled") && strcmp(mode, "idle-pending") &&
         strcmp(mode, "mutual") && strcmp(mode, "mutual-target-wrong") &&
         strcmp(mode, "mutual-user-wrong") && strcmp(mode, "mutual-inbound-wrong") &&
         strcmp(mode, "mutual-oneway") && strcmp(mode, "mutual-oneway-refused") && strcmp(mode, "rotated") &&
@@ -322,7 +395,7 @@ int main(int argc, char **argv)
     iscsi_set_noautoreconnect(ctx, 1);
     iscsi_set_reconnect_max_retries(ctx, 0);
     iscsi_set_tcp_user_timeout(ctx, 5000);
-    if (iscsi_set_timeout(ctx, 5) != 0 ||
+    if (iscsi_set_timeout(ctx, !strcmp(mode, "idle-pending") ? 15 : 5) != 0 ||
         iscsi_set_targetname(ctx, TARGET) != 0 ||
         iscsi_set_session_type(ctx, ISCSI_SESSION_NORMAL) != 0)
         return failed(ctx, "setup");
@@ -338,7 +411,14 @@ int main(int argc, char **argv)
     /* A network failure must not be accepted as authentication refusal. */
     if (iscsi_connect_sync(ctx, PORTAL) != 0)
         return failed(ctx, "tcp-connect");
-    login = iscsi_login_sync(ctx);
+    if (!strcmp(mode, "idle-pending")) {
+        const char *stage = login_across_idle_refusal(ctx, &pending);
+        if (stage != NULL)
+            return failed(ctx, stage);
+        login = 0;
+    } else {
+        login = iscsi_login_sync(ctx);
+    }
     if (refusal) {
         const char *error = iscsi_get_error(ctx);
         if (login == 0 || iscsi_is_logged_in(ctx) || !refused_status(error, mode))

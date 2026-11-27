@@ -3487,16 +3487,20 @@ support per tested combination; refuse untested combinations without mutation.
   filesystem mounting while an initiator owns the LUN; prohibit unsafe shrink.
   Session presence and disconnect races need observed pre/postconditions.
   **M9.3a — research-only idle-disable prerequisite:** pinned ordinary configfs
-  disable is forced. An optional default-off research patch exposes the existing
-  force-zero path under the TPG access mutex; a guarded QEMU fixture requires
+  disable is forced. An optional default-off research patch uses a distinct
+  idle transition under the TPG access mutex; a guarded QEMU fixture requires
   an established session to survive refusal with fresh I/O, then verifies idle
   disable, coherent core enabled state, exact RTPI reuse, new-login refusal and
   explicit data-preserving re-enable. Fresh combined strict/guarded and unpatched
   default actual ARM926 guests pass locally on 2026-10-05; the four-way option
   matrix is native-contract coverage, not four guest builds. The original
   prototype's omitted core bookkeeping has a preserved actual RED/GREEN gate.
-  This does not guard other mutations: pending logins can be interrupted,
-  concurrent writers/shared portals and product transactions remain open.
+  A second guest case parks a CHAP exchange after the target selects its TPG.
+  The guarded write must refuse while negotiation holds the login semaphore.
+  The same socket must then authenticate and complete verified reads. The idle
+  transition also checks the session roster without resetting portal threads.
+  TCP accepted before target selection, shared portal lifetime, ingress fencing
+  and product transactions still need qualification.
   See the [research-only contract](support/ISCSI-LIO-RESEARCH.md#optional-non-forcing-disable-research-profile).
 - **M9.4 — Import and failure.** Recognize supported old backing objects without
   modifying them during discovery. Full backing storage, loss/reappearance,

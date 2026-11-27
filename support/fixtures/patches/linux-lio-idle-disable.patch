@@ -4,12 +4,11 @@ Subject: [RESEARCH ONLY] target/iscsi: optional non-forcing disable attribute
 SPDX-License-Identifier: GPL-2.0-only
 SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
 
-Reuse the existing access mutex and force=0 path. Do not change the ordinary
-forced disable/delete hooks. Refusal leaves established sessions intact but
-the underlying function resets pending login threads before the session check.
-This is not general mutation authority or a product backend.
-After a successful fabric disable, complete core RTPI/enabled bookkeeping while
-holding the fabric access mutex. A fabric-only stop leaves stale core state.
+Hold the existing access mutex and take the negotiation semaphore without
+waiting. Refuse while a login owns that semaphore or a session remains.
+A successful transition marks this portal group inactive without resetting
+network login threads. Preserve the ordinary forced disable/delete hooks and
+complete core RTPI/enabled bookkeeping while the access mutex remains held.
 
 --- a/drivers/target/iscsi/Kconfig
 +++ b/drivers/target/iscsi/Kconfig
@@ -20,8 +19,8 @@ holding the fabric access mutex. A fabric-only stop leaves stale core state.
 +	default n
 +	help
 +	  Add a write-only disable_if_idle configfs attribute. Writing 1 uses
-+	  the existing non-forcing portal-group disable path, which refuses
-+	  established sessions. Pending logins can still be interrupted.
++	  a non-forcing portal-group transition. It refuses active sessions
++	  and an in-progress target login, without resetting network threads.
 +	  This does not guard other mutations or concurrent configfs writers.
 +	  The default leaves the upstream configfs interface unchanged.
 +
@@ -45,7 +44,7 @@ holding the fabric access mutex. A fabric-only stop leaves stale core state.
 +	ret = iscsit_get_tpg(tpg);
 +	if (ret)
 +		return ret;
-+	ret = iscsit_tpg_disable_portal_group(tpg, 0);
++	ret = iscsit_tpg_disable_idle(tpg);
 +	if (!ret)
 +		target_tpg_complete_disable(&tpg->tpg_se_tpg);
 +	iscsit_put_tpg(tpg);
@@ -92,3 +91,102 @@ holding the fabric access mutex. A fabric-only stop leaves stale core state.
  int	target_alloc_sgl(struct scatterlist **sgl, unsigned int *nents,
  		u32 length, bool zero_page, bool chainable);
  void	target_free_sgl(struct scatterlist *sgl, int nents);
+--- a/drivers/target/iscsi/iscsi_target_tpg.c
++++ b/drivers/target/iscsi/iscsi_target_tpg.c
+@@ -343,9 +343,21 @@
+ 	return ret;
+ }
+ 
++static void iscsit_tpg_account_disable(struct iscsi_portal_group *tpg)
++{
++	struct iscsi_tiqn *tiqn = tpg->tpg_tiqn;
++	if (!tiqn || (tpg == iscsit_global->discovery_tpg))
++		return;
++
++	spin_lock(&tiqn->tiqn_tpg_lock);
++	tiqn->tiqn_active_tpgs--;
++	pr_debug("iSCSI_TPG[%hu] - Disabled iSCSI Target Portal Group\n",
++			tpg->tpgt);
++	spin_unlock(&tiqn->tiqn_tpg_lock);
++}
++
+ int iscsit_tpg_disable_portal_group(struct iscsi_portal_group *tpg, int force)
+ {
+-	struct iscsi_tiqn *tiqn;
+ 	u8 old_state = tpg->tpg_state;
+ 
+ 	spin_lock(&tpg->tpg_state_lock);
+@@ -370,18 +382,49 @@
+ 		return -EPERM;
+ 	}
+ 
+-	tiqn = tpg->tpg_tiqn;
+-	if (!tiqn || (tpg == iscsit_global->discovery_tpg))
+-		return 0;
+-
+-	spin_lock(&tiqn->tiqn_tpg_lock);
+-	tiqn->tiqn_active_tpgs--;
+-	pr_debug("iSCSI_TPG[%hu] - Disabled iSCSI Target Portal Group\n",
+-			tpg->tpgt);
+-	spin_unlock(&tiqn->tiqn_tpg_lock);
+-
+-	return 0;
+-}
++	iscsit_tpg_account_disable(tpg);
++
++	return 0;
++}
++
++#ifdef CONFIG_ISCSI_TARGET_IDLE_DISABLE
++/*
++ * The explicit idle transition never resets network threads. The login
++ * semaphore covers negotiation through publication of the resulting session.
++ * A waiting login rechecks TPG state after acquiring the semaphore.
++ */
++int iscsit_tpg_disable_idle(struct iscsi_portal_group *tpg)
++{
++	struct se_portal_group *se_tpg = &tpg->tpg_se_tpg;
++	int ret = 0;
++	bool busy;
++
++	lockdep_assert_held(&tpg->tpg_access_lock);
++	if (down_trylock(&tpg->np_login_sem))
++		return -EBUSY;
++
++	spin_lock_bh(&se_tpg->session_lock);
++	busy = tpg->nsessions || !list_empty(&se_tpg->tpg_sess_list);
++	spin_unlock_bh(&se_tpg->session_lock);
++	if (busy) {
++		ret = -EBUSY;
++		goto out;
++	}
++
++	spin_lock_bh(&tpg->tpg_state_lock);
++	if (tpg->tpg_state == TPG_STATE_ACTIVE)
++		tpg->tpg_state = TPG_STATE_INACTIVE;
++	else
++		ret = -EINVAL;
++	spin_unlock_bh(&tpg->tpg_state_lock);
++	if (!ret)
++		iscsit_tpg_account_disable(tpg);
++
++out:
++	up(&tpg->np_login_sem);
++	return ret;
++}
++#endif
+ 
+ struct iscsi_node_attrib *iscsit_tpg_get_node_attrib(
+ 	struct iscsit_session *sess)
+--- a/drivers/target/iscsi/iscsi_target_tpg.h
++++ b/drivers/target/iscsi/iscsi_target_tpg.h
+@@ -23,6 +23,9 @@
+ 			int);
+ extern int iscsit_tpg_enable_portal_group(struct iscsi_portal_group *);
+ extern int iscsit_tpg_disable_portal_group(struct iscsi_portal_group *, int);
++#ifdef CONFIG_ISCSI_TARGET_IDLE_DISABLE
++extern int iscsit_tpg_disable_idle(struct iscsi_portal_group *);
++#endif
+ extern struct iscsi_node_attrib *iscsit_tpg_get_node_attrib(struct iscsit_session *);
+ extern struct iscsi_tpg_np *iscsit_tpg_locate_child_np(struct iscsi_tpg_np *, int);
+ extern struct iscsi_tpg_np *iscsit_tpg_add_network_portal(struct iscsi_portal_group *,
