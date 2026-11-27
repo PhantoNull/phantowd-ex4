@@ -149,6 +149,12 @@ func qemuLIOWriteOnlyProbe() error {
 func runQEMULIOTargetCase(set *mountowner.MountedVolumeSet, workspace, kind string) (result error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	phase := "storage"
+	defer func() {
+		if result != nil {
+			fmt.Printf("PHANTOWD_LIO_ERROR phase=owned-target-%s step=%s\n", kind, phase)
+		}
+	}()
 	uses := newBackingUseOwner()
 	defer func() { result = errors.Join(result, uses.close()) }()
 	dir := workspace + "/" + kind
@@ -221,6 +227,7 @@ func runQEMULIOTargetCase(set *mountowner.MountedVolumeSet, workspace, kind stri
 		return err
 	}
 	defer func() { result = errors.Join(result, secrets.Close()) }()
+	phase = "config-domain"
 	lio, err := qemuLIOBackendForCase(ctx, p, kind)
 	if err != nil {
 		return err
@@ -231,6 +238,7 @@ func runQEMULIOTargetCase(set *mountowner.MountedVolumeSet, workspace, kind stri
 			result = errors.Join(result, lio.stop(ctx))
 		}
 	}()
+	phase = "backing-admission"
 	backend := &qemuLIOTargetBackend{lioBackend: lio, uncertain: kind == "uncertain"}
 	var inputs []targetSelection
 	for i, path := range paths {
@@ -263,17 +271,21 @@ func runQEMULIOTargetCase(set *mountowner.MountedVolumeSet, workspace, kind stri
 	attached = true
 	backend.tracked = append([]targetBacking(nil), owner.group...)
 	if kind == "existing-target" || kind == "existing-second-storage" {
+		phase = "setup-collision"
 		return qemuLIOSetupCollision(ctx, owner, backend, kind, paths)
 	}
+	phase = "backend-start"
 	if err := owner.start(ctx); err != nil {
 		return err
 	}
 	if err := owner.observe(ctx); err != nil {
 		return err
 	}
+	phase = "writer-contention"
 	if kind == "normal" && qemuLIOCheckWriterContention(ctx, p) != nil {
 		return ErrReview
 	}
+	phase = "policy-fence"
 	if !errors.Is(policy.Close(), naspolicystore.ErrBusy) || !errors.Is(secrets.Close(), iscsicredentials.ErrBusy) || !errors.Is(lease.Close(), mountowner.ErrBusy) {
 		return ErrReview
 	}
@@ -296,6 +308,7 @@ func runQEMULIOTargetCase(set *mountowner.MountedVolumeSet, workspace, kind stri
 			return ErrReview
 		}
 	}
+	phase = "client-io"
 	cmd := exec.CommandContext(ctx, "/usr/libexec/phantowd-iscsi-fixture-client", "owned-target")
 	cmd.Env, cmd.Dir = []string{"PATH=/usr/bin:/bin"}, "/run/phantowd-lio"
 	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
@@ -326,6 +339,7 @@ func runQEMULIOTargetCase(set *mountowner.MountedVolumeSet, workspace, kind stri
 	if err := owner.observe(ctx); err != nil {
 		return err
 	}
+	phase = "shutdown"
 	switch kind {
 	case "foreign-acl", "foreign-lun", "foreign-grant", "foreign-portal", "extra-tpg":
 		if err := qemuLIOForeignTopology(ctx, owner, backend, kind, policy, secrets, lease); err != nil {
@@ -421,12 +435,14 @@ func runQEMULIOTargetCase(set *mountowner.MountedVolumeSet, workspace, kind stri
 		}
 	}
 	if kind == "normal" {
+		phase = "reacquisition"
 		// All original kernel consumers, backing FDs and credential claims are gone.
 		fresh, err := newLIOBackendInDomain(ctx, p, "fixture-target")
 		if err != nil || fresh.stop(ctx) != nil {
 			return ErrReview
 		}
 		fmt.Println("PHANTOWD_LIO_CONFIG_DOMAIN_READY foreign_target=refused foreign_storage=refused independent_writer=busy bind_alias=busy original_client_rw=verified idle_reacquisition=verified scope=disposable-qemu-only")
+		phase = "policy-after-teardown"
 		if err := policy.Commit(ctx, 1, next); err != nil {
 			return err
 		}

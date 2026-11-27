@@ -147,7 +147,8 @@ func (d *lioConfigDomain) check(backend *lioBackend) error {
 			return ErrReview
 		}
 	}
-	fabric, fileio := []string{"discovery_auth"}, []string{"hba_info", "hba_mode"}
+	fabric := []string{"discovery_auth", "lio_version", "cpus_allowed_list"}
+	fileio := []string{"hba_info", "hba_mode"}
 	if backend != nil {
 		for _, entry := range backend.entries {
 			if entry.removed {
