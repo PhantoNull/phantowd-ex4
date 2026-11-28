@@ -5,10 +5,10 @@ package backingpin
 
 import (
 	"context"
-	"errors"
 	"net/netip"
 	"os"
 	"runtime"
+	"time"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/iscsipolicy"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicy"
@@ -27,7 +27,7 @@ type lioIngress struct {
 
 func newLIONetworkBackend(ctx context.Context, document naspolicy.Config, id iscsipolicy.TargetID, address netip.Addr,
 	index int, allowed []netip.Addr, nft *os.File) (*lioBackend, error) {
-	b, err := newLIOBackendInDomain(ctx, document, id)
+	b, err := prepareLIOBackend(ctx, document, id, true)
 	if err != nil {
 		return nil, err
 	}
@@ -38,7 +38,11 @@ func newLIONetworkBackend(ctx context.Context, document naspolicy.Config, id isc
 		return nil
 	}, address, index, allowed, nft)
 	if err != nil {
-		return nil, errors.Join(err, b.stop(ctx))
+		return nil, rollbackLIOConstruction(err, b, func() error {
+			closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			return b.stop(closeCtx)
+		})
 	}
 	b.ingress = &lioIngress{guard: guard}
 	return b, nil

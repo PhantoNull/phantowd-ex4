@@ -32,8 +32,6 @@ if [ -n "$network" ]; then
     case "$network" in
         phantowd.lio_network=server)
             ifconfig eth0 192.0.2.1 netmask 255.255.255.0 up
-            mount -t configfs none /sys/kernel/config
-            mkdir /sys/kernel/config/target/iscsi /sys/kernel/config/target/core/fileio_0
             [ -b /dev/sdb ]
             mount -t tmpfs -o mode=0755,nosuid,nodev,size=1m tmpfs /srv/phantowd/volumes
             mkdir /srv/phantowd/volumes/qemu-only

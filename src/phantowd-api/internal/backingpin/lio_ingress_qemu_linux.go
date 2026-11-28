@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/iscsipolicy"
@@ -26,6 +27,17 @@ const lioFixtureControl = "192.0.2.1:16511"
 const lioFixturePortal = "192.0.2.1:3260"
 
 func qemuLIONetworkServer() error {
+	anchor, original, err := openLIOPlatformAnchor()
+	if err != nil {
+		return err
+	}
+	if err := anchor.Close(); err != nil {
+		return err
+	}
+	if err := qemuLIOPlatformRefusals(); err != nil {
+		fmt.Println("PHANTOWD_LIO_ERROR phase=config-domain-refusals")
+		return err
+	}
 	if err := mountowner.WithQEMUMountedSet("/srv/phantowd/volumes/qemu-only", func(set *mountowner.MountedVolumeSet) error {
 		workspace, err := os.MkdirTemp("/srv/phantowd/volumes/qemu-plan", "lio-network-")
 		if err != nil {
@@ -39,7 +51,52 @@ func qemuLIONetworkServer() error {
 	}); err != nil {
 		return err
 	}
+	anchor, restored, err := openLIOPlatformAnchor()
+	if err != nil || anchor.Close() != nil || original != restored {
+		return ErrReview
+	}
+	fmt.Println("PHANTOWD_LIO_PLATFORM_READY occupied=preserved foreign=preserved mounted=owned roles=released anchor=restored")
 	fmt.Println("PHANTOWD_LIO_NETWORK_SERVER portal=verified busy_transport=observed fence=verified retryable_drain=verified data=verified teardown=verified")
+	return nil
+}
+
+func qemuLIOPlatformRefusals() error {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	const flags = unix.MS_NOSUID | unix.MS_NODEV | unix.MS_NOEXEC
+	if err := unix.Mount("configfs", lioConfigMount, "configfs", flags, ""); err != nil {
+		return err
+	}
+	before, original, err := openLIOConfigDirectory(nil, lioConfigMount)
+	if err != nil || before.Close() != nil {
+		return ErrReview
+	}
+	domain, refusal := openLIOConfigDomain(ctx, true)
+	after, observed, err := openLIOConfigDirectory(nil, lioConfigMount)
+	if domain != nil || !errors.Is(refusal, ErrUnavailable) || err != nil || after.Close() != nil ||
+		observed != original || unix.Unmount(lioConfigMount, 0) != nil {
+		return ErrReview
+	}
+	foreign := "/run/phantowd-lio/foreign-config"
+	if os.Mkdir(foreign, 0700) != nil || unix.Mount("configfs", foreign, "configfs", flags, "") != nil {
+		return ErrReview
+	}
+	role := foreign + "/target/iscsi"
+	if os.Mkdir(role, 0755) != nil {
+		return ErrReview
+	}
+	fabric, err := os.Stat(role)
+	if err != nil {
+		return err
+	}
+	domain, refusal = openLIOConfigDomain(ctx, true)
+	retained, err := os.Stat(role)
+	if domain != nil || !errors.Is(refusal, ErrReview) || err != nil || !os.SameFile(fabric, retained) ||
+		os.Remove(role) != nil || unix.Unmount(foreign, 0) != nil || os.Remove(foreign) != nil {
+		return ErrReview
+	}
 	return nil
 }
 

@@ -8,11 +8,14 @@ package backingpin
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"os"
 
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/constructionreview"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicy"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/processowner"
 	"golang.org/x/sys/unix"
 )
 
@@ -27,8 +30,18 @@ func qemuLIOBackendForCase(ctx context.Context, policy naspolicy.Config, kind st
 			return nil, err
 		}
 		defer nft.Close()
-		return newLIONetworkBackend(ctx, policy, "fixture-target", netip.MustParseAddr("192.0.2.1"), device.Index,
-			[]netip.Addr{netip.MustParseAddr("192.0.2.2")}, nft)
+		address := netip.MustParseAddr("192.0.2.1")
+		sources := []netip.Addr{netip.MustParseAddr("192.0.2.2")}
+		candidate, refusal := newLIONetworkBackend(ctx, policy, "fixture-target", address, device.Index, sources, nil)
+		if candidate != nil || !errors.Is(refusal, processowner.ErrInvalid) || constructionreview.Contains(refusal) {
+			return nil, ErrReview
+		}
+		anchor, _, err := openLIOPlatformAnchor()
+		if err != nil || anchor.Close() != nil {
+			return nil, ErrReview
+		}
+		fmt.Println("PHANTOWD_LIO_PLATFORM_ROLLBACK backend=refused anchor=restored")
+		return newLIONetworkBackend(ctx, policy, "fixture-target", address, device.Index, sources, nft)
 	}
 	if kind == "normal" {
 		for _, path := range []string{

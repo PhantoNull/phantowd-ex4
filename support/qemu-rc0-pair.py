@@ -58,6 +58,8 @@ PAIRS = {
     },
     "lio": {
         "server": (
+            "PHANTOWD_LIO_PLATFORM_READY occupied=preserved foreign=preserved mounted=owned roles=released anchor=restored",
+            "PHANTOWD_LIO_PLATFORM_ROLLBACK backend=refused anchor=restored",
             "PHANTOWD_LIO_ALLOCATION_READY ext4_unwritten=admitted "
             "same_size_hole=refused preflight_drift=refused",
             "PHANTOWD_LIO_ALLOCATION_PRESERVED discard_disabled=verified coverage_after_io=verified",

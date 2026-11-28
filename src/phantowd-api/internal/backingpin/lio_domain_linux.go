@@ -9,6 +9,7 @@ import (
 	"os"
 	"runtime"
 
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/constructionreview"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/iscsipolicy"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicy"
 	"golang.org/x/sys/unix"
@@ -27,39 +28,59 @@ type lioConfigDomain struct {
 	rootID, targetID, fabricID, parentID, fileioID lioAuthIdentity
 	namespaces                                     [len(lioThreadNamespaces)]*os.File
 	nsIDs                                          [len(lioThreadNamespaces)]unix.Stat_t
+	platform                                       *lioPlatform
+	createdFabric, createdFileio                   bool
 }
 
 func newLIOBackendInDomain(ctx context.Context, document naspolicy.Config, id iscsipolicy.TargetID) (*lioBackend, error) {
+	return prepareLIOBackend(ctx, document, id, false)
+}
+
+func prepareLIOBackend(ctx context.Context, document naspolicy.Config, id iscsipolicy.TargetID, managed bool) (*lioBackend, error) {
 	if _, _, err := lioTargetDefinition(document, id); err != nil {
 		return nil, err
 	}
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	domain, err := openLIOConfigDomain(ctx)
+	domain, err := openLIOConfigDomain(ctx, managed)
 	if err != nil {
 		return nil, err
 	}
 	backend, err := newLIOBackend(document, id, domain.fabric, domain.fileio)
 	if err != nil {
-		return nil, errors.Join(err, domain.close())
+		return nil, rollbackLIOConstruction(err, domain, domain.close)
 	}
 	backend.domain = domain
 	return backend, nil
 }
 
-// Caller stays on one OS thread through acquisition and each complete backend
-// transaction. Neither acquisition nor a failed contender changes configfs.
-func openLIOConfigDomain(ctx context.Context) (_ *lioConfigDomain, result error) {
+func rollbackLIOConstruction(cause error, lifetime any, close func() error) error {
+	err, retained := constructionreview.Rollback(cause, close)
+	if retained {
+		return &lioConstructionReview{lifetime: lifetime, cause: errors.Join(ErrReview, err)}
+	}
+	return err
+}
+
+// Caller stays on one OS thread through acquisition and each backend transaction.
+// Only the managed path creates platform roles and only under the target lock.
+func openLIOConfigDomain(ctx context.Context, managed bool) (_ *lioConfigDomain, result error) {
 	if ctx == nil || ctx.Err() != nil || os.Getuid() != 0 || os.Geteuid() != 0 {
 		return nil, ErrUnavailable
 	}
 	d := &lioConfigDomain{}
 	defer func() {
 		if result != nil {
-			result = errors.Join(result, d.close())
+			result = rollbackLIOConstruction(result, d, d.close)
 		}
 	}()
 	var err error
+	if managed {
+		d.platform, err = openLIOPlatform()
+		if err != nil {
+			return nil, err
+		}
+	}
 	d.root, d.rootID, err = openLIOConfigDirectory(nil, lioConfigMount)
 	if err != nil {
 		return nil, ErrUnavailable
@@ -80,13 +101,29 @@ func openLIOConfigDomain(ctx context.Context) (_ *lioConfigDomain, result error)
 			return nil, ErrUnavailable
 		}
 	}
+	d.coreParent, d.parentID, err = openLIOConfigDirectory(d.target, "core")
+	if err != nil {
+		return nil, err
+	}
+	if managed {
+		if d.platform.checkMount() != nil || checkLIOConfigRoster(d.target, []string{"version", "dbroot", "core"}) != nil ||
+			checkLIOConfigRoster(d.coreParent, []string{"alua"}) != nil || ctx.Err() != nil {
+			return nil, ErrReview
+		}
+		if unix.Mkdirat(int(d.target.Fd()), "iscsi", 0755) != nil {
+			return nil, ErrUnavailable
+		}
+		d.createdFabric = true
+	}
 	d.fabric, d.fabricID, err = openLIOConfigDirectory(d.target, "iscsi")
 	if err != nil {
 		return nil, err
 	}
-	d.coreParent, d.parentID, err = openLIOConfigDirectory(d.target, "core")
-	if err != nil {
-		return nil, err
+	if managed {
+		if unix.Mkdirat(int(d.coreParent.Fd()), "fileio_0", 0755) != nil {
+			return nil, ErrUnavailable
+		}
+		d.createdFileio = true
 	}
 	d.fileio, d.fileioID, err = openLIOConfigDirectory(d.coreParent, "fileio_0")
 	if err != nil {
@@ -171,10 +208,45 @@ func (d *lioConfigDomain) check(backend *lioBackend) error {
 }
 
 func (d *lioConfigDomain) close() error {
+	if d.platform != nil && d.releasePlatformRoles() != nil {
+		return ErrReview
+	}
 	// The target descriptor carries the flock. Close it last, and retain it if
 	// closing an earlier reference reports uncertainty after a live lifetime.
 	for _, file := range []*os.File{d.fileio, d.coreParent, d.fabric, d.root, d.namespaces[0], d.namespaces[1], d.target} {
 		if file != nil && file.Close() != nil {
+			return ErrReview
+		}
+	}
+	if d.platform != nil {
+		return d.platform.close()
+	}
+	return nil
+}
+
+func (d *lioConfigDomain) releasePlatformRoles() error {
+	if d.platform.checkMount() != nil {
+		return ErrReview
+	}
+	for _, role := range []struct {
+		created      bool
+		file, parent *os.File
+		name         string
+		id           lioAuthIdentity
+		entries      []string
+	}{
+		{d.createdFileio, d.fileio, d.coreParent, "fileio_0", d.fileioID, []string{"hba_info", "hba_mode"}},
+		{d.createdFabric, d.fabric, d.target, "iscsi", d.fabricID, []string{"discovery_auth", "lio_version", "cpus_allowed_list"}},
+	} {
+		if !role.created {
+			continue
+		}
+		if held, err := lioConfigIdentity(role.file, true); err != nil || held != role.id {
+			return ErrReview
+		}
+		current, observed, err := openLIOConfigDirectory(role.parent, role.name)
+		if err != nil || current.Close() != nil || observed != role.id || checkLIOConfigRoster(role.file, role.entries) != nil ||
+			unix.Unlinkat(int(role.parent.Fd()), role.name, unix.AT_REMOVEDIR) != nil {
 			return ErrReview
 		}
 	}

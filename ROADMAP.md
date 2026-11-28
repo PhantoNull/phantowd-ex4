@@ -3384,6 +3384,14 @@ support per tested combination; refuse untested combinations without mutation.
   and reports busy. Another drain request checks the same lifetime and may
   proceed after logout. The Ethernet pair requires two busy observations,
   continued authenticated I/O and verified teardown after the drain succeeds.
+- **M9.1r — Owned configfs platform for an approved network lifetime.** Attach
+  a protected configfs mount to the original sysfs directory and retain a
+  platform claim. Hold the target-subsystem lock while creating the fixed
+  iSCSI and FILEIO roles. Refuse an occupied anchor or foreign global
+  target topology. The Ethernet pair requires those refusals, authenticated
+  I/O through the owned roles, and restoration of the original sysfs
+  directory after verified teardown. The normal RC0 boot grant and
+  supervisor still need to call this lifetime.
 - **M9.2 — Target model.** Stable target/LUN identity, backing volume/object,
   capacity/allocation policy, initiator access and protected authentication
   secrets. Secrets are not returned by read APIs or exposed in diagnostics.
