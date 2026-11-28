@@ -8,6 +8,7 @@ images=$1
 host_go=$2
 log=$3
 qemu=${QEMU_SYSTEM_ARM:-qemu-system-arm}
+source=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 for name in rootfs.ext2 zImage versatile-pb.dtb; do
     if [ ! -f "$images/$name" ] || [ -L "$images/$name" ]; then
         echo "Missing RC0 image input: $name" >&2
@@ -23,7 +24,7 @@ cleanup() {
         kill "$pid" 2>/dev/null || true
         wait "$pid" 2>/dev/null || true
     fi
-    rm -f "$scratch/api" "$scratch/buildinfo" "$scratch/rootfs.ext2" "$scratch/check-nfs" "$scratch/nfs.conf"
+    rm -f "$scratch/api" "$scratch/buildinfo" "$scratch/rootfs.ext2" "$scratch/check-services" "$scratch/nfs.conf"
     rmdir "$scratch"
 }
 trap cleanup EXIT
@@ -42,12 +43,12 @@ for helper in /usr/sbin/smbd /usr/bin/testparm /usr/bin/pdbedit /usr/bin/smbpass
     [ -n "$(stat_path "$helper")" ] || { echo "Missing RC0 Samba helper: $helper" >&2; exit 1; }
 done
 [ -n "$(stat_path /usr/lib/phantowd-samba-code/manifest.json)" ]
-config=$(CDPATH='' cd -- "$(dirname -- "$0")/../src/phantowd-api/internal/nfsowner" && pwd)/nfs.conf
+config="$source/src/phantowd-api/internal/nfsowner/nfs.conf"
 debugfs -R "dump /etc/nfs.conf $scratch/nfs.conf" "$images/rootfs.ext2" >/dev/null 2>&1
 cmp -- "$config" "$scratch/nfs.conf"
 for path in /usr/lib/phantowd /etc/default/phantowd-api /etc/exports /etc/samba/smb.conf \
     /etc/init.d/S02phantowd-mdev /etc/init.d/S40phantowd-storage-broker \
-    /etc/init.d/S30rpcbind /etc/init.d/S60nfs /etc/init.d/S99rc0-nfs-check \
+    /etc/init.d/S30rpcbind /etc/init.d/S60nfs /etc/init.d/S99rc0-services-check \
     /etc/init.d/S49phantowd-dev-state /etc/init.d/S49phantowd-identity-owner \
     /etc/init.d/S49phantowd-nas-policy-owner /etc/init.d/S50phantowd-api \
     /etc/init.d/S91smb /etc/init.d/S99phantowd-ready; do
@@ -72,7 +73,7 @@ fi
 case "$scratch" in *[!a-zA-Z0-9_./:-]*) echo 'Unsupported fixture path' >&2; exit 1 ;; esac
 image="$scratch/rootfs.ext2"
 cp --sparse=always -- "$images/rootfs.ext2" "$image"
-cat > "$scratch/check-nfs" <<'SH'
+cat > "$scratch/check-services" <<'SH'
 #!/bin/sh
 check_nfs() {
     if pidof rpcbind rpc.mountd rpc.statd rpc.nfsd nfsd >/dev/null 2>&1; then
@@ -118,8 +119,9 @@ else
     exit 1
 fi
 SH
-debugfs -w -R "write $scratch/check-nfs /etc/init.d/S99rc0-nfs-check" "$image" >/dev/null
-debugfs -w -R 'set_inode_field /etc/init.d/S99rc0-nfs-check mode 0100755' "$image" >/dev/null
+cat "$source/support/fixtures/qemu-rc0-lio-dormant.sh" >> "$scratch/check-services"
+debugfs -w -R "write $scratch/check-services /etc/init.d/S99rc0-services-check" "$image" >/dev/null
+debugfs -w -R 'set_inode_field /etc/init.d/S99rc0-services-check mode 0100755' "$image" >/dev/null
 
 : > "$log"
 "$qemu" -M versatilepb -cpu arm926 -m 256M \
@@ -131,7 +133,7 @@ debugfs -w -R 'set_inode_field /etc/init.d/S99rc0-nfs-check mode 0100755' "$imag
 pid=$!
 attempt=0
 while [ "$attempt" -lt 60 ]; do
-    if grep -E 'Kernel panic|PHANTOWD_QEMU_(READY|ERROR)|PHANTOWD_API_READY|PHANTOWD_RC0_(NFS|SMB)_ERROR' "$log" >/dev/null; then
+    if grep -E 'Kernel panic|PHANTOWD_QEMU_(READY|ERROR)|PHANTOWD_API_READY|PHANTOWD_RC0_(NFS|SMB|ISCSI)_ERROR' "$log" >/dev/null; then
         break
     fi
     if grep -F 'phantowd-rc0 login:' "$log" >/dev/null &&
@@ -141,7 +143,8 @@ while [ "$attempt" -lt 60 ]; do
              $0=="PHANTOWD_RC0_NFS_DORMANT version=3 threads=0 rpc=absent listeners=absent exports=empty" { n++ }
              $0=="PHANTOWD_RC0_SMB_DORMANT processes=absent listeners=absent" { s++ }
              $0=="PHANTOWD_RC0_SMB_CODE readonly=true manifest=verified loader=verified" { c++ }
-             END { exit(n!=1 || s!=1 || c!=1) }' "$log"; then
+             $0=="PHANTOWD_RC0_ISCSI_DORMANT fileio=verified guard=write-only listeners=absent" { i++ }
+             END { exit(n!=1 || s!=1 || c!=1 || i!=1) }' "$log"; then
         echo 'PHANTOWD_RC0_PROFILE_READY boot=busybox fixtures=absent flashable=no installable=no'
         exit 0
     fi

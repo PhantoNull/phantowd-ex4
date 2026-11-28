@@ -59,6 +59,7 @@ for expected in 'CONFIG_MD=y' 'CONFIG_BLK_DEV_MD=y' 'CONFIG_MD_RAID1=y' '# CONFI
     'CONFIG_NF_TABLES=y' 'CONFIG_NF_TABLES_INET=y'; do
     grep -Fx "$expected" "$kernel_config" >/dev/null
 done
+python3 -B "$external/support/container/qemu_lio_inputs.py" "$kernel_config" --idle-guard
 evidence=${reports:-$output}
 # Use the e2fsprogs already compiled for generating the root filesystem.
 export PATH="$output/host/sbin:$PATH"

@@ -3371,6 +3371,14 @@ support per tested combination; refuse untested combinations without mutation.
   and refusal after punching a hole in a separate same-size control. Startup
   policy, allocation creation, external writer exclusion and recovery remain
   separate integration work.
+- **M9.1p — Guarded target in the RC0 kernel.** The reproducible ARMv5 RC0
+  profile builds FILEIO and the non-forcing iSCSI disable attribute into its
+  kernel. The image audit requires this exact backend and excludes unused
+  target backends and kernel initiators. The ordinary boot smoke requires
+  TCP/3260 to stay closed and verifies the attribute on a disabled disposable
+  portal group with no network portal or LUN. The default common QEMU and
+  compile-only EX4 profiles keep their separate kernel settings. An approved
+  normal-init iSCSI lifetime remains an integration gate.
 - **M9.2 — Target model.** Stable target/LUN identity, backing volume/object,
   capacity/allocation policy, initiator access and protected authentication
   secrets. Secrets are not returned by read APIs or exposed in diagnostics.

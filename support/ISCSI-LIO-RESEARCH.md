@@ -415,6 +415,13 @@ Admission never creates or fills backing files. Active allocation changes,
 provisioning, independent privileged writers and fault recovery require their
 own qualification. See the [Linux FIEMAP interface](https://docs.kernel.org/5.19/filesystems/fiemap.html).
 
+The separate RC0 ARMv5 Buildroot profile includes FILEIO and the same
+non-forcing disable patch. Both clean build jobs audit the resolved kernel
+configuration. Their normal-init smoke requires empty TCP/3260 tables before
+and after probing a disabled test portal group with no portal or LUN. The
+probe creates and removes its configfs objects only in the disposable guest.
+Normal iSCSI activation requires the approved endpoint and storage lifecycle.
+
 Seed the ordinary pinned builder/workspace and verified baseline artifacts once
 using the normal QEMU build. Provide the exact upstream source archive at
 `artifacts/fixture-sources/libiscsi-1.20.0.tar.gz`, downloaded from
