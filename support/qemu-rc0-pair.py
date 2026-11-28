@@ -60,6 +60,7 @@ PAIRS = {
         "server": (
             "PHANTOWD_LIO_ALLOCATION_READY ext4_unwritten=admitted "
             "same_size_hole=refused preflight_drift=refused",
+            "PHANTOWD_LIO_ALLOCATION_PRESERVED discard_disabled=verified coverage_after_io=verified",
             "PHANTOWD_LIO_NETWORK_SERVER portal=verified busy_transport=observed "
             "fence=verified data=verified teardown=verified",
         ),

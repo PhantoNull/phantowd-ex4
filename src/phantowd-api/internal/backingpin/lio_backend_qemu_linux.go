@@ -370,6 +370,12 @@ func runQEMULIOTargetCase(set *mountowner.MountedVolumeSet, workspace, kind stri
 			return ErrReview
 		}
 	}
+	if kind == "network" {
+		if owner.checkTargetAllocation(ctx) != nil {
+			return ErrReview
+		}
+		fmt.Println("PHANTOWD_LIO_ALLOCATION_PRESERVED discard_disabled=verified coverage_after_io=verified")
+	}
 	if err := owner.observe(ctx); err != nil {
 		return err
 	}

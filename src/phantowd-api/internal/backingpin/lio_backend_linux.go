@@ -466,6 +466,10 @@ func (b *lioBackend) startTarget(ctx context.Context, members []targetBacking) e
 			return ErrReview
 		}
 		b.attributes = append(b.attributes, lioExpectedAttribute{storage, "attrib/emulate_write_cache", "0"})
+		if member.preallocated && (b.setExpected(storage, "attrib/emulate_tpu", "0") != nil ||
+			b.setExpected(storage, "attrib/emulate_tpws", "0") != nil) {
+			return ErrReview
+		}
 		lun, err := b.directory(luns, "lun_"+strconv.Itoa(int(member.number)))
 		if err != nil {
 			return err

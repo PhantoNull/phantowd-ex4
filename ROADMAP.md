@@ -3366,8 +3366,9 @@ support per tested combination; refuse untested combinations without mutation.
   allocated byte coverage with FIEMAP, including ext4 unwritten extents.
   Reject same-size holes, unknown mappings and incomplete scans. Repeat the
   check before preparing the target and retain the original data descriptor
-  through teardown. The paired guest uses two preallocated files and requires
-  refusal after punching a hole in a separate same-size control. Startup
+  through teardown. Disable and verify both SCSI deallocation modes on every
+  preallocated LUN. The paired guest checks coverage after authenticated writes
+  and refusal after punching a hole in a separate same-size control. Startup
   policy, allocation creation, external writer exclusion and recovery remain
   separate integration work.
 - **M9.2 — Target model.** Stable target/LUN identity, backing volume/object,

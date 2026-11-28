@@ -409,7 +409,9 @@ unwritten extents are accepted. Gaps, delayed or shared mappings, changed
 coordinates and a scan exceeding 2,048 batches of 128 extents are refused. A
 separate control loses coverage after a hole is punched without changing its
 size. The check repeats before preparing credentials or creating a listener.
-It neither creates nor fills backing files. Active allocation changes,
+The target disables and rechecks UNMAP and WRITE SAME with UNMAP for each
+preallocated LUN. The fixture rechecks coverage after authenticated writes.
+Admission never creates or fills backing files. Active allocation changes,
 provisioning, independent privileged writers and fault recovery require their
 own qualification. See the [Linux FIEMAP interface](https://docs.kernel.org/5.19/filesystems/fiemap.html).
 
