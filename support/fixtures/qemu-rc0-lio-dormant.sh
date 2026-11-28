@@ -21,7 +21,8 @@ check_iscsi() {
     tpg="$target/tpgt_1"
     if mkdir "$fabric" "$fileio" && mkdir "$target" "$tpg" &&
         [ "$(cat "$tpg/enable")" = 0 ] &&
-        [ "$(stat -c '%a' "$tpg/disable_if_idle")" = 200 ] &&
+        [ -f "$tpg/disable_if_idle" ] && [ -w "$tpg/disable_if_idle" ] &&
+        ! cat "$tpg/disable_if_idle" >/dev/null 2>&1 &&
         ! (printf '0\n' > "$tpg/disable_if_idle") 2>/dev/null &&
         [ "$(cat "$tpg/enable")" = 0 ] &&
         rmdir "$tpg" "$target" "$fileio" "$fabric" && umount "$config"; then
