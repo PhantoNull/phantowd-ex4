@@ -374,8 +374,16 @@ printf '0\n' > "$peer_acl/lun_3/write_protect"
 "$client" multi-primary
 "$client" multi-peer
 "$client" multi-primary-check
+phase=multiple-luns-drain
+attempt=0
+until grep -q '^No active iSCSI Session' "$acl/info" && grep -q '^No active iSCSI Session' "$peer_acl/info"; do
+    attempt=$((attempt + 1))
+    [ "$attempt" -lt 30 ]
+    sleep 0.1
+done
 grep -q '^No active iSCSI Session' "$acl/info"
 grep -q '^No active iSCSI Session' "$peer_acl/info"
+phase=multiple-luns-teardown
 rm "$acl/lun_1/grant" "$peer_acl/lun_3/grant"
 rmdir "$acl/lun_1" "$peer_acl/lun_3"
 rm "$tpg/lun/lun_1/backing"
