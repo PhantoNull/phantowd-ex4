@@ -14,6 +14,8 @@ required_mutual=${PHANTOWD_LIO_REQUIRE_MUTUAL:-0}
 case "$required_mutual" in 0) mutual_mode=default ;; 1) mutual_mode=strict ;; *) exit 1 ;; esac
 idle_guard=${PHANTOWD_LIO_IDLE_GUARD:-0}
 case "$idle_guard" in 0) idle_mode=off ;; 1) idle_mode=guarded ;; *) exit 1 ;; esac
+network=${PHANTOWD_LIO_NETWORK:-0}
+case "$network:$idle_guard:$required_mutual" in 0:*|1:1:0) ;; *) exit 1 ;; esac
 for input in "$base" "$kernel" "$dtb" "$client" "$source_dir" "$log" "$api"; do
     case "$input" in /*) ;; *) exit 1 ;; esac
     case "$input" in *[!a-zA-Z0-9_./-]*) exit 1 ;; esac
@@ -33,7 +35,8 @@ cleanup() {
         kill "$qemu_pid" 2>/dev/null || true
         wait "$qemu_pid" 2>/dev/null || true
     fi
-    rm -f "$temporary/rootfs.ext2" "$temporary/verify" "$temporary/qemu.log" "$temporary/owned-target.ext2"
+    rm -f "$temporary/rootfs.ext2" "$temporary/verify" "$temporary/qemu.log" "$temporary/owned-target.ext2" \
+        "$temporary/zImage" "$temporary/versatile-pb.dtb"
     rmdir "$temporary"
 }
 trap cleanup EXIT
@@ -61,6 +64,15 @@ if [ "$idle_guard" = 1 ]; then
     mkfs.ext2 -q -F -U 11111111-2222-3333-4444-555555555555 "$temporary/owned-target.ext2"
     set -- -drive "file=$temporary/owned-target.ext2,if=none,id=owneddisk,format=raw" \
         -device scsi-hd,bus=scsi0.0,drive=owneddisk
+fi
+if [ "$network" = 1 ]; then
+    ln -s "$kernel" "$temporary/zImage"
+    ln -s "$dtb" "$temporary/versatile-pb.dtb"
+    python3 -B "$source_dir/support/qemu-rc0-pair.py" "$(command -v qemu-system-arm)" "$temporary" \
+        "$temporary/rootfs.ext2" "$temporary/owned-target.ext2" "$temporary/owned-target.ext2" "$log" lio
+    [ "$(sha256sum "$base/rootfs.ext2" | awk '{print $1}')" = "$root_hash" ]
+    (cd "$base" && sha256sum -c SHA256SUMS)
+    exit
 fi
 : > "$log"
 qemu-system-arm -M versatilepb -cpu arm926 -m 256M \

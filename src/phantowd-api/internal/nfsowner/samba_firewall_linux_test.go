@@ -20,6 +20,22 @@ import (
 
 // Run with support/test-nfs-firewall.sh.
 func TestSambaFirewallKernel(t *testing.T) {
+	testTCPFirewallKernel(t, false)
+}
+
+func TestISCSIFirewallKernel(t *testing.T) {
+	testTCPFirewallKernel(t, true)
+}
+
+func testTCPFirewallKernel(t *testing.T, iscsi bool) {
+	t.Helper()
+	port, table, review := 445, "phantowd_smb", nftguard.ErrReviewRequired
+	if iscsi {
+		port, table, review = 3260, "phantowd_iscsi", nftguard.ErrISCSIReviewRequired
+	}
+	endpoint := func(address string) string {
+		return net.JoinHostPort(address, strconv.Itoa(port))
+	}
 	path := os.Getenv("PHANTOWD_NFT_FIXTURE")
 	if path == "" {
 		t.Skip("isolated packet fixture was not requested")
@@ -55,9 +71,18 @@ func TestSambaFirewallKernel(t *testing.T) {
 		}
 		return ctx.Err()
 	}
-	newGuard := func() *nftguard.Samba {
+	newGuard := func() *nftguard.Ingress {
 		t.Helper()
-		guard, err := nftguard.NewSamba(ctx, domain, netip.MustParseAddr("192.0.2.1"), device.Index, code)
+		address := netip.MustParseAddr("192.0.2.1")
+		var guard *nftguard.Ingress
+		var err error
+		if iscsi {
+			sources := []netip.Addr{netip.MustParseAddr("198.51.100.2"), netip.MustParseAddr("192.0.2.2")}
+			guard, err = nftguard.NewISCSI(ctx, domain, address, device.Index, sources, code)
+			sources[1] = netip.MustParseAddr("192.0.2.3")
+		} else {
+			guard, err = nftguard.NewSamba(ctx, domain, address, device.Index, code)
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -79,37 +104,40 @@ func TestSambaFirewallKernel(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{Port: 445})
+	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{Port: port})
 	must(err)
 	defer listener.Close()
-	probe("192.0.2.2", "192.0.2.1:445", "connected")
-	probe("198.51.100.2", "198.51.100.1:445", "connected")
+	probe("192.0.2.2", endpoint("192.0.2.1"), "connected")
+	probe("198.51.100.2", endpoint("198.51.100.1"), "connected")
 	guard := newGuard()
 	must(guard.Stage(ctx))
-	probe("192.0.2.2", "192.0.2.1:445", "blocked")
+	probe("192.0.2.2", endpoint("192.0.2.1"), "blocked")
 	other := newGuard()
 	if !errors.Is(other.Stage(ctx), nftguard.ErrState) {
 		t.Fatal("another owner adopted the staged table")
 	}
 	must(other.Close(ctx))
 	must(guard.Publish(ctx))
-	probe("192.0.2.2", "192.0.2.5:445", "blocked")
-	probe("198.51.100.2", "198.51.100.1:445", "blocked")
+	if iscsi {
+		probe("192.0.2.3", endpoint("192.0.2.1"), "blocked")
+	}
+	probe("192.0.2.2", endpoint("192.0.2.5"), "blocked")
+	probe("198.51.100.2", endpoint("198.51.100.1"), "blocked")
 	if out, err := peerCommand("/usr/sbin/ip", "route", "replace", "192.0.2.1/32", "via", "198.51.100.1", "dev", "pwother").CombinedOutput(); err != nil {
 		t.Fatalf("force nonapproved ingress: %v %s", err, out)
 	}
-	probe("198.51.100.2", "192.0.2.1:445", "blocked")
+	probe("198.51.100.2", endpoint("192.0.2.1"), "blocked")
 	if out, err := peerCommand("/usr/sbin/ip", "route", "del", "192.0.2.1/32").CombinedOutput(); err != nil {
 		t.Fatalf("restore approved ingress: %v %s", err, out)
 	}
 
 	// Discard the successful baseline probes from the listener backlog.
 	must(listener.Close())
-	listener, err = net.ListenTCP("tcp4", &net.TCPAddr{Port: 445})
+	listener, err = net.ListenTCP("tcp4", &net.TCPAddr{Port: port})
 	must(err)
 	defer listener.Close()
-	stream := peerCommand(os.Args[0], "-test.run=^TestSambaFirewallFixtureStream$")
-	stream.Env = append(os.Environ(), "PHANTOWD_SMB_STREAM_PEER=1")
+	stream := peerCommand(os.Args[0], "-test.run=^TestTCPFirewallFixtureStream$")
+	stream.Env = append(os.Environ(), "PHANTOWD_FIREWALL_STREAM_PORT="+strconv.Itoa(port))
 	stream.Stdout, stream.Stderr = os.Stdout, os.Stderr
 	control, err := stream.StdinPipe()
 	must(err)
@@ -125,7 +153,7 @@ func TestSambaFirewallKernel(t *testing.T) {
 	defer conn.Close()
 	must(guard.Fence(ctx))
 	must(guard.CheckFenced(ctx))
-	probe("192.0.2.2", "192.0.2.1:445", "blocked")
+	probe("192.0.2.2", endpoint("192.0.2.1"), "blocked")
 	must(control.Close())
 	must(conn.SetDeadline(time.Now().Add(2 * time.Second)))
 	var data [1]byte
@@ -141,20 +169,21 @@ func TestSambaFirewallKernel(t *testing.T) {
 
 	guard = newGuard()
 	must(guard.Stage(ctx))
-	if out, err := exec.CommandContext(ctx, path, "add", "rule", "inet", "phantowd_smb", "input", "counter").CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(ctx, path, "add", "rule", "inet", table, "input", "counter").CombinedOutput(); err != nil {
 		t.Fatalf("simulate rule drift: %v %s", err, out)
 	}
-	if !errors.Is(guard.Publish(ctx), nftguard.ErrReviewRequired) || !errors.Is(guard.Close(ctx), nftguard.ErrReviewRequired) {
+	if !errors.Is(guard.Publish(ctx), review) || !errors.Is(guard.Close(ctx), review) {
 		t.Fatal("rule drift did not preserve hold for review")
 	}
-	must(exec.CommandContext(ctx, path, "list", "table", "inet", "phantowd_smb").Run())
+	must(exec.CommandContext(ctx, path, "list", "table", "inet", table).Run())
 }
 
-func TestSambaFirewallFixtureStream(t *testing.T) {
-	if os.Getenv("PHANTOWD_SMB_STREAM_PEER") != "1" {
+func TestTCPFirewallFixtureStream(t *testing.T) {
+	port := os.Getenv("PHANTOWD_FIREWALL_STREAM_PORT")
+	if port != "445" && port != "3260" {
 		t.Skip("not the isolated peer process")
 	}
-	conn, err := net.DialTimeout("tcp4", "192.0.2.1:445", 2*time.Second)
+	conn, err := net.DialTimeout("tcp4", net.JoinHostPort("192.0.2.1", port), 2*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}

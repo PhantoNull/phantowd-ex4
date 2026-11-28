@@ -371,7 +371,8 @@ int main(int argc, char **argv)
         strcmp(mode, "multi-primary") && strcmp(mode, "multi-peer") &&
         strcmp(mode, "multi-primary-check") && strcmp(mode, "credential-chap") &&
         strcmp(mode, "credential-mutual") && strcmp(mode, "owned-target") &&
-        strcmp(mode, "owned-peer-ro") && strcmp(mode, "owned-peer-cross") && strcmp(mode, "owned-hold"))
+        strcmp(mode, "owned-peer-ro") && strcmp(mode, "owned-peer-cross") && strcmp(mode, "owned-hold") &&
+        strcmp(mode, "network-owned-hold"))
         return failed(NULL, "mode");
     /* No fixed seed or pre-initialization urandom use in authentication tests. */
     if (getrandom(entropy, sizeof(entropy), GRND_NONBLOCK) != sizeof(entropy))
@@ -409,7 +410,7 @@ int main(int argc, char **argv)
             !strcmp(mode, "mutual-target-wrong") ? "deliberately-wrong" : TARGET_SECRET) != 0)
         return failed(ctx, "target-auth-setup");
     /* A network failure must not be accepted as authentication refusal. */
-    if (iscsi_connect_sync(ctx, PORTAL) != 0)
+    if (iscsi_connect_sync(ctx, !strcmp(mode, "network-owned-hold") ? "192.0.2.1:3260" : PORTAL) != 0)
         return failed(ctx, "tcp-connect");
     if (!strcmp(mode, "idle-pending")) {
         const char *stage = login_across_idle_refusal(ctx, &pending);
@@ -431,11 +432,11 @@ int main(int argc, char **argv)
     if (login != 0 || !iscsi_is_logged_in(ctx)) {
         return failed(ctx, "login");
     }
-    if (!strcmp(mode, "owned-target") || !strcmp(mode, "owned-hold")) {
+    if (!strcmp(mode, "owned-target") || !strcmp(mode, "owned-hold") || !strcmp(mode, "network-owned-hold")) {
         const char *stage = owned_target(ctx);
         if (stage != NULL)
             return failed(ctx, stage);
-        if (!strcmp(mode, "owned-hold") && (stage = owned_session(ctx)) != NULL)
+        if (strcmp(mode, "owned-target") && (stage = owned_session(ctx)) != NULL)
             return failed(ctx, stage);
         goto logout;
     }

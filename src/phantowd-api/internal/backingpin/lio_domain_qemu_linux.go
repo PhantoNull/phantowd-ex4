@@ -8,6 +8,8 @@ package backingpin
 import (
 	"context"
 	"errors"
+	"net"
+	"net/netip"
 	"os"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicy"
@@ -15,6 +17,19 @@ import (
 )
 
 func qemuLIOBackendForCase(ctx context.Context, policy naspolicy.Config, kind string) (*lioBackend, error) {
+	if kind == "network" {
+		device, err := net.InterfaceByName("eth0")
+		if err != nil {
+			return nil, err
+		}
+		nft, err := os.Open("/usr/sbin/nft")
+		if err != nil {
+			return nil, err
+		}
+		defer nft.Close()
+		return newLIONetworkBackend(ctx, policy, "fixture-target", netip.MustParseAddr("192.0.2.1"), device.Index,
+			[]netip.Addr{netip.MustParseAddr("192.0.2.2")}, nft)
+	}
 	if kind == "normal" {
 		for _, path := range []string{
 			lioConfigMount + "/target/iscsi/iqn.2026-10.invalid.phantowd:foreign-writer",

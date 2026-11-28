@@ -34,9 +34,29 @@ func observeSambaTransport(ctx context.Context, pid int, address netip.Addr) (ui
 			return 0, false, err
 		}
 	}
+	return observeServiceTransport(ctx, address, owned, false)
+}
+
+// ObserveISCSITransport observes the single selected IPv4 service listener
+// and transport drain, including handshakes and the listener's accept queue.
+// The caller supplies the original configfs/network authority and ingress fence.
+func ObserveISCSITransport(ctx context.Context, address netip.Addr) (uint64, bool, error) {
+	if ctx == nil || !address.Is4() || !address.IsGlobalUnicast() {
+		return 0, false, ErrInvalid
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	return observeServiceTransport(ctx, address, nil, true)
+}
+
+func observeServiceTransport(ctx context.Context, address netip.Addr, owned map[uint64]struct{}, iscsi bool) (uint64, bool, error) {
 	var listener uint64
 	drained := true
-	for _, table := range []string{"tcp", "tcp6", "udp", "udp6"} {
+	tables := []string{"tcp", "tcp6"}
+	if !iscsi {
+		tables = append(tables, "udp", "udp6")
+	}
+	for _, table := range tables {
 		file, err := os.Open("/proc/thread-self/net/" + table)
 		if strings.HasSuffix(table, "6") && errors.Is(err, os.ErrNotExist) {
 			continue
@@ -48,7 +68,7 @@ func observeSambaTransport(ctx context.Context, pid int, address netip.Addr) (ui
 		if unix.Fstatfs(int(file.Fd()), &fs) != nil || fs.Type != unix.PROC_SUPER_MAGIC {
 			return 0, false, errors.Join(ErrUnavailable, file.Close())
 		}
-		found, idle, observeErr := scanSambaTransport(ctx, file, table, address, owned)
+		found, idle, observeErr := scanServiceTransport(ctx, file, table, address, owned, iscsi)
 		if err := errors.Join(observeErr, file.Close()); err != nil {
 			return 0, false, err
 		}
@@ -109,6 +129,15 @@ func ProcessSocketInodes(ctx context.Context, pid int) (_ map[uint64]struct{}, r
 
 func scanSambaTransport(ctx context.Context, input io.Reader, table string, address netip.Addr,
 	owned map[uint64]struct{}) (uint64, bool, error) {
+	return scanServiceTransport(ctx, input, table, address, owned, false)
+}
+
+func scanServiceTransport(ctx context.Context, input io.Reader, table string, address netip.Addr,
+	owned map[uint64]struct{}, iscsi bool) (uint64, bool, error) {
+	checkPort := uint64(sambaDataPort)
+	if iscsi {
+		checkPort = 3260
+	}
 	lines := bufio.NewScanner(input)
 	lines.Buffer(make([]byte, 1024), 4096)
 	if !lines.Scan() || !strings.HasPrefix(strings.TrimSpace(lines.Text()), "sl") {
@@ -133,14 +162,22 @@ func scanSambaTransport(ctx context.Context, input io.Reader, table string, addr
 		}
 		_, own := owned[inode]
 		if udp || fields[3] == "0A" { // TCP_LISTEN
-			if port != sambaDataPort && !own {
+			if port != checkPort && !own {
 				continue
 			}
-			if table != "tcp" || port != sambaDataPort || !own || listener != 0 || !sambaProcAddress(local, address) {
+			if table != "tcp" || port != checkPort || (!iscsi && !own) || inode == 0 || listener != 0 || !sambaProcAddress(local, address) {
 				return 0, false, ErrBusy
 			}
 			listener = inode
-		} else if port == sambaDataPort && fields[3] != "06" { // TCP_TIME_WAIT has no live client.
+			if iscsi {
+				_, backlog, ok := strings.Cut(fields[4], ":")
+				count, err := strconv.ParseUint(backlog, 16, 32)
+				if !ok || len(backlog) != 8 || err != nil {
+					return 0, false, ErrUnavailable
+				}
+				idle = idle && count == 0
+			}
+		} else if port == checkPort && fields[3] != "06" { // TCP_TIME_WAIT has no live client.
 			idle = false
 		}
 	}

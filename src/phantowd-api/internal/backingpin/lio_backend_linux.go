@@ -32,6 +32,7 @@ type lioBackend struct {
 	fabric, core                                     *os.File // independently owned duplicates, not caller-closeable
 	fabricID, coreID                                 lioAuthIdentity
 	domain                                           *lioConfigDomain
+	ingress                                          *lioIngress
 	entries                                          []*lioOwnedEntry
 	tpg                                              *os.File
 	auth                                             []*os.File
@@ -440,6 +441,9 @@ func (b *lioBackend) startTarget(ctx context.Context, members []targetBacking) e
 	if b == nil || ctx == nil || ctx.Err() != nil || !b.prepared || b.started || b.stopAttempted || !b.matchMembers(members) || b.checkEntries() != nil || b.checkExpected(ctx) != nil || b.sink.verifyDisabled(ctx) != nil {
 		return ErrUnavailable
 	}
+	if b.ingress != nil && b.ingress.stage(ctx) != nil {
+		return ErrReview
+	}
 	b.started = true // Partial setup is retained for one verified stop attempt.
 	b.members = append([]targetBacking(nil), members...)
 	luns, err := b.fixedGroup(b.tpg, "lun")
@@ -501,13 +505,22 @@ func (b *lioBackend) startTarget(ctx context.Context, members []targetBacking) e
 	if err != nil {
 		return err
 	}
-	// Fixed disposable loopback only. Product endpoint selection is NOT provided.
-	portal, err := b.directory(np, "127.0.0.1:3260")
+	portalName := "127.0.0.1:3260" // Fixed disposable loopback fixture.
+	if b.ingress != nil {
+		if b.ingress.guard.CheckStaged(ctx) != nil {
+			return ErrReview
+		}
+		portalName = b.ingress.portal()
+	}
+	portal, err := b.directory(np, portalName)
 	if err != nil {
 		return err
 	}
-	b.topology = append(b.topology, lioDirectoryRoster{np, []string{"127.0.0.1:3260"}}, lioDirectoryRoster{portal, []string{"iser", "cxgbit"}})
+	b.topology = append(b.topology, lioDirectoryRoster{np, []string{portalName}}, lioDirectoryRoster{portal, []string{"iser", "cxgbit"}})
 	if ctx.Err() != nil || b.checkTopology(ctx) != nil || b.checkExpected(ctx) != nil || b.sink.verifyDisabled(ctx) != nil || lioBackendSet(b.tpg, "enable", "1", true) != nil || b.checkTopology(ctx) != nil {
+		return ErrReview
+	}
+	if b.ingress != nil && (b.sink.verifyEnabled(ctx) != nil || b.checkExpected(ctx) != nil || b.ingress.publish(ctx) != nil) {
 		return ErrReview
 	}
 	b.ready = true
@@ -523,6 +536,9 @@ func (b *lioBackend) running(ctx context.Context) (bool, error) {
 	if b.checkTopology(ctx) != nil || ctx.Err() != nil {
 		return false, ErrReview
 	}
+	if b.ingress != nil && b.ingress.check(ctx) != nil {
+		return false, ErrReview
+	}
 	return true, nil
 }
 
@@ -534,6 +550,10 @@ func (b *lioBackend) stop(ctx context.Context) error {
 	}
 	b.stopAttempted = true
 	if b.checkEntries() != nil {
+		return ErrReview
+	}
+	if b.ingress != nil && (b.ingress.beginDrain(ctx) != nil ||
+		b.ingress.staged && b.ingress.expectTransport(ctx, b.ingress.listener, true) != nil) {
 		return ErrReview
 	}
 	if b.tpg != nil {
@@ -559,6 +579,9 @@ func (b *lioBackend) stop(ctx context.Context) error {
 	if ctx.Err() != nil || b.checkEntries() != nil {
 		return ErrReview
 	}
+	if b.ingress != nil && b.ingress.staged && b.ingress.expectTransport(ctx, b.ingress.listener, true) != nil {
+		return ErrReview
+	}
 	for i := len(b.entries) - 1; i >= 0; i-- {
 		entry := b.entries[i]
 		if entry.name != "" {
@@ -575,7 +598,7 @@ func (b *lioBackend) stop(ctx context.Context) error {
 			return ErrReview
 		}
 	}
-	if b.checkRoots() != nil || b.fabric.Close() != nil || b.core.Close() != nil {
+	if b.checkRoots() != nil || b.ingress != nil && b.ingress.close(ctx) != nil || b.fabric.Close() != nil || b.core.Close() != nil {
 		return ErrReview
 	}
 	if b.domain != nil && b.domain.close() != nil {

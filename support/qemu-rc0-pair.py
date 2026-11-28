@@ -56,6 +56,12 @@ PAIRS = {
         ),
         "client": ("PHANTOWD_RC0_SMB_LOSS_CLIENT read=verified write=verified new_connection=dropped",),
     },
+    "lio": {
+        "server": ("PHANTOWD_LIO_NETWORK_SERVER portal=verified busy_transport=observed "
+                   "fence=verified data=verified teardown=verified",),
+        "client": ("PHANTOWD_LIO_NETWORK_CLIENT unlisted=dropped chap=verified "
+                   "new_fenced=dropped original_io=verified logout=verified",),
+    },
 }
 
 
@@ -63,7 +69,8 @@ def check_guest(protocol, role, code, log):
     lines = log.read_text(errors="replace").splitlines()
     if (code or any(lines.count(marker) != 1 for marker in PAIRS[protocol][role])
             or not any("reboot: Restarting system" in line for line in lines)
-            or any("PHANTOWD_RC0_SUPERVISOR_FAILED" in line or
+            or any("PHANTOWD_RC0_SUPERVISOR_FAILED" in line or "PHANTOWD_LIO_ERROR" in line or
+                   "PHANTOWD_LIO_CLIENT_ERROR" in line or
                    "Kernel panic" in line for line in lines)):
         print("\n".join(lines[-32:]), file=sys.stderr)
         raise RuntimeError(f"RC0 {protocol} {role} fixture failed")
@@ -79,6 +86,10 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs"):
                 fd = endpoint.fileno()
                 log = Path(f"{output}.{protocol}-{role}.log")
                 capture = stack.enter_context(log.open("wb"))
+                init = f"init=/rc0-fixture/init phantowd.state={protocol}-{role}"
+                if protocol == "lio":
+                    init = "init=/usr/libexec/phantowd-lio-fixture-init phantowd.lio_idle=guarded " \
+                           f"phantowd.lio_mutual=default phantowd.lio_network={role}"
                 args = [
                     qemu, "-M", "versatilepb", "-cpu", "arm926", "-m", "256M",
                     "-display", "none", "-serial", "stdio", "-monitor", "none",
@@ -92,13 +103,15 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs"):
                     "-device", "virtio-rng-pci,rng=rng",
                     "-netdev", f"socket,id=peer,fd={fd}",
                     "-device", f"rtl8139,netdev=peer,mac=52:54:00:12:34:0{index},romfile=",
-                    "-append", "console=ttyAMA0 root=/dev/sda rootwait ro panic=-1 "
-                    f"init=/rc0-fixture/init phantowd.state={protocol}-{role}",
+                    "-append", "console=ttyAMA0 root=/dev/sda rootwait ro panic=-1 " + init,
                 ]
                 if role == "server":
+                    if protocol != "lio":
+                        args.extend([
+                            "-drive", f"file={state},if=none,id=statedisk,format=raw,cache=writethrough",
+                            "-device", "scsi-hd,bus=scsi0.0,drive=statedisk,serial=RC0-STATE",
+                        ])
                     args.extend([
-                        "-drive", f"file={state},if=none,id=statedisk,format=raw,cache=writethrough",
-                        "-device", "scsi-hd,bus=scsi0.0,drive=statedisk,serial=RC0-STATE",
                         "-drive", f"file={data},if=none,id=datadisk,format=raw,cache=writethrough",
                         "-device", "scsi-hd,bus=scsi0.0,drive=datadisk,"
                         "serial=PHANTOWD-RC0-FIXTURE-DATA,wwn=0x500f000000000003,device_id=PHANTOWD-RC0-DATA",
@@ -122,7 +135,10 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs"):
                     raise RuntimeError(f"RC0 {protocol} guest deadline expired")
                 time.sleep(0.1)
         prefix = protocol.replace("-", "_").upper()
-        print(f"PHANTOWD_RC0_{prefix}_READY guests=2 normal_init=true nftables=true host_network=none")
+        if protocol == "lio":
+            print("PHANTOWD_LIO_NETWORK_READY guests=2 nftables=true host_network=none")
+        else:
+            print(f"PHANTOWD_RC0_{prefix}_READY guests=2 normal_init=true nftables=true host_network=none")
     finally:
         for worker, _ in workers.values():
             if worker.poll() is None:

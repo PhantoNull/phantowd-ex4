@@ -391,6 +391,16 @@ to the service coordinator with its existing claims held.
 
 ### Reproduce locally
 
+The optional Ethernet fixture uses the guarded kernel, a copied ARMv5 image
+with nftables, and two guests connected by a private socket pair. Run the
+existing `qemu-lio-fixture.sh` inputs with `PHANTOWD_LIO_IDLE_GUARD=1` and
+`PHANTOWD_LIO_NETWORK=1` for that case. The listener stays sealed until the
+target, credentials and kernel transport are verified. The peer tests an
+unlisted source and keeps its authenticated session through the fence while
+a second connection is dropped. The server verifies writes on both original
+LUNs, transport drain, and removal of the listener and filter. The fixture
+uses fixed synthetic addresses on a virtual Ethernet link.
+
 Seed the ordinary pinned builder/workspace and verified baseline artifacts once
 using the normal QEMU build. Provide the exact upstream source archive at
 `artifacts/fixture-sources/libiscsi-1.20.0.tar.gz`, downloaded from

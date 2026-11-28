@@ -21,6 +21,35 @@ awk '$2 == "/" && $4 ~ /(^|,)ro(,|$)/ { found = 1 } END { exit !found }' /proc/m
 phase='scratch'
 mount -t tmpfs -o mode=0755,nosuid,nodev,size=64m tmpfs /run
 mkdir /run/phantowd-lio
+network=$(awk '{ for (i=1; i<=NF; i++) if ($i ~ /^phantowd.lio_network=/) { count++; value=$i } } END { if (count > 1) exit 1; print value }' /proc/cmdline)
+if [ -n "$network" ]; then
+    phase=network-fixture
+    [ "$idle_mode" = phantowd.lio_idle=guarded ]
+    ifconfig lo 127.0.0.1 up
+    case "$network" in
+        phantowd.lio_network=server)
+            ifconfig eth0 192.0.2.1 netmask 255.255.255.0 up
+            mount -t configfs none /sys/kernel/config
+            mkdir /sys/kernel/config/target/iscsi /sys/kernel/config/target/core/fileio_0
+            [ -b /dev/sdb ]
+            mount -t tmpfs -o mode=0755,nosuid,nodev,size=1m tmpfs /srv/phantowd/volumes
+            mkdir /srv/phantowd/volumes/qemu-only
+            mount -t ext2 -o rw,nosuid,nodev /dev/sdb /srv/phantowd/volumes/qemu-only
+            /usr/bin/phantowd-api -qemu-lio-target-test
+            umount /srv/phantowd/volumes/qemu-only
+            umount /srv/phantowd/volumes
+            ;;
+        phantowd.lio_network=client)
+            ifconfig eth0 192.0.2.2 netmask 255.255.255.0 up
+            ip addr add 192.0.2.3/24 dev eth0
+            /usr/bin/phantowd-api -qemu-lio-target-test
+            ;;
+        *) exit 1 ;;
+    esac
+    trap - EXIT
+    sync
+    exec /sbin/reboot -f
+fi
 phase='loopback'
 ifconfig lo 127.0.0.1 up
 phase='interface-roster'

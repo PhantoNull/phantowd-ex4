@@ -77,6 +77,12 @@ func RunQEMULIOTargetFixture() error {
 		!bytes.Contains(cmdline, []byte("phantowd.lio_idle=guarded")) {
 		return ErrUnavailable
 	}
+	if bytes.Contains(cmdline, []byte("phantowd.lio_network=client")) {
+		return qemuLIONetworkClient()
+	}
+	if bytes.Contains(cmdline, []byte("phantowd.lio_network=server")) {
+		return qemuLIONetworkServer()
+	}
 	if err := qemuLIOWriteOnlyProbe(); err != nil {
 		return err
 	}
@@ -147,7 +153,11 @@ func qemuLIOWriteOnlyProbe() error {
 }
 
 func runQEMULIOTargetCase(set *mountowner.MountedVolumeSet, workspace, kind string) (result error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	budget := 30 * time.Second
+	if kind == "network" {
+		budget = 65 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()
 	phase := "storage"
 	defer func() {
@@ -309,16 +319,22 @@ func runQEMULIOTargetCase(set *mountowner.MountedVolumeSet, workspace, kind stri
 		}
 	}
 	phase = "client-io"
-	cmd := exec.CommandContext(ctx, "/usr/libexec/phantowd-iscsi-fixture-client", "owned-target")
-	cmd.Env, cmd.Dir = []string{"PATH=/usr/bin:/bin"}, "/run/phantowd-lio"
-	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
-	if cmd.Run() != nil {
-		return ErrUnavailable
+	if kind == "network" {
+		if err := qemuLIONetworkExchange(ctx, lio.ingress); err != nil {
+			return err
+		}
+	} else {
+		cmd := exec.CommandContext(ctx, "/usr/libexec/phantowd-iscsi-fixture-client", "owned-target")
+		cmd.Env, cmd.Dir = []string{"PATH=/usr/bin:/bin"}, "/run/phantowd-lio"
+		cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
+		if cmd.Run() != nil {
+			return ErrUnavailable
+		}
 	}
 	if kind == "access" {
 		for _, mode := range []string{"owned-peer-ro", "owned-peer-cross", "foreign"} {
 			peer := exec.CommandContext(ctx, "/usr/libexec/phantowd-iscsi-fixture-client", mode)
-			peer.Env, peer.Dir = cmd.Env, cmd.Dir
+			peer.Env, peer.Dir = []string{"PATH=/usr/bin:/bin"}, "/run/phantowd-lio"
 			peer.Stdout, peer.Stderr = io.Discard, io.Discard
 			if peer.Run() != nil {
 				return ErrUnavailable
@@ -332,7 +348,11 @@ func runQEMULIOTargetCase(set *mountowner.MountedVolumeSet, workspace, kind stri
 		if i == 1 {
 			block = 4096
 		}
-		if err != nil || len(data) != 4096*(i+1) || !bytes.Equal(data[block:block*2], bytes.Repeat([]byte{byte('X' + i)}, block)) {
+		want := byte('X' + i)
+		if kind == "network" {
+			want = []byte{'Z', 'W'}[i]
+		}
+		if err != nil || len(data) != 4096*(i+1) || !bytes.Equal(data[block:block*2], bytes.Repeat([]byte{want}, block)) {
 			return ErrReview
 		}
 	}
@@ -374,7 +394,7 @@ func runQEMULIOTargetCase(set *mountowner.MountedVolumeSet, workspace, kind stri
 		}
 	default:
 		err := owner.stop(ctx)
-		if kind == "normal" && err != nil {
+		if (kind == "normal" || kind == "network") && err != nil {
 			return err
 		}
 		if kind == "uncertain" && !errors.Is(err, ErrReview) {

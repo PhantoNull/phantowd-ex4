@@ -3350,6 +3350,16 @@ support per tested combination; refuse untested combinations without mutation.
   original client reads and writes, and clean reacquisition. Product
   activation also needs exclusive control over privileged processes that can
   bypass flock, endpoint admission, shared storage and recovery.
+- **M9.1n — Guarded Ethernet portal lifetime.** The network backend stages a
+  TCP/3260 ingress filter before adding an IPv4 portal. It binds one retained
+  interface and up to sixteen explicit initiator addresses. It checks the
+  original kernel listener and publishes after verifying the target and ACLs.
+  A drain fence rejects new SYNs while the original streams finish. Teardown
+  checks both TCP families, the accept queue and the guarded kernel session
+  transition, then verifies removal of the listener before releasing the filter.
+  An isolated ARMv5 Ethernet pair exercises CHAP, source rejection, continued
+  established I/O during drain and listener/filter removal. RC0 startup and
+  persisted site-specific endpoint approval remain separate integration work.
 - **M9.2 — Target model.** Stable target/LUN identity, backing volume/object,
   capacity/allocation policy, initiator access and protected authentication
   secrets. Secrets are not returned by read APIs or exposed in diagnostics.
