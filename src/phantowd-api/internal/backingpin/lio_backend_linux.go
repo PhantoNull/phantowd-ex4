@@ -428,7 +428,8 @@ func (b *lioBackend) matchMembers(members []targetBacking) bool {
 	for i, lun := range b.target.LUNs {
 		member, definition := members[i], b.definitions[lun.BackingID]
 		if member.lunID != lun.ID || member.number != lun.Number || member.backingID != lun.BackingID || member.access != lun.Access ||
-			member.capacity != definition.CapacityBytes || member.blockSize != definition.BlockSize || member.file == nil {
+			member.capacity != definition.CapacityBytes || member.blockSize != definition.BlockSize || member.file == nil ||
+			b.ingress != nil && !member.preallocated {
 			return false
 		}
 	}

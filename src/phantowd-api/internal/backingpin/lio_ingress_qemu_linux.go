@@ -14,9 +14,12 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"time"
 
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/iscsipolicy"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/mountowner"
+	"golang.org/x/sys/unix"
 )
 
 const lioFixtureControl = "192.0.2.1:16511"
@@ -29,11 +32,62 @@ func qemuLIONetworkServer() error {
 			return err
 		}
 		defer os.RemoveAll(workspace) // Synthetic fixture data after the target owner returns.
+		if err := qemuLIOAllocationRefusals(set, workspace); err != nil {
+			return err
+		}
 		return runQEMULIOTargetCase(set, workspace, "network")
 	}); err != nil {
 		return err
 	}
 	fmt.Println("PHANTOWD_LIO_NETWORK_SERVER portal=verified busy_transport=observed fence=verified data=verified teardown=verified")
+	return nil
+}
+
+func provisionQEMUPreallocatedBacking(path string, size int64) error {
+	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	allocate := unix.Fallocate(int(file.Fd()), 0, 0, size)
+	return errors.Join(allocate, file.Sync(), file.Close())
+}
+
+func qemuLIOAllocationRefusals(set *mountowner.MountedVolumeSet, workspace string) (result error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	lease, _, err := set.Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, lease.Close()) }()
+	const size = 3 * 4096
+	path := filepath.Join(workspace, "allocation-control")
+	if err := provisionQEMUPreallocatedBacking(path, size); err != nil {
+		return err
+	}
+	definition := iscsipolicy.Backing{ID: "fixture-allocation", VolumeID: "qemu-plan", CapacityBytes: size,
+		RelativePath: filepath.Base(workspace) + "/allocation-control", BlockSize: 512, Allocation: "preallocated"}
+	input, err := openPreallocatedTargetBacking(ctx, lease, definition)
+	if err != nil {
+		return err
+	}
+	punchErr := unix.Fallocate(int(input.file.Fd()), unix.FALLOC_FL_PUNCH_HOLE|unix.FALLOC_FL_KEEP_SIZE, 4096, 4096)
+	probe := &writableOwner{pin: input.pin, file: input.file}
+	recheckErr := probe.checkPreallocatedBinding(ctx, size)
+	if err := errors.Join(punchErr, input.file.Close(), input.pin.Close()); err != nil {
+		return err
+	}
+	if !errors.Is(recheckErr, ErrReview) {
+		return ErrReview
+	}
+	refused, err := openPreallocatedTargetBacking(ctx, lease, definition)
+	if err == nil {
+		return errors.Join(ErrReview, refused.file.Close(), refused.pin.Close())
+	}
+	if !errors.Is(err, ErrUnavailable) {
+		return err
+	}
+	fmt.Println("PHANTOWD_LIO_ALLOCATION_READY ext4_unwritten=admitted same_size_hole=refused preflight_drift=refused")
 	return nil
 }
 

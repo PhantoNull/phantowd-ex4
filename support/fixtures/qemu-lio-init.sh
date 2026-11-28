@@ -37,7 +37,7 @@ if [ -n "$network" ]; then
             [ -b /dev/sdb ]
             mount -t tmpfs -o mode=0755,nosuid,nodev,size=1m tmpfs /srv/phantowd/volumes
             mkdir /srv/phantowd/volumes/qemu-only
-            mount -t ext2 -o rw,nosuid,nodev /dev/sdb /srv/phantowd/volumes/qemu-only
+            mount -t ext4 -o rw,nosuid,nodev /dev/sdb /srv/phantowd/volumes/qemu-only
             /usr/bin/phantowd-api -qemu-lio-target-test
             umount /srv/phantowd/volumes/qemu-only
             umount /srv/phantowd/volumes

@@ -57,8 +57,12 @@ PAIRS = {
         "client": ("PHANTOWD_RC0_SMB_LOSS_CLIENT read=verified write=verified new_connection=dropped",),
     },
     "lio": {
-        "server": ("PHANTOWD_LIO_NETWORK_SERVER portal=verified busy_transport=observed "
-                   "fence=verified data=verified teardown=verified",),
+        "server": (
+            "PHANTOWD_LIO_ALLOCATION_READY ext4_unwritten=admitted "
+            "same_size_hole=refused preflight_drift=refused",
+            "PHANTOWD_LIO_NETWORK_SERVER portal=verified busy_transport=observed "
+            "fence=verified data=verified teardown=verified",
+        ),
         "client": ("PHANTOWD_LIO_NETWORK_CLIENT unlisted=dropped chap=verified "
                    "new_fenced=dropped original_io=verified logout=verified",),
     },

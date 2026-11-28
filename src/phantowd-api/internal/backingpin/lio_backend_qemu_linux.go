@@ -152,6 +152,18 @@ func qemuLIOWriteOnlyProbe() error {
 	return nil
 }
 
+func openQEMULoopbackBacking(lease *mountowner.MountedVolumeSetLease, definition iscsipolicy.Backing, path string) (targetSelection, error) {
+	pin, _, err := OpenFromMountedLease(lease, string(definition.VolumeID), definition.RelativePath, definition.CapacityBytes)
+	if err != nil {
+		return targetSelection{}, err
+	}
+	fd, err := unix.Open(path, unix.O_RDWR|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return targetSelection{}, errors.Join(err, pin.Close())
+	}
+	return targetSelection{backingID: definition.ID, pin: pin, file: os.NewFile(uintptr(fd), "synthetic-lio-member")}, nil
+}
+
 func runQEMULIOTargetCase(set *mountowner.MountedVolumeSet, workspace, kind string) (result error) {
 	budget := 30 * time.Second
 	if kind == "network" {
@@ -179,7 +191,13 @@ func runQEMULIOTargetCase(set *mountowner.MountedVolumeSet, workspace, kind stri
 	paths := []string{dir + "/first", dir + "/second"}
 	relative := []string{filepath.Base(workspace) + "/" + kind + "/first", filepath.Base(workspace) + "/" + kind + "/second"}
 	for i, path := range paths {
-		if err := os.WriteFile(path, make([]byte, 4096*(i+1)), 0600); err != nil {
+		size := 4096 * (i + 1)
+		if kind == "network" {
+			err = provisionQEMUPreallocatedBacking(path, int64(size))
+		} else {
+			err = os.WriteFile(path, make([]byte, size), 0600)
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -252,26 +270,22 @@ func runQEMULIOTargetCase(set *mountowner.MountedVolumeSet, workspace, kind stri
 	backend := &qemuLIOTargetBackend{lioBackend: lio, uncertain: kind == "uncertain"}
 	var inputs []targetSelection
 	for i, path := range paths {
-		pin, _, err := OpenFromMountedLease(lease, "qemu-plan", relative[i], uint64(4096*(i+1)))
+		var input targetSelection
+		if kind == "network" {
+			input, err = openPreallocatedTargetBacking(ctx, lease, p.ISCSI.Backings[i])
+		} else {
+			input, err = openQEMULoopbackBacking(lease, p.ISCSI.Backings[i], path)
+		}
 		if err != nil {
 			return err
 		}
-		defer func() { result = errors.Join(result, pin.Close()) }()
-		fd, err := unix.Open(path, unix.O_RDWR|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
-		if err != nil {
-			return err
-		}
-		file := os.NewFile(uintptr(fd), "synthetic-lio-member")
+		defer func() { result = errors.Join(result, input.pin.Close()) }()
 		defer func() {
-			if _, err := file.Stat(); err == nil {
-				result = errors.Join(result, file.Close())
+			if _, err := input.file.Stat(); err == nil {
+				result = errors.Join(result, input.file.Close())
 			}
 		}()
-		id := iscsipolicy.BackingID("fixture-backing")
-		if i == 1 {
-			id = "fixture-second"
-		}
-		inputs = append(inputs, targetSelection{backingID: id, pin: pin, file: file})
+		inputs = append(inputs, input)
 	}
 	inputs[0], inputs[1] = inputs[1], inputs[0]
 	owner, err := newTargetWritableOwner(ctx, inputs, backend, policy, 1, secrets, 1, "fixture-target", uses)

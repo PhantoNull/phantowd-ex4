@@ -21,20 +21,22 @@ import (
 // Private, caller-owned existing references. Neither these selectors nor a
 // desired LUN access mode mint data-opening/allocation/global-use authority.
 type targetSelection struct {
-	backingID iscsipolicy.BackingID
-	pin       *Pin
-	file      *os.File
+	backingID    iscsipolicy.BackingID
+	pin          *Pin
+	file         *os.File
+	preallocated bool
 }
 type targetBacking struct {
 	nonSerializable
-	lunID     iscsipolicy.LUNID
-	number    uint16
-	backingID iscsipolicy.BackingID
-	capacity  uint64
-	blockSize uint16
-	access    string
-	pin       *Pin
-	file      *os.File
+	lunID        iscsipolicy.LUNID
+	number       uint16
+	backingID    iscsipolicy.BackingID
+	capacity     uint64
+	blockSize    uint16
+	access       string
+	pin          *Pin
+	file         *os.File
+	preallocated bool
 }
 
 // One fixed target borrower for the COMPLETE roster. Successful stop must join
@@ -124,8 +126,12 @@ func planTarget(document naspolicy.Config, id iscsipolicy.TargetID, inputs []tar
 			return nil, ErrInvalid
 		}
 		backing := definitions[lun.BackingID]
+		if input.preallocated && backing.Allocation != "preallocated" {
+			return nil, ErrInvalid
+		}
 		result = append(result, targetBacking{lunID: lun.ID, number: lun.Number, backingID: lun.BackingID,
-			capacity: backing.CapacityBytes, blockSize: backing.BlockSize, access: lun.Access, pin: input.pin, file: input.file})
+			capacity: backing.CapacityBytes, blockSize: backing.BlockSize, access: lun.Access,
+			pin: input.pin, file: input.file, preallocated: input.preallocated})
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].number < result[j].number })
 	return result, nil
@@ -257,6 +263,18 @@ func (o *writableOwner) checkTargetBinding() error {
 		pin.mu.Unlock()
 		if !ok {
 			return ErrReview
+		}
+	}
+	return nil
+}
+
+func (o *writableOwner) checkTargetAllocation(ctx context.Context) error {
+	for _, backing := range o.group {
+		if backing.preallocated {
+			probe := &writableOwner{pin: backing.pin, file: backing.file}
+			if probe.checkPreallocatedBinding(ctx, backing.capacity) != nil {
+				return ErrReview
+			}
 		}
 	}
 	return nil

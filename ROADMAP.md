@@ -3360,6 +3360,16 @@ support per tested combination; refuse untested combinations without mutation.
   An isolated ARMv5 Ethernet pair exercises CHAP, source rejection, continued
   established I/O during drain and listener/filter removal. RC0 startup and
   persisted site-specific endpoint approval remain separate integration work.
+- **M9.1o — Preallocated ext4 backing admission.** The guarded portal
+  requires each LUN to use an existing private file selected through the
+  retained mounted volume. Open the pinned inode and verify continuous
+  allocated byte coverage with FIEMAP, including ext4 unwritten extents.
+  Reject same-size holes, unknown mappings and incomplete scans. Repeat the
+  check before preparing the target and retain the original data descriptor
+  through teardown. The paired guest uses two preallocated files and requires
+  refusal after punching a hole in a separate same-size control. Startup
+  policy, allocation creation, external writer exclusion and recovery remain
+  separate integration work.
 - **M9.2 — Target model.** Stable target/LUN identity, backing volume/object,
   capacity/allocation policy, initiator access and protected authentication
   secrets. Secrets are not returned by read APIs or exposed in diagnostics.
