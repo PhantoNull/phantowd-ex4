@@ -280,6 +280,44 @@ func (o *writableOwner) checkTargetAllocation(ctx context.Context) error {
 	return nil
 }
 
+// Fence the original portal before waiting for the client to drain. A live
+// session leaves all claims and the fence in place for a later stop request.
+func (o *writableOwner) drainTarget(ctx context.Context) error {
+	if o == nil || ctx == nil {
+		return ErrInvalid
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.supervising {
+		return ErrBusy
+	}
+	if o.phase == writableReview {
+		return ErrReview
+	}
+	if o.phase != writableActive || ctx.Err() != nil {
+		return ErrUnavailable
+	}
+	target, ok := o.backend.(*targetBackendAdapter)
+	if !ok {
+		return ErrInvalid
+	}
+	drain, ok := target.backend.(interface{ drainTarget(context.Context) error })
+	if !ok {
+		return ErrInvalid
+	}
+	if o.checkInputs(ctx) != nil {
+		return o.quarantineLocked(ctx)
+	}
+	err := drain.drainTarget(ctx)
+	if errors.Is(err, ErrInvalid) {
+		return err
+	}
+	if (err != nil && !errors.Is(err, ErrBusy)) || o.checkInputs(ctx) != nil {
+		return o.quarantineLocked(ctx)
+	}
+	return err
+}
+
 // Called only after independently confirmed WHOLE-backend teardown. All data
 // closes must succeed before ANY Pin is released. A close failure is never
 // retried; earlier successfully closed FDs stay closed, and all remaining Pin/

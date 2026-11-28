@@ -334,7 +334,7 @@ func runQEMULIOTargetCase(set *mountowner.MountedVolumeSet, workspace, kind stri
 	}
 	phase = "client-io"
 	if kind == "network" {
-		if err := qemuLIONetworkExchange(ctx, lio.ingress); err != nil {
+		if err := qemuLIONetworkExchange(ctx, owner); err != nil {
 			return err
 		}
 	} else {

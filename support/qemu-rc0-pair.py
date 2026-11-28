@@ -62,7 +62,7 @@ PAIRS = {
             "same_size_hole=refused preflight_drift=refused",
             "PHANTOWD_LIO_ALLOCATION_PRESERVED discard_disabled=verified coverage_after_io=verified",
             "PHANTOWD_LIO_NETWORK_SERVER portal=verified busy_transport=observed "
-            "fence=verified data=verified teardown=verified",
+            "fence=verified retryable_drain=verified data=verified teardown=verified",
         ),
         "client": ("PHANTOWD_LIO_NETWORK_CLIENT unlisted=dropped chap=verified "
                    "new_fenced=dropped original_io=verified logout=verified",),

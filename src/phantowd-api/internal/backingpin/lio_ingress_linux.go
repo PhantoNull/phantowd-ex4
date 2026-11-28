@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/netip"
 	"os"
+	"runtime"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/iscsipolicy"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicy"
@@ -101,6 +102,21 @@ func (i *lioIngress) beginDrain(ctx context.Context) error {
 		i.fenced = true
 	}
 	return i.check(ctx)
+}
+
+func (b *lioBackend) drainTarget(ctx context.Context) error {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if b == nil || b.ingress == nil {
+		return ErrInvalid
+	}
+	if live, err := b.running(ctx); err != nil || !live {
+		return ErrReview
+	}
+	if err := b.ingress.beginDrain(ctx); err != nil {
+		return err
+	}
+	return b.ingress.expectTransport(ctx, b.ingress.listener, true)
 }
 
 func (i *lioIngress) expectTransport(ctx context.Context, listener uint64, requireIdle bool) error {

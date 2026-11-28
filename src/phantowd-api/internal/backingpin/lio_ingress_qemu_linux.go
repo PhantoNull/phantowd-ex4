@@ -39,7 +39,7 @@ func qemuLIONetworkServer() error {
 	}); err != nil {
 		return err
 	}
-	fmt.Println("PHANTOWD_LIO_NETWORK_SERVER portal=verified busy_transport=observed fence=verified data=verified teardown=verified")
+	fmt.Println("PHANTOWD_LIO_NETWORK_SERVER portal=verified busy_transport=observed fence=verified retryable_drain=verified data=verified teardown=verified")
 	return nil
 }
 
@@ -91,7 +91,7 @@ func qemuLIOAllocationRefusals(set *mountowner.MountedVolumeSet, workspace strin
 	return nil
 }
 
-func qemuLIONetworkExchange(ctx context.Context, ingress *lioIngress) error {
+func qemuLIONetworkExchange(ctx context.Context, owner *writableOwner) error {
 	addr, err := net.ResolveTCPAddr("tcp4", lioFixtureControl)
 	if err != nil {
 		return err
@@ -114,15 +114,20 @@ func qemuLIONetworkExchange(ctx context.Context, ingress *lioIngress) error {
 		control.SetDeadline(deadline) != nil || !readLIOFixtureSignal(control, 'A') {
 		return ErrReview
 	}
-	if ingress.beginDrain(ctx) != nil || !errors.Is(ingress.expectTransport(ctx, ingress.listener, true), ErrBusy) {
-		return ErrReview
+	for attempt := 0; attempt < 2; attempt++ {
+		if !errors.Is(owner.drainTarget(ctx), ErrBusy) || owner.phase != writableActive || owner.stopAttempted {
+			return ErrReview
+		}
 	}
 	if _, err := control.Write([]byte{'F'}); err != nil || !readLIOFixtureSignal(control, 'D') {
 		return ErrReview
 	}
 	for attempt := 0; attempt < 30; attempt++ {
-		err := ingress.expectTransport(ctx, ingress.listener, true)
+		err := owner.drainTarget(ctx)
 		if !errors.Is(err, ErrBusy) {
+			if err == nil && (owner.phase != writableActive || owner.stopAttempted) {
+				return ErrReview
+			}
 			return err
 		}
 		time.Sleep(100 * time.Millisecond)

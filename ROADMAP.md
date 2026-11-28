@@ -3379,6 +3379,11 @@ support per tested combination; refuse untested combinations without mutation.
   portal group with no network portal or LUN. The default common QEMU and
   compile-only EX4 profiles keep their separate kernel settings. An approved
   normal-init iSCSI lifetime remains an integration gate.
+- **M9.1q — Retrying drain through the target owner.** An active initiator keeps
+  its session and backing claims while the target owner fences new connections
+  and reports busy. Another drain request checks the same lifetime and may
+  proceed after logout. The Ethernet pair requires two busy observations,
+  continued authenticated I/O and verified teardown after the drain succeeds.
 - **M9.2 — Target model.** Stable target/LUN identity, backing volume/object,
   capacity/allocation policy, initiator access and protected authentication
   secrets. Secrets are not returned by read APIs or exposed in diagnostics.
