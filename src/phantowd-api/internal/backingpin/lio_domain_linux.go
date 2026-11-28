@@ -106,7 +106,10 @@ func openLIOConfigDomain(ctx context.Context, managed bool) (_ *lioConfigDomain,
 		return nil, err
 	}
 	if managed {
-		if d.platform.checkMount() != nil || checkLIOConfigRoster(d.target, []string{"version", "dbroot", "core"}) != nil ||
+		if d.platform.checkMount() != nil {
+			return nil, &lioConstructionReview{lifetime: d, cause: ErrReview}
+		}
+		if checkLIOConfigRoster(d.target, []string{"version", "dbroot", "core"}) != nil ||
 			checkLIOConfigRoster(d.coreParent, []string{"alua"}) != nil || ctx.Err() != nil {
 			return nil, ErrReview
 		}
@@ -129,8 +132,14 @@ func openLIOConfigDomain(ctx context.Context, managed bool) (_ *lioConfigDomain,
 	if err != nil {
 		return nil, err
 	}
-	if ctx.Err() != nil || d.check(nil) != nil {
+	if d.check(nil) != nil {
+		if managed {
+			return nil, &lioConstructionReview{lifetime: d, cause: ErrReview}
+		}
 		return nil, ErrReview
+	}
+	if ctx.Err() != nil {
+		return nil, ErrUnavailable
 	}
 	return d, nil
 }
@@ -158,6 +167,9 @@ func openLIOConfigDirectory(parent *os.File, name string) (*os.File, lioAuthIden
 }
 
 func (d *lioConfigDomain) check(backend *lioBackend) error {
+	if d.platform != nil && d.platform.checkMount() != nil {
+		return ErrReview
+	}
 	for i, path := range lioThreadNamespaces {
 		var held, current unix.Stat_t
 		if unix.Fstat(int(d.namespaces[i].Fd()), &held) != nil || unix.Stat(path, &current) != nil ||
