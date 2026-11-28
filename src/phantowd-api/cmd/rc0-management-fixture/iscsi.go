@@ -78,15 +78,6 @@ func iscsiServer(ctx context.Context, credentials []byte) error {
 	if err := prepareNetworkStorageApproval("iscsi", nic.Index); err != nil {
 		return err
 	}
-	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.ParseIP(rc0NFSServer), Port: 16511})
-	if err != nil {
-		return err
-	}
-	defer listener.Close()
-	deadline, _ := ctx.Deadline()
-	if err := listener.SetDeadline(deadline); err != nil {
-		return err
-	}
 	if err := publishInitGrant(ctx, proof, func(plan *bootPlan) {
 		plan.PolicySHA256 = fmt.Sprintf("%x", sha256.Sum256([]byte(confirmed)))
 	}); err != nil {
@@ -96,6 +87,16 @@ func iscsiServer(ctx context.Context, credentials []byte) error {
 		return fmt.Errorf("ordinary iSCSI startup: %w", err)
 	}
 	if err := errors.Join(checkBootStorage(true), checkBootRoleLock(chapRole, true)); err != nil {
+		return err
+	}
+	// The peer's first control connection means the target is already ready.
+	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.ParseIP(rc0NFSServer), Port: 16511})
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
+	deadline, _ := ctx.Deadline()
+	if err := listener.SetDeadline(deadline); err != nil {
 		return err
 	}
 	peer, err := acceptNFSTestPeer(listener, rc0NFSAllowed, deadline)
