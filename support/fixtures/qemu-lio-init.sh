@@ -15,6 +15,9 @@ phase=idle-profile
 idle_mode=$(awk '{ for (i=1; i<=NF; i++) if ($i ~ /^phantowd.lio_idle=/) { count++; value=$i } } END { if (count != 1) exit 1; print value }' /proc/cmdline)
 case "$idle_mode" in phantowd.lio_idle=off|phantowd.lio_idle=guarded) ;; *) exit 1 ;; esac
 phase='devtmpfs'
+if ! grep -q ' /dev devtmpfs ' /proc/mounts; then
+    mount -t devtmpfs devtmpfs /dev
+fi
 grep -q ' /dev devtmpfs ' /proc/mounts
 phase='root-readonly'
 awk '$2 == "/" && $4 ~ /(^|,)ro(,|$)/ { found = 1 } END { exit !found }' /proc/mounts
