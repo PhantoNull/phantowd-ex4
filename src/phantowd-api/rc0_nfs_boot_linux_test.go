@@ -50,15 +50,15 @@ func TestRC0BootStopCanRetrySambaDrain(t *testing.T) {
 		}
 		return nil
 	}
-	if control.accept(rc0StopRequest) || !errors.Is(control.drainSamba(ctx), errRC0Review) || calls != 0 {
+	if control.accept(rc0StopRequest) || !errors.Is(control.drainServices(ctx), errRC0Review) || calls != 0 {
 		t.Fatal("authorized Samba drain before startup")
 	}
 	control.ready.Store(true)
-	if !control.accept(rc0StopRequest) || !errors.Is(control.drainSamba(ctx), pending) ||
+	if !control.accept(rc0StopRequest) || !errors.Is(control.drainServices(ctx), pending) ||
 		!errors.Is(control.authorizeSamba(ctx), errRC0Review) {
 		t.Fatal("failed drain retained shutdown authorization")
 	}
-	if !control.accept(rc0StopRequest) || control.drainSamba(ctx) != nil ||
+	if !control.accept(rc0StopRequest) || control.drainServices(ctx) != nil ||
 		control.accept(rc0StopRequest) || calls != 2 {
 		t.Fatal("successful drain did not keep exclusive shutdown authorization")
 	}

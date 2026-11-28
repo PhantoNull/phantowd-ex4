@@ -3,14 +3,18 @@
 # SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
 set -eu
 
-[ "$#" -eq 3 ] || { [ "$#" -eq 4 ] && { [ "$4" = smb-legacy ] || [ "$4" = smb-loss ]; }; } || {
-    echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [smb-legacy|smb-loss]' >&2
+[ "$#" -eq 3 ] || { [ "$#" -eq 4 ] && { [ "$4" = smb-legacy ] || [ "$4" = smb-loss ] || [ "$4" = iscsi ]; }; } || {
+    echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [smb-legacy|smb-loss|iscsi]' >&2
     exit 2
 }
 images=$1
 host_go=$2
 log_prefix=$3
 mode=${4:-all}
+initiator=${PHANTOWD_RC0_ISCSI_CLIENT:-}
+if [ "$mode" = iscsi ] || [ -n "$initiator" ]; then
+    [ -f "$initiator" ] && [ ! -L "$initiator" ] || exit 1
+fi
 qemu=${QEMU_SYSTEM_ARM:-qemu-system-arm}
 support=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 for name in rootfs.ext2 zImage versatile-pb.dtb; do
@@ -58,10 +62,17 @@ case " $(cat /proc/cmdline) " in
     *' phantowd.state=smb-legacy-client '*) phase=smb-legacy-client ;;
     *' phantowd.state=smb-loss-server '*) phase=smb-loss-server ;;
     *' phantowd.state=smb-loss-client '*) phase=smb-loss-client ;;
+    *' phantowd.state=iscsi-server '*) phase=iscsi-server ;;
+    *' phantowd.state=iscsi-client '*) phase=iscsi-client ;;
     *) exit 1 ;;
 esac
 mount -t tmpfs -o mode=0755,size=64m tmpfs /run
 ifconfig lo 127.0.0.1 up
+if [ "$phase" = iscsi-client ]; then
+    mkdir /run/phantowd-lio
+    ifconfig eth0 192.0.2.2 netmask 255.255.255.0 up
+    ip addr add 192.0.2.3/24 dev eth0
+fi
 case "$phase" in
     *-client)
         /rc0-fixture/runner "$phase" || echo PHANTOWD_RC0_SUPERVISOR_FAILED
@@ -139,6 +150,10 @@ install_fixture() {
 install_fixture runner 0100755
 install_fixture init 0100755
 install_fixture password 0100600
+if [ -n "$initiator" ]; then
+    cp -- "$initiator" "$scratch/initiator"
+    install_fixture initiator 0100700
+fi
 chmod a-w "$image"
 
 run_pair() {
@@ -148,7 +163,11 @@ run_pair() {
     truncate -s 32M "$state"
     mkfs.ext4 -F -q "$state"
     truncate -s 16M "$data"
-    mkfs.ext2 -F -q -U 11111111-2222-3333-4444-555555555555 "$data"
+    if [ "$protocol" = iscsi ]; then
+        mkfs.ext4 -F -q -U 11111111-2222-3333-4444-555555555555 "$data"
+    else
+        mkfs.ext2 -F -q -U 11111111-2222-3333-4444-555555555555 "$data"
+    fi
     (umask 022; : > "$log_prefix.$protocol-server.log"; : > "$log_prefix.$protocol-client.log")
     python3 -B "$support/qemu-rc0-pair.py" "$qemu" "$images" "$image" "$state" "$data" "$log_prefix" "$protocol"
 }
@@ -243,4 +262,7 @@ echo 'PHANTOWD_RC0_TLS_PERSISTENCE initial=verified replacement=verified'
 run_pair nfs
 run_pair smb
 run_pair smb-loss
+if [ -n "$initiator" ]; then
+    run_pair iscsi
+fi
 sha256sum -c "$scratch/base.sha256"

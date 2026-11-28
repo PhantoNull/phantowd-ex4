@@ -48,28 +48,34 @@ func fixtureCHAPValues(seed []byte) (incoming, outgoing string) {
 	return fmt.Sprintf("%x", in), fmt.Sprintf("%x", out)
 }
 
+func runFixtureCHAPProvision(ctx context.Context, confirmation string, contents []byte, private ...string) (result error) {
+	defer clear(contents)
+	cmd := exec.CommandContext(ctx, api, "--provision-rc0-iscsi-credentials", "--nas-installation-id", install)
+	cmd.Stdin = bytes.NewReader(contents)
+	for _, path := range []string{root, confirmation} {
+		file, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer func() { result = errors.Join(result, file.Close()) }()
+		cmd.ExtraFiles = append(cmd.ExtraFiles, file)
+	}
+	out, err := cmd.CombinedOutput()
+	for _, value := range private {
+		if bytes.Contains(out, []byte(value)) {
+			return errors.New("credential provisioning emitted private material")
+		}
+	}
+	return err
+}
+
 func provisionFixtureISCSICredentials(ctx context.Context, seed []byte) error {
 	incoming, outgoing := fixtureCHAPValues(seed)
 	input := func(otherRef, otherValue string) []byte {
 		return fmt.Appendf(nil, `{"format":"phantowd-chap-credentials","schema_version":1,"revision":1,"entries":[{"ref":"incoming","secret":%q},{"ref":%q,"secret":%q}]}`, incoming, otherRef, otherValue)
 	}
-	provision := func(confirmation string, contents []byte) (result error) {
-		defer clear(contents)
-		cmd := exec.CommandContext(ctx, api, "--provision-rc0-iscsi-credentials", "--nas-installation-id", install)
-		cmd.Stdin = bytes.NewReader(contents)
-		for _, path := range []string{root, confirmation} {
-			file, err := os.Open(path)
-			if err != nil {
-				return err
-			}
-			defer func() { result = errors.Join(result, file.Close()) }()
-			cmd.ExtraFiles = append(cmd.ExtraFiles, file)
-		}
-		out, err := cmd.CombinedOutput()
-		if bytes.Contains(out, []byte(incoming)) || bytes.Contains(out, []byte(outgoing)) {
-			return errors.New("credential provisioning emitted private material")
-		}
-		return err
+	provision := func(confirmation string, contents []byte) error {
+		return runFixtureCHAPProvision(ctx, confirmation, contents, incoming, outgoing)
 	}
 	refused := func(confirmation string, contents []byte) bool {
 		var exit *exec.ExitError

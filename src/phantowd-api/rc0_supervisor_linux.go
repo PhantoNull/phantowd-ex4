@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/identityowner"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/backingpin"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicy"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicyrpc"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicystore"
@@ -168,12 +169,13 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 	cmd.Stderr = os.Stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uid, Gid: gid, Groups: []uint32{}}, Pdeathsig: syscall.SIGKILL}
 	ready := started
-	if approval != nil && (approval.NFS != nil || approval.SMB != nil) {
+	if approval != nil && (approval.NFS != nil || approval.SMB != nil || approval.ISCSI != nil) {
 		if started == nil || control == nil {
 			return errRC0Review
 		}
 		var nfs *registeredNFS
 		var smb *registeredSamba
+		var iscsi *backingpin.NetworkTarget
 		ready = func() error {
 			var err error
 			if approval.SMB != nil {
@@ -194,11 +196,23 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 			if err != nil {
 				return err
 			}
+			iscsi, err = startRC0ISCSI(ctx, approval.ISCSI, owner, chap, stateRoot, storage)
+			if err != nil {
+				return err
+			}
+			if iscsi != nil {
+				control.stopISCSI = iscsi.Stop
+			}
 			return started()
 		}
 		// The policy worker has joined before teardown. Close the NFS
 		// lifetime before touching its original storage and identity claims.
 		defer func() {
+			if iscsi != nil {
+				finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				defer cancel()
+				result = errors.Join(result, iscsi.Finish(finish))
+			}
 			if nfs != nil {
 				result = errors.Join(result, nfs.Close(context.WithoutCancel(ctx)))
 			}

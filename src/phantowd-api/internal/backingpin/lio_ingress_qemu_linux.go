@@ -192,7 +192,7 @@ func qemuLIONetworkExchange(ctx context.Context, owner *writableOwner) error {
 	return ErrReview
 }
 
-func qemuLIONetworkClient() error {
+func RunQEMULIONetworkPeer(initiator string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 75*time.Second)
 	defer cancel()
 	var control net.Conn
@@ -213,7 +213,7 @@ func qemuLIONetworkClient() error {
 	if control.SetDeadline(deadline) != nil || !qemuLIOConnectionDropped(ctx, "192.0.2.3") {
 		return ErrReview
 	}
-	cmd := exec.CommandContext(ctx, "/usr/libexec/phantowd-iscsi-fixture-client", "network-owned-hold")
+	cmd := exec.CommandContext(ctx, initiator, "network-owned-hold")
 	cmd.Env, cmd.Dir = []string{"PATH=/usr/bin:/bin"}, "/run/phantowd-lio"
 	in, err := cmd.StdinPipe()
 	if err != nil {

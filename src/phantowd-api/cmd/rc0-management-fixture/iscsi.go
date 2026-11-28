@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
+
+//go:build linux && qemu
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/netip"
+	"os"
+	"os/exec"
+	"strings"
+	"time"
+
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/backingpin"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/processowner"
+	"golang.org/x/sys/unix"
+)
+
+const iscsiFixtureLUNs = `"backings":[
+	{"id":"first","volume_id":"boot-data","relative_path":"iscsi/first","capacity_bytes":4096,"block_size":512,"allocation":"preallocated"},
+	{"id":"second","volume_id":"boot-data","relative_path":"iscsi/second","capacity_bytes":8192,"block_size":4096,"allocation":"preallocated"}
+], "targets":[{
+	"id":"fixture-target","name":"iqn.2026-10.invalid.phantowd:lio-fixture","state":"enabled",
+	"luns":[{"id":"first-lun","number":0,"backing_id":"first","access":"rw"},
+		{"id":"second-lun","number":7,"backing_id":"second","access":"rw"}],
+	"initiators":[{"name":"iqn.2026-10.invalid.phantowd:client",
+		"authentication":{"mode":"chap","initiator_user":"fixture","initiator_secret_ref":"incoming"},
+		"grants":[{"lun_id":"first-lun","access":"rw"},{"lun_id":"second-lun","access":"rw"}]}]
+}]`
+
+func iscsiClient() error {
+	return backingpin.RunQEMULIONetworkPeer("/rc0-fixture/initiator")
+}
+
+func iscsiServer(ctx context.Context, credentials []byte) error {
+	nic, err := nfsInterface("52:54:00:12:34:01")
+	if err != nil {
+		return err
+	}
+	if err := setNFSIPv4(ctx, nic, rc0NFSServer); err != nil {
+		return err
+	}
+	volumes := fmt.Sprintf(`"volumes":[{"id":"boot-data","filesystem_uuid":%q}]`, storageUUID)
+	confirmed := strings.NewReplacer(`"volumes":[]`, volumes, `"backings":[],"targets":[]`, iscsiFixtureLUNs).Replace(policy)
+	if err := seed(ctx, credentials, confirmed, false); err != nil {
+		return fmt.Errorf("iSCSI state preparation: %w", err)
+	}
+	if err := os.WriteFile(proof, []byte(confirmed), 0600); err != nil {
+		return err
+	}
+	// This value belongs to the repository's disposable libiscsi peer.
+	const secret = "synthetic-chap-only-2026"
+	input := fmt.Appendf(nil, `{"format":"phantowd-chap-credentials","schema_version":1,"revision":1,"entries":[{"ref":"incoming","secret":%q}]}`, secret)
+	if err := runFixtureCHAPProvision(ctx, proof, input, secret); err != nil {
+		return fmt.Errorf("iSCSI fixture credentials: %w", err)
+	}
+	backing := storageSource + "/iscsi"
+	if err := os.Mkdir(backing, 0700); err != nil {
+		return err
+	}
+	for i, name := range []string{"first", "second"} {
+		file, err := os.OpenFile(backing+"/"+name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
+		if err != nil {
+			return err
+		}
+		allocate := unix.Fallocate(int(file.Fd()), 0, 0, int64(4096*(i+1)))
+		if err := errors.Join(allocate, file.Sync(), file.Close()); err != nil {
+			return err
+		}
+	}
+	if err := prepareNetworkStorageApproval("iscsi", nic.Index); err != nil {
+		return err
+	}
+	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.ParseIP(rc0NFSServer), Port: 16511})
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
+	deadline, _ := ctx.Deadline()
+	if err := listener.SetDeadline(deadline); err != nil {
+		return err
+	}
+	if err := publishInitGrant(ctx, proof, func(plan *bootPlan) {
+		plan.PolicySHA256 = fmt.Sprintf("%x", sha256.Sum256([]byte(confirmed)))
+	}); err != nil {
+		return fmt.Errorf("publish iSCSI boot grant: %w", err)
+	}
+	if err := runInitHook(ctx, "start"); err != nil {
+		return fmt.Errorf("ordinary iSCSI startup: %w", err)
+	}
+	if err := errors.Join(checkBootStorage(true), checkBootRoleLock(chapRole, true)); err != nil {
+		return err
+	}
+	peer, err := acceptNFSTestPeer(listener, rc0NFSAllowed, deadline)
+	if err != nil {
+		return err
+	}
+	defer peer.Close()
+	if err := readISCSISignal(peer, 'A'); err != nil {
+		return err
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		if err := readFixtureStopReply(ctx, 'B'); err != nil {
+			return err
+		}
+	}
+	if _, err := observeHTTPS(ctx, credentials); err != nil {
+		return fmt.Errorf("HTTPS during iSCSI drain: %w", err)
+	}
+	if _, err := peer.Write([]byte{'F'}); err != nil {
+		return err
+	}
+	if err := readISCSISignal(peer, 'D'); err != nil {
+		return err
+	}
+	for i, name := range []string{"first", "second"} {
+		block := []int{512, 4096}[i]
+		body, err := os.ReadFile(backing + "/" + name)
+		if err != nil || len(body) != 4096*(i+1) || !bytes.Equal(body[block:2*block], bytes.Repeat([]byte{[]byte{'Z', 'W'}[i]}, block)) {
+			return errors.New("iSCSI writes did not reach the original backing files")
+		}
+	}
+	if err := runInitHook(ctx, "stop"); err != nil {
+		return fmt.Errorf("ordinary iSCSI stop after logout: %w", err)
+	}
+	if err := errors.Join(checkBootStorage(false), checkBootRoleLock(chapRole, false), checkISCSIRelease(ctx)); err != nil {
+		return err
+	}
+	if err := withdrawInitGrant(ctx); err != nil {
+		return err
+	}
+	fmt.Println("PHANTOWD_RC0_ISCSI_SERVER boot=init storage=approved chap=retained busy_stop=refused https=preserved write=verified release=verified")
+	return nil
+}
+
+func readISCSISignal(conn net.Conn, expected byte) error {
+	var signal [1]byte
+	_, err := io.ReadFull(conn, signal[:])
+	if err != nil || signal[0] != expected {
+		return errors.Join(errors.New("iSCSI peer signal differed"), err)
+	}
+	return nil
+}
+
+func checkISCSIRelease(ctx context.Context) error {
+	var fs unix.Statfs_t
+	if unix.Statfs("/sys/kernel/config", &fs) != nil || fs.Type != unix.SYSFS_MAGIC {
+		return errors.New("iSCSI platform did not restore its sysfs point")
+	}
+	ino, idle, err := processowner.ObserveISCSITransport(ctx, netip.MustParseAddr(rc0NFSServer))
+	if err != nil || ino != 0 || !idle {
+		return errors.New("iSCSI transport did not disappear")
+	}
+	tables, err := exec.CommandContext(ctx, "/usr/sbin/nft", "-j", "list", "tables").Output()
+	if err != nil || bytes.Contains(tables, []byte("phantowd_iscsi")) {
+		return errors.New("iSCSI ingress filter did not disappear")
+	}
+	return nil
+}

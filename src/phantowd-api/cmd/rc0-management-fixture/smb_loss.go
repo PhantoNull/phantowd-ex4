@@ -33,7 +33,7 @@ func smbLossServer(ctx context.Context, credentials []byte, peer net.Conn) error
 	if err := readNFSTestMessage(peer, "dropped\n"); err != nil {
 		return err
 	}
-	if err := readSMBStopReply(ctx, 'R'); err != nil {
+	if err := readFixtureStopReply(ctx, 'R'); err != nil {
 		return err
 	}
 	if _, err := observeHTTPS(ctx, credentials); err != nil {

@@ -89,24 +89,29 @@ func newSamba(ctx context.Context, domain func(context.Context) error, address n
 // NewISCSI pins a direct TCP/3260 ingress policy to an Ethernet interface and
 // requires a bounded allowlist of explicit IPv4 initiator addresses.
 func NewISCSI(ctx context.Context, domain func(context.Context) error, address netip.Addr, index int, sources []netip.Addr, code *os.File) (*Ingress, error) {
-	if len(sources) == 0 || len(sources) > maxISCSISources {
+	if !ValidISCSISources(address, sources) {
 		return nil, ErrState
 	}
 	sources = slices.Clone(sources)
-	for _, source := range sources {
-		if !source.Is4() || !source.IsGlobalUnicast() || source == address {
-			return nil, ErrState
-		}
-	}
 	slices.SortFunc(sources, netip.Addr.Compare)
-	if len(slices.Compact(sources)) != len(sources) {
-		return nil, ErrState
-	}
 	return newIngress(ctx, domain, address, index, code, ingressPolicy{
 		table: "phantowd_iscsi", port: 3260, sources: sources, review: ErrISCSIReviewRequired,
 	}, false)
 }
 
+func ValidISCSISources(address netip.Addr, sources []netip.Addr) bool {
+	if len(sources) == 0 || len(sources) > maxISCSISources {
+		return false
+	}
+	seen := make(map[netip.Addr]bool, len(sources))
+	for _, source := range sources {
+		if !source.Is4() || !source.IsGlobalUnicast() || source == address || seen[source] {
+			return false
+		}
+		seen[source] = true
+	}
+	return true
+}
 func newIngress(ctx context.Context, domain func(context.Context) error, address netip.Addr, index int, code *os.File, policy ingressPolicy, loopback bool) (*Ingress, error) {
 	if ctx == nil || domain == nil || !address.Is4() || !address.IsGlobalUnicast() || index <= 0 {
 		return nil, ErrState

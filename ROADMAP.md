@@ -3390,8 +3390,16 @@ support per tested combination; refuse untested combinations without mutation.
   iSCSI and FILEIO roles. Refuse an occupied anchor or foreign global
   target topology. The Ethernet pair requires those refusals, authenticated
   I/O through the owned roles, and restoration of the original sysfs
-  directory after verified teardown. The normal RC0 boot grant and
-  supervisor still need to call this lifetime.
+  directory after verified teardown.
+- **M9.1s — Opt-in RC0 startup and root stop.** The digest-bound storage
+  grant selects an enabled target, the CHAP revision, one IPv4 endpoint and
+  an explicit client allowlist. Normal init admits the original mounted
+  files, retains the confirmed policy and credential vault and starts the
+  guarded target before acknowledging readiness. The stop socket reports
+  busy until both TCP and the original ACL session views are clear. It
+  preserves management and established I/O during the drain and releases
+  the platform and storage after verified stop. A separate paired ARMv5
+  fixture exercises the installed launcher. Board qualification remains open.
 - **M9.2 — Target model.** Stable target/LUN identity, backing volume/object,
   capacity/allocation policy, initiator access and protected authentication
   secrets. Secrets are not returned by read APIs or exposed in diagnostics.

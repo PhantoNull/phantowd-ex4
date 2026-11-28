@@ -69,7 +69,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	if strings.HasPrefix(os.Args[1], "nfs-") || strings.HasPrefix(os.Args[1], "smb-") {
+	if strings.HasPrefix(os.Args[1], "nfs-") || strings.HasPrefix(os.Args[1], "smb-") || strings.HasPrefix(os.Args[1], "iscsi-") {
 		return
 	}
 	fmt.Printf("PHANTOWD_RC0_SUPERVISOR_READY phase=%s https_login=true tls=local_provisioned policy=confirmed same_file=refused wrong_bytes=refused synthetic_state=true clean_stop=true\n", os.Args[1])
@@ -87,7 +87,7 @@ func check() error {
 	if phase == "seed" {
 		budget = 60 * time.Second
 	}
-	if strings.HasPrefix(phase, "smb-") {
+	if strings.HasPrefix(phase, "smb-") || strings.HasPrefix(phase, "iscsi-") {
 		budget = 180 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), budget)
@@ -97,7 +97,9 @@ func check() error {
 		return smbClient(ctx, phase == "smb-loss-client")
 	case "nfs-client":
 		return nfsClient(ctx)
-	case "seed", "verify", "rotated", "nfs-server", "smb-server", "smb-legacy-server", "smb-loss-server":
+	case "iscsi-client":
+		return iscsiClient()
+	case "seed", "verify", "rotated", "nfs-server", "smb-server", "smb-legacy-server", "smb-loss-server", "iscsi-server":
 	default:
 		return errors.New("unknown guest phase")
 	}
@@ -111,6 +113,9 @@ func check() error {
 	}
 	if phase == "nfs-server" {
 		return nfsServer(ctx, credentials)
+	}
+	if phase == "iscsi-server" {
+		return iscsiServer(ctx, credentials)
 	}
 	if strings.HasPrefix(phase, "smb-") {
 		return smbServer(ctx, credentials, bytes.TrimSpace(secret), phase)
@@ -353,7 +358,10 @@ func prepareNetworkStorageApproval(protocol string, ingressIndex int) error {
 	wwn := sha256.Sum256([]byte("phantowd-vpd-observation-v1\x00wwn\x00naa.500f000000000003"))
 	data := fmt.Appendf(nil, `{"format":"phantowd-rc0-storage-v1","registry_revision":1,"volumes":[{"id":"boot-data","filesystem_uuid":%q,"mount_id":%d,"root_inode":%d,"device_major":%d,"device_minor":%d,"read_only":false,"disks":[{"wwn_sha256":"%x"}],"arrays":[]}]`,
 		storageUUID, observed.Mnt_id, observed.Ino, observed.Dev_major, observed.Dev_minor, wwn)
-	if ingressIndex > 0 {
+	if protocol == "iscsi" && ingressIndex > 0 {
+		data = fmt.Appendf(data, `,"iscsi":{"address":%q,"ingress_index":%d,"target_id":%q,"credential_revision":1,"initiator_addresses":[%q]}`,
+			rc0NFSServer, ingressIndex, fixtureTarget, rc0NFSAllowed)
+	} else if ingressIndex > 0 {
 		data = fmt.Appendf(data, `,%q:{"address":%q,"ingress_index":%d}`, protocol, rc0NFSServer, ingressIndex)
 	}
 	return os.WriteFile(storageProof, append(data, '}'), 0600)

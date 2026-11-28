@@ -120,7 +120,10 @@ func (b *lioBackend) drainTarget(ctx context.Context) error {
 	if err := b.ingress.beginDrain(ctx); err != nil {
 		return err
 	}
-	return b.ingress.expectTransport(ctx, b.ingress.listener, true)
+	if err := b.ingress.expectTransport(ctx, b.ingress.listener, true); err != nil {
+		return err
+	}
+	return b.checkIdleSessions(ctx)
 }
 
 func (i *lioIngress) expectTransport(ctx context.Context, listener uint64, requireIdle bool) error {

@@ -35,6 +35,7 @@ type rc0StorageApproval struct {
 	Volumes          []rc0VolumeApproval `json:"volumes"`
 	NFS              *rc0NFSApproval     `json:"nfs,omitempty"`
 	SMB              *rc0ServiceEndpoint `json:"smb,omitempty"`
+	ISCSI            *rc0ISCSIApproval   `json:"iscsi,omitempty"`
 }
 
 type rc0VolumeApproval struct {
@@ -65,6 +66,7 @@ var rc0StorageApprovalKeys = map[string]bool{
 	"device_major": true, "device_minor": true, "read_only": true, "disks": true,
 	"serial_sha256": true, "wwn_sha256": true, "arrays": true, "uuid": true, "level": true,
 	"nfs": true, "smb": true, "address": true, "ingress_index": true,
+	"iscsi": true, "target_id": true, "credential_revision": true, "initiator_addresses": true,
 }
 
 func decodeRC0StorageApproval(data []byte, expected string) (rc0StorageApproval, error) {
@@ -74,7 +76,8 @@ func decodeRC0StorageApproval(data []byte, expected string) (rc0StorageApproval,
 		configjson.Decode(bytes.NewReader(data), &approval, rc0StorageApprovalLimit, 5, rc0StorageApprovalKeys) != nil ||
 		approval.Format != rc0StorageApprovalFormat || approval.Volumes == nil || len(approval.Volumes) > shareconfig.MaxVolumes ||
 		approval.NFS != nil && (len(approval.Volumes) == 0 || !approval.NFS.valid()) ||
-		approval.SMB != nil && (len(approval.Volumes) == 0 || !approval.SMB.valid()) {
+		approval.SMB != nil && (len(approval.Volumes) == 0 || !approval.SMB.valid()) ||
+		approval.ISCSI != nil && (len(approval.Volumes) == 0 || !approval.ISCSI.valid()) {
 		return rc0StorageApproval{}, errRC0Review
 	}
 	claims := volumeregistry.Document{Format: volumeregistry.Format, SchemaVersion: volumeregistry.SchemaVersion,

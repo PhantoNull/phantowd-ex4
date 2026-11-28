@@ -173,7 +173,7 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 	if phase == "smb-loss-server" {
 		return smbLossServer(ctx, credentials, peer)
 	}
-	if err := readSMBStopReply(ctx, 'B'); err != nil {
+	if err := readFixtureStopReply(ctx, 'B'); err != nil {
 		return err
 	}
 	if _, err := observeHTTPS(ctx, credentials); err != nil {
@@ -186,7 +186,7 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 		return err
 	}
 	if phase == "smb-legacy-server" {
-		if err := readSMBStopReply(ctx, 'B'); err != nil {
+		if err := readFixtureStopReply(ctx, 'B'); err != nil {
 			return err
 		}
 		if _, err := observeHTTPS(ctx, credentials); err != nil {
@@ -213,7 +213,7 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 	return err
 }
 
-func readSMBStopReply(ctx context.Context, expected byte) error {
+func readFixtureStopReply(ctx context.Context, expected byte) error {
 	dialer := net.Dialer{}
 	conn, err := dialer.DialContext(ctx, "unix", control+"/stop")
 	if err != nil {
@@ -232,7 +232,7 @@ func readSMBStopReply(ctx context.Context, expected byte) error {
 		return err
 	}
 	if reply[0] != expected {
-		return fmt.Errorf("SMB stop returned %q, expected %q", reply[0], expected)
+		return fmt.Errorf("service stop returned %q, expected %q", reply[0], expected)
 	}
 	return nil
 }

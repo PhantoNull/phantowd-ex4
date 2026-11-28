@@ -37,6 +37,13 @@ func TestRC0StorageApprovalRequiresExactMountAndBacking(t *testing.T) {
 		approval.SMB.Address.String() != "192.0.2.3" || approval.SMB.IngressIndex != 5 {
 		t.Fatalf("valid SMB endpoint rejected: %v", err)
 	}
+	const iscsi = `"iscsi":{"address":"192.0.2.4","ingress_index":6,"target_id":"archive","credential_revision":1,"initiator_addresses":["192.0.2.5"]}`
+	withISCSI := strings.TrimSuffix(withSMB, "}") + "," + iscsi + "}"
+	approval, err = decodeRC0StorageApproval([]byte(withISCSI), digest(withISCSI))
+	if err != nil || approval.ISCSI == nil || approval.ISCSI.Target != "archive" ||
+		approval.ISCSI.CredentialRevision != 1 || len(approval.ISCSI.Sources) != 1 {
+		t.Fatalf("valid iSCSI approval rejected: %v", err)
+	}
 	for _, changed := range []string{
 		strings.Replace(proof, `"id":"boot-data"`, `"id":"../other"`, 1),
 		strings.Replace(proof, `"id":"boot-data"`, `"id":"boot-data","source":"/elsewhere"`, 1),
@@ -52,6 +59,13 @@ func TestRC0StorageApprovalRequiresExactMountAndBacking(t *testing.T) {
 		strings.Replace(withSMB, "192.0.2.3", "224.0.0.1", 1),
 		strings.Replace(withSMB, `"ingress_index":5`, `"ingress_index":-1`, 1),
 		`{"format":"phantowd-rc0-storage-v1","registry_revision":3,"volumes":[],"smb":{"address":"192.0.2.3","ingress_index":5}}`,
+		strings.Replace(withISCSI, `"target_id":"archive"`, `"target_id":"../archive"`, 1),
+		strings.Replace(withISCSI, `"credential_revision":1`, `"credential_revision":0`, 1),
+		strings.Replace(withISCSI, `["192.0.2.5"]`, `["192.0.2.4"]`, 1),
+		strings.Replace(withISCSI, `["192.0.2.5"]`, `["192.0.2.5","192.0.2.5"]`, 1),
+		strings.Replace(withISCSI, `["192.0.2.5"]`, `["::ffff:192.0.2.5"]`, 1),
+		strings.Replace(withISCSI, `["192.0.2.5"]`, `[]`, 1),
+		`{"format":"phantowd-rc0-storage-v1","registry_revision":3,"volumes":[],` + iscsi + "}",
 	} {
 		if _, err := decodeRC0StorageApproval([]byte(changed), digest(changed)); err == nil {
 			t.Fatalf("accepted invalid approval: %s", changed)

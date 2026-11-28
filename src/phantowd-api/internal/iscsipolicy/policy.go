@@ -31,6 +31,9 @@ const (
 var ErrInvalid = errors.New("invalid desired iSCSI policy")
 
 type TargetID string
+
+func (id TargetID) Valid() bool { return identifier(string(id)) }
+
 type LUNID string
 type BackingID string
 type SecretRef string
@@ -171,7 +174,7 @@ func (p Policy) Validate(volumes shareconfig.Config) error {
 	targetIDs, names := map[TargetID]bool{}, map[string]bool{}
 	lunIDs, usedBackings, secrets := map[LUNID]bool{}, map[BackingID]bool{}, map[SecretRef]bool{}
 	for _, target := range p.Targets {
-		if !identifier(string(target.ID)) || targetIDs[target.ID] || !iqn(target.Name) || names[target.Name] ||
+		if !target.ID.Valid() || targetIDs[target.ID] || !iqn(target.Name) || names[target.Name] ||
 			(target.State != "disabled" && target.State != "enabled") || len(target.LUNs) == 0 || len(target.LUNs) > MaxLUNs ||
 			len(target.Initiators) == 0 || len(target.Initiators) > MaxInitiators {
 			return ErrInvalid

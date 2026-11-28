@@ -20,15 +20,15 @@ import (
 )
 
 const (
-	rc0BootGrantName         = "phantowd-boot"
-	rc0BootStagingName       = ".phantowd-boot.staging"
-	rc0BootControlDir        = "/run/phantowd-boot-control"
-	rc0BootControlSocket     = rc0BootControlDir + "/stop"
-	rc0BootStartTimeout      = 20 * time.Second
-	rc0BootSambaStartTimeout = 60 * time.Second
-	rc0BootStopTimeout       = 45 * time.Second
-	rc0StopRequest           = 'S'
-	rc0DrainedStopRequest    = 'D'
+	rc0BootGrantName               = "phantowd-boot"
+	rc0BootStagingName             = ".phantowd-boot.staging"
+	rc0BootControlDir              = "/run/phantowd-boot-control"
+	rc0BootControlSocket           = rc0BootControlDir + "/stop"
+	rc0BootStartTimeout            = 20 * time.Second
+	rc0BootFileServiceStartTimeout = 60 * time.Second
+	rc0BootStopTimeout             = 45 * time.Second
+	rc0StopRequest                 = 'S'
+	rc0DrainedStopRequest          = 'D'
 )
 
 func manageRC0BootService(ctx context.Context, action string) error {
@@ -126,8 +126,8 @@ func openRC0BootGrants() ([]*os.File, time.Duration, error) {
 		if err := errors.Join(err, decodeErr); err != nil {
 			return nil, 0, errors.Join(err, state.Close(), plan.Close(), policy.Close(), storage.Close())
 		}
-		if approval.SMB != nil {
-			wait = rc0BootSambaStartTimeout
+		if approval.SMB != nil || approval.ISCSI != nil {
+			wait = rc0BootFileServiceStartTimeout
 		}
 		grants = append(grants, storage)
 	}
@@ -247,7 +247,7 @@ func runRC0BootService(ctx context.Context) error {
 	// it admitted the API, preserve the already-reserved control directory
 	// unless an explicit stop completed successfully. A killed supervisor
 	// also leaves the directory behind.
-	if constructionreview.Contains(err) || (admitted || control.nfs.Load() || control.stopSamba != nil) && (err != nil || conn == nil) {
+	if constructionreview.Contains(err) || (admitted || control.nfs.Load() || control.stopSamba != nil || control.stopISCSI != nil) && (err != nil || conn == nil) {
 		return errors.Join(errRC0Review, err)
 	}
 	if err := errors.Join(err, os.Remove(rc0BootControlDir)); err != nil || conn == nil {
@@ -269,7 +269,7 @@ func receiveRC0Stop(ctx context.Context, listener *net.UnixListener, control *rc
 		}
 		if receiveRC0StopRequest(conn, control) {
 			drainCtx, done := context.WithTimeout(ctx, rc0BootStopTimeout-time.Second)
-			err := control.drainSamba(drainCtx)
+			err := control.drainServices(drainCtx)
 			done()
 			if err != nil {
 				if conn.SetWriteDeadline(time.Now().Add(time.Second)) == nil {

@@ -78,7 +78,7 @@ func RunQEMULIOTargetFixture() error {
 		return ErrUnavailable
 	}
 	if bytes.Contains(cmdline, []byte("phantowd.lio_network=client")) {
-		return qemuLIONetworkClient()
+		return RunQEMULIONetworkPeer("/usr/libexec/phantowd-iscsi-fixture-client")
 	}
 	if bytes.Contains(cmdline, []byte("phantowd.lio_network=server")) {
 		return qemuLIONetworkServer()

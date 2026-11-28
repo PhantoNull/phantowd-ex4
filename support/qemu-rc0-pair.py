@@ -56,6 +56,15 @@ PAIRS = {
         ),
         "client": ("PHANTOWD_RC0_SMB_LOSS_CLIENT read=verified write=verified new_connection=dropped",),
     },
+    "iscsi": {
+        "server": (
+            "PHANTOWD_RC0_ISCSI_SERVER boot=init storage=approved chap=retained "
+            "busy_stop=refused https=preserved write=verified release=verified",
+            "PHANTOWD_RC0_STATE_UNMOUNTED phase=iscsi-server",
+        ),
+        "client": ("PHANTOWD_LIO_NETWORK_CLIENT unlisted=dropped chap=verified "
+                   "new_fenced=dropped original_io=verified logout=verified",),
+    },
     "lio": {
         "server": (
             "PHANTOWD_LIO_PLATFORM_READY occupied=preserved foreign=preserved mounted=owned roles=released anchor=restored",

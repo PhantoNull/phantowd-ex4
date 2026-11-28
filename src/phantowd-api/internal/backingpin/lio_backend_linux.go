@@ -548,6 +548,31 @@ func (b *lioBackend) running(ctx context.Context) (bool, error) {
 	return true, nil
 }
 
+func (b *lioBackend) checkIdleSessions(ctx context.Context) error {
+	for index, acl := range b.auth {
+		if ctx.Err() != nil || index >= len(b.target.Initiators) {
+			return ErrReview
+		}
+		info, err := lioBackendLeaf(acl, "info", unix.O_RDONLY)
+		if err != nil {
+			return ErrReview
+		}
+		data, readErr := io.ReadAll(io.LimitReader(info, 4097))
+		closeErr := info.Close()
+		peer := b.target.Initiators[index].Name
+		idle := string(data) == "No active iSCSI Session for Initiator Endpoint: "+peer+"\n"
+		active := strings.HasPrefix(string(data), "InitiatorName: "+peer+"\n")
+		clear(data)
+		if readErr != nil || closeErr != nil || len(data) > 4096 || !idle && !active {
+			return ErrReview
+		}
+		if active {
+			return ErrBusy
+		}
+	}
+	return nil
+}
+
 func (b *lioBackend) stop(ctx context.Context) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -568,18 +593,8 @@ func (b *lioBackend) stop(ctx context.Context) error {
 				return ErrReview
 			}
 		}
-		for _, acl := range b.auth {
-			info, err := lioBackendLeaf(acl, "info", unix.O_RDONLY)
-			if err != nil {
-				return ErrReview
-			}
-			data, readErr := io.ReadAll(io.LimitReader(info, 4097))
-			closeErr := info.Close()
-			idle := readErr == nil && closeErr == nil && len(data) <= 4096 && strings.HasPrefix(string(data), "No active iSCSI Session")
-			clear(data)
-			if !idle {
-				return ErrReview
-			}
+		if b.checkIdleSessions(ctx) != nil {
+			return ErrReview
 		}
 	}
 	if ctx.Err() != nil || b.checkEntries() != nil {

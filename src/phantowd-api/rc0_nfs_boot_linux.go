@@ -30,6 +30,7 @@ type rc0BootStopAuthority struct {
 	nfs, ready, stopping atomic.Bool
 	// Assigned before ready is published and retained for the boot lifetime.
 	stopSamba func(context.Context) error
+	stopISCSI func(context.Context) error
 }
 
 func (a *rc0BootStopAuthority) authorizeSamba(ctx context.Context) error {
@@ -39,20 +40,21 @@ func (a *rc0BootStopAuthority) authorizeSamba(ctx context.Context) error {
 	return ctx.Err()
 }
 
-// Try the locally verifiable Samba drain before cancelling management.
+// Try the locally verifiable service drains before cancelling management.
 // A later authenticated request can continue draining the fenced service.
-func (a *rc0BootStopAuthority) drainSamba(ctx context.Context) error {
+func (a *rc0BootStopAuthority) drainServices(ctx context.Context) error {
 	if !a.stopping.Load() {
 		return errRC0Review
 	}
-	if a.stopSamba == nil {
-		return nil
+	for _, stop := range []func(context.Context) error{a.stopISCSI, a.stopSamba} {
+		if stop != nil {
+			if err := stop(ctx); err != nil {
+				a.stopping.Store(false)
+				return err
+			}
+		}
 	}
-	err := a.stopSamba(ctx)
-	if err != nil {
-		a.stopping.Store(false)
-	}
-	return err
+	return nil
 }
 
 func (a *rc0BootStopAuthority) accept(request byte) bool {
