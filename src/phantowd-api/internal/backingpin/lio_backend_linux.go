@@ -163,6 +163,7 @@ func (b *lioBackend) checkRoots() error {
 func lioBackendLeaf(directory *os.File, name string, flags int) (*os.File, error) {
 	switch name {
 	case "control", "enable", "disable_if_idle", "attrib/block_size", "attrib/emulate_fua_write", "attrib/emulate_write_cache",
+		"attrib/emulate_tpu", "attrib/emulate_tpws",
 		"attrib/authentication", "attrib/generate_node_acls", "attrib/prod_mode_write_protect", "param/AuthMethod", "write_protect", "info":
 	default:
 		return nil, ErrInvalid
