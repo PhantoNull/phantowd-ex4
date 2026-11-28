@@ -9,9 +9,12 @@ on:
       - 'board/qemu/armv5/linux-md.fragment'
       - 'board/qemu/armv5/patches/samba4/**'
       - 'support/container/build-rc0-profile.sh'
+      - 'support/container/build-qemu-iscsi-client.sh'
       - 'support/container/qemu_lio_inputs.py'
       - 'support/fixtures/patches/linux-lio-idle-disable.patch'
       - 'support/fixtures/qemu-rc0-lio-dormant.sh'
+      - 'support/fixtures/iscsi-loopback-client.c'
+      - 'support/fixtures/lio-lun-set.h'
       - 'support/container/augment-cyclonedx.py'
       - 'support/compare-build-artifacts.sh'
       - 'support/qemu-rc0-*.sh'
@@ -63,6 +66,8 @@ on:
       - 'support/container/**'
       - 'support/fixtures/patches/linux-lio-idle-disable.patch'
       - 'support/fixtures/qemu-rc0-lio-dormant.sh'
+      - 'support/fixtures/iscsi-loopback-client.c'
+      - 'support/fixtures/lio-lun-set.h'
       - 'support/docker/**'
       - 'support/compare-build-artifacts.sh'
       - 'support/test-compare-build-artifacts.sh'
@@ -147,6 +152,8 @@ jobs:
             ${{ runner.temp }}/phantowd-rc0/rc0-management.smb-client.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.smb-loss-server.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.smb-loss-client.log
+            ${{ runner.temp }}/phantowd-rc0/rc0-management.iscsi-server.log
+            ${{ runner.temp }}/phantowd-rc0/rc0-management.iscsi-client.log
           if-no-files-found: ignore
           retention-days: 1
 

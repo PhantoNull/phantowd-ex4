@@ -31,7 +31,12 @@ sh "$external/support/container/apply-buildroot-samba-json-patch.sh" "$buildroot
 grep -Fx "GO_VERSION = $GO_VERSION" "$buildroot/package/go/go.mk" >/dev/null
 
 output=$(mktemp -d "$workspace/rc0-build.XXXXXX")
-trap 'rm -rf -- "$output"' EXIT
+iscsi_tmp=
+cleanup() {
+    if [ -n "$iscsi_tmp" ]; then rm -rf -- "$iscsi_tmp"; fi
+    rm -rf -- "$output"
+}
+trap cleanup EXIT
 trap 'exit 1' INT TERM
 jobs=$(python3 -B "$external/support/container/build_jobs.py")
 build() {
@@ -67,7 +72,16 @@ sh "$external/support/qemu-rc0-profile.sh" "$output/images" "$output/host/bin/go
     "$evidence/rc0-profile-serial.log"
 sh "$external/support/qemu-rc0-samba-child.sh" "$output/images" "$output/host/bin/go" \
     "$evidence/rc0-samba-child.log"
-sh "$external/support/qemu-rc0-management.sh" "$output/images" "$output/host/bin/go" \
+# Build the pinned test initiator outside the installed images.
+build host-autoconf host-automake host-libtool
+iscsi_tmp=$(mktemp -d /dev/shm/phantowd-rc0-initiator.XXXXXX)
+curl --fail --location --max-time 60 --proto '=https' --tlsv1.2 \
+    --output "$output/libiscsi-1.20.0.tar.gz" \
+    https://codeload.github.com/sahlberg/libiscsi/tar.gz/refs/tags/1.20.0
+sh "$external/support/container/build-qemu-iscsi-client.sh" "$external" \
+    "$output/libiscsi-1.20.0.tar.gz" "$output/host" "$iscsi_tmp"
+PHANTOWD_RC0_ISCSI_CLIENT="$iscsi_tmp/phantowd-iscsi-fixture-client" \
+    sh "$external/support/qemu-rc0-management.sh" "$output/images" "$output/host/bin/go" \
     "$evidence/rc0-management"
 
 if [ -n "$reports" ]; then
