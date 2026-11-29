@@ -146,6 +146,43 @@ func newManagedLinux(ctx context.Context, inputs *RetainedInputs, grants LinuxSe
 	return owner, nil
 }
 
+// CheckManagedStorage revalidates the registered roster of a live Linux
+// service. A failed check fences network access and retains the kernel and
+// export lifetime for review, without treating the clients as drained.
+func (o *Owner) CheckManagedStorage(ctx context.Context) error {
+	if err := o.acquire(ctx); err != nil {
+		return err
+	}
+	defer func() { <-o.gate }()
+	if o.state == ReviewRequired {
+		return ErrReviewRequired
+	}
+	backend, ok := o.backend.(*retainedRuntime)
+	if o.state != Running || !ok || backend.verifyStorage == nil {
+		return ErrState
+	}
+	managed, ok := backend.Runtime.(*managedLinux)
+	if !ok || managed.firewall == nil {
+		return ErrState
+	}
+	sample, cancel := context.WithTimeout(ctx, 5*time.Second)
+	failure := backend.verifyStorage(sample)
+	if failure == nil {
+		failure = sample.Err()
+	}
+	cancel()
+	if failure == nil {
+		return nil
+	}
+	if err := ctx.Err(); err != nil && !constructionreview.Contains(failure) {
+		return err
+	}
+	fence, cancelFence := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancelFence()
+	cause := errors.Join(failure, managed.firewall.quarantine(fence))
+	return errors.Join(o.review(cause), cause)
+}
+
 func (m *managedLinux) releaseUnstarted() error {
 	if m.rpc != nil {
 		if err := m.rpc.release(); err != nil {

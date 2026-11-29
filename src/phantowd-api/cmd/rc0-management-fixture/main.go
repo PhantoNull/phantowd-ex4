@@ -88,7 +88,7 @@ func check() error {
 	if phase == "seed" {
 		budget = 60 * time.Second
 	}
-	if strings.HasPrefix(phase, "smb-") || strings.HasPrefix(phase, "iscsi-") {
+	if strings.HasPrefix(phase, "smb-") || strings.HasPrefix(phase, "iscsi-") || strings.HasPrefix(phase, "nfs-storage-loss-") {
 		budget = 180 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), budget)
@@ -98,12 +98,12 @@ func check() error {
 		return smbClient(ctx, false)
 	case "smb-loss-client", "smb-storage-loss-client":
 		return smbClient(ctx, true)
-	case "nfs-client":
-		return nfsClient(ctx)
+	case "nfs-client", "nfs-storage-loss-client":
+		return nfsClient(ctx, phase == "nfs-storage-loss-client")
 	case "iscsi-client", "iscsi-loss-client":
 		return iscsiClient(phase == "iscsi-loss-client")
 	case "seed", "verify", "rotated", "nfs-server", "smb-server", "smb-legacy-server", "smb-loss-server",
-		"smb-storage-loss-server", "iscsi-server", "iscsi-loss-server":
+		"nfs-storage-loss-server", "smb-storage-loss-server", "iscsi-server", "iscsi-loss-server":
 	default:
 		return errors.New("unknown guest phase")
 	}
@@ -115,8 +115,8 @@ func check() error {
 	if err != nil {
 		return err
 	}
-	if phase == "nfs-server" {
-		return nfsServer(ctx, credentials)
+	if phase == "nfs-server" || phase == "nfs-storage-loss-server" {
+		return nfsServer(ctx, credentials, phase == "nfs-storage-loss-server")
 	}
 	if strings.HasPrefix(phase, "iscsi-") {
 		return iscsiServer(ctx, credentials, phase == "iscsi-loss-server")

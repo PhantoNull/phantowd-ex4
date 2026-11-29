@@ -1434,8 +1434,13 @@ are missing. **Depends on:** M1; M7 for hardware.
   the daemon in review while HTTPS and the backing data remain available to
   the supervisor. Returning the original source does not restart the service.
   The ARMv5 guest pair exercises a replaced source while the original bind and
-  an authenticated client remain live. NFS monitoring, per-volume isolation,
-  and hardware loss and recovery remain separate gates.
+  an authenticated client remain live. NFSv3 also rechecks the original
+  registered sources during service. On storage failure its firewall drops
+  the three RPC ports while retaining the original kernel and export lifetime
+  for review. The guest pair verifies a mounted client's failed lookup,
+  refusal of new TCP connections and drained stop, preserved writes, and
+  responsive HTTPS after the source returns. Per-volume isolation and
+  hardware loss and recovery remain open.
   The group lease is not a production volume monitor or a per-service routing
   mechanism: dependent services are not yet owned, selectively withdrawn, or
   recovered by volume identity. M3.5 remains incomplete until production

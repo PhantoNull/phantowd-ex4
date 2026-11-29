@@ -33,7 +33,7 @@ const (
 	rc0NFSReply     = "RC0 peer write\n"
 )
 
-func nfsServer(ctx context.Context, credentials []byte) error {
+func nfsServer(ctx context.Context, credentials []byte, storageLoss bool) error {
 	nic, err := nfsInterface("52:54:00:12:34:01")
 	if err != nil {
 		return err
@@ -104,6 +104,9 @@ func nfsServer(ctx context.Context, credentials []byte) error {
 	defer client.Close()
 	if err := readNFSTestMessage(client, "mounted\n"); err != nil {
 		return err
+	}
+	if storageLoss {
+		return nfsStorageLossServer(ctx, credentials, client, dir, uid, gid)
 	}
 	var exit *exec.ExitError
 	if err := runInitHook(ctx, "stop"); !errors.As(err, &exit) || ctx.Err() != nil {
@@ -182,7 +185,7 @@ func verifyNFSRelease(ctx context.Context) error {
 	return runtimeAbsent()
 }
 
-func nfsClient(ctx context.Context) error {
+func nfsClient(ctx context.Context, storageLoss bool) error {
 	nic, err := nfsInterface("52:54:00:12:34:02")
 	if err != nil {
 		return err
@@ -219,8 +222,11 @@ func nfsClient(ctx context.Context) error {
 	if err := os.Mkdir(rc0NFSClientDir, 0700); err != nil {
 		return err
 	}
-	if err := nfsCommand(ctx, "/bin/mount", "-t", "nfs", "-o",
-		"vers=3,proto=tcp,mountproto=tcp,nolock,soft,timeo=5,retrans=1",
+	options := "vers=3,proto=tcp,mountproto=tcp,nolock,soft,timeo=5,retrans=1"
+	if storageLoss {
+		options += ",lookupcache=none,actimeo=0"
+	}
+	if err := nfsCommand(ctx, "/bin/mount", "-t", "nfs", "-o", options,
 		rc0NFSServer+":"+storageTarget+"/"+rc0NFSExport, rc0NFSClientDir); err != nil {
 		return err
 	}
@@ -244,6 +250,9 @@ func nfsClient(ctx context.Context) error {
 	_, err = io.WriteString(file, rc0NFSReply)
 	if err := errors.Join(err, file.Sync(), file.Close()); err != nil {
 		return err
+	}
+	if storageLoss {
+		return nfsStorageLossClient(ctx, control)
 	}
 	if err := unix.Unmount(rc0NFSClientDir, 0); err != nil {
 		return err

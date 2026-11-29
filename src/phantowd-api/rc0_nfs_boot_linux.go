@@ -31,6 +31,7 @@ type rc0BootStopAuthority struct {
 	// Assigned before ready is published and retained for the boot lifetime.
 	stopSamba func(context.Context) error
 	stopISCSI func(context.Context) error
+	checkNFS  func(context.Context) error
 }
 
 func (a *rc0BootStopAuthority) authorizeSamba(ctx context.Context) error {
@@ -46,7 +47,7 @@ func (a *rc0BootStopAuthority) drainServices(ctx context.Context) error {
 	if !a.stopping.Load() {
 		return errRC0Review
 	}
-	for _, stop := range []func(context.Context) error{a.stopISCSI, a.stopSamba} {
+	for _, stop := range []func(context.Context) error{a.stopISCSI, a.stopSamba, a.checkNFS} {
 		if stop != nil {
 			if err := stop(ctx); err != nil {
 				a.stopping.Store(false)

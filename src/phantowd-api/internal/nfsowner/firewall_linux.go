@@ -7,11 +7,13 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -28,7 +30,7 @@ type nfsFirewall struct {
 	domain    func(context.Context) error
 	hardware  string
 	rules     nfsFirewallRules
-	handle    uint64
+	handles   []uint64
 	attempted bool
 	review    bool
 }
@@ -92,11 +94,11 @@ func (f *nfsFirewall) start(ctx context.Context) error {
 	if _, err := f.run(ctx, f.rules.install(), "-f", "-"); err != nil {
 		return f.requireReview(err)
 	}
-	handle, err := f.inspect(ctx)
+	handles, err := f.inspect(ctx, false)
 	if err != nil {
 		return f.requireReview(err)
 	}
-	f.handle = handle
+	f.handles = handles
 	return nil
 }
 
@@ -107,10 +109,36 @@ func (f *nfsFirewall) check(ctx context.Context) error {
 	if !f.attempted {
 		return f.requireAbsent(ctx)
 	}
-	handle, err := f.inspect(ctx)
-	if err != nil || handle != f.handle || handle == 0 {
+	handles, err := f.inspect(ctx, false)
+	if err != nil || !slices.Equal(handles, f.handles) {
 		return f.requireReview(err)
 	}
+	return nil
+}
+
+// Drop the original allow rules atomically. Keep the chain, terminal TCP/UDP
+// drops and controller claim intact for the lifetime in review.
+func (f *nfsFirewall) quarantine(ctx context.Context) error {
+	if !f.attempted || f.review {
+		return ErrReviewRequired
+	}
+	if err := f.check(ctx); err != nil {
+		return err
+	}
+	var request strings.Builder
+	drops := len(f.handles) - 2
+	for _, allow := range f.handles[2:drops] {
+		fmt.Fprintf(&request, "delete rule inet %s %s handle %d\n", nfsTable, nfsInput, allow)
+	}
+	if _, err := f.run(ctx, request.String(), "-f", "-"); err != nil {
+		return f.requireReview(err)
+	}
+	handles, err := f.inspect(ctx, true)
+	if err != nil || len(handles) != 4 || !slices.Equal(handles[:2], f.handles[:2]) ||
+		!slices.Equal(handles[2:], f.handles[drops:]) {
+		return f.requireReview(err)
+	}
+	f.review = true
 	return nil
 }
 
@@ -119,7 +147,7 @@ func (f *nfsFirewall) close(ctx context.Context) error {
 		return err
 	}
 	if f.attempted {
-		if _, err := f.run(ctx, "", "delete", "table", "inet", "handle", strconv.FormatUint(f.handle, 10)); err != nil {
+		if _, err := f.run(ctx, "", "delete", "table", "inet", "handle", strconv.FormatUint(f.handles[0], 10)); err != nil {
 			return f.requireReview(err)
 		}
 		if err := f.requireAbsent(ctx); err != nil {
@@ -154,16 +182,16 @@ func (f *nfsFirewall) requireReview(err error) error {
 	return errors.Join(ErrReviewRequired, err)
 }
 
-func (f *nfsFirewall) inspect(ctx context.Context) (uint64, error) {
+func (f *nfsFirewall) inspect(ctx context.Context, quarantined bool) ([]uint64, error) {
 	out, err := f.run(ctx, "", "-a", "-j", "-n", "list", "table", "inet", nfsTable)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	objects, err := nftguard.ParseObjects(out)
 	if err != nil {
-		return 0, ErrState
+		return nil, ErrState
 	}
-	return f.rules.snapshot(objects)
+	return f.rules.snapshot(objects, quarantined)
 }
 
 func (f *nfsFirewall) requireAbsent(ctx context.Context) error {
