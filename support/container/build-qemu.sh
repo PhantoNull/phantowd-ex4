@@ -35,7 +35,8 @@ buildroot_url="https://buildroot.org/downloads/$buildroot_archive"
 buildroot_signature="$buildroot_archive.sign"
 buildroot_source="$workspace_dir/buildroot-$BUILDROOT_VERSION"
 download_dir="$workspace_dir/dl"
-key_file="$workspace_dir/buildroot-release-key.asc"
+key_file="$external_dir/support/container/keys/buildroot-release.asc"
+source_fetch="$external_dir/support/container/fetch-firmware-source.sh"
 
 mkdir -p "$workspace_dir" "$download_dir/linux" "$download_dir/cyclonedx"
 
@@ -44,7 +45,8 @@ mkdir -p "$workspace_dir" "$download_dir/linux" "$download_dir/cyclonedx"
 sh "$external_dir/support/test-firmware-workflow-paths.sh"
 
 shellcheck -s sh "$external_dir/support/container/build-qemu.sh" \
-    "$external_dir/support/container/run-repro-phase.sh"
+    "$external_dir/support/container/run-repro-phase.sh" "$source_fetch"
+python3 -B "$external_dir/support/tests/test-firmware-source-fetch.py"
 python3 -B "$external_dir/support/tests/test-repro-phases.py"
 python3 -B -m flake8 "$external_dir/support/tests/test-repro-phases.py"
 
@@ -111,33 +113,9 @@ python3 -B -m flake8 "$external_dir/support/tests/test-perl-configure-date.py"
 sh "$external_dir/support/test-compare-build-artifacts.sh"
 python3 "$external_dir/support/test-volume-probe-build.py"
 
-download_verified() {
-    url="$1"
-    destination="$2"
-    expected_sha256="$3"
-
-    if [ ! -f "$destination" ]; then
-        temporary="$destination.part"
-        curl --fail --location --proto '=https' --tlsv1.2 \
-            --output "$temporary" "$url"
-        mv "$temporary" "$destination"
-    fi
-
-    printf '%s  %s\n' "$expected_sha256" "$destination" | sha256sum --check --status
-}
-
-download_verified \
-    "$BUILDROOT_SIGNING_KEY_URL" \
-    "$key_file" \
-    "$BUILDROOT_SIGNING_KEY_SHA256"
-
-if [ ! -f "$workspace_dir/$buildroot_signature" ]; then
-    curl --fail --location --proto '=https' --tlsv1.2 \
-        --output "$workspace_dir/$buildroot_signature.part" \
-        "$buildroot_url.sign"
-    mv "$workspace_dir/$buildroot_signature.part" \
-        "$workspace_dir/$buildroot_signature"
-fi
+[ -f "$key_file" ] && [ ! -L "$key_file" ]
+printf '%s  %s\n' "$BUILDROOT_SIGNING_KEY_SHA256" "$key_file" | sha256sum --check --status
+sh "$source_fetch" "$buildroot_url.sign" "$workspace_dir/$buildroot_signature"
 
 gnupg_dir="$(mktemp -d /tmp/phantowd-build-gnupg.XXXXXX)"
 trap 'rm -rf -- "$gnupg_dir"' EXIT
@@ -151,24 +129,19 @@ grep -F \
     "SHA256: $BUILDROOT_ARCHIVE_SHA256  $buildroot_archive" \
     "$workspace_dir/$buildroot_signature" >/dev/null
 
-download_verified \
+sh "$source_fetch" \
     "$buildroot_url" \
     "$workspace_dir/$buildroot_archive" \
     "$BUILDROOT_ARCHIVE_SHA256"
 
 linux_archive="linux-$LINUX_VERSION.tar.xz"
-download_verified \
+sh "$source_fetch" \
     "https://cdn.kernel.org/pub/linux/kernel/v6.x/$linux_archive" \
     "$download_dir/linux/$linux_archive" \
     "$LINUX_ARCHIVE_SHA256"
 
 linux_signature="$download_dir/linux/linux-$LINUX_VERSION.tar.sign"
-if [ ! -f "$linux_signature" ]; then
-    curl --fail --location --proto '=https' --tlsv1.2 \
-        --output "$linux_signature.part" \
-        "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$LINUX_VERSION.tar.sign"
-    mv "$linux_signature.part" "$linux_signature"
-fi
+sh "$source_fetch" "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$LINUX_VERSION.tar.sign" "$linux_signature"
 
 # Kernel.org signs the uncompressed tar stream. Pin and verify the stable
 # release signing key in addition to the compressed archive's SHA-256.
@@ -298,7 +271,7 @@ grep -Fx 'PERL_VERSION_MAJOR = 40' "$buildroot_source/package/perl/perl.mk" >/de
 grep -Fx 'PERL_VERSION = 5.$(PERL_VERSION_MAJOR).5' "$buildroot_source/package/perl/perl.mk" >/dev/null
 perl_archive="$download_dir/perl/perl-5.40.5.tar.xz"
 mkdir -p "$download_dir/perl"
-download_verified "https://www.cpan.org/src/5.0/perl-5.40.5.tar.xz" \
+sh "$source_fetch" "https://www.cpan.org/src/5.0/perl-5.40.5.tar.xz" \
     "$perl_archive" 1fe6f825b487d26c35aa51a35f52fe494d4cfc77b8051f8b1ee3391bf0289bc6
 TMPDIR=/phantowd-qemu-fixture-tmp python3 -B \
     "$external_dir/support/tests/test-perl-configure-date.py" \
@@ -319,7 +292,7 @@ cyclonedx_generator="$buildroot_source/utils/generate-cyclonedx"
 grep -F "CYCLONEDX_VERSION = \"$CYCLONEDX_SPEC_VERSION\"" \
     "$cyclonedx_generator" >/dev/null
 cyclonedx_schema="$download_dir/cyclonedx/spdx-$CYCLONEDX_SPEC_VERSION.schema.json"
-download_verified \
+sh "$source_fetch" \
     "https://raw.githubusercontent.com/CycloneDX/specification/$CYCLONEDX_SPEC_VERSION/schema/spdx.schema.json" \
     "$cyclonedx_schema" \
     "$CYCLONEDX_SPDX_SCHEMA_SHA256"
@@ -328,7 +301,7 @@ download_verified \
 [ "$SMART_REPLAY_VERSION" = 7.5 ]
 mkdir -p "$download_dir/smartmontools"
 smart_replay_archive="$download_dir/smartmontools/smartmontools-$SMART_REPLAY_VERSION.tar.gz"
-download_verified \
+sh "$source_fetch" \
     "https://sources.buildroot.net/smartmontools/smartmontools-$SMART_REPLAY_VERSION.tar.gz" \
     "$smart_replay_archive" "$SMART_REPLAY_ARCHIVE_SHA256"
 

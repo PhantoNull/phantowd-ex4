@@ -163,6 +163,15 @@ and host checks on `9d373cc`. Issue #287 is closed.
 [PR #289](https://github.com/PhantoNull/phantowd-ex4/pull/289) ·
 [Issue #287](https://github.com/PhantoNull/phantowd-ex4/issues/287)
 
+A later clean RC0 lane received HTTP 429 at the first source fetch, after
+APT and preflight completed. The build now carries the previously pinned
+Buildroot public release key from the maintainer's export and still verifies
+its digest, the signature fingerprint and the signed archive hash. Source
+fetches use bounded HTTPS retries for temporary transport errors. A complete
+transfer and any configured digest check must pass before cache publication.
+[Cold build log](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46224015209/job/141224870667) ·
+[Buildroot release key export](https://gitlab.com/-/snippets/4836881/raw/main/arnout@rnout.be.asc)
+
 PR #286 passed QEMU, independent build, EX4 B3 compile-only and host checks.
 The QEMU receipt and the `develop` merge `5d6c009` identify the same tree
 `84b8bea`. The independent build job verified byte equality for 11 allowlisted
