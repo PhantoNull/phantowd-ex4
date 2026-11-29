@@ -3813,6 +3813,13 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   refuses conflicting existing output. This closes one source-input omission,
   not complete corresponding-source review or public source publication; exact
   project/modified Buildroot/config/toolchain coverage remains a release gate.
+  The RC0 workflow checks the upstream legal-info manifest and compares the
+  augmented source and license inventory between its clean builds. An opt-in
+  manual run can retain one provisional source bundle for inspection. The
+  bundle contains the exact project Git archive, pinned Buildroot archive,
+  generated target and host legal-info, and resolved build configurations.
+  Package coverage and distribution review remain open. See the
+  [licensing policy](LICENSE-POLICY.md#development-source-collection).
 - **M11.5 — Staged publication.** Contributor builds → qualified limited beta →
   stable release after issue triage and recovery drills. Drafting a GitHub Release
   or passing CI does not advance a gate. Installation documentation must match

@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
+"""Use generated Buildroot records and a real, tiny Git source archive."""
+
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[2]
+COLLECT = ROOT / "support/container/rc0-source-evidence.py"
+BUILDROOT_ARCHIVE = "buildroot-2025.02.18.tar.xz"
+SUPPLEMENT = f"phantowd-build-inputs/{BUILDROOT_ARCHIVE}"
+WARNING = b"Original Buildroot warning remains visible.\n"
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def git(root, *args):
+    return subprocess.check_output(["git", "-C", str(root), *args], timeout=10)
+
+
+class SourceEvidenceTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="rc0-source-evidence-")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.legal = self.root / "legal-info"
+        self.comparison = self.root / "comparison"
+        self.comparison.mkdir()
+        self.bundle = self.root / "source"
+        self.inputs = {
+            "README": WARNING,
+            "buildroot.config": b"buildroot config\n",
+            "manifest.csv": b"target inventory\n",
+            "host-manifest.csv": b"host inventory\n",
+            "sources/busybox/busybox.tar.bz2": b"package source\n",
+            "sources/busybox/series": b"package.patch\n",
+            "sources/busybox/package.patch": b"patch content\n",
+            "host-sources/tool/tool.tar.xz": b"host tool source\n",
+            "licenses/busybox/COPYING": b"target license\n",
+            "host-licenses/buildroot/COPYING": b"host license\n",
+        }
+        for name, data in {**self.inputs, SUPPLEMENT: b"authenticated Buildroot archive"}.items():
+            path = self.legal / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        manifest = "".join(f"{digest(data)}  {name}\n"
+                           for name, data in sorted(self.inputs.items()))
+        (self.legal / "legal-info.sha256").write_text(manifest, encoding="ascii")
+        (self.comparison / "buildroot.config").write_bytes(self.inputs["buildroot.config"])
+        (self.comparison / "linux.config").write_bytes(b"linux config\n")
+
+    def prepare_git(self):
+        project = self.root / "git"
+        project.mkdir()
+        git(project, "init", "--quiet")
+        (project / "external.mk").write_bytes(b"exact tracked recipe\n")
+        (project / "untracked").write_bytes(b"should not be archived\n")
+        git(project, "add", "external.mk")
+        git(project, "-c", "user.name=RC0 Fixture", "-c", "user.email=rc0@example.invalid",
+            "commit", "--quiet", "--no-gpg-sign", "-m", "Fixture")
+        commit = git(project, "rev-parse", "HEAD").decode().strip()
+        tree = git(project, "rev-parse", "HEAD^{tree}").decode().strip()
+        archive = self.root / "project.tar"
+        archive.write_bytes(git(project, "archive", "--format=tar",
+                                "--prefix=phantowd-ex4/", commit))
+        return ["--project-tar", str(archive), "--commit", commit, "--tree", tree]
+
+    def collect(self, *args, legal=None, comparison=None):
+        return subprocess.run(
+            [sys.executable, "-B", str(COLLECT), str(legal or self.legal),
+             BUILDROOT_ARCHIVE, str(comparison or self.comparison), *args],
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+
+    def test_receipt_covers_every_collected_file(self):
+        result = self.collect()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        receipt = (self.comparison / "legal-files.sha256").read_text()
+        expected = {f"{digest(path.read_bytes())}  {path.relative_to(self.legal).as_posix()}"
+                    for path in self.legal.rglob("*") if path.is_file()}
+        self.assertEqual(set(receipt.splitlines()), expected)
+        self.assertFalse(self.bundle.exists())
+
+    def test_rejects_tampered_or_missing_files_and_extra_entries(self):
+        path = self.legal / "sources/busybox/package.patch"
+        path.write_bytes(b"changed")
+        self.assertNotEqual(self.collect().returncode, 0)
+        path.unlink()
+        self.assertNotEqual(self.collect().returncode, 0)
+        path.write_bytes(self.inputs["sources/busybox/package.patch"])
+        extra = self.legal / "licenses/busybox/extra"
+        extra.write_bytes(b"not in the upstream manifest")
+        self.assertNotEqual(self.collect().returncode, 0)
+        extra.unlink()
+        extra.symlink_to(self.legal / "README")
+        self.assertNotEqual(self.collect().returncode, 0)
+        self.assertFalse((self.comparison / "legal-files.sha256").exists())
+
+    def test_rejects_a_different_build_config(self):
+        (self.comparison / "buildroot.config").write_bytes(b"different config")
+        self.assertNotEqual(self.collect().returncode, 0)
+        self.assertFalse((self.comparison / "legal-files.sha256").exists())
+
+    def test_archive_contains_evidence_and_is_reproducible(self):
+        git_args = self.prepare_git()
+        result = self.collect("--bundle", str(self.bundle), *git_args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        bundle = self.bundle / "rc0-source.tar.gz"
+        self.assertEqual((self.bundle / "SHA256SUMS").read_text(),
+                         f"{digest(bundle.read_bytes())}  {bundle.name}\n")
+        with tarfile.open(bundle) as tar:
+            self.assertEqual(tar.extractfile("legal-info/README").read(), WARNING)
+            self.assertEqual(tar.extractfile("legal-info/" + SUPPLEMENT).read(),
+                             b"authenticated Buildroot archive")
+            self.assertEqual(tar.extractfile("legal-files.sha256").read(),
+                             (self.comparison / "legal-files.sha256").read_bytes())
+            identity = tar.extractfile("source.txt").read().decode()
+            self.assertIn(f"commit={git_args[3]}\n", identity)
+            self.assertIn(f"tree={git_args[5]}\n", identity)
+            self.assertIn("flashable=no\ninstallable=no\n", identity)
+            with tarfile.open(fileobj=tar.extractfile("phantowd-ex4.tar"), mode="r|") as project:
+                self.assertEqual([item.name for item in project],
+                                 ["phantowd-ex4", "phantowd-ex4/external.mk"])
+
+        other_legal = self.root / "other-legal"
+        other_comparison = self.root / "other-comparison"
+        other_bundle = self.root / "other-source"
+        shutil.copytree(self.legal, other_legal)
+        shutil.copytree(self.comparison, other_comparison)
+        (other_comparison / "legal-files.sha256").unlink()
+        os.utime(other_legal / "README", (12345, 67890))
+        result = self.collect("--bundle", str(other_bundle), *git_args,
+                              legal=other_legal, comparison=other_comparison)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(bundle.read_bytes(), (other_bundle / bundle.name).read_bytes())
+
+    def test_refuses_wrong_revision_and_existing_output(self):
+        git_args = self.prepare_git()
+        git_args[3] = "9" * 40
+        result = self.collect("--bundle", str(self.bundle), *git_args)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("does not identify the requested commit", result.stderr)
+        self.assertFalse(self.bundle.exists())
+        receipt = self.comparison / "legal-files.sha256"
+        self.assertFalse(receipt.exists())
+        receipt.write_bytes(b"previous receipt")
+        result = self.collect()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(receipt.read_bytes(), b"previous receipt")
+
+
+if __name__ == "__main__":
+    unittest.main()
