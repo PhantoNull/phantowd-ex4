@@ -1439,7 +1439,12 @@ are missing. **Depends on:** M1; M7 for hardware.
   the three RPC ports while retaining the original kernel and export lifetime
   for review. The guest pair verifies a mounted client's failed lookup,
   refusal of new TCP connections and drained stop, preserved writes, and
-  responsive HTTPS after the source returns. Per-volume isolation and
+  responsive HTTPS after the source returns. The normal RC0 iSCSI observer
+  uses the same approved mount checks. Its independent containment deadline
+  lets the original packet filter quarantine the target even when a check
+  exhausts its deadline. The paired ARMv5 source replacement test verifies
+  preserved writes on both LUNs, blocked new and existing traffic and
+  retained review after the mount returns. Per-volume isolation and
   hardware loss and recovery remain open.
   The group lease is not a production volume monitor or a per-service routing
   mechanism: dependent services are not yet owned, selectively withdrawn, or

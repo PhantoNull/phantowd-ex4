@@ -26,6 +26,7 @@ SMB_CLIENT = (
     "new_connection=dropped fenced_read=verified"
 )
 SMB_LOSS_CLIENT = "PHANTOWD_RC0_SMB_LOSS_CLIENT read=verified write=verified new_connection=dropped"
+ISCSI_LOSS_CLIENT = "PHANTOWD_RC0_ISCSI_LOSS_CLIENT original_io=verified new=dropped established=dropped"
 SMB_ENROLLMENT = (
     "PHANTOWD_RC0_SMB_ENROLLMENT cli=verified early_enable=refused "
     "replacement=refused live_state=refused"
@@ -85,7 +86,12 @@ PAIRS = {
     "iscsi-loss": {
         "server": ("PHANTOWD_RC0_ISCSI_LOSS_SERVER boot=init supervisor=terminated ingress=quarantined "
                    "data=preserved mounts=retained grant=retained",),
-        "client": ("PHANTOWD_RC0_ISCSI_LOSS_CLIENT original_io=verified new=dropped established=dropped",),
+        "client": (ISCSI_LOSS_CLIENT,),
+    },
+    "iscsi-storage-loss": {
+        "server": ("PHANTOWD_RC0_ISCSI_STORAGE_LOSS_SERVER approved_source=replaced original_bind=retained "
+                   "configfs=retained ingress=quarantined source_restored=review data=preserved https=preserved",),
+        "client": (ISCSI_LOSS_CLIENT,),
     },
     "lio": {
         "server": (

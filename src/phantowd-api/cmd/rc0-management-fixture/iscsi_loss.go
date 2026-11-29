@@ -35,18 +35,10 @@ func iscsiLossServer(ctx context.Context, peer net.Conn, backing string) error {
 	if err := terminateInitSupervisor(ctx); err != nil {
 		return err
 	}
-	out, err := exec.CommandContext(ctx, "/usr/sbin/nft", "-n", "list", "table", "inet", "phantowd_iscsi").Output()
-	if err != nil || !bytes.Contains(out, []byte("tcp dport 3260 drop")) ||
-		bytes.Contains(out, []byte("tcp dport 3260 accept")) || bytes.Contains(out, []byte("tcp flags")) {
-		return errors.New("interrupted iSCSI lifetime did not quarantine ingress")
-	}
-	if _, err := peer.Write([]byte{'Q'}); err != nil {
+	if err := waitForISCSIQuarantine(ctx); err != nil {
 		return err
 	}
-	if err := readISCSISignal(peer, 'D'); err != nil {
-		return err
-	}
-	if err := checkISCSIBackings(backing, [2]byte{'X', 'Y'}); err != nil {
+	if err := proveISCSIPeerQuarantine(peer, backing); err != nil {
 		return err
 	}
 	for path, original := range map[string][2]uint64{
@@ -82,4 +74,33 @@ func iscsiLossServer(ctx context.Context, peer net.Conn, backing string) error {
 	}
 	fmt.Println("PHANTOWD_RC0_ISCSI_LOSS_SERVER boot=init supervisor=terminated ingress=quarantined data=preserved mounts=retained grant=retained")
 	return nil
+}
+
+func proveISCSIPeerQuarantine(peer net.Conn, backing string) error {
+	if _, err := peer.Write([]byte{'Q'}); err != nil {
+		return err
+	}
+	if err := readISCSISignal(peer, 'D'); err != nil {
+		return err
+	}
+	return checkISCSIBackings(backing, [2]byte{'X', 'Y'})
+}
+
+func waitForISCSIQuarantine(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	tick := time.NewTicker(150 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		out, err := exec.CommandContext(ctx, "/usr/sbin/nft", "-n", "list", "table", "inet", "phantowd_iscsi").Output()
+		if err == nil && bytes.Contains(out, []byte("tcp dport 3260 drop")) &&
+			!bytes.Contains(out, []byte("tcp dport 3260 accept")) && !bytes.Contains(out, []byte("tcp flags")) {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("iSCSI ingress did not enter quarantine: %w", ctx.Err())
+		case <-tick.C:
+		}
+	}
 }

@@ -39,7 +39,7 @@ func iscsiClient(loss bool) error {
 	return backingpin.RunQEMULIONetworkPeer("/rc0-fixture/initiator", loss)
 }
 
-func iscsiServer(ctx context.Context, credentials []byte, loss bool) error {
+func iscsiServer(ctx context.Context, credentials []byte, phase string) error {
 	nic, err := nfsInterface("52:54:00:12:34:01")
 	if err != nil {
 		return err
@@ -107,8 +107,11 @@ func iscsiServer(ctx context.Context, credentials []byte, loss bool) error {
 	if err := readISCSISignal(peer, 'A'); err != nil {
 		return err
 	}
-	if loss {
+	switch phase {
+	case "iscsi-loss-server":
 		return iscsiLossServer(ctx, peer, backing)
+	case "iscsi-storage-loss-server":
+		return iscsiStorageLossServer(ctx, credentials, peer, backing)
 	}
 	for attempt := 0; attempt < 2; attempt++ {
 		if err := readFixtureStopReply(ctx, 'S', 'B'); err != nil {
