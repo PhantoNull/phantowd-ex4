@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRC0StorageApprovalRequiresExactMountAndBacking(t *testing.T) {
@@ -70,5 +71,29 @@ func TestRC0StorageApprovalRequiresExactMountAndBacking(t *testing.T) {
 		if _, err := decodeRC0StorageApproval([]byte(changed), digest(changed)); err == nil {
 			t.Fatalf("accepted invalid approval: %s", changed)
 		}
+	}
+}
+
+func TestRC0BootReadinessTimeoutAccountsForSequentialServices(t *testing.T) {
+	nfs, smb, iscsi := &rc0NFSApproval{}, &rc0ServiceEndpoint{}, &rc0ISCSIApproval{}
+	for _, test := range []struct {
+		name     string
+		approval rc0StorageApproval
+		seconds  time.Duration
+	}{
+		{name: "volumes only", seconds: 20},
+		{name: "NFS", approval: rc0StorageApproval{NFS: nfs}, seconds: 20},
+		{name: "SMB", approval: rc0StorageApproval{SMB: smb}, seconds: 60},
+		{name: "iSCSI", approval: rc0StorageApproval{ISCSI: iscsi}, seconds: 60},
+		{name: "NFS and SMB", approval: rc0StorageApproval{NFS: nfs, SMB: smb}, seconds: 80},
+		{name: "NFS and iSCSI", approval: rc0StorageApproval{NFS: nfs, ISCSI: iscsi}, seconds: 80},
+		{name: "SMB and iSCSI", approval: rc0StorageApproval{SMB: smb, ISCSI: iscsi}, seconds: 100},
+		{name: "all three", approval: rc0StorageApproval{NFS: nfs, SMB: smb, ISCSI: iscsi}, seconds: 120},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got, want := rc0BootReadinessTimeout(test.approval), test.seconds*time.Second; got != want {
+				t.Fatalf("readiness time = %s, want %s", got, want)
+			}
+		})
 	}
 }

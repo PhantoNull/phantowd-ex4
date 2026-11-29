@@ -20,15 +20,15 @@ import (
 )
 
 const (
-	rc0BootGrantName               = "phantowd-boot"
-	rc0BootStagingName             = ".phantowd-boot.staging"
-	rc0BootControlDir              = "/run/phantowd-boot-control"
-	rc0BootControlSocket           = rc0BootControlDir + "/stop"
-	rc0BootStartTimeout            = 20 * time.Second
-	rc0BootFileServiceStartTimeout = 60 * time.Second
-	rc0BootStopTimeout             = 45 * time.Second
-	rc0StopRequest                 = 'S'
-	rc0DrainedStopRequest          = 'D'
+	rc0BootGrantName                = "phantowd-boot"
+	rc0BootStagingName              = ".phantowd-boot.staging"
+	rc0BootControlDir               = "/run/phantowd-boot-control"
+	rc0BootControlSocket            = rc0BootControlDir + "/stop"
+	rc0BootStartTimeout             = 20 * time.Second
+	rc0BootExtendedServiceAllowance = 40 * time.Second
+	rc0BootStopTimeout              = 45 * time.Second
+	rc0StopRequest                  = 'S'
+	rc0DrainedStopRequest           = 'D'
 )
 
 func manageRC0BootService(ctx context.Context, action string) error {
@@ -126,12 +126,28 @@ func openRC0BootGrants() ([]*os.File, time.Duration, error) {
 		if err := errors.Join(err, decodeErr); err != nil {
 			return nil, 0, errors.Join(err, state.Close(), plan.Close(), policy.Close(), storage.Close())
 		}
-		if approval.SMB != nil || approval.ISCSI != nil {
-			wait = rc0BootFileServiceStartTimeout
-		}
+		wait = rc0BootReadinessTimeout(approval)
 		grants = append(grants, storage)
 	}
 	return grants, wait, nil
+}
+
+// The service supervisor admits the selected protocols sequentially before
+// publishing readiness. Each extended service contributes the additional
+// time already available to its single-protocol boot. NFS contributes its
+// ordinary boot window when it also needs to run after or before that work.
+func rc0BootReadinessTimeout(approval rc0StorageApproval) time.Duration {
+	wait := rc0BootStartTimeout
+	if approval.SMB != nil {
+		wait += rc0BootExtendedServiceAllowance
+	}
+	if approval.ISCSI != nil {
+		wait += rc0BootExtendedServiceAllowance
+	}
+	if wait > rc0BootStartTimeout && approval.NFS != nil {
+		wait += rc0BootStartTimeout
+	}
+	return wait
 }
 
 func openRC0BootDirectory(run *os.File, name string) (*os.File, error) {
