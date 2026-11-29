@@ -15,6 +15,25 @@ const PhantoWDSupportBundle = (() => {
   const identityStates = ["unavailable", "present", "invalid", "ambiguous", "unreadable"];
   const histogram = (keys) => Object.fromEntries(keys.map((key) => [key, 0]));
 
+  function socTemperature(millicelsius, status) {
+    const validValue = Number.isInteger(millicelsius) &&
+      millicelsius >= -2147483648 && millicelsius <= 2147483647;
+    switch (status) {
+      case "observed":
+        if (validValue) return { status, millicelsius };
+        return { status: millicelsius == null ? "unavailable" : "invalid-reading" };
+      case "not-applicable":
+      case "unavailable":
+      case "invalid-reading":
+      case "ambiguous-zone":
+        return { status };
+      case undefined:
+        return validValue ? { status: "legacy-observation", millicelsius } : null;
+      default:
+        return null;
+    }
+  }
+
   function system(value) {
     if (!record(value) || value.schema_version !== 1 || !record(value.memory) ||
         !integer(value.memory.total_bytes) || value.memory.total_bytes === 0 ||
@@ -24,6 +43,7 @@ const PhantoWDSupportBundle = (() => {
     // A numeric base only: local build labels can contain private names.
     const kernel = typeof value.kernel === "string" && value.kernel.length <= 128 ?
       value.kernel.match(/^([0-9]{1,2}\.[0-9]{1,3}(?:\.[0-9]{1,3})?)(?:[-+_][A-Za-z0-9._+-]{1,110})?$/)?.[1] : null;
+    const temperature = socTemperature(value.soc_temperature_millicelsius, value.soc_temperature_status);
     return {
       status: "available", target: pick(value.target, ["qemu-armv5", "ui-preview-fixture"]),
       architecture: pick(value.architecture, ["arm", "arm64", "amd64", "386"]),
@@ -31,6 +51,7 @@ const PhantoWDSupportBundle = (() => {
       kernel_base: kernel || "unknown", flashable: value.flashable,
       hardware_validated: value.hardware_validated, uptime_seconds: Math.floor(value.uptime_seconds),
       memory: { total_bytes: value.memory.total_bytes, available_bytes: value.memory.available_bytes },
+      ...(temperature ? { soc_temperature: temperature } : {}),
     };
   }
 
@@ -106,5 +127,5 @@ const PhantoWDSupportBundle = (() => {
     } });
   }
 
-  return Object.freeze({ create });
+  return Object.freeze({ create, socTemperature });
 })();

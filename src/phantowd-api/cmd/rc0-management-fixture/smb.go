@@ -24,16 +24,38 @@ import (
 )
 
 const (
-	smbID       = "fixture-writer"
-	smbName     = "rc0writer"
-	smbShare    = "RCDocuments"
-	smbFolder   = "documents"
-	smbMarker   = "RC0 original SMB share\n"
-	smbPayload  = "RC0 authenticated SMB write\n"
-	smbAuthPath = "/run/rc0-smb-auth"
-	smbRestored = "restored-files"
-	smbBackup   = "RC0 restored SMB file\n"
+	smbID              = "fixture-writer"
+	smbName            = "rc0writer"
+	smbShare           = "RCDocuments"
+	smbFolder          = "documents"
+	smbMarker          = "RC0 original SMB share\n"
+	smbPayload         = "RC0 authenticated SMB write\n"
+	smbAuthPath        = "/run/rc0-smb-auth"
+	smbRestored        = "restored-files"
+	smbBackup          = "RC0 restored SMB file\n"
+	smbUpgradeEvidence = "/mnt/smb-upgrade-fixture"
 )
+
+type smbCheckpoint struct {
+	name, contents string
+}
+
+var smbCheckpoints = [...]smbCheckpoint{
+	{"written", smbPayload},
+	{"written-after-upgrade", "RC0 write under the upgraded Samba package\n"},
+	{"written-after-rollback", "RC0 write under the restored Samba package\n"},
+}
+
+func smbCheckpointIndex(phase string) int {
+	switch phase {
+	case "smb-upgrade-reopen-server", "smb-upgrade-reopen-client", "smb-upgrade-interrupt-server", "smb-upgrade-interrupt-client":
+		return 1
+	case "smb-upgrade-rollback-server", "smb-upgrade-rollback-client":
+		return 2
+	default:
+		return 0
+	}
+}
 
 func seedSMBUnixIdentity(ctx context.Context) (result error) {
 	inventory := func(context.Context) (serviceaccounts.Reservations, error) {
@@ -107,15 +129,33 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 	volumes := fmt.Sprintf(`"volumes":[{"id":"boot-data","filesystem_uuid":%q}]`, storageUUID)
 	users, shares := fixtureSMBPolicy()
 	confirmed := strings.NewReplacer(`"volumes":[]`, volumes, `"users":[]`, users, `"shares":[]`, shares).Replace(policy)
-	if err := seed(ctx, credentials, confirmed, false); err != nil {
-		return fmt.Errorf("SMB state preparation: %w", err)
+	step := smbCheckpointIndex(phase)
+	reopen := step > 0
+	switch phase {
+	case "smb-upgrade-seed-server", "smb-upgrade-rollback-server":
+		if err := requireFixtureSambaVersion(ctx, "4.22.11"); err != nil {
+			return err
+		}
+	case "smb-upgrade-reopen-server", "smb-upgrade-interrupt-server":
+		if err := requireFixtureSambaVersion(ctx, "4.25.1"); err != nil {
+			return err
+		}
 	}
-	if err := seedSMBAccount(ctx, secret); err != nil {
-		return fmt.Errorf("SMB account preparation: %w", err)
-	}
-	dir, err := prepareFixtureSMBFolder()
-	if err != nil {
-		return err
+	dir := storageSource + "/" + smbFolder
+	if reopen {
+		if err := verifySMBUpgradeCheckpoints(dir, step); err != nil {
+			return err
+		}
+	} else {
+		if err := seed(ctx, credentials, confirmed, false); err != nil {
+			return fmt.Errorf("SMB state preparation: %w", err)
+		}
+		if err := seedSMBAccount(ctx, secret); err != nil {
+			return fmt.Errorf("SMB account preparation: %w", err)
+		}
+		if _, err := prepareFixtureSMBFolder(); err != nil {
+			return err
+		}
 	}
 	if phase == "smb-server" {
 		if err := os.Rename(storageSource+"/"+smbRestored, dir+"/"+smbRestored); err != nil {
@@ -145,7 +185,11 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 	if err := configureSMBAccount(ctx, "enable", nil); err == nil || ctx.Err() != nil {
 		return errors.New("offline Samba configuration accepted a live state mount")
 	}
-	fmt.Println("PHANTOWD_RC0_SMB_ENROLLMENT cli=verified early_enable=refused replacement=refused live_state=refused")
+	if reopen {
+		fmt.Println("PHANTOWD_RC0_SMB_UPGRADE_ACCOUNT reprovisioning=skipped live_state=refused")
+	} else {
+		fmt.Println("PHANTOWD_RC0_SMB_ENROLLMENT cli=verified early_enable=refused replacement=refused live_state=refused")
+	}
 	if err := errors.Join(checkBootStorage(true), checkPersistentServiceLocks(true)); err != nil {
 		return err
 	}
@@ -157,11 +201,13 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 	if _, err := io.WriteString(peer, "ready\n"); err != nil {
 		return err
 	}
-	if err := waitSMBContents(ctx, dir+"/written", smbPayload); err != nil {
+	checkpoint := smbCheckpoints[step]
+	written := dir + "/" + checkpoint.name
+	if err := waitSMBContents(ctx, written, checkpoint.contents); err != nil {
 		return fmt.Errorf("SMB write missed original storage: %w", err)
 	}
 	var st unix.Stat_t
-	if err := unix.Stat(dir+"/written", &st); err != nil || st.Uid != 23000 || st.Gid != 23000 {
+	if err := unix.Stat(written, &st); err != nil || st.Uid != 23000 || st.Gid != 23000 {
 		return errors.Join(errors.New("SMB write missed its Unix identity"), err)
 	}
 	if _, err := io.WriteString(peer, "written\n"); err != nil {
@@ -175,6 +221,8 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 		return smbLossServer(ctx, credentials, peer)
 	case "smb-storage-loss-server":
 		return smbStorageLossServer(ctx, credentials, peer)
+	case "smb-upgrade-interrupt-server":
+		return awaitSMBUpgradeInterruption(ctx, credentials, dir, checkpoint)
 	}
 	if err := readFixtureStopReply(ctx, 'S', 'B'); err != nil {
 		return err
@@ -212,8 +260,94 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 		}
 		fmt.Println("PHANTOWD_RC0_SMB_SERVER boot=init storage=approved busy_stop=refused https=preserved drain=verified release=verified")
 	}
+	if strings.HasPrefix(phase, "smb-upgrade-") {
+		if err := verifySMBUpgradeCheckpoints(dir, step); err != nil {
+			return err
+		}
+		if step < len(smbCheckpoints)-1 {
+			if err := checkSMBUpgradeEvidence(dir, checkpoint, true); err != nil {
+				return err
+			}
+		}
+		switch phase {
+		case "smb-upgrade-seed-server":
+			fmt.Println("PHANTOWD_RC0_SMB_UPGRADE_SEED version=4.22.11 passdb=created ownership=verified original_data=recorded")
+		case "smb-upgrade-reopen-server":
+			fmt.Println("PHANTOWD_RC0_SMB_UPGRADE_REOPEN version=4.25.1 passdb=retained ownership=verified original_data=preserved")
+		case "smb-upgrade-rollback-server":
+			fmt.Println("PHANTOWD_RC0_SMB_UPGRADE_ROLLBACK version=4.22.11 passdb=retained ownership=verified both_checkpoints=preserved")
+		}
+	}
 	_, err = io.WriteString(peer, "verified\n")
 	return err
+}
+
+func awaitSMBUpgradeInterruption(ctx context.Context, credentials []byte, dir string, checkpoint smbCheckpoint) error {
+	if _, err := observeServiceStatus(ctx, credentials, "smb", "admitted"); err != nil {
+		return fmt.Errorf("SMB management before guest interruption: %w", err)
+	}
+	if err := verifySMBUpgradeCheckpoints(dir, 1); err != nil {
+		return err
+	}
+	if err := checkSMBUpgradeEvidence(dir, checkpoint, true); err != nil {
+		return err
+	}
+	for _, path := range []string{dir, root} {
+		file, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		if err := errors.Join(unix.Syncfs(int(file.Fd())), file.Close()); err != nil {
+			return fmt.Errorf("sync disposable SMB upgrade filesystem: %w", err)
+		}
+	}
+	fmt.Println("PHANTOWD_RC0_SMB_INTERRUPT_SERVER version=4.25.1 auth=verified data=synced state=synced session=held")
+	<-ctx.Done()
+	return errors.New("fixture controller did not interrupt the guest")
+}
+
+func requireFixtureSambaVersion(ctx context.Context, version string) error {
+	output, err := exec.CommandContext(ctx, "/usr/sbin/smbd", "--version").Output()
+	if err != nil || strings.TrimSpace(string(output)) != "Version "+version {
+		return fmt.Errorf("expected packaged Samba %s, observed %q: %v", version, bytes.TrimSpace(output), err)
+	}
+	return nil
+}
+
+func verifySMBUpgradeCheckpoints(dir string, count int) error {
+	for _, checkpoint := range smbCheckpoints[:count] {
+		if err := checkSMBUpgradeEvidence(dir, checkpoint, false); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkSMBUpgradeEvidence(dir string, checkpoint smbCheckpoint, record bool) error {
+	var database, original unix.Stat_t
+	if err := unix.Lstat(sambaRole+"/private/passdb.tdb", &database); err != nil ||
+		database.Mode&unix.S_IFMT != unix.S_IFREG || database.Size <= 0 {
+		return errors.Join(errors.New("upgrade fixture passdb unavailable"), err)
+	}
+	path := dir + "/" + checkpoint.name
+	if err := unix.Lstat(path, &original); err != nil || original.Mode&unix.S_IFMT != unix.S_IFREG ||
+		original.Uid != 23000 || original.Gid != 23000 {
+		return errors.Join(errors.New("upgrade fixture original write lost its ownership"), err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != checkpoint.contents {
+		return errors.Join(errors.New("upgrade fixture original write does not match"), err)
+	}
+	evidence := fmt.Appendf(nil, "%d %d\n", database.Ino, original.Ino)
+	evidencePath := smbUpgradeEvidence + "-" + checkpoint.name
+	if record {
+		return os.WriteFile(evidencePath, evidence, 0600)
+	}
+	previous, err := os.ReadFile(evidencePath)
+	if err != nil || !bytes.Equal(previous, evidence) {
+		return errors.Join(errors.New("upgrade fixture passdb or original file was replaced"), err)
+	}
+	return nil
 }
 
 func fixtureSMBPolicy() (users, shares string) {
@@ -278,7 +412,9 @@ func smbClient(ctx context.Context, phase string) error {
 		return err
 	}
 	defer os.Remove(smbAuthPath)
-	client, input, err := startFixtureSMB(ctx)
+	step := smbCheckpointIndex(phase)
+	checkpoint := smbCheckpoints[step]
+	client, input, err := startFixtureSMB(ctx, checkpoint.contents)
 	if err != nil {
 		return err
 	}
@@ -287,7 +423,18 @@ func smbClient(ctx context.Context, phase string) error {
 		_ = client.Process.Kill()
 		_ = client.Wait()
 	}()
-	if _, err := io.WriteString(input, "put /run/rc0-smb-payload written\n"); err != nil {
+	for _, previous := range smbCheckpoints[:step] {
+		if err := fetchSMBCheckpoint(ctx, input, previous); err != nil {
+			return err
+		}
+	}
+	switch step {
+	case 1:
+		fmt.Println("PHANTOWD_RC0_SMB_UPGRADE_CLIENT pre_upgrade_file=verified")
+	case 2:
+		fmt.Println("PHANTOWD_RC0_SMB_ROLLBACK_CLIENT pre_upgrade_file=verified upgraded_file=verified")
+	}
+	if _, err := fmt.Fprintf(input, "put /run/rc0-smb-payload %s\n", checkpoint.name); err != nil {
 		return err
 	}
 	if err := readNFSTestMessage(peer, "written\n"); err != nil {
@@ -299,6 +446,12 @@ func smbClient(ctx context.Context, phase string) error {
 	if err := waitSMBContents(ctx, "/run/rc0-smb-original", smbMarker); err != nil {
 		return err
 	}
+	interrupt := phase == "smb-upgrade-interrupt-client"
+	if interrupt {
+		if err := fetchSMBCheckpoint(ctx, input, checkpoint); err != nil {
+			return err
+		}
+	}
 	if phase == "smb-client" {
 		if err := verifySMBRestoredACL(ctx); err != nil {
 			return err
@@ -306,6 +459,11 @@ func smbClient(ctx context.Context, phase string) error {
 	}
 	if _, err := io.WriteString(peer, "held\n"); err != nil {
 		return err
+	}
+	if interrupt {
+		fmt.Println("PHANTOWD_RC0_SMB_INTERRUPT_CLIENT authenticated=verified both_checkpoints=read session=held")
+		<-ctx.Done()
+		return errors.New("fixture controller did not interrupt the client guest")
 	}
 	if phase == "smb-loss-client" || phase == "smb-storage-loss-client" {
 		return smbLossClient(ctx, peer)
@@ -338,7 +496,15 @@ func smbClient(ctx context.Context, phase string) error {
 	return nil
 }
 
-func startFixtureSMB(ctx context.Context) (*exec.Cmd, io.WriteCloser, error) {
+func fetchSMBCheckpoint(ctx context.Context, input io.Writer, checkpoint smbCheckpoint) error {
+	local := "/run/rc0-smb-" + checkpoint.name
+	if _, err := fmt.Fprintf(input, "get %s %s\n", checkpoint.name, local); err != nil {
+		return err
+	}
+	return waitSMBContents(ctx, local, checkpoint.contents)
+}
+
+func startFixtureSMB(ctx context.Context, contents string) (*exec.Cmd, io.WriteCloser, error) {
 	secret, err := os.ReadFile("/rc0-fixture/password")
 	if err != nil {
 		return nil, nil, err
@@ -348,7 +514,7 @@ func startFixtureSMB(ctx context.Context) (*exec.Cmd, io.WriteCloser, error) {
 	if err := os.WriteFile(smbAuthPath, auth, 0600); err != nil {
 		return nil, nil, err
 	}
-	if err := os.WriteFile("/run/rc0-smb-payload", []byte(smbPayload), 0600); err != nil {
+	if err := os.WriteFile("/run/rc0-smb-payload", []byte(contents), 0600); err != nil {
 		return nil, nil, err
 	}
 	client := fixtureSMBCommand(ctx)

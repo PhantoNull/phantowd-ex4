@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
+
+package main
+
+import (
+	"crypto/ed25519"
+	"errors"
+	"flag"
+	"io"
+	"path/filepath"
+
+	"github.com/PhantoNull/phantowd-ex4/phantowd-lab/releaseverify"
+)
+
+type fallbackFlags struct {
+	directory, pin string
+}
+
+func (f *fallbackFlags) bind(flags *flag.FlagSet) {
+	flags.Func("fallback-bundle", "local directory holding the approved fallback manifest, signature and payloads", func(directory string) error {
+		if directory == "" || f.directory != "" {
+			return errors.New("--fallback-bundle requires one nonempty directory")
+		}
+		f.directory = directory
+		return nil
+	})
+	flags.Func("expected-fallback-manifest", "independently recorded SHA-256 of the exact fallback manifest", func(pin string) error {
+		if f.pin != "" {
+			return errors.New("--expected-fallback-manifest may be supplied once")
+		}
+		if err := releaseverify.ValidateFallbackPin(pin); err != nil {
+			return err
+		}
+		f.pin = pin
+		return nil
+	})
+}
+
+func (f fallbackFlags) validate(currentVersion string, stage bool) error {
+	if f.directory == "" && f.pin == "" {
+		return nil
+	}
+	if f.directory == "" || f.pin == "" || currentVersion == "" || !stage {
+		return errors.New("fallback rehearsal requires --fallback-bundle, --expected-fallback-manifest, --current-version and --verify-staging")
+	}
+	return nil
+}
+
+func (f fallbackFlags) preview(manifest, signature io.Reader, key ed25519.PublicKey, artifacts, model, revision, channel string, prerequisites releaseverify.InspectionPrerequisites, stage bool) (releaseverify.InstallationPreview, error) {
+	if f.directory == "" {
+		return releaseverify.PreviewInstallationWithPrerequisites(manifest, signature, key, artifacts, model, revision, channel, prerequisites, stage)
+	}
+	fallbackManifest, _, err := openRegular(filepath.Join(f.directory, "manifest.json"))
+	if err != nil {
+		return releaseverify.InstallationPreview{}, err
+	}
+	defer fallbackManifest.Close()
+	fallbackSignature, size, err := openRegular(filepath.Join(f.directory, "manifest.sig"))
+	if err != nil {
+		return releaseverify.InstallationPreview{}, err
+	}
+	defer fallbackSignature.Close()
+	if size != ed25519.SignatureSize {
+		return releaseverify.InstallationPreview{}, errors.New("fallback detached Ed25519 signature must be exactly 64 bytes")
+	}
+	return releaseverify.PreviewUpgradeWithFallback(manifest, signature, key, artifacts, model, revision, channel, prerequisites,
+		releaseverify.FallbackInput{Manifest: fallbackManifest, Signature: fallbackSignature, ArtifactDirectory: f.directory, ExpectedManifestSHA256: f.pin})
+}

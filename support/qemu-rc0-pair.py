@@ -5,6 +5,7 @@
 from contextlib import ExitStack
 from pathlib import Path
 import re
+import signal
 import socket
 import subprocess
 import sys
@@ -32,7 +33,12 @@ SMB_ENROLLMENT = (
     "PHANTOWD_RC0_SMB_ENROLLMENT cli=verified early_enable=refused "
     "replacement=refused live_state=refused"
 )
+SMB_STOP = (
+    "PHANTOWD_RC0_SMB_SERVER boot=init storage=approved busy_stop=refused "
+    "https=preserved drain=verified release=verified"
+)
 MIXED_LISTENING = "PHANTOWD_RC0_MIXED_LISTENING scope=qemu-armv5"
+SMB_INTERRUPTION = "smb-upgrade-interrupt"
 PAIRS = {
     "nfs": MARKERS,
     "nfs-storage-loss": {
@@ -45,13 +51,48 @@ PAIRS = {
     "smb": {
         "server": (
             SMB_ENROLLMENT,
-            "PHANTOWD_RC0_SMB_SERVER boot=init storage=approved busy_stop=refused "
-            "https=preserved drain=verified release=verified",
+            SMB_STOP,
             "PHANTOWD_RC0_STATE_UNMOUNTED phase=smb-server",
         ),
         "client": (
             SMB_CLIENT,
             "PHANTOWD_RC0_SMB_RESTORED_ACL read=verified denied=verified",
+        ),
+    },
+    "smb-upgrade-seed": {
+        "server": (
+            SMB_ENROLLMENT,
+            SMB_STOP,
+            "PHANTOWD_RC0_SMB_UPGRADE_SEED version=4.22.11 passdb=created ownership=verified original_data=recorded",
+            "PHANTOWD_RC0_STATE_UNMOUNTED phase=smb-upgrade-seed-server",
+        ),
+        "client": (SMB_CLIENT,),
+    },
+    "smb-upgrade-reopen": {
+        "server": (
+            "PHANTOWD_RC0_SMB_UPGRADE_ACCOUNT reprovisioning=skipped live_state=refused",
+            SMB_STOP,
+            "PHANTOWD_RC0_SMB_UPGRADE_REOPEN version=4.25.1 passdb=retained ownership=verified original_data=preserved",
+            "PHANTOWD_RC0_STATE_UNMOUNTED phase=smb-upgrade-reopen-server",
+        ),
+        "client": (SMB_CLIENT, "PHANTOWD_RC0_SMB_UPGRADE_CLIENT pre_upgrade_file=verified"),
+    },
+    "smb-upgrade-rollback": {
+        "server": (
+            "PHANTOWD_RC0_SMB_UPGRADE_ACCOUNT reprovisioning=skipped live_state=refused",
+            SMB_STOP,
+            "PHANTOWD_RC0_SMB_UPGRADE_ROLLBACK version=4.22.11 passdb=retained ownership=verified both_checkpoints=preserved",
+            "PHANTOWD_RC0_STATE_UNMOUNTED phase=smb-upgrade-rollback-server",
+        ),
+        "client": (SMB_CLIENT, "PHANTOWD_RC0_SMB_ROLLBACK_CLIENT pre_upgrade_file=verified upgraded_file=verified"),
+    },
+    SMB_INTERRUPTION: {
+        "server": (
+            "PHANTOWD_RC0_SMB_UPGRADE_ACCOUNT reprovisioning=skipped live_state=refused",
+            "PHANTOWD_RC0_SMB_INTERRUPT_SERVER version=4.25.1 auth=verified data=synced state=synced session=held",
+        ),
+        "client": (
+            "PHANTOWD_RC0_SMB_INTERRUPT_CLIENT authenticated=verified both_checkpoints=read session=held",
         ),
     },
     "smb-legacy": {
@@ -103,6 +144,7 @@ PAIRS = {
     "mixed": {
         "server": (
             MIXED_LISTENING,
+            "PHANTOWD_RC0_MIXED_ROUNDS count=2 management_each_round=true original_backings=verified",
             "PHANTOWD_RC0_MIXED_SERVER boot=normal https=authenticated admitted=smb,nfs,iscsi "
             "writes=verified stop_without_drain=refused release=verified",
             "PHANTOWD_RC0_STATE_UNMOUNTED phase=mixed-server",
@@ -174,6 +216,38 @@ def wait_for_mixed_listener(worker, log, deadline):
     raise RuntimeError("RC0 mixed server listener deadline expired")
 
 
+def smb_interruption_ready(role, log):
+    lines = log.read_text(errors="replace").splitlines()
+    forbidden = ("PHANTOWD_RC0_SUPERVISOR_FAILED", "PHANTOWD_RC0_STATE_UNMOUNTED",
+                 "PHANTOWD_RC0_SMB_SERVER boot=init", "PHANTOWD_RC0_SMB_CLIENT read=",
+                 "reboot: Restarting system", "Kernel panic")
+    if any(marker in line for line in lines for marker in forbidden):
+        raise RuntimeError(f"RC0 SMB interruption {role} passed the intended stop boundary")
+    counts = [lines.count(marker) for marker in PAIRS[SMB_INTERRUPTION][role]]
+    if any(count > 1 for count in counts):
+        raise RuntimeError(f"RC0 SMB interruption {role} repeated its observation")
+    return all(counts)
+
+
+def interrupt_smb_upgrade(workers, deadline):
+    while time.monotonic() < deadline:
+        ready = []
+        for role, (worker, log) in workers.items():
+            if worker.poll() is not None:
+                raise RuntimeError(f"RC0 SMB interruption {role} stopped before the controller")
+            ready.append(smb_interruption_ready(role, log))
+        if all(ready):
+            for worker, _ in workers.values():
+                worker.kill()
+            for role, (worker, log) in workers.items():
+                if worker.wait(timeout=10) != -signal.SIGKILL or not smb_interruption_ready(role, log):
+                    raise RuntimeError(f"RC0 SMB interruption {role} lacks confirmed abrupt termination")
+            print("PHANTOWD_RC0_SMB_UPGRADE_INTERRUPTED signal=SIGKILL guests=2 synced=true clean_shutdown=false")
+            return
+        time.sleep(0.1)
+    raise RuntimeError("RC0 SMB interruption readiness deadline expired")
+
+
 def run(qemu, kernel, root, state, data, output, protocol="nfs"):
     workers = {}
     deadline = time.monotonic() + (95 if protocol == "nfs" else 205)
@@ -224,6 +298,9 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs"):
                                      stderr=subprocess.STDOUT, pass_fds=(fd,)),
                     log,
                 )
+        if protocol == SMB_INTERRUPTION:
+            interrupt_smb_upgrade(workers, deadline)
+            return
         pending = set(workers)
         while pending:
             for role in tuple(pending):

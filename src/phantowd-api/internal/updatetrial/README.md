@@ -65,6 +65,20 @@ observation, inspects staged files by metadata and preserves the journal for
 the recovery owner. Use the report with the separate boot and recovery evidence
 for the exact trial. [Installation design](../../../../board/wd/ex4/INSTALLATION-DESIGN.md)
 
+On the machine whose boot you want to inspect, add `--compare-current-boot`.
+
+```bash
+phantowd-api --review-update-trial --compare-current-boot 3<"$TRIAL_JOURNAL_DIR"
+```
+
+The optional `running_boot_relation` reports `same-boot`, `different-boot`,
+`not-recorded` or `unavailable`. A retained `boot-observed` trial needs
+review when this check finds a different kernel boot or cannot read a usable
+boot identifier. The report preserves the stored phase and reason. A matching
+ID establishes the boot relation only. The command cannot confirm a trial
+or change the journal. For an offline copy on another machine, use the
+default review without the comparison.
+
 ## Reproduce the tests
 
 Tests verify a real short write, process exit and a SIGKILL at the shared
@@ -76,7 +90,13 @@ after reopening a successfully published observation.
 
 Run that fixture with `support/test-revisionstore-media.ps1 -UpdateTrial`
 using the pinned local QEMU image and workspace. The guest uses a separate
-32 MiB ext4 snapshot and checks the unchanged input image on exit.
+32 MiB ext4 snapshot for the single-boot cases. The runner also opens a
+second disposable ext4 disk, waits for a durable boot observation and kills
+the first QEMU process while the disk is mounted. The next guest reuses
+that disk and reads its own distinct kernel boot ID. Even with all
+synthetic health checks ready, the trial enters terminal review and
+retains the original image digests, boot ID and observation timestamp.
+The runner verifies that the original input image remains unchanged.
 
 A product owner must independently qualify signed staging, boot identity,
 the state medium, and recovery of a retained intent. Physical boot selection,

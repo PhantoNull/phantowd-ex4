@@ -137,11 +137,15 @@ cmp "$EVIDENCE_DIR/source.json" "$EVIDENCE_DIR/restored.json"
 
 The command records numeric owners, modes, nanosecond modification times,
 visible extended attributes including POSIX ACLs, SHA-256 file digests,
-symlink targets, hard-link relationships inside the tree and sparse ranges
-reported by the filesystem. Compare only complete reports from successful
-runs. An observed metadata change, special file or nested mount stops
-collection. The reports contain private filenames and permissions. Record the
-source and destination filesystem types with them.
+symlink targets, hard-link relationships between regular files or symbolic
+links, and sparse ranges reported by the filesystem. Compare only complete
+version 2 reports from successful runs. Recapture old version 1 evidence
+with the current collector. Each hard-link group must contain as many paths
+inside the tree as the inode's link count. If a group spans shares, use a
+reviewed snapshot that includes the whole group on one filesystem.
+An incomplete hard-link group, an observed metadata change, a special file
+or a nested mount stops collection. The reports contain private filenames
+and permissions. Record the source and destination filesystem types with them.
 
 Record share definitions, export policy and account mappings separately.
 Identify which credentials require re-enrollment and keep any confidential
@@ -167,7 +171,9 @@ metadata, including named access and default POSIX ACLs, a user xattr, sparse
 allocation, and numeric ownership under the host account. A second restore
 omits ACL and xattr handling to demonstrate that a successful archive
 extraction can still lose metadata. Changes to bytes, permissions, links
-and the path set also cause mismatches.
+and the path set also cause mismatches. Identical symlink targets fail
+comparison if their original hard-link relationship was lost. An external
+regular-file or symlink alias blocks either source or restored-tree evidence.
 The comparison detects a fully allocated copy with the original sparse file's
 bytes, length and timestamp.
 
@@ -175,10 +181,10 @@ The RC0 QEMU SMB test restores a small synthetic GNU tar archive, compares
 its source and restored manifests, and places the restored tree on a
 disposable ext4 volume. The test requires an authenticated SMB client to
 read exact bytes through one restored named ACL and receive an access denial
-for a second file with the same owner and mode. The prior RC0 image denied
-the permitted read with Samba built without ACL support. The new RC0 build selects
-the ACL package, with clean ARMv5 results pending. Repeat effective
-permission checks on the exact model and each qualified source layout.
+for a second file with the same owner and mode. Both independent clean ARMv5
+builds of `ba79adf` passed those checks with ACL support enabled. Repeat
+effective permission checks on the exact model and each qualified source layout.
+[Clean build pair](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46239076232)
 
 The same Linux migration test backs up a separate 16 MiB synthetic LUN containing ext4,
 restores into a newly allocated regular file and verifies its logical size,

@@ -916,3 +916,43 @@ func writeBytes(w http.ResponseWriter, data []byte) {
 	w.Header().Set("Content-Length", fmt.Sprint(len(data)))
 	_, _ = w.Write(data)
 }
+
+func TestInspectExpectedSourceBeforePayloadDownload(t *testing.T) {
+	signed := strings.Repeat("a", 40)
+	for _, test := range []struct {
+		name, expected, status string
+		tamper                 bool
+		requests, payloads     int
+	}{
+		{"match", signed, "matched", false, 1, 1},
+		{"mismatch", strings.Repeat("b", 40), "mismatch", false, 1, 0},
+		{"invalid-input", "abcd", "", false, 0, 0},
+		{"bad-signature", signed, "", true, 1, 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := newReleaseFixture(t, []byte("synthetic payload"))
+			if test.tamper {
+				fixture.signature[0] ^= 1
+			}
+			fixture.serve(t, true, nil)
+			options := fixture.options()
+			options.ExpectedSourceCommit = test.expected
+			result, err := Inspect(context.Background(), options)
+			report := result.Verification
+			if (err != nil) != (test.requests == 0) || fixture.metadataRequests != test.requests ||
+				fixture.manifestRequests != test.requests || fixture.signatureRequests != test.requests ||
+				fixture.payloadRequests != test.payloads || report.SourceCommitStatus != test.status ||
+				report.Valid != (test.payloads == 1) || report.ArtifactsChecked != (test.payloads == 1) ||
+				report.InstallationAuthorized {
+				t.Fatalf("unexpected result=%+v err=%v payloads=%d", result, err, fixture.payloadRequests)
+			}
+			wantSource := ""
+			if test.status != "" {
+				wantSource = signed
+			}
+			if report.SourceCommit != wantSource {
+				t.Fatalf("report authenticated the wrong source: %+v", report)
+			}
+		})
+	}
+}

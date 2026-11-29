@@ -329,6 +329,7 @@ func inspectGitHubRelease(args []string, output io.Writer) (int, error) {
 	tag := flags.String("tag", "", "exact versioned GitHub release tag")
 	publicKeyPath := flags.String("public-key", "", "trusted raw Ed25519 public key (32 bytes)")
 	expectedKeyID := expectedReleaseKeyIDFlag(flags)
+	expectedSource := expectedReleaseSourceFlag(flags)
 	modelID := flags.String("model", "", "exact requested model identifier")
 	revision := flags.String("revision", "", "exact requested hardware revision")
 	channel := flags.String("channel", "", "expected channel: stable, beta, or nightly")
@@ -336,7 +337,7 @@ func inspectGitHubRelease(args []string, output io.Writer) (int, error) {
 	requireUpgrade := flags.Bool("require-upgrade", false, "refuse equal/older signed releases before payload I/O; requires --current-version")
 	installerVersion := flags.String("installer-version", "", "caller-supplied installer version for optional signed-minimum preflight")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *tag == "" || *publicKeyPath == "" || *modelID == "" || *revision == "" || *channel == "" {
-		return 1, errors.New("usage: phantowd-lab inspect-github-release --tag VERSION --public-key FILE [--expected-key-id SHA256_ID] --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]")
+		return 1, errors.New("usage: phantowd-lab inspect-github-release --tag VERSION --public-key FILE [--expected-key-id SHA256_ID] [--expected-source-commit COMMIT] --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]")
 	}
 	upgradeFrom := ""
 	if *requireUpgrade {
@@ -355,7 +356,7 @@ func inspectGitHubRelease(args []string, output io.Writer) (int, error) {
 		APIBase: githubrelease.DefaultAPIBase, Owner: githubrelease.ProjectOwner,
 		Repository: githubrelease.ProjectRepository, Tag: *tag, PublicKey: publicKey,
 		ModelID: *modelID, Revision: *revision, Channel: *channel, InstallerVersion: *installerVersion,
-		RequireUpgradeFrom: upgradeFrom,
+		RequireUpgradeFrom: upgradeFrom, ExpectedSourceCommit: *expectedSource,
 	})
 	if err != nil {
 		return 1, err
@@ -387,6 +388,7 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 	signaturePath := flags.String("signature", "", "detached raw Ed25519 signature file")
 	publicKeyPath := flags.String("public-key", "", "trusted raw Ed25519 public key (32 bytes)")
 	expectedKeyID := expectedReleaseKeyIDFlag(flags)
+	expectedSource := expectedReleaseSourceFlag(flags)
 	artifactDir := flags.String("artifacts", "", "directory containing the named release payloads")
 	modelID := flags.String("model", "", "exact requested model identifier")
 	revision := flags.String("revision", "", "exact requested hardware revision")
@@ -394,17 +396,19 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 	currentVersion := flags.String("current-version", "", "installed vMAJOR.MINOR.PATCH for optional monotonic-upgrade assessment")
 	requireUpgrade := new(bool)
 	rehearseStaging := new(bool)
+	var fallback fallbackFlags
 	if !planMode {
 		requireUpgrade = flags.Bool("require-upgrade", false, "refuse equal/older signed releases before payload I/O; requires --current-version")
 	} else {
 		rehearseStaging = flags.Bool("verify-staging", false, "rehearse verification of a disposable host copy of signed payloads")
+		fallback.bind(flags)
 	}
 	installerVersion := flags.String("installer-version", "", "caller-supplied installer version for optional signed-minimum preflight")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *manifestPath == "" || *signaturePath == "" || *publicKeyPath == "" || *artifactDir == "" || *modelID == "" || *revision == "" || *channel == "" {
 		if planMode {
-			return 1, errors.New("usage: phantowd-lab plan-install --manifest FILE --signature FILE --public-key FILE [--expected-key-id SHA256_ID] --artifacts DIR --model ID --revision ID --channel stable|beta|nightly --installer-version VERSION [--current-version VERSION] [--verify-staging]")
+			return 1, errors.New("usage: phantowd-lab plan-install --manifest FILE --signature FILE --public-key FILE [--expected-key-id SHA256_ID] [--expected-source-commit COMMIT] --artifacts DIR --model ID --revision ID --channel stable|beta|nightly --installer-version VERSION [--current-version VERSION] [--verify-staging] [--fallback-bundle DIR --expected-fallback-manifest SHA256]")
 		}
-		return 1, errors.New("usage: phantowd-lab inspect-release --manifest FILE --signature FILE --public-key FILE [--expected-key-id SHA256_ID] --artifacts DIR --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]")
+		return 1, errors.New("usage: phantowd-lab inspect-release --manifest FILE --signature FILE --public-key FILE [--expected-key-id SHA256_ID] [--expected-source-commit COMMIT] --artifacts DIR --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]")
 	}
 	if *requireUpgrade {
 		if _, err := releaseverify.CompareVersions(*currentVersion, *currentVersion); err != nil {
@@ -419,6 +423,9 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 			if _, err := releaseverify.CompareVersions(*currentVersion, *currentVersion); err != nil {
 				return 1, errors.New("--current-version must use strict v-prefixed SemVer syntax")
 			}
+		}
+		if err := fallback.validate(*currentVersion, *rehearseStaging); err != nil {
+			return 1, err
 		}
 	}
 	publicKey, err := readTrustedReleaseKey(*publicKeyPath, *expectedKeyID)
@@ -438,12 +445,13 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 	if signatureSize != 64 {
 		return 1, errors.New("detached Ed25519 signature must be exactly 64 bytes")
 	}
+	prerequisites := releaseverify.InspectionPrerequisites{
+		ExpectedSourceCommit: *expectedSource, InstallerVersion: *installerVersion,
+	}
 	if planMode {
-		preview := releaseverify.PreviewInstallation
-		if *rehearseStaging {
-			preview = releaseverify.PreviewInstallationWithStaging
-		}
-		plan, err := preview(manifest, signature, publicKey, *artifactDir, *modelID, *revision, *channel, *installerVersion, *currentVersion)
+		prerequisites.UpgradeFrom = *currentVersion
+		plan, err := fallback.preview(manifest, signature, publicKey, *artifactDir, *modelID, *revision, *channel,
+			prerequisites, *rehearseStaging)
 		if err != nil {
 			return 1, err
 		}
@@ -455,12 +463,11 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 		}
 		return 3, nil
 	}
-	var report releaseverify.Report
 	if *requireUpgrade {
-		report, err = releaseverify.InspectUpgrade(manifest, signature, publicKey, *artifactDir, *modelID, *revision, *channel, *installerVersion, *currentVersion)
-	} else {
-		report, err = releaseverify.InspectWithInstallerVersion(manifest, signature, publicKey, *artifactDir, *modelID, *revision, *channel, *installerVersion)
+		prerequisites.UpgradeFrom = *currentVersion
 	}
+	report, err := releaseverify.InspectWithPrerequisites(manifest, signature, publicKey,
+		*artifactDir, *modelID, *revision, *channel, prerequisites)
 	if err != nil {
 		return 1, err
 	}

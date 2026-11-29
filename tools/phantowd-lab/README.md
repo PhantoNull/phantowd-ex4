@@ -28,7 +28,7 @@ boundary, not a qualified controller driver or permission to transmit commands.
 phantowd-lab build-release-manifest --artifacts DIR --public-key FILE --release-version VERSION --channel stable|beta|nightly --model ID --revision ID --source-commit SHA --buildroot-version VERSION --kernel-version VERSION --minimum-installer VERSION --artifact NAME:ROLE [--revision ID ...] [--artifact NAME:ROLE ...]
 phantowd-lab inspect-github-release --tag VERSION --public-key FILE --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]
 phantowd-lab inspect-release --manifest FILE --signature FILE --public-key FILE --artifacts DIR --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]
-phantowd-lab plan-install --manifest FILE --signature FILE --public-key FILE --artifacts DIR --model ID --revision ID --channel stable|beta|nightly --installer-version VERSION [--current-version VERSION]
+phantowd-lab plan-install --manifest FILE --signature FILE --public-key FILE --artifacts DIR --model ID --revision ID --channel stable|beta|nightly --installer-version VERSION [--current-version VERSION] [--verify-staging] [--fallback-bundle DIR --expected-fallback-manifest SHA256]
 phantowd-lab inspect-update FILE
 phantowd-lab inspect-mtd3 FILE
 phantowd-lab inspect-rescue FILE
@@ -223,6 +223,16 @@ reader). Omitting the option keeps the existing integrity-only behavior and
 does not emit an installer assessment. Compatibility of this prerequisite
 does not imply payload validity, installation permission or device readiness.
 
+`inspect-release`, `plan-install` and `inspect-github-release` accept an
+optional `--expected-source-commit` with a full lowercase 40- or 64-digit
+Git object ID from the independent build record. A mismatch in the signed
+manifest returns exit `2` before payload inspection, staging or download.
+The report includes `source_commit` after signature, manifest, target and
+channel validation. A supplied expectation adds `expected_source_commit`
+and reports `source_commit_status` as `matched` or `mismatch` after the
+comparison. The signed commit is the publisher's declaration. Keep the
+independent evidence that ties the actual build inputs to it.
+
 `inspect-github-release` is a host-side bridge for the planned public GitHub
 distribution path. It requests one exact version tag from the PhantoWD EX4
 repository (it does not follow a mutable `latest` pointer), requires the API to
@@ -290,6 +300,24 @@ A true value still produces the verify-only G8 refusal and an empty
 `verification-failed` with an empty logical payload list. Physical
 placement, retention across restart and install-time verification remain
 separate qualification requirements.
+
+For an upgrade rehearsal, add `--fallback-bundle DIR` and
+`--expected-fallback-manifest SHA256` with both `--current-version` and
+`--verify-staging`. The fallback directory contains `manifest.json`,
+`manifest.sig` and its signed payload files. Use the exact manifest digest
+recorded when the fallback was independently approved. Both manifests must
+authenticate under the supplied key, target the requested model, hardware
+revision and channel, and support the supplied installer version. The signed
+fallback version must exactly match the supplied current version. The candidate
+must be strictly newer.
+
+The command checks both manifests before accessing payloads, stages and
+checks the fallback first, then stages and checks the candidate. The
+`fallback.verification` report identifies the checked fallback. A failed
+fallback prevents candidate payload access. Successful pair staging still
+exits 3 with unassigned destinations and no write operations. The rehearsal
+does not establish which image is installed or whether it can boot as a
+physical rollback.
 
 The signed JSON object uses these fields:
 

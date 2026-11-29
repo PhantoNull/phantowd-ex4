@@ -4,9 +4,9 @@
 set -eu
 
 case "$#:${4:-}" in
-    3:|4:restore|4:nfs-storage-loss|4:smb|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:iscsi|4:iscsi-loss|4:iscsi-storage-loss|4:mixed) ;;
+    3:|4:restore|4:nfs-storage-loss|4:smb|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:smb-upgrade|4:smb-rollback|4:smb-interruption|4:iscsi|4:iscsi-loss|4:iscsi-storage-loss|4:mixed) ;;
     *)
-        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [restore|nfs-storage-loss|smb|smb-legacy|smb-loss|smb-storage-loss|iscsi|iscsi-loss|iscsi-storage-loss|mixed]' >&2
+        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [restore|nfs-storage-loss|smb|smb-legacy|smb-loss|smb-storage-loss|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-loss|iscsi-storage-loss|mixed]' >&2
         exit 2 ;;
 esac
 images=$1
@@ -19,21 +19,26 @@ if [ "$mode" = iscsi ] || [ "$mode" = iscsi-loss ] || [ "$mode" = iscsi-storage-
 fi
 qemu=${QEMU_SYSTEM_ARM:-qemu-system-arm}
 support=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
-for name in rootfs.ext2 zImage versatile-pb.dtb; do
-    [ -f "$images/$name" ] && [ ! -L "$images/$name" ] || exit 1
-done
-[ -z "$(debugfs -R 'stat /rc0-fixture' "$images/rootfs.ext2" 2>/dev/null)" ]
+verify_original_images() {
+    for name in rootfs.ext2 zImage versatile-pb.dtb; do
+        [ -f "$1/$name" ] && [ ! -L "$1/$name" ] || exit 1
+    done
+    [ -z "$(debugfs -R 'stat /rc0-fixture' "$1/rootfs.ext2" 2>/dev/null)" ]
+}
+verify_original_images "$images"
 
 umask 077
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/phantowd-rc0-management.XXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
 trap 'exit 1' INT TERM
 case "$scratch" in *[!a-zA-Z0-9_./:-]*) echo 'Unsupported fixture path' >&2; exit 1 ;; esac
-sha256sum -- "$images/rootfs.ext2" "$images/zImage" "$images/versatile-pb.dtb" > "$scratch/base.sha256"
+record_original_images() {
+    sha256sum -- "$1/rootfs.ext2" "$1/zImage" "$1/versatile-pb.dtb" >> "$scratch/base.sha256"
+}
+record_original_images "$images"
 image="$scratch/rootfs.ext2"
 data="$scratch/virtual-state.ext4"
 volume="$scratch/virtual-volume.ext2"
-cp --sparse=always -- "$images/rootfs.ext2" "$image"
 truncate -s 32M "$data"
 mkfs.ext4 -F -q "$data"
 truncate -s 16M "$volume"
@@ -72,6 +77,14 @@ case " $(cat /proc/cmdline) " in
     *' phantowd.state=smb-loss-client '*) phase=smb-loss-client ;;
     *' phantowd.state=smb-storage-loss-server '*) phase=smb-storage-loss-server ;;
     *' phantowd.state=smb-storage-loss-client '*) phase=smb-storage-loss-client ;;
+    *' phantowd.state=smb-upgrade-seed-server '*) phase=smb-upgrade-seed-server ;;
+    *' phantowd.state=smb-upgrade-seed-client '*) phase=smb-upgrade-seed-client ;;
+    *' phantowd.state=smb-upgrade-reopen-server '*) phase=smb-upgrade-reopen-server ;;
+    *' phantowd.state=smb-upgrade-reopen-client '*) phase=smb-upgrade-reopen-client ;;
+    *' phantowd.state=smb-upgrade-rollback-server '*) phase=smb-upgrade-rollback-server ;;
+    *' phantowd.state=smb-upgrade-rollback-client '*) phase=smb-upgrade-rollback-client ;;
+    *' phantowd.state=smb-upgrade-interrupt-server '*) phase=smb-upgrade-interrupt-server ;;
+    *' phantowd.state=smb-upgrade-interrupt-client '*) phase=smb-upgrade-interrupt-client ;;
     *' phantowd.state=iscsi-server '*) phase=iscsi-server ;;
     *' phantowd.state=iscsi-client '*) phase=iscsi-client ;;
     *' phantowd.state=iscsi-loss-server '*) phase=iscsi-loss-server ;;
@@ -154,10 +167,6 @@ echo "PHANTOWD_RC0_STATE_UNMOUNTED phase=$phase"
 reboot -f
 SH
 
-debugfs -w -R 'mkdir /rc0-fixture' "$image"
-if ! debugfs -R 'stat /srv' "$image" 2>/dev/null | grep -F 'Type: directory' >/dev/null; then
-    debugfs -w -R 'mkdir /srv' "$image"
-fi
 install_fixture() {
     target="/rc0-fixture/$1"
     debugfs -w -R "write $scratch/$1 $target" "$image"
@@ -165,14 +174,24 @@ install_fixture() {
     debugfs -R "dump $target $scratch/check-$1" "$image"
     cmp -- "$scratch/$1" "$scratch/check-$1"
 }
-install_fixture runner 0100755
-install_fixture init 0100755
-install_fixture password 0100600
 if [ -n "$initiator" ]; then
     cp -- "$initiator" "$scratch/initiator"
-    install_fixture initiator 0100700
 fi
-chmod a-w "$image"
+prepare_image() {
+    cp --sparse=always -- "$1" "$image"
+    debugfs -w -R 'mkdir /rc0-fixture' "$image"
+    if ! debugfs -R 'stat /srv' "$image" 2>/dev/null | grep -F 'Type: directory' >/dev/null; then
+        debugfs -w -R 'mkdir /srv' "$image"
+    fi
+    install_fixture runner 0100755
+    install_fixture init 0100755
+    install_fixture password 0100600
+    if [ -n "$initiator" ]; then
+        install_fixture initiator 0100700
+    fi
+    chmod a-w "$image"
+}
+prepare_image "$images/rootfs.ext2"
 
 run_pair() {
     protocol=$1
@@ -242,8 +261,38 @@ run_restore() {
     done
 }
 
+run_smb_upgrade() {
+    old_images=${PHANTOWD_RC0_SMB_UPGRADE_FROM:?set the directory of the retained Samba 4.22.11 image}
+    verify_original_images "$old_images"
+    record_original_images "$old_images"
+    new_image=$image
+    old_image="$scratch/old-rootfs.ext2"
+    image=$old_image
+    prepare_image "$old_images/rootfs.ext2"
+    set -- smb-upgrade-seed smb-upgrade-reopen
+    case "$mode" in
+        smb-rollback) set -- "$@" smb-upgrade-rollback ;;
+        smb-interruption)
+            mkfs.ext4 -F -q -U 11111111-2222-3333-4444-555555555555 "$volume"
+            set -- smb-upgrade-seed smb-upgrade-interrupt smb-upgrade-rollback
+            ;;
+    esac
+    for phase do
+        (umask 022; : > "$log_prefix.$phase-server.log"; : > "$log_prefix.$phase-client.log")
+        case "$phase" in
+            smb-upgrade-reopen|smb-upgrade-interrupt) boot_images=$images; image=$new_image ;;
+            *) boot_images=$old_images; image=$old_image ;;
+        esac
+        python3 -B "$support/qemu-rc0-pair.py" "$qemu" "$boot_images" "$image" "$data" "$volume" "$log_prefix" "$phase"
+    done
+}
+
 if [ "$mode" != all ]; then
-    if [ "$mode" = restore ]; then run_restore; else run_pair "$mode"; fi
+    case "$mode" in
+        restore) run_restore ;;
+        smb-upgrade|smb-rollback|smb-interruption) run_smb_upgrade ;;
+        *) run_pair "$mode" ;;
+    esac
     sha256sum -c "$scratch/base.sha256"
     exit
 fi

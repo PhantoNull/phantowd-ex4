@@ -13,9 +13,9 @@ import (
 	"math"
 	"net"
 	"reflect"
-	"strings"
 	"time"
 
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/bootidentity"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/configjson"
 )
 
@@ -152,9 +152,7 @@ func (t Trial) admits(now TrialClock, digest [sha256.Size]byte) bool {
 }
 
 func (c TrialClock) valid() bool {
-	return c.Elapsed >= 0 && len(c.BootID) == 36 && c.BootID[8] == '-' && c.BootID[13] == '-' &&
-		c.BootID[18] == '-' && c.BootID[23] == '-' && strings.Count(c.BootID, "-") == 4 &&
-		strings.Trim(c.BootID, "0123456789abcdef-") == "" && strings.Trim(c.BootID, "0-") != ""
+	return c.Elapsed >= 0 && bootidentity.Valid(c.BootID)
 }
 
 func (t Trial) validate() error {

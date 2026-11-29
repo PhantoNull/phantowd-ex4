@@ -329,24 +329,30 @@ static const char *owned_readonly_peer(struct iscsi_context *ctx)
 }
 
 /* One live context, no reconnect. The parent controls only fixed test commands. */
-static const char *owned_session(struct iscsi_context *ctx)
+static const char *owned_session(struct iscsi_context *ctx, int repeated)
 {
+    static const unsigned char written[][2] = {{'Z', 'W'}, {'Q', 'R'}};
     char command[4];
     unsigned char first[BLOCK], second[SECOND_BLOCK];
+    int round, rounds = repeated ? 2 : 1;
     memset(first, 'X', sizeof(first));
     memset(second, 'Y', sizeof(second));
-    if (puts("PHANTOWD_LIO_HELD_READY") == EOF || fflush(stdout) != 0 ||
-        fgets(command, sizeof(command), stdin) == NULL || strcmp(command, "C\n"))
-        return "owned-session-command";
-    if (!multiple_read(ctx, 0, 1, first, BLOCK) || !multiple_read(ctx, 7, 1, second, SECOND_BLOCK))
-        return "owned-session-same-read";
-    memset(first, 'Z', sizeof(first));
-    memset(second, 'W', sizeof(second));
-    if (!multiple_write(ctx, 0, first, BLOCK, 0) || !multiple_write(ctx, 7, second, SECOND_BLOCK, 0) ||
-        !multiple_read(ctx, 0, 1, first, BLOCK) || !multiple_read(ctx, 7, 1, second, SECOND_BLOCK))
-        return "owned-session-same-write";
-    if (puts("PHANTOWD_LIO_HELD_IO_READY") == EOF || fflush(stdout) != 0 ||
-        fgets(command, sizeof(command), stdin) == NULL || strcmp(command, "L\n"))
+    if (puts("PHANTOWD_LIO_HELD_READY") == EOF || fflush(stdout) != 0)
+        return "owned-session-ready";
+    for (round = 0; round < rounds; ++round) {
+        if (fgets(command, sizeof(command), stdin) == NULL || strcmp(command, "C\n"))
+            return "owned-session-command";
+        if (!multiple_read(ctx, 0, 1, first, BLOCK) || !multiple_read(ctx, 7, 1, second, SECOND_BLOCK))
+            return "owned-session-same-read";
+        memset(first, written[round][0], sizeof(first));
+        memset(second, written[round][1], sizeof(second));
+        if (!multiple_write(ctx, 0, first, BLOCK, 0) || !multiple_write(ctx, 7, second, SECOND_BLOCK, 0) ||
+            !multiple_read(ctx, 0, 1, first, BLOCK) || !multiple_read(ctx, 7, 1, second, SECOND_BLOCK))
+            return "owned-session-same-write";
+        if (puts("PHANTOWD_LIO_HELD_IO_READY") == EOF || fflush(stdout) != 0)
+            return "owned-session-report";
+    }
+    if (fgets(command, sizeof(command), stdin) == NULL || strcmp(command, "L\n"))
         return "owned-session-logout-command";
     return NULL;
 }
@@ -444,7 +450,7 @@ int main(int argc, char **argv)
         const char *stage = owned_target(ctx, restored);
         if (stage != NULL)
             return failed(ctx, stage);
-        if (strcmp(mode, "owned-target") && (stage = owned_session(ctx)) != NULL)
+        if (strcmp(mode, "owned-target") && (stage = owned_session(ctx, network && !restored)) != NULL)
             return failed(ctx, stage);
         goto logout;
     }

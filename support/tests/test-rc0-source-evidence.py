@@ -3,7 +3,9 @@
 # SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
 """Use generated Buildroot records and a real, tiny Git source archive."""
 
+import gzip
 import hashlib
+import io
 import os
 from pathlib import Path
 import shutil
@@ -35,8 +37,9 @@ class SourceEvidenceTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.legal = self.root / "legal-info"
-        self.comparison = self.root / "comparison"
-        self.comparison.mkdir()
+        self.build_archive = self.root / "build-archive"
+        self.comparison = self.build_archive / "rc0-armv5"
+        self.comparison.mkdir(parents=True)
         self.bundle = self.root / "source"
         self.inputs = {
             "README": WARNING,
@@ -59,6 +62,8 @@ class SourceEvidenceTests(unittest.TestCase):
         (self.legal / "legal-info.sha256").write_text(manifest, encoding="ascii")
         (self.comparison / "buildroot.config").write_bytes(self.inputs["buildroot.config"])
         (self.comparison / "linux.config").write_bytes(b"linux config\n")
+        (self.comparison / "license-manifest.csv").write_bytes(self.inputs["manifest.csv"])
+        (self.comparison / "host-license-manifest.csv").write_bytes(self.inputs["host-manifest.csv"])
 
     def prepare_git(self):
         project = self.root / "git"
@@ -67,11 +72,14 @@ class SourceEvidenceTests(unittest.TestCase):
         (project / "external.mk").write_bytes(b"exact tracked recipe\n")
         (project / ".git/info/exclude").write_text("/untracked\n")
         (project / "untracked").write_bytes(b"should not be archived\n")
-        git(project, "add", "external.mk")
+        pin = digest((self.legal / SUPPLEMENT).read_bytes())
+        (project / "versions.env").write_text(f"BUILDROOT_VERSION=2025.02.18\nBUILDROOT_ARCHIVE_SHA256={pin}\n")
+        git(project, "add", "external.mk", "versions.env")
         git(project, "-c", "user.name=RC0 Fixture", "-c", "user.email=rc0@example.invalid",
             "commit", "--quiet", "--no-gpg-sign", "-m", "Fixture")
         commit = git(project, "rev-parse", "HEAD").decode().strip()
         tree = git(project, "rev-parse", "HEAD^{tree}").decode().strip()
+        (self.build_archive / "source-commit.txt").write_text(commit + "\n")
         return ["--project-git", str(project), "--commit", commit, "--tree", tree]
 
     def collect(self, *args, legal=None, comparison=None):
@@ -129,7 +137,7 @@ class SourceEvidenceTests(unittest.TestCase):
             self.assertIn("flashable=no\ninstallable=no\n", identity)
             with tarfile.open(fileobj=tar.extractfile("phantowd-ex4.tar"), mode="r|") as project:
                 self.assertEqual([item.name for item in project],
-                                 ["phantowd-ex4", "phantowd-ex4/external.mk"])
+                                 ["phantowd-ex4", "phantowd-ex4/external.mk", "phantowd-ex4/versions.env"])
             project_tar = tar.extractfile("phantowd-ex4.tar").read()
             embedded = subprocess.check_output(
                 ["git", "get-tar-commit-id"], input=project_tar, timeout=10,
@@ -148,6 +156,67 @@ class SourceEvidenceTests(unittest.TestCase):
                               legal=other_legal, comparison=other_comparison)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(bundle.read_bytes(), (other_bundle / bundle.name).read_bytes())
+
+    def retain_release_fixture(self):
+        git_args = self.prepare_git()
+        result = self.collect("--bundle", str(self.bundle), *git_args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return Path(git_args[1])
+
+    def verify(self, checkout):
+        return subprocess.run(
+            [sys.executable, "-B", str(COLLECT), "--verify-bundle", str(self.bundle),
+             str(self.build_archive), str(checkout)],
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+
+    def test_rechecks_bundle_against_independent_build(self):
+        checkout = self.retain_release_fixture()
+        before = {path.name: path.read_bytes() for path in self.bundle.iterdir()}
+        result = self.verify(checkout)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("PHANTOWD_RC0_SOURCE_BUNDLE_VERIFIED", result.stdout)
+        self.assertIn("installable=no", result.stdout)
+        self.assertEqual({path.name: path.read_bytes() for path in self.bundle.iterdir()}, before)
+        (self.comparison / "host-license-manifest.csv").write_bytes(b"changed metadata")
+        mismatch = self.verify(checkout)
+        self.assertNotEqual(mismatch.returncode, 0)
+        self.assertEqual(mismatch.stdout, "")
+        self.assertIn("differs from the retained image metadata", mismatch.stderr)
+
+    def test_refuses_repacked_archive_even_with_a_current_outer_checksum(self):
+        checkout = self.retain_release_fixture()
+        bundle = self.bundle / "rc0-source.tar.gz"
+        payload = bundle.read_bytes()
+        for fault in ("config", "new-member", "duplicate-member", "missing-file", "truncated", "trailing-data"):
+            with self.subTest(fault=fault):
+                with tarfile.open(fileobj=io.BytesIO(payload)) as original, tarfile.open(bundle, "w:gz") as changed:
+                    for entry in original:
+                        if fault == "missing-file" and entry.name == "legal-info/README":
+                            continue
+                        if fault == "config" and entry.name == "linux.config":
+                            data = b"repacked config"
+                            entry.size = len(data)
+                            changed.addfile(entry, io.BytesIO(data))
+                        elif entry.isfile():
+                            with original.extractfile(entry) as content:
+                                data = content.read()
+                            changed.addfile(entry, io.BytesIO(data))
+                            if fault == "duplicate-member" and entry.name == "linux.config":
+                                changed.addfile(entry, io.BytesIO(data))
+                        else:
+                            changed.addfile(entry)
+                    if fault == "new-member":
+                        changed.addfile(tarfile.TarInfo("untracked"))
+                if fault == "truncated":
+                    bundle.write_bytes(bundle.read_bytes()[:-12])
+                if fault == "trailing-data":
+                    with bundle.open("ab") as outer:
+                        outer.write(gzip.compress(b"unexpected data"))
+                (self.bundle / "SHA256SUMS").write_text(f"{digest(bundle.read_bytes())}  {bundle.name}\n")
+                result = self.verify(checkout)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
 
     def test_refuses_wrong_revision_and_existing_output(self):
         git_args = self.prepare_git()

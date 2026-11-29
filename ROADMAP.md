@@ -2841,6 +2841,8 @@ stop conditions and suitable equipment/media; not ordinary software work.
   ambiguous SoC temperature evidence. Only a fresh readable EX4 kernel
   observation supplies a numeric value. Versatile PB is checked over
   authenticated HTTPS and EX4-specific cases use synthetic sysfs inputs.
+  The dashboard and sanitized support report now share validation of the
+  sensor state and millidegree value. A failed system refresh clears the temperature from both.
 - **M7.4 — Peripheral support.** Qualify SATA bays, USB, RTC, LEDs, LCD, buttons,
   watchdog and power control. Hardware alarms override cosmetic display choices.
   Record LED/button semantics and shutdown completion, not just driver presence.
@@ -3081,15 +3083,18 @@ not host/QEMU progress.
   POSIX ACLs, user xattrs, sparse allocation and link relationships. Fault
   controls detect successful extraction with missing metadata and later
   changes. The offline manifest command uses the same collector on a
-  quiesced snapshot and a restored tree. It checks sparse ranges and refuses
-  nested mounts, special files and changes observed during collection.
+  quiesced snapshot and a restored tree. It checks sparse ranges and
+  hard-link relationships, including hard-linked symbolic links. It refuses
+  incomplete hard-link groups, nested mounts, special files and changes
+  observed during collection.
   The ARMv5 SMB fixture also publishes a synthetic share restored from a
   GNU tar archive. The previously built RC0 image denied the permitted
   read with Samba built without ACL support. RC0 now selects the Buildroot
   ACL package. The test requires the authenticated client to read exact bytes
   through one restored ACL and receive a file-specific denial through another
-  ACL with the same numeric mode and ownership. A clean-build result with the
-  new package selection is pending.
+  ACL with the same numeric mode and ownership. Both independent clean ARMv5
+  builds of `ba79adf` verified that behavior.
+  [Clean build pair](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46239076232)
   The offline NAS backup review validates two private exports, preserves the
   exact candidate bytes through the existing restore decoder, checks retained
   NFS sources, and records the input and rebased policy hashes for review.
@@ -3775,6 +3780,11 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   revision/channel, hashes and version policy before writes. HTTPS alone is
   insufficient. Define signing-key rotation, compromise/recovery, offline use,
   rate-limit/network failure and owner-authorized rollback policy.
+  The host verifier can require the signed source commit to match the exact
+  checkout commit in an independent build record. Local and GitHub
+  verification refuse a mismatch before artifact inspection or transfer.
+  A matched declaration and independent build provenance remain distinct
+  pieces of evidence.
   The host-only GitHub reader now handles opaque signed query parameters on
   the exact HTTPS release-asset CDN without treating them as authenticity.
   Real local HTTP/TLS redirect fixtures preserve signature-before-payload and
@@ -3876,6 +3886,12 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   removed before returning the preview. Test multi-payload success,
   corrupted and truncated inputs, and unavailable scratch before and
   after admission. Retained device staging and installation remain G8 work.
+  The host upgrade rehearsal can also require a separately selected signed
+  fallback. It checks the exact previously recorded fallback manifest digest,
+  version, target and installer minimum before reading either payload set.
+  It checks the fallback's staged copy first and reaches the newer candidate
+  only after that succeeds. See the
+  [paired host rehearsal](board/wd/ex4/HOST-REHEARSAL.md#rehearse-a-candidate-and-its-signed-fallback-together).
 - **M10.3 — Target transaction.** Explicit preflight, staged, verified, installing,
   boot-pending, health-confirmed and recovery states. Journal durable boundaries;
   check space/power prerequisites. An ambiguous state must not restart installation
@@ -3903,7 +3919,15 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   when the pending file is gone. The trial journal preserves the intent and
   record for recovery on the dedicated unit. An unfamiliar entry alongside
   a valid record also blocks reopening, reads and updates while preserving
-  both items for review.
+  both items for review. A two-boot ARMv5 test also kills the guest after
+  publishing a boot observation and reopens the same disposable ext4 disk.
+  The kernel's new boot ID refuses health confirmation and preserves the
+  original trial, both image digests and the observed boot in review.
+  The read-only owner diagnostic can compare the current kernel boot with
+  the retained ID before any trial transition.
+  The separate Samba interruption rehearsal syncs disposable guest filesystems,
+  terminates the running ARMv5 guest with its SMB session open, then selects the
+  older package and checks the account and share data on the same disks.
 - **M10.6 — User instructions.** Exact compatibility, backup, installation,
   verification, upgrade, rollback and unbrick steps; explicit unsupported cases.
   Do not publish plausible-looking flash commands before they are demonstrated.
@@ -3935,10 +3959,11 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   management/health activity, thermal safety, error handling and post-run data
   integrity. Test full storage and realistic memory pressure.
   The RC0 ARMv5 fixture now holds simultaneous SMB3, NFSv3/TCP and CHAP
-  iSCSI sessions on one normal boot. It starts writes together, checks the
-  authenticated HTTPS service and system views, verifies the original volume
-  and LUN bytes, and requires explicit drain before shutdown. The disposable
-  campaign covers concurrent service behavior with small transfers. Sustained
+  iSCSI sessions on one normal boot. It runs two rounds of concurrent
+  transfers on the same sessions with distinct file payloads and changed
+  LUN blocks. It checks the authenticated HTTPS system view and original
+  backing bytes in both rounds and requires explicit drain before shutdown.
+  The disposable campaign covers concurrent service behavior with small transfers. Sustained
   workload, resource limits and thermal acceptance remain physical tests.
   The peer guest starts after the normal-init server opens the fixture's
   rendezvous listener. This avoids competing with server provisioning and
@@ -3949,17 +3974,22 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   admission and revalidates the original Unix identity evidence, policy and
   mounted roots throughout the NFS lifetime. Live Samba passdb checks remain
   part of SMB verification. NFS stage and caller deadlines are unchanged.
+  Both independent clean ARMv5 builds of `6a2c287` verified concurrent
+  client writes, authenticated management and explicit drain. A local audit
+  of both retained lanes confirmed their source identity, reproduced the CI
+  receipt and matched all 12 allowlisted paths byte for byte.
+  [Clean build pair and comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46236634057)
   The fixture tolerates a bounded `transitioning` reading from an approved
   owner while another operation holds its lock. Success still requires one
   authenticated snapshot with all three services admitted, and a review or
   incomplete response fails immediately. A mismatch reports the three
   lifecycle labels for diagnosis.
   The mixed server serial log also records the normal init hook duration,
-  the time between issuing the write signal and the client’s verified reply,
-  one authenticated system request during the transfer window, and available
-  guest memory before the signal and while all three sessions remain open.
-  The pair runner requires one complete, consistent observation. These are
-  single samples from two 256 MiB Versatile PB guests with synthetic data.
+  the window from the first write signal to verification of the last round,
+  the slower of the two authenticated system requests, and available guest
+  memory before the first signal and during the last round. The pair runner
+  requires evidence of both rounds and one complete, consistent observation.
+  These are bounded samples from two 256 MiB Versatile PB guests with synthetic data.
   The dedicated EX4 campaign must measure sustained throughput, tail latency,
   memory peaks, CPU and thermal behavior before setting release budgets.
 - **M11.3 — Security review.** Inventory exposed listeners, privileged boundaries,
@@ -3981,8 +4011,13 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   and build dependency review remains open.
   The [Samba review](support/DEPENDENCY-REVIEW.md#samba-4251-source-preflight-2026-11-29)
   records signed 4.25.1 sources, exact Buildroot patch admission, Ceph VFS
-  exclusions and the x86 guest census and scoped session logoff. The RC0
-  ARMv5 and preserved-state checks remain open.
+  exclusions, the x86 guest census and scoped session logoff, and two clean
+  RC0 ARMv5 boots with mixed service traffic and restored ACL access checks.
+  The [preserved-state ARMv5 upgrade rehearsal](support/DEPENDENCY-REVIEW.md#rehearse-preserved-samba-state-in-armv5-qemu)
+  also passed with Samba 4.22.11 and 4.25.1 using the same account database
+  and share disks. Its rollback mode boots the older package again and
+  verifies the data written by both preceding boots. Physical rollback
+  and interrupted upgrades remain open.
 - **M11.4 — Reproducible release.** Two independent clean builds compare a declared
   allowlist. Publish exact source commit/configuration, payload hashes, signed
   metadata, SBOM, license/legal material, support matrix, release notes, limitations
@@ -3998,14 +4033,24 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   bundle contains the exact project Git archive, pinned Buildroot archive,
   generated target and host legal-info, and resolved build configurations.
   The collector verifies the commit and tree in the clean checkout and
-  generates the Git archive there before writing the bundle.
+  generates the Git archive there before writing the bundle. The retained
+  source verifier checks the Git archive, kernel configuration, Buildroot
+  pin and legal-info files against independent checkout and image evidence
+  without extracting the package.
   The comparison job keeps a small per-attempt receipt with the exact commit,
   tree and compared hashes after both builds pass. Each archive carries
   its own lane, run ID and attempt. The receipt checks both records against
   the checked-out Git tree and hard-coded lane order. The pre-boot hash
   fallback performs the same identity checks and keeps qualification false.
-  These records are build metadata from the workflow. Image and source
-  bundle retention remains one day.
+  These records are build metadata from the workflow. One retained
+  lane can subsequently be [rechecked against the full receipt](support/REPRODUCIBILITY.md#recheck-a-retained-rc0-build).
+  The recheck covers the packaged SBOM and license records as well as
+  the image bytes. Image and source bundle retention remains one day.
+  Both retained lanes of the integration candidate at tree `462290a`
+  matched the full version 2 receipt and all 12 allowlisted paths. Their
+  serial logs record mixed protocol I/O, restored SMB ACL access and
+  persisted NAS configuration after a clean reboot.
+  [Integrated RC0 build comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46240094221)
   Package coverage and distribution review remain open. See the
   [licensing policy](LICENSE-POLICY.md#development-source-collection).
   The shared QEMU and RC0 CycloneDX step now matches the image API to the
@@ -4015,7 +4060,9 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   RC0 checks the Buildroot package graph, target and host license manifests
   and CycloneDX records together before exporting artifacts. The check
   distinguishes host and target copies and records Buildroot in-tree
-  components that have no separate source download.
+  components that have no separate source download. It compares every
+  declared license term with the exported SBOM and checks SPDX identifier
+  or name classification against the pinned schema.
 - **M11.5 — Staged publication.** Contributor builds → qualified limited beta →
   stable release after issue triage and recovery drills. Drafting a GitHub Release
   or passing CI does not advance a gate. Installation documentation must match

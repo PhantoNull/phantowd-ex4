@@ -48,6 +48,7 @@ func main() {
 	superviseRC0Boot := flag.Bool("supervise-rc0-boot", false, "launch RC0 management from the trusted boot handoff")
 	rc0BootService := flag.String("rc0-boot-service", "", "manage startup and shutdown of the RC0 boot service")
 	reviewUpdateTrial := flag.Bool("review-update-trial", false, "report read-only update trial evidence from inherited directory 3")
+	compareCurrentBoot := flag.Bool("compare-current-boot", false, "compare update trial evidence with this running Linux boot")
 	reviewNASBackup := flag.Bool("review-nas-backup", false, "review a current NAS backup on FD 3 and a proposed backup on FD 4")
 	nasInstallation := flag.String("nas-installation-id", "", "trusted installation ID for NAS policy provisioning")
 	nfsTest := flag.String("qemu-nfs-test", "", "fixed NFS integration fixture; QEMU only")
@@ -97,9 +98,12 @@ func main() {
 	if !*provisionNAS && !*provisionRC0 && !*provisionISCSI && !*publishRC0 && !*superviseRC0 && *nasInstallation != "" {
 		log.Fatal("NAS installation ID requires provisioning, publication or supervision mode")
 	}
+	if *compareCurrentBoot && !*reviewUpdateTrial {
+		log.Fatal("boot comparison requires update trial review mode")
+	}
 	if *reviewUpdateTrial {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		err := writeInheritedUpdateTrialReview(ctx, os.Stdout)
+		err := writeInheritedUpdateTrialReview(ctx, os.Stdout, *compareCurrentBoot)
 		stop()
 		if err != nil {
 			log.Fatal("update trial evidence unavailable")

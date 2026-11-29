@@ -30,8 +30,12 @@ The Buildroot change pins the official source archive and six host SDK
 variants in the existing recipe and checks the installed SDK before
 RC0 boots. A verified pristine recipe and the exact cached Go 1.26.8
 recipe both converge to the same Go 1.26.11 inputs. Unknown and mixed
-recipe files are refused without writes. Clean image reproduction and
-review of the other target and build dependencies remain release gates.
+recipe files are refused without writes. The two clean builds of
+`ba79adf` matched byte for byte. The retained ARMv5 root filesystem's
+management executable records Go 1.26.11, GOARM=5, and the expected
+x/crypto v0.57.0 and x/sys v0.48.0 modules. Review of the other target and
+build dependencies remains a release gate.
+[Clean ARMv5 build comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46239076232)
 
 ## Samba 4.25.1 source preflight (2026-11-29)
 
@@ -76,6 +80,66 @@ dependency graph before and after the pinned Buildroot RPATH sanitizer.
 The clean ARMv5 build must verify this layout and boot the packaged image.
 An unresolved edge now reports its needing ELF, library and searched paths.
 [ARMv5 build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46221886576/job/141218204351)
+
+Both clean ARMv5 builds of `ba79adf` subsequently booted with Samba
+4.25.1 recorded in the Buildroot package graph and CycloneDX inventory.
+Both serial logs verify concurrent SMB, NFS and iSCSI with HTTPS, as well
+as allowed and denied SMB reads through restored POSIX ACLs. The comparison
+job matched the artifacts byte for byte.
+[Clean ARMv5 build comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46239076232)
+
+### Rehearse preserved Samba state in ARMv5 QEMU
+
+Use the retained RC0 image archives for
+[Samba 4.22.11](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46213492716)
+and [Samba 4.25.1](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46239076232).
+Verify each image archive against its independent build receipt. Set
+`OLD_IMAGES` and `NEW_IMAGES` to the archives' `rc0-armv5` directories.
+Use the pinned host Go SDK and a new directory for the serial logs.
+
+```sh
+PHANTOWD_RC0_SMB_UPGRADE_FROM="$OLD_IMAGES" \
+  sh support/qemu-rc0-management.sh "$NEW_IMAGES" "$HOST_GO" "$LOG_DIR/samba-upgrade" smb-upgrade
+```
+
+The first pair boots the older package and provisions one fixture account.
+An authenticated SMB client writes a file. After a normal drain and
+unmount, the second pair boots the newer package with the same disposable
+state and data disks. It reuses the existing account; the SMB client reads
+the original file and writes a separate file. The second server checks the
+original file and passdb inode identities before startup and after shutdown.
+Both pairs require authenticated management, an active-session drain
+refusal, successful drain and clean unmount. The controller checks the
+archived image hashes before and after the run.
+
+The ARMv5 rehearsal passed for old image commit `1de0974` and new image
+commit `ba79adf`. It covered one RC0 account and one share across a clean
+upgrade.
+
+Use `smb-rollback` in place of `smb-upgrade` to add a third boot. The
+server returns to the older package with the same disposable disks and
+reopens the original account database. The client must read files with
+distinct content from both earlier boots before it can verify a new write.
+The fixture checks the earlier files' inode identities and numeric
+ownership before startup and after shutdown, and verifies the new write's
+ownership. Vendor-format migration and physical recovery require separate
+campaigns.
+
+The three-boot rehearsal passed for the same two host-retained images.
+Returning to 4.22.11 preserved the existing account and both distinct files.
+The client read both files and verified a new write through the restored
+server. All three runs used normal RC0 startup, authenticated management,
+service drain and clean filesystem unmounts.
+
+Use `smb-interruption` for the same sequence with an abrupt stop during the
+newer boot. The authenticated client reads the old and new files while its
+SMB session remains open. The server checks management readiness and syncs
+the disposable ext4 state and data filesystems. The QEMU controller
+requires evidence from both guests and terminates them before service
+drain or unmount. The older image then reopens the same disks and verifies
+both files, their numeric ownership and a fresh authenticated write.
+The fixture selects the fallback image itself. It exercises one known
+synced boundary with host-backed storage.
 
 The later Samba advisory CVE-2026-109411 covers the Ceph RGW VFS module
 introduced in the 4.25 series. The reproduced RC0 archive from

@@ -4,6 +4,7 @@
 
 """Rehearse restoring a generated share and LUN in disposable Linux storage."""
 
+from dataclasses import replace
 import hashlib
 import os
 import shutil
@@ -56,7 +57,9 @@ def make_share(source, alternate_gid):
     document.write_bytes(b"backup rehearsal\n")
     document.chmod(0o640)
     os.link(document, data / "alias")
-    (data / "relative-link").symlink_to("document")
+    symlink = data / "relative-link"
+    symlink.symlink_to("document")
+    os.link(symlink, data / "relative-link-alias", follow_symlinks=False)
     (source / "link-outside-share").symlink_to("../outside")
     (source / "dangling-link").symlink_to("absent")
     content = data / "content"
@@ -129,6 +132,18 @@ def verify_faults(restored, expected, alternate_gid):
             mutated["data/document"].hardlink_anchor != expected["data/document"].hardlink_anchor,
             "the manifest must distinguish a copied file from its hard link")
 
+    link = restored / "data/relative-link-alias"
+    times = link.lstat()
+    target = os.readlink(link)
+    link.unlink()
+    link.symlink_to(target)
+    os.utime(link, ns=(times.st_atime_ns, times.st_mtime_ns), follow_symlinks=False)
+    alias = manifest(restored)["data/relative-link-alias"]
+    original = expected["data/relative-link-alias"]
+    require(original.hardlink_anchor == "data/relative-link" and alias.hardlink_anchor is None and
+            replace(original, hardlink_anchor=None) == alias,
+            "the manifest must distinguish identical symlink targets without the original hard link")
+
     content.chmod(0o644)
     changed_link = restored / "data/relative-link"
     changed_link.unlink()
@@ -158,6 +173,24 @@ def ext_tool(name, *args):
 def manifest_command(root):
     return subprocess.run([sys.executable, "-B", str(SUPPORT / "share_restore_evidence.py"), root],
                           capture_output=True, timeout=20)
+
+
+def require_closed_hardlink_groups(root, outside):
+    for name in ("data/document", "data/relative-link"):
+        alias = outside / "external-alias"
+        os.link(root / name, alias, follow_symlinks=False)
+        observed = (root / name).lstat()
+        require(os.path.samestat(observed, alias.lstat()) and observed.st_nlink == 3,
+                "external fixture must share the same inode as both original paths")
+        refused = manifest_command(root)
+        require(refused.returncode == 1 and not refused.stdout and
+                b"hard-link group is incomplete inside the share" in refused.stderr,
+                "a group with a link outside the share must fail without a partial manifest")
+        require(os.path.samestat(observed, alias.lstat()),
+                "collecting an incomplete hard-link group must preserve the alias")
+        alias.unlink()
+        require(manifest_command(root).returncode == 0,
+                "the same share must pass after all hard links are again within it")
 
 
 def require_collection_refuses_changes(root):
@@ -279,8 +312,12 @@ def main():
         restored_report = manifest_command(restored)
         require(source_report.returncode == 0 and restored_report.returncode == 0 and
                 source_report.stdout == restored_report.stdout and
-                b"phantowd-share-restore-manifest-v1" in source_report.stdout,
+                b"phantowd-share-restore-manifest-v2" in source_report.stdout and
+                expected["data/relative-link"].hardlink_anchor == "data/relative-link" and
+                expected["data/relative-link-alias"].hardlink_anchor == "data/relative-link",
                 "the offline command must produce identical manifests for an exact restore")
+        require_closed_hardlink_groups(source, outside)
+        require_closed_hardlink_groups(restored, outside)
         root_alias = root / "root-alias"
         root_alias.symlink_to(source, target_is_directory=True)
         refused = manifest_command(root_alias)

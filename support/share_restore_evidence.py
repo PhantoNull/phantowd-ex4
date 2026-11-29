@@ -28,6 +28,14 @@ class Entry:
     sparse_holes: tuple[tuple[int, int], ...] | None
 
 
+@dataclass
+class LinkGroup:
+    anchor: str
+    metadata: tuple[int, ...]
+    link_count: int
+    observed: int = 0
+
+
 @contextmanager
 def opened(path, flags, parent=None):
     descriptor = os.open(path, flags | os.O_CLOEXEC, dir_fd=parent)
@@ -86,7 +94,22 @@ def manifest(root):
         raise RuntimeError("a share root is required")
     root = root.rstrip("/") or "/"
     result = {}
-    anchors = {}
+    link_groups = {}
+
+    def link_anchor(info, relative, single_anchor):
+        identity = (info.st_dev, info.st_ino)
+        group = link_groups.get(identity)
+        if group is None:
+            if info.st_nlink == 1:
+                return single_anchor
+            if info.st_nlink == 0:
+                raise RuntimeError(f"entry changed during collection at {relative!r}")
+            group = LinkGroup(relative, stable_metadata(info), info.st_nlink)
+            link_groups[identity] = group
+        elif stable_metadata(info) != group.metadata:
+            raise RuntimeError(f"hard-linked entries changed during collection at {relative!r}")
+        group.observed += 1
+        return group.anchor
 
     def collect(descriptor, relative, expected_mount, link_path=None):
         if mount_id(descriptor) != expected_mount:
@@ -108,13 +131,13 @@ def manifest(root):
                         raise RuntimeError(f"entry changed during collection at {child!r}")
         elif stat.S_ISREG(before.st_mode):
             size = before.st_size
-            identity = (before.st_dev, before.st_ino)
-            anchor = anchors.setdefault(identity, relative)
+            anchor = link_anchor(before, relative, relative)
             with open(fd_path, "rb") as file:
                 xattrs = attributes(file.fileno())
                 content = hashlib.file_digest(file, "sha256").hexdigest()
                 holes = sparse_holes(file.fileno(), size)
         elif stat.S_ISLNK(before.st_mode):
+            anchor = link_anchor(before, relative, None)
             content = os.readlink("", dir_fd=descriptor)
             xattrs = attributes(link_path)
         else:
@@ -130,6 +153,9 @@ def manifest(root):
         observed = collect(descriptor, ".", mount_id(descriptor))
         if stable_metadata(os.stat(root, follow_symlinks=False)) != stable_metadata(observed):
             raise RuntimeError("share root changed during collection")
+        for group in link_groups.values():
+            if group.observed != group.link_count:
+                raise RuntimeError(f"hard-link group is incomplete inside the share at {group.anchor!r}")
     return result
 
 
@@ -143,7 +169,7 @@ def main():
             row = asdict(entry)
             row["attributes"] = {name: value.hex() for name, value in entry.attributes}
             entries[path] = row
-        json.dump({"format": "phantowd-share-restore-manifest-v1", "entries": entries},
+        json.dump({"format": "phantowd-share-restore-manifest-v2", "entries": entries},
                   sys.stdout, sort_keys=True, separators=(",", ":"))
         sys.stdout.write("\n")
     except (OSError, RuntimeError) as error:

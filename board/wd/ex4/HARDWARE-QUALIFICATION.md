@@ -18,6 +18,7 @@ upgrade refusal and synthetic restore checks.
 | --- | --- | --- |
 | Signed [`v0.1.0-research.1`](https://github.com/PhantoNull/phantowd-ex4/releases/tag/v0.1.0-research.1) | Research manifest binds commit `1cbe30932f900dc0731f2dca03e8b4d62b355db8` to model `phantowd-ex4-research`, revision `qemu-armv5-only` and channel `nightly`. The bundle includes a compile-only EX4 DTB. | Emulator and offline research scope. Installation preview is refused. |
 | RC0 ARMv5 | The Versatile PB guest exercises the software runtime. See the [RC0 build and comparison workflow](../../../.github/workflows/rc0-reproducibility.yml). | Emulator scope. The guest evidence applies to the exact compared source and image. |
+| EX4 Stage B3 compile-only | The [integration build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46240094187) passed the resolved kernel configuration audit. An offline recheck confirmed the appended EX4 DTB, legacy image checksums and all eight artifact hashes. | Compile-only. Storage and NAND are disabled. The image provides link and SoC temperature observations for reviewed diskless research. |
 | Physical WD My Cloud EX4 | Historical diskless Stage A, B, B2 and B3 RAM observations and static board research. | The product revision roster is pending exact-board qualification. |
 | Other My Cloud models | Separate hardware targets. | Outside the EX4 support scope. |
 

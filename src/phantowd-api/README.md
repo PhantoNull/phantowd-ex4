@@ -1204,7 +1204,11 @@ and temperature from the same pinned zone directory. The live snapshot reports
 `soc_temperature_status` with `observed`, `not-applicable`, `unavailable`,
 `invalid-reading` or `ambiguous-zone`. The dashboard clears the numeric value
 when a sensor becomes unavailable, returns invalid data or matches several
-zones. Calibration, fan control and thermal protection require the dedicated
+zones. The sanitized support report retains the same status and includes
+millidegrees only for a valid observation. A value from an older response
+without a sensor status is labeled `legacy-observation` in the report.
+The temperature disappears from the dashboard and the report when the system snapshot fails.
+Calibration, fan control and thermal protection require the dedicated
 hardware campaign. [EX4 hardware qualification](../../board/wd/ex4/HARDWARE-QUALIFICATION.md#physical-capability-matrix)
 
 The storage endpoint reads bounded attributes for at most 32 names

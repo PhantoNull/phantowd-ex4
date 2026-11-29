@@ -94,7 +94,8 @@ func check() error {
 	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()
 	switch phase {
-	case "smb-client", "smb-legacy-client", "smb-loss-client", "smb-storage-loss-client":
+	case "smb-client", "smb-legacy-client", "smb-loss-client", "smb-storage-loss-client",
+		"smb-upgrade-seed-client", "smb-upgrade-reopen-client", "smb-upgrade-rollback-client", "smb-upgrade-interrupt-client":
 		return smbClient(ctx, phase)
 	case "nfs-client", "nfs-storage-loss-client":
 		return nfsClient(ctx, phase == "nfs-storage-loss-client")
@@ -105,7 +106,8 @@ func check() error {
 	case "iscsi-loss-client", "iscsi-storage-loss-client":
 		return iscsiClient(true)
 	case "seed", "verify", "rotated", "restore-seed", "restore-reopen", "nfs-server", "smb-server", "smb-legacy-server", "smb-loss-server",
-		"nfs-storage-loss-server", "smb-storage-loss-server", "iscsi-server", "iscsi-loss-server", "iscsi-storage-loss-server", "mixed-server":
+		"nfs-storage-loss-server", "smb-storage-loss-server", "iscsi-server", "iscsi-loss-server", "iscsi-storage-loss-server", "mixed-server",
+		"smb-upgrade-seed-server", "smb-upgrade-reopen-server", "smb-upgrade-rollback-server", "smb-upgrade-interrupt-server":
 	default:
 		return errors.New("unknown guest phase")
 	}
