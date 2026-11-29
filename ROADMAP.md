@@ -3957,6 +3957,11 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   admission and revalidates the original Unix identity evidence, policy and
   mounted roots throughout the NFS lifetime. Live Samba passdb checks remain
   part of SMB verification. NFS stage and caller deadlines are unchanged.
+  Both independent clean ARMv5 builds of `6a2c287` verified concurrent
+  client writes, authenticated management and explicit drain. A local audit
+  of both retained lanes confirmed their source identity, reproduced the CI
+  receipt and matched all 12 allowlisted paths byte for byte.
+  [Clean build pair and comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46236634057)
   The fixture tolerates a bounded `transitioning` reading from an approved
   owner while another operation holds its lock. Success still requires one
   authenticated snapshot with all three services admitted, and a review or
