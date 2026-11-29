@@ -84,13 +84,51 @@ printf 'synthetic legal source file receipt\n' > "$rc0_a/rc0-armv5/legal-files.s
 rc0_manifest "$rc0_a"
 cp -a "$rc0_a" "$rc0_b"
 sh "$comparator" --rc0 "$rc0_a" "$rc0_b" >/dev/null
+receipt="$(dirname "$0")/rc0-reproducibility-receipt.sh"
+commit=$(git rev-parse --verify HEAD)
+tree=$(git rev-parse --verify 'HEAD^{tree}')
+printf '%s\n' "$commit" > "$rc0_a/source-commit.txt"
+printf '%s\n' "$commit" > "$rc0_b/source-commit.txt"
+
+expect_no_receipt() {
+    if sh "$receipt" "$@" > "$temporary/receipt" 2> "$temporary/receipt-error"; then
+        echo "receipt unexpectedly accepted invalid comparison inputs" >&2
+        exit 1
+    fi
+    test ! -s "$temporary/receipt"
+}
+
+sh "$receipt" "$rc0_a" "$rc0_b" 123456789 2 > "$temporary/receipt"
+{
+    printf '%s\n' 'format=phantowd-rc0-reproducibility-v1' \
+        "commit=$commit" "tree=$tree" run_id=123456789 run_attempt=2 \
+        flashable=no installable=no comparison=byte-for-byte sha256sums=
+    cat "$rc0_a/rc0-armv5/SHA256SUMS"
+} > "$temporary/expected-receipt"
+cmp "$temporary/expected-receipt" "$temporary/receipt"
+expect_no_receipt "$rc0_a" "$rc0_a/." 123456789 2
+grep -F 'comparison requires two distinct build directories' "$temporary/receipt-error" >/dev/null
+expect_no_receipt "$rc0_a" "$rc0_b" invalid 2
+expect_no_receipt "$rc0_a" "$rc0_b" 123456789 02
+grep -F 'run ID and attempt must be positive decimal integers' "$temporary/receipt-error" >/dev/null
+printf '%s' "$commit" > "$rc0_b/source-commit.txt"
+expect_no_receipt "$rc0_a" "$rc0_b" 123456789 2
+grep -F 'build source commit does not match the checkout' "$temporary/receipt-error" >/dev/null
+rm "$rc0_b/source-commit.txt"
+mkfifo "$rc0_b/source-commit.txt"
+expect_no_receipt "$rc0_a" "$rc0_b" 123456789 2
+grep -F 'build source commit does not match the checkout' "$temporary/receipt-error" >/dev/null
+rm "$rc0_b/source-commit.txt"
+printf '%s\n' "$commit" > "$rc0_b/source-commit.txt"
 expect_rejection "the RC0 comparison set in the legacy profile" "$rc0_a" "$rc0_b"
 
 printf 'malformed\n' >> "$rc0_b/rc0-armv5/SHA256SUMS"
 expect_rejection "a damaged RC0 manifest" --rc0 "$rc0_a" "$rc0_b"
+expect_no_receipt "$rc0_a" "$rc0_b" 123456789 2
 printf 'changed SBOM\n' >> "$rc0_b/rc0-armv5/sbom.cdx.json"
 rc0_manifest "$rc0_b"
 expect_rejection "RC0 metadata that matches its manifest but differs" --rc0 "$rc0_a" "$rc0_b"
+expect_no_receipt "$rc0_a" "$rc0_b" 123456789 2
 grep -F 'artifact differs: rc0-armv5/SHA256SUMS ' "$temporary/rejection.log" >/dev/null
 grep -F 'artifact differs: rc0-armv5/sbom.cdx.json ' "$temporary/rejection.log" >/dev/null
 

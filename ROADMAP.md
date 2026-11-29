@@ -3818,6 +3818,9 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   manual run can retain one provisional source bundle for inspection. The
   bundle contains the exact project Git archive, pinned Buildroot archive,
   generated target and host legal-info, and resolved build configurations.
+  The comparison job keeps a small per-attempt receipt with the exact commit,
+  tree and compared hashes after both builds pass. Image and source bundle
+  retention remains one day.
   Package coverage and distribution review remain open. See the
   [licensing policy](LICENSE-POLICY.md#development-source-collection).
 - **M11.5 — Staged publication.** Contributor builds → qualified limited beta →
