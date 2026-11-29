@@ -2729,6 +2729,10 @@ board network observations limited.
   the deadline select the new policy. Restart or expiry selects the previous
   policy. The network owner still needs to apply and independently verify that
   selection against a qualified interface binding.
+  A private Linux link rehearsal qualifies a single additive static IPv4
+  alias on the same subnet. A TLS-authenticated client reaches both addresses,
+  then either confirms the candidate or observes the alias disappear on
+  expiry while the original address stays reachable.
 - **M6.3 — Port modes.** Validate independent interfaces before choosing failover
   or bonding modes. Document loop risks and switch requirements. Two sockets on
   the rear do not imply bridged, bonded or simultaneously qualified operation.
