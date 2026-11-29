@@ -60,7 +60,8 @@ RC0 reports preparation failures separately from startup failures. Startup
 errors name the failed operation, such as starting mountd, verifying RPC
 readiness or rechecking retained inputs. The serial diagnostic includes the
 fixed operation and failure class. Startup budgets and review behavior stay
-the same.
+the same. A helper whose readiness probe outlives its budget reports a
+deadline and goes through the ordinary startup cleanup.
 The platform supplies namespace isolation, RPC socket isolation, network
 exposure and the client quiescence check. The managed runtime creates fresh
 root-only state on the appliance's original `/run` tmpfs. The shipped

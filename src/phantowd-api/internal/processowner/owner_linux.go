@@ -156,6 +156,9 @@ func (o *Owner) Start(ctx context.Context, spec Spec) (Snapshot, error) {
 			return o.failStart(process, ErrProcessExited)
 		}
 		ready, probeErr := spec.Ready(startCtx)
+		if cause := startCtx.Err(); cause != nil {
+			return o.failStart(process, errors.Join(ErrNotReady, cause))
+		}
 		if probeErr != nil {
 			return o.failStart(process, ErrNotReady)
 		}
@@ -170,7 +173,7 @@ func (o *Owner) Start(ctx context.Context, spec Spec) (Snapshot, error) {
 		}
 		select {
 		case <-startCtx.Done():
-			return o.failStart(process, ErrNotReady)
+			return o.failStart(process, errors.Join(ErrNotReady, startCtx.Err()))
 		case <-process.done:
 			return o.failStart(process, ErrProcessExited)
 		case <-ticker.C:
