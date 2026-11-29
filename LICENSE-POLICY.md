@@ -66,6 +66,14 @@ two independent builds. The inventory fingerprints target and host sources,
 applied patches and their order, license texts, the Buildroot configuration
 and the original Buildroot warnings.
 
+The RC0 build also checks the Buildroot package graph, the host and target
+license manifests and the SBOM together. It matches package roles, names,
+versions and declared license files. Components supplied by the Buildroot
+tree without their own source download are listed separately, alongside
+the Buildroot archive already collected above. This check establishes
+metadata agreement. The files themselves and the relevant upstream notices
+still need review before distribution.
+
 A manual run with `export_source` enabled additionally retains one provisional
 artifact for one day. It contains the generated legal-info tree, the exact Git
 source archive with its commit and tree, the resolved Linux configuration and

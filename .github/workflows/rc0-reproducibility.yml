@@ -11,6 +11,8 @@ on:
       - 'support/container/build-rc0-profile.sh'
       - 'support/container/collect-buildroot-source.sh'
       - 'support/container/rc0-source-evidence.py'
+      - 'support/container/rc0-license-coverage.py'
+      - 'support/container/test_rc0_license_coverage.py'
       - 'support/tests/test-rc0-source-evidence.py'
       - 'support/container/build-qemu-iscsi-client.sh'
       - 'support/container/qemu_lio_inputs.py'
@@ -120,6 +122,7 @@ jobs:
           comparator_test="$PWD/support/test-compare-build-artifacts.sh"
           (cd "$RUNNER_TEMP" && sh "$comparator_test")
           python3 -B support/container/test_augment_cyclonedx.py
+          python3 -B support/container/test_rc0_license_coverage.py
           python3 -B support/tests/test-rc0-source-evidence.py
 
       - name: Prepare hosted runner disk budget

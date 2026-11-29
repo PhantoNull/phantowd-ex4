@@ -3863,6 +3863,10 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   installed Buildroot executable and checks the linked Go module identities
   and versions from that binary. An unreviewed module or disagreement between
   the executables stops SBOM generation.
+  RC0 checks the Buildroot package graph, target and host license manifests
+  and CycloneDX records together before exporting artifacts. The check
+  distinguishes host and target copies and records Buildroot in-tree
+  components that have no separate source download.
 - **M11.5 — Staged publication.** Contributor builds → qualified limited beta →
   stable release after issue triage and recovery drills. Drafting a GitHub Release
   or passing CI does not advance a gate. Installation documentation must match
