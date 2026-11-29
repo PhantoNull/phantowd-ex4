@@ -3848,6 +3848,11 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   and LUN bytes, and requires explicit drain before shutdown. The disposable
   campaign covers concurrent service behavior with small transfers. Sustained
   workload, resource limits and thermal acceptance remain physical tests.
+  The fixture tolerates a bounded `transitioning` reading from an approved
+  owner while another operation holds its lock. Success still requires one
+  authenticated snapshot with all three services admitted, and a review or
+  incomplete response fails immediately. A mismatch reports the three
+  lifecycle labels for diagnosis.
 - **M11.3 — Security review.** Inventory exposed listeners, privileged boundaries,
   enrollment/recovery, updates, sessions, secrets, application execution and data
   access. Review dependency advisories and document mitigation/response ownership.

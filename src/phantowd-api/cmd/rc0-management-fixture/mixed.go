@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -105,9 +104,10 @@ func mixedServer(ctx context.Context, credentials, secret []byte) error {
 		if _, err := io.WriteString(peer, "write\n"); err != nil {
 			return err
 		}
-		got, err := readFixtureRuntimeStatus(ctx, client)
-		if err != nil || !maps.Equal(got, want) {
-			return errors.Join(errors.New("mixed services not simultaneously admitted"), err)
+		status, cancelStatus := context.WithTimeout(ctx, fixtureRuntimeStatusTimeout)
+		defer cancelStatus()
+		if err := awaitFixtureRuntimeStatus(status, client, want); err != nil {
+			return fmt.Errorf("mixed services not simultaneously admitted: %w", err)
 		}
 		if err := readFixtureClockObservation(ctx, client); err != nil {
 			return err

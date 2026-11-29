@@ -8,7 +8,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -18,41 +17,71 @@ import (
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/networkinventory"
 )
 
+const fixtureRuntimeStatusTimeout = 6 * time.Second
+
 func observeServiceStatus(ctx context.Context, credentials []byte, service, state string) (string, error) {
 	want := map[string]string{"smb": "inactive", "nfs": "inactive", "iscsi": "inactive"}
 	if service != "" {
 		want[service] = state
 	}
 	return observeHTTPSWithProbe(ctx, credentials, func(client *http.Client) error {
-		budget, cancel := context.WithTimeout(ctx, 6*time.Second)
+		budget, cancel := context.WithTimeout(ctx, fixtureRuntimeStatusTimeout)
 		defer cancel()
-		ticker := time.NewTicker(100 * time.Millisecond)
-		defer ticker.Stop()
-		for {
-			got, err := readFixtureRuntimeStatus(budget, client)
-			if err != nil {
+		if err := awaitFixtureRuntimeStatus(budget, client, want); err != nil {
+			return err
+		}
+		fmt.Printf("PHANTOWD_RC0_RUNTIME_STATUS smb=%s nfs=%s iscsi=%s\n", want["smb"], want["nfs"], want["iscsi"])
+		if service == "" {
+			if err := readFixtureClockObservation(budget, client); err != nil {
 				return err
 			}
-			if maps.Equal(got, want) {
-				fmt.Printf("PHANTOWD_RC0_RUNTIME_STATUS smb=%s nfs=%s iscsi=%s\n", got["smb"], got["nfs"], got["iscsi"])
-				if service == "" {
-					if err := readFixtureClockObservation(budget, client); err != nil {
-						return err
-					}
-					return readFixtureNetworkObservation(budget, client)
-				}
-				return nil
-			}
-			if got[service] != "transitioning" {
-				return errors.New("supervisor runtime status differs")
-			}
-			select {
-			case <-budget.Done():
-				return budget.Err()
-			case <-ticker.C:
-			}
+			return readFixtureNetworkObservation(budget, client)
 		}
+		return nil
 	})
+}
+
+// A registered owner reports transitioning when a storage check holds its
+// lock. Wait for one complete matching snapshot while the clients stay live.
+func awaitFixtureRuntimeStatus(ctx context.Context, client *http.Client, want map[string]string) error {
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	waiting := false
+	for {
+		got, err := readFixtureRuntimeStatus(ctx, client)
+		if err != nil {
+			return err
+		}
+		if maps.Equal(got, want) {
+			return nil
+		}
+		observed := fmt.Sprintf("smb=%q nfs=%q iscsi=%q", got["smb"], got["nfs"], got["iscsi"])
+		if !fixtureRuntimeStatusCanSettle(got, want) {
+			return fmt.Errorf("supervisor runtime status differs: %s", observed)
+		}
+		if !waiting {
+			fmt.Printf("PHANTOWD_RC0_RUNTIME_STATUS_WAIT %s\n", observed)
+			waiting = true
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("supervisor runtime status did not settle (%s): %w", observed, ctx.Err())
+		case <-ticker.C:
+		}
+	}
+}
+
+func fixtureRuntimeStatusCanSettle(got, want map[string]string) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for service, expected := range want {
+		actual := got[service]
+		if actual != expected && (actual != "transitioning" || expected == "inactive") {
+			return false
+		}
+	}
+	return true
 }
 
 func readFixtureClockObservation(ctx context.Context, client *http.Client) error {

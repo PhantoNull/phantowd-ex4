@@ -40,6 +40,8 @@ truncate -s 16M "$volume"
 mkfs.ext2 -F -q -U 11111111-2222-3333-4444-555555555555 "$volume"
 (
     cd "$support/../src/phantowd-api"
+    CGO_ENABLED=0 GOOS= GOARCH= GOPROXY=off GOTOOLCHAIN=local GOWORK=off \
+        "$host_go" test -tags=qemu -mod=vendor ./cmd/rc0-management-fixture
     CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=5 GOPROXY=off GOTOOLCHAIN=local GOWORK=off \
         "$host_go" build -tags=qemu -mod=vendor -buildvcs=false -trimpath -ldflags='-s -w' \
         -o "$scratch/runner" ./cmd/rc0-management-fixture
