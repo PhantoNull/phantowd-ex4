@@ -36,6 +36,9 @@ func observeServiceStatus(ctx context.Context, credentials []byte, service, stat
 			if maps.Equal(got, want) {
 				fmt.Printf("PHANTOWD_RC0_RUNTIME_STATUS smb=%s nfs=%s iscsi=%s\n", got["smb"], got["nfs"], got["iscsi"])
 				if service == "" {
+					if err := readFixtureClockObservation(budget, client); err != nil {
+						return err
+					}
 					return readFixtureNetworkObservation(budget, client)
 				}
 				return nil
@@ -50,6 +53,31 @@ func observeServiceStatus(ctx context.Context, credentials []byte, service, stat
 			}
 		}
 	})
+}
+
+func readFixtureClockObservation(ctx context.Context, client *http.Client) error {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+"/api/v1/system", nil)
+	if err != nil {
+		return err
+	}
+	reply, err := client.Do(request)
+	if err != nil {
+		return err
+	}
+	defer reply.Body.Close()
+	var result struct {
+		SchemaVersion        int    `json:"schema_version"`
+		EffectiveUID         int    `json:"effective_uid"`
+		ClockSynchronization string `json:"clock_synchronization"`
+	}
+	if reply.StatusCode != http.StatusOK || reply.Header.Get("Cache-Control") != "no-store" ||
+		json.NewDecoder(io.LimitReader(reply.Body, 16<<10)).Decode(&result) != nil ||
+		result.SchemaVersion != 1 || result.EffectiveUID <= 0 ||
+		result.ClockSynchronization != "kernel-unsynchronized" {
+		return fmt.Errorf("clock observation unavailable or unexpected: HTTP %d", reply.StatusCode)
+	}
+	fmt.Println("PHANTOWD_RC0_CLOCK_OBSERVATION_READY https=authenticated uid=non-root clock=kernel-unsynchronized")
+	return nil
 }
 
 func readFixtureNetworkObservation(ctx context.Context, client *http.Client) error {
