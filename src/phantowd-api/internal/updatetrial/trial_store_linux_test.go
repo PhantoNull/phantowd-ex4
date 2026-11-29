@@ -41,6 +41,9 @@ func TestTrialRecordAfterProcessExit(t *testing.T) {
 	for _, name := range []string{"same boot requires new confirmation", "different boot enters review"} {
 		t.Run(name, func(t *testing.T) {
 			directory := t.TempDir()
+			if err := os.Chmod(directory, 0700); err != nil {
+				t.Fatal(err)
+			}
 			retainedDirectory, err := os.Open(directory)
 			if err != nil {
 				t.Fatal(err)
