@@ -2590,6 +2590,8 @@ stop conditions and suitable equipment/media; not ordinary software work.
 - **M7.1 — Evidence inventory.** Map supported board revisions, SoC/RAM, UARTs,
   GPIO/pinmux, interrupts, controllers and boot handoff. Keep model-specific
   evidence and source attribution next to board definitions.
+  The [EX4 hardware qualification matrix](board/wd/ex4/HARDWARE-QUALIFICATION.md)
+  records the current release scope and the remaining evidence by capability.
 - **M7.2 — Controller protocol.** Passive internal-UART captures first; qualify
   framing/checksum, selectors, timing, replies, asynchronous alarms and failure
   behavior. Console UART is not the management-controller UART. Validate parser
