@@ -75,6 +75,15 @@ PAIRS = {
         ),
         "client": (SMB_CLIENT, "PHANTOWD_RC0_SMB_UPGRADE_CLIENT pre_upgrade_file=verified"),
     },
+    "smb-upgrade-rollback": {
+        "server": (
+            "PHANTOWD_RC0_SMB_UPGRADE_ACCOUNT reprovisioning=skipped live_state=refused",
+            SMB_STOP,
+            "PHANTOWD_RC0_SMB_UPGRADE_ROLLBACK version=4.22.11 passdb=retained ownership=verified both_checkpoints=preserved",
+            "PHANTOWD_RC0_STATE_UNMOUNTED phase=smb-upgrade-rollback-server",
+        ),
+        "client": (SMB_CLIENT, "PHANTOWD_RC0_SMB_ROLLBACK_CLIENT pre_upgrade_file=verified upgraded_file=verified"),
+    },
     "smb-legacy": {
         "server": (
             SMB_ENROLLMENT,

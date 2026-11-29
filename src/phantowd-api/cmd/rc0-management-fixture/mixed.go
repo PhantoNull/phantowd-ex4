@@ -208,7 +208,7 @@ func mixedClient(ctx context.Context) error {
 	defer unix.Unmount(rc0NFSClientDir, 0)
 
 	defer os.Remove(smbAuthPath)
-	smb, smbInput, err := startFixtureSMB(ctx)
+	smb, smbInput, err := startFixtureSMB(ctx, smbPayload)
 	if err != nil {
 		return err
 	}

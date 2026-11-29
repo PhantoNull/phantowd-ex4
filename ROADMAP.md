@@ -4007,7 +4007,9 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   RC0 ARMv5 boots with mixed service traffic and restored ACL access checks.
   The [preserved-state ARMv5 upgrade rehearsal](support/DEPENDENCY-REVIEW.md#rehearse-preserved-samba-state-in-armv5-qemu)
   also passed with Samba 4.22.11 and 4.25.1 using the same account database
-  and share disks. Downgrade and interrupted upgrades remain open.
+  and share disks. Its rollback mode boots the older package again and
+  verifies the data written by both preceding boots. Physical rollback
+  and interrupted upgrades remain open.
 - **M11.4 — Reproducible release.** Two independent clean builds compare a declared
   allowlist. Publish exact source commit/configuration, payload hashes, signed
   metadata, SBOM, license/legal material, support matrix, release notes, limitations

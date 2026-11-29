@@ -114,8 +114,16 @@ archived image hashes before and after the run.
 
 The ARMv5 rehearsal passed for old image commit `1de0974` and new image
 commit `ba79adf`. It covered one RC0 account and one share across a clean
-upgrade. Downgrade, interruption and vendor-format migration require
-separate tests.
+upgrade.
+
+Use `smb-rollback` in place of `smb-upgrade` to add a third boot. The
+server returns to the older package with the same disposable disks and
+reopens the original account database. The client must read files with
+distinct content from both earlier boots before it can verify a new write.
+The fixture checks the earlier files' inode identities and numeric
+ownership before startup and after shutdown, and verifies the new write's
+ownership. Interruption, vendor-format migration and physical recovery
+require separate campaigns.
 
 The later Samba advisory CVE-2026-109411 covers the Ceph RGW VFS module
 introduced in the 4.25 series. The reproduced RC0 archive from
