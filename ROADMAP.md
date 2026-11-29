@@ -2749,9 +2749,14 @@ board network observations limited.
   MAC and original IPv4 prefix. In an isolated two-namespace test, HTTPS
   responds on the leased address, the owner is killed, the kernel expires
   the alias and the reopened journal records the previous policy. The
-  original management address and main routes remain available. Factory
-  port binding, LAN address allocation, authenticated promotion to a
-  lasting policy and startup integration remain open.
+  original management address and main routes remain available. With a
+  network owner attached, the HTTPS handler promotes the leased address
+  only after an authenticated request through that address names the exact
+  candidate digest. The journal records confirmation before promotion. A
+  private-link test verifies fresh HTTPS connections at both addresses after
+  the original deadline and reloads the confirmation. Factory port binding,
+  LAN address allocation, firmware startup integration and replay of the
+  confirmed policy after reboot remain open.
 - **M6.3 — Port modes.** Validate independent interfaces before choosing failover
   or bonding modes. Document loop risks and switch requirements. Two sockets on
   the rear do not imply bridged, bonded or simultaneously qualified operation.

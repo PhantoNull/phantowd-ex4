@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
 
-// Package networkpolicy validates desired network configuration without applying
-// it. Logical slots are not qualified hardware identities or kernel names.
+// Package networkpolicy validates desired network configuration and manages
+// recoverable trials. Runtime owners bind logical slots to trusted links.
 package networkpolicy
 
 import (

@@ -56,7 +56,7 @@ func (j *TrialJournal) StageIPv4Alias(previous, candidate Policy, port IPv4Trial
 	if err := observeIPv4Alias(port, alias, false); err != nil {
 		return Trial{}, err
 	}
-	if err := addIPv4AliasLease(trial, port.IfIndex, alias.Added); err != nil {
+	if err := updateIPv4Alias(trial, port.IfIndex, alias.Added); err != nil {
 		return Trial{}, fmt.Errorf("apply IPv4 trial lease: %w", err)
 	}
 	if err := observeIPv4Alias(port, alias, true); err != nil {
@@ -78,6 +78,51 @@ func (j *TrialJournal) StageIPv4Alias(previous, candidate Policy, port IPv4Trial
 		return Trial{}, fmt.Errorf("record observed IPv4 trial: %w", err)
 	}
 	return applied, nil
+}
+
+// ConfirmIPv4Alias consumes the authenticated management connection's local
+// address and the exact candidate digest. The caller must obtain the address
+// from the accepted TLS connection. This owner has exclusive control of the
+// lease until it records the confirmation and promotes the address.
+//
+// After a durable confirmation, a failed kernel update returns the confirmed
+// record with the error so the caller can request reconciliation.
+func (j *TrialJournal) ConfirmIPv4Alias(port IPv4TrialPort, local netip.Addr, digest [32]byte) (Trial, error) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
+	trial, err := j.Load()
+	if err != nil {
+		return Trial{}, err
+	}
+	if trial.Phase() != TrialApplied {
+		return Trial{}, ErrTrial
+	}
+	alias, err := trial.AdditiveIPv4Alias()
+	if err != nil || alias.Slot != port.Slot || alias.Added.Addr() != local {
+		return Trial{}, ErrTrial
+	}
+	if err := observeIPv4Alias(port, alias, true); err != nil {
+		return Trial{}, err
+	}
+	now, err := ReadTrialClock()
+	if err != nil {
+		return Trial{}, err
+	}
+	confirmed, err := trial.Confirm(now, digest)
+	if err != nil {
+		return Trial{}, err
+	}
+	if err := j.Advance(trial.Revision(), confirmed); err != nil {
+		return Trial{}, fmt.Errorf("record IPv4 trial confirmation: %w", err)
+	}
+	if err := observeIPv4Alias(port, alias, true); err != nil {
+		return confirmed, err
+	}
+	if err := updateIPv4Alias(confirmed, port.IfIndex, alias.Added); err != nil {
+		return confirmed, fmt.Errorf("promote confirmed IPv4 trial: %w", err)
+	}
+	return confirmed, observeIPv4Alias(port, alias, true)
 }
 
 func observeIPv4Alias(port IPv4TrialPort, alias IPv4Alias, applied bool) error {
@@ -132,7 +177,7 @@ func portMACMatches(link net.Interface, expected [6]byte) bool {
 	return len(link.HardwareAddr) == len(expected) && [6]byte(link.HardwareAddr) == expected
 }
 
-func addIPv4AliasLease(trial Trial, index uint32, prefix netip.Prefix) error {
+func updateIPv4Alias(trial Trial, index uint32, prefix netip.Prefix) error {
 	fd, err := unix.Socket(unix.AF_NETLINK, unix.SOCK_RAW|unix.SOCK_CLOEXEC, unix.NETLINK_ROUTE)
 	if err != nil {
 		return err
@@ -153,15 +198,21 @@ func addIPv4AliasLease(trial Trial, index uint32, prefix netip.Prefix) error {
 	if err != nil || !ok || local.Pid == 0 || local.Groups != 0 {
 		return ErrTrial
 	}
-	now, err := ReadTrialClock()
-	if err != nil || now.BootID != trial.doc.BootID || now.Elapsed < trial.doc.Started {
+	requestFlags, lifetime := uint16(unix.NLM_F_REPLACE), ^uint32(0)
+	if trial.Phase() == TrialPending {
+		now, err := ReadTrialClock()
+		if err != nil || now.BootID != trial.doc.BootID || now.Elapsed < trial.doc.Started {
+			return ErrTrial
+		}
+		seconds := (trial.doc.Deadline - now.Elapsed) / time.Second
+		if seconds < 1 || seconds > maxIPv4TrialLease/time.Second {
+			return ErrTrial
+		}
+		requestFlags, lifetime = unix.NLM_F_CREATE|unix.NLM_F_EXCL, uint32(seconds)
+	} else if trial.Phase() != TrialConfirmed {
 		return ErrTrial
 	}
-	seconds := (trial.doc.Deadline - now.Elapsed) / time.Second
-	if seconds < 1 || seconds > maxIPv4TrialLease/time.Second {
-		return ErrTrial
-	}
-	request := ipv4LeaseRequest(index, local.Pid, prefix, uint32(seconds))
+	request := ipv4LeaseRequest(index, local.Pid, prefix, requestFlags, lifetime)
 	if err := unix.Sendto(fd, request, 0, &unix.SockaddrNetlink{Family: unix.AF_NETLINK}); err != nil {
 		return err
 	}
@@ -177,12 +228,12 @@ func addIPv4AliasLease(trial Trial, index uint32, prefix netip.Prefix) error {
 	return checkIPv4LeaseACK(response[:n], request)
 }
 
-func ipv4LeaseRequest(index, port uint32, prefix netip.Prefix, seconds uint32) []byte {
+func ipv4LeaseRequest(index, port uint32, prefix netip.Prefix, flags uint16, seconds uint32) []byte {
 	const base = unix.NLMSG_HDRLEN + unix.SizeofIfAddrmsg
 	wire := binary.NativeEndian
 	request := make([]byte, base)
 	wire.PutUint16(request[4:6], unix.RTM_NEWADDR)
-	wire.PutUint16(request[6:8], unix.NLM_F_REQUEST|unix.NLM_F_ACK|unix.NLM_F_CREATE|unix.NLM_F_EXCL)
+	wire.PutUint16(request[6:8], unix.NLM_F_REQUEST|unix.NLM_F_ACK|flags)
 	wire.PutUint32(request[8:12], 1)
 	wire.PutUint32(request[12:16], port)
 	request[16], request[17] = unix.AF_INET, uint8(prefix.Bits())

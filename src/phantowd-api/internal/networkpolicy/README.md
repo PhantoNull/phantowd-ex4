@@ -73,10 +73,10 @@ precede the deadline. Linux uses elapsed boot time, which includes suspension.
 A restart before confirmation or an elapsed deadline selects the previous
 policy. Only a durable confirmation selects the candidate on future boots.
 A retained partial stage or publication intent requires review of the
-journal. The reported selection is input to the network owner. The deployed port
-binding, confirmation from the candidate's actual management connection,
-applying a confirmed policy after reboot and the physical two-port campaign
-remain release requirements. [M6](../../../../ROADMAP.md#m6-network-and-system-services)
+journal. The reported selection is input to the network owner. The deployed
+port binding, applying a confirmed policy after reboot and the physical
+two-port campaign remain release requirements.
+[M6](../../../../ROADMAP.md#m6-network-and-system-services)
 
 The first link rehearsal adds one static IPv4 alias on the existing subnet.
 The trial validator requires every other policy field to match, including
@@ -104,11 +104,24 @@ The owner-loss rehearsal starts the ordinary RC0 HTTPS API on the private
 link, verifies the new address and reads its finite lifetime from the kernel.
 After killing the lease owner, it observes the alias expire without running
 an address deletion, reopens the journal, selects the original policy and
-proves the old address and main routes still work. Address allocation on the
-actual LAN, the management confirmation that can make a lease permanent
-and the firmware startup integration still require qualification.
+proves the old address and main routes still work.
+
+The confirmation handler requires a live TLS administrator session, the exact
+origin, a session CSRF token and the proposed policy's SHA-256 digest. The
+listener supplies the accepted connection's local destination. The owner
+requires it to match the still-installed candidate address and records
+confirmation before extending the kernel lease. A kernel failure after
+publication requires reconciling the durable confirmed policy. The original
+address stays available. The HTTPS fixture rejects the wrong digest, an
+unauthorized request and a request through the original address. After a
+valid request through the candidate address, the fixture opens fresh TLS
+connections at both addresses after the original deadline and reopens the
+journal. The normal firmware launcher still needs a qualified network
+owner and replay of the confirmed policy on boot.
 
 From the checkout, compile the Linux network-policy test binary and ordinary
 management binary with the pinned Go SDK. Pass their paths in that order to
-`support/tests/test-network-trial-link.sh`. The fixture uses `unshare`,
+`support/tests/test-network-trial-link.sh`. Optionally pass a third argument,
+the compiled management package test binary, to run the HTTPS confirmation
+case. The fixture uses `unshare`,
 `nsenter`, `setpriv`, `ip` and `curl` inside its private pair.
