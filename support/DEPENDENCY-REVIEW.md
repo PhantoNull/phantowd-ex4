@@ -125,6 +125,12 @@ ownership before startup and after shutdown, and verifies the new write's
 ownership. Interruption, vendor-format migration and physical recovery
 require separate campaigns.
 
+The three-boot rehearsal passed for the same two host-retained images.
+Returning to 4.22.11 preserved the existing account and both distinct files.
+The client read both files and verified a new write through the restored
+server. All three runs used normal RC0 startup, authenticated management,
+service drain and clean filesystem unmounts.
+
 The later Samba advisory CVE-2026-109411 covers the Ceph RGW VFS module
 introduced in the 4.25 series. The reproduced RC0 archive from
 [run 46213492716](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46213492716)
