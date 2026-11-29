@@ -366,7 +366,11 @@ MD v1.0, and MD 0.90 image-set comparisons. If any GPT is invalid or
 unsupported, it withholds all cross-image identity and array comparisons instead of presenting
 a partial set as complete. Mixed ext/MD signatures, duplicated identities,
 conflicting/divergent arrays, or incomplete/unsupported probes require manual
-review. `metadata-observed` means only that the supplied generic observations
+review. MD 1.0, 1.2 and 0.90 comparisons mark an array as `ambiguous` when one
+supplied disk image contains multiple assigned RAID members of that array.
+The report keeps the observed roles and lists their partition locations.
+The caller must establish whether separate files came from separate physical disks.
+`metadata-observed` means only that the supplied generic observations
 passed these limited checks; `wd_compatibility` remains `unqualified` and
 `migration_authorized` is always false. The tool cannot prove all four bays
 were supplied, determine health or filesystem integrity, or authorize

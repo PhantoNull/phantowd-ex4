@@ -84,6 +84,11 @@ health check. Unsupported or incomplete coverage must remain visible and fail
 closed; the software must not silently fall back to an empty directory or
 initialize a disk.
 
+The host image-set report marks an MD 1.0, 1.2 or 0.90 array as ambiguous when
+multiple assigned RAID members appear in one supplied whole-disk image. Role
+coverage and partition locations remain visible for review. Separate input
+files require independent evidence of their physical origin.
+
 ## Evidence required to change a status
 
 Before any row can become supported, add sanitized independent samples covering

@@ -105,7 +105,7 @@ func CompareMDV090ImageSet(components []MDV090ImageComponent) (MDV090ImageSetRep
 	locations := make(map[[2]int]bool, len(components))
 	groups := make(map[string][]MDV090ImageComponent)
 	for _, component := range components {
-		if component.InputIndex < 1 || component.InputIndex > 4 ||
+		if component.InputIndex < 1 || component.InputIndex > maxMDImageSetInputs ||
 			component.PartitionNumber < 1 || component.PartitionNumber > 128 {
 			return report, errors.New("MD 0.90 component location is outside the bounded EX4 image-set range")
 		}
@@ -171,6 +171,8 @@ func compareMDV090ArrayGroup(identity string, components []MDV090ImageComponent)
 	activeRoles := make(map[uint32]bool, array.RAIDDisks)
 	memberNumbers := make(map[uint32]bool, len(components))
 	nrDisksSeen := make(map[uint32]bool, len(components))
+	var activeInputs [maxMDImageSetInputs + 1]bool
+	sharedInput := false
 	duplicate := false
 	conflicting := false
 	divergent := false
@@ -198,6 +200,8 @@ func compareMDV090ArrayGroup(identity string, components []MDV090ImageComponent)
 				duplicate = true
 			}
 			activeRoles[current.MemberRole] = true
+			sharedInput = sharedInput || activeInputs[component.InputIndex]
+			activeInputs[component.InputIndex] = true
 		}
 		array.Members = append(array.Members, MDV090ArrayMember{
 			InputIndex: component.InputIndex, PartitionNumber: component.PartitionNumber,
@@ -223,6 +227,9 @@ func compareMDV090ArrayGroup(identity string, components []MDV090ImageComponent)
 	if duplicate {
 		array.Findings = append(array.Findings, "duplicate member number or assigned RAID slot is present")
 	}
+	if sharedInput {
+		array.Findings = append(array.Findings, mdMembersShareInputFinding)
+	}
 	if conflicting {
 		array.Findings = append(array.Findings, "array-level fields disagree across component superblocks")
 	}
@@ -243,7 +250,7 @@ func compareMDV090ArrayGroup(identity string, components []MDV090ImageComponent)
 		array.Findings = append(array.Findings, fmt.Sprintf("stored member number, role, or state differs at %d array descriptor index(es)", len(array.DescriptorTableMismatchIndices)))
 	}
 	switch {
-	case duplicate:
+	case duplicate || sharedInput:
 		array.Status = MDV090ArrayAmbiguous
 	case conflicting || invalidCounts:
 		array.Status = MDV090ArrayConflicting

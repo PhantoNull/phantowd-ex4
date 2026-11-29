@@ -1284,7 +1284,7 @@ func inspectStorageImageSet(args []string, output io.Writer) (int, error) {
 	switch {
 	case ambiguous:
 		result.Status = "ambiguous"
-		result.Findings = append(result.Findings, "duplicate identities, conflicting storage-layer signatures, or divergent array metadata require operator review")
+		result.Findings = append(result.Findings, "duplicate identities, conflicting storage-layer signatures, or uncertain array membership or metadata require operator review")
 	case incomplete:
 		result.Status = "incomplete"
 		result.Findings = append(result.Findings, "one or more bounded filesystem or array observations are incomplete, damaged, unsupported, or unidentified")

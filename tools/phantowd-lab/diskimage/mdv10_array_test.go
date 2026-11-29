@@ -37,6 +37,10 @@ func TestCompareMDV10ImageSetRequiresReviewForMissingConflictingOrUncertainMetad
 			second: mdv10ArrayComponentPointer(2, 1, 1, 0, 42),
 		},
 		{
+			name: "distinct roles on one image", status: MDV10ArrayAmbiguous,
+			second: mdv10ArrayComponentPointer(1, 2, 1, 1, 42),
+		},
+		{
 			name: "divergent events", status: MDV10ArrayDivergent,
 			second: mdv10ArrayComponentPointer(2, 1, 1, 1, 43),
 		},
