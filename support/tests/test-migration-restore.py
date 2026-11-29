@@ -10,9 +10,14 @@ import shutil
 import stat
 import struct
 import subprocess
+import sys
 import tempfile
-from dataclasses import dataclass
 from pathlib import Path
+from unittest import mock
+
+SUPPORT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SUPPORT))
+from share_restore_evidence import manifest
 
 
 ACCESS_ACL = "system.posix_acl_access"
@@ -23,18 +28,6 @@ LUN_FS_UUID = "7ef3f7be-1f38-481c-a37d-2a1c35ddbb4a"
 LUN_CONTENT = b"synthetic application checkpoint\n"
 
 
-@dataclass(frozen=True)
-class Entry:
-    mode: int
-    uid: int
-    gid: int
-    mtime_ns: int
-    attributes: tuple[tuple[str, bytes], ...]
-    size_bytes: int | None
-    content: str | None
-    hardlink_anchor: str | None
-
-
 def require(condition, message):
     if not condition:
         raise RuntimeError(message)
@@ -43,37 +36,6 @@ def require(condition, message):
 def digest(path):
     with path.open("rb") as file:
         return hashlib.file_digest(file, "sha256").hexdigest()
-
-
-def manifest(root):
-    result = {}
-    anchors = {}
-
-    def collect(path):
-        relative = path.relative_to(root).as_posix()
-        info = path.lstat()
-        attributes = tuple(
-            (name, os.getxattr(path, name, follow_symlinks=False))
-            for name in sorted(os.listxattr(path, follow_symlinks=False))
-            if name.startswith("user.") or name in (ACCESS_ACL, DEFAULT_ACL)
-        )
-        content = anchor = size = None
-        if stat.S_ISREG(info.st_mode):
-            size = info.st_size
-            content = digest(path)
-            anchor = anchors.setdefault((info.st_dev, info.st_ino), relative)
-        elif stat.S_ISLNK(info.st_mode):
-            content = os.readlink(path)
-        elif not stat.S_ISDIR(info.st_mode):
-            raise RuntimeError(f"unexpected entry type in the fixture: {relative}")
-        result[relative] = Entry(info.st_mode, info.st_uid, info.st_gid,
-                                 info.st_mtime_ns, attributes, size, content, anchor)
-        if stat.S_ISDIR(info.st_mode):
-            for child in sorted(path.iterdir()):
-                collect(child)
-
-    collect(root)
-    return result
 
 
 def acl(named_uid):
@@ -103,6 +65,7 @@ def make_share(source, alternate_gid):
     if alternate_gid is not None:
         os.chown(content, -1, alternate_gid)
     os.setxattr(content, USER_ATTRIBUTE, b"fixture\0version")
+    (data / "name with a tab\tand a newline\n").write_bytes(b"unambiguous path\n")
     with (data / "sparse").open("wb") as sparse:
         sparse.write(b"head")
         sparse.seek(8 * 1024 * 1024)
@@ -127,6 +90,23 @@ def restore(archive, destination, *, preserve_attributes=True):
 
 
 def verify_faults(restored, expected, alternate_gid):
+    sparse = restored / "data/sparse"
+    before = sparse.stat()
+    with sparse.open("r+b") as file:
+        payload = file.read()
+        file.seek(0)
+        file.write(payload)
+        file.flush()
+        os.fsync(file.fileno())
+    os.utime(sparse, ns=(before.st_atime_ns, before.st_mtime_ns))
+    sparse_after = manifest(restored)["data/sparse"]
+    sparse_before = expected["data/sparse"]
+    require(sparse_after.content == sparse_before.content and
+            sparse_after.size_bytes == sparse_before.size_bytes and
+            sparse_after.mtime_ns == sparse_before.mtime_ns and
+            sparse_before.sparse_holes and not sparse_after.sparse_holes,
+            "the manifest must distinguish a dense restore with identical bytes")
+
     content = restored / "data/content"
     before = content.stat()
     content.write_bytes(b"replaced\n")
@@ -173,6 +153,35 @@ def ext_tool(name, *args):
     environment["PATH"] = environment.get("PATH", os.defpath) + ":/usr/sbin:/sbin"
     return subprocess.run([name, *args], check=True, env=environment, timeout=20,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
+
+
+def manifest_command(root):
+    return subprocess.run([sys.executable, "-B", str(SUPPORT / "share_restore_evidence.py"), root],
+                          capture_output=True, timeout=20)
+
+
+def require_collection_refuses_changes(root):
+    changing = root / "changing"
+    changing.mkdir()
+    contents = changing / "file"
+    contents.write_bytes(b"before\n")
+    contents.chmod(0o640)
+    original_digest = hashlib.file_digest
+
+    def read_then_change(file, algorithm):
+        checksum = original_digest(file, algorithm)
+        contents.write_bytes(b"after!\n")
+        contents.chmod(0o600)
+        return checksum
+
+    with mock.patch.object(hashlib, "file_digest", side_effect=read_then_change):
+        try:
+            manifest(changing)
+        except RuntimeError as error:
+            require("entry changed during collection" in str(error),
+                    "an observed metadata change must be classified as a changed file")
+        else:
+            raise RuntimeError("the manifest accepted an observed concurrent write")
 
 
 def copy_lun(source, destination, *, preallocate=False):
@@ -266,6 +275,29 @@ def main():
         archive_hash = digest(archive)
         restore(archive, restored)
         require(manifest(restored) == expected, "the freshly restored tree differs from the source")
+        source_report = manifest_command(source)
+        restored_report = manifest_command(restored)
+        require(source_report.returncode == 0 and restored_report.returncode == 0 and
+                source_report.stdout == restored_report.stdout and
+                b"phantowd-share-restore-manifest-v1" in source_report.stdout,
+                "the offline command must produce identical manifests for an exact restore")
+        root_alias = root / "root-alias"
+        root_alias.symlink_to(source, target_is_directory=True)
+        refused = manifest_command(root_alias)
+        require(refused.returncode == 1 and not refused.stdout,
+                "the offline command must refuse a symbolic-link root")
+        refused = manifest_command(str(root_alias) + "/")
+        require(refused.returncode == 1 and not refused.stdout,
+                "trailing slashes must not make a symbolic-link root admissible")
+        refused = manifest_command("")
+        require(refused.returncode == 1 and not refused.stdout,
+                "an empty root must not fall back to a host path")
+        special = restored / "fixture-fifo"
+        os.mkfifo(special)
+        refused = manifest_command(restored)
+        require(refused.returncode == 1 and not refused.stdout,
+                "the offline command must refuse a special file without a partial manifest")
+        special.unlink()
         for tree in (source, restored):
             sparse = (tree / "data/sparse").stat()
             require(sparse.st_blocks * 512 < sparse.st_size // 2, "expected a retained sparse file")
@@ -282,6 +314,7 @@ def main():
         require(manifest(source) == expected and digest(archive) == archive_hash and
                 sentinel.read_bytes() == b"outside the share\n",
                 "the source, archive and external sentinel must stay intact")
+        require_collection_refuses_changes(root)
         rehearse_lun_restore(root)
     print("PHANTOWD_MIGRATION_RESTORE_REHEARSAL pass=true "
           f"distinct_group_exercised={str(alternate_gid is not None).lower()}")

@@ -3071,7 +3071,10 @@ not host/QEMU progress.
   with an independent comparison of bytes, ownership, modes, timestamps,
   POSIX ACLs, user xattrs, sparse allocation and link relationships. Fault
   controls detect successful extraction with missing metadata and later
-  changes. A separate synthetic LUN restore checks exact size, SHA-256,
+  changes. The offline manifest command uses the same collector on a
+  quiesced snapshot and a restored tree. It checks sparse ranges and refuses
+  nested mounts, special files and changes observed during collection.
+  A separate synthetic LUN restore checks exact size, SHA-256,
   continuous allocation, ext4 identity and application readback. It refuses
   truncated, altered and hash-equal sparse copies. Exact-model LUN migration,
   configuration restore and stock-return trials remain open.

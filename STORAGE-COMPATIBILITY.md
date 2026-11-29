@@ -114,6 +114,26 @@ The file manifest must cover relative paths, file lengths and content hashes,
 numeric ownership, modes, timestamps, ACLs, relevant extended attributes,
 symbolic links, hard-link relationships and sparse files.
 
+Use the same version of `support/share_restore_evidence.py` on a Linux host
+to capture both manifests. Inspect a quiesced read-only source snapshot and a
+quiesced restored tree. Use an account that can read all files and relevant
+extended attributes. Keep the output files outside both trees and on separate
+storage.
+
+```bash
+python3 -B support/share_restore_evidence.py "$SOURCE_SNAPSHOT" > "$EVIDENCE_DIR/source.json" &&
+python3 -B support/share_restore_evidence.py "$RESTORED_SHARE" > "$EVIDENCE_DIR/restored.json" &&
+cmp "$EVIDENCE_DIR/source.json" "$EVIDENCE_DIR/restored.json"
+```
+
+The command records numeric owners, modes, nanosecond modification times,
+visible extended attributes including POSIX ACLs, SHA-256 file digests,
+symlink targets, hard-link relationships inside the tree and sparse ranges
+reported by the filesystem. Compare only complete reports from successful
+runs. An observed metadata change, special file or nested mount stops
+collection. The reports contain private filenames and permissions. Record the
+source and destination filesystem types with them.
+
 Record share definitions, export policy and account mappings separately.
 Identify which credentials require re-enrollment and keep any confidential
 configuration material private. For every iSCSI LUN, record its logical
@@ -139,6 +159,8 @@ allocation, and numeric ownership under the host account. A second restore
 omits ACL and xattr handling to demonstrate that a successful archive
 extraction can still lose metadata. Changes to bytes, permissions, links
 and the path set also cause mismatches.
+The comparison detects a fully allocated copy with the original sparse file's
+bytes, length and timestamp.
 
 The same test backs up a separate 16 MiB synthetic LUN containing ext4,
 restores into a newly allocated regular file and verifies its logical size,
