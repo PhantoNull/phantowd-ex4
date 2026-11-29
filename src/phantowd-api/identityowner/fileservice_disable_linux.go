@@ -133,5 +133,6 @@ func onlySMBDisableChanged(before, after FileServiceSnapshot, id string) bool {
 		return false
 	}
 	expected.Fingerprint, after.Fingerprint = [32]byte{}, [32]byte{}
+	expected.nativeFingerprint, after.nativeFingerprint = [32]byte{}, [32]byte{}
 	return reflect.DeepEqual(expected, after)
 }

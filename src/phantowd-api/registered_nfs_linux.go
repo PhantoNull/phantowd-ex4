@@ -36,6 +36,7 @@ type registeredNFSGrants struct {
 	storage  *registeredStorage
 	desired  uint64
 	active   uint64
+	rc0      bool
 	runtime  nfsowner.LinuxServiceGrants
 }
 
@@ -91,7 +92,11 @@ func prepareRegisteredNFSWith(ctx context.Context, grants registeredNFSGrants,
 	if err != nil {
 		return nil, err
 	}
-	s.inputs, _, err = nfsowner.PrepareInputs(ctx, policy, s.identity, set, grants.active)
+	prepareInputs := nfsowner.PrepareInputs
+	if grants.rc0 {
+		prepareInputs = nfsowner.PrepareRC0Inputs
+	}
+	s.inputs, _, err = prepareInputs(ctx, policy, s.identity, set, grants.active)
 	if err != nil {
 		return nil, err
 	}

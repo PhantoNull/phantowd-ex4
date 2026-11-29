@@ -61,28 +61,9 @@ func (o *Owner) WithNativeLookupSnapshot(ctx context.Context, inspect func(Nativ
 		return err
 	}
 	defer o.mu.Unlock()
-	registry, native, samba, reserved, err := o.nativeEvidenceLocked(ctx)
+	snapshot, err := o.nativeLookupSnapshotLocked(ctx)
 	if err != nil {
 		return err
-	}
-	snapshot := NativeLookupSnapshot{Registry: registry, Native: native, Samba: samba,
-		UIDs: reserved.UIDs, GIDs: reserved.GIDs, Names: reserved.Names}
-	encoded, err := json.Marshal(struct {
-		Format   string
-		Registry serviceaccounts.Registry
-		Native   []identityprovision.Journal
-		Samba    []smbprovision.Journal
-		UIDs     []uint32
-		GIDs     []uint32
-		Names    []string
-	}{nativeLookupFormat, registry, native, samba, reserved.UIDs, reserved.GIDs, reserved.Names})
-	if err != nil {
-		return ErrUnavailable
-	}
-	snapshot.Fingerprint = sha256.Sum256(encoded)
-	clear(encoded)
-	if ctx.Err() != nil {
-		return ErrUnavailable
 	}
 	if err := inspect(snapshot); err != nil {
 		return err
@@ -91,6 +72,38 @@ func (o *Owner) WithNativeLookupSnapshot(ctx context.Context, inspect func(Nativ
 		return ErrUnavailable
 	}
 	return nil
+}
+
+func (o *Owner) nativeLookupSnapshotLocked(ctx context.Context) (NativeLookupSnapshot, error) {
+	registry, native, samba, reserved, err := o.nativeEvidenceLocked(ctx)
+	if err != nil {
+		return NativeLookupSnapshot{}, err
+	}
+	snapshot := NativeLookupSnapshot{Registry: registry, Native: native, Samba: samba,
+		UIDs: reserved.UIDs, GIDs: reserved.GIDs, Names: reserved.Names}
+	snapshot.Fingerprint, err = fingerprintNativeLookup(snapshot)
+	if err != nil || ctx.Err() != nil {
+		return NativeLookupSnapshot{}, ErrUnavailable
+	}
+	return snapshot, nil
+}
+
+func fingerprintNativeLookup(snapshot NativeLookupSnapshot) ([32]byte, error) {
+	encoded, err := json.Marshal(struct {
+		Format   string
+		Registry serviceaccounts.Registry
+		Native   []identityprovision.Journal
+		Samba    []smbprovision.Journal
+		UIDs     []uint32
+		GIDs     []uint32
+		Names    []string
+	}{nativeLookupFormat, snapshot.Registry, snapshot.Native, snapshot.Samba, snapshot.UIDs, snapshot.GIDs, snapshot.Names})
+	if err != nil {
+		return [32]byte{}, ErrUnavailable
+	}
+	digest := sha256.Sum256(encoded)
+	clear(encoded)
+	return digest, nil
 }
 
 // nativeEvidenceLocked is shared with the stronger file-service observation.

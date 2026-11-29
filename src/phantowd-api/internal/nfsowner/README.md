@@ -16,6 +16,13 @@ registry as well as the retained mounts during startup, health and closure.
 Verified shutdown releases the service claims before the shared storage owner
 can retire the roster. An empty export policy releases its claim without
 opening a kernel or network runtime.
+RC0 checks the complete combined plan and live Samba passdb at admission.
+The same identity lease binds the Unix census and durable identity journals
+from that observation. Later RC0 NFSv3/AUTH_SYS checks verify that native
+fingerprint, the original policy lease, the mounted roster and each export
+root. SMB verification continues to check the live passdb. This keeps repeated
+Samba worker startup and code scans outside the NFS preflight, publication and
+shutdown checks.
 The Linux RPC component holds executable references for `rpcbind`, `mountd`
 and `rpcinfo`. It starts `rpcbind` before NFSD and `mountd` after confirming
 that NFSD is running. It checks both original processes and program readiness,

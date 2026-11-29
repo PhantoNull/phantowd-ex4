@@ -3914,6 +3914,11 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   rendezvous listener. This avoids competing with server provisioning and
   service admission on a busy runner. Both guests still share the original
   pair deadline, and the fixture verifies simultaneous sessions and I/O.
+  The isolated server reproduced NFS preflight and export publication
+  deadlines before the peer started. RC0 keeps the complete combined
+  admission and revalidates the original Unix identity evidence, policy and
+  mounted roots throughout the NFS lifetime. Live Samba passdb checks remain
+  part of SMB verification. NFS stage and caller deadlines are unchanged.
   The fixture tolerates a bounded `transitioning` reading from an approved
   owner while another operation holds its lock. Success still requires one
   authenticated snapshot with all three services admitted, and a review or

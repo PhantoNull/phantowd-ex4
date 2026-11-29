@@ -92,7 +92,7 @@ func startRC0NFS(ctx context.Context, control *rc0BootStopAuthority, approval *r
 		return nil, rc0StartupFailure(rc0StartupNFSConfig, errRC0Review)
 	}
 	nfs, err := prepareLocalRegisteredNFS(ctx, registeredNFSGrants{
-		policy: policy, identity: identity, storage: storage, desired: document.Revision,
+		policy: policy, identity: identity, storage: storage, desired: document.Revision, rc0: true,
 		runtime: nfsowner.LinuxServiceGrants{
 			Address: approval.NFS.Address, IngressIndex: approval.NFS.IngressIndex, Quiescent: control.quiescent,
 		},
