@@ -23,17 +23,28 @@ boot observation. A pending, stale or mismatched health report leaves the
 record unconfirmed. A trusted observation of another running boot puts the
 record in review.
 
-The codec accepts one versioned document of at most 1 KiB. A compare-and-swap
-writer can independently validate the transition. The trial binding and the
-original observed boot and timestamp stay fixed, and both terminal states
-refuse further transitions. The Linux test persists the record in a disposable
-directory with the existing revision store and exits a child without closing
-the store. Reopening preserves the observed state and still requires new
-health evidence for the same boot.
+The fixed Linux journal borrows a trusted directory descriptor and holds an
+exclusive lock for its lifetime. It publishes a first trial only in a pristine
+directory and accepts later changes through compare-and-swap. Its codec accepts
+one versioned document of at most 1 KiB. The trial binding and the original
+observed boot and timestamp stay fixed, and both terminal states refuse
+further transitions.
+
+A staged entry blocks opening, loading and advancing the journal. The journal
+leaves that entry's bytes untouched for review. The tests use a real short
+write followed by process exit and verify that both the partial stage and the
+previous record survive. A separate process-exit test reopens a completed
+observation and requires new health evidence for the same boot. The
+ARMv5 fixture can also fill a disposable ext4 volume and verify that freeing
+space still leaves a failed stage in review.
+
+Run that fixture with `support/test-revisionstore-media.ps1 -UpdateTrial`
+using the pinned local QEMU image and workspace. The guest uses a separate
+32 MiB ext4 snapshot and checks the unchanged input image on exit.
 
 A product owner must independently qualify signed staging, boot identity,
-the state medium, and any required recovery. It must preserve and review
-uncertain or pending storage evidence before permitting additional commits.
-The package supplies logical outcomes. Physical boot selection, rolling back,
-and restarting an interrupted installation remain under the
+the state medium, and any required recovery. It must reconcile an uncertain
+directory sync after rename even if no stage remains. The package supplies
+logical outcomes. Physical boot selection, rolling back and restarting an
+interrupted installation remain under the
 [installation and recovery design](../../../../board/wd/ex4/INSTALLATION-DESIGN.md).

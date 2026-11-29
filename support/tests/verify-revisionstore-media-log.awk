@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
-BEGIN {
+function policy() {
     stage = "PHANTOWD_REVISIONSTORE_MEDIA_PREPARED synthetic_ext4=true snapshot=true profiles=2 stages=7 scope=qemu-only"
     done = "PHANTOWD_REVISIONSTORE_MEDIA_DONE sigkill=14 readonly=true enospc=true bootstrap=true normal_unmount=true scope=qemu-only"
     expected[++required] = "TestBootstrapEmptyDirectoryObservationDoesNotInitializeOrChangeMetadata"
@@ -54,6 +54,20 @@ BEGIN {
         }
     }
     expected[++required] = "TestNASBootstrapAdapterNeverImportsLegacyState"
+}
+BEGIN {
+    if (profile == "trial") {
+        stage = "PHANTOWD_UPDATE_TRIAL_EXT4_PREPARED synthetic_ext4=true snapshot=true"
+        done = "PHANTOWD_UPDATE_TRIAL_EXT4 status=verified short_write=verified enospc=verified normal_unmount=true"
+        expected[++required] = "TestFullTrialMediaPreservesReview"
+        expected[++required] = "TestTrialRecordAfterProcessExit"
+        expected[++required] = "TestTrialRecordAfterProcessExit/same_boot_requires_new_confirmation"
+        expected[++required] = "TestTrialRecordAfterProcessExit/different_boot_enters_review"
+        expected[++required] = "TestInterruptedStageRequiresReview"
+        expected[++required] = "TestJournalRequiresPristineStateAndExclusiveLock"
+    } else {
+        policy()
+    }
 }
 { sub(/\r$/, "") }
 /^[ \t]*--- PASS: / {

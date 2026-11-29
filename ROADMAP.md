@@ -3796,6 +3796,11 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   bad signatures, stale versions, unavailable state, full media and process exits
   in simulation. Physical power interruption at durable boundaries is a separate
   dedicated-hardware campaign after reviewed recovery.
+  The Linux trial journal requires a pristine directory for the first record
+  and retains an interrupted stage for review. Opening, reading and advancing
+  the trial refuse pending evidence. A child short-write test and a disposable
+  ARMv5 ext4 test exercise publication failure while preserving the current
+  record. Uncertain durability after rename still needs owner reconciliation.
 - **M10.6 — User instructions.** Exact compatibility, backup, installation,
   verification, upgrade, rollback and unbrick steps; explicit unsupported cases.
   Do not publish plausible-looking flash commands before they are demonstrated.
