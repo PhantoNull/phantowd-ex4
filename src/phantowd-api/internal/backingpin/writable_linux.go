@@ -316,7 +316,10 @@ func (o *writableOwner) start(ctx context.Context) error {
 	if o.checkInputs(ctx) != nil {
 		return o.quarantineLocked(ctx)
 	}
-	o.started = true // Even a failed start may have acquired kernel/child resources.
+	o.started = true // Failed preflight still releases an admitted backend domain.
+	if o.checkTargetAllocation(ctx) != nil {
+		return o.quarantineLocked(ctx)
+	}
 	if o.credentials != nil && o.credentials.Prepare(ctx) != nil {
 		return o.quarantineLocked(ctx)
 	}

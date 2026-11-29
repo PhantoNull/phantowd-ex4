@@ -77,6 +77,12 @@ func RunQEMULIOTargetFixture() error {
 		!bytes.Contains(cmdline, []byte("phantowd.lio_idle=guarded")) {
 		return ErrUnavailable
 	}
+	if bytes.Contains(cmdline, []byte("phantowd.lio_network=client")) {
+		return RunQEMULIONetworkPeer("/usr/libexec/phantowd-iscsi-fixture-client", false)
+	}
+	if bytes.Contains(cmdline, []byte("phantowd.lio_network=server")) {
+		return qemuLIONetworkServer()
+	}
 	if err := qemuLIOWriteOnlyProbe(); err != nil {
 		return err
 	}
@@ -146,9 +152,31 @@ func qemuLIOWriteOnlyProbe() error {
 	return nil
 }
 
+func openQEMULoopbackBacking(lease *mountowner.MountedVolumeSetLease, definition iscsipolicy.Backing, path string) (targetSelection, error) {
+	pin, _, err := OpenFromMountedLease(lease, string(definition.VolumeID), definition.RelativePath, definition.CapacityBytes)
+	if err != nil {
+		return targetSelection{}, err
+	}
+	fd, err := unix.Open(path, unix.O_RDWR|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return targetSelection{}, errors.Join(err, pin.Close())
+	}
+	return targetSelection{backingID: definition.ID, pin: pin, file: os.NewFile(uintptr(fd), "synthetic-lio-member")}, nil
+}
+
 func runQEMULIOTargetCase(set *mountowner.MountedVolumeSet, workspace, kind string) (result error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	budget := 30 * time.Second
+	if kind == "network" {
+		budget = 65 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()
+	phase := "storage"
+	defer func() {
+		if result != nil {
+			fmt.Printf("PHANTOWD_LIO_ERROR phase=owned-target-%s step=%s\n", kind, phase)
+		}
+	}()
 	uses := newBackingUseOwner()
 	defer func() { result = errors.Join(result, uses.close()) }()
 	dir := workspace + "/" + kind
@@ -163,7 +191,13 @@ func runQEMULIOTargetCase(set *mountowner.MountedVolumeSet, workspace, kind stri
 	paths := []string{dir + "/first", dir + "/second"}
 	relative := []string{filepath.Base(workspace) + "/" + kind + "/first", filepath.Base(workspace) + "/" + kind + "/second"}
 	for i, path := range paths {
-		if err := os.WriteFile(path, make([]byte, 4096*(i+1)), 0600); err != nil {
+		size := 4096 * (i + 1)
+		if kind == "network" {
+			err = provisionQEMUPreallocatedBacking(path, int64(size))
+		} else {
+			err = os.WriteFile(path, make([]byte, size), 0600)
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -221,59 +255,61 @@ func runQEMULIOTargetCase(set *mountowner.MountedVolumeSet, workspace, kind stri
 		return err
 	}
 	defer func() { result = errors.Join(result, secrets.Close()) }()
-	fabric, err := os.Open("/sys/kernel/config/target/iscsi")
+	phase = "config-domain"
+	lio, err := qemuLIOBackendForCase(ctx, p, kind)
 	if err != nil {
 		return err
 	}
-	core, err := os.Open("/sys/kernel/config/target/core/fileio_0")
-	if err != nil {
-		_ = fabric.Close()
-		return err
-	}
-	lio, createErr := newLIOBackend(p, "fixture-target", fabric, core)
-	closeErr := errors.Join(fabric.Close(), core.Close()) // Constructor must retain independent roots.
-	if createErr != nil || closeErr != nil {
-		return ErrUnavailable
-	}
+	attached := false
+	defer func() {
+		if !attached {
+			result = errors.Join(result, lio.stop(ctx))
+		}
+	}()
+	phase = "backing-admission"
 	backend := &qemuLIOTargetBackend{lioBackend: lio, uncertain: kind == "uncertain"}
 	var inputs []targetSelection
 	for i, path := range paths {
-		pin, _, err := OpenFromMountedLease(lease, "qemu-plan", relative[i], uint64(4096*(i+1)))
+		var input targetSelection
+		if kind == "network" {
+			input, err = openPreallocatedTargetBacking(ctx, lease, p.ISCSI.Backings[i])
+		} else {
+			input, err = openQEMULoopbackBacking(lease, p.ISCSI.Backings[i], path)
+		}
 		if err != nil {
 			return err
 		}
-		defer func() { result = errors.Join(result, pin.Close()) }()
-		fd, err := unix.Open(path, unix.O_RDWR|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
-		if err != nil {
-			return err
-		}
-		file := os.NewFile(uintptr(fd), "synthetic-lio-member")
+		defer func() { result = errors.Join(result, input.pin.Close()) }()
 		defer func() {
-			if _, err := file.Stat(); err == nil {
-				result = errors.Join(result, file.Close())
+			if _, err := input.file.Stat(); err == nil {
+				result = errors.Join(result, input.file.Close())
 			}
 		}()
-		id := iscsipolicy.BackingID("fixture-backing")
-		if i == 1 {
-			id = "fixture-second"
-		}
-		inputs = append(inputs, targetSelection{backingID: id, pin: pin, file: file})
+		inputs = append(inputs, input)
 	}
 	inputs[0], inputs[1] = inputs[1], inputs[0]
 	owner, err := newTargetWritableOwner(ctx, inputs, backend, policy, 1, secrets, 1, "fixture-target", uses)
 	if err != nil {
 		return err
 	}
+	attached = true
 	backend.tracked = append([]targetBacking(nil), owner.group...)
 	if kind == "existing-target" || kind == "existing-second-storage" {
+		phase = "setup-collision"
 		return qemuLIOSetupCollision(ctx, owner, backend, kind, paths)
 	}
+	phase = "backend-start"
 	if err := owner.start(ctx); err != nil {
 		return err
 	}
 	if err := owner.observe(ctx); err != nil {
 		return err
 	}
+	phase = "writer-contention"
+	if kind == "normal" && qemuLIOCheckWriterContention(ctx, p) != nil {
+		return ErrReview
+	}
+	phase = "policy-fence"
 	if !errors.Is(policy.Close(), naspolicystore.ErrBusy) || !errors.Is(secrets.Close(), iscsicredentials.ErrBusy) || !errors.Is(lease.Close(), mountowner.ErrBusy) {
 		return ErrReview
 	}
@@ -296,16 +332,23 @@ func runQEMULIOTargetCase(set *mountowner.MountedVolumeSet, workspace, kind stri
 			return ErrReview
 		}
 	}
-	cmd := exec.CommandContext(ctx, "/usr/libexec/phantowd-iscsi-fixture-client", "owned-target")
-	cmd.Env, cmd.Dir = []string{"PATH=/usr/bin:/bin"}, "/run/phantowd-lio"
-	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
-	if cmd.Run() != nil {
-		return ErrUnavailable
+	phase = "client-io"
+	if kind == "network" {
+		if err := qemuLIONetworkExchange(ctx, owner); err != nil {
+			return err
+		}
+	} else {
+		cmd := exec.CommandContext(ctx, "/usr/libexec/phantowd-iscsi-fixture-client", "owned-target")
+		cmd.Env, cmd.Dir = []string{"PATH=/usr/bin:/bin"}, "/run/phantowd-lio"
+		cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
+		if cmd.Run() != nil {
+			return ErrUnavailable
+		}
 	}
 	if kind == "access" {
 		for _, mode := range []string{"owned-peer-ro", "owned-peer-cross", "foreign"} {
 			peer := exec.CommandContext(ctx, "/usr/libexec/phantowd-iscsi-fixture-client", mode)
-			peer.Env, peer.Dir = cmd.Env, cmd.Dir
+			peer.Env, peer.Dir = []string{"PATH=/usr/bin:/bin"}, "/run/phantowd-lio"
 			peer.Stdout, peer.Stderr = io.Discard, io.Discard
 			if peer.Run() != nil {
 				return ErrUnavailable
@@ -319,13 +362,24 @@ func runQEMULIOTargetCase(set *mountowner.MountedVolumeSet, workspace, kind stri
 		if i == 1 {
 			block = 4096
 		}
-		if err != nil || len(data) != 4096*(i+1) || !bytes.Equal(data[block:block*2], bytes.Repeat([]byte{byte('X' + i)}, block)) {
+		want := byte('X' + i)
+		if kind == "network" {
+			want = []byte{'Z', 'W'}[i]
+		}
+		if err != nil || len(data) != 4096*(i+1) || !bytes.Equal(data[block:block*2], bytes.Repeat([]byte{want}, block)) {
 			return ErrReview
 		}
+	}
+	if kind == "network" {
+		if owner.checkTargetAllocation(ctx) != nil {
+			return ErrReview
+		}
+		fmt.Println("PHANTOWD_LIO_ALLOCATION_PRESERVED discard_disabled=verified coverage_after_io=verified")
 	}
 	if err := owner.observe(ctx); err != nil {
 		return err
 	}
+	phase = "shutdown"
 	switch kind {
 	case "foreign-acl", "foreign-lun", "foreign-grant", "foreign-portal", "extra-tpg":
 		if err := qemuLIOForeignTopology(ctx, owner, backend, kind, policy, secrets, lease); err != nil {
@@ -360,7 +414,7 @@ func runQEMULIOTargetCase(set *mountowner.MountedVolumeSet, workspace, kind stri
 		}
 	default:
 		err := owner.stop(ctx)
-		if kind == "normal" && err != nil {
+		if (kind == "normal" || kind == "network") && err != nil {
 			return err
 		}
 		if kind == "uncertain" && !errors.Is(err, ErrReview) {
@@ -421,7 +475,14 @@ func runQEMULIOTargetCase(set *mountowner.MountedVolumeSet, workspace, kind stri
 		}
 	}
 	if kind == "normal" {
+		phase = "reacquisition"
 		// All original kernel consumers, backing FDs and credential claims are gone.
+		fresh, err := newLIOBackendInDomain(ctx, p, "fixture-target")
+		if err != nil || fresh.stop(ctx) != nil {
+			return ErrReview
+		}
+		fmt.Println("PHANTOWD_LIO_CONFIG_DOMAIN_READY foreign_target=refused foreign_storage=refused independent_writer=busy bind_alias=busy original_client_rw=verified idle_reacquisition=verified scope=disposable-qemu-only")
+		phase = "policy-after-teardown"
 		if err := policy.Commit(ctx, 1, next); err != nil {
 			return err
 		}

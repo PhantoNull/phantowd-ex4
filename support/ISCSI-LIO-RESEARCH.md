@@ -172,6 +172,18 @@ exclusive writer/portal authority, pending-login fencing or product recovery.
 
 ### Exact owned-target directory census
 
+The guarded lane also requires a normal lifetime using the complete configfs
+domain. The launcher takes a nonblocking flock on the `target` subsystem
+directory, then checks canonical mount identity, the current thread's mount
+and network namespaces, and the exact fabric and FILEIO inventory. Independent
+opens through the original mount and a separate bind mount contend on the
+same inode. The normal case requires foreign objects to survive admission
+refusal, real client I/O while the lock is held, and reacquisition after
+complete teardown. Fault fixtures still use the raw adapter to exercise its
+own teardown behavior. The kernel advisory lock requires all privileged
+writers in the appliance to cooperate. Product network and recovery gates
+remain open.
+
 The private backend adds a point-in-time census of configurable rosters under
 its owned target: target/TPG, ACL/LUN/portal groups, per-peer mappings and owned
 LUN/mapping/portal directories. Names are generated from captured policy and
@@ -337,15 +349,19 @@ This is not an entirely side-effect-free operation or a general mutation guard.
 `fixtures/patches/linux-lio-idle-disable.patch` adds default-off
 `CONFIG_ISCSI_TARGET_IDLE_DISABLE`, exposing a write-only `disable_if_idle`
 attribute only in an explicitly selected fresh research kernel. Writing the
-numeric value 1 takes the existing TPG access mutex, calls the non-forcing path
-and completes core RTPI/enabled bookkeeping on success before releasing the
-mutex. It returns the actual refusal error. Other values and inactive groups refuse;
-there is no fallback to forced disable, automatic enable or retry. Ordinary
-disable/delete, standard QEMU/EX4 kernels and product startup are unchanged.
+numeric value 1 takes the TPG access mutex, tries the login semaphore and
+checks the session roster. A busy login or session returns `EBUSY` before
+mutating either fabric or core state. When idle, the guard marks the group
+inactive with the semaphore held, and completes core RTPI/enabled bookkeeping
+before releasing the access mutex. It leaves portal threads running.
 
 The guarded fixture requires active-session refusal, unchanged enabled state
 and a fresh read on the **same** established client before retaining the
-ordinary forced-revocation test. With no sessions, guarded disable must succeed,
+ordinary forced-revocation test. A second case pauses after the first
+security-stage response and checks the empty session roster before the guarded
+write. It then completes CHAP and verifies data on the original socket, using
+the kernel socket cookie checked before and after. With no sessions or pending
+negotiation, guarded disable must succeed,
 new login must give the exact unavailable-TPG protocol status, and explicit
 re-enable must preserve the data. A short-lived portal-less second TPG must be
 able to reserve the exact released RTPI. Invalid values/repeated inactive disable also
@@ -368,13 +384,43 @@ and clears core enabled only after successful fabric disable, under its access
 mutex. The original assertion was preserved, not weakened. No production or
 legacy firmware defect is inferred from this new research-prototype bug.
 
-Pending-login and concurrent-writer races, multiple TPG/shared-portal behavior,
-production ownership, interrupted recovery and all other mutations remain
-unqualified. This research prerequisite does not complete M9.3 or select a
-production kernel patch/backend. Do not use normal forced disable as a fallback
-for a failed idle check.
+Production qualification still requires ingress fencing for sockets accepted
+before target selection, multiple TPG and shared-portal behavior, exclusive
+writer ownership and recovery after interruption. A failed idle check returns
+to the service coordinator with its existing claims held.
 
 ### Reproduce locally
+
+The optional Ethernet fixture uses the guarded kernel, a copied ARMv5 image
+with nftables, and two guests connected by a private socket pair. Run the
+existing `qemu-lio-fixture.sh` inputs with `PHANTOWD_LIO_IDLE_GUARD=1` and
+`PHANTOWD_LIO_NETWORK=1` for that case. The listener stays sealed until the
+target, credentials and kernel transport are verified. The peer tests an
+unlisted source and keeps its authenticated session through the fence while
+a second connection is dropped. The server verifies writes on both original
+LUNs, transport drain, and removal of the listener and filter. The fixture
+uses fixed synthetic addresses on a virtual Ethernet link.
+
+The Ethernet fixture supplies a disposable ext4 data disk and two
+preallocated files. Admission opens the original pinned regular inode from the
+qualified mount, requires root ownership and file mode `0600`, and checks
+FIEMAP coverage from offset zero through the exact LUN size. Allocated ext4
+unwritten extents are accepted. Gaps, delayed or shared mappings, changed
+coordinates and a scan exceeding 2,048 batches of 128 extents are refused. A
+separate control loses coverage after a hole is punched without changing its
+size. The check repeats before preparing credentials or creating a listener.
+The target disables and rechecks UNMAP and WRITE SAME with UNMAP for each
+preallocated LUN. The fixture rechecks coverage after authenticated writes.
+Admission never creates or fills backing files. Active allocation changes,
+provisioning, independent privileged writers and fault recovery require their
+own qualification. See the [Linux FIEMAP interface](https://docs.kernel.org/5.19/filesystems/fiemap.html).
+
+The separate RC0 ARMv5 Buildroot profile includes FILEIO and the same
+non-forcing disable patch. Both clean build jobs audit the resolved kernel
+configuration. Their normal-init smoke requires empty TCP/3260 tables before
+and after probing a disabled test portal group with no portal or LUN. The
+probe creates and removes its configfs objects only in the disposable guest.
+Normal iSCSI activation requires the approved endpoint and storage lifecycle.
 
 Seed the ordinary pinned builder/workspace and verified baseline artifacts once
 using the normal QEMU build. Provide the exact upstream source archive at

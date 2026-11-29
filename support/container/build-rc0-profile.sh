@@ -26,10 +26,17 @@ PHANTOWD_REPRO_PHASE=all PHANTOWD_PREPARE_ONLY=1 \
 buildroot="$workspace/buildroot-$BUILDROOT_VERSION"
 sh "$external/support/container/apply-buildroot-go-maintenance.sh" "$buildroot" \
     "$external/support/buildroot-patches/$BUILDROOT_VERSION/0004-go-1.26.8-maintenance.patch"
+sh "$external/support/container/apply-buildroot-samba-json-patch.sh" "$buildroot" \
+    "$external/support/buildroot-patches/$BUILDROOT_VERSION/0002-samba4-json-without-ad-dc.patch"
 grep -Fx "GO_VERSION = $GO_VERSION" "$buildroot/package/go/go.mk" >/dev/null
 
 output=$(mktemp -d "$workspace/rc0-build.XXXXXX")
-trap 'rm -rf -- "$output"' EXIT
+iscsi_tmp=
+cleanup() {
+    if [ -n "$iscsi_tmp" ]; then rm -rf -- "$iscsi_tmp"; fi
+    rm -rf -- "$output"
+}
+trap cleanup EXIT
 trap 'exit 1' INT TERM
 jobs=$(python3 -B "$external/support/container/build_jobs.py")
 build() {
@@ -40,13 +47,41 @@ build phantowd_rc0_armv5_defconfig
 grep -Fx 'BR2_PACKAGE_PHANTOWD_API=y' "$output/.config" >/dev/null
 grep -Fx '# BR2_PACKAGE_PHANTOWD_API_QEMU_SELFTEST is not set' "$output/.config" >/dev/null
 grep -Fx '# BR2_TARGET_ENABLE_ROOT_LOGIN is not set' "$output/.config" >/dev/null
+grep -Fx '# BR2_TARGET_GENERIC_REMOUNT_ROOTFS_RW is not set' "$output/.config" >/dev/null
+grep -Fx 'BR2_TOOLCHAIN_GLIBC_GCONV_LIBS_LIST="IBM850"' "$output/.config" >/dev/null
+grep -Fx 'BR2_PACKAGE_NFS_UTILS_RPC_NFSD=y' "$output/.config" >/dev/null
+grep -Fx 'BR2_PACKAGE_RPCBIND=y' "$output/.config" >/dev/null
+grep -Fx 'BR2_PACKAGE_SAMBA4=y' "$output/.config" >/dev/null
+grep -Fx 'BR2_PACKAGE_JANSSON=y' "$output/.config" >/dev/null
+if grep -Fx 'BR2_PACKAGE_SAMBA4_AD_DC=y' "$output/.config" >/dev/null; then
+    echo 'RC0 Samba must use the standalone file-server profile' >&2
+    exit 1
+fi
 build all
+kernel_config="$output/build/linux-$LINUX_VERSION/.config"
+for expected in 'CONFIG_MD=y' 'CONFIG_BLK_DEV_MD=y' 'CONFIG_MD_RAID1=y' '# CONFIG_MD_AUTODETECT is not set' \
+    'CONFIG_NFSD=y' '# CONFIG_NFSD_V4 is not set' 'CONFIG_NFS_FS=y' 'CONFIG_NFS_V3=y' 'CONFIG_8139CP=y' \
+    'CONFIG_NF_TABLES=y' 'CONFIG_NF_TABLES_INET=y'; do
+    grep -Fx "$expected" "$kernel_config" >/dev/null
+done
+python3 -B "$external/support/container/qemu_lio_inputs.py" "$kernel_config" --idle-guard
 evidence=${reports:-$output}
 # Use the e2fsprogs already compiled for generating the root filesystem.
 export PATH="$output/host/sbin:$PATH"
 sh "$external/support/qemu-rc0-profile.sh" "$output/images" "$output/host/bin/go" \
     "$evidence/rc0-profile-serial.log"
-sh "$external/support/qemu-rc0-management.sh" "$output/images" "$output/host/bin/go" \
+sh "$external/support/qemu-rc0-samba-child.sh" "$output/images" "$output/host/bin/go" \
+    "$evidence/rc0-samba-child.log"
+# Build the pinned test initiator outside the installed images.
+build host-autoconf host-automake host-libtool
+iscsi_tmp=$(mktemp -d /dev/shm/phantowd-rc0-initiator.XXXXXX)
+curl --fail --location --max-time 60 --proto '=https' --tlsv1.2 \
+    --output "$output/libiscsi-1.20.0.tar.gz" \
+    https://codeload.github.com/sahlberg/libiscsi/tar.gz/refs/tags/1.20.0
+sh "$external/support/container/build-qemu-iscsi-client.sh" "$external" \
+    "$output/libiscsi-1.20.0.tar.gz" "$output/host" "$iscsi_tmp"
+PHANTOWD_RC0_ISCSI_CLIENT="$iscsi_tmp/phantowd-iscsi-fixture-client" \
+    sh "$external/support/qemu-rc0-management.sh" "$output/images" "$output/host/bin/go" \
     "$evidence/rc0-management"
 
 if [ -n "$reports" ]; then
@@ -56,7 +91,7 @@ if [ -n "$reports" ]; then
         cp --sparse=always -- "$output/images/$artifact" "$comparison/$artifact"
     done
     install -m 0644 "$output/.config" "$comparison/buildroot.config"
-    install -m 0644 "$output/build/linux-$LINUX_VERSION/.config" "$comparison/linux.config"
+    install -m 0644 "$kernel_config" "$comparison/linux.config"
 
     schema="$workspace/dl/cyclonedx/spdx-$CYCLONEDX_SPEC_VERSION.schema.json"
     if [ ! -f "$schema" ]; then

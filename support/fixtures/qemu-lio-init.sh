@@ -15,12 +15,42 @@ phase=idle-profile
 idle_mode=$(awk '{ for (i=1; i<=NF; i++) if ($i ~ /^phantowd.lio_idle=/) { count++; value=$i } } END { if (count != 1) exit 1; print value }' /proc/cmdline)
 case "$idle_mode" in phantowd.lio_idle=off|phantowd.lio_idle=guarded) ;; *) exit 1 ;; esac
 phase='devtmpfs'
+if ! grep -q ' /dev devtmpfs ' /proc/mounts; then
+    mount -t devtmpfs devtmpfs /dev
+fi
 grep -q ' /dev devtmpfs ' /proc/mounts
 phase='root-readonly'
 awk '$2 == "/" && $4 ~ /(^|,)ro(,|$)/ { found = 1 } END { exit !found }' /proc/mounts
 phase='scratch'
 mount -t tmpfs -o mode=0755,nosuid,nodev,size=64m tmpfs /run
 mkdir /run/phantowd-lio
+network=$(awk '{ for (i=1; i<=NF; i++) if ($i ~ /^phantowd.lio_network=/) { count++; value=$i } } END { if (count > 1) exit 1; print value }' /proc/cmdline)
+if [ -n "$network" ]; then
+    phase=network-fixture
+    [ "$idle_mode" = phantowd.lio_idle=guarded ]
+    ifconfig lo 127.0.0.1 up
+    case "$network" in
+        phantowd.lio_network=server)
+            ifconfig eth0 192.0.2.1 netmask 255.255.255.0 up
+            [ -b /dev/sdb ]
+            mount -t tmpfs -o mode=0755,nosuid,nodev,size=1m tmpfs /srv/phantowd/volumes
+            mkdir /srv/phantowd/volumes/qemu-only
+            mount -t ext4 -o rw,nosuid,nodev /dev/sdb /srv/phantowd/volumes/qemu-only
+            /usr/bin/phantowd-api -qemu-lio-target-test
+            umount /srv/phantowd/volumes/qemu-only
+            umount /srv/phantowd/volumes
+            ;;
+        phantowd.lio_network=client)
+            ifconfig eth0 192.0.2.2 netmask 255.255.255.0 up
+            ip addr add 192.0.2.3/24 dev eth0
+            /usr/bin/phantowd-api -qemu-lio-target-test
+            ;;
+        *) exit 1 ;;
+    esac
+    trap - EXIT
+    sync
+    exec /sbin/reboot -f
+fi
 phase='loopback'
 ifconfig lo 127.0.0.1 up
 phase='interface-roster'
@@ -141,6 +171,29 @@ else
 fi
 phase=rw
 "$client" rw
+if [ "$idle_mode" = phantowd.lio_idle=guarded ]; then
+    phase=idle-pending-login
+    "$client" idle-pending &
+    pending_pid=$!
+    attempt=0
+    while [ ! -f /run/phantowd-lio/pending-login-ready ] && [ "$attempt" -lt 5 ]; do
+        kill -0 "$pending_pid"
+        sleep 1
+        attempt=$((attempt + 1))
+    done
+    [ -f /run/phantowd-lio/pending-login-ready ]
+    grep -q '^No active iSCSI Session' "$acl/info"
+    if printf '1\n' > "$tpg/disable_if_idle" 2>/run/phantowd-lio/refusal-error; then
+        echo 'PHANTOWD_LIO_ERROR reason=pending-login-disabled'
+        exit 1
+    fi
+    [ "$(cat "$tpg/enable")" = 1 ]
+    touch /run/phantowd-lio/pending-login-resume
+    wait "$pending_pid"
+    grep -q '^No active iSCSI Session' "$acl/info"
+    rm /run/phantowd-lio/pending-login-ready /run/phantowd-lio/pending-login-resume
+    echo 'PHANTOWD_LIO_PENDING_LOGIN_READY negotiation=paused idle_disable=refused same_socket=verified chap=verified data=verified scope=disposable-qemu-only'
+fi
 phase=session-revocation
 "$client" hold &
 session_pid=$!
@@ -319,8 +372,16 @@ printf '0\n' > "$peer_acl/lun_3/write_protect"
 "$client" multi-primary
 "$client" multi-peer
 "$client" multi-primary-check
+phase=multiple-luns-drain
+attempt=0
+until grep -q '^No active iSCSI Session' "$acl/info" && grep -q '^No active iSCSI Session' "$peer_acl/info"; do
+    attempt=$((attempt + 1))
+    [ "$attempt" -lt 30 ]
+    sleep 0.1
+done
 grep -q '^No active iSCSI Session' "$acl/info"
 grep -q '^No active iSCSI Session' "$peer_acl/info"
+phase=multiple-luns-teardown
 rm "$acl/lun_1/grant" "$peer_acl/lun_3/grant"
 rmdir "$acl/lun_1" "$peer_acl/lun_3"
 rm "$tpg/lun/lun_1/backing"

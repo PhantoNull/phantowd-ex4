@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -30,6 +31,8 @@ type lioBackend struct {
 	definitions                                      map[iscsipolicy.BackingID]iscsipolicy.Backing
 	fabric, core                                     *os.File // independently owned duplicates, not caller-closeable
 	fabricID, coreID                                 lioAuthIdentity
+	domain                                           *lioConfigDomain
+	ingress                                          *lioIngress
 	entries                                          []*lioOwnedEntry
 	tpg                                              *os.File
 	auth                                             []*os.File
@@ -151,12 +154,16 @@ func (b *lioBackend) checkRoots() error {
 	if err != nil || c != b.coreID {
 		return ErrReview
 	}
+	if b.domain != nil {
+		return b.domain.check(b)
+	}
 	return nil
 }
 
 func lioBackendLeaf(directory *os.File, name string, flags int) (*os.File, error) {
 	switch name {
 	case "control", "enable", "disable_if_idle", "attrib/block_size", "attrib/emulate_fua_write", "attrib/emulate_write_cache",
+		"attrib/emulate_tpu", "attrib/emulate_tpws",
 		"attrib/authentication", "attrib/generate_node_acls", "attrib/prod_mode_write_protect", "param/AuthMethod", "write_protect", "info":
 	default:
 		return nil, ErrInvalid
@@ -323,6 +330,8 @@ func (b *lioBackend) checkEntries() error {
 }
 
 func (b *lioBackend) PrepareCredentials(ctx context.Context, peers []iscsicredentials.Credential) error {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	if b == nil || ctx == nil || ctx.Err() != nil || b.prepareAttempted || b.stopAttempted || b.checkRoots() != nil {
 		return ErrUnavailable
 	}
@@ -406,7 +415,7 @@ func (b *lioBackend) PrepareCredentials(ctx context.Context, peers []iscsicreden
 	if err != nil {
 		return err
 	}
-	if b.sink.PrepareCredentials(ctx, peers) != nil {
+	if b.sink.PrepareCredentials(ctx, peers) != nil || b.checkRoots() != nil {
 		return ErrReview
 	}
 	b.prepared = true
@@ -420,7 +429,8 @@ func (b *lioBackend) matchMembers(members []targetBacking) bool {
 	for i, lun := range b.target.LUNs {
 		member, definition := members[i], b.definitions[lun.BackingID]
 		if member.lunID != lun.ID || member.number != lun.Number || member.backingID != lun.BackingID || member.access != lun.Access ||
-			member.capacity != definition.CapacityBytes || member.blockSize != definition.BlockSize || member.file == nil {
+			member.capacity != definition.CapacityBytes || member.blockSize != definition.BlockSize || member.file == nil ||
+			b.ingress != nil && !member.preallocated {
 			return false
 		}
 	}
@@ -428,8 +438,13 @@ func (b *lioBackend) matchMembers(members []targetBacking) bool {
 }
 
 func (b *lioBackend) startTarget(ctx context.Context, members []targetBacking) error {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	if b == nil || ctx == nil || ctx.Err() != nil || !b.prepared || b.started || b.stopAttempted || !b.matchMembers(members) || b.checkEntries() != nil || b.checkExpected(ctx) != nil || b.sink.verifyDisabled(ctx) != nil {
 		return ErrUnavailable
+	}
+	if b.ingress != nil && b.ingress.stage(ctx) != nil {
+		return ErrReview
 	}
 	b.started = true // Partial setup is retained for one verified stop attempt.
 	b.members = append([]targetBacking(nil), members...)
@@ -452,6 +467,10 @@ func (b *lioBackend) startTarget(ctx context.Context, members []targetBacking) e
 			return ErrReview
 		}
 		b.attributes = append(b.attributes, lioExpectedAttribute{storage, "attrib/emulate_write_cache", "0"})
+		if member.preallocated && (b.setExpected(storage, "attrib/emulate_tpu", "0") != nil ||
+			b.setExpected(storage, "attrib/emulate_tpws", "0") != nil) {
+			return ErrReview
+		}
 		lun, err := b.directory(luns, "lun_"+strconv.Itoa(int(member.number)))
 		if err != nil {
 			return err
@@ -492,13 +511,22 @@ func (b *lioBackend) startTarget(ctx context.Context, members []targetBacking) e
 	if err != nil {
 		return err
 	}
-	// Fixed disposable loopback only. Product endpoint selection is NOT provided.
-	portal, err := b.directory(np, "127.0.0.1:3260")
+	portalName := "127.0.0.1:3260" // Fixed disposable loopback fixture.
+	if b.ingress != nil {
+		if b.ingress.guard.CheckStaged(ctx) != nil {
+			return ErrReview
+		}
+		portalName = b.ingress.portal()
+	}
+	portal, err := b.directory(np, portalName)
 	if err != nil {
 		return err
 	}
-	b.topology = append(b.topology, lioDirectoryRoster{np, []string{"127.0.0.1:3260"}}, lioDirectoryRoster{portal, []string{"iser", "cxgbit"}})
+	b.topology = append(b.topology, lioDirectoryRoster{np, []string{portalName}}, lioDirectoryRoster{portal, []string{"iser", "cxgbit"}})
 	if ctx.Err() != nil || b.checkTopology(ctx) != nil || b.checkExpected(ctx) != nil || b.sink.verifyDisabled(ctx) != nil || lioBackendSet(b.tpg, "enable", "1", true) != nil || b.checkTopology(ctx) != nil {
+		return ErrReview
+	}
+	if b.ingress != nil && (b.sink.verifyEnabled(ctx) != nil || b.checkExpected(ctx) != nil || b.ingress.publish(ctx) != nil) {
 		return ErrReview
 	}
 	b.ready = true
@@ -506,21 +534,57 @@ func (b *lioBackend) startTarget(ctx context.Context, members []targetBacking) e
 }
 
 func (b *lioBackend) running(ctx context.Context) (bool, error) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	if b == nil || ctx == nil || ctx.Err() != nil || !b.ready || b.stopAttempted || b.checkTopology(ctx) != nil || b.sink.verifyEnabled(ctx) != nil || b.checkExpected(ctx) != nil {
 		return false, ErrReview
 	}
 	if b.checkTopology(ctx) != nil || ctx.Err() != nil {
 		return false, ErrReview
 	}
+	if b.ingress != nil && b.ingress.check(ctx) != nil {
+		return false, ErrReview
+	}
 	return true, nil
 }
 
+func (b *lioBackend) checkIdleSessions(ctx context.Context) error {
+	for index, acl := range b.auth {
+		if ctx.Err() != nil || index >= len(b.target.Initiators) {
+			return ErrReview
+		}
+		info, err := lioBackendLeaf(acl, "info", unix.O_RDONLY)
+		if err != nil {
+			return ErrReview
+		}
+		data, readErr := io.ReadAll(io.LimitReader(info, 4097))
+		closeErr := info.Close()
+		peer := b.target.Initiators[index].Name
+		idle := string(data) == "No active iSCSI Session for Initiator Endpoint: "+peer+"\n"
+		active := strings.HasPrefix(string(data), "InitiatorName: "+peer+"\n")
+		clear(data)
+		if readErr != nil || closeErr != nil || len(data) > 4096 || !idle && !active {
+			return ErrReview
+		}
+		if active {
+			return ErrBusy
+		}
+	}
+	return nil
+}
+
 func (b *lioBackend) stop(ctx context.Context) error {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	if b == nil || ctx == nil || ctx.Err() != nil || b.stopAttempted || b.stopped {
 		return ErrReview
 	}
 	b.stopAttempted = true
 	if b.checkEntries() != nil {
+		return ErrReview
+	}
+	if b.ingress != nil && (b.ingress.beginDrain(ctx) != nil ||
+		b.ingress.staged && b.ingress.expectTransport(ctx, b.ingress.listener, true) != nil) {
 		return ErrReview
 	}
 	if b.tpg != nil {
@@ -529,21 +593,14 @@ func (b *lioBackend) stop(ctx context.Context) error {
 				return ErrReview
 			}
 		}
-		for _, acl := range b.auth {
-			info, err := lioBackendLeaf(acl, "info", unix.O_RDONLY)
-			if err != nil {
-				return ErrReview
-			}
-			data, readErr := io.ReadAll(io.LimitReader(info, 4097))
-			closeErr := info.Close()
-			idle := readErr == nil && closeErr == nil && len(data) <= 4096 && strings.HasPrefix(string(data), "No active iSCSI Session")
-			clear(data)
-			if !idle {
-				return ErrReview
-			}
+		if b.checkIdleSessions(ctx) != nil {
+			return ErrReview
 		}
 	}
 	if ctx.Err() != nil || b.checkEntries() != nil {
+		return ErrReview
+	}
+	if b.ingress != nil && b.ingress.staged && b.ingress.expectTransport(ctx, b.ingress.listener, true) != nil {
 		return ErrReview
 	}
 	for i := len(b.entries) - 1; i >= 0; i-- {
@@ -562,7 +619,10 @@ func (b *lioBackend) stop(ctx context.Context) error {
 			return ErrReview
 		}
 	}
-	if b.fabric.Close() != nil || b.core.Close() != nil {
+	if b.checkRoots() != nil || b.ingress != nil && b.ingress.close(ctx) != nil || b.fabric.Close() != nil || b.core.Close() != nil {
+		return ErrReview
+	}
+	if b.domain != nil && b.domain.close() != nil {
 		return ErrReview
 	}
 	b.stopped = true
