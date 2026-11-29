@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -98,6 +99,7 @@ func mixedServer(ctx context.Context, credentials, secret []byte) error {
 	if err := runInitHook(ctx, "stop"); !errors.As(err, &exit) || ctx.Err() != nil {
 		return errors.New("ordinary stop accepted live mixed services")
 	}
+	file := smbDir + "/written"
 	_, err = observeHTTPSWithProbe(ctx, credentials, func(client *http.Client) error {
 		want := map[string]string{"smb": "admitted", "nfs": "admitted", "iscsi": "admitted"}
 		if _, err := io.WriteString(peer, "write\n"); err != nil {
@@ -110,12 +112,21 @@ func mixedServer(ctx context.Context, credentials, secret []byte) error {
 		if err := readFixtureClockObservation(ctx, client); err != nil {
 			return err
 		}
+		transfer, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		if err := waitSMBContents(transfer, file, smbPayload); err != nil {
+			return err
+		}
+		// Interactive smbclient consumes a command when it is ready for it.
+		// A verified upload is the barrier before requesting its readback.
+		if _, err := io.WriteString(peer, "smb-readable\n"); err != nil {
+			return err
+		}
 		return readNFSTestMessage(peer, "written\n")
 	})
 	if err != nil {
 		return fmt.Errorf("mixed transfer and management: %w", err)
 	}
-	file := smbDir + "/written"
 	body, err := os.ReadFile(file)
 	var st unix.Stat_t
 	if err != nil || string(body) != smbPayload || unix.Stat(file, &st) != nil || st.Uid != 23000 || st.Gid != 23000 {
@@ -209,13 +220,7 @@ func mixedClient(ctx context.Context) error {
 
 	results := make(chan error, 3)
 	go func() { results <- writeFixtureNFS() }()
-	go func() {
-		if _, err := io.WriteString(smbInput, "put /run/rc0-smb-payload written\nget written /run/rc0-smb-readback\n"); err != nil {
-			results <- err
-			return
-		}
-		results <- waitSMBContents(ctx, "/run/rc0-smb-readback", smbPayload)
-	}()
+	go func() { results <- writeAndReadMixedSMB(ctx, peer, smbInput) }()
 	go func() {
 		_, err := io.WriteString(iscsiInput, "C\n")
 		if err != nil || !reader.Scan() || reader.Text() != "PHANTOWD_LIO_HELD_IO_READY" {
@@ -257,6 +262,21 @@ func mixedClient(ctx context.Context) error {
 	}
 	fmt.Println("PHANTOWD_RC0_MIXED_CLIENT sessions=concurrent nfs=fsynced smb=readback iscsi=readback disconnect=verified")
 	return nil
+}
+
+func writeAndReadMixedSMB(ctx context.Context, peer net.Conn, input io.Writer) error {
+	if _, err := io.WriteString(input, "put /run/rc0-smb-payload written\n"); err != nil {
+		return err
+	}
+	if err := readNFSTestMessage(peer, "smb-readable\n"); err != nil {
+		return err
+	}
+	if _, err := io.WriteString(input, "get written /run/rc0-smb-readback\n"); err != nil {
+		return err
+	}
+	transfer, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	return waitSMBContents(transfer, "/run/rc0-smb-readback", smbPayload)
 }
 
 func reapMixedClient(cmd *exec.Cmd, input io.WriteCloser) {
