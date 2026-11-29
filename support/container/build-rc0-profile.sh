@@ -164,7 +164,7 @@ if [ -n "$reports" ]; then
     install -m 0644 "$output/legal-info/manifest.csv" "$comparison/license-manifest.csv"
     install -m 0644 "$output/legal-info/host-manifest.csv" "$comparison/host-license-manifest.csv"
     python3 -B "$external/support/container/rc0-license-coverage.py" \
-        "$comparison" "$BUILDROOT_VERSION"
+        "$comparison" "$BUILDROOT_VERSION" "$schema"
     buildroot_archive="buildroot-$BUILDROOT_VERSION.tar.xz"
     sh "$external/support/container/collect-buildroot-source.sh" \
         "$workspace/$buildroot_archive" "$output/legal-info" \

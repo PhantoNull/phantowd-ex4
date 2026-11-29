@@ -73,17 +73,48 @@ def buildroot_components(bom):
 
 
 def normalized_license(value):
-    return tuple(part.strip() for part in value.split(","))
+    if not isinstance(value, str):
+        raise ValueError("expected a Buildroot license declaration")
+    terms = []
+    start = depth = 0
+    for index, character in enumerate(value):
+        if character == "," and depth == 0:
+            terms.append(value[start:index].strip())
+            start = index + 1
+        elif character == "(":
+            depth += 1
+        elif character == ")":
+            depth -= 1
+            if depth < 0:
+                raise ValueError("unbalanced Buildroot license declaration")
+    terms.append(value[start:].strip())
+    if depth or not all(terms):
+        raise ValueError("invalid Buildroot license declaration")
+    return terms
 
 
-def check_package(reference, package, row, sbom):
+def spdx_identifiers(schema):
+    identifiers = read_json(schema).get("enum")
+    if (not isinstance(identifiers, list) or not identifiers
+            or any(not isinstance(label, str) or not label for label in identifiers)
+            or len(identifiers) != len(set(identifiers))):
+        raise ValueError("invalid SPDX identifier schema")
+    return set(identifiers)
+
+
+def check_package(reference, package, row, sbom, spdx):
     name, version, kind = package["name"], package["version"], package["type"]
     sbom_kind, component = sbom
     if (sbom_kind != kind or component.get("name") != name
-            or component.get("version", "") != version
-            or not isinstance(component.get("licenses"), list)
-            or not component["licenses"]):
+            or component.get("version", "") != version):
         raise ValueError(f"SBOM metadata differs for {reference}")
+    license_terms = normalized_license(package["licenses"])
+    exported_licenses = [
+        {"license": {"id" if label in spdx else "name": label}}
+        for label in license_terms
+    ]
+    if component.get("licenses") != exported_licenses:
+        raise ValueError(f"SBOM licenses differ for {reference}")
     if not version and not package["downloads"]:
         source = package["package_dir"]
         if row is not None or not source.startswith("package/"):
@@ -91,7 +122,6 @@ def check_package(reference, package, row, sbom):
         return
     if row is None:
         raise ValueError(f"missing {kind} license row for {reference}")
-    license_terms = normalized_license(package["licenses"])
     if (row["VERSION"] != version
             or normalized_license(row["LICENSE"]) != license_terms
             or row["LICENSE FILES"].split() != package["license_files"]):
@@ -106,7 +136,8 @@ def check_package(reference, package, row, sbom):
         )
 
 
-def verify(directory, buildroot_version):
+def verify(directory, buildroot_version, spdx_schema):
+    spdx = spdx_identifiers(spdx_schema)
     rows = {
         "target": manifest(directory / "license-manifest.csv"),
         "host": manifest(directory / "host-license-manifest.csv"),
@@ -132,7 +163,7 @@ def verify(directory, buildroot_version):
                 f"missing or invalid Buildroot package entry for {reference}"
             )
         row = rows[kind].pop(package["name"], None)
-        check_package(reference, package, row, sbom.pop(reference))
+        check_package(reference, package, row, sbom.pop(reference), spdx)
         if row is None:
             in_tree.append(reference)
     if any(rows.values()) or sbom or not all(counts.values()):
@@ -144,9 +175,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("comparison", type=Path)
     parser.add_argument("buildroot_version")
+    parser.add_argument("spdx_schema", type=Path, help="SPDX schema authenticated by the build")
     args = parser.parse_args()
     try:
-        counts, in_tree = verify(args.comparison, args.buildroot_version)
+        counts, in_tree = verify(args.comparison, args.buildroot_version, args.spdx_schema)
     except (OSError, TypeError, AttributeError, KeyError,
             ValueError, csv.Error) as error:
         print(f"RC0 license metadata check failed: {error}", file=sys.stderr)

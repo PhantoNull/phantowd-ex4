@@ -4003,8 +4003,9 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   and build dependency review remains open.
   The [Samba review](support/DEPENDENCY-REVIEW.md#samba-4251-source-preflight-2026-11-29)
   records signed 4.25.1 sources, exact Buildroot patch admission, Ceph VFS
-  exclusions and the x86 guest census and scoped session logoff. The RC0
-  ARMv5 and preserved-state checks remain open.
+  exclusions, the x86 guest census and scoped session logoff, and two clean
+  RC0 ARMv5 boots with mixed service traffic and restored ACL access checks.
+  Preserved-state upgrade checks remain open.
 - **M11.4 — Reproducible release.** Two independent clean builds compare a declared
   allowlist. Publish exact source commit/configuration, payload hashes, signed
   metadata, SBOM, license/legal material, support matrix, release notes, limitations
@@ -4042,7 +4043,9 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   RC0 checks the Buildroot package graph, target and host license manifests
   and CycloneDX records together before exporting artifacts. The check
   distinguishes host and target copies and records Buildroot in-tree
-  components that have no separate source download.
+  components that have no separate source download. It compares every
+  declared license term with the exported SBOM and checks SPDX identifier
+  or name classification against the pinned schema.
 - **M11.5 — Staged publication.** Contributor builds → qualified limited beta →
   stable release after issue triage and recovery drills. Drafting a GitHub Release
   or passing CI does not advance a gate. Installation documentation must match

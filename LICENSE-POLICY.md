@@ -68,7 +68,10 @@ and the original Buildroot warnings.
 
 The RC0 build also checks the Buildroot package graph, the host and target
 license manifests and the SBOM together. It matches package roles, names,
-versions and declared license files. Components supplied by the Buildroot
+versions and declared license files. Each Buildroot component's CycloneDX
+license entries must preserve every declared term, including qualifiers
+with commas, and use the identifier or name form from the pinned SPDX
+schema. Components supplied by the Buildroot
 tree without their own source download are listed separately, alongside
 the Buildroot archive already collected above. This check establishes
 metadata agreement. The files themselves and the relevant upstream notices

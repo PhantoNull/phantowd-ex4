@@ -18,6 +18,8 @@ COLUMNS = [
     "SOURCE SITE", "DEPENDENCIES WITH LICENSES",
 ]
 VERSION = "2025.02.18"
+SPDX = ["MIT", "BSD-3-Clause", "GPL-2.0+"]
+SCOPED_LICENSE = "BSD-3-Clause (tool, adapter)"
 
 
 class LicenseCoverageTests(unittest.TestCase):
@@ -25,8 +27,9 @@ class LicenseCoverageTests(unittest.TestCase):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name)
+        self.spdx = {"enum": SPDX}
         self.target = [
-            ["tool", "1.2", "MIT,BSD-3-Clause", "LICENSE",
+            ["tool", "1.2", f"MIT,{SCOPED_LICENSE}", "LICENSE",
              "tool-1.2.tar.xz", "https://example.invalid/tool", ""],
         ]
         self.host = [
@@ -37,7 +40,7 @@ class LicenseCoverageTests(unittest.TestCase):
         ]
         self.packages = {
             "tool": self.package(
-                "target", "tool", "1.2", "MIT , BSD-3-Clause"
+                "target", "tool", "1.2", f"MIT , {SCOPED_LICENSE}"
             ),
             "host-tool": self.package("host", "tool", "1.1", "MIT"),
             "skeleton": self.package("target", "skeleton", "", "GPL-2.0+"),
@@ -58,6 +61,8 @@ class LicenseCoverageTests(unittest.TestCase):
             {"bom-ref": "pkg:golang/golang.org/x/sys@v0.48.0",
              "name": "golang.org/x/sys", "version": "v0.48.0"}
         )
+        self.components[0]["licenses"].append({"license": {"name": SCOPED_LICENSE}})
+        self.components[2]["licenses"] = [{"license": {"id": "GPL-2.0+"}}]
 
     @staticmethod
     def package(kind, name, version, licenses):
@@ -85,8 +90,10 @@ class LicenseCoverageTests(unittest.TestCase):
         (self.root / "sbom.cdx.json").write_text(
             json.dumps(bom), encoding="utf-8"
         )
+        schema = self.root / "spdx.schema.json"
+        schema.write_text(json.dumps(self.spdx), encoding="utf-8")
         return subprocess.run(
-            [sys.executable, "-B", str(CHECKER), str(self.root), VERSION],
+            [sys.executable, "-B", str(CHECKER), str(self.root), VERSION, str(schema)],
             capture_output=True, text=True, check=False, timeout=10,
         )
 
@@ -117,6 +124,46 @@ class LicenseCoverageTests(unittest.TestCase):
         self.target[0][1] = "1.2"
         self.target[0][3] = "COPYING"
         self.assert_refused("license metadata differs for tool")
+
+    def test_rejects_changed_or_missing_sbom_license_terms(self):
+        component = self.components[0]
+        original = component["licenses"]
+        for licenses in (
+            original[1:],
+            [{"license": {"id": "BSD-3-Clause"}}, original[1]],
+            [original[0], {"license": {"name": "BSD-3-Clause (tool)"}}],
+        ):
+            with self.subTest(licenses=licenses):
+                component["licenses"] = licenses
+                self.assert_refused("SBOM licenses differ for tool")
+
+    def test_rejects_wrong_spdx_license_representation(self):
+        component = self.components[0]
+        original = component["licenses"]
+        for licenses in (
+            [{"license": {"name": "MIT"}}, original[1]],
+            [original[0], {"license": {"id": SCOPED_LICENSE}}],
+            [{"license": {"id": "MIT", "name": "MIT"}}, original[1]],
+        ):
+            with self.subTest(licenses=licenses):
+                component["licenses"] = licenses
+                self.assert_refused("SBOM licenses differ for tool")
+
+    def test_checks_license_for_in_tree_package_without_manifest_row(self):
+        self.components[2]["licenses"] = [{"license": {"id": "MIT"}}]
+        self.assert_refused("SBOM licenses differ for skeleton")
+
+    def test_rejects_unbalanced_or_empty_declarations(self):
+        for declaration in ("MIT (tool, adapter", "MIT), BSD-3-Clause", "MIT, "):
+            with self.subTest(declaration=declaration):
+                self.packages["tool"]["licenses"] = declaration
+                self.assert_refused("Buildroot license declaration")
+
+    def test_rejects_an_invalid_spdx_enum(self):
+        for values in ([], ["MIT", "MIT"], [12]):
+            with self.subTest(values=values):
+                self.spdx = {"enum": values}
+                self.assert_refused("invalid SPDX identifier schema")
 
     def test_rejects_missing_sbom_reference_or_reversed_role(self):
         removed = self.components.pop(0)

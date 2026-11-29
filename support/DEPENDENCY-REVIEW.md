@@ -30,8 +30,12 @@ The Buildroot change pins the official source archive and six host SDK
 variants in the existing recipe and checks the installed SDK before
 RC0 boots. A verified pristine recipe and the exact cached Go 1.26.8
 recipe both converge to the same Go 1.26.11 inputs. Unknown and mixed
-recipe files are refused without writes. Clean image reproduction and
-review of the other target and build dependencies remain release gates.
+recipe files are refused without writes. The two clean builds of
+`ba79adf` matched byte for byte. The retained ARMv5 root filesystem's
+management executable records Go 1.26.11, GOARM=5, and the expected
+x/crypto v0.57.0 and x/sys v0.48.0 modules. Review of the other target and
+build dependencies remains a release gate.
+[Clean ARMv5 build comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46239076232)
 
 ## Samba 4.25.1 source preflight (2026-11-29)
 
@@ -76,6 +80,14 @@ dependency graph before and after the pinned Buildroot RPATH sanitizer.
 The clean ARMv5 build must verify this layout and boot the packaged image.
 An unresolved edge now reports its needing ELF, library and searched paths.
 [ARMv5 build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46221886576/job/141218204351)
+
+Both clean ARMv5 builds of `ba79adf` subsequently booted with Samba
+4.25.1 recorded in the Buildroot package graph and CycloneDX inventory.
+Both serial logs verify concurrent SMB, NFS and iSCSI with HTTPS, as well
+as allowed and denied SMB reads through restored POSIX ACLs. The comparison
+job matched the artifacts byte for byte. Upgrading preserved Samba state
+from the previous version still needs its own qualification.
+[Clean ARMv5 build comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46239076232)
 
 The later Samba advisory CVE-2026-109411 covers the Ceph RGW VFS module
 introduced in the 4.25 series. The reproduced RC0 archive from
