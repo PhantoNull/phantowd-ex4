@@ -4,6 +4,10 @@
 package networkpolicy
 
 import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -11,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -138,6 +143,181 @@ func TestNetworkTrialOverPrivateLink(t *testing.T) {
 			assertReachable(old)
 		})
 	}
+	t.Run("kernel lease survives owner loss", func(t *testing.T) {
+		testIPv4AliasOwnerLoss(t, peer)
+	})
+}
+
+const ownerLeaseWindow = 5 * time.Second
+
+func testIPv4AliasOwnerLoss(t *testing.T, peer string) {
+	management := startTrialManagement(t, peer)
+	if err := management.probe(t, "192.0.2.10"); err != nil {
+		t.Fatal("original RC0 endpoint was unavailable before the lease", err)
+	}
+	mainRoute := func() []byte {
+		t.Helper()
+		raw, err := exec.Command("ip", "-j", "-4", "route", "show", "table", "main").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	originalRoutes := mainRoute()
+	path := filepath.Join(t.TempDir(), "journal")
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), ownerLeaseWindow+3*time.Second)
+	t.Cleanup(cancel)
+	owner := exec.CommandContext(ctx, binary, "-test.run", "^TestStageIPv4AliasLeaseChild$")
+	owner.Env = append(os.Environ(), "PHANTOWD_NETWORK_TRIAL_OWNER_JOURNAL="+path)
+	stdout, err := owner.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner.Stderr = os.Stderr
+	if err := owner.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if owner.ProcessState == nil {
+			owner.Process.Kill()
+			owner.Wait()
+		}
+	})
+	scanner := bufio.NewScanner(stdout)
+	if !scanner.Scan() || scanner.Text() != "IPV4_TRIAL_LEASE_OBSERVED" {
+		first := scanner.Text()
+		for scanner.Scan() {
+			t.Log(scanner.Text())
+		}
+		t.Fatalf("owner failed to publish observed trial: %s %v", first, scanner.Err())
+	}
+	info, err := exec.Command("ip", "-j", "-4", "addr", "show", "dev", "trial-server").Output()
+	var links []struct {
+		Addrs []struct {
+			Local string `json:"local"`
+			Valid uint32 `json:"valid_life_time"`
+		} `json:"addr_info"`
+	}
+	if err != nil || json.Unmarshal(info, &links) != nil || len(links) != 1 {
+		t.Fatalf("could not read actual kernel address lifetimes: %s %v", info, err)
+	}
+	var originalValid, addedValid uint32
+	for _, address := range links[0].Addrs {
+		switch address.Local {
+		case "192.0.2.10":
+			originalValid = address.Valid
+		case "192.0.2.11":
+			addedValid = address.Valid
+		}
+	}
+	if originalValid != ^uint32(0) || addedValid == 0 || addedValid > uint32(ownerLeaseWindow/time.Second) ||
+		!bytes.Equal(mainRoute(), originalRoutes) {
+		t.Fatalf("lease altered original routes or lifetime: %s", info)
+	}
+	if err := management.probe(t, "192.0.2.11"); err != nil {
+		t.Fatal("leased address did not reach the real RC0 HTTPS endpoint", err)
+	}
+	if err := owner.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	var killed *exec.ExitError
+	if err := owner.Wait(); !errors.As(err, &killed) {
+		t.Fatalf("owner was not stopped abruptly: %v", err)
+	}
+	deadline := time.Now().Add(ownerLeaseWindow + time.Second)
+	for {
+		raw, err := exec.Command("ip", "-o", "-4", "addr", "show", "dev", "trial-server").Output()
+		if err != nil || !strings.Contains(string(raw), "192.0.2.10/24") {
+			t.Fatalf("original address disappeared: %s %v", raw, err)
+		}
+		if !strings.Contains(string(raw), "192.0.2.11/24") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("candidate remained installed after owner loss and kernel lease expiry")
+		}
+		time.Sleep(75 * time.Millisecond)
+	}
+	reopened := openTrialJournalAt(t, path)
+	stored, err := reopened.Load()
+	if err != nil || stored.Phase() != TrialApplied {
+		t.Fatal("last observed state was not retained after owner loss", err)
+	}
+	clock, err := ReadTrialClock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The kernel lifetime is rounded down to avoid extending the decision window.
+	if previous, err := stored.BootPolicy(); err != nil || previous.Revision != 1 {
+		t.Fatal("restart did not select the previous policy", err)
+	}
+	for clock.Elapsed < stored.doc.Deadline {
+		time.Sleep(75 * time.Millisecond)
+		clock, err = ReadTrialClock()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	recovered, err := stored.CheckRecovery(clock)
+	if err != nil || recovered.Phase() != TrialUsePrevious || reopened.Advance(stored.Revision(), recovered) != nil {
+		t.Fatal("could not persist expiry after reopening the trial", err)
+	}
+	if !bytes.Equal(mainRoute(), originalRoutes) {
+		t.Fatal("main routes changed after lease expiry")
+	}
+	if err := management.probe(t, "192.0.2.10"); err != nil {
+		t.Fatal("original RC0 endpoint did not remain reachable", err)
+	}
+}
+
+func TestStageIPv4AliasLeaseChild(t *testing.T) {
+	path := os.Getenv("PHANTOWD_NETWORK_TRIAL_OWNER_JOURNAL")
+	if path == "" {
+		t.Skip("dedicated two-namespace fixture child")
+	}
+	outside := os.Getenv("PHANTOWD_NETWORK_TRIAL_OUTSIDE")
+	current, err := os.Readlink("/proc/self/ns/net")
+	links, linksErr := net.Interfaces()
+	if outside == "" || current == outside || err != nil || linksErr != nil || len(links) != 2 {
+		t.Fatal("refusing to stage an address outside the dedicated fixture")
+	}
+	link, err := net.InterfaceByName("trial-server")
+	if err != nil || len(link.HardwareAddr) != 6 {
+		t.Fatal("fixture binding unavailable", err)
+	}
+	journal := openTrialJournalAt(t, path)
+	previous, candidate := linkTrialPolicies()
+	binding := IPv4TrialPort{Slot: "lan-1", IfIndex: uint32(link.Index), MAC: [6]byte(link.HardwareAddr)}
+	wrong := binding
+	wrong.MAC[5] ^= 0xff
+	if _, err := journal.StageIPv4Alias(previous, candidate, wrong, ownerLeaseWindow); !errors.Is(err, ErrTrial) {
+		t.Fatal("wrong interface binding was not refused", err)
+	}
+	conflict := []string{"192.0.2.11/32", "dev", link.Name}
+	if err := exec.Command("ip", append([]string{"addr", "add"}, conflict...)...).Run(); err != nil {
+		t.Fatal("could not set up conflicting address", err)
+	}
+	_, conflictErr := journal.StageIPv4Alias(previous, candidate, binding, ownerLeaseWindow)
+	if !errors.Is(conflictErr, ErrTrial) {
+		t.Fatal("an existing address with a different prefix was not refused", conflictErr)
+	}
+	if err := exec.Command("ip", append([]string{"addr", "del"}, conflict...)...).Run(); err != nil {
+		t.Fatal("could not clear the fixture's existing address", err)
+	}
+	trial, err := journal.StageIPv4Alias(previous, candidate, binding, ownerLeaseWindow)
+	if err != nil || trial.Phase() != TrialApplied {
+		t.Fatal("could not stage a bounded live IPv4 trial", err)
+	}
+	fmt.Println("IPV4_TRIAL_LEASE_OBSERVED")
+	time.Sleep(time.Minute)
+	t.Fatal("parent did not stop the trial owner")
 }
 
 func openLinkTrialJournal(t *testing.T) *TrialJournal {
@@ -146,6 +326,11 @@ func openLinkTrialJournal(t *testing.T) *TrialJournal {
 	if err := os.Mkdir(path, 0700); err != nil {
 		t.Fatal(err)
 	}
+	return openTrialJournalAt(t, path)
+}
+
+func openTrialJournalAt(t *testing.T, path string) *TrialJournal {
+	t.Helper()
 	directory, err := os.Open(path)
 	if err != nil {
 		t.Fatal(err)

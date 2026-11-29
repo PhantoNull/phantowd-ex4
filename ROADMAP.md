@@ -2738,13 +2738,20 @@ board network observations limited.
   A Linux journal retains both exact policies and the original boot identity.
   Only an observed candidate and a matching management confirmation before
   the deadline select the new policy. Restart or expiry selects the previous
-  policy. The network owner still needs to apply and independently verify that
-  selection against a qualified interface binding.
+  policy.
   A private Linux link rehearsal qualifies a single additive static IPv4
   alias on the same subnet. A client verifies the certificate, logs in to
   the normal RC0 management binary through both addresses and reads system
   diagnostics. It confirms the candidate or observes the alias disappear on
   expiry while the original address stays reachable.
+  The Linux link owner also stages a finite kernel address lease after
+  durably recording the proposal and matching the supplied port's ifindex,
+  MAC and original IPv4 prefix. In an isolated two-namespace test, HTTPS
+  responds on the leased address, the owner is killed, the kernel expires
+  the alias and the reopened journal records the previous policy. The
+  original management address and main routes remain available. Factory
+  port binding, LAN address allocation, authenticated promotion to a
+  lasting policy and startup integration remain open.
 - **M6.3 — Port modes.** Validate independent interfaces before choosing failover
   or bonding modes. Document loop risks and switch requirements. Two sockets on
   the rear do not imply bridged, bonded or simultaneously qualified operation.

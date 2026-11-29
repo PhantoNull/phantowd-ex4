@@ -1,12 +1,11 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors -->
 
-# Desired network policy — M6.1a task contract
+# Network policy and recoverable IPv4 trials
 
-This internal, platform-independent package validates untrusted schema-1 desired
-configuration. It has no sockets, device handles, subprocesses, privileged calls,
-persistence, HTTP endpoint or apply operation. A positive revision is syntax,
-not a compare-and-swap, confirmed trial or authority to change networking.
+The platform-independent validator checks untrusted schema-1 desired
+configuration. A positive revision establishes document validity. The Linux
+journal and link owner provide separate runtime checks before applying a trial.
 
 ## Input and authority
 
@@ -74,10 +73,10 @@ precede the deadline. Linux uses elapsed boot time, which includes suspension.
 A restart before confirmation or an elapsed deadline selects the previous
 policy. Only a durable confirmation selects the candidate on future boots.
 A retained partial stage or publication intent requires review of the
-journal. The reported selection is input to a future network owner. Runtime
-interface binding, confirmation from the candidate's actual management
-connection, applying either policy and the physical two-port campaign remain
-release requirements. [M6](../../../../ROADMAP.md#m6-network-and-system-services)
+journal. The reported selection is input to the network owner. The deployed port
+binding, confirmation from the candidate's actual management connection,
+applying a confirmed policy after reboot and the physical two-port campaign
+remain release requirements. [M6](../../../../ROADMAP.md#m6-network-and-system-services)
 
 The first link rehearsal adds one static IPv4 alias on the existing subnet.
 The trial validator requires every other policy field to match, including
@@ -89,8 +88,25 @@ the locally provisioned account and reads authenticated system diagnostics.
 At expiry the fixture removes the alias and checks that the previous address
 still answers. A separate case confirms the alias before the deadline and
 checks that it stays usable. The fixture supplies the interface binding and
-decides when to apply and remove the alias. The product owner and EX4 port
-qualification remain open.
+decides when to apply and remove the alias in those two scenarios.
+
+The Linux owner can also stage a lease with a binding supplied by the caller
+from trusted appliance configuration. It matches the slot, ifindex, MAC and
+original IPv4 prefix against the live link, checks both addresses across local
+interfaces, and records the pending policy before asking the kernel for one
+secondary IPv4 address. The request uses exclusive creation, the remaining
+whole seconds of a trial of at most five minutes, and suppresses a new subnet
+route. The owner rereads both addresses before recording the candidate as
+observed. A failure after the request leaves at most a finite lease. Preserve
+the journal for review if its state is uncertain.
+
+The owner-loss rehearsal starts the ordinary RC0 HTTPS API on the private
+link, verifies the new address and reads its finite lifetime from the kernel.
+After killing the lease owner, it observes the alias expire without running
+an address deletion, reopens the journal, selects the original policy and
+proves the old address and main routes still work. Address allocation on the
+actual LAN, the management confirmation that can make a lease permanent
+and the firmware startup integration still require qualification.
 
 From the checkout, compile the Linux network-policy test binary and ordinary
 management binary with the pinned Go SDK. Pass their paths in that order to
