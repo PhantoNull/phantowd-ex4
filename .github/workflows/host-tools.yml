@@ -7,6 +7,7 @@ on:
       - 'versions.env'
       - 'support/docker/**'
       - 'support/tests/test-sdk-apt-budgets.py'
+      - 'support/tests/test-migration-restore.py'
       - 'support/container/build-qemu-lio-kernel.sh'
       - 'support/container/build-qemu-iscsi-client.sh'
       - 'support/container/qemu_lio_inputs.py'
@@ -119,6 +120,7 @@ on:
       - 'versions.env'
       - 'support/docker/**'
       - 'support/tests/test-sdk-apt-budgets.py'
+      - 'support/tests/test-migration-restore.py'
       - 'support/container/build-qemu-lio-kernel.sh'
       - 'support/container/build-qemu-iscsi-client.sh'
       - 'support/container/qemu_lio_inputs.py'
@@ -252,6 +254,11 @@ jobs:
         run: |
           python3 support/tests/test-release-gate-routing.py
           python3 support/tests/test-promotion-tree.py
+
+      - name: Rehearse restoring a synthetic file share
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: python3 -B support/tests/test-migration-restore.py
 
       - name: Select pinned host Go SDK
         id: host_go

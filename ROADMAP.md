@@ -2994,6 +2994,13 @@ not host/QEMU progress.
   backup and restore paths, and constraints on returning to stock after metadata
   changes. Removing disks protects them during diskless tests; it is not a
   replacement for migration backups or proven future readability.
+  The [storage compatibility record](STORAGE-COMPATIBILITY.md#backup-and-restore-qualification)
+  specifies the data, configuration, LUN and stock-return evidence.
+  A generated Linux share now exercises backup and restoration through GNU tar
+  with an independent comparison of bytes, ownership, modes, timestamps,
+  POSIX ACLs, user xattrs, sparse allocation and link relationships. Fault
+  controls detect successful extraction with missing metadata and later
+  changes. Exact-model, configuration, LUN and stock-return trials remain open.
 
 **Acceptance:** disposable healthy media cover supported layouts, reorder/bay
 moves, missing members, full storage, interrupted import/rebuild and restore.

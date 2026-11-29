@@ -104,3 +104,40 @@ media on exact EX4 hardware, bay-move and replacement tests, a verifiable data
 backup, content/ownership/ACL comparison, and a demonstrated return/recovery
 path. Never qualify it using the two production disks or the damaged spare as a
 healthy-media substitute.
+
+## Backup and restore qualification
+
+For each proposed layout, capture the source from a quiesced share or a
+qualified snapshot. Record the exact layout and backup tool version. Keep
+the archive, its checksum and the source manifest on independent storage.
+The file manifest must cover relative paths, file lengths and content hashes,
+numeric ownership, modes, timestamps, ACLs, relevant extended attributes,
+symbolic links, hard-link relationships and sparse files.
+
+Record share definitions, export policy and account mappings separately.
+Identify which credentials require re-enrollment and keep any confidential
+configuration material private. For every iSCSI LUN, record its logical
+size and identity, and take a separate verified backup from an initiator or
+snapshot whose writes have been quiesced. Include the filesystem or
+application recovery test appropriate to the contents of the LUN.
+
+Restore to empty, healthy disposable media and compare the recovered data
+and metadata with the source manifest. Verify the intended identities and
+permissions with clients over the supported protocols. Log interrupted or
+incomplete restores and require a fresh comparison before marking them
+verified. Preserve the original disks during qualification. Returning to WD
+firmware requires separate evidence for boot recovery and for whether stock
+can still read the exact disk layout. Where stock readability has not been
+established, plan a restore from the independent backup to a qualified
+destination.
+
+The Linux test `python3 -B support/tests/test-migration-restore.py`
+creates its own scratch share, backs it up with GNU tar and restores it to a
+new directory. An independent comparison checks the restored files and
+metadata, including named access and default POSIX ACLs, a user xattr, sparse
+allocation, and numeric ownership under the host account. A second restore
+omits ACL and xattr handling to demonstrate that a successful archive
+extraction can still lose metadata. Changes to bytes, permissions, links
+and the path set also cause mismatches. Remaining qualification covers
+distinct user ownership, actual WD layouts, production client access,
+configuration, LUNs, and physical recovery.
