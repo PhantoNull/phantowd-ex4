@@ -2258,7 +2258,7 @@ await testSystemClockObservation();
 async function testSoCTemperatureObservation() {
   let system = { ...systemFixture(), soc_temperature_millicelsius: 47500 };
   const h = await createHarness(async (path) => path === "/api/v1/auth/status" ? jsonResponse({ authenticated: true }) :
-    path === "/api/v1/system" ? jsonResponse(system) : snapshotResponse(path));
+    path === "/api/v1/system" ? system ? jsonResponse(system) : jsonResponse({ error: "unavailable" }, 503) : snapshotResponse(path));
   await settleUI();
   const temperature = h.elements["soc-temperature-value"];
   assert.equal(temperature.hidden, false);
@@ -2275,6 +2275,8 @@ async function testSoCTemperatureObservation() {
     ["invalid-reading", 47500, "SoC temperature reading invalid"],
     ["ambiguous-zone", 47500, "SoC temperature sensor ambiguous"],
     ["observed", null, "SoC temperature unavailable"],
+    ["observed", 2147483648, "SoC temperature reading invalid"],
+    ["observed", "47500", "SoC temperature reading invalid"],
     ["not-applicable", 47500, ""],
     [{ raw: "untrusted" }, 47500, ""],
   ]) {
@@ -2283,7 +2285,19 @@ async function testSoCTemperatureObservation() {
     assert.equal(temperature.textContent, text);
     assert.equal(temperature.hidden, text === "");
   }
+  system = { ...systemFixture(), soc_temperature_status: "observed", soc_temperature_millicelsius: 47500 };
+  await h.context.refreshSnapshot();
+  assert.equal(temperature.textContent, "SoC 47.5 °C");
+  const thermalReport = () => JSON.parse(new Script("supportSnapshot.serialize(Date.now())").runInContext(h.context))
+    .observations.system.soc_temperature;
+  assert.deepEqual(thermalReport(), { status: "observed", millicelsius: 47500 });
+  system = null;
+  await h.context.refreshSnapshot();
+  assert.equal(temperature.hidden, true);
+  assert.equal(temperature.textContent, "");
+  assert.equal(thermalReport(), undefined);
 }
+
 await testSoCTemperatureObservation();
 
 async function testInvalidPrivateArrayDetailCannotBecomeAnAvailableReport() {

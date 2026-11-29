@@ -172,6 +172,28 @@ try {
     throw new Error(`${error.message}: ${view}`);
   });
   const availableStatus = await evaluate(`${status}.textContent`);
+  const temperature = await evaluate(`(() => {
+    const element = document.querySelector("#soc-temperature-value");
+    const system = JSON.parse(supportSnapshot.serialize(Date.now())).observations.system;
+    return { report: system.soc_temperature, text: element.textContent, hidden: element.hidden };
+  })()`);
+  const thermalLabels = {
+    unavailable: "SoC temperature unavailable",
+    "invalid-reading": "SoC temperature reading invalid",
+    "ambiguous-zone": "SoC temperature sensor ambiguous",
+    "not-applicable": "",
+  };
+  const sample = temperature.report;
+  assert(sample, "the real system response did not include a thermal diagnostic");
+  if (sample.status === "observed") {
+    assert(Number.isInteger(sample.millicelsius));
+    assert.equal(temperature.text, `SoC ${(sample.millicelsius / 1000).toFixed(1)} °C`);
+  } else {
+    assert(Object.hasOwn(thermalLabels, sample.status));
+    assert.equal(temperature.text, thermalLabels[sample.status]);
+    assert(!Object.hasOwn(sample, "millicelsius"));
+  }
+  assert.equal(temperature.hidden, temperature.text === "");
   const { cookies } = await send("Network.getCookies", { urls: [origin] });
   assert(cookies.some(cookie => cookie.httpOnly && cookie.secure && cookie.sameSite === "Strict"),
     "the browser did not store a strict, secure, HttpOnly session cookie");
@@ -205,6 +227,7 @@ try {
     `${status}.textContent.includes("Current values were cleared") &&
     !${snapshot}.hasAttribute("datetime") &&
     document.querySelector("#kernel-value").textContent === "Unavailable" &&
+    document.querySelector("#soc-temperature-value").hidden &&
     !document.querySelector("#error-banner").hidden`));
   await internet(false);
   await evaluate('document.querySelector("#refresh").focus();');

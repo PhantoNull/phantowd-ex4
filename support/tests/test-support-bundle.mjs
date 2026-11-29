@@ -57,6 +57,32 @@ for (const key of ["effective_uid", "hostname", "token", "serial", "wwn", "uuid"
 }
 assert.ok(new TextEncoder().encode(text).byteLength <= 4096);
 
+const projectedTemperature = (input) => JSON.parse(factory.create(input, received).serialize(received))
+  .observations.system.soc_temperature;
+assert.equal(projectedTemperature(supportFixture()), undefined);
+for (const [status, input, expected] of [
+  ["observed", 0, { status: "observed", millicelsius: 0 }],
+  ["observed", -500, { status: "observed", millicelsius: -500 }],
+  ["observed", null, { status: "unavailable" }],
+  ["observed", "47500", { status: "invalid-reading" }],
+  ["observed", 2147483648, { status: "invalid-reading" }],
+  ["observed", -2147483649, { status: "invalid-reading" }],
+  ["observed", 51000.5, { status: "invalid-reading" }],
+  ["unavailable", 47500, { status: "unavailable" }],
+  ["invalid-reading", 47500, { status: "invalid-reading" }],
+  ["ambiguous-zone", 47500, { status: "ambiguous-zone" }],
+  ["not-applicable", 47500, { status: "not-applicable" }],
+  ["__proto__", 47500, undefined],
+  [{ private: "PRIVATE-SENTINEL" }, 47500, undefined],
+  [undefined, 47500, { status: "legacy-observation", millicelsius: 47500 }],
+  [undefined, "47500", undefined],
+]) {
+  const inputSystem = supportFixture();
+  inputSystem.system.soc_temperature_status = status;
+  inputSystem.system.soc_temperature_millicelsius = input;
+  assert.deepEqual(projectedTemperature(inputSystem), expected);
+}
+
 // Factory projections have no references to mutable source objects.
 const mutable = supportFixture();
 const retained = factory.create(mutable, received);

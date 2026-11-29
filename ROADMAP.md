@@ -2836,6 +2836,8 @@ stop conditions and suitable equipment/media; not ordinary software work.
   ambiguous SoC temperature evidence. Only a fresh readable EX4 kernel
   observation supplies a numeric value. Versatile PB is checked over
   authenticated HTTPS and EX4-specific cases use synthetic sysfs inputs.
+  The dashboard and sanitized support report now share validation of the
+  sensor state and millidegree value. A failed system refresh clears the temperature from both.
 - **M7.4 — Peripheral support.** Qualify SATA bays, USB, RTC, LEDs, LCD, buttons,
   watchdog and power control. Hardware alarms override cosmetic display choices.
   Record LED/button semantics and shutdown completion, not just driver presence.

@@ -113,16 +113,16 @@ function clockSynchronizationLabel(status) {
 
 function setSoCTemperature(millidegrees, status) {
   const row = byId("soc-temperature-value");
+  const observation = PhantoWDSupportBundle.socTemperature(millidegrees, status);
   let text = "";
-  if ((status === "observed" || status === undefined) && Number.isInteger(millidegrees)) {
-    text = `SoC ${(millidegrees / 1000).toFixed(1)} °C`;
-  } else {
-    switch (status) {
-      case "observed":
-      case "unavailable": text = "SoC temperature unavailable"; break;
-      case "invalid-reading": text = "SoC temperature reading invalid"; break;
-      case "ambiguous-zone": text = "SoC temperature sensor ambiguous"; break;
-    }
+  switch (observation?.status) {
+    case "observed":
+    case "legacy-observation":
+      text = `SoC ${(observation.millicelsius / 1000).toFixed(1)} °C`;
+      break;
+    case "unavailable": text = "SoC temperature unavailable"; break;
+    case "invalid-reading": text = "SoC temperature reading invalid"; break;
+    case "ambiguous-zone": text = "SoC temperature sensor ambiguous"; break;
   }
   row.textContent = text;
   row.hidden = text === "";
