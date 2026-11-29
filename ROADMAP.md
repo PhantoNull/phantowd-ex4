@@ -428,6 +428,11 @@ button to an unqualified backend simply because the screen exists.
   for its exact final head; retain the fixed identity response-publication
   regression. Never substitute an older green commit. Delete superseded branches
   only with squash-aware provenance checks, preserving unmerged work.
+  The [integration QEMU failure](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46240094190)
+  reached the dashboard self-test with a 75,443-byte JavaScript asset and a
+  fixed 65,536-byte read budget. The self-test now caps each response at the
+  packaged asset's exact length plus one byte and compares the complete bytes
+  and response headers. The tagged host test runs the same checks over HTTP.
 - **M0.2 — Resolve shutdown fixture ownership.** Reproduce the intermittent
   state-volume unmount refusal; capture only bounded, redacted process/FD/mount
   ownership evidence. Test the concrete owner/lifecycle defect before changing
