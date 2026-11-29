@@ -4,6 +4,7 @@
 """Run an RC0 normal-init file service over a private Ethernet socketpair."""
 from contextlib import ExitStack
 from pathlib import Path
+import re
 import socket
 import subprocess
 import sys
@@ -119,6 +120,25 @@ PAIRS = {
     },
 }
 
+MIXED_OBSERVATION_PREFIX = "PHANTOWD_RC0_MIXED_OBSERVATION "
+MIXED_OBSERVATION = re.compile(
+    MIXED_OBSERVATION_PREFIX + r"scope=qemu-armv5 init_us=([0-9]{1,20})"
+    r" transfer_window_us=([0-9]{1,20}) system_request_us=([0-9]{1,20})"
+    r" memory_total_bytes=([0-9]{1,20}) memory_before_bytes=([0-9]{1,20})"
+    r" memory_active_bytes=([0-9]{1,20})"
+)
+
+
+def mixed_observation_valid(lines):
+    observations = [line for line in lines if line.startswith(MIXED_OBSERVATION_PREFIX)]
+    if len(observations) != 1:
+        return False
+    observed = MIXED_OBSERVATION.fullmatch(observations[0])
+    if observed is None:
+        return False
+    start, transfer, request, total, before, active = map(int, observed.groups())
+    return start > 0 and 0 < request <= transfer and total > 0 and max(before, active) <= total
+
 
 def check_guest(protocol, role, code, log):
     lines = log.read_text(errors="replace").splitlines()
@@ -129,6 +149,8 @@ def check_guest(protocol, role, code, log):
                    "Kernel panic" in line for line in lines)):
         print("\n".join(lines[-32:]), file=sys.stderr)
         raise RuntimeError(f"RC0 {protocol} {role} fixture failed")
+    if protocol == "mixed" and role == "server" and not mixed_observation_valid(lines):
+        raise RuntimeError("RC0 mixed server resource observation is missing or invalid")
 
 
 def run(qemu, kernel, root, state, data, output, protocol="nfs"):

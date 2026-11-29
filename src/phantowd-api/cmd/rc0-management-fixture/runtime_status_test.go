@@ -74,6 +74,36 @@ func TestAwaitFixtureRuntimeStatusHonorsCancellation(t *testing.T) {
 	}
 }
 
+func TestReadFixtureSystemObservationValidatesMemory(t *testing.T) {
+	for _, tc := range []struct {
+		name, memory string
+		valid        bool
+	}{
+		{"available", `{"total_bytes":4096,"available_bytes":1024}`, true},
+		{"zero available", `{"total_bytes":4096,"available_bytes":0}`, true},
+		{"missing available", `{"total_bytes":4096}`, false},
+		{"available exceeds total", `{"total_bytes":4096,"available_bytes":4097}`, false},
+		{"missing total", `{"available_bytes":0}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &http.Client{Transport: statusTransport(func(request *http.Request) (*http.Response, error) {
+				if request.Method != http.MethodGet || request.URL.String() != origin+"/api/v1/system" {
+					t.Fatalf("unexpected system observation request: %v", request)
+				}
+				body := `{"schema_version":1,"effective_uid":1000,"memory":` + tc.memory + `}`
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Cache-Control": {"no-store"}},
+					Body:       io.NopCloser(strings.NewReader(body)),
+				}, nil
+			})}
+			if _, err := readFixtureSystemObservation(context.Background(), client); (err == nil) != tc.valid {
+				t.Fatalf("unexpected memory validation result: %v", err)
+			}
+		})
+	}
+}
+
 type statusTransport func(*http.Request) (*http.Response, error)
 
 func (transport statusTransport) RoundTrip(request *http.Request) (*http.Response, error) {

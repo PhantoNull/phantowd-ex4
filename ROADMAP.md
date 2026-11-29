@@ -3853,6 +3853,14 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   authenticated snapshot with all three services admitted, and a review or
   incomplete response fails immediately. A mismatch reports the three
   lifecycle labels for diagnosis.
+  The mixed server serial log also records the normal init hook duration,
+  the time between issuing the write signal and the client’s verified reply,
+  one authenticated system request during the transfer window, and available
+  guest memory before the signal and while all three sessions remain open.
+  The pair runner requires one complete, consistent observation. These are
+  single samples from two 256 MiB Versatile PB guests with synthetic data.
+  The dedicated EX4 campaign must measure sustained throughput, tail latency,
+  memory peaks, CPU and thermal behavior before setting release budgets.
 - **M11.3 — Security review.** Inventory exposed listeners, privileged boundaries,
   enrollment/recovery, updates, sessions, secrets, application execution and data
   access. Review dependency advisories and document mitigation/response ownership.

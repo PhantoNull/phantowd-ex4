@@ -69,9 +69,11 @@ func mixedServer(ctx context.Context, credentials, secret []byte) error {
 	}); err != nil {
 		return fmt.Errorf("mixed boot grant: %w", err)
 	}
+	initStart := time.Now()
 	if err := runInitHook(ctx, "start"); err != nil {
 		return fmt.Errorf("mixed normal startup: %w", err)
 	}
+	initElapsed := time.Since(initStart)
 	if err := errors.Join(checkBootStorage(true), checkPersistentServiceLocks(true), checkBootRoleLock(chapRole, true)); err != nil {
 		return err
 	}
@@ -99,8 +101,16 @@ func mixedServer(ctx context.Context, credentials, secret []byte) error {
 		return errors.New("ordinary stop accepted live mixed services")
 	}
 	file := smbDir + "/written"
+	var before, active fixtureSystemObservation
+	var managementElapsed, transferElapsed time.Duration
 	_, err = observeHTTPSWithProbe(ctx, credentials, func(client *http.Client) error {
 		want := map[string]string{"smb": "admitted", "nfs": "admitted", "iscsi": "admitted"}
+		var err error
+		before, err = readFixtureSystemObservation(ctx, client)
+		if err != nil {
+			return err
+		}
+		transferStart := time.Now()
 		if _, err := io.WriteString(peer, "write\n"); err != nil {
 			return err
 		}
@@ -109,8 +119,17 @@ func mixedServer(ctx context.Context, credentials, secret []byte) error {
 		if err := awaitFixtureRuntimeStatus(status, client, want); err != nil {
 			return fmt.Errorf("mixed services not simultaneously admitted: %w", err)
 		}
-		if err := readFixtureClockObservation(ctx, client); err != nil {
+		managementStart := time.Now()
+		active, err = readFixtureSystemObservation(ctx, client)
+		managementElapsed = time.Since(managementStart)
+		if err != nil {
 			return err
+		}
+		if err := checkFixtureClockObservation(active); err != nil {
+			return err
+		}
+		if before.Memory.TotalBytes != active.Memory.TotalBytes {
+			return errors.New("mixed system memory total changed between observations")
 		}
 		transfer, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
@@ -122,7 +141,11 @@ func mixedServer(ctx context.Context, credentials, secret []byte) error {
 		if _, err := io.WriteString(peer, "smb-readable\n"); err != nil {
 			return err
 		}
-		return readNFSTestMessage(peer, "written\n")
+		if err := readNFSTestMessage(peer, "written\n"); err != nil {
+			return err
+		}
+		transferElapsed = time.Since(transferStart)
+		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("mixed transfer and management: %w", err)
@@ -158,6 +181,9 @@ func mixedServer(ctx context.Context, credentials, secret []byte) error {
 	if _, err := io.WriteString(peer, "verified\n"); err != nil {
 		return err
 	}
+	fmt.Printf("PHANTOWD_RC0_MIXED_OBSERVATION scope=qemu-armv5 init_us=%d transfer_window_us=%d system_request_us=%d memory_total_bytes=%d memory_before_bytes=%d memory_active_bytes=%d\n",
+		initElapsed.Microseconds(), transferElapsed.Microseconds(), managementElapsed.Microseconds(),
+		active.Memory.TotalBytes, *before.Memory.AvailableBytes, *active.Memory.AvailableBytes)
 	fmt.Println("PHANTOWD_RC0_MIXED_SERVER boot=normal https=authenticated admitted=smb,nfs,iscsi writes=verified stop_without_drain=refused release=verified")
 	return nil
 }

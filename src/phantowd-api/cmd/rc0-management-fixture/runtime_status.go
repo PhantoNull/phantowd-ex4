@@ -85,27 +85,48 @@ func fixtureRuntimeStatusCanSettle(got, want map[string]string) bool {
 	return true
 }
 
-func readFixtureClockObservation(ctx context.Context, client *http.Client) error {
+type fixtureSystemObservation struct {
+	SchemaVersion        int    `json:"schema_version"`
+	EffectiveUID         int    `json:"effective_uid"`
+	ClockSynchronization string `json:"clock_synchronization"`
+	SoCTemperatureMilliC *int32 `json:"soc_temperature_millicelsius"`
+	Memory               struct {
+		TotalBytes     uint64  `json:"total_bytes"`
+		AvailableBytes *uint64 `json:"available_bytes"`
+	} `json:"memory"`
+}
+
+func readFixtureSystemObservation(ctx context.Context, client *http.Client) (fixtureSystemObservation, error) {
+	var result fixtureSystemObservation
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+"/api/v1/system", nil)
 	if err != nil {
-		return err
+		return result, err
 	}
 	reply, err := client.Do(request)
 	if err != nil {
-		return err
+		return result, err
 	}
 	defer reply.Body.Close()
-	var result struct {
-		SchemaVersion        int    `json:"schema_version"`
-		EffectiveUID         int    `json:"effective_uid"`
-		ClockSynchronization string `json:"clock_synchronization"`
-		SoCTemperatureMilliC *int32 `json:"soc_temperature_millicelsius"`
-	}
 	if reply.StatusCode != http.StatusOK || reply.Header.Get("Cache-Control") != "no-store" ||
 		json.NewDecoder(io.LimitReader(reply.Body, 16<<10)).Decode(&result) != nil ||
-		result.SchemaVersion != 1 || result.EffectiveUID <= 0 ||
-		result.ClockSynchronization != "kernel-unsynchronized" {
-		return fmt.Errorf("clock observation unavailable or unexpected: HTTP %d", reply.StatusCode)
+		result.SchemaVersion != 1 || result.EffectiveUID <= 0 || result.Memory.TotalBytes == 0 ||
+		result.Memory.AvailableBytes == nil || *result.Memory.AvailableBytes > result.Memory.TotalBytes {
+		return result, fmt.Errorf("system observation unavailable or unexpected: HTTP %d", reply.StatusCode)
+	}
+	return result, nil
+}
+
+func readFixtureClockObservation(ctx context.Context, client *http.Client) error {
+	result, err := readFixtureSystemObservation(ctx, client)
+	if err != nil {
+		return err
+	}
+	return checkFixtureClockObservation(result)
+}
+
+func checkFixtureClockObservation(result fixtureSystemObservation) error {
+	if result.ClockSynchronization != "kernel-unsynchronized" {
+		return errors.New("Versatile PB clock synchronization differs from the fixture profile")
 	}
 	fmt.Println("PHANTOWD_RC0_CLOCK_OBSERVATION_READY https=authenticated uid=non-root clock=kernel-unsynchronized")
 	if result.SoCTemperatureMilliC != nil {
