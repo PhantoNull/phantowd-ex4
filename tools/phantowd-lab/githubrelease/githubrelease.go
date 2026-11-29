@@ -54,7 +54,8 @@ type Options struct {
 	InstallerVersion string
 	// Optional strict-upgrade prerequisite before payload download/staging.
 	// Empty preserves existing behavior; the supplied version is not attested.
-	RequireUpgradeFrom string
+	RequireUpgradeFrom   string
+	ExpectedSourceCommit string
 }
 
 // Result contains verification evidence, never an install authorization.
@@ -159,7 +160,8 @@ func Inspect(ctx context.Context, options Options) (Result, error) {
 	if err != nil {
 		return result, fmt.Errorf("download detached release signature: %w", err)
 	}
-	verified, report, err := releaseverify.InspectManifest(bytes.NewReader(manifestBytes), bytes.NewReader(signatureBytes), options.PublicKey, options.ModelID, options.Revision, options.Channel)
+	verified, report, err := releaseverify.InspectManifestForSource(bytes.NewReader(manifestBytes), bytes.NewReader(signatureBytes),
+		options.PublicKey, options.ModelID, options.Revision, options.Channel, options.ExpectedSourceCommit)
 	result.Verification = report
 	if err != nil {
 		return result, err
@@ -232,6 +234,11 @@ func Inspect(ctx context.Context, options Options) (Result, error) {
 }
 
 func validateOptions(options Options) error {
+	if options.ExpectedSourceCommit != "" {
+		if err := releaseverify.ValidateSourceCommit(options.ExpectedSourceCommit); err != nil {
+			return err
+		}
+	}
 	if options.RequireUpgradeFrom != "" {
 		if _, err := releaseverify.CompareVersions(options.RequireUpgradeFrom, options.RequireUpgradeFrom); err != nil {
 			return errors.New("current version must use strict v-prefixed SemVer syntax")

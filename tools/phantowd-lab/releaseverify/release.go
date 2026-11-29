@@ -81,6 +81,9 @@ type Report struct {
 	HardwareQualified      bool                 `json:"hardware_qualified"`
 	ManifestSHA256         string               `json:"manifest_sha256,omitempty"`
 	SigningKeyID           string               `json:"signing_key_id,omitempty"`
+	SourceCommit           string               `json:"source_commit,omitempty"`
+	ExpectedSourceCommit   string               `json:"expected_source_commit,omitempty"`
+	SourceCommitStatus     string               `json:"source_commit_status,omitempty"`
 	ReleaseVersion         string               `json:"release_version,omitempty"`
 	Channel                string               `json:"channel,omitempty"`
 	ModelID                string               `json:"model_id,omitempty"`
@@ -224,6 +227,20 @@ func (v *VerifiedManifest) AssessInstallerVersion(installerVersion string) Insta
 // before a caller downloads any payload. publicKey must come from a separately
 // trusted source. No key is embedded and no installation is authorized.
 func InspectManifest(manifestReader, signatureReader io.Reader, publicKey ed25519.PublicKey, modelID, hardwareRevision, channel string) (*VerifiedManifest, Report, error) {
+	return InspectManifestForSource(manifestReader, signatureReader, publicKey, modelID, hardwareRevision, channel, "")
+}
+
+// ValidateSourceCommit checks a complete lowercase Git object ID.
+func ValidateSourceCommit(commit string) error {
+	if !commitPattern.MatchString(commit) {
+		return errors.New("source commit must be a full lowercase hexadecimal Git object ID")
+	}
+	return nil
+}
+
+// InspectManifestForSource also checks an optional independently selected
+// source commit before returning a manifest capable of artifact verification.
+func InspectManifestForSource(manifestReader, signatureReader io.Reader, publicKey ed25519.PublicKey, modelID, hardwareRevision, channel, expectedSource string) (*VerifiedManifest, Report, error) {
 	report := Report{
 		Format:        "phantowd-release-verification",
 		SchemaVersion: 1,
@@ -241,6 +258,12 @@ func InspectManifest(manifestReader, signatureReader io.Reader, publicKey ed2551
 		RequestedChannel:       channel,
 		InstallationAuthorized: false,
 		HardwareQualified:      false,
+	}
+	if expectedSource != "" {
+		if err := ValidateSourceCommit(expectedSource); err != nil {
+			return nil, report, err
+		}
+		report.ExpectedSourceCommit = expectedSource
 	}
 	if len(publicKey) != ed25519.PublicKeySize {
 		return nil, report, errors.New("trusted public key must be exactly 32 bytes")
@@ -305,6 +328,15 @@ func InspectManifest(manifestReader, signatureReader io.Reader, publicKey ed2551
 	if !report.SignatureValid || manifest.SigningKeyID != keyFingerprint || !manifestValid || !report.TargetMatched || !report.ChannelMatched {
 		return nil, report, nil
 	}
+	report.SourceCommit = manifest.SourceCommit
+	if expectedSource != "" {
+		if report.SourceCommit != expectedSource {
+			report.SourceCommitStatus = "mismatch"
+			report.Findings = append(report.Findings, "signed source commit does not match the expected source commit")
+			return nil, report, nil
+		}
+		report.SourceCommitStatus = "matched"
+	}
 	return &VerifiedManifest{manifest: manifest, report: report}, report, nil
 }
 
@@ -356,7 +388,8 @@ func Inspect(manifestReader, signatureReader io.Reader, publicKey ed25519.Public
 // before artifact I/O. Empty version preserves integrity-only Inspect behavior.
 // The supplied version is host input, not an attested installed component.
 func InspectWithInstallerVersion(manifestReader, signatureReader io.Reader, publicKey ed25519.PublicKey, artifactDirectory, modelID, hardwareRevision, channel, installerVersion string) (Report, error) {
-	return inspectWithPrerequisites(manifestReader, signatureReader, publicKey, artifactDirectory, modelID, hardwareRevision, channel, installerVersion, "", false)
+	return InspectWithPrerequisites(manifestReader, signatureReader, publicKey, artifactDirectory,
+		modelID, hardwareRevision, channel, InspectionPrerequisites{InstallerVersion: installerVersion})
 }
 
 // InspectUpgrade additionally requires the signed version to be strictly newer
@@ -367,16 +400,38 @@ func InspectUpgrade(manifestReader, signatureReader io.Reader, publicKey ed25519
 	if _, err := CompareVersions(currentVersion, currentVersion); err != nil {
 		return Report{}, errors.New("current version must use strict v-prefixed SemVer syntax")
 	}
-	return inspectWithPrerequisites(manifestReader, signatureReader, publicKey, artifactDirectory, modelID, hardwareRevision, channel, installerVersion, currentVersion, false)
+	return InspectWithPrerequisites(manifestReader, signatureReader, publicKey, artifactDirectory,
+		modelID, hardwareRevision, channel, InspectionPrerequisites{InstallerVersion: installerVersion, UpgradeFrom: currentVersion})
 }
 
-func inspectWithPrerequisites(manifestReader, signatureReader io.Reader, publicKey ed25519.PublicKey, artifactDirectory, modelID, hardwareRevision, channel, installerVersion, upgradeFrom string, stage bool) (Report, error) {
+// InspectionPrerequisites records optional host policy before payload access.
+type InspectionPrerequisites struct {
+	ExpectedSourceCommit string
+	InstallerVersion     string
+	UpgradeFrom          string
+}
+
+// InspectWithPrerequisites verifies local payloads only after the requested
+// source and version prerequisites pass.
+func InspectWithPrerequisites(manifestReader, signatureReader io.Reader, publicKey ed25519.PublicKey, artifactDirectory, modelID, hardwareRevision, channel string, prerequisites InspectionPrerequisites) (Report, error) {
+	return inspectWithPrerequisites(manifestReader, signatureReader, publicKey, artifactDirectory, modelID, hardwareRevision, channel, prerequisites, false)
+}
+
+func inspectWithPrerequisites(manifestReader, signatureReader io.Reader, publicKey ed25519.PublicKey, artifactDirectory, modelID, hardwareRevision, channel string, prerequisites InspectionPrerequisites, stage bool) (Report, error) {
+	installerVersion := prerequisites.InstallerVersion
+	upgradeFrom := prerequisites.UpgradeFrom
+	if upgradeFrom != "" {
+		if _, err := CompareVersions(upgradeFrom, upgradeFrom); err != nil {
+			return Report{}, errors.New("current version must use strict v-prefixed SemVer syntax")
+		}
+	}
 	if installerVersion != "" {
 		if _, err := CompareVersions(installerVersion, installerVersion); err != nil {
 			return Report{}, errors.New("installer version must use strict v-prefixed SemVer syntax")
 		}
 	}
-	verified, report, err := InspectManifest(manifestReader, signatureReader, publicKey, modelID, hardwareRevision, channel)
+	verified, report, err := InspectManifestForSource(manifestReader, signatureReader, publicKey,
+		modelID, hardwareRevision, channel, prerequisites.ExpectedSourceCommit)
 	if err != nil || verified == nil {
 		return report, err
 	}

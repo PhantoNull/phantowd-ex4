@@ -3770,6 +3770,11 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   revision/channel, hashes and version policy before writes. HTTPS alone is
   insufficient. Define signing-key rotation, compromise/recovery, offline use,
   rate-limit/network failure and owner-authorized rollback policy.
+  The host verifier can require the signed source commit to match the exact
+  checkout commit in an independent build record. Local and GitHub
+  verification refuse a mismatch before artifact inspection or transfer.
+  A matched declaration and independent build provenance remain distinct
+  pieces of evidence.
   The host-only GitHub reader now handles opaque signed query parameters on
   the exact HTTPS release-asset CDN without treating them as authenticity.
   Real local HTTP/TLS redirect fixtures preserve signature-before-payload and

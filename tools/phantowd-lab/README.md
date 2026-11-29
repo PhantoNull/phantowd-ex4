@@ -223,6 +223,16 @@ reader). Omitting the option keeps the existing integrity-only behavior and
 does not emit an installer assessment. Compatibility of this prerequisite
 does not imply payload validity, installation permission or device readiness.
 
+`inspect-release`, `plan-install` and `inspect-github-release` accept an
+optional `--expected-source-commit` with a full lowercase 40- or 64-digit
+Git object ID from the independent build record. A mismatch in the signed
+manifest returns exit `2` before payload inspection, staging or download.
+The report includes `source_commit` after signature, manifest, target and
+channel validation. A supplied expectation adds `expected_source_commit`
+and reports `source_commit_status` as `matched` or `mismatch` after the
+comparison. The signed commit is the publisher's declaration. Keep the
+independent evidence that ties the actual build inputs to it.
+
 `inspect-github-release` is a host-side bridge for the planned public GitHub
 distribution path. It requests one exact version tag from the PhantoWD EX4
 repository (it does not follow a mutable `latest` pointer), requires the API to

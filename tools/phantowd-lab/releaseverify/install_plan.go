@@ -35,25 +35,25 @@ type LogicalPayload struct {
 // PreviewInstallation reuses signed-input and payload verification. G8 option
 // B and the unapproved physical layout always refuse executable write planning.
 func PreviewInstallation(manifestReader, signatureReader io.Reader, publicKey ed25519.PublicKey, artifactDirectory, modelID, hardwareRevision, channel, installerVersion, currentVersion string) (InstallationPreview, error) {
-	return previewInstallation(manifestReader, signatureReader, publicKey, artifactDirectory, modelID, hardwareRevision, channel, installerVersion, currentVersion, false)
+	return PreviewInstallationWithPrerequisites(manifestReader, signatureReader, publicKey, artifactDirectory,
+		modelID, hardwareRevision, channel, InspectionPrerequisites{InstallerVersion: installerVersion, UpgradeFrom: currentVersion}, false)
 }
 
 // PreviewInstallationWithStaging rehearses copying and verifying the signed
 // payloads into private host scratch. It returns the same G8 refusal.
 func PreviewInstallationWithStaging(manifestReader, signatureReader io.Reader, publicKey ed25519.PublicKey, artifactDirectory, modelID, hardwareRevision, channel, installerVersion, currentVersion string) (InstallationPreview, error) {
-	return previewInstallation(manifestReader, signatureReader, publicKey, artifactDirectory, modelID, hardwareRevision, channel, installerVersion, currentVersion, true)
+	return PreviewInstallationWithPrerequisites(manifestReader, signatureReader, publicKey, artifactDirectory,
+		modelID, hardwareRevision, channel, InspectionPrerequisites{InstallerVersion: installerVersion, UpgradeFrom: currentVersion}, true)
 }
 
-func previewInstallation(manifestReader, signatureReader io.Reader, publicKey ed25519.PublicKey, artifactDirectory, modelID, hardwareRevision, channel, installerVersion, currentVersion string, stage bool) (InstallationPreview, error) {
-	if _, err := CompareVersions(installerVersion, installerVersion); err != nil {
+// PreviewInstallationWithPrerequisites applies the requested host constraints
+// to the same verify-only preview and optional disposable staging rehearsal.
+func PreviewInstallationWithPrerequisites(manifestReader, signatureReader io.Reader, publicKey ed25519.PublicKey, artifactDirectory, modelID, hardwareRevision, channel string, prerequisites InspectionPrerequisites, stage bool) (InstallationPreview, error) {
+	if _, err := CompareVersions(prerequisites.InstallerVersion, prerequisites.InstallerVersion); err != nil {
 		return InstallationPreview{}, errors.New("installer version must use strict v-prefixed SemVer syntax")
 	}
-	if currentVersion != "" {
-		if _, err := CompareVersions(currentVersion, currentVersion); err != nil {
-			return InstallationPreview{}, errors.New("current version must use strict v-prefixed SemVer syntax")
-		}
-	}
-	report, err := inspectWithPrerequisites(manifestReader, signatureReader, publicKey, artifactDirectory, modelID, hardwareRevision, channel, installerVersion, currentVersion, stage)
+	report, err := inspectWithPrerequisites(manifestReader, signatureReader, publicKey, artifactDirectory,
+		modelID, hardwareRevision, channel, prerequisites, stage)
 	if err != nil {
 		return InstallationPreview{}, err
 	}
@@ -72,7 +72,7 @@ func previewInstallation(manifestReader, signatureReader io.Reader, publicKey ed
 		plan.Blockers = append([]string{"bundle_verification_failed"}, plan.Blockers...)
 		return plan, nil
 	}
-	if currentVersion == "" {
+	if prerequisites.UpgradeFrom == "" {
 		plan.Blockers = append(plan.Blockers, "installed_version_unknown")
 	}
 	for _, artifact := range report.Artifacts {

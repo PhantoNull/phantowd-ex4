@@ -19,7 +19,10 @@ to the raw Ed25519 public key obtained through a separate trusted channel.
 Set `EXPECTED_RESEARCH_KEY_ID` to the fingerprint confirmed through a trusted
 channel independent of the release assets. Its format is `sha256:` followed
 by the lowercase hexadecimal SHA-256 of the raw 32-byte public key. Set
-`EVIDENCE_DIR` to a new private directory for the binary and small JSON reports.
+`EXPECTED_RESEARCH_SOURCE_COMMIT` to the full checkout commit recorded in
+the independent build evidence for this tag. The published research example
+used `1cbe30932f900dc0731f2dca03e8b4d62b355db8`.
+Set `EVIDENCE_DIR` to a new private directory for the binary and small JSON reports.
 The example builds the current host tool for its staging rehearsal.
 
 ```bash
@@ -38,6 +41,7 @@ args=(
   --signature "$bundle/manifest.sig"
   --public-key "$key"
   --expected-key-id "$EXPECTED_RESEARCH_KEY_ID"
+  --expected-source-commit "$EXPECTED_RESEARCH_SOURCE_COMMIT"
   --artifacts "$bundle"
   --model phantowd-ex4-research
   --revision qemu-armv5-only
@@ -45,8 +49,10 @@ args=(
   --installer-version "$release"
 )
 "$lab" inspect-release "${args[@]}" > "$evidence/release.json"
-jq -e --arg release "$release" --arg key_id "$EXPECTED_RESEARCH_KEY_ID" '
+jq -e --arg release "$release" --arg key_id "$EXPECTED_RESEARCH_KEY_ID" \
+       --arg commit "$EXPECTED_RESEARCH_SOURCE_COMMIT" '
        .release_version == $release and .signing_key_id == $key_id
+       and .source_commit == $commit and .source_commit_status == "matched"
        and .valid and .signature_valid and .artifacts_valid
        and .target_matched and .channel_matched
        and .hardware_qualified == false
@@ -54,7 +60,9 @@ jq -e --arg release "$release" --arg key_id "$EXPECTED_RESEARCH_KEY_ID" '
 ```
 
 The command exits 0 when the signed research target and all payload hashes
-match. The report records the manifest digest and signing key fingerprint.
+match. The report records the manifest digest, signing key fingerprint and
+the signed source commit. A source mismatch returns exit 2 before payload
+access. Keep the independent build evidence with the report.
 The research release declares a minimum verifier version of
 `v0.1.0-research.1`. The example supplies that exact version for this
 compatibility check.
