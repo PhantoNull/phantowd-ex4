@@ -25,6 +25,10 @@ func manageRC0BootService(context.Context, string) error {
 	return errors.New("RC0 boot service requires Linux")
 }
 
+func writeInheritedUpdateTrialReview(context.Context, io.Writer) error {
+	return errors.New("update trial review requires Linux")
+}
+
 func provisionInheritedRC0TLS(io.Reader, string, string) error {
 	return errors.New("RC0 TLS provisioning requires Linux")
 }

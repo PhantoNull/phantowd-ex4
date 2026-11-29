@@ -26,7 +26,15 @@ type Journal struct {
 // provisioned directory. The caller must qualify the medium and ensure
 // that every writer uses the same lock. No trial is created on open.
 func OpenJournal(directory *os.File) (*Journal, error) {
-	store, err := revisionstore.OpenDirectoryWithCodec(directory, revisionstore.Codec[Record]{
+	store, err := revisionstore.OpenDirectoryWithCodec(directory, journalCodec())
+	if err != nil {
+		return nil, err
+	}
+	return &Journal{store: store}, nil
+}
+
+func journalCodec() revisionstore.Codec[Record] {
+	return revisionstore.Codec[Record]{
 		CurrentName: currentName,
 		PendingName: pendingName,
 		IntentName:  intentName,
@@ -42,11 +50,7 @@ func OpenJournal(directory *os.File) (*Journal, error) {
 		Revision:           Record.Revision,
 		ValidateTransition: ValidateTransition,
 		RefusePending:      true,
-	})
-	if err != nil {
-		return nil, err
 	}
-	return &Journal{store: store}, nil
 }
 
 func (j *Journal) Load() (Record, error) { return j.store.Load() }

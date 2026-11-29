@@ -109,6 +109,10 @@ The [logical update trial](../../../src/phantowd-api/internal/updatetrial/README
 defines how matching boot and fresh health evidence can confirm a local
 record, with terminal review for interruption or mismatch. The physical
 selection and fallback paths still require the evidence above.
+During a recovery rehearsal an owner can inspect retained journal evidence
+with the local read-only diagnostic. Save its report with the observed boot
+and storage evidence for that trial.
+[Journal diagnostic](../../../src/phantowd-api/internal/updatetrial/README.md#inspect-evidence-before-recovery)
 
 Selection/fallback must not depend on writable state stored only in the new
 system being trialed. Power loss at every publication boundary must retain a

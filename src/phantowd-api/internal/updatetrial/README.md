@@ -38,11 +38,38 @@ If interrupted after rename, a retained intent requires review even when
 finds either the already durable record or an intent that still requires
 review. Retain the record and any markers for the recovery owner.
 
+## Inspect evidence before recovery
+
+With the journal writer stopped, run the Linux management binary as the
+owner of the private trial directory and pass that directory on descriptor 3.
+Set `TRIAL_JOURNAL_DIR` to the dedicated journal directory for the reviewed
+trial. An offline rehearsal can use a private copy of the directory.
+
+```bash
+phantowd-api --review-update-trial 3<"$TRIAL_JOURNAL_DIR"
+```
+
+Exit 0 means that the command produced one JSON diagnostic. The `state` is
+`empty-directory`, `current-record`, `pending-evidence`, `publication-intent`,
+`invalid-record` or `unrecognized-entries`. A known publication intent takes
+precedence over a pending file. A current record includes its revision, phase
+and applicable review reason. Retained markers, invalid or unfamiliar data,
+and records already in `review-required` set `review_required` to true.
+The report omits paths, boot IDs and image digests. An active writer or an
+unsafe directory produces a nonzero exit without a report.
+
+The command holds the same directory lock as a journal writer during the
+observation, inspects staged files by metadata and preserves the journal for
+the recovery owner. Use the report with the separate boot and recovery evidence
+for the exact trial. [Installation design](../../../../board/wd/ex4/INSTALLATION-DESIGN.md)
+
+## Reproduce the tests
+
 Tests verify a real short write, process exit and a SIGKILL at the shared
 store's post-rename boundary. The disposable ARMv5 ext4 fixture verifies
-refusal with only a retained intent, checks that restoring space after a full
-volume still leaves review evidence and requires fresh health after reopening
-a successfully published observation.
+refusal with only a retained intent, diagnostic classifications without
+metadata changes, review evidence after space is restored and fresh health
+after reopening a successfully published observation.
 
 Run that fixture with `support/test-revisionstore-media.ps1 -UpdateTrial`
 using the pinned local QEMU image and workspace. The guest uses a separate
