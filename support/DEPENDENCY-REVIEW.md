@@ -33,6 +33,31 @@ recipe both converge to the same Go 1.26.11 inputs. Unknown and mixed
 recipe files are refused without writes. Clean image reproduction and
 review of the other target and build dependencies remain release gates.
 
+## Samba 4.25.1 source preflight (2026-11-29)
+
+The candidate and the pinned 4.22.11 control both passed the Samba
+release signature check against
+`81F5E2832BD2545A1897B713AA99442FB680B620`. The 4.22.11 archive also
+matched the Buildroot hash. The compressed 4.25.1 archive has SHA-256
+`7f367545bca69aa96897628f82f0f04d4b66b3bcb36cb978b9bb952c4b4c428d`.
+[Samba 4.25.1 release](https://www.samba.org/samba/history/samba-4.25.1.html) ·
+[Distribution key fingerprint](https://lists.samba.org/archive/samba-announce/2021/000553.html).
+
+All three Buildroot source patches and five PhantoWD source patches
+apply to the signed 4.22.11 control with zero fuzz. Five also apply
+to the signed 4.25.1 candidate. The Buildroot Heimdal build-tool patch,
+the Buildroot LDAP test include patch and the PhantoWD per-user session
+logoff patch need source review. A successful context check leaves
+compilation, session revocation and persistent-state compatibility to
+the corresponding qualification tests.
+
+The later Samba advisory CVE-2026-109411 covers the Ceph RGW VFS module
+introduced in the 4.25 series. The reproduced RC0 archive from
+[run 46213492716](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46213492716)
+contains Samba 4.22.11 and its 39 installed VFS libraries exclude
+`ceph_rgw.so`. This is a disposition for that one advisory.
+[Samba advisory](https://www.samba.org/samba/security/CVE-2026-109411.html).
+
 ## Samba update follow-up (2026-10-14)
 
 The rebuilt target remains4.22.11. Upstream lists stable4.25.0 (September24) and
