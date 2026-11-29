@@ -3991,8 +3991,12 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   The collector verifies the commit and tree in the clean checkout and
   generates the Git archive there before writing the bundle.
   The comparison job keeps a small per-attempt receipt with the exact commit,
-  tree and compared hashes after both builds pass. Image and source bundle
-  retention remains one day.
+  tree and compared hashes after both builds pass. Each archive carries
+  its own lane, run ID and attempt. The receipt checks both records against
+  the checked-out Git tree and hard-coded lane order. The pre-boot hash
+  fallback performs the same identity checks and keeps qualification false.
+  These records are build metadata from the workflow. Image and source
+  bundle retention remains one day.
   Package coverage and distribution review remain open. See the
   [licensing policy](LICENSE-POLICY.md#development-source-collection).
   The shared QEMU and RC0 CycloneDX step now matches the image API to the

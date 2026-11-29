@@ -20,6 +20,21 @@ class RoutingTests(unittest.TestCase):
         self.assertIn('timeout-minutes: 150', text)
         self.assertIn('PHANTOWD_REPRO_COMPARE_FAILED', text)
 
+    def test_rc0_comparison_carries_lane_identity_in_both_paths(self):
+        text = (ROOT / ".github/workflows/rc0-reproducibility.yml").read_text()
+        build, compare = text.split("  compare-compiled:\n", 1)
+        self.assertIn("instance: [one, two]", build)
+        self.assertIn("RC0_LANE: ${{ matrix.instance }}", build)
+        self.assertIn("--lane-source", build)
+        self.assertIn('"$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$RC0_LANE" > "$reports/source.txt"', build)
+        self.assertIn('cp "$reports/source.txt" "$comparison/source.txt"', build)
+        self.assertIn("${{ runner.temp }}/phantowd-rc0/source.txt", build)
+        self.assertIn('phantowd-rc0-logs-${{ github.run_attempt }}-*', compare)
+        self.assertIn('phantowd-rc0-images-${{ github.run_attempt }}-one', compare)
+        self.assertIn('phantowd-rc0-images-${{ github.run_attempt }}-two', compare)
+        self.assertIn('--compiled "$logs-one" "$logs-two"', compare)
+        self.assertIn('"$RUNNER_TEMP/rc0-one" "$RUNNER_TEMP/rc0-two"', compare)
+
     def test_light_promotion_check_covers_pr_and_main_push(self):
         text = (ROOT / '.github/workflows/promotion-tree.yml').read_text()
         self.assertIn('  pull_request:\n    branches: [main]', text)

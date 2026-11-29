@@ -4,20 +4,37 @@
 
 set -eu
 
-scope=full
-if [ "${1:-}" = --compiled ]; then
-    scope=compiled
-    shift
-fi
-if [ "$#" -ne 4 ]; then
-    echo "usage: $0 [--compiled] BUILD-A-DIRECTORY BUILD-B-DIRECTORY RUN-ID RUN-ATTEMPT" >&2
-    exit 2
-fi
-
-left=$1
-right=$2
-run_id=$3
-run_attempt=$4
+case "${1:-}" in
+    --lane-source)
+        if [ "$#" -ne 4 ]; then
+            echo "usage: $0 --lane-source RUN-ID RUN-ATTEMPT {one|two}" >&2
+            exit 2
+        fi
+        mode=source
+        run_id=$2
+        run_attempt=$3
+        lane=$4
+        case "$lane" in
+            one|two) ;;
+            *) echo 'build lane must be one or two' >&2; exit 2 ;;
+        esac
+        ;;
+    *)
+        mode=full
+        if [ "${1:-}" = --compiled ]; then
+            mode=compiled
+            shift
+        fi
+        if [ "$#" -ne 4 ]; then
+            echo "usage: $0 [--compiled] BUILD-A-DIRECTORY BUILD-B-DIRECTORY RUN-ID RUN-ATTEMPT" >&2
+            exit 2
+        fi
+        left=$1
+        right=$2
+        run_id=$3
+        run_attempt=$4
+        ;;
+esac
 for number in "$run_id" "$run_attempt"; do
     case "$number" in
         ''|0*|*[!0123456789]*)
@@ -27,6 +44,18 @@ for number in "$run_id" "$run_attempt"; do
     esac
 done
 
+commit=$(git rev-parse --verify 'HEAD^{commit}')
+tree=$(git rev-parse --verify "$commit^{tree}")
+lane_source() {
+    printf '%s\n' format=phantowd-rc0-research-source-v2 "commit=$commit" "tree=$tree" \
+        "run_id=$run_id" "run_attempt=$run_attempt" "lane=$1" flashable=no installable=no
+}
+
+if [ "$mode" = source ]; then
+    lane_source "$lane"
+    exit 0
+fi
+
 # The Linux builder uses an inode comparison to reject directory aliases.
 # shellcheck disable=SC3013
 if [ "$left" -ef "$right" ]; then
@@ -34,20 +63,20 @@ if [ "$left" -ef "$right" ]; then
     exit 1
 fi
 
-commit=$(git rev-parse --verify 'HEAD^{commit}')
-tree=$(git rev-parse --verify "$commit^{tree}")
-if [ "$scope" = compiled ]; then
+check_lane() {
+    if [ ! -d "$1" ] || [ -L "$1" ] || [ ! -f "$1/source.txt" ] || [ -L "$1/source.txt" ] ||
+        ! lane_source "$2" | cmp -s -- "$1/source.txt" -; then
+        echo "build evidence for lane $2 has a mismatched identity, source or workflow attempt" >&2
+        return 1
+    fi
+}
+check_lane "$left" one
+check_lane "$right" two
+
+if [ "$mode" = compiled ]; then
     validate_compiled_receipt() {
         build=$1
-        source="$build/source.txt"
         manifest="$build/rc0-compiled-images.sha256"
-        if [ ! -f "$source" ] || [ -L "$source" ] || ! printf '%s\n' \
-            format=phantowd-rc0-research-source-v1 "commit=$commit" "tree=$tree" \
-            "run_id=$run_id" "run_attempt=$run_attempt" flashable=no installable=no |
-            cmp -s -- "$source" -; then
-            echo 'compiled evidence has a mismatched source or workflow attempt' >&2
-            return 1
-        fi
         if [ ! -f "$manifest" ] || [ -L "$manifest" ] || ! python3 -B - "$manifest" <<'PY'
 import re
 import sys
@@ -70,8 +99,8 @@ PY
         echo 'compiled image hashes differ between the two build lanes' >&2
         exit 1
     fi
-    printf '%s\n' format=phantowd-rc0-compiled-image-comparison-v1 \
-        "commit=$commit" "tree=$tree" "run_id=$run_id" "run_attempt=$run_attempt" \
+    printf '%s\n' format=phantowd-rc0-compiled-image-comparison-v2 \
+        "commit=$commit" "tree=$tree" "run_id=$run_id" "run_attempt=$run_attempt" lanes=one,two \
         flashable=no installable=no qemu_qualified=no comparison=sha256-manifests sha256sums=
     cat -- "$left/rc0-compiled-images.sha256"
     exit 0
@@ -85,8 +114,8 @@ for build in "$left" "$right"; do
     fi
 done
 
-sh "$(dirname "$0")/compare-build-artifacts.sh" --rc0 "$left" "$right" >&2
+sh "$(dirname "$0")/compare-build-artifacts.sh" --rc0-with-lane-evidence "$left" "$right" >&2
 checksums=$(cat -- "$left/rc0-armv5/SHA256SUMS")
-printf '%s\n' format=phantowd-rc0-reproducibility-v1 "commit=$commit" "tree=$tree" \
-    "run_id=$run_id" "run_attempt=$run_attempt" flashable=no installable=no \
+printf '%s\n' format=phantowd-rc0-reproducibility-v2 "commit=$commit" "tree=$tree" \
+    "run_id=$run_id" "run_attempt=$run_attempt" lanes=one,two flashable=no installable=no \
     comparison=byte-for-byte sha256sums= "$checksums"

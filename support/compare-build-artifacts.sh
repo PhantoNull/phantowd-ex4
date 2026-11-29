@@ -2,12 +2,18 @@
 set -eu
 
 profile=research
-if [ "${1:-}" = --rc0 ]; then
-    profile=rc0
-    shift
-fi
+lane_evidence=no
+case "${1:-}" in
+    --rc0|--rc0-with-lane-evidence)
+        profile=rc0
+        if [ "$1" = --rc0-with-lane-evidence ]; then
+            lane_evidence=yes
+        fi
+        shift
+        ;;
+esac
 if [ "$#" -ne 2 ]; then
-    echo "usage: $0 [--rc0] BUILD-A-DIRECTORY BUILD-B-DIRECTORY" >&2
+    echo "usage: $0 [--rc0|--rc0-with-lane-evidence] BUILD-A-DIRECTORY BUILD-B-DIRECTORY" >&2
     exit 2
 fi
 
@@ -48,6 +54,10 @@ expected_entries=$(
     {
         printf '%s\n' "$expected_directories"
         printf '%s\n' "$expected_files" | sed 's/^/f /'
+        # The receipt wrapper validates the lane-specific text separately.
+        if [ "$lane_evidence" = yes ]; then
+            printf '%s\n' 'f source.txt'
+        fi
     } | LC_ALL=C sort
 )
 

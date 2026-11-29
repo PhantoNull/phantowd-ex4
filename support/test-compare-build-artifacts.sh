@@ -113,10 +113,19 @@ expect_no_receipt() {
     test ! -s "$temporary/receipt"
 }
 
+expect_no_receipt "$rc0_a" "$rc0_b" 123456789 2
+expect_no_receipt --lane-source 123456789 2 extra
+expect_no_receipt --lane-source 123456789 02 one
+run_receipt --lane-source 123456789 2 one > "$rc0_a/source.txt"
+run_receipt --lane-source 123456789 2 two > "$rc0_b/source.txt"
+printf '%s\n' format=phantowd-rc0-research-source-v2 "commit=$commit" "tree=$tree" \
+    run_id=123456789 run_attempt=2 lane=one flashable=no installable=no > "$temporary/expected-source"
+cmp "$temporary/expected-source" "$rc0_a/source.txt"
+cp "$rc0_b/source.txt" "$temporary/source-two"
 run_receipt "$rc0_a" "$rc0_b" 123456789 2 > "$temporary/receipt"
 {
-    printf '%s\n' 'format=phantowd-rc0-reproducibility-v1' \
-        "commit=$commit" "tree=$tree" run_id=123456789 run_attempt=2 \
+    printf '%s\n' 'format=phantowd-rc0-reproducibility-v2' \
+        "commit=$commit" "tree=$tree" run_id=123456789 run_attempt=2 lanes=one,two \
         flashable=no installable=no comparison=byte-for-byte sha256sums=
     cat "$rc0_a/rc0-armv5/SHA256SUMS"
 } > "$temporary/expected-receipt"
@@ -126,6 +135,22 @@ grep -F 'comparison requires two distinct build directories' "$temporary/receipt
 expect_no_receipt "$rc0_a" "$rc0_b" invalid 2
 expect_no_receipt "$rc0_a" "$rc0_b" 123456789 02
 grep -F 'run ID and attempt must be positive decimal integers' "$temporary/receipt-error" >/dev/null
+expect_no_receipt "$rc0_a" "$rc0_b" 123456789 3
+expect_no_receipt "$rc0_a" "$rc0_b" 123456790 2
+expect_no_receipt "$rc0_b" "$rc0_a" 123456789 2
+cp "$rc0_a/source.txt" "$rc0_b/source.txt"
+expect_no_receipt "$rc0_a" "$rc0_b" 123456789 2
+grep -F 'build evidence for lane two has a mismatched identity' "$temporary/receipt-error" >/dev/null
+sed 's/^tree=.*/tree=wrong/' "$temporary/source-two" > "$rc0_b/source.txt"
+expect_no_receipt "$rc0_a" "$rc0_b" 123456789 2
+rm "$rc0_b/source.txt"
+ln -s "$temporary/source-two" "$rc0_b/source.txt"
+expect_no_receipt "$rc0_a" "$rc0_b" 123456789 2
+rm "$rc0_b/source.txt"
+mkfifo "$rc0_b/source.txt"
+expect_no_receipt "$rc0_a" "$rc0_b" 123456789 2
+rm "$rc0_b/source.txt"
+cp "$temporary/source-two" "$rc0_b/source.txt"
 printf '%s' "$commit" > "$rc0_b/source-commit.txt"
 expect_no_receipt "$rc0_a" "$rc0_b" 123456789 2
 grep -F 'build source commit does not match the checkout' "$temporary/receipt-error" >/dev/null
@@ -138,11 +163,11 @@ printf '%s\n' "$commit" > "$rc0_b/source-commit.txt"
 expect_rejection "the RC0 comparison set in the legacy profile" "$rc0_a" "$rc0_b"
 
 printf 'malformed\n' >> "$rc0_b/rc0-armv5/SHA256SUMS"
-expect_rejection "a damaged RC0 manifest" --rc0 "$rc0_a" "$rc0_b"
+expect_rejection "a damaged RC0 manifest" --rc0-with-lane-evidence "$rc0_a" "$rc0_b"
 expect_no_receipt "$rc0_a" "$rc0_b" 123456789 2
 printf 'changed SBOM\n' >> "$rc0_b/rc0-armv5/sbom.cdx.json"
 rc0_manifest "$rc0_b"
-expect_rejection "RC0 metadata that matches its manifest but differs" --rc0 "$rc0_a" "$rc0_b"
+expect_rejection "RC0 metadata that matches its manifest but differs" --rc0-with-lane-evidence "$rc0_a" "$rc0_b"
 expect_no_receipt "$rc0_a" "$rc0_b" 123456789 2
 grep -F 'artifact differs: rc0-armv5/SHA256SUMS ' "$temporary/rejection.log" >/dev/null
 grep -F 'artifact differs: rc0-armv5/sbom.cdx.json ' "$temporary/rejection.log" >/dev/null
@@ -150,27 +175,27 @@ grep -F 'artifact differs: rc0-armv5/sbom.cdx.json ' "$temporary/rejection.log" 
 cp "$rc0_a/rc0-armv5/sbom.cdx.json" "$rc0_a/rc0-armv5/SHA256SUMS" "$rc0_b/rc0-armv5/"
 printf 'changed legal source receipt\n' >> "$rc0_b/rc0-armv5/legal-files.sha256"
 rc0_manifest "$rc0_b"
-expect_rejection "different legal source inventories" --rc0 "$rc0_a" "$rc0_b"
+expect_rejection "different legal source inventories" --rc0-with-lane-evidence "$rc0_a" "$rc0_b"
 grep -F 'artifact differs: rc0-armv5/legal-files.sha256 ' "$temporary/rejection.log" >/dev/null
 cp "$rc0_a/rc0-armv5/legal-files.sha256" "$rc0_a/rc0-armv5/SHA256SUMS" "$rc0_b/rc0-armv5/"
 rm "$rc0_b/rc0-armv5/linux.config"
-expect_rejection "a missing RC0 configuration" --rc0 "$rc0_a" "$rc0_b"
+expect_rejection "a missing RC0 configuration" --rc0-with-lane-evidence "$rc0_a" "$rc0_b"
 cp "$rc0_a/rc0-armv5/linux.config" "$rc0_b/rc0-armv5/"
 printf 'out-of-scope\n' > "$rc0_b/rc0-armv5/unlisted"
-expect_rejection "extra files beside RC0 images" --rc0 "$rc0_a" "$rc0_b"
+expect_rejection "extra files beside RC0 images" --rc0-with-lane-evidence "$rc0_a" "$rc0_b"
 
 compiled_a="$temporary/compiled-a"
 compiled_b="$temporary/compiled-b"
 mkdir "$compiled_a" "$compiled_b"
+cp "$rc0_a/source.txt" "$compiled_a/source.txt"
+cp "$rc0_b/source.txt" "$compiled_b/source.txt"
 for lane in "$compiled_a" "$compiled_b"; do
-    printf '%s\n' format=phantowd-rc0-research-source-v1 "commit=$commit" "tree=$tree" \
-        run_id=123456789 run_attempt=2 flashable=no installable=no > "$lane/source.txt"
     head -n 3 "$rc0_a/rc0-armv5/SHA256SUMS" > "$lane/rc0-compiled-images.sha256"
 done
 run_receipt --compiled "$compiled_a" "$compiled_b" 123456789 2 > "$temporary/receipt"
 {
-    printf '%s\n' format=phantowd-rc0-compiled-image-comparison-v1 "commit=$commit" "tree=$tree" \
-        run_id=123456789 run_attempt=2 flashable=no installable=no qemu_qualified=no \
+    printf '%s\n' format=phantowd-rc0-compiled-image-comparison-v2 "commit=$commit" "tree=$tree" \
+        run_id=123456789 run_attempt=2 lanes=one,two flashable=no installable=no qemu_qualified=no \
         comparison=sha256-manifests sha256sums=
     cat "$compiled_a/rc0-compiled-images.sha256"
 } > "$temporary/expected-receipt"
@@ -179,9 +204,9 @@ expect_no_receipt "$compiled_a" "$compiled_b" 123456789 2
 expect_no_receipt --compiled "$compiled_a" "$compiled_b" 123456789 1
 expect_no_receipt --compiled "$compiled_a" "$compiled_b" 123456788 2
 expect_no_receipt --compiled "$compiled_a" "$compiled_a/." 123456789 2
-sed 's/^tree=.*/tree=wrong/' "$compiled_a/source.txt" > "$compiled_b/source.txt"
-expect_no_receipt --compiled "$compiled_a" "$compiled_b" 123456789 2
 cp "$compiled_a/source.txt" "$compiled_b/source.txt"
+expect_no_receipt --compiled "$compiled_a" "$compiled_b" 123456789 2
+cp "$rc0_b/source.txt" "$compiled_b/source.txt"
 left_manifest="$compiled_a/rc0-compiled-images.sha256"
 right_manifest="$compiled_b/rc0-compiled-images.sha256"
 {
