@@ -168,8 +168,12 @@ func nfsAnonymousIdentity() (int, int, error) {
 }
 
 func verifyNFSWrite(path string, uid, gid int) error {
+	return verifyNFSWritePayload(path, rc0NFSReply, uid, gid)
+}
+
+func verifyNFSWritePayload(path, payload string, uid, gid int) error {
 	data, err := os.ReadFile(path)
-	if err != nil || string(data) != rc0NFSReply {
+	if err != nil || string(data) != payload {
 		return errors.Join(errors.New("remote NFS write missing from the original volume"), err)
 	}
 	var st unix.Stat_t
@@ -281,11 +285,15 @@ func mountFixtureNFS(ctx context.Context, storageLoss bool) error {
 }
 
 func writeFixtureNFS() error {
-	file, err := os.OpenFile(rc0NFSClientDir+"/reply", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	return writeFixtureNFSFile("reply", rc0NFSReply)
+}
+
+func writeFixtureNFSFile(name, payload string) error {
+	file, err := os.OpenFile(rc0NFSClientDir+"/"+name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err
 	}
-	_, err = io.WriteString(file, rc0NFSReply)
+	_, err = io.WriteString(file, payload)
 	return errors.Join(err, file.Sync(), file.Close())
 }
 

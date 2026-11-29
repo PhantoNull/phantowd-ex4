@@ -3935,10 +3935,11 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   management/health activity, thermal safety, error handling and post-run data
   integrity. Test full storage and realistic memory pressure.
   The RC0 ARMv5 fixture now holds simultaneous SMB3, NFSv3/TCP and CHAP
-  iSCSI sessions on one normal boot. It starts writes together, checks the
-  authenticated HTTPS service and system views, verifies the original volume
-  and LUN bytes, and requires explicit drain before shutdown. The disposable
-  campaign covers concurrent service behavior with small transfers. Sustained
+  iSCSI sessions on one normal boot. It runs two rounds of concurrent
+  transfers on the same sessions with distinct file payloads and changed
+  LUN blocks. It checks the authenticated HTTPS system view and original
+  backing bytes in both rounds and requires explicit drain before shutdown.
+  The disposable campaign covers concurrent service behavior with small transfers. Sustained
   workload, resource limits and thermal acceptance remain physical tests.
   The peer guest starts after the normal-init server opens the fixture's
   rendezvous listener. This avoids competing with server provisioning and
@@ -3955,11 +3956,11 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   incomplete response fails immediately. A mismatch reports the three
   lifecycle labels for diagnosis.
   The mixed server serial log also records the normal init hook duration,
-  the time between issuing the write signal and the client’s verified reply,
-  one authenticated system request during the transfer window, and available
-  guest memory before the signal and while all three sessions remain open.
-  The pair runner requires one complete, consistent observation. These are
-  single samples from two 256 MiB Versatile PB guests with synthetic data.
+  the window from the first write signal to verification of the last round,
+  the slower of the two authenticated system requests, and available guest
+  memory before the first signal and during the last round. The pair runner
+  requires evidence of both rounds and one complete, consistent observation.
+  These are bounded samples from two 256 MiB Versatile PB guests with synthetic data.
   The dedicated EX4 campaign must measure sustained throughput, tail latency,
   memory peaks, CPU and thermal behavior before setting release budgets.
 - **M11.3 — Security review.** Inventory exposed listeners, privileged boundaries,

@@ -103,6 +103,7 @@ PAIRS = {
     "mixed": {
         "server": (
             MIXED_LISTENING,
+            "PHANTOWD_RC0_MIXED_ROUNDS count=2 management_each_round=true original_backings=verified",
             "PHANTOWD_RC0_MIXED_SERVER boot=normal https=authenticated admitted=smb,nfs,iscsi "
             "writes=verified stop_without_drain=refused release=verified",
             "PHANTOWD_RC0_STATE_UNMOUNTED phase=mixed-server",
