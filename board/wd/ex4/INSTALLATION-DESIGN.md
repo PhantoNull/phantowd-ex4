@@ -125,6 +125,9 @@ The old/new state compatibility policy must be explicit before committing a
 trial; do not reset configuration, recreate LUNs or loosen access policy to
 make an older system start. Recovery of an uncertain intent requires separately
 qualified behavior, not silent replay.
+The [data backup and restore record](../../../STORAGE-COMPATIBILITY.md#backup-and-restore-qualification)
+defines the separate file, configuration and LUN evidence needed before a
+stock-return path can be qualified.
 
 The stock rescue header contains per-unit fields; the slot labelled "key"
 does not establish cryptographic semantics. Its encoding/body association is
