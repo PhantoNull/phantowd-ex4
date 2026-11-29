@@ -2715,6 +2715,12 @@ board network observations limited.
   endpoint or network change. Counts do not prove external address availability,
   policy ownership, address lifetimes/DAD or routing/DNS reachability. Factory
   binding, fresh authority and M6.2 recovery/application remain open.
+  **M6.1g — Manual network diagnostics.** The authenticated RC0 dashboard
+  exposes only aggregate kernel counts, with explicit unavailable status for
+  incomplete observations. The RC0 kernel profile requests both routing
+  rule families, and the management QEMU fixture awaits the same authenticated
+  result over HTTPS. Physical networking and recoverable network changes
+  remain separate qualification work.
 - **M6.2 — Recoverable changes.** Apply changes as a trial with explicit confirmation
   and a safe timeout/recovery route. Loss of the management connection must not
   strand the owner permanently. Qualify reboot mid-trial and address conflicts.

@@ -56,6 +56,7 @@ func newHandlerWithNASPolicy(collect collector, collectStorage storageSnapshotCo
 	readPolicy := newSharePolicyReadHandler(auth, loadPolicy)
 	serviceState := newServiceStateHandler(auth, state)
 	gptObservation := newStorageGPTObservationHandler(auth, collectGPT)
+	networkObservation := newNetworkObservationHandler(auth, collectNetworkSummary)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
@@ -112,6 +113,10 @@ func newHandlerWithNASPolicy(collect collector, collectStorage storageSnapshotCo
 		}
 		if r.URL.Path == storageGPTObservationPath {
 			gptObservation(w, r)
+			return
+		}
+		if r.URL.Path == networkObservationPath {
+			networkObservation(w, r)
 			return
 		}
 		if r.URL.Path != "/api/v1/system" && r.URL.Path != "/api/v1/storage" && r.URL.Path != "/api/v1/arrays" && r.URL.Path != "/api/v1/mounts" {

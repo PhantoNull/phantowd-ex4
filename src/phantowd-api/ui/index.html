@@ -133,6 +133,13 @@
         </article>
       </section>
 
+      <details class="card policy-panel" id="network-observation-panel">
+        <summary>Local network observation</summary>
+        <button class="refresh-button" id="network-observe" type="button" aria-describedby="network-observation-message">Check network counts</button>
+        <p class="snapshot-status" id="network-observation-message" role="status" aria-live="polite">Network counts have not been checked.</p>
+        <ul id="network-observation-counts" hidden></ul>
+      </details>
+
       <div class="section-heading storage-heading">
         <div>
           <p class="eyebrow">KERNEL PROCFS + SYSFS</p>

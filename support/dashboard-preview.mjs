@@ -157,6 +157,14 @@ export const createPreviewServer = () => createServer(async (request, response) 
     response.end('{"error":"service_configuration_not_configured"}\n');
     return;
   }
+  if (url.pathname === "/api/v1/network/observation") {
+    response.writeHead(200, { "Content-Type": "application/json" });
+    response.end(JSON.stringify({ schema_version: 1, scope: "local-kernel-network", counts: {
+      interfaces: 2, addresses: 3, routes: 4, unresolved_routes: 0,
+      rules: 3, unresolved_rules: 0, next_hop_objects: 0, unresolved_next_hop_objects: 0,
+    } }));
+    return;
+  }
   if (["/api/v1/system", "/api/v1/storage", "/api/v1/arrays", "/api/v1/mounts"].includes(url.pathname)) {
     response.writeHead(200, { "Content-Type": "application/json" });
     const fixture = url.pathname.endsWith("/system") ? systemFixture :

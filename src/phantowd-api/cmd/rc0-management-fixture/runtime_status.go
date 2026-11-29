@@ -14,6 +14,8 @@ import (
 	"maps"
 	"net/http"
 	"time"
+
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/networkinventory"
 )
 
 func observeServiceStatus(ctx context.Context, credentials []byte, service, state string) (string, error) {
@@ -33,6 +35,9 @@ func observeServiceStatus(ctx context.Context, credentials []byte, service, stat
 			}
 			if maps.Equal(got, want) {
 				fmt.Printf("PHANTOWD_RC0_RUNTIME_STATUS smb=%s nfs=%s iscsi=%s\n", got["smb"], got["nfs"], got["iscsi"])
+				if service == "" {
+					return readFixtureNetworkObservation(budget, client)
+				}
 				return nil
 			}
 			if got[service] != "transitioning" {
@@ -45,6 +50,32 @@ func observeServiceStatus(ctx context.Context, credentials []byte, service, stat
 			}
 		}
 	})
+}
+
+func readFixtureNetworkObservation(ctx context.Context, client *http.Client) error {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+"/api/v1/network/observation", nil)
+	if err != nil {
+		return err
+	}
+	reply, err := client.Do(request)
+	if err != nil {
+		return err
+	}
+	defer reply.Body.Close()
+	var result struct {
+		SchemaVersion int                      `json:"schema_version"`
+		Scope         string                   `json:"scope"`
+		Counts        networkinventory.Summary `json:"counts"`
+	}
+	decode := json.NewDecoder(io.LimitReader(reply.Body, 1024))
+	decode.DisallowUnknownFields()
+	if reply.StatusCode != http.StatusOK || reply.Header.Get("Cache-Control") != "no-store" ||
+		decode.Decode(&result) != nil || result.SchemaVersion != 1 || result.Scope != "local-kernel-network" ||
+		result.Counts.Interfaces < 1 || result.Counts.Addresses < 1 || result.Counts.Rules < 1 {
+		return fmt.Errorf("network observation unavailable: HTTP %d", reply.StatusCode)
+	}
+	fmt.Println("PHANTOWD_RC0_NETWORK_OBSERVATION_READY https=authenticated scope=local-kernel-network rules=observed")
+	return nil
 }
 
 func readFixtureRuntimeStatus(ctx context.Context, client *http.Client) (map[string]string, error) {

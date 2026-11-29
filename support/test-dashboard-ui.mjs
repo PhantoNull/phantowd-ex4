@@ -259,6 +259,7 @@ async function createHarness(respond, timing = {}) {
     "observed-at", "device-count", "device-list", "array-count", "array-list", "mount-count", "mount-list",
     "gpt-observe", "gpt-observation-status",
     "runtime-status-load", "runtime-status-message", "runtime-status-services",
+    "network-observe", "network-observation-message", "network-observation-counts",
     "support-panel", "support-help", "support-download", "support-status",
     ...["load", "status", "result", "summary", "shares"].map((id) => `saved-${id}`),
     ...["load", "prepare", "save", "status", "current", "summary", "document", "review", "change", "samba", "nfs", "editor", "target", "member", "action", "edit-preview", "diff", "diff-summary", "overlaps", "overlap-summary", "backup-controls", "backup-download", "restore-file", "restore-preview"].map((id) => `service-${id}`),
@@ -363,6 +364,47 @@ async function testServiceRuntimeStatusClearsStaleValues() {
 }
 
 await testServiceRuntimeStatusClearsStaleValues();
+
+async function testManualNetworkObservation() {
+  const path = "/api/v1/network/observation";
+  const valid = { schema_version: 1, scope: "local-kernel-network", counts: {
+    interfaces: 2, addresses: 3, routes: 4, unresolved_routes: 1,
+    rules: 2, unresolved_rules: 0, next_hop_objects: 0, unresolved_next_hop_objects: 0,
+  } };
+  let response = () => jsonResponse(valid);
+  const h = await createHarness(async (request) => {
+    if (request === path) return response();
+    if (request === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
+    return snapshotResponse(request);
+  });
+  const networkRequests = () => h.requests.filter(({ path: url }) => path === url);
+  assert.equal(networkRequests().length, 0, "network observation requires an explicit action");
+  await h.elements["network-observe"].listeners.get("click")();
+  const rows = h.elements["network-observation-counts"];
+  assert.equal(networkRequests().length, 1);
+  assert.equal(rows.hidden, false);
+  assert.deepEqual(rows.children.map((row) => row.textContent), [
+    "Interfaces: 2", "Addresses: 3", "Routes: 4", "Unresolved routes: 1",
+    "Routing rules: 2", "Unresolved rules: 0", "Next hop objects: 0", "Unresolved next hops: 0",
+  ]);
+  response = () => jsonResponse({ ...valid, counts: { ...valid.counts, unresolved_routes: 5 } });
+  await h.context.observeNetwork();
+  assert.equal(rows.hidden, true);
+  assert.equal(rows.children.length, 0);
+  assert.match(h.elements["network-observation-message"].textContent, /unavailable/);
+  let release;
+  response = () => new Promise((resolve) => { release = resolve; });
+  const pending = h.context.observeNetwork();
+  await new Promise((resolve) => setImmediate(resolve));
+  h.context.clearSnapshot("Session ended");
+  release(jsonResponse(valid));
+  await pending;
+  assert.equal(networkRequests().at(-1).options.signal.aborted, true);
+  assert.equal(rows.hidden, true);
+  assert.equal(rows.children.length, 0);
+}
+
+await testManualNetworkObservation();
 
 async function testAuthFocusMovesOnlyWhenItsControlIsHidden() {
   for (const setup of [false, true]) {

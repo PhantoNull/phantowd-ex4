@@ -55,6 +55,21 @@ SMB and NFS desired policy in one strictly coherent revision. It shares the
 tested transaction engine with the original store but has a distinct format
 and filenames, no implicit migration, and no service activation.
 
+## Local network observation
+
+**Check network counts** requests one observation from the administrator
+dashboard. The API projects the existing private kernel inventory into
+interface, address, route, rule and next-hop object counts. It also reports
+how many route, rule and next-hop entries have unresolved semantics.
+The response scope is `local-kernel-network`.
+
+The endpoint accepts an authenticated, same-origin GET with empty input and
+allows one active collection. The collector has a five-second budget and
+requires matching complete observations. Incomplete evidence returns an
+unavailable result. Session changes clear any displayed counts and retire
+requests in flight. Hardware identity, link reachability and applying
+network policy are separate from this observation.
+
 ## RC0 service runtime status
 
 The authenticated dashboard can check the boot supervisor's retained state for
@@ -1122,6 +1137,7 @@ and refuses non-Versatile PB machines. See the
 | `GET /api/v1/file-services/backup` | Authenticated download of initialized desired SMB/NFS policy; private configuration, not credentials or data |
 | `POST /api/v1/file-services/restore-preview` | Origin/CSRF-protected strict backup validation against an explicit expected revision; returns an unsaved replacement candidate |
 | `GET /api/v1/system` | Authenticated versioned JSON: observation time, kernel, architecture/GOARM, uptime, total/available memory, effective UID, development safety flags |
+| `GET /api/v1/network/observation` | Authenticated manual observation of aggregate local kernel network counts |
 | `GET /api/v1/storage` | Authenticated, sorted, bounded kernel block-node observations, schema v2: name, major/minor, 512-byte-sector capacity, read-only/removable flags, partition number, transient parent name/major/minor for partitions, and `serial_status` / `wwn_status` for non-partition block nodes |
 | Incomplete or inconsistent storage inventory | `503 storage_unavailable`; no partial observations, raw identifiers or sysfs paths |
 | `GET /api/v1/arrays` | Authenticated, bounded Linux MD observations from `/proc/mdstat` and `/sys/class/block`: level, state, degraded/active counts, sync action/progress, and transient member names; partial sources never become an empty/healthy claim |

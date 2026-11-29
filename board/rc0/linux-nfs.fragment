@@ -9,3 +9,7 @@ CONFIG_NFS_FS=y
 # CONFIG_NFS_V2 is not set
 CONFIG_NFS_V3=y
 # CONFIG_NFS_V4 is not set
+# Read-only network diagnostics require both rule rosters.
+CONFIG_IP_ADVANCED_ROUTER=y
+CONFIG_IP_MULTIPLE_TABLES=y
+CONFIG_IPV6_MULTIPLE_TABLES=y

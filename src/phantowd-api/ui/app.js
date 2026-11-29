@@ -444,6 +444,7 @@ const diagnosticBodyLimits = Object.freeze({
   "/api/v1/nas-services/backup": 1024 * 1024,
   "/api/v1/nas-services/summary": 4096,
   "/api/v1/nas-services/runtime-status": 1024,
+  "/api/v1/network/observation": 1024,
   "/api/v1/auth/status": 16 * 1024,
   "/api/v1/system": 16 * 1024,
   "/api/v1/storage": 64 * 1024,
@@ -567,6 +568,72 @@ async function fetchJSON(path, options) {
   return (await fetchDocument(path, options)).value;
 }
 
+const networkCountFields = [
+  ["interfaces", "Interfaces", 64], ["addresses", "Addresses", 256],
+  ["routes", "Routes", 512], ["unresolved_routes", "Unresolved routes", 512],
+  ["rules", "Routing rules", 256], ["unresolved_rules", "Unresolved rules", 256],
+  ["next_hop_objects", "Next hop objects", 128], ["unresolved_next_hop_objects", "Unresolved next hops", 128],
+];
+let networkObservationController = null;
+
+function clearNetworkObservation() {
+  networkObservationController?.abort();
+  networkObservationController = null;
+  byId("network-observe").disabled = false;
+  byId("network-observation-counts").replaceChildren();
+  byId("network-observation-counts").hidden = true;
+  setText("network-observation-message", "Network counts have not been checked.");
+}
+
+async function observeNetwork() {
+  if (networkObservationController || logoutBusy || passwordBusy || byId("dashboard-content").hidden) return;
+  clearNetworkObservation();
+  const controller = new AbortController();
+  networkObservationController = controller;
+  const current = () => networkObservationController === controller;
+  const timeout = setTimeout(() => controller.abort(), 10000);
+  byId("network-observe").disabled = true;
+  setText("network-observation-message", "Checking the local kernel network counts…");
+  try {
+    const value = await fetchJSON("/api/v1/network/observation", { signal: controller.signal });
+    if (!current()) return;
+    const counts = value?.counts;
+    if (value?.schema_version !== 1 || value.scope !== "local-kernel-network" ||
+        Object.keys(value).length !== 3 || !counts || typeof counts !== "object" || Array.isArray(counts) ||
+        Object.keys(counts).length !== networkCountFields.length ||
+        networkCountFields.some(([name, , maximum]) => !Number.isSafeInteger(counts[name]) || counts[name] < 0 || counts[name] > maximum) ||
+        counts.unresolved_routes > counts.routes || counts.unresolved_rules > counts.rules ||
+        counts.unresolved_next_hop_objects > counts.next_hop_objects) {
+      throw new Error("invalid network observation");
+    }
+    const rows = networkCountFields.map(([name, label]) => {
+      const row = document.createElement("li");
+      row.textContent = `${label}: ${counts[name]}`;
+      return row;
+    });
+    const list = byId("network-observation-counts");
+    list.replaceChildren(...rows);
+    list.hidden = false;
+    setText("network-observation-message", "Local kernel network counts observed.");
+  } catch (failure) {
+    if (!current()) return;
+    if (failure?.status === 401) {
+      clearNetworkObservation();
+      byId("dashboard-content").hidden = true;
+      try { await updateAuthView({ refresh: false, notice: "Session expired. Sign in again to check network counts." }); }
+      catch { showAuthUnavailable(); }
+    } else {
+      setText("network-observation-message", "Network observation unavailable.");
+    }
+  } finally {
+    clearTimeout(timeout);
+    if (current()) {
+      networkObservationController = null;
+      byId("network-observe").disabled = false;
+    }
+  }
+}
+
 let snapshotGeneration = 0;
 let snapshotController = null;
 let supportSnapshot = null;
@@ -622,6 +689,7 @@ function clearSnapshot(message) {
   clearStorageObservation();
   clearArrayObservation();
   clearMountObservation();
+  clearNetworkObservation();
   byId("refresh").disabled = false;
   byId("refresh").removeAttribute("aria-busy");
   setText("refresh-label", "Refresh snapshot");
@@ -1274,6 +1342,7 @@ byId("runtime-status-load").addEventListener("click", loadServiceRuntimeStatus);
 byId("nas-backup").addEventListener("click", exportNASPolicyBackup);
 byId("support-download").addEventListener("click", exportSupportSnapshot);
 byId("gpt-observe").addEventListener("click", observeGPTMetadata);
+byId("network-observe").addEventListener("click", observeNetwork);
 updateAuthView().catch(showAuthUnavailable);
 
 byId("iscsi-load").addEventListener("click", loadISCSIPolicy);
