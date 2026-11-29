@@ -46,7 +46,7 @@ func confirmSMBLossReview(ctx context.Context, credentials []byte, peer net.Conn
 	if err := readFixtureStopReply(ctx, 'S', 'R'); err != nil {
 		return err
 	}
-	if _, err := observeHTTPS(ctx, credentials); err != nil {
+	if _, err := observeServiceStatus(ctx, credentials, "smb", "review_required"); err != nil {
 		return fmt.Errorf("HTTPS after Samba loss: %w", err)
 	}
 	if err := errors.Join(checkBootStorage(true), checkPersistentServiceLocks(true)); err != nil {

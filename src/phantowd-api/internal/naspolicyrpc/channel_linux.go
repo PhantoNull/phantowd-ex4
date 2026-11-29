@@ -3,9 +3,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
 
-// Package naspolicyrpc provides a retained local desired-policy channel, not
-// service activation. It borrows the original Owner; it never opens state,
-// releases consumer leases, closes the parent, reconnects or retries.
+// Package naspolicyrpc provides a retained local channel for desired policy
+// and read-only supervisor status. It borrows the original Owner and leaves
+// state admission, activation and lifetime management to the caller.
 package naspolicyrpc
 
 import (
@@ -22,6 +22,7 @@ import (
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicy"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicystore"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/servicestatus"
 	"golang.org/x/sys/unix"
 )
 
@@ -30,22 +31,36 @@ const maxFrame = 10 + naspolicy.MaxInputBytes
 
 // Private wire v1: uint32 BE frame length, version byte, action/status byte,
 // uint64 BE revision, then optional strictly decoded complete policy JSON.
-// Request actions: 1 snapshot, 2 commit. Status indexes name only fixed errors.
+// Actions 1 and 2 read and commit policy. Action 3 reports a fixed three-byte
+// SMB/NFS/iSCSI snapshot with revision zero. Error indexes name fixed errors.
+const (
+	policySnapshot byte = 1
+	policyCommit   byte = 2
+	runtimeStatus  byte = 3
+)
+
 var statuses = [...]error{nil, naspolicystore.ErrBusy, naspolicystore.ErrConflict,
 	naspolicystore.ErrInvalid, naspolicystore.ErrReview, naspolicystore.ErrClosed}
 
 type Server struct {
-	self  *Server
-	owner *naspolicystore.Owner
-	uid   uint32
-	used  atomic.Bool
+	self   *Server
+	owner  *naspolicystore.Owner
+	uid    uint32
+	used   atomic.Bool
+	status func() servicestatus.Snapshot
 }
 
 func NewServer(owner *naspolicystore.Owner, apiUID uint32) (*Server, error) {
+	return NewServerWithStatus(owner, apiUID, nil)
+}
+
+// NewServerWithStatus optionally reports a bounded snapshot from the parent.
+func NewServerWithStatus(owner *naspolicystore.Owner, apiUID uint32,
+	status func() servicestatus.Snapshot) (*Server, error) {
 	if owner == nil || os.Getuid() != 0 || os.Geteuid() != 0 || apiUID == 0 || apiUID > 65534 {
 		return nil, naspolicystore.ErrInvalid
 	}
-	s := &Server{owner: owner, uid: apiUID}
+	s := &Server{owner: owner, uid: apiUID, status: status}
 	s.self = s
 	return s, nil
 }
@@ -60,10 +75,10 @@ func (s *Server) Serve(ctx context.Context, conn *net.UnixConn) error {
 		conn.Close()
 		return naspolicystore.ErrInvalid
 	}
-	return serve(ctx, conn, s.owner)
+	return serve(ctx, conn, s.owner, s.status)
 }
 
-func serve(ctx context.Context, conn net.Conn, owner *naspolicystore.Owner) error {
+func serve(ctx context.Context, conn net.Conn, owner *naspolicystore.Owner, status func() servicestatus.Snapshot) error {
 	defer conn.Close()
 	joined := interrupt(ctx, conn)
 	defer joined()
@@ -85,7 +100,7 @@ func serve(ctx context.Context, conn net.Conn, owner *naspolicystore.Owner) erro
 			cancel()
 			return naspolicystore.ErrReview
 		}
-		response := dispatch(op, owner, request)
+		response := dispatch(op, owner, status, request)
 		err = writeFrame(conn, response)
 		cancel()
 		if err != nil || response[1] >= 4 {
@@ -94,25 +109,33 @@ func serve(ctx context.Context, conn net.Conn, owner *naspolicystore.Owner) erro
 	}
 }
 
-func dispatch(ctx context.Context, owner *naspolicystore.Owner, request []byte) []byte {
+func dispatch(ctx context.Context, owner *naspolicystore.Owner, status func() servicestatus.Snapshot, request []byte) []byte {
 	var err error = naspolicystore.ErrInvalid
 	var revision uint64
 	var payload []byte
 	if len(request) >= 10 && request[0] == 1 {
 		expected := binary.BigEndian.Uint64(request[2:10])
-		if request[1] == 1 && expected == 0 && len(request) == 10 {
+		if request[1] == policySnapshot && expected == 0 && len(request) == 10 {
 			var c naspolicy.Config
 			c, err = owner.Snapshot(ctx)
 			if err == nil {
 				revision = c.Revision
 				payload, err = json.Marshal(c)
 			}
-		} else if request[1] == 2 && expected > 0 && expected != ^uint64(0) {
+		} else if request[1] == policyCommit && expected > 0 && expected != ^uint64(0) {
 			c, decodeErr := naspolicy.Decode(bytes.NewReader(request[10:]))
 			if decodeErr == nil && c.Revision == expected+1 {
 				err = owner.Commit(ctx, expected, c)
 				if err == nil {
 					revision = c.Revision
+				}
+			}
+		} else if request[1] == runtimeStatus && expected == 0 && len(request) == 10 {
+			err = naspolicystore.ErrBusy
+			if status != nil && ctx.Err() == nil {
+				observed := status()
+				if observed.Valid() {
+					return message(0, 0, []byte{byte(observed.SMB), byte(observed.NFS), byte(observed.ISCSI)})
 				}
 			}
 		}

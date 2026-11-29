@@ -14,6 +14,65 @@ const nasSummaryFields = [
   ["iscsi_luns", "iSCSI LUN mappings", 64],
 ];
 
+const runtimeStatusState = { controller: null };
+const runtimeStatusServices = [["smb", "SMB"], ["nfs", "NFSv3"], ["iscsi", "iSCSI"]];
+const runtimeStatusLabels = new Map([
+  ["inactive", "Inactive"], ["starting", "Starting"], ["admitted", "Admitted for this boot"],
+  ["transitioning", "Transition in progress"], ["review_required", "Review required"], ["stopped", "Stopped"],
+]);
+
+function clearServiceRuntimeStatus() {
+  runtimeStatusState.controller?.abort();
+  runtimeStatusState.controller = null;
+  byId("runtime-status-load").disabled = false;
+  byId("runtime-status-services").replaceChildren();
+  byId("runtime-status-services").hidden = true;
+  setText("runtime-status-message", "Status has not been checked.");
+}
+
+async function loadServiceRuntimeStatus() {
+  if (runtimeStatusState.controller) return;
+  clearServiceRuntimeStatus();
+  const controller = new AbortController();
+  runtimeStatusState.controller = controller;
+  const current = () => runtimeStatusState.controller === controller;
+  byId("runtime-status-load").disabled = true;
+  setText("runtime-status-message", "Checking supervisor status…");
+  const timeout = setTimeout(() => controller.abort(), 10000);
+  try {
+    const { value } = await fetchDocument("/api/v1/nas-services/runtime-status", { signal: controller.signal });
+    if (!current()) return;
+    const services = value?.services;
+    if (value?.schema_version !== 1 || value.scope !== "supervisor-lifecycle" || Object.keys(value).length !== 3 ||
+        !services || Array.isArray(services) || Object.keys(services).length !== runtimeStatusServices.length ||
+        runtimeStatusServices.some(([id]) => !runtimeStatusLabels.has(services[id]))) {
+      throw new Error("invalid runtime status");
+    }
+    const rows = runtimeStatusServices.map(([id, label]) => {
+      const row = document.createElement("li");
+      row.textContent = `${label}: ${runtimeStatusLabels.get(services[id])}`;
+      return row;
+    });
+    byId("runtime-status-services").replaceChildren(...rows);
+    byId("runtime-status-services").hidden = false;
+    setText("runtime-status-message", "Supervisor status checked.");
+  } catch (failure) {
+    if (!current()) return;
+    if (failure?.status === 401) {
+      clearServiceRuntimeStatus();
+      byId("dashboard-content").hidden = true;
+      try { await updateAuthView({ refresh: false, notice: "Session expired. Sign in again to check service status." }); }
+      catch { showAuthUnavailable(); }
+    } else setText("runtime-status-message", "Supervisor status unavailable.");
+  } finally {
+    clearTimeout(timeout);
+    if (current()) {
+      runtimeStatusState.controller = null;
+      byId("runtime-status-load").disabled = false;
+    }
+  }
+}
+
 function clearNASPolicySummary() {
   nasSummaryState.generation++;
   nasSummaryState.controller?.abort();
@@ -125,6 +184,7 @@ function clearServicePolicy() {
   nasRestoreState.attempted = null; byId("nas-restore-file").value = "";
   setText("nas-restore-status", "Not loaded. An interrupted save may have committed; review saved state before another save.");
   clearNASPolicySummary();
+  clearServiceRuntimeStatus();
   serviceState.generation++;
   serviceState.controller?.abort();
   Object.assign(serviceState, { baseline: undefined, candidate: null, attempted: null, busy: false, controller: null });

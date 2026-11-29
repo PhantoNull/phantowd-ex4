@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicystore"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/servicestatus"
 )
 
 func TestClientPeerExitAfterSnapshotRefusesUntilCleanClose(t *testing.T) {
@@ -105,4 +106,44 @@ func TestClientCanceledExchangeRefusesReuse(t *testing.T) {
 		t.Fatal("canceled exchange reused", err)
 	}
 	<-done
+}
+
+func TestRuntimeStatusWireSocket(t *testing.T) {
+	a, b := net.Pipe()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c := newClient(a)
+	defer c.Close()
+	want := servicestatus.Snapshot{SMB: servicestatus.ReviewRequired, NFS: servicestatus.Admitted, ISCSI: servicestatus.Inactive}
+	done := make(chan error, 1)
+	go func() { done <- serve(ctx, b, nil, func() servicestatus.Snapshot { return want }) }()
+	if got, err := c.RuntimeStatus(ctx); err != nil || got != want {
+		t.Fatal(got, err)
+	}
+	cancel()
+	<-done
+}
+
+func TestMalformedRuntimeStatusCannotLeaveStreamUsable(t *testing.T) {
+	a, b := net.Pipe()
+	c := newClient(a)
+	defer c.Close()
+	done := make(chan error, 1)
+	go func() {
+		defer b.Close()
+		if _, err := readFrame(b); err != nil {
+			done <- err
+			return
+		}
+		done <- writeFrame(b, message(0, 0, []byte{1, 2, 255}))
+	}()
+	if got, err := c.RuntimeStatus(context.Background()); !errors.Is(err, naspolicystore.ErrReview) || got.Valid() {
+		t.Fatal(got, err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Snapshot(context.Background()); !errors.Is(err, naspolicystore.ErrReview) {
+		t.Fatal(err)
+	}
 }

@@ -2601,6 +2601,12 @@ milestone before enabling its controls; M1/M6 for deployment.
   an atomic inventory, SMART history, appliance backup or operation audit.
   Real-browser/accessibility qualification and the remaining audit/diagnostics
   workflow remain separate from DOM/HTTP and guest asset checks.
+  The authenticated RC0 dashboard now reports the original SMB, NFS and iSCSI
+  supervisor states separately from the saved definitions. A mount failure
+  maps to review-required after the corresponding lifetime detects it.
+  The private channel supplies bounded states without paths or raw errors.
+  Active service and failure checks run over verified HTTPS in the ARMv5
+  fixtures. Persistent audit history and operator recovery remain open.
 
 **Start in:** `src/phantowd-api/http.go`, authentication handlers, `ui/`,
 component API contracts, `support/test-dashboard-ui.mjs`.

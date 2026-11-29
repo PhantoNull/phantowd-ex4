@@ -46,7 +46,7 @@ func iscsiStorageLossServer(ctx context.Context, credentials []byte, peer net.Co
 	if err := readFixtureStopReply(ctx, 'S', 'R'); err != nil {
 		return err
 	}
-	if _, err := observeHTTPS(ctx, credentials); err != nil {
+	if _, err := observeServiceStatus(ctx, credentials, "iscsi", "review_required"); err != nil {
 		return fmt.Errorf("HTTPS after iSCSI volume loss: %w", err)
 	}
 	if current, err := bootSupervisorPID(); err != nil || current != supervisor {

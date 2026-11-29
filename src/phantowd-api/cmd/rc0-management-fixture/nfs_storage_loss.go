@@ -48,7 +48,7 @@ func nfsStorageLossServer(ctx context.Context, credentials []byte, peer net.Conn
 	if err := readFixtureStopReply(ctx, 'D', 'R'); err != nil {
 		return err
 	}
-	if _, err := observeHTTPS(ctx, credentials); err != nil {
+	if _, err := observeServiceStatus(ctx, credentials, "nfs", "review_required"); err != nil {
 		return fmt.Errorf("HTTPS after NFS volume loss: %w", err)
 	}
 	if err := errors.Join(verifyNFSWrite(dir+"/reply", uid, gid),

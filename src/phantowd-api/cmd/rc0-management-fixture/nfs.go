@@ -112,7 +112,7 @@ func nfsServer(ctx context.Context, credentials []byte, storageLoss bool) error 
 	if err := runInitHook(ctx, "stop"); !errors.As(err, &exit) || ctx.Err() != nil {
 		return errors.New("ordinary stop accepted a live NFS client")
 	}
-	if _, err := observeHTTPS(ctx, credentials); err != nil {
+	if _, err := observeServiceStatus(ctx, credentials, "nfs", "admitted"); err != nil {
 		return fmt.Errorf("management unavailable after refused stop: %w", err)
 	}
 	if err := errors.Join(checkBootStorage(true), checkPersistentServiceLocks(true)); err != nil {

@@ -258,6 +258,7 @@ async function createHarness(respond, timing = {}) {
     "profile-notice-title", "profile-notice-copy", "profile-notice-mark",
     "observed-at", "device-count", "device-list", "array-count", "array-list", "mount-count", "mount-list",
     "gpt-observe", "gpt-observation-status",
+    "runtime-status-load", "runtime-status-message", "runtime-status-services",
     "support-panel", "support-help", "support-download", "support-status",
     ...["load", "status", "result", "summary", "shares"].map((id) => `saved-${id}`),
     ...["load", "prepare", "save", "status", "current", "summary", "document", "review", "change", "samba", "nfs", "editor", "target", "member", "action", "edit-preview", "diff", "diff-summary", "overlaps", "overlap-summary", "backup-controls", "backup-download", "restore-file", "restore-preview"].map((id) => `service-${id}`),
@@ -323,6 +324,45 @@ async function createHarness(respond, timing = {}) {
   await new Promise((resolve) => setImmediate(resolve));
   return { context, elements, requests, document };
 }
+
+async function testServiceRuntimeStatusClearsStaleValues() {
+  const path = "/api/v1/nas-services/runtime-status";
+  const valid = { schema_version: 1, scope: "supervisor-lifecycle",
+    services: { smb: "review_required", nfs: "admitted", iscsi: "inactive" } };
+  let response = () => jsonResponse(valid);
+  const h = await createHarness(async (request) => {
+    if (request === path) return response();
+    if (request === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
+    if (request === "/api/v1/system") return jsonResponse(systemFixture());
+    if (request === "/api/v1/storage") return jsonResponse(storageFixture());
+    if (request === "/api/v1/arrays") return jsonResponse(arraysFixture());
+    if (request === "/api/v1/mounts") return jsonResponse(mountsFixture());
+    throw new Error(`Unexpected request ${request}`);
+  });
+  await h.elements["runtime-status-load"].listeners.get("click")();
+  const rows = h.elements["runtime-status-services"];
+  assert.equal(rows.hidden, false);
+  assert.deepEqual(rows.children.map((row) => row.textContent), [
+    "SMB: Review required", "NFSv3: Admitted for this boot", "iSCSI: Inactive",
+  ]);
+  response = () => jsonResponse({ ...valid, services: { ...valid.services, smb: "raw private detail" } });
+  await h.context.loadServiceRuntimeStatus();
+  assert.equal(rows.hidden, true);
+  assert.equal(rows.children.length, 0);
+  assert.match(h.elements["runtime-status-message"].textContent, /unavailable/);
+  let release;
+  response = () => new Promise((resolve) => { release = resolve; });
+  const late = h.context.loadServiceRuntimeStatus();
+  await new Promise((resolve) => setImmediate(resolve));
+  h.context.clearServicePolicy();
+  release(jsonResponse(valid));
+  await late;
+  assert.equal(h.requests.filter(({ path: url }) => url === path).at(-1).options.signal.aborted, true);
+  assert.equal(rows.hidden, true);
+  assert.equal(rows.children.length, 0);
+}
+
+await testServiceRuntimeStatusClearsStaleValues();
 
 async function testAuthFocusMovesOnlyWhenItsControlIsHidden() {
   for (const setup of [false, true]) {

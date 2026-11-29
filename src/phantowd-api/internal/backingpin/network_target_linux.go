@@ -15,6 +15,7 @@ import (
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/iscsipolicy"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/mountowner"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicystore"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/servicestatus"
 )
 
 type NetworkTargetGrant struct {
@@ -199,6 +200,26 @@ func (s *NetworkTarget) watch(ctx context.Context) {
 		if err != nil {
 			return
 		}
+	}
+}
+
+// RuntimeState reports the retained supervisor state without performing I/O.
+// A draining but still retained target remains admitted.
+func (s *NetworkTarget) RuntimeState() servicestatus.State {
+	if s == nil {
+		return servicestatus.Inactive
+	}
+	if !s.mu.TryLock() {
+		return servicestatus.Transitioning
+	}
+	defer s.mu.Unlock()
+	switch {
+	case s.review != nil:
+		return servicestatus.ReviewRequired
+	case s.closed:
+		return servicestatus.Stopped
+	default:
+		return servicestatus.Admitted
 	}
 }
 
