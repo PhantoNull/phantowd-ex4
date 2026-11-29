@@ -77,7 +77,11 @@ review and inhibit withdrawal.
 Construction captures one typed candidate and fixed trusted backend without I/O.
 Close serializes input/stopped checks before release; uncertainty retains review
 without retry. Copied/absent handles refuse. Observe is historical, not health.
-The five-second deadline is cooperative: a backend must honor its context.
+Startup has separate five-second windows for preflight, service start and
+final readiness. The caller's deadline still bounds all three. All windows
+are cooperative, and a backend must honor the context. The separate windows
+keep both original identity checks in the startup path when the same
+identity authority is backed by Samba.
 Host tests cover closure/refusals/cancellation/exclusion; ARM checks memory-only
 closure. A memory-only Start/Stop/Close lifecycle additionally verifies disabled
 policy, partial-start settlement, cancellation and stop-before-release. Accepted
