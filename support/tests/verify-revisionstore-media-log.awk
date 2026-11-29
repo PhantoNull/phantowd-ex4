@@ -56,7 +56,15 @@ function policy() {
     expected[++required] = "TestNASBootstrapAdapterNeverImportsLegacyState"
 }
 BEGIN {
-    if (profile == "trial") {
+    if (profile == "trial-boot-seed") {
+        stage = "PHANTOWD_UPDATE_TRIAL_BOOT_SEED_PREPARED synthetic_ext4=true"
+        done = "PHANTOWD_UPDATE_TRIAL_BOOT_SEED persisted=boot-observed reset=awaited"
+        expected[++required] = "TestPersistTrialBeforeGuestReset"
+    } else if (profile == "trial-boot-reopen") {
+        stage = "PHANTOWD_UPDATE_TRIAL_BOOT_REOPEN_PREPARED synthetic_ext4=true"
+        done = "PHANTOWD_UPDATE_TRIAL_BOOT_REOPEN original_boot=retained new_boot=refused review=boot-mismatch normal_unmount=true"
+        expected[++required] = "TestTrialAfterGuestResetRetainsOriginalBoot"
+    } else if (profile == "trial") {
         stage = "PHANTOWD_UPDATE_TRIAL_EXT4_PREPARED synthetic_ext4=true snapshot=true"
         done = "PHANTOWD_UPDATE_TRIAL_EXT4 status=verified short_write=verified enospc=verified intent=verified diagnostic=verified normal_unmount=true"
         expected[++required] = "TestFullTrialMediaPreservesReview"
@@ -93,4 +101,9 @@ BEGIN {
     refused = 1
 }
 /--- (FAIL|SKIP):|^FAIL$|testing: warning: no tests to run|Kernel panic|INTERNAL ERROR|AddressSanitizer|runtime error:|WARNING: DATA RACE/ { refused = 1 }
-END { if (state != 3 || passed != required || refused) exit 1 }
+/reboot: Restarting system/ { rebooted++ }
+END {
+    if (state != 3 || passed != required || refused ||
+        (profile == "trial-boot-seed" && rebooted != 0) ||
+        (profile == "trial-boot-reopen" && rebooted != 1)) exit 1
+}

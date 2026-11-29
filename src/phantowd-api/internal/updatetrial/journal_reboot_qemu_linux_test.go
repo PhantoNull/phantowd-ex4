@@ -1,0 +1,125 @@
+//go:build linux && qemu
+
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
+
+package updatetrial
+
+import (
+	"context"
+	"errors"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+const bootTrialDirectory = mediaMount + "/retained-boot-trial"
+
+func syntheticRunningBoot(t *testing.T, phase string) (Record, BootObservation, Health) {
+	t.Helper()
+	requireSyntheticTrialMedia(t)
+	line, err := os.ReadFile("/proc/cmdline")
+	if err != nil || !strings.Contains(" "+strings.TrimSpace(string(line))+" ", " phantowd_update_trial_reboot="+phase+" ") {
+		t.Skip("dedicated two-boot fixture phase only")
+	}
+	id, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	if err != nil || len(id) != 37 {
+		t.Fatal("cannot read the fixture kernel boot identity", err)
+	}
+	var clock unix.Timespec
+	if err := unix.ClockGettime(unix.CLOCK_BOOTTIME, &clock); err != nil || clock.Nano() <= 0 {
+		t.Fatal("cannot observe elapsed time in the fixture boot", err)
+	}
+	record, boot, health := newFixture(t)
+	boot.BootID = strings.ReplaceAll(strings.TrimSpace(string(id)), "-", "")
+	boot.At = time.Duration(clock.Nano())
+	health.BootID = boot.BootID
+	health.At = boot.At
+	if !boot.valid() {
+		t.Fatal("invalid fixture boot")
+	}
+	return record, boot, health
+}
+
+func TestPersistTrialBeforeGuestReset(t *testing.T) {
+	pending, boot, _ := syntheticRunningBoot(t, "seed")
+	if err := os.Mkdir(bootTrialDirectory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	// Persist the new journal directory as well as the journal entries.
+	parent, err := os.Open(mediaMount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(parent.Sync(), parent.Close()); err != nil {
+		t.Fatal(err)
+	}
+	directory, journal := openBootTrial(t)
+	defer directory.Close()
+	defer journal.Close()
+	observed, err := pending.ObserveBoot(boot)
+	if err != nil || observed.Phase() != BootObserved {
+		t.Fatal("current boot was not observed", err)
+	}
+	if err := journal.Begin(pending); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Advance(pending.Revision(), observed); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Close(); err != nil {
+		t.Fatal(err)
+	}
+	report, err := InspectReview(context.Background(), directory)
+	if err != nil || report.State != "current-record" || report.Revision != 2 || report.Phase != BootObserved {
+		t.Fatalf("boot observation is not ready to survive reset: %+v, %v", report, err)
+	}
+}
+
+func TestTrialAfterGuestResetRetainsOriginalBoot(t *testing.T) {
+	pending, boot, allReady := syntheticRunningBoot(t, "reopen")
+	directory, journal := openBootTrial(t)
+	defer directory.Close()
+	defer journal.Close()
+	retained, err := journal.Load()
+	if err != nil || retained.Phase() != BootObserved || retained.Revision() != 2 ||
+		retained.data.Binding != pending.data.Binding || retained.data.BootID == boot.BootID {
+		t.Fatal("original trial and distinct kernel boot were not retained", err)
+	}
+	review, err := retained.ConfirmHealth(boot, allReady, time.Second)
+	if err != nil || review.Phase() != ReviewRequired || review.Reason() != BootMismatch ||
+		review.data.BootID != retained.data.BootID || review.data.ObservedAt != retained.data.ObservedAt ||
+		review.data.Binding != retained.data.Binding {
+		t.Fatal("new boot did not preserve the original trial in review", err)
+	}
+	if err := journal.Advance(retained.Revision(), review); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Close(); err != nil {
+		t.Fatal(err)
+	}
+	report, err := InspectReview(context.Background(), directory)
+	if err != nil || !report.ReviewRequired || report.Revision != 3 || report.Phase != ReviewRequired || report.Reason != BootMismatch {
+		t.Fatalf("read-only review lost the boot mismatch: %+v, %v", report, err)
+	}
+	if _, err := review.ConfirmHealth(boot, allReady, time.Second); !errors.Is(err, ErrTransition) {
+		t.Fatal("terminal review accepted new health", err)
+	}
+}
+
+func openBootTrial(t *testing.T) (*os.File, *Journal) {
+	t.Helper()
+	directory, err := os.Open(bootTrialDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	journal, err := OpenJournal(directory)
+	if err != nil {
+		directory.Close()
+		t.Fatal(err)
+	}
+	return directory, journal
+}

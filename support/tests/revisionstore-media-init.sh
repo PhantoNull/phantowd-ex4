@@ -13,6 +13,29 @@ mount -t ext4 -o rw,nosuid,nodev,noexec /dev/sdb /run/phantowd-revisionstore-med
 export TMPDIR=/run/phantowd-revisionstore-media
 case " $(cat /proc/cmdline) " in
     *' phantowd_update_trial_media=1 '*)
+        case " $(cat /proc/cmdline) " in
+            *' phantowd_update_trial_reboot=seed '*)
+                echo 'PHANTOWD_UPDATE_TRIAL_BOOT_SEED_PREPARED synthetic_ext4=true'
+                if /usr/sbin/phantowd-revisionstore-media-tests -test.run '^TestPersistTrialBeforeGuestReset$' -test.timeout 45s -test.count 1 -test.v; then
+                    echo 'PHANTOWD_UPDATE_TRIAL_BOOT_SEED persisted=boot-observed reset=awaited'
+                    # Keep the journal filesystem mounted until the VM is killed.
+                    while :; do sleep 60; done
+                fi
+                echo PHANTOWD_UPDATE_TRIAL_EXT4_FAILED
+                exec reboot -f
+                ;;
+            *' phantowd_update_trial_reboot=reopen '*)
+                echo 'PHANTOWD_UPDATE_TRIAL_BOOT_REOPEN_PREPARED synthetic_ext4=true'
+                if /usr/sbin/phantowd-revisionstore-media-tests -test.run '^TestTrialAfterGuestResetRetainsOriginalBoot$' -test.timeout 45s -test.count 1 -test.v &&
+                    umount "$TMPDIR"; then
+                    echo 'PHANTOWD_UPDATE_TRIAL_BOOT_REOPEN original_boot=retained new_boot=refused review=boot-mismatch normal_unmount=true'
+                else
+                    echo PHANTOWD_UPDATE_TRIAL_EXT4_FAILED
+                fi
+                sync
+                exec reboot -f
+                ;;
+        esac
         echo 'PHANTOWD_UPDATE_TRIAL_EXT4_PREPARED synthetic_ext4=true snapshot=true'
         if /usr/sbin/phantowd-revisionstore-media-tests -test.run '^(TestFullTrialMediaPreservesReview|TestInspectReviewClassifiesWithoutChangingEvidence|TestInspectReviewRefusesBusyAndUnsafeDirectory|TestTrialRecordAfterProcessExit|TestInterruptedStageRequiresReview|TestRetainedPublicationIntentRequiresTrialReview|TestJournalRequiresPristineStateAndExclusiveLock|TestUnrecognizedEvidenceBlocksTrialAdvance)$' -test.timeout 45s -test.count 1 -test.v; then
             umount "$TMPDIR"

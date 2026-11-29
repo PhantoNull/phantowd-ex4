@@ -126,3 +126,32 @@ while IFS= read -r line; do
     fi
 done <<<"$trial_proof"
 printf '%s\n' 'PHANTOWD_UPDATE_TRIAL_LOG_CONTROLS_DONE intent=verified diagnostic=verified scope=host-parser-only guest=false'
+
+reboot_line='reboot: Restarting system'
+for phase in seed reopen; do
+    if [ "$phase" = seed ]; then
+        stage='PHANTOWD_UPDATE_TRIAL_BOOT_SEED_PREPARED synthetic_ext4=true'
+        done='PHANTOWD_UPDATE_TRIAL_BOOT_SEED persisted=boot-observed reset=awaited'
+        expected=TestPersistTrialBeforeGuestReset
+    else
+        stage='PHANTOWD_UPDATE_TRIAL_BOOT_REOPEN_PREPARED synthetic_ext4=true'
+        done='PHANTOWD_UPDATE_TRIAL_BOOT_REOPEN original_boot=retained new_boot=refused review=boot-mismatch normal_unmount=true'
+        expected=TestTrialAfterGuestResetRetainsOriginalBoot
+    fi
+    proof="$stage"$'\n'"--- PASS: $expected (0.01s)"$'\nPASS\n'"$done"
+    invalid_reboot="$proof"$'\n'"$reboot_line"
+    if [ "$phase" = reopen ]; then
+        proof="$invalid_reboot"
+        invalid_reboot="$stage"$'\n'"--- PASS: $expected (0.01s)"$'\nPASS\n'"$done"
+    fi
+    verify_boot() { awk -v profile="trial-boot-$phase" -f "$source/support/tests/verify-revisionstore-media-log.awk"; }
+    printf '%s\n' "$proof" | verify_boot
+    printf '%s\r\n' "${proof//$'\n'/$'\r\n'}" | verify_boot
+    for value in "$invalid_reboot" "${proof/--- PASS:/--- SKIP:}" "${proof/"$done"/}" "$proof"$'\n'"$done"; do
+        if printf '%s\n' "$value" | verify_boot; then
+            echo 'Media verifier accepted incomplete reset or reboot evidence' >&2
+            exit 1
+        fi
+    done
+done
+printf '%s\n' 'PHANTOWD_UPDATE_TRIAL_REBOOT_LOG_CONTROLS_DONE seed_requires_no_reboot=true reopen_requires_reboot=true'

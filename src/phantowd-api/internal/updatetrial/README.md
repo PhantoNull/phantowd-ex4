@@ -76,7 +76,13 @@ after reopening a successfully published observation.
 
 Run that fixture with `support/test-revisionstore-media.ps1 -UpdateTrial`
 using the pinned local QEMU image and workspace. The guest uses a separate
-32 MiB ext4 snapshot and checks the unchanged input image on exit.
+32 MiB ext4 snapshot for the single-boot cases. The runner also opens a
+second disposable ext4 disk, waits for a durable boot observation and kills
+the first QEMU process while the disk is mounted. The next guest reuses
+that disk and reads its own distinct kernel boot ID. Even with all
+synthetic health checks ready, the trial enters terminal review and
+retains the original image digests, boot ID and observation timestamp.
+The runner verifies that the original input image remains unchanged.
 
 A product owner must independently qualify signed staging, boot identity,
 the state medium, and recovery of a retained intent. Physical boot selection,

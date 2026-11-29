@@ -3903,7 +3903,10 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   when the pending file is gone. The trial journal preserves the intent and
   record for recovery on the dedicated unit. An unfamiliar entry alongside
   a valid record also blocks reopening, reads and updates while preserving
-  both items for review.
+  both items for review. A two-boot ARMv5 test also kills the guest after
+  publishing a boot observation and reopens the same disposable ext4 disk.
+  The kernel's new boot ID refuses health confirmation and preserves the
+  original trial, both image digests and the observed boot in review.
 - **M10.6 — User instructions.** Exact compatibility, backup, installation,
   verification, upgrade, rollback and unbrick steps; explicit unsupported cases.
   Do not publish plausible-looking flash commands before they are demonstrated.
