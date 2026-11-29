@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for the pinned Go-module SBOM augmentation."""
+"""Unit tests for the image Go-module SBOM augmentation."""
 
 import importlib.util
 import pathlib
@@ -14,11 +14,16 @@ SPEC.loader.exec_module(augment_cyclonedx)
 
 class AugmentCycloneDXTests(unittest.TestCase):
     def setUp(self):
-        repo_root = pathlib.Path(__file__).resolve().parents[2]
-        go_mod = repo_root / "src" / "phantowd-api" / "go.mod"
-        self.modules = augment_cyclonedx.modules_from_go_mod(
-            go_mod.read_text(encoding="utf-8")
-        )
+        api_module = augment_cyclonedx.API_MODULE
+        self.info = {
+            "Path": api_module,
+            "Main": {"Path": api_module, "Version": "(devel)"},
+            "Deps": [
+                {"Path": "golang.org/x/sys", "Version": "v0.48.0"},
+                {"Path": "golang.org/x/crypto", "Version": "v0.57.0"},
+            ],
+        }
+        self.modules = augment_cyclonedx.modules_from_build_info(self.info)
         self.bom = {
             "bomFormat": "CycloneDX",
             "components": [
@@ -49,7 +54,7 @@ class AugmentCycloneDXTests(unittest.TestCase):
             )
         self.assertEqual(
             dependencies["phantowd-api"],
-            [self.modules[0]["purl"]],
+            [module["purl"] for module in self.modules],
         )
         self.assertEqual(
             dependencies[self.modules[0]["purl"]],
@@ -71,26 +76,44 @@ class AugmentCycloneDXTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             augment_cyclonedx.augment(augmented, self.modules)
 
-    def test_versions_follow_go_mod_and_missing_modules_fail_closed(self):
-        fixture = """
-module test.invalid/fixture
-go 1.26.0
-require (
-    golang.org/x/crypto v9.8.7
-    golang.org/x/sys v6.5.4 // indirect
-)
-"""
-        modules = augment_cyclonedx.modules_from_go_mod(fixture)
-        self.assertEqual(modules[0]["version"], "v9.8.7")
+    def test_versions_follow_binary_regardless_of_dependency_order(self):
+        self.info["Deps"][0]["Version"] = "v6.5.4"
+        self.info["Deps"][1]["Version"] = "v9.8.7-pre.1+incompatible"
+        modules = augment_cyclonedx.modules_from_build_info(self.info)
+        self.assertEqual(modules[0]["version"], "v9.8.7-pre.1+incompatible")
+        self.assertTrue(
+            modules[0]["purl"].endswith("v9.8.7-pre.1%2Bincompatible")
+        )
         self.assertEqual(modules[1]["version"], "v6.5.4")
-        with self.assertRaises(ValueError):
-            incomplete_go_mod = (
-                "module test.invalid/fixture\n"
-                "require golang.org/x/crypto v9.8.7\n"
-            )
-            augment_cyclonedx.modules_from_go_mod(
-                incomplete_go_mod
-            )
+
+    def test_rejects_unreviewed_missing_duplicate_and_replaced_modules(self):
+        existing = self.info["Deps"]
+        foreign = {"Path": "example.invalid/new", "Version": "v1.2.3"}
+        cases = {
+            "unreviewed": existing + [foreign],
+            "missing": existing[1:],
+            "duplicate": existing + existing[1:],
+            "replaced": [dict(existing[0], Replace=foreign), existing[1]],
+            "invalid version": [
+                dict(existing[0], Version="../bad"), existing[1],
+            ],
+            "invalid record": [None, existing[1]],
+        }
+        for name, dependencies in cases.items():
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                augment_cyclonedx.modules_from_build_info(
+                    dict(self.info, Deps=dependencies)
+                )
+
+    def test_rejects_another_executable_and_incomplete_build_metadata(self):
+        for path in ("Path", "Main", "Deps"):
+            with (
+                self.subTest(path=path),
+                self.assertRaises(ValueError),
+            ):
+                incomplete = dict(self.info)
+                incomplete.pop(path)
+                augment_cyclonedx.modules_from_build_info(incomplete)
 
 
 if __name__ == "__main__":

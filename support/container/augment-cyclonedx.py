@@ -1,51 +1,83 @@
 #!/usr/bin/env python3
-"""Add pinned Go modules to Buildroot's package-level CycloneDX output."""
+"""Add the image API's compiled Go modules to Buildroot's CycloneDX output."""
 
+import argparse
+import filecmp
 import json
+import re
+import subprocess
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.parse import quote
 
 
+API_MODULE = "github.com/PhantoNull/phantowd-ex4/phantowd-api"
 MODULE_SOURCES = {
     "golang.org/x/crypto": "https://go.googlesource.com/crypto",
     "golang.org/x/sys": "https://go.googlesource.com/sys",
 }
 
 
-def modules_from_go_mod(contents):
+def read_image_build_info(go, debugfs, image, installed_api):
+    with TemporaryDirectory(prefix="phantowd-api-sbom-") as scratch:
+        executable = Path(scratch) / "api"
+        subprocess.run(
+            [debugfs, "-R", "dump /usr/bin/phantowd-api api",
+             str(image.resolve(strict=True))],
+            cwd=scratch, capture_output=True, check=True,
+        )
+        if not executable.is_file() or not filecmp.cmp(
+            executable, installed_api, shallow=False,
+        ):
+            raise ValueError(
+                "root filesystem API differs from the installed API"
+            )
+        result = subprocess.run(
+            [go, "version", "-m", "-json", str(executable)],
+            capture_output=True, check=True,
+        )
+        return json.loads(result.stdout)
+
+
+def modules_from_build_info(info):
+    if not isinstance(info, dict) or info.get("Path") != API_MODULE:
+        raise ValueError("expected build information for phantowd-api")
+    main = info.get("Main")
+    if not isinstance(main, dict) or main.get("Path") != API_MODULE:
+        raise ValueError("unexpected phantowd-api main Go module")
+    dependencies = info.get("Deps")
+    if not isinstance(dependencies, list):
+        raise ValueError("missing compiled Go module dependencies")
+
     versions = {}
-    in_require_block = False
-    for raw_line in contents.splitlines():
-        line = raw_line.split("//", 1)[0].strip()
-        if line == "require (":
-            in_require_block = True
-            continue
-        if line == ")" and in_require_block:
-            in_require_block = False
-            continue
-        if in_require_block:
-            fields = line.split()
-        elif line.startswith("require "):
-            fields = line.split()[1:]
-        else:
-            continue
-        if len(fields) >= 2 and fields[0] in MODULE_SOURCES:
-            if fields[0] in versions or not fields[1].startswith("v"):
-                raise ValueError(
-                    f"invalid or repeated Go module requirement: {fields[0]}"
-                )
-            versions[fields[0]] = fields[1]
+    for dependency in dependencies:
+        if not isinstance(dependency, dict):
+            raise ValueError("invalid compiled Go module record")
+        name = dependency.get("Path")
+        version = dependency.get("Version")
+        if not isinstance(name, str) or name not in MODULE_SOURCES:
+            raise ValueError("compiled Go module lacks reviewed SBOM metadata")
+        if dependency.get("Replace") is not None:
+            raise ValueError(f"compiled Go module has a replacement: {name}")
+        if (name in versions or not isinstance(version, str)
+                or not re.fullmatch(
+                    r"v[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?",
+                    version,
+                )):
+            raise ValueError(f"invalid or repeated compiled Go module: {name}")
+        versions[name] = version
 
     missing = set(MODULE_SOURCES) - set(versions)
     if missing:
         raise ValueError(
-            f"Go module requirements missing from go.mod: {sorted(missing)}"
+            f"Go modules missing from the API binary: {sorted(missing)}"
         )
 
     modules = []
     for name, vcs_url in MODULE_SOURCES.items():
         version = versions[name]
-        purl = f"pkg:golang/{name}@{version}"
+        purl = f"pkg:golang/{name}@{quote(version, safe='')}"
         modules.append(
             {
                 "name": name,
@@ -122,22 +154,32 @@ def augment(document, modules):
     api_ref = api[0].get("bom-ref")
     if not isinstance(api_ref, str) or not api_ref:
         raise ValueError("phantowd-api SBOM component has no bom-ref")
-    _set_dependency(dependencies, api_ref, [ordered_modules[0]["purl"]])
+    _set_dependency(
+        dependencies, api_ref, [module["purl"] for module in ordered_modules]
+    )
     for module in ordered_modules:
         _set_dependency(dependencies, module["purl"], module["depends_on"])
     return document
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("go")
+    parser.add_argument("debugfs")
+    parser.add_argument("image", type=Path)
+    parser.add_argument("installed_api", type=Path)
+    args = parser.parse_args()
+
     try:
-        repo_root = Path(__file__).resolve().parents[2]
-        go_mod = repo_root / "src" / "phantowd-api" / "go.mod"
-        modules = modules_from_go_mod(go_mod.read_text(encoding="utf-8"))
+        info = read_image_build_info(
+            args.go, args.debugfs, args.image, args.installed_api
+        )
+        modules = modules_from_build_info(info)
         document = json.load(sys.stdin)
         result = augment(document, modules)
         json.dump(result, sys.stdout, indent=2)
         sys.stdout.write("\n")
-    except (OSError, json.JSONDecodeError, ValueError) as error:
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
         message = f"CycloneDX Go-module augmentation failed: {error}"
         print(message, file=sys.stderr)
         return 1

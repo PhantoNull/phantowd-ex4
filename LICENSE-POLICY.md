@@ -50,6 +50,15 @@ license notices and distribution obligations still require release review.
 The collected tree stays in the build workspace; the current binary CI artifact
 upload is not a publication of that source bundle.
 
+For the QEMU and RC0 images, the CycloneDX step extracts the packaged
+`phantowd-api` from the ext image and matches its bytes to the installed
+Buildroot executable. It reads embedded Go module metadata without running the
+target executable. The inventory gives the linked versions of `golang.org/x/crypto`
+and `golang.org/x/sys` and records both as API dependencies. A missing, additional,
+replaced or mismatched module requires review before the build can publish the
+SBOM. The embedded metadata covers linked Go modules. Buildroot's package and
+legal inventories still require source-coverage and distribution review.
+
 The RC0 ARMv5 clean-build workflow verifies Buildroot's generated
 `legal-info.sha256` against the collected files, adds the authenticated
 Buildroot archive, and compares an augmented `legal-files.sha256` between its
