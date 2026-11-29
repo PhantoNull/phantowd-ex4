@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"errors"
+	"log"
 	"net"
 	"os"
 	"os/exec"
@@ -164,6 +165,9 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 	defer func() { result = errors.Join(result, listener.Close(), os.Remove(rc0RuntimeDirectory)) }()
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if err := recoverRC0IPv4Trial(stateRoot, plan); err != nil {
+		log.Print("RC0 IPv4 trial recovery requires review. Management listener startup continues.")
 	}
 	cmd := exec.Command("/proc/self/exe")
 	cmd.Dir = "/"

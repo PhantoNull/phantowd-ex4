@@ -24,19 +24,21 @@ const (
 var rc0BootKeys = map[string]bool{
 	"format": true, "installation_id": true, "listen_address": true, "origin": true,
 	"state_mount_id": true, "state_root_inode": true, "policy_sha256": true, "tls_leaf_sha256": true,
-	"storage_sha256": true,
+	"storage_sha256": true, "network_trial_slot": true, "network_trial_mac": true,
 }
 
 type rc0BootPlan struct {
-	Format         string `json:"format"`
-	Installation   string `json:"installation_id"`
-	Address        string `json:"listen_address"`
-	Origin         string `json:"origin"`
-	StateMountID   uint64 `json:"state_mount_id"`
-	StateRootInode uint64 `json:"state_root_inode"`
-	PolicySHA256   string `json:"policy_sha256"`
-	TLSLeafSHA256  string `json:"tls_leaf_sha256"`
-	StorageSHA256  string `json:"storage_sha256,omitempty"`
+	Format           string `json:"format"`
+	Installation     string `json:"installation_id"`
+	Address          string `json:"listen_address"`
+	Origin           string `json:"origin"`
+	StateMountID     uint64 `json:"state_mount_id"`
+	StateRootInode   uint64 `json:"state_root_inode"`
+	PolicySHA256     string `json:"policy_sha256"`
+	TLSLeafSHA256    string `json:"tls_leaf_sha256"`
+	StorageSHA256    string `json:"storage_sha256,omitempty"`
+	NetworkTrialSlot string `json:"network_trial_slot,omitempty"`
+	NetworkTrialMAC  string `json:"network_trial_mac,omitempty"`
 }
 
 // The early launcher admits a local state root and independently selects its
@@ -94,7 +96,7 @@ func readRC0BootGrant(descriptor int) (rc0BootPlan, error) {
 func decodeRC0BootPlan(data []byte) (rc0BootPlan, error) {
 	var plan rc0BootPlan
 	if configjson.Decode(bytes.NewReader(data), &plan, rc0BootMaxBytes, 1, rc0BootKeys) != nil ||
-		plan.Format != rc0BootFormat || plan.Installation == "" || !plan.validTransport() ||
+		plan.Format != rc0BootFormat || plan.Installation == "" || !plan.validTransport() || !plan.validNetworkTrial() ||
 		plan.StateMountID == 0 || plan.StateRootInode == 0 ||
 		!validRC0SHA256(plan.PolicySHA256) || !validRC0SHA256(plan.TLSLeafSHA256) ||
 		plan.StorageSHA256 != "" && !validRC0SHA256(plan.StorageSHA256) {

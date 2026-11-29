@@ -885,6 +885,18 @@ and refuses non-Versatile PB machines. See the
   confirmed digests. The supervisor checks the retained ext state directory,
   the policy bytes and the TLS identity before starting the child. Listener
   settings come from the record.
+- A launcher with an independently qualified IPv4 link may supply
+  `network_trial_slot` and `network_trial_mac` together with an explicitly
+  configured wildcard IPv4 listener. The slot is `lan-1` or `lan-2` and the
+  MAC is a canonical unicast Ethernet address. The launcher must keep the
+  original IPv4 address available and retain exclusive control and LAN
+  allocation of any confirmed alias. Before starting the child, the
+  supervisor opens the private `network-ipv4-trial` directory in the admitted
+  state root and resolves the MAC to a unique live interface index. The
+  network owner replays only the confirmed alias recorded with that MAC.
+  On an ambiguous link or journal, the supervisor reports that review is
+  required and continues management listener startup. The production port
+  identity and the management-to-owner channel still need qualification.
 - The RC0 BusyBox init hook `/etc/init.d/S51phantowd-management` starts and
   stops the same supervisor. Before starting, a trusted platform launcher
   stages `/run/phantowd-boot` as a root-owned mode-0700 directory. Its fixed

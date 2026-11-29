@@ -5,12 +5,14 @@ package networkpolicy
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
 	"runtime"
 	"time"
 
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/revisionstore"
 	"golang.org/x/sys/unix"
 )
 
@@ -43,6 +45,7 @@ func (j *TrialJournal) StageIPv4Alias(previous, candidate Policy, port IPv4Trial
 	if err != nil {
 		return Trial{}, err
 	}
+	trial.doc.PortMAC = net.HardwareAddr(port.MAC[:]).String()
 	alias, err := trial.AdditiveIPv4Alias()
 	if err != nil || port.Slot != alias.Slot {
 		return Trial{}, ErrTrial
@@ -56,7 +59,7 @@ func (j *TrialJournal) StageIPv4Alias(previous, candidate Policy, port IPv4Trial
 	if err := observeIPv4Alias(port, alias, false); err != nil {
 		return Trial{}, err
 	}
-	if err := updateIPv4Alias(trial, port.IfIndex, alias.Added); err != nil {
+	if err := updateIPv4Alias(trial, port.IfIndex, alias.Added, true); err != nil {
 		return Trial{}, fmt.Errorf("apply IPv4 trial lease: %w", err)
 	}
 	if err := observeIPv4Alias(port, alias, true); err != nil {
@@ -99,7 +102,8 @@ func (j *TrialJournal) ConfirmIPv4Alias(port IPv4TrialPort, local netip.Addr, di
 		return Trial{}, ErrTrial
 	}
 	alias, err := trial.AdditiveIPv4Alias()
-	if err != nil || alias.Slot != port.Slot || alias.Added.Addr() != local {
+	if err != nil || alias.Slot != port.Slot || alias.Added.Addr() != local ||
+		trial.doc.PortMAC != net.HardwareAddr(port.MAC[:]).String() {
 		return Trial{}, ErrTrial
 	}
 	if err := observeIPv4Alias(port, alias, true); err != nil {
@@ -119,16 +123,77 @@ func (j *TrialJournal) ConfirmIPv4Alias(port IPv4TrialPort, local netip.Addr, di
 	if err := observeIPv4Alias(port, alias, true); err != nil {
 		return confirmed, err
 	}
-	if err := updateIPv4Alias(confirmed, port.IfIndex, alias.Added); err != nil {
+	if err := updateIPv4Alias(confirmed, port.IfIndex, alias.Added, false); err != nil {
 		return confirmed, fmt.Errorf("promote confirmed IPv4 trial: %w", err)
 	}
 	return confirmed, observeIPv4Alias(port, alias, true)
 }
 
-func observeIPv4Alias(port IPv4TrialPort, alias IPv4Alias, applied bool) error {
-	links, err := net.Interfaces()
+// RecoverIPv4Alias reconciles a trusted startup binding with the durable trial.
+// On a new boot the confirmed alias can be absent. Only the exact confirmed
+// alias may be installed, and the original address must already be present.
+// A caller must hold the original link's exclusive configuration authority
+// and refresh ownership of the address on the LAN before replay.
+func (j *TrialJournal) RecoverIPv4Alias(port IPv4TrialPort) error {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
+	trial, err := j.Load()
+	if errors.Is(err, revisionstore.ErrNotInitialized) {
+		return nil
+	}
 	if err != nil {
 		return err
+	}
+	alias, err := trial.additiveIPv4Alias()
+	if err != nil || alias.Slot != port.Slot || trial.doc.PortMAC != net.HardwareAddr(port.MAC[:]).String() {
+		return ErrTrial
+	}
+	switch trial.Phase() {
+	case TrialPending, TrialApplied:
+		now, err := ReadTrialClock()
+		if err != nil {
+			return err
+		}
+		next, err := trial.CheckRecovery(now)
+		if err != nil {
+			return err
+		}
+		if next.Phase() != TrialUsePrevious {
+			return nil
+		}
+		return j.Advance(trial.Revision(), next)
+	case TrialUsePrevious:
+		return nil
+	case TrialConfirmed:
+		present, err := ipv4AliasPresence(port, alias)
+		if err != nil {
+			return err
+		}
+		if err := updateIPv4Alias(trial, port.IfIndex, alias.Added, !present); err != nil {
+			return fmt.Errorf("replay confirmed IPv4 trial: %w", err)
+		}
+		return observeIPv4Alias(port, alias, true)
+	default:
+		return ErrTrial
+	}
+}
+
+func observeIPv4Alias(port IPv4TrialPort, alias IPv4Alias, applied bool) error {
+	present, err := ipv4AliasPresence(port, alias)
+	if err != nil {
+		return err
+	}
+	if present != applied {
+		return ErrTrial
+	}
+	return nil
+}
+
+func ipv4AliasPresence(port IPv4TrialPort, alias IPv4Alias) (bool, error) {
+	links, err := net.Interfaces()
+	if err != nil {
+		return false, err
 	}
 	var original, previousCount, addedCount int
 	for _, link := range links {
@@ -136,20 +201,20 @@ func observeIPv4Alias(port IPv4TrialPort, alias IPv4Alias, applied bool) error {
 		if selected && (port.MAC == [6]byte{} || !portMACMatches(link, port.MAC) ||
 			link.Flags&(net.FlagUp|net.FlagRunning|net.FlagBroadcast|net.FlagLoopback|net.FlagPointToPoint) !=
 				net.FlagUp|net.FlagRunning|net.FlagBroadcast) {
-			return ErrTrial
+			return false, ErrTrial
 		}
 		addresses, err := link.Addrs()
 		if err != nil {
-			return err
+			return false, err
 		}
 		for _, address := range addresses {
 			ip, ok := address.(*net.IPNet)
 			if !ok {
-				return ErrTrial
+				return false, ErrTrial
 			}
 			local, ok := netip.AddrFromSlice(ip.IP)
 			if !ok {
-				return ErrTrial
+				return false, ErrTrial
 			}
 			local = local.Unmap()
 			bits, _ := ip.Mask.Size()
@@ -160,24 +225,24 @@ func observeIPv4Alias(port IPv4TrialPort, alias IPv4Alias, applied bool) error {
 					original++
 				}
 			case alias.Added.Addr():
-				if !applied || !selected || bits != alias.Added.Bits() {
-					return ErrTrial
+				if !selected || bits != alias.Added.Bits() {
+					return false, ErrTrial
 				}
 				addedCount++
 			}
 		}
 	}
-	if original != 1 || previousCount != 1 || applied != (addedCount == 1) {
-		return ErrTrial
+	if original != 1 || previousCount != 1 || addedCount > 1 {
+		return false, ErrTrial
 	}
-	return nil
+	return addedCount == 1, nil
 }
 
 func portMACMatches(link net.Interface, expected [6]byte) bool {
 	return len(link.HardwareAddr) == len(expected) && [6]byte(link.HardwareAddr) == expected
 }
 
-func updateIPv4Alias(trial Trial, index uint32, prefix netip.Prefix) error {
+func updateIPv4Alias(trial Trial, index uint32, prefix netip.Prefix, create bool) error {
 	fd, err := unix.Socket(unix.AF_NETLINK, unix.SOCK_RAW|unix.SOCK_CLOEXEC, unix.NETLINK_ROUTE)
 	if err != nil {
 		return err
@@ -199,6 +264,9 @@ func updateIPv4Alias(trial Trial, index uint32, prefix netip.Prefix) error {
 		return ErrTrial
 	}
 	requestFlags, lifetime := uint16(unix.NLM_F_REPLACE), ^uint32(0)
+	if create {
+		requestFlags = unix.NLM_F_CREATE | unix.NLM_F_EXCL
+	}
 	if trial.Phase() == TrialPending {
 		now, err := ReadTrialClock()
 		if err != nil || now.BootID != trial.doc.BootID || now.Elapsed < trial.doc.Started {
@@ -208,7 +276,7 @@ func updateIPv4Alias(trial Trial, index uint32, prefix netip.Prefix) error {
 		if seconds < 1 || seconds > maxIPv4TrialLease/time.Second {
 			return ErrTrial
 		}
-		requestFlags, lifetime = unix.NLM_F_CREATE|unix.NLM_F_EXCL, uint32(seconds)
+		lifetime = uint32(seconds)
 	} else if trial.Phase() != TrialConfirmed {
 		return ErrTrial
 	}

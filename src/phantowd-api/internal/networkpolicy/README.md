@@ -70,12 +70,12 @@ was observed, then supplies a separate authenticated management observation
 for that candidate. Both observations must belong to the original boot and
 precede the deadline. Linux uses elapsed boot time, which includes suspension.
 
-A restart before confirmation or an elapsed deadline selects the previous
+A new kernel boot before confirmation or an elapsed deadline selects the previous
 policy. Only a durable confirmation selects the candidate on future boots.
 A retained partial stage or publication intent requires review of the
-journal. The reported selection is input to the network owner. The deployed
-port binding, applying a confirmed policy after reboot and the physical
-two-port campaign remain release requirements.
+journal. The boot supervisor can reconcile the selected policy when the
+launcher supplies an independently qualified binding. Hardware identity and
+the physical two-port campaign remain release requirements.
 [M6](../../../../ROADMAP.md#m6-network-and-system-services)
 
 The first link rehearsal adds one static IPv4 alias on the existing subnet.
@@ -116,8 +116,20 @@ address stays available. The HTTPS fixture rejects the wrong digest, an
 unauthorized request and a request through the original address. After a
 valid request through the candidate address, the fixture opens fresh TLS
 connections at both addresses after the original deadline and reopens the
-journal. The normal firmware launcher still needs a qualified network
-owner and replay of the confirmed policy on boot.
+journal.
+
+The recorded MAC remains part of each transition. On startup the privileged
+supervisor resolves the trusted MAC to a unique current ifindex and reads the
+confined journal. It replays a confirmed alias on the original port only
+after observing the original IPv4 prefix and checking for local conflicts.
+The startup path can restore an absent alias or reconcile an existing
+matching address after an interrupted promotion. A journal from another
+boot with an unconfirmed candidate records the previous selection. Older
+journals that lack a port MAC retain their readable policy history. Their
+records cannot authorize kernel changes. The fixture resets the alias in a
+private link, checks repeated replay, proves HTTPS at both addresses, and
+refuses a different port or a conflicting prefix. Enabling this path on an
+EX4 requires a qualified launcher, network ownership and physical testing.
 
 From the checkout, compile the Linux network-policy test binary and ordinary
 management binary with the pinned Go SDK. Pass their paths in that order to

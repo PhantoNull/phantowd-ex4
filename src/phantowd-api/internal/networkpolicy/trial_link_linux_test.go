@@ -146,6 +146,46 @@ func TestNetworkTrialOverPrivateLink(t *testing.T) {
 	t.Run("kernel lease survives owner loss", func(t *testing.T) {
 		testIPv4AliasOwnerLoss(t, peer)
 	})
+	t.Run("unconfirmed candidate cannot replay on another boot", func(t *testing.T) {
+		journal := openLinkTrialJournal(t)
+		previous, candidate := linkTrialPolicies()
+		oldBoot := TrialClock{BootID: trialBoot, Elapsed: time.Second}
+		now, err := ReadTrialClock()
+		if err != nil || now.BootID == oldBoot.BootID {
+			t.Fatal("fixture expected its recorded and current boot IDs to differ", err)
+		}
+		trial, err := NewTrial(previous, candidate, oldBoot, ownerLeaseWindow)
+		if err != nil {
+			t.Fatal(err)
+		}
+		binding := IPv4TrialPort{Slot: "lan-1", IfIndex: uint32(selected.Index), MAC: [6]byte(selected.HardwareAddr)}
+		trial.doc.PortMAC = selected.HardwareAddr.String()
+		if err := journal.Begin(trial); err != nil {
+			t.Fatal(err)
+		}
+		_, digest, err := trial.Candidate()
+		if err != nil {
+			t.Fatal(err)
+		}
+		applied, err := trial.ObserveApplied(oldBoot, digest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := journal.Advance(trial.Revision(), applied); err != nil {
+			t.Fatal(err)
+		}
+		if err := journal.RecoverIPv4Alias(binding); err != nil {
+			t.Fatal(err)
+		}
+		recovered, err := journal.Load()
+		if err != nil || recovered.Phase() != TrialUsePrevious {
+			t.Fatal("startup did not restore the previous policy", err)
+		}
+		alias, err := trial.AdditiveIPv4Alias()
+		if err != nil || observeIPv4Alias(binding, alias, false) != nil {
+			t.Fatal("startup installed an unconfirmed candidate", err)
+		}
+	})
 }
 
 const ownerLeaseWindow = 5 * time.Second

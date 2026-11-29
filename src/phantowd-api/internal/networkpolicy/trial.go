@@ -11,6 +11,7 @@ import (
 	"io"
 	"maps"
 	"math"
+	"net"
 	"reflect"
 	"strings"
 	"time"
@@ -47,6 +48,7 @@ type trialDocument struct {
 	Started   time.Duration `json:"started_ns"`
 	Deadline  time.Duration `json:"deadline_ns"`
 	Applied   time.Duration `json:"applied_ns"`
+	PortMAC   string        `json:"port_mac,omitempty"`
 	Previous  Policy        `json:"previous"`
 	Candidate Policy        `json:"candidate"`
 }
@@ -161,6 +163,11 @@ func (t Trial) validate() error {
 		d.Previous.Revision == math.MaxUint64 || d.Candidate.Revision != d.Previous.Revision+1 {
 		return ErrTrial
 	}
+	if d.PortMAC != "" {
+		if _, err := ParseIPv4TrialMAC(d.PortMAC); err != nil {
+			return ErrTrial
+		}
+	}
 	applied := d.Applied >= d.Started && d.Applied < d.Deadline
 	switch d.Phase {
 	case TrialPending:
@@ -186,7 +193,7 @@ func (t Trial) validate() error {
 func validateTrialTransition(current, next Trial) error {
 	a, b := current.doc, next.doc
 	if current.validate() != nil || next.validate() != nil || b.Revision != a.Revision+1 ||
-		a.BootID != b.BootID || a.Started != b.Started || a.Deadline != b.Deadline ||
+		a.BootID != b.BootID || a.Started != b.Started || a.Deadline != b.Deadline || a.PortMAC != b.PortMAC ||
 		!reflect.DeepEqual(a.Previous, b.Previous) || !reflect.DeepEqual(a.Candidate, b.Candidate) {
 		return ErrTrial
 	}
@@ -199,11 +206,21 @@ func validateTrialTransition(current, next Trial) error {
 
 var trialFields = func() map[string]bool {
 	keys := maps.Clone(fields)
-	for _, key := range []string{"phase", "boot_id", "started_ns", "deadline_ns", "applied_ns", "previous", "candidate"} {
+	for _, key := range []string{"phase", "boot_id", "started_ns", "deadline_ns", "applied_ns", "port_mac", "previous", "candidate"} {
 		keys[key] = true
 	}
 	return keys
 }()
+
+// ParseIPv4TrialMAC accepts the canonical unicast Ethernet identity used in
+// trusted boot grants and durable trial records.
+func ParseIPv4TrialMAC(value string) ([6]byte, error) {
+	raw, err := net.ParseMAC(value)
+	if err != nil || len(raw) != 6 || raw.String() != value || raw[0]&1 != 0 || [6]byte(raw) == [6]byte{} {
+		return [6]byte{}, ErrTrial
+	}
+	return [6]byte(raw), nil
+}
 
 func decodeTrial(reader io.Reader) (Trial, error) {
 	var raw struct {

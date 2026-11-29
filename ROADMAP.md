@@ -2754,9 +2754,12 @@ board network observations limited.
   only after an authenticated request through that address names the exact
   candidate digest. The journal records confirmation before promotion. A
   private-link test verifies fresh HTTPS connections at both addresses after
-  the original deadline and reloads the confirmation. Factory port binding,
-  LAN address allocation, firmware startup integration and replay of the
-  confirmed policy after reboot remain open.
+  the original deadline and reloads the confirmation. The startup supervisor
+  accepts an optional trusted slot and MAC, and resolves a new ifindex before
+  replaying a durably confirmed address. Private-link controls reset the
+  address table, rerun startup replay and refuse an unconfirmed candidate
+  from another boot. Factory port identity, LAN address allocation, the
+  management owner's production channel and physical testing remain open.
 - **M6.3 — Port modes.** Validate independent interfaces before choosing failover
   or bonding modes. Document loop risks and switch requirements. Two sockets on
   the rear do not imply bridged, bonded or simultaneously qualified operation.

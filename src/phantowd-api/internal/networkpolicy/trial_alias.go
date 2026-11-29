@@ -23,6 +23,10 @@ func (t Trial) AdditiveIPv4Alias() (IPv4Alias, error) {
 	if t.validate() != nil || t.Phase() != TrialPending && t.Phase() != TrialApplied {
 		return IPv4Alias{}, ErrTrial
 	}
+	return t.additiveIPv4Alias()
+}
+
+func (t Trial) additiveIPv4Alias() (IPv4Alias, error) {
 	previous := t.doc.Previous
 	for i, port := range t.doc.Candidate.Interfaces {
 		old := previous.Interfaces[i]

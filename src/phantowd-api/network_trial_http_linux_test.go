@@ -47,7 +47,13 @@ func TestIPv4TrialConfirmationHTTPS(t *testing.T) {
 		return result
 	}
 	originalRoutes := routes()
-	path := filepath.Join(t.TempDir(), "journal")
+	statePath := t.TempDir()
+	state, err := os.Open(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer state.Close()
+	path := filepath.Join(statePath, rc0NetworkTrialRole)
 	if err := os.Mkdir(path, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +196,6 @@ func TestIPv4TrialConfirmationHTTPS(t *testing.T) {
 	if !bytes.Equal(routes(), originalRoutes) {
 		t.Fatal("confirmation changed the original main routes")
 	}
-	server.Close()
 	if err := journal.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -198,9 +203,43 @@ func TestIPv4TrialConfirmationHTTPS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer reopened.Close()
 	persisted, err := reopened.Load()
-	if err != nil || persisted.Phase() != networkpolicy.TrialConfirmed {
-		t.Fatal("confirmation did not survive journal reopen", err)
+	if closeErr := reopened.Close(); err != nil || closeErr != nil || persisted.Phase() != networkpolicy.TrialConfirmed {
+		t.Fatalf("confirmation did not survive journal reopen: %v %v", err, closeErr)
+	}
+
+	// Model the new boot's address table by removing the trial alias from
+	// this private link. The independently configured original address
+	// remains present for the startup owner.
+	configure := func(action, address string) {
+		t.Helper()
+		args := []string{"addr", action, address, "dev", link.Name}
+		if out, err := exec.Command("ip", args...).CombinedOutput(); err != nil {
+			t.Fatalf("fixture link configuration failed: %s %v", out, err)
+		}
+	}
+	configure("del", newIP+"/24")
+	plan := rc0BootPlan{Address: "0.0.0.0:" + port, NetworkTrialSlot: "lan-1", NetworkTrialMAC: link.HardwareAddr.String()}
+	wrongPlan := plan
+	wrongPlan.NetworkTrialSlot = "lan-2"
+	if err := recoverRC0IPv4Trial(state, wrongPlan); err == nil {
+		t.Fatal("a mismatched boot slot was admitted")
+	}
+	configure("add", newIP+"/32")
+	if err := recoverRC0IPv4Trial(state, plan); err == nil {
+		t.Fatal("a conflicting prefix was replaced")
+	}
+	configure("del", newIP+"/32")
+	oldClient.CloseIdleConnections()
+	request(oldClient, http.MethodGet, authSessionPath, auth.allowedOrigin, "", "", http.StatusOK)
+	for attempt := 0; attempt < 2; attempt++ {
+		if err := recoverRC0IPv4Trial(state, plan); err != nil {
+			t.Fatal("trusted startup replay failed", err)
+		}
+	}
+	newClient.CloseIdleConnections()
+	request(newClient, http.MethodGet, authSessionPath, auth.allowedOrigin, "", "", http.StatusOK)
+	if !bytes.Equal(routes(), originalRoutes) {
+		t.Fatal("startup replay changed the original main routes")
 	}
 }
