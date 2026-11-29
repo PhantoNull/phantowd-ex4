@@ -41,6 +41,9 @@ type Codec[T any] struct {
 
 	// Optional trusted pure check between decoded states; no mutation, I/O or reentry.
 	ValidateTransition func(current, next T) error
+	// RefusePending makes any pending entry evidence that requires review.
+	// Opening, loading and committing refuse it without reading or deleting it.
+	RefusePending bool
 }
 
 func (codec Codec[T]) valid() bool {
@@ -195,6 +198,16 @@ func (s *Store[T]) syncCurrent() error {
 
 func (s *Store[T]) load() (T, error) {
 	var zero T
+	if s.codec.RefusePending {
+		var pending unix.Stat_t
+		err := unix.Fstatat(s.dir, s.codec.PendingName, &pending, unix.AT_SYMLINK_NOFOLLOW)
+		if err == nil {
+			return zero, ErrReview
+		}
+		if !errors.Is(err, unix.ENOENT) {
+			return zero, ErrIO
+		}
+	}
 	f, err := s.openCurrent()
 	if err != nil {
 		return zero, err
@@ -279,13 +292,14 @@ func (s *Store[T]) commitLocked(expected uint64, next T, pristine bool) error {
 		return ErrInvalid
 	}
 	currentName, pendingName := s.codec.CurrentName, s.codec.PendingName
+	var beforeStage error
 	if pristine {
-		err = s.requireEmptyDirectory()
-	} else {
-		err = s.discardPending()
+		beforeStage = s.requireEmptyDirectory()
+	} else if !s.codec.RefusePending {
+		beforeStage = s.discardPending()
 	}
-	if err != nil {
-		return err
+	if beforeStage != nil {
+		return beforeStage
 	}
 	fd, err := unix.Openat(s.dir, pendingName, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
 	if err != nil {

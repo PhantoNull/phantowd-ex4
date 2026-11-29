@@ -5,7 +5,13 @@ set -eu
 base=${1:?base artifacts required}
 output=${2:?existing output required}
 source=${3:?repository required}
-[ "$#" -eq 3 ] || exit 1
+profile=${4:-policy}
+[ "$#" -le 4 ] || exit 1
+case "$profile" in
+    policy) package=revisionstore; marker=phantowd_revisionstore_media_fixture; image_size=128M ;;
+    trial) package=updatetrial; marker=phantowd_update_trial_media; image_size=176M ;;
+    *) exit 1 ;;
+esac
 tmpdir=${TMPDIR:-/tmp}
 case "$base:$output:$source:$tmpdir" in *[!a-zA-Z0-9_./:-]*) exit 1 ;; esac
 case "$base:$output:$source:$tmpdir" in /*:/*:/*:/*) ;; *) exit 1 ;; esac
@@ -18,10 +24,10 @@ go="$output/host/bin/go"
 export GOPROXY=off GOTOOLCHAIN=local GOFLAGS='-mod=vendor -buildvcs=false'
 export GOCACHE="$scratch/go-cache" GOPATH="$scratch/go-path"
 (cd "$source/src/phantowd-api" && CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=5 \
-    timeout --signal=TERM --kill-after=1 30 "$go" test -tags=qemu -c -trimpath -o "$scratch/tests" ./internal/revisionstore)
+    timeout --signal=TERM --kill-after=1 30 "$go" test -tags=qemu -c -trimpath -o "$scratch/tests" "./internal/$package")
 cp "$base/rootfs.ext2" "$scratch/rootfs.ext2"
 [ "$(wc -c < "$scratch/rootfs.ext2")" -le 134217728 ] || exit 1
-truncate -s 128M "$scratch/rootfs.ext2"
+truncate -s "$image_size" "$scratch/rootfs.ext2"
 "$output/host/sbin/resize2fs" -f "$scratch/rootfs.ext2" >/dev/null 2>&1
 debugfs="$output/host/sbin/debugfs"
 for pair in "$scratch/tests /usr/sbin/phantowd-revisionstore-media-tests" \
@@ -46,12 +52,12 @@ status=0
 timeout --signal=TERM --kill-after=2 60 qemu-system-arm -M versatilepb -cpu arm926 -m 256M \
     -object rng-random,id=media-rng,filename=/dev/urandom -device virtio-rng-pci,rng=media-rng \
     -kernel "$base/zImage" -dtb "$base/versatile-pb.dtb" \
-    -append 'console=ttyAMA0 root=/dev/sda rootwait ro panic=-1 phantowd_revisionstore_media_fixture=1 init=/usr/sbin/phantowd-revisionstore-media-init' \
+    -append "console=ttyAMA0 root=/dev/sda rootwait ro panic=-1 $marker=1 init=/usr/sbin/phantowd-revisionstore-media-init" \
     -drive "file=$scratch/rootfs.ext2,format=raw,if=scsi,snapshot=on" \
     -drive "file=$scratch/media.ext4,format=raw,if=scsi,snapshot=on" \
     -display none -serial stdio -monitor none -nic none -no-reboot >"$scratch/guest.log" 2>&1 || status=$?
 cat "$scratch/guest.log"
 [ "$status" -eq 0 ] || exit 1
-awk -f "$source/support/tests/verify-revisionstore-media-log.awk" "$scratch/guest.log"
+awk -v profile="$profile" -f "$source/support/tests/verify-revisionstore-media-log.awk" "$scratch/guest.log"
 [ "$(sha256sum "$base/rootfs.ext2" | cut -d ' ' -f 1)" = "$base_hash" ]
 echo 'PHANTOWD_REVISIONSTORE_MEDIA_COMPLETE base_unchanged=true authority=false scope=qemu-only'

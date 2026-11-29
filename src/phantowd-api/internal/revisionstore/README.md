@@ -27,6 +27,11 @@ store lock, after revision matching and before pending-file inspection/cleanup.
 Refusal returns `ErrInvalid` without changing current or pending evidence;
 initialization and stale revisions do not invoke this pure, non-reentrant hook.
 
+A fixed codec can require review when its pending name exists. The store
+checks that name without following it under the same lifetime lock before
+reading current state or advancing a revision. It leaves any such entry
+in place. The update trial journal enables this policy.
+
 ## Read-only policy-directory bootstrap observation
 
 `OpenBootstrapAuthorityWithCodec` optionally retains one directory/flock/

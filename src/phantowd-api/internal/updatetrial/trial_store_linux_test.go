@@ -5,15 +5,17 @@ package updatetrial
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
-	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/revisionstore"
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -21,45 +23,40 @@ const (
 	childExit = 67
 )
 
-var trialCodec = revisionstore.Codec[Record]{
-	CurrentName: "trial.json",
-	PendingName: "trial.pending",
-	MaxBytes:    MaxRecordBytes,
-	Decode: func(r io.Reader) (Record, error) {
-		data, err := io.ReadAll(io.LimitReader(r, MaxRecordBytes+1))
-		if err != nil {
-			return Record{}, err
-		}
-		return Decode(data)
-	},
-	Validate:           Record.Validate,
-	Revision:           Record.Revision,
-	ValidateTransition: ValidateTransition,
+func testDirectory(t *testing.T) (string, *os.File) {
+	t.Helper()
+	path := t.TempDir()
+	if err := os.Chmod(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	directory, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { directory.Close() })
+	return path, directory
+}
+
+func runTrialChild(t *testing.T, directory *os.File, mode string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestTrialRecordChild$")
+	cmd.Env = append(os.Environ(), childMode+"="+mode)
+	cmd.ExtraFiles = []*os.File{directory}
+	output, err := cmd.CombinedOutput()
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != childExit {
+		t.Fatalf("fixture did not exit at the expected boundary: %v %s", err, output)
+	}
 }
 
 func TestTrialRecordAfterProcessExit(t *testing.T) {
 	for _, name := range []string{"same boot requires new confirmation", "different boot enters review"} {
 		t.Run(name, func(t *testing.T) {
-			directory := t.TempDir()
-			if err := os.Chmod(directory, 0700); err != nil {
-				t.Fatal(err)
-			}
-			retainedDirectory, err := os.Open(directory)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer retainedDirectory.Close()
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			defer cancel()
-			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestTrialRecordChild$")
-			cmd.Env = append(os.Environ(), childMode+"=1")
-			cmd.ExtraFiles = []*os.File{retainedDirectory}
-			output, err := cmd.CombinedOutput()
-			var exitErr *exec.ExitError
-			if !errors.As(err, &exitErr) || exitErr.ExitCode() != childExit {
-				t.Fatalf("fixture did not exit at the recorded observation: %v %s", err, output)
-			}
-			store, err := revisionstore.OpenWithCodec(directory, trialCodec)
+			_, directory := testDirectory(t)
+			runTrialChild(t, directory, "observed")
+			store, err := OpenJournal(directory)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -70,7 +67,7 @@ func TestTrialRecordAfterProcessExit(t *testing.T) {
 			if err != nil || loadErr != nil || current != expected || current.Phase() != BootObserved {
 				t.Fatalf("process exit failed to preserve unconfirmed record: %v, %v, %+v", err, loadErr, current)
 			}
-			if err := store.Commit(1, expected); !errors.Is(err, revisionstore.ErrConflict) {
+			if err := store.Advance(1, expected); !errors.Is(err, revisionstore.ErrConflict) {
 				t.Fatalf("stale write unexpectedly succeeded: %v", err)
 			}
 			if _, err := current.ConfirmHealth(boot, Health{}, time.Second); !errors.Is(err, ErrHealthPending) {
@@ -86,13 +83,13 @@ func TestTrialRecordAfterProcessExit(t *testing.T) {
 			if err != nil || next.Phase() != want {
 				t.Fatalf("unexpected result with a fresh boot observation: %v, %+v", err, next)
 			}
-			if err := store.Commit(current.Revision(), next); err != nil {
+			if err := store.Advance(current.Revision(), next); err != nil {
 				t.Fatal(err)
 			}
 			if err := store.Close(); err != nil {
 				t.Fatal(err)
 			}
-			reopened, err := revisionstore.OpenWithCodec(directory, trialCodec)
+			reopened, err := OpenJournal(directory)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -108,24 +105,106 @@ func TestTrialRecordAfterProcessExit(t *testing.T) {
 	}
 }
 
+func TestInterruptedStageRequiresReview(t *testing.T) {
+	path, directory := testDirectory(t)
+	runTrialChild(t, directory, "short-write")
+
+	pending, boot, _ := newFixture(t)
+	observed, err := pending.ObserveBoot(boot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	currentFile := filepath.Join(path, currentName)
+	pendingFile := filepath.Join(path, pendingName)
+	initial, _ := json.Marshal(pending)
+	next, _ := json.Marshal(observed)
+	checkFile := func(file, expected string) {
+		t.Helper()
+		data, err := os.ReadFile(file)
+		if err != nil || string(data) != expected {
+			t.Fatalf("unexpected retained bytes in %s: %v (size %d)", filepath.Base(file), err, len(data))
+		}
+	}
+	checkFile(currentFile, string(initial))
+	checkFile(pendingFile, string(next[:128]))
+	if journal, err := OpenJournal(directory); !errors.Is(err, revisionstore.ErrReview) || journal != nil {
+		t.Fatalf("interrupted stage admitted on reopen: %v", err)
+	}
+	checkFile(currentFile, string(initial))
+	checkFile(pendingFile, string(next[:128]))
+}
+
+func TestJournalRequiresPristineStateAndExclusiveLock(t *testing.T) {
+	path, directory := testDirectory(t)
+	journal, err := OpenJournal(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	if competing, err := OpenJournal(directory); !errors.Is(err, revisionstore.ErrBusy) || competing != nil {
+		t.Fatalf("second journal obtained the directory: %v", err)
+	}
+	initial, _, _ := newFixture(t)
+	if err := journal.Advance(0, initial); !errors.Is(err, ErrTransition) {
+		t.Fatalf("advance initialized the journal: %v", err)
+	}
+	unfamiliar := filepath.Join(path, "old-evidence")
+	if err := os.WriteFile(unfamiliar, []byte("retain"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Begin(initial); !errors.Is(err, revisionstore.ErrReview) {
+		t.Fatalf("journal was initialized over unfamiliar data: %v", err)
+	}
+	if data, err := os.ReadFile(unfamiliar); err != nil || string(data) != "retain" {
+		t.Fatalf("journal changed the existing evidence: %v", err)
+	}
+	if _, err := journal.Load(); !errors.Is(err, revisionstore.ErrNotInitialized) {
+		t.Fatalf("journal created a current record: %v", err)
+	}
+}
+
 func TestTrialRecordChild(t *testing.T) {
-	if os.Getenv(childMode) != "1" {
+	mode := os.Getenv(childMode)
+	if mode == "" {
 		return
 	}
 	directory := os.NewFile(3, "test-trial-directory")
-	store, err := revisionstore.OpenDirectoryWithCodec(directory, trialCodec)
+	store, err := OpenJournal(directory)
 	if err != nil {
 		t.Fatal(err)
 	}
 	pending, boot, _ := newFixture(t)
-	if err := store.CommitPristine(pending); err != nil {
+	if err := store.Begin(pending); err != nil {
 		t.Fatal(err)
 	}
 	observed, err := pending.ObserveBoot(boot)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Commit(pending.Revision(), observed); err != nil {
+	if mode == "short-write" {
+		var limit unix.Rlimit
+		if err := unix.Getrlimit(unix.RLIMIT_FSIZE, &limit); err != nil {
+			t.Fatal(err)
+		}
+		limit.Cur = 128
+		if err := unix.Setrlimit(unix.RLIMIT_FSIZE, &limit); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Advance(pending.Revision(), observed); !errors.Is(err, revisionstore.ErrIO) {
+			t.Fatalf("expected a real write failure: %v", err)
+		}
+		if _, err := store.Load(); !errors.Is(err, revisionstore.ErrReview) {
+			t.Fatalf("read admitted during pending review: %v", err)
+		}
+		if err := store.Advance(pending.Revision(), observed); !errors.Is(err, revisionstore.ErrReview) {
+			t.Fatalf("retry admitted during pending review: %v", err)
+		}
+		os.Exit(childExit)
+	}
+	if mode != "observed" {
+		t.Fatal("invalid trial fixture mode")
+	}
+	if err := store.Advance(pending.Revision(), observed); err != nil {
 		t.Fatal(err)
 	}
 	// Exit before close or any health decision. The parent reopens the files.

@@ -11,6 +11,19 @@ mount -t tmpfs -o nosuid,nodev,noexec,size=16m,mode=0755 tmpfs /run
 mkdir /run/phantowd-revisionstore-media
 mount -t ext4 -o rw,nosuid,nodev,noexec /dev/sdb /run/phantowd-revisionstore-media
 export TMPDIR=/run/phantowd-revisionstore-media
+case " $(cat /proc/cmdline) " in
+    *' phantowd_update_trial_media=1 '*)
+        echo 'PHANTOWD_UPDATE_TRIAL_EXT4_PREPARED synthetic_ext4=true snapshot=true'
+        if /usr/sbin/phantowd-revisionstore-media-tests -test.run '^(TestFullTrialMediaPreservesReview|TestTrialRecordAfterProcessExit|TestInterruptedStageRequiresReview|TestJournalRequiresPristineStateAndExclusiveLock)$' -test.timeout 45s -test.count 1 -test.v; then
+            umount "$TMPDIR"
+            echo 'PHANTOWD_UPDATE_TRIAL_EXT4 status=verified short_write=verified enospc=verified normal_unmount=true'
+        else
+            echo PHANTOWD_UPDATE_TRIAL_EXT4_FAILED
+        fi
+        sync
+        exec reboot -f
+        ;;
+esac
 echo 'PHANTOWD_REVISIONSTORE_MEDIA_PREPARED synthetic_ext4=true snapshot=true profiles=2 stages=7 scope=qemu-only'
 if /usr/sbin/phantowd-revisionstore-media-tests -test.run '^(TestBootstrap.*|TestNASBootstrapAdapterNeverImportsLegacyState|TestBundleSIGKILLRecovery|TestNASBundleSIGKILLRecovery|TestRevisionStoreMediaReadOnlyRetainsConfirmedPolicyAndReview|TestRevisionStoreMediaFullFilesystemRetainsConfirmedPolicyAndReview|TestNASEvidenceMedia.*)$' -test.timeout 45s -test.count 1 -test.v; then
     umount /run/phantowd-revisionstore-media

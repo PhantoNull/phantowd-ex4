@@ -89,3 +89,25 @@ refused "$stage"$'\n'"$proof"
 refused "$done"$'\n'"$proof"
 refused "$proof"$'\nPHANTOWD_FOREIGN_READY'
 printf 'PHANTOWD_REVISIONSTORE_MEDIA_LOG_CONTROLS_DONE positive=2 negative=%s scope=host-parser-only guest=false\n' "$negative"
+
+trial_stage='PHANTOWD_UPDATE_TRIAL_EXT4_PREPARED synthetic_ext4=true snapshot=true'
+trial_done='PHANTOWD_UPDATE_TRIAL_EXT4 status=verified short_write=verified enospc=verified normal_unmount=true'
+trial_proof="$trial_stage"
+for result in TestFullTrialMediaPreservesReview TestTrialRecordAfterProcessExit \
+    TestTrialRecordAfterProcessExit/same_boot_requires_new_confirmation \
+    TestTrialRecordAfterProcessExit/different_boot_enters_review \
+    TestInterruptedStageRequiresReview TestJournalRequiresPristineStateAndExclusiveLock; do
+    trial_proof+=$'\n'"--- PASS: $result (0.01s)"
+done
+trial_proof+=$'\nPASS\n'"$trial_done"
+verify_trial() { awk -v profile=trial -f "$source/support/tests/verify-revisionstore-media-log.awk"; }
+printf '%s\n' "$trial_proof" | verify_trial
+printf '%s\r\n' "${trial_proof//$'\n'/$'\r\n'}" | verify_trial
+for value in "$proof" "$trial_done" "${trial_proof/enospc=verified/enospc=unknown}" \
+    "${trial_proof/--- PASS:/--- SKIP:}" "${trial_proof/TestInterruptedStageRequiresReview/ForeignTest}" \
+    "$trial_proof"$'\nPHANTOWD_UPDATE_TRIAL_EXT4_FAILED'; do
+    if printf '%s\n' "$value" | verify_trial; then
+        echo 'Media verifier accepted incomplete update trial proof' >&2
+        exit 1
+    fi
+done
