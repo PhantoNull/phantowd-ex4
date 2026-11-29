@@ -51,11 +51,28 @@ logoff patch need source review. A successful context check leaves
 compilation, session revocation and persistent-state compatibility to
 the corresponding qualification tests.
 
+The RC0 recipe now uses 4.25.1 in a disposable Buildroot tree. It uses
+the upstream Heimdal patch, drops the LDAP include patch already in Samba
+and refreshes the context of PhantoWD's per-user logoff patch. All seven
+remaining patches apply with zero fuzz. Buildroot validated the signed
+archive's pinned hash, the license file and the selected package metadata.
+The independent 4.22.11 QEMU fixtures remain version-bound for their ABI
+and VFS probes. [Buildroot maintenance change](https://github.com/buildroot/buildroot/commit/66f318bff6b691f468d762177907b63be1b2b1b7).
+
+An isolated x86 QEMU guest built from the patched Samba source produced
+the complete JSON census and authenticated two SMB clients. The per-user
+logoff removed one account's session, preserved the other session and
+allowed a subsequent read over it. The API admits the two exact census
+versions and still requires the completeness marker before a clean stop.
+The RC0 ARMv5 image and persistent-state compatibility need separate
+qualification.
+
 The later Samba advisory CVE-2026-109411 covers the Ceph RGW VFS module
 introduced in the 4.25 series. The reproduced RC0 archive from
 [run 46213492716](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46213492716)
 contains Samba 4.22.11 and its 39 installed VFS libraries exclude
-`ceph_rgw.so`. This is a disposition for that one advisory.
+`ceph_rgw.so`. The 4.25.1 recipe disables CephFS and RGW and the RC0
+build checks that no Ceph VFS module was installed.
 [Samba advisory](https://www.samba.org/samba/security/CVE-2026-109411.html).
 
 ## Samba update follow-up (2026-10-14)

@@ -28,7 +28,7 @@ func ParseActivity(output []byte) (Activity, error) {
 		return Activity{}, ErrInvalid
 	}
 	var version, config string
-	if json.Unmarshal(root["version"], &version) != nil || version != "4.22.11" ||
+	if json.Unmarshal(root["version"], &version) != nil || (version != "4.22.11" && version != "4.25.1") ||
 		json.Unmarshal(root["smb_conf"], &config) != nil || config != "/etc/samba/smb.conf" {
 		return Activity{}, ErrInvalid
 	}

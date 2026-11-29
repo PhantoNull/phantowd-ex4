@@ -1,0 +1,115 @@
+From: PhantoWD EX4 contributors
+Subject: [PATCH] samba4: use the signed 4.25.1 maintenance release
+
+Backport the version, Heimdal context and systemd selection from Buildroot
+66f318bff6b691f468d762177907b63be1b2b1b7. The signed Samba source already
+supplies the LDAP test include. Keep Ceph filesystem and RGW modules
+outside the RC0 profile.
+
+--- a/package/samba4/samba4.mk
++++ b/package/samba4/samba4.mk
+@@ -4,7 +4,7 @@
+ #
+ ################################################################################
+ 
+-SAMBA4_VERSION = 4.22.11
++SAMBA4_VERSION = 4.25.1
+ SAMBA4_SITE = https://download.samba.org/pub/samba/stable
+ SAMBA4_SOURCE = samba-$(SAMBA4_VERSION).tar.gz
+ SAMBA4_INSTALL_STAGING = YES
+@@ -144,6 +144,7 @@
+ 			--without-gpgme \
+ 			--without-ldb-lmdb \
+ 			--disable-glusterfs \
++			--disable-cephfs --disable-cephrgw \
+ 			--with-cluster-support \
+ 			--bundled-libraries='!asn1_compile,!compile_et' \
+ 			--with-shared-modules=$(subst $(space),$(comma),$(strip $(SAMBA4_SHARED_MODULES))) \
+@@ -199,8 +200,10 @@
+ endef
+ 
+ ifeq ($(BR2_INIT_SYSTEMD),y)
+-SAMBA4_CONF_OPTS += --systemd-install-services
++SAMBA4_CONF_OPTS += --systemd-install-services --with-systemd
+ SAMBA4_DEPENDENCIES += systemd
++else
++SAMBA4_CONF_OPTS += --without-systemd
+ endif
+ 
+ define SAMBA4_INSTALL_INIT_SYSTEMD
+--- a/package/samba4/samba4.hash
++++ b/package/samba4/samba4.hash
+@@ -1,4 +1,4 @@
+ # Locally calculated after checking pgp signature
+-# https://download.samba.org/pub/samba/stable/samba-4.22.11.tar.asc
+-sha256  d569b298a81cc212a39e9d1813bc4ca5c71ac93c4ceb2eec03db178096958d00  samba-4.22.11.tar.gz
++# https://download.samba.org/pub/samba/stable/samba-4.25.1.tar.asc
++sha256  7f367545bca69aa96897628f82f0f04d4b66b3bcb36cb978b9bb952c4b4c428d  samba-4.25.1.tar.gz
+ sha256  8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903  COPYING
+--- a/package/samba4/0001-build-find-pre-built-heimdal-build-tools-in-case-of-.patch
++++ b/package/samba4/0001-build-find-pre-built-heimdal-build-tools-in-case-of-.patch
+@@ -33,7 +33,7 @@
+ 
+ Signed-off-by: Uri Simchoni <uri@samba.org>
+ Signed-off-by: Bernd Kuhls <bernd@kuhls.net>
+-[Bernd: rebased for version 4.11.13, 4.17.7, 4.20.3 & 4.22.1]
++[Bernd: rebased for version 4.23.1]
+ ---
+  wscript_configure_embedded_heimdal | 11 +++++++++++
+  wscript_configure_system_heimdal   | 11 -----------
+@@ -43,10 +43,10 @@
+ index 8c55ae2..4fdae80 100644
+ --- a/wscript_configure_embedded_heimdal
+ +++ b/wscript_configure_embedded_heimdal
+-@@ -15,3 +15,14 @@
+- conf.define('HAVE_CLIENT_GSS_C_CHANNEL_BOUND_FLAG', 1)
++@@ -16,3 +16,14 @@
+  
+  conf.define('HAVE_KRB5_INIT_CREDS_STEP', 1)
++ conf.define('HAVE_GSS_KEY_VALUE_SET_DESC', 1)
+ +
+ +def check_system_heimdal_binary(name):
+ +    if conf.LIB_MAY_BE_BUNDLED(name):
+--- a/package/samba4/0002-ldap_message_test.c-include-stdint.h-before-cmoka.h.patch
++++ /dev/null
+@@ -1,40 +0,0 @@
+-From b2ea5dc3639d68b878c6534f4992da446dbbf2d4 Mon Sep 17 00:00:00 2001
+-From: Fabrice Fontaine <fontaine.fabrice@gmail.com>
+-Date: Sat, 16 May 2020 18:15:38 +0200
+-Subject: [PATCH] ldap_message_test.c: include stdint.h before cmoka.h
+-
+-This fix the following build failure on uclibc:
+-
+-In file included from /home/giuliobenetti/autobuild/run/instance-1/output-1/host/opt/ext-toolchain/lib/gcc/mips64el-buildroot-linux-uclibc/5.5.0/include/stdint.h:9:0,
+-                 from /home/giuliobenetti/autobuild/run/instance-1/output-1/host/mips64el-buildroot-linux-uclibc/sysroot/usr/include/inttypes.h:27,
+-                 from ../../lib/replace/../replace/replace.h:64,
+-                 from ../../source4/include/includes.h:23,
+-                 from ../../libcli/ldap/tests/ldap_message_test.c:41:
+-/home/giuliobenetti/autobuild/run/instance-1/output-1/host/mips64el-buildroot-linux-uclibc/sysroot/usr/include/stdint.h:122:27: error: conflicting types for 'uintptr_t'
+- typedef unsigned long int uintptr_t;
+-                           ^
+-
+-Fixes:
+- - http://autobuild.buildroot.org/results/09e84d15efe755bdefa9f8c6b8355c49ddbc2f65
+-
+-Signed-off-by: Fabrice Fontaine <fontaine.fabrice@gmail.com>
+-[Upstream status: not sent yet]
+----
+- libcli/ldap/tests/ldap_message_test.c | 1 +
+- 1 file changed, 1 insertion(+)
+-
+-diff --git a/libcli/ldap/tests/ldap_message_test.c b/libcli/ldap/tests/ldap_message_test.c
+-index c5aacd4bc6b..51331e5c600 100644
+---- a/libcli/ldap/tests/ldap_message_test.c
+-+++ b/libcli/ldap/tests/ldap_message_test.c
+-@@ -34,6 +34,7 @@
+-  */
+- #include <stdarg.h>
+- #include <stddef.h>
+-+#include <stdint.h>
+- #include <setjmp.h>
+- #include <cmocka.h>
+- 
+--- 
+-2.26.2
+-

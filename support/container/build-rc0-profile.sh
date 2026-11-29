@@ -30,17 +30,28 @@ workspace=${PHANTOWD_WORKSPACE_DIR:-/workspace}
 
 PHANTOWD_REPRO_PHASE=all PHANTOWD_PREPARE_ONLY=1 \
     sh "$external/support/container/build-qemu.sh"
-buildroot="$workspace/buildroot-$BUILDROOT_VERSION"
+# Keep the RC0 recipe and its output together. The shared source also serves
+# the separately version-bound Samba ABI and VFS research fixtures.
+scratch=$(mktemp -d "$workspace/rc0-build.XXXXXX")
+trap 'rm -rf -- "$scratch"' EXIT
+trap 'exit 1' INT TERM
+buildroot="$scratch/buildroot"
+output="$scratch/output"
+cp -a -- "$workspace/buildroot-$BUILDROOT_VERSION" "$buildroot"
+mkdir -- "$output"
 sh "$external/support/container/apply-buildroot-go-maintenance.sh" "$buildroot" \
     "$external/support/buildroot-patches/$BUILDROOT_VERSION/0004-go-1.26.8-maintenance.patch" \
     "$external/support/buildroot-patches/$BUILDROOT_VERSION/0006-go-1.26.11-security.patch"
+sh "$external/support/tests/test-buildroot-samba-maintenance.sh" "$buildroot"
+sh "$external/support/container/apply-buildroot-samba-maintenance.sh" "$buildroot" \
+    "$external/support/buildroot-patches/$BUILDROOT_VERSION/0007-samba4-4.25.1-maintenance.patch"
+grep -Fx "SAMBA4_VERSION = $RC0_SAMBA_VERSION" "$buildroot/package/samba4/samba4.mk" >/dev/null
+grep -Fx "sha256  $RC0_SAMBA_ARCHIVE_SHA256  samba-$RC0_SAMBA_VERSION.tar.gz" \
+    "$buildroot/package/samba4/samba4.hash" >/dev/null
 sh "$external/support/container/apply-buildroot-samba-json-patch.sh" "$buildroot" \
     "$external/support/buildroot-patches/$BUILDROOT_VERSION/0002-samba4-json-without-ad-dc.patch"
 grep -Fx "GO_VERSION = $GO_VERSION" "$buildroot/package/go/go.mk" >/dev/null
 
-output=$(mktemp -d "$workspace/rc0-build.XXXXXX")
-trap 'rm -rf -- "$output"' EXIT
-trap 'exit 1' INT TERM
 jobs=$(python3 -B "$external/support/container/build_jobs.py")
 build() {
     make -C "$buildroot" BR2_EXTERNAL="$external" BR2_DL_DIR="$workspace/dl" \
@@ -61,6 +72,11 @@ if grep -Fx 'BR2_PACKAGE_SAMBA4_AD_DC=y' "$output/.config" >/dev/null; then
     exit 1
 fi
 build all
+if [ -n "$(find "$output/target/usr/lib" \( -name ceph.so -o -name ceph_new.so \
+    -o -name ceph_snapshots.so -o -name ceph_rgw.so \) -print -quit)" ]; then
+    echo 'RC0 must not package Samba Ceph VFS modules' >&2
+    exit 1
+fi
 sh "$external/support/container/check-buildroot-go-sdk.sh" \
     "$output/host/bin/go" "$GO_VERSION"
 kernel_config="$output/build/linux-$LINUX_VERSION/.config"

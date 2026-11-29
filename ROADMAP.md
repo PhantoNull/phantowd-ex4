@@ -3865,6 +3865,10 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   records why Go 1.26.11 replaces 1.26.8, the before-and-after ARMv5
   source scan and the exact cached-recipe admission. Complete target
   and build dependency review remains open.
+  The [Samba review](support/DEPENDENCY-REVIEW.md#samba-4251-source-preflight-2026-11-29)
+  records signed 4.25.1 sources, exact Buildroot patch admission, Ceph VFS
+  exclusions and the x86 guest census and scoped session logoff. The RC0
+  ARMv5 and preserved-state checks remain open.
 - **M11.4 — Reproducible release.** Two independent clean builds compare a declared
   allowlist. Publish exact source commit/configuration, payload hashes, signed
   metadata, SBOM, license/legal material, support matrix, release notes, limitations

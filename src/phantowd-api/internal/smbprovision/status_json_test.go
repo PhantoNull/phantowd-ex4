@@ -11,12 +11,15 @@ import (
 func TestSambaActivityRequiresCompleteReport(t *testing.T) {
 	const header = `{"version":"4.22.11","smb_conf":"/etc/samba/smb.conf",`
 	const sections = `"sessions":{},"tcons":{},"open_files":{}`
+	const rc0Idle = `{"timestamp":"2026-11-29T03:44:26.296210+0000","version":"4.25.1","smb_conf":"/etc/samba/smb.conf","sessions":{},"tcons":{},"open_files":{},"phantowd_complete":true}`
 	for _, tc := range []struct {
 		name, data string
 		want       Activity
 		bad        bool
 	}{
 		{"empty", header + sections + `,"phantowd_complete":true}`, Activity{Complete: true}, false},
+		{"RC0 4.25.1 idle capture", rc0Idle, Activity{Complete: true}, false},
+		{"RC0 unmarked census", strings.Replace(rc0Idle, `,"phantowd_complete":true`, "", 1), Activity{}, false},
 		{"legacy", header + sections + `}`, Activity{}, false},
 		{"active", header + `"sessions":{"a":{}},"tcons":{"b":{}},"open_files":{"c":{},"d":{}},"phantowd_complete":true}`,
 			Activity{Sessions: 1, Trees: 1, OpenFiles: 2, Complete: true}, false},
