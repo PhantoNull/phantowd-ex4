@@ -9,6 +9,8 @@ observations below describe individual research trials. The unit in service
 remains protected by [G8](../../../ROADMAP.md#g8-qualifying-m10-while-preserving-the-only-ex4).
 The remaining physical boot, NAND and recovery work requires a second,
 dedicated EX4 and the reviewed test conditions for that unit.
+The [host rehearsal](HOST-REHEARSAL.md) gives the current signed release,
+upgrade refusal and synthetic restore checks.
 
 ## Artifact and hardware scope
 

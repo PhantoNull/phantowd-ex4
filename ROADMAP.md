@@ -3815,6 +3815,10 @@ fields as verified. This written decision closes neither M7.6b nor M10.
 - **M10.6 — User instructions.** Exact compatibility, backup, installation,
   verification, upgrade, rollback and unbrick steps; explicit unsupported cases.
   Do not publish plausible-looking flash commands before they are demonstrated.
+  The [host rehearsal](board/wd/ex4/HOST-REHEARSAL.md) documents the signed
+  research example, private staged readback, same-version refusal and synthetic
+  data restore. Physical installation and recovery instructions remain tied to
+  the dedicated-unit campaign.
 
 **Start in:** `tools/phantowd-lab/githubrelease/`, `releaseverify/`,
 vendor format research and board definitions. Reuse tested verification rules;
