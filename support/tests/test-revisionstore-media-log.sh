@@ -91,12 +91,17 @@ refused "$proof"$'\nPHANTOWD_FOREIGN_READY'
 printf 'PHANTOWD_REVISIONSTORE_MEDIA_LOG_CONTROLS_DONE positive=2 negative=%s scope=host-parser-only guest=false\n' "$negative"
 
 trial_stage='PHANTOWD_UPDATE_TRIAL_EXT4_PREPARED synthetic_ext4=true snapshot=true'
-trial_done='PHANTOWD_UPDATE_TRIAL_EXT4 status=verified short_write=verified enospc=verified normal_unmount=true'
+trial_done='PHANTOWD_UPDATE_TRIAL_EXT4 status=verified short_write=verified enospc=verified intent=verified diagnostic=verified normal_unmount=true'
 trial_proof="$trial_stage"
-for result in TestFullTrialMediaPreservesReview TestTrialRecordAfterProcessExit \
+trial_proof+=$'\n--- PASS: TestFullTrialMediaPreservesReview (0.01s)\n--- PASS: TestInspectReviewClassifiesWithoutChangingEvidence (0.01s)'
+for result in empty terminal_record partial_stage intent_only intent_and_stage lone_intent invalid_record unfamiliar_evidence; do
+    trial_proof+=$'\n'"    --- PASS: TestInspectReviewClassifiesWithoutChangingEvidence/$result (0.01s)"
+done
+for result in TestInspectReviewRefusesBusyAndUnsafeDirectory TestTrialRecordAfterProcessExit \
     TestTrialRecordAfterProcessExit/same_boot_requires_new_confirmation \
     TestTrialRecordAfterProcessExit/different_boot_enters_review \
-    TestInterruptedStageRequiresReview TestJournalRequiresPristineStateAndExclusiveLock; do
+    TestInterruptedStageRequiresReview TestRetainedPublicationIntentRequiresTrialReview \
+    TestJournalRequiresPristineStateAndExclusiveLock; do
     trial_proof+=$'\n'"--- PASS: $result (0.01s)"
 done
 trial_proof+=$'\nPASS\n'"$trial_done"
@@ -104,6 +109,7 @@ verify_trial() { awk -v profile=trial -f "$source/support/tests/verify-revisions
 printf '%s\n' "$trial_proof" | verify_trial
 printf '%s\r\n' "${trial_proof//$'\n'/$'\r\n'}" | verify_trial
 for value in "$proof" "$trial_done" "${trial_proof/enospc=verified/enospc=unknown}" \
+    "${trial_proof/ intent=verified/}" "${trial_proof/ diagnostic=verified/}" \
     "${trial_proof/--- PASS:/--- SKIP:}" "${trial_proof/TestInterruptedStageRequiresReview/ForeignTest}" \
     "$trial_proof"$'\nPHANTOWD_UPDATE_TRIAL_EXT4_FAILED'; do
     if printf '%s\n' "$value" | verify_trial; then
@@ -111,3 +117,12 @@ for value in "$proof" "$trial_done" "${trial_proof/enospc=verified/enospc=unknow
         exit 1
     fi
 done
+while IFS= read -r line; do
+    case "$line" in *'--- PASS: '*) ;;
+        *) continue ;; esac
+    if printf '%s\n' "${trial_proof/"$line"/}" | verify_trial; then
+        echo 'Media verifier accepted a missing update trial receipt' >&2
+        exit 1
+    fi
+done <<<"$trial_proof"
+printf '%s\n' 'PHANTOWD_UPDATE_TRIAL_LOG_CONTROLS_DONE intent=verified diagnostic=verified scope=host-parser-only guest=false'
