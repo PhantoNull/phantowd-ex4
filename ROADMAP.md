@@ -1428,6 +1428,14 @@ are missing. **Depends on:** M1; M7 for hardware.
   survives. Returning the old MD anchor does not revive it; complete-roster
   reacquisition still fails all-or-error, while the independent healthy Owner
   can issue a fresh direct lease. This is disposable fixture evidence only.
+  RC0 now retains and rechecks each independently approved source mount as well
+  as its separate service bind. Samba checks this authority and its pinned
+  share roots while running. A failed check quarantines ingress and settles
+  the daemon in review while HTTPS and the backing data remain available to
+  the supervisor. Returning the original source does not restart the service.
+  The ARMv5 guest pair exercises a replaced source while the original bind and
+  an authenticated client remain live. NFS monitoring, per-volume isolation,
+  and hardware loss and recovery remain separate gates.
   The group lease is not a production volume monitor or a per-service routing
   mechanism: dependent services are not yet owned, selectively withdrawn, or
   recovered by volume identity. M3.5 remains incomplete until production

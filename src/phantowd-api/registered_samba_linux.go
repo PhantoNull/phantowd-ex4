@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"time"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/identityowner"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/constructionreview"
@@ -252,11 +253,10 @@ func (s *registeredSamba) check(ctx context.Context) error {
 	if err != nil || info.Mode() != os.ModeDir|0700 || !os.SameFile(s.privateInfo, info) {
 		return errRC0Review
 	}
-	volumes, err := s.storage.Volumes(ctx)
-	if err != nil || volumes != s.volumes {
-		return errors.Join(errRC0Review, err)
+	if err := s.checkStorage(ctx); err != nil {
+		return err
 	}
-	plan, err := fileserviceplan.BuildFromLeasedNASOwners(ctx, s.policy, 0, s.identity, volumes)
+	plan, err := fileserviceplan.BuildFromLeasedNASOwners(ctx, s.policy, 0, s.identity, s.volumes)
 	if err != nil || !s.candidate.FreshAgainst(plan.Freshness()) {
 		return errors.Join(errRC0Review, err)
 	}
@@ -264,7 +264,15 @@ func (s *registeredSamba) check(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return errors.Join(config.Close(), s.verifyState(), s.candidate.VerifyShareRoots(volumes, s.shares))
+	return errors.Join(config.Close(), s.verifyState(), s.candidate.VerifyShareRoots(s.volumes, s.shares))
+}
+
+func (s *registeredSamba) checkStorage(ctx context.Context) error {
+	volumes, err := s.storage.Volumes(ctx)
+	if err != nil || volumes != s.volumes {
+		return errors.Join(errRC0Review, err)
+	}
+	return nil
 }
 
 func (s *registeredSamba) Start(ctx context.Context) error {
@@ -293,22 +301,44 @@ func (s *registeredSamba) Start(ctx context.Context) error {
 		return s.retain(s.daemon.Abort())
 	default:
 	}
-	go s.watchExit(ctx, exited)
+	go s.watch(ctx, exited)
 	return nil
 }
 
-func (s *registeredSamba) watchExit(ctx context.Context, exited <-chan struct{}) {
-	select {
-	case <-ctx.Done():
-		return
-	case <-exited:
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	// Stop holds this lock through settlement. Its own leader exit is
-	// expected, including when a later storage check requires review.
-	if !s.stopped && !s.closed && s.review == nil {
-		s.retain(s.daemon.Abort())
+func (s *registeredSamba) watch(ctx context.Context, exited <-chan struct{}) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		var failure error
+		select {
+		case <-ctx.Done():
+			return
+		case <-exited:
+			failure = errRC0Review
+		case <-ticker.C:
+		}
+		s.mu.Lock()
+		// Stop holds this lock through settlement. Its own leader exit is
+		// expected, including when a later storage check requires review.
+		if ctx.Err() != nil || s.stopped || s.closed || s.review != nil {
+			s.mu.Unlock()
+			return
+		}
+		if failure == nil {
+			sample, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			failure = s.checkStorage(sample)
+			if failure == nil {
+				failure = s.shares.VerifySourceSet(s.volumes)
+			}
+			cancel()
+		}
+		if failure != nil {
+			s.retain(errors.Join(failure, s.daemon.Abort()))
+		}
+		s.mu.Unlock()
+		if failure != nil {
+			return
+		}
 	}
 }
 

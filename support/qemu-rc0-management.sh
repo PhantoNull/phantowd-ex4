@@ -3,10 +3,12 @@
 # SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
 set -eu
 
-[ "$#" -eq 3 ] || { [ "$#" -eq 4 ] && { [ "$4" = smb-legacy ] || [ "$4" = smb-loss ] || [ "$4" = iscsi ] || [ "$4" = iscsi-loss ]; }; } || {
-    echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [smb-legacy|smb-loss|iscsi|iscsi-loss]' >&2
-    exit 2
-}
+case "$#:${4:-}" in
+    3:|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:iscsi|4:iscsi-loss) ;;
+    *)
+        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [smb-legacy|smb-loss|smb-storage-loss|iscsi|iscsi-loss]' >&2
+        exit 2 ;;
+esac
 images=$1
 host_go=$2
 log_prefix=$3
@@ -62,6 +64,8 @@ case " $(cat /proc/cmdline) " in
     *' phantowd.state=smb-legacy-client '*) phase=smb-legacy-client ;;
     *' phantowd.state=smb-loss-server '*) phase=smb-loss-server ;;
     *' phantowd.state=smb-loss-client '*) phase=smb-loss-client ;;
+    *' phantowd.state=smb-storage-loss-server '*) phase=smb-storage-loss-server ;;
+    *' phantowd.state=smb-storage-loss-client '*) phase=smb-storage-loss-client ;;
     *' phantowd.state=iscsi-server '*) phase=iscsi-server ;;
     *' phantowd.state=iscsi-client '*) phase=iscsi-client ;;
     *' phantowd.state=iscsi-loss-server '*) phase=iscsi-loss-server ;;
@@ -125,7 +129,7 @@ fi
 # The review fixtures retain storage and their firewall. The emulator
 # discards both disposable disks after the verified reboot.
 case "$phase" in
-    smb-legacy-server|smb-loss-server|iscsi-loss-server)
+    smb-legacy-server|smb-loss-server|smb-storage-loss-server|iscsi-loss-server)
         sync
         exec reboot -f ;;
 esac
@@ -266,6 +270,7 @@ echo 'PHANTOWD_RC0_TLS_PERSISTENCE initial=verified replacement=verified'
 run_pair nfs
 run_pair smb
 run_pair smb-loss
+run_pair smb-storage-loss
 if [ -n "$initiator" ]; then
     run_pair iscsi
     run_pair iscsi-loss
