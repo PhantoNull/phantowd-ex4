@@ -29,6 +29,7 @@ func main() {
 	provisionNAS := flag.Bool("provision-nas-policy", false, "publish initial NAS policy from stdin under inherited directory 3")
 	provisionAdmin := flag.Bool("provision-administrator", false, "initialize administrator from private stdin under inherited directory 3")
 	provisionRC0 := flag.Bool("provision-rc0-state", false, "provision RC0 from an inherited parent, initial policy, TLS bundle and private admin input")
+	publishRC0 := flag.Bool("publish-rc0-state", false, "publish the management boot grant from an inherited provisioned-state parent")
 	provisionTLS := flag.Bool("provision-rc0-tls", false, "install the initial RC0 TLS identity from private stdin under inherited directory 3")
 	provisionIdentities := flag.Bool("provision-rc0-service-identities", false, "initialize the service identity allocation range in inherited RC0 state directory 3")
 	provisionSamba := flag.Bool("provision-rc0-samba-state", false, "initialize the Samba state roles in inherited RC0 state directory 3")
@@ -42,6 +43,7 @@ func main() {
 	sambaAccount := flag.String("rc0-samba-account", "", "native account for the inherited Samba enrollment operation")
 	replaceTLS := flag.Bool("replace-rc0-tls", false, "replace the RC0 TLS identity while management is stopped")
 	expectedTLS := flag.String("expected-tls-certificate", "", "SHA-256 fingerprint of the current TLS leaf certificate")
+	expectedRC0Storage := flag.String("expected-rc0-storage", "", "SHA-256 of the storage approval supplied for RC0 state publication on FD 5")
 	superviseRC0 := flag.Bool("supervise-rc0", false, "launch RC0 management from inherited state and policy confirmation")
 	superviseRC0Boot := flag.Bool("supervise-rc0-boot", false, "launch RC0 management from the trusted boot handoff")
 	rc0BootService := flag.String("rc0-boot-service", "", "manage startup and shutdown of the RC0 boot service")
@@ -65,7 +67,7 @@ func main() {
 	modes := 0
 	for _, selected := range []bool{
 		*rc0BootService != "", *verifySambaCode, *runSambaChild, *runSambaStatus, *sambaWorker != "", *configureSamba != "", *provisionISCSI,
-		*selfTest, *storageBroker, *registryCommit, *provisionNAS, *provisionAdmin, *provisionRC0, *provisionTLS, *provisionIdentities, *provisionSamba, *replaceTLS, *superviseRC0, *superviseRC0Boot, *nfsTest != "", *smbTest, *mountGuardTest,
+		*selfTest, *storageBroker, *registryCommit, *provisionNAS, *provisionAdmin, *provisionRC0, *publishRC0, *provisionTLS, *provisionIdentities, *provisionSamba, *replaceTLS, *superviseRC0, *superviseRC0Boot, *nfsTest != "", *smbTest, *mountGuardTest,
 		*mdStackTest, *mdV10Fixture, *mdV10BrokerClient, *stateTest != "", *identityClient != "", *nasPolicyClient != "", *identityOwnerService, *nasOwnerService, *writableConsumer, *targetConsumer, *lioCredentialTest, *lioTargetTest,
 	} {
 		if selected {
@@ -84,11 +86,14 @@ func main() {
 	if (*configureSamba == "") != (*sambaIdentityID == "") {
 		log.Fatal("RC0 Samba account configuration requires the identity ID and operation")
 	}
-	if *replaceTLS != (*expectedTLS != "") {
-		log.Fatal("RC0 TLS replacement requires the current certificate fingerprint")
+	if (*replaceTLS || *publishRC0) != (*expectedTLS != "") {
+		log.Fatal("RC0 TLS replacement and state publication require the expected certificate fingerprint")
 	}
-	if !*provisionNAS && !*provisionRC0 && !*provisionISCSI && !*superviseRC0 && *nasInstallation != "" {
-		log.Fatal("NAS installation ID requires provisioning or supervision mode")
+	if !*publishRC0 && *expectedRC0Storage != "" {
+		log.Fatal("RC0 storage approval fingerprint requires state publication mode")
+	}
+	if !*provisionNAS && !*provisionRC0 && !*provisionISCSI && !*publishRC0 && !*superviseRC0 && *nasInstallation != "" {
+		log.Fatal("NAS installation ID requires provisioning, publication or supervision mode")
 	}
 	if *rc0BootService != "" {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -182,6 +187,15 @@ func main() {
 		stop()
 		if err != nil {
 			log.Fatal("RC0 state provisioning refused or requires review")
+		}
+		return
+	}
+	if *publishRC0 {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		err := publishInheritedRC0State(ctx, *nasInstallation, os.Getenv(listenAddressEnv), os.Getenv(publicOriginEnv), *expectedTLS, *expectedRC0Storage)
+		stop()
+		if err != nil {
+			log.Fatal("RC0 state publication refused or requires review")
 		}
 		return
 	}

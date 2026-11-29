@@ -42,6 +42,7 @@ const (
 	origin        = "https://" + address
 	install       = "c71c2ba76bd04d29816335c13c31a380"
 	api           = "/usr/bin/phantowd-api"
+	tlsProof      = "/mnt/.rc0-fixture-tls-confirmation"
 	tlsRole       = root + "/management-tls.pem"
 	identityRole  = root + "/service-identities"
 	sambaRole     = root + "/samba-state"
@@ -566,7 +567,22 @@ func renewCertificate(ctx context.Context, credentials []byte) error {
 		return errors.New("stale TLS replacement was not refused")
 	}
 	fmt.Println("PHANTOWD_RC0_TLS_ROTATION live=refused wrong_fingerprint=refused stale=refused replacement=published")
+	fingerprint, err := fixtureCertificateFingerprint(pair)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(tlsProof, []byte(fingerprint), 0600); err != nil {
+		return err
+	}
 	return serve(ctx, "replacement", credentials, nil)
+}
+
+func fixtureCertificateFingerprint(bundle []byte) (string, error) {
+	public, _ := pem.Decode(bundle)
+	if public == nil || public.Type != "CERTIFICATE" {
+		return "", errors.New("fixture certificate unavailable")
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(public.Bytes)), nil
 }
 
 func command(ctx context.Context, mode, confirmation string, change func(*bootPlan)) (*exec.Cmd, error) {
@@ -603,9 +619,9 @@ func prepareBootPlan(state *os.File, path string, change func(*bootPlan)) (*os.F
 		return nil, err
 	}
 	defer clear(identity)
-	public, _ := pem.Decode(identity)
-	if public == nil {
-		return nil, errors.New("fixture certificate unavailable")
+	fingerprint, err := fixtureCertificateFingerprint(identity)
+	if err != nil {
+		return nil, err
 	}
 	storage, err := os.ReadFile(storageProof)
 	if err != nil {
@@ -614,7 +630,7 @@ func prepareBootPlan(state *os.File, path string, change func(*bootPlan)) (*os.F
 	plan := bootPlan{
 		Format: "phantowd-rc0-boot-v1", Installation: install, Address: address, Origin: origin,
 		StateMountID: st.Mnt_id, StateRootInode: st.Ino, PolicySHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(managementPolicy))),
-		TLSLeafSHA256: fmt.Sprintf("%x", sha256.Sum256(public.Bytes)),
+		TLSLeafSHA256: fingerprint,
 		StorageSHA256: fmt.Sprintf("%x", sha256.Sum256(storage)),
 	}
 	if change != nil {
@@ -855,6 +871,27 @@ func withdrawInitGrant(ctx context.Context) error {
 	return cmd.Run()
 }
 
+func publishProvisionedState(ctx context.Context, parent, confirmation, expectedTLS, expectedStorage string) error {
+	dir, err := os.Open(parent)
+	if err != nil {
+		return err
+	}
+	proofFile, err := os.Open(confirmation)
+	if err != nil {
+		return errors.Join(err, dir.Close())
+	}
+	storage, err := os.Open(storageProof)
+	if err != nil {
+		return errors.Join(err, dir.Close(), proofFile.Close())
+	}
+	cmd := exec.CommandContext(ctx, api, "--publish-rc0-state", "--nas-installation-id", install,
+		"--expected-tls-certificate", expectedTLS, "--expected-rc0-storage", expectedStorage)
+	cmd.Env = []string{"PHANTOWD_LISTEN_ADDR=" + address, "PHANTOWD_PUBLIC_ORIGIN=" + origin}
+	cmd.ExtraFiles = []*os.File{dir, proofFile, storage}
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	return errors.Join(cmd.Run(), dir.Close(), proofFile.Close(), storage.Close())
+}
+
 func proveInitPublication(ctx context.Context) error {
 	const staged = "/run/.phantowd-boot.staging"
 	if err := os.Mkdir(staged, 0700); err != nil {
@@ -893,19 +930,101 @@ func proveInitPublication(ctx context.Context) error {
 	if err := publishInitGrant(ctx, proof, nil); err != nil {
 		return fmt.Errorf("publish the admitted state: %w", err)
 	}
-	if err := publishInitGrant(ctx, proof, nil); !errors.As(err, &exit) || ctx.Err() != nil {
-		return errors.New("publisher accepted a second grant")
+	if err := proveRefusalToWithdrawMountedStorage(ctx); err != nil {
+		return err
 	}
+	if err := withdrawInitGrant(ctx); err != nil {
+		return err
+	}
+	return proveProvisionedStatePublication(ctx)
+}
+
+func proveRefusalToWithdrawMountedStorage(ctx context.Context) error {
+	var exit *exec.ExitError
 	if err := unix.Mount(storageSource, storageTarget, "", unix.MS_BIND, ""); err != nil {
 		return err
 	}
-	refused = withdrawInitGrant(ctx)
+	refused := withdrawInitGrant(ctx)
 	if err := unix.Unmount(storageTarget, 0); err != nil {
 		return err
 	}
 	if !errors.As(refused, &exit) || ctx.Err() != nil {
 		return errors.New("publisher withdrew a storage grant while a service mount remained")
 	}
+	return nil
+}
+
+func proveProvisionedStatePublication(ctx context.Context) error {
+	const parent = "/mnt"
+	const staged = parent + "/.rc0-state.provisioning"
+	const accountStage = root + "/accounts/.accounts.pending"
+	const other = parent + "/alternate"
+	fingerprint, err := os.ReadFile(tlsProof)
+	if err != nil {
+		return err
+	}
+	storage, err := os.ReadFile(storageProof)
+	if err != nil {
+		return err
+	}
+	confirmedStorage := fmt.Sprintf("%x", sha256.Sum256(storage))
+	confirmedTLS := string(fingerprint)
+	refused := func(medium, policyFile, leaf, storageSHA256 string) bool {
+		var exit *exec.ExitError
+		return errors.As(publishProvisionedState(ctx, medium, policyFile, leaf, storageSHA256), &exit) && ctx.Err() == nil
+	}
+	wrong := strings.Repeat("0", 64)
+	if !refused(parent, proof+".wrong", confirmedTLS, confirmedStorage) ||
+		!refused(parent, proof, wrong, confirmedStorage) ||
+		!refused(parent, root+"/nas-policy/nas-services.json", confirmedTLS, confirmedStorage) ||
+		!refused(parent, proof, confirmedTLS, wrong) {
+		return errors.New("provisioned publisher accepted stale policy, self-confirmation, wrong TLS or wrong storage hash")
+	}
+	if err := os.Mkdir(other, 0700); err != nil {
+		return err
+	}
+	if !refused(other, proof, confirmedTLS, confirmedStorage) {
+		return errors.New("provisioned publisher accepted missing state")
+	}
+	if err := os.Symlink(root, other+"/rc0-state"); err != nil {
+		return err
+	}
+	if !refused(other, proof, confirmedTLS, confirmedStorage) {
+		return errors.New("provisioned publisher followed a state symlink")
+	}
+	if err := errors.Join(os.Remove(other+"/rc0-state"), os.Remove(other)); err != nil {
+		return err
+	}
+	if err := os.Mkdir(staged, 0700); err != nil {
+		return err
+	}
+	if !refused(parent, proof, confirmedTLS, confirmedStorage) {
+		return errors.New("provisioned publisher ignored interrupted provisioning")
+	}
+	if err := os.Remove(staged); err != nil {
+		return err
+	}
+	if err := os.WriteFile(accountStage, []byte("interrupted fixture"), 0600); err != nil {
+		return err
+	}
+	if !refused(parent, proof, confirmedTLS, confirmedStorage) {
+		return errors.New("provisioned publisher ignored interrupted administrator state")
+	}
+	if err := os.Remove(accountStage); err != nil {
+		return err
+	}
+	for _, path := range []string{bootDir, "/run/.phantowd-boot.staging"} {
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			return errors.New("refused provisioned state left a boot grant or staging")
+		}
+	}
+	if err := publishProvisionedState(ctx, parent, proof, confirmedTLS, confirmedStorage); err != nil {
+		return fmt.Errorf("publish the provisioned state: %w", err)
+	}
+	if !refused(parent, proof, confirmedTLS, confirmedStorage) {
+		return errors.New("provisioned publisher accepted a second grant")
+	}
+	fmt.Println("PHANTOWD_RC0_STATE_PUBLICATION absent=refused symlink=refused staging=refused credentials_pending=refused stale_policy=refused independent_tls=verified storage_hash=verified grant=published")
 	return nil
 }
 

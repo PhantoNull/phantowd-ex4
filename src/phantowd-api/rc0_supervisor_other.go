@@ -64,3 +64,7 @@ func runRC0SambaStatus() (int, error) {
 func runRC0SambaWorker(context.Context, string, string) error {
 	return errors.New("RC0 Samba enrollment requires Linux")
 }
+
+func publishInheritedRC0State(context.Context, string, string, string, string, string) error {
+	return errors.New("RC0 state publication requires Linux")
+}

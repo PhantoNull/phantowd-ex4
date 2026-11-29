@@ -790,7 +790,11 @@ and recovery do not. **Depends on:** M0 for tests; M7 for physical placement.
   administrator inputs before staging on an already admitted local ext parent.
   It publishes all three management roles together and retains interrupted
   staging for review. The same entry point supplies the original management
-  state in the ARMv5 management, SMB and NFS boot fixtures.
+  state in the ARMv5 management, SMB and NFS boot fixtures. The platform
+  launcher can also publish the init grant directly from the provisioned child
+  of its admitted parent after independently confirming policy, TLS and any
+  registered storage approval. This path checks the initialized administrator
+  state and binds the actual boot-local mount and inode.
   Physical placement, complete state-bundle admission and recovery remain open.
   Missing/mismatched evidence never authorizes replay or service startup. The
   complete state-bundle namespace, admission and durable-review recovery
