@@ -41,18 +41,20 @@ func TestRC0BootTrialRequiresQualifiedBinding(t *testing.T) {
 	valid := `{"format":"phantowd-rc0-boot-v1","installation_id":"c71c2ba76bd04d29816335c13c31a380",` +
 		`"listen_address":"0.0.0.0:8443","origin":"https://nas.example:8443","state_mount_id":6000000001,` +
 		`"state_root_inode":12,"policy_sha256":"` + digest + `","tls_leaf_sha256":"` + digest + `",` +
-		`"network_trial_slot":"lan-1","network_trial_mac":"02:00:00:00:00:01"}`
+		`"network_trial_slot":"lan-1","network_trial_mac":"02:00:00:00:00:01","network_trial_proposal_sha256":"` + digest + `"}`
 	plan, err := decodeRC0BootPlan([]byte(valid))
-	if err != nil || plan.NetworkTrialSlot != "lan-1" || plan.NetworkTrialMAC != "02:00:00:00:00:01" {
+	if err != nil || plan.NetworkTrialSlot != "lan-1" || plan.NetworkTrialMAC != "02:00:00:00:00:01" || plan.NetworkTrialProposalSHA256 != digest {
 		t.Fatalf("valid boot binding was refused: %v", err)
 	}
 	for name, input := range map[string]string{
-		"fixed listener": strings.Replace(valid, "0.0.0.0", "192.0.2.10", 1),
-		"IPv6 wildcard":  strings.Replace(valid, "0.0.0.0", "[::]", 1),
-		"absent slot":    strings.Replace(valid, `"network_trial_slot":"lan-1",`, "", 1),
-		"absent MAC":     strings.Replace(valid, `,"network_trial_mac":"02:00:00:00:00:01"`, "", 1),
-		"device name":    strings.Replace(valid, "lan-1", "eth0", 1),
-		"multicast MAC":  strings.Replace(valid, "02:00:00:00:00:01", "01:00:00:00:00:01", 1),
+		"fixed listener":        strings.Replace(valid, "0.0.0.0", "192.0.2.10", 1),
+		"IPv6 wildcard":         strings.Replace(valid, "0.0.0.0", "[::]", 1),
+		"absent slot":           strings.Replace(valid, `"network_trial_slot":"lan-1",`, "", 1),
+		"absent MAC":            strings.Replace(valid, `,"network_trial_mac":"02:00:00:00:00:01"`, "", 1),
+		"device name":           strings.Replace(valid, "lan-1", "eth0", 1),
+		"multicast MAC":         strings.Replace(valid, "02:00:00:00:00:01", "01:00:00:00:00:01", 1),
+		"proposal without port": strings.Replace(valid, `"network_trial_slot":"lan-1","network_trial_mac":"02:00:00:00:00:01",`, "", 1),
+		"bad proposal digest":   strings.Replace(valid, `"network_trial_proposal_sha256":"`+digest, `"network_trial_proposal_sha256":"`+strings.Repeat("A", 64), 1),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := decodeRC0BootPlan([]byte(input)); err == nil {

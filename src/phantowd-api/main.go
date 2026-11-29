@@ -403,14 +403,14 @@ func main() {
 	}
 	auth := newAuthController(accounts, transport.AllowedOrigin)
 	auth.setupDisabled = !developmentBrowserEnrollment
-	nas, confirmNetwork, closeNAS, err := openNASPolicyHTTP(auth, nasChannel, shareDirectory != "" || serviceDirectory != "", transport.TLSConfig != nil)
+	nas, networkTrial, closeNAS, err := openNASPolicyHTTP(auth, nasChannel, shareDirectory != "" || serviceDirectory != "", transport.TLSConfig != nil)
 	if err != nil {
 		log.Fatal("NAS policy channel configuration is unavailable")
 	}
 	defer closeNAS()
 	if network := os.Getenv(rc0NetworkTrialEnv); network == "" {
-		confirmNetwork = nil
-	} else if network != "1" || confirmNetwork == nil || developmentBrowserEnrollment {
+		networkTrial = nil
+	} else if network != "1" || networkTrial == nil || developmentBrowserEnrollment {
 		log.Fatal("invalid RC0 network confirmation configuration")
 	}
 	readPolicy, closePolicy, err := openSharePolicyReader(shareDirectory)
@@ -431,7 +431,7 @@ func main() {
 		return collectMountInventory(os.DirFS("/proc"), time.Now())
 	}, auth, readPolicy, serviceState, func(ctx context.Context) (storageGPTObservationSummary, error) {
 		return observeGPTPartitionIdentityFromBroker(ctx)
-	}, nas, confirmNetwork), transport)
+	}, nas, networkTrial), transport)
 	shutdownDone := make(chan struct{})
 	go func() {
 		defer close(shutdownDone)

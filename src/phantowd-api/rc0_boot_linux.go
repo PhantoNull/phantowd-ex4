@@ -24,21 +24,22 @@ const (
 var rc0BootKeys = map[string]bool{
 	"format": true, "installation_id": true, "listen_address": true, "origin": true,
 	"state_mount_id": true, "state_root_inode": true, "policy_sha256": true, "tls_leaf_sha256": true,
-	"storage_sha256": true, "network_trial_slot": true, "network_trial_mac": true,
+	"storage_sha256": true, "network_trial_slot": true, "network_trial_mac": true, "network_trial_proposal_sha256": true,
 }
 
 type rc0BootPlan struct {
-	Format           string `json:"format"`
-	Installation     string `json:"installation_id"`
-	Address          string `json:"listen_address"`
-	Origin           string `json:"origin"`
-	StateMountID     uint64 `json:"state_mount_id"`
-	StateRootInode   uint64 `json:"state_root_inode"`
-	PolicySHA256     string `json:"policy_sha256"`
-	TLSLeafSHA256    string `json:"tls_leaf_sha256"`
-	StorageSHA256    string `json:"storage_sha256,omitempty"`
-	NetworkTrialSlot string `json:"network_trial_slot,omitempty"`
-	NetworkTrialMAC  string `json:"network_trial_mac,omitempty"`
+	Format                     string `json:"format"`
+	Installation               string `json:"installation_id"`
+	Address                    string `json:"listen_address"`
+	Origin                     string `json:"origin"`
+	StateMountID               uint64 `json:"state_mount_id"`
+	StateRootInode             uint64 `json:"state_root_inode"`
+	PolicySHA256               string `json:"policy_sha256"`
+	TLSLeafSHA256              string `json:"tls_leaf_sha256"`
+	StorageSHA256              string `json:"storage_sha256,omitempty"`
+	NetworkTrialSlot           string `json:"network_trial_slot,omitempty"`
+	NetworkTrialMAC            string `json:"network_trial_mac,omitempty"`
+	NetworkTrialProposalSHA256 string `json:"network_trial_proposal_sha256,omitempty"`
 }
 
 // The early launcher admits a local state root and independently selects its

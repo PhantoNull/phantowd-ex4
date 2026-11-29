@@ -53,7 +53,7 @@ func newHandlerWithNASPolicy(collect collector, collectStorage storageSnapshotCo
 	return newHandlerWithNetworkTrial(collect, collectStorage, collectArrays, collectMounts, auth, loadPolicy, state, collectGPT, nas, nil)
 }
 
-func newHandlerWithNetworkTrial(collect collector, collectStorage storageSnapshotCollector, collectArrays mdArraySnapshotCollector, collectMounts mountSnapshotCollector, auth *authController, loadPolicy sharePolicyLoader, state *serviceStateBackend, collectGPT storageGPTObservationCollector, nas http.Handler, confirm networkTrialConfirmation) http.Handler {
+func newHandlerWithNetworkTrial(collect collector, collectStorage storageSnapshotCollector, collectArrays mdArraySnapshotCollector, collectMounts mountSnapshotCollector, auth *authController, loadPolicy sharePolicyLoader, state *serviceStateBackend, collectGPT storageGPTObservationCollector, nas http.Handler, networkTrial *networkTrialHTTP) http.Handler {
 	active := make(chan struct{}, 8)
 	preview := newFileServicePreviewHandler(auth)
 	iscsiPreview := newISCSIPreviewHandler(auth)
@@ -61,7 +61,15 @@ func newHandlerWithNetworkTrial(collect collector, collectStorage storageSnapsho
 	serviceState := newServiceStateHandler(auth, state)
 	gptObservation := newStorageGPTObservationHandler(auth, collectGPT)
 	networkObservation := newNetworkObservationHandler(auth, collectNetworkSummary)
-	networkConfirmation := newNetworkTrialConfirmationHandler(auth, confirm)
+	var networkConfirmation, networkOffer http.HandlerFunc
+	if networkTrial != nil {
+		if networkTrial.confirm != nil {
+			networkConfirmation = newNetworkTrialConfirmationHandler(auth, networkTrial.confirm)
+		}
+		if networkTrial.offer != nil && networkTrial.start != nil {
+			networkOffer = newNetworkTrialOfferHandler(auth, networkTrial)
+		}
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
@@ -124,8 +132,12 @@ func newHandlerWithNetworkTrial(collect collector, collectStorage storageSnapsho
 			networkObservation(w, r)
 			return
 		}
-		if confirm != nil && r.URL.Path == networkTrialConfirmationPath {
+		if networkConfirmation != nil && r.URL.Path == networkTrialConfirmationPath {
 			networkConfirmation(w, r)
+			return
+		}
+		if networkOffer != nil && r.URL.Path == networkTrialPath {
+			networkOffer(w, r)
 			return
 		}
 		if r.URL.Path != "/api/v1/system" && r.URL.Path != "/api/v1/storage" && r.URL.Path != "/api/v1/arrays" && r.URL.Path != "/api/v1/mounts" {

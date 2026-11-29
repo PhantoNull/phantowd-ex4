@@ -664,6 +664,106 @@ async function observeNetwork() {
   }
 }
 
+let networkTrial = null;
+let networkTrialController = null;
+const networkTrialPath = "/api/v1/network/trial";
+
+function validNetworkTrial(offer) {
+  const prefix = /^(?:[0-9]{1,3}\.){3}[0-9]{1,3}\/[0-9]{1,2}$/;
+  return offer && typeof offer.slot === "string" && ["lan-1", "lan-2"].includes(offer.slot) &&
+    typeof offer.previous === "string" && prefix.test(offer.previous) &&
+    typeof offer.candidate === "string" && prefix.test(offer.candidate) && offer.previous !== offer.candidate &&
+    typeof offer.candidate_sha256 === "string" && /^[a-f0-9]{64}$/.test(offer.candidate_sha256) &&
+    Number.isInteger(offer.window_seconds) && offer.window_seconds >= 15 && offer.window_seconds <= 300 &&
+    ["available", "pending", "candidate-observed", "confirmed", "restore-previous"].includes(offer.phase);
+}
+
+function showNetworkTrial(offer, message) {
+  networkTrial = offer;
+  const addresses = byId("network-trial-addresses");
+  addresses.hidden = !offer;
+  addresses.textContent = offer ? `${offer.slot} · Original ${offer.previous} · Candidate ${offer.candidate}` : "";
+  byId("network-trial-start").hidden = offer?.phase !== "available";
+  byId("network-trial-confirm").hidden = offer?.phase !== "candidate-observed";
+  const statuses = {
+    available: `Start a ${offer?.window_seconds}-second trial. The original address stays available.`,
+    pending: "Trial setup is incomplete. Check again before continuing.",
+    "candidate-observed": "Use the configured HTTPS management name through the candidate address to confirm. An unconfirmed address expires.",
+    confirmed: "The candidate address was confirmed.",
+    "restore-previous": "The trial ended. The original address remains selected.",
+  };
+  setText("network-trial-message", message ?? statuses[offer?.phase] ?? "");
+}
+
+function clearNetworkTrial() {
+  networkTrialController?.abort();
+  networkTrialController = null;
+  showNetworkTrial(null);
+  byId("network-trial-load").disabled = false;
+}
+
+async function manageNetworkTrial(action) {
+  if (networkTrialController || logoutBusy || passwordBusy || byId("dashboard-content").hidden) return;
+  const reviewed = networkTrial;
+  const mutating = action !== "load";
+  if (action === "start" && reviewed?.phase !== "available" ||
+      action === "confirm" && reviewed?.phase !== "candidate-observed") return;
+  const controller = new AbortController();
+  networkTrialController = controller;
+  const current = () => networkTrialController === controller;
+  const timeout = setTimeout(() => controller.abort(), 10000);
+  showNetworkTrial(null, "Checking the network trial…");
+  byId("network-trial-load").disabled = true;
+  const request = async (path, options = {}) => {
+    const response = await fetch(path, { headers: { Accept: "application/json" },
+      credentials: "same-origin", cache: "no-store", signal: controller.signal, ...options });
+    if (!response.ok) {
+      try { Promise.resolve(response.body?.cancel()).catch(() => {}); } catch { /* retain status */ }
+      const failure = new Error("network trial request refused");
+      failure.status = response.status;
+      throw failure;
+    }
+    return readDiagnosticJSON(response, 2048, controller.signal);
+  };
+  try {
+    let offer;
+    if (!mutating) {
+      offer = await request(networkTrialPath);
+    } else {
+      const session = await request("/api/v1/auth/session");
+      if (!current() || controller.signal.aborted) return;
+      if (typeof session.csrf_token !== "string" || session.csrf_token.length !== 43) throw new Error("session unavailable");
+      const path = action === "confirm" ? `${networkTrialPath}/confirmation` : networkTrialPath;
+      const result = await request(path, { method: "POST",
+        headers: { Accept: "application/json", "Content-Type": "application/json", "X-PhantoWD-CSRF": session.csrf_token },
+        body: JSON.stringify({ candidate_sha256: reviewed.candidate_sha256 }) });
+      offer = action === "confirm" && result?.confirmed === true ? { ...reviewed, phase: "confirmed" } : result;
+      if (offer?.candidate_sha256 !== reviewed.candidate_sha256 ||
+          offer.phase !== (action === "start" ? "candidate-observed" : "confirmed")) throw new Error("unexpected trial result");
+    }
+    if (!current() || controller.signal.aborted) return;
+    if (!validNetworkTrial(offer)) throw new Error("invalid network trial");
+    showNetworkTrial(offer);
+  } catch (failure) {
+    if (!current()) return;
+    if (failure?.status === 401) {
+      clearNetworkTrial();
+      byId("dashboard-content").hidden = true;
+      try { await updateAuthView({ refresh: false, notice: "Session expired. Sign in again to review the network trial." }); }
+      catch { showAuthUnavailable(); }
+    } else {
+      showNetworkTrial(null, mutating ? "Trial outcome unavailable. Check the current trial before trying again." :
+        "An approved address trial is unavailable.");
+    }
+  } finally {
+    clearTimeout(timeout);
+    if (current()) {
+      networkTrialController = null;
+      byId("network-trial-load").disabled = false;
+    }
+  }
+}
+
 let snapshotGeneration = 0;
 let snapshotController = null;
 let supportSnapshot = null;
@@ -720,6 +820,7 @@ function clearSnapshot(message) {
   clearArrayObservation();
   clearMountObservation();
   clearNetworkObservation();
+  clearNetworkTrial();
   byId("refresh").disabled = false;
   byId("refresh").removeAttribute("aria-busy");
   setText("refresh-label", "Refresh snapshot");
@@ -1373,6 +1474,9 @@ byId("nas-backup").addEventListener("click", exportNASPolicyBackup);
 byId("support-download").addEventListener("click", exportSupportSnapshot);
 byId("gpt-observe").addEventListener("click", observeGPTMetadata);
 byId("network-observe").addEventListener("click", observeNetwork);
+byId("network-trial-load").addEventListener("click", () => manageNetworkTrial("load"));
+byId("network-trial-start").addEventListener("click", () => manageNetworkTrial("start"));
+byId("network-trial-confirm").addEventListener("click", () => manageNetworkTrial("confirm"));
 updateAuthView().catch(showAuthUnavailable);
 
 byId("iscsi-load").addEventListener("click", loadISCSIPolicy);

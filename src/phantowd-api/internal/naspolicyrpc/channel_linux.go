@@ -41,6 +41,8 @@ const (
 	policyCommit   byte = 2
 	runtimeStatus  byte = 3
 	networkConfirm byte = 4
+	networkOffer   byte = 5
+	networkStart   byte = 6
 )
 
 const (
@@ -54,9 +56,15 @@ const (
 // A true result records a durable decision even if applying it needs review.
 type NetworkConfirmation func(context.Context, netip.Addr, [32]byte) (bool, error)
 
+type NetworkTrials struct {
+	Confirm NetworkConfirmation
+	Offer   func(context.Context) (networkpolicy.IPv4TrialOffer, error)
+	Start   func(context.Context, netip.Addr, [32]byte) (networkpolicy.IPv4TrialOffer, error)
+}
+
 type channelActions struct {
-	status  func() servicestatus.Snapshot
-	confirm NetworkConfirmation
+	status func() servicestatus.Snapshot
+	trials NetworkTrials
 }
 
 var statuses = [...]error{nil, naspolicystore.ErrBusy, naspolicystore.ErrConflict,
@@ -82,10 +90,15 @@ func NewServerWithStatus(owner *naspolicystore.Owner, apiUID uint32,
 
 func NewServerWithNetworkConfirmation(owner *naspolicystore.Owner, apiUID uint32,
 	status func() servicestatus.Snapshot, confirm NetworkConfirmation) (*Server, error) {
+	return NewServerWithNetworkTrials(owner, apiUID, status, NetworkTrials{Confirm: confirm})
+}
+
+func NewServerWithNetworkTrials(owner *naspolicystore.Owner, apiUID uint32,
+	status func() servicestatus.Snapshot, trials NetworkTrials) (*Server, error) {
 	if owner == nil || os.Getuid() != 0 || os.Geteuid() != 0 || apiUID == 0 || apiUID > 65534 {
 		return nil, naspolicystore.ErrInvalid
 	}
-	s := &Server{owner: owner, uid: apiUID, actions: channelActions{status: status, confirm: confirm}}
+	s := &Server{owner: owner, uid: apiUID, actions: channelActions{status: status, trials: trials}}
 	s.self = s
 	return s, nil
 }
@@ -164,7 +177,23 @@ func dispatch(ctx context.Context, owner *naspolicystore.Owner, actions channelA
 				}
 			}
 		} else if request[1] == networkConfirm && expected == 0 && len(request) == 10+4+32 {
-			return message(0, 0, []byte{confirmNetwork(ctx, actions.confirm, request[10:])})
+			return message(0, 0, []byte{confirmNetwork(ctx, actions.trials.Confirm, request[10:])})
+		} else if request[1] == networkOffer && expected == 0 && len(request) == 10 {
+			if actions.trials.Offer == nil || ctx.Err() != nil {
+				return message(0, 0, []byte{networkUnavailable})
+			}
+			offer, err := actions.trials.Offer(ctx)
+			return networkOfferReply(offer, err)
+		} else if request[1] == networkStart && expected == 0 && len(request) == 10+4+32 {
+			local := netip.AddrFrom4([4]byte(request[10:14]))
+			if !local.IsGlobalUnicast() {
+				return message(0, 0, []byte{networkRefused})
+			}
+			if actions.trials.Start == nil || ctx.Err() != nil {
+				return message(0, 0, []byte{networkUnavailable})
+			}
+			offer, err := actions.trials.Start(ctx, local, [32]byte(request[14:]))
+			return networkOfferReply(offer, err)
 		}
 	}
 	if err == nil {
@@ -178,6 +207,20 @@ func dispatch(ctx context.Context, owner *naspolicystore.Owner, actions channelA
 		}
 	}
 	return message(code, 0, nil)
+}
+
+func networkOfferReply(offer networkpolicy.IPv4TrialOffer, err error) []byte {
+	if errors.Is(err, networkpolicy.ErrTrial) {
+		return message(0, 0, []byte{networkRefused})
+	}
+	if err != nil || !offer.Valid() {
+		return message(0, 0, []byte{networkUnavailable})
+	}
+	payload, err := json.Marshal(offer)
+	if err != nil {
+		return message(0, 0, []byte{networkUnavailable})
+	}
+	return message(0, 0, append([]byte{networkApplied}, payload...))
 }
 
 func confirmNetwork(ctx context.Context, confirm NetworkConfirmation, payload []byte) byte {

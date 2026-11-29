@@ -261,6 +261,7 @@ async function createHarness(respond, timing = {}) {
     "gpt-observe", "gpt-observation-status",
     "runtime-status-load", "runtime-status-message", "runtime-status-services",
     "network-observe", "network-observation-message", "network-observation-counts",
+    ...["load", "start", "confirm", "message", "addresses"].map((name) => `network-trial-${name}`),
     "support-panel", "support-help", "support-download", "support-status",
     ...["load", "status", "result", "summary", "shares"].map((id) => `saved-${id}`),
     ...["load", "prepare", "save", "status", "current", "summary", "document", "review", "change", "samba", "nfs", "editor", "target", "member", "action", "edit-preview", "diff", "diff-summary", "overlaps", "overlap-summary", "backup-controls", "backup-download", "restore-file", "restore-preview"].map((id) => `service-${id}`),
@@ -406,6 +407,42 @@ async function testManualNetworkObservation() {
 }
 
 await testManualNetworkObservation();
+
+async function testReviewedNetworkTrial() {
+  const path = "/api/v1/network/trial";
+  const csrf = "t".repeat(43);
+  const offer = { slot: "lan-1", previous: "192.0.2.10/24", candidate: "192.0.2.11/24",
+    candidate_sha256: "a".repeat(64), window_seconds: 60, phase: "available" };
+  const h = await createHarness(async (url, options) => {
+    if (url === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
+    if (url === "/api/v1/auth/session") return jsonResponse({ csrf_token: csrf });
+    if (url === path && options.method === "POST") return jsonResponse({ ...offer, phase: "candidate-observed" });
+    if (url === path) return jsonResponse(offer);
+    if (url === `${path}/confirmation`) return jsonResponse({ confirmed: true });
+    return snapshotResponse(url);
+  });
+  const count = () => h.requests.filter(({ path: url }) => url.startsWith(path)).length;
+  assert.equal(count(), 0);
+  await h.elements["network-trial-start"].listeners.get("click")();
+  assert.equal(count(), 0, "a trial requires an explicit proposal review");
+  await h.elements["network-trial-load"].listeners.get("click")();
+  assert.match(h.elements["network-trial-addresses"].textContent, /192\.0\.2\.11\/24/);
+  assert.equal(h.elements["network-trial-start"].hidden, false);
+  await h.elements["network-trial-start"].listeners.get("click")();
+  assert.equal(count(), 2);
+  assert.equal(h.elements["network-trial-confirm"].hidden, false);
+  const stage = h.requests.find(({ path: url, options }) => url === path && options.method === "POST");
+  assert.equal(stage.options.headers["X-PhantoWD-CSRF"], csrf);
+  assert.deepEqual(JSON.parse(stage.options.body), { candidate_sha256: offer.candidate_sha256 });
+  await h.elements["network-trial-confirm"].listeners.get("click")();
+  assert.match(h.elements["network-trial-message"].textContent, /confirmed/);
+  h.context.clearSnapshot("Session ended");
+  assert.equal(h.elements["network-trial-addresses"].hidden, true);
+  assert.equal(h.elements["network-trial-start"].hidden, true);
+  assert.equal(h.elements["network-trial-confirm"].hidden, true);
+}
+
+await testReviewedNetworkTrial();
 
 async function testAuthFocusMovesOnlyWhenItsControlIsHidden() {
   for (const setup of [false, true]) {

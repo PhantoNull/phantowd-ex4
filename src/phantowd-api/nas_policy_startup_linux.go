@@ -23,7 +23,7 @@ import (
 // Trusted startup configuration only. Parents must be root-managed. The held
 // stream, not a later pathname lookup, is the authority: no reconnect/fallback.
 // This never creates a socket, opens state or admits an Owner at product boot.
-func openNASPolicyHTTP(auth *authController, path string, legacy, tls bool) (http.Handler, networkTrialConfirmation, func() error, error) {
+func openNASPolicyHTTP(auth *authController, path string, legacy, tls bool) (http.Handler, *networkTrialHTTP, func() error, error) {
 	if path == "" {
 		return nil, nil, func() error { return nil }, nil
 	}
@@ -84,7 +84,9 @@ func openNASPolicyHTTP(auth *authController, path string, legacy, tls bool) (htt
 		return closeErr
 	}
 	keep = true
-	return newNASStateHandler(auth, client), client.ConfirmIPv4Trial, close, nil
+	return newNASStateHandler(auth, client), &networkTrialHTTP{
+		confirm: client.ConfirmIPv4Trial, offer: client.IPv4TrialOffer, start: client.StartIPv4Trial,
+	}, close, nil
 }
 
 func nasPolicyStartupAllowed(path string, legacy, tls bool, uid, euid, gid int) bool {

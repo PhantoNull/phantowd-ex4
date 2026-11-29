@@ -135,8 +135,12 @@ With that owner admitted, the supervisor accepts the confirmation over the
 same private stream as policy and service status. The management process
 keeps its existing unprivileged identity. It sends the observed local IPv4
 address and exact digest. The supervisor retains the port binding and the
-journal for the lifetime of the stream. An authenticated confirmation may
-refer only to an already staged trial.
+journal for the lifetime of the stream. The panel can review and start a
+proposal whose bytes are pinned by the trusted boot grant. It sends the
+reviewed digest. The owner checks the original destination and requires a
+pristine journal before adding the leased alias. The panel can inspect the
+outcome after a transport interruption. The kernel lease supplies the
+automatic fallback, and confirmed selection remains durable.
 
 From the checkout, compile the Linux network-policy test binary and ordinary
 management binary with the pinned Go SDK. Pass their paths in that order to

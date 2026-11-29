@@ -2761,8 +2761,10 @@ board network observations limited.
   from another boot. The unprivileged management process forwards confirmation
   through its retained Unix channel to the original supervisor. That action
   keeps policy and service status usable after an ordinary network refusal.
-  Factory port identity, LAN address allocation, initiating a trial from
-  the panel and physical testing remain open.
+  The panel can review and start the exact alias proposal pinned by the
+  launcher. The supervisor accepts the reviewed digest only through the
+  original address and creates a finite lease. Factory port identity, LAN
+  address allocation, broader changes and physical testing remain open.
 - **M6.3 — Port modes.** Validate independent interfaces before choosing failover
   or bonding modes. Document loop risks and switch requirements. Two sockets on
   the rear do not imply bridged, bonded or simultaneously qualified operation.

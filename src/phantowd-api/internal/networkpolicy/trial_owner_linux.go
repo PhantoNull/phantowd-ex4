@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"reflect"
 	"runtime"
 	"time"
 
@@ -25,6 +26,57 @@ type IPv4TrialPort struct {
 }
 
 const maxIPv4TrialLease = 5 * time.Minute
+
+// ProposalStatus observes the approved candidate without changing the journal
+// or renewing its kernel lifetime. A spent journal cannot start again.
+func (j *TrialJournal) ProposalStatus(p IPv4TrialProposal) (IPv4TrialOffer, error) {
+	offer := p.Offer()
+	if !offer.Valid() {
+		return IPv4TrialOffer{}, ErrTrial
+	}
+	trial, err := j.Load()
+	if errors.Is(err, revisionstore.ErrNotInitialized) {
+		return offer, nil
+	}
+	if err != nil {
+		return IPv4TrialOffer{}, err
+	}
+	if !reflect.DeepEqual(trial.doc.Previous, p.previous) || !reflect.DeepEqual(trial.doc.Candidate, p.candidate) {
+		return IPv4TrialOffer{}, ErrTrial
+	}
+	if trial.Phase() == TrialPending || trial.Phase() == TrialApplied {
+		now, err := ReadTrialClock()
+		if err != nil {
+			return IPv4TrialOffer{}, err
+		}
+		trial, err = trial.CheckRecovery(now)
+		if err != nil {
+			return IPv4TrialOffer{}, err
+		}
+	}
+	offer.Phase = trial.Phase()
+	return offer, nil
+}
+
+func (j *TrialJournal) StartProposal(p IPv4TrialProposal, port IPv4TrialPort, local netip.Addr, digest [32]byte) (IPv4TrialOffer, error) {
+	offer := p.Offer()
+	if !offer.Valid() || port.Slot != offer.Slot || local != offer.Previous.Addr() || digest != p.digest {
+		return IPv4TrialOffer{}, ErrTrial
+	}
+	status, err := j.ProposalStatus(p)
+	if err != nil {
+		return IPv4TrialOffer{}, err
+	}
+	if status.Phase != TrialAvailable {
+		return IPv4TrialOffer{}, ErrTrial
+	}
+	trial, err := j.StageIPv4Alias(p.previous, p.candidate, port, time.Duration(offer.WindowSeconds)*time.Second)
+	if err != nil {
+		return IPv4TrialOffer{}, err
+	}
+	offer.Phase = trial.Phase()
+	return offer, nil
+}
 
 // StageIPv4Alias durably records an additive trial before installing a
 // secondary address with a finite kernel lifetime. Only call this from the

@@ -10,7 +10,7 @@ import (
 	"net/http"
 )
 
-func openNASPolicyHTTP(_ *authController, path string, _, _ bool) (http.Handler, networkTrialConfirmation, func() error, error) {
+func openNASPolicyHTTP(_ *authController, path string, _, _ bool) (http.Handler, *networkTrialHTTP, func() error, error) {
 	if path == "" {
 		return nil, nil, func() error { return nil }, nil
 	}

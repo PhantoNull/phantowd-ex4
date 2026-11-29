@@ -164,18 +164,21 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 		return err
 	}
 	networkOwner, networkErr := openRC0IPv4Trial(stateRoot, plan)
-	var networkConfirm naspolicyrpc.NetworkConfirmation
+	var trials naspolicyrpc.NetworkTrials
 	if networkOwner != nil {
 		defer func() { result = errors.Join(result, networkOwner.journal.Close()) }()
 		networkErr = networkOwner.journal.RecoverIPv4Alias(networkOwner.port)
 		if networkErr == nil {
-			networkConfirm = networkOwner.confirm
+			trials.Confirm = networkOwner.confirm
+			if plan.NetworkTrialProposalSHA256 != "" {
+				trials.Offer, trials.Start = networkOwner.offer, networkOwner.start
+			}
 		}
 	}
 	if networkErr != nil {
 		log.Print("RC0 IPv4 trial recovery requires review. Management listener startup continues.")
 	}
-	server, err := naspolicyrpc.NewServerWithNetworkConfirmation(owner, uid, serviceView, networkConfirm)
+	server, err := naspolicyrpc.NewServerWithNetworkTrials(owner, uid, serviceView, trials)
 	if err != nil {
 		return err
 	}
@@ -185,7 +188,7 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 		"PHANTOWD_STATE_FD=3", tlsIdentityFDEnv + "=4",
 		listenAddressEnv + "=" + plan.Address, publicOriginEnv + "=" + plan.Origin,
 		"PHANTOWD_NAS_POLICY_SOCKET=" + rc0PolicyChannel}
-	if networkConfirm != nil {
+	if trials.Confirm != nil {
 		cmd.Env = append(cmd.Env, rc0NetworkTrialEnv+"=1")
 	}
 	if started != nil {

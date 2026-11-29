@@ -92,12 +92,8 @@ func (c *Client) ConfirmIPv4Trial(ctx context.Context, local netip.Addr, digest 
 	if !local.Is4() || !local.IsGlobalUnicast() {
 		return false, networkpolicy.ErrTrial
 	}
-	address := local.As4()
-	var payload [4 + 32]byte
-	copy(payload[:4], address[:])
-	copy(payload[4:], digest[:])
 	var outcome byte
-	err := c.call(ctx, networkConfirm, 0, payload[:], func(revision uint64, result []byte) bool {
+	err := c.call(ctx, networkConfirm, 0, networkTrialEvidence(local, digest), func(revision uint64, result []byte) bool {
 		if revision != 0 || len(result) != 1 || result[0] < networkApplied || result[0] > networkUnavailable {
 			return false
 		}
@@ -116,6 +112,52 @@ func (c *Client) ConfirmIPv4Trial(ctx context.Context, local netip.Addr, digest 
 		return false, networkpolicy.ErrTrial
 	default:
 		return false, naspolicystore.ErrBusy
+	}
+}
+
+func (c *Client) IPv4TrialOffer(ctx context.Context) (networkpolicy.IPv4TrialOffer, error) {
+	return c.networkTrialOffer(ctx, networkOffer, nil)
+}
+
+func (c *Client) StartIPv4Trial(ctx context.Context, local netip.Addr, digest [32]byte) (networkpolicy.IPv4TrialOffer, error) {
+	if !local.Is4() || !local.IsGlobalUnicast() {
+		return networkpolicy.IPv4TrialOffer{}, networkpolicy.ErrTrial
+	}
+	return c.networkTrialOffer(ctx, networkStart, networkTrialEvidence(local, digest))
+}
+
+func networkTrialEvidence(local netip.Addr, digest [32]byte) []byte {
+	address := local.As4()
+	return append(address[:], digest[:]...)
+}
+
+func (c *Client) networkTrialOffer(ctx context.Context, action byte, evidence []byte) (networkpolicy.IPv4TrialOffer, error) {
+	var offer networkpolicy.IPv4TrialOffer
+	var outcome byte
+	err := c.call(ctx, action, 0, evidence, func(revision uint64, reply []byte) bool {
+		if revision != 0 || len(reply) == 0 {
+			return false
+		}
+		outcome = reply[0]
+		switch outcome {
+		case networkApplied:
+			return json.Unmarshal(reply[1:], &offer) == nil && offer.Valid()
+		case networkRefused, networkUnavailable:
+			return len(reply) == 1
+		default:
+			return false
+		}
+	})
+	if err != nil {
+		return networkpolicy.IPv4TrialOffer{}, err
+	}
+	switch outcome {
+	case networkApplied:
+		return offer, nil
+	case networkRefused:
+		return networkpolicy.IPv4TrialOffer{}, networkpolicy.ErrTrial
+	default:
+		return networkpolicy.IPv4TrialOffer{}, naspolicystore.ErrBusy
 	}
 }
 

@@ -900,8 +900,20 @@ and refuses non-Versatile PB machines. See the
   existing private channel to the supervisor. The child obtains the
   destination from the accepted TLS connection and forwards the policy
   digest. The supervisor retains the journal and applies the decision.
-  Enrolling the physical port and initiating a trial from the panel remain
-  separate work.
+  A launcher can also include `network_trial_proposal_sha256`, the lowercase
+  SHA-256 of a root-owned mode-0400 or mode-0600
+  `network-ipv4-proposal.json` file in the admitted state root. This grant
+  contains `format` set to `phantowd-ipv4-trial-proposal-v1`, complete
+  `previous` and `candidate` network policies, and `window_seconds` from
+  15 through 300. The candidate must be the next revision and add one IPv4
+  address on the original subnet. It keeps the original address and all
+  other settings. The launcher retains independent LAN allocation authority.
+  An administrator can review the offer with `GET /api/v1/network/trial` and
+  start it using the IPv4 address trial panel. The start request requires
+  the digest, an authenticated HTTPS session and a CSRF token, and must reach
+  the original address. Confirm through the same trusted HTTPS management
+  name on a connection to the candidate address. The dedicated journal
+  records one trial for each admitted proposal.
 - The RC0 BusyBox init hook `/etc/init.d/S51phantowd-management` starts and
   stops the same supervisor. Before starting, a trusted platform launcher
   stages `/run/phantowd-boot` as a root-owned mode-0700 directory. Its fixed

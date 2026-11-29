@@ -77,6 +77,22 @@ func TestIPv4TrialConfirmationHTTPS(t *testing.T) {
 				{Slot: "lan-2", IPv4: disabled, IPv6: disabled},
 			}, Routes: []networkpolicy.Route{}, DNS: networkpolicy.DNS{Mode: "manual", Servers: []string{"192.0.2.53"}, SearchDomains: []string{}}}
 	}
+	const window = 15 * time.Second
+	proposalJSON, err := json.Marshal(map[string]any{
+		"format": "phantowd-ipv4-trial-proposal-v1", "window_seconds": int(window / time.Second),
+		"previous": policy(1, oldIP+"/24"), "candidate": policy(2, oldIP+"/24", newIP+"/24"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now, err := networkpolicy.ReadTrialClock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	proposal, err := networkpolicy.DecodeIPv4TrialProposal(bytes.NewReader(proposalJSON), now)
+	if err != nil {
+		t.Fatal(err)
+	}
 	auth, accounts := newEmptyTestAuth(t)
 	if err := accounts.setup(t.Context(), "nas-admin", testAdminPassword); err != nil {
 		t.Fatal(err)
@@ -87,11 +103,16 @@ func TestIPv4TrialConfirmationHTTPS(t *testing.T) {
 	}
 	port := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
 	auth.allowedOrigin = "https://example.com:" + port
-	server := httptest.NewUnstartedServer(newHandlerWithNetworkTrial(nil, nil, nil, nil, auth, nil, nil, nil, nil,
-		func(_ context.Context, local netip.Addr, digest [32]byte) (bool, error) {
+	server := httptest.NewUnstartedServer(newHandlerWithNetworkTrial(nil, nil, nil, nil, auth, nil, nil, nil, nil, &networkTrialHTTP{
+		offer: func(context.Context) (networkpolicy.IPv4TrialOffer, error) { return journal.ProposalStatus(proposal) },
+		start: func(_ context.Context, local netip.Addr, digest [32]byte) (networkpolicy.IPv4TrialOffer, error) {
+			return journal.StartProposal(proposal, binding, local, digest)
+		},
+		confirm: func(_ context.Context, local netip.Addr, digest [32]byte) (bool, error) {
 			record, err := journal.ConfirmIPv4Alias(binding, local, digest)
 			return record.Phase() == networkpolicy.TrialConfirmed, err
-		}))
+		},
+	}))
 	server.Listener.Close()
 	server.Listener = listener
 	server.StartTLS()
@@ -108,6 +129,7 @@ func TestIPv4TrialConfirmationHTTPS(t *testing.T) {
 	oldClient, newClient := clientAt(oldIP), clientAt(newIP)
 	var cookie *http.Cookie
 	type response struct {
+		networkpolicy.IPv4TrialOffer
 		CSRF      string `json:"csrf_token"`
 		Error     string `json:"error"`
 		Confirmed bool   `json:"confirmed"`
@@ -150,17 +172,7 @@ func TestIPv4TrialConfirmationHTTPS(t *testing.T) {
 		return data
 	}
 
-	const window = 5 * time.Second
-	applied, err := journal.StageIPv4Alias(policy(1, oldIP+"/24"), policy(2, oldIP+"/24", newIP+"/24"), binding, window)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, digest, err := applied.Candidate()
-	if err != nil {
-		t.Fatal(err)
-	}
-	body := `{"candidate_sha256":"` + hex.EncodeToString(digest[:]) + `"}`
-	request(newClient, http.MethodPost, networkTrialConfirmationPath, auth.allowedOrigin, body, "", http.StatusUnauthorized)
+	request(oldClient, http.MethodGet, networkTrialPath, auth.allowedOrigin, "", "", http.StatusUnauthorized)
 	login, err := json.Marshal(loginRequest{Username: "nas-admin", Password: testAdminPassword})
 	if err != nil {
 		t.Fatal(err)
@@ -170,12 +182,25 @@ func TestIPv4TrialConfirmationHTTPS(t *testing.T) {
 	if csrf == "" {
 		t.Fatal("management session did not issue a CSRF token")
 	}
-	request(newClient, http.MethodPost, networkTrialConfirmationPath, auth.allowedOrigin, body, "", http.StatusForbidden)
-	request(newClient, http.MethodPost, networkTrialConfirmationPath, "https://other.example.com", body, csrf, http.StatusForbidden)
-	request(oldClient, http.MethodPost, networkTrialConfirmationPath, auth.allowedOrigin, body, csrf, http.StatusConflict)
+	offer := request(oldClient, http.MethodGet, networkTrialPath, auth.allowedOrigin, "", "", http.StatusOK).IPv4TrialOffer
+	if offer != proposal.Offer() || offer.Phase != networkpolicy.TrialAvailable {
+		t.Fatal("administrator did not receive the exact approved offer")
+	}
+	digest, _ := networkpolicy.ParseTrialDigest(offer.CandidateSHA256)
+	body := `{"candidate_sha256":"` + offer.CandidateSHA256 + `"}`
 	wrong := digest
 	wrong[0] ^= 0xff
 	wrongBody := `{"candidate_sha256":"` + hex.EncodeToString(wrong[:]) + `"}`
+	request(oldClient, http.MethodPost, networkTrialPath, auth.allowedOrigin, body, "", http.StatusForbidden)
+	request(oldClient, http.MethodPost, networkTrialPath, auth.allowedOrigin, wrongBody, csrf, http.StatusConflict)
+	started := request(oldClient, http.MethodPost, networkTrialPath, auth.allowedOrigin, body, csrf, http.StatusAccepted).IPv4TrialOffer
+	if started.Phase != networkpolicy.TrialApplied || started.CandidateSHA256 != offer.CandidateSHA256 {
+		t.Fatal("approved HTTPS request did not start the exact offer")
+	}
+	request(oldClient, http.MethodPost, networkTrialPath, auth.allowedOrigin, body, csrf, http.StatusConflict)
+	request(newClient, http.MethodPost, networkTrialConfirmationPath, auth.allowedOrigin, body, "", http.StatusForbidden)
+	request(newClient, http.MethodPost, networkTrialConfirmationPath, "https://other.example.com", body, csrf, http.StatusForbidden)
+	request(oldClient, http.MethodPost, networkTrialConfirmationPath, auth.allowedOrigin, body, csrf, http.StatusConflict)
 	request(newClient, http.MethodPost, networkTrialConfirmationPath, auth.allowedOrigin, wrongBody, csrf, http.StatusConflict)
 	if stored, err := journal.Load(); err != nil || stored.Phase() != networkpolicy.TrialApplied {
 		t.Fatal("rejected requests advanced the journal", err)

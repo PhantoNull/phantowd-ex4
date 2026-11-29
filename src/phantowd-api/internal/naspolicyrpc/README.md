@@ -18,9 +18,13 @@ checks the journal, address and port binding. The reply distinguishes an
 applied confirmation, a refusal, a durable confirmation that requires
 reconciliation and an unavailable owner. An ordinary trial refusal leaves
 the retained stream usable for policy and service status.
+The optional proposal action reads the approved address pair, digest, window
+and trial phase. The start action uses the same fixed address-and-digest
+request as confirmation. The supervisor checks its independent proposal and
+starts the kernel lease only for a matching request through the old address.
 Fixed ARM children test authenticated loopback HTTPS busy/CAS/readback through
 the retained client and original root Owner, with independent parent verification.
 The handler captures snapshot/commit authority once and never opens or closes it.
-The API has an explicit Linux lookup/router opt-in. Network trial creation
-from the panel and physical network qualification remain open.
+The API has an explicit Linux lookup/router opt-in. Physical network
+qualification remains open.
 [API contract](../../README.md)

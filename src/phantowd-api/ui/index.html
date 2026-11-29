@@ -142,6 +142,15 @@
         <ul id="network-observation-counts" hidden></ul>
       </details>
 
+      <details class="card policy-panel" id="network-trial-panel">
+        <summary>IPv4 address trial</summary>
+        <button class="refresh-button" id="network-trial-load" type="button">Check approved trial</button>
+        <p id="network-trial-addresses" hidden></p>
+        <button class="refresh-button" id="network-trial-start" type="button" hidden>Start address trial</button>
+        <button class="refresh-button" id="network-trial-confirm" type="button" hidden>Confirm address</button>
+        <p class="snapshot-status" id="network-trial-message" role="status" aria-live="polite"></p>
+      </details>
+
       <div class="section-heading storage-heading">
         <div>
           <p class="eyebrow">KERNEL PROCFS + SYSFS</p>
