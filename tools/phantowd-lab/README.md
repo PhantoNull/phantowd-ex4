@@ -28,7 +28,7 @@ boundary, not a qualified controller driver or permission to transmit commands.
 phantowd-lab build-release-manifest --artifacts DIR --public-key FILE --release-version VERSION --channel stable|beta|nightly --model ID --revision ID --source-commit SHA --buildroot-version VERSION --kernel-version VERSION --minimum-installer VERSION --artifact NAME:ROLE [--revision ID ...] [--artifact NAME:ROLE ...]
 phantowd-lab inspect-github-release --tag VERSION --public-key FILE --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]
 phantowd-lab inspect-release --manifest FILE --signature FILE --public-key FILE --artifacts DIR --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]
-phantowd-lab plan-install --manifest FILE --signature FILE --public-key FILE --artifacts DIR --model ID --revision ID --channel stable|beta|nightly --installer-version VERSION [--current-version VERSION]
+phantowd-lab plan-install --manifest FILE --signature FILE --public-key FILE --artifacts DIR --model ID --revision ID --channel stable|beta|nightly --installer-version VERSION [--current-version VERSION] [--verify-staging] [--fallback-bundle DIR --expected-fallback-manifest SHA256]
 phantowd-lab inspect-update FILE
 phantowd-lab inspect-mtd3 FILE
 phantowd-lab inspect-rescue FILE
@@ -300,6 +300,24 @@ A true value still produces the verify-only G8 refusal and an empty
 `verification-failed` with an empty logical payload list. Physical
 placement, retention across restart and install-time verification remain
 separate qualification requirements.
+
+For an upgrade rehearsal, add `--fallback-bundle DIR` and
+`--expected-fallback-manifest SHA256` with both `--current-version` and
+`--verify-staging`. The fallback directory contains `manifest.json`,
+`manifest.sig` and its signed payload files. Use the exact manifest digest
+recorded when the fallback was independently approved. Both manifests must
+authenticate under the supplied key, target the requested model, hardware
+revision and channel, and support the supplied installer version. The signed
+fallback version must exactly match the supplied current version. The candidate
+must be strictly newer.
+
+The command checks both manifests before accessing payloads, stages and
+checks the fallback first, then stages and checks the candidate. The
+`fallback.verification` report identifies the checked fallback. A failed
+fallback prevents candidate payload access. Successful pair staging still
+exits 3 with unassigned destinations and no write operations. The rehearsal
+does not establish which image is installed or whether it can boot as a
+physical rollback.
 
 The signed JSON object uses these fields:
 

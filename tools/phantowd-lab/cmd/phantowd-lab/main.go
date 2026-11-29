@@ -396,15 +396,17 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 	currentVersion := flags.String("current-version", "", "installed vMAJOR.MINOR.PATCH for optional monotonic-upgrade assessment")
 	requireUpgrade := new(bool)
 	rehearseStaging := new(bool)
+	var fallback fallbackFlags
 	if !planMode {
 		requireUpgrade = flags.Bool("require-upgrade", false, "refuse equal/older signed releases before payload I/O; requires --current-version")
 	} else {
 		rehearseStaging = flags.Bool("verify-staging", false, "rehearse verification of a disposable host copy of signed payloads")
+		fallback.bind(flags)
 	}
 	installerVersion := flags.String("installer-version", "", "caller-supplied installer version for optional signed-minimum preflight")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *manifestPath == "" || *signaturePath == "" || *publicKeyPath == "" || *artifactDir == "" || *modelID == "" || *revision == "" || *channel == "" {
 		if planMode {
-			return 1, errors.New("usage: phantowd-lab plan-install --manifest FILE --signature FILE --public-key FILE [--expected-key-id SHA256_ID] [--expected-source-commit COMMIT] --artifacts DIR --model ID --revision ID --channel stable|beta|nightly --installer-version VERSION [--current-version VERSION] [--verify-staging]")
+			return 1, errors.New("usage: phantowd-lab plan-install --manifest FILE --signature FILE --public-key FILE [--expected-key-id SHA256_ID] [--expected-source-commit COMMIT] --artifacts DIR --model ID --revision ID --channel stable|beta|nightly --installer-version VERSION [--current-version VERSION] [--verify-staging] [--fallback-bundle DIR --expected-fallback-manifest SHA256]")
 		}
 		return 1, errors.New("usage: phantowd-lab inspect-release --manifest FILE --signature FILE --public-key FILE [--expected-key-id SHA256_ID] [--expected-source-commit COMMIT] --artifacts DIR --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]")
 	}
@@ -421,6 +423,9 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 			if _, err := releaseverify.CompareVersions(*currentVersion, *currentVersion); err != nil {
 				return 1, errors.New("--current-version must use strict v-prefixed SemVer syntax")
 			}
+		}
+		if err := fallback.validate(*currentVersion, *rehearseStaging); err != nil {
+			return 1, err
 		}
 	}
 	publicKey, err := readTrustedReleaseKey(*publicKeyPath, *expectedKeyID)
@@ -445,8 +450,8 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 	}
 	if planMode {
 		prerequisites.UpgradeFrom = *currentVersion
-		plan, err := releaseverify.PreviewInstallationWithPrerequisites(manifest, signature, publicKey,
-			*artifactDir, *modelID, *revision, *channel, prerequisites, *rehearseStaging)
+		plan, err := fallback.preview(manifest, signature, publicKey, *artifactDir, *modelID, *revision, *channel,
+			prerequisites, *rehearseStaging)
 		if err != nil {
 			return 1, err
 		}

@@ -3878,6 +3878,12 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   removed before returning the preview. Test multi-payload success,
   corrupted and truncated inputs, and unavailable scratch before and
   after admission. Retained device staging and installation remain G8 work.
+  The host upgrade rehearsal can also require a separately selected signed
+  fallback. It checks the exact previously recorded fallback manifest digest,
+  version, target and installer minimum before reading either payload set.
+  It checks the fallback's staged copy first and reaches the newer candidate
+  only after that succeeds. See the
+  [paired host rehearsal](board/wd/ex4/HOST-REHEARSAL.md#rehearse-a-candidate-and-its-signed-fallback-together).
 - **M10.3 — Target transaction.** Explicit preflight, staged, verified, installing,
   boot-pending, health-confirmed and recovery states. Journal durable boundaries;
   check space/power prerequisites. An ambiguous state must not restart installation

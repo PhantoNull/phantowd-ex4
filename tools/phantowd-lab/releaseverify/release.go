@@ -418,50 +418,51 @@ func InspectWithPrerequisites(manifestReader, signatureReader io.Reader, publicK
 }
 
 func inspectWithPrerequisites(manifestReader, signatureReader io.Reader, publicKey ed25519.PublicKey, artifactDirectory, modelID, hardwareRevision, channel string, prerequisites InspectionPrerequisites, stage bool) (Report, error) {
+	verified, report, err := inspectMetadataWithPrerequisites(manifestReader, signatureReader, publicKey,
+		modelID, hardwareRevision, channel, prerequisites)
+	if err != nil || verified == nil {
+		return report, err
+	}
+	if stage {
+		return verified.verifyTemporaryStage(artifactDirectory), nil
+	}
+	return verified.VerifyArtifacts(artifactDirectory), nil
+}
+
+func inspectMetadataWithPrerequisites(manifestReader, signatureReader io.Reader, publicKey ed25519.PublicKey, modelID, hardwareRevision, channel string, prerequisites InspectionPrerequisites) (*VerifiedManifest, Report, error) {
 	installerVersion := prerequisites.InstallerVersion
 	upgradeFrom := prerequisites.UpgradeFrom
 	if upgradeFrom != "" {
 		if _, err := CompareVersions(upgradeFrom, upgradeFrom); err != nil {
-			return Report{}, errors.New("current version must use strict v-prefixed SemVer syntax")
+			return nil, Report{}, errors.New("current version must use strict v-prefixed SemVer syntax")
 		}
 	}
 	if installerVersion != "" {
 		if _, err := CompareVersions(installerVersion, installerVersion); err != nil {
-			return Report{}, errors.New("installer version must use strict v-prefixed SemVer syntax")
+			return nil, Report{}, errors.New("installer version must use strict v-prefixed SemVer syntax")
 		}
 	}
 	verified, report, err := InspectManifestForSource(manifestReader, signatureReader, publicKey,
 		modelID, hardwareRevision, channel, prerequisites.ExpectedSourceCommit)
 	if err != nil || verified == nil {
-		return report, err
+		return nil, report, err
 	}
-	var policy *InstallerPolicy
 	if installerVersion != "" {
 		assessment := verified.AssessInstallerVersion(installerVersion)
-		policy = &assessment
+		report.InstallerPolicy = &assessment
 		if !assessment.Compatible {
-			report.InstallerPolicy = policy
-			return report, nil
+			return nil, report, nil
 		}
 	}
-	var upgrade *UpgradePrerequisite
 	if upgradeFrom != "" {
 		assessment := verified.AssessUpgradePrerequisite(upgradeFrom)
-		upgrade = &assessment
-		report.UpgradePrerequisite = upgrade
+		report.UpgradePrerequisite = &assessment
 		if !assessment.StrictlyNewer {
-			report.InstallerPolicy = policy
-			return report, nil
+			return nil, report, nil
 		}
 	}
-	if stage {
-		report = verified.verifyTemporaryStage(artifactDirectory)
-	} else {
-		report = verified.VerifyArtifacts(artifactDirectory)
-	}
-	report.InstallerPolicy = policy
-	report.UpgradePrerequisite = upgrade
-	return report, nil
+	verified.report = report
+	return verified, report, nil
 }
 
 // AssessUpgradeVersion adds an optional anti-rollback comparison to a report.

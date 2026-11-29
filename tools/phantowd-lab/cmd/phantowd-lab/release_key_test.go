@@ -25,6 +25,15 @@ type signedResearchFixture struct {
 
 func makeSignedResearchFixture(t *testing.T, version string) signedResearchFixture {
 	t.Helper()
+	_, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return makeSignedResearchFixtureWithKey(t, version, private)
+}
+
+func makeSignedResearchFixtureWithKey(t *testing.T, version string, private ed25519.PrivateKey) signedResearchFixture {
+	t.Helper()
 	dir := t.TempDir()
 	write := func(name string, data []byte) {
 		t.Helper()
@@ -32,10 +41,7 @@ func makeSignedResearchFixture(t *testing.T, version string) signedResearchFixtu
 			t.Fatal(err)
 		}
 	}
-	public, private, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	public := private.Public().(ed25519.PublicKey)
 	write("release.pub", public)
 	write("payload.bin", []byte("synthetic research release "+version))
 	manifest, err := releaseverify.BuildUnsignedManifest(releaseverify.BuildSpec{

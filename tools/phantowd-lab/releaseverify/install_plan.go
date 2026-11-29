@@ -12,17 +12,18 @@ import (
 // InstallationPreview is informational, never an executable transaction or
 // installation authority. No device destination or writer exists in this API.
 type InstallationPreview struct {
-	Format                 string           `json:"format"`
-	SchemaVersion          int              `json:"schema_version"`
-	Mode                   string           `json:"mode"`
-	Status                 string           `json:"status"`
-	Verification           Report           `json:"verification"`
-	StagingVerified        *bool            `json:"staging_verified,omitempty"`
-	InstallationAuthorized bool             `json:"installation_authorized"`
-	WriteOperations        []string         `json:"write_operations"`
-	LogicalPayloads        []LogicalPayload `json:"logical_payloads"`
-	Blockers               []string         `json:"blockers"`
-	LayoutReview           []string         `json:"required_layout_review"`
+	Format                 string             `json:"format"`
+	SchemaVersion          int                `json:"schema_version"`
+	Mode                   string             `json:"mode"`
+	Status                 string             `json:"status"`
+	Verification           Report             `json:"verification"`
+	StagingVerified        *bool              `json:"staging_verified,omitempty"`
+	Fallback               *FallbackRehearsal `json:"fallback,omitempty"`
+	InstallationAuthorized bool               `json:"installation_authorized"`
+	WriteOperations        []string           `json:"write_operations"`
+	LogicalPayloads        []LogicalPayload   `json:"logical_payloads"`
+	Blockers               []string           `json:"blockers"`
+	LayoutReview           []string           `json:"required_layout_review"`
 }
 
 type LogicalPayload struct {
@@ -30,6 +31,20 @@ type LogicalPayload struct {
 	Role        string `json:"role"`
 	SizeBytes   int64  `json:"size_bytes"`
 	Destination string `json:"destination"`
+}
+
+// FallbackInput describes a separately selected signed bundle on the host.
+type FallbackInput struct {
+	Manifest, Signature    io.Reader
+	ArtifactDirectory      string
+	ExpectedManifestSHA256 string
+}
+
+// FallbackRehearsal is present when the caller supplied a fallback pin.
+// Verification is present once fallback metadata was examined.
+type FallbackRehearsal struct {
+	ExpectedManifestSHA256 string  `json:"expected_manifest_sha256"`
+	Verification           *Report `json:"verification,omitempty"`
 }
 
 // PreviewInstallation reuses signed-input and payload verification. G8 option
@@ -57,8 +72,67 @@ func PreviewInstallationWithPrerequisites(manifestReader, signatureReader io.Rea
 	if err != nil {
 		return InstallationPreview{}, err
 	}
+	return installationPreview(report, prerequisites.UpgradeFrom, stage, nil), nil
+}
+
+// ValidateFallbackPin checks the exact manifest digest from independent evidence.
+func ValidateFallbackPin(pin string) error {
+	if !digestPattern.MatchString(pin) {
+		return errors.New("fallback manifest SHA-256 must be 64 lowercase hexadecimal characters")
+	}
+	return nil
+}
+
+// PreviewUpgradeWithFallback admits both signatures before staging either
+// payload set. It stages and verifies the pinned fallback first, then the
+// newer candidate. The temporary copies do not survive the rehearsal.
+func PreviewUpgradeWithFallback(manifestReader, signatureReader io.Reader, publicKey ed25519.PublicKey, artifactDirectory, modelID, hardwareRevision, channel string, prerequisites InspectionPrerequisites, fallback FallbackInput) (InstallationPreview, error) {
+	if err := ValidateFallbackPin(fallback.ExpectedManifestSHA256); err != nil {
+		return InstallationPreview{}, err
+	}
+	if _, err := CompareVersions(prerequisites.UpgradeFrom, prerequisites.UpgradeFrom); err != nil {
+		return InstallationPreview{}, errors.New("current version must use strict v-prefixed SemVer syntax")
+	}
+	if _, err := CompareVersions(prerequisites.InstallerVersion, prerequisites.InstallerVersion); err != nil {
+		return InstallationPreview{}, errors.New("installer version must use strict v-prefixed SemVer syntax")
+	}
+	if fallback.Manifest == nil || fallback.Signature == nil || fallback.ArtifactDirectory == "" {
+		return InstallationPreview{}, errors.New("fallback manifest, signature and artifact directory are required")
+	}
+	candidate, report, err := inspectMetadataWithPrerequisites(manifestReader, signatureReader, publicKey,
+		modelID, hardwareRevision, channel, prerequisites)
+	if err != nil {
+		return InstallationPreview{}, err
+	}
+	rehearsal := &FallbackRehearsal{ExpectedManifestSHA256: fallback.ExpectedManifestSHA256}
+	if candidate != nil {
+		retained, fallbackReport, err := inspectMetadataWithPrerequisites(fallback.Manifest, fallback.Signature, publicKey,
+			modelID, hardwareRevision, channel, InspectionPrerequisites{InstallerVersion: prerequisites.InstallerVersion})
+		if err != nil {
+			return InstallationPreview{}, err
+		}
+		if retained != nil {
+			switch {
+			case fallbackReport.ManifestSHA256 != fallback.ExpectedManifestSHA256:
+				fallbackReport.Findings = append(fallbackReport.Findings, "signed fallback manifest does not match the expected SHA-256")
+			case retained.ReleaseVersion() != prerequisites.UpgradeFrom:
+				fallbackReport.Findings = append(fallbackReport.Findings, "signed fallback version does not match the supplied current version")
+			default:
+				fallbackReport = retained.verifyTemporaryStage(fallback.ArtifactDirectory)
+			}
+		}
+		rehearsal.Verification = &fallbackReport
+		if fallbackReport.Valid {
+			report = candidate.verifyTemporaryStage(artifactDirectory)
+		}
+	}
+	return installationPreview(report, prerequisites.UpgradeFrom, true, rehearsal), nil
+}
+
+func installationPreview(report Report, currentVersion string, stage bool, fallback *FallbackRehearsal) InstallationPreview {
 	plan := InstallationPreview{
 		Format: "phantowd-installation-preview", SchemaVersion: 1, Mode: "verify-only", Status: "refused", Verification: report,
+		Fallback:        fallback,
 		WriteOperations: []string{}, LogicalPayloads: []LogicalPayload{},
 		Blockers:     []string{"g8_target_qualification_deferred", "recovery_unqualified", "installation_layout_unapproved"},
 		LayoutReview: []string{"space-and-wear", "boot-and-rescue", "state-data-separation", "per-unit-identity", "power-loss-and-rollback", "payload-format"},
@@ -69,14 +143,18 @@ func PreviewInstallationWithPrerequisites(manifestReader, signatureReader io.Rea
 	}
 	if !report.Valid {
 		plan.Status = "verification-failed"
-		plan.Blockers = append([]string{"bundle_verification_failed"}, plan.Blockers...)
-		return plan, nil
+		blocker := "bundle_verification_failed"
+		if fallback != nil && fallback.Verification != nil && !fallback.Verification.Valid {
+			blocker = "fallback_verification_failed"
+		}
+		plan.Blockers = append([]string{blocker}, plan.Blockers...)
+		return plan
 	}
-	if prerequisites.UpgradeFrom == "" {
+	if currentVersion == "" {
 		plan.Blockers = append(plan.Blockers, "installed_version_unknown")
 	}
 	for _, artifact := range report.Artifacts {
 		plan.LogicalPayloads = append(plan.LogicalPayloads, LogicalPayload{Name: artifact.Name, Role: artifact.Role, SizeBytes: artifact.Expected, Destination: "unassigned"})
 	}
-	return plan, nil
+	return plan
 }

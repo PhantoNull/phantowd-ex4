@@ -97,6 +97,37 @@ Keep the three JSON reports with the exact checkout commit and release
 identifier. The refusal reports distinguish signature, targeting, version
 and staging failures during qualification.
 
+## Rehearse a candidate and its signed fallback together
+
+Use the candidate's verification arguments in the same `args` array.
+Set `CURRENT_RELEASE` to the exact version recorded for the approved
+fallback, `FALLBACK_BUNDLE` to its local bundle directory, and
+`EXPECTED_FALLBACK_MANIFEST_SHA256` to the manifest SHA-256 from its retained
+verification report. Both bundles must use the approved key, model, revision
+and channel. The candidate must be newer.
+
+```bash
+status=0
+"$lab" plan-install "${args[@]}" --current-version "$CURRENT_RELEASE" --verify-staging \
+  --fallback-bundle "$FALLBACK_BUNDLE" --expected-fallback-manifest "$EXPECTED_FALLBACK_MANIFEST_SHA256" \
+  > "$evidence/upgrade-pair.json" || status=$?
+test "$status" -eq 3
+jq -e --arg fallback "$EXPECTED_FALLBACK_MANIFEST_SHA256" '
+    .status == "refused" and .staging_verified
+    and .verification.valid and .verification.upgrade_prerequisite.strictly_newer
+    and .fallback.verification.valid and .fallback.verification.manifest_sha256 == $fallback
+    and .installation_authorized == false and .write_operations == []' "$evidence/upgrade-pair.json"
+```
+
+Retain the two manifest digests with the preview. The synthetic fixture
+exercises the two-bundle path, including refusal of a wrong fallback digest,
+an untrusted signature and corrupted payloads.
+
+```bash
+GOTOOLCHAIN=local GOPROXY=off go -C tools/phantowd-lab test -v \
+  -run '^TestPlanInstallFallback' ./cmd/phantowd-lab
+```
+
 ## Rehearse replacing the trusted signing key
 
 Run the offline rehearsal from the checkout with the pinned Go SDK. It
