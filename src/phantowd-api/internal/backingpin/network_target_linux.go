@@ -168,7 +168,11 @@ func (s *NetworkTarget) fenceReview(ctx context.Context, cause error) error {
 	// guard still checks the original network and configfs identities.
 	var fence error
 	if !s.owner.released {
-		fence = s.backend.ingress.guard.Quarantine(ctx)
+		// Observation or drain may have consumed its own deadline. Packet
+		// containment must still have time to finish.
+		containment, cancel := context.WithTimeout(context.WithoutCancel(ctx), writableSupervisionOperationTimeout)
+		defer cancel()
+		fence = s.backend.ingress.guard.Quarantine(containment)
 	}
 	return s.retain(errors.Join(cause, fence))
 }
