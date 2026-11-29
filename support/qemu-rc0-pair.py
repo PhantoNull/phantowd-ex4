@@ -32,6 +32,10 @@ SMB_ENROLLMENT = (
     "PHANTOWD_RC0_SMB_ENROLLMENT cli=verified early_enable=refused "
     "replacement=refused live_state=refused"
 )
+SMB_STOP = (
+    "PHANTOWD_RC0_SMB_SERVER boot=init storage=approved busy_stop=refused "
+    "https=preserved drain=verified release=verified"
+)
 MIXED_LISTENING = "PHANTOWD_RC0_MIXED_LISTENING scope=qemu-armv5"
 PAIRS = {
     "nfs": MARKERS,
@@ -45,14 +49,31 @@ PAIRS = {
     "smb": {
         "server": (
             SMB_ENROLLMENT,
-            "PHANTOWD_RC0_SMB_SERVER boot=init storage=approved busy_stop=refused "
-            "https=preserved drain=verified release=verified",
+            SMB_STOP,
             "PHANTOWD_RC0_STATE_UNMOUNTED phase=smb-server",
         ),
         "client": (
             SMB_CLIENT,
             "PHANTOWD_RC0_SMB_RESTORED_ACL read=verified denied=verified",
         ),
+    },
+    "smb-upgrade-seed": {
+        "server": (
+            SMB_ENROLLMENT,
+            SMB_STOP,
+            "PHANTOWD_RC0_SMB_UPGRADE_SEED version=4.22.11 passdb=created ownership=verified original_data=recorded",
+            "PHANTOWD_RC0_STATE_UNMOUNTED phase=smb-upgrade-seed-server",
+        ),
+        "client": (SMB_CLIENT,),
+    },
+    "smb-upgrade-reopen": {
+        "server": (
+            "PHANTOWD_RC0_SMB_UPGRADE_ACCOUNT reprovisioning=skipped live_state=refused",
+            SMB_STOP,
+            "PHANTOWD_RC0_SMB_UPGRADE_REOPEN version=4.25.1 passdb=retained ownership=verified original_data=preserved",
+            "PHANTOWD_RC0_STATE_UNMOUNTED phase=smb-upgrade-reopen-server",
+        ),
+        "client": (SMB_CLIENT, "PHANTOWD_RC0_SMB_UPGRADE_CLIENT pre_upgrade_file=verified"),
     },
     "smb-legacy": {
         "server": (

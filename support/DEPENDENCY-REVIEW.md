@@ -85,9 +85,37 @@ Both clean ARMv5 builds of `ba79adf` subsequently booted with Samba
 4.25.1 recorded in the Buildroot package graph and CycloneDX inventory.
 Both serial logs verify concurrent SMB, NFS and iSCSI with HTTPS, as well
 as allowed and denied SMB reads through restored POSIX ACLs. The comparison
-job matched the artifacts byte for byte. Upgrading preserved Samba state
-from the previous version still needs its own qualification.
+job matched the artifacts byte for byte.
 [Clean ARMv5 build comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46239076232)
+
+### Rehearse preserved Samba state in ARMv5 QEMU
+
+Use the retained RC0 image archives for
+[Samba 4.22.11](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46213492716)
+and [Samba 4.25.1](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46239076232).
+Verify each image archive against its independent build receipt. Set
+`OLD_IMAGES` and `NEW_IMAGES` to the archives' `rc0-armv5` directories.
+Use the pinned host Go SDK and a new directory for the serial logs.
+
+```sh
+PHANTOWD_RC0_SMB_UPGRADE_FROM="$OLD_IMAGES" \
+  sh support/qemu-rc0-management.sh "$NEW_IMAGES" "$HOST_GO" "$LOG_DIR/samba-upgrade" smb-upgrade
+```
+
+The first pair boots the older package and provisions one fixture account.
+An authenticated SMB client writes a file. After a normal drain and
+unmount, the second pair boots the newer package with the same disposable
+state and data disks. It reuses the existing account; the SMB client reads
+the original file and writes a separate file. The second server checks the
+original file and passdb inode identities before startup and after shutdown.
+Both pairs require authenticated management, an active-session drain
+refusal, successful drain and clean unmount. The controller checks the
+archived image hashes before and after the run.
+
+The ARMv5 rehearsal passed for old image commit `1de0974` and new image
+commit `ba79adf`. It covered one RC0 account and one share across a clean
+upgrade. Downgrade, interruption and vendor-format migration require
+separate tests.
 
 The later Samba advisory CVE-2026-109411 covers the Ceph RGW VFS module
 introduced in the 4.25 series. The reproduced RC0 archive from

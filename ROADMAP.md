@@ -4005,7 +4005,9 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   records signed 4.25.1 sources, exact Buildroot patch admission, Ceph VFS
   exclusions, the x86 guest census and scoped session logoff, and two clean
   RC0 ARMv5 boots with mixed service traffic and restored ACL access checks.
-  Preserved-state upgrade checks remain open.
+  The [preserved-state ARMv5 upgrade rehearsal](support/DEPENDENCY-REVIEW.md#rehearse-preserved-samba-state-in-armv5-qemu)
+  also passed with Samba 4.22.11 and 4.25.1 using the same account database
+  and share disks. Downgrade and interrupted upgrades remain open.
 - **M11.4 — Reproducible release.** Two independent clean builds compare a declared
   allowlist. Publish exact source commit/configuration, payload hashes, signed
   metadata, SBOM, license/legal material, support matrix, release notes, limitations
@@ -4034,6 +4036,11 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   lane can subsequently be [rechecked against the full receipt](support/REPRODUCIBILITY.md#recheck-a-retained-rc0-build).
   The recheck covers the packaged SBOM and license records as well as
   the image bytes. Image and source bundle retention remains one day.
+  Both retained lanes of the integration candidate at tree `462290a`
+  matched the full version 2 receipt and all 12 allowlisted paths. Their
+  serial logs record mixed protocol I/O, restored SMB ACL access and
+  persisted NAS configuration after a clean reboot.
+  [Integrated RC0 build comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46240094221)
   Package coverage and distribution review remain open. See the
   [licensing policy](LICENSE-POLICY.md#development-source-collection).
   The shared QEMU and RC0 CycloneDX step now matches the image API to the
