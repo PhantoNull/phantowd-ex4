@@ -469,6 +469,11 @@ button to an unqualified backend simply because the screen exists.
   `versions.env`, independently of module minimums; pin-only push/PR changes
   trigger host checks. Local selector execution and path contracts pass;
   exact-head hosted verification remains a separate gate.
+  RC0 retains the SHA-256 digests of the kernel, DTB and root filesystem at
+  the end of the compile preflight. A failed lane can still yield a provisional
+  hash comparison when both lanes produced the complete receipt for the same
+  source and workflow attempt. The full comparison requires both boot suites,
+  the original images and matching build, SBOM and source evidence.
   Windows host iteration has a no-Docker preflight and an optional Linux/amd64 test runner
   that reuses only an already-present read-only Buildroot cache; it must not
   pull/build an image or create a volume. Preserve isolation, exact-source

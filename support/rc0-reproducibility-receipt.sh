@@ -4,8 +4,13 @@
 
 set -eu
 
+scope=full
+if [ "${1:-}" = --compiled ]; then
+    scope=compiled
+    shift
+fi
 if [ "$#" -ne 4 ]; then
-    echo "usage: $0 BUILD-A-DIRECTORY BUILD-B-DIRECTORY RUN-ID RUN-ATTEMPT" >&2
+    echo "usage: $0 [--compiled] BUILD-A-DIRECTORY BUILD-B-DIRECTORY RUN-ID RUN-ATTEMPT" >&2
     exit 2
 fi
 
@@ -22,6 +27,8 @@ for number in "$run_id" "$run_attempt"; do
     esac
 done
 
+# The Linux builder uses an inode comparison to reject directory aliases.
+# shellcheck disable=SC3013
 if [ "$left" -ef "$right" ]; then
     echo "comparison requires two distinct build directories" >&2
     exit 1
@@ -29,6 +36,47 @@ fi
 
 commit=$(git rev-parse --verify 'HEAD^{commit}')
 tree=$(git rev-parse --verify "$commit^{tree}")
+if [ "$scope" = compiled ]; then
+    validate_compiled_receipt() {
+        build=$1
+        source="$build/source.txt"
+        manifest="$build/rc0-compiled-images.sha256"
+        if [ ! -f "$source" ] || [ -L "$source" ] || ! printf '%s\n' \
+            format=phantowd-rc0-research-source-v1 "commit=$commit" "tree=$tree" \
+            "run_id=$run_id" "run_attempt=$run_attempt" flashable=no installable=no |
+            cmp -s -- "$source" -; then
+            echo 'compiled evidence has a mismatched source or workflow attempt' >&2
+            return 1
+        fi
+        if [ ! -f "$manifest" ] || [ -L "$manifest" ] || ! python3 -B - "$manifest" <<'PY'
+import re
+import sys
+
+names = (b"zImage", b"versatile-pb.dtb", b"rootfs.ext2")
+pattern = b"".join(rb"[0-9a-f]{64}  " + re.escape(name) + b"\n" for name in names)
+limit = sum(67 + len(name) for name in names)
+with open(sys.argv[1], "rb") as manifest:
+    if re.fullmatch(pattern, manifest.read(limit + 1)) is None:
+        sys.exit(1)
+PY
+        then
+            echo 'compiled image manifest is missing or malformed' >&2
+            return 1
+        fi
+    }
+    validate_compiled_receipt "$left"
+    validate_compiled_receipt "$right"
+    if ! cmp -s -- "$left/rc0-compiled-images.sha256" "$right/rc0-compiled-images.sha256"; then
+        echo 'compiled image hashes differ between the two build lanes' >&2
+        exit 1
+    fi
+    printf '%s\n' format=phantowd-rc0-compiled-image-comparison-v1 \
+        "commit=$commit" "tree=$tree" "run_id=$run_id" "run_attempt=$run_attempt" \
+        flashable=no installable=no qemu_qualified=no comparison=sha256-manifests sha256sums=
+    cat -- "$left/rc0-compiled-images.sha256"
+    exit 0
+fi
+
 for build in "$left" "$right"; do
     source="$build/source-commit.txt"
     if [ ! -f "$source" ] || [ -L "$source" ] || ! printf '%s\n' "$commit" | cmp -s -- "$source" -; then

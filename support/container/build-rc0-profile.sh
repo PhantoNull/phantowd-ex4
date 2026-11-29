@@ -17,10 +17,12 @@ fi
 if [ -n "$reports" ]; then
     mkdir -p -- "$reports"
     reports=$(CDPATH='' cd -- "$reports" && pwd)
-    if [ -e "$reports/comparison" ] || [ -L "$reports/comparison" ]; then
-        echo "RC0 report directory already contains a comparison set: $reports" >&2
-        exit 2
-    fi
+    for prior in comparison rc0-compiled-images.sha256; do
+        if [ -e "$reports/$prior" ] || [ -L "$reports/$prior" ]; then
+            echo "RC0 report directory already contains $prior: $reports" >&2
+            exit 2
+        fi
+    done
 fi
 
 external=${PHANTOWD_EXTERNAL_DIR:-/external}
@@ -33,7 +35,8 @@ PHANTOWD_REPRO_PHASE=all PHANTOWD_PREPARE_ONLY=1 \
 # Keep the RC0 recipe and its output together. The shared source also serves
 # the separately version-bound Samba ABI and VFS research fixtures.
 scratch=$(mktemp -d "$workspace/rc0-build.XXXXXX")
-trap 'rm -rf -- "$scratch"' EXIT
+compiled_stage=
+trap 'rm -rf -- "$scratch"; if [ -n "$compiled_stage" ]; then rm -f -- "$compiled_stage"; fi' EXIT
 trap 'exit 1' INT TERM
 buildroot="$scratch/buildroot"
 output="$scratch/output"
@@ -88,6 +91,22 @@ for expected in 'CONFIG_MD=y' 'CONFIG_BLK_DEV_MD=y' 'CONFIG_MD_RAID1=y' '# CONFI
 done
 python3 -B "$external/support/container/qemu_lio_inputs.py" "$kernel_config" --idle-guard
 evidence=${reports:-$output}
+if [ -n "$reports" ]; then
+    # Preserve this small receipt even if the subsequent guest or legal
+    # packaging fails. Only a complete fixed set becomes visible to CI.
+    compiled_stage=$(mktemp -- "$reports/.rc0-compiled-images.XXXXXX")
+    (
+        cd "$output/images"
+        for name in zImage versatile-pb.dtb rootfs.ext2; do
+            [ -f "$name" ] && [ -s "$name" ] && [ ! -L "$name" ] || exit 1
+        done
+        sha256sum zImage versatile-pb.dtb rootfs.ext2
+    ) > "$compiled_stage"
+    chmod 0644 "$compiled_stage"
+    mv -T -- "$compiled_stage" "$reports/rc0-compiled-images.sha256"
+    compiled_stage=
+fi
+
 # Use the e2fsprogs already compiled for generating the root filesystem.
 export PATH="$output/host/sbin:$PATH"
 sh "$external/support/qemu-rc0-profile.sh" "$output/images" "$output/host/bin/go" \
@@ -161,5 +180,9 @@ if [ -n "$reports" ]; then
         sha256sum zImage versatile-pb.dtb rootfs.ext2 buildroot.config linux.config \
             buildroot-show-info.json sbom.cdx.json license-manifest.csv host-license-manifest.csv \
             legal-files.sha256 > SHA256SUMS
+        if ! head -n 3 SHA256SUMS | cmp -s -- - "$reports/rc0-compiled-images.sha256"; then
+            echo 'RC0 comparison images differ from the pre-boot receipt' >&2
+            exit 1
+        fi
     )
 fi

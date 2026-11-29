@@ -159,4 +159,51 @@ cp "$rc0_a/rc0-armv5/linux.config" "$rc0_b/rc0-armv5/"
 printf 'out-of-scope\n' > "$rc0_b/rc0-armv5/unlisted"
 expect_rejection "extra files beside RC0 images" --rc0 "$rc0_a" "$rc0_b"
 
+compiled_a="$temporary/compiled-a"
+compiled_b="$temporary/compiled-b"
+mkdir "$compiled_a" "$compiled_b"
+for lane in "$compiled_a" "$compiled_b"; do
+    printf '%s\n' format=phantowd-rc0-research-source-v1 "commit=$commit" "tree=$tree" \
+        run_id=123456789 run_attempt=2 flashable=no installable=no > "$lane/source.txt"
+    head -n 3 "$rc0_a/rc0-armv5/SHA256SUMS" > "$lane/rc0-compiled-images.sha256"
+done
+run_receipt --compiled "$compiled_a" "$compiled_b" 123456789 2 > "$temporary/receipt"
+{
+    printf '%s\n' format=phantowd-rc0-compiled-image-comparison-v1 "commit=$commit" "tree=$tree" \
+        run_id=123456789 run_attempt=2 flashable=no installable=no qemu_qualified=no \
+        comparison=sha256-manifests sha256sums=
+    cat "$compiled_a/rc0-compiled-images.sha256"
+} > "$temporary/expected-receipt"
+cmp "$temporary/expected-receipt" "$temporary/receipt"
+expect_no_receipt "$compiled_a" "$compiled_b" 123456789 2
+expect_no_receipt --compiled "$compiled_a" "$compiled_b" 123456789 1
+expect_no_receipt --compiled "$compiled_a" "$compiled_b" 123456788 2
+expect_no_receipt --compiled "$compiled_a" "$compiled_a/." 123456789 2
+sed 's/^tree=.*/tree=wrong/' "$compiled_a/source.txt" > "$compiled_b/source.txt"
+expect_no_receipt --compiled "$compiled_a" "$compiled_b" 123456789 2
+cp "$compiled_a/source.txt" "$compiled_b/source.txt"
+left_manifest="$compiled_a/rc0-compiled-images.sha256"
+right_manifest="$compiled_b/rc0-compiled-images.sha256"
+{
+    printf '%064d  zImage\n' 0
+    tail -n 2 "$left_manifest"
+} > "$right_manifest"
+expect_no_receipt --compiled "$compiled_a" "$compiled_b" 123456789 2
+grep -F 'hashes differ' "$temporary/receipt-error" >/dev/null
+sed 's/rootfs\.ext2/..\/rootfs.ext2/' "$left_manifest" > "$right_manifest"
+expect_no_receipt --compiled "$compiled_a" "$compiled_b" 123456789 2
+grep -F 'missing or malformed' "$temporary/receipt-error" >/dev/null
+tac "$left_manifest" > "$right_manifest"
+expect_no_receipt --compiled "$compiled_a" "$compiled_b" 123456789 2
+cp "$left_manifest" "$right_manifest"
+truncate -s -1 "$right_manifest"
+expect_no_receipt --compiled "$compiled_a" "$compiled_b" 123456789 2
+cat "$left_manifest" "$left_manifest" > "$right_manifest"
+expect_no_receipt --compiled "$compiled_a" "$compiled_b" 123456789 2
+rm "$right_manifest"
+ln -s "$left_manifest" "$right_manifest"
+expect_no_receipt --compiled "$compiled_a" "$compiled_b" 123456789 2
+rm "$right_manifest"
+expect_no_receipt --compiled "$compiled_a" "$compiled_b" 123456789 2
+
 echo "Reproducible artifact comparator tests passed."

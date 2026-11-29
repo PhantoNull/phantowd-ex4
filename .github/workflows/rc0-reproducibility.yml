@@ -174,13 +174,14 @@ jobs:
           cp -R "$reports/comparison/rc0-armv5" "$comparison/"
           printf '%s\n' "$commit" > "$comparison/source-commit.txt"
 
-      - name: Preserve source identity and serial logs
+      - name: Preserve source identity, compiled hashes and serial logs
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: phantowd-rc0-logs-${{ github.run_attempt }}-${{ matrix.instance }}
           path: |
             ${{ runner.temp }}/phantowd-rc0/source.txt
+            ${{ runner.temp }}/phantowd-rc0/rc0-compiled-images.sha256
             ${{ runner.temp }}/phantowd-rc0/rc0-profile-serial.log
             ${{ runner.temp }}/phantowd-rc0/rc0-samba-child.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.seed.log
@@ -231,6 +232,46 @@ jobs:
           docker rm -f "$BUILD_VOLUME" 2>/dev/null || true
           docker volume rm "$BUILD_VOLUME" 2>/dev/null || true
           sudo rm -rf -- "$RUNNER_TEMP/phantowd-rc0/source"
+
+  compare-compiled:
+    name: Compare provisional RC0 image hashes after a failed build lane
+    runs-on: ubuntu-24.04
+    needs: build
+    if: ${{ !cancelled() && needs.build.result == 'failure' }}
+    timeout-minutes: 5
+    steps:
+      - name: Check out the workflow commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Download the current attempt's build logs
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: phantowd-rc0-logs-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/rc0-build-logs
+
+      - name: Compare same-source pre-boot hash manifests
+        id: compiled
+        run: |
+          logs="$RUNNER_TEMP/rc0-build-logs/phantowd-rc0-logs-$GITHUB_RUN_ATTEMPT"
+          if [ ! -e "$logs-one/rc0-compiled-images.sha256" ] || [ ! -e "$logs-two/rc0-compiled-images.sha256" ]; then
+            echo 'Compiled hash evidence is unavailable for one or both lanes.'
+            exit 0
+          fi
+          sh support/rc0-reproducibility-receipt.sh --compiled "$logs-one" "$logs-two" \
+            "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$RUNNER_TEMP/rc0-compiled-image-comparison.txt"
+          printf 'matched=true\n' >> "$GITHUB_OUTPUT"
+
+      - name: Keep the provisional hash comparison
+        if: steps.compiled.outputs.matched == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: phantowd-rc0-compiled-image-comparison-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rc0-compiled-image-comparison.txt
+          if-no-files-found: error
+          retention-days: 30
 
   compare:
     name: Compare independent RC0 images and metadata
