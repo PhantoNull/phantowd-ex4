@@ -130,6 +130,36 @@ run_receipt "$rc0_a" "$rc0_b" 123456789 2 > "$temporary/receipt"
     cat "$rc0_a/rc0-armv5/SHA256SUMS"
 } > "$temporary/expected-receipt"
 cmp "$temporary/expected-receipt" "$temporary/receipt"
+full_receipt="$temporary/full-receipt"
+cp "$temporary/receipt" "$full_receipt"
+mv "$rc0_b" "$temporary/unavailable-peer"
+run_receipt --verify-candidate "$rc0_a" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+printf '%s\n' format=phantowd-rc0-candidate-check-v1 "commit=$commit" "tree=$tree" \
+    run_id=123456789 run_attempt=2 lane=one flashable=no installable=no \
+    matches_comparison_receipt=yes > "$temporary/expected-candidate-check"
+cmp "$temporary/expected-candidate-check" "$temporary/receipt"
+mv "$temporary/unavailable-peer" "$rc0_b"
+run_receipt --verify-candidate "$rc0_b" "$full_receipt" 123456789 2 two > "$temporary/receipt"
+grep -Fx 'lane=two' "$temporary/receipt" >/dev/null
+expect_no_receipt --verify-candidate "$rc0_a" "$full_receipt" 123456789 2 two
+expect_no_receipt --verify-candidate "$rc0_a" "$full_receipt" 123456789 3 one
+expect_no_receipt --verify-candidate "$rc0_a" "$full_receipt" 123456790 2 one
+expect_no_receipt --verify-candidate "$rc0_a" "$full_receipt" 123456789 2 three
+ln -s "$full_receipt" "$temporary/receipt-alias"
+expect_no_receipt --verify-candidate "$rc0_a" "$temporary/receipt-alias" 123456789 2 one
+mkfifo "$temporary/receipt-fifo"
+expect_no_receipt --verify-candidate "$rc0_a" "$temporary/receipt-fifo" 123456789 2 one
+cp "$full_receipt" "$temporary/candidate-drift"
+printf '\n' >> "$temporary/candidate-drift"
+expect_no_receipt --verify-candidate "$rc0_a" "$temporary/candidate-drift" 123456789 2 one
+printf '\n' >> "$rc0_a/rc0-armv5/SHA256SUMS"
+expect_no_receipt --verify-candidate "$rc0_a" "$full_receipt" 123456789 2 one
+rc0_manifest "$rc0_a"
+printf 'changed candidate SBOM\n' >> "$rc0_a/rc0-armv5/sbom.cdx.json"
+rc0_manifest "$rc0_a"
+expect_no_receipt --verify-candidate "$rc0_a" "$full_receipt" 123456789 2 one
+grep -F 'candidate does not match the full comparison receipt' "$temporary/receipt-error" >/dev/null
+cp "$rc0_b/rc0-armv5/sbom.cdx.json" "$rc0_b/rc0-armv5/SHA256SUMS" "$rc0_a/rc0-armv5/"
 expect_no_receipt "$rc0_a" "$rc0_a/." 123456789 2
 grep -F 'comparison requires two distinct build directories' "$temporary/receipt-error" >/dev/null
 expect_no_receipt "$rc0_a" "$rc0_b" invalid 2
@@ -200,6 +230,8 @@ run_receipt --compiled "$compiled_a" "$compiled_b" 123456789 2 > "$temporary/rec
     cat "$compiled_a/rc0-compiled-images.sha256"
 } > "$temporary/expected-receipt"
 cmp "$temporary/expected-receipt" "$temporary/receipt"
+cp "$temporary/receipt" "$temporary/compiled-comparison"
+expect_no_receipt --verify-candidate "$rc0_a" "$temporary/compiled-comparison" 123456789 2 one
 expect_no_receipt "$compiled_a" "$compiled_b" 123456789 2
 expect_no_receipt --compiled "$compiled_a" "$compiled_b" 123456789 1
 expect_no_receipt --compiled "$compiled_a" "$compiled_b" 123456788 2

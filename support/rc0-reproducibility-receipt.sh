@@ -14,10 +14,18 @@ case "${1:-}" in
         run_id=$2
         run_attempt=$3
         lane=$4
-        case "$lane" in
-            one|two) ;;
-            *) echo 'build lane must be one or two' >&2; exit 2 ;;
-        esac
+        ;;
+    --verify-candidate)
+        if [ "$#" -ne 6 ]; then
+            echo "usage: $0 --verify-candidate BUILD-DIRECTORY RECEIPT RUN-ID RUN-ATTEMPT {one|two}" >&2
+            exit 2
+        fi
+        mode=verify
+        left=$2
+        receipt=$3
+        run_id=$4
+        run_attempt=$5
+        lane=$6
         ;;
     *)
         mode=full
@@ -35,6 +43,12 @@ case "${1:-}" in
         run_attempt=$4
         ;;
 esac
+if [ "$mode" = source ] || [ "$mode" = verify ]; then
+    case "$lane" in
+        one|two) ;;
+        *) echo 'build lane must be one or two' >&2; exit 2 ;;
+    esac
+fi
 for number in "$run_id" "$run_attempt"; do
     case "$number" in
         ''|0*|*[!0123456789]*)
@@ -56,13 +70,6 @@ if [ "$mode" = source ]; then
     exit 0
 fi
 
-# The Linux builder uses an inode comparison to reject directory aliases.
-# shellcheck disable=SC3013
-if [ "$left" -ef "$right" ]; then
-    echo "comparison requires two distinct build directories" >&2
-    exit 1
-fi
-
 check_lane() {
     if [ ! -d "$1" ] || [ -L "$1" ] || [ ! -f "$1/source.txt" ] || [ -L "$1/source.txt" ] ||
         ! lane_source "$2" | cmp -s -- "$1/source.txt" -; then
@@ -70,6 +77,47 @@ check_lane() {
         return 1
     fi
 }
+check_checkout_source() {
+    source="$1/source-commit.txt"
+    if [ ! -f "$source" ] || [ -L "$source" ] || ! printf '%s\n' "$commit" | cmp -s -- "$source" -; then
+        echo "build source commit does not match the checkout: $1" >&2
+        return 1
+    fi
+}
+
+write_full_receipt() {
+    checksums=$(cat -- "$1/rc0-armv5/SHA256SUMS") || return 1
+    printf '%s\n' format=phantowd-rc0-reproducibility-v2 "commit=$commit" "tree=$tree" \
+        "run_id=$run_id" "run_attempt=$run_attempt" lanes=one,two flashable=no installable=no \
+        comparison=byte-for-byte sha256sums= "$checksums"
+}
+
+comparator="$(dirname "$0")/compare-build-artifacts.sh"
+if [ "$mode" = verify ]; then
+    if [ ! -f "$receipt" ] || [ -L "$receipt" ]; then
+        echo 'a regular full RC0 comparison receipt is required' >&2
+        exit 1
+    fi
+    check_lane "$left" "$lane"
+    check_checkout_source "$left"
+    sh "$comparator" --verify-one --rc0-with-lane-evidence "$left" >&2
+    if ! write_full_receipt "$left" | cmp -s -- "$receipt" -; then
+        echo 'candidate does not match the full comparison receipt' >&2
+        exit 1
+    fi
+    printf '%s\n' format=phantowd-rc0-candidate-check-v1 "commit=$commit" "tree=$tree" \
+        "run_id=$run_id" "run_attempt=$run_attempt" "lane=$lane" flashable=no installable=no \
+        matches_comparison_receipt=yes
+    exit 0
+fi
+
+# The Linux builder uses an inode comparison to reject directory aliases.
+# shellcheck disable=SC3013
+if [ "$left" -ef "$right" ]; then
+    echo "comparison requires two distinct build directories" >&2
+    exit 1
+fi
+
 check_lane "$left" one
 check_lane "$right" two
 
@@ -106,16 +154,7 @@ PY
     exit 0
 fi
 
-for build in "$left" "$right"; do
-    source="$build/source-commit.txt"
-    if [ ! -f "$source" ] || [ -L "$source" ] || ! printf '%s\n' "$commit" | cmp -s -- "$source" -; then
-        echo "build source commit does not match the checkout: $build" >&2
-        exit 1
-    fi
-done
-
-sh "$(dirname "$0")/compare-build-artifacts.sh" --rc0-with-lane-evidence "$left" "$right" >&2
-checksums=$(cat -- "$left/rc0-armv5/SHA256SUMS")
-printf '%s\n' format=phantowd-rc0-reproducibility-v2 "commit=$commit" "tree=$tree" \
-    "run_id=$run_id" "run_attempt=$run_attempt" lanes=one,two flashable=no installable=no \
-    comparison=byte-for-byte sha256sums= "$checksums"
+check_checkout_source "$left"
+check_checkout_source "$right"
+sh "$comparator" --rc0-with-lane-evidence "$left" "$right" >&2
+write_full_receipt "$left"

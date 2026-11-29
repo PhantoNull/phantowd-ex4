@@ -3,6 +3,11 @@ set -eu
 
 profile=research
 lane_evidence=no
+verify_one=no
+if [ "${1:-}" = --verify-one ]; then
+    verify_one=yes
+    shift
+fi
 case "${1:-}" in
     --rc0|--rc0-with-lane-evidence)
         profile=rc0
@@ -12,13 +17,13 @@ case "${1:-}" in
         shift
         ;;
 esac
-if [ "$#" -ne 2 ]; then
-    echo "usage: $0 [--rc0|--rc0-with-lane-evidence] BUILD-A-DIRECTORY BUILD-B-DIRECTORY" >&2
+if { [ "$verify_one" = yes ] && [ "$#" -ne 1 ]; } ||
+    { [ "$verify_one" = no ] && [ "$#" -ne 2 ]; }; then
+    echo "usage: $0 [--verify-one] [--rc0|--rc0-with-lane-evidence] BUILD-A-DIRECTORY [BUILD-B-DIRECTORY]" >&2
     exit 2
 fi
 
 left=$1
-right=$2
 
 if [ "$profile" = rc0 ]; then
     expected_directories='d rc0-armv5'
@@ -64,9 +69,8 @@ expected_entries=$(
 validate_manifest() {
     manifest_directory=$1
     shift
-    expected_manifest=$(cd "$manifest_directory" && sha256sum "$@")
-    actual_manifest=$(cat "$manifest_directory/SHA256SUMS")
-    if [ "$actual_manifest" != "$expected_manifest" ]; then
+    expected_manifest=$(cd "$manifest_directory" && sha256sum "$@") || return 1
+    if ! printf '%s\n' "$expected_manifest" | cmp -s -- "$manifest_directory/SHA256SUMS" -; then
         echo "checksum manifest is invalid or outside the fixed allowlist: $manifest_directory/SHA256SUMS" >&2
         return 1
     fi
@@ -102,6 +106,11 @@ validate_build_directory() {
 }
 
 validate_build_directory "$left"
+if [ "$verify_one" = yes ]; then
+    echo 'Build artifact inventory and checksums verified.'
+    exit 0
+fi
+right=$2
 validate_build_directory "$right"
 
 different=0

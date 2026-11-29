@@ -65,3 +65,27 @@ successful hosted download/comparison durations before claiming that whole-job
 budget qualified. Failure logs are retained separately for one day, not compared
 as image outputs. No rescue inputs, proprietary binaries or physical devices
 are used by this diagnostic flow.
+
+
+## Recheck a retained RC0 build
+
+After the RC0 comparison job succeeds, keep its full version 2 receipt
+and one extracted lane archive from the same workflow attempt. Obtain
+the receipt and archive from that exact GitHub run while they are still
+available. Check out the Git commit identified by the receipt. For a pull
+request build this is usually the workflow's merge commit.
+
+```sh
+sh support/rc0-reproducibility-receipt.sh --verify-candidate \
+  "$RC0_ARCHIVE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$BUILD_LANE"
+```
+
+Set `BUILD_LANE` to `one` or `two` as recorded on the retained archive.
+Success produces a small record with the verified source and lane. The
+tool rechecks the archive inventory, Git identity, kernel and root
+filesystem digests, SBOM, build configuration and license records. It
+requires exact agreement with the full receipt. It refuses receipts
+from the pre-boot hash fallback. Use a trusted copy of the full receipt
+and keep the archive stable while checking it. The receipt does not
+carry a release signature. The result retains `flashable=no` and
+`installable=no`.

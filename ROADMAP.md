@@ -4010,8 +4010,10 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   its own lane, run ID and attempt. The receipt checks both records against
   the checked-out Git tree and hard-coded lane order. The pre-boot hash
   fallback performs the same identity checks and keeps qualification false.
-  These records are build metadata from the workflow. Image and source
-  bundle retention remains one day.
+  These records are build metadata from the workflow. One retained
+  lane can subsequently be [rechecked against the full receipt](support/REPRODUCIBILITY.md#recheck-a-retained-rc0-build).
+  The recheck covers the packaged SBOM and license records as well as
+  the image bytes. Image and source bundle retention remains one day.
   Package coverage and distribution review remain open. See the
   [licensing policy](LICENSE-POLICY.md#development-source-collection).
   The shared QEMU and RC0 CycloneDX step now matches the image API to the
