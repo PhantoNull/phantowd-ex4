@@ -4,12 +4,9 @@
 package networkpolicy
 
 import (
-	"encoding/pem"
+	"errors"
 	"fmt"
-	"io"
 	"net"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -36,40 +33,9 @@ func TestNetworkTrialOverPrivateLink(t *testing.T) {
 	if err != nil || selected.Flags&net.FlagUp == 0 {
 		t.Fatal("test interface unavailable", err)
 	}
-	listener, err := net.Listen("tcp4", "0.0.0.0:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	const token = "synthetic-management-proof"
-	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/status" || r.Header.Get("Authorization") != "Bearer "+token {
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		io.WriteString(w, token)
-	}))
-	if err := server.Listener.Close(); err != nil {
-		listener.Close()
-		t.Fatal(err)
-	}
-	server.Listener = listener
-	server.StartTLS()
-	defer server.Close()
-	if err := server.Certificate().VerifyHostname("example.com"); err != nil {
-		t.Fatal(err)
-	}
-	ca := filepath.Join(t.TempDir(), "tls-ca.pem")
-	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0600); err != nil {
-		t.Fatal(err)
-	}
-	port := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
-	probe := func(address string) ([]byte, error) {
-		return exec.Command("nsenter", "-t", peer, "-n", "curl", "--fail", "--silent", "--show-error", "--max-time", "1",
-			"--noproxy", "*", "--cacert", ca, "--resolve", "example.com:"+port+":"+address,
-			"--header", "Authorization: Bearer "+token, "https://example.com:"+port+"/status").CombinedOutput()
-	}
 	for _, confirm := range []bool{false, true} {
 		t.Run(fmt.Sprintf("confirm=%t", confirm), func(t *testing.T) {
+			management := startTrialManagement(t, peer)
 			journal := openLinkTrialJournal(t)
 			previous, candidate := linkTrialPolicies()
 			start, err := ReadTrialClock()
@@ -91,8 +57,8 @@ func TestNetworkTrialOverPrivateLink(t *testing.T) {
 			old, added := alias.Previous.Addr().String(), alias.Added.Addr().String()
 			assertReachable := func(addr string) {
 				t.Helper()
-				if got, err := probe(addr); err != nil || string(got) != token {
-					t.Fatalf("TLS probe failed: %v %s", err, got)
+				if err := management.probe(t, addr); err != nil {
+					t.Fatalf("RC0 HTTPS login and diagnostics failed: %v", err)
 				}
 			}
 			assertReachable(old)
@@ -164,8 +130,9 @@ func TestNetworkTrialOverPrivateLink(t *testing.T) {
 					t.Fatal(err)
 				}
 				removed = true
-				if _, err := probe(added); err == nil {
-					t.Fatal("expired candidate remains reachable")
+				var status *exec.ExitError
+				if err := management.probe(t, added); !errors.As(err, &status) || status.ExitCode() != 7 && status.ExitCode() != 28 {
+					t.Fatalf("expected a transport failure at the expired address: %v", err)
 				}
 			}
 			assertReachable(old)

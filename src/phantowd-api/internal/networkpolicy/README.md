@@ -82,13 +82,17 @@ release requirements. [M6](../../../../ROADMAP.md#m6-network-and-system-services
 The first link rehearsal adds one static IPv4 alias on the existing subnet.
 The trial validator requires every other policy field to match, including
 routes, DNS and the previous address. Two private Linux network namespaces
-connect the test client and HTTPS service through a virtual Ethernet pair.
-The client verifies the TLS certificate and reconnects to both addresses.
+connect the client and the usual RC0 management binary through a virtual
+Ethernet pair. The API runs as a non-root user with no effective capabilities.
+The client verifies the trial certificate, logs in through each address with
+the locally provisioned account and reads authenticated system diagnostics.
 At expiry the fixture removes the alias and checks that the previous address
 still answers. A separate case confirms the alias before the deadline and
 checks that it stays usable. The fixture supplies the interface binding and
-management service. The product owner and EX4 port qualification remain open.
+decides when to apply and remove the alias. The product owner and EX4 port
+qualification remain open.
 
-From the checkout, compile the Linux test binary with the pinned Go SDK and
-run `support/tests/test-network-trial-link.sh` with the binary path. The
-fixture uses `unshare`, `nsenter`, `ip` and `curl` inside its private pair.
+From the checkout, compile the Linux network-policy test binary and ordinary
+management binary with the pinned Go SDK. Pass their paths in that order to
+`support/tests/test-network-trial-link.sh`. The fixture uses `unshare`,
+`nsenter`, `setpriv`, `ip` and `curl` inside its private pair.
