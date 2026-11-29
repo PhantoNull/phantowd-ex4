@@ -97,9 +97,9 @@ func check() error {
 		return smbClient(ctx, phase == "smb-loss-client")
 	case "nfs-client":
 		return nfsClient(ctx)
-	case "iscsi-client":
-		return iscsiClient()
-	case "seed", "verify", "rotated", "nfs-server", "smb-server", "smb-legacy-server", "smb-loss-server", "iscsi-server":
+	case "iscsi-client", "iscsi-loss-client":
+		return iscsiClient(phase == "iscsi-loss-client")
+	case "seed", "verify", "rotated", "nfs-server", "smb-server", "smb-legacy-server", "smb-loss-server", "iscsi-server", "iscsi-loss-server":
 	default:
 		return errors.New("unknown guest phase")
 	}
@@ -114,8 +114,8 @@ func check() error {
 	if phase == "nfs-server" {
 		return nfsServer(ctx, credentials)
 	}
-	if phase == "iscsi-server" {
-		return iscsiServer(ctx, credentials)
+	if strings.HasPrefix(phase, "iscsi-") {
+		return iscsiServer(ctx, credentials, phase == "iscsi-loss-server")
 	}
 	if strings.HasPrefix(phase, "smb-") {
 		return smbServer(ctx, credentials, bytes.TrimSpace(secret), phase)

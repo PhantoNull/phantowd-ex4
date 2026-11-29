@@ -65,6 +65,11 @@ PAIRS = {
         "client": ("PHANTOWD_LIO_NETWORK_CLIENT unlisted=dropped chap=verified "
                    "new_fenced=dropped original_io=verified logout=verified",),
     },
+    "iscsi-loss": {
+        "server": ("PHANTOWD_RC0_ISCSI_LOSS_SERVER boot=init supervisor=terminated ingress=quarantined "
+                   "data=preserved mounts=retained grant=retained",),
+        "client": ("PHANTOWD_RC0_ISCSI_LOSS_CLIENT original_io=verified new=dropped established=dropped",),
+    },
     "lio": {
         "server": (
             "PHANTOWD_LIO_PLATFORM_READY occupied=preserved foreign=preserved mounted=owned roles=released anchor=restored",

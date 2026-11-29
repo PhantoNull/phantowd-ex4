@@ -3400,6 +3400,13 @@ support per tested combination; refuse untested combinations without mutation.
   preserves management and established I/O during the drain and releases
   the platform and storage after verified stop. A separate paired ARMv5
   fixture exercises the installed launcher. Board qualification remains open.
+- **M9.1t — Interrupted RC0 iSCSI lifetime.** The ARMv5 pair terminates the
+  original supervisor through its process descriptor while the initiator is
+  connected. The exiting supervisor must quarantine new and established
+  traffic, preserve both backing files and the original mounts, and leave the
+  boot grant in review. Restart, stop and grant withdrawal must refuse that
+  interrupted lifetime. The test uses ordinary signal handling in the
+  disposable guest. An independent watchdog remains a separate requirement.
 - **M9.2 — Target model.** Stable target/LUN identity, backing volume/object,
   capacity/allocation policy, initiator access and protected authentication
   secrets. Secrets are not returned by read APIs or exposed in diagnostics.

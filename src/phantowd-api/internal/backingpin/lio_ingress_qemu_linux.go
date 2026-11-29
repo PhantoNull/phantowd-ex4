@@ -7,6 +7,7 @@ package backingpin
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -192,7 +193,7 @@ func qemuLIONetworkExchange(ctx context.Context, owner *writableOwner) error {
 	return ErrReview
 }
 
-func RunQEMULIONetworkPeer(initiator string) error {
+func RunQEMULIONetworkPeer(initiator string, loss bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 75*time.Second)
 	defer cancel()
 	var control net.Conn
@@ -226,7 +227,11 @@ func RunQEMULIONetworkPeer(initiator string) error {
 	}
 	defer in.Close()
 	defer out.Close()
-	cmd.Stderr = os.Stderr // The fixed fixture emits redacted phase labels only.
+	var failure bytes.Buffer
+	cmd.Stderr = os.Stderr
+	if loss {
+		cmd.Stderr = &failure
+	}
 	if err := cmd.Start(); err != nil {
 		return err
 	}
@@ -240,9 +245,28 @@ func RunQEMULIONetworkPeer(initiator string) error {
 	if !lines.Scan() || lines.Text() != "PHANTOWD_LIO_HELD_READY" {
 		return ErrReview
 	}
-	if _, err := control.Write([]byte{'A'}); err != nil || !readLIOFixtureSignal(control, 'F') ||
+	expected := byte('F')
+	if loss {
+		expected = 'Q'
+	}
+	if _, err := control.Write([]byte{'A'}); err != nil || !readLIOFixtureSignal(control, expected) ||
 		!qemuLIOConnectionDropped(ctx, "192.0.2.2") {
 		return ErrReview
+	}
+	if loss {
+		if _, err := io.WriteString(in, "C\n"); err != nil || lines.Scan() || lines.Err() != nil {
+			return ErrReview
+		}
+		var status *exec.ExitError
+		if err := cmd.Wait(); !errors.As(err, &status) || status.ExitCode() != 1 ||
+			failure.String() != "PHANTOWD_LIO_CLIENT_ERROR stage=owned-session-same-read\n" {
+			return ErrReview
+		}
+		if _, err := control.Write([]byte{'D'}); err != nil {
+			return err
+		}
+		fmt.Println("PHANTOWD_RC0_ISCSI_LOSS_CLIENT original_io=verified new=dropped established=dropped")
+		return nil
 	}
 	if _, err := io.WriteString(in, "C\n"); err != nil || !lines.Scan() || lines.Text() != "PHANTOWD_LIO_HELD_IO_READY" {
 		return ErrReview

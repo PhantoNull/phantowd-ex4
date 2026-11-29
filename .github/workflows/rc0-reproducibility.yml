@@ -154,6 +154,8 @@ jobs:
             ${{ runner.temp }}/phantowd-rc0/rc0-management.smb-loss-client.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.iscsi-server.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.iscsi-client.log
+            ${{ runner.temp }}/phantowd-rc0/rc0-management.iscsi-loss-server.log
+            ${{ runner.temp }}/phantowd-rc0/rc0-management.iscsi-loss-client.log
           if-no-files-found: ignore
           retention-days: 1
 

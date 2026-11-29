@@ -35,11 +35,11 @@ const iscsiFixtureLUNs = `"backings":[
 		"grants":[{"lun_id":"first-lun","access":"rw"},{"lun_id":"second-lun","access":"rw"}]}]
 }]`
 
-func iscsiClient() error {
-	return backingpin.RunQEMULIONetworkPeer("/rc0-fixture/initiator")
+func iscsiClient(loss bool) error {
+	return backingpin.RunQEMULIONetworkPeer("/rc0-fixture/initiator", loss)
 }
 
-func iscsiServer(ctx context.Context, credentials []byte) error {
+func iscsiServer(ctx context.Context, credentials []byte, loss bool) error {
 	nic, err := nfsInterface("52:54:00:12:34:01")
 	if err != nil {
 		return err
@@ -107,6 +107,9 @@ func iscsiServer(ctx context.Context, credentials []byte) error {
 	if err := readISCSISignal(peer, 'A'); err != nil {
 		return err
 	}
+	if loss {
+		return iscsiLossServer(ctx, peer, backing)
+	}
 	for attempt := 0; attempt < 2; attempt++ {
 		if err := readFixtureStopReply(ctx, 'B'); err != nil {
 			return err
@@ -121,12 +124,8 @@ func iscsiServer(ctx context.Context, credentials []byte) error {
 	if err := readISCSISignal(peer, 'D'); err != nil {
 		return err
 	}
-	for i, name := range []string{"first", "second"} {
-		block := []int{512, 4096}[i]
-		body, err := os.ReadFile(backing + "/" + name)
-		if err != nil || len(body) != 4096*(i+1) || !bytes.Equal(body[block:2*block], bytes.Repeat([]byte{[]byte{'Z', 'W'}[i]}, block)) {
-			return errors.New("iSCSI writes did not reach the original backing files")
-		}
+	if err := checkISCSIBackings(backing, [2]byte{'Z', 'W'}); err != nil {
+		return err
 	}
 	if err := runInitHook(ctx, "stop"); err != nil {
 		return fmt.Errorf("ordinary iSCSI stop after logout: %w", err)
@@ -141,6 +140,16 @@ func iscsiServer(ctx context.Context, credentials []byte) error {
 	return nil
 }
 
+func checkISCSIBackings(backing string, sent [2]byte) error {
+	for i, name := range []string{"first", "second"} {
+		block := []int{512, 4096}[i]
+		body, err := os.ReadFile(backing + "/" + name)
+		if err != nil || len(body) != 4096*(i+1) || !bytes.Equal(body[block:2*block], bytes.Repeat([]byte{sent[i]}, block)) {
+			return errors.New("iSCSI writes did not reach the original backing files")
+		}
+	}
+	return nil
+}
 func readISCSISignal(conn net.Conn, expected byte) error {
 	var signal [1]byte
 	_, err := io.ReadFull(conn, signal[:])
