@@ -3074,6 +3074,9 @@ not host/QEMU progress.
   changes. The offline manifest command uses the same collector on a
   quiesced snapshot and a restored tree. It checks sparse ranges and refuses
   nested mounts, special files and changes observed during collection.
+  The offline NAS backup review validates two private exports, preserves the
+  exact candidate bytes through the existing restore decoder, checks retained
+  NFS sources, and records the input and rebased policy hashes for review.
   A separate synthetic LUN restore checks exact size, SHA-256,
   continuous allocation, ext4 identity and application readback. It refuses
   truncated, altered and hash-equal sparse copies. Exact-model LUN migration,

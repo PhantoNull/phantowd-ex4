@@ -29,6 +29,10 @@ func writeInheritedUpdateTrialReview(context.Context, io.Writer) error {
 	return errors.New("update trial review requires Linux")
 }
 
+func writeInheritedNASBackupReview(io.Writer) error {
+	return errors.New("NAS backup review requires Linux")
+}
+
 func provisionInheritedRC0TLS(io.Reader, string, string) error {
 	return errors.New("RC0 TLS provisioning requires Linux")
 }

@@ -22,6 +22,21 @@ func RestoreCandidate(data []byte, expected uint64) (Config, error) {
 	if expected == math.MaxUint64 {
 		return Config{}, ErrInvalid
 	}
+	c, err := DecodeBackup(data)
+	if err != nil {
+		return Config{}, err
+	}
+	setRevision(&c, expected+1)
+	encoded, err := json.Marshal(c)
+	if err != nil {
+		return Config{}, ErrInvalid
+	}
+	// Revision digit growth must still fit the complete and nested decoder limits.
+	return Decode(bytes.NewReader(encoded))
+}
+
+// DecodeBackup validates the original backup and preserves its saved revision.
+func DecodeBackup(data []byte) (Config, error) {
 	fields, err := configjson.DecodeEnvelope(data, MaxBackupBytes, 12, "format", "schema_version", "configuration")
 	if err != nil {
 		return Config{}, ErrInvalid
@@ -32,17 +47,7 @@ func RestoreCandidate(data []byte, expected uint64) (Config, error) {
 		json.Unmarshal(fields["schema_version"], &version) != nil || version != 1 {
 		return Config{}, ErrInvalid
 	}
-	c, err := Decode(bytes.NewReader(fields["configuration"]))
-	if err != nil {
-		return Config{}, ErrInvalid
-	}
-	setRevision(&c, expected+1)
-	encoded, err := json.Marshal(c)
-	if err != nil {
-		return Config{}, ErrInvalid
-	}
-	// Revision digit growth must still fit the complete and nested decoder limits.
-	return Decode(bytes.NewReader(encoded))
+	return Decode(bytes.NewReader(fields["configuration"]))
 }
 
 // SameDefinitions ignores only coherent revisions, never uint64 values or array

@@ -136,6 +136,24 @@ Keep independent backups of data, share configuration and each iSCSI LUN
 before an approved hardware trial. Follow the [storage restore requirements](../../../STORAGE-COMPATIBILITY.md#backup-and-restore-qualification)
 for verified media, ownership, metadata and protocol-level access checks.
 
+## Review a NAS configuration backup offline
+
+Keep a fresh export of the current configuration and the backup proposed for
+restore. Use the Linux management binary with private regular files owned by
+the invoking user and mode `0600` or `0400`. Both inputs use the
+`phantowd-nas-policy-backup` envelope from the dashboard.
+
+```bash
+phantowd-api --review-nas-backup 3<"$CURRENT_BACKUP" 4<"$PROPOSED_BACKUP"
+```
+
+A successful review reports both original SHA-256 digests, the current
+export's revision, the rebased revision and the digest of the exact
+candidate policy JSON. It also reports whether the definitions match.
+Keep the original exports with the report. The current revision comes from
+the supplied export. Before a live save, load the current configuration and
+run the dashboard review and explicit save against its revision.
+
 ## Physical installation, rollback and recovery evidence
 
 The [installation design](INSTALLATION-DESIGN.md) and [hardware matrix](HARDWARE-QUALIFICATION.md)
