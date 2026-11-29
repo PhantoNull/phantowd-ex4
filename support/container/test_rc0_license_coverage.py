@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
+"""Exercise RC0's independent license and SBOM metadata inputs."""
+
+import csv
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+CHECKER = Path(__file__).with_name("rc0-license-coverage.py")
+COLUMNS = [
+    "PACKAGE", "VERSION", "LICENSE", "LICENSE FILES", "SOURCE ARCHIVE",
+    "SOURCE SITE", "DEPENDENCIES WITH LICENSES",
+]
+VERSION = "2025.02.18"
+
+
+class LicenseCoverageTests(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        self.target = [
+            ["tool", "1.2", "MIT,BSD-3-Clause", "LICENSE",
+             "tool-1.2.tar.xz", "https://example.invalid/tool", ""],
+        ]
+        self.host = [
+            ["buildroot", VERSION, "GPL-2.0+", "COPYING",
+             "not saved", "not saved", ""],
+            ["tool", "1.1", "MIT", "LICENSE",
+             "tool-1.1.tar.xz", "https://example.invalid/tool", ""],
+        ]
+        self.packages = {
+            "tool": self.package(
+                "target", "tool", "1.2", "MIT , BSD-3-Clause"
+            ),
+            "host-tool": self.package("host", "tool", "1.1", "MIT"),
+            "skeleton": self.package("target", "skeleton", "", "GPL-2.0+"),
+            "virtual": {"type": "target", "name": "virtual", "virtual": True},
+            "rootfs-ext2": {"type": "rootfs", "image_name": "rootfs.ext2"},
+        }
+        self.components = [
+            {
+                "bom-ref": reference, "name": package["name"],
+                "version": package["version"],
+                "properties": [{"name": "BR_TYPE", "value": package["type"]}],
+                "licenses": [{"license": {"id": "MIT"}}],
+            }
+            for reference, package in self.packages.items()
+            if "version" in package
+        ]
+        self.components.append(
+            {"bom-ref": "pkg:golang/golang.org/x/sys@v0.48.0",
+             "name": "golang.org/x/sys", "version": "v0.48.0"}
+        )
+
+    @staticmethod
+    def package(kind, name, version, licenses):
+        return {
+            "type": kind, "name": name, "version": version, "virtual": False,
+            "licenses": licenses, "redistributable": True,
+            "package_dir": f"package/{name}",
+            "license_files": ["LICENSE"] if version else [],
+            "downloads": [{"source": f"{name}-{version}.tar.xz"}]
+            if version else [],
+        }
+
+    def check(self):
+        for name, rows in (
+            ("license-manifest.csv", self.target),
+            ("host-license-manifest.csv", self.host),
+        ):
+            path = self.root / name
+            with path.open("w", encoding="utf-8", newline="") as file:
+                csv.writer(file).writerows([COLUMNS, *rows])
+        (self.root / "buildroot-show-info.json").write_text(
+            json.dumps(self.packages), encoding="utf-8"
+        )
+        bom = {"bomFormat": "CycloneDX", "components": self.components}
+        (self.root / "sbom.cdx.json").write_text(
+            json.dumps(bom), encoding="utf-8"
+        )
+        return subprocess.run(
+            [sys.executable, "-B", str(CHECKER), str(self.root), VERSION],
+            capture_output=True, text=True, check=False, timeout=10,
+        )
+
+    def assert_refused(self, expected):
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn(expected, result.stderr)
+        self.assertEqual(result.stdout, "")
+
+    def test_reconciles_same_name_host_and_target_with_distinct_versions(self):
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            result.stdout,
+            "PHANTOWD_RC0_LICENSE_METADATA "
+            "target=1 host=1 buildroot_only=skeleton\n",
+        )
+
+    def test_rejects_removed_or_repeated_manifest_row(self):
+        removed = self.host.pop()
+        self.assert_refused("missing host license row")
+        self.host.extend([removed, removed])
+        self.assert_refused("invalid or duplicate row")
+
+    def test_rejects_version_or_license_mismatch(self):
+        self.target[0][1] = "1.1"
+        self.assert_refused("license metadata differs for tool")
+        self.target[0][1] = "1.2"
+        self.target[0][3] = "COPYING"
+        self.assert_refused("license metadata differs for tool")
+
+    def test_rejects_missing_sbom_reference_or_reversed_role(self):
+        removed = self.components.pop(0)
+        self.assert_refused("missing or invalid Buildroot package entry")
+        removed["properties"][0]["value"] = "host"
+        self.components.append(removed)
+        self.assert_refused("SBOM metadata differs for tool")
+
+    def test_rejects_source_placeholder_and_nonredistributable_package(self):
+        self.target[0][4] = "not saved"
+        self.assert_refused("source and license declarations require review")
+        self.target[0][4] = "tool-1.2.tar.xz"
+        self.packages["tool"]["redistributable"] = False
+        self.assert_refused("source and license declarations require review")
+
+    def test_rejects_wrong_buildroot_release(self):
+        self.host[0][1] = "2025.02.17"
+        self.assert_refused("Buildroot's separate host license row differs")
+
+    def test_rejects_an_unversioned_external_package(self):
+        self.packages["skeleton"]["package_dir"] = "/external/package/skeleton"
+        self.assert_refused("unreviewed in-tree package skeleton")
+
+
+if __name__ == "__main__":
+    unittest.main()
