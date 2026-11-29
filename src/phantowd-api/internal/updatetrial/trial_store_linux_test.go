@@ -207,11 +207,70 @@ func TestJournalRequiresPristineStateAndExclusiveLock(t *testing.T) {
 	if err := journal.Begin(initial); !errors.Is(err, revisionstore.ErrReview) {
 		t.Fatalf("journal was initialized over unfamiliar data: %v", err)
 	}
+	if _, err := journal.Load(); !errors.Is(err, revisionstore.ErrReview) {
+		t.Fatalf("journal ignored existing evidence: %v", err)
+	}
 	if data, err := os.ReadFile(unfamiliar); err != nil || string(data) != "retain" {
 		t.Fatalf("journal changed the existing evidence: %v", err)
 	}
-	if _, err := journal.Load(); !errors.Is(err, revisionstore.ErrNotInitialized) {
+	if _, err := os.Stat(filepath.Join(path, currentName)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("journal created a current record: %v", err)
+	}
+}
+
+func TestUnrecognizedEvidenceBlocksTrialAdvance(t *testing.T) {
+	path, directory := testDirectory(t)
+	journal, err := OpenJournal(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	initial, boot, _ := newFixture(t)
+	if err := journal.Begin(initial); err != nil {
+		t.Fatal(err)
+	}
+	next, err := initial.ObserveBoot(boot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current := filepath.Join(path, currentName)
+	original, err := os.ReadFile(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const evidenceName = "recovery-evidence"
+	evidence := filepath.Join(path, evidenceName)
+	if err := os.WriteFile(evidence, []byte("retain"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if loaded, err := journal.Load(); !errors.Is(err, revisionstore.ErrReview) || loaded != (Record{}) {
+		t.Errorf("journal loaded a trial alongside unfamiliar evidence: %v", err)
+	}
+	if err := journal.Advance(initial.Revision(), next); !errors.Is(err, revisionstore.ErrReview) {
+		t.Errorf("journal advanced alongside unfamiliar evidence: %v", err)
+	}
+	if err := journal.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if reopened, err := OpenJournal(directory); !errors.Is(err, revisionstore.ErrReview) || reopened != nil {
+		if reopened != nil {
+			reopened.Close()
+		}
+		t.Errorf("journal reopened alongside unfamiliar evidence: %v", err)
+	}
+	report, err := InspectReview(context.Background(), directory)
+	if err != nil || report.State != "unrecognized-entries" || !report.ReviewRequired {
+		t.Errorf("diagnostic did not require review: %+v, %v", report, err)
+	}
+	for filename, want := range map[string]string{current: string(original), evidence: "retain"} {
+		if got, err := os.ReadFile(filename); err != nil || string(got) != want {
+			t.Errorf("journal changed %s: %v", filepath.Base(filename), err)
+		}
+	}
+	for _, name := range []string{pendingName, intentName} {
+		if _, err := os.Lstat(filepath.Join(path, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("journal created %s while refusing evidence: %v", name, err)
+		}
 	}
 }
 

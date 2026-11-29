@@ -17,7 +17,7 @@ const (
 )
 
 // Journal holds the lifetime lock on a dedicated update trial directory.
-// A pending or publication intent entry requires review before reuse.
+// Any entry besides the current record requires review before reuse.
 type Journal struct {
 	store *revisionstore.Store[Record]
 }
@@ -50,6 +50,7 @@ func journalCodec() revisionstore.Codec[Record] {
 		Revision:           Record.Revision,
 		ValidateTransition: ValidateTransition,
 		RefusePending:      true,
+		RefuseExtraEntries: true,
 	}
 }
 

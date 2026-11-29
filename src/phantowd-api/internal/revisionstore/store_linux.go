@@ -44,6 +44,9 @@ type Codec[T any] struct {
 	// RefusePending makes any pending entry evidence that requires review.
 	// Opening, loading and committing refuse it without reading or deleting it.
 	RefusePending bool
+	// RefuseExtraEntries reserves the directory for this store. Opening,
+	// loading and committing require review if any entry besides CurrentName exists.
+	RefuseExtraEntries bool
 	// IntentName optionally retains a durable review marker across publication.
 	// It requires RefusePending and a third fixed name in the same directory.
 	IntentName string
@@ -203,7 +206,11 @@ func (s *Store[T]) syncCurrent() error {
 
 func (s *Store[T]) load() (T, error) {
 	var zero T
-	if s.codec.RefusePending {
+	if s.codec.RefuseExtraEntries {
+		if err := s.checkDirectoryEntries(s.codec.CurrentName); err != nil {
+			return zero, err
+		}
+	} else if s.codec.RefusePending {
 		for _, name := range []string{s.codec.PendingName, s.codec.IntentName} {
 			if name == "" {
 				continue
@@ -304,7 +311,7 @@ func (s *Store[T]) commitLocked(expected uint64, next T, pristine bool) error {
 	currentName, pendingName := s.codec.CurrentName, s.codec.PendingName
 	var beforeStage error
 	if pristine {
-		beforeStage = s.requireEmptyDirectory()
+		beforeStage = s.checkDirectoryEntries("")
 	} else if !s.codec.RefusePending {
 		beforeStage = s.discardPending()
 	}
@@ -369,7 +376,9 @@ func (s *Store[T]) publishIntent() error {
 	return nil
 }
 
-func (s *Store[T]) requireEmptyDirectory() error {
+// checkDirectoryEntries accepts an empty directory or a single entry with
+// the given name. An empty allowed name requires a pristine directory.
+func (s *Store[T]) checkDirectoryEntries(allowedName string) error {
 	fd, err := unix.Openat2(s.dir, ".", &unix.OpenHow{
 		Flags:   unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC | unix.O_NOATIME,
 		Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_XDEV | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS,
@@ -377,15 +386,18 @@ func (s *Store[T]) requireEmptyDirectory() error {
 	if err != nil {
 		return ErrIO
 	}
-	dir := os.NewFile(uintptr(fd), "pristine-state-directory")
-	names, err := dir.Readdirnames(1)
+	dir := os.NewFile(uintptr(fd), "revision-store-directory")
+	names, readErr := dir.Readdirnames(1)
+	if len(names) == 1 && names[0] == allowedName && readErr == nil {
+		names, readErr = dir.Readdirnames(1)
+	}
 	if closeErr := dir.Close(); closeErr != nil {
 		return ErrIO
 	}
 	if len(names) != 0 {
 		return ErrReview
 	}
-	if !errors.Is(err, io.EOF) {
+	if !errors.Is(readErr, io.EOF) {
 		return ErrIO
 	}
 	return nil

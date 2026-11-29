@@ -101,7 +101,7 @@ for result in TestInspectReviewRefusesBusyAndUnsafeDirectory TestTrialRecordAfte
     TestTrialRecordAfterProcessExit/same_boot_requires_new_confirmation \
     TestTrialRecordAfterProcessExit/different_boot_enters_review \
     TestInterruptedStageRequiresReview TestRetainedPublicationIntentRequiresTrialReview \
-    TestJournalRequiresPristineStateAndExclusiveLock; do
+    TestJournalRequiresPristineStateAndExclusiveLock TestUnrecognizedEvidenceBlocksTrialAdvance; do
     trial_proof+=$'\n'"--- PASS: $result (0.01s)"
 done
 trial_proof+=$'\nPASS\n'"$trial_done"

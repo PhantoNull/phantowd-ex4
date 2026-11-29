@@ -30,9 +30,11 @@ one versioned document of at most 1 KiB. The trial binding and the original
 observed boot and timestamp stay fixed, and both terminal states refuse
 further transitions.
 
-A stage or publication intent blocks opening, loading and advancing the
-journal. The journal syncs `trial.intent` and the directory before renaming
-the new record. It syncs the directory again before removing the intent.
+A stage, publication intent or unfamiliar directory entry blocks opening,
+loading and advancing the journal. The unfamiliar entry and current record
+remain available for review. The journal syncs `trial.intent` and the directory
+before renaming the new record. It syncs the directory again before removing
+the intent.
 If interrupted after rename, a retained intent requires review even when
 `trial.pending` is absent. If only the final removal sync failed, reopening
 finds either the already durable record or an intent that still requires
@@ -67,7 +69,8 @@ for the exact trial. [Installation design](../../../../board/wd/ex4/INSTALLATION
 
 Tests verify a real short write, process exit and a SIGKILL at the shared
 store's post-rename boundary. The disposable ARMv5 ext4 fixture verifies
-refusal with only a retained intent, diagnostic classifications without
+refusal with only a retained intent or with unfamiliar evidence next to a
+current record, diagnostic classifications without
 metadata changes, review evidence after space is restored and fresh health
 after reopening a successfully published observation.
 

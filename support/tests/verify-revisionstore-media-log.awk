@@ -70,6 +70,7 @@ BEGIN {
         expected[++required] = "TestInterruptedStageRequiresReview"
         expected[++required] = "TestRetainedPublicationIntentRequiresTrialReview"
         expected[++required] = "TestJournalRequiresPristineStateAndExclusiveLock"
+        expected[++required] = "TestUnrecognizedEvidenceBlocksTrialAdvance"
     } else {
         policy()
     }
