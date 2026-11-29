@@ -44,6 +44,9 @@ type Codec[T any] struct {
 	// RefusePending makes any pending entry evidence that requires review.
 	// Opening, loading and committing refuse it without reading or deleting it.
 	RefusePending bool
+	// IntentName optionally retains a durable review marker across publication.
+	// It requires RefusePending and a third fixed name in the same directory.
+	IntentName string
 }
 
 func (codec Codec[T]) valid() bool {
@@ -51,6 +54,8 @@ func (codec Codec[T]) valid() bool {
 		return len(name) > 0 && len(name) <= 64 && name != "." && name != ".." && filepath.Base(name) == name
 	}
 	return validName(codec.CurrentName) && validName(codec.PendingName) && codec.CurrentName != codec.PendingName &&
+		(codec.IntentName == "" || (codec.RefusePending && validName(codec.IntentName) &&
+			codec.IntentName != codec.CurrentName && codec.IntentName != codec.PendingName)) &&
 		codec.MaxBytes > 0 && codec.MaxBytes <= 1<<20 && codec.Decode != nil && codec.Validate != nil && codec.Revision != nil
 }
 
@@ -199,13 +204,18 @@ func (s *Store[T]) syncCurrent() error {
 func (s *Store[T]) load() (T, error) {
 	var zero T
 	if s.codec.RefusePending {
-		var pending unix.Stat_t
-		err := unix.Fstatat(s.dir, s.codec.PendingName, &pending, unix.AT_SYMLINK_NOFOLLOW)
-		if err == nil {
-			return zero, ErrReview
-		}
-		if !errors.Is(err, unix.ENOENT) {
-			return zero, ErrIO
+		for _, name := range []string{s.codec.PendingName, s.codec.IntentName} {
+			if name == "" {
+				continue
+			}
+			var entry unix.Stat_t
+			err := unix.Fstatat(s.dir, name, &entry, unix.AT_SYMLINK_NOFOLLOW)
+			if err == nil {
+				return zero, ErrReview
+			}
+			if !errors.Is(err, unix.ENOENT) {
+				return zero, ErrIO
+			}
 		}
 	}
 	f, err := s.openCurrent()
@@ -316,6 +326,11 @@ func (s *Store[T]) commitLocked(expected uint64, next T, pristine bool) error {
 	if writeErr != nil || n != len(data) || syncErr != nil || closeErr != nil {
 		return ErrIO
 	}
+	if s.codec.IntentName != "" {
+		if err := s.publishIntent(); err != nil {
+			return err
+		}
+	}
 	if pristine {
 		err = unix.Renameat2(s.dir, pendingName, s.dir, currentName, unix.RENAME_NOREPLACE)
 	} else {
@@ -328,6 +343,28 @@ func (s *Store[T]) commitLocked(expected uint64, next T, pristine bool) error {
 	if s.io.syncDir(s.dir) != nil {
 		s.uncertain = true
 		return ErrUncertain
+	}
+	if s.codec.IntentName != "" {
+		// The candidate is durable before we remove the review marker. If its
+		// removal is interrupted, either a durable record or review is safe.
+		if unix.Unlinkat(s.dir, s.codec.IntentName, 0) != nil || s.io.syncDir(s.dir) != nil {
+			s.uncertain = true
+			return ErrUncertain
+		}
+	}
+	return nil
+}
+
+func (s *Store[T]) publishIntent() error {
+	fd, err := unix.Openat(s.dir, s.codec.IntentName,
+		unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
+	if err != nil {
+		return ErrIO
+	}
+	syncErr := unix.Fsync(fd)
+	closeErr := unix.Close(fd)
+	if syncErr != nil || closeErr != nil || s.io.syncDir(s.dir) != nil {
+		return ErrIO
 	}
 	return nil
 }

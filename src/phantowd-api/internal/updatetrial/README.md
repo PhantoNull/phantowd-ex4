@@ -30,21 +30,25 @@ one versioned document of at most 1 KiB. The trial binding and the original
 observed boot and timestamp stay fixed, and both terminal states refuse
 further transitions.
 
-A staged entry blocks opening, loading and advancing the journal. The journal
-leaves that entry's bytes untouched for review. The tests use a real short
-write followed by process exit and verify that both the partial stage and the
-previous record survive. A separate process-exit test reopens a completed
-observation and requires new health evidence for the same boot. The
-ARMv5 fixture can also fill a disposable ext4 volume and verify that freeing
-space still leaves a failed stage in review.
+A stage or publication intent blocks opening, loading and advancing the
+journal. The journal syncs `trial.intent` and the directory before renaming
+the new record. It syncs the directory again before removing the intent.
+If interrupted after rename, a retained intent requires review even when
+`trial.pending` is absent. If only the final removal sync failed, reopening
+finds either the already durable record or an intent that still requires
+review. Retain the record and any markers for the recovery owner.
+
+Tests verify a real short write, process exit and a SIGKILL at the shared
+store's post-rename boundary. The disposable ARMv5 ext4 fixture verifies
+refusal with only a retained intent, checks that restoring space after a full
+volume still leaves review evidence and requires fresh health after reopening
+a successfully published observation.
 
 Run that fixture with `support/test-revisionstore-media.ps1 -UpdateTrial`
 using the pinned local QEMU image and workspace. The guest uses a separate
 32 MiB ext4 snapshot and checks the unchanged input image on exit.
 
 A product owner must independently qualify signed staging, boot identity,
-the state medium, and any required recovery. It must reconcile an uncertain
-directory sync after rename even if no stage remains. The package supplies
-logical outcomes. Physical boot selection, rolling back and restarting an
-interrupted installation remain under the
-[installation and recovery design](../../../../board/wd/ex4/INSTALLATION-DESIGN.md).
+the state medium, and recovery of a retained intent. Physical boot selection,
+rollback and recovery from loss of power remain part of the dedicated EX4
+campaign. [Installation and recovery design](../../../../board/wd/ex4/INSTALLATION-DESIGN.md)

@@ -58,12 +58,13 @@ function policy() {
 BEGIN {
     if (profile == "trial") {
         stage = "PHANTOWD_UPDATE_TRIAL_EXT4_PREPARED synthetic_ext4=true snapshot=true"
-        done = "PHANTOWD_UPDATE_TRIAL_EXT4 status=verified short_write=verified enospc=verified normal_unmount=true"
+        done = "PHANTOWD_UPDATE_TRIAL_EXT4 status=verified short_write=verified enospc=verified intent=verified normal_unmount=true"
         expected[++required] = "TestFullTrialMediaPreservesReview"
         expected[++required] = "TestTrialRecordAfterProcessExit"
         expected[++required] = "TestTrialRecordAfterProcessExit/same_boot_requires_new_confirmation"
         expected[++required] = "TestTrialRecordAfterProcessExit/different_boot_enters_review"
         expected[++required] = "TestInterruptedStageRequiresReview"
+        expected[++required] = "TestRetainedPublicationIntentRequiresTrialReview"
         expected[++required] = "TestJournalRequiresPristineStateAndExclusiveLock"
     } else {
         policy()

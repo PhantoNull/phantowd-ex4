@@ -13,10 +13,11 @@ import (
 const (
 	currentName = "trial.json"
 	pendingName = "trial.pending"
+	intentName  = "trial.intent"
 )
 
 // Journal holds the lifetime lock on a dedicated update trial directory.
-// A pending entry requires review before the record can be used again.
+// A pending or publication intent entry requires review before reuse.
 type Journal struct {
 	store *revisionstore.Store[Record]
 }
@@ -28,6 +29,7 @@ func OpenJournal(directory *os.File) (*Journal, error) {
 	store, err := revisionstore.OpenDirectoryWithCodec(directory, revisionstore.Codec[Record]{
 		CurrentName: currentName,
 		PendingName: pendingName,
+		IntentName:  intentName,
 		MaxBytes:    MaxRecordBytes,
 		Decode: func(reader io.Reader) (Record, error) {
 			data, err := io.ReadAll(io.LimitReader(reader, MaxRecordBytes+1))

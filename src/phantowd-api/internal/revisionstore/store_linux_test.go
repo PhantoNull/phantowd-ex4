@@ -231,6 +231,70 @@ func TestFailureBoundaries(t *testing.T) {
 	}
 }
 
+func TestPublicationIntentDirectorySyncBoundaries(t *testing.T) {
+	const intent = ".test-intent"
+	for _, tc := range []struct {
+		name              string
+		failAt            int
+		wantErr           error
+		pending, retained bool
+	}{
+		{"before rename", 1, ErrIO, true, true},
+		{"after rename", 2, ErrUncertain, false, true},
+		{"after retirement", 3, ErrUncertain, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.Chmod(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			codec := shareCodec()
+			codec.RefusePending, codec.IntentName = true, intent
+			s, err := OpenWithCodec(dir, codec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			if err := s.CommitPristine(policy(1)); err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			s.io.syncDir = func(fd int) error {
+				calls++
+				if calls == tc.failAt {
+					return unix.EIO
+				}
+				return unix.Fsync(fd)
+			}
+			if err := s.Commit(1, policy(2)); !errors.Is(err, tc.wantErr) || calls != tc.failAt {
+				t.Fatalf("commit reached %d syncs with %v", calls, err)
+			}
+			for name, expect := range map[string]bool{pendingName: tc.pending, intent: tc.retained} {
+				if _, err := os.Lstat(filepath.Join(dir, name)); (expect && err != nil) || (!expect && !errors.Is(err, os.ErrNotExist)) {
+					t.Fatalf("presence of %s differs after interruption: %v", name, err)
+				}
+			}
+			if err := s.Close(); err != nil {
+				t.Fatal(err)
+			}
+			reopened, err := OpenWithCodec(dir, codec)
+			if tc.retained {
+				if reopened != nil || !errors.Is(err, ErrReview) {
+					t.Fatalf("retained intent did not require review: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reopened.Close()
+			if current, err := reopened.Load(); err != nil || current.Revision != 2 {
+				t.Fatalf("retirement failed after confirmed publication but no durable record reopened: %v", err)
+			}
+		})
+	}
+}
+
 func TestRejectUnsafeCurrentAndDirectory(t *testing.T) {
 	for _, kind := range []string{"symlink", "fifo", "directory", "hardlink", "public", "corrupt", "oversize"} {
 		t.Run(kind, func(t *testing.T) {

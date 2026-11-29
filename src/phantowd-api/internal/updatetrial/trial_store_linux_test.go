@@ -134,6 +134,58 @@ func TestInterruptedStageRequiresReview(t *testing.T) {
 	checkFile(pendingFile, string(next[:128]))
 }
 
+func TestRetainedPublicationIntentRequiresTrialReview(t *testing.T) {
+	path, directory := testDirectory(t)
+	runTrialChild(t, directory, "observed")
+	journal, err := OpenJournal(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	current, err := journal.Load()
+	if err != nil || current.Phase() != BootObserved {
+		t.Fatalf("successful publication left the journal unavailable: %v", err)
+	}
+	intent := filepath.Join(path, intentName)
+	if _, err := os.Lstat(intent); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("successful publication retained intent: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(path, pendingName)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("successful publication retained a stage: %v", err)
+	}
+	marker, err := os.OpenFile(intent, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(marker.Sync(), marker.Close(), directory.Sync()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := journal.Load(); !errors.Is(err, revisionstore.ErrReview) {
+		t.Fatalf("journal ignored a retained publication intent: %v", err)
+	}
+	decision, err := current.MarkInterrupted()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Advance(current.Revision(), decision); !errors.Is(err, revisionstore.ErrReview) {
+		t.Fatalf("journal advanced while intent was retained: %v", err)
+	}
+	if err := journal.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if reopened, err := OpenJournal(directory); reopened != nil || !errors.Is(err, revisionstore.ErrReview) {
+		t.Fatalf("reopen ignored the retained publication intent: %v", err)
+	}
+	published, err := os.ReadFile(filepath.Join(path, currentName))
+	expected, encodeErr := json.Marshal(current)
+	if err != nil || encodeErr != nil || string(published) != string(expected) {
+		t.Fatalf("refused operations changed the trial record: %v", errors.Join(err, encodeErr))
+	}
+	if info, err := os.Lstat(intent); err != nil || !info.Mode().IsRegular() || info.Size() != 0 {
+		t.Fatalf("refused operations removed or changed intent: %v", err)
+	}
+}
+
 func TestJournalRequiresPristineStateAndExclusiveLock(t *testing.T) {
 	path, directory := testDirectory(t)
 	journal, err := OpenJournal(directory)

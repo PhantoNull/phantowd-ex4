@@ -3811,7 +3811,10 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   and retains an interrupted stage for review. Opening, reading and advancing
   the trial refuse pending evidence. A child short-write test and a disposable
   ARMv5 ext4 test exercise publication failure while preserving the current
-  record. Uncertain durability after rename still needs owner reconciliation.
+  record. A synced publication intent remains until the replaced record is
+  durable. A process killed just after rename leaves review evidence, even
+  when the pending file is gone. The trial journal preserves the intent and
+  record for recovery on the dedicated unit.
 - **M10.6 — User instructions.** Exact compatibility, backup, installation,
   verification, upgrade, rollback and unbrick steps; explicit unsupported cases.
   Do not publish plausible-looking flash commands before they are demonstrated.
