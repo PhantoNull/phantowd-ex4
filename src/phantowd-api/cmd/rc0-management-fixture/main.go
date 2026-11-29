@@ -94,10 +94,8 @@ func check() error {
 	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()
 	switch phase {
-	case "smb-client", "smb-legacy-client":
-		return smbClient(ctx, false)
-	case "smb-loss-client", "smb-storage-loss-client":
-		return smbClient(ctx, true)
+	case "smb-client", "smb-legacy-client", "smb-loss-client", "smb-storage-loss-client":
+		return smbClient(ctx, phase)
 	case "nfs-client", "nfs-storage-loss-client":
 		return nfsClient(ctx, phase == "nfs-storage-loss-client")
 	case "mixed-client":

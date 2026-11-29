@@ -4,9 +4,9 @@
 set -eu
 
 case "$#:${4:-}" in
-    3:|4:restore|4:nfs-storage-loss|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:iscsi|4:iscsi-loss|4:iscsi-storage-loss|4:mixed) ;;
+    3:|4:restore|4:nfs-storage-loss|4:smb|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:iscsi|4:iscsi-loss|4:iscsi-storage-loss|4:mixed) ;;
     *)
-        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [restore|nfs-storage-loss|smb-legacy|smb-loss|smb-storage-loss|iscsi|iscsi-loss|iscsi-storage-loss|mixed]' >&2
+        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [restore|nfs-storage-loss|smb|smb-legacy|smb-loss|smb-storage-loss|iscsi|iscsi-loss|iscsi-storage-loss|mixed]' >&2
         exit 2 ;;
 esac
 images=$1
@@ -182,6 +182,9 @@ run_pair() {
     mkfs.ext4 -F -q "$state"
     truncate -s 16M "$data"
     case "$protocol" in
+        smb)
+            python3 -B "$support/qemu-rc0-share-restore.py" "$scratch"
+            mkfs.ext4 -F -q -U 11111111-2222-3333-4444-555555555555 -d "$scratch/share-volume" "$data" ;;
         iscsi|iscsi-loss|iscsi-storage-loss|mixed) mkfs.ext4 -F -q -U 11111111-2222-3333-4444-555555555555 "$data" ;;
         *) mkfs.ext2 -F -q -U 11111111-2222-3333-4444-555555555555 "$data" ;;
     esac

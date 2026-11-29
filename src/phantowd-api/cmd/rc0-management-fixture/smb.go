@@ -31,6 +31,8 @@ const (
 	smbMarker   = "RC0 original SMB share\n"
 	smbPayload  = "RC0 authenticated SMB write\n"
 	smbAuthPath = "/run/rc0-smb-auth"
+	smbRestored = "restored-files"
+	smbBackup   = "RC0 restored SMB file\n"
 )
 
 func seedSMBUnixIdentity(ctx context.Context) (result error) {
@@ -114,6 +116,11 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 	dir, err := prepareFixtureSMBFolder()
 	if err != nil {
 		return err
+	}
+	if phase == "smb-server" {
+		if err := os.Rename(storageSource+"/"+smbRestored, dir+"/"+smbRestored); err != nil {
+			return fmt.Errorf("attach restored SMB files: %w", err)
+		}
 	}
 	if err := errors.Join(os.WriteFile(proof, []byte(confirmed), 0600), prepareNetworkStorageApproval("smb", nic.Index)); err != nil {
 		return err
@@ -254,7 +261,7 @@ func readFixtureStopReply(ctx context.Context, request, expected byte) error {
 	return nil
 }
 
-func smbClient(ctx context.Context, loss bool) error {
+func smbClient(ctx context.Context, phase string) error {
 	nic, err := nfsInterface("52:54:00:12:34:02")
 	if err != nil {
 		return err
@@ -292,10 +299,15 @@ func smbClient(ctx context.Context, loss bool) error {
 	if err := waitSMBContents(ctx, "/run/rc0-smb-original", smbMarker); err != nil {
 		return err
 	}
+	if phase == "smb-client" {
+		if err := verifySMBRestoredACL(ctx); err != nil {
+			return err
+		}
+	}
 	if _, err := io.WriteString(peer, "held\n"); err != nil {
 		return err
 	}
-	if loss {
+	if phase == "smb-loss-client" || phase == "smb-storage-loss-client" {
 		return smbLossClient(ctx, peer)
 	}
 	if err := readNFSTestMessage(peer, "fenced\n"); err != nil {
@@ -339,7 +351,7 @@ func startFixtureSMB(ctx context.Context) (*exec.Cmd, io.WriteCloser, error) {
 	if err := os.WriteFile("/run/rc0-smb-payload", []byte(smbPayload), 0600); err != nil {
 		return nil, nil, err
 	}
-	client := exec.CommandContext(ctx, "/usr/bin/smbclient", "-A", smbAuthPath, "-m", "SMB3", "//"+rc0NFSServer+"/"+smbShare)
+	client := fixtureSMBCommand(ctx)
 	client.Stdout, client.Stderr = os.Stdout, os.Stderr
 	input, err := client.StdinPipe()
 	if err != nil {
@@ -349,6 +361,35 @@ func startFixtureSMB(ctx context.Context) (*exec.Cmd, io.WriteCloser, error) {
 		return nil, nil, err
 	}
 	return client, input, nil
+}
+
+func fixtureSMBCommand(ctx context.Context, options ...string) *exec.Cmd {
+	args := []string{"-A", smbAuthPath, "-m", "SMB3", "//" + rc0NFSServer + "/" + smbShare}
+	return exec.CommandContext(ctx, "/usr/bin/smbclient", append(args, options...)...)
+}
+
+func verifySMBRestoredACL(ctx context.Context) error {
+	const readable = "/run/rc0-smb-restored-readable"
+	const restricted = "/run/rc0-smb-restored-restricted"
+	output, err := fixtureSMBCommand(ctx, "-c", "get "+smbRestored+"/readable "+readable).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("read restored SMB file: %w: %s", err, output)
+	}
+	data, err := os.ReadFile(readable)
+	if err != nil || string(data) != smbBackup {
+		return errors.Join(errors.New("restored SMB file content differs"), err)
+	}
+	output, err = fixtureSMBCommand(ctx, "-c", "get "+smbRestored+"/restricted "+restricted).CombinedOutput()
+	var status *exec.ExitError
+	denial := "NT_STATUS_ACCESS_DENIED opening remote file \\" + smbRestored + "\\restricted"
+	if !errors.As(err, &status) || !bytes.Contains(output, []byte(denial)) {
+		return fmt.Errorf("restored SMB ACL did not deny the file read: %q (%v)", output, err)
+	}
+	if _, err := os.Lstat(restricted); !errors.Is(err, os.ErrNotExist) {
+		return errors.Join(errors.New("denied SMB read produced a local file"), err)
+	}
+	fmt.Println("PHANTOWD_RC0_SMB_RESTORED_ACL read=verified denied=verified")
+	return nil
 }
 
 func requireSMBConnectionDrop(ctx context.Context) error {

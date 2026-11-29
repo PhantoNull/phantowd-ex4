@@ -34,6 +34,8 @@ on:
       - 'support/test-compare-build-artifacts.sh'
       - 'support/qemu-rc0-*.sh'
       - 'support/qemu-rc0-pair.py'
+      - 'support/qemu-rc0-share-restore.py'
+      - 'support/share_restore_evidence.py'
       - 'src/phantowd-api/cmd/rc0-management-fixture/**'
       - 'src/phantowd-api/clock_observation_*.go'
       - 'src/phantowd-api/diagnostics.go'
@@ -97,6 +99,8 @@ on:
       - 'support/test-compare-build-artifacts.sh'
       - 'support/qemu-rc0-*.sh'
       - 'support/qemu-rc0-pair.py'
+      - 'support/qemu-rc0-share-restore.py'
+      - 'support/share_restore_evidence.py'
       - 'tools/phantowd-lab/**'
   workflow_dispatch:
     inputs:

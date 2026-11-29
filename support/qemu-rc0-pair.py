@@ -49,7 +49,10 @@ PAIRS = {
             "https=preserved drain=verified release=verified",
             "PHANTOWD_RC0_STATE_UNMOUNTED phase=smb-server",
         ),
-        "client": (SMB_CLIENT,),
+        "client": (
+            SMB_CLIENT,
+            "PHANTOWD_RC0_SMB_RESTORED_ACL read=verified denied=verified",
+        ),
     },
     "smb-legacy": {
         "server": (

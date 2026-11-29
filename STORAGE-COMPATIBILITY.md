@@ -162,7 +162,16 @@ and the path set also cause mismatches.
 The comparison detects a fully allocated copy with the original sparse file's
 bytes, length and timestamp.
 
-The same test backs up a separate 16 MiB synthetic LUN containing ext4,
+The RC0 QEMU SMB test restores a small synthetic GNU tar archive, compares
+its source and restored manifests, and places the restored tree on a
+disposable ext4 volume. The test requires an authenticated SMB client to
+read exact bytes through one restored named ACL and receive an access denial
+for a second file with the same owner and mode. The prior RC0 image denied
+the permitted read with Samba built without ACL support. The new RC0 build selects
+the ACL package, with clean ARMv5 results pending. Repeat effective
+permission checks on the exact model and each qualified source layout.
+
+The same Linux migration test backs up a separate 16 MiB synthetic LUN containing ext4,
 restores into a newly allocated regular file and verifies its logical size,
 SHA-256 and continuous allocation. It checks the restored filesystem
 read-only, matches its UUID and reads a synthetic application checkpoint.

@@ -69,6 +69,7 @@ grep -Fx 'BR2_TOOLCHAIN_GLIBC_GCONV_LIBS_LIST="IBM850"' "$output/.config" >/dev/
 grep -Fx 'BR2_PACKAGE_NFS_UTILS_RPC_NFSD=y' "$output/.config" >/dev/null
 grep -Fx 'BR2_PACKAGE_RPCBIND=y' "$output/.config" >/dev/null
 grep -Fx 'BR2_PACKAGE_SAMBA4=y' "$output/.config" >/dev/null
+grep -Fx 'BR2_PACKAGE_ACL=y' "$output/.config" >/dev/null
 grep -Fx 'BR2_PACKAGE_JANSSON=y' "$output/.config" >/dev/null
 if grep -Fx 'BR2_PACKAGE_SAMBA4_AD_DC=y' "$output/.config" >/dev/null; then
     echo 'RC0 Samba must use the standalone file-server profile' >&2

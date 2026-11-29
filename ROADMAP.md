@@ -3074,6 +3074,13 @@ not host/QEMU progress.
   changes. The offline manifest command uses the same collector on a
   quiesced snapshot and a restored tree. It checks sparse ranges and refuses
   nested mounts, special files and changes observed during collection.
+  The ARMv5 SMB fixture also publishes a synthetic share restored from a
+  GNU tar archive. The previously built RC0 image denied the permitted
+  read with Samba built without ACL support. RC0 now selects the Buildroot
+  ACL package. The test requires the authenticated client to read exact bytes
+  through one restored ACL and receive a file-specific denial through another
+  ACL with the same numeric mode and ownership. A clean-build result with the
+  new package selection is pending.
   The offline NAS backup review validates two private exports, preserves the
   exact candidate bytes through the existing restore decoder, checks retained
   NFS sources, and records the input and rebased policy hashes for review.
