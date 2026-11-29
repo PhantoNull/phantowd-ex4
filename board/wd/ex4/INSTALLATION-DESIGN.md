@@ -19,6 +19,10 @@ Research artifacts remain compile-only/non-flashable and are not update images.
 | [Host release verifier](../../../tools/phantowd-lab/releaseverify/README.md) | Signed bytes, declared model/revision/channel/version and payload checks | Attested device identity, retained staging, payload-format compatibility or write authority |
 | [Storage compatibility](../../../STORAGE-COMPATIBILITY.md) | Generic metadata observations and explicit unsupported/unknown cases | Qualified WD migration or permission to assemble/mount user disks |
 
+The [hardware qualification matrix](HARDWARE-QUALIFICATION.md) records the
+physical revision and capability evidence that a future installation release
+must match.
+
 The supplied GPL kernel's board table is fallback data, not an EX4 installation map.
 Its driver invokes default partition parsers before that fallback. The selected
 GPL configuration enables command-line partition parsing; its successful result

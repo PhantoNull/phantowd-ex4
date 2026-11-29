@@ -12,6 +12,9 @@ The [legacy hardware comparison](LEGACY-HARDWARE-COMPATIBILITY.md) maps
 SATA, networking, fan, LEDs and display against the research tag, with remaining
 compatibility work and static evidence anchors.
 
+The [hardware qualification matrix](HARDWARE-QUALIFICATION.md) tracks physical
+revision and capability evidence for release.
+
 Known discovery baseline:
 
 - vendor firmware 2.13.108;

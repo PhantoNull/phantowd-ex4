@@ -26,6 +26,7 @@ experimental image.
 | Installation | Host-side release verification and planning only; no supported device installation or disk migration. |
 
 See [implementation status](IMPLEMENTATION-STATUS.md) for component evidence,
+[hardware qualification](board/wd/ex4/HARDWARE-QUALIFICATION.md) for the physical revision and capability matrix,
 [storage compatibility](STORAGE-COMPATIBILITY.md) for disk-layout limits and
 [the roadmap](ROADMAP.md) for remaining work. QEMU emulates generic ARMv5,
 not the EX4 peripherals; passing it does not qualify physical hardware.
