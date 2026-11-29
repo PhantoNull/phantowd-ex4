@@ -16,9 +16,11 @@ Run the following in Bash from the source checkout. Use the Go SDK pinned in
 `versions.env` and ensure `jq` is available. Set `BUNDLE_DIR` to a local
 directory containing all assets from the exact tag. Set `TRUSTED_RESEARCH_KEY`
 to the raw Ed25519 public key obtained through a separate trusted channel.
-Set `EVIDENCE_DIR` to a new private directory for the binary and small
-JSON reports. The example builds the current host tool for its staging
-rehearsal.
+Set `EXPECTED_RESEARCH_KEY_ID` to the fingerprint confirmed through a trusted
+channel independent of the release assets. Its format is `sha256:` followed
+by the lowercase hexadecimal SHA-256 of the raw 32-byte public key. Set
+`EVIDENCE_DIR` to a new private directory for the binary and small JSON reports.
+The example builds the current host tool for its staging rehearsal.
 
 ```bash
 set -euo pipefail
@@ -35,6 +37,7 @@ args=(
   --manifest "$bundle/manifest.json"
   --signature "$bundle/manifest.sig"
   --public-key "$key"
+  --expected-key-id "$EXPECTED_RESEARCH_KEY_ID"
   --artifacts "$bundle"
   --model phantowd-ex4-research
   --revision qemu-armv5-only
@@ -42,7 +45,8 @@ args=(
   --installer-version "$release"
 )
 "$lab" inspect-release "${args[@]}" > "$evidence/release.json"
-jq -e --arg release "$release" '.release_version == $release
+jq -e --arg release "$release" --arg key_id "$EXPECTED_RESEARCH_KEY_ID" '
+       .release_version == $release and .signing_key_id == $key_id
        and .valid and .signature_valid and .artifacts_valid
        and .target_matched and .channel_matched
        and .hardware_qualified == false
@@ -84,6 +88,33 @@ jq -e '.signature_valid and .target_matched and .channel_matched
 Keep the three JSON reports with the exact checkout commit and release
 identifier. The refusal reports distinguish signature, targeting, version
 and staging failures during qualification.
+
+## Rehearse replacing the trusted signing key
+
+Run the offline rehearsal from the checkout with the pinned Go SDK. It
+generates two throwaway Ed25519 keys in memory, signs a synthetic bundle
+with each key, verifies both bundles under their matching fingerprints and
+checks that the replacement can be staged. When given the replacement key
+and fingerprint, the verifier rejects the old signature before inspecting
+any payload. The second test verifies that a mismatched fingerprint exits 1
+before opening the local manifest or contacting GitHub.
+
+```bash
+GOTOOLCHAIN=local GOPROXY=off go -C tools/phantowd-lab test -v \
+  -run 'TestRelease(TrustReplacementOffline|FingerprintCheckedBeforeManifestOrNetwork)$' \
+  ./cmd/phantowd-lab
+```
+
+For an authorized replacement, obtain the replacement key and its confirmed
+fingerprint through the project’s trusted channel and set both inputs in the
+verification commands. Use the exact replacement version and retain its
+manifest digest, signing fingerprint, source commit and staging report.
+With the replacement inputs, inspect a previously signed bundle offline and
+require exit 2 with `signature_valid` and `artifacts_checked` both false.
+After a suspected compromise, stop using the affected key and verify the
+approved recovery bundle under the replacement fingerprint before relying on
+it. The dedicated-unit trial must separately qualify recovery and device trust
+provisioning. [Installation design](INSTALLATION-DESIGN.md#boot-and-trust-contract-to-qualify)
 
 ## Rehearse a data restore
 

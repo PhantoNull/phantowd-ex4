@@ -99,6 +99,12 @@ Before any target transaction, the design must identify:
 - Readiness criteria and who commits them. A running web page alone is not
   proof of correct storage identity, state recovery or enabled sharing policy.
 
+The host rehearsal checks an independently confirmed public-key fingerprint,
+replacement key acceptance and prior signature refusal. It also records how an
+operator verifies an approved recovery bundle. The dedicated-unit campaign must
+qualify provisioning and replacement for the trust roots used by the device.
+[Host trust rehearsal](HOST-REHEARSAL.md#rehearse-replacing-the-trusted-signing-key)
+
 The [logical update trial](../../../src/phantowd-api/internal/updatetrial/README.md)
 defines how matching boot and fresh health evidence can confirm a local
 record, with terminal review for interruption or mismatch. The physical

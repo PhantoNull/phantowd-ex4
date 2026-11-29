@@ -328,6 +328,7 @@ func inspectGitHubRelease(args []string, output io.Writer) (int, error) {
 	flags.SetOutput(io.Discard)
 	tag := flags.String("tag", "", "exact versioned GitHub release tag")
 	publicKeyPath := flags.String("public-key", "", "trusted raw Ed25519 public key (32 bytes)")
+	expectedKeyID := expectedReleaseKeyIDFlag(flags)
 	modelID := flags.String("model", "", "exact requested model identifier")
 	revision := flags.String("revision", "", "exact requested hardware revision")
 	channel := flags.String("channel", "", "expected channel: stable, beta, or nightly")
@@ -335,7 +336,7 @@ func inspectGitHubRelease(args []string, output io.Writer) (int, error) {
 	requireUpgrade := flags.Bool("require-upgrade", false, "refuse equal/older signed releases before payload I/O; requires --current-version")
 	installerVersion := flags.String("installer-version", "", "caller-supplied installer version for optional signed-minimum preflight")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *tag == "" || *publicKeyPath == "" || *modelID == "" || *revision == "" || *channel == "" {
-		return 1, errors.New("usage: phantowd-lab inspect-github-release --tag VERSION --public-key FILE --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]")
+		return 1, errors.New("usage: phantowd-lab inspect-github-release --tag VERSION --public-key FILE [--expected-key-id SHA256_ID] --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]")
 	}
 	upgradeFrom := ""
 	if *requireUpgrade {
@@ -344,17 +345,9 @@ func inspectGitHubRelease(args []string, output io.Writer) (int, error) {
 		}
 		upgradeFrom = *currentVersion
 	}
-	keyFile, keySize, err := openRegular(*publicKeyPath)
+	publicKey, err := readTrustedReleaseKey(*publicKeyPath, *expectedKeyID)
 	if err != nil {
 		return 1, err
-	}
-	defer keyFile.Close()
-	if keySize != 32 {
-		return 1, errors.New("trusted Ed25519 public key must be exactly 32 bytes")
-	}
-	publicKey, err := io.ReadAll(io.LimitReader(keyFile, 33))
-	if err != nil || len(publicKey) != 32 {
-		return 1, errors.New("cannot read trusted Ed25519 public key")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
@@ -393,6 +386,7 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 	manifestPath := flags.String("manifest", "", "signed manifest JSON file")
 	signaturePath := flags.String("signature", "", "detached raw Ed25519 signature file")
 	publicKeyPath := flags.String("public-key", "", "trusted raw Ed25519 public key (32 bytes)")
+	expectedKeyID := expectedReleaseKeyIDFlag(flags)
 	artifactDir := flags.String("artifacts", "", "directory containing the named release payloads")
 	modelID := flags.String("model", "", "exact requested model identifier")
 	revision := flags.String("revision", "", "exact requested hardware revision")
@@ -408,9 +402,9 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 	installerVersion := flags.String("installer-version", "", "caller-supplied installer version for optional signed-minimum preflight")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *manifestPath == "" || *signaturePath == "" || *publicKeyPath == "" || *artifactDir == "" || *modelID == "" || *revision == "" || *channel == "" {
 		if planMode {
-			return 1, errors.New("usage: phantowd-lab plan-install --manifest FILE --signature FILE --public-key FILE --artifacts DIR --model ID --revision ID --channel stable|beta|nightly --installer-version VERSION [--current-version VERSION] [--verify-staging]")
+			return 1, errors.New("usage: phantowd-lab plan-install --manifest FILE --signature FILE --public-key FILE [--expected-key-id SHA256_ID] --artifacts DIR --model ID --revision ID --channel stable|beta|nightly --installer-version VERSION [--current-version VERSION] [--verify-staging]")
 		}
-		return 1, errors.New("usage: phantowd-lab inspect-release --manifest FILE --signature FILE --public-key FILE --artifacts DIR --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]")
+		return 1, errors.New("usage: phantowd-lab inspect-release --manifest FILE --signature FILE --public-key FILE [--expected-key-id SHA256_ID] --artifacts DIR --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]")
 	}
 	if *requireUpgrade {
 		if _, err := releaseverify.CompareVersions(*currentVersion, *currentVersion); err != nil {
@@ -427,6 +421,10 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 			}
 		}
 	}
+	publicKey, err := readTrustedReleaseKey(*publicKeyPath, *expectedKeyID)
+	if err != nil {
+		return 1, err
+	}
 	manifest, _, err := openRegular(*manifestPath)
 	if err != nil {
 		return 1, err
@@ -439,18 +437,6 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 	defer signature.Close()
 	if signatureSize != 64 {
 		return 1, errors.New("detached Ed25519 signature must be exactly 64 bytes")
-	}
-	publicKeyFile, publicKeySize, err := openRegular(*publicKeyPath)
-	if err != nil {
-		return 1, err
-	}
-	defer publicKeyFile.Close()
-	if publicKeySize != 32 {
-		return 1, errors.New("trusted Ed25519 public key must be exactly 32 bytes")
-	}
-	publicKey, err := io.ReadAll(io.LimitReader(publicKeyFile, 33))
-	if err != nil || len(publicKey) != 32 {
-		return 1, errors.New("cannot read trusted Ed25519 public key")
 	}
 	if planMode {
 		preview := releaseverify.PreviewInstallation
