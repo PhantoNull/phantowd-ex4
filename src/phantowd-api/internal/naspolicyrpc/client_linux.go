@@ -15,6 +15,7 @@ import (
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicy"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicystore"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/servicestatus"
 )
 
 // Client owns one connection. It never dials/reconnects or changes authority.
@@ -43,12 +44,39 @@ func newClient(conn net.Conn) *Client {
 }
 
 func (c *Client) Snapshot(ctx context.Context) (naspolicy.Config, error) {
-	return c.call(ctx, 1, 0, naspolicy.Config{})
+	var result naspolicy.Config
+	err := c.call(ctx, policySnapshot, 0, naspolicy.Config{}, func(revision uint64, payload []byte) bool {
+		got, err := naspolicy.Decode(bytes.NewReader(payload))
+		if err != nil || got.Revision != revision {
+			return false
+		}
+		result = got
+		return true
+	})
+	return result, err
 }
 
 func (c *Client) Commit(ctx context.Context, expected uint64, next naspolicy.Config) error {
-	_, err := c.call(ctx, 2, expected, next)
-	return err
+	return c.call(ctx, policyCommit, expected, next, func(revision uint64, payload []byte) bool {
+		return revision == next.Revision && len(payload) == 0
+	})
+}
+
+func (c *Client) RuntimeStatus(ctx context.Context) (servicestatus.Snapshot, error) {
+	var result servicestatus.Snapshot
+	err := c.call(ctx, runtimeStatus, 0, naspolicy.Config{}, func(revision uint64, payload []byte) bool {
+		if revision != 0 || len(payload) != 3 {
+			return false
+		}
+		got := servicestatus.Snapshot{SMB: servicestatus.State(payload[0]),
+			NFS: servicestatus.State(payload[1]), ISCSI: servicestatus.State(payload[2])}
+		if !got.Valid() {
+			return false
+		}
+		result = got
+		return true
+	})
+	return result, err
 }
 
 func (c *Client) Close() error {
@@ -64,33 +92,33 @@ func (c *Client) Close() error {
 	return c.conn.Close()
 }
 
-func (c *Client) call(ctx context.Context, action byte, expected uint64, next naspolicy.Config) (naspolicy.Config, error) {
-	var zero naspolicy.Config
+func (c *Client) call(ctx context.Context, action byte, expected uint64, next naspolicy.Config,
+	decode func(uint64, []byte) bool) error {
 	if c == nil || c.self != c || ctx == nil {
-		return zero, naspolicystore.ErrInvalid
+		return naspolicystore.ErrInvalid
 	}
 	if !c.mu.TryLock() {
-		return zero, naspolicystore.ErrBusy
+		return naspolicystore.ErrBusy
 	}
 	defer c.mu.Unlock()
 	if c.closed {
-		return zero, naspolicystore.ErrClosed
+		return naspolicystore.ErrClosed
 	}
 	if c.review {
-		return zero, naspolicystore.ErrReview
+		return naspolicystore.ErrReview
 	}
 	if err := ctx.Err(); err != nil {
-		return zero, err
+		return err
 	}
 	var payload []byte
-	if action == 2 {
+	if action == policyCommit {
 		if expected == 0 || expected == ^uint64(0) || next.Revision != expected+1 || next.Validate() != nil {
-			return zero, naspolicystore.ErrInvalid
+			return naspolicystore.ErrInvalid
 		}
 		var err error
 		payload, err = json.Marshal(next)
 		if err != nil || len(payload) > naspolicy.MaxInputBytes {
-			return zero, naspolicystore.ErrInvalid
+			return naspolicystore.ErrInvalid
 		}
 	}
 	op, cancel := context.WithTimeout(ctx, budget)
@@ -98,11 +126,11 @@ func (c *Client) call(ctx context.Context, action byte, expected uint64, next na
 	deadline, _ := op.Deadline()
 	if c.conn.SetDeadline(deadline) != nil {
 		c.review = true
-		return zero, naspolicystore.ErrReview
+		return naspolicystore.ErrReview
 	}
 	joined := interrupt(op, c.conn)
 	defer joined()
-	fail := func() (naspolicy.Config, error) { c.review = true; return zero, naspolicystore.ErrReview }
+	fail := func() error { c.review = true; return naspolicystore.ErrReview }
 	if writeFrame(c.conn, message(action, expected, payload)) != nil {
 		return fail()
 	}
@@ -118,17 +146,10 @@ func (c *Client) call(ctx context.Context, action byte, expected uint64, next na
 		if reply[1] >= 4 {
 			c.review = true
 		}
-		return zero, statuses[reply[1]]
+		return statuses[reply[1]]
 	}
-	if action == 2 {
-		if r != next.Revision || len(reply) != 10 {
-			return fail()
-		}
-		return zero, nil
-	}
-	got, err := naspolicy.Decode(bytes.NewReader(reply[10:]))
-	if err != nil || got.Revision != r {
+	if !decode(r, reply[10:]) {
 		return fail()
 	}
-	return got, nil
+	return nil
 }

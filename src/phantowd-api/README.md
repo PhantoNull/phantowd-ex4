@@ -55,6 +55,22 @@ SMB and NFS desired policy in one strictly coherent revision. It shares the
 tested transaction engine with the original store but has a distinct format
 and filenames, no implicit migration, and no service activation.
 
+## RC0 service runtime status
+
+The authenticated dashboard can check the boot supervisor's retained state for
+SMB, NFSv3 and iSCSI. The same read is available at
+`GET /api/v1/nas-services/runtime-status`. The result contains schema version
+1, scope `supervisor-lifecycle`, and the three service states under `services`.
+The fixed states are `inactive`, `starting`, `admitted`, `transitioning`,
+`review_required` and `stopped`.
+
+Admitted means the boot supervisor still holds that service claim. Direct
+client reachability can change during a drain. The check uses the original
+root peer over the retained local channel, exposes only the enumerated state,
+and performs no storage or network probes. A provider failure returns an
+unavailable result. The dashboard clears previous values on a fresh check
+and on session teardown.
+
 ## Sanitized browser diagnostic report
 
 After an authenticated dashboard snapshot load, explicitly download

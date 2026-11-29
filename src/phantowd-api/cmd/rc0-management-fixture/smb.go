@@ -179,7 +179,7 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 	if err := readFixtureStopReply(ctx, 'S', 'B'); err != nil {
 		return err
 	}
-	if _, err := observeHTTPS(ctx, credentials); err != nil {
+	if _, err := observeServiceStatus(ctx, credentials, "smb", "admitted"); err != nil {
 		return fmt.Errorf("HTTPS after SMB drain refusal: %w", err)
 	}
 	if _, err := io.WriteString(peer, "fenced\n"); err != nil {
@@ -192,7 +192,7 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 		if err := readFixtureStopReply(ctx, 'S', 'B'); err != nil {
 			return err
 		}
-		if _, err := observeHTTPS(ctx, credentials); err != nil {
+		if _, err := observeServiceStatus(ctx, credentials, "smb", "admitted"); err != nil {
 			return err
 		}
 		fmt.Println("PHANTOWD_RC0_SMB_LEGACY_SERVER boot=init storage=approved busy_stop=refused https=preserved unqualified=refused")

@@ -12,6 +12,7 @@ import (
 	"os/user"
 	"runtime"
 	"strconv"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicyrpc"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicystore"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/runtimebundle"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/servicestatus"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/smbexec"
 	"golang.org/x/sys/unix"
 )
@@ -91,7 +93,14 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 	if err != nil {
 		return err
 	}
-	server, err := naspolicyrpc.NewServer(owner, uid)
+	var runtimeOwners atomic.Pointer[rc0ServiceOwners]
+	initialStatus := rc0InitialServiceStatus(approval)
+	server, err := naspolicyrpc.NewServerWithStatus(owner, uid, func() servicestatus.Snapshot {
+		if services := runtimeOwners.Load(); services != nil {
+			return services.status()
+		}
+		return initialStatus
+	})
 	if err != nil {
 		return err
 	}
@@ -208,6 +217,7 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 			if iscsi != nil {
 				control.stopISCSI = iscsi.Stop
 			}
+			runtimeOwners.Store(&rc0ServiceOwners{smb: smb, nfs: nfs, iscsi: iscsi})
 			return started()
 		}
 		// The policy worker has joined before teardown. Close the NFS

@@ -118,7 +118,7 @@ func iscsiServer(ctx context.Context, credentials []byte, phase string) error {
 			return err
 		}
 	}
-	if _, err := observeHTTPS(ctx, credentials); err != nil {
+	if _, err := observeServiceStatus(ctx, credentials, "iscsi", "admitted"); err != nil {
 		return fmt.Errorf("HTTPS during iSCSI drain: %w", err)
 	}
 	if _, err := peer.Write([]byte{'F'}); err != nil {

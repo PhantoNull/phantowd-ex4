@@ -743,7 +743,7 @@ func serveFromInit(ctx context.Context, credentials []byte) (result error) {
 	if err := exec.CommandContext(ctx, api, "--rc0-boot-service=stop-nfs-drained").Run(); !errors.As(err, &exit) || ctx.Err() != nil {
 		return errors.New("management-only supervisor accepted NFS drain")
 	}
-	fingerprint, err := observeHTTPS(ctx, credentials)
+	fingerprint, err := observeServiceStatus(ctx, credentials, "", "inactive")
 	if err != nil {
 		return err
 	}
@@ -1130,6 +1130,10 @@ func serve(ctx context.Context, phase string, credentials []byte, during func(st
 }
 
 func observeHTTPS(ctx context.Context, credentials []byte) (string, error) {
+	return observeHTTPSWithProbe(ctx, credentials, nil)
+}
+
+func observeHTTPSWithProbe(ctx context.Context, credentials []byte, probe func(*http.Client) error) (string, error) {
 	identity, err := os.ReadFile(tlsRole)
 	if err != nil {
 		return "", err
@@ -1202,6 +1206,11 @@ func observeHTTPS(ctx context.Context, credentials []byte) (string, error) {
 	response.Body.Close()
 	if response.StatusCode != 200 || decodeErr != nil || observed.Revision != 1 || observed.Applied {
 		return "", fmt.Errorf("policy readback refused %d", response.StatusCode)
+	}
+	if probe != nil {
+		if err := probe(client); err != nil {
+			return "", err
+		}
 	}
 	return fingerprint, nil
 }

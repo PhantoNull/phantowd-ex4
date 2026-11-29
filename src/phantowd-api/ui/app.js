@@ -443,6 +443,7 @@ const diagnosticBodyLimits = Object.freeze({
   "/api/v1/nas-services/configuration": 2 * 1024 * 1024,
   "/api/v1/nas-services/backup": 1024 * 1024,
   "/api/v1/nas-services/summary": 4096,
+  "/api/v1/nas-services/runtime-status": 1024,
   "/api/v1/auth/status": 16 * 1024,
   "/api/v1/system": 16 * 1024,
   "/api/v1/storage": 64 * 1024,
@@ -1269,6 +1270,7 @@ byId("nas-restore-preview").addEventListener("click", previewNASRestore);
 byId("nas-restore-save").addEventListener("click", saveNASRestore);
 byId("nas-restore-file").addEventListener("change", () => { policyGeneration++; invalidateServiceDraft(); });
 byId("nas-load").addEventListener("click", loadNASPolicySummary);
+byId("runtime-status-load").addEventListener("click", loadServiceRuntimeStatus);
 byId("nas-backup").addEventListener("click", exportNASPolicyBackup);
 byId("support-download").addEventListener("click", exportSupportSnapshot);
 byId("gpt-observe").addEventListener("click", observeGPTMetadata);
