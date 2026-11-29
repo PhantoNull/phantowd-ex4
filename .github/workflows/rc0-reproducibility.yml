@@ -19,6 +19,7 @@ on:
       - 'support/fixtures/iscsi-loopback-client.c'
       - 'support/fixtures/lio-lun-set.h'
       - 'support/container/augment-cyclonedx.py'
+      - 'support/container/test_augment_cyclonedx.py'
       - 'support/compare-build-artifacts.sh'
       - 'support/rc0-reproducibility-receipt.sh'
       - 'support/test-compare-build-artifacts.sh'
@@ -118,6 +119,7 @@ jobs:
           sh support/test-firmware-version-locks.sh
           comparator_test="$PWD/support/test-compare-build-artifacts.sh"
           (cd "$RUNNER_TEMP" && sh "$comparator_test")
+          python3 -B support/container/test_augment_cyclonedx.py
           python3 -B support/tests/test-rc0-source-evidence.py
 
       - name: Prepare hosted runner disk budget

@@ -3854,6 +3854,10 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   retention remains one day.
   Package coverage and distribution review remain open. See the
   [licensing policy](LICENSE-POLICY.md#development-source-collection).
+  The shared QEMU and RC0 CycloneDX step now matches the image API to the
+  installed Buildroot executable and checks the linked Go module identities
+  and versions from that binary. An unreviewed module or disagreement between
+  the executables stops SBOM generation.
 - **M11.5 — Staged publication.** Contributor builds → qualified limited beta →
   stable release after issue triage and recovery drills. Drafting a GitHub Release
   or passing CI does not advance a gate. Installation documentation must match

@@ -118,6 +118,8 @@ if [ -n "$reports" ]; then
             < "$comparison/buildroot-show-info.json" > "$output/buildroot-sbom.cdx.json"
     )
     python3 -B "$external/support/container/augment-cyclonedx.py" \
+        "$output/host/bin/go" "$output/host/sbin/debugfs" \
+        "$comparison/rootfs.ext2" "$output/target/usr/bin/phantowd-api" \
         < "$output/buildroot-sbom.cdx.json" > "$comparison/sbom.cdx.json"
     build legal-info
     buildroot_archive="buildroot-$BUILDROOT_VERSION.tar.xz"
