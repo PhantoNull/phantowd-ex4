@@ -8,17 +8,19 @@ import gzip
 import hashlib
 import io
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import sys
 import tarfile
 import tempfile
+import zlib
 
 
 UPSTREAM_MANIFEST = "legal-info.sha256"
 SUPPLEMENT = "phantowd-build-inputs"
 RECEIPT = "legal-files.sha256"
+BUILD_INPUT_DIRS = ("sources", "host-sources", "licenses", "host-licenses", SUPPLEMENT)
 LEGAL_ROLES = {
     "README", "buildroot.config", "manifest.csv", "host-manifest.csv",
     "sources", "host-sources", "licenses", "host-licenses", UPSTREAM_MANIFEST,
@@ -42,7 +44,7 @@ def inventory(root, buildroot_archive):
         raise ValueError("expected a real legal-info directory")
     if {path.name for path in root.iterdir()} != LEGAL_ROLES:
         raise ValueError("unexpected legal-info root inventory")
-    for name in ("sources", "host-sources", "licenses", "host-licenses", SUPPLEMENT):
+    for name in BUILD_INPUT_DIRS:
         path = root / name
         if path.is_symlink() or not path.is_dir():
             raise ValueError(f"expected a legal-info directory: {name}")
@@ -99,13 +101,31 @@ def tar_file(tar, name, content):
         tar.addfile(entry, source)
 
 
+def checkout_git(checkout):
+    checkout = checkout.resolve(strict=True)
+    return ["git", "--no-replace-objects", "-c", f"safe.directory={checkout}",
+            "-C", str(checkout)]
+
+
+def archive_command(git, commit):
+    return [*git, "-c", "tar.umask=0002", "archive", "--format=tar",
+            "--prefix=phantowd-ex4/", commit]
+
+
+def source_identity(commit, tree, project_hash, linux_hash):
+    return (
+        "format=phantowd-rc0-source-evidence-v1\n"
+        f"commit={commit}\ntree={tree}\n"
+        f"project_tar_sha256={project_hash}\nlinux_config_sha256={linux_hash}\n"
+        "flashable=no\ninstallable=no\n"
+    ).encode()
+
+
 def export_bundle(output, checkout, commit, tree, comparison, root, directories, files, receipt):
     for value in (commit, tree):
         if not value or not re.fullmatch("[0-9a-f]{40}", value):
             raise ValueError("source export requires the exact Git commit and tree")
-    checkout = checkout.resolve(strict=True)
-    git = ["git", "--no-replace-objects", "-c", f"safe.directory={checkout}",
-           "-C", str(checkout)]
+    git = checkout_git(checkout)
     environment = dict(os.environ, GIT_OPTIONAL_LOCKS="0")
     source = subprocess.check_output(
         [*git, "rev-parse", "HEAD", "HEAD^{tree}"], env=environment,
@@ -126,16 +146,9 @@ def export_bundle(output, checkout, commit, tree, comparison, root, directories,
         project = stage / "project.tar"
         with project.open("wb") as archive:
             subprocess.run(
-                [*git, "-c", "tar.umask=0002", "archive", "--format=tar",
-                 "--prefix=phantowd-ex4/", commit],
-                stdout=archive, env=environment, check=True,
+                archive_command(git, commit), stdout=archive, env=environment, check=True,
             )
-        identity = (
-            "format=phantowd-rc0-source-evidence-v1\n"
-            f"commit={commit}\ntree={tree}\n"
-            f"project_tar_sha256={sha256(project)}\nlinux_config_sha256={sha256(linux)}\n"
-            "flashable=no\ninstallable=no\n"
-        ).encode()
+        identity = source_identity(commit, tree, sha256(project), sha256(linux))
         bundle = stage / "rc0-source.tar.gz"
         with (
             bundle.open("wb") as raw,
@@ -169,7 +182,135 @@ def export_bundle(output, checkout, commit, tree, comparison, root, directories,
             raise
 
 
+def parse_comparison_inventory(receipt):
+    files = {}
+    for line in receipt.decode("utf-8").splitlines():
+        digest, separator, name = line.partition("  ")
+        path = PurePosixPath(name)
+        if (not separator or not re.fullmatch("[0-9a-f]{64}", digest)
+                or not name or path.is_absolute() or path.as_posix() != name
+                or ".." in path.parts or any(char in name for char in ("\\", "\0"))
+                or name in files):
+            raise ValueError("invalid retained legal-info inventory")
+        files[name] = digest
+    canonical = "".join(f"{files[name]}  {name}\n" for name in sorted(files)).encode()
+    if canonical != receipt:
+        raise ValueError("retained legal-info inventory is not canonical")
+    for name in files:
+        first, path_separator, _ = name.partition("/")
+        if first not in LEGAL_ROLES or bool(path_separator) != (first in BUILD_INPUT_DIRS):
+            raise ValueError("unexpected retained legal-info role")
+    return files
+
+
+def verify_archive_members(bundle, expected_files, expected_dirs):
+    seen = set()
+    required = set(expected_files) | expected_dirs
+    with gzip.open(bundle, "rb") as payload, tarfile.open(fileobj=payload, mode="r|") as archive:
+        for member in archive:
+            name = member.name
+            if name in seen or name not in required:
+                raise ValueError("unexpected or repeated member in source bundle")
+            seen.add(name)
+            if name in expected_dirs and member.isdir():
+                continue
+            if member.type != tarfile.REGTYPE or name not in expected_files:
+                raise ValueError("unexpected member type in source bundle")
+            with archive.extractfile(member) as stream:
+                actual = hashlib.file_digest(stream, "sha256").hexdigest()
+            if actual != expected_files[name]:
+                raise ValueError(f"source bundle member differs from independent evidence: {name}")
+        # tarfile stops at the first end marker. Consume the remaining stream
+        # to check gzip integrity and refuse another payload after that marker.
+        while trailing := archive.fileobj.read(64 * 1024):
+            if trailing.strip(b"\0"):
+                raise ValueError("unexpected data after the source archive")
+    if seen != required:
+        raise ValueError("a required source bundle member is missing")
+
+
+def checkout_version(values, name, syntax):
+    matches = [line.partition("=")[2] for line in values if line.startswith(name + "=")]
+    if len(matches) != 1 or not re.fullmatch(syntax, matches[0]):
+        raise ValueError(f"missing or invalid {name} in the trusted Git checkout")
+    return matches[0]
+
+
+def verify_bundle(source, build, checkout):
+    if source.is_symlink() or not source.is_dir() or {
+        path.name for path in source.iterdir()
+    } != {"rc0-source.tar.gz", "SHA256SUMS"}:
+        raise ValueError("unexpected source artifact inventory")
+    bundle = regular(source / "rc0-source.tar.gz")
+    bundle_hash = sha256(bundle)
+    if regular(source / "SHA256SUMS").read_bytes() != f"{bundle_hash}  {bundle.name}\n".encode("ascii"):
+        raise ValueError("outer source archive checksum differs")
+    if build.is_symlink() or not build.is_dir():
+        raise ValueError("expected a real retained image archive directory")
+    git = checkout_git(checkout)
+    commit, tree = subprocess.check_output(
+        [*git, "rev-parse", "HEAD", "HEAD^{tree}"],
+    ).decode("ascii").splitlines()
+    if regular(build / "source-commit.txt").read_bytes() != f"{commit}\n".encode("ascii"):
+        raise ValueError("image source commit differs from the trusted Git checkout")
+    values = subprocess.check_output([*git, "show", f"{commit}:versions.env"]).decode("ascii").splitlines()
+    version = checkout_version(values, "BUILDROOT_VERSION", r"[0-9]+(?:\.[0-9]+)+")
+    buildroot_hash = checkout_version(values, "BUILDROOT_ARCHIVE_SHA256", r"[0-9a-f]{64}")
+    comparison = build / "rc0-armv5"
+    if comparison.is_symlink() or not comparison.is_dir():
+        raise ValueError("expected a real RC0 image data directory")
+    receipt = regular(comparison / RECEIPT).read_bytes()
+    legal = parse_comparison_inventory(receipt)
+    supplemental = f"{SUPPLEMENT}/buildroot-{version}.tar.xz"
+    if legal.get(supplemental) != buildroot_hash or {
+        name for name in legal if name.startswith(SUPPLEMENT + "/")
+    } != {supplemental}:
+        raise ValueError("retained legal-info inventory differs from the Buildroot pin")
+    for package, exported in (("buildroot.config", "buildroot.config"), ("manifest.csv", "license-manifest.csv"),
+                              ("host-manifest.csv", "host-license-manifest.csv")):
+        if sha256(regular(comparison / exported)) != legal.get(package):
+            raise ValueError(f"legal-info differs from the retained image metadata: {package}")
+    for name in ("README", UPSTREAM_MANIFEST):
+        if name not in legal:
+            raise ValueError(f"missing legal-info member: {name}")
+
+    with subprocess.Popen(archive_command(git, commit), stdout=subprocess.PIPE) as process:
+        project_hash = hashlib.file_digest(process.stdout, "sha256").hexdigest()
+        if process.wait() != 0:
+            raise ValueError("could not regenerate the trusted Git archive")
+    linux_hash = sha256(regular(comparison / "linux.config"))
+    expected = {
+        "source.txt": hashlib.sha256(source_identity(commit, tree, project_hash, linux_hash)).hexdigest(),
+        "phantowd-ex4.tar": project_hash,
+        "linux.config": linux_hash,
+        RECEIPT: hashlib.sha256(receipt).hexdigest(),
+        **{f"legal-info/{name}": digest for name, digest in legal.items()},
+    }
+    directories = {"legal-info", *(f"legal-info/{name}" for name in BUILD_INPUT_DIRS)}
+    directories.update(parent.as_posix() for name in legal
+                       for parent in PurePosixPath("legal-info", name).parents if parent.parts)
+    verify_archive_members(bundle, expected, directories)
+    print(f"PHANTOWD_RC0_SOURCE_BUNDLE_VERIFIED commit={commit} tree={tree} "
+          f"archive_sha256={bundle_hash} legal_files={len(legal)} flashable=no installable=no")
+    return 0
+
+
+def verify_retained_source(arguments):
+    parser = argparse.ArgumentParser(description="Match one retained RC0 source bundle to a trusted build archive and Git checkout.")
+    parser.add_argument("source_artifact", type=Path)
+    parser.add_argument("build_archive", type=Path)
+    parser.add_argument("project_git", type=Path)
+    args = parser.parse_args(arguments)
+    try:
+        return verify_bundle(args.source_artifact, args.build_archive, args.project_git)
+    except (OSError, ValueError, tarfile.TarError, EOFError, zlib.error, subprocess.SubprocessError) as error:
+        print(f"RC0 source verification failed: {error}", file=sys.stderr)
+        return 1
+
+
 def main():
+    if sys.argv[1:2] == ["--verify-bundle"]:
+        return verify_retained_source(sys.argv[2:])
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("legal_info", type=Path)
     parser.add_argument("buildroot_archive")

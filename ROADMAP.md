@@ -4004,7 +4004,10 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   bundle contains the exact project Git archive, pinned Buildroot archive,
   generated target and host legal-info, and resolved build configurations.
   The collector verifies the commit and tree in the clean checkout and
-  generates the Git archive there before writing the bundle.
+  generates the Git archive there before writing the bundle. The retained
+  source verifier checks the Git archive, kernel configuration, Buildroot
+  pin and legal-info files against independent checkout and image evidence
+  without extracting the package.
   The comparison job keeps a small per-attempt receipt with the exact commit,
   tree and compared hashes after both builds pass. Each archive carries
   its own lane, run ID and attempt. The receipt checks both records against
