@@ -4,6 +4,7 @@
 package networkpolicy
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -58,7 +59,7 @@ func (j *TrialJournal) ProposalStatus(p IPv4TrialProposal) (IPv4TrialOffer, erro
 	return offer, nil
 }
 
-func (j *TrialJournal) StartProposal(p IPv4TrialProposal, port IPv4TrialPort, local netip.Addr, digest [32]byte) (IPv4TrialOffer, error) {
+func (j *TrialJournal) StartProposal(ctx context.Context, p IPv4TrialProposal, port IPv4TrialPort, local netip.Addr, digest [32]byte) (IPv4TrialOffer, error) {
 	offer := p.Offer()
 	if !offer.Valid() || port.Slot != offer.Slot || local != offer.Previous.Addr() || digest != p.digest {
 		return IPv4TrialOffer{}, ErrTrial
@@ -70,7 +71,7 @@ func (j *TrialJournal) StartProposal(p IPv4TrialProposal, port IPv4TrialPort, lo
 	if status.Phase != TrialAvailable {
 		return IPv4TrialOffer{}, ErrTrial
 	}
-	trial, err := j.StageIPv4Alias(p.previous, p.candidate, port, time.Duration(offer.WindowSeconds)*time.Second)
+	trial, err := j.StageIPv4Alias(ctx, p.previous, p.candidate, port, time.Duration(offer.WindowSeconds)*time.Second)
 	if err != nil {
 		return IPv4TrialOffer{}, err
 	}
@@ -82,8 +83,8 @@ func (j *TrialJournal) StartProposal(p IPv4TrialProposal, port IPv4TrialPort, lo
 // secondary address with a finite kernel lifetime. Only call this from the
 // exclusive owner of the bound link after independently allocating the address.
 // The operation grants no authority to select the alias after the trial.
-func (j *TrialJournal) StageIPv4Alias(previous, candidate Policy, port IPv4TrialPort, window time.Duration) (Trial, error) {
-	if window < 2*time.Second || window > maxIPv4TrialLease {
+func (j *TrialJournal) StageIPv4Alias(ctx context.Context, previous, candidate Policy, port IPv4TrialPort, window time.Duration) (Trial, error) {
+	if ctx == nil || window < 2*time.Second || window > maxIPv4TrialLease {
 		return Trial{}, ErrTrial
 	}
 	runtime.LockOSThread()
@@ -105,10 +106,28 @@ func (j *TrialJournal) StageIPv4Alias(previous, candidate Policy, port IPv4Trial
 	if err := observeIPv4Alias(port, alias, false); err != nil {
 		return Trial{}, err
 	}
+	if err := probeTrialAddress(ctx, port, alias.Added.Addr()); err != nil {
+		return Trial{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return Trial{}, err
+	}
+	now, err = ReadTrialClock()
+	if err != nil {
+		return Trial{}, err
+	}
+	trial, err = NewTrial(trial.doc.Previous, trial.doc.Candidate, now, window)
+	if err != nil {
+		return Trial{}, err
+	}
+	trial.doc.PortMAC = net.HardwareAddr(port.MAC[:]).String()
 	if err := j.Begin(trial); err != nil {
 		return Trial{}, fmt.Errorf("record IPv4 trial: %w", err)
 	}
 	if err := observeIPv4Alias(port, alias, false); err != nil {
+		return Trial{}, err
+	}
+	if err := ctx.Err(); err != nil {
 		return Trial{}, err
 	}
 	if err := updateIPv4Alias(trial, port.IfIndex, alias.Added, true); err != nil {
@@ -186,7 +205,10 @@ func (j *TrialJournal) ConfirmIPv4Alias(port IPv4TrialPort, local netip.Addr, di
 // alias may be installed, and the original address must already be present.
 // A caller must hold the original link's exclusive configuration authority
 // and refresh ownership of the address on the LAN before replay.
-func (j *TrialJournal) RecoverIPv4Alias(port IPv4TrialPort) error {
+func (j *TrialJournal) RecoverIPv4Alias(ctx context.Context, port IPv4TrialPort) error {
+	if ctx == nil {
+		return ErrTrial
+	}
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
@@ -220,6 +242,17 @@ func (j *TrialJournal) RecoverIPv4Alias(port IPv4TrialPort) error {
 	case TrialConfirmed:
 		present, err := ipv4AliasPresence(port, alias)
 		if err != nil {
+			return err
+		}
+		if !present {
+			if err := probeTrialAddress(ctx, port, alias.Added.Addr()); err != nil {
+				return err
+			}
+			if err := observeIPv4Alias(port, alias, false); err != nil {
+				return err
+			}
+		}
+		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if err := updateIPv4Alias(trial, port.IfIndex, alias.Added, !present); err != nil {

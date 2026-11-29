@@ -2763,8 +2763,11 @@ board network observations limited.
   keeps policy and service status usable after an ordinary network refusal.
   The panel can review and start the exact alias proposal pinned by the
   launcher. The supervisor accepts the reviewed digest only through the
-  original address and creates a finite lease. Factory port identity, LAN
-  address allocation, broader changes and physical testing remain open.
+  original address and creates a finite lease. The owner probes that one
+  candidate on the bound Ethernet link before installing it or replaying
+  it after a reboot. A conflict leaves the original address selected.
+  Factory port identity, LAN address allocation, ongoing conflict handling,
+  broader changes and physical testing remain open.
 - **M6.3 — Port modes.** Validate independent interfaces before choosing failover
   or bonding modes. Document loop risks and switch requirements. Two sockets on
   the rear do not imply bridged, bonded or simultaneously qualified operation.

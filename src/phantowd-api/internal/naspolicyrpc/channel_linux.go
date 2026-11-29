@@ -29,6 +29,7 @@ import (
 )
 
 const budget = 5 * time.Second
+const networkStartBudget = 12 * time.Second
 const maxFrame = 10 + naspolicy.MaxInputBytes
 
 // Private wire v1: uint32 BE frame length, version byte, action/status byte,
@@ -50,6 +51,7 @@ const (
 	networkRefused
 	networkReconcile
 	networkUnavailable
+	networkAddressConflict
 )
 
 // NetworkConfirmation accepts evidence from the admitted management peer.
@@ -138,6 +140,15 @@ func serve(ctx context.Context, conn net.Conn, owner *naspolicystore.Owner, acti
 			cancel()
 			return naspolicystore.ErrReview
 		}
+		// The frame still fits the ordinary read budget. Only the fully
+		// received IPv4 start action needs time for local ARP probing.
+		if len(request) == 46 && request[0] == 1 && request[1] == networkStart &&
+			binary.BigEndian.Uint64(request[2:10]) == 0 && op.Err() == nil {
+			cancel()
+			op, cancel = context.WithTimeout(ctx, networkStartBudget)
+			deadline, _ := op.Deadline()
+			conn.SetDeadline(deadline)
+		}
 		response := dispatch(op, owner, actions, request)
 		err = writeFrame(conn, response)
 		cancel()
@@ -210,6 +221,9 @@ func dispatch(ctx context.Context, owner *naspolicystore.Owner, actions channelA
 }
 
 func networkOfferReply(offer networkpolicy.IPv4TrialOffer, err error) []byte {
+	if errors.Is(err, networkpolicy.ErrIPv4AddressConflict) {
+		return message(0, 0, []byte{networkAddressConflict})
+	}
 	if errors.Is(err, networkpolicy.ErrTrial) {
 		return message(0, 0, []byte{networkRefused})
 	}

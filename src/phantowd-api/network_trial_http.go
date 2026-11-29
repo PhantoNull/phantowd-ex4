@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"time"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/networkpolicy"
 )
@@ -87,10 +88,16 @@ func newNetworkTrialOfferHandler(auth *authController, trial *networkTrialHTTP) 
 			if !ok {
 				return
 			}
+			if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(15 * time.Second)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+				writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "network_trial_unavailable"})
+				return
+			}
 			offer, err = trial.start(r.Context(), address, digest)
 			status = http.StatusAccepted
 		}
-		if errors.Is(err, networkpolicy.ErrTrial) {
+		if errors.Is(err, networkpolicy.ErrIPv4AddressConflict) {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "network_trial_address_in_use"})
+		} else if errors.Is(err, networkpolicy.ErrTrial) {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": "network_trial_refused"})
 		} else if err != nil || !offer.Valid() {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "network_trial_unavailable"})

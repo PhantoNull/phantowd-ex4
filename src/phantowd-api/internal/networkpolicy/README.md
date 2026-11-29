@@ -96,7 +96,14 @@ original IPv4 prefix against the live link, checks both addresses across local
 interfaces, and records the pending policy before asking the kernel for one
 secondary IPv4 address. The request uses exclusive creation, the remaining
 whole seconds of a trial of at most five minutes, and suppresses a new subnet
-route. The owner rereads both addresses before recording the candidate as
+route. Before starting that clock or writing the journal, the owner probes
+the single candidate on the bound Ethernet link. It uses the initial ARP
+probe timing and conflict rules in [RFC 5227, section 2.1](https://www.rfc-editor.org/rfc/rfc5227.html#section-2.1).
+A peer claiming the candidate or probing for it prevents installation.
+The owner also refuses when the packet socket cannot observe the requested
+window without receive loss. The same check precedes replay of an absent
+confirmed alias. Independent LAN allocation remains with the platform.
+The owner rereads both addresses before recording the candidate as
 observed. A failure after the request leaves at most a finite lease. Preserve
 the journal for review if its state is uncertain.
 

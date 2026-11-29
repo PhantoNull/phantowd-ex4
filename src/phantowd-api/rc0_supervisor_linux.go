@@ -167,7 +167,7 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 	var trials naspolicyrpc.NetworkTrials
 	if networkOwner != nil {
 		defer func() { result = errors.Join(result, networkOwner.journal.Close()) }()
-		networkErr = networkOwner.journal.RecoverIPv4Alias(networkOwner.port)
+		networkErr = networkOwner.journal.RecoverIPv4Alias(ctx, networkOwner.port)
 		if networkErr == nil {
 			trials.Confirm = networkOwner.confirm
 			if plan.NetworkTrialProposalSHA256 != "" {

@@ -22,6 +22,10 @@ The optional proposal action reads the approved address pair, digest, window
 and trial phase. The start action uses the same fixed address-and-digest
 request as confirmation. The supervisor checks its independent proposal and
 starts the kernel lease only for a matching request through the old address.
+The complete start request receives a twelve-second operation budget for
+the Ethernet probe and journal write. Frame reception and the original
+policy, status and confirmation actions retain the usual five-second
+budget. An ARP conflict has its own refusal result.
 Fixed ARM children test authenticated loopback HTTPS busy/CAS/readback through
 the retained client and original root Owner, with independent parent verification.
 The handler captures snapshot/commit authority once and never opens or closes it.

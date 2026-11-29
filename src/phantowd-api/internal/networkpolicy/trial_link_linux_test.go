@@ -174,7 +174,7 @@ func TestNetworkTrialOverPrivateLink(t *testing.T) {
 		if err := journal.Advance(trial.Revision(), applied); err != nil {
 			t.Fatal(err)
 		}
-		if err := journal.RecoverIPv4Alias(binding); err != nil {
+		if err := journal.RecoverIPv4Alias(t.Context(), binding); err != nil {
 			t.Fatal(err)
 		}
 		recovered, err := journal.Load()
@@ -212,7 +212,7 @@ func testIPv4AliasOwnerLoss(t *testing.T, peer string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), ownerLeaseWindow+3*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), ownerLeaseWindow+11*time.Second)
 	t.Cleanup(cancel)
 	owner := exec.CommandContext(ctx, binary, "-test.run", "^TestStageIPv4AliasLeaseChild$")
 	owner.Env = append(os.Environ(), "PHANTOWD_NETWORK_TRIAL_OWNER_JOURNAL="+path)
@@ -337,21 +337,21 @@ func TestStageIPv4AliasLeaseChild(t *testing.T) {
 	binding := IPv4TrialPort{Slot: "lan-1", IfIndex: uint32(link.Index), MAC: [6]byte(link.HardwareAddr)}
 	wrong := binding
 	wrong.MAC[5] ^= 0xff
-	if _, err := journal.StageIPv4Alias(previous, candidate, wrong, ownerLeaseWindow); !errors.Is(err, ErrTrial) {
+	if _, err := journal.StageIPv4Alias(t.Context(), previous, candidate, wrong, ownerLeaseWindow); !errors.Is(err, ErrTrial) {
 		t.Fatal("wrong interface binding was not refused", err)
 	}
 	conflict := []string{"192.0.2.11/32", "dev", link.Name}
 	if err := exec.Command("ip", append([]string{"addr", "add"}, conflict...)...).Run(); err != nil {
 		t.Fatal("could not set up conflicting address", err)
 	}
-	_, conflictErr := journal.StageIPv4Alias(previous, candidate, binding, ownerLeaseWindow)
+	_, conflictErr := journal.StageIPv4Alias(t.Context(), previous, candidate, binding, ownerLeaseWindow)
 	if !errors.Is(conflictErr, ErrTrial) {
 		t.Fatal("an existing address with a different prefix was not refused", conflictErr)
 	}
 	if err := exec.Command("ip", append([]string{"addr", "del"}, conflict...)...).Run(); err != nil {
 		t.Fatal("could not clear the fixture's existing address", err)
 	}
-	trial, err := journal.StageIPv4Alias(previous, candidate, binding, ownerLeaseWindow)
+	trial, err := journal.StageIPv4Alias(t.Context(), previous, candidate, binding, ownerLeaseWindow)
 	if err != nil || trial.Phase() != TrialApplied {
 		t.Fatal("could not stage a bounded live IPv4 trial", err)
 	}

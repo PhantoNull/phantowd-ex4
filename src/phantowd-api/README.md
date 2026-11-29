@@ -913,7 +913,12 @@ and refuses non-Versatile PB machines. See the
   the digest, an authenticated HTTPS session and a CSRF token, and must reach
   the original address. Confirm through the same trusted HTTPS management
   name on a connection to the candidate address. The dedicated journal
-  records one trial for each admitted proposal.
+  records one trial for each admitted proposal. The network owner probes
+  the proposed address before creating the alias or starting its trial
+  clock, and again before restoring an absent confirmed alias. The probe
+  uses the platform's Linux packet socket on the selected Ethernet link.
+  The panel reports a detected conflict while the original address remains
+  selected.
 - The RC0 BusyBox init hook `/etc/init.d/S51phantowd-management` starts and
   stops the same supervisor. Before starting, a trusted platform launcher
   stages `/run/phantowd-boot` as a root-owned mode-0700 directory. Its fixed

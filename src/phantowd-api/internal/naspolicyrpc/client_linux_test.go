@@ -28,6 +28,7 @@ func TestRootServerIPv4ConfirmationPeer(t *testing.T) {
 	const apiID = 65534
 	address := netip.MustParseAddr("192.0.2.11")
 	digest := [32]byte{1, 9, 3}
+	conflictDigest := [32]byte{1, 9, 4}
 	offer := networkpolicy.IPv4TrialOffer{Slot: "lan-1", Previous: netip.MustParsePrefix("192.0.2.10/24"),
 		Candidate: netip.PrefixFrom(address, 24), CandidateSHA256: hex.EncodeToString(digest[:]),
 		WindowSeconds: 60, Phase: networkpolicy.TrialAvailable}
@@ -50,6 +51,9 @@ func TestRootServerIPv4ConfirmationPeer(t *testing.T) {
 		}
 		if _, err := client.StartIPv4Trial(t.Context(), address, digest); !errors.Is(err, networkpolicy.ErrTrial) {
 			t.Fatal("root supervisor accepted a trial from the candidate address", err)
+		}
+		if _, err := client.StartIPv4Trial(t.Context(), offer.Previous.Addr(), conflictDigest); !errors.Is(err, networkpolicy.ErrIPv4AddressConflict) {
+			t.Fatal("root supervisor did not report the address conflict", err)
 		}
 		if started, err := client.StartIPv4Trial(t.Context(), offer.Previous.Addr(), digest); err != nil ||
 			started.Phase != networkpolicy.TrialApplied || started.Candidate != offer.Candidate {
@@ -93,7 +97,14 @@ func TestRootServerIPv4ConfirmationPeer(t *testing.T) {
 	defer owner.Close()
 	server, err := NewServerWithNetworkTrials(owner, apiID, nil, NetworkTrials{
 		Offer: func(context.Context) (networkpolicy.IPv4TrialOffer, error) { return offer, nil },
-		Start: func(_ context.Context, local netip.Addr, proposed [32]byte) (networkpolicy.IPv4TrialOffer, error) {
+		Start: func(ctx context.Context, local netip.Addr, proposed [32]byte) (networkpolicy.IPv4TrialOffer, error) {
+			deadline, _ := ctx.Deadline()
+			if remaining := time.Until(deadline); remaining < 8*time.Second || remaining > networkStartBudget {
+				return networkpolicy.IPv4TrialOffer{}, naspolicystore.ErrInvalid
+			}
+			if local == offer.Previous.Addr() && proposed == conflictDigest {
+				return networkpolicy.IPv4TrialOffer{}, networkpolicy.ErrIPv4AddressConflict
+			}
 			if local != offer.Previous.Addr() || proposed != digest {
 				return networkpolicy.IPv4TrialOffer{}, networkpolicy.ErrTrial
 			}
@@ -124,7 +135,7 @@ func TestRootServerIPv4ConfirmationPeer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 7*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 18*time.Second)
 	defer cancel()
 	child := exec.CommandContext(ctx, binary, "-test.run", "^TestRootServerIPv4ConfirmationPeer$")
 	child.Env = []string{"PHANTOWD_TEST_TRIAL_CHANNEL=" + path}

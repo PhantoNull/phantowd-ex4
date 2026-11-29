@@ -711,16 +711,21 @@ async function manageNetworkTrial(action) {
   const controller = new AbortController();
   networkTrialController = controller;
   const current = () => networkTrialController === controller;
-  const timeout = setTimeout(() => controller.abort(), 10000);
+  const timeout = setTimeout(() => controller.abort(), action === "start" ? 20000 : 10000);
   showNetworkTrial(null, "Checking the network trial…");
   byId("network-trial-load").disabled = true;
   const request = async (path, options = {}) => {
     const response = await fetch(path, { headers: { Accept: "application/json" },
       credentials: "same-origin", cache: "no-store", signal: controller.signal, ...options });
     if (!response.ok) {
-      try { Promise.resolve(response.body?.cancel()).catch(() => {}); } catch { /* retain status */ }
       const failure = new Error("network trial request refused");
       failure.status = response.status;
+      if (action === "start" && path === networkTrialPath && response.status === 409) {
+        try { failure.code = (await readDiagnosticJSON(response, 2048, controller.signal))?.error; }
+        catch { /* retain status */ }
+      } else {
+        try { Promise.resolve(response.body?.cancel()).catch(() => {}); } catch { /* retain status */ }
+      }
       throw failure;
     }
     return readDiagnosticJSON(response, 2048, controller.signal);
@@ -751,6 +756,8 @@ async function manageNetworkTrial(action) {
       byId("dashboard-content").hidden = true;
       try { await updateAuthView({ refresh: false, notice: "Session expired. Sign in again to review the network trial." }); }
       catch { showAuthUnavailable(); }
+    } else if (failure?.code === "network_trial_address_in_use") {
+      showNetworkTrial(null, "The candidate address is already in use on this link. The original address is still selected.");
     } else {
       showNetworkTrial(null, mutating ? "Trial outcome unavailable. Check the current trial before trying again." :
         "An approved address trial is unavailable.");

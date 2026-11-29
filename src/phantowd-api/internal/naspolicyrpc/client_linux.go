@@ -142,7 +142,7 @@ func (c *Client) networkTrialOffer(ctx context.Context, action byte, evidence []
 		switch outcome {
 		case networkApplied:
 			return json.Unmarshal(reply[1:], &offer) == nil && offer.Valid()
-		case networkRefused, networkUnavailable:
+		case networkRefused, networkUnavailable, networkAddressConflict:
 			return len(reply) == 1
 		default:
 			return false
@@ -156,6 +156,8 @@ func (c *Client) networkTrialOffer(ctx context.Context, action byte, evidence []
 		return offer, nil
 	case networkRefused:
 		return networkpolicy.IPv4TrialOffer{}, networkpolicy.ErrTrial
+	case networkAddressConflict:
+		return networkpolicy.IPv4TrialOffer{}, networkpolicy.ErrIPv4AddressConflict
 	default:
 		return networkpolicy.IPv4TrialOffer{}, naspolicystore.ErrBusy
 	}
@@ -192,7 +194,11 @@ func (c *Client) call(ctx context.Context, action byte, expected uint64, payload
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	op, cancel := context.WithTimeout(ctx, budget)
+	callBudget := budget
+	if action == networkStart {
+		callBudget = networkStartBudget
+	}
+	op, cancel := context.WithTimeout(ctx, callBudget)
 	defer cancel()
 	deadline, _ := op.Deadline()
 	if c.conn.SetDeadline(deadline) != nil {

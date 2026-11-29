@@ -82,7 +82,7 @@ sh "$external/support/container/check-buildroot-go-sdk.sh" \
 kernel_config="$output/build/linux-$LINUX_VERSION/.config"
 for expected in 'CONFIG_MD=y' 'CONFIG_BLK_DEV_MD=y' 'CONFIG_MD_RAID1=y' '# CONFIG_MD_AUTODETECT is not set' \
     'CONFIG_NFSD=y' '# CONFIG_NFSD_V4 is not set' 'CONFIG_NFS_FS=y' 'CONFIG_NFS_V3=y' 'CONFIG_8139CP=y' \
-    'CONFIG_IP_ADVANCED_ROUTER=y' 'CONFIG_IP_MULTIPLE_TABLES=y' 'CONFIG_IPV6_MULTIPLE_TABLES=y' \
+    'CONFIG_IP_ADVANCED_ROUTER=y' 'CONFIG_IP_MULTIPLE_TABLES=y' 'CONFIG_IPV6_MULTIPLE_TABLES=y' 'CONFIG_PACKET=y' \
     'CONFIG_NF_TABLES=y' 'CONFIG_NF_TABLES_INET=y'; do
     grep -Fx "$expected" "$kernel_config" >/dev/null
 done

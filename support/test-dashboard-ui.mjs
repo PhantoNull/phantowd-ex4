@@ -413,10 +413,12 @@ async function testReviewedNetworkTrial() {
   const csrf = "t".repeat(43);
   const offer = { slot: "lan-1", previous: "192.0.2.10/24", candidate: "192.0.2.11/24",
     candidate_sha256: "a".repeat(64), window_seconds: 60, phase: "available" };
+  let conflicts = false;
   const h = await createHarness(async (url, options) => {
     if (url === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
     if (url === "/api/v1/auth/session") return jsonResponse({ csrf_token: csrf });
-    if (url === path && options.method === "POST") return jsonResponse({ ...offer, phase: "candidate-observed" });
+    if (url === path && options.method === "POST") return conflicts ?
+      jsonResponse({ error: "network_trial_address_in_use" }, 409) : jsonResponse({ ...offer, phase: "candidate-observed" });
     if (url === path) return jsonResponse(offer);
     if (url === `${path}/confirmation`) return jsonResponse({ confirmed: true });
     return snapshotResponse(url);
@@ -440,6 +442,11 @@ async function testReviewedNetworkTrial() {
   assert.equal(h.elements["network-trial-addresses"].hidden, true);
   assert.equal(h.elements["network-trial-start"].hidden, true);
   assert.equal(h.elements["network-trial-confirm"].hidden, true);
+  conflicts = true;
+  await h.elements["network-trial-load"].listeners.get("click")();
+  await h.elements["network-trial-start"].listeners.get("click")();
+  assert.match(h.elements["network-trial-message"].textContent, /already in use/);
+  assert.equal(h.elements["network-trial-start"].hidden, true);
 }
 
 await testReviewedNetworkTrial();

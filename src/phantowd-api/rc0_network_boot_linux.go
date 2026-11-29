@@ -37,7 +37,7 @@ func (owner *rc0IPv4TrialOwner) start(ctx context.Context, local netip.Addr, dig
 	if err := ctx.Err(); err != nil {
 		return networkpolicy.IPv4TrialOffer{}, err
 	}
-	return owner.journal.StartProposal(owner.proposal, owner.port, local, digest)
+	return owner.journal.StartProposal(ctx, owner.proposal, owner.port, local, digest)
 }
 
 func (owner *rc0IPv4TrialOwner) confirm(ctx context.Context, local netip.Addr, digest [32]byte) (bool, error) {

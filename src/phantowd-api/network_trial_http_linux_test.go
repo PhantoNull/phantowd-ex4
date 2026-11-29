@@ -105,8 +105,8 @@ func TestIPv4TrialConfirmationHTTPS(t *testing.T) {
 	auth.allowedOrigin = "https://example.com:" + port
 	server := httptest.NewUnstartedServer(newHandlerWithNetworkTrial(nil, nil, nil, nil, auth, nil, nil, nil, nil, &networkTrialHTTP{
 		offer: func(context.Context) (networkpolicy.IPv4TrialOffer, error) { return journal.ProposalStatus(proposal) },
-		start: func(_ context.Context, local netip.Addr, digest [32]byte) (networkpolicy.IPv4TrialOffer, error) {
-			return journal.StartProposal(proposal, binding, local, digest)
+		start: func(ctx context.Context, local netip.Addr, digest [32]byte) (networkpolicy.IPv4TrialOffer, error) {
+			return journal.StartProposal(ctx, proposal, binding, local, digest)
 		},
 		confirm: func(_ context.Context, local netip.Addr, digest [32]byte) (bool, error) {
 			record, err := journal.ConfirmIPv4Alias(binding, local, digest)
@@ -124,7 +124,7 @@ func TestIPv4TrialConfirmationHTTPS(t *testing.T) {
 			return (&net.Dialer{}).DialContext(ctx, network, net.JoinHostPort(ip, port))
 		}
 		t.Cleanup(transport.CloseIdleConnections)
-		return &http.Client{Transport: transport, Timeout: 2 * time.Second}
+		return &http.Client{Transport: transport, Timeout: 14 * time.Second}
 	}
 	oldClient, newClient := clientAt(oldIP), clientAt(newIP)
 	var cookie *http.Cookie
@@ -193,6 +193,27 @@ func TestIPv4TrialConfirmationHTTPS(t *testing.T) {
 	wrongBody := `{"candidate_sha256":"` + hex.EncodeToString(wrong[:]) + `"}`
 	request(oldClient, http.MethodPost, networkTrialPath, auth.allowedOrigin, body, "", http.StatusForbidden)
 	request(oldClient, http.MethodPost, networkTrialPath, auth.allowedOrigin, wrongBody, csrf, http.StatusConflict)
+	peer := os.Getenv("PHANTOWD_NETWORK_TRIAL_PEER")
+	peerID, peerErr := strconv.Atoi(peer)
+	peerNS, nsErr := os.Readlink("/proc/" + peer + "/ns/net")
+	if peerErr != nil || peerID <= 0 || nsErr != nil || peerNS == ns || peerNS == outside {
+		t.Fatal("isolated client link unavailable")
+	}
+	configurePeer := func(action string) {
+		t.Helper()
+		if out, err := exec.Command("nsenter", "-t", peer, "-n", "ip", "addr", action, newIP+"/24", "dev", "trial-client").CombinedOutput(); err != nil {
+			t.Fatalf("fixture peer address failed: %s %v", out, err)
+		}
+	}
+	configurePeer("add")
+	conflict := request(oldClient, http.MethodPost, networkTrialPath, auth.allowedOrigin, body, csrf, http.StatusConflict)
+	if conflict.Error != "network_trial_address_in_use" {
+		t.Fatal("ARP conflict was not reported", conflict.Error)
+	}
+	if after := request(oldClient, http.MethodGet, networkTrialPath, auth.allowedOrigin, "", "", http.StatusOK).IPv4TrialOffer; after != offer {
+		t.Fatal("ARP conflict consumed the proposal")
+	}
+	configurePeer("del")
 	started := request(oldClient, http.MethodPost, networkTrialPath, auth.allowedOrigin, body, csrf, http.StatusAccepted).IPv4TrialOffer
 	if started.Phase != networkpolicy.TrialApplied || started.CandidateSHA256 != offer.CandidateSHA256 {
 		t.Fatal("approved HTTPS request did not start the exact offer")
@@ -252,7 +273,7 @@ func TestIPv4TrialConfirmationHTTPS(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		return errors.Join(owner.journal.RecoverIPv4Alias(owner.port), owner.journal.Close())
+		return errors.Join(owner.journal.RecoverIPv4Alias(t.Context(), owner.port), owner.journal.Close())
 	}
 	wrongPlan := plan
 	wrongPlan.NetworkTrialSlot = "lan-2"
@@ -264,6 +285,11 @@ func TestIPv4TrialConfirmationHTTPS(t *testing.T) {
 		t.Fatal("a conflicting prefix was replaced")
 	}
 	configure("del", newIP+"/32")
+	configurePeer("add")
+	if err := recoverTrial(plan); !errors.Is(err, networkpolicy.ErrIPv4AddressConflict) {
+		t.Fatal("startup did not detect the address already used by the peer", err)
+	}
+	configurePeer("del")
 	oldClient.CloseIdleConnections()
 	request(oldClient, http.MethodGet, authSessionPath, auth.allowedOrigin, "", "", http.StatusOK)
 	for attempt := 0; attempt < 2; attempt++ {
