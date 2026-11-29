@@ -187,6 +187,8 @@ jobs:
             ${{ runner.temp }}/phantowd-rc0/rc0-management.seed.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.verify.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.rotated.log
+            ${{ runner.temp }}/phantowd-rc0/rc0-management.restore-seed.log
+            ${{ runner.temp }}/phantowd-rc0/rc0-management.restore-reopen.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.nfs-server.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.nfs-client.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.nfs-storage-loss-server.log

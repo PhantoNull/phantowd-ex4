@@ -70,7 +70,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	if strings.HasPrefix(os.Args[1], "nfs-") || strings.HasPrefix(os.Args[1], "smb-") || strings.HasPrefix(os.Args[1], "iscsi-") || strings.HasPrefix(os.Args[1], "mixed-") {
+	if strings.HasPrefix(os.Args[1], "nfs-") || strings.HasPrefix(os.Args[1], "smb-") || strings.HasPrefix(os.Args[1], "iscsi-") || strings.HasPrefix(os.Args[1], "mixed-") || strings.HasPrefix(os.Args[1], "restore-") {
 		return
 	}
 	fmt.Printf("PHANTOWD_RC0_SUPERVISOR_READY phase=%s https_login=true tls=local_provisioned policy=confirmed same_file=refused wrong_bytes=refused synthetic_state=true clean_stop=true\n", os.Args[1])
@@ -106,7 +106,7 @@ func check() error {
 		return iscsiClient(false)
 	case "iscsi-loss-client", "iscsi-storage-loss-client":
 		return iscsiClient(true)
-	case "seed", "verify", "rotated", "nfs-server", "smb-server", "smb-legacy-server", "smb-loss-server",
+	case "seed", "verify", "rotated", "restore-seed", "restore-reopen", "nfs-server", "smb-server", "smb-legacy-server", "smb-loss-server",
 		"nfs-storage-loss-server", "smb-storage-loss-server", "iscsi-server", "iscsi-loss-server", "iscsi-storage-loss-server", "mixed-server":
 	default:
 		return errors.New("unknown guest phase")
@@ -124,6 +124,9 @@ func check() error {
 	}
 	if phase == "mixed-server" {
 		return mixedServer(ctx, credentials, bytes.TrimSpace(secret))
+	}
+	if phase == "restore-seed" || phase == "restore-reopen" {
+		return rehearseNASRestore(ctx, credentials, phase == "restore-seed")
 	}
 	if strings.HasPrefix(phase, "iscsi-") {
 		return iscsiServer(ctx, credentials, phase)
@@ -1155,6 +1158,10 @@ func observeHTTPS(ctx context.Context, credentials []byte) (string, error) {
 }
 
 func observeHTTPSWithProbe(ctx context.Context, credentials []byte, probe func(*http.Client) error) (string, error) {
+	return observeHTTPSAtRevision(ctx, credentials, 1, probe)
+}
+
+func observeHTTPSAtRevision(ctx context.Context, credentials []byte, expected uint64, probe func(*http.Client) error) (string, error) {
 	identity, err := os.ReadFile(tlsRole)
 	if err != nil {
 		return "", err
@@ -1225,7 +1232,7 @@ func observeHTTPSWithProbe(ctx context.Context, credentials []byte, probe func(*
 	}
 	decodeErr := json.NewDecoder(response.Body).Decode(&observed)
 	response.Body.Close()
-	if response.StatusCode != 200 || decodeErr != nil || observed.Revision != 1 || observed.Applied {
+	if response.StatusCode != 200 || decodeErr != nil || observed.Revision != expected || observed.Applied {
 		return "", fmt.Errorf("policy readback refused %d", response.StatusCode)
 	}
 	if probe != nil {

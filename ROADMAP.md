@@ -3077,6 +3077,9 @@ not host/QEMU progress.
   The offline NAS backup review validates two private exports, preserves the
   exact candidate bytes through the existing restore decoder, checks retained
   NFS sources, and records the input and rebased policy hashes for review.
+  The RC0 QEMU restore fixture also exercises authenticated preview and save,
+  a stale save refusal, clean shutdown, stale boot confirmation refusal and
+  exact configuration readback after rebooting with the same disposable disk.
   A separate synthetic LUN restore checks exact size, SHA-256,
   continuous allocation, ext4 identity and application readback. It refuses
   truncated, altered and hash-equal sparse copies. Exact-model LUN migration,

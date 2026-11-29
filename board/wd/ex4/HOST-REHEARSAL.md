@@ -154,6 +154,10 @@ Keep the original exports with the report. The current revision comes from
 the supplied export. Before a live save, load the current configuration and
 run the dashboard review and explicit save against its revision.
 
+The RC0 QEMU management fixture rehearses the authenticated restore preview,
+explicit save and exact readback over two boots on one disposable state disk.
+It uses an independently prepared confirmation on the second boot.
+
 ## Physical installation, rollback and recovery evidence
 
 The [installation design](INSTALLATION-DESIGN.md) and [hardware matrix](HARDWARE-QUALIFICATION.md)

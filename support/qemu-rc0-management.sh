@@ -4,9 +4,9 @@
 set -eu
 
 case "$#:${4:-}" in
-    3:|4:nfs-storage-loss|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:iscsi|4:iscsi-loss|4:iscsi-storage-loss|4:mixed) ;;
+    3:|4:restore|4:nfs-storage-loss|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:iscsi|4:iscsi-loss|4:iscsi-storage-loss|4:mixed) ;;
     *)
-        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [nfs-storage-loss|smb-legacy|smb-loss|smb-storage-loss|iscsi|iscsi-loss|iscsi-storage-loss|mixed]' >&2
+        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [restore|nfs-storage-loss|smb-legacy|smb-loss|smb-storage-loss|iscsi|iscsi-loss|iscsi-storage-loss|mixed]' >&2
         exit 2 ;;
 esac
 images=$1
@@ -58,6 +58,8 @@ case " $(cat /proc/cmdline) " in
     *' phantowd.state=seed '*) phase=seed ;;
     *' phantowd.state=verify '*) phase=verify ;;
     *' phantowd.state=rotated '*) phase=rotated ;;
+    *' phantowd.state=restore-seed '*) phase=restore-seed ;;
+    *' phantowd.state=restore-reopen '*) phase=restore-reopen ;;
     *' phantowd.state=nfs-server '*) phase=nfs-server ;;
     *' phantowd.state=nfs-client '*) phase=nfs-client ;;
     *' phantowd.state=nfs-storage-loss-server '*) phase=nfs-storage-loss-server ;;
@@ -187,14 +189,9 @@ run_pair() {
     python3 -B "$support/qemu-rc0-pair.py" "$qemu" "$images" "$image" "$state" "$data" "$log_prefix" "$protocol"
 }
 
-if [ "$mode" != all ]; then
-    run_pair "$mode"
-    sha256sum -c "$scratch/base.sha256"
-    exit
-fi
-
-for phase in seed verify rotated; do
-    log="$log_prefix.$phase.log"
+run_boot() {
+    boot_phase=$1
+    log="$log_prefix.$boot_phase.log"
     # The hosted reader has a different UID. Keep the fixture inputs private.
     (umask 022; : > "$log")
     if ! timeout --signal=TERM --kill-after=5 75 "$qemu" \
@@ -202,16 +199,54 @@ for phase in seed verify rotated; do
         -kernel "$images/zImage" -dtb "$images/versatile-pb.dtb" \
         -drive "file=$image,if=none,id=rootdisk,format=raw,readonly=on" \
         -device lsi53c895a,id=scsi0 -device scsi-hd,bus=scsi0.0,drive=rootdisk,serial=RC0-ROOT \
-        -drive "file=$data,if=none,id=statedisk,format=raw,cache=writethrough" \
+        -drive "file=$2,if=none,id=statedisk,format=raw,cache=writethrough" \
         -device scsi-hd,bus=scsi0.0,drive=statedisk,serial=RC0-STATE \
-        -drive "file=$volume,if=none,id=datadisk,format=raw,cache=writethrough" \
+        -drive "file=$3,if=none,id=datadisk,format=raw,cache=writethrough" \
         -device scsi-hd,bus=scsi0.0,drive=datadisk,serial=PHANTOWD-RC0-FIXTURE-DATA,wwn=0x500f000000000003,device_id=PHANTOWD-RC0-DATA \
         -object rng-random,id=rng0,filename=/dev/urandom -device virtio-rng-pci,rng=rng0 \
-        -append "console=ttyAMA0 root=/dev/sda rootwait ro panic=-1 init=/rc0-fixture/init phantowd.state=$phase" \
+        -append "console=ttyAMA0 root=/dev/sda rootwait ro panic=-1 init=/rc0-fixture/init phantowd.state=$boot_phase" \
         > "$log" 2>&1; then
         tail -n 25 "$log" >&2
         exit 1
     fi
+}
+
+run_restore() {
+    restore_disk="$scratch/restore-state.ext4"
+    restore_volume="$scratch/restore-data.ext2"
+    truncate -s 32M "$restore_disk"
+    mkfs.ext4 -F -q "$restore_disk"
+    truncate -s 16M "$restore_volume"
+    mkfs.ext2 -F -q -U 11111111-2222-3333-4444-555555555555 "$restore_volume"
+    for phase in restore-seed restore-reopen; do
+        run_boot "$phase" "$restore_disk" "$restore_volume"
+        case "$phase" in
+            restore-seed) marker='PHANTOWD_RC0_NAS_RESTORE_SAVED https=verified preview=unchanged explicit_put=verified stale=refused revision=2' ;;
+            restore-reopen) marker='PHANTOWD_RC0_NAS_RESTORE_REOPENED https=verified stale_confirmation=refused exact_bytes=verified revision=2' ;;
+        esac
+        if ! awk -v marker="$marker" -v unmount="PHANTOWD_RC0_STATE_UNMOUNTED phase=$phase" '
+            { sub(/\r$/, "") }
+            $0 == marker { receipts++ }
+            $0 == unmount { stopped++ }
+            /reboot: Restarting system/ { rebooted++ }
+            /PHANTOWD_RC0_SUPERVISOR_FAILED|Kernel panic/ { failed++ }
+            END { exit !(receipts == 1 && stopped == 1 && rebooted == 1 && !failed) }
+        ' "$log"; then
+            tail -n 30 "$log" >&2
+            exit 1
+        fi
+        printf '%s\n' "$marker"
+    done
+}
+
+if [ "$mode" != all ]; then
+    if [ "$mode" = restore ]; then run_restore; else run_pair "$mode"; fi
+    sha256sum -c "$scratch/base.sha256"
+    exit
+fi
+
+for phase in seed verify rotated; do
+    run_boot "$phase" "$data" "$volume"
     expected="PHANTOWD_RC0_SUPERVISOR_READY phase=$phase https_login=true tls=local_provisioned policy=confirmed same_file=refused wrong_bytes=refused synthetic_state=true clean_stop=true"
     identities="PHANTOWD_RC0_SERVICE_IDENTITIES_READY phase=$phase original=true runtime_lock=verified release=verified"
     storage="PHANTOWD_RC0_BOOT_STORAGE_READY phase=$phase exact_bind=true registry_lock=verified release=verified"
@@ -284,6 +319,7 @@ tr -d '\r' < "$log_prefix.seed.log" |
 tr -d '\r' < "$log_prefix.rotated.log" |
     grep -Fx 'PHANTOWD_RC0_STATE_PUBLICATION absent=refused symlink=refused staging=refused credentials_pending=refused stale_policy=refused independent_tls=verified storage_hash=verified grant=published' >/dev/null
 echo 'PHANTOWD_RC0_TLS_PERSISTENCE initial=verified replacement=verified'
+run_restore
 run_pair nfs
 run_pair nfs-storage-loss
 run_pair smb
