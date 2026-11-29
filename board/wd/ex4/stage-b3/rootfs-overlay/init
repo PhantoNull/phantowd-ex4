@@ -65,7 +65,8 @@ fi
 
 read_temperature() {
 	IFS= read -r temperature < "$thermal_zone/temp" || fail thermal-read
-	case "$temperature" in ''|*[!0-9]*) fail thermal-value ;; esac
+	digits=${temperature#-}
+	case "$digits" in ''|*[!0-9]*) fail thermal-value ;; esac
 }
 
 read_interface() {

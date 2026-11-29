@@ -37,6 +37,12 @@ upgrade refusal and synthetic restore checks.
 | Signed installation, upgrade and rollback | [Installation design](INSTALLATION-DESIGN.md) records candidate layouts and trust, state and recovery decisions. The host verifier checks signed research metadata and artifacts. | Demonstrate the selected installation and rollback paths, power-interruption outcomes, and preservation of device identity and user data. Bind the result to the exact signed image and published instructions. |
 | Performance and mixed load | [M11](../../../ROADMAP.md#m11-performance-security-and-public-release) specifies measurement and release acceptance. | Measure memory, startup, concurrent client throughput, responsiveness, disk health and temperature under the workloads claimed for release. |
 
+The Stage B3 build tests the patched Kirkwood driver with synthetic register
+values. This verifies signed millidegree conversion for all register codes
+and rejection when the validity bit is clear. The observation script accepts
+negative readings. Sensor accuracy, calibration and fan behavior require a
+dedicated physical trial.
+
 ## Record a qualification result
 
 For each physical trial, retain the exact model and board revision, the relevant

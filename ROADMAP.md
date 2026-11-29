@@ -2843,6 +2843,12 @@ stop conditions and suitable equipment/media; not ordinary software work.
   authenticated HTTPS and EX4-specific cases use synthetic sysfs inputs.
   The dashboard and sanitized support report now share validation of the
   sensor state and millidegree value. A failed system refresh clears the temperature from both.
+  Stage B3 carries a signed arithmetic fix for the pinned Kirkwood kernel
+  driver. On ARM32 the unpatched driver converted register code 323 to
+  314493 m°C instead of -733 m°C. The build tests all 512 register values
+  with the validity bit set and cleared, then compiles the sensor-only
+  research image. Calibration and actuator testing remain physical gates.
+  [Pinned Linux driver](https://raw.githubusercontent.com/gregkh/linux/v6.18.55/drivers/thermal/kirkwood_thermal.c)
 - **M7.4 — Peripheral support.** Qualify SATA bays, USB, RTC, LEDs, LCD, buttons,
   watchdog and power control. Hardware alarms override cosmetic display choices.
   Record LED/button semantics and shutdown completion, not just driver presence.

@@ -43,6 +43,8 @@ dts_file="$stage_dir/kirkwood-wd-mycloud-ex4-stage-$stage.dts"
 init_file="$stage_dir/rootfs-overlay/init"
 release_file="$stage_dir/rootfs-overlay/etc/phantowd-release"
 mac_policy_file="$stage_dir/rootfs-overlay/usr/lib/phantowd/stage-b3/mac-policy.sh"
+thermal_patch="$stage_dir/patches/0001-thermal-kirkwood-use-signed-temperature-arithmetic.patch"
+thermal_test="$stage_dir/test-thermal-conversion.sh"
 kernel_config_audit="$external_dir/support/container/audit-ex4-stage-b-kernel-config.sh"
 
 test -f "$buildroot_source/.phantowd-source-ready"
@@ -91,6 +93,8 @@ grep -Fx '# CONFIG_IP_PNP is not set' "$stage_fragment" >/dev/null
 grep -Fx '# CONFIG_NFS_FS is not set' "$stage_b2_fragment" >/dev/null
 if [ "$stage" = b3 ]; then
     test -s "$mac_policy_file"
+    test -s "$thermal_patch"
+    test -s "$thermal_test"
     sh "$external_dir/support/tests/test-stage-b3-mac-policy.sh" \
         "$mac_policy_file"
 fi
@@ -101,7 +105,7 @@ if [ "$stage" = b3 ]; then
             "$stage_a_dir/busybox.config" "$stage_a_dir/post-build.sh" \
             "$fragment_file" "$stage_b2_fragment" "$stage_fragment" \
             "$busybox_fragment" "$dts_file" "$init_file" \
-            "$mac_policy_file" "$release_file" |
+            "$mac_policy_file" "$release_file" "$thermal_patch" "$thermal_test" |
             sha256sum | cut -c1-16
     )"
 else
@@ -129,6 +133,9 @@ make -C "$buildroot_source" BR2_EXTERNAL="$external_dir" \
     BR2_DL_DIR="$download_dir" O="$output_dir" linux-configure
 test -s "$kernel_config"
 sh "$kernel_config_audit" "$stage" "$kernel_config"
+if [ "$stage" = b3 ]; then
+    sh "$thermal_test" "$output_dir/build/linux-$LINUX_VERSION/drivers/thermal/kirkwood_thermal.c"
+fi
 
 make -C "$buildroot_source" BR2_EXTERNAL="$external_dir" \
     BR2_DL_DIR="$download_dir" O="$output_dir" \
