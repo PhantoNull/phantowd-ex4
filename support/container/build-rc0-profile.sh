@@ -132,7 +132,7 @@ if [ -n "$reports" ]; then
         "$BUILDROOT_VERSION" "$BUILDROOT_ARCHIVE_SHA256"
     set --
     if [ -n "$source_commit" ]; then
-        set -- --bundle "$reports/source" --project-tar "$reports/phantowd-ex4.tar" \
+        set -- --bundle "$reports/source" --project-git "$external" \
             --commit "$source_commit" --tree "$source_tree"
     fi
     python3 -B "$external/support/container/rc0-source-evidence.py" \

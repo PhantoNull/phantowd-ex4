@@ -99,28 +99,43 @@ def tar_file(tar, name, content):
         tar.addfile(entry, source)
 
 
-def export_bundle(output, project, commit, tree, comparison, root, directories, files, receipt):
+def export_bundle(output, checkout, commit, tree, comparison, root, directories, files, receipt):
     for value in (commit, tree):
         if not value or not re.fullmatch("[0-9a-f]{40}", value):
             raise ValueError("source export requires the exact Git commit and tree")
-    with regular(project).open("rb") as archive:
-        embedded = subprocess.run(
-            ["git", "get-tar-commit-id"], stdin=archive, capture_output=True, check=True,
-        ).stdout.decode("ascii").strip()
-    if embedded != commit:
-        raise ValueError("project archive does not identify the requested commit")
+    checkout = checkout.resolve(strict=True)
+    git = ["git", "--no-replace-objects", "-c", f"safe.directory={checkout}",
+           "-C", str(checkout)]
+    environment = dict(os.environ, GIT_OPTIONAL_LOCKS="0")
+    source = subprocess.check_output(
+        [*git, "rev-parse", "HEAD", "HEAD^{tree}"], env=environment,
+    ).decode("ascii").splitlines()
+    if source != [commit, tree]:
+        raise ValueError("source checkout does not match the requested commit and tree")
+    if subprocess.check_output(
+        [*git, "status", "--porcelain", "--untracked-files=normal"],
+        env=environment,
+    ):
+        raise ValueError("source checkout contains uncommitted files")
     linux = regular(comparison / "linux.config")
-    identity = (
-        "format=phantowd-rc0-source-evidence-v1\n"
-        f"commit={commit}\ntree={tree}\n"
-        f"project_tar_sha256={sha256(project)}\nlinux_config_sha256={sha256(linux)}\n"
-        "flashable=no\ninstallable=no\n"
-    ).encode()
 
     # The caller owns the report directory. Build the complete package in a
     # temporary sibling before exposing it under the requested fresh path.
     with tempfile.TemporaryDirectory(dir=output.parent, prefix=".rc0-source-") as scratch:
         stage = Path(scratch)
+        project = stage / "project.tar"
+        with project.open("wb") as archive:
+            subprocess.run(
+                [*git, "-c", "tar.umask=0002", "archive", "--format=tar",
+                 "--prefix=phantowd-ex4/", commit],
+                stdout=archive, env=environment, check=True,
+            )
+        identity = (
+            "format=phantowd-rc0-source-evidence-v1\n"
+            f"commit={commit}\ntree={tree}\n"
+            f"project_tar_sha256={sha256(project)}\nlinux_config_sha256={sha256(linux)}\n"
+            "flashable=no\ninstallable=no\n"
+        ).encode()
         bundle = stage / "rc0-source.tar.gz"
         with (
             bundle.open("wb") as raw,
@@ -160,13 +175,13 @@ def main():
     parser.add_argument("buildroot_archive")
     parser.add_argument("comparison", type=Path)
     parser.add_argument("--bundle", type=Path)
-    parser.add_argument("--project-tar", type=Path)
+    parser.add_argument("--project-git", type=Path)
     parser.add_argument("--commit")
     parser.add_argument("--tree")
     args = parser.parse_args()
-    export_inputs = (args.bundle, args.project_tar, args.commit, args.tree)
+    export_inputs = (args.bundle, args.project_git, args.commit, args.tree)
     if any(export_inputs) and not all(export_inputs):
-        parser.error("source export requires --bundle, --project-tar, --commit and --tree")
+        parser.error("source export requires --bundle, --project-git, --commit and --tree")
 
     try:
         directories, files, receipt = inventory(args.legal_info, args.buildroot_archive)
@@ -176,7 +191,7 @@ def main():
         if output.exists() or output.is_symlink():
             raise ValueError("comparison already has a legal source receipt")
         if args.bundle:
-            export_bundle(args.bundle, args.project_tar, args.commit, args.tree,
+            export_bundle(args.bundle, args.project_git, args.commit, args.tree,
                           args.comparison, args.legal_info, directories, files, receipt)
         with output.open("xb") as destination:
             destination.write(receipt)

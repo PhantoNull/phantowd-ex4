@@ -77,7 +77,9 @@ still need review before distribution.
 A manual run with `export_source` enabled additionally retains one provisional
 artifact for one day. It contains the generated legal-info tree, the exact Git
 source archive with its commit and tree, the resolved Linux configuration and
-the augmented inventory. Verify the outer `SHA256SUMS` after downloading. In the
+the augmented inventory. The collector reads the checked-out commit and tree
+from Git and creates the project archive itself. It refuses a mismatch or
+uncommitted source files before packaging. Verify the outer `SHA256SUMS` after downloading. In the
 unpacked artifact, verify the inventory from inside `legal-info/` with
 `sha256sum -c ../legal-files.sha256`. The archive and CI comparison provide
 evidence for the corresponding-source review. Release distribution still

@@ -65,16 +65,14 @@ class SourceEvidenceTests(unittest.TestCase):
         project.mkdir()
         git(project, "init", "--quiet")
         (project / "external.mk").write_bytes(b"exact tracked recipe\n")
+        (project / ".git/info/exclude").write_text("/untracked\n")
         (project / "untracked").write_bytes(b"should not be archived\n")
         git(project, "add", "external.mk")
         git(project, "-c", "user.name=RC0 Fixture", "-c", "user.email=rc0@example.invalid",
             "commit", "--quiet", "--no-gpg-sign", "-m", "Fixture")
         commit = git(project, "rev-parse", "HEAD").decode().strip()
         tree = git(project, "rev-parse", "HEAD^{tree}").decode().strip()
-        archive = self.root / "project.tar"
-        archive.write_bytes(git(project, "archive", "--format=tar",
-                                "--prefix=phantowd-ex4/", commit))
-        return ["--project-tar", str(archive), "--commit", commit, "--tree", tree]
+        return ["--project-git", str(project), "--commit", commit, "--tree", tree]
 
     def collect(self, *args, legal=None, comparison=None):
         return subprocess.run(
@@ -132,6 +130,12 @@ class SourceEvidenceTests(unittest.TestCase):
             with tarfile.open(fileobj=tar.extractfile("phantowd-ex4.tar"), mode="r|") as project:
                 self.assertEqual([item.name for item in project],
                                  ["phantowd-ex4", "phantowd-ex4/external.mk"])
+            project_tar = tar.extractfile("phantowd-ex4.tar").read()
+            embedded = subprocess.check_output(
+                ["git", "get-tar-commit-id"], input=project_tar, timeout=10,
+            ).decode().strip()
+            self.assertEqual(embedded, git_args[3])
+            self.assertIn(f"project_tar_sha256={digest(project_tar)}\n", identity)
 
         other_legal = self.root / "other-legal"
         other_comparison = self.root / "other-comparison"
@@ -150,7 +154,7 @@ class SourceEvidenceTests(unittest.TestCase):
         git_args[3] = "9" * 40
         result = self.collect("--bundle", str(self.bundle), *git_args)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("does not identify the requested commit", result.stderr)
+        self.assertIn("does not match the requested commit and tree", result.stderr)
         self.assertFalse(self.bundle.exists())
         receipt = self.comparison / "legal-files.sha256"
         self.assertFalse(receipt.exists())
@@ -158,6 +162,32 @@ class SourceEvidenceTests(unittest.TestCase):
         result = self.collect()
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(receipt.read_bytes(), b"previous receipt")
+
+    def test_refuses_valid_commit_with_the_wrong_tree(self):
+        git_args = self.prepare_git()
+        git_args[5] = "f" * 40
+        result = self.collect("--bundle", str(self.bundle), *git_args)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("does not match the requested commit and tree", result.stderr)
+        self.assertFalse(self.bundle.exists())
+        self.assertFalse((self.comparison / "legal-files.sha256").exists())
+
+    def test_refuses_tracked_or_untracked_source_changes(self):
+        git_args = self.prepare_git()
+        project = Path(git_args[1])
+        tracked = project / "external.mk"
+        original = tracked.read_bytes()
+        tracked.write_bytes(original + b"uncommitted\n")
+        result = self.collect("--bundle", str(self.bundle), *git_args)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("source checkout contains uncommitted files", result.stderr)
+        tracked.write_bytes(original)
+        (project / "new-source").write_bytes(b"uncommitted\n")
+        result = self.collect("--bundle", str(self.bundle), *git_args)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("source checkout contains uncommitted files", result.stderr)
+        self.assertFalse(self.bundle.exists())
+        self.assertFalse((self.comparison / "legal-files.sha256").exists())
 
 
 if __name__ == "__main__":

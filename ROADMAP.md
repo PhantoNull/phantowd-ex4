@@ -3858,6 +3858,8 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   manual run can retain one provisional source bundle for inspection. The
   bundle contains the exact project Git archive, pinned Buildroot archive,
   generated target and host legal-info, and resolved build configurations.
+  The collector verifies the commit and tree in the clean checkout and
+  generates the Git archive there before writing the bundle.
   The comparison job keeps a small per-attempt receipt with the exact commit,
   tree and compared hashes after both builds pass. Image and source bundle
   retention remains one day.

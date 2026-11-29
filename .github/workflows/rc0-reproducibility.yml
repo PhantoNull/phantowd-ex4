@@ -144,7 +144,6 @@ jobs:
           tree=$(git rev-parse 'HEAD^{tree}')
           set --
           if [ "$EXPORT_SOURCE" = true ]; then
-            git archive --format=tar --prefix=phantowd-ex4/ --output="$reports/phantowd-ex4.tar" "$commit"
             set -- --env "PHANTOWD_RC0_SOURCE_COMMIT=$commit" --env "PHANTOWD_RC0_SOURCE_TREE=$tree"
           fi
           printf 'format=phantowd-rc0-research-source-v1\ncommit=%s\ntree=%s\nrun_id=%s\nrun_attempt=%s\nflashable=no\ninstallable=no\n' \
@@ -219,7 +218,6 @@ jobs:
         run: |
           docker rm -f "$BUILD_VOLUME" 2>/dev/null || true
           docker volume rm "$BUILD_VOLUME" 2>/dev/null || true
-          sudo rm -f -- "$RUNNER_TEMP/phantowd-rc0/phantowd-ex4.tar"
           sudo rm -rf -- "$RUNNER_TEMP/phantowd-rc0/source"
 
   compare:
