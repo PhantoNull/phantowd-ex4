@@ -111,7 +111,7 @@ func iscsiServer(ctx context.Context, credentials []byte, loss bool) error {
 		return iscsiLossServer(ctx, peer, backing)
 	}
 	for attempt := 0; attempt < 2; attempt++ {
-		if err := readFixtureStopReply(ctx, 'B'); err != nil {
+		if err := readFixtureStopReply(ctx, 'S', 'B'); err != nil {
 			return err
 		}
 	}

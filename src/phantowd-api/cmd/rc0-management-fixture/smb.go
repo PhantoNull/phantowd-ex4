@@ -176,7 +176,7 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 	case "smb-storage-loss-server":
 		return smbStorageLossServer(ctx, credentials, peer)
 	}
-	if err := readFixtureStopReply(ctx, 'B'); err != nil {
+	if err := readFixtureStopReply(ctx, 'S', 'B'); err != nil {
 		return err
 	}
 	if _, err := observeHTTPS(ctx, credentials); err != nil {
@@ -189,7 +189,7 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 		return err
 	}
 	if phase == "smb-legacy-server" {
-		if err := readFixtureStopReply(ctx, 'B'); err != nil {
+		if err := readFixtureStopReply(ctx, 'S', 'B'); err != nil {
 			return err
 		}
 		if _, err := observeHTTPS(ctx, credentials); err != nil {
@@ -216,7 +216,7 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 	return err
 }
 
-func readFixtureStopReply(ctx context.Context, expected byte) error {
+func readFixtureStopReply(ctx context.Context, request, expected byte) error {
 	dialer := net.Dialer{}
 	conn, err := dialer.DialContext(ctx, "unix", control+"/stop")
 	if err != nil {
@@ -227,7 +227,7 @@ func readFixtureStopReply(ctx context.Context, expected byte) error {
 	if err := conn.SetDeadline(deadline); err != nil {
 		return err
 	}
-	if _, err := io.WriteString(conn, "S"); err != nil {
+	if _, err := conn.Write([]byte{request}); err != nil {
 		return err
 	}
 	var reply [1]byte

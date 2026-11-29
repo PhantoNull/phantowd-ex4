@@ -43,7 +43,7 @@ func confirmSMBLossReview(ctx context.Context, credentials []byte, peer net.Conn
 	if err := readNFSTestMessage(peer, "dropped\n"); err != nil {
 		return err
 	}
-	if err := readFixtureStopReply(ctx, 'R'); err != nil {
+	if err := readFixtureStopReply(ctx, 'S', 'R'); err != nil {
 		return err
 	}
 	if _, err := observeHTTPS(ctx, credentials); err != nil {

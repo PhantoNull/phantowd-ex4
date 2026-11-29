@@ -32,6 +32,13 @@ SMB_ENROLLMENT = (
 )
 PAIRS = {
     "nfs": MARKERS,
+    "nfs-storage-loss": {
+        "server": (
+            "PHANTOWD_RC0_NFS_STORAGE_LOSS_SERVER approved_source=replaced original_bind=retained "
+            "nfsd=retained ingress=quarantined source_restored=review data=preserved https=preserved",
+        ),
+        "client": ("PHANTOWD_RC0_NFS_STORAGE_LOSS_CLIENT write=verified new=dropped mounted_io=blocked",),
+    },
     "smb": {
         "server": (
             SMB_ENROLLMENT,

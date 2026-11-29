@@ -174,6 +174,7 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 			return errRC0Review
 		}
 		var nfs *registeredNFS
+		var stopNFSWatch func()
 		var smb *registeredSamba
 		var iscsi *backingpin.NetworkTarget
 		ready = func() error {
@@ -196,6 +197,10 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 			if err != nil {
 				return err
 			}
+			if nfs != nil {
+				control.checkNFS = nfs.checkManagedStorage
+				stopNFSWatch = nfs.watchStorage(ctx)
+			}
 			iscsi, err = startRC0ISCSI(ctx, approval.ISCSI, owner, chap, stateRoot, storage)
 			if err != nil {
 				return err
@@ -212,6 +217,9 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 				finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 				defer cancel()
 				result = errors.Join(result, iscsi.Finish(finish))
+			}
+			if stopNFSWatch != nil {
+				stopNFSWatch()
 			}
 			if nfs != nil {
 				result = errors.Join(result, nfs.Close(context.WithoutCancel(ctx)))

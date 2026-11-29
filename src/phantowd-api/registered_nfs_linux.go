@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/identityowner"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/constructionreview"
@@ -131,6 +132,42 @@ func (s *registeredNFS) Check(ctx context.Context) error {
 	}
 	defer s.mu.Unlock()
 	return s.observeOutcome(s.owner.Check(ctx))
+}
+
+func (s *registeredNFS) checkManagedStorage(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.review != nil {
+		return s.review
+	}
+	if s.closed {
+		return nfsowner.ErrState
+	}
+	return s.observeOutcome(s.owner.CheckManagedStorage(ctx))
+}
+
+func (s *registeredNFS) watchStorage(ctx context.Context) func() {
+	lifetime, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-lifetime.Done():
+				return
+			case <-ticker.C:
+				if err := s.checkManagedStorage(lifetime); err != nil && !errors.Is(err, nfsowner.ErrBusy) {
+					return
+				}
+			}
+		}
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
 }
 
 // Close verifies service absence before releasing its independent claims.

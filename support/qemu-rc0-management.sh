@@ -4,9 +4,9 @@
 set -eu
 
 case "$#:${4:-}" in
-    3:|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:iscsi|4:iscsi-loss) ;;
+    3:|4:nfs-storage-loss|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:iscsi|4:iscsi-loss) ;;
     *)
-        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [smb-legacy|smb-loss|smb-storage-loss|iscsi|iscsi-loss]' >&2
+        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [nfs-storage-loss|smb-legacy|smb-loss|smb-storage-loss|iscsi|iscsi-loss]' >&2
         exit 2 ;;
 esac
 images=$1
@@ -58,6 +58,8 @@ case " $(cat /proc/cmdline) " in
     *' phantowd.state=rotated '*) phase=rotated ;;
     *' phantowd.state=nfs-server '*) phase=nfs-server ;;
     *' phantowd.state=nfs-client '*) phase=nfs-client ;;
+    *' phantowd.state=nfs-storage-loss-server '*) phase=nfs-storage-loss-server ;;
+    *' phantowd.state=nfs-storage-loss-client '*) phase=nfs-storage-loss-client ;;
     *' phantowd.state=smb-server '*) phase=smb-server ;;
     *' phantowd.state=smb-client '*) phase=smb-client ;;
     *' phantowd.state=smb-legacy-server '*) phase=smb-legacy-server ;;
@@ -102,10 +104,11 @@ mkdir -m 0700 /run/phantowd-data-sources
 mkdir -m 0700 /run/phantowd-data-sources/boot-data
 mkdir -p /srv/phantowd/volumes/boot-data
 mount -t ext4 /dev/sdc /run/phantowd-data-sources/boot-data
-if [ "$phase" = nfs-server ]; then
-    mkdir /run/rpcbind
-    mount -t nfsd nfsd /proc/fs/nfsd
-fi
+case "$phase" in
+    nfs-server|nfs-storage-loss-server)
+        mkdir /run/rpcbind
+        mount -t nfsd nfsd /proc/fs/nfsd ;;
+esac
 if [ "$phase" = seed ]; then
     table=phantowd_rc0_nft_fixture
     printf '%s\n' \
@@ -129,7 +132,7 @@ fi
 # The review fixtures retain storage and their firewall. The emulator
 # discards both disposable disks after the verified reboot.
 case "$phase" in
-    smb-legacy-server|smb-loss-server|smb-storage-loss-server|iscsi-loss-server)
+    nfs-storage-loss-server|smb-legacy-server|smb-loss-server|smb-storage-loss-server|iscsi-loss-server)
         sync
         exec reboot -f ;;
 esac
@@ -268,6 +271,7 @@ tr -d '\r' < "$log_prefix.rotated.log" |
     grep -Fx 'PHANTOWD_RC0_STATE_PUBLICATION absent=refused symlink=refused staging=refused credentials_pending=refused stale_policy=refused independent_tls=verified storage_hash=verified grant=published' >/dev/null
 echo 'PHANTOWD_RC0_TLS_PERSISTENCE initial=verified replacement=verified'
 run_pair nfs
+run_pair nfs-storage-loss
 run_pair smb
 run_pair smb-loss
 run_pair smb-storage-loss

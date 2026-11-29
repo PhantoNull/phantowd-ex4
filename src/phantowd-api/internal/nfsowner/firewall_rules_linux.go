@@ -68,41 +68,48 @@ func (r nfsFirewallRules) ingress(key, value string, source any) []any {
 	}
 }
 
-func (r nfsFirewallRules) snapshot(objects []nftguard.Object) (uint64, error) {
-	if len(objects) != 5+len(r.sources) {
-		return 0, ErrState
-	}
-	handle, err := nftguard.MatchObject(objects[0], "table", nftguard.Object{
-		"family": "inet", "name": nfsTable, "comment": r.token,
-	})
-	if err != nil {
-		return 0, ErrState
-	}
-	if _, err := nftguard.MatchObject(objects[1], "chain", nftguard.Object{
-		"family": "inet", "table": nfsTable, "name": nfsInput,
-		"type": "filter", "hook": "input", "prio": json.Number(strconv.Itoa(nfsPriority)), "policy": "accept",
-	}); err != nil {
-		return 0, ErrState
-	}
-	rules := [][]any{r.ingress("iifname", "lo", r.address.String())}
-	for _, prefix := range r.sources {
-		var source any = prefix.Addr().String()
-		if prefix.Bits() != 32 {
-			source = nftguard.Object{"prefix": nftguard.Object{"addr": source, "len": json.Number(strconv.Itoa(prefix.Bits()))}}
+func (r nfsFirewallRules) snapshot(objects []nftguard.Object, quarantined bool) ([]uint64, error) {
+	var rules [][]any
+	if !quarantined {
+		rules = append(rules, r.ingress("iifname", "lo", r.address.String()))
+		for _, prefix := range r.sources {
+			var source any = prefix.Addr().String()
+			if prefix.Bits() != 32 {
+				source = nftguard.Object{"prefix": nftguard.Object{"addr": source, "len": json.Number(strconv.Itoa(prefix.Bits()))}}
+			}
+			rules = append(rules, r.ingress("iif", r.name, source))
 		}
-		rules = append(rules, r.ingress("iif", r.name, source))
 	}
 	for _, protocol := range []string{"tcp", "udp"} {
 		rules = append(rules, []any{nfsPortExpression(protocol), nftguard.Object{"drop": nil}})
 	}
-	for i, expr := range rules {
-		if _, err := nftguard.MatchObject(objects[i+2], "rule", nftguard.Object{
-			"family": "inet", "table": nfsTable, "chain": nfsInput, "expr": expr,
-		}); err != nil {
-			return 0, ErrState
-		}
+	if len(objects) != 2+len(rules) {
+		return nil, ErrState
 	}
-	return handle, nil
+	table, err := nftguard.MatchObject(objects[0], "table", nftguard.Object{
+		"family": "inet", "name": nfsTable, "comment": r.token,
+	})
+	if err != nil {
+		return nil, ErrState
+	}
+	chain, err := nftguard.MatchObject(objects[1], "chain", nftguard.Object{
+		"family": "inet", "table": nfsTable, "name": nfsInput,
+		"type": "filter", "hook": "input", "prio": json.Number(strconv.Itoa(nfsPriority)), "policy": "accept",
+	})
+	if err != nil {
+		return nil, ErrState
+	}
+	handles := []uint64{table, chain}
+	for i, expr := range rules {
+		handle, err := nftguard.MatchObject(objects[i+2], "rule", nftguard.Object{
+			"family": "inet", "table": nfsTable, "chain": nfsInput, "expr": expr,
+		})
+		if err != nil {
+			return nil, ErrState
+		}
+		handles = append(handles, handle)
+	}
+	return handles, nil
 }
 
 func normalizeNFSSources(sources []netip.Prefix) ([]netip.Prefix, error) {

@@ -21,6 +21,8 @@ on:
       - 'support/qemu-rc0-pair.py'
       - 'src/phantowd-api/cmd/rc0-management-fixture/**'
       - 'src/phantowd-api/registered_samba_linux.go'
+      - 'src/phantowd-api/registered_nfs_linux.go'
+      - 'src/phantowd-api/internal/nfsowner/**'
       - 'src/phantowd-api/storage_registered_admission_linux.go'
       - 'src/phantowd-api/rc0_*boot_linux.go'
       - 'src/phantowd-api/rc0_init_linux.go'
@@ -149,6 +151,8 @@ jobs:
             ${{ runner.temp }}/phantowd-rc0/rc0-management.rotated.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.nfs-server.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.nfs-client.log
+            ${{ runner.temp }}/phantowd-rc0/rc0-management.nfs-storage-loss-server.log
+            ${{ runner.temp }}/phantowd-rc0/rc0-management.nfs-storage-loss-client.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.smb-server.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.smb-client.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.smb-loss-server.log
