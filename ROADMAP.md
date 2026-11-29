@@ -3526,6 +3526,13 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   and payload-format review. No executor, target operation or installable artifact.
   Acceptance: invalid inputs fail before I/O; rejected bundles produce no plan;
   valid synthetic bundles remain refused and input bytes unchanged.
+  **M10.2h — Temporary staging rehearsal (partial; host).** The opt-in
+  `plan-install --verify-staging` reuses all metadata admission, copies
+  the bounded signed payloads to private scratch, syncs and closes each
+  file, and verifies the result by reading it back. Temporary copies are
+  removed before returning the preview. Test multi-payload success,
+  corrupted and truncated inputs, and unavailable scratch before and
+  after admission. Retained device staging and installation remain G8 work.
 - **M10.3 — Target transaction.** Explicit preflight, staged, verified, installing,
   boot-pending, health-confirmed and recovery states. Journal durable boundaries;
   check space/power prerequisites. An ambiguous state must not restart installation

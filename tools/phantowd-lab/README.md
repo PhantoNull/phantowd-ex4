@@ -272,9 +272,24 @@ sets `installation_authorized` and `hardware_qualified` to false. The optional
 version comparison does not establish persistent anti-rollback enforcement.
 The tool does not establish key provisioning/rotation, release expiry, HIL
 qualification, NAND layout, a safe slot, or an installation/recovery path.
-The signature protects the exact manifest bytes; artifacts are bound by the
-signed size and SHA-256 entries. No files are extracted, modified, installed,
-or sent to a device.
+The signature protects the exact manifest bytes. Artifact verification checks
+each file against its signed size and SHA-256 digest.
+
+Add `--verify-staging` to `plan-install` to rehearse the signed payload
+handoff on the host. Signature, target, channel and version checks run
+before temporary files are created. The rehearsal copies only the signed
+payloads to a disposable directory, syncs and closes the files, and checks
+the copied sizes and SHA-256 digests in a second read. The rehearsal cleans up
+the temporary directory before returning and reports any cleanup failure.
+Its space usage is bounded by the existing signed bundle limit plus a
+detection byte.
+
+The optional `staging_verified` field reports the outcome of this rehearsal.
+A true value still produces the verify-only G8 refusal and an empty
+`write_operations` list. A failed rehearsal yields
+`verification-failed` with an empty logical payload list. Physical
+placement, retention across restart and install-time verification remain
+separate qualification requirements.
 
 The signed JSON object uses these fields:
 
