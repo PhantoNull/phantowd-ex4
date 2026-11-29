@@ -62,8 +62,19 @@ routes/default priorities, DNS, aliases/conflicts, strict JSON and input bounds.
 Add a fixed-count malformed-input property test and a same-boot ARMv5 QEMU
 self-test with explicit positive/negative assertions, no network syscall.
 
-Non-goals: persistent state, real interface binding, DHCP/RA client behavior,
-route application, bridge/bond/failover, firewall, time/discovery, SSH, trial
-confirmation/rollback or HTTP UI. M6.1 runtime admission and M6.2 recoverable
-application remain prerequisites to exposing any network mutation. NAS/HDD/NAND
-and physical two-port qualification remain excluded.
+## Trial persistence and fallback selection
+
+The Linux journal retains the previous and candidate policies and the local
+boot identity in a private directory under one exclusive lock. Each candidate
+must be the next policy revision. The owner records that the exact candidate
+was observed, then supplies a separate authenticated management observation
+for that candidate. Both observations must belong to the original boot and
+precede the deadline. Linux uses elapsed boot time, which includes suspension.
+
+A restart before confirmation or an elapsed deadline selects the previous
+policy. Only a durable confirmation selects the candidate on future boots.
+A retained partial stage or publication intent requires review of the
+journal. The reported selection is input to a future network owner. Runtime
+interface binding, confirmation from the candidate's actual management
+connection, applying either policy and the physical two-port campaign remain
+release requirements. [M6](../../../../ROADMAP.md#m6-network-and-system-services)

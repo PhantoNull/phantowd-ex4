@@ -2724,6 +2724,11 @@ board network observations limited.
 - **M6.2 — Recoverable changes.** Apply changes as a trial with explicit confirmation
   and a safe timeout/recovery route. Loss of the management connection must not
   strand the owner permanently. Qualify reboot mid-trial and address conflicts.
+  A Linux journal retains both exact policies and the original boot identity.
+  Only an observed candidate and a matching management confirmation before
+  the deadline select the new policy. Restart or expiry selects the previous
+  policy. The network owner still needs to apply and independently verify that
+  selection against a qualified interface binding.
 - **M6.3 — Port modes.** Validate independent interfaces before choosing failover
   or bonding modes. Document loop risks and switch requirements. Two sockets on
   the rear do not imply bridged, bonded or simultaneously qualified operation.
