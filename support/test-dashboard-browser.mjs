@@ -1,0 +1,229 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
+
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { createHash, randomBytes, X509Certificate } from "node:crypto";
+import { closeSync, mkdtempSync, mkdirSync, openSync, readFileSync, rmSync } from "node:fs";
+import { get } from "node:https";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
+
+const [api, browser = "chromium"] = process.argv.slice(2);
+assert(api && process.argv.length <= 4, "usage: node support/test-dashboard-browser.mjs API_BINARY [CHROMIUM]");
+assert(process.getuid?.() > 0, "run the fixture and Chromium sandbox as an ordinary Linux user");
+
+function command(file, args, options = {}) {
+  const result = spawnSync(file, args, { ...options, timeout: 10000 });
+  assert.equal(result.status, 0, result.error?.message ?? String(result.stderr));
+}
+
+async function until(description, read) {
+  const deadline = Date.now() + 12000;
+  do {
+    const value = await read();
+    if (value) return value;
+    await pause(75);
+  } while (Date.now() < deadline);
+  assert.fail(description);
+}
+
+async function freePort() {
+  const socket = createServer();
+  await new Promise((ready, reject) => socket.listen(0, "127.0.0.1", ready).once("error", reject));
+  const { port } = socket.address();
+  await new Promise((ready, reject) => socket.close(error => error ? reject(error) : ready()));
+  return port;
+}
+
+const scratch = mkdtempSync(join(tmpdir(), "phantowd-browser-"));
+const children = [];
+let devtools;
+try {
+  const state = join(scratch, "state");
+  const cert = join(scratch, "cert.pem");
+  const key = join(scratch, "key.pem");
+  const profile = join(scratch, "profile");
+  const credentials = { username: "browser-admin", password: randomBytes(24).toString("base64url") };
+  mkdirSync(state, { mode: 0o700 });
+  const stateFD = openSync(state, "r");
+  try {
+    command(resolve(api), ["--provision-administrator"], {
+      input: JSON.stringify(credentials), stdio: ["pipe", "ignore", "pipe", stateFD],
+    });
+  } finally {
+    closeSync(stateFD);
+  }
+  command("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+    "-nodes", "-days", "1", "-subj",
+    "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1", "-keyout", key, "-out", cert]);
+  const ca = readFileSync(cert);
+  const spki = new X509Certificate(ca).publicKey.export({ type: "spki", format: "der" });
+  const pin = createHash("sha256").update(spki).digest("base64");
+  const listen = `127.0.0.1:${await freePort()}`;
+  const origin = `https://${listen}`;
+
+  function start(file, args, options) {
+    const child = spawn(file, args, { ...options, detached: true, stdio: ["ignore", "ignore", "inherit"] });
+    const done = new Promise(ready => {
+      child.once("exit", ready);
+      child.once("error", error => { console.error(error.message); ready(); });
+    });
+    children.push({ child, done });
+    return child;
+  }
+
+  const server = start(resolve(api), [], { env: {
+    PATH: process.env.PATH, PHANTOWD_STATE_DIR: state, PHANTOWD_LISTEN_ADDR: listen,
+    PHANTOWD_PUBLIC_ORIGIN: origin, PHANTOWD_TLS_CERT_FILE: cert, PHANTOWD_TLS_KEY_FILE: key,
+  } });
+  await until("management HTTPS endpoint did not become first-party TLS-ready", () => new Promise(ready => {
+    assert.equal(server.exitCode, null, "management process exited");
+    get(`${origin}/healthz`, { ca, timeout: 750 }, response => {
+      response.resume();
+      ready(response.statusCode === 200 && response.socket.authorized);
+    }).on("error", () => ready(false)).on("timeout", function () { this.destroy(); });
+  }));
+
+  const chromium = start(browser, ["--headless=new", "--remote-debugging-port=0",
+    `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check",
+    "--disable-background-networking", "--disable-component-update", "--disable-sync",
+    "--no-proxy-server", `--ignore-certificate-errors-spki-list=${pin}`, "about:blank"]);
+  const debugFile = join(profile, "DevToolsActivePort");
+  const debugPort = await until("Chromium did not open its local DevTools endpoint", () => {
+    assert.equal(chromium.exitCode, null, "Chromium exited");
+    try { return readFileSync(debugFile, "utf8").split("\n")[0]; }
+    catch (error) { if (error.code !== "ENOENT") throw error; }
+  });
+  const targets = await (await fetch(`http://127.0.0.1:${debugPort}/json/list`, { signal: AbortSignal.timeout(4000) })).json();
+  devtools = new WebSocket(targets.find(target => target.type === "page").webSocketDebuggerUrl);
+  await new Promise((ready, reject) => {
+    devtools.addEventListener("open", ready, { once: true });
+    devtools.addEventListener("error", reject, { once: true });
+    AbortSignal.timeout(4000).addEventListener("abort", () => reject(new Error("DevTools connection timed out")));
+  });
+  let sequence = 0;
+  const pending = new Map();
+  devtools.addEventListener("message", ({ data }) => {
+    const reply = JSON.parse(data);
+    pending.get(reply.id)?.(reply);
+  });
+  async function send(method, params = {}) {
+    const id = ++sequence;
+    let timeout;
+    try {
+      const reply = await new Promise((ready, reject) => {
+        timeout = setTimeout(() => reject(new Error(`DevTools command timed out: ${method}`)), 4000);
+        pending.set(id, ready);
+        devtools.send(JSON.stringify({ id, method, params }));
+      });
+      assert(!reply.error, `${method}: ${reply.error?.message}`);
+      return reply.result;
+    } finally {
+      clearTimeout(timeout);
+      pending.delete(id);
+    }
+  }
+  async function evaluate(expression) {
+    const result = await send("Runtime.evaluate", { expression, returnByValue: true });
+    assert(!result.exceptionDetails, result.exceptionDetails?.exception?.description);
+    return result.result.value;
+  }
+  async function pressEnter() {
+    const key = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 };
+    await send("Input.dispatchKeyEvent", { type: "keyDown", text: "\r", unmodifiedText: "\r", ...key });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", ...key });
+  }
+  async function internet(offline) {
+    const throughput = offline ? 0 : -1;
+    await send("Network.emulateNetworkConditions", {
+      offline, latency: 0, downloadThroughput: throughput, uploadThroughput: throughput,
+    });
+  }
+  const snapshot = `document.querySelector("#observed-at")`;
+  const status = `document.querySelector("#snapshot-status")`;
+  await send("Network.enable");
+  await send("Accessibility.enable");
+  const page = await send("Page.navigate", { url: origin });
+  assert(!page.errorText, page.errorText);
+  await until("initial sign-in form is missing", () => evaluate(
+    `document.querySelector("#auth-form")?.dataset.mode === "login" && document.querySelector("#dashboard-content").hidden`));
+  assert(await evaluate("window.isSecureContext"));
+  assert(await evaluate(`(() => {
+    const username = document.querySelector("#auth-username");
+    username.value = "invalid / username";
+    return username.validity.patternMismatch;
+  })()`), "the browser accepted a username outside the allowed characters");
+  await evaluate(`document.querySelector("#auth-username").value = ${JSON.stringify(credentials.username)};
+    document.querySelector("#auth-password").value = ${JSON.stringify(credentials.password)};
+    document.querySelector("#auth-submit").focus();`);
+  await pressEnter();
+  const currentSnapshot = () => evaluate(`!document.querySelector("#dashboard-content").hidden &&
+    ${snapshot}.getAttribute("datetime")`);
+  const before = await until("sign-in did not render a current snapshot", currentSnapshot).catch(async error => {
+    const view = await evaluate(`JSON.stringify({
+      focus: document.activeElement.id, status: ${status}.textContent,
+      auth: document.querySelector("#auth-error").hidden ? "" : document.querySelector("#auth-error").textContent,
+      invalid: [...document.querySelectorAll("#auth-form :invalid")].map(input => input.id),
+    })`);
+    throw new Error(`${error.message}: ${view}`);
+  });
+  const availableStatus = await evaluate(`${status}.textContent`);
+  const { cookies } = await send("Network.getCookies", { urls: [origin] });
+  assert(cookies.some(cookie => cookie.httpOnly && cookie.secure && cookie.sameSite === "Strict"),
+    "the browser did not store a strict, secure, HttpOnly session cookie");
+  const { nodes } = await send("Accessibility.getFullAXTree");
+  const refresh = nodes.find(node => node.role.value === "button" && node.name?.value === "Refresh snapshot");
+  assert(refresh, "Refresh snapshot button missing from accessibility tree");
+  assert(nodes.some(node => node.role.value === "status" && node.properties?.some(property =>
+    property.name === "live" && property.value.value === "polite")), "live status missing from accessibility tree");
+
+  for (const width of [390, 768, 1280]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: false });
+    const layout = await evaluate(`({
+      viewportWidth: window.innerWidth,
+      contentWidth: document.documentElement.clientWidth,
+      pageWidth: document.documentElement.scrollWidth,
+      actions: ["#logout", "#refresh"].map(selector => {
+        const { left, right } = document.querySelector(selector).getBoundingClientRect();
+        return { left, right };
+      }),
+    })`);
+    assert.equal(layout.viewportWidth, width);
+    assert.equal(layout.pageWidth, layout.contentWidth, `dashboard scroll width at ${width}px`);
+    assert(layout.actions.every(({ left, right }) => left >= 0 && right <= layout.contentWidth && right > left),
+      `dashboard actions exceed the ${width}px viewport: ${JSON.stringify(layout.actions)}`);
+  }
+
+  await internet(true);
+  await evaluate('document.querySelector("#refresh").focus();');
+  await pressEnter();
+  await until("offline refresh left stale values visible", () => evaluate(
+    `${status}.textContent.includes("Current values were cleared") &&
+    !${snapshot}.hasAttribute("datetime") &&
+    document.querySelector("#kernel-value").textContent === "Unavailable" &&
+    !document.querySelector("#error-banner").hidden`));
+  await internet(false);
+  await evaluate('document.querySelector("#refresh").focus();');
+  await pressEnter();
+  const after = await until("dashboard did not recover without another sign-in", currentSnapshot);
+  assert(Date.parse(after) >= Date.parse(before), "recovered snapshot predates the first sample");
+  assert.equal(await evaluate(`${status}.textContent`), availableStatus);
+  console.log("dashboard Chromium HTTPS sign-in, accessible keyboard refresh, 390/768/1280px layout and offline recovery passed");
+} finally {
+  devtools?.close();
+  for (const { child } of children.reverse()) {
+    if (child.pid) {
+      try { process.kill(-child.pid, "SIGTERM"); }
+      catch (error) { if (error.code !== "ESRCH") throw error; }
+    }
+  }
+  await Promise.race([Promise.all(children.map(({ done }) => done)), pause(2000, undefined, { ref: false })]);
+  for (const { child } of children) {
+    if (child.pid && child.exitCode === null && child.signalCode === null) process.kill(-child.pid, "SIGKILL");
+  }
+  await Promise.all(children.map(({ done }) => done));
+  rmSync(scratch, { recursive: true, force: true });
+}

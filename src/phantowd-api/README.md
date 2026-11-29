@@ -766,7 +766,9 @@ and refuses non-Versatile PB machines. See the
   The API reads from offset zero, checks for file changes, closes its copy of
   the descriptor and uses the same certificate validity and hostname checks
   as path mode. Each API start needs a fresh descriptor from the supervisor.
-  Certificate issuance and client trust remain operator responsibilities.
+  Certificate issuance and client trust remain operator responsibilities. Use
+  an ECDSA P-256 leaf for Chromium management clients. A Chromium 156 fixture
+  rejected an Ed25519 leaf during TLS negotiation.
 - Before RC0 management starts, a trusted root launcher can run
   `--provision-rc0-tls` with the private state root on FD 3 and one bounded
   PEM certificate chain and private key on private stdin. Set

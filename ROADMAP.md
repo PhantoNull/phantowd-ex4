@@ -2585,6 +2585,17 @@ milestone before enabling its controls; M1/M6 for deployment.
   with complete raw HTTP/HTTPS asset markers. This is not full JSON/schema/provenance, browser heap/CPU hard
   limits, live/compressed transport, all mutation/import response bounds or
   verified server/kernel stop. See the component contract before extending it.
+- **M5.5g — Signed-in browser reconnect (partial; Chromium host-tested).** Run
+  `node support/test-dashboard-browser.mjs /path/to/phantowd-api` as a non-root
+  Linux user with Node.js 24+, Chromium and OpenSSL. The ordinary API uses
+  loopback HTTPS with a per-run ECDSA P-256 identity and a locally provisioned
+  administrator. The browser checks username constraints, keyboard activation,
+  the accessible refresh label and live status, and the dashboard's viewport
+  at 390, 768 and 1280 CSS pixels. Refreshing while disconnected clears stale
+  diagnostic values and displays an unavailable status. Refreshing after
+  reconnect restores a current sample with the same authenticated session.
+  Screen-reader output, other browsers and physical appliance performance
+  still need qualification.
 - **M5.6 — Audit and diagnostics.** Record actor, operation ID, revisions and
   redacted outcome; bound retention. Export a sanitized support bundle that
   excludes credentials, private keys, passdb hashes and user file contents.

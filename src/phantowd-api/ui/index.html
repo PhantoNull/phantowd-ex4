@@ -37,7 +37,7 @@
         <p class="lede" id="auth-description">This initial account is stored in the configured system-state directory. Use at least 15 characters; a longer passphrase is better.</p>
         <form id="auth-form" class="auth-form">
           <label for="auth-username">Username</label>
-          <input id="auth-username" name="username" autocomplete="username" minlength="1" maxlength="32" pattern="[A-Za-z0-9._-]+" required>
+          <input id="auth-username" name="username" autocomplete="username" minlength="1" maxlength="32" pattern="[A-Za-z0-9._\-]+" required>
           <label for="auth-password">Password</label>
           <input id="auth-password" name="password" type="password" autocomplete="new-password" minlength="15" maxlength="1024" required>
           <button class="refresh-button" id="auth-submit" type="submit">Create account</button>
