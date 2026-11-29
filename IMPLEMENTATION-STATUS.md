@@ -3,6 +3,31 @@
 
 # Implementation status
 
+## RC0 simultaneous file and block service smoke test
+
+The ARMv5 RC0 case opens SMB3, an NFSv3/TCP mount and a CHAP session with
+two LUNs on one supervisor. Each service uses a separate path on the
+same approved disposable volume. While the sessions are live, the
+trusted HTTPS client observes the three admitted services and reads
+the non-root system diagnostics. The guests verify an SMB readback, an
+NFS fsync, two iSCSI readbacks and the original stored bytes and Unix
+ownership. Normal management-only stop is refused while NFS is active.
+The clients close, the operator-equivalent NFS drain confirmation
+succeeds, and the guest confirms runtime, filters, locks and mounts are
+released before reboot.
+
+The first combined boot exhausted the five-second NFS startup window
+during final readiness. Preflight, startup and final readiness now use
+separate five-second windows within the caller deadline. They retain
+the same input and kernel checks and preserve review on uncertainty.
+Commit `b8abc12226a8699ef131e223221b417cbc0572d7` passed the two-guest
+case locally using the normal ARMv5 API on a private copy of the
+[archived RC0 kernel and userspace](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46212415784).
+The original archive hashes were verified before and afterward.
+The clean-image workflow runs this case in both independent builds.
+Physical load, temperatures, throughput and power interruption remain
+qualification work.
+
 ## RC0 isolated Samba child
 
 The Linux API can start the packaged Samba daemon from a sealed share roster

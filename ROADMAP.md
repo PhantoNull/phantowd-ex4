@@ -3842,6 +3842,12 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   disk/network setup and pass criteria. Measure sustained SMB/NFS/iSCSI I/O with
   management/health activity, thermal safety, error handling and post-run data
   integrity. Test full storage and realistic memory pressure.
+  The RC0 ARMv5 fixture now holds simultaneous SMB3, NFSv3/TCP and CHAP
+  iSCSI sessions on one normal boot. It starts writes together, checks the
+  authenticated HTTPS service and system views, verifies the original volume
+  and LUN bytes, and requires explicit drain before shutdown. The disposable
+  campaign covers concurrent service behavior with small transfers. Sustained
+  workload, resource limits and thermal acceptance remain physical tests.
 - **M11.3 — Security review.** Inventory exposed listeners, privileged boundaries,
   enrollment/recovery, updates, sessions, secrets, application execution and data
   access. Review dependency advisories and document mitigation/response ownership.
