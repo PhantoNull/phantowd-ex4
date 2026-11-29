@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 """Regression contracts for early feedback and failed-guest diagnostics."""
 
-import pathlib
+import contextlib
+import importlib.util
+import io
 import os
+import pathlib
 import re
 import shlex
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 LOG_HELPER = ROOT / "support/container/save-qemu-failure-log.sh"
@@ -37,6 +41,41 @@ def make_target_position(script, target):
 
 
 class BuildFeedbackTests(unittest.TestCase):
+    def test_mixed_peer_waits_for_one_complete_live_listener_marker(self):
+        path = ROOT / "support/qemu-rc0-pair.py"
+        spec = importlib.util.spec_from_file_location("rc0_pair", path)
+        pair = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pair)
+        marker = pair.MIXED_LISTENING.encode()
+        cases = [
+            (marker + b"\n", True),
+            (marker + b"\r\n", True),
+            (marker, False),
+            (marker + b" extra\n", False),
+            (b"unrelated " + marker + b"\n", False),
+            (marker + b"\r\n" + marker + b"\n", False),
+        ]
+        with tempfile.TemporaryDirectory() as temporary:
+            log = pathlib.Path(temporary) / "server.log"
+            for contents, accepted in cases:
+                with self.subTest(contents=contents):
+                    log.write_bytes(contents)
+                    worker = mock.Mock()
+                    worker.poll.return_value = None
+                    with mock.patch.object(pair.time, "monotonic", side_effect=[0, 2]), \
+                            mock.patch.object(pair.time, "sleep"):
+                        if accepted:
+                            pair.wait_for_mixed_listener(worker, log, 1)
+                        else:
+                            with self.assertRaisesRegex(RuntimeError, "listener deadline expired"):
+                                pair.wait_for_mixed_listener(worker, log, 1)
+            log.write_bytes(marker + b"\n")
+            worker.poll.return_value = 1
+            with mock.patch.object(pair.time, "monotonic", return_value=0), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaisesRegex(RuntimeError, "mixed server fixture failed"):
+                    pair.wait_for_mixed_listener(worker, log, 1)
+
     def test_nfs_reboot_gate_accepts_crlf_and_requires_one_exact_row(self):
         script = (ROOT / "support/qemu-state-reboot.sh").read_text()
         gate = script[script.index("nfs_reboot="):]

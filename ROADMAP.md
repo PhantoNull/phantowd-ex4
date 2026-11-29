@@ -3910,6 +3910,10 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   and LUN bytes, and requires explicit drain before shutdown. The disposable
   campaign covers concurrent service behavior with small transfers. Sustained
   workload, resource limits and thermal acceptance remain physical tests.
+  The peer guest starts after the normal-init server opens the fixture's
+  rendezvous listener. This avoids competing with server provisioning and
+  service admission on a busy runner. Both guests still share the original
+  pair deadline, and the fixture verifies simultaneous sessions and I/O.
   The fixture tolerates a bounded `transitioning` reading from an approved
   owner while another operation holds its lock. Success still requires one
   authenticated snapshot with all three services admitted, and a review or

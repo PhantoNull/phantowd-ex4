@@ -86,6 +86,7 @@ func mixedServer(ctx context.Context, credentials, secret []byte) error {
 	if err := listener.SetDeadline(deadline); err != nil {
 		return err
 	}
+	fmt.Println("PHANTOWD_RC0_MIXED_LISTENING scope=qemu-armv5")
 	peer, err := acceptNFSTestPeer(listener, rc0NFSAllowed, deadline)
 	if err != nil {
 		return err

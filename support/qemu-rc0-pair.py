@@ -32,6 +32,7 @@ SMB_ENROLLMENT = (
     "PHANTOWD_RC0_SMB_ENROLLMENT cli=verified early_enable=refused "
     "replacement=refused live_state=refused"
 )
+MIXED_LISTENING = "PHANTOWD_RC0_MIXED_LISTENING scope=qemu-armv5"
 PAIRS = {
     "nfs": MARKERS,
     "nfs-storage-loss": {
@@ -98,6 +99,7 @@ PAIRS = {
     },
     "mixed": {
         "server": (
+            MIXED_LISTENING,
             "PHANTOWD_RC0_MIXED_SERVER boot=normal https=authenticated admitted=smb,nfs,iscsi "
             "writes=verified stop_without_drain=refused release=verified",
             "PHANTOWD_RC0_STATE_UNMOUNTED phase=mixed-server",
@@ -155,13 +157,32 @@ def check_guest(protocol, role, code, log):
         raise RuntimeError("RC0 mixed server resource observation is missing or invalid")
 
 
+def wait_for_mixed_listener(worker, log, deadline):
+    marker = MIXED_LISTENING.encode("ascii")
+    while time.monotonic() < deadline:
+        code = worker.poll()
+        if code is not None:
+            check_guest("mixed", "server", code, log)
+            raise RuntimeError("RC0 mixed server exited before the client started")
+        lines = log.read_bytes().splitlines(keepends=True)
+        if lines.count(marker + b"\n") + lines.count(marker + b"\r\n") == 1:
+            return
+        time.sleep(0.1)
+    raise RuntimeError("RC0 mixed server listener deadline expired")
+
+
 def run(qemu, kernel, root, state, data, output, protocol="nfs"):
     workers = {}
+    deadline = time.monotonic() + (95 if protocol == "nfs" else 205)
     try:
         with ExitStack() as stack:
-            endpoints = socket.socketpair()
+            endpoints = tuple(stack.enter_context(endpoint) for endpoint in socket.socketpair())
             for index, (role, endpoint) in enumerate(zip(PAIRS[protocol], endpoints), 1):
-                stack.enter_context(endpoint)
+                # A mixed server completes provisioning and admission on its
+                # own. Keep the peer socket open and defer the second guest
+                # until the fixture's rendezvous listener is accepting peers.
+                if protocol == "mixed" and role == "client":
+                    wait_for_mixed_listener(*workers["server"], deadline)
                 fd = endpoint.fileno()
                 log = Path(f"{output}.{protocol}-{role}.log")
                 capture = stack.enter_context(log.open("wb"))
@@ -200,7 +221,6 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs"):
                                      stderr=subprocess.STDOUT, pass_fds=(fd,)),
                     log,
                 )
-        deadline = time.monotonic() + (95 if protocol == "nfs" else 205)
         pending = set(workers)
         while pending:
             for role in tuple(pending):
