@@ -3780,6 +3780,12 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   identity, controller/cooling and management readiness. Retain the ability to
   diagnose/recover a failed trial. Schema migration must not make the fallback OS
   unable to read state without a documented recovery route.
+  The [logical trial record](src/phantowd-api/internal/updatetrial/README.md)
+  binds candidate and fallback digests to one trial. Local health
+  confirmation requires fresh evidence for the same observed boot. A
+  disposable Linux process-exit/reopen test exercises the bounded record
+  and terminal review. Product boot observation, storage placement, layout
+  and rollback behavior require their own qualification.
 - **M10.5 — Interruption campaign.** Inject corrupt/truncated/wrong-model payloads,
   bad signatures, stale versions, unavailable state, full media and process exits
   in simulation. Physical power interruption at durable boundaries is a separate
