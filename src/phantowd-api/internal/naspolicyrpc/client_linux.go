@@ -11,10 +11,12 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"net"
+	"net/netip"
 	"sync"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicy"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicystore"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/networkpolicy"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/servicestatus"
 )
 
@@ -45,7 +47,7 @@ func newClient(conn net.Conn) *Client {
 
 func (c *Client) Snapshot(ctx context.Context) (naspolicy.Config, error) {
 	var result naspolicy.Config
-	err := c.call(ctx, policySnapshot, 0, naspolicy.Config{}, func(revision uint64, payload []byte) bool {
+	err := c.call(ctx, policySnapshot, 0, nil, func(revision uint64, payload []byte) bool {
 		got, err := naspolicy.Decode(bytes.NewReader(payload))
 		if err != nil || got.Revision != revision {
 			return false
@@ -57,14 +59,21 @@ func (c *Client) Snapshot(ctx context.Context) (naspolicy.Config, error) {
 }
 
 func (c *Client) Commit(ctx context.Context, expected uint64, next naspolicy.Config) error {
-	return c.call(ctx, policyCommit, expected, next, func(revision uint64, payload []byte) bool {
+	if expected == 0 || expected == ^uint64(0) || next.Revision != expected+1 || next.Validate() != nil {
+		return naspolicystore.ErrInvalid
+	}
+	payload, err := json.Marshal(next)
+	if err != nil || len(payload) > naspolicy.MaxInputBytes {
+		return naspolicystore.ErrInvalid
+	}
+	return c.call(ctx, policyCommit, expected, payload, func(revision uint64, payload []byte) bool {
 		return revision == next.Revision && len(payload) == 0
 	})
 }
 
 func (c *Client) RuntimeStatus(ctx context.Context) (servicestatus.Snapshot, error) {
 	var result servicestatus.Snapshot
-	err := c.call(ctx, runtimeStatus, 0, naspolicy.Config{}, func(revision uint64, payload []byte) bool {
+	err := c.call(ctx, runtimeStatus, 0, nil, func(revision uint64, payload []byte) bool {
 		if revision != 0 || len(payload) != 3 {
 			return false
 		}
@@ -77,6 +86,37 @@ func (c *Client) RuntimeStatus(ctx context.Context) (servicestatus.Snapshot, err
 		return true
 	})
 	return result, err
+}
+
+func (c *Client) ConfirmIPv4Trial(ctx context.Context, local netip.Addr, digest [32]byte) (bool, error) {
+	if !local.Is4() || !local.IsGlobalUnicast() {
+		return false, networkpolicy.ErrTrial
+	}
+	address := local.As4()
+	var payload [4 + 32]byte
+	copy(payload[:4], address[:])
+	copy(payload[4:], digest[:])
+	var outcome byte
+	err := c.call(ctx, networkConfirm, 0, payload[:], func(revision uint64, result []byte) bool {
+		if revision != 0 || len(result) != 1 || result[0] < networkApplied || result[0] > networkUnavailable {
+			return false
+		}
+		outcome = result[0]
+		return true
+	})
+	if err != nil {
+		return false, err
+	}
+	switch outcome {
+	case networkApplied:
+		return true, nil
+	case networkReconcile:
+		return true, naspolicystore.ErrReview
+	case networkRefused:
+		return false, networkpolicy.ErrTrial
+	default:
+		return false, naspolicystore.ErrBusy
+	}
 }
 
 func (c *Client) Close() error {
@@ -92,7 +132,7 @@ func (c *Client) Close() error {
 	return c.conn.Close()
 }
 
-func (c *Client) call(ctx context.Context, action byte, expected uint64, next naspolicy.Config,
+func (c *Client) call(ctx context.Context, action byte, expected uint64, payload []byte,
 	decode func(uint64, []byte) bool) error {
 	if c == nil || c.self != c || ctx == nil {
 		return naspolicystore.ErrInvalid
@@ -109,17 +149,6 @@ func (c *Client) call(ctx context.Context, action byte, expected uint64, next na
 	}
 	if err := ctx.Err(); err != nil {
 		return err
-	}
-	var payload []byte
-	if action == policyCommit {
-		if expected == 0 || expected == ^uint64(0) || next.Revision != expected+1 || next.Validate() != nil {
-			return naspolicystore.ErrInvalid
-		}
-		var err error
-		payload, err = json.Marshal(next)
-		if err != nil || len(payload) > naspolicy.MaxInputBytes {
-			return naspolicystore.ErrInvalid
-		}
 	}
 	op, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()

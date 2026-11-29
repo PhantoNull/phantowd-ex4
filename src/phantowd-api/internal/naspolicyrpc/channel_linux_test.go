@@ -170,7 +170,7 @@ func TestPeerRefusalAndCanceledIdleDoNotReadState(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	done := make(chan error, 1)
-	go func() { done <- serve(ctx, b, nil, nil) }()
+	go func() { done <- serve(ctx, b, nil, channelActions{}) }()
 	select {
 	case err := <-done:
 		if !errors.Is(err, naspolicystore.ErrReview) {

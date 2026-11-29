@@ -403,11 +403,16 @@ func main() {
 	}
 	auth := newAuthController(accounts, transport.AllowedOrigin)
 	auth.setupDisabled = !developmentBrowserEnrollment
-	nas, closeNAS, err := openNASPolicyHTTP(auth, nasChannel, shareDirectory != "" || serviceDirectory != "", transport.TLSConfig != nil)
+	nas, confirmNetwork, closeNAS, err := openNASPolicyHTTP(auth, nasChannel, shareDirectory != "" || serviceDirectory != "", transport.TLSConfig != nil)
 	if err != nil {
 		log.Fatal("NAS policy channel configuration is unavailable")
 	}
 	defer closeNAS()
+	if network := os.Getenv(rc0NetworkTrialEnv); network == "" {
+		confirmNetwork = nil
+	} else if network != "1" || confirmNetwork == nil || developmentBrowserEnrollment {
+		log.Fatal("invalid RC0 network confirmation configuration")
+	}
 	readPolicy, closePolicy, err := openSharePolicyReader(shareDirectory)
 	if err != nil {
 		log.Fatal("share configuration storage is unavailable or insecure")
@@ -418,7 +423,7 @@ func main() {
 		log.Fatal("development service configuration storage is unavailable")
 	}
 	defer closeServiceState()
-	server := newConfiguredServer(newHandlerWithNASPolicy(collectLiveSystem, func() (storageSnapshot, error) {
+	server := newConfiguredServer(newHandlerWithNetworkTrial(collectLiveSystem, func() (storageSnapshot, error) {
 		return collectStorageFromBroker()
 	}, func() mdArraySnapshot {
 		return collectMDArrayInventory(os.DirFS("/proc"), os.DirFS("/sys"), time.Now())
@@ -426,7 +431,7 @@ func main() {
 		return collectMountInventory(os.DirFS("/proc"), time.Now())
 	}, auth, readPolicy, serviceState, func(ctx context.Context) (storageGPTObservationSummary, error) {
 		return observeGPTPartitionIdentityFromBroker(ctx)
-	}, nas), transport)
+	}, nas, confirmNetwork), transport)
 	shutdownDone := make(chan struct{})
 	go func() {
 		defer close(shutdownDone)

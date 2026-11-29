@@ -16,10 +16,11 @@ import (
 )
 
 const networkTrialConfirmationPath = "/api/v1/network/trial/confirmation"
+const rc0NetworkTrialEnv = "PHANTOWD_RC0_IPV4_TRIAL"
 
 // An authenticated caller supplies only the digest; the HTTP server supplies
 // the local address of its own accepted connection.
-type networkTrialConfirmation func(context.Context, netip.Addr, [32]byte) (networkpolicy.Trial, error)
+type networkTrialConfirmation func(context.Context, netip.Addr, [32]byte) (bool, error)
 
 func newNetworkTrialConfirmationHandler(auth *authController, confirm networkTrialConfirmation) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -65,12 +66,12 @@ func newNetworkTrialConfirmationHandler(auth *authController, confirm networkTri
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_candidate_digest"})
 			return
 		}
-		trial, err := confirm(r.Context(), address, digest)
-		if err == nil && trial.Phase() == networkpolicy.TrialConfirmed {
+		recorded, err := confirm(r.Context(), address, digest)
+		if err == nil && recorded {
 			writeJSON(w, http.StatusOK, map[string]bool{"confirmed": true})
 			return
 		}
-		if trial.Phase() == networkpolicy.TrialConfirmed {
+		if recorded {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "network_trial_reconciliation_required"})
 			return
 		}

@@ -895,8 +895,13 @@ and refuses non-Versatile PB machines. See the
   state root and resolves the MAC to a unique live interface index. The
   network owner replays only the confirmed alias recorded with that MAC.
   On an ambiguous link or journal, the supervisor reports that review is
-  required and continues management listener startup. The production port
-  identity and the management-to-owner channel still need qualification.
+  required and continues management listener startup. With the trial owner
+  admitted, the child can forward authenticated confirmation through its
+  existing private channel to the supervisor. The child obtains the
+  destination from the accepted TLS connection and forwards the policy
+  digest. The supervisor retains the journal and applies the decision.
+  Enrolling the physical port and initiating a trial from the panel remain
+  separate work.
 - The RC0 BusyBox init hook `/etc/init.d/S51phantowd-management` starts and
   stops the same supervisor. Before starting, a trusted platform launcher
   stages `/run/phantowd-boot` as a root-owned mode-0700 directory. Its fixed

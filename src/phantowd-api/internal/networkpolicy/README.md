@@ -131,6 +131,13 @@ private link, checks repeated replay, proves HTTPS at both addresses, and
 refuses a different port or a conflicting prefix. Enabling this path on an
 EX4 requires a qualified launcher, network ownership and physical testing.
 
+With that owner admitted, the supervisor accepts the confirmation over the
+same private stream as policy and service status. The management process
+keeps its existing unprivileged identity. It sends the observed local IPv4
+address and exact digest. The supervisor retains the port binding and the
+journal for the lifetime of the stream. An authenticated confirmation may
+refer only to an already staged trial.
+
 From the checkout, compile the Linux network-policy test binary and ordinary
 management binary with the pinned Go SDK. Pass their paths in that order to
 `support/tests/test-network-trial-link.sh`. Optionally pass a third argument,

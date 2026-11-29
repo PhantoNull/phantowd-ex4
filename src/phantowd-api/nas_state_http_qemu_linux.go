@@ -49,13 +49,13 @@ func newQEMUNASPolicyHTTPAt(state nasStateAuthority, path string) (*qemuNASPolic
 	closeTransport := func() error { return nil }
 	if path != "" {
 		for _, options := range [][2]bool{{true, true}, {false, false}} {
-			if _, close, err := openNASPolicyHTTP(auth, path, options[0], options[1]); err == nil {
+			if _, _, close, err := openNASPolicyHTTP(auth, path, options[0], options[1]); err == nil {
 				close()
 				s.Close()
 				return nil, errors.New("NAS mixed/plaintext startup accepted")
 			}
 		}
-		handler, closeTransport, err = openNASPolicyHTTP(auth, path, false, true)
+		handler, _, closeTransport, err = openNASPolicyHTTP(auth, path, false, true)
 		if err != nil {
 			s.Close()
 			return nil, err

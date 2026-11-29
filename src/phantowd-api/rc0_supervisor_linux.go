@@ -96,14 +96,11 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 	}
 	var runtimeOwners atomic.Pointer[rc0ServiceOwners]
 	initialStatus := rc0InitialServiceStatus(approval)
-	server, err := naspolicyrpc.NewServerWithStatus(owner, uid, func() servicestatus.Snapshot {
+	serviceView := func() servicestatus.Snapshot {
 		if services := runtimeOwners.Load(); services != nil {
 			return services.status()
 		}
 		return initialStatus
-	})
-	if err != nil {
-		return err
 	}
 	accounts, err := openRC0Role(stateRoot, "accounts", unix.O_PATH|unix.O_DIRECTORY)
 	if err != nil {
@@ -166,8 +163,21 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := recoverRC0IPv4Trial(stateRoot, plan); err != nil {
+	networkOwner, networkErr := openRC0IPv4Trial(stateRoot, plan)
+	var networkConfirm naspolicyrpc.NetworkConfirmation
+	if networkOwner != nil {
+		defer func() { result = errors.Join(result, networkOwner.journal.Close()) }()
+		networkErr = networkOwner.journal.RecoverIPv4Alias(networkOwner.port)
+		if networkErr == nil {
+			networkConfirm = networkOwner.confirm
+		}
+	}
+	if networkErr != nil {
 		log.Print("RC0 IPv4 trial recovery requires review. Management listener startup continues.")
+	}
+	server, err := naspolicyrpc.NewServerWithNetworkConfirmation(owner, uid, serviceView, networkConfirm)
+	if err != nil {
+		return err
 	}
 	cmd := exec.Command("/proc/self/exe")
 	cmd.Dir = "/"
@@ -175,6 +185,9 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 		"PHANTOWD_STATE_FD=3", tlsIdentityFDEnv + "=4",
 		listenAddressEnv + "=" + plan.Address, publicOriginEnv + "=" + plan.Origin,
 		"PHANTOWD_NAS_POLICY_SOCKET=" + rc0PolicyChannel}
+	if networkConfirm != nil {
+		cmd.Env = append(cmd.Env, rc0NetworkTrialEnv+"=1")
+	}
 	if started != nil {
 		cmd.Env = append(cmd.Env, rc0PrebindEnv+"=1")
 	}

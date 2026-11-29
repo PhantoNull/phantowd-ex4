@@ -2758,8 +2758,11 @@ board network observations limited.
   accepts an optional trusted slot and MAC, and resolves a new ifindex before
   replaying a durably confirmed address. Private-link controls reset the
   address table, rerun startup replay and refuse an unconfirmed candidate
-  from another boot. Factory port identity, LAN address allocation, the
-  management owner's production channel and physical testing remain open.
+  from another boot. The unprivileged management process forwards confirmation
+  through its retained Unix channel to the original supervisor. That action
+  keeps policy and service status usable after an ordinary network refusal.
+  Factory port identity, LAN address allocation, initiating a trial from
+  the panel and physical testing remain open.
 - **M6.3 — Port modes.** Validate independent interfaces before choosing failover
   or bonding modes. Document loop risks and switch requirements. Two sockets on
   the rear do not imply bridged, bonded or simultaneously qualified operation.

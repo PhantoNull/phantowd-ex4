@@ -10,12 +10,188 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"net/netip"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicystore"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/networkpolicy"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/servicestatus"
 )
+
+func TestRootServerIPv4ConfirmationPeer(t *testing.T) {
+	const apiID = 65534
+	address := netip.MustParseAddr("192.0.2.11")
+	digest := [32]byte{1, 9, 3}
+	if path := os.Getenv("PHANTOWD_TEST_TRIAL_CHANNEL"); path != "" {
+		if os.Getuid() != apiID || os.Geteuid() != apiID {
+			t.Fatal("expected the unprivileged API identity")
+		}
+		conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: path, Net: "unix"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		client, err := NewClient(conn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer client.Close()
+		if recorded, err := client.ConfirmIPv4Trial(t.Context(), address, digest); err != nil || !recorded {
+			t.Fatal("root supervisor did not confirm the exact evidence", err)
+		}
+		return
+	}
+	scratch := os.Getenv("PHANTOWD_TEST_TRIAL_ROOT")
+	if scratch == "" {
+		t.Skip("dedicated root and non-root Unix credential fixture")
+	}
+	if os.Geteuid() != 0 {
+		t.Fatal("fixture needs its private root supervisor")
+	}
+	dir, err := os.MkdirTemp(scratch, "peer-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	if err := os.Chmod(dir, 0711); err != nil {
+		t.Fatal(err)
+	}
+	state := filepath.Join(dir, "state")
+	if err := os.Mkdir(state, 0700); err != nil {
+		t.Fatal(err)
+	}
+	store, err := naspolicystore.Open(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(store.Commit(0, policy(1)), store.Close()); err != nil {
+		t.Fatal(err)
+	}
+	owner, err := naspolicystore.OpenOwner(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+	server, err := NewServerWithNetworkConfirmation(owner, apiID, nil,
+		func(_ context.Context, local netip.Addr, proposed [32]byte) (bool, error) {
+			if local != address || proposed != digest {
+				return false, networkpolicy.ErrTrial
+			}
+			return true, nil
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "channel")
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	if err := errors.Join(os.Chown(path, 0, apiID), os.Chmod(path, 0660), listener.SetDeadline(time.Now().Add(4*time.Second))); err != nil {
+		t.Fatal(err)
+	}
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 7*time.Second)
+	defer cancel()
+	child := exec.CommandContext(ctx, binary, "-test.run", "^TestRootServerIPv4ConfirmationPeer$")
+	child.Env = []string{"PHANTOWD_TEST_TRIAL_CHANNEL=" + path}
+	child.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: apiID, Gid: apiID, Groups: []uint32{}}}
+	child.Stderr = os.Stderr
+	child.Stdout = os.Stdout
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if child.ProcessState == nil {
+			cancel()
+			child.Wait()
+		}
+	}()
+	conn, err := listener.AcceptUnix()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := server.Serve(ctx, conn); err != naspolicystore.ErrReview {
+		t.Fatal("supervisor teardown after its admitted peer returned", err)
+	}
+	if err := child.Wait(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestIPv4ConfirmationOverRetainedUnixChannel(t *testing.T) {
+	a, b := pair(t)
+	client := newClient(a)
+	t.Cleanup(func() { client.Close() })
+	address := netip.MustParseAddr("192.0.2.11")
+	digest := [32]byte{0x21, 0x35, 0xa9}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	status := servicestatus.Snapshot{SMB: servicestatus.Admitted, NFS: servicestatus.Inactive, ISCSI: servicestatus.Inactive}
+	actions := channelActions{
+		status: func() servicestatus.Snapshot { return status },
+		confirm: func(ctx context.Context, observed netip.Addr, proposed [32]byte) (bool, error) {
+			if _, bounded := ctx.Deadline(); !bounded || observed != address {
+				return false, naspolicystore.ErrInvalid
+			}
+			switch proposed[31] {
+			case 1:
+				return true, naspolicystore.ErrReview
+			case 2:
+				return false, naspolicystore.ErrReview
+			default:
+				if proposed != digest {
+					return false, networkpolicy.ErrTrial
+				}
+				return true, nil
+			}
+		},
+	}
+	go func() { done <- serve(ctx, b, nil, actions) }()
+	for _, tc := range []struct {
+		modify   byte
+		recorded bool
+		err      error
+	}{
+		{0, true, nil}, {1, true, naspolicystore.ErrReview}, {2, false, naspolicystore.ErrBusy}, {3, false, networkpolicy.ErrTrial},
+	} {
+		request := digest
+		request[31] = tc.modify
+		recorded, err := client.ConfirmIPv4Trial(ctx, address, request)
+		if recorded != tc.recorded || !errors.Is(err, tc.err) {
+			t.Fatalf("owner outcome %d: recorded=%t, error=%v", tc.modify, recorded, err)
+		}
+	}
+	if recorded, err := client.ConfirmIPv4Trial(ctx, netip.IPv4Unspecified(), digest); recorded || !errors.Is(err, networkpolicy.ErrTrial) {
+		t.Fatal("wildcard destination forwarded", err)
+	}
+	payload := make([]byte, 4+32)
+	for _, input := range [][]byte{payload[:len(payload)-1], append(payload, 0)} {
+		if reply := exchange(t, a, networkConfirm, 0, input); reply[1] != 3 {
+			t.Fatalf("invalid confirmation length accepted: %v", reply)
+		}
+	}
+	if reply := exchange(t, a, networkConfirm, 1, payload); reply[1] != 3 {
+		t.Fatalf("invalid confirmation revision accepted: %v", reply)
+	}
+	if got, err := client.RuntimeStatus(ctx); err != nil || got != status {
+		t.Fatal("network refusal impaired the original status channel", got, err)
+	}
+	cancel()
+	if err := <-done; err != naspolicystore.ErrReview {
+		t.Fatal("canceled server returned unexpected result", err)
+	}
+}
 
 func TestClientPeerExitAfterSnapshotRefusesUntilCleanClose(t *testing.T) {
 	a, b := net.Pipe()
@@ -116,7 +292,9 @@ func TestRuntimeStatusWireSocket(t *testing.T) {
 	defer c.Close()
 	want := servicestatus.Snapshot{SMB: servicestatus.ReviewRequired, NFS: servicestatus.Admitted, ISCSI: servicestatus.Inactive}
 	done := make(chan error, 1)
-	go func() { done <- serve(ctx, b, nil, func() servicestatus.Snapshot { return want }) }()
+	go func() {
+		done <- serve(ctx, b, nil, channelActions{status: func() servicestatus.Snapshot { return want }})
+	}()
 	if got, err := c.RuntimeStatus(ctx); err != nil || got != want {
 		t.Fatal(got, err)
 	}

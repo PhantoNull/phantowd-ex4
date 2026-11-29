@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -87,8 +88,9 @@ func TestIPv4TrialConfirmationHTTPS(t *testing.T) {
 	port := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
 	auth.allowedOrigin = "https://example.com:" + port
 	server := httptest.NewUnstartedServer(newHandlerWithNetworkTrial(nil, nil, nil, nil, auth, nil, nil, nil, nil,
-		func(_ context.Context, local netip.Addr, digest [32]byte) (networkpolicy.Trial, error) {
-			return journal.ConfirmIPv4Alias(binding, local, digest)
+		func(_ context.Context, local netip.Addr, digest [32]byte) (bool, error) {
+			record, err := journal.ConfirmIPv4Alias(binding, local, digest)
+			return record.Phase() == networkpolicy.TrialConfirmed, err
 		}))
 	server.Listener.Close()
 	server.Listener = listener
@@ -220,20 +222,27 @@ func TestIPv4TrialConfirmationHTTPS(t *testing.T) {
 	}
 	configure("del", newIP+"/24")
 	plan := rc0BootPlan{Address: "0.0.0.0:" + port, NetworkTrialSlot: "lan-1", NetworkTrialMAC: link.HardwareAddr.String()}
+	recoverTrial := func(plan rc0BootPlan) error {
+		owner, err := openRC0IPv4Trial(state, plan)
+		if err != nil {
+			return err
+		}
+		return errors.Join(owner.journal.RecoverIPv4Alias(owner.port), owner.journal.Close())
+	}
 	wrongPlan := plan
 	wrongPlan.NetworkTrialSlot = "lan-2"
-	if err := recoverRC0IPv4Trial(state, wrongPlan); err == nil {
+	if err := recoverTrial(wrongPlan); err == nil {
 		t.Fatal("a mismatched boot slot was admitted")
 	}
 	configure("add", newIP+"/32")
-	if err := recoverRC0IPv4Trial(state, plan); err == nil {
+	if err := recoverTrial(plan); err == nil {
 		t.Fatal("a conflicting prefix was replaced")
 	}
 	configure("del", newIP+"/32")
 	oldClient.CloseIdleConnections()
 	request(oldClient, http.MethodGet, authSessionPath, auth.allowedOrigin, "", "", http.StatusOK)
 	for attempt := 0; attempt < 2; attempt++ {
-		if err := recoverRC0IPv4Trial(state, plan); err != nil {
+		if err := recoverTrial(plan); err != nil {
 			t.Fatal("trusted startup replay failed", err)
 		}
 	}

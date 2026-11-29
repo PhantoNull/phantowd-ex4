@@ -16,12 +16,14 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"sync/atomic"
 	"time"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicy"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicystore"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/networkpolicy"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/servicestatus"
 	"golang.org/x/sys/unix"
 )
@@ -32,22 +34,40 @@ const maxFrame = 10 + naspolicy.MaxInputBytes
 // Private wire v1: uint32 BE frame length, version byte, action/status byte,
 // uint64 BE revision, then optional strictly decoded complete policy JSON.
 // Actions 1 and 2 read and commit policy. Action 3 reports a fixed three-byte
-// SMB/NFS/iSCSI snapshot with revision zero. Error indexes name fixed errors.
+// SMB/NFS/iSCSI snapshot with revision zero. Action 4 carries an IPv4
+// connection destination and a SHA-256 policy digest with revision zero.
 const (
 	policySnapshot byte = 1
 	policyCommit   byte = 2
 	runtimeStatus  byte = 3
+	networkConfirm byte = 4
 )
+
+const (
+	networkApplied byte = iota + 1
+	networkRefused
+	networkReconcile
+	networkUnavailable
+)
+
+// NetworkConfirmation accepts evidence from the admitted management peer.
+// A true result records a durable decision even if applying it needs review.
+type NetworkConfirmation func(context.Context, netip.Addr, [32]byte) (bool, error)
+
+type channelActions struct {
+	status  func() servicestatus.Snapshot
+	confirm NetworkConfirmation
+}
 
 var statuses = [...]error{nil, naspolicystore.ErrBusy, naspolicystore.ErrConflict,
 	naspolicystore.ErrInvalid, naspolicystore.ErrReview, naspolicystore.ErrClosed}
 
 type Server struct {
-	self   *Server
-	owner  *naspolicystore.Owner
-	uid    uint32
-	used   atomic.Bool
-	status func() servicestatus.Snapshot
+	self    *Server
+	owner   *naspolicystore.Owner
+	uid     uint32
+	used    atomic.Bool
+	actions channelActions
 }
 
 func NewServer(owner *naspolicystore.Owner, apiUID uint32) (*Server, error) {
@@ -57,10 +77,15 @@ func NewServer(owner *naspolicystore.Owner, apiUID uint32) (*Server, error) {
 // NewServerWithStatus optionally reports a bounded snapshot from the parent.
 func NewServerWithStatus(owner *naspolicystore.Owner, apiUID uint32,
 	status func() servicestatus.Snapshot) (*Server, error) {
+	return NewServerWithNetworkConfirmation(owner, apiUID, status, nil)
+}
+
+func NewServerWithNetworkConfirmation(owner *naspolicystore.Owner, apiUID uint32,
+	status func() servicestatus.Snapshot, confirm NetworkConfirmation) (*Server, error) {
 	if owner == nil || os.Getuid() != 0 || os.Geteuid() != 0 || apiUID == 0 || apiUID > 65534 {
 		return nil, naspolicystore.ErrInvalid
 	}
-	s := &Server{owner: owner, uid: apiUID, status: status}
+	s := &Server{owner: owner, uid: apiUID, actions: channelActions{status: status, confirm: confirm}}
 	s.self = s
 	return s, nil
 }
@@ -75,10 +100,10 @@ func (s *Server) Serve(ctx context.Context, conn *net.UnixConn) error {
 		conn.Close()
 		return naspolicystore.ErrInvalid
 	}
-	return serve(ctx, conn, s.owner, s.status)
+	return serve(ctx, conn, s.owner, s.actions)
 }
 
-func serve(ctx context.Context, conn net.Conn, owner *naspolicystore.Owner, status func() servicestatus.Snapshot) error {
+func serve(ctx context.Context, conn net.Conn, owner *naspolicystore.Owner, actions channelActions) error {
 	defer conn.Close()
 	joined := interrupt(ctx, conn)
 	defer joined()
@@ -100,7 +125,7 @@ func serve(ctx context.Context, conn net.Conn, owner *naspolicystore.Owner, stat
 			cancel()
 			return naspolicystore.ErrReview
 		}
-		response := dispatch(op, owner, status, request)
+		response := dispatch(op, owner, actions, request)
 		err = writeFrame(conn, response)
 		cancel()
 		if err != nil || response[1] >= 4 {
@@ -109,7 +134,7 @@ func serve(ctx context.Context, conn net.Conn, owner *naspolicystore.Owner, stat
 	}
 }
 
-func dispatch(ctx context.Context, owner *naspolicystore.Owner, status func() servicestatus.Snapshot, request []byte) []byte {
+func dispatch(ctx context.Context, owner *naspolicystore.Owner, actions channelActions, request []byte) []byte {
 	var err error = naspolicystore.ErrInvalid
 	var revision uint64
 	var payload []byte
@@ -132,12 +157,14 @@ func dispatch(ctx context.Context, owner *naspolicystore.Owner, status func() se
 			}
 		} else if request[1] == runtimeStatus && expected == 0 && len(request) == 10 {
 			err = naspolicystore.ErrBusy
-			if status != nil && ctx.Err() == nil {
-				observed := status()
+			if actions.status != nil && ctx.Err() == nil {
+				observed := actions.status()
 				if observed.Valid() {
 					return message(0, 0, []byte{byte(observed.SMB), byte(observed.NFS), byte(observed.ISCSI)})
 				}
 			}
+		} else if request[1] == networkConfirm && expected == 0 && len(request) == 10+4+32 {
+			return message(0, 0, []byte{confirmNetwork(ctx, actions.confirm, request[10:])})
 		}
 	}
 	if err == nil {
@@ -151,6 +178,27 @@ func dispatch(ctx context.Context, owner *naspolicystore.Owner, status func() se
 		}
 	}
 	return message(code, 0, nil)
+}
+
+func confirmNetwork(ctx context.Context, confirm NetworkConfirmation, payload []byte) byte {
+	local := netip.AddrFrom4([4]byte(payload[:4]))
+	if !local.IsGlobalUnicast() {
+		return networkRefused
+	}
+	if confirm == nil || ctx.Err() != nil {
+		return networkUnavailable
+	}
+	recorded, err := confirm(ctx, local, [32]byte(payload[4:]))
+	switch {
+	case recorded && err == nil:
+		return networkApplied
+	case recorded:
+		return networkReconcile
+	case errors.Is(err, networkpolicy.ErrTrial):
+		return networkRefused
+	default:
+		return networkUnavailable
+	}
 }
 
 func message(code byte, revision uint64, payload []byte) []byte {

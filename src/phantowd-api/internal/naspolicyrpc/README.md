@@ -10,8 +10,17 @@ The retained client checks its root peer and refuses further I/O after uncertain
 The optional RC0 runtime status action returns exactly three enumerated bytes
 with revision zero. It carries no names, credentials, paths, errors or policy
 data. The original supervisor reports status from its owned lifetimes.
+When the trusted boot plan admits an IPv4 trial owner, the same stream
+carries an optional confirmation action. Its payload is four address bytes
+and the 32-byte candidate digest. The authenticated HTTPS handler obtains
+the address from the accepted TLS connection. The supervisor independently
+checks the journal, address and port binding. The reply distinguishes an
+applied confirmation, a refusal, a durable confirmation that requires
+reconciliation and an unavailable owner. An ordinary trial refusal leaves
+the retained stream usable for policy and service status.
 Fixed ARM children test authenticated loopback HTTPS busy/CAS/readback through
 the retained client and original root Owner, with independent parent verification.
 The handler captures snapshot/commit authority once and never opens or closes it.
-The API has an explicit Linux lookup/router opt-in; provider boot/admission,
-dashboard and service activation remain open. See the [API contract](../../README.md).
+The API has an explicit Linux lookup/router opt-in. Network trial creation
+from the panel and physical network qualification remain open.
+[API contract](../../README.md)
