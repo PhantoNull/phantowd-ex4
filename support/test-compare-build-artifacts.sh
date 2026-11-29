@@ -1,7 +1,8 @@
 #!/bin/sh
 set -eu
 
-comparator=${1:-"$(dirname "$0")/compare-build-artifacts.sh"}
+script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+comparator=${1:-"$script_dir/compare-build-artifacts.sh"}
 temporary=$(mktemp -d)
 trap 'rm -rf "$temporary"' EXIT HUP INT TERM
 
@@ -84,21 +85,35 @@ printf 'synthetic legal source file receipt\n' > "$rc0_a/rc0-armv5/legal-files.s
 rc0_manifest "$rc0_a"
 cp -a "$rc0_a" "$rc0_b"
 sh "$comparator" --rc0 "$rc0_a" "$rc0_b" >/dev/null
-receipt="$(dirname "$0")/rc0-reproducibility-receipt.sh"
-commit=$(git rev-parse --verify HEAD)
-tree=$(git rev-parse --verify 'HEAD^{tree}')
+receipt="$script_dir/rc0-reproducibility-receipt.sh"
+# The build container invokes this test from its separate /workspace mount.
+# Create the checkout used by the receipt fixture entirely inside scratch.
+receipt_checkout="$temporary/receipt-checkout"
+fixture_git() {
+    GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git "$@"
+}
+fixture_git init -q --template= --initial-branch=fixture "$receipt_checkout"
+fixture_git -C "$receipt_checkout" -c user.name='Receipt Fixture' -c user.email=fixture@invalid \
+    -c commit.gpgsign=false commit -q --allow-empty -m 'Synthetic comparison source'
+commit=$(fixture_git -C "$receipt_checkout" rev-parse --verify HEAD)
+tree=$(fixture_git -C "$receipt_checkout" rev-parse --verify "$commit^{tree}")
 printf '%s\n' "$commit" > "$rc0_a/source-commit.txt"
 printf '%s\n' "$commit" > "$rc0_b/source-commit.txt"
 
+run_receipt() (
+    cd "$receipt_checkout"
+    sh "$receipt" "$@"
+)
+
 expect_no_receipt() {
-    if sh "$receipt" "$@" > "$temporary/receipt" 2> "$temporary/receipt-error"; then
+    if run_receipt "$@" > "$temporary/receipt" 2> "$temporary/receipt-error"; then
         echo "receipt unexpectedly accepted invalid comparison inputs" >&2
         exit 1
     fi
     test ! -s "$temporary/receipt"
 }
 
-sh "$receipt" "$rc0_a" "$rc0_b" 123456789 2 > "$temporary/receipt"
+run_receipt "$rc0_a" "$rc0_b" 123456789 2 > "$temporary/receipt"
 {
     printf '%s\n' 'format=phantowd-rc0-reproducibility-v1' \
         "commit=$commit" "tree=$tree" run_id=123456789 run_attempt=2 \

@@ -116,7 +116,8 @@ jobs:
       - name: Check version locks and comparison policy
         run: |
           sh support/test-firmware-version-locks.sh
-          sh support/test-compare-build-artifacts.sh
+          comparator_test="$PWD/support/test-compare-build-artifacts.sh"
+          (cd "$RUNNER_TEMP" && sh "$comparator_test")
           python3 -B support/tests/test-rc0-source-evidence.py
 
       - name: Prepare hosted runner disk budget
