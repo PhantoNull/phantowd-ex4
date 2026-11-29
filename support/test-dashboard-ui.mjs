@@ -253,7 +253,8 @@ async function createHarness(respond, timing = {}) {
     "auth-password", "auth-submit", "auth-retry", "auth-error", "dashboard-content",
     "logout", "logout-all", "refresh", "refresh-label", "snapshot-status", "error-banner",
     ...["panel", "form", "current", "new", "confirm", "submit", "status"].map((id) => `password-${id}`),
-    "service-status-dot", "build-label", "kernel-value", "runtime-value", "clock-sync-value", "target-value",
+    "service-status-dot", "build-label", "kernel-value", "runtime-value", "clock-sync-value",
+    "soc-temperature-value", "target-value",
     "memory-value", "memory-detail", "memory-meter", "firmware-value", "firmware-detail",
     "profile-notice-title", "profile-notice-copy", "profile-notice-mark",
     "observed-at", "device-count", "device-list", "array-count", "array-list", "mount-count", "mount-list",
@@ -2209,6 +2210,23 @@ async function testSystemClockObservation() {
   assert.equal(clock.textContent, "Clock synchronization unavailable");
 }
 await testSystemClockObservation();
+
+async function testSoCTemperatureObservation() {
+  let system = { ...systemFixture(), soc_temperature_millicelsius: 47500 };
+  const h = await createHarness(async (path) => path === "/api/v1/auth/status" ? jsonResponse({ authenticated: true }) :
+    path === "/api/v1/system" ? jsonResponse(system) : snapshotResponse(path));
+  await settleUI();
+  const temperature = h.elements["soc-temperature-value"];
+  assert.equal(temperature.hidden, false);
+  assert.equal(temperature.textContent, "SoC 47.5 °C");
+  for (const input of ["47500", undefined, null]) {
+    system = { ...systemFixture(), soc_temperature_millicelsius: input };
+    await h.context.refreshSnapshot();
+    assert.equal(temperature.hidden, true);
+    assert.equal(temperature.textContent, "");
+  }
+}
+await testSoCTemperatureObservation();
 
 async function testInvalidPrivateArrayDetailCannotBecomeAnAvailableReport() {
   const arrays = { ...arraysFixture(), array_count: 1, arrays: [{ ...arraysFixture().arrays[0], members: [null] }] };

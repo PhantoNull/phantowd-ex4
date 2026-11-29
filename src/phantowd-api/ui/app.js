@@ -72,6 +72,7 @@ function renderSystem(system) {
   setText("kernel-value", `Linux ${system.kernel}`);
   setText("runtime-value", `${system.architecture}${system.goarm ? ` · GOARM ${system.goarm}` : ""} · ${formatUptime(system.uptime_seconds)}`);
   setText("clock-sync-value", clockSynchronizationLabel(system.clock_synchronization));
+  setSoCTemperature(system.soc_temperature_millicelsius);
   setText("target-value", system.target || "Target unspecified");
   const total = Number(system.memory?.total_bytes) || 0;
   const available = Number(system.memory?.available_bytes) || 0;
@@ -108,6 +109,12 @@ function clockSynchronizationLabel(status) {
     case "leap-adjustment": return "Kernel clock reports a leap adjustment";
     default: return "Clock synchronization unavailable";
   }
+}
+
+function setSoCTemperature(millidegrees) {
+  const row = byId("soc-temperature-value");
+  row.hidden = !Number.isInteger(millidegrees);
+  row.textContent = row.hidden ? "" : `SoC ${(millidegrees / 1000).toFixed(1)} °C`;
 }
 
 function makeIdentityChip(label, status) {
@@ -313,6 +320,7 @@ function clearSystemObservation() {
   setText("kernel-value", "Unavailable");
   setText("runtime-value", "No current system observation");
   setText("clock-sync-value", "Clock synchronization unavailable");
+  setSoCTemperature();
   setText("target-value", "Target unavailable");
   setText("memory-value", "Unavailable");
   setText("memory-detail", "No current memory sample");

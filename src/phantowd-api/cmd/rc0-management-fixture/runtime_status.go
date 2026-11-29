@@ -8,6 +8,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -98,6 +99,7 @@ func readFixtureClockObservation(ctx context.Context, client *http.Client) error
 		SchemaVersion        int    `json:"schema_version"`
 		EffectiveUID         int    `json:"effective_uid"`
 		ClockSynchronization string `json:"clock_synchronization"`
+		SoCTemperatureMilliC *int32 `json:"soc_temperature_millicelsius"`
 	}
 	if reply.StatusCode != http.StatusOK || reply.Header.Get("Cache-Control") != "no-store" ||
 		json.NewDecoder(io.LimitReader(reply.Body, 16<<10)).Decode(&result) != nil ||
@@ -106,6 +108,10 @@ func readFixtureClockObservation(ctx context.Context, client *http.Client) error
 		return fmt.Errorf("clock observation unavailable or unexpected: HTTP %d", reply.StatusCode)
 	}
 	fmt.Println("PHANTOWD_RC0_CLOCK_OBSERVATION_READY https=authenticated uid=non-root clock=kernel-unsynchronized")
+	if result.SoCTemperatureMilliC != nil {
+		return errors.New("Versatile PB reported an EX4 temperature")
+	}
+	fmt.Println("PHANTOWD_RC0_SOC_TEMPERATURE_ABSENT target=versatilepb")
 	return nil
 }
 
