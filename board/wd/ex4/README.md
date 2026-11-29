@@ -175,6 +175,11 @@ This single trial is complete; a repeat requires fresh review and explicit
 authorization. It does not qualify MAC handoff, cooling, stable networking,
 storage, recovery or installation.
 
+The [thermal assessment](../../../src/phantowd-api/internal/thermalpolicy/README.md)
+uses generated readings with simulated calibration to test startup and operating
+decisions. A product profile still needs independently measured temperature
+calibration, fan speed and failure behavior on exact hardware.
+
 Build and audit with `.\support\build-ex4-stage-b3.ps1` on Windows/Docker.
 The output remains explicitly non-flashable and research-only. The single
 bounded RAM trial is complete; it does not authorize another boot or

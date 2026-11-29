@@ -2614,6 +2614,12 @@ stop conditions and suitable equipment/media; not ordinary software work.
   behavior. Define startup-safe fan state, unavailable/stale sensor handling,
   controller/daemon failure, overtemperature and safe shutdown. Do not disable
   watchdogs or alarms to prolong an unstable experiment.
+  An [in-memory assessment](src/phantowd-api/internal/thermalpolicy/README.md)
+  exercises the startup and operating decisions against synthetic calibrated
+  readings. Missing evidence holds startup or requests shutdown during
+  operation. A fresh critical temperature, fan underspeed or controller fault
+  requests shutdown in either phase. Hardware calibration, a trusted provider,
+  actuator behavior and durable recovery remain open.
 - **M7.4 — Peripheral support.** Qualify SATA bays, USB, RTC, LEDs, LCD, buttons,
   watchdog and power control. Hardware alarms override cosmetic display choices.
   Record LED/button semantics and shutdown completion, not just driver presence.
