@@ -95,6 +95,11 @@ Before any target transaction, the design must identify:
 - Readiness criteria and who commits them. A running web page alone is not
   proof of correct storage identity, state recovery or enabled sharing policy.
 
+The [logical update trial](../../../src/phantowd-api/internal/updatetrial/README.md)
+defines how matching boot and fresh health evidence can confirm a local
+record, with terminal review for interruption or mismatch. The physical
+selection and fallback paths still require the evidence above.
+
 Selection/fallback must not depend on writable state stored only in the new
 system being trialed. Power loss at every publication boundary must retain a
 known outcome or an independently demonstrated recovery route. No such physical
