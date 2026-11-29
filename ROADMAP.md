@@ -3078,15 +3078,18 @@ not host/QEMU progress.
   POSIX ACLs, user xattrs, sparse allocation and link relationships. Fault
   controls detect successful extraction with missing metadata and later
   changes. The offline manifest command uses the same collector on a
-  quiesced snapshot and a restored tree. It checks sparse ranges and refuses
-  nested mounts, special files and changes observed during collection.
+  quiesced snapshot and a restored tree. It checks sparse ranges and
+  hard-link relationships, including hard-linked symbolic links. It refuses
+  incomplete hard-link groups, nested mounts, special files and changes
+  observed during collection.
   The ARMv5 SMB fixture also publishes a synthetic share restored from a
   GNU tar archive. The previously built RC0 image denied the permitted
   read with Samba built without ACL support. RC0 now selects the Buildroot
   ACL package. The test requires the authenticated client to read exact bytes
   through one restored ACL and receive a file-specific denial through another
-  ACL with the same numeric mode and ownership. A clean-build result with the
-  new package selection is pending.
+  ACL with the same numeric mode and ownership. Both independent clean ARMv5
+  builds of `ba79adf` verified that behavior.
+  [Clean build pair](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46239076232)
   The offline NAS backup review validates two private exports, preserves the
   exact candidate bytes through the existing restore decoder, checks retained
   NFS sources, and records the input and rebased policy hashes for review.
