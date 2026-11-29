@@ -404,9 +404,7 @@ func main() {
 		log.Fatal("development service configuration storage is unavailable")
 	}
 	defer closeServiceState()
-	server := newConfiguredServer(newHandlerWithNASPolicy(func() (systemSnapshot, error) {
-		return collectSystem(os.DirFS("/proc"), time.Now())
-	}, func() (storageSnapshot, error) {
+	server := newConfiguredServer(newHandlerWithNASPolicy(collectLiveSystem, func() (storageSnapshot, error) {
 		return collectStorageFromBroker()
 	}, func() mdArraySnapshot {
 		return collectMDArrayInventory(os.DirFS("/proc"), os.DirFS("/sys"), time.Now())

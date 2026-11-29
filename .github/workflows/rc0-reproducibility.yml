@@ -28,6 +28,8 @@ on:
       - 'support/qemu-rc0-*.sh'
       - 'support/qemu-rc0-pair.py'
       - 'src/phantowd-api/cmd/rc0-management-fixture/**'
+      - 'src/phantowd-api/clock_observation_*.go'
+      - 'src/phantowd-api/diagnostics.go'
       - 'src/phantowd-api/registered_samba_linux.go'
       - 'src/phantowd-api/registered_nfs_linux.go'
       - 'src/phantowd-api/internal/nfsowner/**'

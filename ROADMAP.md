@@ -2730,6 +2730,10 @@ board network observations limited.
 - **M6.4 — Time/discovery/administration.** Define RTC/NTP failure handling,
   local service discovery, firewall defaults and optional key-based SSH/SFTP.
   Debug access is opt-in; management is not internet-exposed by default.
+  The authenticated system snapshot and dashboard report the Linux kernel
+  clock's synchronization state, including an unavailable observation.
+  This is a read-only query. RTC accuracy, selection and trust of time
+  sources, and synchronization configuration still require qualification.
 - **M6.5 — System jobs.** Time schedules, notifications and shutdown/reboot are
   typed, authorized and coordinated with services, active storage operations and
   cooling. Bound retention and notification repetition.

@@ -71,6 +71,7 @@ function renderSystem(system) {
   }
   setText("kernel-value", `Linux ${system.kernel}`);
   setText("runtime-value", `${system.architecture}${system.goarm ? ` · GOARM ${system.goarm}` : ""} · ${formatUptime(system.uptime_seconds)}`);
+  setText("clock-sync-value", clockSynchronizationLabel(system.clock_synchronization));
   setText("target-value", system.target || "Target unspecified");
   const total = Number(system.memory?.total_bytes) || 0;
   const available = Number(system.memory?.available_bytes) || 0;
@@ -98,6 +99,15 @@ function renderSystem(system) {
   observedAt.textContent = formattedTime ? `Last observed ${formattedTime}` : "Observation time unavailable";
   if (formattedTime) observedAt.dateTime = new Date(system.observed_at).toISOString();
   else observedAt.removeAttribute("datetime");
+}
+
+function clockSynchronizationLabel(status) {
+  switch (status) {
+    case "kernel-synchronized": return "Kernel clock reports synchronization";
+    case "kernel-unsynchronized": return "Kernel clock is unsynchronized";
+    case "leap-adjustment": return "Kernel clock reports a leap adjustment";
+    default: return "Clock synchronization unavailable";
+  }
 }
 
 function makeIdentityChip(label, status) {
@@ -302,6 +312,7 @@ function renderMounts(inventory) {
 function clearSystemObservation() {
   setText("kernel-value", "Unavailable");
   setText("runtime-value", "No current system observation");
+  setText("clock-sync-value", "Clock synchronization unavailable");
   setText("target-value", "Target unavailable");
   setText("memory-value", "Unavailable");
   setText("memory-detail", "No current memory sample");

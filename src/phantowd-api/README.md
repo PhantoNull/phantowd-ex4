@@ -1136,7 +1136,7 @@ and refuses non-Versatile PB machines. See the
 | `PUT /api/v1/file-services/configuration` | Development-only, Origin/CSRF-protected full revision commit; never activation |
 | `GET /api/v1/file-services/backup` | Authenticated download of initialized desired SMB/NFS policy; private configuration, not credentials or data |
 | `POST /api/v1/file-services/restore-preview` | Origin/CSRF-protected strict backup validation against an explicit expected revision; returns an unsaved replacement candidate |
-| `GET /api/v1/system` | Authenticated versioned JSON: observation time, kernel, architecture/GOARM, uptime, total/available memory, effective UID, development safety flags |
+| `GET /api/v1/system` | Authenticated versioned JSON with observation time, kernel, architecture/GOARM, uptime, total/available memory, effective UID, kernel clock synchronization and development safety flags |
 | `GET /api/v1/network/observation` | Authenticated manual observation of aggregate local kernel network counts |
 | `GET /api/v1/storage` | Authenticated, sorted, bounded kernel block-node observations, schema v2: name, major/minor, 512-byte-sector capacity, read-only/removable flags, partition number, transient parent name/major/minor for partitions, and `serial_status` / `wwn_status` for non-partition block nodes |
 | Incomplete or inconsistent storage inventory | `503 storage_unavailable`; no partial observations, raw identifiers or sysfs paths |
@@ -1149,7 +1149,13 @@ and refuses non-Versatile PB machines. See the
 
 Only `sys/kernel/osrelease`, `uptime`, and `meminfo` beneath `/proc` are read,
 with a 64 KiB limit per file. `MemAvailable` is required; no invented fallback
-is returned. The storage endpoint reads bounded attributes for at most 32 names
+is returned. The live system snapshot also queries Linux with
+`adjtimex` in zero mode. It reports `kernel-synchronized`,
+`kernel-unsynchronized`, `leap-adjustment` or `unavailable`. Query failure
+keeps the rest of the system snapshot usable. Clock-source trust and RTC
+accuracy require separate evidence. [Linux clock query](https://man7.org/linux/man-pages/man2/adjtimex.2.html)
+
+The storage endpoint reads bounded attributes for at most 32 names
 enumerated under `/sys/class/block`, and reads relation directories only under
 their validated canonical `/sys/devices` targets. For non-partition block nodes
 it also reads the kernel's read-only VPD page 0x80/0x83 sysfs files, bounded to

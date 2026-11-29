@@ -253,7 +253,7 @@ async function createHarness(respond, timing = {}) {
     "auth-password", "auth-submit", "auth-retry", "auth-error", "dashboard-content",
     "logout", "logout-all", "refresh", "refresh-label", "snapshot-status", "error-banner",
     ...["panel", "form", "current", "new", "confirm", "submit", "status"].map((id) => `password-${id}`),
-    "service-status-dot", "build-label", "kernel-value", "runtime-value", "target-value",
+    "service-status-dot", "build-label", "kernel-value", "runtime-value", "clock-sync-value", "target-value",
     "memory-value", "memory-detail", "memory-meter", "firmware-value", "firmware-detail",
     "profile-notice-title", "profile-notice-copy", "profile-notice-mark",
     "observed-at", "device-count", "device-list", "array-count", "array-list", "mount-count", "mount-list",
@@ -2183,6 +2183,32 @@ async function testInvalidMemoryDoesNotBecomeAHealthySystemSample() {
   assert.equal(h.elements["memory-value"].textContent, "0 MiB available", "A valid exhausted-memory sample is not missing data");
 }
 await testInvalidMemoryDoesNotBecomeAHealthySystemSample();
+
+async function testSystemClockObservation() {
+  let system = { ...systemFixture(), clock_synchronization: "kernel-unsynchronized" };
+  const h = await createHarness(async (path) => path === "/api/v1/auth/status" ? jsonResponse({ authenticated: true }) :
+    path === "/api/v1/system" ? system ? jsonResponse(system) : jsonResponse({ error: "unavailable" }, 503) : snapshotResponse(path));
+  await settleUI();
+  const clock = h.elements["clock-sync-value"];
+  assert.equal(clock.textContent, "Kernel clock is unsynchronized");
+  for (const [status, label] of [
+    ["kernel-synchronized", "Kernel clock reports synchronization"],
+    ["leap-adjustment", "Kernel clock reports a leap adjustment"],
+    [{ unexpected: "raw process data" }, "Clock synchronization unavailable"],
+    [undefined, "Clock synchronization unavailable"],
+  ]) {
+    system = { ...systemFixture(), clock_synchronization: status };
+    await h.context.refreshSnapshot();
+    assert.equal(clock.textContent, label);
+    assert.equal(h.elements["kernel-value"].textContent, "Linux 6.18.54");
+  }
+  system = { ...systemFixture(), clock_synchronization: "kernel-synchronized" };
+  await h.context.refreshSnapshot();
+  system = null;
+  await h.context.refreshSnapshot();
+  assert.equal(clock.textContent, "Clock synchronization unavailable");
+}
+await testSystemClockObservation();
 
 async function testInvalidPrivateArrayDetailCannotBecomeAnAvailableReport() {
   const arrays = { ...arraysFixture(), array_count: 1, arrays: [{ ...arraysFixture().arrays[0], members: [null] }] };
