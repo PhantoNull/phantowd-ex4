@@ -89,6 +89,15 @@ multiple assigned RAID members appear in one supplied whole-disk image. Role
 coverage and partition locations remain visible for review. Separate input
 files require independent evidence of their physical origin.
 
+For extracted MD 1.0 RAID1 components, the optional
+[mirror comparison](tools/phantowd-lab/README.md#commands)
+checks every byte in the declared array extent after the metadata agrees.
+Record this independently from the metadata comparison and the filesystem
+restore manifest. Use stable offline copies of every active member. For
+the mapping used by this check, see the Linux descriptions of
+[MD version 1 fields](https://github.com/torvalds/linux/blob/v6.18/include/uapi/linux/raid/md_p.h)
+and [RAID1 sizing](https://github.com/torvalds/linux/blob/v6.18/drivers/md/raid1.c).
+
 ## Evidence required to change a status
 
 Before any row can become supported, add sanitized independent samples covering

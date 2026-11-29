@@ -73,11 +73,11 @@ export CGO_ENABLED=0 GOOS=linux GOARCH=amd64
     -dtb "$images/versatile-pb.dtb" \
     -drive "file=$images/rootfs.ext2,if=none,id=rootdisk,format=raw,snapshot=on" \
     -device lsi53c895a,id=scsi0 \
-    -device "scsi-hd,bus=scsi0.0,drive=rootdisk,serial=PHANTOWD-QEMU-MDV10-ROOT,wwn=0x500f000000000101" \
+    -device "scsi-hd,bus=scsi0.0,drive=rootdisk,serial=PHANTOWD-QEMU-MDV10-ROOT,device_id=PHANTOWD-MDV10-ROOT,wwn=0x500f000000000101" \
     -drive "file=$workspace/member-a.raw,if=none,id=mdmembera,format=raw,cache=writeback" \
-    -device "scsi-hd,bus=scsi0.0,drive=mdmembera,serial=PHANTOWD-QEMU-MDV10-A,wwn=0x500f000000000102" \
+    -device "scsi-hd,bus=scsi0.0,drive=mdmembera,serial=PHANTOWD-QEMU-MDV10-A,device_id=PHANTOWD-MDV10-A,wwn=0x500f000000000102" \
     -drive "file=$workspace/member-b.raw,if=none,id=mdmemberb,format=raw,cache=writeback" \
-    -device "scsi-hd,bus=scsi0.0,drive=mdmemberb,serial=PHANTOWD-QEMU-MDV10-B,wwn=0x500f000000000103" \
+    -device "scsi-hd,bus=scsi0.0,drive=mdmemberb,serial=PHANTOWD-QEMU-MDV10-B,device_id=PHANTOWD-MDV10-B,wwn=0x500f000000000103" \
     -append 'rootwait root=/dev/sda ro console=ttyAMA0,115200 init=/usr/lib/phantowd/qemu-md-v10-init.sh' \
     -display none -serial stdio -monitor none -no-reboot -nic none \
     > "$workspace/qemu.log" 2>&1 &
@@ -152,7 +152,7 @@ if [ "$image_set_status" -ne 2 ]; then
     echo "Host whole-disk parser returned status $image_set_status; expected review status 2 for the mirrored filesystem UUID" >&2
     exit 1
 fi
-if ! "$workspace/phantowd-lab" inspect-md-v1.0-component-set \
+if ! "$workspace/phantowd-lab" inspect-md-v1.0-component-set --compare-raid1-data \
     "$workspace/member-a-component.raw" "$workspace/member-b-component.raw" > "$workspace/component-set.json"; then
     cat "$workspace/component-set.json" >&2
     exit 1
@@ -293,6 +293,7 @@ if (component_set.get("format") != "phantowd-read-only-storage-image-set-observa
 extracted_components = extracted_set.get("components", [])
 extracted_comparison = extracted_set.get("comparison", {})
 extracted_arrays = extracted_comparison.get("arrays", [])
+raid1_data = extracted_set.get("raid1_data_comparison", {})
 if (extracted_set.get("format") != "phantowd-md-v1.0-component-set-inspection"
         or extracted_set.get("schema_version") != 1
         or extracted_set.get("status") != "metadata-consistent"
@@ -308,6 +309,10 @@ if (extracted_set.get("format") != "phantowd-md-v1.0-component-set-inspection"
         or extracted_arrays[0].get("status") != "metadata-consistent"
         or extracted_arrays[0].get("observed_active_roles") != 2
         or extracted_arrays[0].get("missing_active_roles") != []
+        or raid1_data.get("status") != "identical"
+        or raid1_data.get("members") != 2
+        or raid1_data.get("extent_bytes_per_member", 0) <= 0
+        or raid1_data["extent_bytes_per_member"] != 512 * extracted_arrays[0]["array_size_sectors"]
         or sorted(item.get("report", {}).get("member_number") for item in extracted_components) != [0, 1]
         or sorted(item.get("report", {}).get("member_role") for item in extracted_components) != [0, 1]
         or extracted_set.get("block_device_opened") is not False
@@ -321,6 +326,7 @@ for private_value in ("PHANTOWD-QEMU-MDV10-A", "PHANTOWD-QEMU-MDV10-B", "PHANTOW
     if private_value in serialized:
         raise SystemExit("host parser report leaked a QEMU-only VPD identity")
 PY
+echo 'PHANTOWD_MD_V10_MIRROR_BYTES status=identical extent=declared members=2 input_unchanged=true scope=tmpfs-qemu-only' | tee -a "$log"
 echo 'PHANTOWD_MD_V10_COMPONENT_SET_HOST_READY components=2 metadata=1.0 checksums=valid status=metadata-consistent active_roles=complete descriptor_readonly=true input_unchanged=true wd_compatibility=unqualified assembly=false mount=false scope=tmpfs-qemu-only' | tee -a "$log"
 echo 'PHANTOWD_MD_V10_HOST_READY disks=2 gpt=valid partition=1 type=linux-raid metadata=1.0 checksums=valid same_array=true distinct_members=true active_roles=complete set_comparison=expected-filesystem-uuid-review md_metadata_consistent=true input_unchanged=true scope=tmpfs-qemu-only' | tee -a "$log"
 grep -F 'PHANTOWD_MD_V10_COMPONENT_SET_HOST_READY components=2 metadata=1.0 checksums=valid status=metadata-consistent active_roles=complete descriptor_readonly=true input_unchanged=true wd_compatibility=unqualified assembly=false mount=false scope=tmpfs-qemu-only' "$log" >/dev/null

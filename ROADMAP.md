@@ -2921,8 +2921,12 @@ not host/QEMU progress.
   inspect filesystems or qualify any WD layout, capacity, identity or migration.
   The offline MD 1.0, 1.2 and 0.90 image-set comparators retain review when one
   supplied disk image contains multiple assigned RAID members for the same array.
-  Reports preserve member and partition observations for review. Physical
-  provenance and WD import qualification still require the exact-model corpus.
+  Reports preserve member and partition observations for review. The
+  optional MD 1.0 component-set comparison reads the declared RAID1 data
+  extent across all members after checking metadata and geometry. It
+  distinguishes matching bytes, differences and unsupported input, and the
+  synthetic mdadm fixture covers the complete extent. Physical provenance
+  and WD import qualification still require the exact-model corpus.
 - **M8.3 — Import identity and settings.** Preserve qualified volume/array identity,
   ownership and access policy across bay moves. Refuse collisions. Incompatible
   credentials need explicit reset/re-enrollment, never silent permissive access.

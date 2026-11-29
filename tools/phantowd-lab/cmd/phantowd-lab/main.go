@@ -764,6 +764,7 @@ type mdV10ComponentSetInspection struct {
 	WDCompatibility    string                        `json:"wd_compatibility"`
 	Components         []mdV10ComponentSetInput      `json:"components"`
 	Comparison         diskimage.MDV10ImageSetReport `json:"comparison"`
+	RAID1Data          *raid1DataComparison          `json:"raid1_data_comparison,omitempty"`
 	BlockDeviceOpened  bool                          `json:"block_device_opened"`
 	MutationsPerformed bool                          `json:"mutations_performed"`
 	AssemblyPerformed  bool                          `json:"assembly_performed"`
@@ -773,8 +774,12 @@ type mdV10ComponentSetInspection struct {
 }
 
 func inspectMDV10ComponentSet(args []string, output io.Writer) (int, error) {
+	compareData := len(args) > 0 && args[0] == "--compare-raid1-data"
+	if compareData {
+		args = args[1:]
+	}
 	if len(args) < 2 || len(args) > maxStorageImageSetInputs {
-		return 1, errors.New("usage: phantowd-lab inspect-md-v1.0-component-set COMPONENT-IMAGE-1 COMPONENT-IMAGE-2 [COMPONENT-IMAGE-3 [COMPONENT-IMAGE-4]]")
+		return 1, errors.New("usage: phantowd-lab inspect-md-v1.0-component-set [--compare-raid1-data] COMPONENT-IMAGE-1 COMPONENT-IMAGE-2 [COMPONENT-IMAGE-3 [COMPONENT-IMAGE-4]]")
 	}
 	result := mdV10ComponentSetInspection{
 		Format: "phantowd-md-v1.0-component-set-inspection", SchemaVersion: 1,
@@ -786,18 +791,34 @@ func inspectMDV10ComponentSet(args []string, output io.Writer) (int, error) {
 			"no block device is opened, no array is assembled, no filesystem is mounted, and no input image is modified",
 		},
 	}
+	var opened []raid1DataInput
+	if compareData {
+		result.Limitations[0] = "each input is a caller-selected regular file containing one generic MD v1.0 component; GPT, WD XML, other metadata versions, and filesystem structures are not interpreted"
+		result.Limitations = append(result.Limitations, "array data comparison requires stable offline copies; matching bytes do not establish disk health, filesystem integrity, or migration safety")
+	}
 	components := make([]diskimage.MDV10ImageComponent, 0, len(args))
 	for index, path := range args {
 		file, size, err := openRegular(path)
 		if err != nil {
 			return 1, err
 		}
+		if compareData {
+			defer file.Close()
+			info, err := file.Stat()
+			if err != nil || info.Size() != size {
+				return 1, errors.New("could not retain stable component image metadata")
+			}
+			opened = append(opened, raid1DataInput{file: file, initial: info})
+		}
 		lastLBA := uint64(0)
 		if size >= 512 {
 			lastLBA = uint64(size/512) - 1
 		}
 		component, inspectErr := diskimage.InspectMDV10Superblock(file, size, 0, lastLBA)
-		closeErr := file.Close()
+		var closeErr error
+		if !compareData {
+			closeErr = file.Close()
+		}
 		if inspectErr != nil {
 			return 1, inspectErr
 		}
@@ -829,6 +850,15 @@ func inspectMDV10ComponentSet(args []string, output io.Writer) (int, error) {
 	default:
 		result.Status = string(diskimage.MDV10ArrayMetadataConsistent)
 		result.Findings = append(result.Findings, "the supplied generic MD v1.0 components agree on selected metadata and cover active roles; WD compatibility and data synchronization remain unqualified")
+	}
+	if compareData {
+		result.RAID1Data, err = compareMDV10RAID1Data(opened, components, result.Comparison)
+		if err != nil {
+			return 1, err
+		}
+		if result.RAID1Data.Status != "identical" {
+			result.Status = "review-required"
+		}
 	}
 	if err := writeJSON(output, result); err != nil {
 		return 1, err

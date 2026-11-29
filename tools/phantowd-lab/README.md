@@ -458,6 +458,19 @@ comparison still says only `wd_compatibility=unqualified` and does not establish
 data synchronization, health, import safety or recovery. The command never
 opens block devices, assembles arrays, mounts, or writes input images.
 
+Pass `--compare-raid1-data` before the component image paths to compare
+every byte in the declared MD 1.0 RAID1 array extent. Use stable offline
+copies. The command requires one metadata-consistent RAID1 with zero
+feature map, layout and component data offset, one distinct identified
+member per active slot, and sufficient space on each component. The report
+adds `raid1_data_comparison` with `identical`, `different`, or `unavailable`.
+The last two outcomes return exit `2`; read errors or observed file changes
+return exit `1`. The command reads the whole extent in bounded chunks and
+can take hours for large images. Superblocks and unused component tails
+fall outside the comparison. Matching bytes are evidence about the
+supplied copies. Filesystem integrity, health and WD compatibility
+still require independent checks.
+
 `support/test-qemu-md-v10.ps1` exercises the firmware's internal bounded MD
 v1.0 reader and the offline GPT-partition/whole-disk/component-set comparators
 against ARMv5 mdadm-authored metadata. The QEMU guest writes only to partition
