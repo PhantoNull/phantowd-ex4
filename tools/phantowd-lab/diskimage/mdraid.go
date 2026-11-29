@@ -10,6 +10,10 @@ import (
 	"math"
 )
 
+const maxMDImageSetInputs = 4
+
+const mdMembersShareInputFinding = "multiple assigned RAID members of this array occupy one supplied disk image"
+
 const (
 	mdV1Magic                      = 0xa92b4efc
 	mdV1FixedBytes                 = 256
