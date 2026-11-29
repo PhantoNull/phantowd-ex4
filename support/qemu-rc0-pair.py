@@ -79,10 +79,12 @@ PAIRS = {
         "server": (
             "PHANTOWD_RC0_ISCSI_SERVER boot=init storage=approved chap=retained "
             "busy_stop=refused https=preserved write=verified release=verified",
+            "PHANTOWD_RC0_ISCSI_RESTORE_SERVER backup=unchanged restored_checkpoints=retained protocol_writes=verified",
             "PHANTOWD_RC0_STATE_UNMOUNTED phase=iscsi-server",
         ),
         "client": ("PHANTOWD_LIO_NETWORK_CLIENT unlisted=dropped chap=verified "
-                   "new_fenced=dropped original_io=verified logout=verified",),
+                   "new_fenced=dropped original_io=verified logout=verified",
+                   "PHANTOWD_RC0_ISCSI_RESTORE_CLIENT lun_0=read lun_7=read before_write=true"),
     },
     "iscsi-loss": {
         "server": ("PHANTOWD_RC0_ISCSI_LOSS_SERVER boot=init supervisor=terminated ingress=quarantined "

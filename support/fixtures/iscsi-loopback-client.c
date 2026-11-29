@@ -265,14 +265,12 @@ static const char *multiple_luns(struct iscsi_context *ctx, const char *mode)
     return NULL;
 }
 
-static const char *owned_target(struct iscsi_context *ctx)
+static const char *owned_target(struct iscsi_context *ctx, int restored)
 {
     struct scsi_task *task;
     struct scsi_reportluns_list *list;
     unsigned char first[BLOCK], second[SECOND_BLOCK];
     int valid = 0;
-    memset(first, 'X', sizeof(first));
-    memset(second, 'Y', sizeof(second));
     if (!multiple_ready(ctx, 0) || !multiple_ready(ctx, 7))
         return "owned-ready";
     task = iscsi_reportluns_sync(ctx, 0, 256);
@@ -284,6 +282,14 @@ static const char *owned_target(struct iscsi_context *ctx)
         scsi_free_scsi_task(task);
     if (!valid || !multiple_capacity(ctx, 0, BLOCK, 7) || !multiple_capacity(ctx, 7, SECOND_BLOCK, 1))
         return "owned-roster-capacity";
+    if (restored) {
+        memset(first, 'R', sizeof(first));
+        memset(second, 'S', sizeof(second));
+        if (!multiple_read(ctx, 0, 0, first, BLOCK) || !multiple_read(ctx, 7, 0, second, SECOND_BLOCK))
+            return "restored-lun-checkpoint";
+    }
+    memset(first, 'X', sizeof(first));
+    memset(second, 'Y', sizeof(second));
     if (!multiple_write(ctx, 0, first, BLOCK, 0) || !multiple_write(ctx, 7, second, SECOND_BLOCK, 0) ||
         !multiple_read(ctx, 0, 1, first, BLOCK) || !multiple_read(ctx, 7, 1, second, SECOND_BLOCK))
         return "owned-data";
@@ -353,12 +359,14 @@ int main(int argc, char **argv)
     struct scsi_readcapacity16 *capacity;
     unsigned char seed[BLOCK] = {0}, written[BLOCK], denied[BLOCK];
     int refusal, login, write_ok;
-    int peer, mutual, rotated, held;
+    int peer, mutual, rotated, held, restored, network;
     struct pending_login pending = {0};
     unsigned char entropy[32];
     if (argc != 2)
         return failed(NULL, "arguments");
     mode = argv[1];
+    restored = !strcmp(mode, "network-restored-owned-hold");
+    network = restored || !strcmp(mode, "network-owned-hold");
     if (strcmp(mode, "rw") && strcmp(mode, "ro") && strcmp(mode, "check") &&
         strcmp(mode, "wrong") && strcmp(mode, "none") && strcmp(mode, "foreign") &&
         strcmp(mode, "hold") && strcmp(mode, "disabled") && strcmp(mode, "reenabled") &&
@@ -372,7 +380,7 @@ int main(int argc, char **argv)
         strcmp(mode, "multi-primary-check") && strcmp(mode, "credential-chap") &&
         strcmp(mode, "credential-mutual") && strcmp(mode, "owned-target") &&
         strcmp(mode, "owned-peer-ro") && strcmp(mode, "owned-peer-cross") && strcmp(mode, "owned-hold") &&
-        strcmp(mode, "network-owned-hold"))
+        !network)
         return failed(NULL, "mode");
     /* No fixed seed or pre-initialization urandom use in authentication tests. */
     if (getrandom(entropy, sizeof(entropy), GRND_NONBLOCK) != sizeof(entropy))
@@ -410,7 +418,7 @@ int main(int argc, char **argv)
             !strcmp(mode, "mutual-target-wrong") ? "deliberately-wrong" : TARGET_SECRET) != 0)
         return failed(ctx, "target-auth-setup");
     /* A network failure must not be accepted as authentication refusal. */
-    if (iscsi_connect_sync(ctx, !strcmp(mode, "network-owned-hold") ? "192.0.2.1:3260" : PORTAL) != 0)
+    if (iscsi_connect_sync(ctx, network ? "192.0.2.1:3260" : PORTAL) != 0)
         return failed(ctx, "tcp-connect");
     if (!strcmp(mode, "idle-pending")) {
         const char *stage = login_across_idle_refusal(ctx, &pending);
@@ -432,8 +440,8 @@ int main(int argc, char **argv)
     if (login != 0 || !iscsi_is_logged_in(ctx)) {
         return failed(ctx, "login");
     }
-    if (!strcmp(mode, "owned-target") || !strcmp(mode, "owned-hold") || !strcmp(mode, "network-owned-hold")) {
-        const char *stage = owned_target(ctx);
+    if (!strcmp(mode, "owned-target") || !strcmp(mode, "owned-hold") || network) {
+        const char *stage = owned_target(ctx, restored);
         if (stage != NULL)
             return failed(ctx, stage);
         if (strcmp(mode, "owned-target") && (stage = owned_session(ctx)) != NULL)

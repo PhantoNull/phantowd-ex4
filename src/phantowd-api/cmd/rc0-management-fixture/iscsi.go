@@ -36,7 +36,15 @@ const iscsiFixtureLUNs = `"backings":[
 }]`
 
 func iscsiClient(loss bool) error {
-	return backingpin.RunQEMULIONetworkPeer("/rc0-fixture/initiator", loss)
+	const initiator = "/rc0-fixture/initiator"
+	if loss {
+		return backingpin.RunQEMULIONetworkPeer(initiator, true)
+	}
+	if err := backingpin.RunQEMULIORestoredNetworkPeer(initiator); err != nil {
+		return err
+	}
+	fmt.Println("PHANTOWD_RC0_ISCSI_RESTORE_CLIENT lun_0=read lun_7=read before_write=true")
+	return nil
 }
 
 func iscsiServer(ctx context.Context, credentials []byte, phase string) error {
@@ -58,6 +66,11 @@ func iscsiServer(ctx context.Context, credentials []byte, phase string) error {
 	backing, err := prepareFixtureISCSIBacking(ctx)
 	if err != nil {
 		return err
+	}
+	if phase == "iscsi-server" {
+		if err := restoreFixtureISCSILUNs(backing); err != nil {
+			return fmt.Errorf("restore synthetic LUNs: %w", err)
+		}
 	}
 	if err := prepareNetworkStorageApproval("iscsi", nic.Index); err != nil {
 		return err
@@ -120,10 +133,14 @@ func iscsiServer(ctx context.Context, credentials []byte, phase string) error {
 	if err := errors.Join(checkBootStorage(false), checkBootRoleLock(chapRole, false), checkISCSIRelease(ctx)); err != nil {
 		return err
 	}
+	if err := checkRestoredFixtureISCSILUNs(backing, true); err != nil {
+		return err
+	}
 	if err := withdrawInitGrant(ctx); err != nil {
 		return err
 	}
 	fmt.Println("PHANTOWD_RC0_ISCSI_SERVER boot=init storage=approved chap=retained busy_stop=refused https=preserved write=verified release=verified")
+	fmt.Println("PHANTOWD_RC0_ISCSI_RESTORE_SERVER backup=unchanged restored_checkpoints=retained protocol_writes=verified")
 	return nil
 }
 

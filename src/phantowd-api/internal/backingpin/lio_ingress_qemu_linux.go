@@ -194,6 +194,14 @@ func qemuLIONetworkExchange(ctx context.Context, owner *writableOwner) error {
 }
 
 func RunQEMULIONetworkPeer(initiator string, loss bool) error {
+	return runQEMULIONetworkPeer(initiator, "network-owned-hold", loss)
+}
+
+func RunQEMULIORestoredNetworkPeer(initiator string) error {
+	return runQEMULIONetworkPeer(initiator, "network-restored-owned-hold", false)
+}
+
+func runQEMULIONetworkPeer(initiator, mode string, loss bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 75*time.Second)
 	defer cancel()
 	var control net.Conn
@@ -214,7 +222,7 @@ func RunQEMULIONetworkPeer(initiator string, loss bool) error {
 	if control.SetDeadline(deadline) != nil || !qemuLIOConnectionDropped(ctx, "192.0.2.3") {
 		return ErrReview
 	}
-	cmd := exec.CommandContext(ctx, initiator, "network-owned-hold")
+	cmd := exec.CommandContext(ctx, initiator, mode)
 	cmd.Env, cmd.Dir = []string{"PATH=/usr/bin:/bin"}, "/run/phantowd-lio"
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -271,7 +279,7 @@ func RunQEMULIONetworkPeer(initiator string, loss bool) error {
 	if _, err := io.WriteString(in, "C\n"); err != nil || !lines.Scan() || lines.Text() != "PHANTOWD_LIO_HELD_IO_READY" {
 		return ErrReview
 	}
-	if _, err := io.WriteString(in, "L\n"); err != nil || !lines.Scan() || lines.Text() != "PHANTOWD_LIO_CLIENT_READY case=network-owned-hold" ||
+	if _, err := io.WriteString(in, "L\n"); err != nil || !lines.Scan() || lines.Text() != "PHANTOWD_LIO_CLIENT_READY case="+mode ||
 		lines.Scan() || lines.Err() != nil || cmd.Wait() != nil {
 		return ErrReview
 	}

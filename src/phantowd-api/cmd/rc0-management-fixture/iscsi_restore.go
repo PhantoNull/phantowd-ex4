@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
+
+//go:build linux && qemu
+
+package main
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+)
+
+const fixtureLUNBackup = "/run/rc0-lun-backup"
+
+type restoredFixtureLUN struct {
+	name        string
+	block, size int
+	seed        byte
+	written     byte
+}
+
+var restoredFixtureLUNs = [...]restoredFixtureLUN{
+	{name: "first", block: 512, size: 4096, seed: 'R', written: 'Z'},
+	{name: "second", block: 4096, size: 8192, seed: 'S', written: 'W'},
+}
+
+func (lun restoredFixtureLUN) backupContents() []byte {
+	data := make([]byte, lun.size)
+	for i := range data[:lun.block] {
+		data[i] = lun.seed
+	}
+	return data
+}
+
+func restoreFixtureISCSILUNs(backing string) error {
+	if err := os.Mkdir(fixtureLUNBackup, 0700); err != nil {
+		return err
+	}
+	for _, lun := range restoredFixtureLUNs {
+		backup := filepath.Join(fixtureLUNBackup, lun.name)
+		if err := os.WriteFile(backup, lun.backupContents(), 0600); err != nil {
+			return err
+		}
+		data, err := os.ReadFile(backup)
+		if err != nil {
+			return err
+		}
+		file, err := os.OpenFile(filepath.Join(backing, lun.name), os.O_WRONLY, 0)
+		if err != nil {
+			return err
+		}
+		_, writeErr := file.Write(data)
+		if err := errors.Join(writeErr, file.Sync(), file.Close()); err != nil {
+			return err
+		}
+	}
+	return checkRestoredFixtureISCSILUNs(backing, false)
+}
+
+func checkRestoredFixtureISCSILUNs(backing string, afterSession bool) error {
+	for _, lun := range restoredFixtureLUNs {
+		expected := lun.backupContents()
+		archived, err := os.ReadFile(filepath.Join(fixtureLUNBackup, lun.name))
+		if err != nil || !bytes.Equal(archived, expected) {
+			return fmt.Errorf("synthetic LUN %s backup changed", lun.name)
+		}
+		if afterSession {
+			for i := lun.block; i < 2*lun.block; i++ {
+				expected[i] = lun.written
+			}
+		}
+		contents, err := os.ReadFile(filepath.Join(backing, lun.name))
+		if err != nil || !bytes.Equal(contents, expected) {
+			return fmt.Errorf("synthetic LUN %s restored contents differ", lun.name)
+		}
+	}
+	return nil
+}

@@ -3623,6 +3623,12 @@ support per tested combination; refuse untested combinations without mutation.
   modifying them during discovery. Full backing storage, loss/reappearance,
   abrupt initiator disconnect, target restart and interrupted mutations preserve
   data and report uncertainty instead of recreating a LUN.
+  The normal RC0 iSCSI QEMU pair restores two synthetic backings before start.
+  The authenticated initiator verifies their capacity, block size and distinct
+  restored first blocks before writing. After logout and target teardown, the
+  server compares both complete backings and the original backup bytes.
+  Legacy backing discovery and application recovery on exact WD layouts
+  remain dedicated-hardware work.
 
 **Acceptance:** disposable QEMU initiators verify authentication, isolation,
 stable identity/data across restart, active-session refusal and backing failure.
