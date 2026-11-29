@@ -3861,6 +3861,10 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   [AF_ALG guidance](https://www.kernel.org/doc/html/latest/crypto/userspace-if.html)
   supports avoiding this interface; no specific-CVE or complete-security
   disposition, performance improvement or hosted-timeout fix is established.
+  The [RC0 Go review](support/DEPENDENCY-REVIEW.md#rc0-go-security-maintenance-2026-11-29)
+  records why Go 1.26.11 replaces 1.26.8, the before-and-after ARMv5
+  source scan and the exact cached-recipe admission. Complete target
+  and build dependency review remains open.
 - **M11.4 — Reproducible release.** Two independent clean builds compare a declared
   allowlist. Publish exact source commit/configuration, payload hashes, signed
   metadata, SBOM, license/legal material, support matrix, release notes, limitations

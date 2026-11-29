@@ -264,7 +264,7 @@ TMPDIR=/phantowd-qemu-fixture-tmp sh \
 
 # Update all common Go recipe inputs together, after exact-state tmpfs tests.
 # Never silently use an inherited SDK version from the cached host install.
-[ "$GO_VERSION" = 1.26.8 ] || {
+[ "$GO_VERSION" = 1.26.11 ] || {
     echo 'Selected Go pin does not match the versioned maintenance patch' >&2
     exit 1
 }
@@ -274,7 +274,8 @@ TMPDIR=/phantowd-qemu-fixture-tmp sh \
     "$external_dir/support/tests/test-buildroot-go-sdk.sh"
 sh "$external_dir/support/container/apply-buildroot-go-maintenance.sh" \
     "$buildroot_source" \
-    "$external_dir/support/buildroot-patches/$BUILDROOT_VERSION/0004-go-1.26.8-maintenance.patch"
+    "$external_dir/support/buildroot-patches/$BUILDROOT_VERSION/0004-go-1.26.8-maintenance.patch" \
+    "$external_dir/support/buildroot-patches/$BUILDROOT_VERSION/0006-go-1.26.11-security.patch"
 grep -Fx "GO_VERSION = $GO_VERSION" "$buildroot_source/package/go/go.mk" >/dev/null
 
 # Add structured Samba server IDs without enabling the much larger AD-DC role.

@@ -3,6 +3,36 @@
 
 # Dependency review and update qualification
 
+## RC0 Go security maintenance (2026-11-29)
+
+The matched RC0 archive from [run 46213492716](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46213492716)
+contains a Go 1.26.8 ARMv5 API. A comparison of the same production API
+source at `1fbb1770558dd3574f5d161fea9f943cb5f4fca9` used the vendored
+dependencies, Linux/ARM, GOARM=5, CGO disabled and govulncheck v1.1.4. Both
+scans used the same [Go vulnerability database](https://go.dev/doc/security/vuln/database)
+snapshot, modified 2026-11-24 at 15:56 UTC.
+
+On Go 1.26.8 the source checker reported symbol paths for nine standard
+library advisories. The reported IDs were GO-2026-6603, 6607, 6608,
+6611, 6612, 6613, 6617, 6809 and 6859. Go 1.26.11 clears those nine in
+the same ARMv5 source scan. This provides a reason to select the
+[Go 1.26.11 security release](https://go.dev/doc/devel/release#go1.26.minor).
+Symbol paths identify code to review. Deployment preconditions require
+their own evidence.
+
+Both source scans retain the module-level
+[GO-2026-5932](https://pkg.go.dev/vuln/GO-2026-5932) record for x/crypto.
+The production ARMv5 dependency graph includes Argon2 and has no
+OpenPGP package. The stripped archived binary confirms its toolchain
+and module identities and supplies a separate version-level check.
+
+The Buildroot change pins the official source archive and six host SDK
+variants in the existing recipe and checks the installed SDK before
+RC0 boots. A verified pristine recipe and the exact cached Go 1.26.8
+recipe both converge to the same Go 1.26.11 inputs. Unknown and mixed
+recipe files are refused without writes. Clean image reproduction and
+review of the other target and build dependencies remain release gates.
+
 ## Samba update follow-up (2026-10-14)
 
 The rebuilt target remains4.22.11. Upstream lists stable4.25.0 (September24) and
