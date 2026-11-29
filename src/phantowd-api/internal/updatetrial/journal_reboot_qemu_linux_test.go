@@ -73,10 +73,12 @@ func TestPersistTrialBeforeGuestReset(t *testing.T) {
 	if err := journal.Close(); err != nil {
 		t.Fatal(err)
 	}
-	report, err := InspectReview(context.Background(), directory)
-	if err != nil || report.State != "current-record" || report.Revision != 2 || report.Phase != BootObserved {
+	report, err := InspectRunningBoot(context.Background(), directory)
+	if err != nil || report.State != "current-record" || report.Revision != 2 || report.Phase != BootObserved ||
+		report.RunningBoot != "same-boot" || report.ReviewRequired {
 		t.Fatalf("boot observation is not ready to survive reset: %+v, %v", report, err)
 	}
+	t.Log("Running-boot diagnostic matched the recorded boot without advancing the journal.")
 }
 
 func TestTrialAfterGuestResetRetainsOriginalBoot(t *testing.T) {
@@ -89,6 +91,24 @@ func TestTrialAfterGuestResetRetainsOriginalBoot(t *testing.T) {
 		retained.data.Binding != pending.data.Binding || retained.data.BootID == boot.BootID {
 		t.Fatal("original trial and distinct kernel boot were not retained", err)
 	}
+	if err := journal.Close(); err != nil {
+		t.Fatal(err)
+	}
+	report, err := InspectRunningBoot(context.Background(), directory)
+	if err != nil || report.Phase != BootObserved || report.Revision != 2 ||
+		report.RunningBoot != "different-boot" || !report.ReviewRequired || report.Reason != "" {
+		t.Fatalf("running-boot diagnostic missed a retained observation: %+v, %v", report, err)
+	}
+	journal, err = OpenJournal(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	afterReview, err := journal.Load()
+	if err != nil || afterReview != retained {
+		t.Fatal("read-only diagnostic changed the retained record", err)
+	}
+	t.Log("Running-boot diagnostic found a different boot without advancing the journal.")
 	review, err := retained.ConfirmHealth(boot, allReady, time.Second)
 	if err != nil || review.Phase() != ReviewRequired || review.Reason() != BootMismatch ||
 		review.data.BootID != retained.data.BootID || review.data.ObservedAt != retained.data.ObservedAt ||
@@ -101,8 +121,9 @@ func TestTrialAfterGuestResetRetainsOriginalBoot(t *testing.T) {
 	if err := journal.Close(); err != nil {
 		t.Fatal(err)
 	}
-	report, err := InspectReview(context.Background(), directory)
-	if err != nil || !report.ReviewRequired || report.Revision != 3 || report.Phase != ReviewRequired || report.Reason != BootMismatch {
+	report, err = InspectRunningBoot(context.Background(), directory)
+	if err != nil || !report.ReviewRequired || report.Revision != 3 || report.Phase != ReviewRequired ||
+		report.Reason != BootMismatch || report.RunningBoot != "different-boot" {
 		t.Fatalf("read-only review lost the boot mismatch: %+v, %v", report, err)
 	}
 	if _, err := review.ConfirmHealth(boot, allReady, time.Second); !errors.Is(err, ErrTransition) {

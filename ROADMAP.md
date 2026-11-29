@@ -3909,6 +3909,8 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   publishing a boot observation and reopens the same disposable ext4 disk.
   The kernel's new boot ID refuses health confirmation and preserves the
   original trial, both image digests and the observed boot in review.
+  The read-only owner diagnostic can compare the current kernel boot with
+  the retained ID before any trial transition.
 - **M10.6 — User instructions.** Exact compatibility, backup, installation,
   verification, upgrade, rollback and unbrick steps; explicit unsupported cases.
   Do not publish plausible-looking flash commands before they are demonstrated.

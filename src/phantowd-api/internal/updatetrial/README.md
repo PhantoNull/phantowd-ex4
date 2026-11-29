@@ -65,6 +65,20 @@ observation, inspects staged files by metadata and preserves the journal for
 the recovery owner. Use the report with the separate boot and recovery evidence
 for the exact trial. [Installation design](../../../../board/wd/ex4/INSTALLATION-DESIGN.md)
 
+On the machine whose boot you want to inspect, add `--compare-current-boot`.
+
+```bash
+phantowd-api --review-update-trial --compare-current-boot 3<"$TRIAL_JOURNAL_DIR"
+```
+
+The optional `running_boot_relation` reports `same-boot`, `different-boot`,
+`not-recorded` or `unavailable`. A retained `boot-observed` trial needs
+review when this check finds a different kernel boot or cannot read a usable
+boot identifier. The report preserves the stored phase and reason. A matching
+ID establishes the boot relation only. The command cannot confirm a trial
+or change the journal. For an offline copy on another machine, use the
+default review without the comparison.
+
 ## Reproduce the tests
 
 Tests verify a real short write, process exit and a SIGKILL at the shared

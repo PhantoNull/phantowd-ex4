@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/revisionstore"
 	"golang.org/x/sys/unix"
@@ -96,4 +97,50 @@ func reviewStat(t *testing.T, path string) unix.Stat_t {
 		t.Fatal(err)
 	}
 	return st
+}
+
+func TestInspectReviewBootRelation(t *testing.T) {
+	pending, boot, health := newFixture(t)
+	observed, err := pending.ObserveBoot(boot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	boot.At = health.At
+	confirmed, err := observed.ConfirmHealth(boot, health, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	for _, tc := range []struct {
+		name, running, relation string
+		input                   Record
+		wantReview              bool
+	}{
+		{"pending", boot.BootID, "not-recorded", pending, false},
+		{"same", boot.BootID, "same-boot", observed, false},
+		{"different", other, "different-boot", observed, true},
+		{"unavailable", "", "unavailable", observed, true},
+		{"historically-confirmed", other, "different-boot", confirmed, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path, directory := testDirectory(t)
+			entry := filepath.Join(path, currentName)
+			data, err := json.Marshal(tc.input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(entry, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			before := reviewStat(t, entry)
+			report, err := inspectReview(context.Background(), directory, true, tc.running)
+			if err != nil || report.RunningBoot != tc.relation || report.ReviewRequired != tc.wantReview ||
+				report.Revision != tc.input.Revision() || report.Phase != tc.input.Phase() || report.Reason != tc.input.Reason() {
+				t.Fatalf("unexpected running boot observation: %+v, %v", report, err)
+			}
+			if reviewStat(t, entry) != before {
+				t.Fatal("boot comparison changed the retained record metadata")
+			}
+		})
+	}
 }
