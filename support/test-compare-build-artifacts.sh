@@ -68,7 +68,8 @@ rc0_a="$temporary/rc0-a"
 rc0_b="$temporary/rc0-b"
 rc0_manifest() {
     (cd "$1/rc0-armv5" && sha256sum zImage versatile-pb.dtb rootfs.ext2 buildroot.config linux.config \
-        buildroot-show-info.json sbom.cdx.json license-manifest.csv host-license-manifest.csv > SHA256SUMS)
+        buildroot-show-info.json sbom.cdx.json license-manifest.csv host-license-manifest.csv \
+        legal-files.sha256 > SHA256SUMS)
 }
 
 mkdir -p "$rc0_a/rc0-armv5"
@@ -79,6 +80,7 @@ done
 printf 'synthetic Buildroot configuration\n' > "$rc0_a/rc0-armv5/buildroot.config"
 printf 'synthetic Linux configuration\n' > "$rc0_a/rc0-armv5/linux.config"
 printf 'synthetic host licenses\n' > "$rc0_a/rc0-armv5/host-license-manifest.csv"
+printf 'synthetic legal source file receipt\n' > "$rc0_a/rc0-armv5/legal-files.sha256"
 rc0_manifest "$rc0_a"
 cp -a "$rc0_a" "$rc0_b"
 sh "$comparator" --rc0 "$rc0_a" "$rc0_b" >/dev/null
@@ -93,6 +95,11 @@ grep -F 'artifact differs: rc0-armv5/SHA256SUMS ' "$temporary/rejection.log" >/d
 grep -F 'artifact differs: rc0-armv5/sbom.cdx.json ' "$temporary/rejection.log" >/dev/null
 
 cp "$rc0_a/rc0-armv5/sbom.cdx.json" "$rc0_a/rc0-armv5/SHA256SUMS" "$rc0_b/rc0-armv5/"
+printf 'changed legal source receipt\n' >> "$rc0_b/rc0-armv5/legal-files.sha256"
+rc0_manifest "$rc0_b"
+expect_rejection "different legal source inventories" --rc0 "$rc0_a" "$rc0_b"
+grep -F 'artifact differs: rc0-armv5/legal-files.sha256 ' "$temporary/rejection.log" >/dev/null
+cp "$rc0_a/rc0-armv5/legal-files.sha256" "$rc0_a/rc0-armv5/SHA256SUMS" "$rc0_b/rc0-armv5/"
 rm "$rc0_b/rc0-armv5/linux.config"
 expect_rejection "a missing RC0 configuration" --rc0 "$rc0_a" "$rc0_b"
 cp "$rc0_a/rc0-armv5/linux.config" "$rc0_b/rc0-armv5/"
