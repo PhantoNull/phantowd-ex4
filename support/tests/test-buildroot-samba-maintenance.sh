@@ -37,6 +37,7 @@ sh "$json_helper" "$work/cached" "$json" >/dev/null
 [ "$(sh "$helper" "$work/cached" "$maintenance")" = applied ]
 [ "$(sh "$helper" "$work/cached" "$maintenance")" = already-applied ]
 diff -qr "$work/fresh/package/samba4" "$work/cached/package/samba4"
+grep -F -- '--libdir=/usr/lib \' "$work/fresh/package/samba4/samba4.mk" >/dev/null
 
 snapshot() {
     (cd "$1" && {

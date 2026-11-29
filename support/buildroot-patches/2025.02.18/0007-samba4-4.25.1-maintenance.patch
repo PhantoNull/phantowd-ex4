@@ -4,7 +4,8 @@ Subject: [PATCH] samba4: use the signed 4.25.1 maintenance release
 Backport the version, Heimdal context and systemd selection from Buildroot
 66f318bff6b691f468d762177907b63be1b2b1b7. The signed Samba source already
 supplies the LDAP test include. Keep Ceph filesystem and RGW modules
-outside the RC0 profile.
+outside the RC0 profile. Use the target library directory explicitly to
+prevent the host's lib64 layout from leaking into the ARMv5 image.
 
 --- a/package/samba4/samba4.mk
 +++ b/package/samba4/samba4.mk
@@ -17,7 +18,15 @@ outside the RC0 profile.
  SAMBA4_SITE = https://download.samba.org/pub/samba/stable
  SAMBA4_SOURCE = samba-$(SAMBA4_VERSION).tar.gz
  SAMBA4_INSTALL_STAGING = YES
-@@ -144,6 +144,7 @@
+@@ -128,6 +128,7 @@
+ 		$(SAMBA4_CONF_ENV) \
+ 		./configure \
+ 			--prefix=/usr \
++			--libdir=/usr/lib \
+ 			--sysconfdir=/etc \
+ 			--localstatedir=/var \
+ 			--with-libiconv=$(STAGING_DIR)/usr \
+@@ -144,6 +145,7 @@
  			--without-gpgme \
  			--without-ldb-lmdb \
  			--disable-glusterfs \
@@ -25,7 +34,7 @@ outside the RC0 profile.
  			--with-cluster-support \
  			--bundled-libraries='!asn1_compile,!compile_et' \
  			--with-shared-modules=$(subst $(space),$(comma),$(strip $(SAMBA4_SHARED_MODULES))) \
-@@ -199,8 +200,10 @@
+@@ -199,8 +201,10 @@
  endef
  
  ifeq ($(BR2_INIT_SYSTEMD),y)

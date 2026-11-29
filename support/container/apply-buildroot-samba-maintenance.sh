@@ -22,7 +22,7 @@ digest() {
     checksum=$(sha256sum -- "$1")
     printf '%s\n' "${checksum%% *}"
 }
-[ "$(digest "$patch_file")" = 9c4b758bbf0901d989b65b8acaeb6dc4d1857d5fd192a18d6c0254b66ea8ee25 ] || {
+[ "$(digest "$patch_file")" = e5e8984753ef8d6c24f771bb4946cbefbc5dea5c073a0c008c1bf3ddef8e7e5a ] || {
     echo 'Unknown Buildroot Samba maintenance patch bytes' >&2
     exit 1
 }
@@ -32,8 +32,8 @@ original_json_make=a9152d14c5fed05829bdadc6dbfbdcc0305e4e7a7c13b6ba91103d7265af2
 original_hash=6c039c930773072f66e2ac513bb7dd0fb13edf1d59eaca133de694dc01e6ab81
 original_heimdal=3256203589fd6765deefacdfd2a610e4ca70a82bb10ee326927d471a89c43b22
 original_ldap=e4060570ea376bacf13397272168320ab01f3a2c5e0a9c4f680488eae99125e4
-current_make=d2c966b8a17402f569f5a4c5aff043c7d8548d56dca9d57204a05501fe67c2a8
-current_json_make=b63be24bc272b934481103138d9a1fffd5d10bd39d5c5bfd3a20e808ffd591a0
+current_make=572d35783a2c23685a421d653223f9a06a15e9f517f6fdf5aa8b9b4265a1166a
+current_json_make=1bdfb549ce78579aa4b6446cbaf87f6e41e0d47c04c05cfd11192a455ccd063e
 current_hash=dd5e14a9c74e643868f1be95eb443679bfb006408cf9aa62364a3ca9f74453ec
 current_heimdal=5b11b042503e5f03c6b697315bda80a0a48863f5355f225b63d382893e4f7bd7
 

@@ -67,11 +67,15 @@ versions and still requires the completeness marker before a clean stop.
 The RC0 ARMv5 image and persistent-state compatibility need separate
 qualification.
 
-The first clean ARMv5 build completed the package compilation and failed
-while assembling the isolated code for `smbd`. The runtime dependency
-inventory reports the needing ELF, dependency name, search paths and matching
-installed paths on this failure. The assembly still requires a complete
-resolved closure. [ARMv5 build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46221886576/job/141218204351)
+Both clean ARMv5 builds compiled Samba and failed while assembling the
+isolated code for `smbd`. The install log places the required
+`libsamba-util`, `libsamba-passdb` and `libsamba-errors` in `/usr/lib64`.
+The RC0 recipe now selects `/usr/lib` explicitly. A native staged install
+preserves the three library aliases and resolves the 94-object Samba
+dependency graph before and after the pinned Buildroot RPATH sanitizer.
+The clean ARMv5 build must verify this layout and boot the packaged image.
+An unresolved edge now reports its needing ELF, library and searched paths.
+[ARMv5 build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46221886576/job/141218204351)
 
 The later Samba advisory CVE-2026-109411 covers the Ceph RGW VFS module
 introduced in the 4.25 series. The reproduced RC0 archive from
