@@ -7,6 +7,13 @@ set -eu
 
 [ "$#" -le 1 ] || { echo "Usage: $0 [REPORT_DIRECTORY]" >&2; exit 2; }
 reports=${1:-}
+source_commit=${PHANTOWD_RC0_SOURCE_COMMIT:-}
+source_tree=${PHANTOWD_RC0_SOURCE_TREE:-}
+if [ -n "$source_commit$source_tree" ] &&
+    { [ -z "$reports" ] || [ -z "$source_commit" ] || [ -z "$source_tree" ]; }; then
+    echo 'Source export requires reports and both source identifiers' >&2
+    exit 2
+fi
 if [ -n "$reports" ]; then
     mkdir -p -- "$reports"
     reports=$(CDPATH='' cd -- "$reports" && pwd)
@@ -115,11 +122,23 @@ if [ -n "$reports" ]; then
     python3 -B "$external/support/container/augment-cyclonedx.py" \
         < "$output/buildroot-sbom.cdx.json" > "$comparison/sbom.cdx.json"
     build legal-info
+    buildroot_archive="buildroot-$BUILDROOT_VERSION.tar.xz"
+    sh "$external/support/container/collect-buildroot-source.sh" \
+        "$workspace/$buildroot_archive" "$output/legal-info" \
+        "$BUILDROOT_VERSION" "$BUILDROOT_ARCHIVE_SHA256"
+    set --
+    if [ -n "$source_commit" ]; then
+        set -- --bundle "$reports/source" --project-tar "$reports/phantowd-ex4.tar" \
+            --commit "$source_commit" --tree "$source_tree"
+    fi
+    python3 -B "$external/support/container/rc0-source-evidence.py" \
+        "$output/legal-info" "$buildroot_archive" "$comparison" "$@"
     install -m 0644 "$output/legal-info/manifest.csv" "$comparison/license-manifest.csv"
     install -m 0644 "$output/legal-info/host-manifest.csv" "$comparison/host-license-manifest.csv"
     (
         cd "$comparison"
         sha256sum zImage versatile-pb.dtb rootfs.ext2 buildroot.config linux.config \
-            buildroot-show-info.json sbom.cdx.json license-manifest.csv host-license-manifest.csv > SHA256SUMS
+            buildroot-show-info.json sbom.cdx.json license-manifest.csv host-license-manifest.csv \
+            legal-files.sha256 > SHA256SUMS
     )
 fi

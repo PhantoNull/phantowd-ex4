@@ -50,6 +50,23 @@ license notices and distribution obligations still require release review.
 The collected tree stays in the build workspace; the current binary CI artifact
 upload is not a publication of that source bundle.
 
+The RC0 ARMv5 clean-build workflow verifies Buildroot's generated
+`legal-info.sha256` against the collected files, adds the authenticated
+Buildroot archive, and compares an augmented `legal-files.sha256` between its
+two independent builds. The inventory fingerprints target and host sources,
+applied patches and their order, license texts, the Buildroot configuration
+and the original Buildroot warnings.
+
+A manual run with `export_source` enabled additionally retains one provisional
+artifact for one day. It contains the generated legal-info tree, the exact Git
+source archive with its commit and tree, the resolved Linux configuration and
+the augmented inventory. Verify the outer `SHA256SUMS` after downloading. In the
+unpacked artifact, verify the inventory from inside `legal-info/` with
+`sha256sum -c ../legal-files.sha256`. The archive and CI comparison provide
+evidence for the corresponding-source review. Release distribution still
+requires review of the collected package and toolchain coverage and resolution
+of the upstream warnings. The RC0 image remains a research artifact.
+
 The optional Samba handle-observer fixture compiles original adapter/test code
 with the pinned upstream GPL-3.0-or-later translation unit and private headers.
 Those combined artifacts retain Samba's upstream license and notices; the
