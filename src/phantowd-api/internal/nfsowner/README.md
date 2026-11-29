@@ -56,6 +56,11 @@ helpers and export manager. It retains the explicit NFSD, namespace and
 executable grants before startup, then sequences rpcbind, NFSD, mountd and
 publication. It verifies readiness through all three components and verifies
 client quiescence, an empty export table and stopped helpers before release.
+RC0 reports preparation failures separately from startup failures. Startup
+errors name the failed operation, such as starting mountd, verifying RPC
+readiness or rechecking retained inputs. The serial diagnostic includes the
+fixed operation and failure class. Startup budgets and review behavior stay
+the same.
 The platform supplies namespace isolation, RPC socket isolation, network
 exposure and the client quiescence check. The managed runtime creates fresh
 root-only state on the appliance's original `/run` tmpfs. The shipped

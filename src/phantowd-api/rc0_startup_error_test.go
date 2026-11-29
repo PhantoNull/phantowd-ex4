@@ -38,3 +38,10 @@ func TestRC0StartupDiagnosticRetainsPrivateCause(t *testing.T) {
 		})
 	}
 }
+
+func TestRC0NFSPreparationDiagnosticDiffersFromStartup(t *testing.T) {
+	err := rc0StartupFailure(rc0StartupNFSConfig, context.DeadlineExceeded)
+	if err.Error() != "stage=nfs-prepare reason=deadline" || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+}

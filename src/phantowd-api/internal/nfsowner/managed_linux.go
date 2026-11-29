@@ -213,29 +213,40 @@ func (m *managedLinux) releaseUnstarted() error {
 }
 
 func (m *managedLinux) Start(ctx context.Context) error {
-	if err := m.state.check(ctx); err != nil {
-		return err
-	}
-	if m.firewall != nil {
-		if err := checked(ctx, m.firewall.requireUnclaimed, m.firewall.start, m.firewall.requireUnclaimed); err != nil {
-			return fmt.Errorf("start NFS firewall: %w", err)
+	startFirewall := func(ctx context.Context) error {
+		if m.firewall == nil {
+			return nil
 		}
+		return checked(ctx, m.firewall.requireUnclaimed, m.firewall.start, m.firewall.requireUnclaimed)
 	}
-	if err := m.rpc.StartBinder(ctx); err != nil {
-		return fmt.Errorf("start rpcbind: %w", err)
+	startNFSD := func(ctx context.Context) error {
+		m.kernelAttempted = true
+		return m.kernel.Start(ctx)
 	}
-	m.kernelAttempted = true
-	if err := m.kernel.Start(ctx); err != nil {
-		return fmt.Errorf("start NFSD: %w", err)
-	}
-	return checked(ctx, m.state.check, m.rpc.StartMountd, m.checkFirewall, func(ctx context.Context) error {
+	publish := func(ctx context.Context) error {
 		m.exportAttempted = true
 		return m.exports.Publish(ctx)
-	})
+	}
+	return checkStartup(ctx,
+		startupCheck{"check-volatile-state", m.state.check},
+		startupCheck{"start-firewall", startFirewall},
+		startupCheck{"start-rpcbind", m.rpc.StartBinder},
+		startupCheck{"start-nfsd", startNFSD},
+		startupCheck{"recheck-volatile-state", m.state.check},
+		startupCheck{"start-mountd", m.rpc.StartMountd},
+		startupCheck{"verify-firewall", m.checkFirewall},
+		startupCheck{"publish-exports", publish},
+	)
 }
 
 func (m *managedLinux) VerifyReady(ctx context.Context) error {
-	return checked(ctx, m.checkFirewall, m.kernel.CheckRunning, m.state.check, m.rpc.VerifyReady, m.exports.CheckPublished)
+	return checkStartup(ctx,
+		startupCheck{"verify-firewall", m.checkFirewall},
+		startupCheck{"verify-nfsd", m.kernel.CheckRunning},
+		startupCheck{"check-volatile-state", m.state.check},
+		startupCheck{"verify-rpc", m.rpc.VerifyReady},
+		startupCheck{"verify-exports", m.exports.CheckPublished},
+	)
 }
 
 func (m *managedLinux) Stop(ctx context.Context) error {

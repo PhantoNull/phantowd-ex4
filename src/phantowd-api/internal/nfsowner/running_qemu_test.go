@@ -8,6 +8,7 @@ package nfsowner
 import (
 	"context"
 	"errors"
+	"os"
 	"testing"
 )
 
@@ -56,7 +57,10 @@ func TestDisabledOwnerNeverStartsOrStopsAServer(t *testing.T) {
 }
 
 func TestUncertainStartSettlesOnceAndRetainsReview(t *testing.T) {
-	for _, phase := range []string{"start", "ready", "post-start-inputs"} {
+	for _, test := range []struct{ phase, step string }{
+		{"start", "start-runtime"}, {"ready", "verify-ready"}, {"post-start-inputs", "recheck-inputs"},
+	} {
+		phase := test.phase
 		t.Run(phase, func(t *testing.T) {
 			candidate, backend := lifetimeInputs(t, true)
 			owner, _ := NewQEMU(candidate, backend)
@@ -68,7 +72,8 @@ func TestUncertainStartSettlesOnceAndRetainsReview(t *testing.T) {
 					}
 				}
 			}
-			if err := owner.Start(context.Background()); !errors.Is(err, ErrReviewRequired) || backend.running || backend.stops != 1 || !backend.retained {
+			if err := owner.Start(context.Background()); !errors.Is(err, ErrReviewRequired) || StartupFailureStep(err) != test.step ||
+				backend.running || backend.stops != 1 || !backend.retained {
 				t.Fatal("uncertain start did not settle and retain inputs", err)
 			}
 			backend.fail, backend.hook = "", nil
@@ -81,6 +86,27 @@ func TestUncertainStartSettlesOnceAndRetainsReview(t *testing.T) {
 				t.Fatal("review retried cleanup or released inputs")
 			}
 		})
+	}
+}
+
+func TestStartupRetainsFixedStepAcrossNestedDeadline(t *testing.T) {
+	candidate, backend := lifetimeInputs(t, true)
+	owner, _ := NewQEMU(candidate, backend)
+	backend.fail = "start"
+	backend.cause = &startupFailure{step: "start-mountd", cause: &os.PathError{
+		Op: "open", Path: "/private/runtime/path", Err: context.DeadlineExceeded,
+	}}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	backend.hook = func(step string) {
+		if step == "start" {
+			cancel()
+		}
+	}
+	err := owner.Start(ctx)
+	if !errors.Is(err, ErrReviewRequired) || !errors.Is(err, context.Canceled) ||
+		StartupFailureStep(err) != "start-mountd" || err.Error() != "NFS startup step=start-mountd" {
+		t.Fatalf("nested cancellation lost its redacted startup operation: %v", err)
 	}
 }
 

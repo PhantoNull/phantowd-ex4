@@ -8,6 +8,8 @@ import (
 	"errors"
 	"io"
 	"os"
+
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/nfsowner"
 )
 
 type rc0StartupStage string
@@ -21,6 +23,7 @@ const (
 	rc0StartupSMBConfig rc0StartupStage = "smb-prepare"
 	rc0StartupSMB       rc0StartupStage = "smb-start"
 	rc0StartupNFS       rc0StartupStage = "nfs-start"
+	rc0StartupNFSConfig rc0StartupStage = "nfs-prepare"
 	rc0StartupISCSI     rc0StartupStage = "iscsi-start"
 )
 
@@ -46,7 +49,13 @@ func rc0StartupFailure(stage rc0StartupStage, cause error) *rc0StartupError {
 }
 
 func (err *rc0StartupError) Error() string {
-	return "stage=" + string(err.stage) + " reason=" + err.reason
+	result := "stage=" + string(err.stage) + " reason=" + err.reason
+	if err.stage == rc0StartupNFS {
+		if step := nfsowner.StartupFailureStep(err.cause); step != "" {
+			result += " step=" + step
+		}
+	}
+	return result
 }
 
 func (err *rc0StartupError) Unwrap() error { return err.cause }

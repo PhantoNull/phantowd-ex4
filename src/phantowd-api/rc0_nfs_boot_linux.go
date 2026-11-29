@@ -82,14 +82,14 @@ func startRC0NFS(ctx context.Context, control *rc0BootStopAuthority, approval *r
 		return nil, nil
 	}
 	if control == nil || identity == nil || storage == nil {
-		return nil, errRC0Review
+		return nil, rc0StartupFailure(rc0StartupNFSConfig, errRC0Review)
 	}
 	document, err := policy.Snapshot(ctx)
 	if err != nil {
-		return nil, err
+		return nil, rc0StartupFailure(rc0StartupNFSConfig, err)
 	}
 	if len(document.FileServices.NFS.Exports) == 0 {
-		return nil, errRC0Review
+		return nil, rc0StartupFailure(rc0StartupNFSConfig, errRC0Review)
 	}
 	nfs, err := prepareLocalRegisteredNFS(ctx, registeredNFSGrants{
 		policy: policy, identity: identity, storage: storage, desired: document.Revision,
@@ -98,9 +98,12 @@ func startRC0NFS(ctx context.Context, control *rc0BootStopAuthority, approval *r
 		},
 	})
 	if err != nil {
-		return nil, err
+		return nil, rc0StartupFailure(rc0StartupNFSConfig, err)
 	}
 	// Protect a partial start as soon as publication becomes possible.
 	control.nfs.Store(true)
-	return nfs, nfs.Start(ctx)
+	if err := nfs.Start(ctx); err != nil {
+		return nfs, rc0StartupFailure(rc0StartupNFS, err)
+	}
+	return nfs, nil
 }

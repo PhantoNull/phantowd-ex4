@@ -221,7 +221,7 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 			}
 			nfs, err = startRC0NFS(ctx, control, approval, owner, identities, storage)
 			if err != nil {
-				return rc0StartupFailure(rc0StartupNFS, err)
+				return err
 			}
 			if nfs != nil {
 				control.checkNFS = nfs.checkManagedStorage
