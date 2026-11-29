@@ -24,12 +24,13 @@ import (
 )
 
 const (
-	smbID      = "fixture-writer"
-	smbName    = "rc0writer"
-	smbShare   = "RCDocuments"
-	smbFolder  = "documents"
-	smbMarker  = "RC0 original SMB share\n"
-	smbPayload = "RC0 authenticated SMB write\n"
+	smbID       = "fixture-writer"
+	smbName     = "rc0writer"
+	smbShare    = "RCDocuments"
+	smbFolder   = "documents"
+	smbMarker   = "RC0 original SMB share\n"
+	smbPayload  = "RC0 authenticated SMB write\n"
+	smbAuthPath = "/run/rc0-smb-auth"
 )
 
 func seedSMBUnixIdentity(ctx context.Context) (result error) {
@@ -102,9 +103,7 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 		return err
 	}
 	volumes := fmt.Sprintf(`"volumes":[{"id":"boot-data","filesystem_uuid":%q}]`, storageUUID)
-	users := fmt.Sprintf(`"users":[{"id":%q,"name":%q}]`, smbID, smbName)
-	shares := fmt.Sprintf(`"shares":[{"id":"rc0-documents","name":%q,"volume_id":"boot-data","relative_path":%q,"grants":[{"user_id":%q,"access":"rw"}]}]`,
-		smbShare, smbFolder, smbID)
+	users, shares := fixtureSMBPolicy()
 	confirmed := strings.NewReplacer(`"volumes":[]`, volumes, `"users":[]`, users, `"shares":[]`, shares).Replace(policy)
 	if err := seed(ctx, credentials, confirmed, false); err != nil {
 		return fmt.Errorf("SMB state preparation: %w", err)
@@ -112,14 +111,8 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 	if err := seedSMBAccount(ctx, secret); err != nil {
 		return fmt.Errorf("SMB account preparation: %w", err)
 	}
-	dir := storageSource + "/" + smbFolder
-	if err := os.Mkdir(dir, 0700); err != nil {
-		return err
-	}
-	if err := os.Chown(dir, 23000, 23000); err != nil {
-		return err
-	}
-	if err := os.WriteFile(dir+"/marker", []byte(smbMarker), 0644); err != nil {
+	dir, err := prepareFixtureSMBFolder()
+	if err != nil {
 		return err
 	}
 	if err := errors.Join(os.WriteFile(proof, []byte(confirmed), 0600), prepareNetworkStorageApproval("smb", nic.Index)); err != nil {
@@ -216,6 +209,27 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 	return err
 }
 
+func fixtureSMBPolicy() (users, shares string) {
+	users = fmt.Sprintf(`"users":[{"id":%q,"name":%q}]`, smbID, smbName)
+	shares = fmt.Sprintf(`"shares":[{"id":"rc0-documents","name":%q,"volume_id":"boot-data","relative_path":%q,"grants":[{"user_id":%q,"access":"rw"}]}]`,
+		smbShare, smbFolder, smbID)
+	return users, shares
+}
+
+func prepareFixtureSMBFolder() (string, error) {
+	dir := storageSource + "/" + smbFolder
+	if err := os.Mkdir(dir, 0700); err != nil {
+		return "", err
+	}
+	if err := os.Chown(dir, 23000, 23000); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(dir+"/marker", []byte(smbMarker), 0644); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
+
 func readFixtureStopReply(ctx context.Context, request, expected byte) error {
 	dialer := net.Dialer{}
 	conn, err := dialer.DialContext(ctx, "unix", control+"/stop")
@@ -256,27 +270,9 @@ func smbClient(ctx context.Context, loss bool) error {
 	if err := readNFSTestMessage(peer, "ready\n"); err != nil {
 		return err
 	}
-	secret, err := os.ReadFile("/rc0-fixture/password")
+	defer os.Remove(smbAuthPath)
+	client, input, err := startFixtureSMB(ctx)
 	if err != nil {
-		return err
-	}
-	auth := fmt.Appendf(nil, "username = %s\npassword = %s\n", smbName, bytes.TrimSpace(secret))
-	defer clear(auth)
-	const file = "/run/rc0-smb-auth"
-	if err := os.WriteFile(file, auth, 0600); err != nil {
-		return err
-	}
-	defer os.Remove(file)
-	if err := os.WriteFile("/run/rc0-smb-payload", []byte(smbPayload), 0600); err != nil {
-		return err
-	}
-	client := exec.CommandContext(ctx, "/usr/bin/smbclient", "-A", file, "-m", "SMB3", "//"+rc0NFSServer+"/"+smbShare)
-	client.Stdout, client.Stderr = os.Stdout, os.Stderr
-	input, err := client.StdinPipe()
-	if err != nil {
-		return err
-	}
-	if err := client.Start(); err != nil {
 		return err
 	}
 	defer func() {
@@ -328,6 +324,31 @@ func smbClient(ctx context.Context, loss bool) error {
 	}
 	fmt.Println("PHANTOWD_RC0_SMB_CLIENT read=verified write=verified authenticated=verified new_connection=dropped fenced_read=verified")
 	return nil
+}
+
+func startFixtureSMB(ctx context.Context) (*exec.Cmd, io.WriteCloser, error) {
+	secret, err := os.ReadFile("/rc0-fixture/password")
+	if err != nil {
+		return nil, nil, err
+	}
+	auth := fmt.Appendf(nil, "username = %s\npassword = %s\n", smbName, bytes.TrimSpace(secret))
+	defer clear(auth)
+	if err := os.WriteFile(smbAuthPath, auth, 0600); err != nil {
+		return nil, nil, err
+	}
+	if err := os.WriteFile("/run/rc0-smb-payload", []byte(smbPayload), 0600); err != nil {
+		return nil, nil, err
+	}
+	client := exec.CommandContext(ctx, "/usr/bin/smbclient", "-A", smbAuthPath, "-m", "SMB3", "//"+rc0NFSServer+"/"+smbShare)
+	client.Stdout, client.Stderr = os.Stdout, os.Stderr
+	input, err := client.StdinPipe()
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := client.Start(); err != nil {
+		return nil, nil, err
+	}
+	return client, input, nil
 }
 
 func requireSMBConnectionDrop(ctx context.Context) error {

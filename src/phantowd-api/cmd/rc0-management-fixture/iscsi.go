@@ -55,25 +55,9 @@ func iscsiServer(ctx context.Context, credentials []byte, phase string) error {
 	if err := os.WriteFile(proof, []byte(confirmed), 0600); err != nil {
 		return err
 	}
-	// This value belongs to the repository's disposable libiscsi peer.
-	const secret = "synthetic-chap-only-2026"
-	input := fmt.Appendf(nil, `{"format":"phantowd-chap-credentials","schema_version":1,"revision":1,"entries":[{"ref":"incoming","secret":%q}]}`, secret)
-	if err := runFixtureCHAPProvision(ctx, proof, input, secret); err != nil {
-		return fmt.Errorf("iSCSI fixture credentials: %w", err)
-	}
-	backing := storageSource + "/iscsi"
-	if err := os.Mkdir(backing, 0700); err != nil {
+	backing, err := prepareFixtureISCSIBacking(ctx)
+	if err != nil {
 		return err
-	}
-	for i, name := range []string{"first", "second"} {
-		file, err := os.OpenFile(backing+"/"+name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
-		if err != nil {
-			return err
-		}
-		allocate := unix.Fallocate(int(file.Fd()), 0, 0, int64(4096*(i+1)))
-		if err := errors.Join(allocate, file.Sync(), file.Close()); err != nil {
-			return err
-		}
 	}
 	if err := prepareNetworkStorageApproval("iscsi", nic.Index); err != nil {
 		return err
@@ -141,6 +125,30 @@ func iscsiServer(ctx context.Context, credentials []byte, phase string) error {
 	}
 	fmt.Println("PHANTOWD_RC0_ISCSI_SERVER boot=init storage=approved chap=retained busy_stop=refused https=preserved write=verified release=verified")
 	return nil
+}
+
+func prepareFixtureISCSIBacking(ctx context.Context) (string, error) {
+	// This value belongs to the repository's disposable libiscsi peer.
+	const secret = "synthetic-chap-only-2026"
+	input := fmt.Appendf(nil, `{"format":"phantowd-chap-credentials","schema_version":1,"revision":1,"entries":[{"ref":"incoming","secret":%q}]}`, secret)
+	if err := runFixtureCHAPProvision(ctx, proof, input, secret); err != nil {
+		return "", fmt.Errorf("iSCSI fixture credentials: %w", err)
+	}
+	backing := storageSource + "/iscsi"
+	if err := os.Mkdir(backing, 0700); err != nil {
+		return "", err
+	}
+	for i, name := range []string{"first", "second"} {
+		file, err := os.OpenFile(backing+"/"+name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
+		if err != nil {
+			return "", err
+		}
+		allocate := unix.Fallocate(int(file.Fd()), 0, 0, int64(4096*(i+1)))
+		if err := errors.Join(allocate, file.Sync(), file.Close()); err != nil {
+			return "", err
+		}
+	}
+	return backing, nil
 }
 
 func checkISCSIBackings(backing string, sent [2]byte) error {

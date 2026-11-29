@@ -4,9 +4,9 @@
 set -eu
 
 case "$#:${4:-}" in
-    3:|4:nfs-storage-loss|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:iscsi|4:iscsi-loss|4:iscsi-storage-loss) ;;
+    3:|4:nfs-storage-loss|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:iscsi|4:iscsi-loss|4:iscsi-storage-loss|4:mixed) ;;
     *)
-        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [nfs-storage-loss|smb-legacy|smb-loss|smb-storage-loss|iscsi|iscsi-loss|iscsi-storage-loss]' >&2
+        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [nfs-storage-loss|smb-legacy|smb-loss|smb-storage-loss|iscsi|iscsi-loss|iscsi-storage-loss|mixed]' >&2
         exit 2 ;;
 esac
 images=$1
@@ -14,7 +14,7 @@ host_go=$2
 log_prefix=$3
 mode=${4:-all}
 initiator=${PHANTOWD_RC0_ISCSI_CLIENT:-}
-if [ "$mode" = iscsi ] || [ "$mode" = iscsi-loss ] || [ "$mode" = iscsi-storage-loss ] || [ -n "$initiator" ]; then
+if [ "$mode" = iscsi ] || [ "$mode" = iscsi-loss ] || [ "$mode" = iscsi-storage-loss ] || [ "$mode" = mixed ] || [ -n "$initiator" ]; then
     [ -f "$initiator" ] && [ ! -L "$initiator" ] || exit 1
 fi
 qemu=${QEMU_SYSTEM_ARM:-qemu-system-arm}
@@ -74,6 +74,8 @@ case " $(cat /proc/cmdline) " in
     *' phantowd.state=iscsi-loss-client '*) phase=iscsi-loss-client ;;
     *' phantowd.state=iscsi-storage-loss-server '*) phase=iscsi-storage-loss-server ;;
     *' phantowd.state=iscsi-storage-loss-client '*) phase=iscsi-storage-loss-client ;;
+    *' phantowd.state=mixed-server '*) phase=mixed-server ;;
+    *' phantowd.state=mixed-client '*) phase=mixed-client ;;
     *) exit 1 ;;
 esac
 mount -t tmpfs -o mode=0755,size=64m tmpfs /run
@@ -107,7 +109,7 @@ mkdir -m 0700 /run/phantowd-data-sources/boot-data
 mkdir -p /srv/phantowd/volumes/boot-data
 mount -t ext4 /dev/sdc /run/phantowd-data-sources/boot-data
 case "$phase" in
-    nfs-server|nfs-storage-loss-server)
+    nfs-server|nfs-storage-loss-server|mixed-server)
         mkdir /run/rpcbind
         mount -t nfsd nfsd /proc/fs/nfsd ;;
 esac
@@ -138,7 +140,7 @@ case "$phase" in
         sync
         exec reboot -f ;;
 esac
-if [ "$phase" = nfs-server ]; then
+if [ "$phase" = nfs-server ] || [ "$phase" = mixed-server ]; then
     umount /proc/fs/nfsd
 fi
 umount /srv
@@ -176,7 +178,7 @@ run_pair() {
     mkfs.ext4 -F -q "$state"
     truncate -s 16M "$data"
     case "$protocol" in
-        iscsi|iscsi-loss|iscsi-storage-loss) mkfs.ext4 -F -q -U 11111111-2222-3333-4444-555555555555 "$data" ;;
+        iscsi|iscsi-loss|iscsi-storage-loss|mixed) mkfs.ext4 -F -q -U 11111111-2222-3333-4444-555555555555 "$data" ;;
         *) mkfs.ext2 -F -q -U 11111111-2222-3333-4444-555555555555 "$data" ;;
     esac
     (umask 022; : > "$log_prefix.$protocol-server.log"; : > "$log_prefix.$protocol-client.log")
@@ -285,5 +287,6 @@ if [ -n "$initiator" ]; then
     run_pair iscsi
     run_pair iscsi-loss
     run_pair iscsi-storage-loss
+    run_pair mixed
 fi
 sha256sum -c "$scratch/base.sha256"

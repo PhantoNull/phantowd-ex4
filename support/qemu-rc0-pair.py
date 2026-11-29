@@ -93,6 +93,17 @@ PAIRS = {
                    "configfs=retained ingress=quarantined source_restored=review data=preserved https=preserved",),
         "client": (ISCSI_LOSS_CLIENT,),
     },
+    "mixed": {
+        "server": (
+            "PHANTOWD_RC0_MIXED_SERVER boot=normal https=authenticated admitted=smb,nfs,iscsi "
+            "writes=verified stop_without_drain=refused release=verified",
+            "PHANTOWD_RC0_STATE_UNMOUNTED phase=mixed-server",
+        ),
+        "client": (
+            "PHANTOWD_RC0_MIXED_CLIENT sessions=concurrent nfs=fsynced smb=readback iscsi=readback "
+            "disconnect=verified",
+        ),
+    },
     "lio": {
         "server": (
             "PHANTOWD_LIO_PLATFORM_READY occupied=preserved foreign=preserved mounted=owned roles=released anchor=restored",

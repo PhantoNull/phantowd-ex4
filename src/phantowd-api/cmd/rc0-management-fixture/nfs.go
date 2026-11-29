@@ -46,24 +46,16 @@ func nfsServer(ctx context.Context, credentials []byte, storageLoss bool) error 
 		return err
 	}
 	volume := fmt.Sprintf(`"volumes":[{"id":"boot-data","filesystem_uuid":%q}]`, storageUUID)
-	export := fmt.Sprintf(`"exports":[{"id":"bbbbbbbb-cccc-dddd-eeee-ffffffffffff","volume_id":"boot-data","relative_path":%q,"clients":[{"network":%q,"access":"rw","squash":"all","anonymous_uid":%d,"anonymous_gid":%d,"security":"sys"}]}]`,
-		rc0NFSExport, rc0NFSAllowed+"/32", uid, gid)
 	confirmed := strings.Replace(policy, `"volumes":[]`, volume, 1)
-	confirmed = strings.Replace(confirmed, `"exports":[]`, export, 1)
+	confirmed = strings.Replace(confirmed, `"exports":[]`, fixtureNFSExport(uid, gid), 1)
 	if err := seed(ctx, credentials, confirmed, false); err != nil {
 		return fmt.Errorf("NFS state provisioning: %w", err)
 	}
 	if err := os.WriteFile(proof, []byte(confirmed), 0600); err != nil {
 		return err
 	}
-	dir := storageSource + "/" + rc0NFSExport
-	if err := os.Mkdir(dir, 0700); err != nil {
-		return err
-	}
-	if err := os.Chown(dir, uid, gid); err != nil {
-		return err
-	}
-	if err := os.WriteFile(dir+"/marker", []byte(rc0NFSGreeting), 0644); err != nil {
+	dir, err := prepareFixtureNFSFolder(uid, gid)
+	if err != nil {
 		return err
 	}
 	if err := prepareStorageApproval(nic.Index); err != nil {
@@ -143,6 +135,25 @@ func nfsServer(ctx context.Context, credentials []byte, storageLoss bool) error 
 	return nil
 }
 
+func fixtureNFSExport(uid, gid int) string {
+	return fmt.Sprintf(`"exports":[{"id":"bbbbbbbb-cccc-dddd-eeee-ffffffffffff","volume_id":"boot-data","relative_path":%q,"clients":[{"network":%q,"access":"rw","squash":"all","anonymous_uid":%d,"anonymous_gid":%d,"security":"sys"}]}]`,
+		rc0NFSExport, rc0NFSAllowed+"/32", uid, gid)
+}
+
+func prepareFixtureNFSFolder(uid, gid int) (string, error) {
+	dir := storageSource + "/" + rc0NFSExport
+	if err := os.Mkdir(dir, 0700); err != nil {
+		return "", err
+	}
+	if err := os.Chown(dir, uid, gid); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(dir+"/marker", []byte(rc0NFSGreeting), 0644); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
+
 func nfsAnonymousIdentity() (int, int, error) {
 	account, err := user.Lookup("phantowd")
 	if err != nil {
@@ -219,23 +230,8 @@ func nfsClient(ctx context.Context, storageLoss bool) error {
 		return err
 	}
 	defer control.Close()
-	if err := os.Mkdir(rc0NFSClientDir, 0700); err != nil {
+	if err := mountFixtureNFS(ctx, storageLoss); err != nil {
 		return err
-	}
-	options := "vers=3,proto=tcp,mountproto=tcp,nolock,soft,timeo=5,retrans=1"
-	if storageLoss {
-		options += ",lookupcache=none,actimeo=0"
-	}
-	if err := nfsCommand(ctx, "/bin/mount", "-t", "nfs", "-o", options,
-		rc0NFSServer+":"+storageTarget+"/"+rc0NFSExport, rc0NFSClientDir); err != nil {
-		return err
-	}
-	var fs unix.Statfs_t
-	if err := unix.Statfs(rc0NFSClientDir, &fs); err != nil || fs.Type != unix.NFS_SUPER_MAGIC {
-		return errors.Join(errors.New("client did not mount an NFS filesystem"), err)
-	}
-	if data, err := os.ReadFile(rc0NFSClientDir + "/marker"); err != nil || string(data) != rc0NFSGreeting {
-		return errors.Join(errors.New("remote export did not return the original marker"), err)
 	}
 	if _, err := io.WriteString(control, "mounted\n"); err != nil {
 		return err
@@ -243,12 +239,7 @@ func nfsClient(ctx context.Context, storageLoss bool) error {
 	if err := readNFSTestMessage(control, "write\n"); err != nil {
 		return err
 	}
-	file, err := os.OpenFile(rc0NFSClientDir+"/reply", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return err
-	}
-	_, err = io.WriteString(file, rc0NFSReply)
-	if err := errors.Join(err, file.Sync(), file.Close()); err != nil {
+	if err := writeFixtureNFS(); err != nil {
 		return err
 	}
 	if storageLoss {
@@ -265,6 +256,37 @@ func nfsClient(ctx context.Context, storageLoss bool) error {
 	}
 	fmt.Println("PHANTOWD_RC0_NFS_CLIENT transport=nfs3-tcp unlisted=dropped read=verified fsync=verified unmount=verified")
 	return nil
+}
+
+func mountFixtureNFS(ctx context.Context, storageLoss bool) error {
+	options := "vers=3,proto=tcp,mountproto=tcp,nolock,soft,timeo=5,retrans=1"
+	if storageLoss {
+		options += ",lookupcache=none,actimeo=0"
+	}
+	if err := os.Mkdir(rc0NFSClientDir, 0700); err != nil {
+		return err
+	}
+	if err := nfsCommand(ctx, "/bin/mount", "-t", "nfs", "-o", options,
+		rc0NFSServer+":"+storageTarget+"/"+rc0NFSExport, rc0NFSClientDir); err != nil {
+		return err
+	}
+	var fs unix.Statfs_t
+	if err := unix.Statfs(rc0NFSClientDir, &fs); err != nil || fs.Type != unix.NFS_SUPER_MAGIC {
+		return errors.Join(errors.New("client did not mount an NFS filesystem"), err)
+	}
+	if data, err := os.ReadFile(rc0NFSClientDir + "/marker"); err != nil || string(data) != rc0NFSGreeting {
+		return errors.Join(errors.New("remote export did not return the original marker"), err)
+	}
+	return nil
+}
+
+func writeFixtureNFS() error {
+	file, err := os.OpenFile(rc0NFSClientDir+"/reply", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	_, err = io.WriteString(file, rc0NFSReply)
+	return errors.Join(err, file.Sync(), file.Close())
 }
 
 func nfsInterface(mac string) (net.Interface, error) {

@@ -1,0 +1,268 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
+
+//go:build linux && qemu
+
+package main
+
+import (
+	"bufio"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"strings"
+
+	"golang.org/x/sys/unix"
+)
+
+func mixedServer(ctx context.Context, credentials, secret []byte) error {
+	nic, err := nfsInterface("52:54:00:12:34:01")
+	if err != nil {
+		return err
+	}
+	if err := setNFSIPv4(ctx, nic, rc0NFSServer); err != nil {
+		return err
+	}
+	uid, gid, err := nfsAnonymousIdentity()
+	if err != nil {
+		return err
+	}
+	volume := fmt.Sprintf(`"volumes":[{"id":"boot-data","filesystem_uuid":%q}]`, storageUUID)
+	users, shares := fixtureSMBPolicy()
+	confirmed := strings.NewReplacer(
+		`"volumes":[]`, volume, `"users":[]`, users, `"shares":[]`, shares,
+		`"exports":[]`, fixtureNFSExport(uid, gid), `"backings":[],"targets":[]`, iscsiFixtureLUNs,
+	).Replace(policy)
+	if err := seed(ctx, credentials, confirmed, false); err != nil {
+		return fmt.Errorf("mixed state provisioning: %w", err)
+	}
+	if err := seedSMBAccount(ctx, secret); err != nil {
+		return fmt.Errorf("mixed SMB account provisioning: %w", err)
+	}
+	nfsDir, err := prepareFixtureNFSFolder(uid, gid)
+	if err != nil {
+		return err
+	}
+	smbDir, err := prepareFixtureSMBFolder()
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(proof, []byte(confirmed), 0600); err != nil {
+		return err
+	}
+	backing, err := prepareFixtureISCSIBacking(ctx)
+	if err != nil {
+		return err
+	}
+	if err := prepareStorageApprovalWithEndpoints(nic.Index, "nfs", "smb", "iscsi"); err != nil {
+		return err
+	}
+	if err := publishInitGrant(ctx, proof, func(plan *bootPlan) {
+		plan.PolicySHA256 = fmt.Sprintf("%x", sha256.Sum256([]byte(confirmed)))
+	}); err != nil {
+		return fmt.Errorf("mixed boot grant: %w", err)
+	}
+	if err := runInitHook(ctx, "start"); err != nil {
+		return fmt.Errorf("mixed normal startup: %w", err)
+	}
+	if err := errors.Join(checkBootStorage(true), checkPersistentServiceLocks(true), checkBootRoleLock(chapRole, true)); err != nil {
+		return err
+	}
+	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.ParseIP(rc0NFSServer), Port: 30001})
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
+	deadline, _ := ctx.Deadline()
+	if err := listener.SetDeadline(deadline); err != nil {
+		return err
+	}
+	peer, err := acceptNFSTestPeer(listener, rc0NFSAllowed, deadline)
+	if err != nil {
+		return err
+	}
+	defer peer.Close()
+	if err := readNFSTestMessage(peer, "ready\n"); err != nil {
+		return err
+	}
+
+	// An ordinary management-only stop has no NFS drain confirmation.
+	var exit *exec.ExitError
+	if err := runInitHook(ctx, "stop"); !errors.As(err, &exit) || ctx.Err() != nil {
+		return errors.New("ordinary stop accepted live mixed services")
+	}
+	_, err = observeHTTPSWithProbe(ctx, credentials, func(client *http.Client) error {
+		want := map[string]string{"smb": "admitted", "nfs": "admitted", "iscsi": "admitted"}
+		if _, err := io.WriteString(peer, "write\n"); err != nil {
+			return err
+		}
+		got, err := readFixtureRuntimeStatus(ctx, client)
+		if err != nil || !maps.Equal(got, want) {
+			return errors.Join(errors.New("mixed services not simultaneously admitted"), err)
+		}
+		if err := readFixtureClockObservation(ctx, client); err != nil {
+			return err
+		}
+		return readNFSTestMessage(peer, "written\n")
+	})
+	if err != nil {
+		return fmt.Errorf("mixed transfer and management: %w", err)
+	}
+	file := smbDir + "/written"
+	body, err := os.ReadFile(file)
+	var st unix.Stat_t
+	if err != nil || string(body) != smbPayload || unix.Stat(file, &st) != nil || st.Uid != 23000 || st.Gid != 23000 {
+		return errors.Join(errors.New("mixed SMB write missing from original storage or identity"), err)
+	}
+	if err := errors.Join(verifyNFSWrite(nfsDir+"/reply", uid, gid), checkISCSIBackings(backing, [2]byte{'Z', 'W'})); err != nil {
+		return err
+	}
+	if _, err := io.WriteString(peer, "release\n"); err != nil {
+		return err
+	}
+	if err := readNFSTestMessage(peer, "closed\n"); err != nil {
+		return err
+	}
+	if err := nfsCommand(ctx, api, "--rc0-boot-service=stop-nfs-drained"); err != nil {
+		return err
+	}
+	if err := errors.Join(verifyNFSRelease(ctx), checkISCSIRelease(ctx), checkBootStorage(false),
+		checkPersistentServiceLocks(false), checkBootRoleLock(chapRole, false)); err != nil {
+		return err
+	}
+	tables, err := exec.CommandContext(ctx, "/usr/sbin/nft", "-j", "list", "tables").Output()
+	if err != nil || strings.Contains(string(tables), `"phantowd_smb"`) {
+		return errors.Join(errors.New("mixed stop retained SMB firewall"), err)
+	}
+	if err := withdrawInitGrant(ctx); err != nil {
+		return err
+	}
+	if _, err := io.WriteString(peer, "verified\n"); err != nil {
+		return err
+	}
+	fmt.Println("PHANTOWD_RC0_MIXED_SERVER boot=normal https=authenticated admitted=smb,nfs,iscsi writes=verified stop_without_drain=refused release=verified")
+	return nil
+}
+
+func mixedClient(ctx context.Context) error {
+	nic, err := nfsInterface("52:54:00:12:34:02")
+	if err != nil {
+		return err
+	}
+	if err := setNFSIPv4(ctx, nic, rc0NFSAllowed); err != nil {
+		return err
+	}
+	peer, err := dialNFSTestPeer(ctx)
+	if err != nil {
+		return err
+	}
+	defer peer.Close()
+	if err := mountFixtureNFS(ctx, false); err != nil {
+		return err
+	}
+	defer unix.Unmount(rc0NFSClientDir, 0)
+
+	defer os.Remove(smbAuthPath)
+	smb, smbInput, err := startFixtureSMB(ctx)
+	if err != nil {
+		return err
+	}
+	defer reapMixedClient(smb, smbInput)
+	if _, err := io.WriteString(smbInput, "get marker /run/rc0-smb-original\n"); err != nil {
+		return err
+	}
+	if err := waitSMBContents(ctx, "/run/rc0-smb-original", smbMarker); err != nil {
+		return err
+	}
+
+	iscsi := exec.CommandContext(ctx, "/rc0-fixture/initiator", "network-owned-hold")
+	iscsi.Stderr = os.Stderr
+	iscsiInput, err := iscsi.StdinPipe()
+	if err != nil {
+		return err
+	}
+	out, err := iscsi.StdoutPipe()
+	if err != nil {
+		return errors.Join(err, iscsiInput.Close())
+	}
+	if err := iscsi.Start(); err != nil {
+		return err
+	}
+	defer reapMixedClient(iscsi, iscsiInput)
+	reader := bufio.NewScanner(io.LimitReader(out, 1024))
+	if !reader.Scan() || reader.Text() != "PHANTOWD_LIO_HELD_READY" {
+		return errors.New("mixed iSCSI session did not open")
+	}
+	if _, err := io.WriteString(peer, "ready\n"); err != nil {
+		return err
+	}
+	if err := readNFSTestMessage(peer, "write\n"); err != nil {
+		return err
+	}
+
+	results := make(chan error, 3)
+	go func() { results <- writeFixtureNFS() }()
+	go func() {
+		if _, err := io.WriteString(smbInput, "put /run/rc0-smb-payload written\nget written /run/rc0-smb-readback\n"); err != nil {
+			results <- err
+			return
+		}
+		results <- waitSMBContents(ctx, "/run/rc0-smb-readback", smbPayload)
+	}()
+	go func() {
+		_, err := io.WriteString(iscsiInput, "C\n")
+		if err != nil || !reader.Scan() || reader.Text() != "PHANTOWD_LIO_HELD_IO_READY" {
+			results <- errors.Join(errors.New("mixed iSCSI read and write failed"), err)
+			return
+		}
+		results <- nil
+	}()
+	if err := errors.Join(<-results, <-results, <-results); err != nil {
+		return err
+	}
+	if _, err := io.WriteString(peer, "written\n"); err != nil {
+		return err
+	}
+	if err := readNFSTestMessage(peer, "release\n"); err != nil {
+		return err
+	}
+	if err := unix.Unmount(rc0NFSClientDir, 0); err != nil {
+		return err
+	}
+	if _, err := io.WriteString(smbInput, "quit\n"); err != nil {
+		return err
+	}
+	if err := errors.Join(smbInput.Close(), smb.Wait()); err != nil {
+		return err
+	}
+	if _, err := io.WriteString(iscsiInput, "L\n"); err != nil || !reader.Scan() ||
+		reader.Text() != "PHANTOWD_LIO_CLIENT_READY case=network-owned-hold" || reader.Scan() || reader.Err() != nil {
+		return errors.Join(errors.New("mixed iSCSI logout failed"), err)
+	}
+	if err := errors.Join(iscsiInput.Close(), iscsi.Wait()); err != nil {
+		return err
+	}
+	if _, err := io.WriteString(peer, "closed\n"); err != nil {
+		return err
+	}
+	if err := readNFSTestMessage(peer, "verified\n"); err != nil {
+		return err
+	}
+	fmt.Println("PHANTOWD_RC0_MIXED_CLIENT sessions=concurrent nfs=fsynced smb=readback iscsi=readback disconnect=verified")
+	return nil
+}
+
+func reapMixedClient(cmd *exec.Cmd, input io.WriteCloser) {
+	if cmd.ProcessState == nil {
+		_ = input.Close()
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	}
+}

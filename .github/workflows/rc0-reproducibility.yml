@@ -192,6 +192,8 @@ jobs:
             ${{ runner.temp }}/phantowd-rc0/rc0-management.iscsi-loss-client.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.iscsi-storage-loss-server.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.iscsi-storage-loss-client.log
+            ${{ runner.temp }}/phantowd-rc0/rc0-management.mixed-server.log
+            ${{ runner.temp }}/phantowd-rc0/rc0-management.mixed-client.log
           if-no-files-found: ignore
           retention-days: 1
 

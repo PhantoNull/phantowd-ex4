@@ -70,7 +70,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	if strings.HasPrefix(os.Args[1], "nfs-") || strings.HasPrefix(os.Args[1], "smb-") || strings.HasPrefix(os.Args[1], "iscsi-") {
+	if strings.HasPrefix(os.Args[1], "nfs-") || strings.HasPrefix(os.Args[1], "smb-") || strings.HasPrefix(os.Args[1], "iscsi-") || strings.HasPrefix(os.Args[1], "mixed-") {
 		return
 	}
 	fmt.Printf("PHANTOWD_RC0_SUPERVISOR_READY phase=%s https_login=true tls=local_provisioned policy=confirmed same_file=refused wrong_bytes=refused synthetic_state=true clean_stop=true\n", os.Args[1])
@@ -88,7 +88,7 @@ func check() error {
 	if phase == "seed" {
 		budget = 60 * time.Second
 	}
-	if strings.HasPrefix(phase, "smb-") || strings.HasPrefix(phase, "iscsi-") || strings.HasPrefix(phase, "nfs-storage-loss-") {
+	if strings.HasPrefix(phase, "smb-") || strings.HasPrefix(phase, "iscsi-") || strings.HasPrefix(phase, "nfs-storage-loss-") || strings.HasPrefix(phase, "mixed-") {
 		budget = 180 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), budget)
@@ -100,12 +100,14 @@ func check() error {
 		return smbClient(ctx, true)
 	case "nfs-client", "nfs-storage-loss-client":
 		return nfsClient(ctx, phase == "nfs-storage-loss-client")
+	case "mixed-client":
+		return mixedClient(ctx)
 	case "iscsi-client":
 		return iscsiClient(false)
 	case "iscsi-loss-client", "iscsi-storage-loss-client":
 		return iscsiClient(true)
 	case "seed", "verify", "rotated", "nfs-server", "smb-server", "smb-legacy-server", "smb-loss-server",
-		"nfs-storage-loss-server", "smb-storage-loss-server", "iscsi-server", "iscsi-loss-server", "iscsi-storage-loss-server":
+		"nfs-storage-loss-server", "smb-storage-loss-server", "iscsi-server", "iscsi-loss-server", "iscsi-storage-loss-server", "mixed-server":
 	default:
 		return errors.New("unknown guest phase")
 	}
@@ -119,6 +121,9 @@ func check() error {
 	}
 	if phase == "nfs-server" || phase == "nfs-storage-loss-server" {
 		return nfsServer(ctx, credentials, phase == "nfs-storage-loss-server")
+	}
+	if phase == "mixed-server" {
+		return mixedServer(ctx, credentials, bytes.TrimSpace(secret))
 	}
 	if strings.HasPrefix(phase, "iscsi-") {
 		return iscsiServer(ctx, credentials, phase)
@@ -356,6 +361,10 @@ func prepareStorageApproval(ingressIndex int) error {
 }
 
 func prepareNetworkStorageApproval(protocol string, ingressIndex int) error {
+	return prepareStorageApprovalWithEndpoints(ingressIndex, protocol)
+}
+
+func prepareStorageApprovalWithEndpoints(ingressIndex int, protocols ...string) error {
 	observed, err := storageMount(storageSource)
 	if err != nil || observed.Attributes&unix.STATX_ATTR_MOUNT_ROOT == 0 {
 		return errors.Join(errors.New("fixture storage source is not mounted"), err)
@@ -364,11 +373,15 @@ func prepareNetworkStorageApproval(protocol string, ingressIndex int) error {
 	wwn := sha256.Sum256([]byte("phantowd-vpd-observation-v1\x00wwn\x00naa.500f000000000003"))
 	data := fmt.Appendf(nil, `{"format":"phantowd-rc0-storage-v1","registry_revision":1,"volumes":[{"id":"boot-data","filesystem_uuid":%q,"mount_id":%d,"root_inode":%d,"device_major":%d,"device_minor":%d,"read_only":false,"disks":[{"wwn_sha256":"%x"}],"arrays":[]}]`,
 		storageUUID, observed.Mnt_id, observed.Ino, observed.Dev_major, observed.Dev_minor, wwn)
-	if protocol == "iscsi" && ingressIndex > 0 {
-		data = fmt.Appendf(data, `,"iscsi":{"address":%q,"ingress_index":%d,"target_id":%q,"credential_revision":1,"initiator_addresses":[%q]}`,
-			rc0NFSServer, ingressIndex, fixtureTarget, rc0NFSAllowed)
-	} else if ingressIndex > 0 {
-		data = fmt.Appendf(data, `,%q:{"address":%q,"ingress_index":%d}`, protocol, rc0NFSServer, ingressIndex)
+	if ingressIndex > 0 {
+		for _, protocol := range protocols {
+			if protocol == "iscsi" {
+				data = fmt.Appendf(data, `,"iscsi":{"address":%q,"ingress_index":%d,"target_id":%q,"credential_revision":1,"initiator_addresses":[%q]}`,
+					rc0NFSServer, ingressIndex, fixtureTarget, rc0NFSAllowed)
+			} else {
+				data = fmt.Appendf(data, `,%q:{"address":%q,"ingress_index":%d}`, protocol, rc0NFSServer, ingressIndex)
+			}
+		}
 	}
 	return os.WriteFile(storageProof, append(data, '}'), 0600)
 }
