@@ -90,7 +90,8 @@ try {
   const chromium = start(browser, ["--headless=new", "--remote-debugging-port=0",
     `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check",
     "--disable-background-networking", "--disable-component-update", "--disable-sync",
-    "--no-proxy-server", `--ignore-certificate-errors-spki-list=${pin}`, "about:blank"]);
+    "--no-proxy-server", `--ignore-certificate-errors-spki-list=${pin}`, "about:blank"],
+  { env: { ...process.env, TMPDIR: scratch } });
   const debugFile = join(profile, "DevToolsActivePort");
   const debugPort = await until("Chromium did not open its local DevTools endpoint", () => {
     assert.equal(chromium.exitCode, null, "Chromium exited");
