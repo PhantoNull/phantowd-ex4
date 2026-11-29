@@ -58,6 +58,13 @@ func (r Report) sambaCodeClosure() (sambaCodeManifest, error) {
 			return sambaCodeManifest{}, fmt.Errorf("resolve Samba runtime entry %s: %w", entry, err)
 		}
 		if !closure.StaticDependenciesResolved {
+			if missing := closure.missing; missing != nil {
+				return sambaCodeManifest{}, fmt.Errorf(
+					"Samba closure for %s refused (%s): %q needs %q; searched %q; installed matches %q",
+					entry, closure.Reason, missing.object, missing.needed, missing.searched,
+					missing.installed[:min(len(missing.installed), 8)],
+				)
+			}
 			return sambaCodeManifest{}, fmt.Errorf("Samba closure for %s refused (%s)", entry, closure.Reason)
 		}
 		for _, object := range closure.Objects {

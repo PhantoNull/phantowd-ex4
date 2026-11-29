@@ -67,6 +67,12 @@ versions and still requires the completeness marker before a clean stop.
 The RC0 ARMv5 image and persistent-state compatibility need separate
 qualification.
 
+The first clean ARMv5 build completed the package compilation and failed
+while assembling the isolated code for `smbd`. The runtime dependency
+inventory reports the needing ELF, dependency name, search paths and matching
+installed paths on this failure. The assembly still requires a complete
+resolved closure. [ARMv5 build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46221886576/job/141218204351)
+
 The later Samba advisory CVE-2026-109411 covers the Ceph RGW VFS module
 introduced in the 4.25 series. The reproduced RC0 archive from
 [run 46213492716](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46213492716)
