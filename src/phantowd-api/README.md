@@ -893,7 +893,13 @@ and refuses non-Versatile PB machines. See the
   With the grant directory absent, init reports that management is waiting.
   An incomplete or inconsistent handoff requires review. Start returns
   after the original API child binds its HTTPS address and the supervisor
-  admits that child to its policy channel and starts any approved file services.
+  admits that child to its policy channel and starts any approved storage
+  services. The readiness acknowledgement is bounded to 20 seconds for
+  management with optional NFS, and 60 seconds for management with one SMB
+  or iSCSI service. The supervisor starts the admitted owners in sequence.
+  When they share a boot, the launcher allows 80 seconds for NFS with
+  either SMB or iSCSI, 100 for SMB plus iSCSI, or 120 for all three. Physical
+  EX4 boot timing requires its own measurements.
   Stop waits for verified supervisor teardown through a private control
   socket. An admitted supervisor that exits without a verified stop leaves
   its protected control directory in `/run`. Init refuses stop and restart,
