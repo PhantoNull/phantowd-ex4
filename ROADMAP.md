@@ -3018,7 +3018,10 @@ not host/QEMU progress.
   with an independent comparison of bytes, ownership, modes, timestamps,
   POSIX ACLs, user xattrs, sparse allocation and link relationships. Fault
   controls detect successful extraction with missing metadata and later
-  changes. Exact-model, configuration, LUN and stock-return trials remain open.
+  changes. A separate synthetic LUN restore checks exact size, SHA-256,
+  continuous allocation, ext4 identity and application readback. It refuses
+  truncated, altered and hash-equal sparse copies. Exact-model LUN migration,
+  configuration restore and stock-return trials remain open.
 
 **Acceptance:** disposable healthy media cover supported layouts, reorder/bay
 moves, missing members, full storage, interrupted import/rebuild and restore.

@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
 
-"""Rehearse restoring a generated file share in a disposable Linux directory."""
+"""Rehearse restoring a generated share and LUN in disposable Linux storage."""
 
 import hashlib
 import os
+import shutil
 import stat
 import struct
 import subprocess
@@ -17,6 +18,9 @@ from pathlib import Path
 ACCESS_ACL = "system.posix_acl_access"
 DEFAULT_ACL = "system.posix_acl_default"
 USER_ATTRIBUTE = "user.phantowd.fixture"
+LUN_CAPACITY = 16 * 1024 * 1024
+LUN_FS_UUID = "7ef3f7be-1f38-481c-a37d-2a1c35ddbb4a"
+LUN_CONTENT = b"synthetic application checkpoint\n"
 
 
 @dataclass(frozen=True)
@@ -164,6 +168,78 @@ def verify_faults(restored, expected, alternate_gid):
                 "the manifest must distinguish changed numeric group ownership")
 
 
+def ext_tool(name, *args):
+    environment = dict(os.environ, LC_ALL="C")
+    environment["PATH"] = environment.get("PATH", os.defpath) + ":/usr/sbin:/sbin"
+    return subprocess.run([name, *args], check=True, env=environment, timeout=20,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
+
+
+def copy_lun(source, destination, *, preallocate=False):
+    with source.open("rb") as original, destination.open("xb") as restored:
+        if preallocate:
+            os.posix_fallocate(restored.fileno(), 0, LUN_CAPACITY)
+        shutil.copyfileobj(original, restored, length=64 * 1024)
+        restored.flush()
+        os.fsync(restored.fileno())
+
+
+def lun_mismatch(image, expected_sha256):
+    info = image.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_size != LUN_CAPACITY:
+        return "capacity"
+    if digest(image) != expected_sha256:
+        return "digest"
+    # The restore writes every logical byte after reserving the capacity.
+    # Require the host filesystem to report a continuous written region.
+    with image.open("rb") as file:
+        if os.lseek(file.fileno(), 0, os.SEEK_HOLE) != LUN_CAPACITY:
+            return "allocation"
+    return None
+
+
+def rehearse_lun_restore(root):
+    filesystem = root / "lun-data"
+    filesystem.mkdir(mode=0o700)
+    (filesystem / "checkpoint").write_bytes(LUN_CONTENT)
+    source = root / "lun-source.raw"
+    backup = root / "lun-backup.raw"
+    restored = root / "lun-restored.raw"
+    with source.open("xb") as image:
+        os.posix_fallocate(image.fileno(), 0, LUN_CAPACITY)
+    ext_tool("mke2fs", "-q", "-t", "ext4", "-b", "4096", "-m", "0", "-U", LUN_FS_UUID,
+             "-E", "nodiscard,lazy_itable_init=0,lazy_journal_init=0", "-d", filesystem, source)
+    expected_sha256 = digest(source)
+    copy_lun(source, backup)
+    require(backup.stat().st_size == LUN_CAPACITY and digest(backup) == expected_sha256,
+            "the separate LUN backup must contain the exact logical bytes")
+    copy_lun(backup, restored, preallocate=True)
+    require(lun_mismatch(restored, expected_sha256) is None,
+            "the restored LUN must match capacity, bytes and continuous allocation")
+    ext_tool("e2fsck", "-f", "-n", restored)
+    require(ext_tool("blkid", "-p", "-s", "UUID", "-o", "value", restored).strip() == LUN_FS_UUID.encode(),
+            "the restored filesystem must retain its UUID")
+    require(ext_tool("debugfs", "-R", "cat /checkpoint", restored) == LUN_CONTENT,
+            "the restored application checkpoint must be readable")
+
+    sparse = root / "lun-sparse.raw"
+    subprocess.run(["cp", "--reflink=never", "--sparse=always", restored, sparse], check=True, timeout=20)
+    require(lun_mismatch(sparse, expected_sha256) == "allocation",
+            "the comparison must distinguish a sparse copy with identical logical bytes")
+    with restored.open("r+b") as image:
+        first_byte = image.read(1)
+        image.seek(0)
+        image.write(bytes((first_byte[0] ^ 1,)))
+    require(lun_mismatch(restored, expected_sha256) == "digest",
+            "the comparison must distinguish changed bytes at the same capacity")
+    with restored.open("r+b") as image:
+        image.truncate(LUN_CAPACITY - 4096)
+    require(lun_mismatch(restored, expected_sha256) == "capacity",
+            "the comparison must distinguish an interrupted restore")
+    require(digest(source) == expected_sha256 and digest(backup) == expected_sha256,
+            "restore and fault controls must preserve the source and backup")
+
+
 def main():
     alternate_gid = next((gid for gid in os.getgroups() if gid != os.getgid()), None)
     with tempfile.TemporaryDirectory(prefix="phantowd-restore-") as directory:
@@ -206,8 +282,11 @@ def main():
         require(manifest(source) == expected and digest(archive) == archive_hash and
                 sentinel.read_bytes() == b"outside the share\n",
                 "the source, archive and external sentinel must stay intact")
+        rehearse_lun_restore(root)
     print("PHANTOWD_MIGRATION_RESTORE_REHEARSAL pass=true "
           f"distinct_group_exercised={str(alternate_gid is not None).lower()}")
+    print("PHANTOWD_LUN_RESTORE_REHEARSAL pass=true ext4=verified capacity=verified allocation=verified "
+          "sparse_copy=refused changed_bytes=refused truncated_copy=refused")
 
 
 if __name__ == "__main__":

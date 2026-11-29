@@ -255,7 +255,7 @@ jobs:
           python3 support/tests/test-release-gate-routing.py
           python3 support/tests/test-promotion-tree.py
 
-      - name: Rehearse restoring a synthetic file share
+      - name: Rehearse restoring a synthetic file share and LUN
         env:
           TMPDIR: ${{ runner.temp }}
         run: python3 -B support/tests/test-migration-restore.py

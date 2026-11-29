@@ -138,6 +138,13 @@ metadata, including named access and default POSIX ACLs, a user xattr, sparse
 allocation, and numeric ownership under the host account. A second restore
 omits ACL and xattr handling to demonstrate that a successful archive
 extraction can still lose metadata. Changes to bytes, permissions, links
-and the path set also cause mismatches. Remaining qualification covers
-distinct user ownership, actual WD layouts, production client access,
-configuration, LUNs, and physical recovery.
+and the path set also cause mismatches.
+
+The same test backs up a separate 16 MiB synthetic LUN containing ext4,
+restores into a newly allocated regular file and verifies its logical size,
+SHA-256 and continuous allocation. It checks the restored filesystem
+read-only, matches its UUID and reads a synthetic application checkpoint.
+The test detects truncation, changed bytes and a sparse copy with the correct
+size and digest. It uses regular files on the Linux host. Exact WD backing
+formats, initiator access, configuration restore and physical recovery still
+require qualification on the dedicated EX4.

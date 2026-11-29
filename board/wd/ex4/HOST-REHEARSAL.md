@@ -118,10 +118,12 @@ provisioning. [Installation design](INSTALLATION-DESIGN.md#boot-and-trust-contra
 
 ## Rehearse a data restore
 
-On a Linux host with GNU tar and POSIX ACL tools, run the synthetic restore
-test. It creates and removes its own temporary files. The positive comparison
-must pass and the test must detect the deliberately incomplete metadata
-restore.
+On a Linux host with GNU tar, GNU coreutils, e2fsprogs and `blkid`, run the
+synthetic restore test on temporary storage that supports POSIX ACLs and
+sparse files. It creates and removes its own scratch files. The share check
+detects missing metadata. The raw LUN check verifies a restored ext4 filesystem
+and detects truncated, changed and sparse copies. Expect one success line for
+the share and one for the LUN.
 
 ```bash
 python3 -B support/tests/test-migration-restore.py
