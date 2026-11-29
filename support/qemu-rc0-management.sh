@@ -272,7 +272,7 @@ tr -d '\r' < "$log_prefix.rotated.log" |
 tr -d '\r' < "$log_prefix.rotated.log" |
     grep -Fx 'PHANTOWD_RC0_CLOCK_OBSERVATION_READY https=authenticated uid=non-root clock=kernel-unsynchronized' >/dev/null
 tr -d '\r' < "$log_prefix.rotated.log" |
-    grep -Fx 'PHANTOWD_RC0_SOC_TEMPERATURE_ABSENT target=versatilepb' >/dev/null
+    grep -Fx 'PHANTOWD_RC0_SOC_TEMPERATURE_ABSENT target=versatilepb status=not-applicable' >/dev/null
 tr -d '\r' < "$log_prefix.seed.log" |
     grep -Fx 'PHANTOWD_RC0_INIT_REVIEW supervisor_exit=unsolicited listener=closed stop=refused start=refused withdraw=refused grant=retained' >/dev/null
 tr -d '\r' < "$log_prefix.seed.log" |

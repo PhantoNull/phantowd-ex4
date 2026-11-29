@@ -89,6 +89,7 @@ type fixtureSystemObservation struct {
 	SchemaVersion        int    `json:"schema_version"`
 	EffectiveUID         int    `json:"effective_uid"`
 	ClockSynchronization string `json:"clock_synchronization"`
+	SoCTemperatureStatus string `json:"soc_temperature_status"`
 	SoCTemperatureMilliC *int32 `json:"soc_temperature_millicelsius"`
 	Memory               struct {
 		TotalBytes     uint64  `json:"total_bytes"`
@@ -129,10 +130,10 @@ func checkFixtureClockObservation(result fixtureSystemObservation) error {
 		return errors.New("Versatile PB clock synchronization differs from the fixture profile")
 	}
 	fmt.Println("PHANTOWD_RC0_CLOCK_OBSERVATION_READY https=authenticated uid=non-root clock=kernel-unsynchronized")
-	if result.SoCTemperatureMilliC != nil {
-		return errors.New("Versatile PB reported an EX4 temperature")
+	if result.SoCTemperatureStatus != "not-applicable" || result.SoCTemperatureMilliC != nil {
+		return errors.New("Versatile PB reported an unexpected EX4 thermal observation")
 	}
-	fmt.Println("PHANTOWD_RC0_SOC_TEMPERATURE_ABSENT target=versatilepb")
+	fmt.Println("PHANTOWD_RC0_SOC_TEMPERATURE_ABSENT target=versatilepb status=not-applicable")
 	return nil
 }
 

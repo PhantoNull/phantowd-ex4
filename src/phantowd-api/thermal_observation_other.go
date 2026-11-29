@@ -5,4 +5,6 @@
 
 package main
 
-func observeKernelSoCTemperature() *int32 { return nil }
+func observeKernelSoCTemperature() socTemperatureObservation {
+	return socTemperatureObservation{status: socTempNotApplicable}
+}

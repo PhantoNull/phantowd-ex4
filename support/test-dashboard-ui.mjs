@@ -2225,6 +2225,20 @@ async function testSoCTemperatureObservation() {
     assert.equal(temperature.hidden, true);
     assert.equal(temperature.textContent, "");
   }
+  for (const [status, value, text] of [
+    ["observed", 0, "SoC 0.0 °C"],
+    ["unavailable", 47500, "SoC temperature unavailable"],
+    ["invalid-reading", 47500, "SoC temperature reading invalid"],
+    ["ambiguous-zone", 47500, "SoC temperature sensor ambiguous"],
+    ["observed", null, "SoC temperature unavailable"],
+    ["not-applicable", 47500, ""],
+    [{ raw: "untrusted" }, 47500, ""],
+  ]) {
+    system = { ...systemFixture(), soc_temperature_status: status, soc_temperature_millicelsius: value };
+    await h.context.refreshSnapshot();
+    assert.equal(temperature.textContent, text);
+    assert.equal(temperature.hidden, text === "");
+  }
 }
 await testSoCTemperatureObservation();
 

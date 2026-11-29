@@ -72,7 +72,7 @@ function renderSystem(system) {
   setText("kernel-value", `Linux ${system.kernel}`);
   setText("runtime-value", `${system.architecture}${system.goarm ? ` · GOARM ${system.goarm}` : ""} · ${formatUptime(system.uptime_seconds)}`);
   setText("clock-sync-value", clockSynchronizationLabel(system.clock_synchronization));
-  setSoCTemperature(system.soc_temperature_millicelsius);
+  setSoCTemperature(system.soc_temperature_millicelsius, system.soc_temperature_status);
   setText("target-value", system.target || "Target unspecified");
   const total = Number(system.memory?.total_bytes) || 0;
   const available = Number(system.memory?.available_bytes) || 0;
@@ -111,10 +111,21 @@ function clockSynchronizationLabel(status) {
   }
 }
 
-function setSoCTemperature(millidegrees) {
+function setSoCTemperature(millidegrees, status) {
   const row = byId("soc-temperature-value");
-  row.hidden = !Number.isInteger(millidegrees);
-  row.textContent = row.hidden ? "" : `SoC ${(millidegrees / 1000).toFixed(1)} °C`;
+  let text = "";
+  if ((status === "observed" || status === undefined) && Number.isInteger(millidegrees)) {
+    text = `SoC ${(millidegrees / 1000).toFixed(1)} °C`;
+  } else {
+    switch (status) {
+      case "observed":
+      case "unavailable": text = "SoC temperature unavailable"; break;
+      case "invalid-reading": text = "SoC temperature reading invalid"; break;
+      case "ambiguous-zone": text = "SoC temperature sensor ambiguous"; break;
+    }
+  }
+  row.textContent = text;
+  row.hidden = text === "";
 }
 
 function makeIdentityChip(label, status) {

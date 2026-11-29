@@ -39,15 +39,15 @@ func (sys thermalSysFS) open(name string, flags uint64) (int, error) {
 	})
 }
 
-func observeKernelSoCTemperature() *int32 {
+func observeKernelSoCTemperature() socTemperatureObservation {
 	root, err := unix.Open("/sys", unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return nil
+		return socTemperatureObservation{status: socTempUnavailable}
 	}
 	defer unix.Close(root)
 	var stat unix.Statfs_t
 	if unix.Fstatfs(root, &stat) != nil || stat.Type != unix.SYSFS_MAGIC {
-		return nil
+		return socTemperatureObservation{status: socTempUnavailable}
 	}
 	return observeEX4SoCTemperature(thermalSysFS{root: root})
 }

@@ -47,6 +47,7 @@ type systemSnapshot struct {
 	Memory               memoryInfo                 `json:"memory"`
 	EffectiveUID         int                        `json:"effective_uid"`
 	ClockSynchronization clockSynchronizationStatus `json:"clock_synchronization,omitempty"`
+	SoCTemperatureStatus socTemperatureStatus       `json:"soc_temperature_status,omitempty"`
 	SoCTemperatureMilliC *int32                     `json:"soc_temperature_millicelsius,omitempty"`
 }
 
@@ -54,7 +55,8 @@ func collectLiveSystem() (systemSnapshot, error) {
 	snapshot, err := collectSystem(os.DirFS("/proc"), time.Now())
 	if err == nil {
 		snapshot.ClockSynchronization = observeKernelClock()
-		snapshot.SoCTemperatureMilliC = observeKernelSoCTemperature()
+		temperature := observeKernelSoCTemperature()
+		snapshot.SoCTemperatureStatus, snapshot.SoCTemperatureMilliC = temperature.status, temperature.milliC
 	}
 	return snapshot, err
 }

@@ -1164,9 +1164,12 @@ accuracy require separate evidence. [Linux clock query](https://man7.org/linux/m
 `soc_temperature_millicelsius` is a kernel reading. The API includes it when
 the kernel device tree identifies the EX4 with a Kirkwood 88F6282 and a bounded
 sysfs census identifies one readable `kirkwood_thermal` zone. It reads type
-and temperature from the same pinned zone directory. The dashboard hides the
-reading when the observation is absent. Calibration, fan control and thermal
-protection require the dedicated hardware campaign. [EX4 hardware qualification](../../board/wd/ex4/HARDWARE-QUALIFICATION.md#physical-capability-matrix)
+and temperature from the same pinned zone directory. The live snapshot reports
+`soc_temperature_status` with `observed`, `not-applicable`, `unavailable`,
+`invalid-reading` or `ambiguous-zone`. The dashboard clears the numeric value
+when a sensor becomes unavailable, returns invalid data or matches several
+zones. Calibration, fan control and thermal protection require the dedicated
+hardware campaign. [EX4 hardware qualification](../../board/wd/ex4/HARDWARE-QUALIFICATION.md#physical-capability-matrix)
 
 The storage endpoint reads bounded attributes for at most 32 names
 enumerated under `/sys/class/block`, and reads relation directories only under

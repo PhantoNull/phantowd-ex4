@@ -19,28 +19,50 @@ const (
 	maxThermalZoneEntries = 32
 )
 
+type socTemperatureStatus string
+
+const (
+	socTempObserved      socTemperatureStatus = "observed"
+	socTempNotApplicable socTemperatureStatus = "not-applicable"
+	socTempUnavailable   socTemperatureStatus = "unavailable"
+	socTempInvalid       socTemperatureStatus = "invalid-reading"
+	socTempAmbiguous     socTemperatureStatus = "ambiguous-zone"
+)
+
+type socTemperatureObservation struct {
+	status socTemperatureStatus
+	milliC *int32
+}
+
 // This reading follows the kernel's millidegree ABI. Thermal policy and
 // calibration require independent hardware evidence.
-func observeEX4SoCTemperature(sys fs.FS) *int32 {
+func observeEX4SoCTemperature(sys fs.FS) socTemperatureObservation {
+	unavailable := socTemperatureObservation{status: socTempUnavailable}
 	compatible, err := readThermalAttribute(sys, ex4DeviceTree)
-	if err != nil || !bytes.HasPrefix(compatible, []byte("wd,my-cloud-ex4\x00marvell,kirkwood-88f6282\x00")) ||
-		!bytes.HasSuffix(compatible, []byte{0}) {
-		return nil
+	if err != nil || len(compatible) < 2 || compatible[0] == 0 || !bytes.HasSuffix(compatible, []byte{0}) ||
+		bytes.Contains(compatible, []byte{0, 0}) {
+		return unavailable
+	}
+	if !bytes.HasPrefix(compatible, []byte("wd,my-cloud-ex4\x00")) {
+		return socTemperatureObservation{status: socTempNotApplicable}
+	}
+	if !bytes.HasPrefix(compatible, []byte("wd,my-cloud-ex4\x00marvell,kirkwood-88f6282\x00")) {
+		return unavailable
 	}
 	directory, err := sys.Open(ex4ThermalDirectory)
 	if err != nil {
-		return nil
+		return unavailable
 	}
 	defer directory.Close()
 	reader, ok := directory.(fs.ReadDirFile)
 	if !ok {
-		return nil
+		return unavailable
 	}
 	entries, err := reader.ReadDir(maxThermalZoneEntries + 1)
 	if err != nil && !errors.Is(err, io.EOF) || len(entries) > maxThermalZoneEntries {
-		return nil
+		return unavailable
 	}
-	var reading *int32
+	reading := unavailable
 	found := false
 	for _, entry := range entries {
 		if !entry.IsDir() || !validThermalZoneName(entry.Name()) {
@@ -49,11 +71,11 @@ func observeEX4SoCTemperature(sys fs.FS) *int32 {
 		path := ex4ThermalDirectory + "/" + entry.Name()
 		matches, sample, err := readEX4ThermalZone(sys, path)
 		if err != nil {
-			return nil
+			return unavailable
 		}
 		if matches {
 			if found {
-				return nil
+				return socTemperatureObservation{status: socTempAmbiguous}
 			}
 			found, reading = true, sample
 		}
@@ -61,32 +83,32 @@ func observeEX4SoCTemperature(sys fs.FS) *int32 {
 	return reading
 }
 
-func readEX4ThermalZone(sys fs.FS, path string) (bool, *int32, error) {
+func readEX4ThermalZone(sys fs.FS, path string) (bool, socTemperatureObservation, error) {
 	zone, err := fs.Sub(sys, path)
 	if err != nil {
-		return false, nil, err
+		return false, socTemperatureObservation{}, err
 	}
 	if resource, ok := zone.(io.Closer); ok {
 		defer resource.Close()
 	}
 	kind, err := readThermalAttribute(zone, "type")
 	if err != nil {
-		return false, nil, err
+		return false, socTemperatureObservation{}, err
 	}
 	if string(kind) != "kirkwood_thermal\n" {
-		return false, nil, nil
+		return false, socTemperatureObservation{}, nil
 	}
 	data, err := readThermalAttribute(zone, "temp")
 	if err != nil {
-		return true, nil, nil
+		return true, socTemperatureObservation{status: socTempUnavailable}, nil
 	}
 	value := strings.TrimSuffix(string(data), "\n")
 	temperature, err := strconv.ParseInt(value, 10, 32)
 	if err != nil || strconv.FormatInt(temperature, 10) != value {
-		return true, nil, nil
+		return true, socTemperatureObservation{status: socTempInvalid}, nil
 	}
 	result := int32(temperature)
-	return true, &result, nil
+	return true, socTemperatureObservation{status: socTempObserved, milliC: &result}, nil
 }
 
 func validThermalZoneName(name string) bool {

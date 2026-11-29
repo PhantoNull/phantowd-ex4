@@ -2783,6 +2783,10 @@ stop conditions and suitable equipment/media; not ordinary software work.
   operation. A fresh critical temperature, fan underspeed or controller fault
   requests shutdown in either phase. Hardware calibration, a trusted provider,
   actuator behavior and durable recovery remain open.
+  RC0 management distinguishes another board from missing, invalid or
+  ambiguous SoC temperature evidence. Only a fresh readable EX4 kernel
+  observation supplies a numeric value. Versatile PB is checked over
+  authenticated HTTPS and EX4-specific cases use synthetic sysfs inputs.
 - **M7.4 — Peripheral support.** Qualify SATA bays, USB, RTC, LEDs, LCD, buttons,
   watchdog and power control. Hardware alarms override cosmetic display choices.
   Record LED/button semantics and shutdown completion, not just driver presence.
