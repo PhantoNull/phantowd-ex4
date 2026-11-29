@@ -21,6 +21,7 @@ on:
       - 'support/qemu-rc0-pair.py'
       - 'src/phantowd-api/cmd/rc0-management-fixture/**'
       - 'src/phantowd-api/registered_samba_linux.go'
+      - 'src/phantowd-api/storage_registered_admission_linux.go'
       - 'src/phantowd-api/rc0_*boot_linux.go'
       - 'src/phantowd-api/rc0_init_linux.go'
       - 'src/phantowd-api/rc0_service_identities_linux.go'
@@ -152,6 +153,8 @@ jobs:
             ${{ runner.temp }}/phantowd-rc0/rc0-management.smb-client.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.smb-loss-server.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.smb-loss-client.log
+            ${{ runner.temp }}/phantowd-rc0/rc0-management.smb-storage-loss-server.log
+            ${{ runner.temp }}/phantowd-rc0/rc0-management.smb-storage-loss-client.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.iscsi-server.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.iscsi-client.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.iscsi-loss-server.log

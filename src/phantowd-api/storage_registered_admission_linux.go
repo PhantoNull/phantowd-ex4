@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"sync"
@@ -38,8 +39,14 @@ type registeredStorage struct {
 	reader   *volumeregistry.Reader
 	snapshot volumeregistry.Snapshot
 	roster   *mountowner.LinuxMountedRoster
+	sources  []registeredStorageSource
 	closed   bool
 	review   error
+}
+
+type registeredStorageSource struct {
+	id   string
+	root *mountguard.Root
 }
 
 // admitRegisteredStorage reconciles an independently approved complete roster
@@ -77,6 +84,13 @@ func admitRegisteredStorage(ctx context.Context, directory *os.File, revision ui
 	grants, err := matchRegisteredStorage(lifetime.snapshot, before, approved)
 	if err != nil {
 		return fail(fmt.Errorf("reconcile registry and storage approval: %w", err))
+	}
+	for _, grant := range grants {
+		root, err := mountguard.Open(grant.SourcePath, grant.Expected)
+		if err != nil {
+			return fail(fmt.Errorf("retain approved source for %q: %w", grant.VolumeID, err))
+		}
+		lifetime.sources = append(lifetime.sources, registeredStorageSource{id: grant.VolumeID, root: root})
 	}
 	var evidence []mountowner.MountedVolumeEvidence
 	if len(grants) != 0 {
@@ -215,13 +229,27 @@ func registeredStorageCensusUnchanged(before, after trustedMountedExtCensus, evi
 	return len(bound) == 0 && sameMountSnapshot(before.mounts, mounts) && sameMountedCensusRoots(before.roots, roots)
 }
 
-// Volumes checks authority at service handoff. A nil set with no error is an
-// explicitly empty registry. Clients stop dependent lifetimes before Close.
+// Volumes rechecks both the independently approved source mounts and their
+// service binds. A nil set with no error is an explicitly empty registry.
+// Clients stop dependent lifetimes before Close.
 func (s *registeredStorage) Volumes(ctx context.Context) (*mountowner.MountedVolumeSet, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || s.review != nil || s.reader.Recheck(ctx, s.snapshot) != nil {
+	if s.review != nil {
+		return nil, s.review
+	}
+	if s.closed || s.reader.Recheck(ctx, s.snapshot) != nil {
 		return nil, volumeregistry.ErrObservation
+	}
+	for _, source := range s.sources {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if err := source.root.Verify(); err != nil {
+			s.review = &registeredStorageReviewError{lifetime: s,
+				cause: fmt.Errorf("approved source for %q changed: %w", source.id, err)}
+			return nil, s.review
+		}
 	}
 	if s.roster == nil {
 		return nil, nil
@@ -248,7 +276,14 @@ func (s *registeredStorage) Close(ctx context.Context) error {
 		}
 	}
 	s.closed = true
-	if err := s.reader.Close(); err != nil {
+	var err error
+	for _, source := range s.sources {
+		err = errors.Join(err, source.root.Close())
+	}
+	if err == nil {
+		err = s.reader.Close()
+	}
+	if err != nil {
 		s.review = &registeredStorageReviewError{lifetime: s, cause: err}
 	}
 	return s.review

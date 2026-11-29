@@ -170,8 +170,11 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 	if err := readNFSTestMessage(peer, "held\n"); err != nil {
 		return err
 	}
-	if phase == "smb-loss-server" {
+	switch phase {
+	case "smb-loss-server":
 		return smbLossServer(ctx, credentials, peer)
+	case "smb-storage-loss-server":
+		return smbStorageLossServer(ctx, credentials, peer)
 	}
 	if err := readFixtureStopReply(ctx, 'B'); err != nil {
 		return err

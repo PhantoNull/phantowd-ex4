@@ -21,9 +21,19 @@ import (
 )
 
 func smbLossServer(ctx context.Context, credentials []byte, peer net.Conn) error {
-	if err := terminateSMBDaemon(); err != nil {
+	fd, err := fixtureSMBProcess()
+	if err != nil {
 		return err
 	}
+	defer unix.Close(fd)
+	if err := unix.PidfdSendSignal(fd, unix.SIGKILL, nil, 0); err != nil {
+		return err
+	}
+	return confirmSMBLossReview(ctx, credentials, peer,
+		"PHANTOWD_RC0_SMB_LOSS_SERVER boot=init leader=lost ingress=quarantined https=preserved stop=review grant=retained")
+}
+
+func confirmSMBLossReview(ctx context.Context, credentials []byte, peer net.Conn, marker string) error {
 	if err := waitForSMBQuarantine(ctx); err != nil {
 		return err
 	}
@@ -48,7 +58,7 @@ func smbLossServer(ctx context.Context, credentials []byte, peer net.Conn) error
 	if err := withdrawInitGrant(ctx); err == nil || ctx.Err() != nil {
 		return errors.New("withdraw accepted after Samba loss")
 	}
-	fmt.Println("PHANTOWD_RC0_SMB_LOSS_SERVER boot=init leader=lost ingress=quarantined https=preserved stop=review grant=retained")
+	fmt.Println(marker)
 	_, err := io.WriteString(peer, "verified\n")
 	return err
 }
@@ -70,14 +80,14 @@ func smbLossClient(ctx context.Context, peer net.Conn) error {
 	return nil
 }
 
-func terminateSMBDaemon() error {
+func fixtureSMBProcess() (int, error) {
 	parent, err := bootSupervisorPID()
 	if err != nil {
-		return err
+		return -1, err
 	}
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
-		return err
+		return -1, err
 	}
 	daemon := 0
 	for _, entry := range entries {
@@ -86,22 +96,21 @@ func terminateSMBDaemon() error {
 			continue
 		}
 		if daemon != 0 {
-			return errors.New("ambiguous fixture Samba leader")
+			return -1, errors.New("ambiguous fixture Samba leader")
 		}
 		daemon = pid
 	}
 	if daemon == 0 {
-		return errors.New("fixture Samba leader missing")
+		return -1, errors.New("fixture Samba leader missing")
 	}
 	fd, err := unix.PidfdOpen(daemon, 0)
 	if err != nil {
-		return err
+		return -1, err
 	}
-	defer unix.Close(fd)
 	if !isSMBDaemon(daemon, parent) {
-		return errors.New("fixture Samba leader changed")
+		return -1, errors.Join(errors.New("fixture Samba leader changed"), unix.Close(fd))
 	}
-	return unix.PidfdSendSignal(fd, unix.SIGKILL, nil, 0)
+	return fd, nil
 }
 
 func isSMBDaemon(pid, parent int) bool {

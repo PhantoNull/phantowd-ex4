@@ -25,6 +25,7 @@ SMB_CLIENT = (
     "PHANTOWD_RC0_SMB_CLIENT read=verified write=verified authenticated=verified "
     "new_connection=dropped fenced_read=verified"
 )
+SMB_LOSS_CLIENT = "PHANTOWD_RC0_SMB_LOSS_CLIENT read=verified write=verified new_connection=dropped"
 SMB_ENROLLMENT = (
     "PHANTOWD_RC0_SMB_ENROLLMENT cli=verified early_enable=refused "
     "replacement=refused live_state=refused"
@@ -54,7 +55,16 @@ PAIRS = {
             "PHANTOWD_RC0_SMB_LOSS_SERVER boot=init leader=lost ingress=quarantined "
             "https=preserved stop=review grant=retained",
         ),
-        "client": ("PHANTOWD_RC0_SMB_LOSS_CLIENT read=verified write=verified new_connection=dropped",),
+        "client": (SMB_LOSS_CLIENT,),
+    },
+    "smb-storage-loss": {
+        "server": (
+            SMB_ENROLLMENT,
+            "PHANTOWD_RC0_SMB_STORAGE_LOSS_SERVER boot=init approved_source=replaced "
+            "original_bind=retained leader=settled ingress=quarantined source_restored=review "
+            "data=preserved https=preserved",
+        ),
+        "client": (SMB_LOSS_CLIENT,),
     },
     "iscsi": {
         "server": (

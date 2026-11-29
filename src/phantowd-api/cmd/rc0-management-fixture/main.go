@@ -94,13 +94,16 @@ func check() error {
 	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()
 	switch phase {
-	case "smb-client", "smb-legacy-client", "smb-loss-client":
-		return smbClient(ctx, phase == "smb-loss-client")
+	case "smb-client", "smb-legacy-client":
+		return smbClient(ctx, false)
+	case "smb-loss-client", "smb-storage-loss-client":
+		return smbClient(ctx, true)
 	case "nfs-client":
 		return nfsClient(ctx)
 	case "iscsi-client", "iscsi-loss-client":
 		return iscsiClient(phase == "iscsi-loss-client")
-	case "seed", "verify", "rotated", "nfs-server", "smb-server", "smb-legacy-server", "smb-loss-server", "iscsi-server", "iscsi-loss-server":
+	case "seed", "verify", "rotated", "nfs-server", "smb-server", "smb-legacy-server", "smb-loss-server",
+		"smb-storage-loss-server", "iscsi-server", "iscsi-loss-server":
 	default:
 		return errors.New("unknown guest phase")
 	}
@@ -844,6 +847,10 @@ func terminateInitSupervisor(ctx context.Context) error {
 	if err := unix.PidfdSendSignal(pidFD, unix.SIGTERM, nil, 0); err != nil {
 		return err
 	}
+	return waitFixtureProcessExit(ctx, pidFD)
+}
+
+func waitFixtureProcessExit(ctx context.Context, pidFD int) error {
 	exit := []unix.PollFd{{Fd: int32(pidFD), Events: unix.POLLIN}}
 	for ctx.Err() == nil {
 		if _, err := unix.Poll(exit, 100); err != nil && !errors.Is(err, unix.EINTR) {
