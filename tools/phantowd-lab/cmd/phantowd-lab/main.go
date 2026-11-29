@@ -399,13 +399,16 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 	channel := flags.String("channel", "", "expected release channel: stable, beta, or nightly")
 	currentVersion := flags.String("current-version", "", "installed vMAJOR.MINOR.PATCH for optional monotonic-upgrade assessment")
 	requireUpgrade := new(bool)
+	rehearseStaging := new(bool)
 	if !planMode {
 		requireUpgrade = flags.Bool("require-upgrade", false, "refuse equal/older signed releases before payload I/O; requires --current-version")
+	} else {
+		rehearseStaging = flags.Bool("verify-staging", false, "rehearse verification of a disposable host copy of signed payloads")
 	}
 	installerVersion := flags.String("installer-version", "", "caller-supplied installer version for optional signed-minimum preflight")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *manifestPath == "" || *signaturePath == "" || *publicKeyPath == "" || *artifactDir == "" || *modelID == "" || *revision == "" || *channel == "" {
 		if planMode {
-			return 1, errors.New("usage: phantowd-lab plan-install --manifest FILE --signature FILE --public-key FILE --artifacts DIR --model ID --revision ID --channel stable|beta|nightly --installer-version VERSION [--current-version VERSION]")
+			return 1, errors.New("usage: phantowd-lab plan-install --manifest FILE --signature FILE --public-key FILE --artifacts DIR --model ID --revision ID --channel stable|beta|nightly --installer-version VERSION [--current-version VERSION] [--verify-staging]")
 		}
 		return 1, errors.New("usage: phantowd-lab inspect-release --manifest FILE --signature FILE --public-key FILE --artifacts DIR --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]")
 	}
@@ -450,7 +453,11 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 		return 1, errors.New("cannot read trusted Ed25519 public key")
 	}
 	if planMode {
-		plan, err := releaseverify.PreviewInstallation(manifest, signature, publicKey, *artifactDir, *modelID, *revision, *channel, *installerVersion, *currentVersion)
+		preview := releaseverify.PreviewInstallation
+		if *rehearseStaging {
+			preview = releaseverify.PreviewInstallationWithStaging
+		}
+		plan, err := preview(manifest, signature, publicKey, *artifactDir, *modelID, *revision, *channel, *installerVersion, *currentVersion)
 		if err != nil {
 			return 1, err
 		}

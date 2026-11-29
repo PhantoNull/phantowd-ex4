@@ -17,6 +17,7 @@ type InstallationPreview struct {
 	Mode                   string           `json:"mode"`
 	Status                 string           `json:"status"`
 	Verification           Report           `json:"verification"`
+	StagingVerified        *bool            `json:"staging_verified,omitempty"`
 	InstallationAuthorized bool             `json:"installation_authorized"`
 	WriteOperations        []string         `json:"write_operations"`
 	LogicalPayloads        []LogicalPayload `json:"logical_payloads"`
@@ -34,16 +35,25 @@ type LogicalPayload struct {
 // PreviewInstallation reuses signed-input and payload verification. G8 option
 // B and the unapproved physical layout always refuse executable write planning.
 func PreviewInstallation(manifestReader, signatureReader io.Reader, publicKey ed25519.PublicKey, artifactDirectory, modelID, hardwareRevision, channel, installerVersion, currentVersion string) (InstallationPreview, error) {
+	return previewInstallation(manifestReader, signatureReader, publicKey, artifactDirectory, modelID, hardwareRevision, channel, installerVersion, currentVersion, false)
+}
+
+// PreviewInstallationWithStaging rehearses copying and verifying the signed
+// payloads into private host scratch. It returns the same G8 refusal.
+func PreviewInstallationWithStaging(manifestReader, signatureReader io.Reader, publicKey ed25519.PublicKey, artifactDirectory, modelID, hardwareRevision, channel, installerVersion, currentVersion string) (InstallationPreview, error) {
+	return previewInstallation(manifestReader, signatureReader, publicKey, artifactDirectory, modelID, hardwareRevision, channel, installerVersion, currentVersion, true)
+}
+
+func previewInstallation(manifestReader, signatureReader io.Reader, publicKey ed25519.PublicKey, artifactDirectory, modelID, hardwareRevision, channel, installerVersion, currentVersion string, stage bool) (InstallationPreview, error) {
 	if _, err := CompareVersions(installerVersion, installerVersion); err != nil {
 		return InstallationPreview{}, errors.New("installer version must use strict v-prefixed SemVer syntax")
 	}
-	var report Report
-	var err error
-	if currentVersion == "" {
-		report, err = InspectWithInstallerVersion(manifestReader, signatureReader, publicKey, artifactDirectory, modelID, hardwareRevision, channel, installerVersion)
-	} else {
-		report, err = InspectUpgrade(manifestReader, signatureReader, publicKey, artifactDirectory, modelID, hardwareRevision, channel, installerVersion, currentVersion)
+	if currentVersion != "" {
+		if _, err := CompareVersions(currentVersion, currentVersion); err != nil {
+			return InstallationPreview{}, errors.New("current version must use strict v-prefixed SemVer syntax")
+		}
 	}
+	report, err := inspectWithPrerequisites(manifestReader, signatureReader, publicKey, artifactDirectory, modelID, hardwareRevision, channel, installerVersion, currentVersion, stage)
 	if err != nil {
 		return InstallationPreview{}, err
 	}
@@ -52,6 +62,10 @@ func PreviewInstallation(manifestReader, signatureReader io.Reader, publicKey ed
 		WriteOperations: []string{}, LogicalPayloads: []LogicalPayload{},
 		Blockers:     []string{"g8_target_qualification_deferred", "recovery_unqualified", "installation_layout_unapproved"},
 		LayoutReview: []string{"space-and-wear", "boot-and-rescue", "state-data-separation", "per-unit-identity", "power-loss-and-rollback", "payload-format"},
+	}
+	if stage {
+		stagingVerified := report.Valid
+		plan.StagingVerified = &stagingVerified
 	}
 	if !report.Valid {
 		plan.Status = "verification-failed"

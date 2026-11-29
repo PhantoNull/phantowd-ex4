@@ -356,7 +356,7 @@ func Inspect(manifestReader, signatureReader io.Reader, publicKey ed25519.Public
 // before artifact I/O. Empty version preserves integrity-only Inspect behavior.
 // The supplied version is host input, not an attested installed component.
 func InspectWithInstallerVersion(manifestReader, signatureReader io.Reader, publicKey ed25519.PublicKey, artifactDirectory, modelID, hardwareRevision, channel, installerVersion string) (Report, error) {
-	return inspectWithPrerequisites(manifestReader, signatureReader, publicKey, artifactDirectory, modelID, hardwareRevision, channel, installerVersion, "")
+	return inspectWithPrerequisites(manifestReader, signatureReader, publicKey, artifactDirectory, modelID, hardwareRevision, channel, installerVersion, "", false)
 }
 
 // InspectUpgrade additionally requires the signed version to be strictly newer
@@ -367,10 +367,10 @@ func InspectUpgrade(manifestReader, signatureReader io.Reader, publicKey ed25519
 	if _, err := CompareVersions(currentVersion, currentVersion); err != nil {
 		return Report{}, errors.New("current version must use strict v-prefixed SemVer syntax")
 	}
-	return inspectWithPrerequisites(manifestReader, signatureReader, publicKey, artifactDirectory, modelID, hardwareRevision, channel, installerVersion, currentVersion)
+	return inspectWithPrerequisites(manifestReader, signatureReader, publicKey, artifactDirectory, modelID, hardwareRevision, channel, installerVersion, currentVersion, false)
 }
 
-func inspectWithPrerequisites(manifestReader, signatureReader io.Reader, publicKey ed25519.PublicKey, artifactDirectory, modelID, hardwareRevision, channel, installerVersion, upgradeFrom string) (Report, error) {
+func inspectWithPrerequisites(manifestReader, signatureReader io.Reader, publicKey ed25519.PublicKey, artifactDirectory, modelID, hardwareRevision, channel, installerVersion, upgradeFrom string, stage bool) (Report, error) {
 	if installerVersion != "" {
 		if _, err := CompareVersions(installerVersion, installerVersion); err != nil {
 			return Report{}, errors.New("installer version must use strict v-prefixed SemVer syntax")
@@ -399,7 +399,11 @@ func inspectWithPrerequisites(manifestReader, signatureReader io.Reader, publicK
 			return report, nil
 		}
 	}
-	report = verified.VerifyArtifacts(artifactDirectory)
+	if stage {
+		report = verified.verifyTemporaryStage(artifactDirectory)
+	} else {
+		report = verified.VerifyArtifacts(artifactDirectory)
+	}
 	report.InstallerPolicy = policy
 	report.UpgradePrerequisite = upgrade
 	return report, nil
@@ -521,6 +525,10 @@ func decodeManifest(data []byte, destination *Manifest) error {
 }
 
 func hashRegularArtifact(directory, name string, expectedSize int64) (int64, string, error) {
+	return hashRegularArtifactTo(directory, name, expectedSize, nil)
+}
+
+func hashRegularArtifactTo(directory, name string, expectedSize int64, destination io.Writer) (int64, string, error) {
 	rootInfo, err := os.Lstat(directory)
 	if err != nil || !rootInfo.IsDir() || rootInfo.Mode()&os.ModeSymlink != 0 {
 		return 0, "", errors.New("artifact directory is not a real directory")
@@ -545,7 +553,11 @@ func hashRegularArtifact(directory, name string, expectedSize int64) (int64, str
 	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(before, opened) || opened.Size() != expectedSize {
 		return 0, "", errors.New("artifact changed during open")
 	}
-	count, actualDigest, err := hashArtifactBytes(file, expectedSize)
+	var reader io.Reader = file
+	if destination != nil {
+		reader = io.TeeReader(file, destination)
+	}
+	count, actualDigest, err := hashArtifactBytes(reader, expectedSize)
 	if err != nil {
 		return count, "", err
 	}
