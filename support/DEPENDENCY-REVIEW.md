@@ -122,14 +122,24 @@ reopens the original account database. The client must read files with
 distinct content from both earlier boots before it can verify a new write.
 The fixture checks the earlier files' inode identities and numeric
 ownership before startup and after shutdown, and verifies the new write's
-ownership. Interruption, vendor-format migration and physical recovery
-require separate campaigns.
+ownership. Vendor-format migration and physical recovery require separate
+campaigns.
 
 The three-boot rehearsal passed for the same two host-retained images.
 Returning to 4.22.11 preserved the existing account and both distinct files.
 The client read both files and verified a new write through the restored
 server. All three runs used normal RC0 startup, authenticated management,
 service drain and clean filesystem unmounts.
+
+Use `smb-interruption` for the same sequence with an abrupt stop during the
+newer boot. The authenticated client reads the old and new files while its
+SMB session remains open. The server checks management readiness and syncs
+the disposable ext4 state and data filesystems. The QEMU controller
+requires evidence from both guests and terminates them before service
+drain or unmount. The older image then reopens the same disks and verifies
+both files, their numeric ownership and a fresh authenticated write.
+The fixture selects the fallback image itself. It exercises one known
+synced boundary with host-backed storage.
 
 The later Samba advisory CVE-2026-109411 covers the Ceph RGW VFS module
 introduced in the 4.25 series. The reproduced RC0 archive from

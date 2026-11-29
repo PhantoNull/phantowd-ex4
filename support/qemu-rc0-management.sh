@@ -4,9 +4,9 @@
 set -eu
 
 case "$#:${4:-}" in
-    3:|4:restore|4:nfs-storage-loss|4:smb|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:smb-upgrade|4:smb-rollback|4:iscsi|4:iscsi-loss|4:iscsi-storage-loss|4:mixed) ;;
+    3:|4:restore|4:nfs-storage-loss|4:smb|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:smb-upgrade|4:smb-rollback|4:smb-interruption|4:iscsi|4:iscsi-loss|4:iscsi-storage-loss|4:mixed) ;;
     *)
-        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [restore|nfs-storage-loss|smb|smb-legacy|smb-loss|smb-storage-loss|smb-upgrade|smb-rollback|iscsi|iscsi-loss|iscsi-storage-loss|mixed]' >&2
+        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [restore|nfs-storage-loss|smb|smb-legacy|smb-loss|smb-storage-loss|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-loss|iscsi-storage-loss|mixed]' >&2
         exit 2 ;;
 esac
 images=$1
@@ -83,6 +83,8 @@ case " $(cat /proc/cmdline) " in
     *' phantowd.state=smb-upgrade-reopen-client '*) phase=smb-upgrade-reopen-client ;;
     *' phantowd.state=smb-upgrade-rollback-server '*) phase=smb-upgrade-rollback-server ;;
     *' phantowd.state=smb-upgrade-rollback-client '*) phase=smb-upgrade-rollback-client ;;
+    *' phantowd.state=smb-upgrade-interrupt-server '*) phase=smb-upgrade-interrupt-server ;;
+    *' phantowd.state=smb-upgrade-interrupt-client '*) phase=smb-upgrade-interrupt-client ;;
     *' phantowd.state=iscsi-server '*) phase=iscsi-server ;;
     *' phantowd.state=iscsi-client '*) phase=iscsi-client ;;
     *' phantowd.state=iscsi-loss-server '*) phase=iscsi-loss-server ;;
@@ -268,13 +270,17 @@ run_smb_upgrade() {
     image=$old_image
     prepare_image "$old_images/rootfs.ext2"
     set -- smb-upgrade-seed smb-upgrade-reopen
-    if [ "$mode" = smb-rollback ]; then
-        set -- "$@" smb-upgrade-rollback
-    fi
+    case "$mode" in
+        smb-rollback) set -- "$@" smb-upgrade-rollback ;;
+        smb-interruption)
+            mkfs.ext4 -F -q -U 11111111-2222-3333-4444-555555555555 "$volume"
+            set -- smb-upgrade-seed smb-upgrade-interrupt smb-upgrade-rollback
+            ;;
+    esac
     for phase do
         (umask 022; : > "$log_prefix.$phase-server.log"; : > "$log_prefix.$phase-client.log")
         case "$phase" in
-            smb-upgrade-reopen) boot_images=$images; image=$new_image ;;
+            smb-upgrade-reopen|smb-upgrade-interrupt) boot_images=$images; image=$new_image ;;
             *) boot_images=$old_images; image=$old_image ;;
         esac
         python3 -B "$support/qemu-rc0-pair.py" "$qemu" "$boot_images" "$image" "$data" "$volume" "$log_prefix" "$phase"
@@ -284,7 +290,7 @@ run_smb_upgrade() {
 if [ "$mode" != all ]; then
     case "$mode" in
         restore) run_restore ;;
-        smb-upgrade|smb-rollback) run_smb_upgrade ;;
+        smb-upgrade|smb-rollback|smb-interruption) run_smb_upgrade ;;
         *) run_pair "$mode" ;;
     esac
     sha256sum -c "$scratch/base.sha256"

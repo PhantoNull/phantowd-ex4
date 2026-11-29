@@ -48,7 +48,7 @@ var smbCheckpoints = [...]smbCheckpoint{
 
 func smbCheckpointIndex(phase string) int {
 	switch phase {
-	case "smb-upgrade-reopen-server", "smb-upgrade-reopen-client":
+	case "smb-upgrade-reopen-server", "smb-upgrade-reopen-client", "smb-upgrade-interrupt-server", "smb-upgrade-interrupt-client":
 		return 1
 	case "smb-upgrade-rollback-server", "smb-upgrade-rollback-client":
 		return 2
@@ -136,7 +136,7 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 		if err := requireFixtureSambaVersion(ctx, "4.22.11"); err != nil {
 			return err
 		}
-	case "smb-upgrade-reopen-server":
+	case "smb-upgrade-reopen-server", "smb-upgrade-interrupt-server":
 		if err := requireFixtureSambaVersion(ctx, "4.25.1"); err != nil {
 			return err
 		}
@@ -221,6 +221,8 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 		return smbLossServer(ctx, credentials, peer)
 	case "smb-storage-loss-server":
 		return smbStorageLossServer(ctx, credentials, peer)
+	case "smb-upgrade-interrupt-server":
+		return awaitSMBUpgradeInterruption(ctx, credentials, dir, checkpoint)
 	}
 	if err := readFixtureStopReply(ctx, 'S', 'B'); err != nil {
 		return err
@@ -278,6 +280,30 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 	}
 	_, err = io.WriteString(peer, "verified\n")
 	return err
+}
+
+func awaitSMBUpgradeInterruption(ctx context.Context, credentials []byte, dir string, checkpoint smbCheckpoint) error {
+	if _, err := observeServiceStatus(ctx, credentials, "smb", "admitted"); err != nil {
+		return fmt.Errorf("SMB management before guest interruption: %w", err)
+	}
+	if err := verifySMBUpgradeCheckpoints(dir, 1); err != nil {
+		return err
+	}
+	if err := checkSMBUpgradeEvidence(dir, checkpoint, true); err != nil {
+		return err
+	}
+	for _, path := range []string{dir, root} {
+		file, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		if err := errors.Join(unix.Syncfs(int(file.Fd())), file.Close()); err != nil {
+			return fmt.Errorf("sync disposable SMB upgrade filesystem: %w", err)
+		}
+	}
+	fmt.Println("PHANTOWD_RC0_SMB_INTERRUPT_SERVER version=4.25.1 auth=verified data=synced state=synced session=held")
+	<-ctx.Done()
+	return errors.New("fixture controller did not interrupt the guest")
 }
 
 func requireFixtureSambaVersion(ctx context.Context, version string) error {
@@ -398,11 +424,7 @@ func smbClient(ctx context.Context, phase string) error {
 		_ = client.Wait()
 	}()
 	for _, previous := range smbCheckpoints[:step] {
-		local := "/run/rc0-smb-" + previous.name
-		if _, err := fmt.Fprintf(input, "get %s %s\n", previous.name, local); err != nil {
-			return err
-		}
-		if err := waitSMBContents(ctx, local, previous.contents); err != nil {
+		if err := fetchSMBCheckpoint(ctx, input, previous); err != nil {
 			return err
 		}
 	}
@@ -424,6 +446,12 @@ func smbClient(ctx context.Context, phase string) error {
 	if err := waitSMBContents(ctx, "/run/rc0-smb-original", smbMarker); err != nil {
 		return err
 	}
+	interrupt := phase == "smb-upgrade-interrupt-client"
+	if interrupt {
+		if err := fetchSMBCheckpoint(ctx, input, checkpoint); err != nil {
+			return err
+		}
+	}
 	if phase == "smb-client" {
 		if err := verifySMBRestoredACL(ctx); err != nil {
 			return err
@@ -431,6 +459,11 @@ func smbClient(ctx context.Context, phase string) error {
 	}
 	if _, err := io.WriteString(peer, "held\n"); err != nil {
 		return err
+	}
+	if interrupt {
+		fmt.Println("PHANTOWD_RC0_SMB_INTERRUPT_CLIENT authenticated=verified both_checkpoints=read session=held")
+		<-ctx.Done()
+		return errors.New("fixture controller did not interrupt the client guest")
 	}
 	if phase == "smb-loss-client" || phase == "smb-storage-loss-client" {
 		return smbLossClient(ctx, peer)
@@ -461,6 +494,14 @@ func smbClient(ctx context.Context, phase string) error {
 	}
 	fmt.Println("PHANTOWD_RC0_SMB_CLIENT read=verified write=verified authenticated=verified new_connection=dropped fenced_read=verified")
 	return nil
+}
+
+func fetchSMBCheckpoint(ctx context.Context, input io.Writer, checkpoint smbCheckpoint) error {
+	local := "/run/rc0-smb-" + checkpoint.name
+	if _, err := fmt.Fprintf(input, "get %s %s\n", checkpoint.name, local); err != nil {
+		return err
+	}
+	return waitSMBContents(ctx, local, checkpoint.contents)
 }
 
 func startFixtureSMB(ctx context.Context, contents string) (*exec.Cmd, io.WriteCloser, error) {
