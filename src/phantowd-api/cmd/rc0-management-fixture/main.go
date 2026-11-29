@@ -1091,11 +1091,19 @@ func rejectOccupiedInitListener(ctx context.Context) (result error) {
 		return err
 	}
 	defer func() { result = errors.Join(result, listener.Close()) }()
+	output, err := exec.CommandContext(ctx, initHook, "start").CombinedOutput()
 	var exit *exec.ExitError
-	if err := runInitHook(ctx, "start"); !errors.As(err, &exit) || ctx.Err() != nil {
+	if !errors.As(err, &exit) || ctx.Err() != nil {
 		return errors.Join(errors.New("init accepted an occupied HTTPS listener"), runInitHook(ctx, "stop"))
 	}
-	return runtimeAbsent()
+	if !bytes.Contains(output, []byte("RC0 boot service requires review (stage=readiness reason=closed)")) {
+		return errors.New("occupied listener refusal lacks the closed readiness diagnostic")
+	}
+	if err := runtimeAbsent(); err != nil {
+		return err
+	}
+	fmt.Println("PHANTOWD_RC0_STARTUP_DIAGNOSTIC stage=readiness reason=closed")
+	return nil
 }
 
 func serve(ctx context.Context, phase string, credentials []byte, during func(string) error) error {

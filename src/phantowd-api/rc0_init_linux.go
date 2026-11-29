@@ -180,7 +180,7 @@ func startRC0BootService(ctx context.Context) error {
 	}
 	grants, readyTimeout, err := openRC0BootGrants()
 	if err != nil {
-		return err
+		return rc0StartupFailure(rc0StartupGrant, err)
 	}
 	if grants == nil {
 		fmt.Println("PhantoWD management waiting for admitted boot state")
@@ -206,10 +206,10 @@ func startRC0BootService(ctx context.Context) error {
 		return err
 	}
 	if err := ack.SetReadDeadline(time.Now().Add(readyTimeout)); err != nil {
-		return err
+		return rc0StartupFailure(rc0StartupReadiness, err)
 	}
 	if err := cmd.Start(); err != nil {
-		return err
+		return rc0StartupFailure(rc0StartupSpawn, err)
 	}
 	childAck.Close()
 	stop := context.AfterFunc(ctx, func() { _ = ack.SetReadDeadline(time.Now()) })
@@ -219,9 +219,13 @@ func startRC0BootService(ctx context.Context) error {
 	if readyErr == nil && reply[0] == 'R' && ctx.Err() == nil {
 		return cmd.Process.Release()
 	}
+	readyErr = errors.Join(readyErr, ctx.Err())
+	if readyErr == nil {
+		readyErr = errRC0Review
+	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
-	return errors.Join(errRC0Review, readyErr, stopRC0API(cmd.Process, done))
+	return errors.Join(errRC0Review, rc0StartupFailure(rc0StartupReadiness, readyErr), stopRC0API(cmd.Process, done))
 }
 
 func runRC0BootService(ctx context.Context) error {

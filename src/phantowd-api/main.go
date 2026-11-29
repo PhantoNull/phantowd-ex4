@@ -103,6 +103,10 @@ func main() {
 			log.Fatal(errRC0DrainPending)
 		}
 		if err != nil {
+			var startup *rc0StartupError
+			if errors.As(err, &startup) {
+				log.Fatalf("RC0 boot service requires review (%s)", startup)
+			}
 			log.Fatal("RC0 boot service requires review")
 		}
 		return

@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
+
+package main
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+)
+
+type rc0StartupStage string
+
+const (
+	rc0StartupGrant     rc0StartupStage = "boot-grant"
+	rc0StartupSpawn     rc0StartupStage = "supervisor-spawn"
+	rc0StartupReadiness rc0StartupStage = "readiness"
+	rc0StartupAPI       rc0StartupStage = "management-api"
+	rc0StartupPolicy    rc0StartupStage = "policy-peer"
+	rc0StartupSMBConfig rc0StartupStage = "smb-prepare"
+	rc0StartupSMB       rc0StartupStage = "smb-start"
+	rc0StartupNFS       rc0StartupStage = "nfs-start"
+	rc0StartupISCSI     rc0StartupStage = "iscsi-start"
+)
+
+// The serial console sees only the built-in stage and reason. The original
+// error remains available for review and cleanup decisions in this process.
+type rc0StartupError struct {
+	stage  rc0StartupStage
+	reason string
+	cause  error
+}
+
+func rc0StartupFailure(stage rc0StartupStage, cause error) *rc0StartupError {
+	reason := "refused"
+	switch {
+	case errors.Is(cause, context.Canceled):
+		reason = "canceled"
+	case errors.Is(cause, context.DeadlineExceeded), errors.Is(cause, os.ErrDeadlineExceeded):
+		reason = "deadline"
+	case errors.Is(cause, io.EOF), errors.Is(cause, io.ErrUnexpectedEOF):
+		reason = "closed"
+	}
+	return &rc0StartupError{stage: stage, reason: reason, cause: cause}
+}
+
+func (err *rc0StartupError) Error() string {
+	return "stage=" + string(err.stage) + " reason=" + err.reason
+}
+
+func (err *rc0StartupError) Unwrap() error { return err.cause }

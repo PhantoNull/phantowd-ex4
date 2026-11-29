@@ -131,6 +131,14 @@ a pidfd. The supervisor handles clean shutdown and stops the child on channel
 failure. State discovery, automated boot, durable reconciliation and data
 service activation remain open.
 
+The normal RC0 init command reports a fixed stage and reason when startup
+requires review. The parent distinguishes an expired readiness wait from a
+closed acknowledgment pipe. The supervisor identifies policy-peer, SMB, NFS
+and iSCSI admission failures with fixed labels. The serial output excludes
+underlying paths and raw errors, which remain available to cleanup and
+review logic. The QEMU occupied-listener check requires the closed readiness
+diagnostic and verifies that the failed launch releases its control authority.
+
 ## Local first administrator enrollment
 
 The ordinary Linux API requires initialized administrator credentials before

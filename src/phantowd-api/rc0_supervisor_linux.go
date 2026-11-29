@@ -195,16 +195,16 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 					endpoint:    *approval.SMB, authorize: control.authorizeSamba,
 				})
 				if err != nil {
-					return err
+					return rc0StartupFailure(rc0StartupSMBConfig, err)
 				}
 				if err := smb.Start(ctx); err != nil {
-					return err
+					return rc0StartupFailure(rc0StartupSMB, err)
 				}
 				control.stopSamba = smb.Stop
 			}
 			nfs, err = startRC0NFS(ctx, control, approval, owner, identities, storage)
 			if err != nil {
-				return err
+				return rc0StartupFailure(rc0StartupNFS, err)
 			}
 			if nfs != nil {
 				control.checkNFS = nfs.checkManagedStorage
@@ -212,7 +212,7 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 			}
 			iscsi, err = startRC0ISCSI(ctx, approval.ISCSI, owner, chap, stateRoot, storage)
 			if err != nil {
-				return err
+				return rc0StartupFailure(rc0StartupISCSI, err)
 			}
 			if iscsi != nil {
 				control.stopISCSI = iscsi.Stop
@@ -379,13 +379,13 @@ func superviseRC0API(ctx context.Context, cmd *exec.Cmd, listener *net.UnixListe
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	if err := cmd.Start(); err != nil {
-		return err
+		return rc0StartupFailure(rc0StartupAPI, err)
 	}
 	pidFD, pidErr := unix.PidfdOpen(cmd.Process.Pid, 0)
 	childDone := make(chan error, 1)
 	go func() { childDone <- cmd.Wait() }()
 	if pidErr != nil {
-		return errors.Join(errRC0Review, stopRC0API(cmd.Process, childDone))
+		return errors.Join(errRC0Review, rc0StartupFailure(rc0StartupAPI, pidErr), stopRC0API(cmd.Process, childDone))
 	}
 	defer unix.Close(pidFD)
 	rpcCtx, cancelRPC := context.WithCancel(context.Background())
@@ -414,19 +414,19 @@ func superviseRC0API(ctx context.Context, cmd *exec.Cmd, listener *net.UnixListe
 
 func serveRC0Policy(ctx context.Context, listener *net.UnixListener, server *naspolicyrpc.Server, pid, pidFD int, uid, gid uint32, started func() error) error {
 	if err := listener.SetDeadline(time.Now().Add(6 * time.Second)); err != nil {
-		return err
+		return rc0StartupFailure(rc0StartupPolicy, err)
 	}
 	stop := context.AfterFunc(ctx, func() { _ = listener.SetDeadline(time.Now()) })
 	defer stop()
 	conn, err := listener.AcceptUnix()
 	if err != nil {
-		return err
+		return rc0StartupFailure(rc0StartupPolicy, err)
 	}
 	if !managementAPIPeer(conn, pid, uid, gid) {
-		return errors.Join(errRC0Review, conn.Close())
+		return errors.Join(rc0StartupFailure(rc0StartupPolicy, errRC0Review), conn.Close())
 	}
 	if n, err := unix.Poll([]unix.PollFd{{Fd: int32(pidFD), Events: unix.POLLIN}}, 0); err != nil || n != 0 {
-		return errors.Join(errRC0Review, conn.Close())
+		return errors.Join(rc0StartupFailure(rc0StartupPolicy, errors.Join(errRC0Review, err)), conn.Close())
 	}
 	if started != nil {
 		if err := started(); err != nil {
