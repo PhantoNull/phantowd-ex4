@@ -9,6 +9,7 @@ stage_b2_workflow="$repo_root/.github/workflows/ex4-stage-b2.yml"
 stage_b3_workflow="$repo_root/.github/workflows/ex4-stage-b3.yml"
 host_workflow="$repo_root/.github/workflows/host-tools.yml"
 reproducibility_workflow="$repo_root/.github/workflows/reproducibility.yml"
+rc0_reproducibility_workflow="$repo_root/.github/workflows/rc0-reproducibility.yml"
 
 require_event_path() {
     workflow=$1
@@ -428,6 +429,8 @@ require_manual_only "$stage_b_workflow"
 require_manual_only "$stage_b2_workflow"
 
 for event in push pull_request; do
+	require_not_ignored_pattern "$stage_b3_workflow" "$event" support/docker/sdk-install.sh
+	require_not_ignored_pattern "$qemu_workflow" "$event" support/docker/sdk-install.sh
 	require_not_ignored_pattern \
 		"$stage_b3_workflow" "$event" support/container/audit-ex4-stage-b-kernel-config.sh
 	require_not_ignored_pattern \
@@ -448,6 +451,8 @@ EOF
 
 require_develop_push "$host_workflow"
 require_triggered_path "$host_workflow" versions.env
+require_triggered_path "$host_workflow" 'support/docker/**'
+require_triggered_path "$rc0_reproducibility_workflow" 'support/docker/**'
 for path in \
     'support/container/build-qemu-lio-kernel.sh' \
     'support/container/build-qemu-iscsi-client.sh' \

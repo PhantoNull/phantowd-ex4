@@ -12,6 +12,7 @@ on:
       - 'support/container/apply-buildroot-samba-*.sh'
       - 'support/container/build-rc0-profile.sh'
       - 'support/container/build-qemu.sh'
+      - 'support/docker/**'
       - 'support/container/fetch-firmware-source.sh'
       - 'support/container/keys/buildroot-release.asc'
       - 'support/tests/test-firmware-source-fetch.py'

@@ -66,6 +66,22 @@ budget qualified. Failure logs are retained separately for one day, not compared
 as image outputs. No rescue inputs, proprietary binaries or physical devices
 are used by this diagnostic flow.
 
+## SDK package downloads
+
+The build container verifies the pinned Debian snapshot metadata before
+fetching packages. The package transfer helper can retry a transient download
+once within the existing 480-second install deadline. APT checks each transfer
+against the SHA-256 from the signed metadata. Package installation starts only
+after all transfers pass and runs with downloads disabled. Metadata verification
+keeps its 120-second deadline. QEMU, boot and artifact comparison deadlines are
+unchanged.
+
+The [Stage B3 first attempt](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46636170563/attempts/1)
+stopped fetching the pinned `make` package before compilation. A loopback
+test in the pinned Debian base reproduced the interrupted transfer using its
+APT 2.6.1. With one retry, a complete second transfer passed, a second
+interruption failed, and a complete response with the wrong SHA-256 failed.
+
 
 ## Recheck a retained RC0 build
 
