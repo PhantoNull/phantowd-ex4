@@ -4311,8 +4311,11 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   bundle yielded 54 cache entries. With the separately pinned Go binary SDK,
   Buildroot completed `make source` without network access and all 55 cache
   entries still matched their recorded hashes. The result covers the download
-  phase for the matched SDK and package graph. Offline compilation and
-  corresponding-source review remain open.
+  phase for the matched SDK and package graph. The subsequent clean offline
+  build of `7c8dc8d` matched the three hosted boot images, both resolved
+  configurations and the package graph byte for byte, and passed the normal
+  ARMv5 QEMU boot. The corresponding-source distribution review and full
+  product qualification remain open.
 - **M11.5 — Staged publication.** Contributor builds → qualified limited beta →
   stable release after issue triage and recovery drills. Drafting a GitHub Release
   or passing CI does not advance a gate. Installation documentation must match

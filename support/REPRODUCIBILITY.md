@@ -226,10 +226,20 @@ the 87-entry package graph matched when using the pinned Debian SDK's
 The Go package source target refused the missing binary SDK. With the
 hash-verified SDK in place, the full `make source` completed with network
 access disabled and all 55 cache entries retained their expected hashes.
-This verifies the Buildroot download phase. A clean offline compilation,
-the outer build wrapper's signature and test inputs, and the final
-corresponding-source review remain separate work.
 [Buildroot manual](https://buildroot.org/downloads/manual/manual.html#offline-builds)
+
+An independent clean replay of `7c8dc8d6138bb4c6b9eb3ddcaeb3d67074dbdca7`
+used those cached inputs and the authenticated Debian SDK. Buildroot `make all`
+completed in a network namespace with only loopback as an unprivileged user.
+The Buildroot config, Linux config and resolved package graph matched the hosted
+evidence byte for byte. The generated `zImage`, `versatile-pb.dtb` and
+`rootfs.ext2` also matched that run's full comparison. The read-only QEMU profile
+boot reached the normal login. A post-build audit compared the bytes, link
+targets and roster of all 2,065 project archive entries with the exact Git tree.
+This replay covers the compiled research images and baseline boot. The outer
+wrapper's signing and optional fixture inputs and the corresponding-source
+distribution review remain separate.
+[Hosted comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46698480870)
 
 ## Replay the package patch inventory
 

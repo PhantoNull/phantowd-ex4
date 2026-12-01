@@ -294,6 +294,43 @@ digest was refused before guest startup.
 [Candidate comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46703826034) ·
 [Fallback comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46698480870)
 
+### Review the interruption results for one image pair
+
+Run the journal and the three service interruption modes with the same verified
+release preview and the same two independent comparison receipts. Keep each
+result in its own mode-named directory under `PAIR_EVIDENCE`. Recheck those
+retained local results and the exact references before relying on them together.
+
+```sh
+set -e
+for mode in trial-interruption nfs-interruption smb-interruption iscsi-interruption; do
+  result="$PAIR_EVIDENCE/$mode"
+  (cd "$result" && sha256sum --strict -c evidence.sha256)
+  digest=$(sha256sum < "$result/evidence.sha256")
+  grep -Fx "evidence_sha256=${digest%% *}" "$result/rehearsal.txt"
+  grep -Fx "mode=$mode" "$result/rehearsal.txt"
+  grep -Fx 'release_preview=matched' "$result/rehearsal.txt"
+  cmp "$CANDIDATE_RECEIPT" "$result/candidate-comparison.txt"
+  cmp "$FALLBACK_RECEIPT" "$result/fallback-comparison.txt"
+  cmp "$RELEASE_PREVIEW" "$result/release-preview.json"
+done
+```
+
+Use the journal result to check the retained boot observation and the final
+read-only audit. Use each service result to check retained data and authenticated
+access through the fallback. The two image roles and their recovery outcomes
+remain specific to this ARMv5 QEMU pair.
+
+The December 1, 2026 archive rehearsal checked all four results for candidate
+`8f39fd1324e4fdae5192e913a203c951fc8dee43` and fallback
+`597bb595c51340f9b8bcffb6c2d1895f686369d8`. The journal kept the original
+review across a fallback and a subsequent read-only audit. NFS and SMB checked
+both previously recorded file checkpoints, and iSCSI checked the prior blocks
+on both LUNs. Each service also verified its fallback writes. The four results
+used the same two independent receipts and the same signed release preview.
+[Candidate comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46721332680) ·
+[Fallback comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46703826034)
+
 ## Rehearse NFS across a return to the previous image
 
 Verify the two different image archives against their independent full
