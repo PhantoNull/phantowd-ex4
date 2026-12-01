@@ -12,6 +12,32 @@ dedicated EX4 and the reviewed test conditions for that unit.
 The [host rehearsal](HOST-REHEARSAL.md) gives the current signed release,
 upgrade refusal and synthetic restore checks.
 
+## Identify the product and stock package
+
+Western Digital publishes separate final My Cloud OS 3 packages for EX4 and
+EX2. Both report the same release string internally. The vendor also lists
+EX4100 as a separate product. [WD release announcement](https://community.wd.com/t/new-release-my-cloud-os-3-support-has-ended-firmware-2-13-108-and-04-06-00-111-4-15-2022/277042) · [WD model lifecycle](https://www.westerndigital.com/en-ca/support/software/product-life-cycle-policy)
+
+The following observations were reproduced from WD's download server on
+2026-12-01. The SHA-256 values identify the complete files tested. The five
+selector bytes are listed in product, custom, model, hardware and sub order.
+[WD EX4 release notes](https://support.wdc.com/download/notes/WD_My_Cloud_EX4_Release_Notes_FW_2.13.108.pdf)
+
+| Vendor product | Package and size in bytes | SHA-256 | Outer tag and selector |
+| --- | --- | --- | --- |
+| My Cloud EX4 | `My_Cloud_LT4A_2.13.108.bin`, 114450460 | `db1ee3e733d2cbb945e593b99a4c3972e816d3b8d80a9bdfa908ddc774401aa0` | `Lightni`, `00 14 00 01 01` |
+| My Cloud EX4 | `My_Cloud_LT4A_2.12.144.bin`, 114630596 | `e47b8c6985d15b1d91e3e0c1067191ef524092ca8d03ef9d5aee09e63e3405c7` | `Lightni`, `00 14 00 01 01` |
+| My Cloud EX4 | `My_Cloud_LT4A_2.12.127.bin`, 114600248 | `a5c578b967963c12661b1b7abc5a053716a250d5f73217ccf955c5ce744428cf` | `Lightni`, `00 14 00 01 01` |
+| My Cloud EX2 | `My_Cloud_KC2A_2.13.108.bin`, 105473692 | `9661f6ed198fab5861b2254d1705a01e5a142e51e30250589a57f72bbb54fabf` | `KingsCa`, `00 14 01 01 01` |
+
+The EX4 inspector requires the observed EX4 tag and selector along with the
+existing structural checks. A different selector remains unqualified. The
+selector's hardware byte identifies a package field. For the dedicated unit,
+record the product label, PCB revision and the observed bootloader and
+controller revisions independently. The matching package hash and a valid
+inspection provide offline evidence for review. Physical recovery still
+requires the dedicated-unit proof below.
+
 ## Artifact and hardware scope
 
 | Target or artifact | Current evidence | Hardware support |

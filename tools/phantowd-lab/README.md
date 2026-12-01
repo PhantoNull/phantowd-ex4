@@ -56,6 +56,13 @@ phantowd-lab decode-mcu "fa 23 00 00 00 00 fb"
 phantowd-lab replay-mcu [--format raw|hex] FILE
 ```
 
+`inspect-update` checks the legacy container against the EX4 tag and five-byte
+selector observed in WD's final LT4A package. An unfamiliar selector yields
+`valid: false` and an explanatory finding even when the legacy checksums pass.
+Exit 0 records an offline structural match. Verify the complete stock package
+hash separately when keeping a reference for recovery review.
+[EX4 and EX2 stock package evidence](../../board/wd/ex4/HARDWARE-QUALIFICATION.md#identify-the-product-and-stock-package)
+
 `inspect-dos-primary-image` reads one 512-byte sector from a regular whole-disk
 image and reports only the four primary entries, preserving slot numbers. The
 logical sector size must be independently known to be 512 bytes. Extended,

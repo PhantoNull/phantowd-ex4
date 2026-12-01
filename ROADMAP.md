@@ -3784,6 +3784,11 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   records candidate tradeoffs, capacity/wear, state/identity and trust contracts;
   it is not design approval or M10.1 closure. GPL parser precedence also means
   the board's fallback partition table cannot be taken as the installation map.
+  The EX4 offline inspector checks the exact observed LT4A selector along with
+  container integrity. The final EX2 and EX4 vendor packages share a release
+  string, with distinct tags, selectors and complete-file hashes. Record the
+  package and physical identities independently in the installation evidence.
+  [Stock package comparison](board/wd/ex4/HARDWARE-QUALIFICATION.md#identify-the-product-and-stock-package)
 - **M10.2 — Trust and release discovery.** Retrieve immutable GitHub Release
   metadata/assets; verify signatures against pinned trust roots, exact model/
   revision/channel, hashes and version policy before writes. HTTPS alone is

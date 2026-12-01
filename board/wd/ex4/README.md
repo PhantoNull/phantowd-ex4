@@ -198,9 +198,11 @@ DTS compiles to the same bytes as the 6.18.54 control, with existing warnings;
 the generic board research patch dry-run accepts with zero fuzz. A separate
 kernel-only QEMU/VersatilePB smoke passes against the previous userspace; a later
 complete local Buildroot/ARMv5 QEMU image and exact source/metadata audit also
-pass with all original campaigns. None qualifies a resolved EX4 configuration,
-EX4 image or physical boot. The 6.18.55 Stage B3 build and all hardware gates
-remain open.
+pass with all original campaigns. The 6.18.55 Stage B3 profile with the signed
+temperature correction passed the hosted compile and resolved configuration
+audit. All eight exported files matched their recorded SHA-256 values. The
+physical gates still require dedicated-unit evidence.
+[Hosted Stage B3 build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46246686060)
 
 Hosted CI compiles Stage B3 as the single automatic Stage B-family firmware
 build. Stage B and B2 remain available through manual workflow dispatch for
