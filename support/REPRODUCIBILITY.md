@@ -133,6 +133,31 @@ archive SHA-256 to the full comparison receipt SHA-256 and retains
 `flashable=no` and `installable=no`. Keep both archives stable for the check.
 Source distribution and hardware qualification remain separate release steps.
 
+## Replay the package patch inventory
+
+A replay used run [46648892766](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46648892766),
+attempt 1, lane one. The complete comparison receipt identified checkout
+`bd63a9efdbbb1e067f3815317db0c888ed09803e` and tree
+`9861836bb9b82b7c17e5a49ef31075a9d26b2793`. All lane checksums passed.
+The augmented legal inventory has SHA-256
+`42126f86352603645816abdd6999315795e44e28c9ef9756e4b0fba5de280966`.
+
+The replay started with the pinned Buildroot 2025.02.18 archive. It applied
+the project changes selected by the RC0 recipe, including those inherited from
+QEMU's prepare-only path, and resolved the RC0 defconfig. Buildroot supplied
+the package versions and patch directories. The replay followed directory and
+series order, including the GCC and local Linux patch hooks, then computed a
+digest for each selected patch and each reconstructed series.
+
+For the 68 packages with downloaded sources, all 137 patch entries and
+38 series entries agreed with the retained inventory. The 175 matching lines
+in their original inventory order have SHA-256
+`f95f848561abab8a481a55372b8279989132f07dbf8bccb8fc9b0b684c36e15e`.
+This establishes that the package patch inventory can be reconstructed from
+the recorded inputs. The clean-build check separately reads each lane's
+actual Buildroot application records. Whole-profile patch application evidence
+with that check requires a complete new build.
+
 ## Keep the mixed-load measurements
 
 The RC0 workflow keeps one small `phantowd-rc0-mixed-resources` JSON artifact
