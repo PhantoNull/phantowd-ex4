@@ -89,15 +89,11 @@ func TestFullTrialMediaPreservesReview(t *testing.T) {
 	}
 	defer journal.Close()
 	initial, boot, _ := newFixture(t)
-	observed, err := initial.ObserveBoot(boot)
-	if err != nil {
-		t.Fatal(err)
-	}
 	if err := journal.Begin(initial); err != nil {
 		t.Fatal(err)
 	}
 	filler := fillTrialMedia(t)
-	if err := journal.Advance(initial.Revision(), observed); !errors.Is(err, revisionstore.ErrIO) {
+	if _, err := journal.ObserveBoot(initial.Revision(), boot.TrialID, boot.ImageSHA256); !errors.Is(err, revisionstore.ErrIO) {
 		t.Fatalf("full media did not prevent publication: %v", err)
 	}
 	pendingPath := filepath.Join(path, pendingName)
@@ -111,7 +107,7 @@ func TestFullTrialMediaPreservesReview(t *testing.T) {
 	if _, err := journal.Load(); !errors.Is(err, revisionstore.ErrReview) {
 		t.Fatalf("load admitted review state after restoring space: %v", err)
 	}
-	if err := journal.Advance(initial.Revision(), observed); !errors.Is(err, revisionstore.ErrReview) {
+	if _, err := journal.ObserveBoot(initial.Revision(), boot.TrialID, boot.ImageSHA256); !errors.Is(err, revisionstore.ErrReview) {
 		t.Fatalf("retry admitted after restoring space: %v", err)
 	}
 	if err := journal.Close(); err != nil {

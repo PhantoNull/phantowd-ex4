@@ -25,10 +25,15 @@ record in review.
 
 The fixed Linux journal borrows a trusted directory descriptor and holds an
 exclusive lock for its lifetime. It publishes a first trial only in a pristine
-directory and accepts later changes through compare-and-swap. Its codec accepts
-one versioned document of at most 1 KiB. The trial binding and the original
-observed boot and timestamp stay fixed, and both terminal states refuse
-further transitions.
+directory. `ObserveBoot` and `ConfirmHealth` read the running kernel boot ID
+and elapsed boot time before attempting a compare-and-swap update. The owner
+supplies the independently verified trial and image identities and collects
+readiness in the same boot clock domain. The journal computes the transition
+from the retained revision. A different boot puts an observed trial in review
+even if the supplied health belongs to the original boot. Missing clock
+evidence leaves the record unchanged and still permits `MarkInterrupted`.
+The codec accepts one versioned document of at most 1 KiB. The trial binding
+and original boot observation stay fixed through terminal review.
 
 A stage, publication intent or unfamiliar directory entry blocks opening,
 loading and advancing the journal. The unfamiliar entry and current record
@@ -93,9 +98,9 @@ using the pinned local QEMU image and workspace. The guest uses a separate
 32 MiB ext4 snapshot for the single-boot cases. The runner also opens a
 second disposable ext4 disk, waits for a durable boot observation and kills
 the first QEMU process while the disk is mounted. The next guest reuses
-that disk and reads its own distinct kernel boot ID. Even with all
-synthetic health checks ready, the trial enters terminal review and
-retains the original image digests, boot ID and observation timestamp.
+that disk and submits ready health from the original boot. The journal sees
+the distinct kernel boot ID and retains the original image digests, boot ID
+and observation timestamp in terminal review.
 The runner verifies that the original input image remains unchanged.
 
 A product owner must independently qualify signed staging, boot identity,

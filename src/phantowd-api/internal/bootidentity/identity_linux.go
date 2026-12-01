@@ -6,7 +6,11 @@ package bootidentity
 import (
 	"errors"
 	"io"
+	"math"
 	"os"
+	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // Read opens the fixed, read-only boot identity published by the running kernel.
@@ -24,4 +28,22 @@ func Read() (string, error) {
 		return "", errors.New("invalid local kernel boot identity")
 	}
 	return string(data[:36]), nil
+}
+
+// ReadWithElapsed reads the kernel boot ID and elapsed boot time, including
+// suspension. Wall-clock changes cannot extend a trial.
+func ReadWithElapsed() (string, time.Duration, error) {
+	id, err := Read()
+	if err != nil {
+		return "", 0, err
+	}
+	var elapsed unix.Timespec
+	if err := unix.ClockGettime(unix.CLOCK_BOOTTIME, &elapsed); err != nil {
+		return "", 0, err
+	}
+	sec, nsec := int64(elapsed.Sec), int64(elapsed.Nsec)
+	if sec < 0 || nsec < 0 || nsec >= int64(time.Second) || sec > (math.MaxInt64-nsec)/int64(time.Second) {
+		return "", 0, errors.New("invalid elapsed boot time")
+	}
+	return id, time.Duration(sec)*time.Second + time.Duration(nsec), nil
 }

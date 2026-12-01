@@ -3917,8 +3917,10 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   unable to read state without a documented recovery route.
   The [logical trial record](src/phantowd-api/internal/updatetrial/README.md)
   binds candidate and fallback digests to one trial. Local health
-  confirmation requires fresh evidence for the same observed boot. A
-  disposable Linux process-exit/reopen test exercises the bounded record
+  confirmation requires fresh evidence for the same observed boot. The
+  Linux journal checks the live boot ID and elapsed time before attempting
+  the transition. Ready health copied from a previous boot cannot confirm
+  the trial. A disposable Linux process-exit/reopen test exercises the bounded record
   and terminal review. Product boot observation, storage placement, layout
   and rollback behavior require their own qualification.
 - **M10.5 — Interruption campaign.** Inject corrupt/truncated/wrong-model payloads,

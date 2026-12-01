@@ -60,15 +60,12 @@ func TestPersistTrialBeforeGuestReset(t *testing.T) {
 	directory, journal := openBootTrial(t)
 	defer directory.Close()
 	defer journal.Close()
-	observed, err := pending.ObserveBoot(boot)
-	if err != nil || observed.Phase() != BootObserved {
-		t.Fatal("current boot was not observed", err)
-	}
 	if err := journal.Begin(pending); err != nil {
 		t.Fatal(err)
 	}
-	if err := journal.Advance(pending.Revision(), observed); err != nil {
-		t.Fatal(err)
+	observed, err := journal.ObserveBoot(pending.Revision(), boot.TrialID, boot.ImageSHA256)
+	if err != nil || observed.Phase() != BootObserved || observed.data.BootID != boot.BootID || observed.data.ObservedAt < boot.At {
+		t.Fatal("current boot was not observed", err)
 	}
 	if err := journal.Close(); err != nil {
 		t.Fatal(err)
@@ -109,14 +106,12 @@ func TestTrialAfterGuestResetRetainsOriginalBoot(t *testing.T) {
 		t.Fatal("read-only diagnostic changed the retained record", err)
 	}
 	t.Log("Running-boot diagnostic found a different boot without advancing the journal.")
-	review, err := retained.ConfirmHealth(boot, allReady, time.Second)
+	allReady.BootID, allReady.At = retained.data.BootID, retained.data.ObservedAt
+	review, err := journal.ConfirmHealth(retained.Revision(), boot.TrialID, boot.ImageSHA256, allReady, time.Second)
 	if err != nil || review.Phase() != ReviewRequired || review.Reason() != BootMismatch ||
 		review.data.BootID != retained.data.BootID || review.data.ObservedAt != retained.data.ObservedAt ||
 		review.data.Binding != retained.data.Binding {
 		t.Fatal("new boot did not preserve the original trial in review", err)
-	}
-	if err := journal.Advance(retained.Revision(), review); err != nil {
-		t.Fatal(err)
 	}
 	if err := journal.Close(); err != nil {
 		t.Fatal(err)
@@ -129,6 +124,7 @@ func TestTrialAfterGuestResetRetainsOriginalBoot(t *testing.T) {
 	if _, err := review.ConfirmHealth(boot, allReady, time.Second); !errors.Is(err, ErrTransition) {
 		t.Fatal("terminal review accepted new health", err)
 	}
+	t.Log("Journal refused replayed ready health from the prior kernel boot and retained the original record in review.")
 }
 
 func openBootTrial(t *testing.T) (*os.File, *Journal) {

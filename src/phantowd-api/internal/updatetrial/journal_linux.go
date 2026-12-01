@@ -4,9 +4,13 @@
 package updatetrial
 
 import (
+	"errors"
 	"io"
 	"os"
+	"strings"
+	"time"
 
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/bootidentity"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/revisionstore"
 )
 
@@ -16,10 +20,13 @@ const (
 	intentName  = "trial.intent"
 )
 
+var ErrBootEvidenceUnavailable = errors.New("update trial running boot evidence is unavailable")
+
 // Journal holds the lifetime lock on a dedicated update trial directory.
 // Any entry besides the current record requires review before reuse.
 type Journal struct {
-	store *revisionstore.Store[Record]
+	store    *revisionstore.Store[Record]
+	readBoot func() (string, time.Duration, error)
 }
 
 // OpenJournal retains its own descriptor to a trusted, separately
@@ -30,7 +37,7 @@ func OpenJournal(directory *os.File) (*Journal, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Journal{store: store}, nil
+	return &Journal{store: store, readBoot: bootidentity.ReadWithElapsed}, nil
 }
 
 func journalCodec() revisionstore.Codec[Record] {
@@ -62,12 +69,64 @@ func (j *Journal) Begin(initial Record) error {
 	return j.store.CommitPristine(initial)
 }
 
-// Advance validates a compare-and-swap transition on an existing trial.
-func (j *Journal) Advance(expected uint64, next Record) error {
-	if expected == 0 {
-		return ErrTransition
+// ObserveBoot records the running kernel boot for an independently verified
+// trial and candidate image, or review if their binding differs.
+func (j *Journal) ObserveBoot(expected uint64, trialID, imageSHA256 string) (Record, error) {
+	return j.advance(expected, func(current Record) (Record, error) {
+		boot, err := j.observeRunningBoot(trialID, imageSHA256)
+		if err != nil {
+			return Record{}, err
+		}
+		return current.ObserveBoot(boot)
+	})
+}
+
+// ConfirmHealth compares the supplied evidence with the current kernel boot
+// and elapsed time before attempting the journal commit. The owner verifies
+// the image identity and establishes the individual readiness observations.
+func (j *Journal) ConfirmHealth(expected uint64, trialID, imageSHA256 string, health Health, maximumAge time.Duration) (Record, error) {
+	return j.advance(expected, func(current Record) (Record, error) {
+		boot, err := j.observeRunningBoot(trialID, imageSHA256)
+		if err != nil {
+			return Record{}, err
+		}
+		return current.ConfirmHealth(boot, health, maximumAge)
+	})
+}
+
+// MarkInterrupted retains the current binding for review without selecting a
+// boot path. It can record interruption even when boot evidence is missing.
+func (j *Journal) MarkInterrupted(expected uint64) (Record, error) {
+	return j.advance(expected, Record.MarkInterrupted)
+}
+
+func (j *Journal) observeRunningBoot(trialID, imageSHA256 string) (BootObservation, error) {
+	id, elapsed, err := j.readBoot()
+	if err != nil {
+		return BootObservation{}, ErrBootEvidenceUnavailable
 	}
-	return j.store.Commit(expected, next)
+	return BootObservation{TrialID: trialID, ImageSHA256: imageSHA256, BootID: strings.ReplaceAll(id, "-", ""), At: elapsed}, nil
+}
+
+func (j *Journal) advance(expected uint64, decide func(Record) (Record, error)) (Record, error) {
+	if expected == 0 {
+		return Record{}, ErrTransition
+	}
+	current, err := j.Load()
+	if err != nil {
+		return Record{}, err
+	}
+	if expected != current.Revision() {
+		return Record{}, revisionstore.ErrConflict
+	}
+	next, err := decide(current)
+	if err != nil {
+		return Record{}, err
+	}
+	if err := j.store.Commit(expected, next); err != nil {
+		return Record{}, err
+	}
+	return next, nil
 }
 
 func (j *Journal) Close() error { return j.store.Close() }

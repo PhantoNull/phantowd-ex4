@@ -51,6 +51,12 @@ func runTrialChild(t *testing.T, directory *os.File, mode string) {
 	}
 }
 
+func setFixtureJournalBoot(journal *Journal, boot *BootObservation) {
+	journal.readBoot = func() (string, time.Duration, error) {
+		return boot.BootID, boot.At, nil
+	}
+}
+
 func TestTrialRecordAfterProcessExit(t *testing.T) {
 	for _, name := range []string{"same boot requires new confirmation", "different boot enters review"} {
 		t.Run(name, func(t *testing.T) {
@@ -62,29 +68,30 @@ func TestTrialRecordAfterProcessExit(t *testing.T) {
 			}
 			defer store.Close()
 			pending, boot, health := newFixture(t)
+			setFixtureJournalBoot(store, &boot)
 			expected, err := pending.ObserveBoot(boot)
 			current, loadErr := store.Load()
 			if err != nil || loadErr != nil || current != expected || current.Phase() != BootObserved {
 				t.Fatalf("process exit failed to preserve unconfirmed record: %v, %v, %+v", err, loadErr, current)
 			}
-			if err := store.Advance(1, expected); !errors.Is(err, revisionstore.ErrConflict) {
+			if _, err := store.ObserveBoot(1, boot.TrialID, boot.ImageSHA256); !errors.Is(err, revisionstore.ErrConflict) {
 				t.Fatalf("stale write unexpectedly succeeded: %v", err)
 			}
-			if _, err := current.ConfirmHealth(boot, Health{}, time.Second); !errors.Is(err, ErrHealthPending) {
+			if _, err := store.ConfirmHealth(current.Revision(), boot.TrialID, boot.ImageSHA256, Health{}, time.Second); !errors.Is(err, ErrHealthPending) {
 				t.Fatalf("reopen confirmed a boot without current health: %v", err)
 			}
 			want := HealthConfirmed
 			boot.At = 6 * time.Second
+			if _, err := store.ConfirmHealth(current.Revision(), boot.TrialID, boot.ImageSHA256, health, time.Nanosecond); !errors.Is(err, ErrHealthPending) {
+				t.Fatalf("old health was accepted before publication: %v", err)
+			}
 			if name == "different boot enters review" {
 				want = ReviewRequired
 				boot.BootID = strings.Repeat("9", 32)
 			}
-			next, err := current.ConfirmHealth(boot, health, time.Second)
+			next, err := store.ConfirmHealth(current.Revision(), boot.TrialID, boot.ImageSHA256, health, time.Second)
 			if err != nil || next.Phase() != want {
 				t.Fatalf("unexpected result with a fresh boot observation: %v, %+v", err, next)
-			}
-			if err := store.Advance(current.Revision(), next); err != nil {
-				t.Fatal(err)
 			}
 			if err := store.Close(); err != nil {
 				t.Fatal(err)
@@ -163,11 +170,7 @@ func TestRetainedPublicationIntentRequiresTrialReview(t *testing.T) {
 	if _, err := journal.Load(); !errors.Is(err, revisionstore.ErrReview) {
 		t.Fatalf("journal ignored a retained publication intent: %v", err)
 	}
-	decision, err := current.MarkInterrupted()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := journal.Advance(current.Revision(), decision); !errors.Is(err, revisionstore.ErrReview) {
+	if _, err := journal.MarkInterrupted(current.Revision()); !errors.Is(err, revisionstore.ErrReview) {
 		t.Fatalf("journal advanced while intent was retained: %v", err)
 	}
 	if err := journal.Close(); err != nil {
@@ -197,7 +200,7 @@ func TestJournalRequiresPristineStateAndExclusiveLock(t *testing.T) {
 		t.Fatalf("second journal obtained the directory: %v", err)
 	}
 	initial, _, _ := newFixture(t)
-	if err := journal.Advance(0, initial); !errors.Is(err, ErrTransition) {
+	if _, err := journal.MarkInterrupted(0); !errors.Is(err, ErrTransition) {
 		t.Fatalf("advance initialized the journal: %v", err)
 	}
 	unfamiliar := filepath.Join(path, "old-evidence")
@@ -229,10 +232,6 @@ func TestUnrecognizedEvidenceBlocksTrialAdvance(t *testing.T) {
 	if err := journal.Begin(initial); err != nil {
 		t.Fatal(err)
 	}
-	next, err := initial.ObserveBoot(boot)
-	if err != nil {
-		t.Fatal(err)
-	}
 	current := filepath.Join(path, currentName)
 	original, err := os.ReadFile(current)
 	if err != nil {
@@ -246,7 +245,7 @@ func TestUnrecognizedEvidenceBlocksTrialAdvance(t *testing.T) {
 	if loaded, err := journal.Load(); !errors.Is(err, revisionstore.ErrReview) || loaded != (Record{}) {
 		t.Errorf("journal loaded a trial alongside unfamiliar evidence: %v", err)
 	}
-	if err := journal.Advance(initial.Revision(), next); !errors.Is(err, revisionstore.ErrReview) {
+	if _, err := journal.ObserveBoot(initial.Revision(), boot.TrialID, boot.ImageSHA256); !errors.Is(err, revisionstore.ErrReview) {
 		t.Errorf("journal advanced alongside unfamiliar evidence: %v", err)
 	}
 	if err := journal.Close(); err != nil {
@@ -288,10 +287,7 @@ func TestTrialRecordChild(t *testing.T) {
 	if err := store.Begin(pending); err != nil {
 		t.Fatal(err)
 	}
-	observed, err := pending.ObserveBoot(boot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	setFixtureJournalBoot(store, &boot)
 	if mode == "short-write" {
 		var limit unix.Rlimit
 		if err := unix.Getrlimit(unix.RLIMIT_FSIZE, &limit); err != nil {
@@ -301,13 +297,13 @@ func TestTrialRecordChild(t *testing.T) {
 		if err := unix.Setrlimit(unix.RLIMIT_FSIZE, &limit); err != nil {
 			t.Fatal(err)
 		}
-		if err := store.Advance(pending.Revision(), observed); !errors.Is(err, revisionstore.ErrIO) {
+		if _, err := store.ObserveBoot(pending.Revision(), boot.TrialID, boot.ImageSHA256); !errors.Is(err, revisionstore.ErrIO) {
 			t.Fatalf("expected a real write failure: %v", err)
 		}
 		if _, err := store.Load(); !errors.Is(err, revisionstore.ErrReview) {
 			t.Fatalf("read admitted during pending review: %v", err)
 		}
-		if err := store.Advance(pending.Revision(), observed); !errors.Is(err, revisionstore.ErrReview) {
+		if _, err := store.ObserveBoot(pending.Revision(), boot.TrialID, boot.ImageSHA256); !errors.Is(err, revisionstore.ErrReview) {
 			t.Fatalf("retry admitted during pending review: %v", err)
 		}
 		os.Exit(childExit)
@@ -315,7 +311,7 @@ func TestTrialRecordChild(t *testing.T) {
 	if mode != "observed" {
 		t.Fatal("invalid trial fixture mode")
 	}
-	if err := store.Advance(pending.Revision(), observed); err != nil {
+	if _, err := store.ObserveBoot(pending.Revision(), boot.TrialID, boot.ImageSHA256); err != nil {
 		t.Fatal(err)
 	}
 	// Exit before close or any health decision. The parent reopens the files.
