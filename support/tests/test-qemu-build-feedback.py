@@ -10,6 +10,7 @@ import os
 import pathlib
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -44,6 +45,87 @@ def make_target_position(script, target):
 
 
 class BuildFeedbackTests(unittest.TestCase):
+    def test_archive_rehearsal_checks_the_boot_copies_and_records_evidence(self):
+        commit, tree = subprocess.check_output(
+            ["git", "rev-parse", "HEAD", "HEAD^{tree}"], cwd=ROOT, text=True,
+        ).splitlines()
+        names = ("zImage", "versatile-pb.dtb", "rootfs.ext2", "buildroot.config", "linux.config",
+                 "buildroot-show-info.json", "sbom.cdx.json", "license-manifest.csv",
+                 "host-license-manifest.csv", "legal-files.sha256")
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            scripts = root / "scripts"
+            scripts.mkdir()
+            for name in ("qemu-rc0-archive-rollback.sh", "rc0-reproducibility-receipt.sh", "compare-build-artifacts.sh"):
+                shutil.copyfile(ROOT / "support" / name, scripts / name)
+            (scripts / "qemu-rc0-management.sh").write_text(
+                'set -eu\n'
+                'test "$(cat "$1/rootfs.ext2")" = "candidate rootfs.ext2"\n'
+                'case "$4" in\n'
+                '    nfs-interruption) fallback=$PHANTOWD_RC0_NFS_ROLLBACK_FROM ;;\n'
+                '    smb-interruption) fallback=$PHANTOWD_RC0_SMB_UPGRADE_FROM; test "$PHANTOWD_RC0_SMB_ARCHIVE_ROLLBACK" = 1 ;;\n'
+                '    iscsi-interruption) fallback=$PHANTOWD_RC0_ISCSI_ROLLBACK_FROM; test "$(cat "$PHANTOWD_RC0_ISCSI_CLIENT")" = "test initiator" ;;\n'
+                '    *) exit 2 ;;\n'
+                'esac\n'
+                'test "$(cat "$fallback/rootfs.ext2")" = "fallback rootfs.ext2"\n'
+                'printf "fixture log\\n" > "$3.example.log"\n'
+                'if [ "$FIXTURE_TEST_CHANGE" = yes ]; then printf "changed\\n" > "$1/rootfs.ext2"; fi\n'
+            )
+            inputs = []
+            for role, run in (("candidate", 10), ("fallback", 20)):
+                archive = root / role
+                images = archive / "rc0-armv5"
+                images.mkdir(parents=True)
+                identity = f"commit={commit}\ntree={tree}\nrun_id={run}\nrun_attempt=1\n"
+                boundary = "flashable=no\ninstallable=no\n"
+                (archive / "source-commit.txt").write_text(commit + "\n")
+                (archive / "source.txt").write_text(
+                    "format=phantowd-rc0-research-source-v2\n" + identity + "lane=one\n" + boundary,
+                )
+                for name in names:
+                    (images / name).write_text(f"{role} {name}\n")
+                checksums = subprocess.check_output(["sha256sum", *names], cwd=images, text=True)
+                (images / "SHA256SUMS").write_text(checksums)
+                receipt = root / f"{role}-receipt"
+                receipt.write_text("format=phantowd-rc0-reproducibility-v2\n" + identity + "lanes=one,two\n" +
+                                   boundary + "comparison=byte-for-byte\nsha256sums=\n" + checksums)
+                inputs.extend([ROOT, archive, receipt])
+
+            initiator = root / "fixture-client"
+            initiator.write_text("test initiator\n")
+
+            def rehearse(output, change="no", receipts=inputs, mode="nfs-interruption"):
+                return subprocess.run(
+                    ["sh", scripts / "qemu-rc0-archive-rollback.sh", mode, "/bin/true", output, *receipts],
+                    env=dict(os.environ, TMPDIR=temporary, FIXTURE_TEST_CHANGE=change,
+                             PHANTOWD_RC0_ISCSI_CLIENT=str(initiator)), capture_output=True, text=True,
+                )
+
+            refused = root / "refused"
+            result = rehearse(refused, receipts=[*inputs[:-1], inputs[2]])
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("does not match the full comparison receipt", result.stderr)
+            self.assertFalse(refused.exists())
+            altered = root / "altered"
+            result = rehearse(altered, "yes")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("rootfs.ext2: FAILED", result.stdout)
+            self.assertTrue((altered / "rc0-management.example.log").is_file())
+            self.assertFalse((altered / "rehearsal.txt").exists())
+            for mode in ("nfs-interruption", "smb-interruption", "iscsi-interruption"):
+                with self.subTest(mode=mode):
+                    verified = root / mode
+                    result = rehearse(verified, mode=mode)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    manifest = verified / "evidence.sha256"
+                    subprocess.run(["sha256sum", "--quiet", "-c", manifest], cwd=verified, check=True)
+                    self.assertIn("evidence_sha256=" + hashlib.sha256(manifest.read_bytes()).hexdigest(),
+                                  (verified / "rehearsal.txt").read_text())
+                    self.assertEqual((verified / "fallback-comparison.txt").read_bytes(), inputs[-1].read_bytes())
+                    if mode == "iscsi-interruption":
+                        self.assertEqual((verified / "initiator.sha256").read_text(),
+                                         f"{hashlib.sha256(initiator.read_bytes()).hexdigest()}  iscsi-initiator\n")
+
     def test_interruption_requires_complete_live_session_evidence(self):
         path = ROOT / "support/qemu-rc0-pair.py"
         spec = importlib.util.spec_from_file_location("rc0_pair", path)

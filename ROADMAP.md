@@ -4041,6 +4041,11 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   must verify both previous writes, anonymous ownership and ACL behavior
   on the same state and data disks before completing its own write.
   [NFS rehearsal](board/wd/ex4/HOST-REHEARSAL.md#rehearse-nfs-across-a-return-to-the-previous-image)
+  A host wrapper runs these service rehearsals on private boot-file copies
+  checked against two full comparison receipts. Its success record binds
+  the two inputs and the guest logs by SHA-256 after rechecking the boot
+  copies. The record covers the selected QEMU rehearsal.
+  [Record the verified rehearsal](board/wd/ex4/HOST-REHEARSAL.md#record-a-rollback-rehearsal-with-verified-images)
 - **M10.6 — User instructions.** Exact compatibility, backup, installation,
   verification, upgrade, rollback and unbrick steps; explicit unsupported cases.
   Do not publish plausible-looking flash commands before they are demonstrated.

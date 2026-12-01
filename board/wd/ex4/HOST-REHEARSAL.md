@@ -224,6 +224,33 @@ Keep independent backups of data, share configuration and each iSCSI LUN
 before an approved hardware trial. Follow the [storage restore requirements](../../../STORAGE-COMPATIBILITY.md#backup-and-restore-qualification)
 for verified media, ownership, metadata and protocol-level access checks.
 
+## Record a rollback rehearsal with verified images
+
+Keep one full comparison receipt and an extracted image archive for each
+role. Check out the exact Git revision named in each receipt. Pass the
+outer archives that contain `source.txt` and `rc0-armv5/`.
+[Verify retained images](../../../support/REPRODUCIBILITY.md#recheck-a-retained-rc0-build)
+
+```sh
+TMPDIR="$FIXTURE_SCRATCH" sh support/qemu-rc0-archive-rollback.sh \
+  nfs-interruption "$HOST_GO" "$NEW_EVIDENCE_DIRECTORY" \
+  "$CANDIDATE_CHECKOUT" "$CANDIDATE_ARCHIVE" "$CANDIDATE_RECEIPT" \
+  "$FALLBACK_CHECKOUT" "$FALLBACK_ARCHIVE" "$FALLBACK_RECEIPT"
+```
+
+Use the corresponding `-rollback` or `-interruption` mode for NFS, SMB or
+iSCSI. For iSCSI, supply `PHANTOWD_RC0_ISCSI_CLIENT` as described below.
+The host verifies both full receipts before starting QEMU. It copies only
+the kernel, DTB and root filesystem to private scratch and checks those
+copies against the receipts before and after the rehearsal. QEMU boots a
+separate copy of each root filesystem with the test fixture injected. Use a new
+evidence directory for each run. Keep `rehearsal.txt`, `evidence.sha256`
+and the files listed in it. The record covers the source and comparison
+records, boot digests and raw logs. Run `sha256sum -c evidence.sha256`
+inside the retained evidence directory to recheck the files. A failed
+rehearsal can leave diagnostic logs without a success record. The
+rehearsal record carries no release signature and covers QEMU only.
+
 ## Rehearse NFS across a return to the previous image
 
 Verify the two different image archives against their independent full
@@ -255,8 +282,9 @@ unmounted cleanly.
 [112 MiB candidate](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46675423255) ·
 [128 MiB fallback](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46661510267)
 
-The runner checks the original boot files after the rehearsal. Repeat the
-full checksum checks against the two receipts after recording the logs.
+The runner checks the original boot files after the rehearsal. Use the
+[recorded rehearsal above](#record-a-rollback-rehearsal-with-verified-images)
+to connect those files to their full comparison receipts.
 
 Run the same command with `nfs-interruption` as the final argument to test
 an abrupt stop. The candidate client syncs and reads back its file while
