@@ -16,7 +16,8 @@ import (
 // BuildSpec supplies declarations for an UNSIGNED schema1 manifest. Versions,
 // source commit, target and hardware revisions are caller declarations, not
 // build provenance or qualified device identities.
-// RC0Comparison can bind the source and artifact hashes to a trusted receipt.
+// RC0Comparison binds source and artifacts to a trusted receipt. Alternatively,
+// ExpectedArtifactChecksums constrains the files to an independently obtained roster.
 type BuildSpec struct {
 	ReleaseVersion, Channel, ModelID string
 	HardwareRevisions                []string
@@ -24,6 +25,7 @@ type BuildSpec struct {
 	BuildrootVersion, KernelVersion  string
 	MinimumInstaller                 string
 	RC0Comparison                    *RC0ComparisonReceipt
+	ExpectedArtifactChecksums        *ArtifactChecksums
 }
 
 // PayloadSpec selects an explicit flat filename and existing manifest role.
@@ -41,7 +43,12 @@ func BuildUnsignedManifest(spec BuildSpec, payloads []PayloadSpec, directory str
 		return nil, errors.New("invalid unsigned release inputs")
 	}
 	comparison := spec.RC0Comparison
+	checksums := spec.ExpectedArtifactChecksums
+	checksumEvidence := "the expected artifact checksums"
 	if comparison != nil {
+		if checksums != nil {
+			return nil, errors.New("use either the RC0 comparison receipt or separate artifact checksums")
+		}
 		if comparison.checksums == nil || len(spec.HardwareRevisions) != 1 ||
 			!rc0ResearchTarget(spec.ModelID, spec.HardwareRevisions[0], spec.Channel) {
 			return nil, errRC0ResearchTarget
@@ -50,12 +57,16 @@ func BuildUnsignedManifest(spec BuildSpec, payloads []PayloadSpec, directory str
 			return nil, errors.New("declared source differs from the RC0 comparison receipt")
 		}
 		spec.SourceCommit = comparison.commit
-		if len(payloads) != len(comparison.checksums.hashes) {
-			return nil, errors.New("payload names differ from the RC0 comparison receipt")
+		checksums = comparison.checksums
+		checksumEvidence = "the RC0 comparison receipt"
+	}
+	if checksums != nil {
+		if len(payloads) != len(checksums.hashes) {
+			return nil, errors.New("payload names differ from " + checksumEvidence)
 		}
 		for _, payload := range payloads {
-			if _, present := comparison.checksums.hashes[payload.Name]; !present {
-				return nil, errors.New("payload names differ from the RC0 comparison receipt")
+			if _, present := checksums.hashes[payload.Name]; !present {
+				return nil, errors.New("payload names differ from " + checksumEvidence)
 			}
 		}
 	}
@@ -123,8 +134,8 @@ func BuildUnsignedManifest(spec BuildSpec, payloads []PayloadSpec, directory str
 		if err != nil || count != artifact.SizeBytes || hash == "" {
 			return nil, errors.New("release payload read could not be confirmed")
 		}
-		if comparison != nil && hash != comparison.checksums.hashes[artifact.Name] {
-			return nil, errors.New("payload bytes differ from the RC0 comparison receipt")
+		if checksums != nil && hash != checksums.hashes[artifact.Name] {
+			return nil, errors.New("payload bytes differ from " + checksumEvidence)
 		}
 		artifact.SHA256 = hash
 	}

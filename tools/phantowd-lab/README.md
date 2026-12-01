@@ -25,7 +25,7 @@ boundary, not a qualified controller driver or permission to transmit commands.
 ## Commands
 
 ```text
-phantowd-lab build-release-manifest --artifacts DIR --public-key FILE --release-version VERSION --channel stable|beta|nightly --model ID --revision ID [--source-commit SHA] [--rc0-comparison-receipt FILE] --buildroot-version VERSION --kernel-version VERSION --minimum-installer VERSION --artifact NAME:ROLE [--revision ID ...] [--artifact NAME:ROLE ...]
+phantowd-lab build-release-manifest --artifacts DIR --public-key FILE --release-version VERSION --channel stable|beta|nightly --model ID --revision ID [--source-commit SHA] [--rc0-comparison-receipt FILE | --expected-artifact-checksums FILE] --buildroot-version VERSION --kernel-version VERSION --minimum-installer VERSION --artifact NAME:ROLE [--revision ID ...] [--artifact NAME:ROLE ...]
 phantowd-lab inspect-github-release --tag VERSION --public-key FILE --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]
 phantowd-lab inspect-release --manifest FILE --signature FILE --public-key FILE --artifacts DIR --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]
 phantowd-lab plan-install --manifest FILE --signature FILE --public-key FILE --artifacts DIR --model ID --revision ID --channel stable|beta|nightly --installer-version VERSION [--current-version VERSION] [--verify-staging] [--fallback-bundle DIR --expected-fallback-manifest SHA256 [--fallback-public-key FILE --expected-fallback-key-id SHA256_ID]]
@@ -95,6 +95,11 @@ The builder takes the source commit from the receipt, checks any explicit
 measured hashes. An incomplete receipt, a different declared payload roster
 or a changed digest prevents manifest output. Version and role labels still come from the
 caller. The resulting manifest is unsigned research metadata.
+
+`--expected-artifact-checksums` checks the same exact names and measured
+hashes against a trusted `sha256sum` file. For a combined RC0 image and
+source release, pair that list with `--source-commit` from the full
+comparison receipt. [Combined research assets](../../support/REPRODUCIBILITY.md#match-signed-metadata-to-the-retained-build)
 
 Exit `0` means an unsigned candidate was prepared, **not** a verified release or
 permission to install. Invalid inputs/source observations return `1` without

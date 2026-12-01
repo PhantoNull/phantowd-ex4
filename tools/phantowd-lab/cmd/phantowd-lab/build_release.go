@@ -41,9 +41,13 @@ func buildReleaseManifest(args []string, output io.Writer) (int, error) {
 	publicPath := flags.String("public-key", "", "raw 32-byte public key; no private key is accepted")
 	directory := flags.String("artifacts", "", "existing directory containing regular payload files")
 	comparisonPath := rc0ComparisonReceiptFlag(flags)
+	checksumsPath := expectedArtifactChecksumsFlag(flags)
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *publicPath == "" || *directory == "" ||
 		len(revisions) == 0 || len(artifacts) == 0 {
-		return 1, errors.New("usage: phantowd-lab build-release-manifest --artifacts DIR --public-key FILE --release-version VERSION --channel stable|beta|nightly --model ID --revision ID [--source-commit SHA] [--rc0-comparison-receipt FILE] --buildroot-version VERSION --kernel-version VERSION --minimum-installer VERSION --artifact NAME:ROLE [--revision ID ...] [--artifact NAME:ROLE ...]")
+		return 1, errors.New("usage: phantowd-lab build-release-manifest --artifacts DIR --public-key FILE --release-version VERSION --channel stable|beta|nightly --model ID --revision ID [--source-commit SHA] [--rc0-comparison-receipt FILE | --expected-artifact-checksums FILE] --buildroot-version VERSION --kernel-version VERSION --minimum-installer VERSION --artifact NAME:ROLE [--revision ID ...] [--artifact NAME:ROLE ...]")
+	}
+	if *comparisonPath != "" && *checksumsPath != "" {
+		return 1, errors.New("use either the RC0 comparison receipt or separate artifact checksums")
 	}
 	spec.HardwareRevisions = revisions
 	comparison, err := readRC0ComparisonReceipt(*comparisonPath)
@@ -51,6 +55,10 @@ func buildReleaseManifest(args []string, output io.Writer) (int, error) {
 		return 1, err
 	}
 	spec.RC0Comparison = comparison
+	spec.ExpectedArtifactChecksums, err = readExpectedArtifactChecksums(*checksumsPath)
+	if err != nil {
+		return 1, err
+	}
 	payloads := make([]releaseverify.PayloadSpec, len(artifacts))
 	for i, value := range artifacts {
 		name, role, ok := strings.Cut(value, ":")

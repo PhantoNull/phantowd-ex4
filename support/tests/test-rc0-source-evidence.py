@@ -167,8 +167,12 @@ class SourceEvidenceTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(bundle.read_bytes(), (other_bundle / bundle.name).read_bytes())
 
-    def retain_release_fixture(self):
+    def retain_release_fixture(self, with_schema=False):
         git_args = self.prepare_git()
+        if with_schema:
+            schema = self.root / "input-spdx.schema.json"
+            schema.write_bytes(SPDX_SCHEMA)
+            git_args += ["--spdx-schema", str(schema)]
         result = self.collect("--bundle", str(self.bundle), *git_args)
         self.assertEqual(result.returncode, 0, result.stderr)
         return Path(git_args[1])
@@ -239,7 +243,7 @@ class SourceEvidenceTests(unittest.TestCase):
         (self.comparison / "SHA256SUMS").write_text("".join(lines))
 
     def test_source_bundle_must_match_the_selected_two_lane_receipt(self):
-        checkout = self.retain_release_fixture()
+        checkout = self.retain_release_fixture(with_schema=True)
         for name in IMAGE_ROSTER:
             artifact = self.comparison / name
             if not artifact.exists():
@@ -269,9 +273,27 @@ class SourceEvidenceTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"comparison_receipt_sha256={digest(receipt.read_bytes())}",
                       result.stdout)
+        result = self.verify(checkout, *flags, "--release-checksums")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, (self.comparison / "SHA256SUMS").read_text()
+                         + (self.bundle / "SHA256SUMS").read_text())
+        self.assertIn("PHANTOWD_RC0_SOURCE_BUNDLE_VERIFIED", result.stderr)
+        missing_receipt = self.verify(checkout, "--release-checksums")
+        self.assertEqual(missing_receipt.returncode, 2, missing_receipt.stderr)
+        self.assertEqual(missing_receipt.stdout, "")
+        schema = self.bundle / "spdx.schema.json"
+        complete_sums = (self.bundle / "SHA256SUMS").read_bytes()
+        schema.unlink()
+        (self.bundle / "SHA256SUMS").write_bytes(complete_sums.splitlines(keepends=True)[0])
+        incomplete = self.verify(checkout, *flags, "--release-checksums")
+        self.assertEqual(incomplete.returncode, 1, incomplete.stderr)
+        self.assertEqual(incomplete.stdout, "")
+        self.assertIn("missing the pinned SPDX schema", incomplete.stderr)
+        schema.write_bytes(SPDX_SCHEMA)
+        (self.bundle / "SHA256SUMS").write_bytes(complete_sums)
         wrong_attempt = flags.copy()
         wrong_attempt[5] = "3"
-        result = self.verify(checkout, *wrong_attempt)
+        result = self.verify(checkout, *wrong_attempt, "--release-checksums")
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertEqual(result.stdout, "")
         self.assertEqual(self.verify(checkout, *flags[:-2]).returncode, 2)

@@ -18,6 +18,73 @@ import (
 	"github.com/PhantoNull/phantowd-ex4/phantowd-lab/releaseverify"
 )
 
+func TestBuildReleaseManifestWithExpectedArtifactChecksums(t *testing.T) {
+	root := t.TempDir()
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(name string, data []byte) string {
+		t.Helper()
+		path := filepath.Join(root, name)
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	key := write("public-key", public)
+	commit := strings.Repeat("d", 40)
+	args := []string{"build-release-manifest", "--artifacts", root, "--public-key", key,
+		"--release-version", "v0.1.0-alpha.1", "--channel", "nightly",
+		"--model", "phantowd-ex4-research", "--revision", "qemu-armv5-only", "--source-commit", commit,
+		"--buildroot-version", "2025.02.18", "--kernel-version", "6.18.55", "--minimum-installer", "v0.1.0"}
+	var checksums strings.Builder
+	for _, name := range []string{"rootfs.ext2", "rc0-source.tar.gz", "spdx.schema.json"} {
+		data := []byte("synthetic " + name)
+		write(name, data)
+		fmt.Fprintf(&checksums, "%x  %s\n", sha256.Sum256(data), name)
+		args = append(args, "--artifact", name+":research")
+	}
+	sums := write("release.sha256", []byte(checksums.String()))
+	args = append(args, "--expected-artifact-checksums", sums)
+	var output bytes.Buffer
+	if code, err := run(args, &output); code != 0 || err != nil {
+		t.Fatal(code, err)
+	}
+	manifest := write("manifest.json", output.Bytes())
+	signature := write("manifest.sig", ed25519.Sign(private, output.Bytes()))
+	inspection := []string{"inspect-release", "--artifacts", root, "--public-key", key,
+		"--manifest", manifest, "--signature", signature, "--channel", "nightly",
+		"--model", "phantowd-ex4-research", "--revision", "qemu-armv5-only",
+		"--expected-source-commit", commit, "--expected-artifact-checksums", sums}
+	output.Reset()
+	if code, err := run(inspection, &output); code != 0 || err != nil {
+		t.Fatal(code, err, output.String())
+	}
+	var report releaseverify.Report
+	if err := json.Unmarshal(output.Bytes(), &report); err != nil || !report.Valid ||
+		report.InstallationAuthorized || report.ArtifactChecksumsStatus != "matched" || len(report.Artifacts) != 3 {
+		t.Fatal("combined signed artifact check failed", err, report)
+	}
+	for _, invalid := range [][]string{
+		{"--artifact", "other.tar.gz:research"},
+		{"--rc0-comparison-receipt", sums},
+	} {
+		output.Reset()
+		if code, err := run(append(append([]string(nil), args...), invalid...), &output); code != 1 || err == nil || output.Len() != 0 {
+			t.Fatal("invalid checksum constraints emitted metadata", code, err)
+		}
+	}
+	write("rc0-source.tar.gz", []byte("changed source"))
+	output.Reset()
+	if code, err := run(args, &output); code != 1 || err == nil || output.Len() != 0 {
+		t.Fatal("incorrect source bytes emitted metadata", code, err)
+	}
+	if code, err := run(inspection, &output); code != 2 || err != nil {
+		t.Fatal("signed source corruption passed verification", code, err)
+	}
+}
+
 func TestBuildReleaseManifestCommandProducesUnsignedSchema1(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "test-payload.bin"), []byte("synthetic payload"), 0600); err != nil {

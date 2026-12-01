@@ -141,6 +141,13 @@ SHA-256 values and retains `flashable=no` and `installable=no`. Keep both
 archives stable for the check.
 Source distribution and hardware qualification remain separate release steps.
 
+With `--release-checksums`, the same verifier requires the full comparison
+receipt and the pinned SPDX schema. It writes one `sha256sum` inventory for
+the ten image and metadata artifacts, `rc0-source.tar.gz` and
+`spdx.schema.json`. It writes the human-readable verification result to
+stderr. A source-export workflow retains the verified list as
+`phantowd-rc0-research-release-checksums-ATTEMPT` for 30 days.
+
 The exported source from [run 46657294496](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46657294496)
 passed hosted and independent local verification. Both image lanes matched
 across the 12 allowlisted paths, and the same-attempt comparison receipt and
@@ -224,6 +231,15 @@ workload in QEMU. The physical resource limits require the dedicated EX4
 campaign.
 
 ## Match signed metadata to the retained build
+
+To prepare a research bundle containing both image and source assets, gather
+the 12 explicitly listed files in a private directory. Use the source commit
+from the same full comparison receipt and supply the combined verified list
+to `build-release-manifest --expected-artifact-checksums FILE`. The builder
+checks the exact names and measured hashes before emitting unsigned metadata.
+After signing, use the same list and source commit with `inspect-release`
+or `inspect-github-release` to verify the authenticated metadata and payloads.
+Keep the RC0 research model, revision and channel used below.
 
 For a research bundle containing the ten compared files, pass the full receipt
 to `phantowd-lab build-release-manifest --rc0-comparison-receipt FILE` with an

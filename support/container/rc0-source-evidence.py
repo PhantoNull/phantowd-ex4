@@ -264,7 +264,7 @@ def pinned_spdx_schema(path, values):
     return data, expected
 
 
-def verify_bundle(source, build, checkout, comparison_hash=None, require_schema=False):
+def verify_bundle(source, build, checkout, comparison_hash=None, require_schema=False, diagnostics=sys.stdout):
     if source.is_symlink() or not source.is_dir():
         raise ValueError("expected a real source artifact directory")
     names = {path.name for path in source.iterdir()}
@@ -334,8 +334,8 @@ def verify_bundle(source, build, checkout, comparison_hash=None, require_schema=
     schema_identity = f" spdx_schema_sha256={schema_hash}" if schema_hash is not None else ""
     print(f"PHANTOWD_RC0_SOURCE_BUNDLE_VERIFIED commit={commit} tree={tree} "
           f"archive_sha256={bundle_hash} legal_files={len(legal)} flashable=no installable=no"
-          f"{receipt_identity}{schema_identity}")
-    return 0
+          f"{receipt_identity}{schema_identity}", file=diagnostics)
+    return checksum.encode("ascii")
 
 
 def verify_retained_source(arguments):
@@ -350,15 +350,23 @@ def verify_retained_source(arguments):
     parser.add_argument("--lane", choices=("one", "two"))
     parser.add_argument("--require-spdx-schema", action="store_true",
                         help="require the schema used for the offline license metadata check")
+    parser.add_argument("--release-checksums", action="store_true",
+                        help="emit verified checksums for both image and source assets on stdout")
     args = parser.parse_args(arguments)
     comparison = (args.comparison_receipt, args.run_id, args.run_attempt, args.lane)
     if any(value is not None for value in comparison) and not all(comparison):
         parser.error("comparison requires --comparison-receipt, --run-id, --run-attempt and --lane")
+    if args.release_checksums and not all(comparison):
+        parser.error("release checksums require a full comparison receipt and lane identity")
     try:
         comparison_hash = None
         if args.comparison_receipt:
             receipt = regular(args.comparison_receipt).resolve()
-            comparison_hash = sha256(receipt)
+            with receipt.open("rb") as file:
+                comparison_bytes = file.read(8193)
+            if len(comparison_bytes) > 8192:
+                raise ValueError("full comparison receipt exceeds the receipt size limit")
+            comparison_hash = hashlib.sha256(comparison_bytes).hexdigest()
             verifier = Path(__file__).resolve().parents[1] / "rc0-reproducibility-receipt.sh"
             command = ["sh", str(verifier), "--verify-candidate",
                        str(args.build_archive.absolute()), str(receipt),
@@ -371,8 +379,15 @@ def verify_retained_source(arguments):
                 raise ValueError("the image archive does not match the full comparison receipt")
             if sha256(regular(receipt)) != comparison_hash:
                 raise ValueError("comparison receipt changed during verification")
-        return verify_bundle(args.source_artifact, args.build_archive,
-                             args.project_git, comparison_hash, args.require_spdx_schema)
+        source_checksums = verify_bundle(
+            args.source_artifact, args.build_archive, args.project_git, comparison_hash,
+            args.require_spdx_schema or args.release_checksums,
+            sys.stderr if args.release_checksums else sys.stdout,
+        )
+        if args.release_checksums:
+            _, image_checksums = comparison_bytes.split(b"\nsha256sums=\n", 1)
+            sys.stdout.buffer.write(image_checksums + source_checksums)
+        return 0
     except (OSError, ValueError, tarfile.TarError, EOFError, zlib.error, subprocess.SubprocessError) as error:
         print(f"RC0 source verification failed: {error}", file=sys.stderr)
         return 1
