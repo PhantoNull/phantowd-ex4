@@ -100,6 +100,7 @@ type Report struct {
 
 	ArtifactChecksumsStatus         string `json:"artifact_checksums_status,omitempty"`
 	ExpectedArtifactChecksumsSHA256 string `json:"expected_artifact_checksums_sha256,omitempty"`
+	ExpectedRC0ComparisonSHA256     string `json:"expected_rc0_comparison_sha256,omitempty"`
 }
 
 // UpdatePolicy reports only whether a fully verified release is newer than a

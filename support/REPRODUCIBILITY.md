@@ -189,28 +189,24 @@ the measured payload hashes before producing unsigned metadata. Use the same
 verified lane and trusted copy of the receipt when preparing the signature.
 [Manifest builder](../tools/phantowd-lab/README.md)
 
-After rechecking the lane, use its `rc0-armv5/SHA256SUMS` as the expected
-artifact set when checking a signed bundle that carries those exact files.
-Supply the full source commit from the trusted receipt and the previously
-verified signing key and fingerprint.
+Pass the same full receipt and separately trusted signing key to inspection.
 
 ```sh
 phantowd-lab inspect-release \
   --manifest "$SIGNED_BUNDLE/manifest.json" \
   --signature "$SIGNED_BUNDLE/manifest.sig" \
   --public-key "$TRUSTED_RESEARCH_KEY" --expected-key-id "$EXPECTED_RESEARCH_KEY_ID" \
-  --expected-source-commit "$RECEIPT_SOURCE_COMMIT" \
-  --expected-artifact-checksums "$RC0_ARCHIVE/rc0-armv5/SHA256SUMS" \
+  --rc0-comparison-receipt "$RC0_RECEIPT" \
   --artifacts "$SIGNED_BUNDLE" \
   --model phantowd-ex4-research --revision qemu-armv5-only --channel nightly
 ```
 
 The verifier requires exact agreement on names and SHA-256 values before
-opening payloads. Keep the report with the checked receipt and its expected
-checksum file. The report records both the signed manifest digest and the
-expected checksum file digest. If published assets are repacked, obtain an
+opening payloads. Keep the report with the checked receipt. The report records
+the signed manifest digest, the required checksum roster digest and the
+complete expected receipt digest. If published assets are repacked, obtain an
 independently verified checksum list for the final asset set.
 
-For an immutable GitHub tag, pass the same checksum file and source commit
-to `inspect-github-release`. That command verifies the signed roster before
+For an immutable GitHub tag, pass the same receipt to
+`inspect-github-release`. That command verifies the signed roster before
 requesting any payload and records the result under `verification`.

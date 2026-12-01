@@ -72,7 +72,7 @@ func TestBuildReleaseManifestCommandProducesUnsignedSchema1(t *testing.T) {
 
 func TestBuildReleaseManifestWithRC0Comparison(t *testing.T) {
 	root := t.TempDir()
-	public, _, err := ed25519.GenerateKey(rand.Reader)
+	public, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,6 +120,64 @@ func TestBuildReleaseManifestWithRC0Comparison(t *testing.T) {
 		manifest.SourceCommit != commit || len(manifest.Artifacts) != 10 {
 		t.Fatal("builder did not use the comparison commit and roster", err)
 	}
+	signed := append([]byte(nil), output.Bytes()...)
+	manifestPath, signaturePath := filepath.Join(root, "manifest.json"), filepath.Join(root, "manifest.sig")
+	if err := os.WriteFile(manifestPath, signed, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(signaturePath, ed25519.Sign(private, signed), 0600); err != nil {
+		t.Fatal(err)
+	}
+	inspection := []string{"inspect-release", "--artifacts", root, "--public-key", keyPath,
+		"--manifest", manifestPath, "--signature", signaturePath, "--channel", "nightly",
+		"--model", "phantowd-ex4-research", "--revision", "qemu-armv5-only",
+		"--rc0-comparison-receipt", recordPath}
+	readInspection := func(expectedCode int, arguments ...string) releaseverify.Report {
+		t.Helper()
+		output.Reset()
+		code, err := run(arguments, &output)
+		if code != expectedCode || err != nil {
+			t.Fatal(code, err, output.String())
+		}
+		var report releaseverify.Report
+		if err := json.Unmarshal(output.Bytes(), &report); err != nil {
+			t.Fatal(err)
+		}
+		return report
+	}
+	report := readInspection(0, inspection...)
+	recordSHA256 := fmt.Sprintf("%x", sha256.Sum256([]byte(record)))
+	if !report.Valid || report.ExpectedRC0ComparisonSHA256 != recordSHA256 ||
+		report.SourceCommitStatus != "matched" || report.ArtifactChecksumsStatus != "matched" ||
+		report.InstallationAuthorized {
+		t.Fatal("receipt did not bind verified source and artifacts", report)
+	}
+	planArgs := append([]string{"plan-install"}, inspection[1:]...)
+	planArgs = append(planArgs, "--installer-version", "v0.1.0", "--verify-staging")
+	output.Reset()
+	if code, err := run(planArgs, &output); code != 3 || err != nil {
+		t.Fatal(code, err)
+	}
+	var plan releaseverify.InstallationPreview
+	if err := json.Unmarshal(output.Bytes(), &plan); err != nil || !plan.Verification.Valid ||
+		plan.Verification.ExpectedRC0ComparisonSHA256 != recordSHA256 || plan.StagingVerified == nil ||
+		!*plan.StagingVerified || plan.InstallationAuthorized || len(plan.WriteOperations) != 0 {
+		t.Fatal("receipt-bound staging preview differed", err, plan)
+	}
+
+	absent := append(append([]string(nil), inspection...), "--artifacts", filepath.Join(root, "absent"))
+	putReceipt(strings.Replace(record, commit, strings.Repeat("a", 40), 1))
+	report = readInspection(2, absent...)
+	if !report.SignatureValid || report.ArtifactsChecked || report.SourceCommitStatus != "mismatch" {
+		t.Fatal("source mismatch reached payload access", report)
+	}
+	rows := checksumRows.String()
+	putReceipt(header + strings.Repeat("f", 64) + rows[64:])
+	report = readInspection(2, absent...)
+	if !report.SignatureValid || report.ArtifactsChecked || report.ArtifactChecksumsStatus != "mismatch" {
+		t.Fatal("checksum mismatch reached payload access", report)
+	}
+	putReceipt(record)
 
 	refused := func(arguments []string, message string) {
 		t.Helper()
@@ -129,6 +187,11 @@ func TestBuildReleaseManifestWithRC0Comparison(t *testing.T) {
 			t.Fatal("expected refusal with no manifest", code, err)
 		}
 	}
+	refused(append(append([]string(nil), inspection...), "--expected-source-commit", commit),
+		"use either --rc0-comparison-receipt")
+	refused(append(append([]string(nil), inspection...), "--expected-artifact-checksums", recordPath),
+		"use either --rc0-comparison-receipt")
+	refused(append(append([]string(nil), inspection...), "--channel", "stable"), "nightly QEMU")
 	withoutLastPayload := args[:len(args)-2]
 	refused(withoutLastPayload, "payload names differ")
 	refused(append(append([]string(nil), args...), "--source-commit", strings.Repeat("a", 40)), "declared source differs")

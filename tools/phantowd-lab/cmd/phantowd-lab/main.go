@@ -331,8 +331,7 @@ func inspectGitHubRelease(args []string, output io.Writer) (int, error) {
 	publicKeyPath := flags.String("public-key", "", "trusted raw Ed25519 public key (32 bytes)")
 	var expectedKeyID string
 	bindExpectedReleaseKeyID(flags, "expected-key-id", &expectedKeyID)
-	expectedSource := expectedReleaseSourceFlag(flags)
-	expectedChecksums := expectedArtifactChecksumsFlag(flags)
+	buildFlags := bindReleaseBuildFlags(flags)
 	modelID := flags.String("model", "", "exact requested model identifier")
 	revision := flags.String("revision", "", "exact requested hardware revision")
 	channel := flags.String("channel", "", "expected channel: stable, beta, or nightly")
@@ -340,7 +339,7 @@ func inspectGitHubRelease(args []string, output io.Writer) (int, error) {
 	requireUpgrade := flags.Bool("require-upgrade", false, "refuse equal/older signed releases before payload I/O; requires --current-version")
 	installerVersion := flags.String("installer-version", "", "caller-supplied installer version for optional signed-minimum preflight")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *tag == "" || *publicKeyPath == "" || *modelID == "" || *revision == "" || *channel == "" {
-		return 1, errors.New("usage: phantowd-lab inspect-github-release --tag VERSION --public-key FILE [--expected-key-id SHA256_ID] [--expected-source-commit COMMIT] [--expected-artifact-checksums FILE] --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]")
+		return 1, errors.New("usage: phantowd-lab inspect-github-release --tag VERSION --public-key FILE [--expected-key-id SHA256_ID] [--expected-source-commit COMMIT] [--expected-artifact-checksums FILE] [--rc0-comparison-receipt FILE] --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]")
 	}
 	upgradeFrom := ""
 	if *requireUpgrade {
@@ -353,7 +352,7 @@ func inspectGitHubRelease(args []string, output io.Writer) (int, error) {
 	if err != nil {
 		return 1, err
 	}
-	checksums, err := readExpectedArtifactChecksums(*expectedChecksums)
+	prerequisites, comparisonSHA256, err := buildFlags.read(*modelID, *revision, *channel)
 	if err != nil {
 		return 1, err
 	}
@@ -363,7 +362,8 @@ func inspectGitHubRelease(args []string, output io.Writer) (int, error) {
 		APIBase: githubrelease.DefaultAPIBase, Owner: githubrelease.ProjectOwner,
 		Repository: githubrelease.ProjectRepository, Tag: *tag, PublicKey: publicKey,
 		ModelID: *modelID, Revision: *revision, Channel: *channel, InstallerVersion: *installerVersion,
-		RequireUpgradeFrom: upgradeFrom, ExpectedSourceCommit: *expectedSource, ExpectedArtifactChecksums: checksums,
+		RequireUpgradeFrom: upgradeFrom, ExpectedSourceCommit: prerequisites.ExpectedSourceCommit,
+		ExpectedArtifactChecksums: prerequisites.ExpectedArtifactChecksums,
 	})
 	if err != nil {
 		return 1, err
@@ -371,6 +371,7 @@ func inspectGitHubRelease(args []string, output io.Writer) (int, error) {
 	if *currentVersion != "" && (!*requireUpgrade || result.Verification.ArtifactsChecked) {
 		result.Verification = releaseverify.AssessUpgradeVersion(result.Verification, *currentVersion)
 	}
+	result.Verification.ExpectedRC0ComparisonSHA256 = comparisonSHA256
 	if err := writeJSON(output, result); err != nil {
 		return 1, err
 	}
@@ -396,8 +397,7 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 	publicKeyPath := flags.String("public-key", "", "trusted raw Ed25519 public key (32 bytes)")
 	var expectedKeyID string
 	bindExpectedReleaseKeyID(flags, "expected-key-id", &expectedKeyID)
-	expectedSource := expectedReleaseSourceFlag(flags)
-	expectedChecksums := expectedArtifactChecksumsFlag(flags)
+	buildFlags := bindReleaseBuildFlags(flags)
 	artifactDir := flags.String("artifacts", "", "directory containing the named release payloads")
 	modelID := flags.String("model", "", "exact requested model identifier")
 	revision := flags.String("revision", "", "exact requested hardware revision")
@@ -415,9 +415,9 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 	installerVersion := flags.String("installer-version", "", "caller-supplied installer version for optional signed-minimum preflight")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *manifestPath == "" || *signaturePath == "" || *publicKeyPath == "" || *artifactDir == "" || *modelID == "" || *revision == "" || *channel == "" {
 		if planMode {
-			return 1, errors.New("usage: phantowd-lab plan-install --manifest FILE --signature FILE --public-key FILE [--expected-key-id SHA256_ID] [--expected-source-commit COMMIT] [--expected-artifact-checksums FILE] --artifacts DIR --model ID --revision ID --channel stable|beta|nightly --installer-version VERSION [--current-version VERSION] [--verify-staging] [--fallback-bundle DIR --expected-fallback-manifest SHA256 [--fallback-public-key FILE --expected-fallback-key-id SHA256_ID]]")
+			return 1, errors.New("usage: phantowd-lab plan-install --manifest FILE --signature FILE --public-key FILE [--expected-key-id SHA256_ID] [--expected-source-commit COMMIT] [--expected-artifact-checksums FILE] [--rc0-comparison-receipt FILE] --artifacts DIR --model ID --revision ID --channel stable|beta|nightly --installer-version VERSION [--current-version VERSION] [--verify-staging] [--fallback-bundle DIR --expected-fallback-manifest SHA256 [--fallback-public-key FILE --expected-fallback-key-id SHA256_ID]]")
 		}
-		return 1, errors.New("usage: phantowd-lab inspect-release --manifest FILE --signature FILE --public-key FILE [--expected-key-id SHA256_ID] [--expected-source-commit COMMIT] [--expected-artifact-checksums FILE] --artifacts DIR --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]")
+		return 1, errors.New("usage: phantowd-lab inspect-release --manifest FILE --signature FILE --public-key FILE [--expected-key-id SHA256_ID] [--expected-source-commit COMMIT] [--expected-artifact-checksums FILE] [--rc0-comparison-receipt FILE] --artifacts DIR --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]")
 	}
 	if *requireUpgrade {
 		if _, err := releaseverify.CompareVersions(*currentVersion, *currentVersion); err != nil {
@@ -441,6 +441,11 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 	if err != nil {
 		return 1, err
 	}
+	prerequisites, comparisonSHA256, err := buildFlags.read(*modelID, *revision, *channel)
+	if err != nil {
+		return 1, err
+	}
+	prerequisites.InstallerVersion = *installerVersion
 	var fallbackKey ed25519.PublicKey
 	if fallback.keyPath != "" {
 		fallbackKey, err = readTrustedReleaseKey(fallback.keyPath, fallback.keyID, "expected-fallback-key-id")
@@ -461,13 +466,6 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 	if signatureSize != 64 {
 		return 1, errors.New("detached Ed25519 signature must be exactly 64 bytes")
 	}
-	checksums, err := readExpectedArtifactChecksums(*expectedChecksums)
-	if err != nil {
-		return 1, err
-	}
-	prerequisites := releaseverify.InspectionPrerequisites{
-		ExpectedSourceCommit: *expectedSource, ExpectedArtifactChecksums: checksums, InstallerVersion: *installerVersion,
-	}
 	if planMode {
 		prerequisites.UpgradeFrom = *currentVersion
 		plan, err := fallback.preview(manifest, signature, publicKey, fallbackKey, *artifactDir, *modelID, *revision, *channel,
@@ -475,6 +473,7 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 		if err != nil {
 			return 1, err
 		}
+		plan.Verification.ExpectedRC0ComparisonSHA256 = comparisonSHA256
 		if err := writeJSON(output, plan); err != nil {
 			return 1, err
 		}
@@ -494,6 +493,7 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 	if *currentVersion != "" && (!*requireUpgrade || report.ArtifactsChecked) {
 		report = releaseverify.AssessUpgradeVersion(report, *currentVersion)
 	}
+	report.ExpectedRC0ComparisonSHA256 = comparisonSHA256
 	if err := writeJSON(output, report); err != nil {
 		return 1, err
 	}

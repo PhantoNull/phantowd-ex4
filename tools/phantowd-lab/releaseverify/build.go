@@ -42,10 +42,9 @@ func BuildUnsignedManifest(spec BuildSpec, payloads []PayloadSpec, directory str
 	}
 	comparison := spec.RC0Comparison
 	if comparison != nil {
-		if comparison.checksums == nil || spec.Channel != "nightly" ||
-			spec.ModelID != "phantowd-ex4-research" ||
-			!slices.Equal(spec.HardwareRevisions, []string{"qemu-armv5-only"}) {
-			return nil, errors.New("RC0 comparison applies to the nightly QEMU research target")
+		if comparison.checksums == nil || len(spec.HardwareRevisions) != 1 ||
+			!rc0ResearchTarget(spec.ModelID, spec.HardwareRevisions[0], spec.Channel) {
+			return nil, errRC0ResearchTarget
 		}
 		if spec.SourceCommit != "" && spec.SourceCommit != comparison.commit {
 			return nil, errors.New("declared source differs from the RC0 comparison receipt")

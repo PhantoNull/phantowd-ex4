@@ -40,30 +40,17 @@ func buildReleaseManifest(args []string, output io.Writer) (int, error) {
 	flags.Var(&artifacts, "artifact", "explicit NAME:ROLE payload; repeat up to 16 times")
 	publicPath := flags.String("public-key", "", "raw 32-byte public key; no private key is accepted")
 	directory := flags.String("artifacts", "", "existing directory containing regular payload files")
-	var comparisonPath string
-	flags.Func("rc0-comparison-receipt", "trusted full RC0 comparison receipt", func(path string) error {
-		if comparisonPath != "" || path == "" {
-			return errors.New("--rc0-comparison-receipt requires one file")
-		}
-		comparisonPath = path
-		return nil
-	})
+	comparisonPath := rc0ComparisonReceiptFlag(flags)
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *publicPath == "" || *directory == "" ||
 		len(revisions) == 0 || len(artifacts) == 0 {
 		return 1, errors.New("usage: phantowd-lab build-release-manifest --artifacts DIR --public-key FILE --release-version VERSION --channel stable|beta|nightly --model ID --revision ID [--source-commit SHA] [--rc0-comparison-receipt FILE] --buildroot-version VERSION --kernel-version VERSION --minimum-installer VERSION --artifact NAME:ROLE [--revision ID ...] [--artifact NAME:ROLE ...]")
 	}
 	spec.HardwareRevisions = revisions
-	if comparisonPath != "" {
-		file, _, err := openRegular(comparisonPath)
-		if err != nil {
-			return 1, err
-		}
-		defer file.Close()
-		spec.RC0Comparison, err = releaseverify.ReadRC0ComparisonReceipt(file)
-		if err != nil {
-			return 1, err
-		}
+	comparison, err := readRC0ComparisonReceipt(*comparisonPath)
+	if err != nil {
+		return 1, err
 	}
+	spec.RC0Comparison = comparison
 	payloads := make([]releaseverify.PayloadSpec, len(artifacts))
 	for i, value := range artifacts {
 		name, role, ok := strings.Cut(value, ":")

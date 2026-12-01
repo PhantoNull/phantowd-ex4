@@ -48,3 +48,56 @@ func readExpectedArtifactChecksums(path string) (*releaseverify.ArtifactChecksum
 	defer file.Close()
 	return releaseverify.ReadArtifactChecksums(file)
 }
+
+func rc0ComparisonReceiptFlag(flags *flag.FlagSet) *string {
+	path := new(string)
+	flags.Func("rc0-comparison-receipt", "trusted full RC0 comparison receipt", func(value string) error {
+		if *path != "" || value == "" {
+			return errors.New("--rc0-comparison-receipt requires one file")
+		}
+		*path = value
+		return nil
+	})
+	return path
+}
+
+func readRC0ComparisonReceipt(path string) (*releaseverify.RC0ComparisonReceipt, error) {
+	if path == "" {
+		return nil, nil
+	}
+	file, _, err := openRegular(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	return releaseverify.ReadRC0ComparisonReceipt(file)
+}
+
+type releaseBuildFlags struct {
+	source, checksums, comparison *string
+}
+
+func bindReleaseBuildFlags(flags *flag.FlagSet) releaseBuildFlags {
+	return releaseBuildFlags{
+		source: expectedReleaseSourceFlag(flags), checksums: expectedArtifactChecksumsFlag(flags),
+		comparison: rc0ComparisonReceiptFlag(flags),
+	}
+}
+
+func (flags releaseBuildFlags) read(model, revision, channel string) (releaseverify.InspectionPrerequisites, string, error) {
+	if *flags.comparison == "" {
+		checksums, err := readExpectedArtifactChecksums(*flags.checksums)
+		return releaseverify.InspectionPrerequisites{
+			ExpectedSourceCommit: *flags.source, ExpectedArtifactChecksums: checksums,
+		}, "", err
+	}
+	if *flags.source != "" || *flags.checksums != "" {
+		return releaseverify.InspectionPrerequisites{}, "", errors.New("use either --rc0-comparison-receipt or separate source and checksum expectations")
+	}
+	receipt, err := readRC0ComparisonReceipt(*flags.comparison)
+	if err != nil {
+		return releaseverify.InspectionPrerequisites{}, "", err
+	}
+	prerequisites, err := receipt.InspectionPrerequisites(model, revision, channel)
+	return prerequisites, receipt.SHA256(), err
+}

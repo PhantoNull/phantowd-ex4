@@ -15,7 +15,26 @@ import (
 type RC0ComparisonReceipt struct {
 	commit    string
 	checksums *ArtifactChecksums
+	sha256    string
 }
+
+func rc0ResearchTarget(modelID, revision, channel string) bool {
+	return modelID == "phantowd-ex4-research" && revision == "qemu-armv5-only" && channel == "nightly"
+}
+
+var errRC0ResearchTarget = errors.New("RC0 comparison applies to the nightly QEMU research target")
+
+// InspectionPrerequisites supplies both expected build inputs from one
+// retained comparison. Callers must establish trust in the receipt separately.
+func (r *RC0ComparisonReceipt) InspectionPrerequisites(modelID, revision, channel string) (InspectionPrerequisites, error) {
+	if r == nil || r.checksums == nil || !rc0ResearchTarget(modelID, revision, channel) {
+		return InspectionPrerequisites{}, errRC0ResearchTarget
+	}
+	return InspectionPrerequisites{ExpectedSourceCommit: r.commit, ExpectedArtifactChecksums: r.checksums}, nil
+}
+
+// SHA256 returns the digest of the complete retained comparison receipt bytes.
+func (r *RC0ComparisonReceipt) SHA256() string { return r.sha256 }
 
 func ReadRC0ComparisonReceipt(reader io.Reader) (*RC0ComparisonReceipt, error) {
 	const maxReceiptBytes = 8192
@@ -61,7 +80,7 @@ func ReadRC0ComparisonReceipt(reader io.Reader) (*RC0ComparisonReceipt, error) {
 			return nil, errors.New("unexpected RC0 comparison payload roster")
 		}
 	}
-	return &RC0ComparisonReceipt{commit: commit, checksums: checksums}, nil
+	return &RC0ComparisonReceipt{commit: commit, checksums: checksums, sha256: digest(data)}, nil
 }
 
 func canonicalReceiptNumber(field, prefix string) bool {

@@ -216,6 +216,15 @@ and the result never authorizes installation. A same-version release or
 downgrade is reported as not monotonic but does not change the release-integrity
 exit status.
 
+For the nightly QEMU research target, `inspect-release`, `plan-install` and
+`inspect-github-release` can take `--rc0-comparison-receipt FILE` as the single
+independent build expectation. The trusted receipt supplies both the source
+commit and the exact checksum roster. Use it alone or supply the source and
+checksum expectations as separate flags. A signed commit or roster mismatch
+precedes payload access. Reports include `expected_rc0_comparison_sha256` for
+the complete receipt alongside the individual match results.
+[Recheck a retained RC0 build](../../support/REPRODUCIBILITY.md#recheck-a-retained-rc0-build)
+
 Add `--require-upgrade` to require a strictly newer signed release **before**
 payload reads/downloads or temporary payload staging. This opt-in mode requires
 a valid `--current-version`; missing/malformed syntax returns exit `1` before
