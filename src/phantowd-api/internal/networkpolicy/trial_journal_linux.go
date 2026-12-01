@@ -13,7 +13,7 @@ import (
 type TrialJournal struct{ store *revisionstore.Store[Trial] }
 
 // OpenTrialJournal requires a private directory dedicated to a single trial.
-// A partial stage or a retained publication intent requires owner review.
+// Any entry alongside the current record requires owner review.
 func OpenTrialJournal(directory *os.File) (*TrialJournal, error) {
 	store, err := revisionstore.OpenDirectoryWithCodec(directory, revisionstore.Codec[Trial]{
 		CurrentName:        "network-trial.json",
@@ -25,6 +25,7 @@ func OpenTrialJournal(directory *os.File) (*TrialJournal, error) {
 		Revision:           Trial.Revision,
 		ValidateTransition: validateTrialTransition,
 		RefusePending:      true,
+		RefuseExtraEntries: true,
 	})
 	if err != nil {
 		return nil, err

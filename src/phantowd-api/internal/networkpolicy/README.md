@@ -127,8 +127,11 @@ journal.
 
 The recorded MAC remains part of each transition. On startup the privileged
 supervisor resolves the trusted MAC to a unique current ifindex and reads the
-confined journal. It replays a confirmed alias on the original port only
-after observing the original IPv4 prefix and checking for local conflicts.
+confined journal. An unfamiliar entry in that dedicated directory requires
+review and preserves both the current record and the additional evidence.
+The existing management listener can still start. The supervisor replays a
+confirmed alias on the original port only after observing the original IPv4
+prefix and checking for local conflicts.
 The startup path can restore an absent alias or reconcile an existing
 matching address after an interrupted promotion. A journal from another
 boot with an unconfirmed candidate records the previous selection. Older

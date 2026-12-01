@@ -4,6 +4,7 @@
 package networkpolicy
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
@@ -84,7 +85,38 @@ func TestNetworkTrialJournalRetainsTheLastConfirmedPolicy(t *testing.T) {
 	if err := reopened.Advance(applied.Revision(), confirmed); err != nil {
 		t.Fatal(err)
 	}
+	current := filepath.Join(path, "network-trial.json")
+	confirmedBytes, err := os.ReadFile(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unknown := filepath.Join(path, "retained-review")
+	evidence := []byte("unrecognized publication evidence")
+	if err := os.WriteFile(unknown, evidence, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if record, err := reopened.Load(); !errors.Is(err, revisionstore.ErrReview) || record.Revision() != 0 {
+		t.Errorf("live journal accepted an unfamiliar entry: revision=%d err=%v", record.Revision(), err)
+	}
+	if err := reopened.RecoverIPv4Alias(t.Context(), IPv4TrialPort{}); !errors.Is(err, revisionstore.ErrReview) {
+		t.Errorf("startup recovery entered IPv4 replay with unfamiliar evidence: %v", err)
+	}
 	if err := reopened.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if journal, err := OpenTrialJournal(directory); !errors.Is(err, revisionstore.ErrReview) || journal != nil {
+		if journal != nil {
+			_ = journal.Close()
+		}
+		t.Errorf("restart accepted an unfamiliar entry: %v", err)
+	}
+	for name, want := range map[string][]byte{current: confirmedBytes, unknown: evidence} {
+		got, err := os.ReadFile(name)
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("journal review changed %s: %v", filepath.Base(name), err)
+		}
+	}
+	if err := os.Remove(unknown); err != nil {
 		t.Fatal(err)
 	}
 	marker := filepath.Join(path, "network-trial.intent")
