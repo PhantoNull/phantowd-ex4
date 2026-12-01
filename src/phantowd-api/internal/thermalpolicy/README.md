@@ -34,6 +34,21 @@ decision and its issue flags for its lifetime, even if later readings recover.
 A regressed elapsed time holds startup or requests shutdown in operation.
 An ordinary cooling warning can clear when current observations recover.
 
+On Linux, `StartRestartGuard` commits an armed record for the running kernel
+boot in a dedicated directory before admission. The startup owner supplies
+the independently provisioned directory and keeps it for that boot. After an
+interrupted process, `RecoverRestartDecision` requires shutdown even when the
+owner died before it could record the cause. A complete fault record retains
+the first decision's issue flags. Incomplete publication, invalid records,
+missing evidence and a different boot all require shutdown and review.
+
+Dispatch protection from the assessment result before calling
+`RecordShutdown`. The write retains the reason for review and has no automatic
+retry. The armed record covers interruption before this write. A restart
+cannot initialize a second guard over existing evidence. The startup owner
+still has to qualify directory placement, the trusted clock and provider,
+actual actuator deadlines, and fresh startup on a later boot.
+
 A provider must collect each reading from the admitted source using a
 monotonic clock for the current boot. Unknown device identity, conflicting
 observations, uncertain cache age or an unqualified conversion make that
@@ -43,8 +58,7 @@ shutdown when evidence is missing or collected too far apart.
 
 The package works on in-memory data. The EX4 measurements and RPM limits,
 startup-safe fan behavior, controller failure handling, actuator deadlines,
-shutdown, preservation of a pending shutdown across process restart and watchdog
-recovery require separate evidence before this policy can participate in an
-appliance's thermal supervision. The
+shutdown and watchdog recovery require separate evidence before this policy
+can participate in an appliance's thermal supervision. The
 [board research record](../../../../board/wd/ex4/README.md) documents the
 current observation boundary.

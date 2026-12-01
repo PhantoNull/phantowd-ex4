@@ -82,6 +82,7 @@ const (
 	ControllerFault
 	FanTooSlow
 	ObservationsSeparated
+	SupervisionInterrupted
 )
 
 type Decision struct {

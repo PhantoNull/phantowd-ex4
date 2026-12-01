@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
+
+package thermalpolicy
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/bootidentity"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/revisionstore"
+)
+
+const restartFixtureEnv = "PHANTOWD_THERMAL_RESTART_FIXTURE"
+const restartRecordEnv = "PHANTOWD_THERMAL_RESTART_RECORD"
+
+func testRestartPath(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "guard")
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func openTestRestartDirectory(t *testing.T, path string) *os.File {
+	t.Helper()
+	directory, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = directory.Close() })
+	return directory
+}
+
+func startTestRestartGuard(t *testing.T, directory *os.File, profile Profile) *RestartGuard {
+	t.Helper()
+	guard, err := StartRestartGuard(directory, profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = guard.Close() })
+	return guard
+}
+
+// TestThermalRestartWriter is executed in a separate process by the SIGKILL
+// rehearsal. The lock and the guard stay live until the process is killed.
+func TestThermalRestartWriter(t *testing.T) {
+	path := os.Getenv(restartFixtureEnv)
+	if path == "" {
+		return
+	}
+	directory := openTestRestartDirectory(t, path)
+	profile, ready := fixture()
+	guard := startTestRestartGuard(t, directory, profile)
+	if err := guard.RecordShutdown(); !errors.Is(err, ErrShutdownNotRequired) {
+		t.Fatalf("recorded a shutdown without a decision: %v", err)
+	}
+	if got := guard.Admit(current, ready); got.Action != Ready {
+		t.Fatalf("complete startup evidence did not admit: %+v", got)
+	}
+	ready.Temperatures[SoC] = Reading[int32]{Window: windowAt(current), Value: profile.Temperatures[SoC].ShutdownMilliC}
+	if got, want := guard.Observe(current, ready), (Decision{ShutdownRequired, CriticalTemperature}); got != want {
+		t.Fatalf("critical reading got %+v, want %+v", got, want)
+	}
+	if os.Getenv(restartRecordEnv) == "yes" {
+		if err := guard.RecordShutdown(); err != nil {
+			t.Fatal(err)
+		}
+		if err := guard.RecordShutdown(); err != nil {
+			t.Fatalf("repeated record returned a different result: %v", err)
+		}
+	}
+	if _, err := os.Stdout.Write([]byte{'R'}); err != nil {
+		t.Fatal(err)
+	}
+	var token [1]byte
+	_, err := io.ReadFull(os.Stdin, token[:])
+	t.Fatalf("the SIGKILL gate unexpectedly returned: %v", err)
+}
+
+func TestThermalRestartAfterOwnerSIGKILL(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		record string
+		issue  Issue
+	}{
+		{"before fault publication", "no", SupervisionInterrupted},
+		{"after fault publication", "yes", CriticalTemperature},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			path := testRestartPath(t)
+			directory := openTestRestartDirectory(t, path)
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestThermalRestartWriter$")
+			cmd.Env = append(os.Environ(), restartFixtureEnv+"="+path, restartRecordEnv+"="+test.record)
+			out, err := cmd.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			in, err := cmd.StdinPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer in.Close()
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if cmd.ProcessState == nil {
+					_ = cmd.Process.Kill()
+					_ = cmd.Wait()
+				}
+			}()
+			var token [1]byte
+			if _, err := io.ReadFull(out, token[:]); err != nil || token[0] != 'R' {
+				t.Fatalf("writer did not reach its interruption gate: %v", err)
+			}
+			if _, err := RecoverRestartDecision(directory); !errors.Is(err, revisionstore.ErrBusy) {
+				t.Fatalf("recovery read while the owner was live: %v", err)
+			}
+			if err := cmd.Process.Kill(); err != nil {
+				t.Fatal(err)
+			}
+			var exit *exec.ExitError
+			if err := cmd.Wait(); !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+				t.Fatalf("writer was not killed: %v", err)
+			}
+			got, err := RecoverRestartDecision(directory)
+			if want := (Decision{ShutdownRequired, test.issue}); err != nil || got != want {
+				t.Fatalf("restart got %+v, %v, want %+v", got, err, want)
+			}
+			profile, _ := fixture()
+			if replacement, err := StartRestartGuard(directory, profile); !errors.Is(err, revisionstore.ErrConflict) || replacement != nil {
+				t.Fatalf("an existing record allowed a new guard: %v", err)
+			}
+			after, err := RecoverRestartDecision(directory)
+			if err != nil || after != got {
+				t.Fatalf("restart changed the retained decision: %+v, %v", after, err)
+			}
+		})
+	}
+}
+
+func TestThermalRestartRetainsReviewAfterPublicationFailure(t *testing.T) {
+	path := testRestartPath(t)
+	directory := openTestRestartDirectory(t, path)
+	profile, sample := fixture()
+	guard := startTestRestartGuard(t, directory, profile)
+	sample.Controller.Value = false
+	want := Decision{ShutdownRequired, ControllerFault}
+	requireDecision(t, guard.Observe(current, sample), want)
+	stage := filepath.Join(path, restartPendingName)
+	if err := os.WriteFile(stage, []byte("partial"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := guard.RecordShutdown(); !errors.Is(err, revisionstore.ErrReview) {
+		t.Fatalf("publication with pending evidence: %v", err)
+	}
+	requireDecision(t, guard.Admit(current, Snapshot{}), want)
+	if bytes, err := os.ReadFile(stage); err != nil || string(bytes) != "partial" {
+		t.Fatalf("pending evidence changed: %v", err)
+	}
+	if err := os.Remove(stage); err != nil {
+		t.Fatal(err)
+	}
+	if err := guard.RecordShutdown(); !errors.Is(err, revisionstore.ErrReview) {
+		t.Fatalf("failed publication was retried after removing its obstruction: %v", err)
+	}
+	if err := guard.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := RecoverRestartDecision(directory)
+	if err != nil || got != (Decision{ShutdownRequired, SupervisionInterrupted}) {
+		t.Fatalf("unsaved evidence did not retain shutdown: %+v, %v", got, err)
+	}
+}
+
+func TestThermalRestartRejectsDifferentBootAndInvalidRecord(t *testing.T) {
+	boot, err := bootidentity.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherBoot := "12345678-1234-1234-1234-123456789abc"
+	if boot == otherBoot {
+		otherBoot = "23456789-2345-2345-2345-23456789abcd"
+	}
+	for _, test := range []struct {
+		name string
+		json string
+		want error
+	}{
+		{"empty", "", revisionstore.ErrNotInitialized},
+		{"different boot", fmt.Sprintf(`{"revision":2,"boot_id":%q,"shutdown_issues":32}`, otherBoot), ErrRestartBootMismatch},
+		{"missing issue flags", fmt.Sprintf(`{"revision":1,"boot_id":%q}`, boot), revisionstore.ErrInvalid},
+		{"unknown flags", fmt.Sprintf(`{"revision":2,"boot_id":%q,"shutdown_issues":4096}`, boot), revisionstore.ErrInvalid},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			path := testRestartPath(t)
+			directory := openTestRestartDirectory(t, path)
+			if test.json != "" {
+				if err := os.WriteFile(filepath.Join(path, restartCurrentName), []byte(test.json), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := RecoverRestartDecision(directory)
+			if !errors.Is(err, test.want) || got != (Decision{ShutdownRequired, SupervisionInterrupted}) {
+				t.Fatalf("got %+v, %v, want conservative shutdown and %v", got, err, test.want)
+			}
+		})
+	}
+}

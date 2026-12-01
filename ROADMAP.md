@@ -2892,8 +2892,11 @@ stop conditions and suitable equipment/media; not ordinary software work.
   admission, and preserves the first shutdown decision for its lifetime.
   A regressed observation time holds startup or requests shutdown in operation.
   A recovered reading can clear a warning while a retained shutdown still takes
-  priority. Startup, actuation and recovery across a supervisor process restart
-  still require a trusted provider and dedicated-board qualification.
+  priority. The Linux restart guard records that supervision is armed before
+  admitting work. A same-boot restart requires shutdown even if the previous
+  process died before recording the cause. The first fault flags can be saved
+  after dispatching protection. Startup integration, the trusted provider,
+  confirmed actuation and dedicated-board qualification remain open.
   RC0 management distinguishes another board from missing, invalid or
   ambiguous SoC temperature evidence. Only a fresh readable EX4 kernel
   observation supplies a numeric value. Versatile PB is checked over
