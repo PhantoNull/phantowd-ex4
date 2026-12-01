@@ -4035,8 +4035,9 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   QEMU boot, Samba reboot and concurrent SMB/NFS/iSCSI results.
   The [read-only root filesystem experiment](board/wd/ex4/INSTALLATION-DESIGN.md#read-only-root-filesystem-candidates)
   measures three repeatable SquashFS variants on the verified RC0 file tree.
-  Boot and resource measurements with each decoder, physical capacity and
-  the production filesystem remain open.
+  Each reaches the normal ARMv5 QEMU login and passes the isolated Samba
+  reboot with separate state and the two-guest SMB/NFS/iSCSI workload. The
+  production filesystem and physical resource budgets remain open.
 - **M11.2 — Mixed-load campaign.** Declare client count, protocols, dataset, duration,
   disk/network setup and pass criteria. Measure sustained SMB/NFS/iSCSI I/O with
   management/health activity, thermal safety, error handling and post-run data
