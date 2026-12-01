@@ -2841,6 +2841,9 @@ stop conditions and suitable equipment/media; not ordinary software work.
   ambiguous SoC temperature evidence. Only a fresh readable EX4 kernel
   observation supplies a numeric value. Versatile PB is checked over
   authenticated HTTPS and EX4-specific cases use synthetic sysfs inputs.
+  The collector retains each inspected thermal zone descriptor and rechecks
+  the registered directories and list before publishing. A zone removed,
+  replaced or added during collection makes the reading unavailable.
   The dashboard and sanitized support report now share validation of the
   sensor state and millidegree value. A failed system refresh clears the temperature from both.
   Stage B3 carries a signed arithmetic fix for the pinned Kirkwood kernel

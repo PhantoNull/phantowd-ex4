@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -34,9 +35,20 @@ type socTemperatureObservation struct {
 	milliC *int32
 }
 
+type thermalSource interface {
+	fs.FS
+	pinZone(path string) (thermalZone, error)
+}
+
+type thermalZone interface {
+	fs.FS
+	io.Closer
+	stillRegistered() bool
+}
+
 // This reading follows the kernel's millidegree ABI. Thermal policy and
 // calibration require independent hardware evidence.
-func observeEX4SoCTemperature(sys fs.FS) socTemperatureObservation {
+func observeEX4SoCTemperature(sys thermalSource) socTemperatureObservation {
 	unavailable := socTemperatureObservation{status: socTempUnavailable}
 	compatible, err := readThermalAttribute(sys, ex4DeviceTree)
 	if err != nil || len(compatible) < 2 || compatible[0] == 0 || !bytes.HasSuffix(compatible, []byte{0}) ||
@@ -49,48 +61,71 @@ func observeEX4SoCTemperature(sys fs.FS) socTemperatureObservation {
 	if !bytes.HasPrefix(compatible, []byte("wd,my-cloud-ex4\x00marvell,kirkwood-88f6282\x00")) {
 		return unavailable
 	}
-	directory, err := sys.Open(ex4ThermalDirectory)
+	names, err := thermalZoneNames(sys)
 	if err != nil {
 		return unavailable
 	}
-	defer directory.Close()
-	reader, ok := directory.(fs.ReadDirFile)
-	if !ok {
-		return unavailable
-	}
-	entries, err := reader.ReadDir(maxThermalZoneEntries + 1)
-	if err != nil && !errors.Is(err, io.EOF) || len(entries) > maxThermalZoneEntries {
-		return unavailable
-	}
-	reading := unavailable
-	found := false
-	for _, entry := range entries {
-		if !entry.IsDir() || !validThermalZoneName(entry.Name()) {
-			continue
-		}
-		path := ex4ThermalDirectory + "/" + entry.Name()
-		matches, sample, err := readEX4ThermalZone(sys, path)
+	zones := make([]thermalZone, 0, len(names))
+	for _, name := range names {
+		zone, err := sys.pinZone(ex4ThermalDirectory + "/" + name)
 		if err != nil {
 			return unavailable
 		}
-		if matches {
-			if found {
-				return socTemperatureObservation{status: socTempAmbiguous}
-			}
-			found, reading = true, sample
+		defer zone.Close()
+		zones = append(zones, zone)
+	}
+	reading := unavailable
+	matches := 0
+	for _, zone := range zones {
+		selected, sample, err := readEX4ThermalZone(zone)
+		if err != nil {
+			return unavailable
 		}
+		if selected {
+			matches++
+			reading = sample
+		}
+	}
+	for _, zone := range zones {
+		if !zone.stillRegistered() {
+			return unavailable
+		}
+	}
+	current, err := thermalZoneNames(sys)
+	if err != nil || !slices.Equal(names, current) {
+		return unavailable
+	}
+	if matches > 1 {
+		return socTemperatureObservation{status: socTempAmbiguous}
 	}
 	return reading
 }
 
-func readEX4ThermalZone(sys fs.FS, path string) (bool, socTemperatureObservation, error) {
-	zone, err := fs.Sub(sys, path)
+func thermalZoneNames(sys fs.FS) ([]string, error) {
+	directory, err := sys.Open(ex4ThermalDirectory)
 	if err != nil {
-		return false, socTemperatureObservation{}, err
+		return nil, err
 	}
-	if resource, ok := zone.(io.Closer); ok {
-		defer resource.Close()
+	defer directory.Close()
+	reader, ok := directory.(fs.ReadDirFile)
+	if !ok {
+		return nil, errors.New("unavailable thermal directory")
 	}
+	entries, err := reader.ReadDir(maxThermalZoneEntries + 1)
+	if err != nil && !errors.Is(err, io.EOF) || len(entries) > maxThermalZoneEntries {
+		return nil, errors.New("incomplete thermal zone list")
+	}
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() && validThermalZoneName(entry.Name()) {
+			names = append(names, entry.Name())
+		}
+	}
+	slices.Sort(names)
+	return names, nil
+}
+
+func readEX4ThermalZone(zone fs.FS) (bool, socTemperatureObservation, error) {
 	kind, err := readThermalAttribute(zone, "type")
 	if err != nil {
 		return false, socTemperatureObservation{}, err

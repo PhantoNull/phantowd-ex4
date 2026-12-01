@@ -12,6 +12,18 @@ import (
 	"testing/fstest"
 )
 
+type thermalFixtureFS struct{ fstest.MapFS }
+
+func (sys thermalFixtureFS) pinZone(name string) (thermalZone, error) {
+	zone, err := fs.Sub(sys.MapFS, name)
+	return thermalFixtureZone{zone}, err
+}
+
+type thermalFixtureZone struct{ fs.FS }
+
+func (thermalFixtureZone) Close() error          { return nil }
+func (thermalFixtureZone) stillRegistered() bool { return true }
+
 func TestEX4SoCTemperature(t *testing.T) {
 	const primary = ex4ThermalDirectory + "/thermal_zone1"
 	const other = ex4ThermalDirectory + "/thermal_zone11"
@@ -55,7 +67,7 @@ func TestEX4SoCTemperature(t *testing.T) {
 				primary + "/temp": {Data: []byte("47500\n")},
 			}
 			tc.change(sys)
-			reading := observeEX4SoCTemperature(sys)
+			reading := observeEX4SoCTemperature(thermalFixtureFS{sys})
 			if reading.status != tc.status {
 				t.Fatalf("observed %q, want %q", reading.status, tc.status)
 			}

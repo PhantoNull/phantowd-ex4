@@ -12,6 +12,12 @@ import (
 
 type thermalSysFS struct{ root int }
 
+type pinnedThermalZone struct {
+	thermalSysFS
+	parent thermalSysFS
+	path   string
+}
+
 func (sys thermalSysFS) Open(name string) (fs.File, error) {
 	fd, err := sys.open(name, unix.O_RDONLY|unix.O_NONBLOCK)
 	if err != nil {
@@ -20,14 +26,24 @@ func (sys thermalSysFS) Open(name string) (fs.File, error) {
 	return os.NewFile(uintptr(fd), name), nil
 }
 
-// Pin each zone while reading both attributes so a reused zone number cannot
-// supply a temperature from a different device.
-func (sys thermalSysFS) Sub(name string) (fs.FS, error) {
+func (sys thermalSysFS) pinZone(name string) (thermalZone, error) {
 	fd, err := sys.open(name, unix.O_PATH|unix.O_DIRECTORY)
 	if err != nil {
 		return nil, err
 	}
-	return thermalSysFS{root: fd}, nil
+	return pinnedThermalZone{thermalSysFS: thermalSysFS{root: fd}, parent: sys, path: name}, nil
+}
+
+// Keep the original open until its registered path has been rechecked.
+func (zone pinnedThermalZone) stillRegistered() bool {
+	current, err := zone.parent.open(zone.path, unix.O_PATH|unix.O_DIRECTORY)
+	if err != nil {
+		return false
+	}
+	defer unix.Close(current)
+	var originalStat, currentStat unix.Stat_t
+	return unix.Fstat(zone.root, &originalStat) == nil && unix.Fstat(current, &currentStat) == nil &&
+		originalStat.Dev == currentStat.Dev && originalStat.Ino == currentStat.Ino
 }
 
 func (sys thermalSysFS) Close() error { return unix.Close(sys.root) }
