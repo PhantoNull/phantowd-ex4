@@ -399,7 +399,7 @@ if __name__ == "__main__":
                 sys.exit("Invalid RC0 network fixture")
             archive_rollback = os.environ.get("PHANTOWD_RC0_SMB_ARCHIVE_ROLLBACK", "0")
             if archive_rollback not in ("0", "1") or (archive_rollback == "1" and protocol not in (
-                "smb-upgrade-seed", "smb-upgrade-reopen", "smb-upgrade-rollback",
+                "smb-upgrade-seed", "smb-upgrade-reopen", "smb-upgrade-rollback", SMB_INTERRUPTION,
             )):
                 sys.exit("Invalid RC0 archive rollback phase")
             run(executable, Path(images), rootfs, state_disk, data_disk, logs, protocol,

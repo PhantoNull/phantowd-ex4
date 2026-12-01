@@ -4005,10 +4005,11 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   same ext4 journal. Each guest checks the source root witness for its role.
   The separate Samba interruption rehearsal syncs disposable guest filesystems,
   terminates the running ARMv5 guest with its SMB session open, then selects the
-  older package and checks the account and share data on the same disks. The
-  clean rollback rehearsal also reads two distinct writes after returning to
-  the earlier archived RC0 root and authenticates a third write with the
-  retained account. Both archived roots use Samba 4.25.1.
+  older package and checks the account and share data on the same disks. With
+  two distinct verified RC0 roots using Samba 4.25.1, the clean rollback and
+  abrupt-stop rehearsals both recovered the same account and two distinct
+  writes and verified a third authenticated write. The abrupt stop replayed
+  both ext4 journals on the fallback boot.
   [Samba rehearsal](support/DEPENDENCY-REVIEW.md#rehearse-preserved-samba-state-in-armv5-qemu)
 - **M10.6 — User instructions.** Exact compatibility, backup, installation,
   verification, upgrade, rollback and unbrick steps; explicit unsupported cases.

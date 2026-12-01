@@ -15,8 +15,8 @@ log_prefix=$3
 mode=${4:-all}
 archive_rollback=${PHANTOWD_RC0_SMB_ARCHIVE_ROLLBACK:-0}
 case "$archive_rollback:$mode" in
-    0:*|1:smb-rollback) ;;
-    *) echo 'Archive rollback requires smb-rollback mode' >&2; exit 2 ;;
+    0:*|1:smb-rollback|1:smb-interruption) ;;
+    *) echo 'Archive rollback requires smb-rollback or smb-interruption mode' >&2; exit 2 ;;
 esac
 initiator=${PHANTOWD_RC0_ISCSI_CLIENT:-}
 if [ "$mode" = iscsi ] || [ "$mode" = iscsi-loss ] || [ "$mode" = iscsi-storage-loss ] || [ "$mode" = mixed ] || [ -n "$initiator" ]; then

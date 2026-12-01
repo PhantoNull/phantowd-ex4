@@ -153,15 +153,21 @@ existing account database and a normal unmount in each phase.
 [Candidate archive](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46661510267) ·
 [Fallback archive](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46648892766)
 
-Use `smb-interruption` for the same sequence with an abrupt stop during the
-newer boot. The authenticated client reads the old and new files while its
-SMB session remains open. The server checks management readiness and syncs
-the disposable ext4 state and data filesystems. The QEMU controller
-requires evidence from both guests and terminates them before service
-drain or unmount. The older image then reopens the same disks and verifies
-both files, their numeric ownership and a fresh authenticated write.
-The fixture selects the fallback image itself. It exercises one known
-synced boundary with host-backed storage.
+Use `smb-interruption` in either rehearsal for an abrupt stop during the
+candidate boot. Keep the archive rollback flag when both builds use Samba
+4.25.1. The authenticated client reads the old and new files while its SMB
+session remains open. The server checks management readiness and syncs the
+disposable ext4 state and data filesystems. The QEMU controller requires
+evidence from both guests and terminates them before service drain or
+unmount. The fixture selects the fallback image, which reopens the same disks
+and verifies both files, their numeric ownership and a fresh authenticated
+write. This exercises one synced boundary with host-backed storage.
+
+With the same two verified RC0 archives, the test terminated both ARMv5
+guests while the authenticated SMB session remained open. The fallback boot
+replayed both ext4 journals, retained the account and ownership, and read
+both writes. The client verified a new authenticated write before normal
+service drain and unmount.
 
 The later Samba advisory CVE-2026-109411 covers the Ceph RGW VFS module
 introduced in the 4.25 series. The reproduced RC0 archive from
