@@ -2659,8 +2659,11 @@ milestone before enabling its controls; M1/M6 for deployment.
   immediately clears report authority; late replies cannot restore it. Blob
   URLs and temporary anchors are disposed. This is not trusted attestation,
   an atomic inventory, SMART history, appliance backup or operation audit.
-  Real-browser/accessibility qualification and the remaining audit/diagnostics
-  workflow remain separate from DOM/HTTP and guest asset checks.
+  The Chromium HTTPS fixture downloads the actual file by keyboard at a
+  390-pixel viewport, keeps focus and verifies the 4 KiB limit and absence of
+  new API requests. A pending refresh withdraws the previous export. A
+  disconnected refresh produces a new file with all four domains unavailable.
+  Other browsers, screen-reader use and the remaining audit workflow are open.
   The authenticated RC0 dashboard now reports the original SMB, NFS and iSCSI
   supervisor states separately from the saved definitions. A mount failure
   maps to review-required after the corresponding lifetime detects it.

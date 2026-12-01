@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes, X509Certificate } from "node:crypto";
-import { closeSync, mkdtempSync, mkdirSync, openSync, readFileSync, rmSync } from "node:fs";
+import { closeSync, mkdtempSync, mkdirSync, openSync, readFileSync, rmSync, unlinkSync } from "node:fs";
 import { get } from "node:https";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -141,6 +141,11 @@ try {
     await send("Input.dispatchKeyEvent", { type: "keyDown", text: "\r", unmodifiedText: "\r", ...key });
     await send("Input.dispatchKeyEvent", { type: "keyUp", ...key });
   }
+  async function pressTab() {
+    const key = { key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9 };
+    await send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...key });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", ...key });
+  }
   async function internet(offline) {
     const throughput = offline ? 0 : -1;
     await send("Network.emulateNetworkConditions", {
@@ -224,6 +229,43 @@ try {
       `dashboard actions exceed the ${width}px viewport: ${JSON.stringify(layout.actions)}`);
   }
 
+  const downloads = join(scratch, "downloads");
+  mkdirSync(downloads, { mode: 0o700 });
+  await send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: downloads });
+  await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 900, deviceScaleFactor: 1, mobile: false });
+  const supportPath = join(downloads, "phantowd-sanitized-support-v1.json");
+  async function readSupportDownload() {
+    const bytes = await until("the browser did not save the requested support file", () => {
+      try { return readFileSync(supportPath); }
+      catch (error) { if (error.code !== "ENOENT") throw error; }
+    });
+    unlinkSync(supportPath);
+    assert(bytes.byteLength <= 4096);
+    assert(!bytes.includes(credentials.username) && !bytes.includes(credentials.password));
+    const report = JSON.parse(bytes.toString("utf8"));
+    assert.equal(report.format, "phantowd-sanitized-support");
+    assert.equal(report.schema_version, 1);
+    return report;
+  }
+  const priorReport = await evaluate("JSON.parse(supportSnapshot.serialize(Date.now()))");
+  const apiRequests = `performance.getEntriesByType("resource").filter(entry =>
+    new URL(entry.name).pathname.startsWith("/api/v1/")).length`;
+  const beforeExport = await evaluate(apiRequests);
+  await evaluate('document.querySelector("#support-panel summary").focus();');
+  await pressEnter();
+  assert(await evaluate('document.querySelector("#support-panel").open'));
+  const supportTree = await send("Accessibility.getFullAXTree");
+  assert(supportTree.nodes.some(node => node.role.value === "button" && node.name?.value === "Download sanitized report"),
+    "support download is missing from the accessibility tree");
+  await pressTab();
+  assert.equal(await evaluate("document.activeElement.id"), "support-download");
+  await pressEnter();
+  const downloaded = await readSupportDownload();
+  assert.equal(downloaded.received_at, priorReport.received_at);
+  assert.deepEqual(downloaded.observations, priorReport.observations);
+  assert.equal(await evaluate(apiRequests), beforeExport, "export triggered a new API request");
+  assert.equal(await evaluate("document.activeElement.id"), "support-download", "export lost keyboard focus");
+
   await internet(true);
   await evaluate('document.querySelector("#refresh").focus();');
   await pressEnter();
@@ -233,12 +275,19 @@ try {
     document.querySelector("#kernel-value").textContent === "Unavailable" &&
     document.querySelector("#soc-temperature-value").hidden &&
     !document.querySelector("#error-banner").hidden`));
+  await evaluate('document.querySelector("#support-download").focus();');
+  await pressEnter();
+  const unavailableReport = await readSupportDownload();
+  assert.notEqual(unavailableReport.received_at, downloaded.received_at);
+  assert.deepEqual(unavailableReport.observations, Object.fromEntries(
+    ["system", "storage", "arrays", "mounts"].map(domain => [domain, { status: "unavailable" }])));
   await internet(false);
   await evaluate('document.querySelector("#refresh").focus();');
   await pressEnter();
   const after = await until("dashboard did not recover without another sign-in", currentSnapshot);
   assert(Date.parse(after) >= Date.parse(before), "recovered snapshot predates the first sample");
   assert.equal(await evaluate(`${status}.textContent`), availableStatus);
+  assert(await evaluate('!document.querySelector("#support-download").disabled'));
 
   const secondTarget = await fetch(`http://127.0.0.1:${debugPort}/json/new?${encodeURIComponent(origin)}`, {
     method: "PUT", signal: AbortSignal.timeout(4000),
@@ -263,6 +312,8 @@ try {
     document.querySelector("#refresh").click();
   })()`);
   await until("second tab did not hold an authenticated response", () => peerRead('typeof window.releaseSystemRead === "function"'));
+  assert(await peerRead('document.querySelector("#support-download").disabled && supportSnapshot === null'),
+    "an in-flight refresh left the prior support report available");
   await peerRead('document.querySelector("#logout").focus();');
   assert.equal(await peerRead("document.activeElement.id"), "logout");
   const peerRetired = () => peerRead(`document.querySelector("#dashboard-content").hidden &&
@@ -344,7 +395,7 @@ try {
   await evaluate('document.querySelector("#auth-retry").click();');
   await signIn(recoveredPassword);
   assert.equal(await evaluate("window.passwordPosts"), 1, "the uncertain change was automatically retried");
-  console.log("dashboard Chromium HTTPS sign-in, accessible keyboard refresh, 390/768/1280px layout, offline recovery and cross-tab session retirement passed");
+  console.log("dashboard Chromium HTTPS sign-in, keyboard refresh and support download, 390/768/1280px layout, offline recovery and cross-tab session retirement passed");
 } finally {
   for (const socket of sockets) socket.close();
   for (const { child } of children.reverse()) {
