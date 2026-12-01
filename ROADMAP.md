@@ -731,6 +731,12 @@ and recovery do not. **Depends on:** M0 for tests; M7 for physical placement.
   corrupt, incompatible and unavailable states. Enrollment is allowed only from
   proven pristine state. Version upgrades need checked preconditions, retained
   recovery evidence and no implicit empty-state fallback.
+  The RC0 local resumption command checks the complete initial state against
+  independently supplied revision-1 policy bytes, exact TLS bundle and the
+  original administrator credentials. It syncs and publishes the original
+  prepared directory while preserving incomplete or ambiguous evidence.
+  The boot handoff and physical power-interruption qualification remain
+  separate from this state reconciliation.
   **M1.2a/M1.3a — protected policy observation (host/ARM tested, not admission):**
   a bounded read-only observer/fixed NAS adapter distinguishes empty directory,
   valid current document, pending metadata, invalid/unsupported document and

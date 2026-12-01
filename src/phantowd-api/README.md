@@ -896,6 +896,16 @@ and refuses non-Versatile PB machines. See the
   `.rc0-state.provisioning`, then publishes `rc0-state` after syncing all
   roles. A repeat or interrupted stage requires review. Retain the independent
   policy and certificate confirmation for the boot handoff.
+- After an interrupted first provisioning, `--resume-rc0-state` accepts the
+  same descriptor layout, installation ID, origin and private administrator
+  input. Supply the original independently approved policy and TLS bundle.
+  The command holds the state locks, checks that all three initial roles are
+  complete and verifies the administrator against the stored revision-1
+  verifier. It syncs the original roles before publishing the original
+  directory. A matching pristine final directory can be confirmed after a
+  lost reply. Missing roles, additional entries, changed inputs and existing
+  work in both directories require offline review. The boot grant remains a
+  separate operation.
 - A trusted Linux root launcher can use `--publish-rc0-state` with the same
   admitted parent on FD 3 and a private read-only copy of the independently
   confirmed policy on FD 4. Supply `--nas-installation-id`,
