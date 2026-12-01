@@ -11,7 +11,8 @@ import (
 )
 
 // RC0ComparisonReceipt carries the source commit and byte roster from a
-// previously verified full comparison. Parsing does not establish its origin.
+// full image comparison, optionally accompanied by verified source assets.
+// Parsing does not establish its origin.
 type RC0ComparisonReceipt struct {
 	commit    string
 	checksums *ArtifactChecksums
@@ -33,7 +34,7 @@ func (r *RC0ComparisonReceipt) InspectionPrerequisites(modelID, revision, channe
 	return InspectionPrerequisites{ExpectedSourceCommit: r.commit, ExpectedArtifactChecksums: r.checksums}, nil
 }
 
-// SHA256 returns the digest of the complete retained comparison receipt bytes.
+// SHA256 returns the digest of the complete retained receipt bytes.
 func (r *RC0ComparisonReceipt) SHA256() string { return r.sha256 }
 
 func ReadRC0ComparisonReceipt(reader io.Reader) (*RC0ComparisonReceipt, error) {
@@ -45,7 +46,21 @@ func ReadRC0ComparisonReceipt(reader io.Reader) (*RC0ComparisonReceipt, error) {
 	if err != nil || len(data) > maxReceiptBytes {
 		return nil, errors.New("cannot read bounded RC0 comparison receipt")
 	}
-	lines := strings.SplitN(string(data), "\n", 11)
+	imageReceipt := string(data)
+	var sourceRows string
+	if combined, ok := strings.CutPrefix(imageReceipt, "format=phantowd-rc0-research-release-v1\n"); ok {
+		pinLine, embedded, hasHeader := strings.Cut(combined, "\n")
+		pin, hasPin := strings.CutPrefix(pinLine, "image_comparison_sha256=")
+		imageBody, source, hasSource := strings.Cut(embedded, "\nsource_sha256sums=\n")
+		imageReceipt, sourceRows = imageBody+"\n", source
+		if !hasHeader || !hasPin || !hasSource || digest([]byte(imageReceipt)) != pin {
+			return nil, errors.New("invalid embedded RC0 image comparison digest")
+		}
+		if !rc0ChecksumOrder(sourceRows, "rc0-source.tar.gz", "spdx.schema.json") {
+			return nil, errors.New("unexpected RC0 research source payload roster")
+		}
+	}
+	lines := strings.SplitN(imageReceipt, "\n", 11)
 	if len(lines) != 11 || lines[0] != "format=phantowd-rc0-reproducibility-v2" ||
 		lines[5] != "lanes=one,two" || lines[6] != "flashable=no" ||
 		lines[7] != "installable=no" || lines[8] != "comparison=byte-for-byte" ||
@@ -60,27 +75,36 @@ func ReadRC0ComparisonReceipt(reader io.Reader) (*RC0ComparisonReceipt, error) {
 		!canonicalReceiptNumber(lines[4], "run_attempt=") {
 		return nil, errors.New("invalid RC0 comparison source or workflow identity")
 	}
-	checksums, err := ReadArtifactChecksums(strings.NewReader(lines[10]))
-	if err != nil {
-		return nil, err
-	}
 	// The receipt's checksum rows follow the RC0 build artifact order.
-	names := [...]string{
+	if !rc0ChecksumOrder(lines[10],
 		"zImage", "versatile-pb.dtb", "rootfs.ext2", "buildroot.config", "linux.config",
 		"buildroot-show-info.json", "sbom.cdx.json", "license-manifest.csv",
 		"host-license-manifest.csv", "legal-files.sha256",
-	}
-	rows := strings.Split(strings.TrimSuffix(lines[10], "\n"), "\n")
-	if len(rows) != len(names) {
+	) {
 		return nil, errors.New("unexpected RC0 comparison payload roster")
+	}
+	checksums, err := ReadArtifactChecksums(strings.NewReader(lines[10] + sourceRows))
+	if err != nil {
+		return nil, err
+	}
+	return &RC0ComparisonReceipt{commit: commit, checksums: checksums, sha256: digest(data)}, nil
+}
+
+func rc0ChecksumOrder(data string, names ...string) bool {
+	if !strings.HasSuffix(data, "\n") {
+		return false
+	}
+	rows := strings.Split(strings.TrimSuffix(data, "\n"), "\n")
+	if len(rows) != len(names) {
+		return false
 	}
 	for i, row := range rows {
 		_, name, _ := strings.Cut(row, "  ")
 		if name != names[i] {
-			return nil, errors.New("unexpected RC0 comparison payload roster")
+			return false
 		}
 	}
-	return &RC0ComparisonReceipt{commit: commit, checksums: checksums, sha256: digest(data)}, nil
+	return true
 }
 
 func canonicalReceiptNumber(field, prefix string) bool {

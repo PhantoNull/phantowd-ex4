@@ -278,6 +278,22 @@ class SourceEvidenceTests(unittest.TestCase):
         self.assertEqual(result.stdout, (self.comparison / "SHA256SUMS").read_text()
                          + (self.bundle / "SHA256SUMS").read_text())
         self.assertIn("PHANTOWD_RC0_SOURCE_BUNDLE_VERIFIED", result.stderr)
+        full = self.verify(checkout, *flags, "--release-receipt")
+        self.assertEqual(full.returncode, 0, full.stderr)
+        self.assertEqual(
+            full.stdout,
+            "format=phantowd-rc0-research-release-v1\n"
+            f"image_comparison_sha256={digest(receipt.read_bytes())}\n"
+            + receipt.read_text() + "source_sha256sums=\n"
+            + (self.bundle / "SHA256SUMS").read_text(),
+        )
+        self.assertIn("PHANTOWD_RC0_SOURCE_BUNDLE_VERIFIED", full.stderr)
+        missing_receipt = self.verify(checkout, "--release-receipt")
+        self.assertEqual(missing_receipt.returncode, 2, missing_receipt.stderr)
+        self.assertEqual(missing_receipt.stdout, "")
+        ambiguous = self.verify(checkout, *flags, "--release-receipt", "--release-checksums")
+        self.assertEqual(ambiguous.returncode, 2, ambiguous.stderr)
+        self.assertEqual(ambiguous.stdout, "")
         missing_receipt = self.verify(checkout, "--release-checksums")
         self.assertEqual(missing_receipt.returncode, 2, missing_receipt.stderr)
         self.assertEqual(missing_receipt.stdout, "")
@@ -286,6 +302,10 @@ class SourceEvidenceTests(unittest.TestCase):
         schema.unlink()
         (self.bundle / "SHA256SUMS").write_bytes(complete_sums.splitlines(keepends=True)[0])
         incomplete = self.verify(checkout, *flags, "--release-checksums")
+        self.assertEqual(incomplete.returncode, 1, incomplete.stderr)
+        self.assertEqual(incomplete.stdout, "")
+        self.assertIn("missing the pinned SPDX schema", incomplete.stderr)
+        incomplete = self.verify(checkout, *flags, "--release-receipt")
         self.assertEqual(incomplete.returncode, 1, incomplete.stderr)
         self.assertEqual(incomplete.stdout, "")
         self.assertIn("missing the pinned SPDX schema", incomplete.stderr)

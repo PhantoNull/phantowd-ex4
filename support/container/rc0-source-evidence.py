@@ -350,14 +350,18 @@ def verify_retained_source(arguments):
     parser.add_argument("--lane", choices=("one", "two"))
     parser.add_argument("--require-spdx-schema", action="store_true",
                         help="require the schema used for the offline license metadata check")
-    parser.add_argument("--release-checksums", action="store_true",
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--release-checksums", action="store_true",
                         help="emit verified checksums for both image and source assets on stdout")
+    output.add_argument("--release-receipt", action="store_true",
+                        help="emit the full image and source research release receipt on stdout")
     args = parser.parse_args(arguments)
     comparison = (args.comparison_receipt, args.run_id, args.run_attempt, args.lane)
     if any(value is not None for value in comparison) and not all(comparison):
         parser.error("comparison requires --comparison-receipt, --run-id, --run-attempt and --lane")
-    if args.release_checksums and not all(comparison):
-        parser.error("release checksums require a full comparison receipt and lane identity")
+    release_output = args.release_checksums or args.release_receipt
+    if release_output and not all(comparison):
+        parser.error("release evidence requires a full comparison receipt and lane identity")
     try:
         comparison_hash = None
         if args.comparison_receipt:
@@ -381,10 +385,15 @@ def verify_retained_source(arguments):
                 raise ValueError("comparison receipt changed during verification")
         source_checksums = verify_bundle(
             args.source_artifact, args.build_archive, args.project_git, comparison_hash,
-            args.require_spdx_schema or args.release_checksums,
-            sys.stderr if args.release_checksums else sys.stdout,
+            args.require_spdx_schema or release_output,
+            sys.stderr if release_output else sys.stdout,
         )
-        if args.release_checksums:
+        if args.release_receipt:
+            header = ("format=phantowd-rc0-research-release-v1\n"
+                      f"image_comparison_sha256={comparison_hash}\n").encode("ascii")
+            sys.stdout.buffer.write(header + comparison_bytes + b"source_sha256sums=\n"
+                                    + source_checksums)
+        elif args.release_checksums:
             _, image_checksums = comparison_bytes.split(b"\nsha256sums=\n", 1)
             sys.stdout.buffer.write(image_checksums + source_checksums)
         return 0

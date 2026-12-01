@@ -56,7 +56,7 @@ func rc0ComparisonReceiptFlag(flags *flag.FlagSet) *string {
 }
 
 func bindRC0ComparisonReceiptFlag(flags *flag.FlagSet, name string, path *string) {
-	flags.Func(name, "trusted full RC0 comparison receipt", func(value string) error {
+	flags.Func(name, "trusted full RC0 image comparison or research release receipt", func(value string) error {
 		if *path != "" || value == "" {
 			return errors.New("--" + name + " requires one file")
 		}

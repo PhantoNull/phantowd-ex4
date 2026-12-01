@@ -273,6 +273,59 @@ func TestBuildReleaseManifestWithRC0Comparison(t *testing.T) {
 		putReceipt(strings.Replace(record, invalid.edit, invalid.replacement, 1))
 		refused(args, invalid.message)
 	}
+
+	var sourceRows strings.Builder
+	withSource := append([]string(nil), args...)
+	for _, name := range []string{"rc0-source.tar.gz", "spdx.schema.json"} {
+		payload := []byte("fixture-" + name)
+		if err := os.WriteFile(filepath.Join(root, name), payload, 0600); err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintf(&sourceRows, "%x  %s\n", sha256.Sum256(payload), name)
+		withSource = append(withSource, "--artifact", name+":research")
+	}
+	combined := fmt.Sprintf("format=phantowd-rc0-research-release-v1\nimage_comparison_sha256=%x\n",
+		sha256.Sum256([]byte(record))) + record + "source_sha256sums=\n" + sourceRows.String()
+	putReceipt(combined)
+	output.Reset()
+	if code, err := run(withSource, &output); code != 0 || err != nil {
+		t.Fatal(code, err)
+	}
+	signed = append([]byte(nil), output.Bytes()...)
+	if err := json.Unmarshal(signed, &manifest); err != nil ||
+		manifest.SourceCommit != commit || len(manifest.Artifacts) != 12 {
+		t.Fatal("builder did not use the combined receipt identity and roster", err)
+	}
+	if err := os.WriteFile(manifestPath, signed, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(signaturePath, ed25519.Sign(private, signed), 0600); err != nil {
+		t.Fatal(err)
+	}
+	report = readInspection(0, inspection...)
+	if !report.Valid || report.ExpectedRC0ComparisonSHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(combined))) ||
+		report.ExpectedArtifactChecksumsSHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(rows+sourceRows.String()))) ||
+		report.SourceCommitStatus != "matched" || report.ArtifactChecksumsStatus != "matched" ||
+		report.InstallationAuthorized {
+		t.Fatal("combined receipt did not bind verified source and artifacts", report)
+	}
+	putReceipt(strings.Replace(combined, commit, strings.Repeat("a", 40), 1))
+	refused(withSource, "embedded RC0 image comparison digest")
+	putReceipt(strings.Replace(combined, "spdx.schema.json", "other.schema.json", 1))
+	refused(withSource, "research source payload roster")
+	putReceipt(strings.TrimSuffix(combined, "\n"))
+	refused(withSource, "research source payload roster")
+	putReceipt(combined)
+	refused(args, "payload names differ")
+	if err := os.WriteFile(filepath.Join(root, "spdx.schema.json"), []byte("changed-spdx.schema.json"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	refused(withSource, "payload bytes differ")
+	report = readInspection(2, inspection...)
+	if !report.SignatureValid || !report.ArtifactsChecked || report.Valid {
+		t.Fatal("changed source companion passed payload verification", report)
+	}
+
 	putReceipt(record)
 	if err := os.WriteFile(filepath.Join(root, "sbom.cdx.json"), []byte("altered"), 0600); err != nil {
 		t.Fatal(err)

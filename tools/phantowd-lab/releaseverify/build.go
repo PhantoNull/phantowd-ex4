@@ -16,8 +16,9 @@ import (
 // BuildSpec supplies declarations for an UNSIGNED schema1 manifest. Versions,
 // source commit, target and hardware revisions are caller declarations, not
 // build provenance or qualified device identities.
-// RC0Comparison binds source and artifacts to a trusted receipt. Alternatively,
-// ExpectedArtifactChecksums constrains the files to an independently obtained roster.
+// RC0Comparison binds source and artifacts to a trusted image or research
+// release receipt. Alternatively, ExpectedArtifactChecksums constrains files to
+// an independently obtained roster.
 type BuildSpec struct {
 	ReleaseVersion, Channel, ModelID string
 	HardwareRevisions                []string

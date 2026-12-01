@@ -88,18 +88,21 @@ signing process must independently qualify provenance/staging and sign the exact
 bytes. Private release keys must never enter ordinary PR jobs.
 
 For the nightly `phantowd-ex4-research` target with revision `qemu-armv5-only`,
-`--rc0-comparison-receipt` binds preparation to the full retained RC0 receipt.
-Use a [verified lane and receipt](../../support/REPRODUCIBILITY.md#recheck-a-retained-rc0-build).
+`--rc0-comparison-receipt` binds preparation to the full image comparison
+receipt or the combined research release receipt. Obtain the receipt from
+the verified build or reproduce it independently.
 The builder takes the source commit from the receipt, checks any explicit
-`--source-commit` for agreement, and requires all ten artifact names and
-measured hashes. An incomplete receipt, a different declared payload roster
-or a changed digest prevents manifest output. Version and role labels still come from the
-caller. The resulting manifest is unsigned research metadata.
+`--source-commit` for agreement, and requires the exact roster and measured
+hashes. The combined receipt adds the source archive and pinned SPDX schema
+to the ten compared image files. An incomplete receipt, a different declared
+payload roster or a changed digest prevents manifest output. Version and
+role labels still come from the caller. The resulting manifest is unsigned
+research metadata.
+[Combined research assets](../../support/REPRODUCIBILITY.md#match-signed-metadata-to-the-retained-build)
 
 `--expected-artifact-checksums` checks the same exact names and measured
-hashes against a trusted `sha256sum` file. For a combined RC0 image and
-source release, pair that list with `--source-commit` from the full
-comparison receipt. [Combined research assets](../../support/REPRODUCIBILITY.md#match-signed-metadata-to-the-retained-build)
+hashes against a trusted `sha256sum` file. With this flag the source commit
+is a separate caller input.
 
 Exit `0` means an unsigned candidate was prepared, **not** a verified release or
 permission to install. Invalid inputs/source observations return `1` without
@@ -223,9 +226,9 @@ exit status.
 
 For the nightly QEMU research target, `inspect-release`, `plan-install` and
 `inspect-github-release` can take `--rc0-comparison-receipt FILE` as the single
-independent build expectation. The trusted receipt supplies both the source
-commit and the exact checksum roster. Use it alone or supply the source and
-checksum expectations as separate flags. A signed commit or roster mismatch
+independent build expectation. The trusted full image or combined research
+receipt supplies the source commit and exact checksum roster. Use it alone or
+supply the source and checksum expectations as separate flags. A signed commit or roster mismatch
 precedes payload access. Reports include `expected_rc0_comparison_sha256` for
 the complete receipt alongside the individual match results.
 [Recheck a retained RC0 build](../../support/REPRODUCIBILITY.md#recheck-a-retained-rc0-build)

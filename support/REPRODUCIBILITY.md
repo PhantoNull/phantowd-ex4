@@ -243,13 +243,22 @@ The physical resource limits require the dedicated EX4 campaign.
 ## Match signed metadata to the retained build
 
 To prepare a research bundle containing both image and source assets, gather
-the 12 explicitly listed files in a private directory. Use the source commit
-from the same full comparison receipt and supply the combined verified list
-to `build-release-manifest --expected-artifact-checksums FILE`. The builder
-checks the exact names and measured hashes before emitting unsigned metadata.
-After signing, use the same list and source commit with `inspect-release`
-or `inspect-github-release` to verify the authenticated metadata and payloads.
-Keep the RC0 research model, revision and channel used below.
+the 12 explicitly listed files in a private directory. With the opt-in source
+export, the comparison job retains `phantowd-rc0-research-release-ATTEMPT`
+for 30 days. Its `rc0-research-release.txt` embeds the full image comparison
+with its digest and adds the verified source archive and pinned SPDX schema
+checksums. Supply that single file to
+`build-release-manifest --rc0-comparison-receipt FILE` and to inspection after
+signing. The builder derives the commit from the receipt and checks all 12
+measured hashes before emitting unsigned metadata. Use the same RC0 research
+model, revision and channel shown below.
+
+`rc0-source-evidence.py --verify-bundle --release-receipt` can regenerate
+the receipt from the original source bundle, verified lane and comparison.
+Use the full checkout and matching run, attempt and lane arguments shown
+above. Obtain the receipt from the verified workflow attempt or reproduce
+it independently. Its embedded digest checks that the image comparison
+was carried over intact.
 
 For a research bundle containing the ten compared files, pass the full receipt
 to `phantowd-lab build-release-manifest --rc0-comparison-receipt FILE` with an
@@ -258,7 +267,8 @@ the measured payload hashes before producing unsigned metadata. Use the same
 verified lane and trusted copy of the receipt when preparing the signature.
 [Manifest builder](../tools/phantowd-lab/README.md)
 
-Pass the same full receipt and separately trusted signing key to inspection.
+Pass the same full image or combined release receipt and separately trusted
+signing key to inspection.
 
 ```sh
 phantowd-lab inspect-release \

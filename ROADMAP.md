@@ -4156,6 +4156,10 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   The host verifier can also require the signed artifact names and hashes
   to match the [independently retained build checksums](support/REPRODUCIBILITY.md#match-signed-metadata-to-the-retained-build)
   before any payload reads, staging or GitHub asset downloads.
+  The opt-in source export also retains a combined research release receipt.
+  It embeds the full image comparison and adds the verified source archive
+  and SPDX schema hashes. The same receipt supplies the commit and all 12
+  payload hashes for unsigned manifest preparation and signed inspection.
   Both retained lanes of the integration candidate at tree `462290a`
   matched the full version 2 receipt and all 12 allowlisted paths. Their
   serial logs record mixed protocol I/O, restored SMB ACL access and
