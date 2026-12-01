@@ -455,6 +455,8 @@ EOF
 require_develop_push "$host_workflow"
 require_triggered_path "$host_workflow" versions.env
 require_triggered_path "$host_workflow" support/lun_restore_evidence.py
+require_triggered_path "$host_workflow" support/verify-ex4-nand-capture.py
+require_triggered_path "$host_workflow" support/tests/test-ex4-nand-capture.py
 for path in support/compare-build-artifacts.sh support/rc0-reproducibility-receipt.sh support/test-compare-build-artifacts.sh; do
     require_triggered_path "$host_workflow" "$path"
 done

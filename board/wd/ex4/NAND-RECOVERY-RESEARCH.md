@@ -220,6 +220,33 @@ direct writer of the rescue-selection register was established in the traced
 helper; indirect effects of its external programs remain unexamined. The
 originating selector setter and complete rescue boot selection are still unknown.
 
+## Check an existing capture on the host
+
+Keep the acquisition record with the exact chip geometry, physical window,
+representation, acquisition tool/options, ECC mode and independently recorded
+file SHA-256. For a packed stream also retain the bad-block map and which
+blocks the acquisition omitted. Keep the file and capture record private.
+
+On a Linux host use the acquisition record to supply the inputs below.
+The host checker expects a complete erase-block-aligned physical window.
+`raw-page-oob` includes the spare bytes for each page and retains every block.
+`packed-data` contains data bytes and can omit the declared whole blocks.
+Use decimal byte values and set the omitted count to zero for a raw capture.
+
+```bash
+python3 -B support/verify-ex4-nand-capture.py "$CAPTURE" \
+  --representation "$CAPTURE_FORMAT" --sha256 "$CAPTURE_SHA256" \
+  --chip-bytes "$CHIP_DATA_BYTES" --offset-bytes "$WINDOW_OFFSET_BYTES" \
+  --window-bytes "$WINDOW_DATA_BYTES" --page-bytes "$PAGE_BYTES" \
+  --oob-bytes "$OOB_BYTES" --erase-bytes "$ERASE_BLOCK_BYTES" \
+  --omitted-blocks "$OMITTED_BLOCKS"
+```
+
+Exit 0 confirms the regular file's expected length and SHA-256. Exit 1
+reports a file refusal and exit 2 reports invalid inputs. The checker uses the
+declared format and counts. Recovery acceptance still requires the separate
+ECC, layout, exact-unit identity and bootloader tests below.
+
 ## Qualification sequence still required
 
 | Gate | Required evidence before advancing |

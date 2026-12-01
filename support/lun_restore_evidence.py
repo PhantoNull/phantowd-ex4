@@ -29,8 +29,8 @@ def hash_exact_image(descriptor, capacity):
     return hasher.hexdigest()
 
 
-def verify_image(path, capacity, expected_sha256):
-    """Return a fixed refusal reason, or None for a verified regular file."""
+def verify_image(path, capacity, expected_sha256, *, require_allocation=True):
+    """Check regular-file bytes and, by default, full LUN allocation."""
     if not 0 < capacity < (1 << 63) or not re.fullmatch(r"[0-9a-f]{64}", expected_sha256):
         raise ValueError("a positive capacity and a lowercase SHA-256 are required")
     try:
@@ -49,7 +49,7 @@ def verify_image(path, capacity, expected_sha256):
                     failure = "capacity"
                 elif observed != expected_sha256:
                     failure = "digest"
-                else:
+                elif require_allocation:
                     try:
                         if os.lseek(descriptor, 0, os.SEEK_HOLE) != capacity:
                             failure = "allocation"
