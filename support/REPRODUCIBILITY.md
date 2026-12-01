@@ -133,6 +133,17 @@ archive SHA-256 to the full comparison receipt SHA-256 and retains
 `flashable=no` and `installable=no`. Keep both archives stable for the check.
 Source distribution and hardware qualification remain separate release steps.
 
+## Keep the mixed-load measurements
+
+The RC0 workflow keeps one small `phantowd-rc0-mixed-resources` JSON artifact
+per successful lane for 30 days. It records the commit, tree, run, attempt,
+lane and the SHA-256 of that lane's `rc0-armv5/SHA256SUMS`. Match these fields
+against the full reproducibility receipt and a retained image lane before
+attributing the measurements to a build. Raw serial logs expire after one day.
+The times, available memory and CPU ticks describe the fixed two-round
+workload in QEMU. The physical resource limits require the dedicated EX4
+campaign.
+
 ## Match signed metadata to the retained build
 
 After rechecking the lane, use its `rc0-armv5/SHA256SUMS` as the expected

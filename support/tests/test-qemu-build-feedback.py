@@ -2,13 +2,16 @@
 """Regression contracts for early feedback and failed-guest diagnostics."""
 
 import contextlib
+import hashlib
 import importlib.util
 import io
+import json
 import os
 import pathlib
 import re
 import shlex
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -41,6 +44,68 @@ def make_target_position(script, target):
 
 
 class BuildFeedbackTests(unittest.TestCase):
+    def test_mixed_resource_receipt_requires_complete_guest_evidence(self):
+        path = ROOT / "support/qemu-rc0-pair.py"
+        spec = importlib.util.spec_from_file_location("rc0_pair", path)
+        pair = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pair)
+        observation = (
+            "PHANTOWD_RC0_MIXED_OBSERVATION scope=qemu-armv5 init_us=31903751 "
+            "transfer_window_us=1353447 system_request_us=42740 "
+            "memory_total_bytes=257101824 memory_before_bytes=206204928 "
+            "memory_round1_bytes=206233600 memory_round2_bytes=206258176 "
+            "cpu_active_ticks=104 cpu_total_ticks=136"
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            server, client, source, roster = (
+                root / name for name in ("server", "client", "source", "SHA256SUMS")
+            )
+            server_markers = pair.PAIRS["mixed"]["server"]
+            client_markers = pair.PAIRS["mixed"]["client"]
+            reboot = "reboot: Restarting system"
+            original_source = (
+                "format=phantowd-rc0-research-source-v2\ncommit=" + "a" * 40
+                + "\ntree=" + "b" * 40 + "\nrun_id=1234\nrun_attempt=2\nlane=one\n"
+                "flashable=no\ninstallable=no\n"
+            )
+            source.write_text(original_source)
+            manifest = ("c" * 64 + "  zImage\n").encode()
+            roster.write_bytes(manifest)
+            command = [sys.executable, "-B", str(path), "--mixed-evidence",
+                       server, client, source, roster]
+            for label, rows, client_rows in (
+                    ("valid", (observation,), (*client_markers, reboot)),
+                    ("duplicate", (observation, observation), (*client_markers, reboot)),
+                    ("CPU", (observation.replace("104 cpu", "400 cpu"),), (*client_markers, reboot)),
+                    ("memory", (observation.replace("206258176", "999999999"),), (*client_markers, reboot)),
+                    ("missing client", (observation,), (reboot,)),
+                    ("panic", (observation,), (*client_markers, reboot, "Kernel panic"))):
+                with self.subTest(label=label):
+                    server.write_bytes(
+                        ("\r\n".join((*server_markers, *rows, reboot)) + "\r\n").encode()
+                    )
+                    client.write_text("\n".join(client_rows) + "\n")
+                    result = subprocess.run(command, capture_output=True, timeout=5)
+                    if label != "valid":
+                        self.assertEqual(result.returncode, 1, result.stderr)
+                        self.assertEqual(result.stdout, b"")
+                        continue
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    report = json.loads(result.stdout)
+                    self.assertEqual(report["scope"], "qemu-armv5")
+                    self.assertEqual(report["observations"]["cpu_active_ticks"], 104)
+                    self.assertEqual(report["source"]["lane"], "one")
+                    self.assertEqual(report["source"]["run_attempt"], "2")
+                    self.assertEqual(report["image_checksums_sha256"],
+                                     hashlib.sha256(manifest).hexdigest())
+                    self.assertFalse(report["installable"])
+            client.write_text("\n".join((*client_markers, reboot)) + "\n")
+            source.write_text(original_source.replace("lane=one", "lane=three"))
+            invalid = subprocess.run(command, capture_output=True, timeout=5)
+            self.assertEqual(invalid.returncode, 1, invalid.stderr)
+            self.assertEqual(invalid.stdout, b"")
+
     def test_mixed_peer_waits_for_one_complete_live_listener_marker(self):
         path = ROOT / "support/qemu-rc0-pair.py"
         spec = importlib.util.spec_from_file_location("rc0_pair", path)

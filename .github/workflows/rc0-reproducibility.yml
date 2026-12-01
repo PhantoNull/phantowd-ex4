@@ -181,6 +181,23 @@ jobs:
           cp "$reports/source.txt" "$comparison/source.txt"
           printf '%s\n' "$commit" > "$comparison/source-commit.txt"
 
+      - name: Record the successful mixed-load resource observation
+        run: |
+          reports="$RUNNER_TEMP/phantowd-rc0"
+          python3 -B support/qemu-rc0-pair.py --mixed-evidence \
+            "$reports/rc0-management.mixed-server.log" \
+            "$reports/rc0-management.mixed-client.log" "$reports/source.txt" \
+            "$RUNNER_TEMP/phantowd-rc0-comparison/rc0-armv5/SHA256SUMS" \
+            > "$RUNNER_TEMP/rc0-mixed-resource.json"
+
+      - name: Keep the small mixed-load resource observation
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: phantowd-rc0-mixed-resources-${{ github.run_attempt }}-${{ matrix.instance }}
+          path: ${{ runner.temp }}/rc0-mixed-resource.json
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Preserve source identity, compiled hashes and serial logs
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

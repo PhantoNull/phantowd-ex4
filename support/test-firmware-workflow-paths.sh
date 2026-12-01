@@ -519,6 +519,7 @@ require_triggered_path \
     "$host_workflow" support/container/audit-ex4-stage-b-kernel-config.sh
 require_manual_dispatch "$host_workflow"
 require_triggered_path "$host_workflow" support/tests/test-qemu-build-feedback.py
+require_triggered_path "$host_workflow" support/qemu-rc0-pair.py
 require_triggered_path "$host_workflow" support/container/build_jobs.py
 require_triggered_path "$host_workflow" support/tests/test-build-jobs.py
 require_triggered_path "$host_workflow" support/container/save-qemu-failure-log.sh

@@ -3,6 +3,8 @@
 # SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
 """Run an RC0 normal-init file service over a private Ethernet socketpair."""
 from contextlib import ExitStack
+import hashlib
+import json
 from pathlib import Path
 import re
 import signal
@@ -179,25 +181,39 @@ PAIRS = {
 
 MIXED_OBSERVATION_PREFIX = "PHANTOWD_RC0_MIXED_OBSERVATION "
 MIXED_OBSERVATION = re.compile(
-    MIXED_OBSERVATION_PREFIX + r"scope=qemu-armv5 init_us=([0-9]{1,20})"
-    r" transfer_window_us=([0-9]{1,20}) system_request_us=([0-9]{1,20})"
-    r" memory_total_bytes=([0-9]{1,20}) memory_before_bytes=([0-9]{1,20})"
-    r" memory_round1_bytes=([0-9]{1,20}) memory_round2_bytes=([0-9]{1,20})"
-    r" cpu_active_ticks=([0-9]{1,20}) cpu_total_ticks=([0-9]{1,20})"
+    MIXED_OBSERVATION_PREFIX + r"scope=qemu-armv5"
+    r" init_us=(?P<init_us>[0-9]{1,20})"
+    r" transfer_window_us=(?P<transfer_window_us>[0-9]{1,20})"
+    r" system_request_us=(?P<system_request_us>[0-9]{1,20})"
+    r" memory_total_bytes=(?P<memory_total_bytes>[0-9]{1,20})"
+    r" memory_before_bytes=(?P<memory_before_bytes>[0-9]{1,20})"
+    r" memory_round1_bytes=(?P<memory_round1_bytes>[0-9]{1,20})"
+    r" memory_round2_bytes=(?P<memory_round2_bytes>[0-9]{1,20})"
+    r" cpu_active_ticks=(?P<cpu_active_ticks>[0-9]{1,20})"
+    r" cpu_total_ticks=(?P<cpu_total_ticks>[0-9]{1,20})"
+)
+RC0_LANE = re.compile(
+    rb"format=phantowd-rc0-research-source-v2\ncommit=(?P<commit>[0-9a-f]{40})"
+    rb"\ntree=(?P<tree>[0-9a-f]{40})\nrun_id=(?P<run_id>[1-9][0-9]{0,19})"
+    rb"\nrun_attempt=(?P<run_attempt>[1-9][0-9]{0,19})\nlane=(?P<lane>one|two)"
+    rb"\nflashable=no\ninstallable=no\n"
 )
 
 
-def mixed_observation_valid(lines):
+def mixed_observation(lines):
     observations = [line for line in lines if line.startswith(MIXED_OBSERVATION_PREFIX)]
     if len(observations) != 1:
-        return False
+        return None
     observed = MIXED_OBSERVATION.fullmatch(observations[0])
     if observed is None:
-        return False
-    start, transfer, request, memory, before, first, second, active, ticks = map(int, observed.groups())
-    return (start > 0 and 0 < request <= transfer and memory > 0
-            and max(before, first, second) <= memory
-            and 0 < ticks < (1 << 64) and active <= ticks)
+        return None
+    fields = {name: int(value) for name, value in observed.groupdict().items()}
+    start, transfer, request, memory, before, first, second, active, ticks = fields.values()
+    if (max(fields.values()) >= (1 << 64) or start == 0
+            or not 0 < request <= transfer or memory == 0
+            or max(before, first, second) > memory or ticks == 0 or active > ticks):
+        return None
+    return fields
 
 
 def check_guest(protocol, role, code, log):
@@ -209,8 +225,33 @@ def check_guest(protocol, role, code, log):
                    "Kernel panic" in line for line in lines)):
         print("\n".join(lines[-32:]), file=sys.stderr)
         raise RuntimeError(f"RC0 {protocol} {role} fixture failed")
-    if protocol == "mixed" and role == "server" and not mixed_observation_valid(lines):
-        raise RuntimeError("RC0 mixed server resource observation is missing or invalid")
+    if protocol == "mixed" and role == "server":
+        observation = mixed_observation(lines)
+        if observation is None:
+            raise RuntimeError("RC0 mixed server resource observation is missing or invalid")
+        return observation
+    return None
+
+
+def report_mixed_observation(server, client, lane_source, checksums):
+    observation = check_guest("mixed", "server", 0, server)
+    check_guest("mixed", "client", 0, client)
+    source = RC0_LANE.fullmatch(lane_source.read_bytes())
+    if source is None:
+        raise RuntimeError("RC0 mixed resource report requires a valid build lane record")
+    identity = {name: value.decode("ascii") for name, value in source.groupdict().items()}
+    roster = checksums.read_bytes()
+    if not roster:
+        raise RuntimeError("RC0 mixed resource report requires the image checksums")
+    return {
+        "format": "phantowd-rc0-mixed-resource-v1",
+        "scope": "qemu-armv5",
+        "installable": False,
+        "hardware_validated": False,
+        "source": identity,
+        "image_checksums_sha256": hashlib.sha256(roster).hexdigest(),
+        "observations": observation,
+    }
 
 
 def wait_for_mixed_listener(worker, log, deadline):
@@ -337,11 +378,18 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs"):
 
 
 if __name__ == "__main__":
-    _, executable, images, rootfs, state_disk, data_disk, logs, *mode = sys.argv
-    protocol = mode[0] if mode else "nfs"
-    if len(mode) > 1 or protocol not in PAIRS:
-        sys.exit("Invalid RC0 network fixture")
     try:
-        run(executable, Path(images), rootfs, state_disk, data_disk, logs, protocol)
+        if sys.argv[1:2] == ["--mixed-evidence"]:
+            if len(sys.argv) != 6:
+                sys.exit("Usage: qemu-rc0-pair.py --mixed-evidence "
+                         "SERVER_LOG CLIENT_LOG SOURCE_RECORD IMAGE_CHECKSUMS")
+            print(json.dumps(report_mixed_observation(*map(Path, sys.argv[2:])),
+                             sort_keys=True))
+        else:
+            _, executable, images, rootfs, state_disk, data_disk, logs, *mode = sys.argv
+            protocol = mode[0] if mode else "nfs"
+            if len(mode) > 1 or protocol not in PAIRS:
+                sys.exit("Invalid RC0 network fixture")
+            run(executable, Path(images), rootfs, state_disk, data_disk, logs, protocol)
     except (OSError, RuntimeError, subprocess.SubprocessError) as error:
         sys.exit(str(error))
