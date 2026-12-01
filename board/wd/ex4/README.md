@@ -193,6 +193,9 @@ decisions. A product profile still needs independently measured temperature
 calibration, fan speed and failure behavior on exact hardware.
 
 Build and audit with `.\support\build-ex4-stage-b3.ps1` on Windows/Docker.
+The B2 and B3 builds check the compiled device tree before wrapping it. The
+check covers the board identity, console, Ethernet aliases and PHY bindings,
+the sensor setting, and explicit disables for storage and control peripherals.
 The output remains explicitly non-flashable and research-only. The single
 bounded RAM trial is complete; it does not authorize another boot or
 installation.

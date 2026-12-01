@@ -402,6 +402,7 @@ board/wd/ex4/stage-b3/**
 support/container/build-ex4-stage-b2.sh
 support/container/build-ex4-stage-b3.sh
 support/container/audit-ex4-stage-b-kernel-config.sh
+support/container/audit-ex4-stage-b-device-tree.py
 support/tests/test-ex4-stage-b-kernel-config-audit.sh
 '
 
@@ -433,6 +434,8 @@ for event in push pull_request; do
 	require_not_ignored_pattern "$qemu_workflow" "$event" support/docker/sdk-install.sh
 	require_not_ignored_pattern \
 		"$stage_b3_workflow" "$event" support/container/audit-ex4-stage-b-kernel-config.sh
+	require_not_ignored_pattern \
+		"$stage_b3_workflow" "$event" support/container/audit-ex4-stage-b-device-tree.py
 	require_not_ignored_pattern \
 		"$qemu_workflow" "$event" support/buildroot-patches/**
 	require_not_ignored_pattern \
