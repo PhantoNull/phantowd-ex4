@@ -76,11 +76,13 @@ tree without their own source download are listed separately, alongside
 the Buildroot archive already collected above. The build also requires each
 declared license file and source archive in the verified legal inventory.
 Additional package downloads such as gettext are required there. There are
-two packaging differences to account for. Buildroot repackages the local API
-tree, and the Go compiler records its upstream source archive separately from
-its downloaded binary SDK. For downloaded packages, the check also hashes
-each patch named in Buildroot's applied-patch list and reconstructs the
-ordered `series` digest. This confirms that the collected package source
+two packaging differences to account for. Buildroot archives the local API
+and code-hash sources from the checkout. The Go compiler records its
+upstream source archive separately from its downloaded binary SDK. The two
+local packages require their expected source declaration and a completed
+Buildroot sync. Downloaded packages require the completed patch phase. The
+check hashes each recorded patch and reconstructs the ordered `series`
+digest. This confirms that the collected package source
 directories carry the applied patch bytes and order. The original Buildroot
 archive and the patches to Buildroot itself remain covered by their own inputs.
 Upstream notices and the sufficiency of the files for distribution still
