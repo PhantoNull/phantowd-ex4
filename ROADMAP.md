@@ -4268,6 +4268,13 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   The RC0 check also compares the exported Buildroot dependency edges with
   the package graph, including provider substitutions for virtual packages
   and the project component's direct dependencies.
+  A [download cache replay](support/REPRODUCIBILITY.md#replay-the-buildroot-download-cache-without-network-access)
+  reconstructed the RC0 graph from a verified source export. The retained
+  bundle yielded 54 cache entries. With the separately pinned Go binary SDK,
+  Buildroot completed `make source` without network access and all 55 cache
+  entries still matched their recorded hashes. The result covers the download
+  phase for the matched SDK and package graph. Offline compilation and
+  corresponding-source review remain open.
 - **M11.5 — Staged publication.** Contributor builds → qualified limited beta →
   stable release after issue triage and recovery drills. Drafting a GitHub Release
   or passing CI does not advance a gate. Installation documentation must match

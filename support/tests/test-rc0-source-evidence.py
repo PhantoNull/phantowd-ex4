@@ -8,6 +8,7 @@ import hashlib
 import io
 import os
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import sys
@@ -19,6 +20,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 COLLECT = ROOT / "support/container/rc0-source-evidence.py"
 REPRODUCIBILITY = ROOT / "support/rc0-reproducibility-receipt.sh"
+LICENSE_COVERAGE = ROOT / "support/container/rc0-license-coverage.py"
 BUILDROOT_ARCHIVE = "buildroot-2025.02.18.tar.xz"
 SUPPLEMENT = f"phantowd-build-inputs/{BUILDROOT_ARCHIVE}"
 WARNING = b"Original Buildroot warning remains visible.\n"
@@ -36,6 +38,42 @@ def digest(data):
 
 def git(root, *args):
     return subprocess.check_output(["git", "-C", str(root), *args], timeout=10)
+
+
+class DownloadPlanTests(unittest.TestCase):
+    def test_shared_download_requires_matching_bytes(self):
+        record_downloads = runpy.run_path(str(LICENSE_COVERAGE))["record_downloads"]
+        package = {"dl_dir": "example", "downloads": [{"source": "example.tar.xz"}]}
+        host = "host-sources/example-1/example.tar.xz"
+        target = "sources/example-1/example.tar.xz"
+        archives = {"example.tar.xz"}
+        plan = {}
+        record_downloads(plan, "host-example", package, "host-sources/example-1", archives, {host: "a" * 64})
+        record_downloads(plan, "example", package, "sources/example-1", archives, {target: "a" * 64})
+        self.assertEqual(plan, {"example/example.tar.xz": {
+            "package": "host-example", "member": f"legal-info/{host}", "sha256": "a" * 64,
+        }})
+        with self.assertRaisesRegex(ValueError, "conflicting sources"):
+            record_downloads(plan, "example", package, "sources/example-1", archives, {target: "b" * 64})
+        with self.assertRaisesRegex(ValueError, "missing collected download"):
+            record_downloads({}, "example", package, "sources/example-1", archives, {})
+
+    def test_go_sdk_is_separate_and_local_sources_have_no_cache_entry(self):
+        record_downloads = runpy.run_path(str(LICENSE_COVERAGE))["record_downloads"]
+        plan = {}
+        package = {"dl_dir": "go", "downloads": [{"source": "go1.26.11.linux-amd64.tar.gz"}]}
+        source_dir = "host-sources/go-bin-1.26.11"
+        archive = "go1.26.11.src.tar.gz"
+        source = f"{source_dir}/{archive}"
+        record_downloads(plan, "host-go-bin", package, source_dir, {archive}, {source: "a" * 64})
+        record_downloads(plan, "phantowd-api", {}, "sources/phantowd-api-0.1.0", set(), {})
+        self.assertEqual(plan, {
+            "go/go1.26.11.linux-amd64.tar.gz": {"package": "host-go-bin", "member": None, "sha256": None},
+            f"go/{archive}": {"package": "host-go-bin", "member": f"legal-info/{source}", "sha256": "a" * 64},
+        })
+        package["dl_dir"] = "../cache"
+        with self.assertRaisesRegex(ValueError, "unsupported download directory"):
+            record_downloads({}, "host-go-bin", package, source_dir, {archive}, {})
 
 
 class SourceEvidenceTests(unittest.TestCase):

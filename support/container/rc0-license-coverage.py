@@ -18,6 +18,7 @@ MANIFEST_COLUMNS = [
 ]
 
 LOCAL_SOURCE_SUFFIXES = {"phantowd-api": "-go2", "phantowd-code-hash": ""}
+CACHE_COMPONENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.+~-]*")
 
 
 def manifest(path):
@@ -231,6 +232,35 @@ def collected_archives(reference, package, row):
     return downloads
 
 
+def record_downloads(plan, reference, package, source_dir, archives, collected):
+    if reference in LOCAL_SOURCE_SUFFIXES:
+        return
+    cache_dir = package["dl_dir"]
+    if not CACHE_COMPONENT.fullmatch(cache_dir) or not all(
+        CACHE_COMPONENT.fullmatch(part) for part in source_dir.split("/")
+    ):
+        raise ValueError(f"unsupported download directory for {reference}")
+    downloads = {download["source"] for download in package["downloads"]}
+    # Buildroot's source target can fetch a corresponding source archive in
+    # addition to the downloads shown by show-info for a binary SDK.
+    for archive in sorted(downloads | archives):
+        if not CACHE_COMPONENT.fullmatch(archive):
+            raise ValueError(f"unsupported download name for {reference}")
+        destination = f"{cache_dir}/{archive}"
+        if archive not in archives:
+            # collected_archives admits this case for the binary Go SDK only.
+            record = {"package": reference, "member": None, "sha256": None}
+        else:
+            retained = f"{source_dir}/{archive}"
+            if retained not in collected:
+                raise ValueError(f"missing collected download: {retained}")
+            record = {"package": reference, "member": f"legal-info/{retained}",
+                      "sha256": collected[retained]}
+        previous = plan.setdefault(destination, record)
+        if previous["sha256"] != record["sha256"]:
+            raise ValueError(f"conflicting sources for download cache entry: {destination}")
+
+
 def applied_patch_records(build, reference, version, source_dir, archives):
     if (not re.fullmatch(r"[a-z0-9_.-]+", reference)
             or not re.fullmatch(r"[A-Za-z0-9_.+~-]+", version)):
@@ -268,8 +298,7 @@ def applied_patch_records(build, reference, version, source_dir, archives):
     return files
 
 
-def check_collected_files(path, sources, notices, patches):
-    collected = retained_files(path)
+def check_collected_files(collected, sources, notices, patches):
     paths = collected.keys()
     if missing_sources := sources - paths:
         raise ValueError(f"missing collected source: {min(missing_sources)}")
@@ -287,7 +316,7 @@ def check_collected_files(path, sources, notices, patches):
     return len(sources), len(notices)
 
 
-def verify(directory, buildroot_version, spdx_schema, check_collected, build):
+def verify(directory, buildroot_version, spdx_schema, check_collected, build, download_plan=None):
     spdx = spdx_identifiers(spdx_schema)
     rows = {
         "target": manifest(directory / "license-manifest.csv"),
@@ -308,6 +337,7 @@ def verify(directory, buildroot_version, spdx_schema, check_collected, build):
     sources = {f"phantowd-build-inputs/buildroot-{buildroot_version}.tar.xz"}
     notices = {"host-licenses/buildroot/COPYING"}
     patches = {} if build is not None else None
+    legal = retained_files(directory / "legal-files.sha256") if check_collected else None
     in_tree = []
     for reference, package in sorted(packages.items()):
         kind = package["type"]
@@ -331,6 +361,8 @@ def verify(directory, buildroot_version, spdx_schema, check_collected, build):
             source_dir = f"{prefix}sources/{base}"
             archives = collected_archives(reference, package, row)
             sources.update(f"{source_dir}/{archive}" for archive in archives)
+            if download_plan is not None:
+                record_downloads(download_plan, reference, package, source_dir, archives, legal)
             if patches is not None:
                 patches.update(applied_patch_records(
                     build, reference, version, source_dir, archives,
@@ -340,7 +372,7 @@ def verify(directory, buildroot_version, spdx_schema, check_collected, build):
     if any(rows.values()) or sbom or not all(counts.values()):
         raise ValueError("unmatched license or SBOM entries")
     check_dependency_graph(bom, packages, build_refs, component_refs)
-    collected = (check_collected_files(directory / "legal-files.sha256", sources, notices, patches)
+    collected = (check_collected_files(legal, sources, notices, patches)
                  if check_collected else None)
     return counts, in_tree, collected, patches
 
@@ -354,25 +386,35 @@ def main():
                         help="require source archives and license copies in legal-files.sha256")
     parser.add_argument("--applied-patches", type=Path, metavar="BUILD_DIR",
                         help="also check the exact patch bytes and order against the build")
+    parser.add_argument("--emit-download-plan", action="store_true",
+                        help="report Buildroot download cache inputs as JSON on stdout")
     args = parser.parse_args()
+    plan = {} if args.emit_download_plan else None
     try:
         counts, in_tree, collected, patches = verify(
             args.comparison, args.buildroot_version, args.spdx_schema,
-            args.check_collected or args.applied_patches is not None, args.applied_patches,
+            args.check_collected or args.applied_patches is not None or plan is not None,
+            args.applied_patches, plan,
         )
     except (OSError, TypeError, AttributeError, KeyError,
             ValueError, csv.Error) as error:
         print(f"RC0 license metadata check failed: {error}", file=sys.stderr)
         return 1
     in_tree_report = ",".join(in_tree) or "none"
+    diagnostics = sys.stderr if plan is not None else sys.stdout
     print("PHANTOWD_RC0_LICENSE_METADATA", f"target={counts['target']}",
-          f"host={counts['host']}", f"buildroot_only={in_tree_report}")
+          f"host={counts['host']}", f"buildroot_only={in_tree_report}", file=diagnostics)
     if collected is not None:
         sources, notices = collected
-        print("PHANTOWD_RC0_COLLECTED_LEGAL_FILES", f"sources={sources}", f"licenses={notices}")
+        print("PHANTOWD_RC0_COLLECTED_LEGAL_FILES", f"sources={sources}", f"licenses={notices}",
+              file=diagnostics)
     if patches is not None:
         series = sum(name.endswith("/series") for name in patches)
-        print("PHANTOWD_RC0_APPLIED_PATCHES", f"patches={len(patches) - series}", f"series={series}")
+        print("PHANTOWD_RC0_APPLIED_PATCHES", f"patches={len(patches) - series}", f"series={series}",
+              file=diagnostics)
+    if plan is not None:
+        print(json.dumps({"format": "phantowd-rc0-download-plan-v1", "cache": plan},
+                         indent=2, sort_keys=True))
     return 0
 
 

@@ -166,6 +166,71 @@ re-export also included the pinned schema, and the offline metadata check
 verified 30 target packages, 39 host packages, 71 sources and 125 license
 files against the retained image lane.
 
+## Replay the Buildroot download cache without network access
+
+Start with the exact source checkout, a [verified source bundle](#check-the-retained-source-bundle-with-the-build-receipt)
+and its matched image lane. Generate a cache plan from those records. The plan
+maps Buildroot download paths to regular members of the source archive and
+their SHA-256 values. Host and target packages can share a cache path when
+their retained copies have the same digest.
+
+```sh
+python3 -B support/container/rc0-license-coverage.py \
+  "$IMAGE_LANE/rc0-armv5" "$BUILDROOT_VERSION" "$SOURCE_ARTIFACT/spdx.schema.json" \
+  --emit-download-plan > "$SCRATCH/download-plan.json"
+```
+
+Use a fresh private staging directory and cache. Extract only the selected
+members from the verified archive, check each digest, and copy it to the
+matching cache path. The following commands use GNU tar, jq, and coreutils.
+
+```sh
+set -eu
+mkdir "$SCRATCH/selected" "$SCRATCH/cache"
+jq -r '.cache[] | .member // empty' "$SCRATCH/download-plan.json" > "$SCRATCH/members"
+tar -xzf "$SOURCE_ARTIFACT/rc0-source.tar.gz" -C "$SCRATCH/selected" -T "$SCRATCH/members"
+jq -r '.cache | to_entries[] | select(.value.member != null) |
+       [.key, .value.member, .value.sha256] | @tsv' \
+  "$SCRATCH/download-plan.json" > "$SCRATCH/cache-inputs"
+while IFS="$(printf '\t')" read -r destination member digest; do
+  printf '%s  %s\n' "$digest" "$SCRATCH/selected/$member" | sha256sum -c || exit 1
+  install -D -m 0644 "$SCRATCH/selected/$member" "$SCRATCH/cache/$destination" || exit 1
+done < "$SCRATCH/cache-inputs"
+```
+
+A `null` member identifies a separately supplied input. For RC0 on the amd64
+SDK, authenticate the Go binary SDK with the checksum in the selected
+Buildroot `package/go/go.hash` after applying the RC0 maintenance patches.
+Place the checked SDK at the reported cache path. The full `make source`
+target also requires the Go source archive, which the plan restores from the
+source bundle. Buildroot uses the project checkout directly for the local API
+and code-hash packages.
+
+Use the retained Buildroot archive and the patch order from the RC0 build
+recipe, including the Linux license hash and OpenSSL changes applied by the
+QEMU preparation step. Resolve `phantowd_rc0_armv5_defconfig` with the same
+host tools as CI, then compare `show-info` with the retained package graph
+after normalizing the checkout path. The available host `tar` and CMake can
+change the package graph. Run the following in a fresh network namespace
+on a Linux host that supports unprivileged user namespaces. A build
+container with networking disabled can provide the same network isolation.
+
+```sh
+unshare -Un --map-current-user make -C "$PREPARED_BUILDROOT" O="$OUTPUT" \
+  BR2_EXTERNAL="$CHECKOUT" BR2_DL_DIR="$SCRATCH/cache" source
+```
+
+For [run 46698480870, attempt 1, lane one](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46698480870),
+the 87-entry package graph matched when using the pinned Debian SDK's
+`tar` 1.34 and CMake 3.25.1. The source bundle supplied 54 cache entries.
+The Go package source target refused the missing binary SDK. With the
+hash-verified SDK in place, the full `make source` completed with network
+access disabled and all 55 cache entries retained their expected hashes.
+This verifies the Buildroot download phase. A clean offline compilation,
+the outer build wrapper's signature and test inputs, and the final
+corresponding-source review remain separate work.
+[Buildroot manual](https://buildroot.org/downloads/manual/manual.html#offline-builds)
+
 ## Replay the package patch inventory
 
 A replay used run [46648892766](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46648892766),
