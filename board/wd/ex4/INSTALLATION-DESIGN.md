@@ -166,10 +166,10 @@ this record invents no capacity, performance or wear targets.
 ### Read-only root filesystem candidates
 
 The same verified `d386c2c` lane-two ext2 image supplied a read-only file tree
-for three SquashFS 4.0 builds using `mksquashfs` 4.6.1. All used 128 KiB data
-blocks, the same recorded filesystem creation time and the original file
-modification times. Each was packed twice from that tree and matched its
-second file byte for byte.
+for three SquashFS 4.0 builds using `mksquashfs` 4.6.1. All used
+`-noappend -b 131072 -mkfs-time 1796133308 -processors 2` with their
+respective `-comp` setting and retained the original modification times.
+Each was packed twice from that tree and matched its second file byte for byte.
 
 | Compression | Stored image bytes including padding | SHA-256 |
 | --- | ---: | --- |
@@ -184,11 +184,23 @@ owners were read from the original ext2 inodes, passed explicitly to the
 packer and confirmed in each SquashFS inode listing. The original build
 checksums still match after the experiment.
 
-The archived RC0 kernel has SquashFS disabled. Boot testing requires a kernel
-with the chosen decoder built in and an isolated writable state disk.
-Compare startup, working memory, transfer load and verified restart before
-selecting a compressor. Physical admission still depends on the boot path,
-container overhead, usable storage and separately qualified state and recovery.
+The archived RC0 kernel has SquashFS disabled. A separate ARMv5 evaluation
+kernel used the authenticated Linux 6.18.55 sources, the archived kernel
+configuration and Debian GCC 14.2.0. It enabled the three built-in SquashFS
+decoders. In QEMU 10.0.13 on Versatile PB, all three original packed images
+mounted as read-only and reached the normal BusyBox login with management
+waiting for admitted state. The profile fixtures verified dormant NFS, Samba
+and iSCSI and loaded the isolated Samba executable. The two-boot Samba
+fixture verified retained accounts and authenticated share I/O using an
+independent writable ext4 state disk for each codec. The two-guest workload
+also passed for all three variants. Both guests mounted the root read-only.
+Each run exercised simultaneous SMB, NFS and iSCSI sessions across two rounds,
+with authenticated HTTPS management, write readback and verified release.
+
+Physical admission still depends on the boot path, image container overhead,
+usable storage and separately qualified state and recovery. Measure working
+memory, startup and sustained I/O on the dedicated EX4 before choosing the
+compressor and setting release budgets.
 
 ## Boot and trust contract to qualify
 
