@@ -731,6 +731,9 @@ and recovery do not. **Depends on:** M0 for tests; M7 for physical placement.
   corrupt, incompatible and unavailable states. Enrollment is allowed only from
   proven pristine state. Version upgrades need checked preconditions, retained
   recovery evidence and no implicit empty-state fallback.
+  The read-only local review reports whether initial state is absent, staged
+  or published. It records missing staged roles and flags conflicting or unsafe
+  layouts using bounded metadata inspection under the parent lock.
   The RC0 local resumption command checks the complete initial state against
   independently supplied revision-1 policy bytes, exact TLS bundle and the
   original administrator credentials. It syncs and publishes the original

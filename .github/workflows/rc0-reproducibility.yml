@@ -60,6 +60,7 @@ on:
       - 'src/phantowd-api/rc0_init_linux.go'
       - 'src/phantowd-api/rc0_service_identities_linux.go'
       - 'src/phantowd-api/rc0_state_provision_linux.go'
+      - 'src/phantowd-api/rc0_state_review_linux.go'
       - 'src/phantowd-api/rc0_iscsi_credentials_linux.go'
       - 'src/phantowd-api/internal/iscsicredentials/**'
       - 'src/phantowd-api/internal/backingpin/**'

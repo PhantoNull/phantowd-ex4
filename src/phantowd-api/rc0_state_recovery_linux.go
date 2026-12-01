@@ -129,20 +129,29 @@ func resumeRC0State(ctx context.Context, parent *os.File, confirmed rc0InitialCo
 }
 
 func requireRC0InitialRoles(directory *os.File, expected ...string) error {
-	cursor, err := openRC0Role(directory, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOATIME)
+	names, err := listRC0InitialRoles(directory, len(expected))
 	if err != nil {
 		return err
 	}
-	names, readErr := cursor.Readdirnames(len(expected) + 1)
-	extra, endErr := cursor.Readdirnames(1)
-	if cursor.Close() != nil || (readErr != nil && !errors.Is(readErr, io.EOF)) || len(extra) != 0 || !errors.Is(endErr, io.EOF) {
-		return errRC0Review
-	}
-	slices.Sort(names)
 	if !slices.Equal(names, expected) {
 		return errRC0Review
 	}
 	return nil
+}
+
+func listRC0InitialRoles(directory *os.File, limit int) ([]string, error) {
+	cursor, err := openRC0Role(directory, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOATIME)
+	if err != nil {
+		return nil, err
+	}
+	names, readErr := cursor.Readdirnames(limit + 1)
+	extra, endErr := cursor.Readdirnames(1)
+	if cursor.Close() != nil || (readErr != nil && !errors.Is(readErr, io.EOF)) ||
+		len(names) > limit || len(extra) != 0 || !errors.Is(endErr, io.EOF) {
+		return nil, errRC0Review
+	}
+	slices.Sort(names)
+	return names, nil
 }
 
 func confirmRC0InitialAdministrator(ctx context.Context, account *os.File, confirmed rc0InitialConfirmation) (unix.Stat_t, error) {

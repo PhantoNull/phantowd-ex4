@@ -896,6 +896,13 @@ and refuses non-Versatile PB machines. See the
   `.rc0-state.provisioning`, then publishes `rc0-state` after syncing all
   roles. A repeat or interrupted stage requires review. Retain the independent
   policy and certificate confirmation for the boot handoff.
+- The local Linux root command `--review-rc0-state` checks the same private
+  parent on FD 3 and refuses a busy provisioning lock. Its JSON describes the
+  fixed published and staged directory names. A staged layout reports missing
+  initial roles. Unexpected entries, unsafe metadata or simultaneous staged
+  and published state require review. The inspector reads only directory names
+  and object metadata. Confirm the original policy, TLS bundle and administrator
+  independently when resuming. Keep the report with the recovery record.
 - After an interrupted first provisioning, `--resume-rc0-state` accepts the
   same descriptor layout, installation ID, origin and private administrator
   input. Supply the original independently approved policy and TLS bundle.

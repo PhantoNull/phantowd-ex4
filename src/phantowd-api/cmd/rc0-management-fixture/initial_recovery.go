@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"reflect"
 
 	"golang.org/x/sys/unix"
 )
@@ -68,8 +69,90 @@ func snapshotInitialState(directory string) (initialStateSnapshot, error) {
 	return snapshot, nil
 }
 
+type initialStateReview struct {
+	SchemaVersion int      `json:"schema_version"`
+	Status        string   `json:"status"`
+	Published     string   `json:"published"`
+	Staged        string   `json:"staged"`
+	MissingRoles  []string `json:"missing_stage_roles,omitempty"`
+}
+
+func checkInitialStateReview(ctx context.Context, status, published, staged string, missing ...string) error {
+	parent, err := os.Open(initialStateParent)
+	if err != nil {
+		return err
+	}
+	cmd := exec.CommandContext(ctx, api, "--review-rc0-state")
+	cmd.Env, cmd.ExtraFiles, cmd.Stderr = []string{}, []*os.File{parent}, os.Stderr
+	raw, err := cmd.Output()
+	if err := errors.Join(err, parent.Close()); err != nil {
+		return fmt.Errorf("review initial state: %w", err)
+	}
+	var actual initialStateReview
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	expected := initialStateReview{1, status, published, staged, missing}
+	if decoder.Decode(&actual) != nil || !reflect.DeepEqual(actual, expected) {
+		return fmt.Errorf("initial state report did not match %s/%s/%s", status, published, staged)
+	}
+	return nil
+}
+
+func checkBusyInitialStateReview(ctx context.Context) error {
+	locked, err := os.Open(initialStateParent)
+	if err != nil {
+		return err
+	}
+	defer locked.Close()
+	if err := unix.Flock(int(locked.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		return err
+	}
+	grant, err := os.Open(initialStateParent)
+	if err != nil {
+		return err
+	}
+	defer grant.Close()
+	cmd := exec.CommandContext(ctx, api, "--review-rc0-state")
+	cmd.Env, cmd.ExtraFiles = []string{}, []*os.File{grant}
+	raw, err := cmd.Output()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 || len(raw) != 0 || ctx.Err() != nil {
+		return errors.New("initial state review did not refuse a busy parent without output")
+	}
+	return nil
+}
+
+func checkIncompleteInitialStateReview(ctx context.Context) error {
+	if err := checkBusyInitialStateReview(ctx); err != nil {
+		return err
+	}
+	if err := checkInitialStateReview(ctx, "not-provisioned", "absent", "absent"); err != nil {
+		return err
+	}
+	if err := os.Mkdir(initialStateStage, 0700); err != nil {
+		return err
+	}
+	if err := checkInitialStateReview(ctx, "stage-incomplete", "absent", "incomplete", "accounts", "management-tls.pem", "nas-policy"); err != nil {
+		return err
+	}
+	tlsPath := initialStateStage + "/management-tls.pem"
+	if err := unix.Mkfifo(tlsPath, 0600); err != nil {
+		return err
+	}
+	if err := checkInitialStateReview(ctx, "review-required", "absent", "requires-review"); err != nil {
+		return err
+	}
+	if err := os.Remove(tlsPath); err != nil {
+		return err
+	}
+	return os.Remove(initialStateStage)
+}
+
 func prepareInitialRecovery(ctx context.Context, credentials []byte) error {
 	if err := os.Chmod(initialStateParent, 0700); err != nil {
+		return err
+	}
+	if err := checkIncompleteInitialStateReview(ctx); err != nil {
 		return err
 	}
 	if err := os.Mkdir(recoveryInputs, 0700); err != nil {
@@ -88,6 +171,9 @@ func prepareInitialRecovery(ctx context.Context, credentials []byte) error {
 	}
 	if err := invokeInitialState(ctx, "--provision-rc0-state", origin, recoveryPolicy, recoveryTLS, credentials); err != nil {
 		return fmt.Errorf("prepare the three initial roles: %w", err)
+	}
+	if err := checkInitialStateReview(ctx, "published", "present", "absent"); err != nil {
+		return err
 	}
 	// Recreate the fully prepared boundary using the directory produced by
 	// the normal command. The host cuts power to the guest after sync.
@@ -113,6 +199,18 @@ func checkInitialRecovery(ctx context.Context, credentials []byte) error {
 	}
 	if observed, err := snapshotInitialState(initialStateStage); err != nil || observed != expected {
 		return errors.New("the original prepared roles did not survive the interruption")
+	}
+	if err := checkInitialStateReview(ctx, "stage-layout-present", "absent", "initial-layout"); err != nil {
+		return err
+	}
+	if err := os.Mkdir(root, 0700); err != nil {
+		return err
+	}
+	if err := checkInitialStateReview(ctx, "review-required", "present", "initial-layout"); err != nil {
+		return err
+	}
+	if err := os.Remove(root); err != nil {
+		return err
 	}
 	const otherPolicy = "/run/rc0-recovery-other-policy"
 	const otherTLS = "/run/rc0-recovery-other-tls"
@@ -157,6 +255,9 @@ func checkInitialRecovery(ctx context.Context, credentials []byte) error {
 		}
 		return nil
 	}
+	if err := checkInitialStateReview(ctx, "review-required", "absent", "requires-review"); err != nil {
+		return err
+	}
 	if err := refuse("an unfamiliar file", recoveryPolicy, recoveryTLS, credentials); err != nil {
 		return err
 	}
@@ -191,6 +292,10 @@ func checkInitialRecovery(ctx context.Context, credentials []byte) error {
 			return errors.New("completed recovery retained the staging name")
 		}
 	}
+	if err := checkInitialStateReview(ctx, "published", "present", "absent"); err != nil {
+		return err
+	}
+	fmt.Println("PHANTOWD_RC0_INITIAL_REVIEW_READY busy=refused empty=verified incomplete=verified fifo=refused conflict=flagged unknown=flagged published=verified")
 	return serveRecoveredInitialState(ctx, credentials)
 }
 
