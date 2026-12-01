@@ -1,0 +1,30 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
+set -eu
+
+if [ "$#" -ne 1 ] || [ ! -f "$1" ] || [ -L "$1" ]; then
+    echo 'A regular RC0 cooling-hold guest log is required' >&2
+    exit 1
+fi
+
+awk '
+    BEGIN {
+        expected[1] = "PHANTOWD_RC0_UPDATE_TRIAL_STATUS absent=unavailable empty=no_trial retained_intent=review_required https=authenticated"
+        expected[2] = "PHANTOWD_RC0_COOLING_HOLD smb=held nfs=held iscsi=held storage=unbound https=authenticated policy=unchanged"
+        expected[3] = "PHANTOWD_RC0_COOLING_LISTENERS before=none tcp4=https-loopback-only tcp6=none udp4=none udp6=none after=none"
+        expected[4] = "PHANTOWD_RC0_STATE_UNMOUNTED phase=cooling-hold"
+    }
+    { sub(/\r$/, "") }
+    /^PHANTOWD_RC0_(UPDATE_TRIAL_STATUS|COOLING_HOLD|COOLING_LISTENERS|STATE_UNMOUNTED) / {
+        if ($0 != expected[++seen]) failed = 1
+    }
+    /reboot: Restarting system/ { if (++seen != 5) failed = 1 }
+    /PHANTOWD_RC0_SUPERVISOR_FAILED|Kernel panic/ { failed = 1 }
+    END {
+        if (failed || seen != 5) exit 1
+        print expected[2]
+        print expected[3]
+        print expected[1]
+    }
+' "$1"

@@ -235,6 +235,44 @@ expect_no_receipt --verify-mixed "$mixed" "$full_receipt" 123456789 2 one
 cp "$rc0_a/rc0-armv5/SHA256SUMS" "$mixed/SHA256SUMS"
 write_mixed_observation
 run_receipt --verify-mixed "$mixed" "$full_receipt" 123456789 2 one >/dev/null
+cooling="$temporary/cooling"
+mkdir "$cooling"
+cp "$trial/source.txt" "$trial/SHA256SUMS" "$cooling/"
+{
+    printf '%s\r\n' \
+        'PHANTOWD_RC0_UPDATE_TRIAL_STATUS absent=unavailable empty=no_trial retained_intent=review_required https=authenticated' \
+        'PHANTOWD_RC0_COOLING_HOLD smb=held nfs=held iscsi=held storage=unbound https=authenticated policy=unchanged' \
+        'PHANTOWD_RC0_COOLING_LISTENERS before=none tcp4=https-loopback-only tcp6=none udp4=none udp6=none after=none' \
+        'PHANTOWD_RC0_STATE_UNMOUNTED phase=cooling-hold' \
+        '[   12.000000] reboot: Restarting system'
+} > "$temporary/cooling-log"
+cooling_log="$cooling/rc0-management.cooling-hold.log"
+cp "$temporary/cooling-log" "$cooling_log"
+write_cooling_checksums() (
+    cd "$cooling"
+    sha256sum rc0-management.cooling-hold.log source.txt SHA256SUMS > evidence.sha256
+)
+write_cooling_checksums
+run_receipt --verify-cooling-hold "$cooling" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 cooling-hold evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+expect_no_receipt --verify-cooling-hold "$cooling" "$full_receipt" 123456789 2 two
+expect_no_receipt --verify-cooling-hold "$cooling" "$temporary/other-run" 123456789 2 one
+printf 'changed log\n' >> "$cooling_log"
+expect_no_receipt --verify-cooling-hold "$cooling" "$full_receipt" 123456789 2 one
+for bad_log in missing reordered failed; do
+    case "$bad_log" in
+        missing)
+            sed '/^PHANTOWD_RC0_STATE_UNMOUNTED /d' "$temporary/cooling-log" > "$cooling_log" ;;
+        reordered)
+            { tail -n 1 "$temporary/cooling-log"; sed '$d' "$temporary/cooling-log"; } > "$cooling_log" ;;
+        failed)
+            cat "$temporary/cooling-log" > "$cooling_log"
+            printf 'PHANTOWD_RC0_SUPERVISOR_FAILED\n' >> "$cooling_log" ;;
+    esac
+    write_cooling_checksums
+    expect_no_receipt --verify-cooling-hold "$cooling" "$full_receipt" 123456789 2 one
+    grep -F 'cooling-hold evidence lacks ordered' "$temporary/receipt-error" >/dev/null
+done
 aliased_build="$temporary/aliased-build"
 cp -a "$rc0_b" "$aliased_build"
 unlink "$aliased_build/rc0-armv5/zImage"

@@ -327,6 +327,23 @@ The times, available memory and CPU ticks describe the fixed two-round QEMU
 workload. Rechecking the actual image bytes requires the separate image archive.
 The physical resource limits require the dedicated EX4 campaign.
 
+## Check the RC0 cooling startup hold
+
+The independent builds retain a serial log under
+`phantowd-rc0-cooling-hold-ATTEMPT-LANE` for 30 days. Keep it with the
+same-attempt comparison receipt and use the exact checkout named there.
+
+```sh
+sh support/rc0-reproducibility-receipt.sh --verify-cooling-hold \
+  "$COOLING_EVIDENCE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE"
+```
+
+The verifier matches the lane identity, log checksum and image inventory
+to the receipt. The guest log records authenticated HTTPS, the cooling hold,
+the listener census, state unmount and a clean reboot from the isolated
+Versatile PB test. Physical fan and temperature qualification remains in
+the [dedicated EX4 cooling procedure](../board/wd/ex4/THERMAL-QUALIFICATION.md).
+
 ## Match signed metadata to the retained build
 
 To prepare a research bundle containing both image and source assets, gather
