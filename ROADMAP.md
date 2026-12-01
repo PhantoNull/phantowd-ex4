@@ -4019,6 +4019,10 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   limits, probe frequency and log retention. Establish physical measurements and
   justified headroom within the EX4 resource envelope; do not invent targets from
   QEMU timing or advertise unmeasured savings over WD.
+  The [root filesystem size experiment](board/wd/ex4/INSTALLATION-DESIGN.md#rc0-root-filesystem-size-experiment)
+  saves 16 MiB on an offline ext2 copy of the exact RC0 image and retains the
+  QEMU boot, Samba reboot and concurrent SMB/NFS/iSCSI results. Physical
+  capacity and the production filesystem remain open.
 - **M11.2 — Mixed-load campaign.** Declare client count, protocols, dataset, duration,
   disk/network setup and pass criteria. Measure sustained SMB/NFS/iSCSI I/O with
   management/health activity, thermal safety, error handling and post-run data

@@ -118,6 +118,37 @@ unit's active map and measured usable capacity.
 [Published stock component measurements](NAND-RECOVERY-RESEARCH.md#published-kernel-and-ramdisk-boundaries) and
 [Stage B3 CI artifact](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46648892781).
 
+### RC0 root filesystem size experiment
+
+Both clean builds of the RC0 PR test merge
+`d386c2c5f81f1bcc1ebc76f98c7409c3fb6752fc` matched the full comparison
+receipt. The following measurements use that run's second lane and an
+offline derivative of its ext2 root filesystem.
+[Independent builds and original image](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46661510267)
+
+| Measured field | Original ext2 image | Resized test copy |
+| --- | ---: | ---: |
+| Image bytes | 134,217,728 | 117,440,512 |
+| Block size in bytes | 1,024 | 1,024 |
+| Allocated blocks including filesystem metadata | 100,614 | 99,586 |
+| Free blocks recorded on disk | 30,458 | 15,102 |
+| Reserved blocks recorded on disk | 6,553 | 5,733 |
+| Free bytes after subtracting the recorded reservation | 24,478,720 | 9,593,856 |
+
+The copy saves 16 MiB. e2fsprogs 1.47.2 reported a clean read-only check on
+both images. Both extracted trees matched on all 1,138 paths, regular file
+bytes and symbolic-link destinations. The copy used the original kernel and
+DTB. The normal QEMU profile, isolated Samba reboot and two-guest mixed
+SMB/NFS/iSCSI workload passed on QEMU 10.0.13. Both mixed rounds exercised
+authenticated management, writes, readback and verified service drain.
+The resized file's SHA-256 was
+`0921906444f51acb721323f55cd0e834b150637153f82a700eae1efe3141265a`.
+The original image hashes were verified again after the experiment.
+
+These are ext2 image measurements and QEMU observations. EX4 admission
+still needs the candidate production filesystem, actual boot and staging
+constraints, measured physical capacity and headroom for recovery.
+
 The host verifier's parser/read limits (1 GiB per payload, 2 GiB per set) are
 input bounds, **not EX4 RAM, flash or staging budgets**. QEMU image dimensions,
 test timeouts and host build memory are likewise not physical release budgets.
