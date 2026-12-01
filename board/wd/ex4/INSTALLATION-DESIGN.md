@@ -145,9 +145,17 @@ The resized file's SHA-256 was
 `0921906444f51acb721323f55cd0e834b150637153f82a700eae1efe3141265a`.
 The original image hashes were verified again after the experiment.
 
-These are ext2 image measurements and QEMU observations. EX4 admission
-still needs the candidate production filesystem, actual boot and staging
-constraints, measured physical capacity and headroom for recovery.
+The RC0 research profile now requests 112 MiB directly in its Buildroot
+configuration. A local check applied the pinned Buildroot ext2 options with
+host e2fsprogs 1.47.2 to the file tree extracted from the verified image.
+Two generations from that tree matched byte for byte. A read-only filesystem
+check, the normal QEMU boot profile and an isolated Samba reboot passed.
+The local check reused the compiled files, kernel and DTB from the original
+build. The independent clean-build workflow exercises the complete source
+build with the new size.
+
+EX4 admission still needs the candidate production filesystem, actual boot
+and staging constraints, measured physical capacity and headroom for recovery.
 
 The host verifier's parser/read limits (1 GiB per payload, 2 GiB per set) are
 input bounds, **not EX4 RAM, flash or staging budgets**. QEMU image dimensions,
