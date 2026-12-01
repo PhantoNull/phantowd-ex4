@@ -3101,6 +3101,11 @@ not host/QEMU progress.
   observed during collection. A second metadata walk catches changes to files
   already read before a later directory was inspected. The restore fixture
   reproduces that write against a disposable tree and requires refusal.
+  The Linux host LUN verifier compares a quiesced regular file against the
+  independently recorded size and SHA-256 and checks for filesystem-reported
+  holes. It refuses changes to the opened file and its pathname during the
+  check. The synthetic ext4 rehearsal checks both the command and filesystem
+  recovery. [Backup and restore evidence](STORAGE-COMPATIBILITY.md#backup-and-restore-qualification)
   The ARMv5 SMB fixture also publishes a synthetic share restored from a
   GNU tar archive. The previously built RC0 image denied the permitted
   read with Samba built without ACL support. RC0 now selects the Buildroot

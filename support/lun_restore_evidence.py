@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
+
+"""Verify a quiesced file-backed LUN restore on a Linux host."""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import stat
+import sys
+
+from share_restore_evidence import opened, stable_metadata
+
+
+def hash_exact_image(descriptor, capacity):
+    hasher = hashlib.sha256()
+    remaining = capacity
+    while remaining:
+        chunk = os.read(descriptor, min(remaining, 1 << 20))
+        if not chunk:
+            return None
+        hasher.update(chunk)
+        remaining -= len(chunk)
+    if os.read(descriptor, 1):
+        return None
+    return hasher.hexdigest()
+
+
+def verify_image(path, capacity, expected_sha256):
+    """Return a fixed refusal reason, or None for a verified regular file."""
+    if not 0 < capacity < (1 << 63) or not re.fullmatch(r"[0-9a-f]{64}", expected_sha256):
+        raise ValueError("a positive capacity and a lowercase SHA-256 are required")
+    try:
+        with opened(path, os.O_PATH | os.O_NOFOLLOW) as pinned:
+            original = os.fstat(pinned)
+            if not stat.S_ISREG(original.st_mode):
+                return "input-type"
+            if original.st_size != capacity:
+                return "capacity"
+            expected_metadata = stable_metadata(original)
+            # Reopen the pinned object only after rejecting special files.
+            with opened(f"/proc/self/fd/{pinned}", os.O_RDONLY) as descriptor:
+                observed = hash_exact_image(descriptor, capacity)
+                failure = None
+                if observed is None:
+                    failure = "capacity"
+                elif observed != expected_sha256:
+                    failure = "digest"
+                else:
+                    try:
+                        if os.lseek(descriptor, 0, os.SEEK_HOLE) != capacity:
+                            failure = "allocation"
+                    except OSError:
+                        failure = "allocation-unavailable"
+                if stable_metadata(os.fstat(descriptor)) != expected_metadata:
+                    return "changed"
+            if stable_metadata(os.stat(path, follow_symlinks=False)) != expected_metadata:
+                return "changed"
+            return failure
+    except OSError:
+        return "unavailable"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("image", help="quiesced regular file holding the restored logical bytes")
+    parser.add_argument("--capacity-bytes", required=True, type=int)
+    parser.add_argument("--sha256", required=True, help="independently recorded SHA-256 of the source LUN")
+    args = parser.parse_args()
+    try:
+        failure = verify_image(args.image, args.capacity_bytes, args.sha256)
+    except ValueError as error:
+        parser.error(str(error))
+
+    report = {"format": "phantowd-lun-restore-check-v1", "verified": failure is None}
+    if failure is None:
+        report.update(capacity_bytes=args.capacity_bytes, sha256=args.sha256, filesystem_reports_holes=False)
+    else:
+        report["reason"] = failure
+    print(json.dumps(report, sort_keys=True))
+    return 0 if failure is None else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

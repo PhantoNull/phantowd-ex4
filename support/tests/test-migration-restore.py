@@ -5,7 +5,9 @@
 """Rehearse restoring a generated share and LUN in disposable Linux storage."""
 
 from dataclasses import replace
+import errno
 import hashlib
+import json
 import os
 import shutil
 import stat
@@ -18,6 +20,7 @@ from unittest import mock
 
 SUPPORT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SUPPORT))
+import lun_restore_evidence
 from share_restore_evidence import manifest
 
 
@@ -258,18 +261,44 @@ def copy_lun(source, destination, *, preallocate=False):
         os.fsync(restored.fileno())
 
 
-def lun_mismatch(image, expected_sha256):
-    info = image.lstat()
-    if not stat.S_ISREG(info.st_mode) or info.st_size != LUN_CAPACITY:
-        return "capacity"
-    if digest(image) != expected_sha256:
-        return "digest"
-    # The restore writes every logical byte after reserving the capacity.
-    # Require the host filesystem to report a continuous written region.
-    with image.open("rb") as file:
-        if os.lseek(file.fileno(), 0, os.SEEK_HOLE) != LUN_CAPACITY:
-            return "allocation"
-    return None
+def check_lun_image(path, expected_sha256):
+    return lun_restore_evidence.verify_image(path, LUN_CAPACITY, expected_sha256)
+
+
+def lun_command(path, expected_sha256):
+    return subprocess.run([sys.executable, "-B", str(SUPPORT / "lun_restore_evidence.py"), path,
+                           "--capacity-bytes", str(LUN_CAPACITY), "--sha256", expected_sha256],
+                          capture_output=True, timeout=20)
+
+
+def verify_lun_concurrent_change(root, original, expected_sha256):
+    changed = root / "lun-late-write.raw"
+    copy_lun(original, changed)
+    changed.chmod(0o640)
+    real_hash = lun_restore_evidence.hash_exact_image
+
+    def change_after_hash(descriptor, capacity):
+        observed = real_hash(descriptor, capacity)
+        with changed.open("r+b") as stream:
+            stream.write(b"Y")
+        changed.chmod(0o600)
+        return observed
+
+    with mock.patch.object(lun_restore_evidence, "hash_exact_image", side_effect=change_after_hash):
+        require(check_lun_image(changed, expected_sha256) == "changed",
+                "the verifier must detect a write after hashing")
+
+    copy = root / "lun-next.raw"
+    copy_lun(original, copy)
+
+    def replace_after_hash(descriptor, capacity):
+        observed = real_hash(descriptor, capacity)
+        copy.replace(original)
+        return observed
+
+    with mock.patch.object(lun_restore_evidence, "hash_exact_image", side_effect=replace_after_hash):
+        require(check_lun_image(original, expected_sha256) == "changed",
+                "a different pathname object must fail even with identical bytes")
 
 
 def rehearse_lun_restore(root):
@@ -288,8 +317,13 @@ def rehearse_lun_restore(root):
     require(backup.stat().st_size == LUN_CAPACITY and digest(backup) == expected_sha256,
             "the separate LUN backup must contain the exact logical bytes")
     copy_lun(backup, restored, preallocate=True)
-    require(lun_mismatch(restored, expected_sha256) is None,
+    require(check_lun_image(restored, expected_sha256) is None,
             "the restored LUN must match capacity, bytes and continuous allocation")
+    verified = lun_command(restored, expected_sha256)
+    require(verified.returncode == 0 and json.loads(verified.stdout) == {
+        "format": "phantowd-lun-restore-check-v1", "verified": True,
+        "capacity_bytes": LUN_CAPACITY, "sha256": expected_sha256, "filesystem_reports_holes": False,
+    }, "the host command must record complete read-only LUN evidence")
     ext_tool("e2fsck", "-f", "-n", restored)
     require(ext_tool("blkid", "-p", "-s", "UUID", "-o", "value", restored).strip() == LUN_FS_UUID.encode(),
             "the restored filesystem must retain its UUID")
@@ -298,17 +332,32 @@ def rehearse_lun_restore(root):
 
     sparse = root / "lun-sparse.raw"
     subprocess.run(["cp", "--reflink=never", "--sparse=always", restored, sparse], check=True, timeout=20)
-    require(lun_mismatch(sparse, expected_sha256) == "allocation",
+    require(check_lun_image(sparse, expected_sha256) == "allocation",
             "the comparison must distinguish a sparse copy with identical logical bytes")
+    with mock.patch.object(os, "lseek", side_effect=OSError(errno.EINVAL, "synthetic unsupported seek")):
+        require(check_lun_image(restored, expected_sha256) == "allocation-unavailable",
+                "missing hole evidence must refuse verification")
+
+    alias = root / "lun-path-alias"
+    alias.symlink_to(restored)
+    fifo = root / "lun-fifo"
+    os.mkfifo(fifo)
+    for rejected in (alias, fifo):
+        refusal = lun_command(rejected, expected_sha256)
+        require(refusal.returncode == 1 and json.loads(refusal.stdout) == {
+            "format": "phantowd-lun-restore-check-v1", "verified": False, "reason": "input-type",
+        }, "the host command must refuse symlinks and special files without a read")
+
+    verify_lun_concurrent_change(root, restored, expected_sha256)
     with restored.open("r+b") as image:
         first_byte = image.read(1)
         image.seek(0)
         image.write(bytes((first_byte[0] ^ 1,)))
-    require(lun_mismatch(restored, expected_sha256) == "digest",
+    require(check_lun_image(restored, expected_sha256) == "digest",
             "the comparison must distinguish changed bytes at the same capacity")
     with restored.open("r+b") as image:
         image.truncate(LUN_CAPACITY - 4096)
-    require(lun_mismatch(restored, expected_sha256) == "capacity",
+    require(check_lun_image(restored, expected_sha256) == "capacity",
             "the comparison must distinguish an interrupted restore")
     require(digest(source) == expected_sha256 and digest(backup) == expected_sha256,
             "restore and fault controls must preserve the source and backup")

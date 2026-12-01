@@ -157,6 +157,22 @@ size and identity, and take a separate verified backup from an initiator or
 snapshot whose writes have been quiesced. Include the filesystem or
 application recovery test appropriate to the contents of the LUN.
 
+For a restored, quiesced regular-file image, compare it with the independently
+recorded source capacity and SHA-256 on a Linux host. Keep the report outside
+the restored image's storage tree.
+
+```bash
+python3 -B support/lun_restore_evidence.py "$RESTORED_LUN_IMAGE" \
+  --capacity-bytes "$SOURCE_CAPACITY_BYTES" --sha256 "$SOURCE_SHA256" \
+  > "$EVIDENCE_DIR/lun-restore.json"
+```
+
+A successful check confirms the file length and SHA-256 and records that the
+filesystem reported no holes. The verifier checks the file identity and
+metadata again before emitting a result. An unsupported hole query, a changed
+file or a mismatch produces a refusal. Filesystem or application recovery and
+free-space guarantees on the destination require separate evidence.
+
 Restore to empty, healthy disposable media and compare the recovered data
 and metadata with the source manifest. Verify the intended identities and
 permissions with clients over the supported protocols. Log interrupted or
