@@ -3112,7 +3112,8 @@ not host/QEMU progress.
   ACL package. The test requires the authenticated client to read exact bytes
   through one restored ACL and receive a file-specific denial through another
   ACL with the same numeric mode and ownership. Both independent clean ARMv5
-  builds of `ba79adf` verified that behavior.
+  builds of `ba79adf` verified that behavior. The fixture also requires the
+  same read and denial on new files that inherit default ACLs after restore.
   [Clean build pair](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46239076232)
   The offline NAS backup review validates two private exports, preserves the
   exact candidate bytes through the existing restore decoder, checks retained

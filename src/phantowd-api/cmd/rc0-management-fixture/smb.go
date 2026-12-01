@@ -33,6 +33,8 @@ const (
 	smbAuthPath        = "/run/rc0-smb-auth"
 	smbRestored        = "restored-files"
 	smbBackup          = "RC0 restored SMB file\n"
+	smbInheritedFile   = "created-after-restore"
+	smbInheritedData   = "RC0 file created after restore\n"
 	smbUpgradeEvidence = "/mnt/smb-upgrade-fixture"
 )
 
@@ -158,7 +160,7 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 		}
 	}
 	if phase == "smb-server" {
-		if err := os.Rename(storageSource+"/"+smbRestored, dir+"/"+smbRestored); err != nil {
+		if err := prepareSMBRestoredFiles(dir); err != nil {
 			return fmt.Errorf("attach restored SMB files: %w", err)
 		}
 	}
@@ -371,6 +373,32 @@ func prepareFixtureSMBFolder() (string, error) {
 	return dir, nil
 }
 
+func prepareSMBRestoredFiles(share string) error {
+	restored := share + "/" + smbRestored
+	if err := os.Rename(storageSource+"/"+smbRestored, restored); err != nil {
+		return err
+	}
+	for _, directory := range []string{"inherit-readable", "inherit-restricted"} {
+		path := restored + "/" + directory + "/" + smbInheritedFile
+		file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0640)
+		if err != nil {
+			return err
+		}
+		_, writeErr := file.WriteString(smbInheritedData)
+		if err := errors.Join(writeErr, file.Close()); err != nil {
+			return err
+		}
+		var metadata unix.Stat_t
+		if err := unix.Stat(path, &metadata); err != nil {
+			return err
+		}
+		if metadata.Uid != 0 || metadata.Gid != 0 || metadata.Mode&0777 != 0640 {
+			return errors.New("files created after restore must have the same root ownership and mode")
+		}
+	}
+	return nil
+}
+
 func readFixtureStopReply(ctx context.Context, request, expected byte) error {
 	dialer := net.Dialer{}
 	conn, err := dialer.DialContext(ctx, "unix", control+"/stop")
@@ -535,26 +563,38 @@ func fixtureSMBCommand(ctx context.Context, options ...string) *exec.Cmd {
 }
 
 func verifySMBRestoredACL(ctx context.Context) error {
-	const readable = "/run/rc0-smb-restored-readable"
-	const restricted = "/run/rc0-smb-restored-restricted"
-	output, err := fixtureSMBCommand(ctx, "-c", "get "+smbRestored+"/readable "+readable).CombinedOutput()
+	if err := verifySMBRestoredFileACL(ctx, smbRestored+"/readable", smbRestored+"/restricted", smbBackup); err != nil {
+		return err
+	}
+	fmt.Println("PHANTOWD_RC0_SMB_RESTORED_ACL read=verified denied=verified")
+	if err := verifySMBRestoredFileACL(ctx, smbRestored+"/inherit-readable/"+smbInheritedFile,
+		smbRestored+"/inherit-restricted/"+smbInheritedFile, smbInheritedData); err != nil {
+		return fmt.Errorf("inherited default ACL: %w", err)
+	}
+	fmt.Println("PHANTOWD_RC0_SMB_RESTORED_DEFAULT_ACL new_file=verified read=verified denied=verified")
+	return nil
+}
+
+func verifySMBRestoredFileACL(ctx context.Context, allowed, denied, expected string) error {
+	readable := "/run/rc0-smb-" + strings.ReplaceAll(allowed, "/", "-")
+	restricted := "/run/rc0-smb-" + strings.ReplaceAll(denied, "/", "-")
+	output, err := fixtureSMBCommand(ctx, "-c", "get "+allowed+" "+readable).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("read restored SMB file: %w: %s", err, output)
 	}
 	data, err := os.ReadFile(readable)
-	if err != nil || string(data) != smbBackup {
+	if err != nil || string(data) != expected {
 		return errors.Join(errors.New("restored SMB file content differs"), err)
 	}
-	output, err = fixtureSMBCommand(ctx, "-c", "get "+smbRestored+"/restricted "+restricted).CombinedOutput()
+	output, err = fixtureSMBCommand(ctx, "-c", "get "+denied+" "+restricted).CombinedOutput()
 	var status *exec.ExitError
-	denial := "NT_STATUS_ACCESS_DENIED opening remote file \\" + smbRestored + "\\restricted"
+	denial := "NT_STATUS_ACCESS_DENIED opening remote file \\" + strings.ReplaceAll(denied, "/", "\\")
 	if !errors.As(err, &status) || !bytes.Contains(output, []byte(denial)) {
 		return fmt.Errorf("restored SMB ACL did not deny the file read: %q (%v)", output, err)
 	}
 	if _, err := os.Lstat(restricted); !errors.Is(err, os.ErrNotExist) {
 		return errors.Join(errors.New("denied SMB read produced a local file"), err)
 	}
-	fmt.Println("PHANTOWD_RC0_SMB_RESTORED_ACL read=verified denied=verified")
 	return nil
 }
 

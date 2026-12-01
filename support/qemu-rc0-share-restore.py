@@ -29,6 +29,10 @@ def prepare(scratch):
                    (4, 0, undefined_id), (16, 4, undefined_id), (32, 0, undefined_id))
         acl = struct.pack("<I", 2) + b"".join(struct.pack("<HHI", *entry) for entry in entries)
         os.setxattr(path, "system.posix_acl_access", acl)
+        directory = original / ("inherit-" + name)
+        directory.mkdir(mode=0o755)
+        directory.chmod(0o755)
+        os.setxattr(directory, "system.posix_acl_default", acl)
 
     archive = scratch / "share-restore.tar"
     volume = scratch / "share-volume"

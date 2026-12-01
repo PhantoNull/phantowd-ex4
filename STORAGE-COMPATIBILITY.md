@@ -201,8 +201,12 @@ its source and restored manifests, and places the restored tree on a
 disposable ext4 volume. The test requires an authenticated SMB client to
 read exact bytes through one restored named ACL and receive an access denial
 for a second file with the same owner and mode. Both independent clean ARMv5
-builds of `ba79adf` passed those checks with ACL support enabled. Repeat
-effective permission checks on the exact model and each qualified source layout.
+builds of `ba79adf` passed those checks with ACL support enabled. The current
+fixture also creates two files after restoring directories with default
+ACLs. Both new files have the same owner and mode. The authenticated client
+must read exact bytes from the file that inherited permission and be denied
+access to the other. Repeat effective permission checks on the exact model
+and each qualified source layout.
 [Clean build pair](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46239076232)
 
 The same Linux migration test backs up a separate 16 MiB synthetic LUN containing ext4,

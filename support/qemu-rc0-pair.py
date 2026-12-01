@@ -57,6 +57,7 @@ PAIRS = {
         "client": (
             SMB_CLIENT,
             "PHANTOWD_RC0_SMB_RESTORED_ACL read=verified denied=verified",
+            "PHANTOWD_RC0_SMB_RESTORED_DEFAULT_ACL new_file=verified read=verified denied=verified",
         ),
     },
     "smb-upgrade-seed": {
