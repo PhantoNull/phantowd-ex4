@@ -174,6 +174,49 @@ expect_no_receipt --verify-trial "$trial" "$full_receipt" 123456789 2 one
 cp "$temporary/trial-log" "$trial/rc0-update-trial.log"
 write_trial_checksums
 run_receipt --verify-trial "$trial" "$full_receipt" 123456789 2 one >/dev/null
+mixed="$temporary/mixed"
+mkdir "$mixed"
+cp "$trial/source.txt" "$trial/SHA256SUMS" "$mixed/"
+cat > "$mixed/rc0-management.mixed-server.log" <<'LOG'
+PHANTOWD_RC0_MIXED_LISTENING scope=qemu-armv5
+PHANTOWD_RC0_MIXED_OBSERVATION scope=qemu-armv5 init_us=100 transfer_window_us=200 system_request_us=50 memory_total_bytes=1000 memory_before_bytes=900 memory_round1_bytes=800 memory_round2_bytes=850 cpu_active_ticks=80 cpu_total_ticks=100
+PHANTOWD_RC0_MIXED_ROUNDS count=2 management_each_round=true original_backings=verified
+PHANTOWD_RC0_MIXED_SERVER boot=normal https=authenticated admitted=smb,nfs,iscsi writes=verified stop_without_drain=refused release=verified
+PHANTOWD_RC0_STATE_UNMOUNTED phase=mixed-server
+reboot: Restarting system
+LOG
+cat > "$mixed/rc0-management.mixed-client.log" <<'LOG'
+PHANTOWD_RC0_MIXED_CLIENT sessions=concurrent nfs=fsynced smb=readback iscsi=readback disconnect=verified
+reboot: Restarting system
+LOG
+write_mixed_observation() {
+    python3 -B "$script_dir/qemu-rc0-pair.py" --mixed-evidence \
+        "$mixed/rc0-management.mixed-server.log" "$mixed/rc0-management.mixed-client.log" \
+        "$mixed/source.txt" "$mixed/SHA256SUMS" > "$mixed/rc0-mixed-resource.json"
+}
+write_mixed_observation
+run_receipt --verify-mixed "$mixed" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 mixed-load evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+expect_no_receipt --verify-mixed "$mixed" "$full_receipt" 123456789 2 two
+expect_no_receipt --verify-mixed "$mixed" "$full_receipt" 123456789 3 one
+expect_no_receipt --verify-mixed "$mixed" "$temporary/other-run" 123456789 2 one
+sed 's/bytes": 900/bytes": 901/' "$mixed/rc0-mixed-resource.json" > "$temporary/modified-resource.json"
+mv "$temporary/modified-resource.json" "$mixed/rc0-mixed-resource.json"
+expect_no_receipt --verify-mixed "$mixed" "$full_receipt" 123456789 2 one
+write_mixed_observation
+mv "$mixed/rc0-management.mixed-client.log" "$temporary/mixed-client.log"
+ln -s "$temporary/mixed-client.log" "$mixed/rc0-management.mixed-client.log"
+expect_no_receipt --verify-mixed "$mixed" "$full_receipt" 123456789 2 one
+rm "$mixed/rc0-management.mixed-client.log"
+printf '%s\n' 'reboot: Restarting system' > "$mixed/rc0-management.mixed-client.log"
+expect_no_receipt --verify-mixed "$mixed" "$full_receipt" 123456789 2 one
+mv "$temporary/mixed-client.log" "$mixed/rc0-management.mixed-client.log"
+sed '1s/^[0-9a-f]/z/' "$rc0_a/rc0-armv5/SHA256SUMS" > "$mixed/SHA256SUMS"
+write_mixed_observation
+expect_no_receipt --verify-mixed "$mixed" "$full_receipt" 123456789 2 one
+cp "$rc0_a/rc0-armv5/SHA256SUMS" "$mixed/SHA256SUMS"
+write_mixed_observation
+run_receipt --verify-mixed "$mixed" "$full_receipt" 123456789 2 one >/dev/null
 aliased_build="$temporary/aliased-build"
 cp -a "$rc0_b" "$aliased_build"
 unlink "$aliased_build/rc0-armv5/zImage"
@@ -288,6 +331,7 @@ expect_no_receipt --compiled "$compiled_a" "$compiled_alias" 123456789 2
 grep -F 'compiled hash manifests share one file object' "$temporary/receipt-error" >/dev/null
 expect_no_receipt --verify-candidate "$rc0_a" "$temporary/compiled-comparison" 123456789 2 one
 expect_no_receipt --verify-trial "$trial" "$temporary/compiled-comparison" 123456789 2 one
+expect_no_receipt --verify-mixed "$mixed" "$temporary/compiled-comparison" 123456789 2 one
 expect_no_receipt "$compiled_a" "$compiled_b" 123456789 2
 expect_no_receipt --compiled "$compiled_a" "$compiled_b" 123456789 1
 expect_no_receipt --compiled "$compiled_a" "$compiled_b" 123456788 2

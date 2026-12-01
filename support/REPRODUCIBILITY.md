@@ -221,14 +221,24 @@ expires. Rechecking the actual image bytes requires the image archive.
 
 ## Keep the mixed-load measurements
 
-The RC0 workflow keeps one small `phantowd-rc0-mixed-resources` JSON artifact
-per successful lane for 30 days. It records the commit, tree, run, attempt,
-lane and the SHA-256 of that lane's `rc0-armv5/SHA256SUMS`. Match these fields
-against the full reproducibility receipt and a retained image lane before
-attributing the measurements to a build. Raw serial logs expire after one day.
-The times, available memory and CPU ticks describe the fixed two-round
-workload in QEMU. The physical resource limits require the dedicated EX4
-campaign.
+The RC0 workflow keeps one small `phantowd-rc0-mixed-resources-ATTEMPT-LANE`
+archive per successful lane for 30 days. It contains the reported measurements,
+the mixed server and client serial logs, `source.txt` and the lane's
+`SHA256SUMS`. The comparison job checks both archives before uploading the full
+reproducibility receipt.
+
+With the exact Git checkout and trusted full receipt for the same attempt, check
+the lane identity and image inventory and reconstruct the report byte for byte
+from the two guests' logs.
+
+```sh
+sh support/rc0-reproducibility-receipt.sh --verify-mixed \
+  "$MIXED_ARTIFACT" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE"
+```
+
+The times, available memory and CPU ticks describe the fixed two-round QEMU
+workload. Rechecking the actual image bytes requires the separate image archive.
+The physical resource limits require the dedicated EX4 campaign.
 
 ## Match signed metadata to the retained build
 

@@ -4085,9 +4085,12 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   samples from before and after the transfer record active and total ticks.
   The pair runner requires evidence of both rounds and one complete
   observation with consistent memory and CPU counters.
-  Each successful clean CI lane retains a small JSON report for 30 days.
-  It identifies the source commit, tree, run, attempt and lane, and binds
-  the observation to the SHA-256 of that lane's image checksum file.
+  Each successful clean CI lane retains its report, the two guest logs and
+  the image inventory for 30 days. The comparison job checks both lane
+  identities and image inventories and reconstructs both reports from their
+  logs before uploading the full receipt. This check can be replayed after
+  the image archive expires.
+  [Recheck a mixed-load record](support/REPRODUCIBILITY.md#keep-the-mixed-load-measurements)
   [Linux CPU counter reference](https://docs.kernel.org/filesystems/proc.html)
   These are bounded samples from two 256 MiB Versatile PB guests with synthetic data.
   The dedicated EX4 campaign must measure sustained throughput, tail latency,

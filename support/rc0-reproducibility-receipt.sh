@@ -15,7 +15,7 @@ case "${1:-}" in
         run_attempt=$3
         lane=$4
         ;;
-    --verify-candidate|--verify-trial)
+    --verify-candidate|--verify-trial|--verify-mixed)
         if [ "$#" -ne 6 ]; then
             echo "usage: $0 $1 EVIDENCE-DIRECTORY RECEIPT RUN-ID RUN-ATTEMPT {one|two}" >&2
             exit 2
@@ -43,12 +43,14 @@ case "${1:-}" in
         run_attempt=$4
         ;;
 esac
-if [ "$mode" = source ] || [ "$mode" = verify-candidate ] || [ "$mode" = verify-trial ]; then
-    case "$lane" in
-        one|two) ;;
-        *) echo 'build lane must be one or two' >&2; exit 2 ;;
-    esac
-fi
+case "$mode" in
+    source|verify-*)
+        case "$lane" in
+            one|two) ;;
+            *) echo 'build lane must be one or two' >&2; exit 2 ;;
+        esac
+        ;;
+esac
 for number in "$run_id" "$run_attempt"; do
     case "$number" in
         ''|0*|*[!0123456789]*)
@@ -106,14 +108,24 @@ with open(sys.argv[1], "rb") as manifest:
 PY
 }
 
-comparator="$(dirname "$0")/compare-build-artifacts.sh"
-if [ "$mode" = verify-candidate ] || [ "$mode" = verify-trial ]; then
-    if [ ! -f "$receipt" ] || [ -L "$receipt" ]; then
-        echo 'a regular full RC0 comparison receipt is required' >&2
-        exit 1
-    fi
-    check_lane "$left" "$lane"
-fi
+matches_full_receipt_from_checksums() {
+    validate_checksum_manifest "$1" zImage versatile-pb.dtb rootfs.ext2 \
+        buildroot.config linux.config buildroot-show-info.json sbom.cdx.json license-manifest.csv \
+        host-license-manifest.csv legal-files.sha256 &&
+        write_full_receipt "$1" | cmp -s -- "$receipt" -
+}
+
+script_dir=$(dirname "$0")
+comparator="$script_dir/compare-build-artifacts.sh"
+case "$mode" in
+    verify-*)
+        if [ ! -f "$receipt" ] || [ -L "$receipt" ]; then
+            echo 'a regular full RC0 comparison receipt is required' >&2
+            exit 1
+        fi
+        check_lane "$left" "$lane"
+        ;;
+esac
 if [ "$mode" = verify-candidate ]; then
     check_checkout_source "$left"
     sh "$comparator" --verify-one --rc0-with-lane-evidence "$left" >&2
@@ -138,9 +150,7 @@ if [ "$mode" = verify-trial ]; then
         echo 'update-trial evidence checksums differ' >&2
         exit 1
     fi
-    if ! validate_checksum_manifest "$left/SHA256SUMS" zImage versatile-pb.dtb rootfs.ext2 \
-        buildroot.config linux.config buildroot-show-info.json sbom.cdx.json license-manifest.csv \
-        host-license-manifest.csv legal-files.sha256 || ! write_full_receipt "$left/SHA256SUMS" | cmp -s -- "$receipt" -; then
+    if ! matches_full_receipt_from_checksums "$left/SHA256SUMS"; then
         echo 'update-trial evidence does not match the full comparison receipt' >&2
         exit 1
     fi
@@ -164,6 +174,28 @@ if [ "$mode" = verify-trial ]; then
         exit 1
     fi
     printf 'Verified RC0 update-trial evidence for run %s attempt %s lane %s\n' "$run_id" "$run_attempt" "$lane"
+    exit 0
+fi
+
+if [ "$mode" = verify-mixed ]; then
+    for name in rc0-management.mixed-server.log rc0-management.mixed-client.log rc0-mixed-resource.json; do
+        if [ ! -f "$left/$name" ] || [ -L "$left/$name" ]; then
+            echo "mixed-load evidence requires a regular $name" >&2
+            exit 1
+        fi
+    done
+    if ! matches_full_receipt_from_checksums "$left/SHA256SUMS"; then
+        echo 'mixed-load evidence does not match the full comparison receipt' >&2
+        exit 1
+    fi
+    observation=$(python3 -B "$script_dir/qemu-rc0-pair.py" --mixed-evidence \
+        "$left/rc0-management.mixed-server.log" "$left/rc0-management.mixed-client.log" \
+        "$left/source.txt" "$left/SHA256SUMS")
+    if ! printf '%s\n' "$observation" | cmp -s -- "$left/rc0-mixed-resource.json" -; then
+        echo 'mixed-load resource report differs from the guest evidence' >&2
+        exit 1
+    fi
+    printf 'Verified RC0 mixed-load evidence for run %s attempt %s lane %s\n' "$run_id" "$run_attempt" "$lane"
     exit 0
 fi
 
