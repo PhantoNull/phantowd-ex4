@@ -150,7 +150,7 @@ class KernelInputs(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         inputs.audit(config)
 
-    def test_rc0_requires_shared_storage_acl_and_unambiguous_packet_config(self):
+    def test_rc0_requires_acl_and_unambiguous_packet_config(self):
         with tempfile.TemporaryDirectory() as temp:
             config = Path(temp) / "config"
             good = "\n".join(inputs.REQUIRED + inputs.RC0_REQUIRED) + "\n"
