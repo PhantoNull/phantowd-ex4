@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
-"""Cross-check the RC0 build graph, license manifests and CycloneDX SBOM."""
+"""Cross-check the RC0 package graph, SBOM and legal evidence."""
 
 import argparse
 import csv
@@ -187,7 +187,53 @@ def check_package(reference, package, row, sbom, spdx):
         )
 
 
-def verify(directory, buildroot_version, spdx_schema):
+def retained_paths(path):
+    paths = set()
+    for line in path.read_text(encoding="utf-8").splitlines():
+        digest, separator, name = line.partition("  ")
+        if (not separator or not re.fullmatch(r"[0-9a-f]{64}", digest)
+                or not name or name in paths):
+            raise ValueError("invalid collected legal file inventory")
+        paths.add(name)
+    return paths
+
+
+def collected_archives(reference, package, row):
+    version = row["VERSION"]
+    declared = row["SOURCE ARCHIVE"]
+    download_names = [download["source"] for download in package["downloads"]]
+    downloads = set(download_names)
+    if (len(downloads) != len(download_names)
+            or any(not isinstance(name, str) or not name for name in downloads)):
+        raise ValueError(f"invalid source downloads for {reference}")
+    if reference == "phantowd-api":
+        # Buildroot's local/override legal target archives the actual source tree.
+        if declared != f"phantowd-api-{version}-go2.tar.gz" or downloads != {declared}:
+            raise ValueError("unreviewed local API source archive")
+        return {f"phantowd-api-{version}.tar.gz"}
+    if reference == "host-go-bin":
+        # The host compiler binary has a distinct upstream source distribution.
+        if (declared != f"go{version}.src.tar.gz"
+                or downloads != {f"go{version}.linux-amd64.tar.gz"}):
+            raise ValueError("unreviewed host Go source archive")
+        return {declared}
+    if declared not in downloads:
+        raise ValueError(f"unreviewed source archive for {reference}")
+    return downloads
+
+
+def check_collected_files(path, sources, notices):
+    paths = retained_paths(path)
+    if missing_sources := sources - paths:
+        raise ValueError(f"missing collected source: {min(missing_sources)}")
+    if missing_notices := notices - paths:
+        raise ValueError(f"missing collected license: {min(missing_notices)}")
+    if {name for name in paths if name.startswith(("licenses/", "host-licenses/"))} != notices:
+        raise ValueError("unexpected collected license file")
+    return len(sources), len(notices)
+
+
+def verify(directory, buildroot_version, spdx_schema, check_collected):
     spdx = spdx_identifiers(spdx_schema)
     rows = {
         "target": manifest(directory / "license-manifest.csv"),
@@ -205,6 +251,8 @@ def verify(directory, buildroot_version, spdx_schema):
     sbom, component_refs = buildroot_components(bom)
     build_refs = set(sbom)
     packages = read_json(directory / "buildroot-show-info.json")
+    sources = {f"phantowd-build-inputs/buildroot-{buildroot_version}.tar.xz"}
+    notices = {"host-licenses/buildroot/COPYING"}
     in_tree = []
     for reference, package in sorted(packages.items()):
         kind = package["type"]
@@ -219,10 +267,19 @@ def verify(directory, buildroot_version, spdx_schema):
         check_package(reference, package, row, sbom.pop(reference), spdx)
         if row is None:
             in_tree.append(reference)
+        elif check_collected:
+            prefix = "host-" if kind == "host" else ""
+            base = f'{row["PACKAGE"]}-{row["VERSION"]}'
+            sources.update(f"{prefix}sources/{base}/{archive}"
+                           for archive in collected_archives(reference, package, row))
+            notices.update(f"{prefix}licenses/{base}/{notice}"
+                           for notice in package["license_files"])
     if any(rows.values()) or sbom or not all(counts.values()):
         raise ValueError("unmatched license or SBOM entries")
     check_dependency_graph(bom, packages, build_refs, component_refs)
-    return counts, in_tree
+    collected = (check_collected_files(directory / "legal-files.sha256", sources, notices)
+                 if check_collected else None)
+    return counts, in_tree, collected
 
 
 def main():
@@ -230,9 +287,13 @@ def main():
     parser.add_argument("comparison", type=Path)
     parser.add_argument("buildroot_version")
     parser.add_argument("spdx_schema", type=Path, help="SPDX schema authenticated by the build")
+    parser.add_argument("--check-collected", action="store_true",
+                        help="require source archives and license copies in legal-files.sha256")
     args = parser.parse_args()
     try:
-        counts, in_tree = verify(args.comparison, args.buildroot_version, args.spdx_schema)
+        counts, in_tree, collected = verify(
+            args.comparison, args.buildroot_version, args.spdx_schema, args.check_collected,
+        )
     except (OSError, TypeError, AttributeError, KeyError,
             ValueError, csv.Error) as error:
         print(f"RC0 license metadata check failed: {error}", file=sys.stderr)
@@ -240,6 +301,9 @@ def main():
     in_tree_report = ",".join(in_tree) or "none"
     print("PHANTOWD_RC0_LICENSE_METADATA", f"target={counts['target']}",
           f"host={counts['host']}", f"buildroot_only={in_tree_report}")
+    if collected is not None:
+        sources, notices = collected
+        print("PHANTOWD_RC0_COLLECTED_LEGAL_FILES", f"sources={sources}", f"licenses={notices}")
     return 0
 
 

@@ -4120,8 +4120,11 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   serial logs record mixed protocol I/O, restored SMB ACL access and
   persisted NAS configuration after a clean reboot.
   [Integrated RC0 build comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46240094221)
-  Package coverage and distribution review remain open. See the
-  [licensing policy](LICENSE-POLICY.md#development-source-collection).
+  Both clean lanes check that the authenticated legal inventory includes
+  the package source archives and declared license copies. The check covers
+  extra downloads, the local API source repack and the Go source archive.
+  The wider corresponding-source and distribution review remains open.
+  See the [licensing policy](LICENSE-POLICY.md#development-source-collection).
   The shared QEMU and RC0 CycloneDX step now matches the image API to the
   installed Buildroot executable and checks the linked Go module identities
   and versions from that binary. An unreviewed module or disagreement between

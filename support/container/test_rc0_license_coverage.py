@@ -85,7 +85,7 @@ class LicenseCoverageTests(unittest.TestCase):
             if version else [],
         }
 
-    def check(self):
+    def check(self, *arguments):
         for name, rows in (
             ("license-manifest.csv", self.target),
             ("host-license-manifest.csv", self.host),
@@ -111,12 +111,13 @@ class LicenseCoverageTests(unittest.TestCase):
         schema = self.root / "spdx.schema.json"
         schema.write_text(json.dumps(self.spdx), encoding="utf-8")
         return subprocess.run(
-            [sys.executable, "-B", str(CHECKER), str(self.root), VERSION, str(schema)],
+            [sys.executable, "-B", str(CHECKER), str(self.root), VERSION, str(schema),
+             *arguments],
             capture_output=True, text=True, check=False, timeout=10,
         )
 
-    def assert_refused(self, expected):
-        result = self.check()
+    def assert_refused(self, expected, *arguments):
+        result = self.check(*arguments)
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn(expected, result.stderr)
         self.assertEqual(result.stdout, "")
@@ -129,6 +130,42 @@ class LicenseCoverageTests(unittest.TestCase):
             "PHANTOWD_RC0_LICENSE_METADATA "
             "target=1 host=1 buildroot_only=skeleton\n",
         )
+
+    def test_collected_files_match_host_and_target_declarations(self):
+        self.packages["host-tool"]["downloads"].append({"source": "tables.tar.xz"})
+        paths = {
+            "licenses/tool-1.2/LICENSE",
+            "host-licenses/tool-1.1/LICENSE",
+            "host-licenses/buildroot/COPYING",
+            "sources/tool-1.2/tool-1.2.tar.xz",
+            "host-sources/tool-1.1/tool-1.1.tar.xz",
+            "host-sources/tool-1.1/tables.tar.xz",
+            f"phantowd-build-inputs/buildroot-{VERSION}.tar.xz",
+        }
+        receipt = self.root / "legal-files.sha256"
+
+        def write_inventory(names):
+            receipt.write_text("".join(
+                f"{'0' * 64}  {name}\n" for name in sorted(names)
+            ), encoding="ascii")
+
+        write_inventory(paths)
+        result = self.check("--check-collected")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("PHANTOWD_RC0_COLLECTED_LEGAL_FILES sources=4 licenses=3",
+                      result.stdout)
+
+        for path, error in (
+            ("sources/tool-1.2/tool-1.2.tar.xz", "missing collected source"),
+            ("host-sources/tool-1.1/tables.tar.xz", "missing collected source"),
+            ("host-licenses/tool-1.1/LICENSE", "missing collected license"),
+            ("host-licenses/buildroot/COPYING", "missing collected license"),
+        ):
+            with self.subTest(path=path):
+                write_inventory(paths - {path})
+                self.assert_refused(f"{error}: {path}", "--check-collected")
+        write_inventory(paths | {"host-licenses/tool-1.1/foreign-LICENSE"})
+        self.assert_refused("unexpected collected license file", "--check-collected")
 
     def test_rejects_removed_or_repeated_manifest_row(self):
         removed = self.host.pop()

@@ -73,9 +73,14 @@ license entries must preserve every declared term, including qualifiers
 with commas, and use the identifier or name form from the pinned SPDX
 schema. Components supplied by the Buildroot
 tree without their own source download are listed separately, alongside
-the Buildroot archive already collected above. This check establishes
-metadata agreement. The files themselves and the relevant upstream notices
-still need review before distribution.
+the Buildroot archive already collected above. The build also requires each
+declared license file and source archive in the verified legal inventory.
+Additional package downloads such as gettext are required there. There are
+two packaging differences to account for. Buildroot repackages the local API
+tree, and the Go compiler records its upstream source archive separately from
+its downloaded binary SDK. The check verifies the recorded files' presence.
+Upstream notices and the sufficiency of the files for distribution still
+require review.
 
 A manual run with `export_source` enabled additionally retains one provisional
 artifact for one day. It contains the generated legal-info tree, the exact Git

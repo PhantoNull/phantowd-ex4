@@ -158,8 +158,6 @@ if [ -n "$reports" ]; then
     build legal-info
     install -m 0644 "$output/legal-info/manifest.csv" "$comparison/license-manifest.csv"
     install -m 0644 "$output/legal-info/host-manifest.csv" "$comparison/host-license-manifest.csv"
-    python3 -B "$external/support/container/rc0-license-coverage.py" \
-        "$comparison" "$BUILDROOT_VERSION" "$schema"
     buildroot_archive="buildroot-$BUILDROOT_VERSION.tar.xz"
     sh "$external/support/container/collect-buildroot-source.sh" \
         "$workspace/$buildroot_archive" "$output/legal-info" \
@@ -171,6 +169,8 @@ if [ -n "$reports" ]; then
     fi
     python3 -B "$external/support/container/rc0-source-evidence.py" \
         "$output/legal-info" "$buildroot_archive" "$comparison" "$@"
+    python3 -B "$external/support/container/rc0-license-coverage.py" \
+        "$comparison" "$BUILDROOT_VERSION" "$schema" --check-collected
     (
         cd "$comparison"
         sha256sum zImage versatile-pb.dtb rootfs.ext2 buildroot.config linux.config \
