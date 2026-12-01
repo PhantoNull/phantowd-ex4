@@ -171,6 +171,13 @@ campaign.
 
 ## Match signed metadata to the retained build
 
+For a research bundle containing the ten compared files, pass the full receipt
+to `phantowd-lab build-release-manifest --rc0-comparison-receipt FILE` with an
+explicit payload list. The builder uses the receipt's source commit and checks
+the measured payload hashes before producing unsigned metadata. Use the same
+verified lane and trusted copy of the receipt when preparing the signature.
+[Manifest builder](../tools/phantowd-lab/README.md)
+
 After rechecking the lane, use its `rc0-armv5/SHA256SUMS` as the expected
 artifact set when checking a signed bundle that carries those exact files.
 Supply the full source commit from the trusted receipt and the previously

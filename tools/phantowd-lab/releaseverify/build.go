@@ -16,12 +16,14 @@ import (
 // BuildSpec supplies declarations for an UNSIGNED schema1 manifest. Versions,
 // source commit, target and hardware revisions are caller declarations, not
 // build provenance or qualified device identities.
+// RC0Comparison can bind the source and artifact hashes to a trusted receipt.
 type BuildSpec struct {
 	ReleaseVersion, Channel, ModelID string
 	HardwareRevisions                []string
 	SourceCommit                     string
 	BuildrootVersion, KernelVersion  string
 	MinimumInstaller                 string
+	RC0Comparison                    *RC0ComparisonReceipt
 }
 
 // PayloadSpec selects an explicit flat filename and existing manifest role.
@@ -37,6 +39,26 @@ func BuildUnsignedManifest(spec BuildSpec, payloads []PayloadSpec, directory str
 	if len(publicKey) != ed25519.PublicKeySize || len(payloads) == 0 || len(payloads) > maxArtifacts ||
 		len(spec.HardwareRevisions) == 0 || len(spec.HardwareRevisions) > maxHardwareRevisions {
 		return nil, errors.New("invalid unsigned release inputs")
+	}
+	comparison := spec.RC0Comparison
+	if comparison != nil {
+		if comparison.checksums == nil || spec.Channel != "nightly" ||
+			spec.ModelID != "phantowd-ex4-research" ||
+			!slices.Equal(spec.HardwareRevisions, []string{"qemu-armv5-only"}) {
+			return nil, errors.New("RC0 comparison applies to the nightly QEMU research target")
+		}
+		if spec.SourceCommit != "" && spec.SourceCommit != comparison.commit {
+			return nil, errors.New("declared source differs from the RC0 comparison receipt")
+		}
+		spec.SourceCommit = comparison.commit
+		if len(payloads) != len(comparison.checksums.hashes) {
+			return nil, errors.New("payload names differ from the RC0 comparison receipt")
+		}
+		for _, payload := range payloads {
+			if _, present := comparison.checksums.hashes[payload.Name]; !present {
+				return nil, errors.New("payload names differ from the RC0 comparison receipt")
+			}
+		}
 	}
 	// Bound declarations before JSON allocation, version parsing or payload I/O.
 	declarations := []string{spec.ReleaseVersion, spec.Channel, spec.ModelID, spec.SourceCommit,
@@ -101,6 +123,9 @@ func BuildUnsignedManifest(spec BuildSpec, payloads []PayloadSpec, directory str
 		count, hash, err := hashRegularArtifact(directory, artifact.Name, artifact.SizeBytes)
 		if err != nil || count != artifact.SizeBytes || hash == "" {
 			return nil, errors.New("release payload read could not be confirmed")
+		}
+		if comparison != nil && hash != comparison.checksums.hashes[artifact.Name] {
+			return nil, errors.New("payload bytes differ from the RC0 comparison receipt")
 		}
 		artifact.SHA256 = hash
 	}

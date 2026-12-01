@@ -25,7 +25,7 @@ boundary, not a qualified controller driver or permission to transmit commands.
 ## Commands
 
 ```text
-phantowd-lab build-release-manifest --artifacts DIR --public-key FILE --release-version VERSION --channel stable|beta|nightly --model ID --revision ID --source-commit SHA --buildroot-version VERSION --kernel-version VERSION --minimum-installer VERSION --artifact NAME:ROLE [--revision ID ...] [--artifact NAME:ROLE ...]
+phantowd-lab build-release-manifest --artifacts DIR --public-key FILE --release-version VERSION --channel stable|beta|nightly --model ID --revision ID [--source-commit SHA] [--rc0-comparison-receipt FILE] --buildroot-version VERSION --kernel-version VERSION --minimum-installer VERSION --artifact NAME:ROLE [--revision ID ...] [--artifact NAME:ROLE ...]
 phantowd-lab inspect-github-release --tag VERSION --public-key FILE --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]
 phantowd-lab inspect-release --manifest FILE --signature FILE --public-key FILE --artifacts DIR --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]
 phantowd-lab plan-install --manifest FILE --signature FILE --public-key FILE --artifacts DIR --model ID --revision ID --channel stable|beta|nightly --installer-version VERSION [--current-version VERSION] [--verify-staging] [--fallback-bundle DIR --expected-fallback-manifest SHA256 [--fallback-public-key FILE --expected-fallback-key-id SHA256_ID]]
@@ -86,6 +86,15 @@ remain caller input, not provenance or hardware qualification. Payloads are
 point-in-time observations, not retained immutable staging. A future approved
 signing process must independently qualify provenance/staging and sign the exact
 bytes. Private release keys must never enter ordinary PR jobs.
+
+For the nightly `phantowd-ex4-research` target with revision `qemu-armv5-only`,
+`--rc0-comparison-receipt` binds preparation to the full retained RC0 receipt.
+Use a [verified lane and receipt](../../support/REPRODUCIBILITY.md#recheck-a-retained-rc0-build).
+The builder takes the source commit from the receipt, checks any explicit
+`--source-commit` for agreement, and requires all ten artifact names and
+measured hashes. An incomplete receipt, a different declared payload roster
+or a changed digest prevents manifest output. Version and role labels still come from the
+caller. The resulting manifest is unsigned research metadata.
 
 Exit `0` means an unsigned candidate was prepared, **not** a verified release or
 permission to install. Invalid inputs/source observations return `1` without
