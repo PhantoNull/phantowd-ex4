@@ -265,9 +265,9 @@ def check_lun_image(path, expected_sha256):
     return lun_restore_evidence.verify_image(path, LUN_CAPACITY, expected_sha256)
 
 
-def lun_command(path, expected_sha256):
+def lun_command(path, expected_sha256, *args):
     return subprocess.run([sys.executable, "-B", str(SUPPORT / "lun_restore_evidence.py"), path,
-                           "--capacity-bytes", str(LUN_CAPACITY), "--sha256", expected_sha256],
+                           "--capacity-bytes", str(LUN_CAPACITY), "--sha256", expected_sha256, *args],
                           capture_output=True, timeout=20)
 
 
@@ -363,6 +363,33 @@ def rehearse_lun_restore(root):
             "restore and fault controls must preserve the source and backup")
 
 
+def rehearse_rc0_extent_check(root, api):
+    preallocated = root / "preallocated-unwritten.raw"
+    sparse = root / "equivalent-sparse.raw"
+    zeros = hashlib.sha256(bytes(LUN_CAPACITY)).hexdigest()
+    with preallocated.open("xb") as file:
+        os.posix_fallocate(file.fileno(), 0, LUN_CAPACITY)
+    with sparse.open("xb") as file:
+        file.truncate(LUN_CAPACITY)
+    before = preallocated.stat()
+    result = lun_command(preallocated, zeros, "--rc0-api", api)
+    require(result.returncode == 0 and json.loads(result.stdout) == {
+        "format": "phantowd-lun-restore-check-v1", "verified": True,
+        "capacity_bytes": LUN_CAPACITY, "sha256": zeros,
+        "allocation_check": "rc0-ext4-extents",
+    }, "the RC0 predicate must accept allocated unwritten ext4 blocks")
+    result = lun_command(sparse, zeros, "--rc0-api", api)
+    require(result.returncode == 1 and json.loads(result.stdout)["reason"] == "allocation",
+            "the RC0 predicate must refuse identical bytes with allocation gaps")
+    result = lun_command(preallocated, zeros, "--rc0-api", shutil.which("true"))
+    require(result.returncode == 1 and json.loads(result.stdout)["reason"] == "allocation-unavailable",
+            "an executable that only exits successfully must not approve the allocation")
+    after = preallocated.stat()
+    require(before.st_ctime_ns == after.st_ctime_ns and digest(preallocated) == zeros,
+            "the offline observation must preserve allocation metadata and bytes")
+    print("PHANTOWD_LUN_RC0_EXTENTS preallocated=verified sparse=refused wrong_helper=refused")
+
+
 def main():
     alternate_gid = next((gid for gid in os.getgroups() if gid != os.getgid()), None)
     with tempfile.TemporaryDirectory(prefix="phantowd-restore-") as directory:
@@ -435,6 +462,8 @@ def main():
         require_collection_refuses_changes(root)
         require_collection_rechecks_earlier_directories(root)
         rehearse_lun_restore(root)
+        if api := os.environ.get("PHANTOWD_RC0_ALLOCATION_API"):
+            rehearse_rc0_extent_check(root, api)
     print("PHANTOWD_MIGRATION_RESTORE_REHEARSAL pass=true "
           f"distinct_group_exercised={str(alternate_gid is not None).lower()}")
     print("PHANTOWD_LUN_RESTORE_REHEARSAL pass=true ext4=verified capacity=verified allocation=verified "

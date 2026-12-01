@@ -3112,6 +3112,9 @@ not host/QEMU progress.
   holes. It refuses changes to the opened file and its pathname during the
   check. The synthetic ext4 rehearsal checks both the command and filesystem
   recovery. [Backup and restore evidence](STORAGE-COMPATIBILITY.md#backup-and-restore-qualification)
+  For a preallocated RC0 LUN, the host verifier can also apply the runtime
+  ext4 extent check to the same pinned read-only file after hashing. Reserved
+  unwritten blocks pass the extent check and holes fail it.
   The ARMv5 SMB fixture also publishes a synthetic share restored from a
   GNU tar archive. The previously built RC0 image denied the permitted
   read with Samba built without ACL support. RC0 now selects the Buildroot

@@ -69,7 +69,7 @@ func TestPreallocatedExtentsOnExt4(t *testing.T) {
 	if err := unix.Fallocate(fd, 0, 0, size); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkPreallocatedExtents(ctx, file, uint64(size)); err != nil {
+	if err := CheckPreallocatedExtents(ctx, file, uint64(size)); err != nil {
 		t.Fatal("fully preallocated file refused", err)
 	}
 	if err := unix.Fallocate(fd, unix.FALLOC_FL_PUNCH_HOLE|unix.FALLOC_FL_KEEP_SIZE, block, block); err != nil {
@@ -82,7 +82,7 @@ func TestPreallocatedExtentsOnExt4(t *testing.T) {
 	if err := unix.Fstat(fd, &st); err != nil || st.Size != size || st.Blocks*512 < size {
 		t.Fatalf("expected a same-size hole despite sufficient charged blocks: %v", err)
 	}
-	if err := checkPreallocatedExtents(ctx, file, uint64(size)); err == nil {
+	if err := CheckPreallocatedExtents(ctx, file, uint64(size)); err == nil {
 		t.Fatal("same-size hole admitted")
 	}
 }

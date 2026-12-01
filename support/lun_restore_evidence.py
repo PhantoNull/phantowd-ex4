@@ -10,6 +10,7 @@ import json
 import os
 import re
 import stat
+import subprocess
 import sys
 
 from share_restore_evidence import opened, stable_metadata
@@ -29,7 +30,21 @@ def hash_exact_image(descriptor, capacity):
     return hasher.hexdigest()
 
 
-def verify_image(path, capacity, expected_sha256, *, require_allocation=True):
+def check_rc0_allocation(descriptor, api):
+    try:
+        result = subprocess.run(
+            [api, "--verify-lun-allocation"], stdin=descriptor,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=15,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return "allocation-unavailable"
+    if result.returncode == 0 and result.stdout == b"PHANTOWD_RC0_LUN_EXTENTS_VERIFIED\n":
+        return None
+    return "allocation" if result.returncode == 1 else "allocation-unavailable"
+
+
+def verify_image(path, capacity, expected_sha256, *, require_allocation=True,
+                 rc0_api=None):
     """Check regular-file bytes and, by default, full LUN allocation."""
     if not 0 < capacity < (1 << 63) or not re.fullmatch(r"[0-9a-f]{64}", expected_sha256):
         raise ValueError("a positive capacity and a lowercase SHA-256 are required")
@@ -49,6 +64,8 @@ def verify_image(path, capacity, expected_sha256, *, require_allocation=True):
                     failure = "capacity"
                 elif observed != expected_sha256:
                     failure = "digest"
+                elif rc0_api is not None:
+                    failure = check_rc0_allocation(descriptor, rc0_api)
                 elif require_allocation:
                     try:
                         if os.lseek(descriptor, 0, os.SEEK_HOLE) != capacity:
@@ -69,15 +86,22 @@ def main():
     parser.add_argument("image", help="quiesced regular file holding the restored logical bytes")
     parser.add_argument("--capacity-bytes", required=True, type=int)
     parser.add_argument("--sha256", required=True, help="independently recorded SHA-256 of the source LUN")
+    parser.add_argument("--rc0-api",
+                        help="trusted host build of phantowd-api for the ext4 extent check")
     args = parser.parse_args()
     try:
-        failure = verify_image(args.image, args.capacity_bytes, args.sha256)
+        failure = verify_image(args.image, args.capacity_bytes, args.sha256,
+                               rc0_api=args.rc0_api)
     except ValueError as error:
         parser.error(str(error))
 
     report = {"format": "phantowd-lun-restore-check-v1", "verified": failure is None}
     if failure is None:
-        report.update(capacity_bytes=args.capacity_bytes, sha256=args.sha256, filesystem_reports_holes=False)
+        report.update(capacity_bytes=args.capacity_bytes, sha256=args.sha256)
+        if args.rc0_api is None:
+            report["filesystem_reports_holes"] = False
+        else:
+            report["allocation_check"] = "rc0-ext4-extents"
     else:
         report["reason"] = failure
     print(json.dumps(report, sort_keys=True))

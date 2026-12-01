@@ -94,7 +94,7 @@ func openPreallocatedTargetBacking(ctx context.Context, lease *mountowner.Mounte
 func (o *writableOwner) checkPreallocatedBinding(ctx context.Context, size uint64) error {
 	o.pin.mu.Lock()
 	defer o.pin.mu.Unlock()
-	if o.checkDescriptorLocked() != nil || checkPreallocatedExtents(ctx, o.file, size) != nil || o.checkDescriptorLocked() != nil {
+	if o.checkDescriptorLocked() != nil || CheckPreallocatedExtents(ctx, o.file, size) != nil || o.checkDescriptorLocked() != nil {
 		return ErrReview
 	}
 	return nil
@@ -123,11 +123,11 @@ func (m *fileExtentMap) coverage(size, blockSize uint64) (uint64, bool) {
 	return end, true
 }
 
-// Observe file allocation without flushing, filling holes or accessing its
+// CheckPreallocatedExtents observes file allocation without flushing, filling holes or accessing its
 // data. An ext4 unwritten extent already owns blocks. Unknown, delayed, shared
 // or otherwise unsupported mappings and incomplete coverage all refuse.
-func checkPreallocatedExtents(ctx context.Context, file *os.File, size uint64) error {
-	if ctx.Err() != nil {
+func CheckPreallocatedExtents(ctx context.Context, file *os.File, size uint64) error {
+	if ctx == nil || ctx.Err() != nil || file == nil {
 		return ErrUnavailable
 	}
 	var filesystem unix.Statfs_t

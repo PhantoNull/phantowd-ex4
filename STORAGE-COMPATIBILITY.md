@@ -173,6 +173,17 @@ metadata again before emitting a result. An unsupported hole query, a changed
 file or a mismatch produces a refusal. Filesystem or application recovery and
 free-space guarantees on the destination require separate evidence.
 
+For a preallocated file intended for RC0, add `--rc0-api "$HOST_PHANTOWD_API"`
+to the command. Use a trusted native Linux build from the same source as
+the candidate RC0 image. The verifier applies the same ext4 extent check
+as RC0 to the already pinned read-only file and reports
+`allocation_check: rc0-ext4-extents`. The check accepts reserved, unwritten
+ext4 blocks and refuses holes and unsupported mappings. Host extents can
+change when a file is copied to another filesystem, so check the final
+restored copy. RC0 still performs its own storage admission at startup.
+The ARMv5 iSCSI restore fixture runs the extent check before offering the
+restored LUNs to the initiator.
+
 Restore to empty, healthy disposable media and compare the recovered data
 and metadata with the source manifest. Verify the intended identities and
 permissions with clients over the supported protocols. Log interrupted or

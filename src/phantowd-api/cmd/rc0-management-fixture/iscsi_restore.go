@@ -7,9 +7,11 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 )
 
@@ -35,7 +37,7 @@ func (lun restoredFixtureLUN) backupContents() []byte {
 	return data
 }
 
-func restoreFixtureISCSILUNs(backing string) error {
+func restoreFixtureISCSILUNs(ctx context.Context, backing string) error {
 	if err := os.Mkdir(fixtureLUNBackup, 0700); err != nil {
 		return err
 	}
@@ -48,13 +50,27 @@ func restoreFixtureISCSILUNs(backing string) error {
 		if err != nil {
 			return err
 		}
-		file, err := os.OpenFile(filepath.Join(backing, lun.name), os.O_WRONLY, 0)
+		path := filepath.Join(backing, lun.name)
+		file, err := os.OpenFile(path, os.O_WRONLY, 0)
 		if err != nil {
 			return err
 		}
 		_, writeErr := file.Write(data)
 		if err := errors.Join(writeErr, file.Sync(), file.Close()); err != nil {
 			return err
+		}
+		reader, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		check := exec.CommandContext(ctx, api, "--verify-lun-allocation")
+		check.Stdin = reader
+		output, err := check.Output()
+		if err := errors.Join(err, reader.Close()); err != nil {
+			return fmt.Errorf("restored LUN allocation check: %w", err)
+		}
+		if string(output) != "PHANTOWD_RC0_LUN_EXTENTS_VERIFIED\n" {
+			return errors.New("restored LUN has no allocation verification result")
 		}
 	}
 	return checkRestoredFixtureISCSILUNs(backing, false)

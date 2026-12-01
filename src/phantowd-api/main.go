@@ -50,6 +50,7 @@ func main() {
 	reviewUpdateTrial := flag.Bool("review-update-trial", false, "report read-only update trial evidence from inherited directory 3")
 	compareCurrentBoot := flag.Bool("compare-current-boot", false, "compare update trial evidence with this running Linux boot")
 	reviewNASBackup := flag.Bool("review-nas-backup", false, "review a current NAS backup on FD 3 and a proposed backup on FD 4")
+	verifyLUNAllocation := flag.Bool("verify-lun-allocation", false, "verify RC0-compatible ext4 allocation of a regular file on read-only stdin")
 	nasInstallation := flag.String("nas-installation-id", "", "trusted installation ID for NAS policy provisioning")
 	nfsTest := flag.String("qemu-nfs-test", "", "fixed NFS integration fixture; QEMU only")
 	smbTest := flag.Bool("qemu-smb-test", false, "fixed SMB effective-access fixture; QEMU only")
@@ -69,7 +70,7 @@ func main() {
 	flag.Parse()
 	modes := 0
 	for _, selected := range []bool{
-		*rc0BootService != "", *reviewUpdateTrial, *reviewNASBackup, *verifySambaCode, *runSambaChild, *runSambaStatus, *sambaWorker != "", *configureSamba != "", *provisionISCSI,
+		*rc0BootService != "", *reviewUpdateTrial, *reviewNASBackup, *verifyLUNAllocation, *verifySambaCode, *runSambaChild, *runSambaStatus, *sambaWorker != "", *configureSamba != "", *provisionISCSI,
 		*selfTest, *storageBroker, *registryCommit, *provisionNAS, *provisionAdmin, *provisionRC0, *publishRC0, *provisionTLS, *provisionIdentities, *provisionSamba, *replaceTLS, *superviseRC0, *superviseRC0Boot, *nfsTest != "", *smbTest, *mountGuardTest,
 		*mdStackTest, *mdV10Fixture, *mdV10BrokerClient, *stateTest != "", *identityClient != "", *nasPolicyClient != "", *identityOwnerService, *nasOwnerService, *writableConsumer, *targetConsumer, *lioCredentialTest, *lioTargetTest,
 	} {
@@ -113,6 +114,15 @@ func main() {
 	if *reviewNASBackup {
 		if err := writeInheritedNASBackupReview(os.Stdout); err != nil {
 			log.Fatal("NAS backup review refused or unavailable")
+		}
+		return
+	}
+	if *verifyLUNAllocation {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		err := writeLUNAllocationReview(ctx, os.Stdout)
+		cancel()
+		if err != nil {
+			log.Fatal("RC0 LUN allocation could not be verified")
 		}
 		return
 	}

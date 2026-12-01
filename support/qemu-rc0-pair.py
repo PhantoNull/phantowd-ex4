@@ -131,7 +131,8 @@ PAIRS = {
         "server": (
             "PHANTOWD_RC0_ISCSI_SERVER boot=init storage=approved chap=retained "
             "busy_stop=refused https=preserved write=verified release=verified",
-            "PHANTOWD_RC0_ISCSI_RESTORE_SERVER backup=unchanged restored_checkpoints=retained protocol_writes=verified",
+            "PHANTOWD_RC0_ISCSI_RESTORE_SERVER backup=unchanged restored_checkpoints=retained "
+            "protocol_writes=verified extents=verified",
             "PHANTOWD_RC0_STATE_UNMOUNTED phase=iscsi-server",
         ),
         "client": ("PHANTOWD_LIO_NETWORK_CLIENT unlisted=dropped chap=verified "

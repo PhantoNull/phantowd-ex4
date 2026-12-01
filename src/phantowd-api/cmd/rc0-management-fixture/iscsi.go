@@ -68,7 +68,7 @@ func iscsiServer(ctx context.Context, credentials []byte, phase string) error {
 		return err
 	}
 	if phase == "iscsi-server" {
-		if err := restoreFixtureISCSILUNs(backing); err != nil {
+		if err := restoreFixtureISCSILUNs(ctx, backing); err != nil {
 			return fmt.Errorf("restore synthetic LUNs: %w", err)
 		}
 	}
@@ -140,7 +140,7 @@ func iscsiServer(ctx context.Context, credentials []byte, phase string) error {
 		return err
 	}
 	fmt.Println("PHANTOWD_RC0_ISCSI_SERVER boot=init storage=approved chap=retained busy_stop=refused https=preserved write=verified release=verified")
-	fmt.Println("PHANTOWD_RC0_ISCSI_RESTORE_SERVER backup=unchanged restored_checkpoints=retained protocol_writes=verified")
+	fmt.Println("PHANTOWD_RC0_ISCSI_RESTORE_SERVER backup=unchanged restored_checkpoints=retained protocol_writes=verified extents=verified")
 	return nil
 }
 

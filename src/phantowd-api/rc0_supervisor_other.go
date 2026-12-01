@@ -33,6 +33,10 @@ func writeInheritedNASBackupReview(io.Writer) error {
 	return errors.New("NAS backup review requires Linux")
 }
 
+func writeLUNAllocationReview(context.Context, io.Writer) error {
+	return errors.New("LUN allocation review requires Linux")
+}
+
 func provisionInheritedRC0TLS(io.Reader, string, string) error {
 	return errors.New("RC0 TLS provisioning requires Linux")
 }
