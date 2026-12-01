@@ -15,12 +15,12 @@ case "${1:-}" in
         run_attempt=$3
         lane=$4
         ;;
-    --verify-candidate)
+    --verify-candidate|--verify-trial)
         if [ "$#" -ne 6 ]; then
-            echo "usage: $0 --verify-candidate BUILD-DIRECTORY RECEIPT RUN-ID RUN-ATTEMPT {one|two}" >&2
+            echo "usage: $0 $1 EVIDENCE-DIRECTORY RECEIPT RUN-ID RUN-ATTEMPT {one|two}" >&2
             exit 2
         fi
-        mode=verify
+        mode=${1#--}
         left=$2
         receipt=$3
         run_id=$4
@@ -43,7 +43,7 @@ case "${1:-}" in
         run_attempt=$4
         ;;
 esac
-if [ "$mode" = source ] || [ "$mode" = verify ]; then
+if [ "$mode" = source ] || [ "$mode" = verify-candidate ] || [ "$mode" = verify-trial ]; then
     case "$lane" in
         one|two) ;;
         *) echo 'build lane must be one or two' >&2; exit 2 ;;
@@ -86,28 +86,84 @@ check_checkout_source() {
 }
 
 write_full_receipt() {
-    checksums=$(cat -- "$1/rc0-armv5/SHA256SUMS") || return 1
     printf '%s\n' format=phantowd-rc0-reproducibility-v2 "commit=$commit" "tree=$tree" \
         "run_id=$run_id" "run_attempt=$run_attempt" lanes=one,two flashable=no installable=no \
-        comparison=byte-for-byte sha256sums= "$checksums"
+        comparison=byte-for-byte sha256sums=
+    cat -- "$1"
+}
+
+validate_checksum_manifest() {
+    [ -f "$1" ] && [ ! -L "$1" ] && python3 -B - "$@" <<'PY'
+import re
+import sys
+
+names = [name.encode("ascii") for name in sys.argv[2:]]
+pattern = b"".join(rb"[0-9a-f]{64}  " + re.escape(name) + b"\n" for name in names)
+limit = sum(67 + len(name) for name in names)
+with open(sys.argv[1], "rb") as manifest:
+    if re.fullmatch(pattern, manifest.read(limit + 1)) is None:
+        sys.exit(1)
+PY
 }
 
 comparator="$(dirname "$0")/compare-build-artifacts.sh"
-if [ "$mode" = verify ]; then
+if [ "$mode" = verify-candidate ] || [ "$mode" = verify-trial ]; then
     if [ ! -f "$receipt" ] || [ -L "$receipt" ]; then
         echo 'a regular full RC0 comparison receipt is required' >&2
         exit 1
     fi
     check_lane "$left" "$lane"
+fi
+if [ "$mode" = verify-candidate ]; then
     check_checkout_source "$left"
     sh "$comparator" --verify-one --rc0-with-lane-evidence "$left" >&2
-    if ! write_full_receipt "$left" | cmp -s -- "$receipt" -; then
+    if ! write_full_receipt "$left/rc0-armv5/SHA256SUMS" | cmp -s -- "$receipt" -; then
         echo 'candidate does not match the full comparison receipt' >&2
         exit 1
     fi
     printf '%s\n' format=phantowd-rc0-candidate-check-v1 "commit=$commit" "tree=$tree" \
         "run_id=$run_id" "run_attempt=$run_attempt" "lane=$lane" flashable=no installable=no \
         matches_comparison_receipt=yes
+    exit 0
+fi
+
+if [ "$mode" = verify-trial ]; then
+    for name in rc0-update-trial.log SHA256SUMS evidence.sha256; do
+        if [ ! -f "$left/$name" ] || [ -L "$left/$name" ]; then
+            echo "update-trial evidence requires a regular $name" >&2
+            exit 1
+        fi
+    done
+    if ! (cd "$left" && sha256sum rc0-update-trial.log source.txt SHA256SUMS) | cmp -s -- "$left/evidence.sha256" -; then
+        echo 'update-trial evidence checksums differ' >&2
+        exit 1
+    fi
+    if ! validate_checksum_manifest "$left/SHA256SUMS" zImage versatile-pb.dtb rootfs.ext2 \
+        buildroot.config linux.config buildroot-show-info.json sbom.cdx.json license-manifest.csv \
+        host-license-manifest.csv legal-files.sha256 || ! write_full_receipt "$left/SHA256SUMS" | cmp -s -- "$receipt" -; then
+        echo 'update-trial evidence does not match the full comparison receipt' >&2
+        exit 1
+    fi
+    if ! awk '
+        BEGIN {
+            expected[1] = "PHANTOWD_UPDATE_TRIAL_EXT4 status=verified short_write=verified enospc=verified intent=verified diagnostic=verified normal_unmount=true"
+            expected[2] = "PHANTOWD_UPDATE_TRIAL_BOOT_SEED persisted=boot-observed reset=awaited"
+            expected[3] = "PHANTOWD_UPDATE_TRIAL_GUEST_RESET kill=SIGKILL same_ext4=true"
+            expected[4] = "PHANTOWD_UPDATE_TRIAL_BOOT_REOPEN original_boot=retained replay=refused review=boot-mismatch fallback=confirmed normal_unmount=true"
+            expected[5] = "PHANTOWD_REVISIONSTORE_MEDIA_COMPLETE base_unchanged=true authority=false scope=qemu-only"
+        }
+        { sub(/\r$/, "") }
+        /^PHANTOWD_(UPDATE_TRIAL_(EXT4 |BOOT_SEED |GUEST_RESET |BOOT_REOPEN )|REVISIONSTORE_MEDIA_COMPLETE )/ {
+            if ($0 != expected[++seen]) refused = 1
+        }
+        /--- (FAIL|SKIP):|^FAIL$|Kernel panic|WARNING: DATA RACE/ { refused = 1 }
+        NF { last = $0 }
+        END { exit !(seen == 5 && !refused && last == expected[5]) }
+    ' "$left/rc0-update-trial.log"; then
+        echo 'update-trial evidence lacks ordered completion markers' >&2
+        exit 1
+    fi
+    printf 'Verified RC0 update-trial evidence for run %s attempt %s lane %s\n' "$run_id" "$run_attempt" "$lane"
     exit 0
 fi
 
@@ -125,18 +181,7 @@ if [ "$mode" = compiled ]; then
     validate_compiled_receipt() {
         build=$1
         manifest="$build/rc0-compiled-images.sha256"
-        if [ ! -f "$manifest" ] || [ -L "$manifest" ] || ! python3 -B - "$manifest" <<'PY'
-import re
-import sys
-
-names = (b"zImage", b"versatile-pb.dtb", b"rootfs.ext2")
-pattern = b"".join(rb"[0-9a-f]{64}  " + re.escape(name) + b"\n" for name in names)
-limit = sum(67 + len(name) for name in names)
-with open(sys.argv[1], "rb") as manifest:
-    if re.fullmatch(pattern, manifest.read(limit + 1)) is None:
-        sys.exit(1)
-PY
-        then
+        if ! validate_checksum_manifest "$manifest" zImage versatile-pb.dtb rootfs.ext2; then
             echo 'compiled image manifest is missing or malformed' >&2
             return 1
         fi
@@ -162,4 +207,4 @@ fi
 check_checkout_source "$left"
 check_checkout_source "$right"
 sh "$comparator" --rc0-with-lane-evidence "$left" "$right" >&2
-write_full_receipt "$left"
+write_full_receipt "$left/rc0-armv5/SHA256SUMS"

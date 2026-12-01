@@ -364,6 +364,20 @@ jobs:
           sh support/rc0-reproducibility-receipt.sh "$RUNNER_TEMP/rc0-one" "$RUNNER_TEMP/rc0-two" \
             "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$RUNNER_TEMP/rc0-reproducibility.txt"
 
+      - name: Download the two update trial records
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: phantowd-rc0-update-trial-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/rc0-trials
+
+      - name: Verify both update trial records against the comparison receipt
+        run: |
+          for lane in one two; do
+            sh support/rc0-reproducibility-receipt.sh --verify-trial \
+              "$RUNNER_TEMP/rc0-trials/phantowd-rc0-update-trial-$GITHUB_RUN_ATTEMPT-$lane" \
+              "$RUNNER_TEMP/rc0-reproducibility.txt" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$lane"
+          done
+
       - name: Download provisional source evidence
         if: github.event_name == 'workflow_dispatch' && inputs.export_source
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7

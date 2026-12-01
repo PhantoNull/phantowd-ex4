@@ -132,6 +132,48 @@ run_receipt "$rc0_a" "$rc0_b" 123456789 2 > "$temporary/receipt"
 cmp "$temporary/expected-receipt" "$temporary/receipt"
 full_receipt="$temporary/full-receipt"
 cp "$temporary/receipt" "$full_receipt"
+trial="$temporary/trial"
+mkdir "$trial"
+cp "$rc0_a/source.txt" "$rc0_a/rc0-armv5/SHA256SUMS" "$trial/"
+cat > "$trial/rc0-update-trial.log" <<'LOG'
+PHANTOWD_UPDATE_TRIAL_EXT4 status=verified short_write=verified enospc=verified intent=verified diagnostic=verified normal_unmount=true
+PHANTOWD_UPDATE_TRIAL_BOOT_SEED persisted=boot-observed reset=awaited
+PHANTOWD_UPDATE_TRIAL_GUEST_RESET kill=SIGKILL same_ext4=true
+PHANTOWD_UPDATE_TRIAL_BOOT_REOPEN original_boot=retained replay=refused review=boot-mismatch fallback=confirmed normal_unmount=true
+PHANTOWD_REVISIONSTORE_MEDIA_COMPLETE base_unchanged=true authority=false scope=qemu-only
+LOG
+write_trial_checksums() (
+    cd "$trial"
+    sha256sum rc0-update-trial.log source.txt SHA256SUMS > evidence.sha256
+)
+write_trial_checksums
+run_receipt --verify-trial "$trial" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 update-trial evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+expect_no_receipt --verify-trial "$trial" "$full_receipt" 123456789 2 two
+expect_no_receipt --verify-trial "$trial" "$full_receipt" 123456789 3 one
+sed 's/^run_id=123456789$/run_id=123456790/' "$full_receipt" > "$temporary/other-run"
+expect_no_receipt --verify-trial "$trial" "$temporary/other-run" 123456789 2 one
+printf '\n' >> "$trial/SHA256SUMS"
+write_trial_checksums
+expect_no_receipt --verify-trial "$trial" "$full_receipt" 123456789 2 one
+cp "$rc0_a/rc0-armv5/SHA256SUMS" "$trial/SHA256SUMS"
+cp "$trial/rc0-update-trial.log" "$temporary/trial-log"
+printf 'changed log\n' >> "$trial/rc0-update-trial.log"
+expect_no_receipt --verify-trial "$trial" "$full_receipt" 123456789 2 one
+grep -F 'update-trial evidence checksums differ' "$temporary/receipt-error" >/dev/null
+sed '/^PHANTOWD_UPDATE_TRIAL_GUEST_RESET /d' "$temporary/trial-log" > "$trial/rc0-update-trial.log"
+write_trial_checksums
+expect_no_receipt --verify-trial "$trial" "$full_receipt" 123456789 2 one
+grep -F 'update-trial evidence lacks ordered completion markers' "$temporary/receipt-error" >/dev/null
+{
+    printf '%s\n' '--- FAIL: TestTrialAfterGuestResetRetainsOriginalBoot (0.01s)'
+    cat "$temporary/trial-log"
+} > "$trial/rc0-update-trial.log"
+write_trial_checksums
+expect_no_receipt --verify-trial "$trial" "$full_receipt" 123456789 2 one
+cp "$temporary/trial-log" "$trial/rc0-update-trial.log"
+write_trial_checksums
+run_receipt --verify-trial "$trial" "$full_receipt" 123456789 2 one >/dev/null
 aliased_build="$temporary/aliased-build"
 cp -a "$rc0_b" "$aliased_build"
 unlink "$aliased_build/rc0-armv5/zImage"
@@ -245,6 +287,7 @@ ln "$compiled_a/rc0-compiled-images.sha256" "$compiled_alias/rc0-compiled-images
 expect_no_receipt --compiled "$compiled_a" "$compiled_alias" 123456789 2
 grep -F 'compiled hash manifests share one file object' "$temporary/receipt-error" >/dev/null
 expect_no_receipt --verify-candidate "$rc0_a" "$temporary/compiled-comparison" 123456789 2 one
+expect_no_receipt --verify-trial "$trial" "$temporary/compiled-comparison" 123456789 2 one
 expect_no_receipt "$compiled_a" "$compiled_b" 123456789 2
 expect_no_receipt --compiled "$compiled_a" "$compiled_b" 123456789 1
 expect_no_receipt --compiled "$compiled_a" "$compiled_b" 123456788 2
