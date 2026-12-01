@@ -150,6 +150,12 @@ or a nested mount stops collection. Keep both trees quiesced for the whole
 check. The reports contain private filenames and permissions. Record the
 source and destination filesystem types with them.
 
+The collector reads the contents, attributes and sparse ranges of each regular
+inode once and reuses them for its hard links. It still checks each link's
+pathname, metadata and group membership. The content read stops at the
+observed file length plus one byte to detect growth. A shorter or longer read
+requires a new capture of the quiesced tree.
+
 Record share definitions, export policy and account mappings separately.
 Identify which credentials require re-enrollment and keep any confidential
 configuration material private. For every iSCSI LUN, record its logical

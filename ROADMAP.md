@@ -3120,6 +3120,9 @@ not host/QEMU progress.
   observed during collection. A second metadata walk catches changes to files
   already read before a later directory was inspected. The restore fixture
   reproduces that write against a disposable tree and requires refusal.
+  The collector reads each regular file inode once across all hard links
+  and stops hashing at the observed length plus an EOF probe. The Linux
+  restore test checks reuse across three links and refuses concurrent growth.
   The Linux host LUN verifier compares a quiesced regular file against the
   independently recorded size and SHA-256 and checks for filesystem-reported
   holes. It refuses changes to the opened file and its pathname during the

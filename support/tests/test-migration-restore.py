@@ -21,6 +21,7 @@ from unittest import mock
 SUPPORT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SUPPORT))
 import lun_restore_evidence
+import share_restore_evidence
 from share_restore_evidence import manifest
 
 
@@ -202,15 +203,15 @@ def require_collection_refuses_changes(root):
     contents = changing / "file"
     contents.write_bytes(b"before\n")
     contents.chmod(0o640)
-    original_digest = hashlib.file_digest
+    original_digest = share_restore_evidence.hash_exact_file
 
-    def read_then_change(file, algorithm):
-        checksum = original_digest(file, algorithm)
+    def read_then_change(file, size):
+        checksum = original_digest(file, size)
         contents.write_bytes(b"after!\n")
         contents.chmod(0o600)
         return checksum
 
-    with mock.patch.object(hashlib, "file_digest", side_effect=read_then_change):
+    with mock.patch.object(share_restore_evidence, "hash_exact_file", side_effect=read_then_change):
         try:
             manifest(changing)
         except RuntimeError as error:
@@ -230,18 +231,18 @@ def require_collection_rechecks_earlier_directories(root):
     contents.write_bytes(b"before\n")
     contents.chmod(0o640)
     (later / "file").write_bytes(b"later\n")
-    original_digest = hashlib.file_digest
+    original_digest = share_restore_evidence.hash_exact_file
     reads = 0
 
-    def change_earlier_file(file, algorithm):
+    def change_earlier_file(file, size):
         nonlocal reads
         reads += 1
         if reads == 2:
             contents.write_bytes(b"after!\n")
             contents.chmod(0o600)
-        return original_digest(file, algorithm)
+        return original_digest(file, size)
 
-    with mock.patch.object(hashlib, "file_digest", side_effect=change_earlier_file):
+    with mock.patch.object(share_restore_evidence, "hash_exact_file", side_effect=change_earlier_file):
         try:
             manifest(tree)
         except RuntimeError as error:
@@ -250,6 +251,58 @@ def require_collection_rechecks_earlier_directories(root):
         else:
             raise RuntimeError("the manifest accepted a write to an already collected file")
     require(reads == 2, "the fixture must change the file during the later directory read")
+
+
+def require_collection_reads_each_regular_inode_once(root):
+    share = root / "linked-payload"
+    share.mkdir()
+    payload = share / "first"
+    with payload.open("wb") as file:
+        file.write(b"head")
+        file.seek(8 * 1024 * 1024)
+        file.write(b"tail")
+    os.setxattr(payload, USER_ATTRIBUTE, b"shared")
+    for path in (share / "second", share / "third"):
+        os.link(payload, path)
+    with mock.patch.object(share_restore_evidence, "hash_exact_file",
+                           wraps=share_restore_evidence.hash_exact_file) as read:
+        with mock.patch.object(share_restore_evidence, "sparse_holes",
+                               wraps=share_restore_evidence.sparse_holes) as extent:
+            report = manifest(share)
+    require(read.call_count == extent.call_count == 1,
+            "regular-file hard links must share one content and extent read")
+    require(report["first"] == report["second"] == report["third"] and
+            report["first"].hardlink_anchor == "first" and report["first"].sparse_holes,
+            "every link must retain the full inode evidence and original topology")
+
+
+def require_collection_does_not_follow_file_growth(root):
+    share = root / "bounded-read"
+    share.mkdir()
+    payload = share / "file"
+    size = 2 * 1024 * 1024 + 17
+    payload.write_bytes(b"x" * size)
+    real_read = os.read
+    calls = []
+
+    def read_then_grow(descriptor, requested):
+        chunk = real_read(descriptor, requested)
+        calls.append((requested, len(chunk)))
+        if len(calls) == 1:
+            with payload.open("ab") as writer:
+                writer.write(b"more data" * 10_000)
+        return chunk
+
+    with mock.patch.object(os, "read", side_effect=read_then_grow):
+        try:
+            manifest(share)
+        except RuntimeError as error:
+            require("entry changed during collection at 'file'" in str(error),
+                    "a file that grew must require a new quiesced capture")
+        else:
+            raise RuntimeError("the manifest accepted a file that grew while being read")
+    require(sum(read for _, read in calls) == size + 1 and calls[-1] == (1, 1),
+            "the verifier must stop after the original size plus one EOF probe")
 
 
 def copy_lun(source, destination, *, preallocate=False):
@@ -461,6 +514,8 @@ def main():
                 "the source, archive and external sentinel must stay intact")
         require_collection_refuses_changes(root)
         require_collection_rechecks_earlier_directories(root)
+        require_collection_reads_each_regular_inode_once(root)
+        require_collection_does_not_follow_file_growth(root)
         rehearse_lun_restore(root)
         if api := os.environ.get("PHANTOWD_RC0_ALLOCATION_API"):
             rehearse_rc0_extent_check(root, api)

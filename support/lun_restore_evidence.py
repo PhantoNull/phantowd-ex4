@@ -5,7 +5,6 @@
 """Verify a quiesced file-backed LUN restore on a Linux host."""
 
 import argparse
-import hashlib
 import json
 import os
 import re
@@ -13,21 +12,8 @@ import stat
 import subprocess
 import sys
 
+from share_restore_evidence import hash_exact_file as hash_exact_image
 from share_restore_evidence import opened, stable_metadata
-
-
-def hash_exact_image(descriptor, capacity):
-    hasher = hashlib.sha256()
-    remaining = capacity
-    while remaining:
-        chunk = os.read(descriptor, min(remaining, 1 << 20))
-        if not chunk:
-            return None
-        hasher.update(chunk)
-        remaining -= len(chunk)
-    if os.read(descriptor, 1):
-        return None
-    return hasher.hexdigest()
 
 
 def check_rc0_allocation(descriptor, api):

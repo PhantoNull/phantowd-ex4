@@ -70,6 +70,21 @@ def require_metadata(info, expected, relative):
         raise RuntimeError(f"entry changed during collection at {relative!r}")
 
 
+def hash_exact_file(descriptor, size):
+    """Hash the observed file size and probe for EOF without following growth."""
+    digest = hashlib.sha256()
+    remaining = size
+    while remaining:
+        chunk = os.read(descriptor, min(remaining, 1 << 20))
+        if not chunk:
+            return None
+        digest.update(chunk)
+        remaining -= len(chunk)
+    if os.read(descriptor, 1):
+        return None
+    return digest.hexdigest()
+
+
 def sparse_holes(descriptor, size):
     holes = []
     position = 0
@@ -140,10 +155,16 @@ def manifest(root):
         elif stat.S_ISREG(before.st_mode):
             size = before.st_size
             anchor = link_anchor(before, relative, relative)
-            with open(fd_path, "rb") as file:
-                xattrs = attributes(file.fileno())
-                content = hashlib.file_digest(file, "sha256").hexdigest()
-                holes = sparse_holes(file.fileno(), size)
+            if anchor == relative:
+                with opened(fd_path, os.O_RDONLY) as file:
+                    xattrs = attributes(file)
+                    content = hash_exact_file(file, size)
+                    if content is None:
+                        raise RuntimeError(f"entry changed during collection at {relative!r}")
+                    holes = sparse_holes(file, size)
+            else:
+                original = result[anchor]
+                xattrs, content, holes = original.attributes, original.content, original.sparse_holes
         elif stat.S_ISLNK(before.st_mode):
             anchor = link_anchor(before, relative, None)
             content = os.readlink("", dir_fd=descriptor)
