@@ -126,6 +126,65 @@ class NANDCapture(unittest.TestCase):
                 self.assertEqual(result.returncode, 2, result.stderr)
                 self.assertEqual(result.stdout, b"")
 
+    def test_stock_hamming_reference_distinguishes_matching_and_all_ff_pages(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            raw = root / "raw"
+            packed = root / "packed"
+            # Byte 16, bit 0 yields a9 aa ab in the published Linux
+            # non-SmartMedia ordering. Swapping the first two bytes changes it.
+            first_page = bytes(16) + b"\x01" + bytes(PAGE - 17)
+            first_spare = b"\xff" * 40 + bytes.fromhex("a9aaab") + b"\xff" * 21
+            all_ff = b"\xff" * (PAGE + OOB)
+            third_page = bytes(PAGE)
+            spare_with_metadata = b"\xff" * 12 + b"\x00" + b"\xff" * (OOB - 13)
+            raw_bytes = first_page + first_spare + all_ff + third_page + spare_with_metadata
+            packed_bytes = first_page + all_ff[:PAGE] + third_page
+            packed.write_bytes(packed_bytes)
+            raw.write_bytes(raw_bytes)
+            extra = ["--reference-ecc", "linux-hamming-256", "--packed-projection", str(packed),
+                     "--packed-sha256", hashlib.sha256(packed_bytes).hexdigest()]
+            geometry = {"offset-bytes": 0, "window-bytes": 3 * PAGE,
+                        "chip-bytes": 3 * PAGE, "erase-bytes": PAGE}
+
+            def check(data, expected, *arguments):
+                result = self.invoke(raw, hashlib.sha256(data).hexdigest(),
+                                     "raw-page-oob", 0, arguments, **geometry)
+                self.assertEqual(result.returncode, expected, result.stderr)
+                return json.loads(result.stdout)
+
+            report = check(raw_bytes, 0, *extra)
+            self.assertEqual(report["reference_ecc"], {
+                "profile": "linux-hamming-256", "matching_pages": 2,
+                "different_pages": 0, "all_ff_pages": 1})
+            self.assertEqual(report["packed_projection"], "matched")
+            self.assertFalse(report["recovery_qualified"])
+
+            ecc_index = PAGE + 40
+            changed = raw_bytes[:ecc_index] + bytes.fromhex("aaa9") + raw_bytes[ecc_index + 2:]
+            raw.write_bytes(changed)
+            report = check(changed, 1, *extra)
+            self.assertEqual(report["reason"], "reference-ecc-mismatch")
+            self.assertEqual(report["reference_ecc"]["different_pages"], 1)
+            self.assertEqual(report["sha256"], hashlib.sha256(changed).hexdigest())
+            report = check(raw_bytes, 1, *extra)
+            self.assertEqual(report["reason"], "raw-digest")
+            self.assertNotIn("reference_ecc", report)
+
+            raw.write_bytes(all_ff * 3)
+            report = check(all_ff * 3, 0, *extra[:2])
+            self.assertEqual(report["reference_ecc"]["matching_pages"], 0)
+            self.assertEqual(report["reference_ecc"]["all_ff_pages"], 3)
+            self.assertFalse(report["recovery_qualified"])
+
+    def test_stock_hamming_reference_requires_raw_geometry(self):
+        reference = ["--reference-ecc", "linux-hamming-256"]
+        result = self.invoke("absent", "a" * 64, "raw-page-oob", 0, reference,
+                             **{"oob-bytes": 128})
+        self.assertEqual(result.returncode, 2, result.stderr)
+        result = self.invoke("absent", "a" * 64, "packed-data", 0, reference)
+        self.assertEqual(result.returncode, 2, result.stderr)
+
     def test_invalid_geometry_and_omissions_are_refused(self):
         for name, omitted, overrides in (
                 ("raw-page-oob", 1, {}),

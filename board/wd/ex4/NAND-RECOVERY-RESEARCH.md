@@ -303,6 +303,28 @@ assessment. Equality establishes byte agreement for the supplied omission
 list. Actual bad-block identification, ECC correctness and restoration still
 need their independent evidence.
 
+To compare raw pages with the configuration described in
+[Stock Linux ECC path](#stock-linux-ecc-path), add
+`--reference-ecc linux-hamming-256` to the raw capture check. This mode requires
+2,048 data bytes and 64 spare bytes per page. It compares all eight 256-byte
+codewords against spare offsets 40–63. Entirely `0xff` pages have a separate
+count. Every retained raw page is considered, even if a separate packed view
+omitted its block.
+
+Once the input checks pass, the JSON report counts matching pages, differing
+pages and all-`0xff` pages. A difference returns exit 1 with
+`reference-ecc-mismatch`. The counters describe agreement with the reference
+encoding. The host tool neither corrects nor rewrites the capture. A differing
+page may use another encoding or have changed; the comparison alone cannot
+identify the cause or establish bootloader parity. An all-`0xff` capture
+supplies no programmed-page evidence.
+
+The host parity calculation was compared with the standalone routine from
+Linux 3.2.40. Its source file is byte-identical to the hash identified in the
+WD GPL archive above. All 2,048 single-bit positions and 10,000 seeded data
+steps matched, in the non-SmartMedia byte order.
+[Linux reference routine](https://raw.githubusercontent.com/gregkh/linux/v3.2.40/drivers/mtd/nand/nand_ecc.c)
+
 ## Qualification sequence still required
 
 | Gate | Required evidence before advancing |
