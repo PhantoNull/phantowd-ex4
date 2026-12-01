@@ -83,6 +83,12 @@ no longer be verified, the optional `review_reasons` object records
 `storage_unverified` for that service. The dashboard displays that reason
 alongside the service state.
 
+When there is no qualified cooling provider, RC0 withholds data storage and
+service startup. An authenticated administrator can still check management
+and see `cooling_unverified` beside each requested service. The exact
+Versatile PB research profile continues to support the isolated QEMU
+rehearsals. The cooling hold leaves saved policy and the boot grant intact.
+
 Admitted means the boot supervisor still holds that service claim. Direct
 client reachability can change during a drain. The check uses the original
 root peer over the retained local channel, exposes only enumerated states and

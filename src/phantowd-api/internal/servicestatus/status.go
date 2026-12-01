@@ -44,7 +44,10 @@ type Snapshot struct {
 
 type Reason byte
 
-const StorageUnverified Reason = 1
+const (
+	StorageUnverified Reason = iota + 1
+	CoolingUnverified
+)
 
 var ErrStorageUnverified = errors.New("approved storage could not be verified")
 
@@ -60,7 +63,18 @@ func ReasonForReview(err error) Reason {
 }
 
 func (r Reason) validFor(s State) bool {
-	return r == 0 || (r == StorageUnverified && s == ReviewRequired)
+	return r == 0 || (r.label() != "" && s == ReviewRequired)
+}
+
+func (r Reason) label() string {
+	switch r {
+	case StorageUnverified:
+		return "storage_unverified"
+	case CoolingUnverified:
+		return "cooling_unverified"
+	default:
+		return ""
+	}
 }
 
 func (s Snapshot) Valid() bool {
@@ -75,8 +89,8 @@ func (s Snapshot) Labels() map[string]string {
 func (s Snapshot) ReviewLabels() map[string]string {
 	labels := make(map[string]string)
 	for service, reason := range map[string]Reason{"smb": s.Reasons.SMB, "nfs": s.Reasons.NFS, "iscsi": s.Reasons.ISCSI} {
-		if reason == StorageUnverified {
-			labels[service] = "storage_unverified"
+		if label := reason.label(); label != "" {
+			labels[service] = label
 		}
 	}
 	return labels

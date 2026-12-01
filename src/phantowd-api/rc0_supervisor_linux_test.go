@@ -10,15 +10,59 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/fstest"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/fileservice"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/iscsipolicy"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicy"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicystore"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/servicestatus"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/nfsconfig"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/shareconfig"
 	"golang.org/x/sys/unix"
 )
+
+func TestRC0CoolingGateUsesExactResearchIdentity(t *testing.T) {
+	for _, test := range []struct {
+		name, model, compatible string
+		research                bool
+	}{
+		{"Versatile PB", "ARM Versatile PB\x00", "arm,versatile-pb\x00", true},
+		{"physical EX4", "WD My Cloud EX4\x00", "wd,my-cloud-ex4\x00marvell,kirkwood-88f6282\x00", false},
+		{"partial model", "ARM Versatile PB", "arm,versatile-pb\x00", false},
+		{"different model", "Other board\x00", "arm,versatile-pb\x00", false},
+		{"ambiguous compatible", "ARM Versatile PB\x00", "arm,versatile-pb\x00arm,versatile-pb\x00", false},
+		{"unavailable compatible", "ARM Versatile PB\x00", "", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			properties := fstest.MapFS{deviceTreeModel: {Data: []byte(test.model)}}
+			if test.compatible != "" {
+				properties[ex4DeviceTree] = &fstest.MapFile{Data: []byte(test.compatible)}
+			}
+			if got := rc0VersatileResearchMachine(properties); got != test.research {
+				t.Errorf("research identity = %t, want %t", got, test.research)
+			}
+		})
+	}
+}
+
+func TestRC0CoolingGateWithholdsDataBeforeTheStartupOwners(t *testing.T) {
+	approval := &rc0StorageApproval{SMB: &rc0ServiceEndpoint{}, NFS: &rc0NFSApproval{}, ISCSI: &rc0ISCSIApproval{}}
+	if got, status := rc0StartupStorage(approval, true); got != approval || !status.Valid() ||
+		status.SMB != servicestatus.Starting || status.NFS != servicestatus.Starting || status.ISCSI != servicestatus.Starting {
+		t.Fatalf("research approval changed: %+v", status)
+	}
+	if got, status := rc0StartupStorage(approval, false); got != nil || !status.Valid() ||
+		status.SMB != servicestatus.ReviewRequired || status.NFS != servicestatus.ReviewRequired || status.ISCSI != servicestatus.ReviewRequired ||
+		status.Reasons != (servicestatus.ReviewReasons{SMB: servicestatus.CoolingUnverified, NFS: servicestatus.CoolingUnverified, ISCSI: servicestatus.CoolingUnverified}) {
+		t.Fatalf("data admission without thermal evidence: %+v", status)
+	}
+	if got, status := rc0StartupStorage(&rc0StorageApproval{NFS: approval.NFS}, false); got != nil || !status.Valid() ||
+		status.SMB != servicestatus.Inactive || status.NFS != servicestatus.ReviewRequired || status.ISCSI != servicestatus.Inactive ||
+		status.Reasons != (servicestatus.ReviewReasons{NFS: servicestatus.CoolingUnverified}) {
+		t.Fatalf("only the requested service should require review: %+v", status)
+	}
+}
 
 func TestRC0OpenRoleRefusesSymlinksAndUsesOriginalRoot(t *testing.T) {
 	base := t.TempDir()

@@ -4,9 +4,9 @@
 set -eu
 
 case "$#:${4:-}" in
-    3:|4:initial-recovery|4:restore|4:nfs|4:nfs-rollback|4:nfs-interruption|4:nfs-storage-loss|4:smb|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:smb-upgrade|4:smb-rollback|4:smb-interruption|4:iscsi|4:iscsi-rollback|4:iscsi-interruption|4:iscsi-loss|4:iscsi-storage-loss|4:mixed) ;;
+    3:|4:cooling-hold|4:initial-recovery|4:restore|4:nfs|4:nfs-rollback|4:nfs-interruption|4:nfs-storage-loss|4:smb|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:smb-upgrade|4:smb-rollback|4:smb-interruption|4:iscsi|4:iscsi-rollback|4:iscsi-interruption|4:iscsi-loss|4:iscsi-storage-loss|4:mixed) ;;
     *)
-        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [initial-recovery|restore|nfs|nfs-rollback|nfs-interruption|nfs-storage-loss|smb|smb-legacy|smb-loss|smb-storage-loss|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-rollback|iscsi-interruption|iscsi-loss|iscsi-storage-loss|mixed]' >&2
+        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [cooling-hold|initial-recovery|restore|nfs|nfs-rollback|nfs-interruption|nfs-storage-loss|smb|smb-legacy|smb-loss|smb-storage-loss|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-rollback|iscsi-interruption|iscsi-loss|iscsi-storage-loss|mixed]' >&2
         exit 2 ;;
 esac
 images=$1
@@ -85,6 +85,7 @@ case " $(cat /proc/cmdline) " in
     *' phantowd.state=seed '*) phase=seed ;;
     *' phantowd.state=verify '*) phase=verify ;;
     *' phantowd.state=rotated '*) phase=rotated ;;
+    *' phantowd.state=cooling-hold '*) phase=cooling-hold ;;
     *' phantowd.state=initial-recovery-stage '*) phase=initial-recovery-stage ;;
     *' phantowd.state=initial-recovery-resume '*) phase=initial-recovery-resume ;;
     *' phantowd.state=restore-seed '*) phase=restore-seed ;;
@@ -334,6 +335,26 @@ run_initial_recovery() {
     printf '%s\n' "$retained" "$review" "$marker"
 }
 
+run_cooling_hold() {
+    cooling_disk="$scratch/cooling-state.ext4"
+    truncate -s 32M "$cooling_disk"
+    mkfs.ext4 -F -q "$cooling_disk"
+    run_boot cooling-hold "$cooling_disk" "$volume"
+    marker='PHANTOWD_RC0_COOLING_HOLD smb=held nfs=held iscsi=held storage=unbound https=authenticated policy=unchanged'
+    if ! awk -v marker="$marker" '
+        { sub(/\r$/, "") }
+        $0 == marker { held++ }
+        $0 == "PHANTOWD_RC0_STATE_UNMOUNTED phase=cooling-hold" { unmounted++ }
+        /reboot: Restarting system/ { rebooted++ }
+        /PHANTOWD_RC0_SUPERVISOR_FAILED|Kernel panic/ { failed++ }
+        END { exit !(held == 1 && unmounted == 1 && rebooted == 1 && !failed) }
+    ' "$log"; then
+        tail -n 30 "$log" >&2
+        exit 1
+    fi
+    printf '%s\n' "$marker"
+}
+
 run_restore() {
     restore_disk="$scratch/restore-state.ext4"
     restore_volume="$scratch/restore-data.ext2"
@@ -417,6 +438,7 @@ run_archive_rollback() {
 
 if [ "$mode" != all ]; then
     case "$mode" in
+        cooling-hold) run_cooling_hold ;;
         initial-recovery) run_initial_recovery ;;
         restore) run_restore ;;
         nfs-rollback|nfs-interruption|iscsi-rollback|iscsi-interruption) run_archive_rollback ;;
@@ -427,6 +449,7 @@ if [ "$mode" != all ]; then
     exit
 fi
 
+run_cooling_hold
 for phase in seed verify rotated; do
     run_boot "$phase" "$data" "$volume"
     expected="PHANTOWD_RC0_SUPERVISOR_READY phase=$phase https_login=true tls=local_provisioned policy=confirmed same_file=refused wrong_bytes=refused synthetic_state=true clean_stop=true"

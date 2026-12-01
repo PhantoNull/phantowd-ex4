@@ -95,7 +95,7 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 		return err
 	}
 	var runtimeOwners atomic.Pointer[rc0ServiceOwners]
-	initialStatus := rc0InitialServiceStatus(approval)
+	approval, initialStatus := rc0StartupStorage(approval, approval != nil && rc0KernelVersatileResearchMachine())
 	serviceView := func() servicestatus.Snapshot {
 		if services := runtimeOwners.Load(); services != nil {
 			return services.status()

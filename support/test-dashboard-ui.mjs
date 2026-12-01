@@ -351,7 +351,10 @@ async function testServiceRuntimeStatusClearsStaleValues() {
   response = () => jsonResponse({ ...valid, review_reasons: { smb: "storage_unverified" } });
   await h.context.loadServiceRuntimeStatus();
   assert.equal(rows.children[0].textContent, "SMB: Review required (approved storage could not be verified)");
-  for (const review_reasons of [{ nfs: "storage_unverified" }, { smb: "raw private detail" }, null]) {
+  response = () => jsonResponse({ ...valid, review_reasons: { smb: "cooling_unverified" } });
+  await h.context.loadServiceRuntimeStatus();
+  assert.equal(rows.children[0].textContent, "SMB: Review required (board cooling could not be verified)");
+  for (const review_reasons of [{ nfs: "storage_unverified" }, { nfs: "cooling_unverified" }, { smb: "raw private detail" }, null]) {
     response = () => jsonResponse({ ...valid, review_reasons });
     await h.context.loadServiceRuntimeStatus();
     assert.equal(rows.hidden, true);

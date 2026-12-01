@@ -2895,8 +2895,13 @@ stop conditions and suitable equipment/media; not ordinary software work.
   priority. The Linux restart guard records that supervision is armed before
   admitting work. A same-boot restart requires shutdown even if the previous
   process died before recording the cause. The first fault flags can be saved
-  after dispatching protection. Startup integration, the trusted provider,
-  confirmed actuation and dedicated-board qualification remain open.
+  after dispatching protection. RC0 startup withholds approved data mounts and
+  SMB, NFS and iSCSI when cooling remains unqualified. Management can report
+  `cooling_unverified` over authenticated HTTPS. The exact Versatile PB research
+  profile still runs the isolated software rehearsals. A guest fixture with
+  inaccessible board evidence verifies the hold with all three services requested.
+  Integrating a qualified provider, confirmed actuation and dedicated-board
+  qualification remain open.
   RC0 management distinguishes another board from missing, invalid or
   ambiguous SoC temperature evidence. Only a fresh readable EX4 kernel
   observation supplies a numeric value. Versatile PB is checked over

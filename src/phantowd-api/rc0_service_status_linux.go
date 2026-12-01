@@ -4,6 +4,8 @@
 package main
 
 import (
+	"io/fs"
+
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/backingpin"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/servicestatus"
 )
@@ -14,22 +16,52 @@ type rc0ServiceOwners struct {
 	iscsi *backingpin.NetworkTarget
 }
 
-func rc0InitialServiceStatus(approval *rc0StorageApproval) servicestatus.Snapshot {
+const deviceTreeModel = "firmware/devicetree/base/model"
+
+func rc0VersatileResearchMachine(sys fs.FS) bool {
+	model, err := readThermalAttribute(sys, deviceTreeModel)
+	if err != nil || string(model) != "ARM Versatile PB\x00" {
+		return false
+	}
+	compatible, err := readThermalAttribute(sys, ex4DeviceTree)
+	return err == nil && string(compatible) == "arm,versatile-pb\x00"
+}
+
+func rc0KernelVersatileResearchMachine() bool {
+	sys, ok := openThermalSysFS()
+	if !ok {
+		return false
+	}
+	defer sys.Close()
+	return rc0VersatileResearchMachine(sys)
+}
+
+// Device startup has no admitted cooling provider yet. Keep the existing
+// service rehearsals available only on the exact generic QEMU board profile.
+func rc0StartupStorage(approval *rc0StorageApproval, researchMachine bool) (*rc0StorageApproval, servicestatus.Snapshot) {
 	result := servicestatus.Snapshot{
 		SMB: servicestatus.Inactive, NFS: servicestatus.Inactive, ISCSI: servicestatus.Inactive,
 	}
-	if approval != nil {
-		if approval.SMB != nil {
-			result.SMB = servicestatus.Starting
-		}
-		if approval.NFS != nil {
-			result.NFS = servicestatus.Starting
-		}
-		if approval.ISCSI != nil {
-			result.ISCSI = servicestatus.Starting
-		}
+	if approval == nil {
+		return nil, result
 	}
-	return result
+	state, reason := servicestatus.Starting, servicestatus.Reason(0)
+	if !researchMachine {
+		state, reason = servicestatus.ReviewRequired, servicestatus.CoolingUnverified
+	}
+	if approval.SMB != nil {
+		result.SMB, result.Reasons.SMB = state, reason
+	}
+	if approval.NFS != nil {
+		result.NFS, result.Reasons.NFS = state, reason
+	}
+	if approval.ISCSI != nil {
+		result.ISCSI, result.Reasons.ISCSI = state, reason
+	}
+	if !researchMachine {
+		return nil, result
+	}
+	return approval, result
 }
 
 func (o *rc0ServiceOwners) status() servicestatus.Snapshot {

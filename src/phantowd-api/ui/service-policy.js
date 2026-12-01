@@ -20,6 +20,10 @@ const runtimeStatusLabels = new Map([
   ["inactive", "Inactive"], ["starting", "Starting"], ["admitted", "Admitted for this boot"],
   ["transitioning", "Transition in progress"], ["review_required", "Review required"], ["stopped", "Stopped"],
 ]);
+const runtimeReviewLabels = new Map([
+  ["storage_unverified", "approved storage could not be verified"],
+  ["cooling_unverified", "board cooling could not be verified"],
+]);
 
 function clearServiceRuntimeStatus() {
   runtimeStatusState.controller?.abort();
@@ -49,13 +53,13 @@ async function loadServiceRuntimeStatus() {
         !services || Array.isArray(services) || Object.keys(services).length !== runtimeStatusServices.length ||
         runtimeStatusServices.some(([id]) => !runtimeStatusLabels.has(services[id])) ||
         !reasons || typeof reasons !== "object" || Array.isArray(reasons) ||
-        Object.entries(reasons).some(([id, reason]) => services[id] !== "review_required" || reason !== "storage_unverified")) {
+        Object.entries(reasons).some(([id, reason]) => services[id] !== "review_required" || !runtimeReviewLabels.has(reason))) {
       throw new Error("invalid runtime status");
     }
     const rows = runtimeStatusServices.map(([id, label]) => {
       const row = document.createElement("li");
-      const reason = reasons[id] === "storage_unverified" ? " (approved storage could not be verified)" : "";
-      row.textContent = `${label}: ${runtimeStatusLabels.get(services[id])}${reason}`;
+      const reason = runtimeReviewLabels.get(reasons[id]);
+      row.textContent = `${label}: ${runtimeStatusLabels.get(services[id])}${reason ? ` (${reason})` : ""}`;
       return row;
     });
     byId("runtime-status-services").replaceChildren(...rows);
