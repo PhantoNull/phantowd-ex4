@@ -376,8 +376,13 @@ jobs:
         run: |
           python3 -B support/container/rc0-source-evidence.py --verify-bundle \
             "$RUNNER_TEMP/rc0-source-evidence" "$RUNNER_TEMP/rc0-one" "$PWD" \
+            --require-spdx-schema \
             --comparison-receipt "$RUNNER_TEMP/rc0-reproducibility.txt" \
             --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" --lane one
+          . ./versions.env
+          python3 -B support/container/rc0-license-coverage.py \
+            "$RUNNER_TEMP/rc0-one/rc0-armv5" "$BUILDROOT_VERSION" \
+            "$RUNNER_TEMP/rc0-source-evidence/spdx.schema.json" --check-collected
 
       - name: Keep the successful comparison receipt
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

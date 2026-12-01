@@ -20,6 +20,8 @@ import zlib
 UPSTREAM_MANIFEST = "legal-info.sha256"
 SUPPLEMENT = "phantowd-build-inputs"
 RECEIPT = "legal-files.sha256"
+SOURCE_ARCHIVE = "rc0-source.tar.gz"
+SPDX_SCHEMA = "spdx.schema.json"
 BUILD_INPUT_DIRS = ("sources", "host-sources", "licenses", "host-licenses", SUPPLEMENT)
 LEGAL_ROLES = {
     "README", "buildroot.config", "manifest.csv", "host-manifest.csv",
@@ -121,7 +123,8 @@ def source_identity(commit, tree, project_hash, linux_hash):
     ).encode()
 
 
-def export_bundle(output, checkout, commit, tree, comparison, root, directories, files, receipt):
+def export_bundle(output, checkout, commit, tree, comparison, root, directories, files, receipt,
+                  schema_path):
     for value in (commit, tree):
         if not value or not re.fullmatch("[0-9a-f]{40}", value):
             raise ValueError("source export requires the exact Git commit and tree")
@@ -138,6 +141,12 @@ def export_bundle(output, checkout, commit, tree, comparison, root, directories,
     ):
         raise ValueError("source checkout contains uncommitted files")
     linux = regular(comparison / "linux.config")
+    schema = None
+    if schema_path is not None:
+        values = subprocess.check_output(
+            [*git, "show", f"{commit}:versions.env"], env=environment,
+        ).decode("ascii").splitlines()
+        schema, schema_hash = pinned_spdx_schema(schema_path, values)
 
     # The caller owns the report directory. Build the complete package in a
     # temporary sibling before exposing it under the requested fresh path.
@@ -149,7 +158,7 @@ def export_bundle(output, checkout, commit, tree, comparison, root, directories,
                 archive_command(git, commit), stdout=archive, env=environment, check=True,
             )
         identity = source_identity(commit, tree, sha256(project), sha256(linux))
-        bundle = stage / "rc0-source.tar.gz"
+        bundle = stage / SOURCE_ARCHIVE
         with (
             bundle.open("wb") as raw,
             gzip.GzipFile(filename="", mode="wb", compresslevel=1,
@@ -167,17 +176,26 @@ def export_bundle(output, checkout, commit, tree, comparison, root, directories,
                 tar.addfile(entry)
             for name in sorted(files):
                 tar_file(tar, f"legal-info/{name}", root / name)
+        artifact_names = [bundle.name]
         checksum = f"{sha256(bundle)}  {bundle.name}\n"
+        if schema is not None:
+            (stage / SPDX_SCHEMA).write_bytes(schema)
+            artifact_names.append(SPDX_SCHEMA)
+            checksum += f"{schema_hash}  {SPDX_SCHEMA}\n"
         (stage / "SHA256SUMS").write_text(checksum, encoding="ascii")
+        artifact_names.append("SHA256SUMS")
 
-        # Name reservation refuses an existing file, symlink or empty directory.
-        # Both links refer to fully written bytes on the same filesystem.
+        # Reserve a fresh output directory and expose only fully written files.
         output.mkdir()
+        published = []
         try:
-            os.link(bundle, output / bundle.name)
-            os.link(stage / "SHA256SUMS", output / "SHA256SUMS")
+            for name in artifact_names:
+                path = output / name
+                os.link(stage / name, path)
+                published.append(path)
         except OSError:
-            (output / bundle.name).unlink(missing_ok=True)
+            for path in published:
+                path.unlink()
             output.rmdir()
             raise
 
@@ -236,15 +254,26 @@ def checkout_version(values, name, syntax):
     return matches[0]
 
 
-def verify_bundle(source, build, checkout, comparison_hash=None):
-    if source.is_symlink() or not source.is_dir() or {
-        path.name for path in source.iterdir()
-    } != {"rc0-source.tar.gz", "SHA256SUMS"}:
+def pinned_spdx_schema(path, values):
+    expected = checkout_version(values, "CYCLONEDX_SPDX_SCHEMA_SHA256", r"[0-9a-f]{64}")
+    limit = 1024 * 1024
+    with regular(path).open("rb") as file:
+        data = file.read(limit + 1)
+    if not data or len(data) > limit or hashlib.sha256(data).hexdigest() != expected:
+        raise ValueError("SPDX schema differs from the trusted Git checkout pin")
+    return data, expected
+
+
+def verify_bundle(source, build, checkout, comparison_hash=None, require_schema=False):
+    if source.is_symlink() or not source.is_dir():
+        raise ValueError("expected a real source artifact directory")
+    names = {path.name for path in source.iterdir()}
+    original_names = {SOURCE_ARCHIVE, "SHA256SUMS"}
+    if names not in (original_names, original_names | {SPDX_SCHEMA}):
         raise ValueError("unexpected source artifact inventory")
-    bundle = regular(source / "rc0-source.tar.gz")
-    bundle_hash = sha256(bundle)
-    if regular(source / "SHA256SUMS").read_bytes() != f"{bundle_hash}  {bundle.name}\n".encode("ascii"):
-        raise ValueError("outer source archive checksum differs")
+    has_schema = SPDX_SCHEMA in names
+    if require_schema and not has_schema:
+        raise ValueError("the source artifact is missing the pinned SPDX schema")
     if build.is_symlink() or not build.is_dir():
         raise ValueError("expected a real retained image archive directory")
     git = checkout_git(checkout)
@@ -254,6 +283,16 @@ def verify_bundle(source, build, checkout, comparison_hash=None):
     if regular(build / "source-commit.txt").read_bytes() != f"{commit}\n".encode("ascii"):
         raise ValueError("image source commit differs from the trusted Git checkout")
     values = subprocess.check_output([*git, "show", f"{commit}:versions.env"]).decode("ascii").splitlines()
+    schema_hash = None
+    if has_schema:
+        _, schema_hash = pinned_spdx_schema(source / SPDX_SCHEMA, values)
+    bundle = regular(source / SOURCE_ARCHIVE)
+    bundle_hash = sha256(bundle)
+    checksum = f"{bundle_hash}  {bundle.name}\n"
+    if schema_hash is not None:
+        checksum += f"{schema_hash}  {SPDX_SCHEMA}\n"
+    if regular(source / "SHA256SUMS").read_bytes() != checksum.encode("ascii"):
+        raise ValueError("outer source archive checksum differs")
     version = checkout_version(values, "BUILDROOT_VERSION", r"[0-9]+(?:\.[0-9]+)+")
     buildroot_hash = checkout_version(values, "BUILDROOT_ARCHIVE_SHA256", r"[0-9a-f]{64}")
     comparison = build / "rc0-armv5"
@@ -292,9 +331,10 @@ def verify_bundle(source, build, checkout, comparison_hash=None):
     verify_archive_members(bundle, expected, directories)
     receipt_identity = (f" comparison_receipt_sha256={comparison_hash}"
                         if comparison_hash else "")
+    schema_identity = f" spdx_schema_sha256={schema_hash}" if schema_hash is not None else ""
     print(f"PHANTOWD_RC0_SOURCE_BUNDLE_VERIFIED commit={commit} tree={tree} "
           f"archive_sha256={bundle_hash} legal_files={len(legal)} flashable=no installable=no"
-          f"{receipt_identity}")
+          f"{receipt_identity}{schema_identity}")
     return 0
 
 
@@ -308,6 +348,8 @@ def verify_retained_source(arguments):
     parser.add_argument("--run-id")
     parser.add_argument("--run-attempt")
     parser.add_argument("--lane", choices=("one", "two"))
+    parser.add_argument("--require-spdx-schema", action="store_true",
+                        help="require the schema used for the offline license metadata check")
     args = parser.parse_args(arguments)
     comparison = (args.comparison_receipt, args.run_id, args.run_attempt, args.lane)
     if any(value is not None for value in comparison) and not all(comparison):
@@ -330,7 +372,7 @@ def verify_retained_source(arguments):
             if sha256(regular(receipt)) != comparison_hash:
                 raise ValueError("comparison receipt changed during verification")
         return verify_bundle(args.source_artifact, args.build_archive,
-                             args.project_git, comparison_hash)
+                             args.project_git, comparison_hash, args.require_spdx_schema)
     except (OSError, ValueError, tarfile.TarError, EOFError, zlib.error, subprocess.SubprocessError) as error:
         print(f"RC0 source verification failed: {error}", file=sys.stderr)
         return 1
@@ -347,10 +389,13 @@ def main():
     parser.add_argument("--project-git", type=Path)
     parser.add_argument("--commit")
     parser.add_argument("--tree")
+    parser.add_argument("--spdx-schema", type=Path, help="include the pinned SPDX schema in the exported artifact")
     args = parser.parse_args()
     export_inputs = (args.bundle, args.project_git, args.commit, args.tree)
     if any(export_inputs) and not all(export_inputs):
         parser.error("source export requires --bundle, --project-git, --commit and --tree")
+    if args.spdx_schema and not args.bundle:
+        parser.error("--spdx-schema requires --bundle")
 
     try:
         directories, files, receipt = inventory(args.legal_info, args.buildroot_archive)
@@ -361,7 +406,8 @@ def main():
             raise ValueError("comparison already has a legal source receipt")
         if args.bundle:
             export_bundle(args.bundle, args.project_git, args.commit, args.tree,
-                          args.comparison, args.legal_info, directories, files, receipt)
+                          args.comparison, args.legal_info, directories, files, receipt,
+                          args.spdx_schema)
         with output.open("xb") as destination:
             destination.write(receipt)
     except (OSError, ValueError, subprocess.SubprocessError) as error:

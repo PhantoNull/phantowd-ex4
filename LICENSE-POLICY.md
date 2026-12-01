@@ -91,7 +91,12 @@ require review.
 A manual run with `export_source` enabled additionally retains one provisional
 artifact for one day. It contains the generated legal-info tree, the exact Git
 source archive with its commit and tree, the resolved Linux configuration and
-the augmented inventory. The collector reads the checked-out commit and tree
+the augmented inventory. It also retains the pinned SPDX schema used to check
+the image metadata. The project tar includes the original CycloneDX license
+text for that schema. Keep the upstream license with the schema when updating
+the CycloneDX version pin. [CycloneDX 1.6 license](support/licenses/CycloneDX-1.6.txt)
+
+The collector reads the checked-out commit and tree
 from Git and creates the project archive itself. It refuses a mismatch or
 uncommitted source files before packaging. After downloading, use a retained
 image archive checked against its [full comparison receipt](support/REPRODUCIBILITY.md#recheck-a-retained-rc0-build)
@@ -99,7 +104,7 @@ and a Git checkout at the exact recorded commit.
 
 ```sh
 python3 -B support/container/rc0-source-evidence.py --verify-bundle \
-  "$RC0_SOURCE_ARTIFACT" "$RC0_ARCHIVE" "$RC0_CHECKOUT"
+  "$RC0_SOURCE_ARTIFACT" "$RC0_ARCHIVE" "$RC0_CHECKOUT" --require-spdx-schema
 ```
 
 The verifier reads the compressed source archive without extracting it.
@@ -107,8 +112,13 @@ It regenerates the project tar hash from Git, compares the resolved
 kernel configuration and each legal file against the retained image
 metadata, and checks the original Buildroot archive's pinned digest.
 It refuses a missing, changed or repeated member even if the outer
-archive checksum was regenerated. Preserve the source artifact, image
-archive and full comparison receipt together. Release distribution still
+archive checksum was regenerated. For new source exports, the workflow checks
+the schema against the exact Git checkout and repeats the package and license
+metadata check from the retained image and source artifacts.
+[Offline verification](support/REPRODUCIBILITY.md#check-the-retained-source-bundle-with-the-build-receipt)
+
+Preserve the source artifact, image archive and full comparison receipt
+together. Release distribution still
 requires review of the collected package and toolchain coverage and
 resolution of the upstream warnings. The RC0 image remains a research artifact.
 

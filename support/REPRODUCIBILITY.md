@@ -117,20 +117,28 @@ carry a release signature. The result retains `flashable=no` and
 The workflow runs this check when source export is enabled. To repeat it,
 keep the source artifact, its lane-one image archive and the full comparison
 receipt from the same attempt. Check out the commit named by the receipt and
-run the verifier from a trusted copy of the tools.
+run the verifier from a trusted copy of the tools. Set `BUILDROOT_VERSION`
+to the value in that checkout's `versions.env`.
 
 ```sh
 python3 -B support/container/rc0-source-evidence.py --verify-bundle \
   "$SOURCE_ARTIFACT" "$RC0_ARCHIVE" "$RECEIPT_CHECKOUT" \
   --comparison-receipt "$RC0_RECEIPT" --run-id "$RUN_ID" \
-  --run-attempt "$RUN_ATTEMPT" --lane one
+  --run-attempt "$RUN_ATTEMPT" --lane one --require-spdx-schema &&
+python3 -B support/container/rc0-license-coverage.py \
+  "$RC0_ARCHIVE/rc0-armv5" "$BUILDROOT_VERSION" \
+  "$SOURCE_ARTIFACT/spdx.schema.json" --check-collected
 ```
 
 The verifier first rechecks the complete image archive against the retained
 comparison receipt. It then verifies the source archive, Git tree, Buildroot
-and Linux configuration and legal files. The success marker binds the source
-archive SHA-256 to the full comparison receipt SHA-256 and retains
-`flashable=no` and `installable=no`. Keep both archives stable for the check.
+and Linux configuration and legal files. New exports include the SPDX schema
+as a separate file beside the archive. The verifier checks the schema against
+the pinned hash from the same Git commit, so the license metadata check uses
+the exact Buildroot and CycloneDX evidence without a network download. The
+success marker records the source archive, schema and full comparison receipt
+SHA-256 values and retains `flashable=no` and `installable=no`. Keep both
+archives stable for the check.
 Source distribution and hardware qualification remain separate release steps.
 
 The exported source from [run 46657294496](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46657294496)
@@ -142,7 +150,14 @@ The verified source archive contained 376 legal inventory files and had
 SHA-256 `e63c97201185dec52d717406ca12126166b28e7994d48b146bd888835055e6d9`.
 Buildroot's warning about its missing source remains in the upstream report.
 The verifier checked the original Buildroot archive in the supplemental
-directory against the source checkout's pin.
+directory against the source checkout's pin. For this older export, run the
+first command without `--require-spdx-schema` to verify its two-file artifact.
+
+A local re-export used the verified legal tree from that run and its exact
+Git checkout. The compressed source archive matched the hosted bytes. The
+re-export also included the pinned schema, and the offline metadata check
+verified 30 target packages, 39 host packages, 71 sources and 125 license
+files against the retained image lane.
 
 ## Replay the package patch inventory
 

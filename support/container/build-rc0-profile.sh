@@ -170,7 +170,7 @@ if [ -n "$reports" ]; then
     set --
     if [ -n "$source_commit" ]; then
         set -- --bundle "$reports/source" --project-git "$external" \
-            --commit "$source_commit" --tree "$source_tree"
+            --commit "$source_commit" --tree "$source_tree" --spdx-schema "$schema"
     fi
     python3 -B "$external/support/container/rc0-source-evidence.py" \
         "$output/legal-info" "$buildroot_archive" "$comparison" "$@"

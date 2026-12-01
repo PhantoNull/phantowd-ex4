@@ -22,6 +22,7 @@ REPRODUCIBILITY = ROOT / "support/rc0-reproducibility-receipt.sh"
 BUILDROOT_ARCHIVE = "buildroot-2025.02.18.tar.xz"
 SUPPLEMENT = f"phantowd-build-inputs/{BUILDROOT_ARCHIVE}"
 WARNING = b"Original Buildroot warning remains visible.\n"
+SPDX_SCHEMA = b'{"enum":["Apache-2.0"]}\n'
 IMAGE_ROSTER = (
     "zImage", "versatile-pb.dtb", "rootfs.ext2", "buildroot.config",
     "linux.config", "buildroot-show-info.json", "sbom.cdx.json",
@@ -79,7 +80,10 @@ class SourceEvidenceTests(unittest.TestCase):
         (project / ".git/info/exclude").write_text("/untracked\n")
         (project / "untracked").write_bytes(b"should not be archived\n")
         pin = digest((self.legal / SUPPLEMENT).read_bytes())
-        (project / "versions.env").write_text(f"BUILDROOT_VERSION=2025.02.18\nBUILDROOT_ARCHIVE_SHA256={pin}\n")
+        (project / "versions.env").write_text(
+            f"BUILDROOT_VERSION=2025.02.18\nBUILDROOT_ARCHIVE_SHA256={pin}\n"
+            f"CYCLONEDX_SPDX_SCHEMA_SHA256={digest(SPDX_SCHEMA)}\n",
+        )
         git(project, "add", "external.mk", "versions.env")
         git(project, "-c", "user.name=RC0 Fixture", "-c", "user.email=rc0@example.invalid",
             "commit", "--quiet", "--no-gpg-sign", "-m", "Fixture")
@@ -189,6 +193,43 @@ class SourceEvidenceTests(unittest.TestCase):
         self.assertNotEqual(mismatch.returncode, 0)
         self.assertEqual(mismatch.stdout, "")
         self.assertIn("differs from the retained image metadata", mismatch.stderr)
+
+    def test_pinned_spdx_schema_survives_export_and_is_required_when_selected(self):
+        git_args = self.prepare_git()
+        checkout = Path(git_args[1])
+        schema = self.root / "input-spdx.schema.json"
+        args = ("--bundle", str(self.bundle), *git_args, "--spdx-schema", str(schema))
+        schema.write_bytes(b"incorrect schema\n")
+        rejected = self.collect(*args)
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn("SPDX schema differs", rejected.stderr)
+        self.assertFalse(self.bundle.exists())
+        self.assertFalse((self.comparison / "legal-files.sha256").exists())
+
+        schema.write_bytes(SPDX_SCHEMA)
+        result = self.collect(*args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        published = self.bundle / "spdx.schema.json"
+        archive = self.bundle / "rc0-source.tar.gz"
+        sums = self.bundle / "SHA256SUMS"
+        archive_sum = f"{digest(archive.read_bytes())}  {archive.name}\n"
+        self.assertEqual(published.read_bytes(), SPDX_SCHEMA)
+        self.assertEqual(sums.read_text(), archive_sum + f"{digest(SPDX_SCHEMA)}  {published.name}\n")
+        result = self.verify(checkout, "--require-spdx-schema")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"spdx_schema_sha256={digest(SPDX_SCHEMA)}", result.stdout)
+
+        published.write_bytes(b"locally substituted schema\n")
+        sums.write_text(archive_sum + f"{digest(published.read_bytes())}  {published.name}\n")
+        result = self.verify(checkout)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("SPDX schema differs", result.stderr)
+        published.unlink()
+        sums.write_text(archive_sum)
+        result = self.verify(checkout, "--require-spdx-schema")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("missing the pinned SPDX schema", result.stderr)
+        self.assertEqual(self.verify(checkout).returncode, 0)
 
     def write_image_checksums(self):
         lines = [
