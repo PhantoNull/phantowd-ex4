@@ -69,6 +69,44 @@ and rejection when the validity bit is clear. The observation script accepts
 negative readings. Sensor accuracy, calibration and fan behavior require a
 dedicated physical trial.
 
+## First release evidence snapshot
+
+This audit records the evidence available on 2026-12-01. The software review
+covers work through `313b509`. The two clean PR builds compared
+`597bb595`. The independently verified source export came from `7c8dc8d`.
+Use the recorded commit and artifact hashes when reusing any result.
+
+| Milestone | Evidence available | Evidence needed for the first release |
+| --- | --- | --- |
+| M0 Engineering baseline | Host, Stage B3 and independent builds passed at `5eb1374`. The [ARMv5 rerun](https://github.com/PhantoNull/phantowd-ex4/actions/runs/43211735264/attempts/2) passed at that same commit. The [first attempt](https://github.com/PhantoNull/phantowd-ex4/actions/runs/43211735264/attempts/1) stopped at an APT transport error while downloading the SDK packages, before firmware compilation. The earlier NFS reapply issue is [closed](https://github.com/PhantoNull/phantowd-ex4/issues/287) and the [provider-loss regression](https://github.com/PhantoNull/phantowd-ex4/pull/286) and [NFS rebind fix](https://github.com/PhantoNull/phantowd-ex4/pull/289) are merged. | Verify host, QEMU, board configuration and independent-build checks on the final candidate tree. |
+| M1 Persistent state | ARMv5 QEMU at `313b509` retained incomplete first provisioning across guest interruption, admitted separately confirmed initial state and reopened HTTPS with the original administrator. [State procedure](../../../src/phantowd-api/README.md) | Select and verify persistent state placement and interruption behavior on the EX4. |
+| M2 Identities | The signed archive rehearsal preserved the Samba account database and ownership across image rollback. [Rollback procedure](HOST-REHEARSAL.md#record-a-rollback-rehearsal-with-verified-images) | Complete operator-facing identity management and verify permissions, revocation and legacy ownership on the supported configuration. |
+| M3 Storage lifecycle | The [baseline guest](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46703826086) tested disposable GPT/MD media. RC0 rehearsals retain mounted-volume identity and stop services on storage loss. | Qualify all advertised bays, replacement and reappearance rules, and the ownership of persistent mounts. |
+| M4 SMB and NFS | Both [clean RC0 lanes](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46703826034) tested concurrent authenticated sharing and controlled drain. Separate interrupted archive runs retained SMB accounts and files and NFS policy, ACLs and files. [Host rehearsal](HOST-REHEARSAL.md) | Repeat service and failure tests with dedicated EX4 storage and the supported client configurations. |
+| M5 Web management | RC0 authenticates over HTTPS after reboot, preserves TLS and the administrator, and provides a reviewed policy restore. [API and dashboard](../../../src/phantowd-api/README.md) | Qualify first-use trust, reset and recovery, the operator workflows and accessibility on the release configuration. |
+| M6 Networking and system services | RC0 exposes authenticated kernel observations and exercises isolated network rules in QEMU. Stage B3 links were observed in diskless research. [Board evidence](README.md#stage-b3-combined-network-and-sensor-observation) | Verify both factory port identities, sustained and interrupted traffic, recoverable configuration changes and time behavior. |
+| M7 Board and cooling | [Stage B3](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46703826250) passed compile and packaging checks. The SoC sensor has historical diskless observations, and timing and protection decisions pass synthetic tests. | Qualify the exact board and controller, cooling and shutdown behavior, NAND and an independent restore route. [Cooling procedure](THERMAL-QUALIFICATION.md) |
+| M8 RAID, health and migration | The synthetic restore rehearsal compares a generated share and an ext4 LUN, including ACLs, hard links and allocated extents. [Restore validation](../../../STORAGE-COMPATIBILITY.md#backup-and-restore-qualification) | Verify exact WD layouts, permissions, actual array behavior and restoration on disposable EX4 media. |
+| M9 iSCSI | After an interrupted QEMU boot, the signed archive fallback preserved CHAP and the last confirmed blocks on both LUNs and flushed a third pattern. [iSCSI rehearsal](HOST-REHEARSAL.md#rehearse-iscsi-across-a-return-to-the-previous-image) | Qualify supported devices and backing storage, session teardown, persistent identity and migration. |
+| M10 Installation and recovery | The host rehearsal verified signatures and all 12 payloads of a research bundle. The installation preview for that research bundle withheld write authority. Both clean PR lanes also verify the post-reboot update-trial audit. [Installation design](INSTALLATION-DESIGN.md) | Select an install layout with a proven independent rescue route on the dedicated EX4, then demonstrate interrupted installation, upgrade and rollback on that same board revision and image. |
+| M11 Release | The [full source-export run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46698480870) independently compared images and SBOM records, verified the source bundle, and produced the research receipt used by the signing rehearsal. | Set measured EX4 budgets, complete dependency and source distribution review, and reproduce the product procedures with the exact release assets. |
+
+Both PR `597bb595` lanes used the same compared images. They recorded the
+following bounded samples for the simultaneous SMB, NFS and iSCSI fixture.
+
+| Observation | Lane one | Lane two |
+| --- | ---: | ---: |
+| Normal init hook | 29.23 s | 19.84 s |
+| Two-round transfer window | 573.17 ms | 517.75 ms |
+| Slower authenticated system request | 59.82 ms | 26.67 ms |
+| Lowest available memory among the three samples | 206266368 bytes | 206430208 bytes |
+
+The sample reports can be [reconstructed from both guest logs](../../../support/REPRODUCIBILITY.md#keep-the-mixed-load-measurements).
+Define EX4 throughput, latency, memory and temperature budgets from the
+dedicated-unit campaign. Qualify independent physical recovery before testing
+persistent installation. Record the approved image, board revision and recovery
+procedure together before advertising support.
+
 ## Record a qualification result
 
 For each physical trial, retain the exact model and board revision, the relevant

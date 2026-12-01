@@ -403,6 +403,9 @@ Do not repeatedly cancel a running qualification build to publish small follow-u
 
 ### Sequencing and release gates
 
+The [first release evidence snapshot](board/wd/ex4/HARDWARE-QUALIFICATION.md#first-release-evidence-snapshot)
+records the dated evidence and remaining acceptance checks for M0–M11.
+
 Software work can proceed without hardware, but product claims cannot:
 
 ```text
