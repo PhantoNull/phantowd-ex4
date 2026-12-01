@@ -37,7 +37,7 @@ case " $(cat /proc/cmdline) " in
                 ;;
         esac
         echo 'PHANTOWD_UPDATE_TRIAL_EXT4_PREPARED synthetic_ext4=true snapshot=true'
-        if /usr/sbin/phantowd-revisionstore-media-tests -test.run '^(TestFullTrialMediaPreservesReview|TestInspectReviewClassifiesWithoutChangingEvidence|TestInspectReviewRefusesBusyAndUnsafeDirectory|TestTrialRecordAfterProcessExit|TestInterruptedStageRequiresReview|TestRetainedPublicationIntentRequiresTrialReview|TestJournalRequiresPristineStateAndExclusiveLock|TestUnrecognizedEvidenceBlocksTrialAdvance)$' -test.timeout 45s -test.count 1 -test.v; then
+        if /usr/sbin/phantowd-revisionstore-media-tests -test.run '^(TestFullTrialMediaPreservesReview|TestTrialDeadlineSurvivesReopeningOnExt4|TestInspectReviewClassifiesWithoutChangingEvidence|TestInspectReviewRefusesBusyAndUnsafeDirectory|TestTrialRecordAfterProcessExit|TestInterruptedStageRequiresReview|TestRetainedPublicationIntentRequiresTrialReview|TestJournalRequiresPristineStateAndExclusiveLock|TestUnrecognizedEvidenceBlocksTrialAdvance)$' -test.timeout 45s -test.count 1 -test.v; then
             umount "$TMPDIR"
             echo 'PHANTOWD_UPDATE_TRIAL_EXT4 status=verified short_write=verified enospc=verified intent=verified diagnostic=verified normal_unmount=true'
         else

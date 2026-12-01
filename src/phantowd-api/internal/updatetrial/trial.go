@@ -37,9 +37,10 @@ const (
 type ReviewReason string
 
 const (
-	BootMismatch ReviewReason = "boot-mismatch"
-	HealthFailed ReviewReason = "health-failed"
-	Interrupted  ReviewReason = "interrupted"
+	BootMismatch          ReviewReason = "boot-mismatch"
+	HealthFailed          ReviewReason = "health-failed"
+	Interrupted           ReviewReason = "interrupted"
+	HealthDeadlineExpired ReviewReason = "health-deadline-expired"
 )
 
 type Binding struct {
@@ -53,10 +54,11 @@ type document struct {
 	SchemaVersion int    `json:"schema_version"`
 	Revision      uint64 `json:"revision"`
 	Binding
-	Phase      Phase         `json:"phase"`
-	BootID     string        `json:"boot_id"`
-	ObservedAt time.Duration `json:"observed_at_ns"`
-	Reason     ReviewReason  `json:"reason"`
+	Phase          Phase         `json:"phase"`
+	BootID         string        `json:"boot_id"`
+	ObservedAt     time.Duration `json:"observed_at_ns"`
+	Reason         ReviewReason  `json:"reason"`
+	HealthDeadline time.Duration `json:"health_deadline_ns,omitempty"`
 }
 
 // Record carries one trial and preserves the initial candidate and fallback
@@ -95,7 +97,19 @@ type Health struct {
 // NewPending prepares the initial logical record for an already staged trial.
 // Its binding is an input from the caller, with no verification performed here.
 func NewPending(binding Binding) (Record, error) {
-	r := Record{document{Format: format, SchemaVersion: 1, Revision: 1, Binding: binding, Phase: BootPending}}
+	return newPending(binding, 1, 0)
+}
+
+// NewPendingWithHealthDeadline binds the latest admissible confirmation to
+// the candidate kernel's elapsed boot clock. The exact deadline is excluded.
+// The owner supplies a qualified positive interval before staging the trial.
+func NewPendingWithHealthDeadline(binding Binding, deadline time.Duration) (Record, error) {
+	return newPending(binding, 2, deadline)
+}
+
+func newPending(binding Binding, schema int, deadline time.Duration) (Record, error) {
+	r := Record{document{Format: format, SchemaVersion: schema, Revision: 1, Binding: binding,
+		Phase: BootPending, HealthDeadline: deadline}}
 	if err := r.Validate(); err != nil {
 		return Record{}, err
 	}
@@ -116,10 +130,13 @@ func (r Record) ObserveBoot(observation BootObservation) (Record, error) {
 	if !r.matches(observation) {
 		return r.review(BootMismatch), nil
 	}
-	r.data.Revision++
-	r.data.Phase = BootObserved
 	r.data.BootID = observation.BootID
 	r.data.ObservedAt = observation.At
+	if r.deadlineReached(observation.At) {
+		return r.review(HealthDeadlineExpired), nil
+	}
+	r.data.Revision++
+	r.data.Phase = BootObserved
 	return r, nil
 }
 
@@ -134,6 +151,9 @@ func (r Record) ConfirmHealth(observation BootObservation, health Health, maximu
 	}
 	if !r.matches(observation) || r.data.BootID != observation.BootID {
 		return r.review(BootMismatch), nil
+	}
+	if r.deadlineReached(observation.At) {
+		return r.review(HealthDeadlineExpired), nil
 	}
 	checks := [...]HealthObservation{health.Management, health.Storage, health.Identity, health.Cooling}
 	pending, failed := false, false
@@ -175,6 +195,10 @@ func (r Record) matches(b BootObservation) bool {
 	return r.data.TrialID == b.TrialID && r.data.CandidateSHA256 == b.ImageSHA256
 }
 
+func (r Record) deadlineReached(at time.Duration) bool {
+	return r.data.HealthDeadline > 0 && at >= r.data.HealthDeadline
+}
+
 func (b BootObservation) valid() bool {
 	return nonzeroHex(b.TrialID, 32) && nonzeroHex(b.ImageSHA256, 64) && nonzeroHex(b.BootID, 32) && b.At >= 0
 }
@@ -193,11 +217,14 @@ func nonzeroHex(value string, length int) bool {
 
 func (r Record) Validate() error {
 	d := r.data
-	if d.Format != format || d.SchemaVersion != 1 ||
+	validSchema := d.SchemaVersion == 1 && d.HealthDeadline == 0 || d.SchemaVersion == 2 && d.HealthDeadline > 0
+	if d.Format != format || !validSchema ||
 		!nonzeroHex(d.TrialID, 32) || !nonzeroHex(d.CandidateSHA256, 64) || !nonzeroHex(d.FallbackSHA256, 64) ||
 		d.CandidateSHA256 == d.FallbackSHA256 {
 		return ErrInvalid
 	}
+	hasBoot := nonzeroHex(d.BootID, 32) && d.ObservedAt >= 0
+	observedInTime := hasBoot && !r.deadlineReached(d.ObservedAt)
 	switch d.Phase {
 	case BootPending:
 		if d.Revision == 1 && d.BootID == "" && d.ObservedAt == 0 && d.Reason == "" {
@@ -208,18 +235,23 @@ func (r Record) Validate() error {
 		if d.Phase == HealthConfirmed {
 			want = 3
 		}
-		if d.Revision == want && nonzeroHex(d.BootID, 32) && d.ObservedAt >= 0 && d.Reason == "" {
+		if d.Revision == want && observedInTime && d.Reason == "" {
 			return nil
 		}
 	case ReviewRequired:
-		hasBoot := d.Revision == 3 && nonzeroHex(d.BootID, 32) && d.ObservedAt >= 0
+		priorObservation := d.Revision == 3 && observedInTime
 		switch d.Reason {
 		case BootMismatch, Interrupted:
-			if d.Revision == 2 && d.BootID == "" && d.ObservedAt == 0 || hasBoot {
+			if d.Revision == 2 && d.BootID == "" && d.ObservedAt == 0 || priorObservation {
 				return nil
 			}
 		case HealthFailed:
-			if hasBoot {
+			if priorObservation {
+				return nil
+			}
+		case HealthDeadlineExpired:
+			lateFirstObservation := d.Revision == 2 && hasBoot && r.deadlineReached(d.ObservedAt)
+			if d.SchemaVersion == 2 && (priorObservation || lateFirstObservation) {
 				return nil
 			}
 		}
@@ -233,7 +265,8 @@ func ValidateTransition(current, next Record) error {
 	if current.Validate() != nil || next.Validate() != nil {
 		return ErrInvalid
 	}
-	if current.data.Binding != next.data.Binding || next.Revision() != current.Revision()+1 {
+	if current.data.Binding != next.data.Binding || current.data.SchemaVersion != next.data.SchemaVersion ||
+		current.data.HealthDeadline != next.data.HealthDeadline || next.Revision() != current.Revision()+1 {
 		return ErrTransition
 	}
 	switch current.Phase() {
@@ -259,12 +292,17 @@ func (r Record) MarshalJSON() ([]byte, error) {
 }
 
 func Decode(data []byte) (Record, error) {
-	if _, err := configjson.DecodeEnvelope(data, MaxRecordBytes, 2, "format", "schema_version",
-		"revision", "trial_id", "candidate_sha256", "fallback_sha256", "phase", "boot_id", "observed_at_ns", "reason"); err != nil {
-		return Record{}, ErrInvalid
+	fields := []string{"format", "schema_version", "revision", "trial_id", "candidate_sha256", "fallback_sha256",
+		"phase", "boot_id", "observed_at_ns", "reason"}
+	schema := 1
+	if _, err := configjson.DecodeEnvelope(data, MaxRecordBytes, 2, fields...); err != nil {
+		schema = 2
+		if _, err := configjson.DecodeEnvelope(data, MaxRecordBytes, 2, append(fields, "health_deadline_ns")...); err != nil {
+			return Record{}, ErrInvalid
+		}
 	}
 	var r Record
-	if json.Unmarshal(data, &r.data) != nil || r.Validate() != nil {
+	if json.Unmarshal(data, &r.data) != nil || r.data.SchemaVersion != schema || r.Validate() != nil {
 		return Record{}, ErrInvalid
 	}
 	return r, nil

@@ -68,6 +68,7 @@ BEGIN {
         stage = "PHANTOWD_UPDATE_TRIAL_EXT4_PREPARED synthetic_ext4=true snapshot=true"
         done = "PHANTOWD_UPDATE_TRIAL_EXT4 status=verified short_write=verified enospc=verified intent=verified diagnostic=verified normal_unmount=true"
         expected[++required] = "TestFullTrialMediaPreservesReview"
+        expected[++required] = "TestTrialDeadlineSurvivesReopeningOnExt4"
         expected[++required] = "TestInspectReviewClassifiesWithoutChangingEvidence"
         split("empty terminal_record partial_stage intent_only intent_and_stage lone_intent invalid_record unfamiliar_evidence", review, " ")
         for (i = 1; i <= 8; i++) { expected[++required] = "TestInspectReviewClassifiesWithoutChangingEvidence/" review[i] }

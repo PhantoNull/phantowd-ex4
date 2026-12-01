@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -133,7 +134,8 @@ func TestInspectReviewBootRelation(t *testing.T) {
 				t.Fatal(err)
 			}
 			before := reviewStat(t, entry)
-			report, err := inspectReview(context.Background(), directory, true, tc.running)
+			report, err := inspectReview(context.Background(), directory,
+				func() (string, time.Duration) { return tc.running, boot.At })
 			if err != nil || report.RunningBoot != tc.relation || report.ReviewRequired != tc.wantReview ||
 				report.Revision != tc.input.Revision() || report.Phase != tc.input.Phase() || report.Reason != tc.input.Reason() {
 				t.Fatalf("unexpected running boot observation: %+v, %v", report, err)
@@ -142,5 +144,48 @@ func TestInspectReviewBootRelation(t *testing.T) {
 				t.Fatal("boot comparison changed the retained record metadata")
 			}
 		})
+	}
+}
+
+func TestInspectDeadlineWithoutChangingTheJournal(t *testing.T) {
+	legacy, boot, _ := newFixture(t)
+	deadline := 6 * time.Second
+	initial, err := NewPendingWithHealthDeadline(legacy.data.Binding, deadline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	observed, err := initial.ObserveBoot(boot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, directory := testDirectory(t)
+	entry := filepath.Join(path, currentName)
+	encoded, err := json.Marshal(observed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(entry, encoded, 0600); err != nil {
+		t.Fatal(err)
+	}
+	before := reviewStat(t, entry)
+	for _, sample := range []struct {
+		bootID, status string
+		elapsed        time.Duration
+	}{
+		{boot.BootID, "open", deadline - time.Nanosecond},
+		{boot.BootID, "expired", deadline},
+		{boot.BootID, "unavailable", boot.At - time.Nanosecond},
+		{strings.Repeat("a", 32), "unavailable", deadline},
+	} {
+		report, err := inspectReview(context.Background(), directory,
+			func() (string, time.Duration) { return sample.bootID, sample.elapsed })
+		if err != nil || report.Phase != BootObserved || report.Reason != "" ||
+			report.HealthDeadlineStatus != sample.status || report.ReviewRequired != (sample.status != "open") {
+			t.Fatalf("unexpected deadline observation: %+v, %v", report, err)
+		}
+	}
+	offline, err := InspectReview(context.Background(), directory)
+	if err != nil || offline.HealthDeadlineStatus != "" || offline.ReviewRequired || reviewStat(t, entry) != before {
+		t.Fatalf("offline deadline diagnostic changed evidence: %+v, %v", offline, err)
 	}
 }

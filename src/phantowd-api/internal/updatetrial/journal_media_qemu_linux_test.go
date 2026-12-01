@@ -6,13 +6,16 @@
 package updatetrial
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/bootidentity"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/revisionstore"
 	"golang.org/x/sys/unix"
 )
@@ -127,5 +130,71 @@ func TestFullTrialMediaPreservesReview(t *testing.T) {
 	record, err := Decode(current)
 	if err != nil || record != initial {
 		t.Fatalf("failed publication changed the current record: %v", err)
+	}
+}
+
+func TestTrialDeadlineSurvivesReopeningOnExt4(t *testing.T) {
+	requireSyntheticTrialMedia(t)
+	_, directory := testDirectory(t)
+	legacy, binding, _ := newFixture(t)
+	id, elapsed, err := bootidentity.ReadWithElapsed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := elapsed + 4*time.Second
+	initial, err := NewPendingWithHealthDeadline(legacy.data.Binding, deadline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	journal, err := OpenJournal(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	if err := journal.Begin(initial); err != nil {
+		t.Fatal(err)
+	}
+	observed, err := journal.ObserveBoot(initial.Revision(), binding.TrialID, binding.ImageSHA256)
+	if err != nil || observed.Phase() != BootObserved {
+		t.Fatalf("failed to record the candidate before its deadline: %+v, %v", observed, err)
+	}
+	if err := journal.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for elapsed < deadline {
+		time.Sleep(deadline - elapsed)
+		var running string
+		running, elapsed, err = bootidentity.ReadWithElapsed()
+		if err != nil || running != id {
+			t.Fatalf("lost the original kernel boot during deadline observation: %v", err)
+		}
+	}
+	report, err := InspectRunningBoot(context.Background(), directory)
+	if err != nil || report.Phase != BootObserved || report.HealthDeadlineStatus != "expired" || !report.ReviewRequired {
+		t.Fatalf("diagnostic did not flag the elapsed deadline: %+v, %v", report, err)
+	}
+	reopened, err := OpenJournal(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if current, err := reopened.Load(); err != nil || current != observed {
+		t.Fatalf("reopen changed boot or deadline evidence: %+v, %v", current, err)
+	}
+	health := readyHealth(observed.data.BootID, elapsed)
+	review, err := reopened.ConfirmHealth(observed.Revision(), binding.TrialID, binding.ImageSHA256, health, time.Second)
+	if err != nil || review.Reason() != HealthDeadlineExpired || review.Phase() != ReviewRequired ||
+		review.data.Binding != observed.data.Binding || review.data.HealthDeadline != deadline || review.data.BootID != observed.data.BootID {
+		t.Fatalf("late ready health changed the trial outcome: %+v, %v", review, err)
+	}
+	if _, err := reopened.ConfirmHealth(review.Revision(), binding.TrialID, binding.ImageSHA256, health, time.Second); !errors.Is(err, ErrTransition) {
+		t.Fatalf("expired trial admitted another confirmation: %v", err)
+	}
+	if err := reopened.Close(); err != nil {
+		t.Fatal(err)
+	}
+	report, err = InspectReview(context.Background(), directory)
+	if err != nil || report.Phase != ReviewRequired || report.Reason != HealthDeadlineExpired || !report.ReviewRequired {
+		t.Fatalf("deadline review was not retained: %+v, %v", report, err)
 	}
 }

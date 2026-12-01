@@ -32,8 +32,22 @@ readiness in the same boot clock domain. The journal computes the transition
 from the retained revision. A different boot puts an observed trial in review
 even if the supplied health belongs to the original boot. Missing clock
 evidence leaves the record unchanged and still permits `MarkInterrupted`.
-The codec accepts one versioned document of at most 1 KiB. The trial binding
-and original boot observation stay fixed through terminal review.
+
+`NewPendingWithHealthDeadline` records a positive, owner-selected deadline in
+schema 2. It is measured from the candidate kernel boot using Linux
+`CLOCK_BOOTTIME`. The journal admits both the first boot observation and the
+health confirmation only while elapsed boot time is below that deadline.
+An observation at the deadline or later records `health-deadline-expired` and
+retains the candidate and fallback digests and observed candidate boot. The
+owner can ask the journal to evaluate the deadline even when health checks are
+absent. A different boot ID still records `boot-mismatch`. The deadline and
+binding stay fixed on reopen and through terminal review. The schema 1 reader
+path preserves existing records and leaves their deadline unspecified.
+
+The codec accepts one versioned document of at most 1 KiB. Qualify the deadline
+on the dedicated EX4 before supplying it to the constructor. An independent
+boot path must handle a candidate that never reaches the journal or cannot
+publish a terminal record.
 
 A stage, publication intent or unfamiliar directory entry blocks opening,
 loading and advancing the journal. The unfamiliar entry and current record
@@ -80,9 +94,11 @@ The optional `running_boot_relation` reports `same-boot`, `different-boot`,
 `not-recorded` or `unavailable`. A retained `boot-observed` trial needs
 review when this check finds a different kernel boot or cannot read a usable
 boot identifier. The report preserves the stored phase and reason. A matching
-ID establishes the boot relation only. The command cannot confirm a trial
-or change the journal. For an offline copy on another machine, use the
-default review without the comparison.
+ID establishes the boot relation. An observed schema 2 trial also reports
+`health_deadline_status` as `open`, `expired` or `unavailable`. Expired or
+unavailable deadline evidence requests review while preserving the recorded
+phase. The command cannot confirm a trial or change its journal. For an offline
+copy on another machine, use the default review without the comparison.
 
 ## Reproduce the tests
 
@@ -91,13 +107,16 @@ store's post-rename boundary. The disposable ARMv5 ext4 fixture verifies
 refusal with only a retained intent or with unfamiliar evidence next to a
 current record, diagnostic classifications without
 metadata changes, review evidence after space is restored and fresh health
-after reopening a successfully published observation.
+after reopening a successfully published observation. It also lets a schema 2
+deadline elapse while the journal is closed, then verifies on the same guest
+boot that diagnostics request review and fresh ready health records terminal
+deadline expiry. The test re-reads the terminal reason from the ext4 journal.
 
 Run that fixture with `support/test-revisionstore-media.ps1 -UpdateTrial`
 using the pinned local QEMU image and workspace. The guest uses a separate
 32 MiB ext4 snapshot for the single-boot cases. The runner also opens a
-second disposable ext4 disk and records the first boot. A storage check from
-another boot leaves that record pending for confirmation. The runner then
+second disposable ext4 disk and records the first boot with its deadline. A
+storage check from another boot leaves that record pending for confirmation. The runner then
 kills the first QEMU process while the disk is mounted. The next guest reuses
 that disk and submits ready health from the original boot. The journal sees
 the distinct kernel boot ID and retains the original image digests, boot ID

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/bootidentity"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/revisionstore"
@@ -16,29 +17,36 @@ import (
 // ReviewReport describes journal evidence seen under the writer's lock.
 // It omits boot IDs and image digests and cannot authorize an action.
 type ReviewReport struct {
-	SchemaVersion  int          `json:"schema_version"`
-	State          string       `json:"state"`
-	ReviewRequired bool         `json:"review_required"`
-	Revision       uint64       `json:"revision,omitempty"`
-	Phase          Phase        `json:"phase,omitempty"`
-	Reason         ReviewReason `json:"reason,omitempty"`
-	RunningBoot    string       `json:"running_boot_relation,omitempty"`
+	SchemaVersion        int          `json:"schema_version"`
+	State                string       `json:"state"`
+	ReviewRequired       bool         `json:"review_required"`
+	Revision             uint64       `json:"revision,omitempty"`
+	Phase                Phase        `json:"phase,omitempty"`
+	Reason               ReviewReason `json:"reason,omitempty"`
+	RunningBoot          string       `json:"running_boot_relation,omitempty"`
+	HealthDeadlineStatus string       `json:"health_deadline_status,omitempty"`
 }
 
 // InspectReview borrows a dedicated journal directory for a bounded read-only
 // diagnostic. Stage and intent files are identified by metadata only.
 func InspectReview(ctx context.Context, directory *os.File) (ReviewReport, error) {
-	return inspectReview(ctx, directory, false, "")
+	return inspectReview(ctx, directory, nil)
 }
 
 // InspectRunningBoot adds a comparison with the kernel on the inspecting
 // machine. A comparison cannot confirm a trial or change its journal.
 func InspectRunningBoot(ctx context.Context, directory *os.File) (ReviewReport, error) {
-	id, _ := bootidentity.Read()
-	return inspectReview(ctx, directory, true, strings.ReplaceAll(id, "-", ""))
+	return inspectReview(ctx, directory, func() (string, time.Duration) {
+		id, elapsed, err := bootidentity.ReadWithElapsed()
+		if err != nil {
+			id, _ = bootidentity.Read()
+			elapsed = -1
+		}
+		return strings.ReplaceAll(id, "-", ""), elapsed
+	})
 }
 
-func inspectReview(ctx context.Context, directory *os.File, compareBoot bool, runningBoot string) (ReviewReport, error) {
+func inspectReview(ctx context.Context, directory *os.File, readBoot func() (string, time.Duration)) (ReviewReport, error) {
 	codec := journalCodec()
 	decode := codec.Decode
 	var decoded Record
@@ -52,13 +60,13 @@ func inspectReview(ctx context.Context, directory *os.File, compareBoot bool, ru
 		return ReviewReport{}, err
 	}
 	report := ReviewReport{SchemaVersion: 1, State: string(observed.Kind), ReviewRequired: true}
-	if compareBoot {
+	if readBoot != nil {
 		report.RunningBoot = "unavailable"
 	}
 	switch observed.Kind {
 	case revisionstore.BootstrapEmptyDirectory:
 		report.ReviewRequired = false
-		if compareBoot {
+		if readBoot != nil {
 			report.RunningBoot = "not-recorded"
 		}
 	case revisionstore.BootstrapInvalidPolicy:
@@ -69,10 +77,22 @@ func inspectReview(ctx context.Context, directory *os.File, compareBoot bool, ru
 		report.State = "current-record"
 		report.Revision, report.Phase, report.Reason = observed.Revision, decoded.Phase(), decoded.Reason()
 		report.ReviewRequired = decoded.Phase() == ReviewRequired
-		if compareBoot {
+		if readBoot != nil {
+			runningBoot, elapsed := readBoot()
 			report.RunningBoot = bootRelation(decoded.data.BootID, runningBoot)
-			if decoded.Phase() == BootObserved && report.RunningBoot != "same-boot" {
-				report.ReviewRequired = true
+			if decoded.Phase() == BootObserved {
+				report.ReviewRequired = report.RunningBoot != "same-boot"
+				if decoded.data.HealthDeadline > 0 {
+					switch {
+					case report.RunningBoot != "same-boot" || elapsed < decoded.data.ObservedAt:
+						report.HealthDeadlineStatus = "unavailable"
+					case decoded.deadlineReached(elapsed):
+						report.HealthDeadlineStatus = "expired"
+					default:
+						report.HealthDeadlineStatus = "open"
+					}
+					report.ReviewRequired = report.HealthDeadlineStatus != "open"
+				}
 			}
 		}
 	}

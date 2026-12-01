@@ -43,7 +43,11 @@ func syntheticRunningBoot(t *testing.T, phase string) (Record, BootObservation) 
 }
 
 func TestPersistTrialBeforeGuestReset(t *testing.T) {
-	pending, boot := syntheticRunningBoot(t, "seed")
+	legacy, boot := syntheticRunningBoot(t, "seed")
+	pending, err := NewPendingWithHealthDeadline(legacy.data.Binding, boot.At+30*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Mkdir(bootTrialDirectory, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +80,7 @@ func TestPersistTrialBeforeGuestReset(t *testing.T) {
 	}
 	report, err := InspectRunningBoot(context.Background(), directory)
 	if err != nil || report.State != "current-record" || report.Revision != 2 || report.Phase != BootObserved ||
-		report.RunningBoot != "same-boot" || report.ReviewRequired {
+		report.RunningBoot != "same-boot" || report.HealthDeadlineStatus != "open" || report.ReviewRequired {
 		t.Fatalf("boot observation is not ready to survive reset: %+v, %v", report, err)
 	}
 	t.Log("Running-boot diagnostic matched the recorded boot without advancing the journal.")
@@ -89,7 +93,7 @@ func TestTrialAfterGuestResetRetainsOriginalBoot(t *testing.T) {
 	defer journal.Close()
 	retained, err := journal.Load()
 	if err != nil || retained.Phase() != BootObserved || retained.Revision() != 2 ||
-		retained.data.Binding != pending.data.Binding || retained.data.BootID == boot.BootID {
+		retained.data.Binding != pending.data.Binding || retained.data.BootID == boot.BootID || retained.data.HealthDeadline <= 0 {
 		t.Fatal("original trial and distinct kernel boot were not retained", err)
 	}
 	if err := journal.Close(); err != nil {
@@ -97,7 +101,7 @@ func TestTrialAfterGuestResetRetainsOriginalBoot(t *testing.T) {
 	}
 	report, err := InspectRunningBoot(context.Background(), directory)
 	if err != nil || report.Phase != BootObserved || report.Revision != 2 ||
-		report.RunningBoot != "different-boot" || !report.ReviewRequired || report.Reason != "" {
+		report.RunningBoot != "different-boot" || report.HealthDeadlineStatus != "unavailable" || !report.ReviewRequired || report.Reason != "" {
 		t.Fatalf("running-boot diagnostic missed a retained observation: %+v, %v", report, err)
 	}
 	journal, err = OpenJournal(directory)
@@ -114,7 +118,7 @@ func TestTrialAfterGuestResetRetainsOriginalBoot(t *testing.T) {
 	review, err := journal.ConfirmHealth(retained.Revision(), boot.TrialID, boot.ImageSHA256, allReady, time.Second)
 	if err != nil || review.Phase() != ReviewRequired || review.Reason() != BootMismatch ||
 		review.data.BootID != retained.data.BootID || review.data.ObservedAt != retained.data.ObservedAt ||
-		review.data.Binding != retained.data.Binding {
+		review.data.Binding != retained.data.Binding || review.data.HealthDeadline != retained.data.HealthDeadline {
 		t.Fatal("new boot did not preserve the original trial in review", err)
 	}
 	if err := journal.Close(); err != nil {

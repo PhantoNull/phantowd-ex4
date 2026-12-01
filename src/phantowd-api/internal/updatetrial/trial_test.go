@@ -142,3 +142,90 @@ func TestDecodeRejectsIncompleteOrAmbiguousRecords(t *testing.T) {
 		})
 	}
 }
+
+func TestDeadlineClosesTheSameCandidateBoot(t *testing.T) {
+	legacy, boot, _ := newFixture(t)
+	deadline := 6 * time.Second
+	pending, err := NewPendingWithHealthDeadline(legacy.data.Binding, deadline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	observed, err := pending.ObserveBoot(boot)
+	if err != nil || observed.Phase() != BootObserved {
+		t.Fatal("early boot did not enter observation", err)
+	}
+	for _, sample := range []struct {
+		name string
+		at   time.Duration
+		want Phase
+	}{
+		{"last admissible sample", deadline - time.Nanosecond, HealthConfirmed},
+		{"exact deadline", deadline, ReviewRequired},
+		{"after deadline", deadline + time.Second, ReviewRequired},
+	} {
+		t.Run(sample.name, func(t *testing.T) {
+			candidate := boot
+			candidate.At = sample.at
+			next, err := observed.ConfirmHealth(candidate, readyHealth(candidate.BootID, candidate.At), time.Second)
+			if err != nil || next.Phase() != sample.want || ValidateTransition(observed, next) != nil {
+				t.Fatalf("unexpected deadline outcome: %+v, %v", next, err)
+			}
+			if sample.want == ReviewRequired && next.Reason() != HealthDeadlineExpired {
+				t.Fatal(next.Reason())
+			}
+		})
+	}
+	boot.At = deadline
+	withoutHealth, err := observed.ConfirmHealth(boot, Health{}, time.Second)
+	if err != nil || withoutHealth.Reason() != HealthDeadlineExpired || withoutHealth.data.BootID != boot.BootID {
+		t.Fatalf("timeout without samples was not retained: %+v, %v", withoutHealth, err)
+	}
+	late, err := pending.ObserveBoot(boot)
+	if err != nil || late.Reason() != HealthDeadlineExpired || late.data.BootID != boot.BootID ||
+		late.data.ObservedAt != deadline || ValidateTransition(pending, late) != nil {
+		t.Fatalf("late first observation did not retain the candidate boot: %+v, %v", late, err)
+	}
+	boot.BootID = strings.Repeat("a", 32)
+	different, err := observed.ConfirmHealth(boot, Health{}, time.Second)
+	if err != nil || different.Reason() != BootMismatch {
+		t.Fatalf("another boot was mistaken for a timeout: %+v, %v", different, err)
+	}
+}
+
+func TestDeadlineRecordKeepsItsSchemaAndDeadline(t *testing.T) {
+	legacy, boot, _ := newFixture(t)
+	pending, err := NewPendingWithHealthDeadline(legacy.data.Binding, 6*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(pending)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if roundTrip, err := Decode(encoded); err != nil || roundTrip != pending {
+		t.Fatalf("deadline record round trip: %+v, %v", roundTrip, err)
+	}
+	for _, invalid := range [][2]string{
+		{`"schema_version":2`, `"schema_version":1`},
+		{`,"health_deadline_ns":6000000000`, ""},
+		{`"health_deadline_ns":6000000000`, `"health_deadline_ns":0`},
+		{`"health_deadline_ns":6000000000`, `"health_deadline_ns":null`},
+		{`"health_deadline_ns":6000000000`, `"health_deadline_ns":6000000000,"health_deadline_ns":7000000000`},
+	} {
+		if _, err := Decode(bytes.Replace(encoded, []byte(invalid[0]), []byte(invalid[1]), 1)); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("deadline record accepted %q: %v", invalid[1], err)
+		}
+	}
+	observed, err := pending.ObserveBoot(boot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := observed
+	changed.data.HealthDeadline++
+	if ValidateTransition(pending, changed) == nil || ValidateTransition(legacy, observed) == nil {
+		t.Fatal("record accepted a changed deadline or schema")
+	}
+	if _, err := NewPendingWithHealthDeadline(legacy.data.Binding, 0); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("accepted missing explicit deadline: %v", err)
+	}
+}

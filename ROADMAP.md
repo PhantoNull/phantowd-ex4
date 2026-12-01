@@ -3971,7 +3971,11 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   the transition. Ready health copied from a previous boot cannot confirm
   the trial. Each management, storage, identity and cooling check must carry
   current-boot evidence within the freshness bound. A stale check keeps the
-  trial pending, and a fresh failed check requires review. A disposable Linux
+  trial pending, and a fresh failed check requires review. The owner can
+  persist a deadline measured from the candidate kernel boot. A late boot
+  observation or confirmation records terminal deadline review. The read-only
+  diagnostic can identify an expired observation without advancing the journal.
+  The physical boot path still needs its own recovery deadline. A disposable Linux
   process-exit/reopen test exercises the bounded record
   and terminal review. Product boot observation, storage placement, layout
   and rollback behavior require their own qualification.
