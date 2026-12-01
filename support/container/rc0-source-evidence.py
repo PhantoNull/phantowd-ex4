@@ -22,6 +22,8 @@ SUPPLEMENT = "phantowd-build-inputs"
 RECEIPT = "legal-files.sha256"
 SOURCE_ARCHIVE = "rc0-source.tar.gz"
 SPDX_SCHEMA = "spdx.schema.json"
+LOCAL_PACKAGES = ("phantowd-api", "phantowd-code-hash")
+MAX_LOCAL_COMPRESSED_BYTES = 16 * 1024 * 1024
 BUILD_INPUT_DIRS = ("sources", "host-sources", "licenses", "host-licenses", SUPPLEMENT)
 LEGAL_ROLES = {
     "README", "buildroot.config", "manifest.csv", "host-manifest.csv",
@@ -221,7 +223,61 @@ def parse_comparison_inventory(receipt):
     return files
 
 
-def verify_archive_members(bundle, expected_files, expected_dirs):
+def local_source_entry(archive, member):
+    if member.issym():
+        return ("symlink", member.linkname)
+    if member.type in (tarfile.REGTYPE, tarfile.AREGTYPE):
+        with archive.extractfile(member) as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        return ("regular", member.size, bool(member.mode & 0o111), digest)
+    raise ValueError("unexpected local source archive member type")
+
+
+def expected_local_sources(git, commit, legal):
+    sources = {}
+    for package in LOCAL_PACKAGES:
+        pattern = rf"sources/({package}-[0-9]+(?:\.[0-9]+)*)/\1\.tar\.gz"
+        matches = [name for name in legal if re.fullmatch(pattern, name)]
+        if len(matches) != 1:
+            raise ValueError(f"expected one retained local source archive for {package}")
+        path, = matches
+        prefix = PurePosixPath(path).parent.name
+        expected = {}
+        command = [*git, "archive", "--format=tar", f"{commit}:src/{package}"]
+        with subprocess.Popen(command, stdout=subprocess.PIPE) as process:
+            with tarfile.open(fileobj=process.stdout, mode="r|") as archive:
+                for member in archive:
+                    # The legal source repack lists files rather than directories.
+                    if not member.isdir():
+                        expected[member.name] = local_source_entry(archive, member)
+            if process.wait() != 0 or not expected:
+                raise ValueError(f"could not read the trusted Git source tree for {package}")
+        sources[f"legal-info/{path}"] = (prefix, expected)
+    return sources
+
+
+def verify_local_source(data, prefix, expected):
+    seen = set()
+    root = prefix + "/"
+    with gzip.GzipFile(fileobj=io.BytesIO(data)) as payload, tarfile.open(fileobj=payload, mode="r|") as archive:
+        for member in archive:
+            name = member.name.removeprefix(root)
+            if not member.name.startswith(root) or name not in expected or name in seen:
+                raise ValueError(f"unexpected or repeated local source member for {prefix}")
+            want = expected[name]
+            wrong_regular_size = member.isreg() and (want[0] != "regular" or member.size != want[1])
+            if wrong_regular_size or local_source_entry(archive, member) != want:
+                raise ValueError(f"local source member differs from Git for {prefix}: {name}")
+            seen.add(name)
+        trailing = archive.fileobj.read(64 * 1024 + 1)
+        if len(trailing) > 64 * 1024 or trailing.strip(b"\0"):
+            raise ValueError(f"unexpected data after local source archive for {prefix}")
+    if seen != expected.keys():
+        raise ValueError(f"local source archive is missing Git entries for {prefix}")
+
+
+def verify_archive_members(bundle, expected_files, expected_dirs, local_sources=None):
+    local_sources = local_sources or {}
     seen = set()
     required = set(expected_files) | expected_dirs
     with gzip.open(bundle, "rb") as payload, tarfile.open(fileobj=payload, mode="r|") as archive:
@@ -235,9 +291,18 @@ def verify_archive_members(bundle, expected_files, expected_dirs):
             if member.type != tarfile.REGTYPE or name not in expected_files:
                 raise ValueError("unexpected member type in source bundle")
             with archive.extractfile(member) as stream:
-                actual = hashlib.file_digest(stream, "sha256").hexdigest()
-            if actual != expected_files[name]:
-                raise ValueError(f"source bundle member differs from independent evidence: {name}")
+                local = local_sources.get(name)
+                if local is not None:
+                    data = stream.read(MAX_LOCAL_COMPRESSED_BYTES + 1)
+                    if len(data) > MAX_LOCAL_COMPRESSED_BYTES:
+                        raise ValueError("local source archive exceeds its compressed size bound")
+                    actual = hashlib.sha256(data).hexdigest()
+                else:
+                    actual = hashlib.file_digest(stream, "sha256").hexdigest()
+                if actual != expected_files[name]:
+                    raise ValueError(f"source bundle member differs from independent evidence: {name}")
+                if local is not None:
+                    verify_local_source(data, *local)
         # tarfile stops at the first end marker. Consume the remaining stream
         # to check gzip integrity and refuse another payload after that marker.
         while trailing := archive.fileobj.read(64 * 1024):
@@ -286,7 +351,7 @@ def checked_build_versions(comparison, values):
 
 
 def verify_bundle(source, build, checkout, comparison_hash=None, require_schema=False,
-                  require_build_versions=False, diagnostics=sys.stdout):
+                  require_build_versions=False, require_local_sources=False, diagnostics=sys.stdout):
     if source.is_symlink() or not source.is_dir():
         raise ValueError("expected a real source artifact directory")
     names = {path.name for path in source.iterdir()}
@@ -351,7 +416,10 @@ def verify_bundle(source, build, checkout, comparison_hash=None, require_schema=
     directories = {"legal-info", *(f"legal-info/{name}" for name in BUILD_INPUT_DIRS)}
     directories.update(parent.as_posix() for name in legal
                        for parent in PurePosixPath("legal-info", name).parents if parent.parts)
-    verify_archive_members(bundle, expected, directories)
+    local_sources = expected_local_sources(git, commit, legal) if require_local_sources else {}
+    verify_archive_members(bundle, expected, directories, local_sources)
+    for prefix, entries in local_sources.values():
+        print(f"PHANTOWD_RC0_LOCAL_SOURCE_VERIFIED package={prefix} entries={len(entries)}", file=diagnostics)
     receipt_identity = (f" comparison_receipt_sha256={comparison_hash}"
                         if comparison_hash else "")
     schema_identity = f" spdx_schema_sha256={schema_hash}" if schema_hash is not None else ""
@@ -373,6 +441,8 @@ def verify_retained_source(arguments):
     parser.add_argument("--lane", choices=("one", "two"))
     parser.add_argument("--require-spdx-schema", action="store_true",
                         help="require the schema used for the offline license metadata check")
+    parser.add_argument("--require-local-sources", action="store_true",
+                        help="compare the local Buildroot source archives with the exact Git inputs")
     output = parser.add_mutually_exclusive_group()
     output.add_argument("--release-checksums", action="store_true",
                         help="emit verified checksums for both image and source assets on stdout")
@@ -410,6 +480,7 @@ def verify_retained_source(arguments):
             args.source_artifact, args.build_archive, args.project_git, comparison_hash,
             require_schema=args.require_spdx_schema or release_output,
             require_build_versions=args.release_receipt,
+            require_local_sources=args.require_local_sources,
             diagnostics=sys.stderr if release_output else sys.stdout,
         )
         if args.release_receipt:

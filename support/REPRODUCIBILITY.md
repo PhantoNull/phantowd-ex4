@@ -124,7 +124,8 @@ to the value in that checkout's `versions.env`.
 python3 -B support/container/rc0-source-evidence.py --verify-bundle \
   "$SOURCE_ARTIFACT" "$RC0_ARCHIVE" "$RECEIPT_CHECKOUT" \
   --comparison-receipt "$RC0_RECEIPT" --run-id "$RUN_ID" \
-  --run-attempt "$RUN_ATTEMPT" --lane one --require-spdx-schema &&
+  --run-attempt "$RUN_ATTEMPT" --lane one \
+  --require-spdx-schema --require-local-sources &&
 python3 -B support/container/rc0-license-coverage.py \
   "$RC0_ARCHIVE/rc0-armv5" "$BUILDROOT_VERSION" \
   "$SOURCE_ARTIFACT/spdx.schema.json" --check-collected
@@ -132,14 +133,21 @@ python3 -B support/container/rc0-license-coverage.py \
 
 The verifier first rechecks the complete image archive against the retained
 comparison receipt. It then verifies the source archive, Git tree, Buildroot
-and Linux configuration and legal files. New exports include the SPDX schema
-as a separate file beside the archive. The verifier checks the schema against
+and Linux configuration and legal files. `--require-local-sources` also checks
+that the nested local API and code-hash archives carry every tracked source
+file from their exact Git trees. It compares file contents, executable bits
+and symlink targets without unpacking the archives. New exports include the
+SPDX schema as a separate file beside the archive. The verifier checks the schema against
 the pinned hash from the same Git commit, so the license metadata check uses
 the exact Buildroot and CycloneDX evidence without a network download. The
 success marker records the source archive, schema and full comparison receipt
 SHA-256 values and retains `flashable=no` and `installable=no`. Keep both
 archives stable for the check.
 Source distribution and hardware qualification remain separate release steps.
+
+A local replay of [run 46698480870](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46698480870)
+matched 1,373 API files and two code-hash files to commit `7c8dc8d`. The
+combined research receipt matched the original workflow receipt byte for byte.
 
 With `--release-checksums`, the same verifier requires the full comparison
 receipt and the pinned SPDX schema. It writes one `sha256sum` inventory for

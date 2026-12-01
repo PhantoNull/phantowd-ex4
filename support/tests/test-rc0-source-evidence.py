@@ -106,9 +106,7 @@ class SourceEvidenceTests(unittest.TestCase):
             path = self.legal / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
-        manifest = "".join(f"{digest(data)}  {name}\n"
-                           for name, data in sorted(self.inputs.items()))
-        (self.legal / "legal-info.sha256").write_text(manifest, encoding="ascii")
+        self.write_legal_manifest()
         (self.comparison / "buildroot.config").write_bytes(self.inputs["buildroot.config"])
         (self.comparison / "linux.config").write_bytes(
             b"#\n# Automatically generated file; DO NOT EDIT.\n"
@@ -117,7 +115,12 @@ class SourceEvidenceTests(unittest.TestCase):
         (self.comparison / "license-manifest.csv").write_bytes(self.inputs["manifest.csv"])
         (self.comparison / "host-license-manifest.csv").write_bytes(self.inputs["host-manifest.csv"])
 
-    def prepare_git(self):
+    def write_legal_manifest(self):
+        manifest = "".join(f"{digest(data)}  {name}\n"
+                           for name, data in sorted(self.inputs.items()))
+        (self.legal / "legal-info.sha256").write_text(manifest, encoding="ascii")
+
+    def prepare_git(self, local_sources=False):
         project = self.root / "git"
         project.mkdir()
         git(project, "init", "--quiet")
@@ -130,7 +133,16 @@ class SourceEvidenceTests(unittest.TestCase):
             "LINUX_VERSION=6.18.55\n"
             f"CYCLONEDX_SPDX_SCHEMA_SHA256={digest(SPDX_SCHEMA)}\n",
         )
-        git(project, "add", "external.mk", "versions.env")
+        tracked = ["external.mk", "versions.env"]
+        if local_sources:
+            for package in ("phantowd-api", "phantowd-code-hash"):
+                path = project / "src" / package / "script" / "run"
+                path.parent.mkdir(parents=True)
+                path.write_bytes(b"tracked package source\n")
+                path.chmod(0o755)
+                (path.parent / "link").symlink_to("run")
+            tracked.append("src")
+        git(project, "add", *tracked)
         git(project, "-c", "user.name=RC0 Fixture", "-c", "user.email=rc0@example.invalid",
             "commit", "--quiet", "--no-gpg-sign", "-m", "Fixture")
         commit = git(project, "rev-parse", "HEAD").decode().strip()
@@ -243,6 +255,48 @@ class SourceEvidenceTests(unittest.TestCase):
         self.assertNotEqual(mismatch.returncode, 0)
         self.assertEqual(mismatch.stdout, "")
         self.assertIn("differs from the retained image metadata", mismatch.stderr)
+
+    def test_strict_verification_checks_nested_local_sources_against_git(self):
+        git_args = self.prepare_git(local_sources=True)
+        checkout = Path(git_args[1])
+        build_sources = self.root / "build-sources"
+        shutil.copytree(checkout / "src", build_sources, symlinks=True)
+        for package in ("phantowd-api", "phantowd-code-hash"):
+            prefix = f"{package}-0.1.0"
+            name = f"sources/{prefix}/{prefix}.tar.gz"
+            path = self.legal / name
+            path.parent.mkdir(parents=True)
+            tree = build_sources / package
+            self.write_local_archive(tree, path, prefix)
+            self.inputs[name] = path.read_bytes()
+        self.write_legal_manifest()
+        result = self.collect("--bundle", str(self.bundle), *git_args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        verified = self.verify(checkout, "--require-local-sources")
+        self.assertEqual(verified.returncode, 0, verified.stderr)
+        self.assertIn("PHANTOWD_RC0_LOCAL_SOURCE_VERIFIED package=phantowd-api-0.1.0 entries=2", verified.stdout)
+        self.assertIn("PHANTOWD_RC0_LOCAL_SOURCE_VERIFIED package=phantowd-code-hash-0.1.0 entries=2", verified.stdout)
+
+        # Recompute the outer evidence around a changed source member. Its
+        # checksum alone still matches the lane's legal inventory.
+        (tree / "script" / "run").write_bytes(b"changed package source\n")
+        self.write_local_archive(tree, path, prefix)
+        self.inputs[name] = path.read_bytes()
+        self.write_legal_manifest()
+        self.bundle = self.root / "altered-source"
+        (self.comparison / "legal-files.sha256").unlink()
+        result = self.collect("--bundle", str(self.bundle), *git_args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.verify(checkout).returncode, 0)
+        rejected = self.verify(checkout, "--require-local-sources")
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn("local source member differs from Git for phantowd-code-hash-0.1.0: script/run", rejected.stderr)
+
+    @staticmethod
+    def write_local_archive(tree, path, prefix):
+        with tarfile.open(path, "w:gz") as archive:
+            for name in ("script/link", "script/run"):
+                archive.add(tree / name, arcname=f"{prefix}/{name}", recursive=False)
 
     def test_pinned_spdx_schema_survives_export_and_is_required_when_selected(self):
         git_args = self.prepare_git()

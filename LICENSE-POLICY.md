@@ -85,6 +85,8 @@ check hashes each recorded patch and reconstructs the ordered `series`
 digest. This confirms that the collected package source
 directories carry the applied patch bytes and order. The original Buildroot
 archive and the patches to Buildroot itself remain covered by their own inputs.
+The opt-in RC0 source export also verifies the contents of both local package
+archives against their tracked Git trees before retaining the research receipt.
 Upstream notices and the sufficiency of the files for distribution still
 require review.
 
