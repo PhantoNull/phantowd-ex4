@@ -4041,6 +4041,9 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   The QEMU archive recovery rehearsal can check those two digests and source
   commits against a locally verified paired release preview before launching
   either guest. It retains the preview with the guest logs and boot-file hashes.
+  The `trial-interruption` mode uses that same pair for the durable update
+  journal. It confirms the candidate and fallback boot-set digests and uses
+  the management binary from the verified fallback to check the retained record.
   The signed bundle remains scoped to the nightly QEMU research target.
 - **M10.3 — Target transaction.** Explicit preflight, staged, verified, installing,
   boot-pending, health-confirmed and recovery states. Journal durable boundaries;

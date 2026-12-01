@@ -18,7 +18,7 @@ fi
 mode=$1
 smb_archive=0
 case "$mode" in
-    nfs-rollback|nfs-interruption|iscsi-rollback|iscsi-interruption) ;;
+    nfs-rollback|nfs-interruption|iscsi-rollback|iscsi-interruption|trial-interruption) ;;
     smb-rollback|smb-interruption) smb_archive=1 ;;
     *) echo 'Choose an RC0 rollback or interruption mode' >&2; exit 2 ;;
 esac
@@ -76,6 +76,7 @@ if cmp -s -- "$scratch/candidate/rootfs.ext2" "$scratch/fallback/rootfs.ext2"; t
 fi
 
 initiator=
+trial_api=
 case "$mode" in
     iscsi-*)
         supplied=${PHANTOWD_RC0_ISCSI_CLIENT:?set the pinned ARMv5 fixture initiator}
@@ -83,6 +84,29 @@ case "$mode" in
         initiator="$scratch/iscsi-initiator"
         cp -- "$supplied" "$initiator"
         (cd "$scratch" && sha256sum iscsi-initiator) > "$scratch/initiator.sha256"
+        ;;
+    trial-interruption)
+        host_bin=${host_go%/go}
+        trial_output=${host_bin%/host/bin}
+        if [ "$host_go" != "$trial_output/host/bin/go" ] || [ ! -x "$host_go" ]; then
+            echo 'Trial interruption requires HOST_GO from the pinned Buildroot output host/bin/go' >&2
+            exit 1
+        fi
+        for tool in debugfs resize2fs mke2fs; do
+            [ -x "$trial_output/host/sbin/$tool" ] || exit 1
+        done
+        case "$scratch" in *[!a-zA-Z0-9_./:-]*) exit 1 ;; esac
+        for role in candidate fallback; do
+            cp -- "$scratch/$role-boot.sha256" "$scratch/$role/SHA256SUMS"
+        done
+        trial_api="$scratch/fallback-review-api"
+        "$trial_output/host/sbin/debugfs" -R "dump /usr/bin/phantowd-api $trial_api" \
+            "$scratch/fallback/rootfs.ext2" >/dev/null
+        if [ ! -f "$trial_api" ] || [ -L "$trial_api" ] || [ ! -s "$trial_api" ]; then
+            echo 'The verified fallback must contain its packaged review API' >&2
+            exit 1
+        fi
+        (cd "$scratch" && sha256sum fallback-review-api) > "$scratch/fallback-review-api.sha256"
         ;;
 esac
 
@@ -92,13 +116,29 @@ cp -- "$scratch/"*-source.txt "$scratch/"*-comparison.txt "$scratch/"*-check.txt
 if [ -n "$initiator" ]; then
     cp -- "$scratch/initiator.sha256" "$evidence/"
 fi
+if [ -n "$trial_api" ]; then
+    cp -- "$scratch/fallback-review-api.sha256" "$evidence/"
+fi
 if [ -n "$release_preview" ]; then
     cp -- "$scratch/release-preview.json" "$evidence/"
 fi
-PHANTOWD_RC0_NFS_ROLLBACK_FROM="$scratch/fallback" PHANTOWD_RC0_ISCSI_ROLLBACK_FROM="$scratch/fallback" \
-    PHANTOWD_RC0_SMB_UPGRADE_FROM="$scratch/fallback" PHANTOWD_RC0_SMB_ARCHIVE_ROLLBACK="$smb_archive" \
-    PHANTOWD_RC0_ISCSI_CLIENT="$initiator" sh "$support/qemu-rc0-management.sh" \
-    "$scratch/candidate" "$host_go" "$evidence/rc0-management" "$mode" > "$evidence/runner.log" 2>&1
+if [ -n "$trial_api" ]; then
+    PHANTOWD_UPDATE_TRIAL_REVIEW_API="$trial_api" bash "$support/tests/test-revisionstore-media-qemu.sh" \
+        "$scratch/candidate" "$trial_output" "$support/.." trial "$scratch/fallback" > "$evidence/runner.log" 2>&1
+    candidate_set=$(sha256sum < "$scratch/candidate-boot.sha256")
+    fallback_set=$(sha256sum < "$scratch/fallback-boot.sha256")
+    if ! grep -Fxq "RC0 trial boot sets candidate_sha256=${candidate_set%% *} fallback_sha256=${fallback_set%% *}" "$evidence/runner.log" ||
+        ! grep -Fxq 'PHANTOWD_REVISIONSTORE_MEDIA_COMPLETE base_unchanged=true authority=false scope=qemu-only' "$evidence/runner.log"; then
+        echo 'The journal rehearsal did not confirm both verified boot sets and completion' >&2
+        exit 1
+    fi
+    (cd "$scratch" && sha256sum --strict -c fallback-review-api.sha256)
+else
+    PHANTOWD_RC0_NFS_ROLLBACK_FROM="$scratch/fallback" PHANTOWD_RC0_ISCSI_ROLLBACK_FROM="$scratch/fallback" \
+        PHANTOWD_RC0_SMB_UPGRADE_FROM="$scratch/fallback" PHANTOWD_RC0_SMB_ARCHIVE_ROLLBACK="$smb_archive" \
+        PHANTOWD_RC0_ISCSI_CLIENT="$initiator" sh "$support/qemu-rc0-management.sh" \
+        "$scratch/candidate" "$host_go" "$evidence/rc0-management" "$mode" > "$evidence/runner.log" 2>&1
+fi
 for role in candidate fallback; do
     (cd "$scratch/$role" && sha256sum --strict -c "$scratch/$role-boot.sha256")
 done
@@ -111,6 +151,9 @@ if [ -n "$initiator" ]; then
     set -- initiator.sha256
 else
     set --
+fi
+if [ -n "$trial_api" ]; then
+    set -- "$@" fallback-review-api.sha256
 fi
 if [ -n "$release_preview" ]; then
     set -- "$@" release-preview.json

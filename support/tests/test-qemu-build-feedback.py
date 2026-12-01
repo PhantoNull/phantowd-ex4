@@ -68,6 +68,39 @@ class BuildFeedbackTests(unittest.TestCase):
                 'printf "fixture log\\n" > "$3.example.log"\n'
                 'if [ "$FIXTURE_TEST_CHANGE" = yes ]; then printf "changed\\n" > "$1/rootfs.ext2"; fi\n'
             )
+            trial = scripts / "tests" / "test-revisionstore-media-qemu.sh"
+            trial.parent.mkdir()
+            trial.write_text(
+                'set -eu\n'
+                'test "$4" = trial\n'
+                'test "$(cat "$1/rootfs.ext2")" = "candidate rootfs.ext2"\n'
+                'test "$(cat "$5/rootfs.ext2")" = "fallback rootfs.ext2"\n'
+                'test "$(cat "$PHANTOWD_UPDATE_TRIAL_REVIEW_API")" = "packaged fallback API"\n'
+                '(cd "$1" && sha256sum --strict -c SHA256SUMS)\n'
+                '(cd "$5" && sha256sum --strict -c SHA256SUMS)\n'
+                'candidate=$(sha256sum < "$1/SHA256SUMS")\n'
+                'fallback=$(sha256sum < "$5/SHA256SUMS")\n'
+                'if [ "$FIXTURE_TEST_CHANGE" = swap-binding ]; then candidate=$fallback; fi\n'
+                'printf "RC0 trial boot sets candidate_sha256=%s fallback_sha256=%s\\n" "${candidate%% *}" "${fallback%% *}"\n'
+                'echo "PHANTOWD_REVISIONSTORE_MEDIA_COMPLETE base_unchanged=true authority=false scope=qemu-only"\n'
+            )
+            host = root / "build-output" / "host"
+            host_go = host / "bin" / "go"
+            host_go.parent.mkdir(parents=True)
+            host_go.symlink_to("/bin/true")
+            sbin = host / "sbin"
+            sbin.mkdir()
+            for name in ("resize2fs", "mke2fs"):
+                (sbin / name).symlink_to("/bin/true")
+            debugfs = sbin / "debugfs"
+            debugfs.write_text(
+                '#!/bin/sh\nset -eu\n'
+                'test "$1" = -R\n'
+                'test "${2% *}" = "dump /usr/bin/phantowd-api"\n'
+                'test "$(cat "$3")" = "fallback rootfs.ext2"\n'
+                'printf "packaged fallback API\\n" > "${2##* }"\n'
+            )
+            debugfs.chmod(0o755)
             inputs = []
             for role, run in (("candidate", 10), ("fallback", 20)):
                 checkout = root / f"{role}-checkout"
@@ -104,7 +137,7 @@ class BuildFeedbackTests(unittest.TestCase):
 
             def rehearse(output, change="no", receipts=inputs, mode="nfs-interruption"):
                 return subprocess.run(
-                    ["sh", scripts / "qemu-rc0-archive-rollback.sh", mode, "/bin/true", output, *receipts],
+                    ["sh", scripts / "qemu-rc0-archive-rollback.sh", mode, host_go, output, *receipts],
                     env=dict(os.environ, TMPDIR=temporary, FIXTURE_TEST_CHANGE=change,
                              PHANTOWD_RC0_ISCSI_CLIENT=str(initiator)), capture_output=True, text=True,
                 )
@@ -120,13 +153,20 @@ class BuildFeedbackTests(unittest.TestCase):
             self.assertIn("rootfs.ext2: FAILED", result.stdout)
             self.assertTrue((altered / "rc0-management.example.log").is_file())
             self.assertFalse((altered / "rehearsal.txt").exists())
-            for mode in ("nfs-interruption", "smb-interruption", "iscsi-interruption"):
+            changed_trial = root / "bad-trial-binding"
+            result = rehearse(changed_trial, change="swap-binding", mode="trial-interruption")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("did not confirm both verified boot sets", result.stderr)
+            self.assertFalse((changed_trial / "rehearsal.txt").exists())
+            for mode in ("nfs-interruption", "smb-interruption", "iscsi-interruption", "trial-interruption"):
                 with self.subTest(mode=mode):
                     verified = root / mode
                     result = rehearse(verified, mode=mode)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     manifest = verified / "evidence.sha256"
                     subprocess.run(["sha256sum", "--quiet", "-c", manifest], cwd=verified, check=True)
+                    if mode == "trial-interruption":
+                        self.assertIn("fallback-review-api.sha256", manifest.read_text())
                     self.assertIn("evidence_sha256=" + hashlib.sha256(manifest.read_bytes()).hexdigest(),
                                   (verified / "rehearsal.txt").read_text())
                     self.assertEqual((verified / "fallback-comparison.txt").read_bytes(), inputs[-1].read_bytes())

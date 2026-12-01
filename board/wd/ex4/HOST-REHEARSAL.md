@@ -240,6 +240,17 @@ TMPDIR="$FIXTURE_SCRATCH" sh support/qemu-rc0-archive-rollback.sh \
 
 Use the corresponding `-rollback` or `-interruption` mode for NFS, SMB or
 iSCSI. For iSCSI, supply `PHANTOWD_RC0_ISCSI_CLIENT` as described below.
+Use `trial-interruption` to rehearse the update journal on the same pair.
+Pass the pinned Buildroot output's `host/bin/go` as `HOST_GO` and use an
+executable tmpfs for `FIXTURE_SCRATCH`. The update trial records the candidate
+boot, interrupts that guest, and starts the verified fallback with the same
+ext4 journal. The runner uses the management binary extracted from the
+verified fallback to inspect that journal. A further fallback boot checks the
+stored confirmation on a read-only journal disk. The evidence includes the
+fallback management binary's digest and the observed boot-set digests.
+The fallback must understand the journal's `fallback-confirmed` phase and
+request review when its recorded boot differs from the current kernel boot.
+A fallback which reads the phase but misses that review fails the final audit.
 The host verifies both full receipts before starting QEMU. It copies only
 the kernel, DTB and root filesystem to private scratch and checks those
 copies against the receipts before and after the rehearsal. QEMU boots a
