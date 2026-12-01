@@ -149,6 +149,83 @@ func TestPlanInstallFallbackRehearsal(t *testing.T) {
 	}
 }
 
+func TestPlanInstallFallbackRC0Comparison(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const installed = "v0.1.0"
+	const first = "bd63a9efdbbb1e067f3815317db0c888ed09803e"
+	const second = "d386c2c5f81f1bcc1ebc76f98c7409c3fb6752fc"
+	fallback, fallbackRecord := makeComparedResearchFixture(t, "v0.1.0", first, key)
+	candidate, candidateRecord := makeComparedResearchFixture(t, "v0.1.1", second, key)
+	recordPath := filepath.Join(t.TempDir(), "fallback-receipt.txt")
+	candidatePath := filepath.Join(t.TempDir(), "candidate-receipt.txt")
+	if err := os.WriteFile(candidatePath, []byte(candidateRecord), 0600); err != nil {
+		t.Fatal(err)
+	}
+	args := append(candidate.args("plan-install", candidate), "--installer-version", installed,
+		"--current-version", installed, "--verify-staging", "--rc0-comparison-receipt", candidatePath,
+		"--fallback-bundle", fallback.dir, "--expected-fallback-manifest", fallbackManifestPin(t, fallback),
+		"--fallback-rc0-comparison-receipt", recordPath)
+	start := strings.Index(fallbackRecord, "sha256sums=\n") + len("sha256sums=\n")
+	for _, trial := range []struct {
+		name, record, sourceStatus, artifactStatus string
+		code                                       int
+	}{
+		{"matching", fallbackRecord, "matched", "matched", 3},
+		{"swapped receipt", candidateRecord, "mismatch", "", 2},
+		{"wrong hashes", fallbackRecord[:start] + strings.Repeat("f", 64) + fallbackRecord[start+64:], "matched", "mismatch", 2},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			if err := os.WriteFile(recordPath, []byte(trial.record), 0600); err != nil {
+				t.Fatal(err)
+			}
+			var output bytes.Buffer
+			code, err := run(args, &output)
+			var plan releaseverify.InstallationPreview
+			if code != trial.code || err != nil || json.Unmarshal(output.Bytes(), &plan) != nil ||
+				plan.Fallback == nil || plan.Fallback.Verification == nil || plan.StagingVerified == nil {
+				t.Fatalf("unexpected paired plan, code=%d err=%v output=%s", code, err, &output)
+			}
+			retained := plan.Fallback.Verification
+			staged := trial.code == 3
+			if !retained.SignatureValid || retained.SourceCommitStatus != trial.sourceStatus ||
+				retained.ArtifactChecksumsStatus != trial.artifactStatus ||
+				retained.ExpectedRC0ComparisonSHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(trial.record))) ||
+				plan.Verification.ExpectedRC0ComparisonSHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(candidateRecord))) ||
+				retained.ArtifactsChecked != staged || plan.Verification.ArtifactsChecked != staged ||
+				*plan.StagingVerified != staged || plan.InstallationAuthorized || len(plan.WriteOperations) != 0 {
+				t.Fatalf("unexpected source and staging evidence: %s", &output)
+			}
+		})
+	}
+}
+
+func makeComparedResearchFixture(t *testing.T, version, commit string, key ed25519.PrivateKey) (signedResearchFixture, string) {
+	t.Helper()
+	fixture := makeSignedResearchFixtureWithKey(t, version, key)
+	var receipt strings.Builder
+	fmt.Fprintf(&receipt, "format=phantowd-rc0-reproducibility-v2\ncommit=%s\ntree=%s\n", commit, strings.Repeat("a", 40))
+	receipt.WriteString("run_id=1\nrun_attempt=1\nlanes=one,two\nflashable=no\ninstallable=no\ncomparison=byte-for-byte\nsha256sums=\n")
+	var artifacts []releaseverify.Artifact
+	for _, name := range []string{"zImage", "versatile-pb.dtb", "rootfs.ext2", "buildroot.config", "linux.config",
+		"buildroot-show-info.json", "sbom.cdx.json", "license-manifest.csv", "host-license-manifest.csv", "legal-files.sha256"} {
+		payload := []byte(version + "/" + name)
+		if err := os.WriteFile(filepath.Join(fixture.dir, name), payload, 0600); err != nil {
+			t.Fatal(err)
+		}
+		sum := fmt.Sprintf("%x", sha256.Sum256(payload))
+		fmt.Fprintf(&receipt, "%s  %s\n", sum, name)
+		artifacts = append(artifacts, releaseverify.Artifact{Name: name, Role: "research", SizeBytes: int64(len(payload)), SHA256: sum})
+	}
+	changeFallbackManifest(t, fixture, key, func(manifest *releaseverify.Manifest) {
+		manifest.SourceCommit = commit
+		manifest.Artifacts = artifacts
+	})
+	return fixture, receipt.String()
+}
+
 func TestPlanInstallFallbackFlagsBeforeOpeningFiles(t *testing.T) {
 	fixture := makeSignedResearchFixture(t, "v0.1.1")
 	pin := fallbackManifestPin(t, fixture)
@@ -157,6 +234,9 @@ func TestPlanInstallFallbackFlagsBeforeOpeningFiles(t *testing.T) {
 	pair := []string{"--fallback-bundle", fixture.dir, "--expected-fallback-manifest", pin, "--current-version", "v0.1.0", "--verify-staging"}
 	for _, flags := range [][]string{
 		{"--fallback-bundle", ""},
+		{"--fallback-rc0-comparison-receipt", fixture.publicKey},
+		append(slices.Clone(pair), "--fallback-rc0-comparison-receipt", ""),
+		append(slices.Clone(pair), "--fallback-rc0-comparison-receipt", fixture.publicKey, "--fallback-rc0-comparison-receipt", fixture.publicKey),
 		{"--fallback-bundle", fixture.dir},
 		{"--expected-fallback-manifest", pin},
 		{"--fallback-bundle", fixture.dir, "--expected-fallback-manifest", pin},
@@ -175,6 +255,12 @@ func TestPlanInstallFallbackFlagsBeforeOpeningFiles(t *testing.T) {
 		if code != 1 || err == nil || strings.Contains(err.Error(), "not-opened") || output.Len() != 0 {
 			t.Fatalf("incomplete fallback preflight reached file opening: code=%d err=%v output=%s", code, err, &output)
 		}
+	}
+	var invalidReceiptOutput bytes.Buffer
+	invalidReceipt := append(append(slices.Clone(base), pair...), "--fallback-rc0-comparison-receipt", fixture.publicKey)
+	if code, err := run(invalidReceipt, &invalidReceiptOutput); code != 1 || err == nil ||
+		!strings.Contains(err.Error(), "full RC0 comparison receipt") || invalidReceiptOutput.Len() != 0 {
+		t.Fatalf("invalid fallback receipt reached bundle metadata, code=%d err=%v", code, err)
 	}
 	wrongID := makeSignedResearchFixture(t, "v0.1.0")
 	args := append(append(base, pair...), "--fallback-public-key", fixture.publicKey, "--expected-fallback-key-id", wrongID.keyID)

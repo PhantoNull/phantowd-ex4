@@ -3951,7 +3951,11 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   For a planned signing-key rotation the same rehearsal accepts a separately
   approved fallback key only with its independent fingerprint and exact
   manifest digest. If verification with the selected fallback key fails,
-  the rehearsal stops before reading either payload set.
+  the rehearsal stops before reading either payload set. When a full RC0
+  comparison receipt is supplied for the fallback, the host requires that
+  receipt's commit and complete checksum roster before staging either set.
+  The preview records the independently retained receipt digests for the
+  candidate and fallback when supplied.
 - **M10.3 — Target transaction.** Explicit preflight, staged, verified, installing,
   boot-pending, health-confirmed and recovery states. Journal durable boundaries;
   check space/power prerequisites. An ambiguous state must not restart installation

@@ -415,7 +415,7 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 	installerVersion := flags.String("installer-version", "", "caller-supplied installer version for optional signed-minimum preflight")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *manifestPath == "" || *signaturePath == "" || *publicKeyPath == "" || *artifactDir == "" || *modelID == "" || *revision == "" || *channel == "" {
 		if planMode {
-			return 1, errors.New("usage: phantowd-lab plan-install --manifest FILE --signature FILE --public-key FILE [--expected-key-id SHA256_ID] [--expected-source-commit COMMIT] [--expected-artifact-checksums FILE] [--rc0-comparison-receipt FILE] --artifacts DIR --model ID --revision ID --channel stable|beta|nightly --installer-version VERSION [--current-version VERSION] [--verify-staging] [--fallback-bundle DIR --expected-fallback-manifest SHA256 [--fallback-public-key FILE --expected-fallback-key-id SHA256_ID]]")
+			return 1, errors.New("usage: phantowd-lab plan-install --manifest FILE --signature FILE --public-key FILE [--expected-key-id SHA256_ID] [--expected-source-commit COMMIT] [--expected-artifact-checksums FILE] [--rc0-comparison-receipt FILE] --artifacts DIR --model ID --revision ID --channel stable|beta|nightly --installer-version VERSION [--current-version VERSION] [--verify-staging] [--fallback-bundle DIR --expected-fallback-manifest SHA256 [--fallback-rc0-comparison-receipt FILE] [--fallback-public-key FILE --expected-fallback-key-id SHA256_ID]]")
 		}
 		return 1, errors.New("usage: phantowd-lab inspect-release --manifest FILE --signature FILE --public-key FILE [--expected-key-id SHA256_ID] [--expected-source-commit COMMIT] [--expected-artifact-checksums FILE] [--rc0-comparison-receipt FILE] --artifacts DIR --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]")
 	}
@@ -453,6 +453,10 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 			return 1, err
 		}
 	}
+	fallbackComparison, err := readRC0ComparisonReceipt(fallback.comparison)
+	if err != nil {
+		return 1, err
+	}
 	manifest, _, err := openRegular(*manifestPath)
 	if err != nil {
 		return 1, err
@@ -469,7 +473,7 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 	if planMode {
 		prerequisites.UpgradeFrom = *currentVersion
 		plan, err := fallback.preview(manifest, signature, publicKey, fallbackKey, *artifactDir, *modelID, *revision, *channel,
-			prerequisites, *rehearseStaging)
+			prerequisites, fallbackComparison, *rehearseStaging)
 		if err != nil {
 			return 1, err
 		}

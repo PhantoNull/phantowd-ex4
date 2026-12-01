@@ -39,6 +39,7 @@ type FallbackInput struct {
 	PublicKey              ed25519.PublicKey // Independently trusted fallback key. Nil reuses the candidate key.
 	ArtifactDirectory      string
 	ExpectedManifestSHA256 string
+	RC0ComparisonReceipt   *RC0ComparisonReceipt // Independently trusted fallback build evidence, when supplied.
 }
 
 // FallbackRehearsal is present when the caller supplied a fallback pin.
@@ -107,6 +108,17 @@ func PreviewUpgradeWithFallback(manifestReader, signatureReader io.Reader, publi
 	} else if len(fallbackKey) != ed25519.PublicKeySize {
 		return InstallationPreview{}, errors.New("trusted fallback public key must be exactly 32 bytes")
 	}
+	var fallbackPrerequisites InspectionPrerequisites
+	var fallbackComparisonSHA256 string
+	if receipt := fallback.RC0ComparisonReceipt; receipt != nil {
+		var err error
+		fallbackPrerequisites, err = receipt.InspectionPrerequisites(modelID, hardwareRevision, channel)
+		if err != nil {
+			return InstallationPreview{}, err
+		}
+		fallbackComparisonSHA256 = receipt.SHA256()
+	}
+	fallbackPrerequisites.InstallerVersion = prerequisites.InstallerVersion
 	candidate, report, err := inspectMetadataWithPrerequisites(manifestReader, signatureReader, publicKey,
 		modelID, hardwareRevision, channel, prerequisites)
 	if err != nil {
@@ -115,7 +127,7 @@ func PreviewUpgradeWithFallback(manifestReader, signatureReader io.Reader, publi
 	rehearsal := &FallbackRehearsal{ExpectedManifestSHA256: fallback.ExpectedManifestSHA256}
 	if candidate != nil {
 		retained, fallbackReport, err := inspectMetadataWithPrerequisites(fallback.Manifest, fallback.Signature, fallbackKey,
-			modelID, hardwareRevision, channel, InspectionPrerequisites{InstallerVersion: prerequisites.InstallerVersion})
+			modelID, hardwareRevision, channel, fallbackPrerequisites)
 		if err != nil {
 			return InstallationPreview{}, err
 		}
@@ -129,6 +141,7 @@ func PreviewUpgradeWithFallback(manifestReader, signatureReader io.Reader, publi
 				report, fallbackReport = verifyPairedTemporaryStage(candidate, retained, artifactDirectory, fallback.ArtifactDirectory)
 			}
 		}
+		fallbackReport.ExpectedRC0ComparisonSHA256 = fallbackComparisonSHA256
 		rehearsal.Verification = &fallbackReport
 	}
 	return installationPreview(report, prerequisites.UpgradeFrom, true, rehearsal), nil

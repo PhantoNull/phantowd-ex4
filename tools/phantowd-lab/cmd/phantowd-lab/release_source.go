@@ -51,14 +51,18 @@ func readExpectedArtifactChecksums(path string) (*releaseverify.ArtifactChecksum
 
 func rc0ComparisonReceiptFlag(flags *flag.FlagSet) *string {
 	path := new(string)
-	flags.Func("rc0-comparison-receipt", "trusted full RC0 comparison receipt", func(value string) error {
+	bindRC0ComparisonReceiptFlag(flags, "rc0-comparison-receipt", path)
+	return path
+}
+
+func bindRC0ComparisonReceiptFlag(flags *flag.FlagSet, name string, path *string) {
+	flags.Func(name, "trusted full RC0 comparison receipt", func(value string) error {
 		if *path != "" || value == "" {
-			return errors.New("--rc0-comparison-receipt requires one file")
+			return errors.New("--" + name + " requires one file")
 		}
 		*path = value
 		return nil
 	})
-	return path
 }
 
 func readRC0ComparisonReceipt(path string) (*releaseverify.RC0ComparisonReceipt, error) {

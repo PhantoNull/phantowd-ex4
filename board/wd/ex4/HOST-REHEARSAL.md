@@ -126,6 +126,18 @@ Retain the two manifest digests with the preview. The synthetic fixture
 exercises the two-bundle path, including refusal of a wrong fallback digest,
 an untrusted signature and corrupted payloads.
 
+For two archived RC0 research builds, add `--rc0-comparison-receipt` with
+the candidate receipt and `--fallback-rc0-comparison-receipt` with the
+independently verified fallback receipt. Keep the exact fallback manifest
+pin. Each receipt supplies the expected source commit and the full roster of
+payload names and hashes for that bundle. The verifier checks both bundles'
+signed metadata before staging either set. Compare
+`verification.expected_rc0_comparison_sha256` and
+`fallback.verification.expected_rc0_comparison_sha256` with the SHA-256 of
+the two retained receipts. A receipt for an unrelated build gives exit 2
+with both payload sets unchecked.
+[Match signed metadata to the retained build](../../../support/REPRODUCIBILITY.md#match-signed-metadata-to-the-retained-build)
+
 For a planned key rotation, pass both `--fallback-public-key "$APPROVED_FALLBACK_KEY"`
 and `--expected-fallback-key-id "$APPROVED_FALLBACK_FINGERPRINT"` to the same
 command. Obtain these from the independent approval record for the exact

@@ -14,7 +14,7 @@ import (
 )
 
 type fallbackFlags struct {
-	directory, pin, keyPath, keyID string
+	directory, pin, keyPath, keyID, comparison string
 }
 
 func (f *fallbackFlags) bind(flags *flag.FlagSet) {
@@ -43,13 +43,14 @@ func (f *fallbackFlags) bind(flags *flag.FlagSet) {
 		return nil
 	})
 	bindExpectedReleaseKeyID(flags, "expected-fallback-key-id", &f.keyID)
+	bindRC0ComparisonReceiptFlag(flags, "fallback-rc0-comparison-receipt", &f.comparison)
 }
 
 func (f fallbackFlags) validate(currentVersion string, stage bool) error {
 	if (f.keyPath == "") != (f.keyID == "") {
 		return errors.New("--fallback-public-key and --expected-fallback-key-id must be supplied together")
 	}
-	if f.directory == "" && f.pin == "" && f.keyPath == "" {
+	if f.directory == "" && f.pin == "" && f.keyPath == "" && f.comparison == "" {
 		return nil
 	}
 	if f.directory == "" || f.pin == "" || currentVersion == "" || !stage {
@@ -58,7 +59,7 @@ func (f fallbackFlags) validate(currentVersion string, stage bool) error {
 	return nil
 }
 
-func (f fallbackFlags) preview(manifest, signature io.Reader, key, fallbackKey ed25519.PublicKey, artifacts, model, revision, channel string, prerequisites releaseverify.InspectionPrerequisites, stage bool) (releaseverify.InstallationPreview, error) {
+func (f fallbackFlags) preview(manifest, signature io.Reader, key, fallbackKey ed25519.PublicKey, artifacts, model, revision, channel string, prerequisites releaseverify.InspectionPrerequisites, comparison *releaseverify.RC0ComparisonReceipt, stage bool) (releaseverify.InstallationPreview, error) {
 	if f.directory == "" {
 		return releaseverify.PreviewInstallationWithPrerequisites(manifest, signature, key, artifacts, model, revision, channel, prerequisites, stage)
 	}
@@ -78,6 +79,6 @@ func (f fallbackFlags) preview(manifest, signature io.Reader, key, fallbackKey e
 	return releaseverify.PreviewUpgradeWithFallback(manifest, signature, key, artifacts, model, revision, channel, prerequisites,
 		releaseverify.FallbackInput{
 			Manifest: fallbackManifest, Signature: fallbackSignature, PublicKey: fallbackKey,
-			ArtifactDirectory: f.directory, ExpectedManifestSHA256: f.pin,
+			ArtifactDirectory: f.directory, ExpectedManifestSHA256: f.pin, RC0ComparisonReceipt: comparison,
 		})
 }
