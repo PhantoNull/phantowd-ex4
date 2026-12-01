@@ -57,6 +57,7 @@ type Options struct {
 	RequireUpgradeFrom        string
 	ExpectedSourceCommit      string
 	ExpectedArtifactChecksums *releaseverify.ArtifactChecksums
+	ExpectedComponentVersions *releaseverify.ComponentVersions
 }
 
 // Result contains verification evidence, never an install authorization.
@@ -179,6 +180,10 @@ func Inspect(ctx context.Context, options Options) (Result, error) {
 		return result, nil
 	}
 	verified, result.Verification = verified.RequireArtifactChecksums(options.ExpectedArtifactChecksums)
+	if verified == nil {
+		return result, nil
+	}
+	verified, result.Verification = verified.RequireComponentVersions(options.ExpectedComponentVersions)
 	if verified == nil {
 		return result, nil
 	}

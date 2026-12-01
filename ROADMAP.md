@@ -4160,6 +4160,10 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   It embeds the full image comparison and adds the verified source archive
   and SPDX schema hashes. The same receipt supplies the commit and all 12
   payload hashes for unsigned manifest preparation and signed inspection.
+  The current receipt also carries the Buildroot and kernel versions from
+  the compared configurations, checked against the exact checkout locks.
+  Signed local and GitHub inspection refuses a version mismatch before
+  staging, reading or downloading payloads.
   Both retained lanes of the integration candidate at tree `462290a`
   matched the full version 2 receipt and all 12 allowlisted paths. Their
   serial logs record mixed protocol I/O, restored SMB ACL access and

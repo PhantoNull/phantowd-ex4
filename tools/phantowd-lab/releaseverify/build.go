@@ -58,6 +58,13 @@ func BuildUnsignedManifest(spec BuildSpec, payloads []PayloadSpec, directory str
 			return nil, errors.New("declared source differs from the RC0 comparison receipt")
 		}
 		spec.SourceCommit = comparison.commit
+		if versions := comparison.versions; versions != nil {
+			if (spec.BuildrootVersion != "" && spec.BuildrootVersion != versions.Buildroot) ||
+				(spec.KernelVersion != "" && spec.KernelVersion != versions.Kernel) {
+				return nil, errors.New("declared component versions differ from the RC0 research release receipt")
+			}
+			spec.BuildrootVersion, spec.KernelVersion = versions.Buildroot, versions.Kernel
+		}
 		checksums = comparison.checksums
 		checksumEvidence = "the RC0 comparison receipt"
 	}

@@ -364,6 +364,7 @@ func inspectGitHubRelease(args []string, output io.Writer) (int, error) {
 		ModelID: *modelID, Revision: *revision, Channel: *channel, InstallerVersion: *installerVersion,
 		RequireUpgradeFrom: upgradeFrom, ExpectedSourceCommit: prerequisites.ExpectedSourceCommit,
 		ExpectedArtifactChecksums: prerequisites.ExpectedArtifactChecksums,
+		ExpectedComponentVersions: prerequisites.ExpectedComponentVersions,
 	})
 	if err != nil {
 		return 1, err

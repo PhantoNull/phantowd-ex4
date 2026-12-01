@@ -1006,3 +1006,29 @@ func TestInspectExpectedChecksumsBeforePayloadDownload(t *testing.T) {
 		})
 	}
 }
+
+func TestInspectExpectedComponentVersionsBeforePayloadDownload(t *testing.T) {
+	for _, test := range []struct {
+		name, buildroot, kernel, status string
+		payloads                        int
+	}{
+		{"match", "2025.02.18", "6.18.53", "matched", 1},
+		{"Buildroot differs", "2025.02.19", "6.18.53", "mismatch", 0},
+		{"kernel differs", "2025.02.18", "6.18.54", "mismatch", 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := newReleaseFixture(t, []byte("synthetic signed payload"))
+			fixture.serve(t, true, nil)
+			options := fixture.options()
+			options.ExpectedComponentVersions = &releaseverify.ComponentVersions{Buildroot: test.buildroot, Kernel: test.kernel}
+			result, err := Inspect(context.Background(), options)
+			report := result.Verification
+			if err != nil || !report.SignatureValid || fixture.manifestRequests != 1 || fixture.signatureRequests != 1 ||
+				fixture.payloadRequests != test.payloads || report.Valid != (test.payloads == 1) ||
+				report.ArtifactsChecked != (test.payloads == 1) || report.ComponentVersionsStatus != test.status ||
+				report.InstallationAuthorized {
+				t.Fatalf("unexpected result=%+v err=%v payloads=%d", result, err, fixture.payloadRequests)
+			}
+		})
+	}
+}

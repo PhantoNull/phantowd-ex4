@@ -50,7 +50,11 @@ class SourceEvidenceTests(unittest.TestCase):
         self.bundle = self.root / "source"
         self.inputs = {
             "README": WARNING,
-            "buildroot.config": b"buildroot config\n",
+            "buildroot.config": (
+                b"#\n# Automatically generated file; DO NOT EDIT.\n"
+                b"# Buildroot 2025.02.18 Configuration\n#\n"
+                b'BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="6.18.55"\n'
+            ),
             "manifest.csv": b"target inventory\n",
             "host-manifest.csv": b"host inventory\n",
             "sources/busybox/busybox.tar.bz2": b"package source\n",
@@ -68,7 +72,10 @@ class SourceEvidenceTests(unittest.TestCase):
                            for name, data in sorted(self.inputs.items()))
         (self.legal / "legal-info.sha256").write_text(manifest, encoding="ascii")
         (self.comparison / "buildroot.config").write_bytes(self.inputs["buildroot.config"])
-        (self.comparison / "linux.config").write_bytes(b"linux config\n")
+        (self.comparison / "linux.config").write_bytes(
+            b"#\n# Automatically generated file; DO NOT EDIT.\n"
+            b"# Linux/arm 6.18.55 Kernel Configuration\n#\n"
+        )
         (self.comparison / "license-manifest.csv").write_bytes(self.inputs["manifest.csv"])
         (self.comparison / "host-license-manifest.csv").write_bytes(self.inputs["host-manifest.csv"])
 
@@ -82,6 +89,7 @@ class SourceEvidenceTests(unittest.TestCase):
         pin = digest((self.legal / SUPPLEMENT).read_bytes())
         (project / "versions.env").write_text(
             f"BUILDROOT_VERSION=2025.02.18\nBUILDROOT_ARCHIVE_SHA256={pin}\n"
+            "LINUX_VERSION=6.18.55\n"
             f"CYCLONEDX_SPDX_SCHEMA_SHA256={digest(SPDX_SCHEMA)}\n",
         )
         git(project, "add", "external.mk", "versions.env")
@@ -282,12 +290,34 @@ class SourceEvidenceTests(unittest.TestCase):
         self.assertEqual(full.returncode, 0, full.stderr)
         self.assertEqual(
             full.stdout,
-            "format=phantowd-rc0-research-release-v1\n"
+            "format=phantowd-rc0-research-release-v2\n"
             f"image_comparison_sha256={digest(receipt.read_bytes())}\n"
+            "buildroot_version=2025.02.18\nkernel_version=6.18.55\n"
             + receipt.read_text() + "source_sha256sums=\n"
             + (self.bundle / "SHA256SUMS").read_text(),
         )
         self.assertIn("PHANTOWD_RC0_SOURCE_BUNDLE_VERIFIED", full.stderr)
+        kernel = self.comparison / "linux.config"
+        other_kernel = lane_two / "rc0-armv5" / kernel.name
+        image_sums = self.comparison / "SHA256SUMS"
+        other_sums = lane_two / "rc0-armv5" / image_sums.name
+        original_config, original_sums, original_receipt = (
+            kernel.read_bytes(), image_sums.read_bytes(), receipt.read_bytes()
+        )
+        kernel.write_bytes(original_config.replace(b"6.18.55", b"6.18.56"))
+        other_kernel.write_bytes(kernel.read_bytes())
+        self.write_image_checksums()
+        other_sums.write_bytes(image_sums.read_bytes())
+        receipt.write_bytes(receipt_command(str(self.build_archive), str(lane_two), *run))
+        mismatched_config = self.verify(checkout, *flags, "--release-receipt")
+        self.assertEqual(mismatched_config.returncode, 1, mismatched_config.stderr)
+        self.assertEqual(mismatched_config.stdout, "")
+        self.assertIn("resolved kernel version differs", mismatched_config.stderr)
+        for path in (kernel, other_kernel):
+            path.write_bytes(original_config)
+        for path in (image_sums, other_sums):
+            path.write_bytes(original_sums)
+        receipt.write_bytes(original_receipt)
         missing_receipt = self.verify(checkout, "--release-receipt")
         self.assertEqual(missing_receipt.returncode, 2, missing_receipt.stderr)
         self.assertEqual(missing_receipt.stdout, "")

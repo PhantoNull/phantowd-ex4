@@ -98,9 +98,12 @@ type Report struct {
 	Findings               []string             `json:"findings"`
 	Limitations            []string             `json:"limitations"`
 
-	ArtifactChecksumsStatus         string `json:"artifact_checksums_status,omitempty"`
-	ExpectedArtifactChecksumsSHA256 string `json:"expected_artifact_checksums_sha256,omitempty"`
-	ExpectedRC0ComparisonSHA256     string `json:"expected_rc0_comparison_sha256,omitempty"`
+	ArtifactChecksumsStatus         string             `json:"artifact_checksums_status,omitempty"`
+	ExpectedArtifactChecksumsSHA256 string             `json:"expected_artifact_checksums_sha256,omitempty"`
+	ExpectedRC0ComparisonSHA256     string             `json:"expected_rc0_comparison_sha256,omitempty"`
+	ComponentVersions               *ComponentVersions `json:"component_versions,omitempty"`
+	ExpectedComponentVersions       *ComponentVersions `json:"expected_component_versions,omitempty"`
+	ComponentVersionsStatus         string             `json:"component_versions_status,omitempty"`
 }
 
 // UpdatePolicy reports only whether a fully verified release is newer than a
@@ -412,6 +415,7 @@ func InspectUpgrade(manifestReader, signatureReader io.Reader, publicKey ed25519
 type InspectionPrerequisites struct {
 	ExpectedSourceCommit      string
 	ExpectedArtifactChecksums *ArtifactChecksums
+	ExpectedComponentVersions *ComponentVersions
 	InstallerVersion          string
 	UpgradeFrom               string
 }
@@ -456,6 +460,10 @@ func inspectMetadataWithPrerequisites(manifestReader, signatureReader io.Reader,
 	if verified == nil {
 		return nil, report, nil
 	}
+	verified, report = verified.RequireComponentVersions(prerequisites.ExpectedComponentVersions)
+	if verified == nil {
+		return nil, report, nil
+	}
 	if installerVersion != "" {
 		assessment := verified.AssessInstallerVersion(installerVersion)
 		report.InstallerPolicy = &assessment
@@ -472,6 +480,30 @@ func inspectMetadataWithPrerequisites(manifestReader, signatureReader io.Reader,
 	}
 	verified.report = report
 	return verified, report, nil
+}
+
+// RequireComponentVersions checks the authenticated build declarations before
+// callers open, stage or download payloads.
+func (v *VerifiedManifest) RequireComponentVersions(expected *ComponentVersions) (*VerifiedManifest, Report) {
+	if v == nil {
+		return nil, Report{}
+	}
+	report := v.report
+	if expected == nil {
+		return v, report
+	}
+	actual := ComponentVersions{Buildroot: v.manifest.BuildrootVersion, Kernel: v.manifest.KernelVersion}
+	want := *expected
+	report.ComponentVersions, report.ExpectedComponentVersions = &actual, &want
+	if actual != want {
+		report.ComponentVersionsStatus = "mismatch"
+		report.Findings = append(report.Findings, "signed component versions differ from the expected build versions")
+		return nil, report
+	}
+	report.ComponentVersionsStatus = "matched"
+	bound := *v
+	bound.report = report
+	return &bound, report
 }
 
 // AssessUpgradeVersion adds an optional anti-rollback comparison to a report.

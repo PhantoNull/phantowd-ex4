@@ -25,7 +25,7 @@ boundary, not a qualified controller driver or permission to transmit commands.
 ## Commands
 
 ```text
-phantowd-lab build-release-manifest --artifacts DIR --public-key FILE --release-version VERSION --channel stable|beta|nightly --model ID --revision ID [--source-commit SHA] [--rc0-comparison-receipt FILE | --expected-artifact-checksums FILE] --buildroot-version VERSION --kernel-version VERSION --minimum-installer VERSION --artifact NAME:ROLE [--revision ID ...] [--artifact NAME:ROLE ...]
+phantowd-lab build-release-manifest --artifacts DIR --public-key FILE --release-version VERSION --channel stable|beta|nightly --model ID --revision ID [--source-commit SHA] [--rc0-comparison-receipt FILE | --expected-artifact-checksums FILE] [--buildroot-version VERSION] [--kernel-version VERSION] --minimum-installer VERSION --artifact NAME:ROLE [--revision ID ...] [--artifact NAME:ROLE ...]
 phantowd-lab inspect-github-release --tag VERSION --public-key FILE --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]
 phantowd-lab inspect-release --manifest FILE --signature FILE --public-key FILE --artifacts DIR --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]
 phantowd-lab plan-install --manifest FILE --signature FILE --public-key FILE --artifacts DIR --model ID --revision ID --channel stable|beta|nightly --installer-version VERSION [--current-version VERSION] [--verify-staging] [--fallback-bundle DIR --expected-fallback-manifest SHA256 [--fallback-public-key FILE --expected-fallback-key-id SHA256_ID]]
@@ -94,10 +94,12 @@ the verified build or reproduce it independently.
 The builder takes the source commit from the receipt, checks any explicit
 `--source-commit` for agreement, and requires the exact roster and measured
 hashes. The combined receipt adds the source archive and pinned SPDX schema
-to the ten compared image files. An incomplete receipt, a different declared
-payload roster or a changed digest prevents manifest output. Version and
-role labels still come from the caller. The resulting manifest is unsigned
-research metadata.
+to the ten compared image files. The current combined receipt also supplies
+Buildroot and kernel versions. Omit those two flags or pass the exact versions
+in the receipt. With older receipts or separate checksum expectations, supply
+both versions explicitly. An incomplete receipt, a different declared payload
+roster or a changed digest prevents manifest output. Release version and role
+labels come from the caller. The resulting manifest is unsigned research metadata.
 [Combined research assets](../../support/REPRODUCIBILITY.md#match-signed-metadata-to-the-retained-build)
 
 `--expected-artifact-checksums` checks the same exact names and measured
@@ -231,6 +233,8 @@ receipt supplies the source commit and exact checksum roster. Use it alone or
 supply the source and checksum expectations as separate flags. A signed commit or roster mismatch
 precedes payload access. Reports include `expected_rc0_comparison_sha256` for
 the complete receipt alongside the individual match results.
+When the receipt carries component versions, the report also records their
+match or mismatch and compares them before payload access.
 [Recheck a retained RC0 build](../../support/REPRODUCIBILITY.md#recheck-a-retained-rc0-build)
 
 Add `--require-upgrade` to require a strictly newer signed release **before**

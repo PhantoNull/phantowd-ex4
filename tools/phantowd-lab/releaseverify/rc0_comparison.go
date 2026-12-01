@@ -16,7 +16,14 @@ import (
 type RC0ComparisonReceipt struct {
 	commit    string
 	checksums *ArtifactChecksums
+	versions  *ComponentVersions
 	sha256    string
+}
+
+// ComponentVersions are the Buildroot and kernel releases in the build evidence.
+type ComponentVersions struct {
+	Buildroot string `json:"buildroot"`
+	Kernel    string `json:"kernel"`
 }
 
 func rc0ResearchTarget(modelID, revision, channel string) bool {
@@ -25,13 +32,18 @@ func rc0ResearchTarget(modelID, revision, channel string) bool {
 
 var errRC0ResearchTarget = errors.New("RC0 comparison applies to the nightly QEMU research target")
 
-// InspectionPrerequisites supplies both expected build inputs from one
+// InspectionPrerequisites supplies the expected build inputs from one
 // retained comparison. Callers must establish trust in the receipt separately.
 func (r *RC0ComparisonReceipt) InspectionPrerequisites(modelID, revision, channel string) (InspectionPrerequisites, error) {
 	if r == nil || r.checksums == nil || !rc0ResearchTarget(modelID, revision, channel) {
 		return InspectionPrerequisites{}, errRC0ResearchTarget
 	}
-	return InspectionPrerequisites{ExpectedSourceCommit: r.commit, ExpectedArtifactChecksums: r.checksums}, nil
+	prerequisites := InspectionPrerequisites{ExpectedSourceCommit: r.commit, ExpectedArtifactChecksums: r.checksums}
+	if r.versions != nil {
+		versions := *r.versions
+		prerequisites.ExpectedComponentVersions = &versions
+	}
+	return prerequisites, nil
 }
 
 // SHA256 returns the digest of the complete retained receipt bytes.
@@ -48,12 +60,27 @@ func ReadRC0ComparisonReceipt(reader io.Reader) (*RC0ComparisonReceipt, error) {
 	}
 	imageReceipt := string(data)
 	var sourceRows string
-	if combined, ok := strings.CutPrefix(imageReceipt, "format=phantowd-rc0-research-release-v1\n"); ok {
-		pinLine, embedded, hasHeader := strings.Cut(combined, "\n")
+	var versions *ComponentVersions
+	format, combined, _ := strings.Cut(imageReceipt, "\n")
+	switch format {
+	case "format=phantowd-rc0-research-release-v1", "format=phantowd-rc0-research-release-v2":
+		pinLine, embedded, _ := strings.Cut(combined, "\n")
 		pin, hasPin := strings.CutPrefix(pinLine, "image_comparison_sha256=")
+		if format == "format=phantowd-rc0-research-release-v2" {
+			header := strings.SplitN(embedded, "\n", 3)
+			if len(header) != 3 {
+				return nil, errors.New("invalid RC0 research component versions")
+			}
+			buildroot, hasBuildroot := strings.CutPrefix(header[0], "buildroot_version=")
+			kernel, hasKernel := strings.CutPrefix(header[1], "kernel_version=")
+			if !hasBuildroot || !hasKernel || !rc0ComponentVersion(buildroot) || !rc0ComponentVersion(kernel) {
+				return nil, errors.New("invalid RC0 research component versions")
+			}
+			versions, embedded = &ComponentVersions{Buildroot: buildroot, Kernel: kernel}, header[2]
+		}
 		imageBody, source, hasSource := strings.Cut(embedded, "\nsource_sha256sums=\n")
 		imageReceipt, sourceRows = imageBody+"\n", source
-		if !hasHeader || !hasPin || !hasSource || digest([]byte(imageReceipt)) != pin {
+		if !hasPin || !hasSource || digest([]byte(imageReceipt)) != pin {
 			return nil, errors.New("invalid embedded RC0 image comparison digest")
 		}
 		if !rc0ChecksumOrder(sourceRows, "rc0-source.tar.gz", "spdx.schema.json") {
@@ -87,7 +114,11 @@ func ReadRC0ComparisonReceipt(reader io.Reader) (*RC0ComparisonReceipt, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &RC0ComparisonReceipt{commit: commit, checksums: checksums, sha256: digest(data)}, nil
+	return &RC0ComparisonReceipt{commit: commit, checksums: checksums, versions: versions, sha256: digest(data)}, nil
+}
+
+func rc0ComponentVersion(version string) bool {
+	return !strings.HasPrefix(version, "v") && componentVersionPattern.MatchString(version)
 }
 
 func rc0ChecksumOrder(data string, names ...string) bool {

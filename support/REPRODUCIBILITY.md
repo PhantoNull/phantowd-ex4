@@ -247,11 +247,13 @@ the 12 explicitly listed files in a private directory. With the opt-in source
 export, the comparison job retains `phantowd-rc0-research-release-ATTEMPT`
 for 30 days. Its `rc0-research-release.txt` embeds the full image comparison
 with its digest and adds the verified source archive and pinned SPDX schema
-checksums. Supply that single file to
+checksums. It records the Buildroot and kernel versions after matching the
+compared configurations with the Git checkout's source locks. Supply that single file to
 `build-release-manifest --rc0-comparison-receipt FILE` and to inspection after
-signing. The builder derives the commit from the receipt and checks all 12
-measured hashes before emitting unsigned metadata. Use the same RC0 research
-model, revision and channel shown below.
+signing. The builder derives the commit and those two versions from the
+receipt and checks all 12 measured hashes before emitting unsigned metadata.
+Inspection checks the signed versions before opening, staging or downloading
+payloads. Use the same RC0 research model, revision and channel shown below.
 
 `rc0-source-evidence.py --verify-bundle --release-receipt` can regenerate
 the receipt from the original source bundle, verified lane and comparison.

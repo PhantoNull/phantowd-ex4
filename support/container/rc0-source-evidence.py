@@ -264,7 +264,29 @@ def pinned_spdx_schema(path, values):
     return data, expected
 
 
-def verify_bundle(source, build, checkout, comparison_hash=None, require_schema=False, diagnostics=sys.stdout):
+def checked_build_versions(comparison, values):
+    syntax = r"[0-9]+\.[0-9]+\.[0-9]+"
+    buildroot = checkout_version(values, "BUILDROOT_VERSION", syntax)
+    kernel = checkout_version(values, "LINUX_VERSION", syntax)
+    limit = 1024 * 1024
+    with regular(comparison / "buildroot.config").open("rb") as file:
+        config = file.read(limit + 1)
+    with regular(comparison / "linux.config").open("rb") as file:
+        kernel_header = file.read(512).split(b"\n", 3)
+    if len(config) > limit:
+        raise ValueError("the resolved Buildroot configuration exceeds the version check limit")
+    lines = config.split(b"\n")
+    if lines[2:3] != [f"# Buildroot {buildroot} Configuration".encode("ascii")]:
+        raise ValueError("the resolved Buildroot version differs from the trusted Git checkout")
+    option = b"BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="
+    if ([line for line in lines if line.startswith(option)] != [option + f'"{kernel}"'.encode("ascii")]
+            or kernel_header[2:3] != [f"# Linux/arm {kernel} Kernel Configuration".encode("ascii")]):
+        raise ValueError("the resolved kernel version differs from the trusted Git checkout")
+    return buildroot, kernel
+
+
+def verify_bundle(source, build, checkout, comparison_hash=None, require_schema=False,
+                  require_build_versions=False, diagnostics=sys.stdout):
     if source.is_symlink() or not source.is_dir():
         raise ValueError("expected a real source artifact directory")
     names = {path.name for path in source.iterdir()}
@@ -298,6 +320,7 @@ def verify_bundle(source, build, checkout, comparison_hash=None, require_schema=
     comparison = build / "rc0-armv5"
     if comparison.is_symlink() or not comparison.is_dir():
         raise ValueError("expected a real RC0 image data directory")
+    versions = checked_build_versions(comparison, values) if require_build_versions else None
     receipt = regular(comparison / RECEIPT).read_bytes()
     legal = parse_comparison_inventory(receipt)
     supplemental = f"{SUPPLEMENT}/buildroot-{version}.tar.xz"
@@ -335,7 +358,7 @@ def verify_bundle(source, build, checkout, comparison_hash=None, require_schema=
     print(f"PHANTOWD_RC0_SOURCE_BUNDLE_VERIFIED commit={commit} tree={tree} "
           f"archive_sha256={bundle_hash} legal_files={len(legal)} flashable=no installable=no"
           f"{receipt_identity}{schema_identity}", file=diagnostics)
-    return checksum.encode("ascii")
+    return checksum.encode("ascii"), versions
 
 
 def verify_retained_source(arguments):
@@ -383,14 +406,17 @@ def verify_retained_source(arguments):
                 raise ValueError("the image archive does not match the full comparison receipt")
             if sha256(regular(receipt)) != comparison_hash:
                 raise ValueError("comparison receipt changed during verification")
-        source_checksums = verify_bundle(
+        source_checksums, versions = verify_bundle(
             args.source_artifact, args.build_archive, args.project_git, comparison_hash,
-            args.require_spdx_schema or release_output,
-            sys.stderr if release_output else sys.stdout,
+            require_schema=args.require_spdx_schema or release_output,
+            require_build_versions=args.release_receipt,
+            diagnostics=sys.stderr if release_output else sys.stdout,
         )
         if args.release_receipt:
-            header = ("format=phantowd-rc0-research-release-v1\n"
-                      f"image_comparison_sha256={comparison_hash}\n").encode("ascii")
+            buildroot, kernel = versions
+            header = ("format=phantowd-rc0-research-release-v2\n"
+                      f"image_comparison_sha256={comparison_hash}\n"
+                      f"buildroot_version={buildroot}\nkernel_version={kernel}\n").encode("ascii")
             sys.stdout.buffer.write(header + comparison_bytes + b"source_sha256sums=\n"
                                     + source_checksums)
         elif args.release_checksums:

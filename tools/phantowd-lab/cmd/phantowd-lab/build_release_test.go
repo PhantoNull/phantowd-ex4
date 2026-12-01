@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -324,6 +325,48 @@ func TestBuildReleaseManifestWithRC0Comparison(t *testing.T) {
 	report = readInspection(2, inspection...)
 	if !report.SignatureValid || !report.ArtifactsChecked || report.Valid {
 		t.Fatal("changed source companion passed payload verification", report)
+	}
+
+	if err := os.WriteFile(filepath.Join(root, "spdx.schema.json"), []byte("fixture-spdx.schema.json"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	versioned := strings.Replace(combined, "release-v1", "release-v2", 1)
+	versioned = strings.Replace(versioned, "\n"+header,
+		"\nbuildroot_version=2025.02.18\nkernel_version=6.18.55\n"+header, 1)
+	putReceipt(versioned)
+	start := slices.Index(withSource, "--buildroot-version")
+	versionlessArgs := slices.Delete(slices.Clone(withSource), start, start+4)
+	output.Reset()
+	if code, err := run(versionlessArgs, &output); code != 0 || err != nil || !bytes.Equal(output.Bytes(), signed) {
+		t.Fatal("builder did not derive both versions from the verified receipt", code, err)
+	}
+	refused(append(slices.Clone(versionlessArgs), "--buildroot-version", "2025.02.19"), "declared component versions differ")
+	refused(append(slices.Clone(versionlessArgs), "--kernel-version", "6.18.56"), "declared component versions differ")
+	report = readInspection(0, inspection...)
+	if !report.Valid || report.ComponentVersionsStatus != "matched" ||
+		report.ExpectedComponentVersions == nil || report.ExpectedComponentVersions.Kernel != "6.18.55" {
+		t.Fatal("signed component declarations did not match the retained versions", report)
+	}
+	for _, invalid := range []struct{ edit, replacement string }{
+		{"buildroot_version=2025.02.18\n", ""},
+		{"kernel_version=6.18.55", "kernel_version=v6.18.55"},
+		{"kernel_version=6.18.55", "buildroot_version=6.18.55"},
+	} {
+		putReceipt(strings.Replace(versioned, invalid.edit, invalid.replacement, 1))
+		refused(versionlessArgs, "invalid RC0 research component versions")
+	}
+	putReceipt(versioned)
+	wrongKernel := bytes.Replace(signed, []byte("6.18.55"), []byte("6.18.56"), 1)
+	if err := os.WriteFile(manifestPath, wrongKernel, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(signaturePath, ed25519.Sign(private, wrongKernel), 0600); err != nil {
+		t.Fatal(err)
+	}
+	report = readInspection(2, absent...)
+	if !report.SignatureValid || report.ArtifactsChecked || report.ComponentVersionsStatus != "mismatch" ||
+		report.ComponentVersions == nil || report.ComponentVersions.Kernel != "6.18.56" {
+		t.Fatal("signed kernel version mismatch reached payload access", report)
 	}
 
 	putReceipt(record)
