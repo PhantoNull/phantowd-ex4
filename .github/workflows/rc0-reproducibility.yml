@@ -22,6 +22,10 @@ on:
       - 'support/container/test_rc0_license_coverage.py'
       - 'support/tests/test-rc0-source-evidence.py'
       - 'support/tests/test-buildroot-samba-maintenance.sh'
+      - 'support/tests/test-revisionstore-media-qemu.sh'
+      - 'support/tests/revisionstore-media-init.sh'
+      - 'support/tests/verify-revisionstore-media-log.awk'
+      - 'support/tests/test-revisionstore-media-log.sh'
       - 'support/container/build-qemu-iscsi-client.sh'
       - 'support/container/qemu_kernel_inputs.py'
       - 'support/container/qemu_lio_inputs.py'
@@ -44,6 +48,10 @@ on:
       - 'src/phantowd-api/registered_samba_linux.go'
       - 'src/phantowd-api/registered_nfs_linux.go'
       - 'src/phantowd-api/internal/nfsowner/**'
+      - 'src/phantowd-api/internal/updatetrial/**'
+      - 'src/phantowd-api/internal/bootidentity/**'
+      - 'src/phantowd-api/internal/revisionstore/**'
+      - 'src/phantowd-api/internal/configjson/**'
       - 'src/phantowd-api/storage_registered_admission_linux.go'
       - 'src/phantowd-api/rc0_*boot_linux.go'
       - 'src/phantowd-api/rc0_init_linux.go'
@@ -91,6 +99,10 @@ on:
       - 'support/container/**'
       - 'support/tests/test-firmware-source-fetch.py'
       - 'support/tests/test-buildroot-samba-maintenance.sh'
+      - 'support/tests/test-revisionstore-media-qemu.sh'
+      - 'support/tests/revisionstore-media-init.sh'
+      - 'support/tests/verify-revisionstore-media-log.awk'
+      - 'support/tests/test-revisionstore-media-log.sh'
       - 'support/fixtures/patches/linux-lio-idle-disable.patch'
       - 'support/fixtures/qemu-rc0-lio-dormant.sh'
       - 'support/fixtures/iscsi-loopback-client.c'
@@ -143,6 +155,7 @@ jobs:
           python3 -B support/container/test_augment_cyclonedx.py
           python3 -B support/container/test_rc0_license_coverage.py
           python3 -B support/tests/test-rc0-source-evidence.py
+          bash support/tests/test-revisionstore-media-log.sh "$PWD"
 
       - name: Prepare hosted runner disk budget
         timeout-minutes: 3
@@ -167,6 +180,8 @@ jobs:
             "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$RC0_LANE" > "$reports/source.txt"
           docker volume create "$BUILD_VOLUME"
           timeout --signal=TERM --kill-after=10 7800 docker run --rm --name "$BUILD_VOLUME" "$@" \
+            --tmpfs /phantowd-rc0-trial-tmp:rw,exec,nosuid,nodev,size=768m,mode=1777 \
+            --env PHANTOWD_RC0_UPDATE_TRIAL_TMPFS=/phantowd-rc0-trial-tmp \
             --mount type=bind,source="$PWD",target=/external,readonly \
             --mount type=bind,source="$reports",target=/external/artifacts \
             --mount type=volume,source="$BUILD_VOLUME",target=/workspace \
@@ -206,6 +221,7 @@ jobs:
           path: |
             ${{ runner.temp }}/phantowd-rc0/source.txt
             ${{ runner.temp }}/phantowd-rc0/rc0-compiled-images.sha256
+            ${{ runner.temp }}/phantowd-rc0/rc0-update-trial.log
             ${{ runner.temp }}/phantowd-rc0/rc0-profile-serial.log
             ${{ runner.temp }}/phantowd-rc0/rc0-samba-child.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.seed.log

@@ -9,6 +9,11 @@ set -eu
 reports=${1:-}
 source_commit=${PHANTOWD_RC0_SOURCE_COMMIT:-}
 source_tree=${PHANTOWD_RC0_SOURCE_TREE:-}
+trial_tmpfs=${PHANTOWD_RC0_UPDATE_TRIAL_TMPFS:-}
+if [ -n "$trial_tmpfs" ] && { [ -z "$reports" ] || [ ! -d "$trial_tmpfs" ]; }; then
+    echo 'RC0 update trial requires a report directory and fixture tmpfs' >&2
+    exit 2
+fi
 if [ -n "$source_commit$source_tree" ] &&
     { [ -z "$reports" ] || [ -z "$source_commit" ] || [ -z "$source_tree" ]; }; then
     echo 'Source export requires reports and both source identifiers' >&2
@@ -181,4 +186,14 @@ if [ -n "$reports" ]; then
             exit 1
         fi
     )
+    if [ -n "$trial_tmpfs" ]; then
+        trial_log="$reports/rc0-update-trial.log"
+        if ! TMPDIR="$trial_tmpfs" bash "$external/support/tests/test-revisionstore-media-qemu.sh" \
+            "$comparison" "$output" "$external" trial > "$trial_log" 2>&1; then
+            echo 'RC0 update-trial QEMU fixture failed' >&2
+            tail -n 80 "$trial_log" >&2
+            exit 1
+        fi
+        tail -n 1 "$trial_log"
+    fi
 fi

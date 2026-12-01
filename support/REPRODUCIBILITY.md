@@ -169,6 +169,20 @@ the recorded inputs. The clean-build check separately reads each lane's
 actual Buildroot application records. Whole-profile patch application evidence
 with that check requires a complete new build.
 
+## Check the RC0 update-trial evidence
+
+Each hosted RC0 lane runs the update-trial fixture after creating its image
+checksum file. It uses that lane's kernel, DTB and root filesystem and copies
+the root into its own tmpfs before adding the test binary. The original image
+is checked before and after the fixture. The test reopens the journal on
+synthetic ext4, resets the first QEMU guest with the journal disk mounted,
+and confirms the simulated fallback using fresh evidence from a distinct
+kernel boot. The normal lane log archive includes `rc0-update-trial.log` and
+`source.txt` for the same workflow attempt. A lane can upload its small
+pre-boot hash evidence after failure. The successful full comparison requires
+the update-trial fixture to pass in both lanes.
+[Trial test scope](../src/phantowd-api/internal/updatetrial/README.md#reproduce-the-tests)
+
 ## Keep the mixed-load measurements
 
 The RC0 workflow keeps one small `phantowd-rc0-mixed-resources` JSON artifact
