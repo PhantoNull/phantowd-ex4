@@ -163,6 +163,33 @@ test timeouts and host build memory are likewise not physical release budgets.
 M11 must supply measured EX4 resource limits before product qualification;
 this record invents no capacity, performance or wear targets.
 
+### Read-only root filesystem candidates
+
+The same verified `d386c2c` lane-two ext2 image supplied a read-only file tree
+for three SquashFS 4.0 builds using `mksquashfs` 4.6.1. All used 128 KiB data
+blocks, the same recorded filesystem creation time and the original file
+modification times. Each was packed twice from that tree and matched its
+second file byte for byte.
+
+| Compression | Stored image bytes including padding | SHA-256 |
+| --- | ---: | --- |
+| gzip | 25,116,672 | `9f7fb07b42a8421a49d35d0b6c9771cbf4ecdfce7b87cba15de5519685677c23` |
+| xz | 19,038,208 | `ecff0215e0578bfc47011435a380a5024867786fc65f3f3f87c40b00aea8a552` |
+| zstd | 22,388,736 | `711b5ffcd273c1806cdda610816c0065dbea6a572d9f750215d5c84ed9d66d78` |
+
+Read-only comparison against the source checked 1,138 paths, regular file
+hashes, symlink destinations, modes and modification times. The source and
+candidate mounts exposed no extended attributes. The two non-root directory
+owners were read from the original ext2 inodes, passed explicitly to the
+packer and confirmed in each SquashFS inode listing. The original build
+checksums still match after the experiment.
+
+The archived RC0 kernel has SquashFS disabled. Boot testing requires a kernel
+with the chosen decoder built in and an isolated writable state disk.
+Compare startup, working memory, transfer load and verified restart before
+selecting a compressor. Physical admission still depends on the boot path,
+container overhead, usable storage and separately qualified state and recovery.
+
 ## Boot and trust contract to qualify
 
 Stock XOR/CRC detects some corruption; it does not authenticate an update.

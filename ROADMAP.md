@@ -4021,8 +4021,11 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   QEMU timing or advertise unmeasured savings over WD.
   The [root filesystem size experiment](board/wd/ex4/INSTALLATION-DESIGN.md#rc0-root-filesystem-size-experiment)
   saves 16 MiB on an offline ext2 copy of the exact RC0 image and retains the
-  QEMU boot, Samba reboot and concurrent SMB/NFS/iSCSI results. Physical
-  capacity and the production filesystem remain open.
+  QEMU boot, Samba reboot and concurrent SMB/NFS/iSCSI results.
+  The [read-only root filesystem experiment](board/wd/ex4/INSTALLATION-DESIGN.md#read-only-root-filesystem-candidates)
+  measures three repeatable SquashFS variants on the verified RC0 file tree.
+  Boot and resource measurements with each decoder, physical capacity and
+  the production filesystem remain open.
 - **M11.2 — Mixed-load campaign.** Declare client count, protocols, dataset, duration,
   disk/network setup and pass criteria. Measure sustained SMB/NFS/iSCSI I/O with
   management/health activity, thermal safety, error handling and post-run data
