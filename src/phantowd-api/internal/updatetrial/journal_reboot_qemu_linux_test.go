@@ -7,8 +7,10 @@ package updatetrial
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -203,6 +205,59 @@ func TestTrialAfterGuestResetRetainsOriginalBoot(t *testing.T) {
 		report.RunningBoot != "same-boot" || report.ReviewRequired || report.Revision != fallback.Revision() {
 		t.Fatalf("durable review missed the confirmed fallback boot: %+v, %v", report, err)
 	}
+	verifyRunningFallbackCLI(t, directory, fallback)
+}
+
+func verifyRunningFallbackCLI(t *testing.T, directory *os.File, record Record) {
+	t.Helper()
+	line, err := os.ReadFile("/proc/cmdline")
+	if err != nil {
+		t.Fatal("cannot read fixture arguments", err)
+	}
+	if !strings.Contains(" "+strings.TrimSpace(string(line))+" ", " phantowd_update_trial_review_cli=1 ") {
+		return
+	}
+	path := bootTrialDirectory + "/" + currentName
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadata := reviewStat(t, path)
+	candidate, fallback := record.data.CandidateSHA256, record.data.FallbackSHA256
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	for _, check := range []struct {
+		candidate, fallback, binding string
+		reviewRequired               bool
+	}{
+		{candidate, fallback, "matched", false},
+		{fallback, candidate, "mismatched", true},
+	} {
+		cmd := exec.CommandContext(ctx, "/usr/sbin/phantowd-revisionstore-media-api",
+			"--review-update-trial", "--compare-current-boot",
+			"--expected-trial-candidate", check.candidate, "--expected-trial-fallback", check.fallback)
+		cmd.ExtraFiles = []*os.File{directory}
+		output, err := cmd.Output()
+		if err != nil {
+			t.Fatal("ordinary update-trial review command failed", err)
+		}
+		var report ReviewReport
+		if err := json.Unmarshal(output, &report); err != nil || report.State != "current-record" ||
+			report.Phase != FallbackConfirmed || report.Reason != BootMismatch || report.Revision != record.Revision() ||
+			report.RunningBoot != "same-boot" || report.ExpectedImageBinding != check.binding || report.ReviewRequired != check.reviewRequired {
+			t.Fatalf("ordinary update-trial review lost the fallback evidence: %+v, %v", report, err)
+		}
+		for _, value := range []string{candidate, fallback, record.data.BootID, record.data.FallbackBootID} {
+			if strings.Contains(string(output), value) {
+				t.Fatal("ordinary update-trial review exposed a retained identity")
+			}
+		}
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || string(after) != string(before) || reviewStat(t, path) != metadata {
+		t.Fatal("ordinary update-trial review changed the retained journal", err)
+	}
+	t.Log("Ordinary RC0 review matched the fallback image binding, refused swapped roles and preserved the retained journal.")
 }
 
 func openBootTrial(t *testing.T) (*os.File, *Journal) {

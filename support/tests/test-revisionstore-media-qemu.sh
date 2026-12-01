@@ -7,6 +7,7 @@ output=${2:?existing output required}
 source=${3:?repository required}
 profile=${4:-policy}
 fallback=${5:-}
+review_api=${PHANTOWD_UPDATE_TRIAL_REVIEW_API:-}
 [ "$#" -le 5 ] || exit 1
 if [ "$#" -eq 5 ] && { [ "$profile" != trial ] || [ -z "$fallback" ]; }; then
     echo 'A separate fallback archive requires the trial profile' >&2
@@ -17,6 +18,16 @@ case "$profile" in
     trial) package=updatetrial; marker=phantowd_update_trial_media; image_size=176M ;;
     *) exit 1 ;;
 esac
+review_mode=
+if [ -n "$review_api" ]; then
+    case "$review_api" in /*) ;; *) exit 1 ;; esac
+    case "$review_api" in *[!a-zA-Z0-9_./:-]*) exit 1 ;; esac
+    if [ "$profile" != trial ] || [ ! -f "$review_api" ] || [ -L "$review_api" ] || [ ! -s "$review_api" ]; then
+        echo 'The update-trial review binary requires trial mode and a regular file' >&2
+        exit 1
+    fi
+    review_mode=phantowd_update_trial_review_cli=1
+fi
 tmpdir=${TMPDIR:-/tmp}
 case "$base:$output:$source:$tmpdir" in *[!a-zA-Z0-9_./:-]*) exit 1 ;; esac
 case "$base:$output:$source:$tmpdir" in /*:/*:/*:/*) ;; *) exit 1 ;; esac
@@ -93,6 +104,9 @@ prepare_fixture_root() {
     "$output/host/sbin/resize2fs" -f "$root" >/dev/null 2>&1
     insert_fixture_file "$scratch/tests" /usr/sbin/phantowd-revisionstore-media-tests "$root"
     insert_fixture_file "$source/support/tests/revisionstore-media-init.sh" /usr/sbin/phantowd-revisionstore-media-init "$root"
+    if [ -n "$review_api" ]; then
+        insert_fixture_file "$review_api" /usr/sbin/phantowd-revisionstore-media-api "$root"
+    fi
     if [ -n "$image_binding" ]; then
         printf '%s\n' "$digest" > "$scratch/source-boot-set-sha256"
         insert_fixture_file "$scratch/source-boot-set-sha256" /usr/sbin/phantowd-revisionstore-media-boot-set-sha256 "$root"
@@ -116,7 +130,7 @@ run_guest() {
     exec "$@" qemu-system-arm -M versatilepb -cpu arm926 -m 256M \
         -object rng-random,id=media-rng,filename=/dev/urandom -device virtio-rng-pci,rng=media-rng \
         -kernel "$archive/zImage" -dtb "$archive/versatile-pb.dtb" \
-        -append "console=ttyAMA0 root=/dev/sda rootwait ro panic=-1 $marker=1 $phase $image_binding init=/usr/sbin/phantowd-revisionstore-media-init" \
+        -append "console=ttyAMA0 root=/dev/sda rootwait ro panic=-1 $marker=1 $phase $image_binding $review_mode init=/usr/sbin/phantowd-revisionstore-media-init" \
         -drive "file=$root,format=raw,if=scsi,snapshot=on" \
         -drive "$media" -display none -serial stdio -monitor none -nic none -no-reboot
 }

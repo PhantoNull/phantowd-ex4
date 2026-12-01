@@ -188,7 +188,8 @@ if [ -n "$reports" ]; then
     )
     if [ -n "$trial_tmpfs" ]; then
         trial_log="$reports/rc0-update-trial.log"
-        if ! TMPDIR="$trial_tmpfs" bash "$external/support/tests/test-revisionstore-media-qemu.sh" \
+        if ! TMPDIR="$trial_tmpfs" PHANTOWD_UPDATE_TRIAL_REVIEW_API="$output/target/usr/bin/phantowd-api" \
+            bash "$external/support/tests/test-revisionstore-media-qemu.sh" \
             "$comparison" "$output" "$external" trial > "$trial_log" 2>&1; then
             echo 'RC0 update-trial QEMU fixture failed' >&2
             tail -n 80 "$trial_log" >&2

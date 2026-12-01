@@ -204,6 +204,16 @@ the changed binding before confirmation.
 [112 MiB candidate](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46675423255) ·
 [128 MiB fallback](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46661510267)
 
+The RC0 build also passes the packaged `phantowd-api` to the guest fixture.
+After the second boot confirms the fallback, the ordinary command reviews
+the retained journal through its inherited directory descriptor. It reports
+the expected pair as matched and swapped roles as requiring review. The
+fixture checks the journal bytes and metadata and confirms that the JSON
+omits digests and boot IDs. For an archived rehearsal, set
+`PHANTOWD_UPDATE_TRIAL_REVIEW_API` to the absolute path of a verified ARMv5
+`phantowd-api` binary before running the trial command above. The runner
+inserts the binary into its private fixture copy.
+
 A product owner must independently qualify signed staging, boot identity,
 the state medium, and recovery of a retained intent. Physical boot selection,
 rollback and recovery from loss of power remain part of the dedicated EX4
