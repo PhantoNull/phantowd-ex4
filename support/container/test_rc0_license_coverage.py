@@ -20,6 +20,8 @@ COLUMNS = [
 VERSION = "2025.02.18"
 SPDX = ["MIT", "BSD-3-Clause", "GPL-2.0+"]
 SCOPED_LICENSE = "BSD-3-Clause (tool, adapter)"
+GO_REF = "pkg:golang/golang.org/x/sys@v0.48.0"
+ROOT = "PhantoWD EX4 RC0 ARMv5"
 
 
 class LicenseCoverageTests(unittest.TestCase):
@@ -57,19 +59,27 @@ class LicenseCoverageTests(unittest.TestCase):
             for reference, package in self.packages.items()
             if "version" in package
         ]
-        self.components.append(
-            {"bom-ref": "pkg:golang/golang.org/x/sys@v0.48.0",
-             "name": "golang.org/x/sys", "version": "v0.48.0"}
-        )
+        self.packages["tool"]["dependencies"] = ["skeleton", "virtual"]
+        self.packages["host-tool"]["provides"] = ["virtual"]
+        self.components.append({
+            "bom-ref": GO_REF, "name": "golang.org/x/sys", "version": "v0.48.0",
+        })
         self.components[0]["licenses"].append({"license": {"name": SCOPED_LICENSE}})
         self.components[2]["licenses"] = [{"license": {"id": "GPL-2.0+"}}]
+        self.dependencies = {
+            ROOT: ["tool", "host-tool"],
+            "tool": [GO_REF, "skeleton", "host-tool"],
+            "host-tool": [],
+            "skeleton": [],
+            GO_REF: [],
+        }
 
     @staticmethod
     def package(kind, name, version, licenses):
         return {
             "type": kind, "name": name, "version": version, "virtual": False,
             "licenses": licenses, "redistributable": True,
-            "package_dir": f"package/{name}",
+            "package_dir": f"package/{name}", "dependencies": [],
             "license_files": ["LICENSE"] if version else [],
             "downloads": [{"source": f"{name}-{version}.tar.xz"}]
             if version else [],
@@ -86,7 +96,15 @@ class LicenseCoverageTests(unittest.TestCase):
         (self.root / "buildroot-show-info.json").write_text(
             json.dumps(self.packages), encoding="utf-8"
         )
-        bom = {"bomFormat": "CycloneDX", "components": self.components}
+        bom = {
+            "bomFormat": "CycloneDX",
+            "metadata": {"component": {"bom-ref": ROOT}},
+            "components": self.components,
+            "dependencies": [
+                {"ref": ref, "dependsOn": edges}
+                for ref, edges in self.dependencies.items()
+            ],
+        }
         (self.root / "sbom.cdx.json").write_text(
             json.dumps(bom), encoding="utf-8"
         )
@@ -186,6 +204,31 @@ class LicenseCoverageTests(unittest.TestCase):
     def test_rejects_an_unversioned_external_package(self):
         self.packages["skeleton"]["package_dir"] = "/external/package/skeleton"
         self.assert_refused("unreviewed in-tree package skeleton")
+
+    def test_refuses_missing_or_spurious_package_edges(self):
+        edges = self.dependencies["tool"]
+        for missing in ("skeleton", "host-tool"):
+            with self.subTest(missing=missing):
+                self.dependencies["tool"] = [
+                    ref for ref in edges if ref != missing
+                ]
+                self.assert_refused(
+                    "Buildroot SBOM dependencies differ for tool"
+                )
+        self.dependencies["host-tool"] = ["skeleton"]
+        self.assert_refused("Buildroot SBOM dependencies differ for host-tool")
+
+    def test_refuses_invalid_dependency_records(self):
+        self.dependencies["host-tool"] = ["virtual"]
+        self.assert_refused("unknown SBOM dependency reference")
+        self.dependencies["host-tool"] = ["skeleton", "skeleton"]
+        self.assert_refused("invalid or duplicate dependency references")
+        del self.dependencies["host-tool"]
+        self.assert_refused("missing CycloneDX dependency records")
+
+    def test_refuses_incomplete_project_edges(self):
+        self.dependencies[ROOT].remove("host-tool")
+        self.assert_refused("Buildroot SBOM project dependencies differ")
 
 
 if __name__ == "__main__":

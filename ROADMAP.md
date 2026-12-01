@@ -4107,6 +4107,9 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   components that have no separate source download. It compares every
   declared license term with the exported SBOM and checks SPDX identifier
   or name classification against the pinned schema.
+  The RC0 check also compares the exported Buildroot dependency edges with
+  the package graph, including provider substitutions for virtual packages
+  and the project component's direct dependencies.
 - **M11.5 — Staged publication.** Contributor builds → qualified limited beta →
   stable release after issue triage and recovery drills. Drafting a GitHub Release
   or passing CI does not advance a gate. Installation documentation must match

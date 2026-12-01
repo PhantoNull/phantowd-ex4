@@ -69,7 +69,58 @@ def buildroot_components(bom):
                     f"invalid Buildroot SBOM role for {reference}"
                 )
             records[reference] = (types[0], component)
-    return records
+    return records, references
+
+
+def reference_set(values):
+    if (not isinstance(values, list)
+            or any(not isinstance(value, str) or not value for value in values)
+            or len(values) != len(set(values))):
+        raise ValueError("invalid or duplicate dependency references")
+    return set(values)
+
+
+def check_dependency_graph(bom, packages, build_refs, component_refs):
+    root = bom["metadata"]["component"]["bom-ref"]
+    if not isinstance(root, str) or not root or root in component_refs:
+        raise ValueError("invalid CycloneDX project reference")
+    expected_refs = component_refs | {root}
+    observed = {}
+    if not isinstance(bom["dependencies"], list):
+        raise ValueError("expected CycloneDX dependency records")
+    for record in bom["dependencies"]:
+        ref = record["ref"]
+        if ref not in expected_refs or ref in observed:
+            raise ValueError("unknown or duplicate SBOM dependency record")
+        observed[ref] = reference_set(record["dependsOn"])
+        if not observed[ref] <= component_refs:
+            raise ValueError(f"unknown SBOM dependency reference for {ref}")
+    if observed.keys() != expected_refs:
+        raise ValueError("missing CycloneDX dependency records")
+
+    providers = {}
+    for ref, package in packages.items():
+        for provided in reference_set(package.get("provides", [])):
+            providers.setdefault(provided, set()).add(ref)
+    declared = set()
+    for ref in sorted(build_refs):
+        direct = reference_set(packages[ref]["dependencies"])
+        declared.update(direct)
+        expected = set()
+        for dependency in direct:
+            if packages[dependency].get("virtual") is True:
+                # The pinned generator substitutes declared providers.
+                expected.update(providers.get(dependency, ()))
+            else:
+                expected.add(dependency)
+        if observed[ref] & build_refs != expected:
+            raise ValueError(f"Buildroot SBOM dependencies differ for {ref}")
+
+    # Buildroot determines the project edges from the filtered package graph.
+    # Virtual aliases are absent from that graph, leaving their providers as
+    # roots unless another real package also declares a direct edge to them.
+    if observed[root] != build_refs - declared:
+        raise ValueError("Buildroot SBOM project dependencies differ")
 
 
 def normalized_license(value):
@@ -150,7 +201,9 @@ def verify(directory, buildroot_version, spdx_schema):
             or buildroot_row["SOURCE SITE"] != "not saved"):
         raise ValueError("Buildroot's separate host license row differs")
     counts = {kind: len(entries) for kind, entries in rows.items()}
-    sbom = buildroot_components(read_json(directory / "sbom.cdx.json"))
+    bom = read_json(directory / "sbom.cdx.json")
+    sbom, component_refs = buildroot_components(bom)
+    build_refs = set(sbom)
     packages = read_json(directory / "buildroot-show-info.json")
     in_tree = []
     for reference, package in sorted(packages.items()):
@@ -168,6 +221,7 @@ def verify(directory, buildroot_version, spdx_schema):
             in_tree.append(reference)
     if any(rows.values()) or sbom or not all(counts.values()):
         raise ValueError("unmatched license or SBOM entries")
+    check_dependency_graph(bom, packages, build_refs, component_refs)
     return counts, in_tree
 
 
