@@ -101,6 +101,15 @@ without operating headroom is not a proposed budget. Round raw logical streams
 to qualified erase geometry; UBI instead needs its actual logical-eraseblock
 capacity and metadata/reserve accounting. Do not reuse one calculation for both.
 
+The Stage B3 research wrapper from PR #337 measured **3,558,636 bytes**,
+including its 64-byte legacy header. Its eight file digests, both legacy CRCs,
+kernel/DTB concatenation and Stage B3 configuration passed offline checks.
+The wrapper exceeds the GPL board-table's 2 MiB fallback `uImage` range by
+**1,461,484 bytes**, before applying any erase-block or reserve overhead.
+Keep this result scoped to the source fallback table and that research build.
+Admission of a product layout requires the dedicated unit's active map
+and measured usable capacity. [Stage B3 CI artifact](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46648892781)
+
 The host verifier's parser/read limits (1 GiB per payload, 2 GiB per set) are
 input bounds, **not EX4 RAM, flash or staging budgets**. QEMU image dimensions,
 test timeouts and host build memory are likewise not physical release budgets.
