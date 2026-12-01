@@ -26,18 +26,25 @@ An unknown or invalid window makes that reading unavailable.
 | The usable temperature, fan or controller observations are too far apart in time | Hold | Shutdown required |
 | Fresh evidence shows a critical temperature, fan underspeed or a controller fault | Shutdown required | Shutdown required |
 
-Readiness represents one snapshot. A future supervisor must own and serialize
-the profile, observations and phase. It must collect each reading from the
-admitted source using a monotonic clock for the current boot. Unknown device
-identity, conflicting observations, uncertain cache age or an unqualified
-conversion make that observation unavailable. A profile can select from the SoC and two thermistor
-channels after independent qualification. Decisions carry every applicable
-issue class. A credible hazard still requires shutdown when evidence is
-missing or collected too far apart.
+Readiness represents one snapshot. `Supervisor` owns a copy of the qualified
+profile and serializes decisions. `Observe` evaluates the current phase.
+`Admit` makes a new assessment and enters operating only when the result is
+ready. Once shutdown is required, the supervisor retains the first shutdown
+decision and its issue flags for its lifetime, even if later readings recover.
+A regressed elapsed time holds startup or requests shutdown in operation.
+An ordinary cooling warning can clear when current observations recover.
+
+A provider must collect each reading from the admitted source using a
+monotonic clock for the current boot. Unknown device identity, conflicting
+observations, uncertain cache age or an unqualified conversion make that
+observation unavailable. A profile can select from the SoC and two thermistor
+channels after independent qualification. A credible hazard still requires
+shutdown when evidence is missing or collected too far apart.
 
 The package works on in-memory data. The EX4 measurements and RPM limits,
 startup-safe fan behavior, controller failure handling, actuator deadlines,
-shutdown, restart and watchdog recovery require separate evidence before this
-policy can participate in an appliance's thermal supervision. The
+shutdown, preservation of a pending shutdown across process restart and watchdog
+recovery require separate evidence before this policy can participate in an
+appliance's thermal supervision. The
 [board research record](../../../../board/wd/ex4/README.md) documents the
 current observation boundary.

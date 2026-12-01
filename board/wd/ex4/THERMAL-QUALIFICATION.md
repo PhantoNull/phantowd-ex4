@@ -44,7 +44,7 @@ observations with the reason. Keep raw captures and unit identifiers private.
 | Stable idle and representative load | Measure the temperature of each intended channel and fan speed against the independent instruments. Record enclosure and ambient conditions, response lag and the steady readings. Include the intended disposable disk population before qualifying a loaded profile. |
 | Loss or uncertainty | Exercise absent, stale, out-of-range and separated observations with controlled inputs first. Verify on the bench that the corresponding loss or fault is detected within the reviewed interval and that operating protection reaches its required outcome. |
 | Temperature or fan hazard | Exercise warning, critical temperature, fan underspeed and controller failure through controlled stimuli. Establish fan response and verify the stop path through an independent observer. Keep the hardware's protective behavior available throughout the trial. |
-| Interruption and restart | Verify the outcome when the supervisor or controller stops responding and after power on or restart. Require fresh evidence for the new boot before admitting work. Record any unsafe or uncertain outcome as an open qualification case. |
+| Interruption and restart | Verify the outcome when the supervisor or controller stops responding and after power on or restart. Verify that restarting the supervisor during the same boot preserves a pending shutdown. Require fresh evidence for the new boot before admitting work. Record any unsafe or uncertain outcome as an open qualification case. |
 
 Derive the channel ranges, warning and shutdown levels, minimum and maximum
 fan RPM, maximum observation age and maximum sample separation from the

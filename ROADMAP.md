@@ -2888,6 +2888,12 @@ stop conditions and suitable equipment/media; not ordinary software work.
   tachometer and controller acquisition windows. Age uses the earliest possible
   sampling time. Unknown, stale or unfinished windows cannot establish
   readiness. Fresh hazards retain shutdown priority.
+  The in-memory supervisor evaluates current evidence on explicit workload
+  admission, and preserves the first shutdown decision for its lifetime.
+  A regressed observation time holds startup or requests shutdown in operation.
+  A recovered reading can clear a warning while a retained shutdown still takes
+  priority. Startup, actuation and recovery across a supervisor process restart
+  still require a trusted provider and dedicated-board qualification.
   RC0 management distinguishes another board from missing, invalid or
   ambiguous SoC temperature evidence. Only a fresh readable EX4 kernel
   observation supplies a numeric value. Versatile PB is checked over
