@@ -13,6 +13,8 @@ const PhantoWDSupportBundle = (() => {
   const clock = (value) => Number.isSafeInteger(value) && value >= 0 && value <= 8640000000000000;
   const healthStates = ["healthy", "degraded", "syncing", "paused", "inactive", "unknown"];
   const identityStates = ["unavailable", "present", "invalid", "ambiguous", "unreadable"];
+  const updateTrialStates = ["unavailable", "no_trial", "awaiting_confirmation", "candidate_confirmed",
+    "fallback_confirmed", "review_required", "publication_interrupted"];
   const histogram = (keys) => Object.fromEntries(keys.map((key) => [key, 0]));
 
   function socTemperature(millicelsius, status) {
@@ -105,20 +107,27 @@ const PhantoWDSupportBundle = (() => {
     return summary;
   }
 
+  function updateTrialObservation(status, receivedAt) {
+    return updateTrialStates.includes(status) && clock(receivedAt) ? Object.freeze({ status, receivedAt }) : null;
+  }
+
   function create(loaded, receivedAt) {
     if (!record(loaded) || !clock(receivedAt)) throw new Error("invalid support snapshot");
     // Only these new primitive-valued projections survive in the closure.
     const observations = { system: system(loaded.system), storage: storage(loaded.storage), arrays: arrays(loaded.arrays), mounts: mounts(loaded.mounts) };
     loaded = null;
-    return Object.freeze({ serialize(now) {
+    return Object.freeze({ serialize(now, updateTrial) {
       if (!clock(now)) throw new Error("invalid support export clock");
+      const trial = record(updateTrial) ? updateTrialObservation(updateTrial.status, updateTrial.receivedAt) : null;
       const text = JSON.stringify({
         format: "phantowd-sanitized-support", schema_version: 1,
         scope: "browser-loaded-read-only-snapshot", atomic_snapshot: false,
         received_at: new Date(receivedAt).toISOString(), exported_at: new Date(now).toISOString(),
         age_status: now < receivedAt ? "clock-regressed" : "elapsed-browser-clock",
         snapshot_age_seconds: now < receivedAt ? null : Math.floor((now - receivedAt) / 1000),
-        observations,
+        observations: { ...observations, ...(trial ? { update_trial: {
+          status: trial.status, received_at: new Date(trial.receivedAt).toISOString(),
+        } } : {}) },
         limitations: ["browser-created report, not trusted device attestation", "sections are separate observations, not an atomic snapshot",
           "no SMART, filesystem integrity, backup, effective-access or migration qualification", "export performs no new API request or device operation"],
       }, null, 2) + "\n";
@@ -127,5 +136,5 @@ const PhantoWDSupportBundle = (() => {
     } });
   }
 
-  return Object.freeze({ create, socTemperature });
+  return Object.freeze({ create, socTemperature, updateTrialObservation });
 })();

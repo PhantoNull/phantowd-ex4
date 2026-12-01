@@ -86,7 +86,7 @@
 
       <details class="card policy-panel" id="support-panel">
         <summary>Sanitized diagnostic report</summary>
-        <p class="policy-help" id="support-help">Download a small versioned report of the already loaded snapshot: runtime and memory values plus storage, RAID and mount counts. No new API request or disk operation is performed. Names, paths, UUIDs, serials, addresses, credentials, configuration, logs and file contents are omitted. Counts, times and runtime details remain: review the file before sharing it. This is not a backup, device attestation or health qualification.</p>
+        <p class="policy-help" id="support-help">Download the loaded runtime and memory values, storage, RAID and mount counts, and any firmware update status checked since the last snapshot refresh. Downloading uses the observations already on this page. The report omits names, paths, UUIDs, serials, addresses, credentials, configuration, logs and file contents. Review the report before sharing it.</p>
         <button class="refresh-button" id="support-download" type="button" disabled aria-describedby="support-help support-status">Download sanitized report</button>
         <p class="snapshot-status" id="support-status" role="status" aria-live="polite">Load a snapshot before exporting a report.</p>
       </details>

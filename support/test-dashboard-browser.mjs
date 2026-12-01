@@ -247,6 +247,21 @@ try {
     assert.equal(report.schema_version, 1);
     return report;
   }
+  // The host HTTPS fixture lacks the privileged RC0 supervisor. Supply only
+  // that endpoint's bounded response to exercise the actual browser download.
+  await evaluate(`(() => {
+    window.fixtureOriginalFetch = window.fetch;
+    window.fetch = (input, ...options) => new URL(typeof input === "string" ? input : input.url, location.origin).pathname === "/api/v1/nas-services/runtime-status"
+      ? Promise.resolve(new Response(JSON.stringify({ schema_version: 1, scope: "supervisor-lifecycle",
+          services: { smb: "inactive", nfs: "inactive", iscsi: "inactive" }, update_trial: "publication_interrupted" }),
+        { headers: { "Content-Type": "application/json" } }))
+      : window.fixtureOriginalFetch(input, ...options);
+    document.querySelector("#runtime-status-load").focus();
+  })()`);
+  await pressEnter();
+  await until("firmware review status did not render", () => evaluate(`Array.from(document.querySelectorAll("#runtime-status-services li")).some(
+    row => row.textContent === "Firmware update: Review required (interrupted record publication)")`));
+  await evaluate("window.fetch = window.fixtureOriginalFetch; delete window.fixtureOriginalFetch;");
   const priorReport = await evaluate("JSON.parse(supportSnapshot.serialize(Date.now()))");
   const apiRequests = `performance.getEntriesByType("resource").filter(entry =>
     new URL(entry.name).pathname.startsWith("/api/v1/")).length`;
@@ -262,7 +277,11 @@ try {
   await pressEnter();
   const downloaded = await readSupportDownload();
   assert.equal(downloaded.received_at, priorReport.received_at);
-  assert.deepEqual(downloaded.observations, priorReport.observations);
+  const { update_trial, ...snapshotObservations } = downloaded.observations;
+  assert.deepEqual(snapshotObservations, priorReport.observations);
+  assert.deepEqual(Object.keys(update_trial), ["status", "received_at"]);
+  assert.equal(update_trial.status, "publication_interrupted");
+  assert(Number.isFinite(Date.parse(update_trial.received_at)));
   assert.equal(await evaluate(apiRequests), beforeExport, "export triggered a new API request");
   assert.equal(await evaluate("document.activeElement.id"), "support-download", "export lost keyboard focus");
 

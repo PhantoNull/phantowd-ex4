@@ -800,7 +800,7 @@ function exportSupportSnapshot() {
   button.disabled = true;
   let anchor, url;
   try {
-    const text = supportSnapshot.serialize(Date.now());
+    const text = supportSnapshot.serialize(Date.now(), runtimeStatusState.updateTrial);
     url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
     anchor = document.createElement("a");
     anchor.href = url;
@@ -822,6 +822,7 @@ function clearSnapshot(message) {
   snapshotController?.abort();
   snapshotController = null;
   clearSupportSnapshot();
+  clearServiceRuntimeStatus();
   clearSystemObservation();
   clearStorageObservation();
   clearArrayObservation();
@@ -841,6 +842,7 @@ async function refreshSnapshot() {
   const controller = new AbortController();
   snapshotController = controller;
   clearSupportSnapshot();
+  clearServiceRuntimeStatus();
   const current = () => generation === snapshotGeneration;
   const timeout = setTimeout(() => controller.abort(), 10000);
   const button = byId("refresh");

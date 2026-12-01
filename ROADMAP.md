@@ -2663,6 +2663,11 @@ milestone before enabling its controls; M1/M6 for deployment.
   390-pixel viewport, keeps focus and verifies the 4 KiB limit and absence of
   new API requests. A pending refresh withdraws the previous export. A
   disconnected refresh produces a new file with all four domains unavailable.
+  An explicitly loaded update trial status can be included with its own
+  browser receipt time. New snapshot and supervisor checks retire that value,
+  and late or invalid replies cannot add it back. The keyboard download
+  verifies interrupted publication is included after a successful check and
+  omitted after an offline refresh.
   Other browsers, screen-reader use and the remaining audit workflow are open.
   The authenticated RC0 dashboard now reports the original SMB, NFS and iSCSI
   supervisor states separately from the saved definitions. A mount failure

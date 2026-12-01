@@ -107,8 +107,11 @@ and on session teardown.
 
 After an authenticated dashboard snapshot load, explicitly download
 `phantowd-sanitized-support-v1.json`. This browser-created report contains a
-versioned, at-most4 KiB allowlist: runtime/memory values and aggregate sysfs,
-MD-health and visible-mount counts. Unknown fields, names, paths, raw identifiers,
+versioned, at-most4 KiB allowlist of runtime/memory values and aggregate sysfs,
+MD-health and visible-mount counts. After an explicit supervisor check in the
+same snapshot cycle, `observations.update_trial` adds its enumerated result
+and separate browser receipt time. An absent, failed or retired supervisor
+check leaves that field absent. Unknown fields, names, paths, raw identifiers,
 addresses, configuration, logs and credentials are not copied. Kernel build
 labels are stripped; filesystem types outside the fixed list become `other`.
 Absent, invalid, partial and unsupported sections stay explicit without stale

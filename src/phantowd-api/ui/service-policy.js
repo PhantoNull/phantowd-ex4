@@ -14,7 +14,7 @@ const nasSummaryFields = [
   ["iscsi_luns", "iSCSI LUN mappings", 64],
 ];
 
-const runtimeStatusState = { controller: null };
+const runtimeStatusState = { controller: null, updateTrial: null };
 const runtimeStatusServices = [["smb", "SMB"], ["nfs", "NFSv3"], ["iscsi", "iSCSI"]];
 const runtimeStatusLabels = new Map([
   ["inactive", "Inactive"], ["starting", "Starting"], ["admitted", "Admitted for this boot"],
@@ -35,6 +35,7 @@ const updateTrialLabels = new Map([
 function clearServiceRuntimeStatus() {
   runtimeStatusState.controller?.abort();
   runtimeStatusState.controller = null;
+  runtimeStatusState.updateTrial = null;
   byId("runtime-status-load").disabled = false;
   byId("runtime-status-services").replaceChildren();
   byId("runtime-status-services").hidden = true;
@@ -75,6 +76,7 @@ async function loadServiceRuntimeStatus() {
       const row = document.createElement("li");
       row.textContent = `Firmware update: ${updateTrialLabels.get(value.update_trial)}`;
       rows.push(row);
+      runtimeStatusState.updateTrial = PhantoWDSupportBundle.updateTrialObservation(value.update_trial, Date.now());
     }
     byId("runtime-status-services").replaceChildren(...rows);
     byId("runtime-status-services").hidden = false;

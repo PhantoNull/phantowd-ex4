@@ -57,6 +57,21 @@ for (const key of ["effective_uid", "hostname", "token", "serial", "wwn", "uuid"
 }
 assert.ok(new TextEncoder().encode(text).byteLength <= 4096);
 
+const trialTime = received + 3000;
+for (const status of ["unavailable", "no_trial", "awaiting_confirmation", "candidate_confirmed", "fallback_confirmed",
+  "review_required", "publication_interrupted"]) {
+  const observation = factory.updateTrialObservation(status, trialTime);
+  assert.ok(Object.isFrozen(observation));
+  const trialText = report.serialize(trialTime + 2000, { ...observation, binding: "PRIVATE-SENTINEL", raw: "PRIVATE-SENTINEL" });
+  assert.deepEqual(JSON.parse(trialText).observations.update_trial, { status, received_at: new Date(trialTime).toISOString() });
+  assert.ok(!trialText.includes("PRIVATE-SENTINEL") && new TextEncoder().encode(trialText).byteLength <= 4096);
+}
+for (const invalid of [null, { status: "__proto__", receivedAt: trialTime },
+  { status: { raw: "PRIVATE-SENTINEL" }, receivedAt: trialTime }, { status: "review_required", receivedAt: "PRIVATE-SENTINEL" }]) {
+  assert.equal(JSON.parse(report.serialize(trialTime, invalid)).observations.update_trial, undefined);
+}
+assert.equal(JSON.parse(report.serialize(trialTime)).observations.update_trial, undefined, "the report must not retain an earlier exported status");
+
 const projectedTemperature = (input) => JSON.parse(factory.create(input, received).serialize(received))
   .observations.system.soc_temperature;
 assert.equal(projectedTemperature(supportFixture()), undefined);
