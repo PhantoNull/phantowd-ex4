@@ -157,11 +157,11 @@ disks.
 
 ## Stage B3 combined network and sensor observation
 
-Stage B3 is a separate, compile-only RAM research target that groups three
-checks into one short run: it checks whether Linux receives two distinct,
-non-placeholder MACs from temporary U-Boot variables; both interfaces are
-raised together and sampled at two-second intervals; and the SoC's internal
-thermal zone is read over serial. It keeps IP autoconfiguration, IPv6, packet
+Stage B3 is a separate, compile-only RAM research target. It reports whether
+the two runtime MAC addresses are distinct and whether they match the live
+device tree. Both interfaces are raised together and sampled at two-second
+intervals. The SoC's internal thermal zone is read over serial. The probe
+keeps IP autoconfiguration, IPv6, packet
 sockets, network services, storage, MTD, NAND, SATA and the fan controller
 unavailable. The thermal sensor is tripless and observational; it is not a
 thermal safety system.
@@ -177,6 +177,15 @@ IP, started no network service, and halted automatically with both HDDs absent.
 This single trial is complete; a repeat requires fresh review and explicit
 authorization. It does not qualify MAC handoff, cooling, stable networking,
 storage, recovery or installation.
+
+The probe reports the bound device-tree port, the first usable MAC property,
+whether it matches the runtime address, and Linux's address assignment class.
+It prints classifications for both ports and halts if an address changes
+during the observation. The actual MAC values are omitted from probe output.
+A device-tree match identifies an observed relationship. The driver can read
+the controller's registers when no usable property is available, so factory
+identity still requires an independent comparison for both ports on the
+dedicated unit. [Pinned driver](https://raw.githubusercontent.com/gregkh/linux/v6.18.55/drivers/net/ethernet/marvell/mv643xx_eth.c) · [Device-tree property lookup](https://raw.githubusercontent.com/gregkh/linux/v6.18.55/net/core/of_net.c) · [Linux address assignment ABI](https://raw.githubusercontent.com/gregkh/linux/v6.18.55/Documentation/ABI/testing/sysfs-class-net)
 
 The [thermal assessment](../../../src/phantowd-api/internal/thermalpolicy/README.md)
 uses generated readings with simulated calibration to test startup and operating

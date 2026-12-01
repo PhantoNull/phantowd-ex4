@@ -92,6 +92,7 @@ grep -Fx 'CONFIG_INET=y' "$stage_b2_fragment" >/dev/null
 grep -Fx '# CONFIG_IP_PNP is not set' "$stage_fragment" >/dev/null
 grep -Fx '# CONFIG_NFS_FS is not set' "$stage_b2_fragment" >/dev/null
 if [ "$stage" = b3 ]; then
+    grep -Fx 'CONFIG_HEXDUMP=y' "$busybox_fragment" >/dev/null
     test -s "$mac_policy_file"
     test -s "$thermal_patch"
     test -s "$thermal_test"
@@ -152,7 +153,7 @@ test -x "$output_dir/target/init"
 test ! -e "$output_dir/target/etc/network"
 sh "$kernel_config_audit" "$stage" "$kernel_config"
 
-# These stages add only ifconfig to Stage A's exact minimal BusyBox surface.
+# Stage B3 adds bounded byte inspection to the Stage B network applet set.
 busybox_build_dir="$(find "$output_dir/build" -maxdepth 1 -type d \
     -name 'busybox-*' -print -quit)"
 test -n "$busybox_build_dir"
@@ -179,6 +180,11 @@ CONFIG_SLEEP=y
 CONFIG_TRY_LOOP_CONFIGURE=y
 CONFIG_UNAME=y
 EOF
+if [ "$stage" = b3 ]; then
+    printf '%s\n' CONFIG_HEXDUMP=y >> "$output_dir/busybox-enabled.expected"
+    sort -o "$output_dir/busybox-enabled.expected" "$output_dir/busybox-enabled.expected"
+    test -x "$output_dir/target/usr/bin/hexdump"
+fi
 if ! cmp -s "$output_dir/busybox-enabled.expected" \
     "$output_dir/busybox-enabled.actual"; then
     echo 'Stage B BusyBox gained an unaudited option:' >&2
@@ -248,6 +254,9 @@ find "$output_dir/target" -xdev -type l -print | while IFS= read -r path; do
     case "$link_target" in
         *busybox)
             relative_path="${path#"$output_dir/target/"}"
+            if [ "$stage" = b3 ] && [ "$relative_path" = usr/bin/hexdump ]; then
+                continue
+            fi
             case "$relative_path" in
                 bin/ash|bin/mount|bin/sh|bin/sleep|bin/uname|sbin/halt|sbin/ifconfig) ;;
                 *)
@@ -322,8 +331,9 @@ else
     cat > "$artifact_dir/COMPILE-ONLY.txt" <<'EOF'
 Stage B3 is a NON-FLASHABLE research artifact. A physical trial requires a
 separately reviewed procedure and per-unit MAC values entered into U-Boot RAM
-only; never save those environment changes. It reports MAC handoff status,
-warns on placeholders, and fails closed if the two interface MACs are equal.
+only; never save those environment changes. It reports the runtime MAC pair
+status and device-tree match without printing addresses. Equal or changing
+interface addresses stop the probe.
 It raises both Ethernet interfaces together, samples both links at two-second
 intervals, then lowers both interfaces and halts. The SoC thermal sensor is
 sampled over serial; it is observational only and has no fan or shutdown
