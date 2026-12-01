@@ -298,18 +298,25 @@ func awaitSMBUpgradeInterruption(ctx context.Context, credentials []byte, dir st
 	if err := checkSMBUpgradeEvidence(dir, checkpoint, true); err != nil {
 		return err
 	}
-	for _, path := range []string{dir, root} {
+	if err := syncFixtureFilesystems(dir, root); err != nil {
+		return err
+	}
+	fmt.Println("PHANTOWD_RC0_SMB_INTERRUPT_SERVER version=4.25.1 auth=verified data=synced state=synced session=held")
+	<-ctx.Done()
+	return errors.New("fixture controller did not interrupt the guest")
+}
+
+func syncFixtureFilesystems(paths ...string) error {
+	for _, path := range paths {
 		file, err := os.Open(path)
 		if err != nil {
 			return err
 		}
 		if err := errors.Join(unix.Syncfs(int(file.Fd())), file.Close()); err != nil {
-			return fmt.Errorf("sync disposable SMB upgrade filesystem: %w", err)
+			return fmt.Errorf("sync disposable fixture filesystem: %w", err)
 		}
 	}
-	fmt.Println("PHANTOWD_RC0_SMB_INTERRUPT_SERVER version=4.25.1 auth=verified data=synced state=synced session=held")
-	<-ctx.Done()
-	return errors.New("fixture controller did not interrupt the guest")
+	return nil
 }
 
 func requireFixtureSambaVersion(ctx context.Context, version string) error {

@@ -44,6 +44,28 @@ def make_target_position(script, target):
 
 
 class BuildFeedbackTests(unittest.TestCase):
+    def test_interruption_requires_complete_live_session_evidence(self):
+        path = ROOT / "support/qemu-rc0-pair.py"
+        spec = importlib.util.spec_from_file_location("rc0_pair", path)
+        pair = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pair)
+        with tempfile.TemporaryDirectory() as temporary:
+            log = pathlib.Path(temporary) / "serial"
+            for protocol in pair.INTERRUPTIONS:
+                for role, markers in pair.PAIRS[protocol].items():
+                    with self.subTest(protocol=protocol, role=role):
+                        proof = "\r\n".join(markers)
+                        log.write_bytes(proof.encode())
+                        self.assertFalse(pair.interruption_ready(protocol, role, log))
+                        log.write_bytes((proof + "\r\n").encode())
+                        self.assertTrue(pair.interruption_ready(protocol, role, log))
+                        for after in (markers[-1], "reboot: Restarting system",
+                                      "PHANTOWD_LIO_NETWORK_CLIENT unlisted=dropped",
+                                      "PHANTOWD_RC0_STATE_UNMOUNTED phase=unexpected"):
+                            log.write_bytes((proof + "\r\n" + after + "\r\n").encode())
+                            with self.assertRaises(RuntimeError):
+                                pair.interruption_ready(protocol, role, log)
+
     def test_mixed_resource_receipt_requires_complete_guest_evidence(self):
         path = ROOT / "support/qemu-rc0-pair.py"
         spec = importlib.util.spec_from_file_location("rc0_pair", path)

@@ -194,22 +194,22 @@ func qemuLIONetworkExchange(ctx context.Context, owner *writableOwner) error {
 }
 
 func RunQEMULIONetworkPeer(initiator string, loss bool) error {
-	return runQEMULIONetworkPeer(initiator, "network-owned-hold", loss)
+	return runQEMULIONetworkPeer(initiator, "network-owned-hold", loss, false)
 }
 
 func RunQEMULIORestoredNetworkPeer(initiator string) error {
-	return runQEMULIONetworkPeer(initiator, "network-restored-owned-hold", false)
+	return runQEMULIONetworkPeer(initiator, "network-restored-owned-hold", false, false)
 }
 
-func RunQEMULIOArchivedNetworkPeer(initiator string, stage int) error {
+func RunQEMULIOArchivedNetworkPeer(initiator string, stage int, interrupt bool) error {
 	modes := [...]string{"network-archive-seed", "network-archive-candidate", "network-archive-fallback"}
-	if stage < 0 || stage >= len(modes) {
+	if stage < 0 || stage >= len(modes) || (interrupt && stage != 1) {
 		return ErrReview
 	}
-	return runQEMULIONetworkPeer(initiator, modes[stage], false)
+	return runQEMULIONetworkPeer(initiator, modes[stage], false, interrupt)
 }
 
-func runQEMULIONetworkPeer(initiator, mode string, loss bool) error {
+func runQEMULIONetworkPeer(initiator, mode string, loss, interrupt bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 75*time.Second)
 	defer cancel()
 	var control net.Conn
@@ -286,6 +286,14 @@ func runQEMULIONetworkPeer(initiator, mode string, loss bool) error {
 	}
 	if _, err := io.WriteString(in, "C\n"); err != nil || !lines.Scan() || lines.Text() != "PHANTOWD_LIO_HELD_IO_READY" {
 		return ErrReview
+	}
+	if interrupt {
+		if _, err := control.Write([]byte{'I'}); err != nil {
+			return err
+		}
+		fmt.Println("PHANTOWD_RC0_ISCSI_INTERRUPT_CLIENT chap=verified prior_blocks=verified new_blocks=flushed session=held")
+		<-ctx.Done()
+		return errors.New("fixture controller did not interrupt the iSCSI client")
 	}
 	if _, err := io.WriteString(in, "L\n"); err != nil || !lines.Scan() || lines.Text() != "PHANTOWD_LIO_CLIENT_READY case="+mode ||
 		lines.Scan() || lines.Err() != nil || cmd.Wait() != nil {

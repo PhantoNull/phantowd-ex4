@@ -3164,6 +3164,9 @@ not host/QEMU progress.
   the preceding write on each of two retained LUNs across three image boots.
   The client flushes and reads back its next writes. The server verifies the
   retained policy, CHAP access and complete restored backing bytes.
+  The interruption mode keeps the candidate session open after both writes
+  have been flushed, syncs the two disposable filesystems, and requires
+  actual SIGKILL exits from both guests before starting the fallback.
   [iSCSI rollback rehearsal](board/wd/ex4/HOST-REHEARSAL.md#rehearse-iscsi-across-a-return-to-the-previous-image)
 
 **Acceptance:** disposable healthy media cover supported layouts, reorder/bay

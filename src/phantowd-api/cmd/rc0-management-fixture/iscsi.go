@@ -39,7 +39,7 @@ func iscsiArchiveIndex(phase string) int {
 	switch phase {
 	case "iscsi-archive-seed-server", "iscsi-archive-seed-client":
 		return 0
-	case "iscsi-archive-candidate-server", "iscsi-archive-candidate-client":
+	case "iscsi-archive-candidate-server", "iscsi-archive-candidate-client", "iscsi-archive-interrupt-server", "iscsi-archive-interrupt-client":
 		return 1
 	case "iscsi-archive-fallback-server", "iscsi-archive-fallback-client":
 		return 2
@@ -54,7 +54,7 @@ func iscsiClient(phase string) error {
 		return backingpin.RunQEMULIONetworkPeer(initiator, true)
 	}
 	if archive := iscsiArchiveIndex(phase); archive >= 0 {
-		if err := backingpin.RunQEMULIOArchivedNetworkPeer(initiator, archive); err != nil {
+		if err := backingpin.RunQEMULIOArchivedNetworkPeer(initiator, archive, phase == "iscsi-archive-interrupt-client"); err != nil {
 			return err
 		}
 		fmt.Printf("PHANTOWD_RC0_ISCSI_ARCHIVE_CLIENT phase=%s stage=%d prior_blocks=verified new_blocks=flushed\n", phase, archive)
@@ -157,6 +157,24 @@ func iscsiServer(ctx context.Context, credentials []byte, phase string) error {
 	}
 	if _, err := peer.Write([]byte{'F'}); err != nil {
 		return err
+	}
+	if phase == "iscsi-archive-interrupt-server" {
+		if err := readISCSISignal(peer, 'I'); err != nil {
+			return err
+		}
+		if err := checkArchivedFixtureISCSILUNs(backing, archive+1); err != nil {
+			return err
+		}
+		if err := syncFixtureFilesystems(backing, root); err != nil {
+			return err
+		}
+		inode, idle, err := processowner.ObserveISCSITransport(ctx, netip.MustParseAddr(rc0NFSServer))
+		if err != nil || inode == 0 || idle {
+			return errors.Join(errors.New("the iSCSI session was not retained at the interruption boundary"), err)
+		}
+		fmt.Println("PHANTOWD_RC0_ISCSI_INTERRUPT_SERVER policy=retained data=synced state=synced session=held")
+		<-ctx.Done()
+		return errors.New("fixture controller did not interrupt the iSCSI server")
 	}
 	if err := readISCSISignal(peer, 'D'); err != nil {
 		return err

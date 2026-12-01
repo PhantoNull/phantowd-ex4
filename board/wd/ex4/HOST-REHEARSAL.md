@@ -291,6 +291,21 @@ flushed and read back a third data pattern on both units.
 [112 MiB candidate](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46675423255) ·
 [128 MiB fallback](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46661510267)
 
+Run the same command with `iscsi-interruption` as the final argument.
+The candidate's client completes the cache flush and readback
+while keeping its authenticated session open. The server verifies both
+backing files, syncs the state and data filesystems and confirms the
+transport is still active. The host then terminates both candidate guests
+with SIGKILL and checks their exit status. It boots the fallback with the
+same disks and requires it to read the candidate's last confirmed blocks
+before accepting its own write. This covers a virtual interruption after
+acknowledged writes.
+
+With the same archived images, the fallback reported ext4 journal recovery
+on both the state and data disks. It authenticated again with the retained
+CHAP credentials, read the interrupted candidate's last confirmed block on
+each LUN, then flushed and read back a third pattern.
+
 ## Review a NAS configuration backup offline
 
 Keep a fresh export of the current configuration and the backup proposed for
