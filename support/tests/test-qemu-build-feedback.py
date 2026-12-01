@@ -46,9 +46,6 @@ def make_target_position(script, target):
 
 class BuildFeedbackTests(unittest.TestCase):
     def test_archive_rehearsal_checks_the_boot_copies_and_records_evidence(self):
-        commit, tree = subprocess.check_output(
-            ["git", "rev-parse", "HEAD", "HEAD^{tree}"], cwd=ROOT, text=True,
-        ).splitlines()
         names = ("zImage", "versatile-pb.dtb", "rootfs.ext2", "buildroot.config", "linux.config",
                  "buildroot-show-info.json", "sbom.cdx.json", "license-manifest.csv",
                  "host-license-manifest.csv", "legal-files.sha256")
@@ -73,6 +70,17 @@ class BuildFeedbackTests(unittest.TestCase):
             )
             inputs = []
             for role, run in (("candidate", 10), ("fallback", 20)):
+                checkout = root / f"{role}-checkout"
+                subprocess.run(["git", "init", "-q", "--initial-branch=fixture", checkout], check=True)
+                subprocess.run(
+                    ["git", "-c", "user.name=PhantoWD fixture", "-c", "user.email=fixture@example.invalid",
+                     "-c", "core.hooksPath=/dev/null", "commit", "-q", "--allow-empty", "--no-gpg-sign",
+                     "-m", f"RC0 {role} fixture"],
+                    cwd=checkout, check=True,
+                )
+                commit, tree = subprocess.check_output(
+                    ["git", "rev-parse", "HEAD", "HEAD^{tree}"], cwd=checkout, text=True,
+                ).splitlines()
                 archive = root / role
                 images = archive / "rc0-armv5"
                 images.mkdir(parents=True)
@@ -89,7 +97,7 @@ class BuildFeedbackTests(unittest.TestCase):
                 receipt = root / f"{role}-receipt"
                 receipt.write_text("format=phantowd-rc0-reproducibility-v2\n" + identity + "lanes=one,two\n" +
                                    boundary + "comparison=byte-for-byte\nsha256sums=\n" + checksums)
-                inputs.extend([ROOT, archive, receipt])
+                inputs.extend([checkout, archive, receipt])
 
             initiator = root / "fixture-client"
             initiator.write_text("test initiator\n")
