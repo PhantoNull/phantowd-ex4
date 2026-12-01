@@ -1,5 +1,9 @@
 # Host release verification boundary
 
+The `phantowd-ex4-research` model is reserved for the single
+`qemu-armv5-only` revision on the `nightly` channel. The unsigned manifest
+builder and signed manifest verifier enforce that scope before reading payloads.
+
 ## Verify-only installation preview
 
 `PreviewInstallation` and the host `plan-install` command reuse signature,

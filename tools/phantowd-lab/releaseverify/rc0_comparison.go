@@ -26,8 +26,10 @@ type ComponentVersions struct {
 	Kernel    string `json:"kernel"`
 }
 
+const rc0ResearchModelID = "phantowd-ex4-research"
+
 func rc0ResearchTarget(modelID, revision, channel string) bool {
-	return modelID == "phantowd-ex4-research" && revision == "qemu-armv5-only" && channel == "nightly"
+	return modelID == rc0ResearchModelID && revision == "qemu-armv5-only" && channel == "nightly"
 }
 
 var errRC0ResearchTarget = errors.New("RC0 comparison applies to the nightly QEMU research target")

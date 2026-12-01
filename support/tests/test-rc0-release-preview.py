@@ -31,25 +31,35 @@ class ReleasePreviewTests(unittest.TestCase):
             "installation_authorized": False, "write_operations": [],
             "verification": candidate,
             "fallback": {"expected_manifest_sha256": fallback["manifest_sha256"], "verification": fallback},
+            "logical_payloads": [{"name": item["name"], "role": item["role"],
+                                  "size_bytes": item["expected_size_bytes"], "destination": "unassigned"}
+                                 for item in candidate["artifacts"]],
         }
 
     def make_release(self, directory, role, seed, version):
-        # The archive wrapper checks the full receipt. This fixture varies
-        # only the source and receipt digest compared to the preview.
         commit = seed * 40
         receipt = directory / role
-        receipt.write_bytes(f"format=fixture\ncommit={commit}\n".encode("ascii"))
+        names = ["zImage", "versatile-pb.dtb", "rootfs.ext2"]
+        checksums = "".join(f"{seed * 64}  {name}\n" for name in names).encode("ascii")
+        header = (f"format=phantowd-rc0-reproducibility-v2\ncommit={commit}\ntree={commit}\n"
+                  "run_id=1234\nrun_attempt=1\nlanes=one,two\nflashable=no\ninstallable=no\n"
+                  "comparison=byte-for-byte\nsha256sums=\n")
+        receipt.write_bytes(header.encode("ascii") + checksums)
         report = dict.fromkeys((
             "valid", "signature_valid", "target_matched", "channel_matched",
             "artifacts_checked", "artifacts_valid",
         ), True)
         report.update(
             installation_authorized=False, hardware_qualified=False,
-            model_id="phantowd-ex4-research", requested_hardware_revision="qemu-armv5-only",
-            channel="nightly", release_version=version, source_commit=commit,
+            model_id="phantowd-ex4-research", requested_model_id="phantowd-ex4-research",
+            requested_hardware_revision="qemu-armv5-only", hardware_revisions=["qemu-armv5-only"],
+            channel="nightly", requested_channel="nightly", release_version=version, source_commit=commit,
             expected_source_commit=commit, source_commit_status="matched",
             artifact_checksums_status="matched", manifest_sha256=seed * 64,
             expected_rc0_comparison_sha256=hashlib.sha256(receipt.read_bytes()).hexdigest(),
+            expected_artifact_checksums_sha256=hashlib.sha256(checksums).hexdigest(),
+            artifacts=[{"name": name, "role": "research", "expected_size_bytes": 1,
+                        "actual_size_bytes": 1, "sha256_match": True, "valid": True} for name in names],
         )
         return receipt, report
 
@@ -78,6 +88,16 @@ class ReleasePreviewTests(unittest.TestCase):
             (("installation_authorized",), True),
             (("fallback", "expected_manifest_sha256"), "c" * 64),
             (("fallback", "verification", "artifacts_checked"), False),
+            (("fallback", "verification", "hardware_revisions"), ["qemu-armv5-only", "board-r1"]),
+            (("fallback", "verification", "artifacts", 0, "name"), "versatile-pb.dtb"),
+            (("fallback", "verification", "artifacts", 0, "sha256_match"), False),
+            (("verification", "expected_artifact_checksums_sha256"), "c" * 64),
+            (("verification", "artifacts", 0, "actual_size_bytes"), 2),
+            (("verification", "artifacts", 0, "valid"), 1),
+            (("verification", "artifacts"), []),
+            (("logical_payloads", 0, "destination"), "assigned"),
+            (("logical_payloads", 0, "size_bytes"), True),
+            (("logical_payloads", 0, "role"), "other"),
             (("verification", "expected_source_commit"), "b" * 40),
             (("verification", "upgrade_prerequisite", "current_version"), "v0.0.9"),
         ):

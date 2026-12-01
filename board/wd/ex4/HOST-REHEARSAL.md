@@ -269,7 +269,10 @@ Use the same two image comparison receipts
 when running the QEMU command. Append `--release-preview "$evidence/upgrade-pair.json"`.
 The archive runner verifies that successful staging, the signed source commits,
 the pinned fallback manifest and the two exact comparison receipt digests
-agree before starting a guest. It includes the report in the evidence checklist
+agree before starting a guest. It also checks each report's payload names,
+matching sizes and hash results against its checksum inventory. The candidate's
+logical payloads must agree with those entries and remain unassigned.
+It includes the report in the evidence checklist
 and records `release_preview=matched` after the guest checks and boot-file
 rechecks pass. A report from another image pair or a failed staging report
 does not start QEMU.

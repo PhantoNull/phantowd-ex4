@@ -552,6 +552,10 @@ func validateManifest(manifest Manifest) error {
 	if !identifierPattern.MatchString(manifest.ModelID) {
 		problems = append(problems, "model_id is invalid")
 	}
+	if manifest.ModelID == rc0ResearchModelID && (len(manifest.HardwareRevisions) != 1 ||
+		!rc0ResearchTarget(manifest.ModelID, manifest.HardwareRevisions[0], manifest.Channel)) {
+		problems = append(problems, "the PhantoWD EX4 research model requires the single qemu-armv5-only revision on the nightly channel")
+	}
 	if !commitPattern.MatchString(manifest.SourceCommit) {
 		problems = append(problems, "source_commit must be a lowercase 40- or 64-character hexadecimal commit")
 	}

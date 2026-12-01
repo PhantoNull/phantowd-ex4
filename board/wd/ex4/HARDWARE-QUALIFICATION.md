@@ -12,6 +12,11 @@ dedicated EX4 and the reviewed test conditions for that unit.
 The [host rehearsal](HOST-REHEARSAL.md) gives the current signed release,
 upgrade refusal and synthetic restore checks.
 
+The host verifier reserves `phantowd-ex4-research` for the single
+`qemu-armv5-only` revision on `nightly`. Adding a physical board revision or
+changing that channel is refused before payload checks. A product release
+must name the physical model and revisions qualified by this matrix.
+
 ## Identify the product and stock package
 
 Western Digital publishes separate final My Cloud OS 3 packages for EX4 and

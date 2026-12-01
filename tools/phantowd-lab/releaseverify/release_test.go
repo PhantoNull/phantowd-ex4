@@ -59,6 +59,36 @@ func TestInspectRejectsInvalidSignatureAndTargetMismatch(t *testing.T) {
 	}
 }
 
+func TestInspectResearchModelKeepsExactEmulatorScope(t *testing.T) {
+	for _, trial := range []struct {
+		name      string
+		revisions []string
+		requested string
+		channel   string
+		valid     bool
+	}{
+		{"exact QEMU", []string{"qemu-armv5-only"}, "qemu-armv5-only", "nightly", true},
+		{"additional EX4 board", []string{"qemu-armv5-only", "board-r1"}, "qemu-armv5-only", "nightly", false},
+		{"physical EX4 only", []string{"board-r1"}, "board-r1", "nightly", false},
+		{"QEMU beta", []string{"qemu-armv5-only"}, "qemu-armv5-only", "beta", false},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			fixture := makeBundle(t, rc0ResearchModelID, trial.revisions, []byte("research payload"))
+			manifest := bytes.Replace(fixture.manifest, []byte(`"channel":"nightly"`), []byte(`"channel":"`+trial.channel+`"`), 1)
+			signature := ed25519.Sign(fixture.privateKey, manifest)
+			report, err := Inspect(bytes.NewReader(manifest), bytes.NewReader(signature), fixture.publicKey,
+				fixture.directory, rc0ResearchModelID, trial.requested, trial.channel)
+			if err != nil || !report.SignatureValid || report.Valid != trial.valid || report.ArtifactsChecked != trial.valid ||
+				report.InstallationAuthorized || report.HardwareQualified {
+				t.Fatalf("unexpected scope or payload authorization: %+v, %v", report, err)
+			}
+			if !trial.valid && !strings.Contains(strings.Join(report.Findings, " "), "single qemu-armv5-only revision") {
+				t.Fatal("missing research scope refusal", report.Findings)
+			}
+		})
+	}
+}
+
 func TestInspectDetectsChangedPayload(t *testing.T) {
 	fixture := makeBundle(t, "wd-my-cloud-ex4", []string{"board-r1"}, []byte("expected payload"))
 	if err := os.WriteFile(filepath.Join(fixture.directory, "rootfs.swu"), []byte("tampered payload"), 0o600); err != nil {
