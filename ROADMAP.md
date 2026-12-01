@@ -4088,6 +4088,10 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   publishing a boot observation and reopens the same disposable ext4 disk.
   The kernel's new boot ID refuses health confirmation and preserves the
   original trial, both image digests and the observed boot in review.
+  The fallback guest also kills a confirmation writer after its rename and
+  before syncing the directory. On the same boot and after a read-only reboot,
+  the retained intent takes precedence over the replacement record and keeps
+  its original candidate review available.
   The read-only owner diagnostic can compare the current kernel boot with
   the retained ID before any trial transition and check the retained image
   binding against an independently verified candidate and fallback pair.

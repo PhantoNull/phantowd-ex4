@@ -158,9 +158,13 @@ storage check from another boot leaves the trial pending. The runner kills
 the first guest while ext4 is mounted. The next guest refuses the old health
 and retains the original review. With fresh checks and the exact synthetic
 fallback digest it confirms the running fallback. Reopening for diagnostics
-shows the preserved reason and matching fallback boot. Both roles use fixture
-image identifiers with real QEMU kernel boot IDs. The runner verifies that
-the original input image remains unchanged.
+shows the preserved reason and matching fallback boot. On the same fallback
+boot, a separate journal starts from the original candidate review. Its writer
+is killed after replacing the record and before syncing the directory or
+clearing the durable publication intent. Both the immediate diagnostic and
+the following read-only boot refuse to use that replacement as a completed
+confirmation. Both roles use fixture image identifiers with real QEMU kernel
+boot IDs. The runner verifies that the original input image remains unchanged.
 
 ### Rehearse a switch between archived RC0 builds
 

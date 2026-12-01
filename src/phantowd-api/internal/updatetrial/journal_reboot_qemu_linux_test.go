@@ -192,6 +192,9 @@ func TestTrialAfterGuestResetRetainsOriginalBoot(t *testing.T) {
 	if _, err := recoveryJournal.ConfirmFallback(review.Revision(), boot.TrialID, review.data.CandidateSHA256, fallbackHealth, time.Second); !errors.Is(err, ErrTransition) {
 		t.Fatalf("fallback accepted the candidate image identity: %v", err)
 	}
+	interruptFallbackPublication(t, review, running)
+	_, running = syntheticRunningBoot(t, "reopen")
+	fallbackHealth = readyHealth(running.BootID, running.At)
 	fallback, err := recoveryJournal.ConfirmFallback(review.Revision(), running.TrialID, running.ImageSHA256, fallbackHealth, time.Second)
 	if err != nil || fallback.Phase() != FallbackConfirmed || fallback.Reason() != BootMismatch ||
 		fallback.data.FallbackBootID != running.BootID || fallback.reviewedCandidate() != review {
@@ -241,15 +244,30 @@ func TestRetainedFallbackAfterAnotherBootRequiresReview(t *testing.T) {
 	if err != nil || string(after) != string(before) || reviewStat(t, path) != metadata {
 		t.Fatal("review on the next boot changed the prior confirmation", err)
 	}
+	checkInterruptedFallbackPublication(t, record.reviewedCandidate(), record.data.FallbackBootID)
+	t.Log("Read-only reboot retained the interrupted fallback publication and still refused confirmation.")
 }
 
-func verifyRunningFallbackCLI(t *testing.T, directory *os.File, record Record, relation string) {
+func fixtureReviewCLIEnabled(t *testing.T) bool {
 	t.Helper()
 	line, err := os.ReadFile("/proc/cmdline")
 	if err != nil {
 		t.Fatal("cannot read fixture arguments", err)
 	}
-	if !strings.Contains(" "+strings.TrimSpace(string(line))+" ", " phantowd_update_trial_review_cli=1 ") {
+	return strings.Contains(" "+strings.TrimSpace(string(line))+" ", " phantowd_update_trial_review_cli=1 ")
+}
+
+func runFixtureReviewCLI(ctx context.Context, directory *os.File, candidate, fallback string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "/usr/sbin/phantowd-revisionstore-media-api",
+		"--review-update-trial", "--compare-current-boot",
+		"--expected-trial-candidate", candidate, "--expected-trial-fallback", fallback)
+	cmd.ExtraFiles = []*os.File{directory}
+	return cmd.Output()
+}
+
+func verifyRunningFallbackCLI(t *testing.T, directory *os.File, record Record, relation string) {
+	t.Helper()
+	if !fixtureReviewCLIEnabled(t) {
 		return
 	}
 	path := bootTrialDirectory + "/" + currentName
@@ -268,11 +286,7 @@ func verifyRunningFallbackCLI(t *testing.T, directory *os.File, record Record, r
 		{candidate, fallback, "matched", relation != "same-boot"},
 		{fallback, candidate, "mismatched", true},
 	} {
-		cmd := exec.CommandContext(ctx, "/usr/sbin/phantowd-revisionstore-media-api",
-			"--review-update-trial", "--compare-current-boot",
-			"--expected-trial-candidate", check.candidate, "--expected-trial-fallback", check.fallback)
-		cmd.ExtraFiles = []*os.File{directory}
-		output, err := cmd.Output()
+		output, err := runFixtureReviewCLI(ctx, directory, check.candidate, check.fallback)
 		if err != nil {
 			t.Fatal("ordinary update-trial review command failed", err)
 		}
