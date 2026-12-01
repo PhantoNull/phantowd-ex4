@@ -269,10 +269,12 @@ staging verification. The JSON is a local tool report. Use the independently
 trusted inputs to regenerate it when accepting evidence from another operator.
 
 In the paired rehearsal, two disposable Ed25519 keys authenticated ten
-payloads per archive. QEMU used those exact archive receipts for the NFS and
-SMB interruption tests. The fallback replayed the ext4 journals in both tests.
-NFS reopened the original policy and checkpoints and verified a new write.
-SMB retained the account database, ownership and both file checkpoints.
+payloads per archive. QEMU used those exact archive receipts for the NFS,
+SMB and iSCSI interruption tests. The fallback replayed the ext4 journals
+in all three tests. NFS reopened the original policy and checkpoints and
+verified a new write. SMB retained the account database, ownership and both
+file checkpoints. iSCSI authenticated with the retained CHAP credentials,
+read the last flushed blocks on both LUNs and flushed a new pattern on each.
 A preview with the fallback receipt digest substituted by the candidate
 digest was refused before guest startup.
 [Candidate comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46703826034) ·
