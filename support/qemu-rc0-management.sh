@@ -4,9 +4,9 @@
 set -eu
 
 case "$#:${4:-}" in
-    3:|4:restore|4:nfs|4:nfs-rollback|4:nfs-storage-loss|4:smb|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:smb-upgrade|4:smb-rollback|4:smb-interruption|4:iscsi|4:iscsi-loss|4:iscsi-storage-loss|4:mixed) ;;
+    3:|4:restore|4:nfs|4:nfs-rollback|4:nfs-storage-loss|4:smb|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:smb-upgrade|4:smb-rollback|4:smb-interruption|4:iscsi|4:iscsi-rollback|4:iscsi-loss|4:iscsi-storage-loss|4:mixed) ;;
     *)
-        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [restore|nfs|nfs-rollback|nfs-storage-loss|smb|smb-legacy|smb-loss|smb-storage-loss|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-loss|iscsi-storage-loss|mixed]' >&2
+        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [restore|nfs|nfs-rollback|nfs-storage-loss|smb|smb-legacy|smb-loss|smb-storage-loss|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-rollback|iscsi-loss|iscsi-storage-loss|mixed]' >&2
         exit 2 ;;
 esac
 images=$1
@@ -19,7 +19,7 @@ case "$archive_rollback:$mode" in
     *) echo 'Archive rollback requires smb-rollback or smb-interruption mode' >&2; exit 2 ;;
 esac
 initiator=${PHANTOWD_RC0_ISCSI_CLIENT:-}
-if [ "$mode" = iscsi ] || [ "$mode" = iscsi-loss ] || [ "$mode" = iscsi-storage-loss ] || [ "$mode" = mixed ] || [ -n "$initiator" ]; then
+if [ "$mode" = iscsi ] || [ "$mode" = iscsi-rollback ] || [ "$mode" = iscsi-loss ] || [ "$mode" = iscsi-storage-loss ] || [ "$mode" = mixed ] || [ -n "$initiator" ]; then
     [ -f "$initiator" ] && [ ! -L "$initiator" ] || exit 1
 fi
 qemu=${QEMU_SYSTEM_ARM:-qemu-system-arm}
@@ -31,11 +31,19 @@ verify_original_images() {
     [ -z "$(debugfs -R 'stat /rc0-fixture' "$1/rootfs.ext2" 2>/dev/null)" ]
 }
 verify_original_images "$images"
-if [ "$mode" = nfs-rollback ]; then
-    nfs_fallback=${PHANTOWD_RC0_NFS_ROLLBACK_FROM:?set the directory of the retained NFS fallback image}
-    verify_original_images "$nfs_fallback"
-    if cmp -s -- "$images/rootfs.ext2" "$nfs_fallback/rootfs.ext2"; then
-        echo 'NFS rollback requires different candidate and fallback roots' >&2
+archive_service=
+case "$mode" in
+    nfs-rollback)
+        archive_service=nfs
+        archive_fallback=${PHANTOWD_RC0_NFS_ROLLBACK_FROM:?set the directory of the retained NFS fallback image} ;;
+    iscsi-rollback)
+        archive_service=iscsi
+        archive_fallback=${PHANTOWD_RC0_ISCSI_ROLLBACK_FROM:?set the directory of the retained iSCSI fallback image} ;;
+esac
+if [ -n "$archive_service" ]; then
+    verify_original_images "$archive_fallback"
+    if cmp -s -- "$images/rootfs.ext2" "$archive_fallback/rootfs.ext2"; then
+        echo "$archive_service rollback requires different candidate and fallback roots" >&2
         exit 1
     fi
 fi
@@ -110,6 +118,12 @@ case " $(cat /proc/cmdline) " in
     *' phantowd.state=iscsi-loss-client '*) phase=iscsi-loss-client ;;
     *' phantowd.state=iscsi-storage-loss-server '*) phase=iscsi-storage-loss-server ;;
     *' phantowd.state=iscsi-storage-loss-client '*) phase=iscsi-storage-loss-client ;;
+    *' phantowd.state=iscsi-archive-seed-server '*) phase=iscsi-archive-seed-server ;;
+    *' phantowd.state=iscsi-archive-seed-client '*) phase=iscsi-archive-seed-client ;;
+    *' phantowd.state=iscsi-archive-candidate-server '*) phase=iscsi-archive-candidate-server ;;
+    *' phantowd.state=iscsi-archive-candidate-client '*) phase=iscsi-archive-candidate-client ;;
+    *' phantowd.state=iscsi-archive-fallback-server '*) phase=iscsi-archive-fallback-server ;;
+    *' phantowd.state=iscsi-archive-fallback-client '*) phase=iscsi-archive-fallback-client ;;
     *' phantowd.state=mixed-server '*) phase=mixed-server ;;
     *' phantowd.state=mixed-client '*) phase=mixed-client ;;
     *) exit 1 ;;
@@ -120,7 +134,7 @@ esac
 mount -t tmpfs -o mode=0755,size=64m tmpfs /run
 ifconfig lo 127.0.0.1 up
 case "$phase" in
-    iscsi-client|iscsi-loss-client|iscsi-storage-loss-client)
+    iscsi-client|iscsi-loss-client|iscsi-storage-loss-client|iscsi-archive-*-client)
         mkdir /run/phantowd-lio
         ifconfig eth0 192.0.2.2 netmask 255.255.255.0 up
         ip addr add 192.0.2.3/24 dev eth0 ;;
@@ -321,18 +335,22 @@ run_smb_upgrade() {
     done
 }
 
-run_nfs_rollback() {
-    record_original_images "$nfs_fallback"
+run_archive_rollback() {
+    record_original_images "$archive_fallback"
     new_image=$image
-    old_image="$scratch/nfs-fallback-root.ext2"
+    old_image="$scratch/fallback-root.ext2"
     image=$old_image
-    prepare_image "$nfs_fallback/rootfs.ext2"
-    prepare_nfs_volume "$old_image" "$volume"
-    for phase in nfs-archive-seed nfs-archive-candidate nfs-archive-fallback; do
+    prepare_image "$archive_fallback/rootfs.ext2"
+    case "$archive_service" in
+        nfs) prepare_nfs_volume "$old_image" "$volume" ;;
+        iscsi) mkfs.ext4 -F -q -U 11111111-2222-3333-4444-555555555555 "$volume" ;;
+    esac
+    for stage in seed candidate fallback; do
+        phase="$archive_service-archive-$stage"
         (umask 022; : > "$log_prefix.$phase-server.log"; : > "$log_prefix.$phase-client.log")
-        case "$phase" in
-            nfs-archive-candidate) boot_images=$images; image=$new_image ;;
-            *) boot_images=$nfs_fallback; image=$old_image ;;
+        case "$stage" in
+            candidate) boot_images=$images; image=$new_image ;;
+            *) boot_images=$archive_fallback; image=$old_image ;;
         esac
         python3 -B "$support/qemu-rc0-pair.py" "$qemu" "$boot_images" "$image" "$data" "$volume" "$log_prefix" "$phase"
     done
@@ -341,7 +359,7 @@ run_nfs_rollback() {
 if [ "$mode" != all ]; then
     case "$mode" in
         restore) run_restore ;;
-        nfs-rollback) run_nfs_rollback ;;
+        nfs-rollback|iscsi-rollback) run_archive_rollback ;;
         smb-upgrade|smb-rollback|smb-interruption) run_smb_upgrade ;;
         *) run_pair "$mode" ;;
     esac

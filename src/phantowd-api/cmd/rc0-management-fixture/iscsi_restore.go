@@ -95,3 +95,21 @@ func checkRestoredFixtureISCSILUNs(backing string, afterSession bool) error {
 	}
 	return nil
 }
+
+func checkArchivedFixtureISCSILUNs(backing string, count int) error {
+	writes := [...][2]byte{{}, {'Z', 'W'}, {'U', 'V'}, {'Q', 'R'}}
+	for i, lun := range restoredFixtureLUNs {
+		expected := lun.backupContents()
+		for offset := lun.block; offset < 2*lun.block; offset++ {
+			expected[offset] = writes[count][i]
+		}
+		contents, err := os.ReadFile(filepath.Join(backing, lun.name))
+		if err != nil {
+			return fmt.Errorf("read archived synthetic LUN %s: %w", lun.name, err)
+		}
+		if !bytes.Equal(contents, expected) {
+			return fmt.Errorf("synthetic LUN %s archived checkpoint %d differs", lun.name, count)
+		}
+	}
+	return nil
+}

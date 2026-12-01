@@ -260,6 +260,37 @@ full checksum checks against the two receipts after recording the logs. The
 test covers a clean switch and return in QEMU using synthetic data. The
 dedicated EX4 campaign covers the physical boot path and recovery.
 
+## Rehearse iSCSI across a return to the previous image
+
+Use the two independently verified RC0 archives and private scratch
+directory described above. Build the ARMv5 fixture initiator with the
+repository's [pinned libiscsi recipe](../../../support/container/build-qemu-iscsi-client.sh).
+Pass the absolute path of that fixture binary as `FIXTURE_INITIATOR`.
+
+```sh
+TMPDIR="$FIXTURE_SCRATCH" PHANTOWD_RC0_ISCSI_ROLLBACK_FROM="$FALLBACK_DIR" \
+  PHANTOWD_RC0_ISCSI_CLIENT="$FIXTURE_INITIATOR" \
+  sh support/qemu-rc0-management.sh "$CANDIDATE_DIR" "$HOST_GO" "$LOG_PREFIX" iscsi-rollback
+```
+
+The three isolated QEMU pairs share the same disposable ext4 state and
+data disks. The first server boot provisions the policy and CHAP
+credentials and restores the original leading blocks. Successive boots
+must use the retained state and present the same two LUNs. On each boot
+the client reads the original leading blocks and the last contents of
+the second block on each LUN. It writes the next distinct data pattern,
+issues SCSI SYNCHRONIZE CACHE for each write, reads the bytes back and
+logs out. Each server drains the target, compares both complete backing
+files and unmounts the disposable disks. The original boot images remain
+the inputs for the post-test checksum verification.
+
+The ARM926 replay used the 112 MiB archived candidate at `82fb07c` and the
+128 MiB fallback at `d386c2c`. Both LUNs retained their leading blocks and
+the second-block write from the preceding boot. The returned fallback
+flushed and read back a third data pattern on both units.
+[112 MiB candidate](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46675423255) ·
+[128 MiB fallback](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46661510267)
+
 ## Review a NAS configuration backup offline
 
 Keep a fresh export of the current configuration and the backup proposed for

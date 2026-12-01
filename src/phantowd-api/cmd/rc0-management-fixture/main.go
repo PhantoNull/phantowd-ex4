@@ -102,14 +102,14 @@ func check() error {
 		return nfsClient(ctx, phase)
 	case "mixed-client":
 		return mixedClient(ctx)
-	case "iscsi-client":
-		return iscsiClient(false)
-	case "iscsi-loss-client", "iscsi-storage-loss-client":
-		return iscsiClient(true)
+	case "iscsi-client", "iscsi-loss-client", "iscsi-storage-loss-client",
+		"iscsi-archive-seed-client", "iscsi-archive-candidate-client", "iscsi-archive-fallback-client":
+		return iscsiClient(phase)
 	case "seed", "verify", "rotated", "restore-seed", "restore-reopen", "nfs-server", "smb-server", "smb-legacy-server", "smb-loss-server",
 		"nfs-storage-loss-server", "smb-storage-loss-server", "iscsi-server", "iscsi-loss-server", "iscsi-storage-loss-server", "mixed-server",
 		"smb-upgrade-seed-server", "smb-upgrade-reopen-server", "smb-upgrade-rollback-server", "smb-upgrade-interrupt-server",
-		"nfs-archive-seed-server", "nfs-archive-candidate-server", "nfs-archive-fallback-server":
+		"nfs-archive-seed-server", "nfs-archive-candidate-server", "nfs-archive-fallback-server",
+		"iscsi-archive-seed-server", "iscsi-archive-candidate-server", "iscsi-archive-fallback-server":
 	default:
 		return errors.New("unknown guest phase")
 	}

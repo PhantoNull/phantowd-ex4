@@ -35,10 +35,30 @@ const iscsiFixtureLUNs = `"backings":[
 		"grants":[{"lun_id":"first-lun","access":"rw"},{"lun_id":"second-lun","access":"rw"}]}]
 }]`
 
-func iscsiClient(loss bool) error {
+func iscsiArchiveIndex(phase string) int {
+	switch phase {
+	case "iscsi-archive-seed-server", "iscsi-archive-seed-client":
+		return 0
+	case "iscsi-archive-candidate-server", "iscsi-archive-candidate-client":
+		return 1
+	case "iscsi-archive-fallback-server", "iscsi-archive-fallback-client":
+		return 2
+	default:
+		return -1
+	}
+}
+
+func iscsiClient(phase string) error {
 	const initiator = "/rc0-fixture/initiator"
-	if loss {
+	if phase == "iscsi-loss-client" || phase == "iscsi-storage-loss-client" {
 		return backingpin.RunQEMULIONetworkPeer(initiator, true)
+	}
+	if archive := iscsiArchiveIndex(phase); archive >= 0 {
+		if err := backingpin.RunQEMULIOArchivedNetworkPeer(initiator, archive); err != nil {
+			return err
+		}
+		fmt.Printf("PHANTOWD_RC0_ISCSI_ARCHIVE_CLIENT phase=%s stage=%d prior_blocks=verified new_blocks=flushed\n", phase, archive)
+		return nil
 	}
 	if err := backingpin.RunQEMULIORestoredNetworkPeer(initiator); err != nil {
 		return err
@@ -48,6 +68,7 @@ func iscsiClient(loss bool) error {
 }
 
 func iscsiServer(ctx context.Context, credentials []byte, phase string) error {
+	archive := iscsiArchiveIndex(phase)
 	nic, err := nfsInterface("52:54:00:12:34:01")
 	if err != nil {
 		return err
@@ -57,19 +78,35 @@ func iscsiServer(ctx context.Context, credentials []byte, phase string) error {
 	}
 	volumes := fmt.Sprintf(`"volumes":[{"id":"boot-data","filesystem_uuid":%q}]`, storageUUID)
 	confirmed := strings.NewReplacer(`"volumes":[]`, volumes, `"backings":[],"targets":[]`, iscsiFixtureLUNs).Replace(policy)
-	if err := seed(ctx, credentials, confirmed, false); err != nil {
-		return fmt.Errorf("iSCSI state preparation: %w", err)
+	if archive <= 0 {
+		if err := seed(ctx, credentials, confirmed, false); err != nil {
+			return fmt.Errorf("iSCSI state preparation: %w", err)
+		}
+	}
+	if archive >= 0 {
+		raw, err := os.ReadFile(root + "/nas-policy/nas-services.json")
+		if err != nil || string(raw) != confirmed {
+			return errors.Join(errors.New("retained iSCSI policy differs from the original confirmed bytes"), err)
+		}
 	}
 	if err := os.WriteFile(proof, []byte(confirmed), 0600); err != nil {
 		return err
 	}
-	backing, err := prepareFixtureISCSIBacking(ctx)
-	if err != nil {
-		return err
+	backing := storageSource + "/iscsi"
+	if archive <= 0 {
+		backing, err = prepareFixtureISCSIBacking(ctx)
+		if err != nil {
+			return err
+		}
 	}
-	if phase == "iscsi-server" {
+	if phase == "iscsi-server" || archive == 0 {
 		if err := restoreFixtureISCSILUNs(ctx, backing); err != nil {
 			return fmt.Errorf("restore synthetic LUNs: %w", err)
+		}
+	}
+	if archive >= 0 {
+		if err := checkArchivedFixtureISCSILUNs(backing, archive); err != nil {
+			return err
 		}
 	}
 	if err := prepareNetworkStorageApproval("iscsi", nic.Index); err != nil {
@@ -124,8 +161,10 @@ func iscsiServer(ctx context.Context, credentials []byte, phase string) error {
 	if err := readISCSISignal(peer, 'D'); err != nil {
 		return err
 	}
-	if err := checkISCSIBackings(backing, [2]byte{'Z', 'W'}); err != nil {
-		return err
+	if archive < 0 {
+		if err := checkISCSIBackings(backing, [2]byte{'Z', 'W'}); err != nil {
+			return err
+		}
 	}
 	if err := runInitHook(ctx, "stop"); err != nil {
 		return fmt.Errorf("ordinary iSCSI stop after logout: %w", err)
@@ -133,14 +172,22 @@ func iscsiServer(ctx context.Context, credentials []byte, phase string) error {
 	if err := errors.Join(checkBootStorage(false), checkBootRoleLock(chapRole, false), checkISCSIRelease(ctx)); err != nil {
 		return err
 	}
-	if err := checkRestoredFixtureISCSILUNs(backing, true); err != nil {
+	if archive >= 0 {
+		if err := checkArchivedFixtureISCSILUNs(backing, archive+1); err != nil {
+			return err
+		}
+	} else if err := checkRestoredFixtureISCSILUNs(backing, true); err != nil {
 		return err
 	}
 	if err := withdrawInitGrant(ctx); err != nil {
 		return err
 	}
 	fmt.Println("PHANTOWD_RC0_ISCSI_SERVER boot=init storage=approved chap=retained busy_stop=refused https=preserved write=verified release=verified")
-	fmt.Println("PHANTOWD_RC0_ISCSI_RESTORE_SERVER backup=unchanged restored_checkpoints=retained protocol_writes=verified extents=verified")
+	if archive >= 0 {
+		fmt.Printf("PHANTOWD_RC0_ISCSI_ARCHIVE_SERVER phase=%s stage=%d saved_policy=verified retained_chap=verified backing_bytes=verified\n", phase, archive)
+	} else {
+		fmt.Println("PHANTOWD_RC0_ISCSI_RESTORE_SERVER backup=unchanged restored_checkpoints=retained protocol_writes=verified extents=verified")
+	}
 	return nil
 }
 

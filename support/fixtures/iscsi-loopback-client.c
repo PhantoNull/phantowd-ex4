@@ -265,7 +265,16 @@ static const char *multiple_luns(struct iscsi_context *ctx, const char *mode)
     return NULL;
 }
 
-static const char *owned_target(struct iscsi_context *ctx, int restored)
+static int flush_checkpoint(struct iscsi_context *ctx, int lun)
+{
+    struct scsi_task *task = iscsi_synchronizecache10_sync(ctx, lun, 1, 1, 0, 0);
+    int valid = task != NULL && task->status == SCSI_STATUS_GOOD;
+    if (task != NULL)
+        scsi_free_scsi_task(task);
+    return valid;
+}
+
+static const char *owned_target(struct iscsi_context *ctx, int restored, int archive_stage)
 {
     struct scsi_task *task;
     struct scsi_reportluns_list *list;
@@ -288,6 +297,8 @@ static const char *owned_target(struct iscsi_context *ctx, int restored)
         if (!multiple_read(ctx, 0, 0, first, BLOCK) || !multiple_read(ctx, 7, 0, second, SECOND_BLOCK))
             return "restored-lun-checkpoint";
     }
+    if (archive_stage)
+        return NULL;
     memset(first, 'X', sizeof(first));
     memset(second, 'Y', sizeof(second));
     if (!multiple_write(ctx, 0, first, BLOCK, 0) || !multiple_write(ctx, 7, second, SECOND_BLOCK, 0) ||
@@ -329,14 +340,15 @@ static const char *owned_readonly_peer(struct iscsi_context *ctx)
 }
 
 /* One live context, no reconnect. The parent controls only fixed test commands. */
-static const char *owned_session(struct iscsi_context *ctx, int repeated)
+static const char *owned_session(struct iscsi_context *ctx, int repeated, int archive_stage)
 {
     static const unsigned char written[][2] = {{'Z', 'W'}, {'Q', 'R'}};
+    static const unsigned char archive[][2] = {{0, 0}, {'Z', 'W'}, {'U', 'V'}, {'Q', 'R'}};
     char command[4];
     unsigned char first[BLOCK], second[SECOND_BLOCK];
     int round, rounds = repeated ? 2 : 1;
-    memset(first, 'X', sizeof(first));
-    memset(second, 'Y', sizeof(second));
+    memset(first, archive_stage ? archive[archive_stage - 1][0] : 'X', sizeof(first));
+    memset(second, archive_stage ? archive[archive_stage - 1][1] : 'Y', sizeof(second));
     if (puts("PHANTOWD_LIO_HELD_READY") == EOF || fflush(stdout) != 0)
         return "owned-session-ready";
     for (round = 0; round < rounds; ++round) {
@@ -344,10 +356,13 @@ static const char *owned_session(struct iscsi_context *ctx, int repeated)
             return "owned-session-command";
         if (!multiple_read(ctx, 0, 1, first, BLOCK) || !multiple_read(ctx, 7, 1, second, SECOND_BLOCK))
             return "owned-session-same-read";
-        memset(first, written[round][0], sizeof(first));
-        memset(second, written[round][1], sizeof(second));
-        if (!multiple_write(ctx, 0, first, BLOCK, 0) || !multiple_write(ctx, 7, second, SECOND_BLOCK, 0) ||
-            !multiple_read(ctx, 0, 1, first, BLOCK) || !multiple_read(ctx, 7, 1, second, SECOND_BLOCK))
+        memset(first, archive_stage ? archive[archive_stage][0] : written[round][0], sizeof(first));
+        memset(second, archive_stage ? archive[archive_stage][1] : written[round][1], sizeof(second));
+        if (!multiple_write(ctx, 0, first, BLOCK, 0) || !multiple_write(ctx, 7, second, SECOND_BLOCK, 0))
+            return "owned-session-same-write";
+        if (archive_stage && (!flush_checkpoint(ctx, 0) || !flush_checkpoint(ctx, 7)))
+            return "archive-checkpoint-flush";
+        if (!multiple_read(ctx, 0, 1, first, BLOCK) || !multiple_read(ctx, 7, 1, second, SECOND_BLOCK))
             return "owned-session-same-write";
         if (puts("PHANTOWD_LIO_HELD_IO_READY") == EOF || fflush(stdout) != 0)
             return "owned-session-report";
@@ -365,13 +380,19 @@ int main(int argc, char **argv)
     struct scsi_readcapacity16 *capacity;
     unsigned char seed[BLOCK] = {0}, written[BLOCK], denied[BLOCK];
     int refusal, login, write_ok;
-    int peer, mutual, rotated, held, restored, network;
+    int peer, mutual, rotated, held, restored, network, archive_stage = 0;
     struct pending_login pending = {0};
     unsigned char entropy[32];
     if (argc != 2)
         return failed(NULL, "arguments");
     mode = argv[1];
-    restored = !strcmp(mode, "network-restored-owned-hold");
+    if (!strcmp(mode, "network-archive-seed"))
+        archive_stage = 1;
+    else if (!strcmp(mode, "network-archive-candidate"))
+        archive_stage = 2;
+    else if (!strcmp(mode, "network-archive-fallback"))
+        archive_stage = 3;
+    restored = archive_stage || !strcmp(mode, "network-restored-owned-hold");
     network = restored || !strcmp(mode, "network-owned-hold");
     if (strcmp(mode, "rw") && strcmp(mode, "ro") && strcmp(mode, "check") &&
         strcmp(mode, "wrong") && strcmp(mode, "none") && strcmp(mode, "foreign") &&
@@ -447,10 +468,10 @@ int main(int argc, char **argv)
         return failed(ctx, "login");
     }
     if (!strcmp(mode, "owned-target") || !strcmp(mode, "owned-hold") || network) {
-        const char *stage = owned_target(ctx, restored);
+        const char *stage = owned_target(ctx, restored, archive_stage);
         if (stage != NULL)
             return failed(ctx, stage);
-        if (strcmp(mode, "owned-target") && (stage = owned_session(ctx, network && !restored)) != NULL)
+        if (strcmp(mode, "owned-target") && (stage = owned_session(ctx, network && !restored, archive_stage)) != NULL)
             return failed(ctx, stage);
         goto logout;
     }

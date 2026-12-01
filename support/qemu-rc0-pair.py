@@ -195,6 +195,20 @@ for index, stage in enumerate(("seed", "candidate", "fallback")):
             f"PHANTOWD_RC0_NFS_ARCHIVE_CLIENT phase={protocol}-client prior={index} new_write=verified",
         ),
     }
+    protocol = f"iscsi-archive-{stage}"
+    PAIRS[protocol] = {
+        "server": (
+            PAIRS["iscsi"]["server"][0],
+            f"PHANTOWD_RC0_ISCSI_ARCHIVE_SERVER phase={protocol}-server stage={index} "
+            "saved_policy=verified retained_chap=verified backing_bytes=verified",
+            f"PHANTOWD_RC0_STATE_UNMOUNTED phase={protocol}-server",
+        ),
+        "client": (
+            PAIRS["iscsi"]["client"][0],
+            f"PHANTOWD_RC0_ISCSI_ARCHIVE_CLIENT phase={protocol}-client stage={index} "
+            "prior_blocks=verified new_blocks=flushed",
+        ),
+    }
 
 MIXED_OBSERVATION_PREFIX = "PHANTOWD_RC0_MIXED_OBSERVATION "
 MIXED_OBSERVATION = re.compile(

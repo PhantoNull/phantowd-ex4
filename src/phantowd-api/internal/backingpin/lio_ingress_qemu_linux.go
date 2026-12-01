@@ -201,6 +201,14 @@ func RunQEMULIORestoredNetworkPeer(initiator string) error {
 	return runQEMULIONetworkPeer(initiator, "network-restored-owned-hold", false)
 }
 
+func RunQEMULIOArchivedNetworkPeer(initiator string, stage int) error {
+	modes := [...]string{"network-archive-seed", "network-archive-candidate", "network-archive-fallback"}
+	if stage < 0 || stage >= len(modes) {
+		return ErrReview
+	}
+	return runQEMULIONetworkPeer(initiator, modes[stage], false)
+}
+
 func runQEMULIONetworkPeer(initiator, mode string, loss bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 75*time.Second)
 	defer cancel()

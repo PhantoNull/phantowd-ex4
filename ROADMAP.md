@@ -3160,6 +3160,12 @@ not host/QEMU progress.
   truncated, altered and hash-equal sparse copies. Exact-model LUN migration,
   configuration restore and stock-return trials remain open.
 
+  The archived iSCSI rollback rehearsal checks an original leading block and
+  the preceding write on each of two retained LUNs across three image boots.
+  The client flushes and reads back its next writes. The server verifies the
+  retained policy, CHAP access and complete restored backing bytes.
+  [iSCSI rollback rehearsal](board/wd/ex4/HOST-REHEARSAL.md#rehearse-iscsi-across-a-return-to-the-previous-image)
+
 **Acceptance:** disposable healthy media cover supported layouts, reorder/bay
 moves, missing members, full storage, interrupted import/rebuild and restore.
 Compare file contents, ownership, modes/ACLs and metadata before/after. Publish
