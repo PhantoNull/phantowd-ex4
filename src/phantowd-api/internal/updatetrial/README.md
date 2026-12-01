@@ -13,7 +13,8 @@ The package evaluates boot and health observations in memory.
 | Boot pending | A matching trial and candidate boot with an independent boot ID records boot observed. |
 | Boot observed | Confirm only after current management, storage, identity and cooling checks pass for that same boot. |
 | Health confirmed | Terminal local health evidence for the recorded trial. |
-| Review required | Terminal review after an observed interruption, mismatch or fresh failed check. Retain both image digests and the originally observed boot when present. |
+| Review required | Preserve the reason, image digests and candidate boot after interruption, mismatch, deadline expiry or failed health. The candidate can no longer be confirmed. |
+| Fallback confirmed | Terminal evidence for the exact approved fallback, a distinct running boot and fresh fallback health. Preserve the candidate review in the same record. |
 
 Each required check carries its own boot identity and monotonic elapsed time.
 The journal accepts a check observed at or after the original boot observation,
@@ -59,6 +60,23 @@ If interrupted after rename, a retained intent requires review even when
 finds either the already durable record or an intent that still requires
 review. Retain the record and any markers for the recovery owner.
 
+## Confirm a running fallback
+
+After qualified recovery has independently selected and started the approved
+fallback, the journal owner can call `ConfirmFallback`. Supply the current
+revision, trial ID, independently verified fallback digest and fresh management,
+storage, identity and cooling checks from the running fallback. The kernel
+boot ID must differ from the recorded candidate boot. The checks use the
+fallback's elapsed clock and the same freshness rules. A failed or incomplete
+fallback leaves the candidate review available.
+
+Confirmation records schema 3 with the original candidate review, fallback
+boot ID and elapsed confirmation time. A reviewed schema 2 record with its
+candidate boot present is required. The reviewer keeps an earlier or incomplete
+record available for the physical recovery path. An older reader reports schema
+3 as `invalid-record` and preserves the bytes. A product recovery image must
+carry a reader that understands the records its updater can produce.
+
 ## Inspect evidence before recovery
 
 With the journal writer stopped, run the Linux management binary as the
@@ -97,8 +115,10 @@ boot identifier. The report preserves the stored phase and reason. A matching
 ID establishes the boot relation. An observed schema 2 trial also reports
 `health_deadline_status` as `open`, `expired` or `unavailable`. Expired or
 unavailable deadline evidence requests review while preserving the recorded
-phase. The command cannot confirm a trial or change its journal. For an offline
-copy on another machine, use the default review without the comparison.
+phase. A `fallback-confirmed` result compares the running boot with the
+recorded fallback and retains the candidate's review reason. The command
+cannot confirm a trial or change its journal. For an offline copy on another
+machine, use the default review without the comparison.
 
 ## Reproduce the tests
 
@@ -116,12 +136,13 @@ Run that fixture with `support/test-revisionstore-media.ps1 -UpdateTrial`
 using the pinned local QEMU image and workspace. The guest uses a separate
 32 MiB ext4 snapshot for the single-boot cases. The runner also opens a
 second disposable ext4 disk and records the first boot with its deadline. A
-storage check from another boot leaves that record pending for confirmation. The runner then
-kills the first QEMU process while the disk is mounted. The next guest reuses
-that disk and submits ready health from the original boot. The journal sees
-the distinct kernel boot ID and retains the original image digests, boot ID
-and observation timestamp in terminal review.
-The runner verifies that the original input image remains unchanged.
+storage check from another boot leaves the trial pending. The runner kills
+the first guest while ext4 is mounted. The next guest refuses the old health
+and retains the original review. With fresh checks and the exact synthetic
+fallback digest it confirms the running fallback. Reopening for diagnostics
+shows the preserved reason and matching fallback boot. Both roles use fixture
+image identifiers with real QEMU kernel boot IDs. The runner verifies that
+the original input image remains unchanged.
 
 A product owner must independently qualify signed staging, boot identity,
 the state medium, and recovery of a retained intent. Physical boot selection,

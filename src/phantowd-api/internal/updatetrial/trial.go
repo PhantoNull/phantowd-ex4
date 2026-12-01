@@ -20,18 +20,20 @@ const (
 )
 
 var (
-	ErrInvalid       = errors.New("invalid update trial record or evidence")
-	ErrTransition    = errors.New("update trial transition refused")
-	ErrHealthPending = errors.New("update trial health remains unconfirmed")
+	ErrInvalid           = errors.New("invalid update trial record or evidence")
+	ErrTransition        = errors.New("update trial transition refused")
+	ErrHealthPending     = errors.New("update trial health remains unconfirmed")
+	ErrFallbackUnhealthy = errors.New("update trial fallback health failed")
 )
 
 type Phase string
 
 const (
-	BootPending     Phase = "boot-pending"
-	BootObserved    Phase = "boot-observed"
-	HealthConfirmed Phase = "health-confirmed"
-	ReviewRequired  Phase = "review-required"
+	BootPending       Phase = "boot-pending"
+	BootObserved      Phase = "boot-observed"
+	HealthConfirmed   Phase = "health-confirmed"
+	ReviewRequired    Phase = "review-required"
+	FallbackConfirmed Phase = "fallback-confirmed"
 )
 
 type ReviewReason string
@@ -54,11 +56,13 @@ type document struct {
 	SchemaVersion int    `json:"schema_version"`
 	Revision      uint64 `json:"revision"`
 	Binding
-	Phase          Phase         `json:"phase"`
-	BootID         string        `json:"boot_id"`
-	ObservedAt     time.Duration `json:"observed_at_ns"`
-	Reason         ReviewReason  `json:"reason"`
-	HealthDeadline time.Duration `json:"health_deadline_ns,omitempty"`
+	Phase               Phase         `json:"phase"`
+	BootID              string        `json:"boot_id"`
+	ObservedAt          time.Duration `json:"observed_at_ns"`
+	Reason              ReviewReason  `json:"reason"`
+	HealthDeadline      time.Duration `json:"health_deadline_ns,omitempty"`
+	FallbackBootID      string        `json:"fallback_boot_id,omitempty"`
+	FallbackConfirmedAt time.Duration `json:"fallback_confirmed_at_ns,omitempty"`
 }
 
 // Record carries one trial and preserves the initial candidate and fallback
@@ -89,7 +93,7 @@ type HealthObservation struct {
 	At     time.Duration
 }
 
-// Health records independent checks from the candidate boot.
+// Health records independent checks from the observed trial boot.
 type Health struct {
 	Management, Storage, Identity, Cooling HealthObservation
 }
@@ -155,19 +159,9 @@ func (r Record) ConfirmHealth(observation BootObservation, health Health, maximu
 	if r.deadlineReached(observation.At) {
 		return r.review(HealthDeadlineExpired), nil
 	}
-	checks := [...]HealthObservation{health.Management, health.Storage, health.Identity, health.Cooling}
-	pending, failed := false, false
-	for _, check := range checks {
-		if check.Status > Failed {
-			return Record{}, ErrInvalid
-		}
-		if check.Status == Unknown || check.BootID != observation.BootID ||
-			check.At < r.data.ObservedAt || check.At > observation.At ||
-			observation.At-check.At > maximumAge {
-			pending = true
-			continue
-		}
-		failed = failed || check.Status == Failed
+	pending, failed, err := evaluateHealth(observation, health, r.data.ObservedAt, maximumAge)
+	if err != nil {
+		return Record{}, err
 	}
 	if failed {
 		return r.review(HealthFailed), nil
@@ -178,6 +172,51 @@ func (r Record) ConfirmHealth(observation BootObservation, health Health, maximu
 	r.data.Revision++
 	r.data.Phase = HealthConfirmed
 	return r, nil
+}
+
+// ConfirmFallback records recovery evidence for the exact fallback and a
+// distinct running boot after review of an observed candidate.
+func (r Record) ConfirmFallback(observation BootObservation, health Health, maximumAge time.Duration) (Record, error) {
+	if r.Validate() != nil || !observation.valid() || observation.At == 0 || maximumAge <= 0 {
+		return Record{}, ErrInvalid
+	}
+	if r.Phase() != ReviewRequired || r.data.SchemaVersion != 2 || r.data.BootID == "" ||
+		r.data.BootID == observation.BootID || r.data.TrialID != observation.TrialID ||
+		r.data.FallbackSHA256 != observation.ImageSHA256 {
+		return Record{}, ErrTransition
+	}
+	pending, failed, err := evaluateHealth(observation, health, 0, maximumAge)
+	if err != nil {
+		return Record{}, err
+	}
+	if failed {
+		return Record{}, ErrFallbackUnhealthy
+	}
+	if pending {
+		return Record{}, ErrHealthPending
+	}
+	r.data.Revision++
+	r.data.SchemaVersion = 3
+	r.data.Phase = FallbackConfirmed
+	r.data.FallbackBootID = observation.BootID
+	r.data.FallbackConfirmedAt = observation.At
+	return r, nil
+}
+
+func evaluateHealth(boot BootObservation, health Health, earliest, maximumAge time.Duration) (pending, failed bool, err error) {
+	checks := [...]HealthObservation{health.Management, health.Storage, health.Identity, health.Cooling}
+	for _, check := range checks {
+		if check.Status > Failed {
+			return false, false, ErrInvalid
+		}
+		if check.Status == Unknown || check.BootID != boot.BootID || check.At < earliest ||
+			check.At > boot.At || boot.At-check.At > maximumAge {
+			pending = true
+			continue
+		}
+		failed = failed || check.Status == Failed
+	}
+	return pending, failed, nil
 }
 
 // MarkInterrupted records an observed interruption without choosing a boot path.
@@ -217,7 +256,11 @@ func nonzeroHex(value string, length int) bool {
 
 func (r Record) Validate() error {
 	d := r.data
-	validSchema := d.SchemaVersion == 1 && d.HealthDeadline == 0 || d.SchemaVersion == 2 && d.HealthDeadline > 0
+	validSchema := d.SchemaVersion == 1 && d.HealthDeadline == 0 ||
+		d.SchemaVersion == 2 && d.HealthDeadline > 0 || d.SchemaVersion == 3 && d.Phase == FallbackConfirmed
+	if d.SchemaVersion != 3 && (d.FallbackBootID != "" || d.FallbackConfirmedAt != 0) {
+		return ErrInvalid
+	}
 	if d.Format != format || !validSchema ||
 		!nonzeroHex(d.TrialID, 32) || !nonzeroHex(d.CandidateSHA256, 64) || !nonzeroHex(d.FallbackSHA256, 64) ||
 		d.CandidateSHA256 == d.FallbackSHA256 {
@@ -255,15 +298,35 @@ func (r Record) Validate() error {
 				return nil
 			}
 		}
+	case FallbackConfirmed:
+		if d.SchemaVersion == 3 && hasBoot && nonzeroHex(d.FallbackBootID, 32) &&
+			d.FallbackBootID != d.BootID && d.FallbackConfirmedAt > 0 && (d.Revision == 3 || d.Revision == 4) {
+			return r.reviewedCandidate().Validate()
+		}
 	}
 	return ErrInvalid
 }
 
+// reviewedCandidate projects a fallback confirmation back to the exact
+// review evidence that must precede it in the journal.
+func (r Record) reviewedCandidate() Record {
+	r.data.SchemaVersion = 2
+	r.data.Revision--
+	r.data.Phase = ReviewRequired
+	r.data.FallbackBootID = ""
+	r.data.FallbackConfirmedAt = 0
+	return r
+}
+
 // ValidateTransition protects an existing record from rebinds, skips and
-// changes after confirmation or review.
+// changes after confirmation. A reviewed candidate can retain a separate
+// fallback confirmation while preserving its original disposition.
 func ValidateTransition(current, next Record) error {
 	if current.Validate() != nil || next.Validate() != nil {
 		return ErrInvalid
+	}
+	if next.Phase() == FallbackConfirmed && current == next.reviewedCandidate() {
+		return nil
 	}
 	if current.data.Binding != next.data.Binding || current.data.SchemaVersion != next.data.SchemaVersion ||
 		current.data.HealthDeadline != next.data.HealthDeadline || next.Revision() != current.Revision()+1 {
@@ -292,17 +355,22 @@ func (r Record) MarshalJSON() ([]byte, error) {
 }
 
 func Decode(data []byte) (Record, error) {
+	var r Record
+	if len(data) > MaxRecordBytes || json.Unmarshal(data, &r.data) != nil {
+		return Record{}, ErrInvalid
+	}
 	fields := []string{"format", "schema_version", "revision", "trial_id", "candidate_sha256", "fallback_sha256",
 		"phase", "boot_id", "observed_at_ns", "reason"}
-	schema := 1
-	if _, err := configjson.DecodeEnvelope(data, MaxRecordBytes, 2, fields...); err != nil {
-		schema = 2
-		if _, err := configjson.DecodeEnvelope(data, MaxRecordBytes, 2, append(fields, "health_deadline_ns")...); err != nil {
-			return Record{}, ErrInvalid
-		}
+	switch r.data.SchemaVersion {
+	case 1:
+	case 2:
+		fields = append(fields, "health_deadline_ns")
+	case 3:
+		fields = append(fields, "health_deadline_ns", "fallback_boot_id", "fallback_confirmed_at_ns")
+	default:
+		return Record{}, ErrInvalid
 	}
-	var r Record
-	if json.Unmarshal(data, &r.data) != nil || r.data.SchemaVersion != schema || r.Validate() != nil {
+	if _, err := configjson.DecodeEnvelope(data, MaxRecordBytes, 2, fields...); err != nil || r.Validate() != nil {
 		return Record{}, ErrInvalid
 	}
 	return r, nil

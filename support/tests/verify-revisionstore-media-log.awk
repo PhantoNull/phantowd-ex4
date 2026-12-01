@@ -62,7 +62,7 @@ BEGIN {
         expected[++required] = "TestPersistTrialBeforeGuestReset"
     } else if (profile == "trial-boot-reopen") {
         stage = "PHANTOWD_UPDATE_TRIAL_BOOT_REOPEN_PREPARED synthetic_ext4=true"
-        done = "PHANTOWD_UPDATE_TRIAL_BOOT_REOPEN original_boot=retained new_boot=refused review=boot-mismatch normal_unmount=true"
+        done = "PHANTOWD_UPDATE_TRIAL_BOOT_REOPEN original_boot=retained replay=refused review=boot-mismatch fallback=confirmed normal_unmount=true"
         expected[++required] = "TestTrialAfterGuestResetRetainsOriginalBoot"
     } else if (profile == "trial") {
         stage = "PHANTOWD_UPDATE_TRIAL_EXT4_PREPARED synthetic_ext4=true snapshot=true"

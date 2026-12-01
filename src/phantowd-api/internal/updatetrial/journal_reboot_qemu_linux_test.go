@@ -133,6 +133,33 @@ func TestTrialAfterGuestResetRetainsOriginalBoot(t *testing.T) {
 		t.Fatal("terminal review accepted new health", err)
 	}
 	t.Log("Journal refused replayed ready health from the prior kernel boot and retained the original record in review.")
+
+	recoveryJournal, err := OpenJournal(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer recoveryJournal.Close()
+	if _, err := recoveryJournal.ConfirmFallback(review.Revision(), boot.TrialID, review.data.FallbackSHA256, allReady, time.Second); !errors.Is(err, ErrHealthPending) {
+		t.Fatalf("fallback accepted candidate health from the prior boot: %v", err)
+	}
+	_, running := syntheticRunningBoot(t, "reopen")
+	fallbackHealth := readyHealth(running.BootID, running.At)
+	if _, err := recoveryJournal.ConfirmFallback(review.Revision(), boot.TrialID, boot.ImageSHA256, fallbackHealth, time.Second); !errors.Is(err, ErrTransition) {
+		t.Fatalf("fallback accepted the candidate image identity: %v", err)
+	}
+	fallback, err := recoveryJournal.ConfirmFallback(review.Revision(), boot.TrialID, review.data.FallbackSHA256, fallbackHealth, time.Second)
+	if err != nil || fallback.Phase() != FallbackConfirmed || fallback.Reason() != BootMismatch ||
+		fallback.data.FallbackBootID != running.BootID || fallback.reviewedCandidate() != review {
+		t.Fatalf("fallback proof lost the candidate review: %+v, %v", fallback, err)
+	}
+	if err := recoveryJournal.Close(); err != nil {
+		t.Fatal(err)
+	}
+	report, err = InspectRunningBoot(context.Background(), directory)
+	if err != nil || report.Phase != FallbackConfirmed || report.Reason != BootMismatch ||
+		report.RunningBoot != "same-boot" || report.ReviewRequired || report.Revision != fallback.Revision() {
+		t.Fatalf("durable review missed the confirmed fallback boot: %+v, %v", report, err)
+	}
 }
 
 func openBootTrial(t *testing.T) (*os.File, *Journal) {

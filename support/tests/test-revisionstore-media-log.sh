@@ -135,7 +135,7 @@ for phase in seed reopen; do
         expected=TestPersistTrialBeforeGuestReset
     else
         stage='PHANTOWD_UPDATE_TRIAL_BOOT_REOPEN_PREPARED synthetic_ext4=true'
-        done='PHANTOWD_UPDATE_TRIAL_BOOT_REOPEN original_boot=retained new_boot=refused review=boot-mismatch normal_unmount=true'
+        done='PHANTOWD_UPDATE_TRIAL_BOOT_REOPEN original_boot=retained replay=refused review=boot-mismatch fallback=confirmed normal_unmount=true'
         expected=TestTrialAfterGuestResetRetainsOriginalBoot
     fi
     proof="$stage"$'\n'"--- PASS: $expected (0.01s)"$'\nPASS\n'"$done"

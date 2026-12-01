@@ -28,7 +28,7 @@ case " $(cat /proc/cmdline) " in
                 echo 'PHANTOWD_UPDATE_TRIAL_BOOT_REOPEN_PREPARED synthetic_ext4=true'
                 if /usr/sbin/phantowd-revisionstore-media-tests -test.run '^TestTrialAfterGuestResetRetainsOriginalBoot$' -test.timeout 45s -test.count 1 -test.v &&
                     umount "$TMPDIR"; then
-                    echo 'PHANTOWD_UPDATE_TRIAL_BOOT_REOPEN original_boot=retained new_boot=refused review=boot-mismatch normal_unmount=true'
+                    echo 'PHANTOWD_UPDATE_TRIAL_BOOT_REOPEN original_boot=retained replay=refused review=boot-mismatch fallback=confirmed normal_unmount=true'
                 else
                     echo PHANTOWD_UPDATE_TRIAL_EXT4_FAILED
                 fi

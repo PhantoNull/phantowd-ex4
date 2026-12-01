@@ -229,3 +229,94 @@ func TestDeadlineRecordKeepsItsSchemaAndDeadline(t *testing.T) {
 		t.Fatalf("accepted missing explicit deadline: %v", err)
 	}
 }
+
+func TestFallbackConfirmationPreservesCandidateReview(t *testing.T) {
+	legacy, candidate, _ := newFixture(t)
+	initial, err := NewPendingWithHealthDeadline(legacy.data.Binding, 10*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	observed, err := initial.ObserveBoot(candidate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	review, err := observed.MarkInterrupted()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fallback := BootObservation{TrialID: candidate.TrialID, ImageSHA256: initial.data.FallbackSHA256,
+		BootID: strings.Repeat("a", 32), At: 2 * time.Second}
+	health := readyHealth(fallback.BootID, fallback.At)
+	withoutBoot, err := initial.MarkInterrupted()
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyObserved, err := legacy.ObserveBoot(candidate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyReview, err := legacyObserved.MarkInterrupted()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, phase := range []Record{legacy, initial, observed, withoutBoot, legacyReview} {
+		if _, err := phase.ConfirmFallback(fallback, health, time.Second); !errors.Is(err, ErrTransition) {
+			t.Fatalf("phase %s admitted fallback confirmation: %v", phase.Phase(), err)
+		}
+	}
+	for name, mutate := range map[string]func(*BootObservation){
+		"same candidate boot": func(b *BootObservation) { b.BootID = candidate.BootID },
+		"candidate image":     func(b *BootObservation) { b.ImageSHA256 = candidate.ImageSHA256 },
+		"different trial":     func(b *BootObservation) { b.TrialID = strings.Repeat("b", 32) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			wrong := fallback
+			mutate(&wrong)
+			if _, err := review.ConfirmFallback(wrong, readyHealth(wrong.BootID, wrong.At), time.Second); !errors.Is(err, ErrTransition) {
+				t.Fatalf("wrong fallback identity was admitted: %v", err)
+			}
+		})
+	}
+	stale := health
+	stale.Storage.At = 0
+	if _, err := review.ConfirmFallback(fallback, stale, time.Second); !errors.Is(err, ErrHealthPending) {
+		t.Fatalf("stale fallback health was admitted: %v", err)
+	}
+	failed := health
+	failed.Cooling.Status = Failed
+	if _, err := review.ConfirmFallback(fallback, failed, time.Second); !errors.Is(err, ErrFallbackUnhealthy) {
+		t.Fatalf("failed fallback health was admitted: %v", err)
+	}
+	confirmed, err := review.ConfirmFallback(fallback, health, time.Second)
+	if err != nil || confirmed.Phase() != FallbackConfirmed || confirmed.Revision() != review.Revision()+1 ||
+		confirmed.Reason() != Interrupted || confirmed.data.BootID != candidate.BootID ||
+		confirmed.data.FallbackBootID != fallback.BootID || confirmed.data.FallbackConfirmedAt != fallback.At ||
+		ValidateTransition(review, confirmed) != nil || ValidateTransition(observed, confirmed) == nil {
+		t.Fatalf("invalid fallback confirmation: %+v, %v", confirmed, err)
+	}
+	encoded, err := json.Marshal(confirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decoded, err := Decode(encoded); err != nil || decoded != confirmed {
+		t.Fatalf("fallback confirmation did not round trip: %+v, %v", decoded, err)
+	}
+	for _, invalid := range [][2]string{
+		{`"schema_version":3`, `"schema_version":2`},
+		{`,"fallback_confirmed_at_ns":2000000000`, ""},
+		{`"fallback_confirmed_at_ns":2000000000`, `"fallback_confirmed_at_ns":null`},
+		{fallback.BootID, candidate.BootID},
+	} {
+		if _, err := Decode(bytes.Replace(encoded, []byte(invalid[0]), []byte(invalid[1]), 1)); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("invalid fallback record was accepted: %v", err)
+		}
+	}
+	changed := confirmed
+	changed.data.Reason = BootMismatch
+	if ValidateTransition(review, changed) == nil {
+		t.Fatal("fallback confirmation rewrote the original review reason")
+	}
+	if _, err := confirmed.ConfirmFallback(fallback, health, time.Second); !errors.Is(err, ErrTransition) {
+		t.Fatalf("terminal recovery admitted another confirmation: %v", err)
+	}
+}

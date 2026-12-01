@@ -3977,7 +3977,10 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   diagnostic can identify an expired observation without advancing the journal.
   The physical boot path still needs its own recovery deadline. A disposable Linux
   process-exit/reopen test exercises the bounded record
-  and terminal review. Product boot observation, storage placement, layout
+  and terminal review. After a reviewed candidate boot, the same journal
+  can confirm the independently verified fallback using a distinct kernel
+  boot and fresh readiness checks. It retains the original review reason and
+  candidate observation. Product boot observation, storage placement, layout
   and rollback behavior require their own qualification.
 - **M10.5 — Interruption campaign.** Inject corrupt/truncated/wrong-model payloads,
   bad signatures, stale versions, unavailable state, full media and process exits

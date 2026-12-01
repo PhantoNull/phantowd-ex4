@@ -79,7 +79,11 @@ func inspectReview(ctx context.Context, directory *os.File, readBoot func() (str
 		report.ReviewRequired = decoded.Phase() == ReviewRequired
 		if readBoot != nil {
 			runningBoot, elapsed := readBoot()
-			report.RunningBoot = bootRelation(decoded.data.BootID, runningBoot)
+			recordedBoot := decoded.data.BootID
+			if decoded.Phase() == FallbackConfirmed {
+				recordedBoot = decoded.data.FallbackBootID
+			}
+			report.RunningBoot = bootRelation(recordedBoot, runningBoot)
 			if decoded.Phase() == BootObserved {
 				report.ReviewRequired = report.RunningBoot != "same-boot"
 				if decoded.data.HealthDeadline > 0 {

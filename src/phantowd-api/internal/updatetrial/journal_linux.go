@@ -94,6 +94,18 @@ func (j *Journal) ConfirmHealth(expected uint64, trialID, imageSHA256 string, he
 	})
 }
 
+// ConfirmFallback checks a separately verified fallback image against the
+// retained review and records evidence from the running fallback kernel.
+func (j *Journal) ConfirmFallback(expected uint64, trialID, imageSHA256 string, health Health, maximumAge time.Duration) (Record, error) {
+	return j.advance(expected, func(current Record) (Record, error) {
+		boot, err := j.observeRunningBoot(trialID, imageSHA256)
+		if err != nil {
+			return Record{}, err
+		}
+		return current.ConfirmFallback(boot, health, maximumAge)
+	})
+}
+
 // MarkInterrupted retains the current binding for review without selecting a
 // boot path. It can record interruption even when boot evidence is missing.
 func (j *Journal) MarkInterrupted(expected uint64) (Record, error) {
