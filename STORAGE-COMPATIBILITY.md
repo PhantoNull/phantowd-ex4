@@ -132,7 +132,9 @@ storage.
 ```bash
 python3 -B support/share_restore_evidence.py "$SOURCE_SNAPSHOT" > "$EVIDENCE_DIR/source.json" &&
 python3 -B support/share_restore_evidence.py "$RESTORED_SHARE" > "$EVIDENCE_DIR/restored.json" &&
-cmp "$EVIDENCE_DIR/source.json" "$EVIDENCE_DIR/restored.json"
+python3 -B support/share_restore_evidence.py --compare \
+  "$EVIDENCE_DIR/source.json" "$EVIDENCE_DIR/restored.json" \
+  > "$EVIDENCE_DIR/share-restore-comparison.json"
 ```
 
 The command records numeric owners, modes, nanosecond modification times,
@@ -149,6 +151,15 @@ An incomplete hard-link group, an observed metadata change, a special file
 or a nested mount stops collection. Keep both trees quiesced for the whole
 check. The reports contain private filenames and permissions. Record the
 source and destination filesystem types with them.
+
+The comparison exits 0 when the two complete reports match. A valid mismatch
+returns exit 2 with counts of missing, added and changed paths. The JSON
+counts changes by category, including POSIX ACLs, other extended attributes,
+ownership, permissions, hard-link groups, symbolic-link targets, content and
+sparse ranges. One path can count in several categories. The summary contains
+no private paths or values. Malformed, incomplete or unavailable manifest
+inputs return exit 1 without a comparison report. Keep the two original
+manifests and their independent checksums with the summary.
 
 The collector reads the contents, attributes and sparse ranges of each regular
 inode once and reuses them for its hard links. It still checks each link's

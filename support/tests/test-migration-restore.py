@@ -179,6 +179,58 @@ def manifest_command(root):
                           capture_output=True, timeout=20)
 
 
+def compare_reports(root, source, restored, expected_code):
+    left, right = root / "source-report.json", root / "restored-report.json"
+    left.write_bytes(source)
+    right.write_bytes(restored)
+    result = subprocess.run(
+        [sys.executable, "-B", str(SUPPORT / "share_restore_evidence.py"), "--compare", left, right],
+        capture_output=True, timeout=20,
+    )
+    require(result.returncode == expected_code, f"unexpected comparison exit: {result.returncode} {result.stderr!r}")
+    require(left.read_bytes() == source and right.read_bytes() == restored, "comparison changed recorded evidence")
+    if expected_code == 1:
+        require(not result.stdout and str(left).encode() not in result.stderr and str(right).encode() not in result.stderr,
+                "invalid comparison must refuse without exposing evidence paths")
+        return None
+    require(not result.stderr and b"data/" not in result.stdout and b"system.posix" not in result.stdout,
+            "comparison must withhold private file and ACL names")
+    report = json.loads(result.stdout)
+    require(report["format"] == "phantowd-share-restore-comparison-v1", "unexpected comparison format")
+    require(report["verified"] == (expected_code == 0), "unexpected restore verdict")
+    return report
+
+
+def check_invalid_saved_manifests(root, source):
+    def altered(change):
+        report = json.loads(source)
+        change(report)
+        return json.dumps(report).encode()
+
+    invalid = (
+        source.replace(b'manifest-v2', b'manifest-v1', 1),
+        b'{"entries":{},' + source[1:],
+        altered(lambda report: report["entries"].pop(".")),
+        altered(lambda report: report["entries"]["data/content"].update(uid=True)),
+        altered(lambda report: report["entries"]["data/content"].update(hardlink_anchor="unexpected")),
+        altered(lambda report: report["entries"]["data/sparse"].update(sparse_holes=[[1, 0]])),
+    )
+    for report in invalid:
+        compare_reports(root, source, report, 1)
+
+    forbidden = (root / "manifest-symlink", root / "manifest-fifo")
+    forbidden[0].symlink_to(root / "source-report.json")
+    os.mkfifo(forbidden[1], 0o600)
+    for path in forbidden:
+        result = subprocess.run(
+            [sys.executable, "-B", str(SUPPORT / "share_restore_evidence.py"), "--compare",
+             root / "source-report.json", path],
+            capture_output=True, timeout=5,
+        )
+        require(result.returncode == 1 and not result.stdout and str(path).encode() not in result.stderr,
+                "comparison must refuse a special manifest input without opening it")
+
+
 def require_closed_hardlink_groups(root, outside):
     for name in ("data/document", "data/relative-link"):
         alias = outside / "external-alias"
@@ -477,6 +529,10 @@ def main():
                 expected["data/relative-link"].hardlink_anchor == "data/relative-link" and
                 expected["data/relative-link-alias"].hardlink_anchor == "data/relative-link",
                 "the offline command must produce identical manifests for an exact restore")
+        matched = compare_reports(root, source_report.stdout, restored_report.stdout, 0)
+        require(not matched["differences"] and all(matched[name] == 0 for name in
+                ("added_entries", "missing_entries", "changed_entries")), "exact restore reported a mismatch")
+        check_invalid_saved_manifests(root, source_report.stdout)
         require_closed_hardlink_groups(source, outside)
         require_closed_hardlink_groups(restored, outside)
         root_alias = root / "root-alias"
@@ -500,6 +556,15 @@ def main():
             sparse = (tree / "data/sparse").stat()
             require(sparse.st_blocks * 512 < sparse.st_size // 2, "expected a retained sparse file")
         verify_faults(restored, expected, alternate_gid)
+        os.removexattr(restored / "data", DEFAULT_ACL)
+        changed = manifest_command(restored)
+        require(changed.returncode == 0, "could not capture the deliberately changed restore")
+        mismatched = compare_reports(root, source_report.stdout, changed.stdout, 2)
+        reasons = {"permissions", "content", "hardlink_group", "sparse_holes", "symlink_target", "posix_acl"}
+        if alternate_gid is not None:
+            reasons.add("ownership")
+        require(reasons.issubset(mismatched["differences"]) and mismatched["added_entries"] == mismatched["missing_entries"] == 1,
+                f"missing restore mismatch categories: {mismatched}")
 
         without_attributes = root / "without-attributes"
         restore(archive, without_attributes, preserve_attributes=False)
@@ -509,6 +574,11 @@ def main():
             require(name not in dict(incomplete[path].attributes) and
                     incomplete[path].attributes != expected[path].attributes,
                     f"restore without metadata support must lose {name}")
+        attrs_missing = manifest_command(without_attributes)
+        require(attrs_missing.returncode == 0, "could not capture the restore without attributes")
+        report = compare_reports(root, source_report.stdout, attrs_missing.stdout, 2)
+        require(report["differences"].get("posix_acl") == 3 and report["differences"].get("extended_attributes") == 1,
+                "ACL and application attribute losses must remain independently visible")
         require(manifest(source) == expected and digest(archive) == archive_hash and
                 sentinel.read_bytes() == b"outside the share\n",
                 "the source, archive and external sentinel must stay intact")
@@ -519,6 +589,7 @@ def main():
         rehearse_lun_restore(root)
         if api := os.environ.get("PHANTOWD_RC0_ALLOCATION_API"):
             rehearse_rc0_extent_check(root, api)
+    print("PHANTOWD_SHARE_RESTORE_COMPARISON exact=verified invalid=refused metadata_and_data=reported paths=withheld")
     print("PHANTOWD_MIGRATION_RESTORE_REHEARSAL pass=true "
           f"distinct_group_exercised={str(alternate_gid is not None).lower()}")
     print("PHANTOWD_LUN_RESTORE_REHEARSAL pass=true ext4=verified capacity=verified allocation=verified "

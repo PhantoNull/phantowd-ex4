@@ -5,14 +5,26 @@
 """Capture a Linux file share manifest for offline restore verification."""
 
 import argparse
+from collections import Counter
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 import errno
 import hashlib
 import json
 import os
+import re
 import stat
 import sys
+
+MANIFEST_FORMAT = "phantowd-share-restore-manifest-v2"
+ENTRY_FIELDS = {
+    "mode", "uid", "gid", "mtime_ns", "attributes", "size_bytes",
+    "content", "hardlink_anchor", "sparse_holes",
+}
+ACL_NAMES = {"system.posix_acl_access", "system.posix_acl_default"}
+DIGEST = re.compile(r"[0-9a-f]{64}")
+HEX_BYTES = re.compile(r"(?:[0-9a-f]{2})*")
+
 
 
 @dataclass(frozen=True)
@@ -206,17 +218,175 @@ def manifest(root):
     return result
 
 
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate manifest field")
+        result[key] = value
+    return result
+
+
+def valid_path(path):
+    if path == ".":
+        return True
+    return "\0" not in path and all(part not in ("", ".", "..") for part in path.split("/"))
+
+
+def valid_extents(holes, size):
+    if not isinstance(holes, list):
+        return False
+    previous = 0
+    for hole in holes:
+        if (not isinstance(hole, list) or len(hole) != 2 or
+                any(type(bound) is not int for bound in hole)):
+            return False
+        start, end = hole
+        if not previous <= start < end <= size:
+            return False
+        previous = end
+    return True
+
+
+def valid_entry(row):
+    if not isinstance(row, dict) or set(row) != ENTRY_FIELDS:
+        return False
+    mode, uid, gid = (row[key] for key in ("mode", "uid", "gid"))
+    if (any(type(value) is not int for value in (mode, uid, gid, row["mtime_ns"])) or
+            not 0 <= mode <= 0xffff or not 0 <= uid <= 0xffffffff or not 0 <= gid <= 0xffffffff):
+        return False
+    attributes = row["attributes"]
+    if not isinstance(attributes, dict) or any(
+        not key or "\0" in key or not isinstance(value, str) or not HEX_BYTES.fullmatch(value)
+        for key, value in attributes.items()
+    ):
+        return False
+    size, content, anchor, holes = (row[key] for key in ("size_bytes", "content", "hardlink_anchor", "sparse_holes"))
+    if anchor is not None and (not isinstance(anchor, str) or not valid_path(anchor)):
+        return False
+    if stat.S_ISDIR(mode):
+        return size is content is anchor is holes is None
+    if stat.S_ISLNK(mode):
+        return size is holes is None and isinstance(content, str) and bool(content) and "\0" not in content
+    return (stat.S_ISREG(mode) and type(size) is int and size >= 0 and
+            isinstance(content, str) and DIGEST.fullmatch(content) is not None and
+            anchor is not None and valid_extents(holes, size))
+
+
+def complete_entries(report):
+    if (not isinstance(report, dict) or set(report) != {"format", "entries"} or
+            report["format"] != MANIFEST_FORMAT or not isinstance(report["entries"], dict)):
+        raise ValueError("expected a complete version 2 share manifest")
+    entries = report["entries"]
+    for path, row in entries.items():
+        if not valid_path(path) or not valid_entry(row):
+            raise ValueError("invalid manifest entry")
+    root = entries.get(".")
+    if root is None or not stat.S_ISDIR(root["mode"]):
+        raise ValueError("missing manifest root")
+    groups = Counter(row["hardlink_anchor"] for row in entries.values() if row["hardlink_anchor"] is not None)
+    for path, row in entries.items():
+        if path != ".":
+            parent = entries.get(path.rpartition("/")[0] or ".")
+            if parent is None or not stat.S_ISDIR(parent["mode"]):
+                raise ValueError("missing manifest parent")
+        anchor = row["hardlink_anchor"]
+        if anchor is not None and (
+            anchor not in entries or entries[anchor] != row or (stat.S_ISLNK(row["mode"]) and groups[anchor] < 2)
+        ):
+            raise ValueError("inconsistent manifest link group")
+    return entries
+
+
+def load_entries(path):
+    # Inspect the object before opening it for input. The read is bounded
+    # by its original length, and the pathname must still name that object.
+    with opened(path, os.O_PATH | os.O_NOFOLLOW) as descriptor:
+        before = os.fstat(descriptor)
+        if not stat.S_ISREG(before.st_mode):
+            raise ValueError("manifest must be a regular file")
+        with open(f"/proc/self/fd/{descriptor}", "rb") as file:
+            payload = file.read(before.st_size + 1)
+        expected = stable_metadata(before)
+        if (len(payload) != before.st_size or stable_metadata(os.fstat(descriptor)) != expected or
+                stable_metadata(os.stat(path, follow_symlinks=False)) != expected):
+            raise ValueError("manifest changed while being read")
+    return complete_entries(json.loads(payload.decode("utf-8"), object_pairs_hook=unique_object))
+
+
+def differences(before, after):
+    left_mode, right_mode = before["mode"], after["mode"]
+    same_type = stat.S_IFMT(left_mode) == stat.S_IFMT(right_mode)
+    if not same_type:
+        yield "file_type"
+    if stat.S_IMODE(left_mode) != stat.S_IMODE(right_mode):
+        yield "permissions"
+    if any(before[key] != after[key] for key in ("uid", "gid")):
+        yield "ownership"
+    if before["mtime_ns"] != after["mtime_ns"]:
+        yield "modification_time"
+    old_attrs, new_attrs = before["attributes"], after["attributes"]
+    changed_attrs = {key for key in old_attrs.keys() | new_attrs.keys() if old_attrs.get(key) != new_attrs.get(key)}
+    if changed_attrs & ACL_NAMES:
+        yield "posix_acl"
+    if changed_attrs - ACL_NAMES:
+        yield "extended_attributes"
+    if same_type:
+        if before["size_bytes"] != after["size_bytes"]:
+            yield "size"
+        if before["content"] != after["content"]:
+            yield "symlink_target" if stat.S_ISLNK(left_mode) else "content"
+        if before["hardlink_anchor"] != after["hardlink_anchor"]:
+            yield "hardlink_group"
+        if before["sparse_holes"] != after["sparse_holes"]:
+            yield "sparse_holes"
+
+
+def compare_manifests(source, restored):
+    before, after = load_entries(source), load_entries(restored)
+    categories = Counter()
+    changed = 0
+    for path in before.keys() & after.keys():
+        items = tuple(differences(before[path], after[path]))
+        if items:
+            changed += 1
+            categories.update(items)
+    missing = len(before.keys() - after.keys())
+    added = len(after.keys() - before.keys())
+    return {
+        "format": "phantowd-share-restore-comparison-v1",
+        "verified": missing == added == changed == 0,
+        "missing_entries": missing,
+        "added_entries": added,
+        "changed_entries": changed,
+        "differences": dict(categories),
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("root", help="root of a quiesced source or restored share")
+    parser.add_argument("root", nargs="?", help="root of a quiesced source or restored share")
+    parser.add_argument("--compare", nargs=2, metavar=("SOURCE", "RESTORED"),
+                        help="compare two complete saved manifests")
     args = parser.parse_args()
+    if (args.root is None) == (args.compare is None):
+        parser.error("supply a share root or two saved manifests")
+    if args.compare is not None:
+        try:
+            comparison = compare_manifests(*args.compare)
+        except (OSError, ValueError, RecursionError, OverflowError):
+            print("Share manifest comparison input is invalid, changed or unavailable", file=sys.stderr)
+            return 1
+        json.dump(comparison, sys.stdout, sort_keys=True, separators=(",", ":"))
+        sys.stdout.write("\n")
+        return 0 if comparison["verified"] else 2
     try:
         entries = {}
         for path, entry in manifest(args.root).items():
             row = asdict(entry)
             row["attributes"] = {name: value.hex() for name, value in entry.attributes}
             entries[path] = row
-        json.dump({"format": "phantowd-share-restore-manifest-v2", "entries": entries},
+        json.dump({"format": MANIFEST_FORMAT, "entries": entries},
                   sys.stdout, sort_keys=True, separators=(",", ":"))
         sys.stdout.write("\n")
     except (OSError, RuntimeError) as error:
