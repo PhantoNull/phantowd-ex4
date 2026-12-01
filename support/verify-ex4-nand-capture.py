@@ -151,6 +151,22 @@ def partition_evidence(bootloader_map, linux_map, role, geometry):
     return report, None
 
 
+def stream_capacity(stream_bytes, stream_sha256, reserve, packed_bytes, erase_bytes):
+    required = (stream_bytes + erase_bytes - 1) // erase_bytes
+    available = packed_bytes // erase_bytes
+    remaining = available - required - reserve
+    return {
+        "scope": "observed-packed-data-only",
+        "stream_bytes": stream_bytes,
+        "stream_sha256": stream_sha256,
+        "stream_erase_blocks": required,
+        "packed_erase_blocks": available,
+        "reserve_erase_blocks": reserve,
+        "remaining_erase_blocks": remaining,
+        "fits": remaining >= 0,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("capture", help="existing, quiesced regular file")
@@ -169,6 +185,10 @@ def main():
     parser.add_argument("--bootloader-map", help="independently reviewed bootloader map")
     parser.add_argument("--linux-map", help="independently reviewed Linux map")
     parser.add_argument("--partition-role", help="role that must match the capture's exact window")
+    parser.add_argument("--stream-file", help="existing regular file of the proposed packed data stream")
+    parser.add_argument("--stream-bytes", type=int, help="independently recorded length of that stream")
+    parser.add_argument("--stream-sha256", help="independently retained SHA-256 of that stream")
+    parser.add_argument("--reserve-erase-blocks", type=int, help="positive reserve in physical erase blocks")
     for field in ("chip-bytes", "offset-bytes", "window-bytes", "page-bytes",
                   "oob-bytes", "erase-bytes", "omitted-blocks"):
         parser.add_argument("--" + field, type=int, required=True)
@@ -183,6 +203,11 @@ def main():
     omitted = args.pop("skip_block_offset")
     reference = args.pop("reference_ecc")
     map_inputs = tuple(args.pop(field) for field in ("bootloader_map", "linux_map", "partition_role"))
+    stream, stream_bytes, stream_hash, reserve = (
+        args.pop(field) for field in ("stream_file", "stream_bytes", "stream_sha256", "reserve_erase_blocks")
+    )
+    budget_inputs = (stream, stream_bytes, stream_hash, reserve)
+    budget = None
     maps = None
     page_counts = None
     try:
@@ -199,6 +224,15 @@ def main():
                 value is not None for value in (repeat_raw, packed, reference)):
             raise ValueError(
                 "repeat-raw, projection and ECC checks require a complete raw page-and-OOB capture")
+        if any(value is not None for value in budget_inputs):
+            if not all(value is not None for value in budget_inputs) or not all(map_inputs) or (
+                    repeat_raw is None or packed is None):
+                raise ValueError("stream capacity requires a file, size, digest, reserve, repeat raw read, "
+                                 "packed projection and complete partition binding")
+            if not 0 < stream_bytes < (1 << 63):
+                raise ValueError("stream file size must be positive and within the host file-size range")
+            if not 0 < reserve <= args["chip_bytes"] // args["erase_bytes"]:
+                raise ValueError("the reserve must be a positive number of erase blocks within the chip")
         inputs = {"raw": (capture, length, expected_hash)}
         if repeat_raw is not None:
             inputs["repeat-raw"] = (repeat_raw, length, repeat_hash)
@@ -208,6 +242,8 @@ def main():
             packed_length = expected_size(
                 "packed-data", **(args | {"omitted_blocks": len(omitted)}))
             inputs["packed"] = (packed, packed_length, packed_hash)
+        if stream is not None:
+            inputs["stream"] = (stream, stream_bytes, stream_hash)
         if not all(re.fullmatch(r"[0-9a-f]{64}", digest or "") for _, _, digest in inputs.values()):
             raise ValueError("independent lowercase SHA-256 values are required for the captures")
         failure = None
@@ -245,10 +281,13 @@ def main():
             report.update(packed_projection="matched", packed_file_bytes=packed_length,
                           packed_sha256=packed_hash, skipped_blocks=len(omitted),
                           skipped_blocks_sha256=hashlib.sha256(block_record).hexdigest())
+        if stream is not None:
+            budget = stream_capacity(stream_bytes, stream_hash, reserve, packed_length, args["erase_bytes"])
+            report["capacity_assessment"] = budget
     else:
         report["reason"] = failure
     print(json.dumps(report, sort_keys=True))
-    return 0 if failure is None else 1
+    return 0 if failure is None and (budget is None or budget["fits"]) else 1
 
 
 if __name__ == "__main__":

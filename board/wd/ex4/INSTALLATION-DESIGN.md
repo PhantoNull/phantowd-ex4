@@ -107,6 +107,13 @@ without operating headroom is not a proposed budget. Round raw logical streams
 to qualified erase geometry; UBI instead needs its actual logical-eraseblock
 capacity and metadata/reserve accounting. Do not reuse one calculation for both.
 
+For a proposed packed data stream, the
+[offline capture check](NAND-RECOVERY-RESEARCH.md#compare-a-stream-with-the-observed-packed-capacity)
+can use checked stream bytes, a matching partition window, repeat raw reads
+and a checked packed view to calculate a block margin. The reserve is supplied
+by the layout reviewer. This arithmetic applies to the captured window and
+its recorded omissions.
+
 The Stage B3 research wrapper from PR #337 measured **3,558,636 bytes**,
 including its 64-byte legacy header. Its eight file digests, both legacy CRCs,
 kernel/DTB concatenation and Stage B3 configuration passed offline checks.

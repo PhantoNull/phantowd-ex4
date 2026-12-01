@@ -3828,6 +3828,11 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   checks separately recorded bootloader and Linux maps for alignment, chip
   bounds, overlap and exact agreement by role. It preserves the input digests
   and identifies differences for review on a dedicated unit.
+  An offline packed-stream budget rounds the verified stream's byte length up
+  to whole erase blocks and checks it against a bound repeat capture, packed
+  projection and explicit reserve. Layout approval still requires physical
+  provenance, consumer behavior and recovery evidence.
+  [Packed-stream capacity check](board/wd/ex4/NAND-RECOVERY-RESEARCH.md#compare-a-stream-with-the-observed-packed-capacity)
   The EX4 offline inspector checks the exact observed LT4A selector along with
   container integrity. The final EX2 and EX4 vendor packages share a release
   string, with distinct tags, selectors and complete-file hashes. Record the

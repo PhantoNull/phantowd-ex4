@@ -149,6 +149,75 @@ class NANDCapture(unittest.TestCase):
             self.assertEqual(raw.read_bytes(), sample)
             self.assertEqual(repeat.read_bytes(), changed_spare)
 
+    def test_stream_capacity_uses_verified_packed_window_and_reserves(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            raw, repeat, packed, stream = (root / name for name in ("raw", "repeat", "packed", "stream"))
+            bootloader, linux = root / "bootloader", root / "linux"
+            pages = [bytes([index]) * PAGE for index in range(WINDOW // PAGE)]
+            raw_bytes = b"".join(page + b"\xff" * OOB for page in pages)
+            packed_bytes = b"".join(pages[:ERASE // PAGE] + pages[2 * ERASE // PAGE:])
+            raw_digest = hashlib.sha256(raw_bytes).hexdigest()
+            raw.write_bytes(raw_bytes)
+            repeat.write_bytes(raw_bytes)
+            packed.write_bytes(packed_bytes)
+            bootloader.write_text(f"boot 0 {ERASE}\nrootfs {ERASE} {WINDOW}\n")
+            linux.write_text(f"rootfs\t{ERASE}\t{WINDOW}\nboot\t0\t{ERASE}\n")
+            base = [
+                "--bootloader-map", str(bootloader), "--linux-map", str(linux),
+                "--partition-role", "rootfs",
+                "--packed-projection", str(packed), "--packed-sha256", hashlib.sha256(packed_bytes).hexdigest(),
+                "--skip-block-offset", str(2 * ERASE),
+                "--repeat-raw", str(repeat), "--repeat-raw-sha256", raw_digest,
+            ]
+
+            def budget_flags(path, size, digest, reserve):
+                return ["--stream-file", str(path), "--stream-bytes", str(size),
+                        "--stream-sha256", digest, "--reserve-erase-blocks", str(reserve)]
+
+            for size, reserve, required, remaining, fit in (
+                    (ERASE - 1, 1, 1, 0, True), (ERASE, 1, 1, 0, True),
+                    (ERASE + 1, 1, 2, -1, False), (ERASE, 2, 1, -1, False)):
+                with self.subTest(size=size, reserve=reserve):
+                    contents = b"p" * size
+                    stream.write_bytes(contents)
+                    checksum = hashlib.sha256(contents).hexdigest()
+                    result = self.invoke(raw, raw_digest, "raw-page-oob", 0,
+                                         base + budget_flags(stream, size, checksum, reserve))
+                    self.assertEqual(result.returncode, 0 if fit else 1, result.stderr)
+                    report = json.loads(result.stdout)
+                    self.assertTrue(report["verified"])
+                    self.assertFalse(report["recovery_qualified"])
+                    self.assertEqual(report["capacity_assessment"], {
+                        "scope": "observed-packed-data-only", "stream_bytes": size,
+                        "stream_sha256": checksum, "stream_erase_blocks": required,
+                        "packed_erase_blocks": 2, "reserve_erase_blocks": reserve,
+                        "remaining_erase_blocks": remaining, "fits": fit,
+                    })
+                    self.assertEqual(stream.read_bytes(), contents)
+
+            checksum = hashlib.sha256(stream.read_bytes()).hexdigest()
+            opts = budget_flags(stream, ERASE, checksum, 1)
+            for extra in (opts, base[:-4] + opts, base + opts[:-2],
+                          base + budget_flags(stream, ERASE, checksum, 0)):
+                result = self.invoke("absent", raw_digest, "raw-page-oob", 0, extra)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(result.stdout, b"")
+            result = self.invoke(raw, raw_digest, "raw-page-oob", 0, base + opts[:-4] + [
+                "--stream-sha256", "0" * 64, "--reserve-erase-blocks", "1",
+            ])
+            self.assertEqual(result.returncode, 1, result.stderr)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["reason"], "stream-digest")
+            self.assertNotIn("capacity_assessment", report)
+            packed_hash = hashlib.sha256(packed_bytes).hexdigest()
+            result = self.invoke(raw, raw_digest, "raw-page-oob", 0,
+                                 base + budget_flags(packed, len(packed_bytes), packed_hash, 1))
+            self.assertEqual(result.returncode, 1, result.stderr)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["reason"], "shared-capture-input")
+            self.assertNotIn("capacity_assessment", report)
+
     def test_repeat_raw_options_require_a_complete_raw_window_and_digest(self):
         flags = ["--repeat-raw", "absent", "--repeat-raw-sha256", "b" * 64]
         for representation, extra in (

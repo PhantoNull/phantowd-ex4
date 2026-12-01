@@ -344,6 +344,30 @@ Keep the maps and capture evidence together. The check still relies on
 the original unit identity and acquisition procedure.
 [Normalized map format](INSTALLATION-DESIGN.md#compare-observed-physical-ranges-offline)
 
+### Compare a stream with the observed packed capacity
+
+For a complete named partition, use both reviewed maps, the second raw read
+and the packed projection options shown above. Add the independently measured
+stream length, digest and proposed reserve.
+
+```text
+--stream-file "$STREAM" --stream-bytes "$STREAM_BYTES" --stream-sha256 "$STREAM_SHA256"
+--reserve-erase-blocks "$RESERVE_BLOCKS"
+```
+
+The checker verifies the exact stream bytes as a distinct regular input.
+After the capture, map and projection checks succeed, the capacity report
+rounds the stream length up to whole erase blocks. It subtracts that count
+and the positive reserve from the number of blocks represented in the
+verified packed view. A negative margin returns exit 1 with the capture
+inputs still marked as verified. Retain the report, its exact stream input
+and the basis for the reserve.
+
+The calculation applies to this captured window, the supplied omission list
+and a packed data stream with all of its required container bytes included.
+UBI overhead, persistent state and other layout or recovery costs require
+their own measurements. `recovery_qualified` remains false.
+
 ## Qualification sequence still required
 
 | Gate | Required evidence before advancing |
