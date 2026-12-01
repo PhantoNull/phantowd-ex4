@@ -41,7 +41,9 @@ supporting code alone.
 
 ### Reproducible input identities
 
-The archive is available from the [WD GPL source distribution](https://downloads.wdc.com/gpl/WDMyCloud_EX4_GPL_v2.12.127_20181219.tar.gz).
+The [WD GPL source distribution](https://downloads.wdc.com/gpl/WDMyCloud_EX4_GPL_v2.12.127_20181219.tar.gz)
+is 1,088,585,585 bytes, SHA-256
+`59bdd9f5fd901247e2d282bc43a68df122c53e7df628a48ec04f0b91a0818f41`.
 The nested `kernel/linux-3.2.40.tar.gz` is 108,758,174 bytes, SHA-256
 `bdd034a67b011a850ad4d4a2eb76e3c171f1e0a9442496318ad80bf127e93f9e`.
 Member hashes below are over raw archive-member bytes, not line-normalized
@@ -79,14 +81,52 @@ A future installer must reconcile the profile and boot consumers explicitly,
 not treat a parser fallback as a validated physical layout. See the
 [installation layout review](INSTALLATION-DESIGN.md); no layout is selected.
 
+## Supplied rescue kernel configuration
+
+The published kernel TAR contains a separate `linux-3.2.40/config_rescue_fw`,
+SHA-256 `f1550cbabdd55566c8681feaac7165f1b0b094d943c25a23df8156dedbcc9552`.
+Both profiles select `CONFIG_MACH_RD88F6282_A=y`, enable the external initrd
+and gzip decompression, and leave the built-in `CONFIG_INITRAMFS_SOURCE` empty.
+Both enable Orion NAND and command-line MTD partitions with RS ECC and SMC ECC
+byte ordering disabled. The standard configuration enables `CONFIG_MD`, MD RAID
+and device mapper. The rescue configuration disables `CONFIG_MD` and contains
+no MD RAID or device-mapper selections. See lines 100–102, 284, 676, 739–755
+and 981 of the rescue member and lines 103–105, 288, 825, 888–904 and
+1130–1143 of the standard member.
+
+The outer TAR lists 22,007 entries. A case-insensitive name scan of all 167
+directly nested TARs enumerated 221,062 more paths. The patterns
+`u[-_]?boot`, `bootloader`, `kwboot` and `resc(?:ue|ure)` matched names only
+in the nested Linux, GRUB and Samba TARs. The outer paths also include the
+`rescue_fw` userspace program. This scan covered path names one TAR level deep
+and excluded the Python test ZIP and other member contents. The exact shipped
+EX4 bootloader, a built rescue image tied to this configuration and the
+factory rescue-selection path remain unresolved.
+
+## Published kernel and ramdisk boundaries
+
+Both members below are under `firmware/merge/` in the same outer GPL TAR.
+The legacy header CRC was computed with its own field cleared. The data CRC
+was computed over exactly the header-declared data range.
+
+| Member | Stored bytes | CRC-covered data bytes | SHA-256 of stored bytes |
+| --- | ---: | ---: | --- |
+| `uImage` | 3,459,232 | 3,459,168 | `7201bcfee26c251fec0dfe51c5e6de2945aeaf2f9cf0c7b3ef588f93bb5c194d` |
+| `uRamdisk` | 2,003,252 | 2,003,187 | `87b5dbdb547209f7257ab26bb0b9dc2fd4b0900ba7a29aad96f7aa94fa48511d` |
+
+Both 64-byte headers and both declared data ranges pass CRC verification.
+The uncompressed ARM Linux kernel declares load and entry address `0x8000`.
+It exceeds the 2 MiB board fallback `uImage` range by 1,362,080 bytes before
+reserve or erase-block overhead. The ARM Linux ramdisk declares gzip
+compression, and the member has one trailing `0xff` byte beyond the
+header-declared data range. These boundaries apply to the two published
+members. Their placement and the shipped bootloader's treatment of trailing
+bytes still require independent evidence.
+
 ## GPL dump lengths do not identify a rescue body
 
-The verified outer GPL archive contains 22,007 entries, including 166 nested
-archives. The previously extracted local `firmware/` and `kernel/` directories
-are only a partial view. An outer-name inventory is not a content search of all
-nested packages and cannot prove that every possible producer is absent.
-
-Its `Open_Source_packages/mtd-utils-20080508.tar.gz` is 378,738 bytes, SHA-256
+The outer GPL archive member `Open_Source_packages/mtd-utils-20080508.tar.gz`
+is 378,738 bytes, SHA-256
 `4b227e9beb69c45bb1c8105687dffffef08095ebe91a0b253906f02f845b725e`.
 Member `mtd-utils-20080508/nanddump.c` has SHA-256
 `65a1fea3b4eec1966a942ab8a2e9d2befa4ef55ea22b6478644846f9900fed46`.

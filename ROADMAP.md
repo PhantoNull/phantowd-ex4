@@ -2876,6 +2876,10 @@ stop conditions and suitable equipment/media; not ordinary software work.
   reproduction or U-Boot parity. Final `chk_image` separately selects an mtd4
   fallback from a register bit and seeks 5 MiB + 4 KiB in a requested 10 MiB packed
   dump; unchecked command/seek/write results prevent a restore guarantee.
+  The [supplied rescue kernel configuration](board/wd/ex4/NAND-RECOVERY-RESEARCH.md#supplied-rescue-kernel-configuration)
+  retains the stock Orion ECC selections with MD disabled. The published GPL
+  kernel exceeds the fallback range by 1,362,080 bytes, strengthening the
+  requirement for an independently captured active partition map.
   Acceptance still requires reconciling both rescue readers/producers and the
   register writer, a reviewed raw-versus-logical capture specification with
   identity/ECC/bad-block preservation, and independent bootloader-readable
