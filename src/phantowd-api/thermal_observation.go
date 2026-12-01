@@ -86,14 +86,20 @@ func observeEX4SoCTemperature(sys thermalSource) socTemperatureObservation {
 			reading = sample
 		}
 	}
+	current, err := thermalZoneNames(sys)
+	if err != nil || !slices.Equal(names, current) {
+		return unavailable
+	}
+	currentCompatible, err := readThermalAttribute(sys, ex4DeviceTree)
+	if err != nil || !bytes.Equal(compatible, currentCompatible) {
+		return unavailable
+	}
+	// Recheck the retained zone paths after the census. A replacement can
+	// preserve the complete list of names while changing a directory.
 	for _, zone := range zones {
 		if !zone.stillRegistered() {
 			return unavailable
 		}
-	}
-	current, err := thermalZoneNames(sys)
-	if err != nil || !slices.Equal(names, current) {
-		return unavailable
 	}
 	if matches > 1 {
 		return socTemperatureObservation{status: socTempAmbiguous}
@@ -137,9 +143,9 @@ func readEX4ThermalZone(zone fs.FS) (bool, socTemperatureObservation, error) {
 	if err != nil {
 		return true, socTemperatureObservation{status: socTempUnavailable}, nil
 	}
-	value := strings.TrimSuffix(string(data), "\n")
+	value, complete := strings.CutSuffix(string(data), "\n")
 	temperature, err := strconv.ParseInt(value, 10, 32)
-	if err != nil || strconv.FormatInt(temperature, 10) != value {
+	if !complete || err != nil || strconv.FormatInt(temperature, 10) != value {
 		return true, socTemperatureObservation{status: socTempInvalid}, nil
 	}
 	result := int32(temperature)

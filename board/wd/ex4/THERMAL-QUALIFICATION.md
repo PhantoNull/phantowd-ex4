@@ -1,0 +1,53 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors -->
+
+# EX4 cooling qualification
+
+The existing Stage B3 image observes the Kirkwood SoC sensor during a bounded
+diskless trial. That observation and the host policy tests are recorded in the
+[hardware matrix](HARDWARE-QUALIFICATION.md#physical-capability-matrix).
+Product qualification uses a dedicated EX4. The readings, RPM limits,
+startup state and stop times still need measurement.
+[G8](../../../ROADMAP.md#g8-qualifying-m10-while-preserving-the-only-ex4)
+
+## Evidence per run
+
+Bind each run to the board, controller and bootloader revisions, image
+digest, external instrumentation and exact configuration. Record the fan
+assembly, enclosure configuration, disposable disk population and workload.
+Keep one capture timeline per boot, with the boot reference and the elapsed
+time source. Align any external instrument clock to a common marker and record
+the maximum alignment error. Capture the start and end of each reading so an
+overlapped or late result can be distinguished from an instantaneous sample.
+[Hardware record](HARDWARE-QUALIFICATION.md#record-a-qualification-result)
+
+| Observation | Evidence to retain |
+| --- | --- |
+| Temperature | Channel, raw value and reported units, validity state, acquisition interval, reference reading, probe position and reference uncertainty. Record the signed SoC reading separately from each selected thermistor. |
+| Fan | Controller report, independently observed shaft speed, acquisition interval and measurement method. Record pulses per revolution when deriving RPM from a tach signal. |
+| Controller | Source of the health observation, receive time and validity. Capture initial behavior before software ownership, healthy updates and how an interrupted update becomes unavailable. |
+| Protection | Times of the test stimulus, detected condition, decision, action and independently observed outcome. Retain the final power and storage state and the subsequent restart evidence. |
+
+Keep start/end times for the oldest and newest accepted samples, with clock
+uncertainty included. A repeated raw value may come from a fresh conversion
+or a stale cache. Establish which occurred from the acquisition evidence and
+leave ambiguous samples unavailable. Surface omitted, failed and interrupted
+observations with the reason. Keep raw captures and unit identifiers private.
+
+## Exercise and review
+
+| Stage | Required evidence |
+| --- | --- |
+| Cold and warm startup | Observe the initial fan speed independently, before the management service is ready. Capture controller readiness and later steady speed. Verify that incomplete evidence holds workload admission. |
+| Stable idle and representative load | Measure the temperature of each intended channel and fan speed against the independent instruments. Record enclosure and ambient conditions, response lag and the steady readings. Include the intended disposable disk population before qualifying a loaded profile. |
+| Loss or uncertainty | Exercise absent, stale, out-of-range and separated observations with controlled inputs first. Verify on the bench that the corresponding loss or fault is detected within the reviewed interval and that operating protection reaches its required outcome. |
+| Temperature or fan hazard | Exercise warning, critical temperature, fan underspeed and controller failure through controlled stimuli. Establish fan response and verify the stop path through an independent observer. Keep the hardware's protective behavior available throughout the trial. |
+| Interruption and restart | Verify the outcome when the supervisor or controller stops responding and after power on or restart. Require fresh evidence for the new boot before admitting work. Record any unsafe or uncertain outcome as an open qualification case. |
+
+Derive the channel ranges, warning and shutdown levels, minimum and maximum
+fan RPM, maximum observation age and maximum sample separation from the
+measured results and their uncertainty. Record the reviewed stop deadline and
+verify the outcome against it. Bind the accepted values and evidence to the
+specific supported board, fan and controller combination. The policy can
+evaluate that profile once the physical evidence and runtime ownership
+are established. [In-memory policy](../../../src/phantowd-api/internal/thermalpolicy/README.md)

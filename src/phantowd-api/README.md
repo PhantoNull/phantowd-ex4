@@ -1205,9 +1205,12 @@ accuracy require separate evidence. [Linux clock query](https://man7.org/linux/m
 the kernel device tree identifies the EX4 with a Kirkwood 88F6282 and a bounded
 sysfs census identifies one readable `kirkwood_thermal` zone. It reads type
 and temperature from the same pinned zone directory. Before reporting a
-value, it rechecks the inspected zone directory identities and repeats the
-bounded census. Observed removal, replacement or a changed list makes the
-reading unavailable. The live snapshot reports
+value, it repeats the bounded census, rereads the board compatibility
+property and rechecks the inspected zone directory identities. A change
+observed by these checks makes the reading unavailable. The temperature
+must be one signed decimal line with a terminating newline, as emitted by
+the [pinned thermal sysfs implementation](https://raw.githubusercontent.com/gregkh/linux/v6.18.55/drivers/thermal/thermal_sysfs.c).
+The live snapshot reports
 `soc_temperature_status` with `observed`, `not-applicable`, `unavailable`,
 `invalid-reading` or `ambiguous-zone`. The dashboard clears the numeric value
 when a sensor becomes unavailable, returns invalid data or matches several

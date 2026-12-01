@@ -50,6 +50,7 @@ func TestEX4SoCTemperature(t *testing.T) {
 		{"unreadable competing type", func(sys fstest.MapFS) { sys[other+"/temp"] = sys[primary+"/temp"] }, socTempUnavailable},
 		{"missing reading", func(sys fstest.MapFS) { delete(sys, primary+"/temp") }, socTempUnavailable},
 		{"empty reading", func(sys fstest.MapFS) { sys[primary+"/temp"].Data = nil }, socTempInvalid},
+		{"truncated reading", func(sys fstest.MapFS) { sys[primary+"/temp"].Data = []byte("475") }, socTempInvalid},
 		{"extra tokens", func(sys fstest.MapFS) { sys[primary+"/temp"].Data = []byte("47500\n2\n") }, socTempInvalid},
 		{"overflow", func(sys fstest.MapFS) { sys[primary+"/temp"].Data = []byte("2147483648\n") }, socTempInvalid},
 		{"unbounded attribute", func(sys fstest.MapFS) { sys[primary+"/temp"].Data = []byte(strings.Repeat("5", 129)) }, socTempUnavailable},

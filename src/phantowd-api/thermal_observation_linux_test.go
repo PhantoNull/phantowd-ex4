@@ -14,7 +14,15 @@ import (
 
 type changingThermalSource struct {
 	thermalSysFS
-	change func()
+	change     func()
+	beforeOpen func(name string)
+}
+
+func (sys changingThermalSource) Open(name string) (fs.File, error) {
+	if sys.beforeOpen != nil {
+		sys.beforeOpen(name)
+	}
+	return sys.thermalSysFS.Open(name)
 }
 
 func (sys changingThermalSource) pinZone(path string) (thermalZone, error) {
@@ -42,16 +50,20 @@ func TestThermalSourceRevalidation(t *testing.T) {
 	const selected = ex4ThermalDirectory + "/thermal_zone2"
 	const competitor = ex4ThermalDirectory + "/thermal_zone1"
 	for _, trial := range []struct {
-		name   string
-		remove string
-		add    string
-		want   socTemperatureStatus
+		name          string
+		remove        string
+		add           string
+		compatible    string
+		atFinalCensus bool
+		want          socTemperatureStatus
 	}{
 		{name: "stable", want: socTempObserved},
 		{name: "new competing zone", add: ex4ThermalDirectory + "/thermal_zone3", want: socTempUnavailable},
 		{name: "removed selected zone", remove: selected, want: socTempUnavailable},
 		{name: "replaced selected number", remove: selected, add: selected, want: socTempUnavailable},
 		{name: "replaced competing number", remove: competitor, add: competitor, want: socTempUnavailable},
+		{name: "replacement during final census", remove: selected, add: selected, atFinalCensus: true, want: socTempUnavailable},
+		{name: "changed board identity", compatible: "arm,versatile-pb\x00", want: socTempUnavailable},
 	} {
 		t.Run(trial.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -75,8 +87,11 @@ func TestThermalSourceRevalidation(t *testing.T) {
 			}
 			defer unix.Close(fd)
 			changed := false
-			source := changingThermalSource{thermalSysFS: thermalSysFS{root: fd}, change: func() {
+			change := func() {
 				changed = true
+				if trial.compatible != "" {
+					write(ex4DeviceTree, trial.compatible)
+				}
 				if trial.remove != "" {
 					if err := os.Rename(filepath.Join(root, trial.remove), filepath.Join(root, "retired")); err != nil {
 						t.Fatal(err)
@@ -86,7 +101,20 @@ func TestThermalSourceRevalidation(t *testing.T) {
 					write(trial.add+"/type", "kirkwood_thermal\n")
 					write(trial.add+"/temp", "80000\n")
 				}
-			}}
+			}
+			source := changingThermalSource{thermalSysFS: thermalSysFS{root: fd}, change: change}
+			if trial.atFinalCensus {
+				source.change = func() {}
+				censuses := 0
+				source.beforeOpen = func(name string) {
+					if name == ex4ThermalDirectory {
+						censuses++
+						if censuses == 2 {
+							change()
+						}
+					}
+				}
+			}
 			got := observeEX4SoCTemperature(source)
 			if !changed || got.status != trial.want {
 				t.Fatalf("mutation callback ran: %t, observed %q, want %q", changed, got.status, trial.want)
