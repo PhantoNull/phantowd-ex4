@@ -138,6 +138,18 @@ the two retained receipts. A receipt for an unrelated build gives exit 2
 with both payload sets unchecked.
 [Match signed metadata to the retained build](../../../support/REPRODUCIBILITY.md#match-signed-metadata-to-the-retained-build)
 
+The host rehearsal paired the older archived build with the newer one. Each
+had ten payloads and a separately generated test signing key. Both signatures,
+source commits, checksum rosters and staged copies verified. Supplying the
+candidate receipt for the fallback or changing a fallback checksum refused
+before payload verification. With private scratch capped at 24 MiB, fallback
+staging failed before any candidate payload was checked. With 155 MiB,
+fallback staging and readback passed, then candidate staging failed. Both
+failures refused installation and removed the temporary copies. These sizes
+are Linux host test conditions.
+[Older comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46648892766) ·
+[Newer comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46661510267)
+
 For a planned key rotation, pass both `--fallback-public-key "$APPROVED_FALLBACK_KEY"`
 and `--expected-fallback-key-id "$APPROVED_FALLBACK_FINGERPRINT"` to the same
 command. Obtain these from the independent approval record for the exact
