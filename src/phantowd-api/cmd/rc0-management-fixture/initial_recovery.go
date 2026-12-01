@@ -22,6 +22,7 @@ import (
 const (
 	initialStateParent = "/mnt"
 	initialStateStage  = initialStateParent + "/.rc0-state.provisioning"
+	initialRetained    = initialStateParent + "/.rc0-state.retained"
 	recoveryInputs     = "/run/rc0-recovery-confirmation/inputs"
 	recoveryPolicy     = recoveryInputs + "/policy"
 	recoveryTLS        = recoveryInputs + "/tls"
@@ -74,10 +75,11 @@ type initialStateReview struct {
 	Status        string   `json:"status"`
 	Published     string   `json:"published"`
 	Staged        string   `json:"staged"`
+	Retained      string   `json:"retained,omitempty"`
 	MissingRoles  []string `json:"missing_stage_roles,omitempty"`
 }
 
-func checkInitialStateReview(ctx context.Context, status, published, staged string, missing ...string) error {
+func checkInitialStateReview(ctx context.Context, status, published, staged, retained string, missing ...string) error {
 	parent, err := os.Open(initialStateParent)
 	if err != nil {
 		return err
@@ -91,7 +93,7 @@ func checkInitialStateReview(ctx context.Context, status, published, staged stri
 	var actual initialStateReview
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
-	expected := initialStateReview{1, status, published, staged, missing}
+	expected := initialStateReview{1, status, published, staged, retained, missing}
 	if decoder.Decode(&actual) != nil || !reflect.DeepEqual(actual, expected) {
 		return fmt.Errorf("initial state report did not match %s/%s/%s", status, published, staged)
 	}
@@ -126,20 +128,20 @@ func checkIncompleteInitialStateReview(ctx context.Context) error {
 	if err := checkBusyInitialStateReview(ctx); err != nil {
 		return err
 	}
-	if err := checkInitialStateReview(ctx, "not-provisioned", "absent", "absent"); err != nil {
+	if err := checkInitialStateReview(ctx, "not-provisioned", "absent", "absent", ""); err != nil {
 		return err
 	}
 	if err := os.Mkdir(initialStateStage, 0700); err != nil {
 		return err
 	}
-	if err := checkInitialStateReview(ctx, "stage-incomplete", "absent", "incomplete", "accounts", "management-tls.pem", "nas-policy"); err != nil {
+	if err := checkInitialStateReview(ctx, "stage-incomplete", "absent", "incomplete", "", "accounts", "management-tls.pem", "nas-policy"); err != nil {
 		return err
 	}
 	tlsPath := initialStateStage + "/management-tls.pem"
 	if err := unix.Mkfifo(tlsPath, 0600); err != nil {
 		return err
 	}
-	if err := checkInitialStateReview(ctx, "review-required", "absent", "requires-review"); err != nil {
+	if err := checkInitialStateReview(ctx, "review-required", "absent", "requires-review", ""); err != nil {
 		return err
 	}
 	if err := os.Remove(tlsPath); err != nil {
@@ -158,6 +160,9 @@ func prepareInitialRecovery(ctx context.Context, credentials []byte) error {
 	if err := os.Mkdir(recoveryInputs, 0700); err != nil {
 		return err
 	}
+	if err := rehearseIncompleteRetention(ctx); err != nil {
+		return err
+	}
 	pair, err := generateCertificate()
 	if err != nil {
 		return err
@@ -172,12 +177,15 @@ func prepareInitialRecovery(ctx context.Context, credentials []byte) error {
 	if err := invokeInitialState(ctx, "--provision-rc0-state", origin, recoveryPolicy, recoveryTLS, credentials); err != nil {
 		return fmt.Errorf("prepare the three initial roles: %w", err)
 	}
-	if err := checkInitialStateReview(ctx, "published", "present", "absent"); err != nil {
+	if err := checkInitialStateReview(ctx, "published", "present", "absent", "present"); err != nil {
 		return err
 	}
 	// Recreate the fully prepared boundary using the directory produced by
 	// the normal command. The host cuts power to the guest after sync.
 	if err := os.Rename(root, initialStateStage); err != nil {
+		return err
+	}
+	if err := preserveCompleteInitialStage(ctx); err != nil {
 		return err
 	}
 	snapshot, err := snapshotInitialState(initialStateStage)
@@ -200,13 +208,16 @@ func checkInitialRecovery(ctx context.Context, credentials []byte) error {
 	if observed, err := snapshotInitialState(initialStateStage); err != nil || observed != expected {
 		return errors.New("the original prepared roles did not survive the interruption")
 	}
-	if err := checkInitialStateReview(ctx, "stage-layout-present", "absent", "initial-layout"); err != nil {
+	if err := checkInitialStateReview(ctx, "stage-layout-present", "absent", "initial-layout", "present"); err != nil {
+		return err
+	}
+	if err := verifyRetainedFixture(); err != nil {
 		return err
 	}
 	if err := os.Mkdir(root, 0700); err != nil {
 		return err
 	}
-	if err := checkInitialStateReview(ctx, "review-required", "present", "initial-layout"); err != nil {
+	if err := checkInitialStateReview(ctx, "review-required", "present", "initial-layout", "present"); err != nil {
 		return err
 	}
 	if err := os.Remove(root); err != nil {
@@ -255,7 +266,7 @@ func checkInitialRecovery(ctx context.Context, credentials []byte) error {
 		}
 		return nil
 	}
-	if err := checkInitialStateReview(ctx, "review-required", "absent", "requires-review"); err != nil {
+	if err := checkInitialStateReview(ctx, "review-required", "absent", "requires-review", "present"); err != nil {
 		return err
 	}
 	if err := refuse("an unfamiliar file", recoveryPolicy, recoveryTLS, credentials); err != nil {
@@ -292,9 +303,16 @@ func checkInitialRecovery(ctx context.Context, credentials []byte) error {
 			return errors.New("completed recovery retained the staging name")
 		}
 	}
-	if err := checkInitialStateReview(ctx, "published", "present", "absent"); err != nil {
+	if err := checkInitialStateReview(ctx, "published", "present", "absent", "present"); err != nil {
 		return err
 	}
+	if err := retainInitialStage(ctx, false); err != nil {
+		return err
+	}
+	if err := verifyRetainedFixture(); err != nil {
+		return err
+	}
+	fmt.Println("PHANTOWD_RC0_INITIAL_RETENTION_READY original_inode=retained partial_bytes=unchanged no_replace=verified retry=verified renewed_provisioning=verified published_state=protected")
 	fmt.Println("PHANTOWD_RC0_INITIAL_REVIEW_READY busy=refused empty=verified incomplete=verified fifo=refused conflict=flagged unknown=flagged published=verified")
 	return serveRecoveredInitialState(ctx, credentials)
 }

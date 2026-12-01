@@ -143,7 +143,7 @@ func lockRC0Administrator(root *os.File, uid, gid uint32) (*os.File, error) {
 	fd := int(accounts.Fd())
 	var info unix.Stat_t
 	if unix.Fstat(fd, &info) != nil || info.Mode != unix.S_IFDIR|0700 || info.Uid != uid || info.Gid != gid ||
-		unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB) != nil || !rc0AbsentRole(accounts, ".accounts.pending") {
+		unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB) != nil || !rc0AbsentRole(accounts, admincredentials.PendingName) {
 		return nil, errors.Join(errRC0Review, accounts.Close())
 	}
 	return accounts, nil

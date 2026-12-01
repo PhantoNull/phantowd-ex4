@@ -53,6 +53,10 @@ func retainInheritedIncompleteRC0TLS(string, string) error {
 	return errors.New("RC0 TLS stage retention requires Linux")
 }
 
+func retainInheritedIncompleteRC0State() error {
+	return errors.New("RC0 initial state retention requires Linux")
+}
+
 func writeInheritedRC0StateReview(io.Writer) error {
 	return errors.New("RC0 initial state review requires Linux")
 }

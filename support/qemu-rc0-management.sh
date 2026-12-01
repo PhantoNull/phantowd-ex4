@@ -317,19 +317,21 @@ run_initial_recovery() {
     run_boot initial-recovery-resume "$recovery_disk" "$confirmation_disk"
     marker='PHANTOWD_RC0_INITIAL_RECOVERY_READY mismatch=refused aliases=refused unknown=retained roles=unchanged retry=verified https_admin=verified unmounted=true'
     review='PHANTOWD_RC0_INITIAL_REVIEW_READY busy=refused empty=verified incomplete=verified fifo=refused conflict=flagged unknown=flagged published=verified'
-    if ! awk -v marker="$marker" -v review="$review" '
+    retained='PHANTOWD_RC0_INITIAL_RETENTION_READY original_inode=retained partial_bytes=unchanged no_replace=verified retry=verified renewed_provisioning=verified published_state=protected'
+    if ! awk -v marker="$marker" -v review="$review" -v retained="$retained" '
         { sub(/\r$/, "") }
-        $0 == review { reviewed++; if (recovered != 1) failed++ }
+        $0 == retained { preserved++; if (recovered != 1) failed++ }
+        $0 == review { reviewed++; if (preserved != 1) failed++ }
         $0 == marker { receipts++; if (reviewed != 1) failed++ }
         /EXT4-fs \(sdb\): recovery complete/ { recovered++ }
         /reboot: Restarting system/ { rebooted++; if (receipts != 1) failed++ }
         /PHANTOWD_RC0_SUPERVISOR_FAILED|Kernel panic/ { failed++ }
-        END { exit !(receipts == 1 && recovered == 1 && reviewed == 1 && rebooted == 1 && !failed) }
+        END { exit !(receipts == 1 && recovered == 1 && preserved == 1 && reviewed == 1 && rebooted == 1 && !failed) }
     ' "$log"; then
         tail -n 30 "$log" >&2
         exit 1
     fi
-    printf '%s\n' "$review" "$marker"
+    printf '%s\n' "$retained" "$review" "$marker"
 }
 
 run_restore() {

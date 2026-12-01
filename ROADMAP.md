@@ -743,6 +743,9 @@ and recovery do not. **Depends on:** M0 for tests; M7 for physical placement.
   state disk. It requires journal replay, retention of the original directory
   and role bytes through refused confirmations and a repeated resume, then
   separate boot admission and authentication using the original HTTPS identity.
+  An explicit offline action can retain an incomplete first stage under a
+  fixed private name. Known partial roles are synced and moved as the original
+  directory. A complete stage stays available for independent resumption.
   Physical power-interruption qualification remains separate.
   **M1.2a/M1.3a — protected policy observation (host/ARM tested, not admission):**
   a bounded read-only observer/fixed NAS adapter distinguishes empty directory,

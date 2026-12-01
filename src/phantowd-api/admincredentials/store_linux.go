@@ -24,6 +24,9 @@ type Store struct {
 
 // OpenDirectory borrows a trusted startup directory; the Store owns a confined
 // clone and its independent lifetime lock. It is not bootstrap reconciliation.
+// PendingName is the private file used until the account document is published.
+const PendingName = ".accounts.pending"
+
 func OpenDirectory(directory *os.File) (*Store, error) {
 	engine, err := revisionstore.OpenDirectoryWithCodec(directory, credentialCodec())
 	if err != nil {
@@ -42,7 +45,7 @@ func Open(directory string) (*Store, error) {
 
 func credentialCodec() revisionstore.Codec[Document] {
 	return revisionstore.Codec[Document]{
-		CurrentName: "accounts.json", PendingName: ".accounts.pending",
+		CurrentName: "accounts.json", PendingName: PendingName,
 		MaxBytes: MaxBytes, Decode: Decode, Validate: Document.Validate,
 		Revision: func(d Document) uint64 { return d.Revision },
 	}
