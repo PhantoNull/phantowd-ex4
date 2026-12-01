@@ -2891,7 +2891,9 @@ stop conditions and suitable equipment/media; not ordinary software work.
   The [offline capture checker](board/wd/ex4/NAND-RECOVERY-RESEARCH.md#check-an-existing-capture-on-the-host)
   checks the file length and independent SHA-256 against a declared aligned
   window. The fixture exercises raw data plus OOB and packed data with omitted
-  whole blocks using synthetic files.
+  whole blocks using synthetic files. An optional packed comparison checks
+  both independent digests and raw-to-packed data agreement using explicitly
+  recorded physical omission offsets.
   See the [source anchors and remaining gates](board/wd/ex4/NAND-RECOVERY-RESEARCH.md).
   **M7.6b — rescue identity and legacy mutation boundary (partial, offline):**
   final updater merger rewrites only its 2 KiB binary header plus an

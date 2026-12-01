@@ -287,6 +287,22 @@ reports a file refusal and exit 2 reports invalid inputs. The checker uses the
 declared format and counts. Recovery acceptance still requires the separate
 ECC, layout, exact-unit identity and bootloader tests below.
 
+To compare with an independently acquired, uncorrected packed view of the same
+window, run the raw mode above with `--packed-projection "$PACKED_CAPTURE"` and
+`--packed-sha256 "$PACKED_CAPTURE_SHA256"`. Add one `--skip-block-offset BYTES`
+for each recorded omission in ascending order. These are absolute physical
+erase-block starts, and the original raw file still retains every block.
+Keep the omission list with the acquisition record.
+
+The comparison hashes both regular files and checks whether the packed bytes
+match the raw data bytes in order after removing every OOB area and the
+specified whole blocks. Successful output records the packed checksum and the
+SHA-256 of the omission list encoded as decimal offsets, one per line.
+A packed stream produced with ECC correction can differ and needs its own
+assessment. Equality establishes byte agreement for the supplied omission
+list. Actual bad-block identification, ECC correctness and restoration still
+need their independent evidence.
+
 ## Qualification sequence still required
 
 | Gate | Required evidence before advancing |
