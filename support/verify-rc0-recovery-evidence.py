@@ -1,0 +1,180 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
+
+"""Recheck retained RC0 interruption evidence against two trusted receipts."""
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import runpy
+
+
+SUPPORT = Path(__file__).resolve().parent
+PHASES = {
+    "nfs-interruption": ("nfs-archive-seed", "nfs-archive-interrupt", "nfs-archive-fallback"),
+    "smb-interruption": ("smb-upgrade-seed", "smb-upgrade-interrupt", "smb-upgrade-rollback"),
+    "iscsi-interruption": ("iscsi-archive-seed", "iscsi-archive-interrupt", "iscsi-archive-fallback"),
+}
+ROLES = ("candidate", "fallback")
+BOOT_FILES = ("zImage", "versatile-pb.dtb", "rootfs.ext2")
+COMPARED_FILES = (*BOOT_FILES, "buildroot.config", "linux.config", "buildroot-show-info.json",
+                  "sbom.cdx.json", "license-manifest.csv", "host-license-manifest.csv", "legal-files.sha256")
+TRIAL_MARKERS = (
+    "PHANTOWD_UPDATE_TRIAL_EXT4 status=verified short_write=verified enospc=verified intent=verified diagnostic=verified normal_unmount=true",
+    "PHANTOWD_UPDATE_TRIAL_BOOT_SEED persisted=boot-observed reset=awaited",
+    "PHANTOWD_UPDATE_TRIAL_GUEST_RESET kill=SIGKILL same_ext4=true",
+    "PHANTOWD_UPDATE_TRIAL_BOOT_REOPEN original_boot=retained replay=refused review=boot-mismatch fallback=confirmed normal_unmount=true",
+    "PHANTOWD_UPDATE_TRIAL_BOOT_AUDIT fallback=retained current_boot=different review=required normal_unmount=true",
+    "PHANTOWD_REVISIONSTORE_MEDIA_COMPLETE base_unchanged=true authority=false scope=qemu-only",
+)
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def read(path, limit=8192):
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f"a regular {path.name} is required")
+    with path.open("rb") as stream:
+        content = stream.read(limit + 1)
+    if len(content) > limit:
+        raise ValueError(f"{path.name} exceeds its size limit")
+    return content
+
+
+def expected_files(mode):
+    names = {f"{role}-{suffix}" for role in ROLES for suffix in
+             ("source.txt", "comparison.txt", "check.txt", "boot.sha256")}
+    names.update(("release-preview.json", "runner.log"))
+    if mode == "trial-interruption":
+        names.add("fallback-review-api.sha256")
+    else:
+        names.update(guest_log_name(phase, role) for phase in PHASES[mode] for role in ("server", "client"))
+    if mode == "iscsi-interruption":
+        names.add("initiator.sha256")
+    return names
+
+
+def guest_log_name(phase, role):
+    return f"rc0-management.{phase}-{role}.log"
+
+
+def guest_log(content, phase, role):
+    return content[guest_log_name(phase, role)].decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+
+
+def verify_records(content, role, trusted, lane_record):
+    source = content[f"{role}-source.txt"]
+    lane = lane_record.fullmatch(source)
+    if lane is None or content[f"{role}-comparison.txt"] != trusted:
+        raise ValueError(f"{role} source or comparison receipt differs")
+    commit, tree, run, attempt, _ = lane.groups()
+    header = (b"format=phantowd-rc0-reproducibility-v2\ncommit=" + commit + b"\ntree=" + tree
+              + b"\nrun_id=" + run + b"\nrun_attempt=" + attempt
+              + b"\nlanes=one,two\nflashable=no\ninstallable=no\ncomparison=byte-for-byte\nsha256sums=\n")
+    roster = b"".join(rb"[0-9a-f]{64}  " + re.escape(name.encode("ascii")) + b"\n" for name in COMPARED_FILES)
+    if not trusted.startswith(header) or re.fullmatch(roster, trusted[len(header):]) is None:
+        raise ValueError(f"{role} comparison inventory or source identity differs")
+    check = (source.replace(b"format=phantowd-rc0-research-source-v2\n",
+                            b"format=phantowd-rc0-candidate-check-v1\n", 1) + b"matches_comparison_receipt=yes\n")
+    boot = b"".join(trusted[len(header):].splitlines(keepends=True)[:len(BOOT_FILES)])
+    if content[f"{role}-check.txt"] != check or content[f"{role}-boot.sha256"] != boot:
+        raise ValueError(f"{role} verified checkout or boot record differs")
+    return boot
+
+
+def verify_manifest(directory, mode, content):
+    manifest = read(directory / "evidence.sha256")
+    expected_names = set(content)
+    for row in manifest.splitlines(keepends=True):
+        match = re.fullmatch(rb"([0-9a-f]{64})  (?:\./)?([a-zA-Z0-9._-]+)\n", row)
+        if match is None:
+            raise ValueError("invalid rehearsal checksum row")
+        name = match[2].decode("ascii")
+        if name not in expected_names or digest(content[name]).encode("ascii") != match[1]:
+            raise ValueError("rehearsal checksum or file roster differs")
+        expected_names.remove(name)
+    summary = (f"format=phantowd-rc0-archive-rehearsal-v1\nmode={mode}\nscope=qemu-armv5\n"
+               "checkout_records=verified\nboot_files_before_and_after=verified\nflashable=no\ninstallable=no\n"
+               f"release_preview=matched\nevidence_sha256={digest(manifest)}\n").encode("ascii")
+    if expected_names or read(directory / "rehearsal.txt") != summary:
+        raise ValueError("rehearsal completion record or file roster differs")
+    for record_name, artifact in (("fallback-review-api.sha256", b"fallback-review-api"),
+                                  ("initiator.sha256", b"iscsi-initiator")):
+        record = content.get(record_name)
+        if record is not None and re.fullmatch(rb"[0-9a-f]{64}  " + artifact + b"\n", record) is None:
+            raise ValueError(f"{record_name} has an invalid checksum row")
+
+
+def check_runner(mode, content, boot, pair):
+    lines = content["runner.log"].decode("utf-8", errors="replace").splitlines()
+    if mode == "trial-interruption":
+        sets = f"RC0 trial boot sets candidate_sha256={digest(boot[0])} fallback_sha256={digest(boot[1])}"
+        markers = (sets, *TRIAL_MARKERS)
+        prefix = ("RC0 trial boot sets ", "PHANTOWD_UPDATE_TRIAL_", "PHANTOWD_REVISIONSTORE_MEDIA_COMPLETE ")
+        seen = [line for line in lines if line.startswith(prefix) and "PREPARED " not in line]
+        if seen != list(markers) or lines[-1:] != [TRIAL_MARKERS[-1]] or any(
+                line.startswith(("--- FAIL:", "--- SKIP:", "FAIL")) or "Kernel panic" in line for line in lines):
+            raise ValueError("the trial log lacks the ordered interruption and fallback evidence")
+        return
+
+    seed, interrupt, fallback = PHASES[mode]
+    ready = "guests=2 normal_init=true nftables=true host_network=none"
+    prefix = pair["INTERRUPTIONS"][interrupt]
+    expected = [
+        f"PHANTOWD_RC0_{seed.replace('-', '_').upper()}_READY {ready}",
+        f"PHANTOWD_RC0_{prefix}_INTERRUPTED signal=SIGKILL guests=2 synced=true clean_shutdown=false",
+        f"PHANTOWD_RC0_{fallback.replace('-', '_').upper()}_READY {ready}",
+    ]
+    if [line for line in lines if line.startswith("PHANTOWD_RC0_")] != expected:
+        raise ValueError("the service log lacks the ordered seed, interruption and fallback evidence")
+    for role in ("server", "client"):
+        if not pair["has_interruption_checkpoint"](interrupt, role, guest_log(content, interrupt, role)):
+            raise ValueError(f"the {role} log lacks the retained interruption checkpoint")
+        for phase in (seed, fallback):
+            if not pair["has_clean_guest_markers"](phase, role, guest_log(content, phase, role).splitlines(),
+                                                   archive_rollback=mode == "smb-interruption"):
+                raise ValueError(f"the {phase} {role} log lacks clean completion evidence")
+
+
+def verify(mode, directory, candidate, fallback, preview_digest):
+    pair = runpy.run_path(str(SUPPORT / "qemu-rc0-pair.py"))
+    names = expected_files(mode)
+    if directory.is_symlink() or {item.name for item in directory.iterdir()} != names | {"evidence.sha256", "rehearsal.txt"}:
+        raise ValueError("unexpected files in the recovery evidence directory")
+    content = {name: read(directory / name, 2 * 1024 * 1024 if name.endswith(".log") else 65536) for name in names}
+    verify_manifest(directory, mode, content)
+    boot = [verify_records(content, role, read(receipt), pair["RC0_LANE"])
+            for role, receipt in zip(ROLES, (candidate, fallback), strict=True)]
+    if boot[0].splitlines()[-1] == boot[1].splitlines()[-1]:
+        raise ValueError("candidate and fallback root filesystems must differ")
+    if digest(content["release-preview.json"]) != preview_digest:
+        raise ValueError("the retained release preview differs from the independently pinned preview")
+    preview = runpy.run_path(str(SUPPORT / "verify-rc0-release-preview.py"))
+    plan = json.loads(content["release-preview.json"].decode("utf-8"), object_pairs_hook=preview["unique_object"])
+    if not preview["matches_preview"](plan, content["candidate-comparison.txt"], content["fallback-comparison.txt"]):
+        raise ValueError("the retained release preview differs from the verified receipts")
+    check_runner(mode, content, boot, pair)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mode", choices=("trial-interruption", *PHASES))
+    for name in ("evidence", "candidate_receipt", "fallback_receipt"):
+        parser.add_argument(name, type=Path)
+    parser.add_argument("approved_preview_sha256", help="SHA-256 recorded separately when approving the paired preview")
+    args = parser.parse_args()
+    if not re.fullmatch(r"[0-9a-f]{64}", args.approved_preview_sha256):
+        parser.error("the approved preview SHA-256 must be 64 lowercase hex digits")
+    try:
+        verify(args.mode, args.evidence, args.candidate_receipt, args.fallback_receipt, args.approved_preview_sha256)
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError, RecursionError) as error:
+        parser.exit(1, f"RC0 recovery evidence check failed: {error}\n")
+    print(f"Verified RC0 {args.mode} records and guest logs against both comparison receipts (QEMU only).")
+
+
+if __name__ == "__main__":
+    main()

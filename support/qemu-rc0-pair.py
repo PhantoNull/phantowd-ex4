@@ -260,16 +260,19 @@ def mixed_observation(lines):
     return fields
 
 
-def check_guest(protocol, role, code, log, archive_rollback=False):
-    lines = log.read_text(errors="replace").splitlines()
+def has_clean_guest_markers(protocol, role, lines, archive_rollback=False):
     markers = PAIRS[protocol][role]
     if archive_rollback and protocol in ("smb-upgrade-seed", "smb-upgrade-rollback"):
         markers = tuple(marker.replace(" version=4.22.11 ", " version=4.25.1 ") for marker in markers)
-    if (code or any(lines.count(marker) != 1 for marker in markers)
-            or not any("reboot: Restarting system" in line for line in lines)
-            or any("PHANTOWD_RC0_SUPERVISOR_FAILED" in line or "PHANTOWD_LIO_ERROR" in line or
-                   "PHANTOWD_LIO_CLIENT_ERROR" in line or
-                   "Kernel panic" in line for line in lines)):
+    failures = ("PHANTOWD_RC0_SUPERVISOR_FAILED", "PHANTOWD_LIO_ERROR", "PHANTOWD_LIO_CLIENT_ERROR", "Kernel panic")
+    return (all(lines.count(marker) == 1 for marker in markers)
+            and any("reboot: Restarting system" in line for line in lines)
+            and not any(marker in line for line in lines for marker in failures))
+
+
+def check_guest(protocol, role, code, log, archive_rollback=False):
+    lines = log.read_text(errors="replace").splitlines()
+    if code or not has_clean_guest_markers(protocol, role, lines, archive_rollback):
         print("\n".join(lines[-32:]), file=sys.stderr)
         raise RuntimeError(f"RC0 {protocol} {role} fixture failed")
     if protocol == "mixed" and role == "server":
@@ -316,7 +319,10 @@ def wait_for_mixed_listener(worker, log, deadline):
 
 
 def interruption_ready(protocol, role, log):
-    evidence = log.read_text(errors="replace")
+    return has_interruption_checkpoint(protocol, role, log.read_text(errors="replace"))
+
+
+def has_interruption_checkpoint(protocol, role, evidence):
     forbidden = ("PHANTOWD_RC0_SUPERVISOR_FAILED", "PHANTOWD_RC0_STATE_UNMOUNTED",
                  "PHANTOWD_RC0_SMB_SERVER boot=init", "PHANTOWD_RC0_SMB_CLIENT read=",
                  "PHANTOWD_RC0_NFS_SERVER boot=init", "PHANTOWD_RC0_NFS_CLIENT transport=",

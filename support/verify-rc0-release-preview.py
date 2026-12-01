@@ -27,8 +27,7 @@ def read_bounded(path, limit):
     return data
 
 
-def verified_payloads(report, receipt_path):
-    receipt = read_bounded(receipt_path, 8192)
+def verified_payloads(report, receipt):
     header, separator, checksums = receipt.partition(b"\nsha256sums=\n")
     lines = header.split(b"\n")
     if not separator or lines[0] != b"format=phantowd-rc0-reproducibility-v2" or lines[-3:] != [
@@ -113,7 +112,7 @@ def main(args):
     try:
         # The host tool emits UTF-8. Refuse ambiguous duplicate field names.
         plan = json.loads(read_bounded(preview, 65536).decode("utf-8"), object_pairs_hook=unique_object)
-        matched = matches_preview(plan, candidate, fallback)
+        matched = matches_preview(plan, read_bounded(candidate, 8192), read_bounded(fallback, 8192))
     except (OSError, ValueError, IndexError, KeyError, TypeError, RecursionError):
         matched = False
     if not matched:

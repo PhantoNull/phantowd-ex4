@@ -303,23 +303,17 @@ retained local results and the exact references before relying on them together.
 
 ```sh
 set -e
+preview_hash=$(sha256sum < "$RELEASE_PREVIEW")
 for mode in trial-interruption nfs-interruption smb-interruption iscsi-interruption; do
-  result="$PAIR_EVIDENCE/$mode"
-  (cd "$result" && sha256sum --strict -c evidence.sha256)
-  digest=$(sha256sum < "$result/evidence.sha256")
-  grep -Fx "evidence_sha256=${digest%% *}" "$result/rehearsal.txt"
-  grep -Fx "mode=$mode" "$result/rehearsal.txt"
-  grep -Fx 'release_preview=matched' "$result/rehearsal.txt"
-  cmp "$CANDIDATE_RECEIPT" "$result/candidate-comparison.txt"
-  cmp "$FALLBACK_RECEIPT" "$result/fallback-comparison.txt"
-  cmp "$RELEASE_PREVIEW" "$result/release-preview.json"
+  python3 -B support/verify-rc0-recovery-evidence.py "$mode" "$PAIR_EVIDENCE/$mode" \
+    "$CANDIDATE_RECEIPT" "$FALLBACK_RECEIPT" "${preview_hash%% *}"
 done
 ```
 
-Use the journal result to check the retained boot observation and the final
-read-only audit. Use each service result to check retained data and authenticated
-access through the fallback. The two image roles and their recovery outcomes
-remain specific to this ARMv5 QEMU pair.
+Use the separately approved preview and comparison receipts as inputs. The
+checker verifies the exact evidence roster and hashes, the image and source
+records, the ordered journal results and the guest logs from all the service
+phases. Those logs remain records of the original ARMv5 QEMU rehearsal.
 
 The December 1, 2026 archive rehearsal checked all four results for candidate
 `8f39fd1324e4fdae5192e913a203c951fc8dee43` and fallback
