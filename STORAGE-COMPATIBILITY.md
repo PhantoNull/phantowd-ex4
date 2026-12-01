@@ -209,6 +209,13 @@ access to the other. Repeat effective permission checks on the exact model
 and each qualified source layout.
 [Clean build pair](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46239076232)
 
+The RC0 QEMU NFSv3 test also uses an archive restored to a disposable ext4
+volume. Both comparison files retain the same numeric owner, group and mode.
+The allowed peer uses the configured all-squash identity. It reads the exact
+bytes from the file granted a named ACL and receives a permission denial for
+the other file. This exercises the restored ACL through the running NFS
+server before the existing write, drain and unmount checks.
+
 The same Linux migration test backs up a separate 16 MiB synthetic LUN containing ext4,
 restores into a newly allocated regular file and verifies its logical size,
 SHA-256 and continuous allocation. It checks the restored filesystem

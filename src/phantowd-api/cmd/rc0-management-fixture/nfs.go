@@ -54,7 +54,7 @@ func nfsServer(ctx context.Context, credentials []byte, storageLoss bool) error 
 	if err := os.WriteFile(proof, []byte(confirmed), 0600); err != nil {
 		return err
 	}
-	dir, err := prepareFixtureNFSFolder(uid, gid)
+	dir, err := prepareFixtureNFSFolder(uid, gid, !storageLoss)
 	if err != nil {
 		return err
 	}
@@ -140,9 +140,13 @@ func fixtureNFSExport(uid, gid int) string {
 		rc0NFSExport, rc0NFSAllowed+"/32", uid, gid)
 }
 
-func prepareFixtureNFSFolder(uid, gid int) (string, error) {
+func prepareFixtureNFSFolder(uid, gid int, restored bool) (string, error) {
 	dir := storageSource + "/" + rc0NFSExport
-	if err := os.Mkdir(dir, 0700); err != nil {
+	if restored {
+		if err := os.Chmod(dir, 0700); err != nil {
+			return "", fmt.Errorf("prepare restored NFS export: %w", err)
+		}
+	} else if err := os.Mkdir(dir, 0700); err != nil {
 		return "", err
 	}
 	if err := os.Chown(dir, uid, gid); err != nil {
@@ -237,6 +241,11 @@ func nfsClient(ctx context.Context, storageLoss bool) error {
 	if err := mountFixtureNFS(ctx, storageLoss); err != nil {
 		return err
 	}
+	if !storageLoss {
+		if err := verifyRestoredNFSACL(); err != nil {
+			return err
+		}
+	}
 	if _, err := io.WriteString(control, "mounted\n"); err != nil {
 		return err
 	}
@@ -281,6 +290,28 @@ func mountFixtureNFS(ctx context.Context, storageLoss bool) error {
 	if data, err := os.ReadFile(rc0NFSClientDir + "/marker"); err != nil || string(data) != rc0NFSGreeting {
 		return errors.Join(errors.New("remote export did not return the original marker"), err)
 	}
+	return nil
+}
+
+func verifyRestoredNFSACL() error {
+	readable := rc0NFSClientDir + "/readable"
+	restricted := rc0NFSClientDir + "/restricted"
+	var allowedInfo, deniedInfo unix.Stat_t
+	if err := errors.Join(unix.Lstat(readable, &allowedInfo), unix.Lstat(restricted, &deniedInfo)); err != nil {
+		return fmt.Errorf("inspect restored NFS entries: %w", err)
+	}
+	if allowedInfo.Mode != unix.S_IFREG|0640 || allowedInfo.Mode != deniedInfo.Mode ||
+		allowedInfo.Uid != deniedInfo.Uid || allowedInfo.Gid != deniedInfo.Gid {
+		return errors.New("restored NFS permission controls have different type, mode or ownership")
+	}
+	data, err := os.ReadFile(readable)
+	if err != nil || string(data) != "RC0 restored NFS file\n" {
+		return errors.Join(errors.New("restored NFS file was not readable with exact contents"), err)
+	}
+	if _, err := os.ReadFile(restricted); !errors.Is(err, os.ErrPermission) {
+		return fmt.Errorf("restored NFS file did not return a permission denial: %v", err)
+	}
+	fmt.Println("PHANTOWD_RC0_NFS_RESTORED_ACL ownership=matched mode=matched read=verified denied=verified")
 	return nil
 }
 

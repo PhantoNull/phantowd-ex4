@@ -21,6 +21,8 @@ MARKERS = {
     "client": (
         "PHANTOWD_RC0_NFS_CLIENT transport=nfs3-tcp unlisted=dropped "
         "read=verified fsync=verified unmount=verified",
+        "PHANTOWD_RC0_NFS_RESTORED_ACL ownership=matched mode=matched "
+        "read=verified denied=verified",
     ),
 }
 SMB_CLIENT = (

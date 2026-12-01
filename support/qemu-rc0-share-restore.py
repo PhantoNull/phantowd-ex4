@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
-"""Populate a disposable QEMU volume from a synthetic SMB share backup."""
+"""Populate a disposable QEMU volume from a synthetic share backup."""
 
 import os
 from pathlib import Path
@@ -12,30 +12,31 @@ import sys
 from share_restore_evidence import manifest
 
 
-def prepare(scratch):
-    writer_uid = 23000
-    if os.getuid() == writer_uid or os.getgid() == writer_uid:
-        raise RuntimeError("the file owner and group must differ from the fixture SMB identity")
-    original = scratch / "share-original" / "restored-files"
+def prepare(scratch, protocol, reader_uid):
+    if os.getuid() == reader_uid:
+        raise RuntimeError("the file owner must differ from the fixture client identity")
+    share = "restored-files" if protocol == "smb" else "fixture-export"
+    original = scratch / f"{protocol}-share-original" / share
     original.mkdir(parents=True)
     original.chmod(0o755)
     undefined_id = 0xFFFFFFFF
     for name, writer_permissions in (("readable", 4), ("restricted", 0)):
         path = original / name
-        path.write_bytes(b"RC0 restored SMB file\n")
+        path.write_bytes(f"RC0 restored {protocol.upper()} file\n".encode("ascii"))
         # Linux POSIX ACL xattr version 2. The files differ only in the
         # named user entry. Owning group and other have no access.
-        entries = ((1, 6, undefined_id), (2, writer_permissions, writer_uid),
+        entries = ((1, 6, undefined_id), (2, writer_permissions, reader_uid),
                    (4, 0, undefined_id), (16, 4, undefined_id), (32, 0, undefined_id))
         acl = struct.pack("<I", 2) + b"".join(struct.pack("<HHI", *entry) for entry in entries)
         os.setxattr(path, "system.posix_acl_access", acl)
-        directory = original / ("inherit-" + name)
-        directory.mkdir(mode=0o755)
-        directory.chmod(0o755)
-        os.setxattr(directory, "system.posix_acl_default", acl)
+        if protocol == "smb":
+            directory = original / ("inherit-" + name)
+            directory.mkdir(mode=0o755)
+            directory.chmod(0o755)
+            os.setxattr(directory, "system.posix_acl_default", acl)
 
-    archive = scratch / "share-restore.tar"
-    volume = scratch / "share-volume"
+    archive = scratch / f"{protocol}-share-restore.tar"
+    volume = scratch / f"{protocol}-share-volume"
     volume.mkdir()
     environment = dict(os.environ, LC_ALL="C")
     environment.pop("TAR_OPTIONS", None)
@@ -47,8 +48,8 @@ def prepare(scratch):
                     "--directory", volume],
                    check=True, env=environment, timeout=20)
     if manifest(original) != manifest(volume / original.name):
-        raise RuntimeError("restored SMB fixture differs from its source manifest")
+        raise RuntimeError("restored share fixture differs from its source manifest")
 
 
 if __name__ == "__main__":
-    prepare(Path(sys.argv[1]))
+    prepare(Path(sys.argv[1]), sys.argv[2], int(sys.argv[3]))

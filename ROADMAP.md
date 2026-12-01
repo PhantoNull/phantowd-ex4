@@ -3121,6 +3121,10 @@ not host/QEMU progress.
   builds of `ba79adf` verified that behavior. The fixture also requires the
   same read and denial on new files that inherit default ACLs after restore.
   [Clean build pair](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46239076232)
+  The normal RC0 NFSv3 fixture also checks the restored named ACL through the
+  running export. The permitted peer, mapped to its configured anonymous
+  identity, reads exact bytes from one restored file and receives an access
+  denial on a counterpart with the same owner, group and mode.
   The offline NAS backup review validates two private exports, preserves the
   exact candidate bytes through the existing restore decoder, checks retained
   NFS sources, and records the input and rebased policy hashes for review.

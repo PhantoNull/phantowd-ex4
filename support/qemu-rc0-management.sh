@@ -4,9 +4,9 @@
 set -eu
 
 case "$#:${4:-}" in
-    3:|4:restore|4:nfs-storage-loss|4:smb|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:smb-upgrade|4:smb-rollback|4:smb-interruption|4:iscsi|4:iscsi-loss|4:iscsi-storage-loss|4:mixed) ;;
+    3:|4:restore|4:nfs|4:nfs-storage-loss|4:smb|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:smb-upgrade|4:smb-rollback|4:smb-interruption|4:iscsi|4:iscsi-loss|4:iscsi-storage-loss|4:mixed) ;;
     *)
-        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [restore|nfs-storage-loss|smb|smb-legacy|smb-loss|smb-storage-loss|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-loss|iscsi-storage-loss|mixed]' >&2
+        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [restore|nfs|nfs-storage-loss|smb|smb-legacy|smb-loss|smb-storage-loss|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-loss|iscsi-storage-loss|mixed]' >&2
         exit 2 ;;
 esac
 images=$1
@@ -201,9 +201,16 @@ run_pair() {
     mkfs.ext4 -F -q "$state"
     truncate -s 16M "$data"
     case "$protocol" in
-        smb)
-            python3 -B "$support/qemu-rc0-share-restore.py" "$scratch"
-            mkfs.ext4 -F -q -U 11111111-2222-3333-4444-555555555555 -d "$scratch/share-volume" "$data" ;;
+        smb|nfs)
+            reader_uid=23000
+            if [ "$protocol" = nfs ]; then
+                reader_uid=$(debugfs -R 'cat /etc/passwd' "$image" | awk -F: '
+                    $1 == "phantowd" && $3 ~ /^[1-9][0-9]*$/ { uid = $3; matches++ }
+                    END { if (matches != 1) exit 1; print uid }
+                ')
+            fi
+            python3 -B "$support/qemu-rc0-share-restore.py" "$scratch" "$protocol" "$reader_uid"
+            mkfs.ext4 -F -q -U 11111111-2222-3333-4444-555555555555 -d "$scratch/$protocol-share-volume" "$data" ;;
         iscsi|iscsi-loss|iscsi-storage-loss|mixed) mkfs.ext4 -F -q -U 11111111-2222-3333-4444-555555555555 "$data" ;;
         *) mkfs.ext2 -F -q -U 11111111-2222-3333-4444-555555555555 "$data" ;;
     esac

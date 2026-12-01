@@ -54,7 +54,7 @@ func mixedServer(ctx context.Context, credentials, secret []byte) error {
 	if err := seedSMBAccount(ctx, secret); err != nil {
 		return fmt.Errorf("mixed SMB account provisioning: %w", err)
 	}
-	nfsDir, err := prepareFixtureNFSFolder(uid, gid)
+	nfsDir, err := prepareFixtureNFSFolder(uid, gid, false)
 	if err != nil {
 		return err
 	}
