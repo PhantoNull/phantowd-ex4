@@ -36,6 +36,33 @@ boot parameters and both bootloader/kernel consumers. Partition number/order
 alone is insufficient. Unknown, overlapping or conflicting ranges refuse a
 plan; they do not trigger repartitioning or a fallback writer.
 
+### Compare observed physical ranges offline
+
+On the dedicated unit, retain the observed bootloader and Linux partition
+evidence, the NAND geometry and both original enumerations privately. Make
+two separate text files from the independently reviewed observations. Use
+one `role offset_bytes length_bytes` row per physical range. Use decimal chip
+data bytes, with offsets measured from the start of the same NAND. Use
+consistent role names and retain the original consumers' labels and indices
+in the review record. Resolve aliases and implicit offsets from the original
+evidence before doing the comparison. Record any unassigned gaps separately.
+
+```sh
+python3 -B support/compare-ex4-partition-maps.py \
+  "$BOOTLOADER_MAP" "$LINUX_MAP" \
+  --chip-bytes "$CHIP_DATA_BYTES" --erase-bytes "$ERASE_BLOCK_BYTES"
+```
+
+Exit 0 reports matching ranges. Exit 1 reports a difference or an invalid
+source file. Exit 2 reports invalid arguments or geometry. Both maps must
+be regular files of up to 16 KiB with distinct file identities. Each role
+is unique within its map and must be aligned, non-overlapping and inside
+the chip.
+The report gives the file digests and names the differing roles. Retain the
+input files and the original source records. Agreement is evidence of the
+reported ranges. Per-unit identity, enumeration, bad-block reserves and
+boot recovery still require the independent checks below.
+
 ## Candidate layouts — no default selected
 
 | Candidate | Potential benefit | Unresolved evidence before selection |

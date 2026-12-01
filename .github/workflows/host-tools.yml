@@ -15,6 +15,8 @@ on:
       - 'support/lun_restore_evidence.py'
       - 'support/verify-ex4-nand-capture.py'
       - 'support/tests/test-ex4-nand-capture.py'
+      - 'support/compare-ex4-partition-maps.py'
+      - 'support/tests/test-ex4-partition-maps.py'
       - 'support/container/build-qemu-lio-kernel.sh'
       - 'support/container/build-qemu-iscsi-client.sh'
       - 'support/container/qemu_lio_inputs.py'
@@ -135,6 +137,8 @@ on:
       - 'support/lun_restore_evidence.py'
       - 'support/verify-ex4-nand-capture.py'
       - 'support/tests/test-ex4-nand-capture.py'
+      - 'support/compare-ex4-partition-maps.py'
+      - 'support/tests/test-ex4-partition-maps.py'
       - 'support/container/build-qemu-lio-kernel.sh'
       - 'support/container/build-qemu-iscsi-client.sh'
       - 'support/container/qemu_lio_inputs.py'
@@ -279,10 +283,12 @@ jobs:
           TMPDIR: ${{ runner.temp }}
         run: python3 -B support/tests/test-migration-restore.py
 
-      - name: Check synthetic EX4 NAND capture layouts
+      - name: Check synthetic EX4 NAND captures and partition ranges
         env:
           TMPDIR: ${{ runner.temp }}
-        run: python3 -B support/tests/test-ex4-nand-capture.py
+        run: |
+          python3 -B support/tests/test-ex4-nand-capture.py
+          python3 -B support/tests/test-ex4-partition-maps.py
 
       - name: Select pinned host Go SDK
         id: host_go

@@ -3805,6 +3805,10 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   records candidate tradeoffs, capacity/wear, state/identity and trust contracts;
   it is not design approval or M10.1 closure. GPL parser precedence also means
   the board's fallback partition table cannot be taken as the installation map.
+  The [offline range comparison](board/wd/ex4/INSTALLATION-DESIGN.md#compare-observed-physical-ranges-offline)
+  checks separately recorded bootloader and Linux maps for alignment, chip
+  bounds, overlap and exact agreement by role. It preserves the input digests
+  and identifies differences for review on a dedicated unit.
   The EX4 offline inspector checks the exact observed LT4A selector along with
   container integrity. The final EX2 and EX4 vendor packages share a release
   string, with distinct tags, selectors and complete-file hashes. Record the
