@@ -112,6 +112,27 @@ and keep the archive stable while checking it. The receipt does not
 carry a release signature. The result retains `flashable=no` and
 `installable=no`.
 
+## Check the retained source bundle with the build receipt
+
+The workflow runs this check when source export is enabled. To repeat it,
+keep the source artifact, its lane-one image archive and the full comparison
+receipt from the same attempt. Check out the commit named by the receipt and
+run the verifier from a trusted copy of the tools.
+
+```sh
+python3 -B support/container/rc0-source-evidence.py --verify-bundle \
+  "$SOURCE_ARTIFACT" "$RC0_ARCHIVE" "$RECEIPT_CHECKOUT" \
+  --comparison-receipt "$RC0_RECEIPT" --run-id "$RUN_ID" \
+  --run-attempt "$RUN_ATTEMPT" --lane one
+```
+
+The verifier first rechecks the complete image archive against the retained
+comparison receipt. It then verifies the source archive, Git tree, Buildroot
+and Linux configuration and legal files. The success marker binds the source
+archive SHA-256 to the full comparison receipt SHA-256 and retains
+`flashable=no` and `installable=no`. Keep both archives stable for the check.
+Source distribution and hardware qualification remain separate release steps.
+
 ## Match signed metadata to the retained build
 
 After rechecking the lane, use its `rc0-armv5/SHA256SUMS` as the expected

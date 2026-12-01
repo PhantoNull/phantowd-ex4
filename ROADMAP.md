@@ -4089,6 +4089,9 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   source verifier checks the Git archive, kernel configuration, Buildroot
   pin and legal-info files against independent checkout and image evidence
   without extracting the package.
+  The verifier can first bind that image archive to the full same-attempt
+  receipt and records its SHA-256 with the verified source archive.
+  See the [combined check](support/REPRODUCIBILITY.md#check-the-retained-source-bundle-with-the-build-receipt).
   The comparison job keeps a small per-attempt receipt with the exact commit,
   tree and compared hashes after both builds pass. Each archive carries
   its own lane, run ID and attempt. The receipt checks both records against

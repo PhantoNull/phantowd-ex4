@@ -236,7 +236,7 @@ def checkout_version(values, name, syntax):
     return matches[0]
 
 
-def verify_bundle(source, build, checkout):
+def verify_bundle(source, build, checkout, comparison_hash=None):
     if source.is_symlink() or not source.is_dir() or {
         path.name for path in source.iterdir()
     } != {"rc0-source.tar.gz", "SHA256SUMS"}:
@@ -290,8 +290,11 @@ def verify_bundle(source, build, checkout):
     directories.update(parent.as_posix() for name in legal
                        for parent in PurePosixPath("legal-info", name).parents if parent.parts)
     verify_archive_members(bundle, expected, directories)
+    receipt_identity = (f" comparison_receipt_sha256={comparison_hash}"
+                        if comparison_hash else "")
     print(f"PHANTOWD_RC0_SOURCE_BUNDLE_VERIFIED commit={commit} tree={tree} "
-          f"archive_sha256={bundle_hash} legal_files={len(legal)} flashable=no installable=no")
+          f"archive_sha256={bundle_hash} legal_files={len(legal)} flashable=no installable=no"
+          f"{receipt_identity}")
     return 0
 
 
@@ -300,9 +303,34 @@ def verify_retained_source(arguments):
     parser.add_argument("source_artifact", type=Path)
     parser.add_argument("build_archive", type=Path)
     parser.add_argument("project_git", type=Path)
+    parser.add_argument("--comparison-receipt", type=Path,
+                        help="independently retained full RC0 comparison receipt")
+    parser.add_argument("--run-id")
+    parser.add_argument("--run-attempt")
+    parser.add_argument("--lane", choices=("one", "two"))
     args = parser.parse_args(arguments)
+    comparison = (args.comparison_receipt, args.run_id, args.run_attempt, args.lane)
+    if any(value is not None for value in comparison) and not all(comparison):
+        parser.error("comparison requires --comparison-receipt, --run-id, --run-attempt and --lane")
     try:
-        return verify_bundle(args.source_artifact, args.build_archive, args.project_git)
+        comparison_hash = None
+        if args.comparison_receipt:
+            receipt = regular(args.comparison_receipt).resolve()
+            comparison_hash = sha256(receipt)
+            verifier = Path(__file__).resolve().parents[1] / "rc0-reproducibility-receipt.sh"
+            command = ["sh", str(verifier), "--verify-candidate",
+                       str(args.build_archive.absolute()), str(receipt),
+                       args.run_id, args.run_attempt, args.lane]
+            verified = subprocess.run(
+                command, cwd=args.project_git, stdout=subprocess.DEVNULL,
+                env=dict(os.environ, GIT_NO_REPLACE_OBJECTS="1"),
+            )
+            if verified.returncode:
+                raise ValueError("the image archive does not match the full comparison receipt")
+            if sha256(regular(receipt)) != comparison_hash:
+                raise ValueError("comparison receipt changed during verification")
+        return verify_bundle(args.source_artifact, args.build_archive,
+                             args.project_git, comparison_hash)
     except (OSError, ValueError, tarfile.TarError, EOFError, zlib.error, subprocess.SubprocessError) as error:
         print(f"RC0 source verification failed: {error}", file=sys.stderr)
         return 1

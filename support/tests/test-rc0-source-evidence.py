@@ -18,9 +18,15 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 COLLECT = ROOT / "support/container/rc0-source-evidence.py"
+REPRODUCIBILITY = ROOT / "support/rc0-reproducibility-receipt.sh"
 BUILDROOT_ARCHIVE = "buildroot-2025.02.18.tar.xz"
 SUPPLEMENT = f"phantowd-build-inputs/{BUILDROOT_ARCHIVE}"
 WARNING = b"Original Buildroot warning remains visible.\n"
+IMAGE_ROSTER = (
+    "zImage", "versatile-pb.dtb", "rootfs.ext2", "buildroot.config",
+    "linux.config", "buildroot-show-info.json", "sbom.cdx.json",
+    "license-manifest.csv", "host-license-manifest.csv", "legal-files.sha256",
+)
 
 
 def digest(data):
@@ -163,10 +169,10 @@ class SourceEvidenceTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return Path(git_args[1])
 
-    def verify(self, checkout):
+    def verify(self, checkout, *args):
         return subprocess.run(
             [sys.executable, "-B", str(COLLECT), "--verify-bundle", str(self.bundle),
-             str(self.build_archive), str(checkout)],
+             str(self.build_archive), str(checkout), *args],
             capture_output=True, text=True, timeout=10, check=False,
         )
 
@@ -183,6 +189,63 @@ class SourceEvidenceTests(unittest.TestCase):
         self.assertNotEqual(mismatch.returncode, 0)
         self.assertEqual(mismatch.stdout, "")
         self.assertIn("differs from the retained image metadata", mismatch.stderr)
+
+    def write_image_checksums(self):
+        lines = [
+            f"{digest((self.comparison / name).read_bytes())}  {name}\n"
+            for name in IMAGE_ROSTER
+        ]
+        (self.comparison / "SHA256SUMS").write_text("".join(lines))
+
+    def test_source_bundle_must_match_the_selected_two_lane_receipt(self):
+        checkout = self.retain_release_fixture()
+        for name in IMAGE_ROSTER:
+            artifact = self.comparison / name
+            if not artifact.exists():
+                artifact.write_text(f"synthetic {name}\n")
+        self.write_image_checksums()
+        run = ["123456789", "2"]
+        lane_two = self.root / "other-lane"
+        shutil.copytree(self.build_archive, lane_two)
+
+        def receipt_command(*arguments):
+            return subprocess.check_output(
+                ["sh", str(REPRODUCIBILITY), *arguments], cwd=checkout,
+                timeout=10,
+            )
+
+        for name, lane in (("one", self.build_archive), ("two", lane_two)):
+            (lane / "source.txt").write_bytes(
+                receipt_command("--lane-source", *run, name)
+            )
+        receipt = self.root / "two-lane-receipt.txt"
+        receipt.write_bytes(receipt_command(
+            str(self.build_archive), str(lane_two), *run,
+        ))
+        flags = ["--comparison-receipt", str(receipt), "--run-id", run[0],
+                 "--run-attempt", run[1], "--lane", "one"]
+        result = self.verify(checkout, *flags)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"comparison_receipt_sha256={digest(receipt.read_bytes())}",
+                      result.stdout)
+        wrong_attempt = flags.copy()
+        wrong_attempt[5] = "3"
+        result = self.verify(checkout, *wrong_attempt)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(self.verify(checkout, *flags[:-2]).returncode, 2)
+
+        # A local self-consistent set with modified image bytes still matches
+        # the source metadata. The independent build receipt must refuse it.
+        (self.comparison / "zImage").write_bytes(b"locally changed image")
+        self.write_image_checksums()
+        self.assertEqual(self.verify(checkout).returncode, 0)
+        self.bundle.rename(self.root / "source-moved")
+        result = self.verify(checkout, *flags)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("image archive does not match the full comparison receipt",
+                      result.stderr)
 
     def test_refuses_repacked_archive_even_with_a_current_outer_checksum(self):
         checkout = self.retain_release_fixture()
