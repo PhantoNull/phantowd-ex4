@@ -17,6 +17,7 @@ func fixture() (Profile, Snapshot) {
 	profile := Profile{
 		Temperatures:  map[TemperatureSource]TemperatureLimits{SoC: limits, Thermistor1: limits},
 		MinimumFanRPM: 500, MaximumFanRPM: 4000, MaximumAge: 2 * time.Second,
+		MaximumSkew: 2 * time.Second,
 	}
 	snapshot := Snapshot{
 		Temperatures: map[TemperatureSource]Reading[int32]{
@@ -123,9 +124,44 @@ func TestAssessmentSafetyBoundaries(t *testing.T) {
 	}
 }
 
+func TestAssessmentRequiresCoherentFreshReadings(t *testing.T) {
+	profile, snapshot := fixture()
+	profile.MaximumSkew = 250 * time.Millisecond
+	snapshot.Temperatures[Thermistor1] = Reading[int32]{At: current - profile.MaximumSkew, Value: 39999}
+	if got := Assess(profile, Startup, current, snapshot); got != (Decision{Ready, 0}) {
+		t.Fatalf("inclusive skew limit rejected: %+v", got)
+	}
+	// Each individual sample remains fresh. Moving a single reading outside
+	// the common window must still prevent a readiness decision.
+	snapshot.Fan.At = current - profile.MaximumSkew - time.Nanosecond
+	if got := Assess(profile, Startup, current, snapshot); got != (Decision{Hold, ObservationsSeparated}) {
+		t.Errorf("startup admitted separate observations: %+v", got)
+	}
+	if got := Assess(profile, Operating, current, snapshot); got != (Decision{ShutdownRequired, ObservationsSeparated}) {
+		t.Errorf("operation admitted separate observations: %+v", got)
+	}
+	snapshot.Temperatures[SoC] = Reading[int32]{At: current, Value: 60000}
+	if got := Assess(profile, Startup, current, snapshot); got != (Decision{ShutdownRequired, ObservationsSeparated | CriticalTemperature}) {
+		t.Errorf("decision did not retain both critical temperature and observation spread: %+v", got)
+	}
+	snapshot.Temperatures[SoC] = Reading[int32]{At: current, Value: 35000}
+	snapshot.Fan.At = current
+	snapshot.Controller.At = current - profile.MaximumSkew - time.Nanosecond
+	if got := Assess(profile, Startup, current, snapshot); got != (Decision{Hold, ObservationsSeparated}) {
+		t.Errorf("startup ignored the controller observation time: %+v", got)
+	}
+	snapshot.Controller.At = current
+	snapshot.Temperatures[Thermistor1] = Reading[int32]{At: current - profile.MaximumSkew - time.Nanosecond, Value: 39999}
+	if got := Assess(profile, Startup, current, snapshot); got != (Decision{Hold, ObservationsSeparated}) {
+		t.Errorf("startup ignored the thermistor observation time: %+v", got)
+	}
+}
+
 func TestAssessmentRejectsInvalidInput(t *testing.T) {
 	for name, edit := range map[string]func(*Profile){
 		"unset age":             func(p *Profile) { p.MaximumAge = 0 },
+		"unset skew":            func(p *Profile) { p.MaximumSkew = 0 },
+		"skew exceeds age":      func(p *Profile) { p.MaximumSkew = p.MaximumAge + 1 },
 		"zero tachometer floor": func(p *Profile) { p.MinimumFanRPM = 0 },
 		"reversed RPM limits":   func(p *Profile) { p.MaximumFanRPM = p.MinimumFanRPM - 1 },
 		"empty roster":          func(p *Profile) { p.Temperatures = nil },

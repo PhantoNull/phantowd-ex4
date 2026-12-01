@@ -2837,6 +2837,9 @@ stop conditions and suitable equipment/media; not ordinary software work.
   operation. A fresh critical temperature, fan underspeed or controller fault
   requests shutdown in either phase. Hardware calibration, a trusted provider,
   actuator behavior and durable recovery remain open.
+  The profile also sets the maximum interval between usable temperature,
+  tachometer and controller observations. A mixed-time snapshot outside that
+  interval cannot establish readiness. Fresh hazards retain shutdown priority.
   RC0 management distinguishes another board from missing, invalid or
   ambiguous SoC temperature evidence. Only a fresh readable EX4 kernel
   observation supplies a numeric value. Versatile PB is checked over

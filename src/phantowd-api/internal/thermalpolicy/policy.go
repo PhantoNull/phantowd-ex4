@@ -30,13 +30,14 @@ type TemperatureLimits struct {
 }
 
 // Profile selects the required sensors and specifies their calibrated ranges,
-// decision thresholds, the tachometer range, and the age limit. All values
+// decision thresholds, the tachometer range, and timing limits. All values
 // come from separate qualification. Assessment supplies no defaults.
 type Profile struct {
 	Temperatures  map[TemperatureSource]TemperatureLimits
 	MinimumFanRPM uint32
 	MaximumFanRPM uint32
-	MaximumAge    time.Duration
+	MaximumAge    time.Duration // maximum age of any individual observation
+	MaximumSkew   time.Duration // maximum spread between usable observations
 }
 
 // Reading.At is elapsed time from the caller's monotonic boot-clock origin.
@@ -74,6 +75,7 @@ const (
 	CriticalTemperature
 	ControllerFault
 	FanTooSlow
+	ObservationsSeparated
 )
 
 type Decision struct {
@@ -89,29 +91,43 @@ func Assess(profile Profile, phase Phase, now time.Duration, snapshot Snapshot) 
 		return decide(phase, InvalidInput)
 	}
 	var issues Issue
+	oldest, newest := now, time.Duration(0)
+	note := func(at time.Duration) {
+		oldest, newest = min(oldest, at), max(newest, at)
+	}
 	for source, limits := range profile.Temperatures {
 		reading, present := snapshot.Temperatures[source]
-		switch {
-		case !present || !fresh(now, reading.At, profile.MaximumAge) ||
-			reading.Value < limits.MinimumMilliC || reading.Value > limits.MaximumMilliC:
+		if !present || !fresh(now, reading.At, profile.MaximumAge) ||
+			reading.Value < limits.MinimumMilliC || reading.Value > limits.MaximumMilliC {
 			issues |= TemperatureUnavailable
+			continue
+		}
+		note(reading.At)
+		switch {
 		case reading.Value >= limits.ShutdownMilliC:
 			issues |= CriticalTemperature
 		case reading.Value >= limits.WarningMilliC:
 			issues |= TemperatureWarning
 		}
 	}
-	switch fan := snapshot.Fan; {
-	case fan == nil || !fresh(now, fan.At, profile.MaximumAge) || fan.Value > profile.MaximumFanRPM:
+	if fan := snapshot.Fan; fan == nil || !fresh(now, fan.At, profile.MaximumAge) || fan.Value > profile.MaximumFanRPM {
 		issues |= FanUnavailable
-	case fan.Value < profile.MinimumFanRPM:
-		issues |= FanTooSlow
+	} else {
+		note(fan.At)
+		if fan.Value < profile.MinimumFanRPM {
+			issues |= FanTooSlow
+		}
 	}
-	switch controller := snapshot.Controller; {
-	case controller == nil || !fresh(now, controller.At, profile.MaximumAge):
+	if controller := snapshot.Controller; controller == nil || !fresh(now, controller.At, profile.MaximumAge) {
 		issues |= ControllerUnavailable
-	case !controller.Value:
-		issues |= ControllerFault
+	} else {
+		note(controller.At)
+		if !controller.Value {
+			issues |= ControllerFault
+		}
+	}
+	if newest-oldest > profile.MaximumSkew {
+		issues |= ObservationsSeparated
 	}
 	return decide(phase, issues)
 }
@@ -121,7 +137,8 @@ func fresh(now, at, maximumAge time.Duration) bool {
 }
 
 func (p Profile) valid() bool {
-	if p.MaximumAge <= 0 || p.MinimumFanRPM == 0 || p.MinimumFanRPM > p.MaximumFanRPM ||
+	if p.MaximumAge <= 0 || p.MaximumSkew <= 0 || p.MaximumSkew > p.MaximumAge ||
+		p.MinimumFanRPM == 0 || p.MinimumFanRPM > p.MaximumFanRPM ||
 		len(p.Temperatures) == 0 || len(p.Temperatures) > int(Thermistor2) {
 		return false
 	}
@@ -136,7 +153,7 @@ func (p Profile) valid() bool {
 
 func decide(phase Phase, issues Issue) Decision {
 	const confirmedHazards = CriticalTemperature | ControllerFault | FanTooSlow
-	const missingEvidence = InvalidInput | TemperatureUnavailable | ControllerUnavailable | FanUnavailable
+	const missingEvidence = InvalidInput | TemperatureUnavailable | ControllerUnavailable | FanUnavailable | ObservationsSeparated
 	var action Action
 	switch {
 	case issues&confirmedHazards != 0:
