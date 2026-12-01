@@ -63,6 +63,12 @@ input files and the original source records. Agreement is evidence of the
 reported ranges. Per-unit identity, enumeration, bad-block reserves and
 boot recovery still require the independent checks below.
 
+The capture checker can also verify the complete window for one named role
+in the two maps. Supply both reviewed files and the role alongside the normal
+size and digest arguments. A disagreement, aliased map input or mismatched
+range stops the check before it opens the capture.
+[Check an existing capture on the host](NAND-RECOVERY-RESEARCH.md#check-an-existing-capture-on-the-host)
+
 ## Candidate layouts — no default selected
 
 | Candidate | Potential benefit | Unresolved evidence before selection |

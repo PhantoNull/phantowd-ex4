@@ -185,6 +185,62 @@ class NANDCapture(unittest.TestCase):
         result = self.invoke("absent", "a" * 64, "packed-data", 0, reference)
         self.assertEqual(result.returncode, 2, result.stderr)
 
+    def test_capture_is_bound_to_matching_partition_observations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bootloader = root / "bootloader.tsv"
+            linux = root / "linux.tsv"
+            raw = root / "capture"
+            boot_bytes = f"boot 0 {ERASE}\nrootfs {ERASE} {WINDOW}\n".encode()
+            linux_bytes = f"rootfs\t{ERASE}\t{WINDOW}\nboot\t0\t{ERASE}\n".encode()
+            bootloader.write_bytes(boot_bytes)
+            linux.write_bytes(linux_bytes)
+            data = b"\xff" * ((PAGE + OOB) * (WINDOW // PAGE))
+            raw.write_bytes(data)
+            digest = hashlib.sha256(data).hexdigest()
+            map_flags = ["--bootloader-map", str(bootloader), "--linux-map", str(linux),
+                         "--partition-role", "rootfs"]
+            args = map_flags + ["--reference-ecc", "linux-hamming-256"]
+            result = self.invoke(raw, digest, "raw-page-oob", 0, args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            report = json.loads(result.stdout)
+            self.assertTrue(report["verified"])
+            self.assertFalse(report["recovery_qualified"])
+            self.assertEqual(report["reference_ecc"]["all_ff_pages"], WINDOW // PAGE)
+            evidence = report["partition_maps"]
+            self.assertTrue(evidence["maps_agree"])
+            self.assertEqual(evidence["role"], "rootfs")
+            self.assertEqual(evidence["bootloader_sha256"], hashlib.sha256(boot_bytes).hexdigest())
+            self.assertEqual(evidence["linux_sha256"], hashlib.sha256(linux_bytes).hexdigest())
+
+            def refused(arguments, reason, **geometry):
+                # Using an absent capture proves refusal before capture access.
+                result = self.invoke(root / "absent", digest, "raw-page-oob", 0,
+                                     arguments, **geometry)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                parsed = json.loads(result.stdout)
+                self.assertEqual(parsed["reason"], reason)
+                self.assertFalse(parsed["verified"])
+                self.assertFalse(parsed["recovery_qualified"])
+                self.assertNotIn("reference_ecc", parsed)
+                return parsed["partition_maps"]
+
+            evidence = refused(args, "partition-window-mismatch", **{"offset-bytes": 0})
+            self.assertTrue(evidence["maps_agree"])
+            self.assertNotIn("role", evidence)
+            refused(map_flags[:-1] + ["unknown"], "partition-window-mismatch")
+            linux.write_bytes(f"boot 0 {ERASE}\nrootfs {ERASE} {2 * ERASE}\n".encode())
+            evidence = refused(args, "partition-map-unverified")
+            self.assertEqual(evidence["differing_roles"], ["rootfs"])
+            linux.unlink()
+            os.link(bootloader, linux)
+            evidence = refused(args, "partition-map-unverified")
+            self.assertEqual(evidence["reason"], "shared-input")
+
+            result = self.invoke(root / "absent", digest, "raw-page-oob", 0, map_flags[:4])
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertEqual(result.stdout, b"")
+
     def test_invalid_geometry_and_omissions_are_refused(self):
         for name, omitted, overrides in (
                 ("raw-page-oob", 1, {}),

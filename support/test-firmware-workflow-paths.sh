@@ -459,6 +459,7 @@ require_triggered_path "$host_workflow" support/verify-ex4-nand-capture.py
 require_triggered_path "$host_workflow" support/ex4_hamming_ecc.py
 require_triggered_path "$host_workflow" support/tests/test-ex4-nand-capture.py
 require_triggered_path "$host_workflow" support/compare-ex4-partition-maps.py
+require_triggered_path "$host_workflow" support/ex4_partition_maps.py
 require_triggered_path "$host_workflow" support/tests/test-ex4-partition-maps.py
 for path in support/compare-build-artifacts.sh support/rc0-reproducibility-receipt.sh support/test-compare-build-artifacts.sh; do
     require_triggered_path "$host_workflow" "$path"

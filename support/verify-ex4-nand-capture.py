@@ -14,6 +14,7 @@ import stat
 import sys
 
 from ex4_hamming_ecc import OOB_BYTES, PAGE_BYTES, page_status
+from ex4_partition_maps import compare_maps
 from lun_restore_evidence import hash_exact_image, verify_image
 from share_restore_evidence import opened, stable_metadata
 
@@ -134,6 +135,17 @@ def verify_raw_capture(raw_path, packed_path, lengths, digests, geometry, omitte
         return "unavailable", None
 
 
+def partition_evidence(bootloader_map, linux_map, role, geometry):
+    report, ranges = compare_maps(bootloader_map, linux_map,
+                                  geometry["chip_bytes"], geometry["erase_bytes"])
+    if ranges is None:
+        return report, "partition-map-unverified"
+    if ranges.get(role) != (geometry["offset_bytes"], geometry["window_bytes"]):
+        return report, "partition-window-mismatch"
+    report["role"] = role
+    return report, None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("capture", help="existing, quiesced regular file")
@@ -147,6 +159,9 @@ def main():
     parser.add_argument("--packed-sha256", help="independently retained packed capture SHA-256")
     parser.add_argument("--skip-block-offset", type=int, action="append", default=[],
                         help="absolute offset of a recorded omitted block; repeat in ascending order")
+    parser.add_argument("--bootloader-map", help="independently reviewed bootloader map")
+    parser.add_argument("--linux-map", help="independently reviewed Linux map")
+    parser.add_argument("--partition-role", help="role that must match the capture's exact window")
     for field in ("chip-bytes", "offset-bytes", "window-bytes", "page-bytes",
                   "oob-bytes", "erase-bytes", "omitted-blocks"):
         parser.add_argument("--" + field, type=int, required=True)
@@ -158,30 +173,38 @@ def main():
     packed_hash = args.pop("packed_sha256")
     omitted = args.pop("skip_block_offset")
     reference = args.pop("reference_ecc")
+    map_inputs = tuple(args.pop(field) for field in ("bootloader_map", "linux_map", "partition_role"))
+    maps = None
     page_counts = None
     try:
         length = expected_size(representation, **args)
+        if any(value is not None for value in map_inputs) and not all(map_inputs):
+            raise ValueError("partition binding requires both maps and one partition role")
         if packed is None and (packed_hash is not None or omitted):
             raise ValueError("projection options require a packed capture")
         if reference and (args["page_bytes"], args["oob_bytes"]) != (PAGE_BYTES, OOB_BYTES):
             raise ValueError("the Linux ECC reference requires 2048 data and 64 spare bytes")
-        if packed is None and reference is None:
-            failure = verify_image(
-                capture, length, expected_hash, require_allocation=False)
-        else:
-            if representation != "raw-page-oob":
-                raise ValueError("projection and ECC checks require a complete raw page-and-OOB capture")
-            digests = (expected_hash,) if packed is None else (expected_hash, packed_hash)
-            if not all(re.fullmatch(r"[0-9a-f]{64}", digest or "") for digest in digests):
-                raise ValueError("independent lowercase SHA-256 values are required for the captures")
-            packed_length = None
-            if packed is not None:
-                validate_omissions(omitted, args)
-                packed_length = expected_size(
-                    "packed-data", **(args | {"omitted_blocks": len(omitted)}))
-            failure, page_counts = verify_raw_capture(
-                capture, packed, (length, packed_length), (expected_hash, packed_hash),
-                args, omitted, reference is not None)
+        if (packed is not None or reference is not None) and representation != "raw-page-oob":
+            raise ValueError("projection and ECC checks require a complete raw page-and-OOB capture")
+        digests = (expected_hash,) if packed is None else (expected_hash, packed_hash)
+        if not all(re.fullmatch(r"[0-9a-f]{64}", digest or "") for digest in digests):
+            raise ValueError("independent lowercase SHA-256 values are required for the captures")
+        packed_length = None
+        if packed is not None:
+            validate_omissions(omitted, args)
+            packed_length = expected_size(
+                "packed-data", **(args | {"omitted_blocks": len(omitted)}))
+        failure = None
+        if all(map_inputs):
+            maps, failure = partition_evidence(*map_inputs, args)
+        if failure is None:
+            if packed is None and reference is None:
+                failure = verify_image(
+                    capture, length, expected_hash, require_allocation=False)
+            else:
+                failure, page_counts = verify_raw_capture(
+                    capture, packed, (length, packed_length), (expected_hash, packed_hash),
+                    args, omitted, reference is not None)
     except ValueError as error:
         parser.error(str(error))
 
@@ -194,6 +217,8 @@ def main():
         "verified": failure is None,
         "recovery_qualified": False,
     }
+    if maps is not None:
+        report["partition_maps"] = maps
     if page_counts is not None:
         report["reference_ecc"] = {"profile": reference, **page_counts}
         report["sha256"] = expected_hash

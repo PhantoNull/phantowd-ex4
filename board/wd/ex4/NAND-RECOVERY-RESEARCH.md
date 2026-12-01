@@ -325,6 +325,16 @@ WD GPL archive above. All 2,048 single-bit positions and 10,000 seeded data
 steps matched, in the non-SmartMedia byte order.
 [Linux reference routine](https://raw.githubusercontent.com/gregkh/linux/v3.2.40/drivers/mtd/nand/nand_ecc.c)
 
+For a capture of one complete named partition, add
+`--bootloader-map "$BOOTLOADER_MAP" --linux-map "$LINUX_MAP"` and
+`--partition-role "$ROLE"` to the check. The independently reviewed maps
+must agree for every role. The selected role's physical offset and length
+must match the capture window exactly, including for a packed view.
+The JSON records the two reviewed map digests and the matched role.
+Keep the maps and capture evidence together. The check still relies on
+the original unit identity and acquisition procedure.
+[Normalized map format](INSTALLATION-DESIGN.md#compare-observed-physical-ranges-offline)
+
 ## Qualification sequence still required
 
 | Gate | Required evidence before advancing |
