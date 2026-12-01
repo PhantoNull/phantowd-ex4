@@ -37,6 +37,9 @@ func proveCoolingHold(ctx context.Context, credentials []byte) (result error) {
 		return err
 	}
 	defer func() { result = errors.Join(result, unix.Unmount(model, 0), os.Remove(alternateModel)) }()
+	if err := checkCoolingListeners(false); err != nil {
+		return fmt.Errorf("before cooling hold startup: %w", err)
+	}
 	if err := runInitHook(ctx, "start"); err != nil {
 		return err
 	}
@@ -47,12 +50,14 @@ func proveCoolingHold(ctx context.Context, credentials []byte) (result error) {
 		defer cancel()
 		return awaitFixtureRuntimeStatus(budget, client, want, reasons)
 	})
-	if err := errors.Join(statusErr, checkBootStorage(false), runInitHook(ctx, "stop"), runtimeAbsent(), withdrawInitGrant(ctx)); err != nil {
+	if err := errors.Join(statusErr, checkBootStorage(false), checkCoolingListeners(true),
+		runInitHook(ctx, "stop"), runtimeAbsent(), checkCoolingListeners(false), withdrawInitGrant(ctx)); err != nil {
 		return err
 	}
 	if raw, err := os.ReadFile(root + "/nas-policy/nas-services.json"); err != nil || string(raw) != managementPolicy {
 		return errors.New("the cooling hold changed the desired configuration")
 	}
 	fmt.Println("PHANTOWD_RC0_COOLING_HOLD smb=held nfs=held iscsi=held storage=unbound https=authenticated policy=unchanged")
+	fmt.Println("PHANTOWD_RC0_COOLING_LISTENERS before=none tcp4=https-loopback-only tcp6=none udp4=none udp6=none after=none")
 	return nil
 }

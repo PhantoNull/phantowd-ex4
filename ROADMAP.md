@@ -4195,6 +4195,11 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   enrollment/recovery, updates, sessions, secrets, application execution and data
   access. Review dependency advisories and document mitigation/response ownership.
   No known unresolved critical data-loss, authentication or cooling issue ships.
+  The cooling-hold QEMU fixture checks the IPv4 and IPv6 TCP and UDP socket
+  tables before startup, with all three data services held, and after stop.
+  Only authenticated HTTPS on IPv4 loopback may listen during the hold.
+  The surrounding snapshots require zero TCP listeners and zero bound UDP sockets.
+  This evidence covers the isolated cooling-hold boot grant and its shutdown.
   **Build-only hardening increment:** existing QEMU and EX4 B2/B3 resolved-config
   auditors refuse unused `CONFIG_CRYPTO_USER_API*` builtin/module interfaces.
   Internal kernel crypto remains available; no AF_ALG hash backend or kernel

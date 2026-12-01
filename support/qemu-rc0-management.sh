@@ -341,18 +341,20 @@ run_cooling_hold() {
     mkfs.ext4 -F -q "$cooling_disk"
     run_boot cooling-hold "$cooling_disk" "$volume"
     marker='PHANTOWD_RC0_COOLING_HOLD smb=held nfs=held iscsi=held storage=unbound https=authenticated policy=unchanged'
-    if ! awk -v marker="$marker" '
+    listeners='PHANTOWD_RC0_COOLING_LISTENERS before=none tcp4=https-loopback-only tcp6=none udp4=none udp6=none after=none'
+    if ! awk -v marker="$marker" -v listeners="$listeners" '
         { sub(/\r$/, "") }
         $0 == marker { held++ }
+        $0 == listeners { counted++ }
         $0 == "PHANTOWD_RC0_STATE_UNMOUNTED phase=cooling-hold" { unmounted++ }
         /reboot: Restarting system/ { rebooted++ }
         /PHANTOWD_RC0_SUPERVISOR_FAILED|Kernel panic/ { failed++ }
-        END { exit !(held == 1 && unmounted == 1 && rebooted == 1 && !failed) }
+        END { exit !(held == 1 && counted == 1 && unmounted == 1 && rebooted == 1 && !failed) }
     ' "$log"; then
         tail -n 30 "$log" >&2
         exit 1
     fi
-    printf '%s\n' "$marker"
+    printf '%s\n' "$marker" "$listeners"
 }
 
 run_restore() {
