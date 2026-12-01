@@ -3095,7 +3095,9 @@ not host/QEMU progress.
   quiesced snapshot and a restored tree. It checks sparse ranges and
   hard-link relationships, including hard-linked symbolic links. It refuses
   incomplete hard-link groups, nested mounts, special files and changes
-  observed during collection.
+  observed during collection. A second metadata walk catches changes to files
+  already read before a later directory was inspected. The restore fixture
+  reproduces that write against a disposable tree and requires refusal.
   The ARMv5 SMB fixture also publishes a synthetic share restored from a
   GNU tar archive. The previously built RC0 image denied the permitted
   read with Samba built without ACL support. RC0 now selects the Buildroot

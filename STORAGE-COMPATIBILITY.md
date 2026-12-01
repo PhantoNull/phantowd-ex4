@@ -143,9 +143,12 @@ version 2 reports from successful runs. Recapture old version 1 evidence
 with the current collector. Each hard-link group must contain as many paths
 inside the tree as the inode's link count. If a group spans shares, use a
 reviewed snapshot that includes the whole group on one filesystem.
+Before writing the report, the collector walks the same pinned tree again
+and rechecks each entry's inode and metadata against its first observation.
 An incomplete hard-link group, an observed metadata change, a special file
-or a nested mount stops collection. The reports contain private filenames
-and permissions. Record the source and destination filesystem types with them.
+or a nested mount stops collection. Keep both trees quiesced for the whole
+check. The reports contain private filenames and permissions. Record the
+source and destination filesystem types with them.
 
 Record share definitions, export policy and account mappings separately.
 Identify which credentials require re-enrollment and keep any confidential

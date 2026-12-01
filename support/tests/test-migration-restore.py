@@ -217,6 +217,38 @@ def require_collection_refuses_changes(root):
             raise RuntimeError("the manifest accepted an observed concurrent write")
 
 
+def require_collection_rechecks_earlier_directories(root):
+    tree = root / "between-directories"
+    earlier = tree / "a-first"
+    later = tree / "z-last"
+    earlier.mkdir(parents=True)
+    later.mkdir()
+    contents = earlier / "file"
+    contents.write_bytes(b"before\n")
+    contents.chmod(0o640)
+    (later / "file").write_bytes(b"later\n")
+    original_digest = hashlib.file_digest
+    reads = 0
+
+    def change_earlier_file(file, algorithm):
+        nonlocal reads
+        reads += 1
+        if reads == 2:
+            contents.write_bytes(b"after!\n")
+            contents.chmod(0o600)
+        return original_digest(file, algorithm)
+
+    with mock.patch.object(hashlib, "file_digest", side_effect=change_earlier_file):
+        try:
+            manifest(tree)
+        except RuntimeError as error:
+            require("entry changed during collection at 'a-first/file'" in str(error),
+                    "the recheck must identify the earlier file")
+        else:
+            raise RuntimeError("the manifest accepted a write to an already collected file")
+    require(reads == 2, "the fixture must change the file during the later directory read")
+
+
 def copy_lun(source, destination, *, preallocate=False):
     with source.open("rb") as original, destination.open("xb") as restored:
         if preallocate:
@@ -352,6 +384,7 @@ def main():
                 sentinel.read_bytes() == b"outside the share\n",
                 "the source, archive and external sentinel must stay intact")
         require_collection_refuses_changes(root)
+        require_collection_rechecks_earlier_directories(root)
         rehearse_lun_restore(root)
     print("PHANTOWD_MIGRATION_RESTORE_REHEARSAL pass=true "
           f"distinct_group_exercised={str(alternate_gid is not None).lower()}")

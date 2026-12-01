@@ -65,6 +65,11 @@ def stable_metadata(info):
             info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_nlink)
 
 
+def require_metadata(info, expected, relative):
+    if stable_metadata(info) != expected:
+        raise RuntimeError(f"entry changed during collection at {relative!r}")
+
+
 def sparse_holes(descriptor, size):
     holes = []
     position = 0
@@ -94,6 +99,7 @@ def manifest(root):
         raise RuntimeError("a share root is required")
     root = root.rstrip("/") or "/"
     result = {}
+    observations = {}
     link_groups = {}
 
     def link_anchor(info, relative, single_anchor):
@@ -111,6 +117,14 @@ def manifest(root):
         group.observed += 1
         return group.anchor
 
+    def walk_children(directory, relative, expected_mount, visit):
+        for name in sorted(os.listdir(directory)):
+            child = name if relative == "." else f"{relative}/{name}"
+            with opened(name, os.O_PATH | os.O_NOFOLLOW, directory) as entry:
+                observed = visit(entry, child, expected_mount, f"/proc/self/fd/{directory}/{name}")
+            current = os.stat(name, dir_fd=directory, follow_symlinks=False)
+            require_metadata(current, stable_metadata(observed), child)
+
     def collect(descriptor, relative, expected_mount, link_path=None):
         if mount_id(descriptor) != expected_mount:
             raise RuntimeError(f"nested mount at {relative!r}")
@@ -122,13 +136,7 @@ def manifest(root):
             # that directory. Paths under the share cannot redirect the walk.
             with opened(fd_path, os.O_RDONLY | os.O_DIRECTORY) as directory:
                 xattrs = attributes(directory)
-                for name in sorted(os.listdir(directory)):
-                    child = name if relative == "." else f"{relative}/{name}"
-                    with opened(name, os.O_PATH | os.O_NOFOLLOW, directory) as entry:
-                        observed = collect(entry, child, expected_mount, f"/proc/self/fd/{directory}/{name}")
-                    current = os.stat(name, dir_fd=directory, follow_symlinks=False)
-                    if stable_metadata(current) != stable_metadata(observed):
-                        raise RuntimeError(f"entry changed during collection at {child!r}")
+                walk_children(directory, relative, expected_mount, collect)
         elif stat.S_ISREG(before.st_mode):
             size = before.st_size
             anchor = link_anchor(before, relative, relative)
@@ -143,14 +151,32 @@ def manifest(root):
         else:
             raise RuntimeError(f"unsupported entry type at {relative!r}")
         after = os.fstat(descriptor)
-        if stable_metadata(before) != stable_metadata(after):
-            raise RuntimeError(f"entry changed during collection at {relative!r}")
+        expected = stable_metadata(before)
+        require_metadata(after, expected, relative)
+        observations[relative] = expected
         result[relative] = Entry(before.st_mode, before.st_uid, before.st_gid,
                                  before.st_mtime_ns, xattrs, size, content, anchor, holes)
         return after
 
+    def recheck(descriptor, relative, expected_mount, _link_path=None):
+        if mount_id(descriptor) != expected_mount:
+            raise RuntimeError(f"nested mount at {relative!r}")
+        expected = observations.pop(relative, None)
+        before = os.fstat(descriptor)
+        require_metadata(before, expected, relative)
+        if stat.S_ISDIR(before.st_mode):
+            with opened(f"/proc/self/fd/{descriptor}", os.O_RDONLY | os.O_DIRECTORY) as directory:
+                walk_children(directory, relative, expected_mount, recheck)
+            require_metadata(os.fstat(descriptor), expected, relative)
+        return before
+
     with opened(root, os.O_PATH | os.O_NOFOLLOW | os.O_DIRECTORY) as descriptor:
-        observed = collect(descriptor, ".", mount_id(descriptor))
+        expected_mount = mount_id(descriptor)
+        collect(descriptor, ".", expected_mount)
+        # A file can change after its directory has already been collected.
+        observed = recheck(descriptor, ".", expected_mount)
+        if observations:
+            raise RuntimeError(f"entry changed during collection at {next(iter(observations))!r}")
         if stable_metadata(os.stat(root, follow_symlinks=False)) != stable_metadata(observed):
             raise RuntimeError("share root changed during collection")
         for group in link_groups.values():
