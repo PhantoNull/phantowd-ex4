@@ -144,6 +144,37 @@ shows the preserved reason and matching fallback boot. Both roles use fixture
 image identifiers with real QEMU kernel boot IDs. The runner verifies that
 the original input image remains unchanged.
 
+### Rehearse a switch between archived RC0 builds
+
+Verify the candidate and fallback archives separately against their retained
+full comparison receipts. Use the `rc0-armv5` subdirectory of each archive
+as an input. Run the fixture on Linux with the pinned Go and e2fsprogs tools in
+the Buildroot output directory, QEMU on `PATH`, and a private executable tmpfs.
+Use absolute paths and allow enough temporary space for two expanded roots,
+the cross-build cache and the disposable ext4 journal disk.
+[Verify a retained build](../../../../support/REPRODUCIBILITY.md#recheck-a-retained-rc0-build)
+
+```bash
+TMPDIR="$FIXTURE_TMPFS" bash support/tests/test-revisionstore-media-qemu.sh \
+    "$CANDIDATE_DIR" "$BUILD_OUTPUT" "$PWD" trial "$FALLBACK_DIR"
+```
+
+The fixture checks every archive checksum and requires different root filesystem
+hashes. It opens the candidate copy first and the fallback copy after the reset,
+selecting the kernel and DTB from the corresponding archive in each case.
+Each copy contains a witness for its source root hash. The running guest reads
+that witness before submitting evidence for its role. Both guests use the same
+writable trial disk. The health checks are fixture data and the boot sequence
+is selected by the test. The original archive checksums are verified again
+when the trial finishes.
+
+The local replay switched from the newer RC0 archive to the older one on the
+same ext4 journal. Both guests reported the expected source root hash. When the
+fallback root was deliberately connected for the candidate boot, the guest
+refused the mismatched witness before recording the candidate observation.
+[Candidate archive](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46661510267) ·
+[Fallback archive](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46648892766)
+
 A product owner must independently qualify signed staging, boot identity,
 the state medium, and recovery of a retained intent. Physical boot selection,
 rollback and recovery from loss of power remain part of the dedicated EX4

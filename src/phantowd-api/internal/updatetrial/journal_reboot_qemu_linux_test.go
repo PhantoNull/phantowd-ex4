@@ -34,12 +34,52 @@ func syntheticRunningBoot(t *testing.T, phase string) (Record, BootObservation) 
 		t.Fatal("cannot observe elapsed time in the fixture boot", err)
 	}
 	record, boot, _ := newFixture(t)
+	record = bindTrialFixtureImages(t, string(line), phase, record)
+	boot.ImageSHA256 = record.data.CandidateSHA256
 	boot.BootID = strings.ReplaceAll(strings.TrimSpace(string(id)), "-", "")
 	boot.At = time.Duration(clock.Nano())
 	if !boot.valid() {
 		t.Fatal("invalid fixture boot")
 	}
 	return record, boot
+}
+
+func bindTrialFixtureImages(t *testing.T, commandLine, phase string, record Record) Record {
+	t.Helper()
+	const identityPath = "/usr/sbin/phantowd-revisionstore-media-root-sha256"
+	const prefix = "phantowd_update_trial_images="
+	var bindings []string
+	for _, field := range strings.Fields(commandLine) {
+		if value, found := strings.CutPrefix(field, prefix); found {
+			bindings = append(bindings, value)
+		}
+	}
+	identity, err := os.ReadFile(identityPath)
+	if len(bindings) == 0 && errors.Is(err, os.ErrNotExist) {
+		return record
+	}
+	if len(bindings) != 1 || err != nil {
+		t.Fatalf("expected one fixture image binding and its root witness: %v", err)
+	}
+	candidate, fallback, ok := strings.Cut(bindings[0], ":")
+	if !ok || !nonzeroHex(candidate, 64) || !nonzeroHex(fallback, 64) || candidate == fallback {
+		t.Fatal("invalid candidate and fallback image digests")
+	}
+	expected := candidate
+	if phase == "reopen" {
+		expected = fallback
+	}
+	if string(identity) != expected+"\n" {
+		t.Fatal("booted fixture root does not match the selected archive")
+	}
+	binding := record.data.Binding
+	binding.CandidateSHA256, binding.FallbackSHA256 = candidate, fallback
+	record, err = NewPending(binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("Verified %s root witness for archive SHA-256 %s", phase, expected)
+	return record
 }
 
 func TestPersistTrialBeforeGuestReset(t *testing.T) {

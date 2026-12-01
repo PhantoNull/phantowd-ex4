@@ -6,7 +6,12 @@ base=${1:?base artifacts required}
 output=${2:?existing output required}
 source=${3:?repository required}
 profile=${4:-policy}
-[ "$#" -le 4 ] || exit 1
+fallback=${5:-}
+[ "$#" -le 5 ] || exit 1
+if [ "$#" -eq 5 ] && { [ "$profile" != trial ] || [ -z "$fallback" ]; }; then
+    echo 'A separate fallback archive requires the trial profile' >&2
+    exit 1
+fi
 case "$profile" in
     policy) package=revisionstore; marker=phantowd_revisionstore_media_fixture; image_size=128M ;;
     trial) package=updatetrial; marker=phantowd_update_trial_media; image_size=176M ;;
@@ -16,8 +21,31 @@ tmpdir=${TMPDIR:-/tmp}
 case "$base:$output:$source:$tmpdir" in *[!a-zA-Z0-9_./:-]*) exit 1 ;; esac
 case "$base:$output:$source:$tmpdir" in /*:/*:/*:/*) ;; *) exit 1 ;; esac
 awk -v target="$tmpdir" '$3 == "tmpfs" && (target == $2 || index(target, $2 "/") == 1) { found = 1 } END { exit !found }' /proc/mounts
-(cd "$base" && sha256sum -c SHA256SUMS)
+verify_base() {
+    local archive=$1 name
+    [ -f "$archive/SHA256SUMS" ] && [ ! -L "$archive/SHA256SUMS" ] || return 1
+    for name in zImage versatile-pb.dtb rootfs.ext2; do
+        [ -f "$archive/$name" ] && [ -s "$archive/$name" ] && [ ! -L "$archive/$name" ] || return 1
+        awk -v input="$name" '$2 == input { count++ } END { exit count != 1 }' "$archive/SHA256SUMS" || return 1
+    done
+    (cd "$archive" && sha256sum --strict -c SHA256SUMS)
+}
+verify_base "$base"
 base_hash=$(sha256sum "$base/rootfs.ext2" | cut -d ' ' -f 1)
+image_binding=
+fallback_hash=
+if [ -n "$fallback" ]; then
+    case "$fallback" in /*) ;; *) exit 1 ;; esac
+    case "$fallback" in *[!a-zA-Z0-9_./:-]*) exit 1 ;; esac
+    verify_base "$fallback"
+    fallback_hash=$(sha256sum "$fallback/rootfs.ext2" | cut -d ' ' -f 1)
+    if [ "$base_hash" = "$fallback_hash" ]; then
+        echo 'A separate fallback archive must have a different root filesystem' >&2
+        exit 1
+    fi
+    image_binding="phantowd_update_trial_images=$base_hash:$fallback_hash"
+    printf 'RC0 trial input roots candidate_sha256=%s fallback_sha256=%s\n' "$base_hash" "$fallback_hash"
+fi
 scratch=$(mktemp -d "$tmpdir/phantowd-revisionstore-media.XXXXXX")
 worker=
 cleanup() {
@@ -34,42 +62,59 @@ export GOPROXY=off GOTOOLCHAIN=local GOFLAGS='-mod=vendor -buildvcs=false'
 export GOCACHE="$scratch/go-cache" GOPATH="$scratch/go-path"
 (cd "$source/src/phantowd-api" && CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=5 \
     timeout --signal=TERM --kill-after=1 30 "$go" test -tags=qemu -c -trimpath -o "$scratch/tests" "./internal/$package")
-cp "$base/rootfs.ext2" "$scratch/rootfs.ext2"
-[ "$(wc -c < "$scratch/rootfs.ext2")" -le 134217728 ] || exit 1
-truncate -s "$image_size" "$scratch/rootfs.ext2"
-"$output/host/sbin/resize2fs" -f "$scratch/rootfs.ext2" >/dev/null 2>&1
 debugfs="$output/host/sbin/debugfs"
-for pair in "$scratch/tests /usr/sbin/phantowd-revisionstore-media-tests" \
-    "$source/support/tests/revisionstore-media-init.sh /usr/sbin/phantowd-revisionstore-media-init"; do
-    input=${pair%% *}; name=${pair#* }
-    [ -f "$input" ] && [ ! -L "$input" ] || exit 1
-    "$debugfs" -w -R "write $input $name" "$scratch/rootfs.ext2" >/dev/null 2>&1
-    "$debugfs" -w -R "set_inode_field $name mode 0100555" "$scratch/rootfs.ext2" >/dev/null 2>&1
-    "$debugfs" -w -R "set_inode_field $name uid 0" "$scratch/rootfs.ext2" >/dev/null 2>&1
-    "$debugfs" -w -R "set_inode_field $name gid 0" "$scratch/rootfs.ext2" >/dev/null 2>&1
-    "$debugfs" -R "dump $name $scratch/readback" "$scratch/rootfs.ext2" >/dev/null 2>&1
+insert_fixture_file() {
+    local input=$1 name=$2 root=$3 metadata
+    [ -f "$input" ] && [ ! -L "$input" ] || return 1
+    "$debugfs" -w -R "write $input $name" "$root" >/dev/null 2>&1
+    "$debugfs" -w -R "set_inode_field $name mode 0100555" "$root" >/dev/null 2>&1
+    "$debugfs" -w -R "set_inode_field $name uid 0" "$root" >/dev/null 2>&1
+    "$debugfs" -w -R "set_inode_field $name gid 0" "$root" >/dev/null 2>&1
+    "$debugfs" -R "dump $name $scratch/readback" "$root" >/dev/null 2>&1
     cmp "$input" "$scratch/readback"
-    metadata=$("$debugfs" -R "stat $name" "$scratch/rootfs.ext2" 2>/dev/null)
+    metadata=$("$debugfs" -R "stat $name" "$root" 2>/dev/null)
     printf '%s\n' "$metadata" | grep -Eq '^Inode: [0-9]+ +Type: regular +Mode: +0555 +'
     printf '%s\n' "$metadata" | grep -Eq '^User: +0 +Group: +0 +'
     rm "$scratch/readback"
-done
+}
+prepare_fixture_root() {
+    local archive=$1 root=$2 digest=$3
+    cp --sparse=always "$archive/rootfs.ext2" "$root"
+    [ "$(wc -c < "$root")" -le 134217728 ] || return 1
+    truncate -s "$image_size" "$root"
+    "$output/host/sbin/resize2fs" -f "$root" >/dev/null 2>&1
+    insert_fixture_file "$scratch/tests" /usr/sbin/phantowd-revisionstore-media-tests "$root"
+    insert_fixture_file "$source/support/tests/revisionstore-media-init.sh" /usr/sbin/phantowd-revisionstore-media-init "$root"
+    if [ -n "$image_binding" ]; then
+        printf '%s\n' "$digest" > "$scratch/source-root-sha256"
+        insert_fixture_file "$scratch/source-root-sha256" /usr/sbin/phantowd-revisionstore-media-root-sha256 "$root"
+    fi
+}
+candidate_root="$scratch/rootfs.ext2"
+prepare_fixture_root "$base" "$candidate_root" "$base_hash"
+fallback_base=$base
+fallback_root=$candidate_root
+if [ -n "$fallback" ]; then
+    fallback_base=$fallback
+    fallback_root="$scratch/fallback.ext2"
+    prepare_fixture_root "$fallback" "$fallback_root" "$fallback_hash"
+fi
 truncate -s 32M "$scratch/media.ext4"
 "$output/host/sbin/mke2fs" -q -F -t ext4 -m 0 -E lazy_itable_init=0,lazy_journal_init=0 "$scratch/media.ext4"
 export TMPDIR="$scratch"
 run_guest() {
-    local media=$1 phase=$2
-    shift 2
+    local media=$1 phase=$2 archive=$3 root=$4
+    shift 4
     exec "$@" qemu-system-arm -M versatilepb -cpu arm926 -m 256M \
         -object rng-random,id=media-rng,filename=/dev/urandom -device virtio-rng-pci,rng=media-rng \
-        -kernel "$base/zImage" -dtb "$base/versatile-pb.dtb" \
-        -append "console=ttyAMA0 root=/dev/sda rootwait ro panic=-1 $marker=1 $phase init=/usr/sbin/phantowd-revisionstore-media-init" \
-        -drive "file=$scratch/rootfs.ext2,format=raw,if=scsi,snapshot=on" \
+        -kernel "$archive/zImage" -dtb "$archive/versatile-pb.dtb" \
+        -append "console=ttyAMA0 root=/dev/sda rootwait ro panic=-1 $marker=1 $phase $image_binding init=/usr/sbin/phantowd-revisionstore-media-init" \
+        -drive "file=$root,format=raw,if=scsi,snapshot=on" \
         -drive "$media" -display none -serial stdio -monitor none -nic none -no-reboot
 }
 verify_log="$source/support/tests/verify-revisionstore-media-log.awk"
 status=0
-(run_guest "file=$scratch/media.ext4,format=raw,if=scsi,snapshot=on" "" timeout --signal=TERM --kill-after=2 60) \
+(run_guest "file=$scratch/media.ext4,format=raw,if=scsi,snapshot=on" "" "$base" "$candidate_root" timeout --signal=TERM --kill-after=2 60) \
     >"$scratch/guest.log" 2>&1 || status=$?
 cat "$scratch/guest.log"
 [ "$status" -eq 0 ] || exit 1
@@ -81,7 +126,7 @@ if [ "$profile" = trial ]; then
     "$output/host/sbin/mke2fs" -q -F -t ext4 -m 0 -E lazy_itable_init=0,lazy_journal_init=0 "$retained"
     media="file=$retained,format=raw,if=scsi,cache=writethrough"
     seed_log="$scratch/seed.log"
-    run_guest "$media" "phantowd_update_trial_reboot=seed" >"$seed_log" 2>&1 &
+    run_guest "$media" "phantowd_update_trial_reboot=seed" "$base" "$candidate_root" >"$seed_log" 2>&1 &
     worker=$!
     seed_boundary='PHANTOWD_UPDATE_TRIAL_BOOT_SEED persisted=boot-observed reset=awaited'
     deadline=$((SECONDS + 60))
@@ -104,7 +149,7 @@ if [ "$profile" = trial ]; then
 
     reopen_log="$scratch/reopen.log"
     status=0
-    (run_guest "$media" "phantowd_update_trial_reboot=reopen" timeout --signal=TERM --kill-after=2 60) \
+    (run_guest "$media" "phantowd_update_trial_reboot=reopen" "$fallback_base" "$fallback_root" timeout --signal=TERM --kill-after=2 60) \
         >"$reopen_log" 2>&1 || status=$?
     cat "$reopen_log"
     [ "$status" -eq 0 ]
@@ -112,4 +157,9 @@ if [ "$profile" = trial ]; then
 fi
 
 [ "$(sha256sum "$base/rootfs.ext2" | cut -d ' ' -f 1)" = "$base_hash" ]
+if [ -n "$fallback" ]; then
+    [ "$(sha256sum "$fallback/rootfs.ext2" | cut -d ' ' -f 1)" = "$fallback_hash" ]
+    verify_base "$base"
+    verify_base "$fallback"
+fi
 echo 'PHANTOWD_REVISIONSTORE_MEDIA_COMPLETE base_unchanged=true authority=false scope=qemu-only'

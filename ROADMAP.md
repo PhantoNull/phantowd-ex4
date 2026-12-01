@@ -4000,7 +4000,9 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   The kernel's new boot ID refuses health confirmation and preserves the
   original trial, both image digests and the observed boot in review.
   The read-only owner diagnostic can compare the current kernel boot with
-  the retained ID before any trial transition.
+  the retained ID before any trial transition. The QEMU fixture can also
+  switch between distinct verified RC0 archive roots while retaining the
+  same ext4 journal. Each guest checks the source root witness for its role.
   The separate Samba interruption rehearsal syncs disposable guest filesystems,
   terminates the running ARMv5 guest with its SMB session open, then selects the
   older package and checks the account and share data on the same disks.
