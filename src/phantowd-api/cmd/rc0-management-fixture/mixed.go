@@ -109,13 +109,19 @@ func mixedServer(ctx context.Context, credentials, secret []byte) error {
 	if err := runInitHook(ctx, "stop"); !errors.As(err, &exit) || ctx.Err() != nil {
 		return errors.New("ordinary stop accepted live mixed services")
 	}
-	var before, active fixtureSystemObservation
+	var before fixtureSystemObservation
+	var roundMemory [len(mixedLUNWrites)]uint64
+	var cpuActive, cpuTotal uint64
 	var managementElapsed, transferElapsed time.Duration
 	_, err = observeHTTPSWithProbe(ctx, credentials, func(client *http.Client) error {
 		var err error
 		before, err = readFixtureSystemObservation(ctx, client)
 		if err != nil {
 			return err
+		}
+		cpuStart, err := readGuestCPUCounters()
+		if err != nil {
+			return fmt.Errorf("initial CPU sample: %w", err)
 		}
 		transferStart := time.Now()
 		for round, blocks := range mixedLUNWrites {
@@ -132,7 +138,7 @@ func mixedServer(ctx context.Context, credentials, secret []byte) error {
 				}
 			}
 			managementStart := time.Now()
-			active, err = readFixtureSystemObservation(ctx, client)
+			active, err := readFixtureSystemObservation(ctx, client)
 			managementElapsed = max(managementElapsed, time.Since(managementStart))
 			if err != nil {
 				return err
@@ -143,6 +149,7 @@ func mixedServer(ctx context.Context, credentials, secret []byte) error {
 			if before.Memory.TotalBytes != active.Memory.TotalBytes {
 				return errors.New("mixed system memory total changed between observations")
 			}
+			roundMemory[round] = *active.Memory.AvailableBytes
 			name, payload := mixedRoundFile(round)
 			if err := verifyMixedServerRound(ctx, peer, smbDir+"/"+name, payload); err != nil {
 				return fmt.Errorf("mixed SMB round %d: %w", round+1, err)
@@ -153,7 +160,12 @@ func mixedServer(ctx context.Context, credentials, secret []byte) error {
 			}
 		}
 		transferElapsed = time.Since(transferStart)
-		return nil
+		cpuEnd, err := readGuestCPUCounters()
+		if err != nil {
+			return fmt.Errorf("final CPU sample: %w", err)
+		}
+		cpuActive, cpuTotal, err = guestCPUTicks(cpuStart, cpuEnd)
+		return err
 	})
 	if err != nil {
 		return fmt.Errorf("mixed transfer and management: %w", err)
@@ -181,9 +193,9 @@ func mixedServer(ctx context.Context, credentials, secret []byte) error {
 	if _, err := io.WriteString(peer, "verified\n"); err != nil {
 		return err
 	}
-	fmt.Printf("PHANTOWD_RC0_MIXED_OBSERVATION scope=qemu-armv5 init_us=%d transfer_window_us=%d system_request_us=%d memory_total_bytes=%d memory_before_bytes=%d memory_active_bytes=%d\n",
+	fmt.Printf("PHANTOWD_RC0_MIXED_OBSERVATION scope=qemu-armv5 init_us=%d transfer_window_us=%d system_request_us=%d memory_total_bytes=%d memory_before_bytes=%d memory_round1_bytes=%d memory_round2_bytes=%d cpu_active_ticks=%d cpu_total_ticks=%d\n",
 		initElapsed.Microseconds(), transferElapsed.Microseconds(), managementElapsed.Microseconds(),
-		active.Memory.TotalBytes, *before.Memory.AvailableBytes, *active.Memory.AvailableBytes)
+		before.Memory.TotalBytes, *before.Memory.AvailableBytes, roundMemory[0], roundMemory[1], cpuActive, cpuTotal)
 	fmt.Printf("PHANTOWD_RC0_MIXED_ROUNDS count=%d management_each_round=true original_backings=verified\n", len(mixedLUNWrites))
 	fmt.Println("PHANTOWD_RC0_MIXED_SERVER boot=normal https=authenticated admitted=smb,nfs,iscsi writes=verified stop_without_drain=refused release=verified")
 	return nil

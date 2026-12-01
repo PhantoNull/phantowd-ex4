@@ -4018,8 +4018,11 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   The mixed server serial log also records the normal init hook duration,
   the window from the first write signal to verification of the last round,
   the slower of the two authenticated system requests, and available guest
-  memory before the first signal and during the last round. The pair runner
-  requires evidence of both rounds and one complete, consistent observation.
+  memory before the first signal and for each round. Aggregate guest CPU
+  samples from before and after the transfer record active and total ticks.
+  The pair runner requires evidence of both rounds and one complete
+  observation with consistent memory and CPU counters.
+  [Linux CPU counter reference](https://docs.kernel.org/filesystems/proc.html)
   These are bounded samples from two 256 MiB Versatile PB guests with synthetic data.
   The dedicated EX4 campaign must measure sustained throughput, tail latency,
   memory peaks, CPU and thermal behavior before setting release budgets.

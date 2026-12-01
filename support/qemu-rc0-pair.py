@@ -175,7 +175,8 @@ MIXED_OBSERVATION = re.compile(
     MIXED_OBSERVATION_PREFIX + r"scope=qemu-armv5 init_us=([0-9]{1,20})"
     r" transfer_window_us=([0-9]{1,20}) system_request_us=([0-9]{1,20})"
     r" memory_total_bytes=([0-9]{1,20}) memory_before_bytes=([0-9]{1,20})"
-    r" memory_active_bytes=([0-9]{1,20})"
+    r" memory_round1_bytes=([0-9]{1,20}) memory_round2_bytes=([0-9]{1,20})"
+    r" cpu_active_ticks=([0-9]{1,20}) cpu_total_ticks=([0-9]{1,20})"
 )
 
 
@@ -186,8 +187,10 @@ def mixed_observation_valid(lines):
     observed = MIXED_OBSERVATION.fullmatch(observations[0])
     if observed is None:
         return False
-    start, transfer, request, total, before, active = map(int, observed.groups())
-    return start > 0 and 0 < request <= transfer and total > 0 and max(before, active) <= total
+    start, transfer, request, memory, before, first, second, active, ticks = map(int, observed.groups())
+    return (start > 0 and 0 < request <= transfer and memory > 0
+            and max(before, first, second) <= memory
+            and 0 < ticks < (1 << 64) and active <= ticks)
 
 
 def check_guest(protocol, role, code, log):
