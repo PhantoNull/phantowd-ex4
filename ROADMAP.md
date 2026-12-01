@@ -4000,7 +4000,9 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   The kernel's new boot ID refuses health confirmation and preserves the
   original trial, both image digests and the observed boot in review.
   The read-only owner diagnostic can compare the current kernel boot with
-  the retained ID before any trial transition. The QEMU fixture can also
+  the retained ID before any trial transition and check the retained image
+  binding against an independently verified candidate and fallback pair.
+  The QEMU fixture can also
   switch between distinct verified RC0 archives while retaining the same
   ext4 journal. Each guest checks its witness for the original kernel, DTB
   and root filesystem and reports the digest for its role.

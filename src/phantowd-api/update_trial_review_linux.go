@@ -12,16 +12,16 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func writeInheritedUpdateTrialReview(ctx context.Context, output io.Writer, compareBoot bool) error {
+func writeInheritedUpdateTrialReview(ctx context.Context, output io.Writer, compareBoot bool, candidate, fallback string) error {
 	directory, err := takeStartupFile(3, unix.S_IFDIR)
 	if err != nil {
 		return err
 	}
-	inspect := updatetrial.InspectReview
-	if compareBoot {
-		inspect = updatetrial.InspectRunningBoot
-	}
-	report, err := inspect(ctx, directory)
+	report, err := updatetrial.InspectReviewWithOptions(ctx, directory, updatetrial.ReviewOptions{
+		CompareCurrentBoot:      compareBoot,
+		ExpectedCandidateSHA256: candidate,
+		ExpectedFallbackSHA256:  fallback,
+	})
 	closeErr := directory.Close()
 	if err != nil {
 		return err

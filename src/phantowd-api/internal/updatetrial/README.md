@@ -120,6 +120,23 @@ recorded fallback and retains the candidate's review reason. The command
 cannot confirm a trial or change its journal. For an offline copy on another
 machine, use the default review without the comparison.
 
+To check the retained record against the exact image identifiers from a
+separately verified update plan, supply both SHA-256 values used to create
+the trial.
+
+```bash
+phantowd-api --review-update-trial \
+  --expected-trial-candidate "$CANDIDATE_SHA256" \
+  --expected-trial-fallback "$FALLBACK_SHA256" 3<"$TRIAL_JOURNAL_DIR"
+```
+
+The report includes `expected_image_binding` only when both values are
+supplied. `matched` confirms both roles in a stable record. `mismatched`
+requests review and preserves the stored phase and reason. `unavailable`
+means the check had no stable current record to compare. The report keeps
+both digests private. This comparison can run together with
+`--compare-current-boot` and grants no installation or recovery authority.
+
 ## Reproduce the tests
 
 Tests verify a real short write, process exit and a SIGKILL at the shared

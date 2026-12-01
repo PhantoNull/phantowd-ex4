@@ -25,28 +25,54 @@ type ReviewReport struct {
 	Reason               ReviewReason `json:"reason,omitempty"`
 	RunningBoot          string       `json:"running_boot_relation,omitempty"`
 	HealthDeadlineStatus string       `json:"health_deadline_status,omitempty"`
+	ExpectedImageBinding string       `json:"expected_image_binding,omitempty"`
+}
+
+// ReviewOptions enable independent comparisons without exposing the retained
+// boot ID or image digests in the diagnostic.
+type ReviewOptions struct {
+	CompareCurrentBoot      bool
+	ExpectedCandidateSHA256 string
+	ExpectedFallbackSHA256  string
 }
 
 // InspectReview borrows a dedicated journal directory for a bounded read-only
 // diagnostic. Stage and intent files are identified by metadata only.
 func InspectReview(ctx context.Context, directory *os.File) (ReviewReport, error) {
-	return inspectReview(ctx, directory, nil)
+	return InspectReviewWithOptions(ctx, directory, ReviewOptions{})
 }
 
 // InspectRunningBoot adds a comparison with the kernel on the inspecting
 // machine. A comparison cannot confirm a trial or change its journal.
 func InspectRunningBoot(ctx context.Context, directory *os.File) (ReviewReport, error) {
-	return inspectReview(ctx, directory, func() (string, time.Duration) {
-		id, elapsed, err := bootidentity.ReadWithElapsed()
-		if err != nil {
-			id, _ = bootidentity.Read()
-			elapsed = -1
-		}
-		return strings.ReplaceAll(id, "-", ""), elapsed
-	})
+	return InspectReviewWithOptions(ctx, directory, ReviewOptions{CompareCurrentBoot: true})
 }
 
-func inspectReview(ctx context.Context, directory *os.File, readBoot func() (string, time.Duration)) (ReviewReport, error) {
+// InspectReviewWithOptions compares a stable current record with the requested
+// boot and independently supplied candidate and fallback digests.
+func InspectReviewWithOptions(ctx context.Context, directory *os.File, options ReviewOptions) (ReviewReport, error) {
+	var readBoot func() (string, time.Duration)
+	if options.CompareCurrentBoot {
+		readBoot = readReviewBoot
+	}
+	return inspectReview(ctx, directory, readBoot, options)
+}
+
+func readReviewBoot() (string, time.Duration) {
+	id, elapsed, err := bootidentity.ReadWithElapsed()
+	if err != nil {
+		id, _ = bootidentity.Read()
+		elapsed = -1
+	}
+	return strings.ReplaceAll(id, "-", ""), elapsed
+}
+
+func inspectReview(ctx context.Context, directory *os.File, readBoot func() (string, time.Duration), options ReviewOptions) (ReviewReport, error) {
+	candidate, fallback := options.ExpectedCandidateSHA256, options.ExpectedFallbackSHA256
+	compareImages := candidate != "" || fallback != ""
+	if compareImages && (!nonzeroHex(candidate, 64) || !nonzeroHex(fallback, 64) || candidate == fallback) {
+		return ReviewReport{}, ErrInvalid
+	}
 	codec := journalCodec()
 	decode := codec.Decode
 	var decoded Record
@@ -62,6 +88,9 @@ func inspectReview(ctx context.Context, directory *os.File, readBoot func() (str
 	report := ReviewReport{SchemaVersion: 1, State: string(observed.Kind), ReviewRequired: true}
 	if readBoot != nil {
 		report.RunningBoot = "unavailable"
+	}
+	if compareImages {
+		report.ExpectedImageBinding = "unavailable"
 	}
 	switch observed.Kind {
 	case revisionstore.BootstrapEmptyDirectory:
@@ -97,6 +126,14 @@ func inspectReview(ctx context.Context, directory *os.File, readBoot func() (str
 					}
 					report.ReviewRequired = report.HealthDeadlineStatus != "open"
 				}
+			}
+		}
+		if compareImages {
+			if candidate == decoded.data.CandidateSHA256 && fallback == decoded.data.FallbackSHA256 {
+				report.ExpectedImageBinding = "matched"
+			} else {
+				report.ExpectedImageBinding = "mismatched"
+				report.ReviewRequired = true
 			}
 		}
 	}

@@ -49,6 +49,8 @@ func main() {
 	rc0BootService := flag.String("rc0-boot-service", "", "manage startup and shutdown of the RC0 boot service")
 	reviewUpdateTrial := flag.Bool("review-update-trial", false, "report read-only update trial evidence from inherited directory 3")
 	compareCurrentBoot := flag.Bool("compare-current-boot", false, "compare update trial evidence with this running Linux boot")
+	expectedTrialCandidate := flag.String("expected-trial-candidate", "", "independently verified candidate SHA-256 for update trial review")
+	expectedTrialFallback := flag.String("expected-trial-fallback", "", "independently verified fallback SHA-256 for update trial review")
 	reviewNASBackup := flag.Bool("review-nas-backup", false, "review a current NAS backup on FD 3 and a proposed backup on FD 4")
 	verifyLUNAllocation := flag.Bool("verify-lun-allocation", false, "verify RC0-compatible ext4 allocation of a regular file on read-only stdin")
 	nasInstallation := flag.String("nas-installation-id", "", "trusted installation ID for NAS policy provisioning")
@@ -102,9 +104,12 @@ func main() {
 	if *compareCurrentBoot && !*reviewUpdateTrial {
 		log.Fatal("boot comparison requires update trial review mode")
 	}
+	if !*reviewUpdateTrial && (*expectedTrialCandidate != "" || *expectedTrialFallback != "") {
+		log.Fatal("expected trial images require update trial review mode")
+	}
 	if *reviewUpdateTrial {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		err := writeInheritedUpdateTrialReview(ctx, os.Stdout, *compareCurrentBoot)
+		err := writeInheritedUpdateTrialReview(ctx, os.Stdout, *compareCurrentBoot, *expectedTrialCandidate, *expectedTrialFallback)
 		stop()
 		if err != nil {
 			log.Fatal("update trial evidence unavailable")

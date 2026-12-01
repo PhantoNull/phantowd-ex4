@@ -135,7 +135,7 @@ func TestInspectReviewBootRelation(t *testing.T) {
 			}
 			before := reviewStat(t, entry)
 			report, err := inspectReview(context.Background(), directory,
-				func() (string, time.Duration) { return tc.running, boot.At })
+				func() (string, time.Duration) { return tc.running, boot.At }, ReviewOptions{})
 			if err != nil || report.RunningBoot != tc.relation || report.ReviewRequired != tc.wantReview ||
 				report.Revision != tc.input.Revision() || report.Phase != tc.input.Phase() || report.Reason != tc.input.Reason() {
 				t.Fatalf("unexpected running boot observation: %+v, %v", report, err)
@@ -178,7 +178,7 @@ func TestInspectDeadlineWithoutChangingTheJournal(t *testing.T) {
 		{strings.Repeat("a", 32), "unavailable", deadline},
 	} {
 		report, err := inspectReview(context.Background(), directory,
-			func() (string, time.Duration) { return sample.bootID, sample.elapsed })
+			func() (string, time.Duration) { return sample.bootID, sample.elapsed }, ReviewOptions{})
 		if err != nil || report.Phase != BootObserved || report.Reason != "" ||
 			report.HealthDeadlineStatus != sample.status || report.ReviewRequired != (sample.status != "open") {
 			t.Fatalf("unexpected deadline observation: %+v, %v", report, err)
@@ -187,5 +187,72 @@ func TestInspectDeadlineWithoutChangingTheJournal(t *testing.T) {
 	offline, err := InspectReview(context.Background(), directory)
 	if err != nil || offline.HealthDeadlineStatus != "" || offline.ReviewRequired || reviewStat(t, entry) != before {
 		t.Fatalf("offline deadline diagnostic changed evidence: %+v, %v", offline, err)
+	}
+}
+
+func TestInspectReviewExpectedImages(t *testing.T) {
+	legacy, boot, _ := newFixture(t)
+	pending, err := NewPendingWithHealthDeadline(legacy.data.Binding, 10*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	observed, err := pending.ObserveBoot(boot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidate, fallback := observed.data.CandidateSHA256, observed.data.FallbackSHA256
+	for _, tc := range []struct {
+		name, candidate, fallback, binding string
+		intent, reviewRequired             bool
+	}{
+		{"matched", candidate, fallback, "matched", false, false},
+		{"swapped", fallback, candidate, "mismatched", false, true},
+		{"wrong fallback", candidate, strings.Repeat("a", 64), "mismatched", false, true},
+		{"interrupted publication", candidate, fallback, "unavailable", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path, directory := testDirectory(t)
+			entry := filepath.Join(path, currentName)
+			data, err := json.Marshal(observed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(entry, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if tc.intent {
+				if err := os.WriteFile(filepath.Join(path, intentName), nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := reviewStat(t, entry)
+			options := ReviewOptions{ExpectedCandidateSHA256: tc.candidate, ExpectedFallbackSHA256: tc.fallback}
+			report, err := inspectReview(context.Background(), directory,
+				func() (string, time.Duration) { return boot.BootID, boot.At }, options)
+			if err != nil || report.ExpectedImageBinding != tc.binding || report.ReviewRequired != tc.reviewRequired {
+				t.Fatalf("unexpected image comparison: %+v, %v", report, err)
+			}
+			if !tc.intent && (report.Phase != BootObserved || report.HealthDeadlineStatus != "open" || report.Reason != "") {
+				t.Fatalf("image comparison changed the reported boot phase or deadline: %+v", report)
+			}
+			if tc.intent && (report.State != "publication-intent" || report.Revision != 0) {
+				t.Fatalf("image comparison bypassed a retained intent: %+v", report)
+			}
+			encoded, err := json.Marshal(report)
+			if err != nil || strings.Contains(string(encoded), candidate) || strings.Contains(string(encoded), fallback) ||
+				reviewStat(t, entry) != before {
+				t.Fatal("image comparison exposed or altered retained evidence", err)
+			}
+		})
+	}
+	for _, options := range []ReviewOptions{
+		{ExpectedCandidateSHA256: candidate},
+		{ExpectedFallbackSHA256: fallback},
+		{ExpectedCandidateSHA256: candidate, ExpectedFallbackSHA256: candidate},
+		{ExpectedCandidateSHA256: strings.Repeat("A", 64), ExpectedFallbackSHA256: fallback},
+	} {
+		if report, err := InspectReviewWithOptions(context.Background(), nil, options); !errors.Is(err, ErrInvalid) || report != (ReviewReport{}) {
+			t.Fatalf("invalid expected images reached journal observation: %+v, %v", report, err)
+		}
 	}
 }
