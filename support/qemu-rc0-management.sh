@@ -13,6 +13,11 @@ images=$1
 host_go=$2
 log_prefix=$3
 mode=${4:-all}
+archive_rollback=${PHANTOWD_RC0_SMB_ARCHIVE_ROLLBACK:-0}
+case "$archive_rollback:$mode" in
+    0:*|1:smb-rollback) ;;
+    *) echo 'Archive rollback requires smb-rollback mode' >&2; exit 2 ;;
+esac
 initiator=${PHANTOWD_RC0_ISCSI_CLIENT:-}
 if [ "$mode" = iscsi ] || [ "$mode" = iscsi-loss ] || [ "$mode" = iscsi-storage-loss ] || [ "$mode" = mixed ] || [ -n "$initiator" ]; then
     [ -f "$initiator" ] && [ ! -L "$initiator" ] || exit 1
@@ -45,7 +50,7 @@ truncate -s 16M "$volume"
 mkfs.ext2 -F -q -U 11111111-2222-3333-4444-555555555555 "$volume"
 (
     cd "$support/../src/phantowd-api"
-    CGO_ENABLED=0 GOOS= GOARCH= GOPROXY=off GOTOOLCHAIN=local GOWORK=off \
+    CGO_ENABLED=0 GOOS='' GOARCH='' GOPROXY=off GOTOOLCHAIN=local GOWORK=off \
         "$host_go" test -tags=qemu -mod=vendor ./cmd/rc0-management-fixture
     CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=5 GOPROXY=off GOTOOLCHAIN=local GOWORK=off \
         "$host_go" build -tags=qemu -mod=vendor -buildvcs=false -trimpath -ldflags='-s -w' \
@@ -94,6 +99,9 @@ case " $(cat /proc/cmdline) " in
     *' phantowd.state=mixed-server '*) phase=mixed-server ;;
     *' phantowd.state=mixed-client '*) phase=mixed-client ;;
     *) exit 1 ;;
+esac
+case " $(cat /proc/cmdline) " in
+    *' phantowd.smb_archive_rollback=1 '*) export PHANTOWD_RC0_SMB_ARCHIVE_ROLLBACK=1 ;;
 esac
 mount -t tmpfs -o mode=0755,size=64m tmpfs /run
 ifconfig lo 127.0.0.1 up
@@ -269,8 +277,12 @@ run_restore() {
 }
 
 run_smb_upgrade() {
-    old_images=${PHANTOWD_RC0_SMB_UPGRADE_FROM:?set the directory of the retained Samba 4.22.11 image}
+    old_images=${PHANTOWD_RC0_SMB_UPGRADE_FROM:?set the directory of the retained fallback image}
     verify_original_images "$old_images"
+    if [ "$archive_rollback" = 1 ] && cmp -s -- "$images/rootfs.ext2" "$old_images/rootfs.ext2"; then
+        echo 'Archive rollback requires different candidate and fallback roots' >&2
+        exit 1
+    fi
     record_original_images "$old_images"
     new_image=$image
     old_image="$scratch/old-rootfs.ext2"

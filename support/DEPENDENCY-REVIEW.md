@@ -131,6 +131,28 @@ The client read both files and verified a new write through the restored
 server. All three runs used normal RC0 startup, authenticated management,
 service drain and clean filesystem unmounts.
 
+To rehearse a switch between two distinct current RC0 archives that both
+contain Samba 4.25.1, verify the full receipt for each archive first. Use the
+same three-boot file and account checks with the archive rollback flag.
+
+```sh
+PHANTOWD_RC0_SMB_ARCHIVE_ROLLBACK=1 PHANTOWD_RC0_SMB_UPGRADE_FROM="$OLD_IMAGES" \
+  sh support/qemu-rc0-management.sh "$NEW_IMAGES" "$HOST_GO" "$LOG_DIR/archive-rollback" smb-rollback
+```
+
+This mode requires different archived root bytes, checks the installed Samba
+version in each server boot and reuses the same disposable disks across the
+three boots. It tests recovery across complete RC0 builds with one Samba
+version. The image artifacts retain their own source receipts and checksums.
+
+In the archived-build rehearsal, the earlier RC0 build created the account
+and first file. The candidate reused the account and wrote a different file.
+After returning to the earlier build, an authenticated client read both files
+and verified a third write. The server verified retained ownership, the
+existing account database and a normal unmount in each phase.
+[Candidate archive](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46661510267) ·
+[Fallback archive](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46648892766)
+
 Use `smb-interruption` for the same sequence with an abrupt stop during the
 newer boot. The authenticated client reads the old and new files while its
 SMB session remains open. The server checks management readiness and syncs

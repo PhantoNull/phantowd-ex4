@@ -133,9 +133,13 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 	confirmed := strings.NewReplacer(`"volumes":[]`, volumes, `"users":[]`, users, `"shares":[]`, shares).Replace(policy)
 	step := smbCheckpointIndex(phase)
 	reopen := step > 0
+	previousVersion := "4.22.11"
+	if os.Getenv("PHANTOWD_RC0_SMB_ARCHIVE_ROLLBACK") == "1" {
+		previousVersion = "4.25.1"
+	}
 	switch phase {
 	case "smb-upgrade-seed-server", "smb-upgrade-rollback-server":
-		if err := requireFixtureSambaVersion(ctx, "4.22.11"); err != nil {
+		if err := requireFixtureSambaVersion(ctx, previousVersion); err != nil {
 			return err
 		}
 	case "smb-upgrade-reopen-server", "smb-upgrade-interrupt-server":
@@ -273,11 +277,11 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 		}
 		switch phase {
 		case "smb-upgrade-seed-server":
-			fmt.Println("PHANTOWD_RC0_SMB_UPGRADE_SEED version=4.22.11 passdb=created ownership=verified original_data=recorded")
+			fmt.Printf("PHANTOWD_RC0_SMB_UPGRADE_SEED version=%s passdb=created ownership=verified original_data=recorded\n", previousVersion)
 		case "smb-upgrade-reopen-server":
 			fmt.Println("PHANTOWD_RC0_SMB_UPGRADE_REOPEN version=4.25.1 passdb=retained ownership=verified original_data=preserved")
 		case "smb-upgrade-rollback-server":
-			fmt.Println("PHANTOWD_RC0_SMB_UPGRADE_ROLLBACK version=4.22.11 passdb=retained ownership=verified both_checkpoints=preserved")
+			fmt.Printf("PHANTOWD_RC0_SMB_UPGRADE_ROLLBACK version=%s passdb=retained ownership=verified both_checkpoints=preserved\n", previousVersion)
 		}
 	}
 	_, err = io.WriteString(peer, "verified\n")

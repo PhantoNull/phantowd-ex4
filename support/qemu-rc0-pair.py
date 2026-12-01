@@ -5,6 +5,7 @@
 from contextlib import ExitStack
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import signal
@@ -217,9 +218,12 @@ def mixed_observation(lines):
     return fields
 
 
-def check_guest(protocol, role, code, log):
+def check_guest(protocol, role, code, log, archive_rollback=False):
     lines = log.read_text(errors="replace").splitlines()
-    if (code or any(lines.count(marker) != 1 for marker in PAIRS[protocol][role])
+    markers = PAIRS[protocol][role]
+    if archive_rollback and protocol in ("smb-upgrade-seed", "smb-upgrade-rollback"):
+        markers = tuple(marker.replace(" version=4.22.11 ", " version=4.25.1 ") for marker in markers)
+    if (code or any(lines.count(marker) != 1 for marker in markers)
             or not any("reboot: Restarting system" in line for line in lines)
             or any("PHANTOWD_RC0_SUPERVISOR_FAILED" in line or "PHANTOWD_LIO_ERROR" in line or
                    "PHANTOWD_LIO_CLIENT_ERROR" in line or
@@ -301,7 +305,7 @@ def interrupt_smb_upgrade(workers, deadline):
     raise RuntimeError("RC0 SMB interruption readiness deadline expired")
 
 
-def run(qemu, kernel, root, state, data, output, protocol="nfs"):
+def run(qemu, kernel, root, state, data, output, protocol="nfs", archive_rollback=False):
     workers = {}
     deadline = time.monotonic() + (95 if protocol == "nfs" else 205)
     try:
@@ -317,6 +321,8 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs"):
                 log = Path(f"{output}.{protocol}-{role}.log")
                 capture = stack.enter_context(log.open("wb"))
                 init = f"init=/rc0-fixture/init phantowd.state={protocol}-{role}"
+                if archive_rollback:
+                    init += " phantowd.smb_archive_rollback=1"
                 if protocol == "lio":
                     init = "init=/usr/libexec/phantowd-lio-fixture-init phantowd.lio_idle=guarded " \
                            f"phantowd.lio_mutual=default phantowd.lio_network={role}"
@@ -360,7 +366,7 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs"):
                 worker, log = workers[role]
                 code = worker.poll()
                 if code is not None:
-                    check_guest(protocol, role, code, log)
+                    check_guest(protocol, role, code, log, archive_rollback)
                     pending.remove(role)
             if pending:
                 if time.monotonic() >= deadline:
@@ -391,6 +397,12 @@ if __name__ == "__main__":
             protocol = mode[0] if mode else "nfs"
             if len(mode) > 1 or protocol not in PAIRS:
                 sys.exit("Invalid RC0 network fixture")
-            run(executable, Path(images), rootfs, state_disk, data_disk, logs, protocol)
+            archive_rollback = os.environ.get("PHANTOWD_RC0_SMB_ARCHIVE_ROLLBACK", "0")
+            if archive_rollback not in ("0", "1") or (archive_rollback == "1" and protocol not in (
+                "smb-upgrade-seed", "smb-upgrade-reopen", "smb-upgrade-rollback",
+            )):
+                sys.exit("Invalid RC0 archive rollback phase")
+            run(executable, Path(images), rootfs, state_disk, data_disk, logs, protocol,
+                archive_rollback == "1")
     except (OSError, RuntimeError, subprocess.SubprocessError) as error:
         sys.exit(str(error))
