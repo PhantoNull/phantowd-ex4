@@ -956,3 +956,53 @@ func TestInspectExpectedSourceBeforePayloadDownload(t *testing.T) {
 		})
 	}
 }
+
+func TestInspectExpectedChecksumsBeforePayloadDownload(t *testing.T) {
+	const payload = "synthetic payload"
+	matching := fmt.Sprintf("%x  firmware.swu\n", sha256.Sum256([]byte(payload)))
+	wrong := fmt.Sprintf("%x  firmware.swu\n", sha256.Sum256([]byte("other payload")))
+	for _, test := range []struct {
+		name, checksums, status                       string
+		badSignature, corruptPayload, wrongSource, ok bool
+		payloads                                      int
+	}{
+		{name: "match", checksums: matching, status: "matched", ok: true, payloads: 1},
+		{name: "digest differs", checksums: wrong, status: "mismatch"},
+		{name: "name differs", checksums: strings.ReplaceAll(matching, "firmware.swu", "other.swu"), status: "mismatch"},
+		{name: "extra name", checksums: matching + strings.ReplaceAll(wrong, "firmware.swu", "other.swu"), status: "mismatch"},
+		{name: "invalid signature", checksums: matching, badSignature: true},
+		{name: "wrong source commit", checksums: matching, wrongSource: true},
+		{name: "corrupt payload after match", checksums: matching, status: "matched", corruptPayload: true, payloads: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := newReleaseFixture(t, []byte(payload))
+			if test.badSignature {
+				fixture.signature[0] ^= 1
+			}
+			if test.corruptPayload {
+				fixture.payload[0] ^= 1
+			}
+			fixture.serve(t, true, nil)
+			options := fixture.options()
+			options.ExpectedArtifactChecksums, _ = releaseverify.ReadArtifactChecksums(strings.NewReader(test.checksums))
+			if options.ExpectedArtifactChecksums == nil {
+				t.Fatal("invalid fixture checksum roster")
+			}
+			if test.wrongSource {
+				options.ExpectedSourceCommit = strings.Repeat("b", 40)
+			}
+			result, err := Inspect(context.Background(), options)
+			report := result.Verification
+			if err != nil || fixture.metadataRequests != 1 || fixture.manifestRequests != 1 ||
+				fixture.signatureRequests != 1 || fixture.payloadRequests != test.payloads ||
+				report.ArtifactChecksumsStatus != test.status || report.SignatureValid == test.badSignature ||
+				report.Valid != test.ok || report.ArtifactsChecked != (test.payloads == 1) ||
+				report.InstallationAuthorized {
+				t.Fatalf("unexpected result=%+v err=%v payloads=%d", result, err, fixture.payloadRequests)
+			}
+			if test.status != "" && report.ExpectedArtifactChecksumsSHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(test.checksums))) {
+				t.Fatalf("checksum evidence was not retained: %+v", report)
+			}
+		})
+	}
+}

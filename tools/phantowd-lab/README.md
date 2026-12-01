@@ -240,11 +240,11 @@ and reports `source_commit_status` as `matched` or `mismatch` after the
 comparison. The signed commit is the publisher's declaration. Keep the
 independent evidence that ties the actual build inputs to it.
 
-`inspect-release` and `plan-install` also accept
+`inspect-release`, `plan-install` and `inspect-github-release` also accept
 `--expected-artifact-checksums FILE`. Supply the independently verified
 `sha256sum` list for the exact candidate set, with one flat filename per line.
 The verifier compares all names and hashes from the signed manifest before
-opening or staging payloads. A mismatch returns exit `2`. The report records
+opening, staging or downloading payloads. A mismatch returns exit `2`. The report records
 `artifact_checksums_status` and `expected_artifact_checksums_sha256`.
 [RC0 build verification](../../support/REPRODUCIBILITY.md#match-signed-metadata-to-the-retained-build)
 

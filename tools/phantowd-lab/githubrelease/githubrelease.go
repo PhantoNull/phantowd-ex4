@@ -54,8 +54,9 @@ type Options struct {
 	InstallerVersion string
 	// Optional strict-upgrade prerequisite before payload download/staging.
 	// Empty preserves existing behavior; the supplied version is not attested.
-	RequireUpgradeFrom   string
-	ExpectedSourceCommit string
+	RequireUpgradeFrom        string
+	ExpectedSourceCommit      string
+	ExpectedArtifactChecksums *releaseverify.ArtifactChecksums
 }
 
 // Result contains verification evidence, never an install authorization.
@@ -175,6 +176,10 @@ func Inspect(ctx context.Context, options Options) (Result, error) {
 	}
 	if verified.Channel() != options.Channel {
 		result.Verification.Findings = append(result.Verification.Findings, "signed channel does not match the requested channel")
+		return result, nil
+	}
+	verified, result.Verification = verified.RequireArtifactChecksums(options.ExpectedArtifactChecksums)
+	if verified == nil {
 		return result, nil
 	}
 	var installerPolicy *releaseverify.InstallerPolicy

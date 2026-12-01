@@ -135,3 +135,7 @@ opening payloads. Keep the report with the checked receipt and its expected
 checksum file. The report records both the signed manifest digest and the
 expected checksum file digest. If published assets are repacked, obtain an
 independently verified checksum list for the final asset set.
+
+For an immutable GitHub tag, pass the same checksum file and source commit
+to `inspect-github-release`. That command verifies the signed roster before
+requesting any payload and records the result under `verification`.

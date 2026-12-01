@@ -330,6 +330,7 @@ func inspectGitHubRelease(args []string, output io.Writer) (int, error) {
 	publicKeyPath := flags.String("public-key", "", "trusted raw Ed25519 public key (32 bytes)")
 	expectedKeyID := expectedReleaseKeyIDFlag(flags)
 	expectedSource := expectedReleaseSourceFlag(flags)
+	expectedChecksums := expectedArtifactChecksumsFlag(flags)
 	modelID := flags.String("model", "", "exact requested model identifier")
 	revision := flags.String("revision", "", "exact requested hardware revision")
 	channel := flags.String("channel", "", "expected channel: stable, beta, or nightly")
@@ -337,7 +338,7 @@ func inspectGitHubRelease(args []string, output io.Writer) (int, error) {
 	requireUpgrade := flags.Bool("require-upgrade", false, "refuse equal/older signed releases before payload I/O; requires --current-version")
 	installerVersion := flags.String("installer-version", "", "caller-supplied installer version for optional signed-minimum preflight")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *tag == "" || *publicKeyPath == "" || *modelID == "" || *revision == "" || *channel == "" {
-		return 1, errors.New("usage: phantowd-lab inspect-github-release --tag VERSION --public-key FILE [--expected-key-id SHA256_ID] [--expected-source-commit COMMIT] --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]")
+		return 1, errors.New("usage: phantowd-lab inspect-github-release --tag VERSION --public-key FILE [--expected-key-id SHA256_ID] [--expected-source-commit COMMIT] [--expected-artifact-checksums FILE] --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]")
 	}
 	upgradeFrom := ""
 	if *requireUpgrade {
@@ -350,13 +351,17 @@ func inspectGitHubRelease(args []string, output io.Writer) (int, error) {
 	if err != nil {
 		return 1, err
 	}
+	checksums, err := readExpectedArtifactChecksums(*expectedChecksums)
+	if err != nil {
+		return 1, err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 	result, err := githubrelease.Inspect(ctx, githubrelease.Options{
 		APIBase: githubrelease.DefaultAPIBase, Owner: githubrelease.ProjectOwner,
 		Repository: githubrelease.ProjectRepository, Tag: *tag, PublicKey: publicKey,
 		ModelID: *modelID, Revision: *revision, Channel: *channel, InstallerVersion: *installerVersion,
-		RequireUpgradeFrom: upgradeFrom, ExpectedSourceCommit: *expectedSource,
+		RequireUpgradeFrom: upgradeFrom, ExpectedSourceCommit: *expectedSource, ExpectedArtifactChecksums: checksums,
 	})
 	if err != nil {
 		return 1, err

@@ -30,6 +30,12 @@ temporary-directory cleanup, redirect restrictions and signed-query redaction
 remain unchanged. Neither API metadata nor a successful host verification
 authorizes installation, establishes physical compatibility or provisions trust.
 
+`--expected-artifact-checksums` compares the signed payload names and hashes
+with a separately verified build roster after the signed tag check. A mismatch
+returns a verification report before creating scratch space or requesting any
+payload. A match stays in the report through completion of payload verification.
+[Retained build check](../../../support/REPRODUCIBILITY.md#match-signed-metadata-to-the-retained-build)
+
 Optional `Options.RequireUpgradeFrom` adds a strictly-newer-version prerequisite
 against a caller-supplied current version. Invalid nonempty syntax fails before
 any HTTP; empty preserves the existing behavior. After the gates above, equal/

@@ -57,3 +57,26 @@ func (c *ArtifactChecksums) matches(artifacts []Artifact) bool {
 	}
 	return true
 }
+
+// RequireArtifactChecksums binds an independently obtained artifact roster to
+// an authenticated manifest. The bound manifest carries the match result into
+// later artifact verification.
+func (v *VerifiedManifest) RequireArtifactChecksums(checksums *ArtifactChecksums) (*VerifiedManifest, Report) {
+	if v == nil {
+		return nil, Report{}
+	}
+	report := v.report
+	if checksums == nil {
+		return v, report
+	}
+	report.ExpectedArtifactChecksumsSHA256 = checksums.digest
+	if !checksums.matches(v.manifest.Artifacts) {
+		report.ArtifactChecksumsStatus = "mismatch"
+		report.Findings = append(report.Findings, "signed artifacts differ from the expected build checksums")
+		return nil, report
+	}
+	report.ArtifactChecksumsStatus = "matched"
+	bound := *v
+	bound.report = report
+	return &bound, report
+}

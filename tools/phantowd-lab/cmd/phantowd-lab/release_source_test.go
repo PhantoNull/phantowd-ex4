@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -146,5 +147,30 @@ func TestExpectedArtifactChecksumsBeforePayloadAccess(t *testing.T) {
 				t.Fatalf("unexpected verification: %+v", report)
 			}
 		})
+	}
+}
+
+func TestInspectGitHubReleaseRejectsUnreadableOrMalformedChecksumInput(t *testing.T) {
+	fixture := makeSignedResearchFixture(t, "v0.1.0")
+	directory := t.TempDir()
+	path := filepath.Join(directory, "bad.sha256")
+	if err := os.WriteFile(path, []byte("not a checksum roster\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		path, finding string
+		missing       bool
+	}{
+		{path, "invalid expected artifact checksum row", false},
+		{filepath.Join(directory, "absent"), "", true},
+	} {
+		var output bytes.Buffer
+		code, err := run([]string{"inspect-github-release", "--tag", "v0.1.0", "--public-key", fixture.publicKey,
+			"--model", "wd-my-cloud-ex4", "--revision", "board-r1", "--channel", "nightly",
+			"--expected-artifact-checksums", test.path}, &output)
+		if code != 1 || err == nil || output.Len() != 0 ||
+			errors.Is(err, os.ErrNotExist) != test.missing || !strings.Contains(err.Error(), test.finding) {
+			t.Fatalf("invalid checksum input reached GitHub: exit=%d err=%v output=%s", code, err, output.String())
+		}
 	}
 }

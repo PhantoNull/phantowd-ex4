@@ -451,14 +451,9 @@ func inspectMetadataWithPrerequisites(manifestReader, signatureReader io.Reader,
 	if err != nil || verified == nil {
 		return nil, report, err
 	}
-	if checksums := prerequisites.ExpectedArtifactChecksums; checksums != nil {
-		report.ExpectedArtifactChecksumsSHA256 = checksums.digest
-		if !checksums.matches(verified.manifest.Artifacts) {
-			report.ArtifactChecksumsStatus = "mismatch"
-			report.Findings = append(report.Findings, "signed artifacts differ from the expected build checksums")
-			return nil, report, nil
-		}
-		report.ArtifactChecksumsStatus = "matched"
+	verified, report = verified.RequireArtifactChecksums(prerequisites.ExpectedArtifactChecksums)
+	if verified == nil {
+		return nil, report, nil
 	}
 	if installerVersion != "" {
 		assessment := verified.AssessInstallerVersion(installerVersion)
