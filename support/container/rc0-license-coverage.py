@@ -17,6 +17,8 @@ MANIFEST_COLUMNS = [
     "SOURCE SITE", "DEPENDENCIES WITH LICENSES",
 ]
 
+LOCAL_SOURCE_SUFFIXES = {"phantowd-api": "-go2", "phantowd-code-hash": ""}
+
 
 def manifest(path):
     with path.open(encoding="utf-8", newline="") as file:
@@ -207,11 +209,17 @@ def collected_archives(reference, package, row):
     if (len(downloads) != len(download_names)
             or any(not isinstance(name, str) or not name for name in downloads)):
         raise ValueError(f"invalid source downloads for {reference}")
-    if reference == "phantowd-api":
-        # Buildroot's local/override legal target archives the actual source tree.
-        if declared != f"phantowd-api-{version}-go2.tar.gz" or downloads != {declared}:
-            raise ValueError("unreviewed local API source archive")
-        return {f"phantowd-api-{version}.tar.gz"}
+    if reference in LOCAL_SOURCE_SUFFIXES:
+        # The local legal-info rule archives the source tree independently
+        # of its declared download name.
+        source = Path(package["package_dir"]).parent.parent / "src" / reference
+        suffix = LOCAL_SOURCE_SUFFIXES[reference]
+        if (declared != f"{reference}-{version}{suffix}.tar.gz" or downloads != {declared}
+                or not source.is_absolute() or row["SOURCE SITE"] != str(source)
+                or f"local+{source}" not in package["downloads"][0]["uris"]
+                or package["patches"] != []):
+            raise ValueError(f"unreviewed local source declaration for {reference}")
+        return {f"{reference}-{version}.tar.gz"}
     if reference == "host-go-bin":
         # The host compiler binary has a distinct upstream source distribution.
         if (declared != f"go{version}.src.tar.gz"
@@ -227,7 +235,20 @@ def applied_patch_records(build, reference, version, source_dir, archives):
     if (not re.fullmatch(r"[a-z0-9_.-]+", reference)
             or not re.fullmatch(r"[A-Za-z0-9_.+~-]+", version)):
         raise ValueError("invalid patched package build directory")
-    record = build / f"{reference}-{version}" / ".applied_patches_list"
+    directory = build / f"{reference}-{version}"
+    if directory.is_symlink() or not directory.is_dir():
+        raise ValueError(f"missing or invalid build directory for {reference}")
+    synced = directory / ".stamp_rsynced"
+    patched = directory / ".stamp_patched"
+    record = directory / ".applied_patches_list"
+    if reference in LOCAL_SOURCE_SUFFIXES:
+        if (synced.is_symlink() or not synced.is_file()
+                or patched.exists() or patched.is_symlink()
+                or record.exists() or record.is_symlink()):
+            raise ValueError(f"invalid local source sync evidence for {reference}")
+        return {}
+    if synced.exists() or synced.is_symlink() or patched.is_symlink() or not patched.is_file():
+        raise ValueError(f"invalid patch phase evidence for {reference}")
     if record.is_symlink() or not record.is_file():
         raise ValueError(f"missing applied patch list for {reference}")
     files = {}
@@ -310,8 +331,7 @@ def verify(directory, buildroot_version, spdx_schema, check_collected, build):
             source_dir = f"{prefix}sources/{base}"
             archives = collected_archives(reference, package, row)
             sources.update(f"{source_dir}/{archive}" for archive in archives)
-            # Buildroot's local API path archives the source tree directly.
-            if patches is not None and reference != "phantowd-api":
+            if patches is not None:
                 patches.update(applied_patch_records(
                     build, reference, version, source_dir, archives,
                 ))

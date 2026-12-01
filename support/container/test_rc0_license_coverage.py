@@ -174,6 +174,8 @@ class LicenseCoverageTests(unittest.TestCase):
         directory.mkdir(parents=True)
         host = build / "host-tool-1.1"
         host.mkdir()
+        (directory / ".stamp_patched").touch()
+        (host / ".stamp_patched").touch()
         (host / ".applied_patches_list").touch()
         first = self.root / "first.patch"
         second = self.root / "second.patch"
@@ -223,6 +225,69 @@ class LicenseCoverageTests(unittest.TestCase):
         self.assert_refused("invalid or repeated applied patch", *args)
         applied.unlink()
         self.assert_refused("missing applied patch list", *args)
+        (directory / ".stamp_patched").unlink()
+        self.assert_refused("invalid patch phase evidence", *args)
+
+    def test_collected_local_sources_require_rsync_evidence(self):
+        build = self.root / "build"
+        host = build / "host-tool-1.1"
+        host.mkdir(parents=True)
+        (host / ".stamp_patched").touch()
+        (host / ".applied_patches_list").touch()
+        args = ("--applied-patches", str(build))
+        names = {
+            "host-licenses/tool-1.1/LICENSE",
+            "host-licenses/buildroot/COPYING",
+            "host-sources/tool-1.1/tool-1.1.tar.xz",
+            f"phantowd-build-inputs/buildroot-{VERSION}.tar.xz",
+        }
+        package = self.packages.pop("tool")
+        del self.dependencies["tool"]
+        for name, suffix in (("phantowd-api", "-go2"), ("phantowd-code-hash", "")):
+            with self.subTest(package=name):
+                self.packages.pop("phantowd-api", None)
+                self.dependencies.pop("phantowd-api", None)
+                archive = f"{name}-1.2{suffix}.tar.gz"
+                site = f"/external/src/{name}"
+                self.target[0] = [name, "1.2", f"MIT,{SCOPED_LICENSE}", "LICENSE",
+                                  archive, site, ""]
+                self.packages[name] = dict(
+                    package, name=name, package_dir=f"/external/package/{name}",
+                    patches=[], downloads=[{"source": archive, "uris": [f"local+{site}"]}],
+                )
+                self.components[0].update({"bom-ref": name, "name": name})
+                self.dependencies[ROOT] = [name, "host-tool"]
+                self.dependencies[name] = ["skeleton", "host-tool"]
+                package_path = build / f"{name}-1.2"
+                package_path.mkdir()
+                synced = package_path / ".stamp_rsynced"
+                synced.touch()
+                receipt = self.root / "legal-files.sha256"
+                receipt.write_text("".join(
+                    f"{'0' * 64}  {name}\n" for name in sorted(names | {
+                        f"licenses/{name}-1.2/LICENSE",
+                        f"sources/{name}-1.2/{name}-1.2.tar.gz",
+                    })
+                ), encoding="ascii")
+                result = self.check(*args)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("PHANTOWD_RC0_APPLIED_PATCHES patches=0 series=0", result.stdout)
+
+                synced.unlink()
+                self.assert_refused("invalid local source sync evidence", *args)
+                synced.symlink_to(host / ".stamp_patched")
+                self.assert_refused("invalid local source sync evidence", *args)
+                synced.unlink()
+                synced.touch()
+                record = package_path / ".applied_patches_list"
+                record.touch()
+                self.assert_refused("invalid local source sync evidence", *args)
+                record.unlink()
+                (package_path / ".stamp_patched").touch()
+                self.assert_refused("invalid local source sync evidence", *args)
+                (package_path / ".stamp_patched").unlink()
+                self.packages[name]["downloads"][0]["uris"] = ["https://example.invalid"]
+                self.assert_refused("unreviewed local source", *args)
 
     def test_rejects_removed_or_repeated_manifest_row(self):
         removed = self.host.pop()
