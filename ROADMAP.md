@@ -2781,8 +2781,11 @@ board network observations limited.
   exposes only aggregate kernel counts, with explicit unavailable status for
   incomplete observations. The RC0 kernel profile requests both routing
   rule families, and the management QEMU fixture awaits the same authenticated
-  result over HTTPS. Physical networking and recoverable network changes
-  remain separate qualification work.
+  result over HTTPS. The fixture uses one authenticated session to observe
+  a temporary guest loopback address being added and removed. It requires the
+  address count to rise by one and all counts to return to their baseline.
+  Physical networking and recoverable network changes remain separate
+  qualification work.
 - **M6.2 — Recoverable changes.** Apply changes as a trial with explicit confirmation
   and a safe timeout/recovery route. Loss of the management connection must not
   strand the owner permanently. Qualify reboot mid-trial and address conflicts.

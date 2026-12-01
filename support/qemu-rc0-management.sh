@@ -487,6 +487,8 @@ tr -d '\r' < "$log_prefix.rotated.log" |
 tr -d '\r' < "$log_prefix.rotated.log" |
     grep -Fx 'PHANTOWD_RC0_NETWORK_OBSERVATION_READY https=authenticated scope=local-kernel-network rules=observed' >/dev/null
 tr -d '\r' < "$log_prefix.rotated.log" |
+    grep -Fx 'PHANTOWD_RC0_NETWORK_REFRESH address=added-and-removed session=retained counts=restored' >/dev/null
+tr -d '\r' < "$log_prefix.rotated.log" |
     grep -Fx 'PHANTOWD_RC0_CLOCK_OBSERVATION_READY https=authenticated uid=non-root clock=kernel-unsynchronized' >/dev/null
 tr -d '\r' < "$log_prefix.rotated.log" |
     grep -Fx 'PHANTOWD_RC0_SOC_TEMPERATURE_ABSENT target=versatilepb status=not-applicable' >/dev/null

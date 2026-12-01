@@ -13,6 +13,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"os/exec"
 	"time"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/networkinventory"
@@ -48,7 +49,7 @@ func observeServiceStatusWithReason(ctx context.Context, credentials []byte, ser
 			if err := readFixtureClockObservation(budget, client); err != nil {
 				return err
 			}
-			return readFixtureNetworkObservation(budget, client)
+			return verifyFixtureNetworkRefresh(budget, client)
 		}
 		return nil
 	})
@@ -152,14 +153,47 @@ func checkFixtureClockObservation(result fixtureSystemObservation) error {
 	return nil
 }
 
-func readFixtureNetworkObservation(ctx context.Context, client *http.Client) error {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+"/api/v1/network/observation", nil)
+func verifyFixtureNetworkRefresh(ctx context.Context, client *http.Client) error {
+	baseline, err := readFixtureNetworkObservation(ctx, client)
 	if err != nil {
 		return err
 	}
-	reply, err := client.Do(request)
+	const alias = "192.0.2.123/32" // Test-only address in the guest with no NIC.
+	if err := exec.CommandContext(ctx, "/sbin/ip", "addr", "add", alias, "dev", "lo").Run(); err != nil {
+		return fmt.Errorf("add fixture loopback address: %w", err)
+	}
+	withAlias, readErr := readFixtureNetworkObservation(ctx, client)
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	if err := exec.CommandContext(cleanup, "/sbin/ip", "addr", "del", alias, "dev", "lo").Run(); err != nil {
+		return errors.Join(readErr, fmt.Errorf("remove fixture loopback address: %w", err))
+	}
+	if readErr != nil {
+		return readErr
+	}
+	if withAlias.Addresses != baseline.Addresses+1 || withAlias.Interfaces != baseline.Interfaces {
+		return errors.New("network observation did not count the added loopback address")
+	}
+	removed, err := readFixtureNetworkObservation(ctx, client)
 	if err != nil {
 		return err
+	}
+	if removed != baseline {
+		return errors.New("network observation did not return to baseline after address removal")
+	}
+	fmt.Println("PHANTOWD_RC0_NETWORK_OBSERVATION_READY https=authenticated scope=local-kernel-network rules=observed")
+	fmt.Println("PHANTOWD_RC0_NETWORK_REFRESH address=added-and-removed session=retained counts=restored")
+	return nil
+}
+
+func readFixtureNetworkObservation(ctx context.Context, client *http.Client) (networkinventory.Summary, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+"/api/v1/network/observation", nil)
+	if err != nil {
+		return networkinventory.Summary{}, err
+	}
+	reply, err := client.Do(request)
+	if err != nil {
+		return networkinventory.Summary{}, err
 	}
 	defer reply.Body.Close()
 	var result struct {
@@ -172,10 +206,9 @@ func readFixtureNetworkObservation(ctx context.Context, client *http.Client) err
 	if reply.StatusCode != http.StatusOK || reply.Header.Get("Cache-Control") != "no-store" ||
 		decode.Decode(&result) != nil || result.SchemaVersion != 1 || result.Scope != "local-kernel-network" ||
 		result.Counts.Interfaces < 1 || result.Counts.Addresses < 1 || result.Counts.Rules < 1 {
-		return fmt.Errorf("network observation unavailable: HTTP %d", reply.StatusCode)
+		return networkinventory.Summary{}, fmt.Errorf("network observation unavailable: HTTP %d", reply.StatusCode)
 	}
-	fmt.Println("PHANTOWD_RC0_NETWORK_OBSERVATION_READY https=authenticated scope=local-kernel-network rules=observed")
-	return nil
+	return result.Counts, nil
 }
 
 type fixtureRuntimeStatus struct {
