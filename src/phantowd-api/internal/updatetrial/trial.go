@@ -79,12 +79,17 @@ const (
 	Failed
 )
 
-// Health records independent checks from the current candidate boot.
+// HealthObservation records when one required check was observed, using the
+// elapsed clock of its identified boot. The zero value means unavailable.
+type HealthObservation struct {
+	Status Readiness
+	BootID string
+	At     time.Duration
+}
+
+// Health records independent checks from the candidate boot.
 type Health struct {
-	Management, Storage, Identity, Cooling Readiness
-	BootID                                 string
-	// At is when the oldest check in this report was observed.
-	At time.Duration
+	Management, Storage, Identity, Cooling HealthObservation
 }
 
 // NewPending prepares the initial logical record for an already staged trial.
@@ -130,18 +135,19 @@ func (r Record) ConfirmHealth(observation BootObservation, health Health, maximu
 	if !r.matches(observation) || r.data.BootID != observation.BootID {
 		return r.review(BootMismatch), nil
 	}
-	if health.BootID != observation.BootID || health.At < r.data.ObservedAt ||
-		health.At > observation.At || observation.At-health.At > maximumAge {
-		return Record{}, ErrHealthPending
-	}
-	states := [...]Readiness{health.Management, health.Storage, health.Identity, health.Cooling}
+	checks := [...]HealthObservation{health.Management, health.Storage, health.Identity, health.Cooling}
 	pending, failed := false, false
-	for _, state := range states {
-		if state > Failed {
+	for _, check := range checks {
+		if check.Status > Failed {
 			return Record{}, ErrInvalid
 		}
-		pending = pending || state == Unknown
-		failed = failed || state == Failed
+		if check.Status == Unknown || check.BootID != observation.BootID ||
+			check.At < r.data.ObservedAt || check.At > observation.At ||
+			observation.At-check.At > maximumAge {
+			pending = true
+			continue
+		}
+		failed = failed || check.Status == Failed
 	}
 	if failed {
 		return r.review(HealthFailed), nil

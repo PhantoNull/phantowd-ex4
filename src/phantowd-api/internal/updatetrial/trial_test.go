@@ -20,8 +20,12 @@ func newFixture(t *testing.T) (Record, BootObservation, Health) {
 		t.Fatal(err)
 	}
 	boot := BootObservation{binding.TrialID, binding.CandidateSHA256, strings.Repeat("4", 32), 4 * time.Second}
-	health := Health{Ready, Ready, Ready, Ready, boot.BootID, 5 * time.Second}
-	return record, boot, health
+	return record, boot, readyHealth(boot.BootID, 5*time.Second)
+}
+
+func readyHealth(bootID string, at time.Duration) Health {
+	check := HealthObservation{Status: Ready, BootID: bootID, At: at}
+	return Health{Management: check, Storage: check, Identity: check, Cooling: check}
 }
 
 func TestTrialRequiresTheObservedBootAndCompleteFreshHealth(t *testing.T) {
@@ -35,13 +39,13 @@ func TestTrialRequiresTheObservedBootAndCompleteFreshHealth(t *testing.T) {
 	}
 	boot.At = 6 * time.Second
 	for name, edit := range map[string]func(*Health){
-		"management": func(h *Health) { h.Management = Unknown },
-		"storage":    func(h *Health) { h.Storage = Unknown },
-		"identity":   func(h *Health) { h.Identity = Unknown },
-		"cooling":    func(h *Health) { h.Cooling = Unknown },
-		"expired":    func(h *Health) { h.At-- },
-		"future":     func(h *Health) { h.At = boot.At + 1 },
-		"other boot": func(h *Health) { h.BootID = strings.Repeat("a", 32) },
+		"management": func(h *Health) { h.Management.Status = Unknown },
+		"storage":    func(h *Health) { h.Storage.Status = Unknown },
+		"identity":   func(h *Health) { h.Identity.Status = Unknown },
+		"cooling":    func(h *Health) { h.Cooling.Status = Unknown },
+		"expired":    func(h *Health) { h.Management.At-- },
+		"future":     func(h *Health) { h.Storage.At = boot.At + 1 },
+		"other boot": func(h *Health) { h.Identity.BootID = strings.Repeat("a", 32) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			incompatible := health
@@ -53,10 +57,11 @@ func TestTrialRequiresTheObservedBootAndCompleteFreshHealth(t *testing.T) {
 		})
 	}
 	before := health
-	before.At = 3 * time.Second
+	before.Cooling.At = 3 * time.Second
 	if _, err := observed.ConfirmHealth(boot, before, time.Hour); !errors.Is(err, ErrHealthPending) {
 		t.Fatalf("accepted health from before the boot observation: %v", err)
 	}
+	health.Management.At = boot.At
 	confirmed, err := observed.ConfirmHealth(boot, health, time.Second)
 	if err != nil || confirmed.Phase() != HealthConfirmed || confirmed.Revision() != 3 ||
 		ValidateTransition(observed, confirmed) != nil || ValidateTransition(pending, confirmed) == nil {
@@ -84,8 +89,13 @@ func TestTrialPreservesTerminalReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	boot.At = 6 * time.Second
-	health.Cooling = Failed
-	health.Storage = Unknown
+	health.Cooling.Status = Failed
+	staleFailure := health
+	staleFailure.Cooling.At--
+	if _, err := observed.ConfirmHealth(boot, staleFailure, time.Second); !errors.Is(err, ErrHealthPending) {
+		t.Fatalf("stale cooling failure changed the phase: %v", err)
+	}
+	health.Storage.BootID = strings.Repeat("a", 32)
 	failed, err := observed.ConfirmHealth(boot, health, time.Second)
 	if err != nil || failed.Reason() != HealthFailed || ValidateTransition(observed, failed) != nil {
 		t.Fatalf("failed cooling was not retained: %v, %+v", err, failed)

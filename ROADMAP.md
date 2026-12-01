@@ -3930,7 +3930,10 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   confirmation requires fresh evidence for the same observed boot. The
   Linux journal checks the live boot ID and elapsed time before attempting
   the transition. Ready health copied from a previous boot cannot confirm
-  the trial. A disposable Linux process-exit/reopen test exercises the bounded record
+  the trial. Each management, storage, identity and cooling check must carry
+  current-boot evidence within the freshness bound. A stale check keeps the
+  trial pending, and a fresh failed check requires review. A disposable Linux
+  process-exit/reopen test exercises the bounded record
   and terminal review. Product boot observation, storage placement, layout
   and rollback behavior require their own qualification.
 - **M10.5 — Interruption campaign.** Inject corrupt/truncated/wrong-model payloads,

@@ -105,7 +105,7 @@ func TestInspectReviewBootRelation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	boot.At = health.At
+	boot.At = health.Management.At
 	confirmed, err := observed.ConfirmHealth(boot, health, time.Second)
 	if err != nil {
 		t.Fatal(err)

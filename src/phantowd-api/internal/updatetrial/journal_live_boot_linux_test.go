@@ -56,7 +56,7 @@ func TestJournalRequiresCurrentKernelEvidence(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer journal.Close()
-			initial, boot, health := newFixture(t)
+			initial, boot, _ := newFixture(t)
 			if err := journal.Begin(initial); err != nil {
 				t.Fatal(err)
 			}
@@ -68,8 +68,7 @@ func TestJournalRequiresCurrentKernelEvidence(t *testing.T) {
 			if err != nil || strings.ReplaceAll(id, "-", "") != observed.data.BootID || elapsed < observed.data.ObservedAt {
 				t.Fatalf("journal did not record the current kernel clock: %v", err)
 			}
-			health.BootID = strings.ReplaceAll(id, "-", "")
-			health.At = elapsed
+			health := readyHealth(strings.ReplaceAll(id, "-", ""), elapsed)
 			if name == "clock unavailable" {
 				journal.readBoot = func() (string, time.Duration, error) {
 					return "", 0, errors.New("synthetic clock read failure")
@@ -85,6 +84,14 @@ func TestJournalRequiresCurrentKernelEvidence(t *testing.T) {
 					t.Fatalf("missing clock blocked interruption review: %+v, %v", got, err)
 				}
 				return
+			}
+			mixed := health
+			mixed.Storage.BootID = boot.BootID
+			if _, err := journal.ConfirmHealth(observed.Revision(), boot.TrialID, boot.ImageSHA256, mixed, time.Minute); !errors.Is(err, ErrHealthPending) {
+				t.Fatalf("storage evidence from a different boot was accepted: %v", err)
+			}
+			if got, err := journal.Load(); err != nil || got != observed {
+				t.Fatalf("mixed health changed the journal: %+v, %v", got, err)
 			}
 			confirmed, err := journal.ConfirmHealth(observed.Revision(), boot.TrialID, boot.ImageSHA256, health, time.Minute)
 			if err != nil || confirmed.Phase() != HealthConfirmed {

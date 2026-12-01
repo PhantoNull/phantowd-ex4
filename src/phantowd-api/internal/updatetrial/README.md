@@ -15,13 +15,13 @@ The package evaluates boot and health observations in memory.
 | Health confirmed | Terminal local health evidence for the recorded trial. |
 | Review required | Terminal review after an observed interruption, mismatch or fresh failed check. Retain both image digests and the originally observed boot when present. |
 
-The observation clock is monotonic elapsed time within the identified boot.
-Health evidence must use the same boot, date from at or after the original
-boot observation and fall within the freshness bound supplied by the owner.
-The trusted collector establishes that all checks completed by the current
-boot observation. A pending, stale or mismatched health report leaves the
-record unconfirmed. A trusted observation of another running boot puts the
-record in review.
+Each required check carries its own boot identity and monotonic elapsed time.
+The journal accepts a check observed at or after the original boot observation,
+at or before the kernel time read for confirmation, and within the owner's
+freshness bound. A check from a different boot or outside that interval keeps
+confirmation pending. A fresh failure still puts the trial in review when
+another check is pending. A trusted observation of another running boot also
+puts the trial in review.
 
 The fixed Linux journal borrows a trusted directory descriptor and holds an
 exclusive lock for its lifetime. It publishes a first trial only in a pristine
@@ -96,8 +96,9 @@ after reopening a successfully published observation.
 Run that fixture with `support/test-revisionstore-media.ps1 -UpdateTrial`
 using the pinned local QEMU image and workspace. The guest uses a separate
 32 MiB ext4 snapshot for the single-boot cases. The runner also opens a
-second disposable ext4 disk, waits for a durable boot observation and kills
-the first QEMU process while the disk is mounted. The next guest reuses
+second disposable ext4 disk and records the first boot. A storage check from
+another boot leaves that record pending for confirmation. The runner then
+kills the first QEMU process while the disk is mounted. The next guest reuses
 that disk and submits ready health from the original boot. The journal sees
 the distinct kernel boot ID and retains the original image digests, boot ID
 and observation timestamp in terminal review.

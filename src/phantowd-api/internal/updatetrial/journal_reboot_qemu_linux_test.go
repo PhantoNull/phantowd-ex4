@@ -18,7 +18,7 @@ import (
 
 const bootTrialDirectory = mediaMount + "/retained-boot-trial"
 
-func syntheticRunningBoot(t *testing.T, phase string) (Record, BootObservation, Health) {
+func syntheticRunningBoot(t *testing.T, phase string) (Record, BootObservation) {
 	t.Helper()
 	requireSyntheticTrialMedia(t)
 	line, err := os.ReadFile("/proc/cmdline")
@@ -33,19 +33,17 @@ func syntheticRunningBoot(t *testing.T, phase string) (Record, BootObservation, 
 	if err := unix.ClockGettime(unix.CLOCK_BOOTTIME, &clock); err != nil || clock.Nano() <= 0 {
 		t.Fatal("cannot observe elapsed time in the fixture boot", err)
 	}
-	record, boot, health := newFixture(t)
+	record, boot, _ := newFixture(t)
 	boot.BootID = strings.ReplaceAll(strings.TrimSpace(string(id)), "-", "")
 	boot.At = time.Duration(clock.Nano())
-	health.BootID = boot.BootID
-	health.At = boot.At
 	if !boot.valid() {
 		t.Fatal("invalid fixture boot")
 	}
-	return record, boot, health
+	return record, boot
 }
 
 func TestPersistTrialBeforeGuestReset(t *testing.T) {
-	pending, boot, _ := syntheticRunningBoot(t, "seed")
+	pending, boot := syntheticRunningBoot(t, "seed")
 	if err := os.Mkdir(bootTrialDirectory, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -67,6 +65,12 @@ func TestPersistTrialBeforeGuestReset(t *testing.T) {
 	if err != nil || observed.Phase() != BootObserved || observed.data.BootID != boot.BootID || observed.data.ObservedAt < boot.At {
 		t.Fatal("current boot was not observed", err)
 	}
+	mixed := readyHealth(observed.data.BootID, observed.data.ObservedAt)
+	mixed.Storage.BootID = strings.Repeat("4", 32)
+	if _, err := journal.ConfirmHealth(observed.Revision(), boot.TrialID, boot.ImageSHA256, mixed, time.Second); !errors.Is(err, ErrHealthPending) {
+		t.Fatal("mixed-boot storage evidence advanced the trial", err)
+	}
+	t.Log("Storage readiness from a different boot left the trial pending for confirmation.")
 	if err := journal.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +83,7 @@ func TestPersistTrialBeforeGuestReset(t *testing.T) {
 }
 
 func TestTrialAfterGuestResetRetainsOriginalBoot(t *testing.T) {
-	pending, boot, allReady := syntheticRunningBoot(t, "reopen")
+	pending, boot := syntheticRunningBoot(t, "reopen")
 	directory, journal := openBootTrial(t)
 	defer directory.Close()
 	defer journal.Close()
@@ -106,7 +110,7 @@ func TestTrialAfterGuestResetRetainsOriginalBoot(t *testing.T) {
 		t.Fatal("read-only diagnostic changed the retained record", err)
 	}
 	t.Log("Running-boot diagnostic found a different boot without advancing the journal.")
-	allReady.BootID, allReady.At = retained.data.BootID, retained.data.ObservedAt
+	allReady := readyHealth(retained.data.BootID, retained.data.ObservedAt)
 	review, err := journal.ConfirmHealth(retained.Revision(), boot.TrialID, boot.ImageSHA256, allReady, time.Second)
 	if err != nil || review.Phase() != ReviewRequired || review.Reason() != BootMismatch ||
 		review.data.BootID != retained.data.BootID || review.data.ObservedAt != retained.data.ObservedAt ||
