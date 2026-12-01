@@ -78,7 +78,11 @@ declared license file and source archive in the verified legal inventory.
 Additional package downloads such as gettext are required there. There are
 two packaging differences to account for. Buildroot repackages the local API
 tree, and the Go compiler records its upstream source archive separately from
-its downloaded binary SDK. The check verifies the recorded files' presence.
+its downloaded binary SDK. For downloaded packages, the check also hashes
+each patch named in Buildroot's applied-patch list and reconstructs the
+ordered `series` digest. This confirms that the collected package source
+directories carry the applied patch bytes and order. The original Buildroot
+archive and the patches to Buildroot itself remain covered by their own inputs.
 Upstream notices and the sufficiency of the files for distribution still
 require review.
 

@@ -5,6 +5,7 @@
 
 import argparse
 import csv
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -187,15 +188,15 @@ def check_package(reference, package, row, sbom, spdx):
         )
 
 
-def retained_paths(path):
-    paths = set()
+def retained_files(path):
+    files = {}
     for line in path.read_text(encoding="utf-8").splitlines():
         digest, separator, name = line.partition("  ")
         if (not separator or not re.fullmatch(r"[0-9a-f]{64}", digest)
-                or not name or name in paths):
+                or not name or name in files):
             raise ValueError("invalid collected legal file inventory")
-        paths.add(name)
-    return paths
+        files[name] = digest
+    return files
 
 
 def collected_archives(reference, package, row):
@@ -222,18 +223,50 @@ def collected_archives(reference, package, row):
     return downloads
 
 
-def check_collected_files(path, sources, notices):
-    paths = retained_paths(path)
+def applied_patch_records(build, reference, version, source_dir, archives):
+    if (not re.fullmatch(r"[a-z0-9_.-]+", reference)
+            or not re.fullmatch(r"[A-Za-z0-9_.+~-]+", version)):
+        raise ValueError("invalid patched package build directory")
+    record = build / f"{reference}-{version}" / ".applied_patches_list"
+    if record.is_symlink() or not record.is_file():
+        raise ValueError(f"missing applied patch list for {reference}")
+    files = {}
+    order = []
+    for line in record.read_text(encoding="utf-8").splitlines():
+        original = Path(line)
+        patch = original.name
+        if (not original.is_absolute() or original.is_symlink() or not original.is_file()
+                or patch == "series" or patch in archives or patch in order):
+            raise ValueError(f"invalid or repeated applied patch for {reference}")
+        with original.open("rb") as source:
+            files[f"{source_dir}/{patch}"] = hashlib.file_digest(source, "sha256").hexdigest()
+        order.append(patch)
+    if order:
+        series = "".join(f"{patch}\n" for patch in order).encode("utf-8")
+        files[f"{source_dir}/series"] = hashlib.sha256(series).hexdigest()
+    return files
+
+
+def check_collected_files(path, sources, notices, patches):
+    collected = retained_files(path)
+    paths = collected.keys()
     if missing_sources := sources - paths:
         raise ValueError(f"missing collected source: {min(missing_sources)}")
     if missing_notices := notices - paths:
         raise ValueError(f"missing collected license: {min(missing_notices)}")
     if {name for name in paths if name.startswith(("licenses/", "host-licenses/"))} != notices:
         raise ValueError("unexpected collected license file")
+    if patches is not None:
+        for name, digest in sorted(patches.items()):
+            if collected.get(name) != digest:
+                raise ValueError(f"collected patch or series differs from the build: {name}")
+        source_files = {name for name in paths if name.startswith(("sources/", "host-sources/"))}
+        if extra := source_files - sources - patches.keys():
+            raise ValueError(f"unexpected collected source file: {min(extra)}")
     return len(sources), len(notices)
 
 
-def verify(directory, buildroot_version, spdx_schema, check_collected):
+def verify(directory, buildroot_version, spdx_schema, check_collected, build):
     spdx = spdx_identifiers(spdx_schema)
     rows = {
         "target": manifest(directory / "license-manifest.csv"),
@@ -253,6 +286,7 @@ def verify(directory, buildroot_version, spdx_schema, check_collected):
     packages = read_json(directory / "buildroot-show-info.json")
     sources = {f"phantowd-build-inputs/buildroot-{buildroot_version}.tar.xz"}
     notices = {"host-licenses/buildroot/COPYING"}
+    patches = {} if build is not None else None
     in_tree = []
     for reference, package in sorted(packages.items()):
         kind = package["type"]
@@ -269,17 +303,26 @@ def verify(directory, buildroot_version, spdx_schema, check_collected):
             in_tree.append(reference)
         elif check_collected:
             prefix = "host-" if kind == "host" else ""
-            base = f'{row["PACKAGE"]}-{row["VERSION"]}'
-            sources.update(f"{prefix}sources/{base}/{archive}"
-                           for archive in collected_archives(reference, package, row))
+            # Buildroot uses the raw download version in CSV and its
+            # sanitized version in the build and legal-info directories.
+            version = re.sub(r"[/ :]", "_", " ".join(row["VERSION"].split()))
+            base = f'{row["PACKAGE"]}-{version}'
+            source_dir = f"{prefix}sources/{base}"
+            archives = collected_archives(reference, package, row)
+            sources.update(f"{source_dir}/{archive}" for archive in archives)
+            # Buildroot's local API path archives the source tree directly.
+            if patches is not None and reference != "phantowd-api":
+                patches.update(applied_patch_records(
+                    build, reference, version, source_dir, archives,
+                ))
             notices.update(f"{prefix}licenses/{base}/{notice}"
                            for notice in package["license_files"])
     if any(rows.values()) or sbom or not all(counts.values()):
         raise ValueError("unmatched license or SBOM entries")
     check_dependency_graph(bom, packages, build_refs, component_refs)
-    collected = (check_collected_files(directory / "legal-files.sha256", sources, notices)
+    collected = (check_collected_files(directory / "legal-files.sha256", sources, notices, patches)
                  if check_collected else None)
-    return counts, in_tree, collected
+    return counts, in_tree, collected, patches
 
 
 def main():
@@ -289,10 +332,13 @@ def main():
     parser.add_argument("spdx_schema", type=Path, help="SPDX schema authenticated by the build")
     parser.add_argument("--check-collected", action="store_true",
                         help="require source archives and license copies in legal-files.sha256")
+    parser.add_argument("--applied-patches", type=Path, metavar="BUILD_DIR",
+                        help="also check the exact patch bytes and order against the build")
     args = parser.parse_args()
     try:
-        counts, in_tree, collected = verify(
-            args.comparison, args.buildroot_version, args.spdx_schema, args.check_collected,
+        counts, in_tree, collected, patches = verify(
+            args.comparison, args.buildroot_version, args.spdx_schema,
+            args.check_collected or args.applied_patches is not None, args.applied_patches,
         )
     except (OSError, TypeError, AttributeError, KeyError,
             ValueError, csv.Error) as error:
@@ -304,6 +350,9 @@ def main():
     if collected is not None:
         sources, notices = collected
         print("PHANTOWD_RC0_COLLECTED_LEGAL_FILES", f"sources={sources}", f"licenses={notices}")
+    if patches is not None:
+        series = sum(name.endswith("/series") for name in patches)
+        print("PHANTOWD_RC0_APPLIED_PATCHES", f"patches={len(patches) - series}", f"series={series}")
     return 0
 
 

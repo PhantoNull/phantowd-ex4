@@ -4,6 +4,7 @@
 """Exercise RC0's independent license and SBOM metadata inputs."""
 
 import csv
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -166,6 +167,62 @@ class LicenseCoverageTests(unittest.TestCase):
                 self.assert_refused(f"{error}: {path}", "--check-collected")
         write_inventory(paths | {"host-licenses/tool-1.1/foreign-LICENSE"})
         self.assert_refused("unexpected collected license file", "--check-collected")
+
+    def test_collected_patch_bytes_and_order_match_buildroot(self):
+        build = self.root / "build"
+        directory = build / "tool-1.2"
+        directory.mkdir(parents=True)
+        host = build / "host-tool-1.1"
+        host.mkdir()
+        (host / ".applied_patches_list").touch()
+        first = self.root / "first.patch"
+        second = self.root / "second.patch"
+        first.write_bytes(b"first patch bytes")
+        second.write_bytes(b"second patch bytes")
+        applied = directory / ".applied_patches_list"
+        applied.write_text(f"{first}\n{second}\n", encoding="utf-8")
+        files = {
+            "licenses/tool-1.2/LICENSE": b"target license",
+            "host-licenses/tool-1.1/LICENSE": b"host license",
+            "host-licenses/buildroot/COPYING": b"Buildroot license",
+            "sources/tool-1.2/tool-1.2.tar.xz": b"target source",
+            "host-sources/tool-1.1/tool-1.1.tar.xz": b"host source",
+            f"phantowd-build-inputs/buildroot-{VERSION}.tar.xz": b"Buildroot source",
+            "sources/tool-1.2/first.patch": first.read_bytes(),
+            "sources/tool-1.2/second.patch": second.read_bytes(),
+            "sources/tool-1.2/series": b"first.patch\nsecond.patch\n",
+        }
+        receipt = self.root / "legal-files.sha256"
+
+        def write_inventory(changes):
+            inventory = files | changes
+            receipt.write_text("".join(
+                f"{hashlib.sha256(data).hexdigest()}  {name}\n"
+                for name, data in sorted(inventory.items()) if data is not None
+            ), encoding="ascii")
+
+        args = ("--applied-patches", str(build))
+        write_inventory({})
+        result = self.check(*args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("PHANTOWD_RC0_APPLIED_PATCHES patches=2 series=1", result.stdout)
+
+        for path, replacement, error in (
+            ("sources/tool-1.2/series", b"second.patch\nfirst.patch\n", "patch or series differs"),
+            ("sources/tool-1.2/series", None, "patch or series differs"),
+            ("sources/tool-1.2/second.patch", b"changed", "patch or series differs"),
+            ("sources/tool-1.2/second.patch", None, "patch or series differs"),
+            ("host-sources/tool-1.1/foreign.patch", b"extra", "unexpected collected source file"),
+        ):
+            with self.subTest(path=path, replacement=replacement):
+                write_inventory({path: replacement})
+                self.assert_refused(error, *args)
+
+        write_inventory({})
+        applied.write_text(f"{first}\n{first}\n", encoding="utf-8")
+        self.assert_refused("invalid or repeated applied patch", *args)
+        applied.unlink()
+        self.assert_refused("missing applied patch list", *args)
 
     def test_rejects_removed_or_repeated_manifest_row(self):
         removed = self.host.pop()

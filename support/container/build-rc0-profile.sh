@@ -170,7 +170,7 @@ if [ -n "$reports" ]; then
     python3 -B "$external/support/container/rc0-source-evidence.py" \
         "$output/legal-info" "$buildroot_archive" "$comparison" "$@"
     python3 -B "$external/support/container/rc0-license-coverage.py" \
-        "$comparison" "$BUILDROOT_VERSION" "$schema" --check-collected
+        "$comparison" "$BUILDROOT_VERSION" "$schema" --applied-patches "$output/build"
     (
         cd "$comparison"
         sha256sum zImage versatile-pb.dtb rootfs.ext2 buildroot.config linux.config \
