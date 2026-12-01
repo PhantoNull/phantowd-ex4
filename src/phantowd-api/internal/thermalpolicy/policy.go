@@ -36,14 +36,20 @@ type Profile struct {
 	Temperatures  map[TemperatureSource]TemperatureLimits
 	MinimumFanRPM uint32
 	MaximumFanRPM uint32
-	MaximumAge    time.Duration // maximum age of any individual observation
-	MaximumSkew   time.Duration // maximum spread between usable observations
+	MaximumAge    time.Duration // maximum age from the earliest possible acquisition
+	MaximumSkew   time.Duration // maximum span across all usable acquisition windows
 }
 
-// Reading.At is elapsed time from the caller's monotonic boot-clock origin.
+// AcquisitionWindow bounds the possible acquisition time on the caller's
+// monotonic clock for the current boot, including known timing uncertainty.
+type AcquisitionWindow struct {
+	Earliest time.Duration
+	Latest   time.Duration
+}
+
 type Reading[T any] struct {
-	At    time.Duration
-	Value T
+	Window *AcquisitionWindow // nil when the acquisition time is unknown
+	Value  T
 }
 
 // Snapshot contains trusted observations from the same boot and the current
@@ -92,17 +98,18 @@ func Assess(profile Profile, phase Phase, now time.Duration, snapshot Snapshot) 
 	}
 	var issues Issue
 	oldest, newest := now, time.Duration(0)
-	note := func(at time.Duration) {
-		oldest, newest = min(oldest, at), max(newest, at)
+	note := func(window *AcquisitionWindow) {
+		oldest = min(oldest, window.Earliest)
+		newest = max(newest, window.Latest)
 	}
 	for source, limits := range profile.Temperatures {
 		reading, present := snapshot.Temperatures[source]
-		if !present || !fresh(now, reading.At, profile.MaximumAge) ||
+		if !present || !reading.Window.fresh(now, profile.MaximumAge) ||
 			reading.Value < limits.MinimumMilliC || reading.Value > limits.MaximumMilliC {
 			issues |= TemperatureUnavailable
 			continue
 		}
-		note(reading.At)
+		note(reading.Window)
 		switch {
 		case reading.Value >= limits.ShutdownMilliC:
 			issues |= CriticalTemperature
@@ -110,18 +117,18 @@ func Assess(profile Profile, phase Phase, now time.Duration, snapshot Snapshot) 
 			issues |= TemperatureWarning
 		}
 	}
-	if fan := snapshot.Fan; fan == nil || !fresh(now, fan.At, profile.MaximumAge) || fan.Value > profile.MaximumFanRPM {
+	if fan := snapshot.Fan; fan == nil || !fan.Window.fresh(now, profile.MaximumAge) || fan.Value > profile.MaximumFanRPM {
 		issues |= FanUnavailable
 	} else {
-		note(fan.At)
+		note(fan.Window)
 		if fan.Value < profile.MinimumFanRPM {
 			issues |= FanTooSlow
 		}
 	}
-	if controller := snapshot.Controller; controller == nil || !fresh(now, controller.At, profile.MaximumAge) {
+	if controller := snapshot.Controller; controller == nil || !controller.Window.fresh(now, profile.MaximumAge) {
 		issues |= ControllerUnavailable
 	} else {
-		note(controller.At)
+		note(controller.Window)
 		if !controller.Value {
 			issues |= ControllerFault
 		}
@@ -132,8 +139,9 @@ func Assess(profile Profile, phase Phase, now time.Duration, snapshot Snapshot) 
 	return decide(phase, issues)
 }
 
-func fresh(now, at, maximumAge time.Duration) bool {
-	return at >= 0 && at <= now && now-at <= maximumAge
+func (window *AcquisitionWindow) fresh(now, maximumAge time.Duration) bool {
+	return window != nil && window.Earliest >= 0 && window.Earliest <= window.Latest &&
+		window.Latest <= now && now-window.Earliest <= maximumAge
 }
 
 func (p Profile) valid() bool {

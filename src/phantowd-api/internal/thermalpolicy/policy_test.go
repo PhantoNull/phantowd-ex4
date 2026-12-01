@@ -10,6 +10,10 @@ import (
 
 const current = 20 * time.Second
 
+func windowAt(at time.Duration) *AcquisitionWindow {
+	return &AcquisitionWindow{Earliest: at, Latest: at}
+}
+
 func fixture() (Profile, Snapshot) {
 	// Synthetic values used to test edges, unrelated to the EX4 calibration.
 	limits := TemperatureLimits{MinimumMilliC: 10000, WarningMilliC: 40000,
@@ -21,11 +25,11 @@ func fixture() (Profile, Snapshot) {
 	}
 	snapshot := Snapshot{
 		Temperatures: map[TemperatureSource]Reading[int32]{
-			SoC:         {At: current, Value: 35000},
-			Thermistor1: {At: current - profile.MaximumAge, Value: 39999},
+			SoC:         {Window: windowAt(current), Value: 35000},
+			Thermistor1: {Window: windowAt(current - profile.MaximumAge), Value: 39999},
 		},
-		Fan:        &Reading[uint32]{At: current, Value: profile.MinimumFanRPM},
-		Controller: &Reading[bool]{At: current, Value: true},
+		Fan:        &Reading[uint32]{Window: windowAt(current), Value: profile.MinimumFanRPM},
+		Controller: &Reading[bool]{Window: windowAt(current), Value: true},
 	}
 	return profile, snapshot
 }
@@ -42,14 +46,14 @@ func TestAssessmentSafetyBoundaries(t *testing.T) {
 		{
 			name: "fresh warning",
 			edit: func(_ *Profile, s *Snapshot) {
-				s.Temperatures[SoC] = Reading[int32]{At: current, Value: 40000}
+				s.Temperatures[SoC] = Reading[int32]{Window: windowAt(current), Value: 40000}
 			},
 			issues: TemperatureWarning, startup: CoolingRequired, operating: CoolingRequired,
 		},
 		{
 			name: "critical threshold reached",
 			edit: func(_ *Profile, s *Snapshot) {
-				s.Temperatures[SoC] = Reading[int32]{At: current, Value: 60000}
+				s.Temperatures[SoC] = Reading[int32]{Window: windowAt(current), Value: 60000}
 			},
 			issues: CriticalTemperature, startup: ShutdownRequired, operating: ShutdownRequired,
 		},
@@ -61,20 +65,20 @@ func TestAssessmentSafetyBoundaries(t *testing.T) {
 		{
 			name: "stale critical sensor value cannot establish current heat",
 			edit: func(p *Profile, s *Snapshot) {
-				s.Temperatures[Thermistor1] = Reading[int32]{At: current - p.MaximumAge - 1, Value: 80000}
+				s.Temperatures[Thermistor1] = Reading[int32]{Window: windowAt(current - p.MaximumAge - 1), Value: 80000}
 			},
 			issues: TemperatureUnavailable, startup: Hold, operating: ShutdownRequired,
 		},
 		{
 			name: "sample outside calibrated range",
 			edit: func(_ *Profile, s *Snapshot) {
-				s.Temperatures[SoC] = Reading[int32]{At: current, Value: 90001}
+				s.Temperatures[SoC] = Reading[int32]{Window: windowAt(current), Value: 90001}
 			},
 			issues: TemperatureUnavailable, startup: Hold, operating: ShutdownRequired,
 		},
 		{
 			name:   "future reading",
-			edit:   func(_ *Profile, s *Snapshot) { s.Fan.At = current + 1 },
+			edit:   func(_ *Profile, s *Snapshot) { s.Fan.Window = windowAt(current + 1) },
 			issues: FanUnavailable, startup: Hold, operating: ShutdownRequired,
 		},
 		{
@@ -100,7 +104,7 @@ func TestAssessmentSafetyBoundaries(t *testing.T) {
 		{
 			name: "credible hazard takes priority over missing feeds",
 			edit: func(_ *Profile, s *Snapshot) {
-				s.Temperatures[SoC] = Reading[int32]{At: current, Value: 60000}
+				s.Temperatures[SoC] = Reading[int32]{Window: windowAt(current), Value: 60000}
 				s.Controller = nil
 				s.Fan = nil
 			},
@@ -127,31 +131,31 @@ func TestAssessmentSafetyBoundaries(t *testing.T) {
 func TestAssessmentRequiresCoherentFreshReadings(t *testing.T) {
 	profile, snapshot := fixture()
 	profile.MaximumSkew = 250 * time.Millisecond
-	snapshot.Temperatures[Thermistor1] = Reading[int32]{At: current - profile.MaximumSkew, Value: 39999}
+	snapshot.Temperatures[Thermistor1] = Reading[int32]{Window: windowAt(current - profile.MaximumSkew), Value: 39999}
 	if got := Assess(profile, Startup, current, snapshot); got != (Decision{Ready, 0}) {
 		t.Fatalf("inclusive skew limit rejected: %+v", got)
 	}
 	// Each individual sample remains fresh. Moving a single reading outside
 	// the common window must still prevent a readiness decision.
-	snapshot.Fan.At = current - profile.MaximumSkew - time.Nanosecond
+	snapshot.Fan.Window = windowAt(current - profile.MaximumSkew - time.Nanosecond)
 	if got := Assess(profile, Startup, current, snapshot); got != (Decision{Hold, ObservationsSeparated}) {
 		t.Errorf("startup admitted separate observations: %+v", got)
 	}
 	if got := Assess(profile, Operating, current, snapshot); got != (Decision{ShutdownRequired, ObservationsSeparated}) {
 		t.Errorf("operation admitted separate observations: %+v", got)
 	}
-	snapshot.Temperatures[SoC] = Reading[int32]{At: current, Value: 60000}
+	snapshot.Temperatures[SoC] = Reading[int32]{Window: windowAt(current), Value: 60000}
 	if got := Assess(profile, Startup, current, snapshot); got != (Decision{ShutdownRequired, ObservationsSeparated | CriticalTemperature}) {
 		t.Errorf("decision did not retain both critical temperature and observation spread: %+v", got)
 	}
-	snapshot.Temperatures[SoC] = Reading[int32]{At: current, Value: 35000}
-	snapshot.Fan.At = current
-	snapshot.Controller.At = current - profile.MaximumSkew - time.Nanosecond
+	snapshot.Temperatures[SoC] = Reading[int32]{Window: windowAt(current), Value: 35000}
+	snapshot.Fan.Window = windowAt(current)
+	snapshot.Controller.Window = windowAt(current - profile.MaximumSkew - time.Nanosecond)
 	if got := Assess(profile, Startup, current, snapshot); got != (Decision{Hold, ObservationsSeparated}) {
 		t.Errorf("startup ignored the controller observation time: %+v", got)
 	}
-	snapshot.Controller.At = current
-	snapshot.Temperatures[Thermistor1] = Reading[int32]{At: current - profile.MaximumSkew - time.Nanosecond, Value: 39999}
+	snapshot.Controller.Window = windowAt(current)
+	snapshot.Temperatures[Thermistor1] = Reading[int32]{Window: windowAt(current - profile.MaximumSkew - time.Nanosecond), Value: 39999}
 	if got := Assess(profile, Startup, current, snapshot); got != (Decision{Hold, ObservationsSeparated}) {
 		t.Errorf("startup ignored the thermistor observation time: %+v", got)
 	}

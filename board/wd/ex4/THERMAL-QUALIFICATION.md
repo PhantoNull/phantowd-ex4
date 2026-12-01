@@ -17,8 +17,10 @@ digest, external instrumentation and exact configuration. Record the fan
 assembly, enclosure configuration, disposable disk population and workload.
 Keep one capture timeline per boot, with the boot reference and the elapsed
 time source. Align any external instrument clock to a common marker and record
-the maximum alignment error. Capture the start and end of each reading so an
-overlapped or late result can be distinguished from an instantaneous sample.
+the maximum alignment error. Capture the start and end of each reading and
+include known timing uncertainty when deriving the earliest and latest possible
+sampling times. The policy checks age from the earliest bound and the full
+span across feeds. A completion timestamp alone does not establish freshness.
 [Hardware record](HARDWARE-QUALIFICATION.md#record-a-qualification-result)
 
 | Observation | Evidence to retain |

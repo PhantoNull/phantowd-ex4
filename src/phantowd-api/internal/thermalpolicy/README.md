@@ -7,9 +7,16 @@ The internal policy reduces a qualified snapshot to a cooling decision and
 fixed issue flags. The profile states which temperature sources are required
 and gives their calibrated ranges, warning thresholds and shutdown thresholds.
 It also gives the operating fan RPM floor, the tachometer ceiling, the maximum
-age of each reading and the maximum time from the oldest usable reading to the
-newest. The maximum spread is positive and at most the age limit. The profile
-has no defaults.
+age of each reading and the maximum span across all usable acquisition windows.
+The maximum span is positive and at most the age limit. The profile has no
+defaults.
+
+Each acquisition window bounds the earliest and latest possible sampling
+times on the current boot's monotonic clock, including known timing uncertainty.
+Age is measured from the earliest bound. The latest bound must have passed
+before evaluation. The consistency check spans the earliest start and the
+latest end among all usable readings, including a single long acquisition.
+An unknown or invalid window makes that reading unavailable.
 
 | Evidence | Startup | Operating |
 | --- | --- | --- |
@@ -22,8 +29,8 @@ has no defaults.
 Readiness represents one snapshot. A future supervisor must own and serialize
 the profile, observations and phase. It must collect each reading from the
 admitted source using a monotonic clock for the current boot. Unknown device
-identity, conflicting observations or an unqualified conversion make that
-observation unavailable. A profile can select from the SoC and two thermistor
+identity, conflicting observations, uncertain cache age or an unqualified
+conversion make that observation unavailable. A profile can select from the SoC and two thermistor
 channels after independent qualification. Decisions carry every applicable
 issue class. A credible hazard still requires shutdown when evidence is
 missing or collected too far apart.
