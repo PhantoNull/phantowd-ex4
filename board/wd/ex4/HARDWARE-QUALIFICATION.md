@@ -53,6 +53,31 @@ requires the dedicated-unit proof below.
 | Physical WD My Cloud EX4 | Historical diskless Stage A, B, B2 and B3 RAM observations and static board research. | The product revision roster is pending exact-board qualification. |
 | Other My Cloud models | Separate hardware targets. | Outside the EX4 support scope. |
 
+### Recheck a retained Stage B3 archive
+
+New CI archives include `source.txt`. It records the exact checkout commit,
+tree, workflow run and attempt, and the digest of the eight-path payload
+inventory. It retains the compile-only scope. From the exact recorded
+checkout, recheck the extracted archive and the existing B3 profile audits.
+
+```sh
+python3 -B support/verify-ex4-stage-b3-artifact.py "$STAGE_B3_ARCHIVE" \
+  --require-source "$RUN_ID" "$RUN_ATTEMPT"
+sh support/container/audit-ex4-stage-b-kernel-config.sh b3 "$STAGE_B3_ARCHIVE/linux.config"
+python3 -B support/container/audit-ex4-stage-b-device-tree.py b3 "$FDTGET" \
+  "$STAGE_B3_ARCHIVE/kirkwood-wd-mycloud-ex4-stage-b3.dtb"
+```
+
+The package check verifies the inventory, both legacy header and payload CRCs,
+the appended device tree, and the compile-only manifest. For an older archive
+without `source.txt`, run the package check without `--require-source` and use
+the original job's checkout log to establish the build revision.
+
+The December 1, 2026 archive at `e7cd0629b987d8fc2e7f1463e4272b76af2fb941`
+passed the package, kernel configuration, and device-tree checks. Its eight
+file hashes matched the previously checked archive at `597bb595`.
+[Stage B3 CI run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46738266630)
+
 ## Physical capability matrix
 
 | Capability | Evidence available | Acceptance evidence still needed |
