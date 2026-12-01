@@ -43,7 +43,7 @@ func nfsArchiveIndex(phase string) int {
 	switch phase {
 	case "nfs-archive-seed-server", "nfs-archive-seed-client":
 		return 0
-	case "nfs-archive-candidate-server", "nfs-archive-candidate-client":
+	case "nfs-archive-candidate-server", "nfs-archive-candidate-client", "nfs-archive-interrupt-server", "nfs-archive-interrupt-client":
 		return 1
 	case "nfs-archive-fallback-server", "nfs-archive-fallback-client":
 		return 2
@@ -153,6 +153,23 @@ func nfsServer(ctx context.Context, credentials []byte, phase string) error {
 	}
 	if _, err := io.WriteString(client, "write\n"); err != nil {
 		return err
+	}
+	if phase == "nfs-archive-interrupt-server" {
+		if err := readNFSTestMessage(client, "synced\n"); err != nil {
+			return err
+		}
+		if err := checkNFSArchiveWrites(dir, archive+1, uid, gid); err != nil {
+			return err
+		}
+		if err := syncFixtureFilesystems(dir, root); err != nil {
+			return err
+		}
+		if _, err := observeServiceStatus(ctx, credentials, "nfs", "admitted"); err != nil {
+			return err
+		}
+		fmt.Println("PHANTOWD_RC0_NFS_INTERRUPT_SERVER policy=retained ownership=verified data=synced state=synced active=verified")
+		<-ctx.Done()
+		return errors.New("fixture controller did not interrupt the NFS server")
 	}
 	if err := readNFSTestMessage(client, "unmounted\n"); err != nil {
 		return err
@@ -322,6 +339,18 @@ func nfsClient(ctx context.Context, phase string) error {
 	}
 	if storageLoss {
 		return nfsStorageLossClient(ctx, control)
+	}
+	if phase == "nfs-archive-interrupt-client" {
+		var fs unix.Statfs_t
+		if err := unix.Statfs(rc0NFSClientDir, &fs); err != nil || fs.Type != unix.NFS_SUPER_MAGIC {
+			return errors.Join(errors.New("NFS filesystem not mounted at the interruption boundary"), err)
+		}
+		if _, err := io.WriteString(control, "synced\n"); err != nil {
+			return err
+		}
+		fmt.Println("PHANTOWD_RC0_NFS_INTERRUPT_CLIENT prior_files=verified new_write=fsynced readback=verified mount=held")
+		<-ctx.Done()
+		return errors.New("fixture controller did not interrupt the NFS client")
 	}
 	if err := unix.Unmount(rc0NFSClientDir, 0); err != nil {
 		return err

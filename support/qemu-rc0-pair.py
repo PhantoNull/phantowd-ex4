@@ -45,9 +45,16 @@ SMB_STOP = (
 MIXED_LISTENING = "PHANTOWD_RC0_MIXED_LISTENING scope=qemu-armv5"
 SMB_INTERRUPTION = "smb-upgrade-interrupt"
 ISCSI_INTERRUPTION = "iscsi-archive-interrupt"
-INTERRUPTIONS = {SMB_INTERRUPTION: "SMB_UPGRADE", ISCSI_INTERRUPTION: "ISCSI_ARCHIVE"}
+NFS_INTERRUPTION = "nfs-archive-interrupt"
+INTERRUPTIONS = {SMB_INTERRUPTION: "SMB_UPGRADE", ISCSI_INTERRUPTION: "ISCSI_ARCHIVE", NFS_INTERRUPTION: "NFS_ARCHIVE"}
 PAIRS = {
     "nfs": MARKERS,
+    NFS_INTERRUPTION: {
+        "server": ("PHANTOWD_RC0_NFS_INTERRUPT_SERVER policy=retained ownership=verified "
+                   "data=synced state=synced active=verified",),
+        "client": ("PHANTOWD_RC0_NFS_INTERRUPT_CLIENT prior_files=verified new_write=fsynced "
+                   "readback=verified mount=held",),
+    },
     "nfs-storage-loss": {
         "server": (
             "PHANTOWD_RC0_STORAGE_REVIEW service=nfs reason=storage_unverified",
@@ -312,6 +319,7 @@ def interruption_ready(protocol, role, log):
     evidence = log.read_text(errors="replace")
     forbidden = ("PHANTOWD_RC0_SUPERVISOR_FAILED", "PHANTOWD_RC0_STATE_UNMOUNTED",
                  "PHANTOWD_RC0_SMB_SERVER boot=init", "PHANTOWD_RC0_SMB_CLIENT read=",
+                 "PHANTOWD_RC0_NFS_SERVER boot=init", "PHANTOWD_RC0_NFS_CLIENT transport=",
                  "PHANTOWD_RC0_ISCSI_SERVER boot=init", "PHANTOWD_LIO_NETWORK_CLIENT unlisted=",
                  "PHANTOWD_LIO_CLIENT_ERROR", "PHANTOWD_LIO_ERROR",
                  "reboot: Restarting system", "Kernel panic")

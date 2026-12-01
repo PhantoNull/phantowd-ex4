@@ -256,9 +256,22 @@ unmounted cleanly.
 [128 MiB fallback](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46661510267)
 
 The runner checks the original boot files after the rehearsal. Repeat the
-full checksum checks against the two receipts after recording the logs. The
-test covers a clean switch and return in QEMU using synthetic data. The
-dedicated EX4 campaign covers the physical boot path and recovery.
+full checksum checks against the two receipts after recording the logs.
+
+Run the same command with `nfs-interruption` as the final argument to test
+an abrupt stop. The candidate client syncs and reads back its file while
+the NFS mount remains active. The server verifies both files and their
+ownership, syncs its data and state disks and checks that NFS is still
+admitted. The host checks both observations, terminates the two guests with
+SIGKILL and boots the fallback with the same disks. The NFS client must
+read the first two checkpoints and preserve the ACL behavior before it can
+finish with a third synced write and a clean unmount. The dedicated EX4
+campaign covers the physical boot path and recovery.
+
+With the same archived images, the fallback reported ext4 journal recovery
+on both disks. It recovered the original policy and both files with their
+anonymous ownership, enforced the restored ACLs and verified a third synced
+write before both disks were cleanly unmounted.
 
 ## Rehearse iSCSI across a return to the previous image
 

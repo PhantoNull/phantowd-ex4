@@ -60,6 +60,7 @@ class BuildFeedbackTests(unittest.TestCase):
                         log.write_bytes((proof + "\r\n").encode())
                         self.assertTrue(pair.interruption_ready(protocol, role, log))
                         for after in (markers[-1], "reboot: Restarting system",
+                                      "PHANTOWD_RC0_NFS_CLIENT transport=nfs3-tcp",
                                       "PHANTOWD_LIO_NETWORK_CLIENT unlisted=dropped",
                                       "PHANTOWD_RC0_STATE_UNMOUNTED phase=unexpected"):
                             log.write_bytes((proof + "\r\n" + after + "\r\n").encode())

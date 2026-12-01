@@ -4036,6 +4036,11 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   writes and verified a third authenticated write. The abrupt stop replayed
   both ext4 journals on the fallback boot.
   [Samba rehearsal](support/DEPENDENCY-REVIEW.md#rehearse-preserved-samba-state-in-armv5-qemu)
+  The NFS interruption rehearsal keeps the client mounted after a synced write
+  and terminates both QEMU guests while the export is active. The fallback
+  must verify both previous writes, anonymous ownership and ACL behavior
+  on the same state and data disks before completing its own write.
+  [NFS rehearsal](board/wd/ex4/HOST-REHEARSAL.md#rehearse-nfs-across-a-return-to-the-previous-image)
 - **M10.6 — User instructions.** Exact compatibility, backup, installation,
   verification, upgrade, rollback and unbrick steps; explicit unsupported cases.
   Do not publish plausible-looking flash commands before they are demonstrated.
