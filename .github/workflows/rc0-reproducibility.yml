@@ -40,6 +40,7 @@ on:
       - 'support/test-compare-build-artifacts.sh'
       - 'support/qemu-rc0-*.sh'
       - 'support/qemu-rc0-pair.py'
+      - 'support/qemu-rc0-initial-interrupt.py'
       - 'support/qemu-rc0-share-restore.py'
       - 'support/share_restore_evidence.py'
       - 'src/phantowd-api/cmd/rc0-management-fixture/**'
@@ -113,6 +114,7 @@ on:
       - 'support/test-compare-build-artifacts.sh'
       - 'support/qemu-rc0-*.sh'
       - 'support/qemu-rc0-pair.py'
+      - 'support/qemu-rc0-initial-interrupt.py'
       - 'support/qemu-rc0-share-restore.py'
       - 'support/share_restore_evidence.py'
       - 'tools/phantowd-lab/**'
@@ -250,6 +252,8 @@ jobs:
             ${{ runner.temp }}/phantowd-rc0/rc0-management.seed.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.verify.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.rotated.log
+            ${{ runner.temp }}/phantowd-rc0/rc0-management.initial-recovery-stage.log
+            ${{ runner.temp }}/phantowd-rc0/rc0-management.initial-recovery-resume.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.restore-seed.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.restore-reopen.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.nfs-server.log

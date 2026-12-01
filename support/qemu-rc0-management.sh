@@ -4,9 +4,9 @@
 set -eu
 
 case "$#:${4:-}" in
-    3:|4:restore|4:nfs|4:nfs-rollback|4:nfs-interruption|4:nfs-storage-loss|4:smb|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:smb-upgrade|4:smb-rollback|4:smb-interruption|4:iscsi|4:iscsi-rollback|4:iscsi-interruption|4:iscsi-loss|4:iscsi-storage-loss|4:mixed) ;;
+    3:|4:initial-recovery|4:restore|4:nfs|4:nfs-rollback|4:nfs-interruption|4:nfs-storage-loss|4:smb|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:smb-upgrade|4:smb-rollback|4:smb-interruption|4:iscsi|4:iscsi-rollback|4:iscsi-interruption|4:iscsi-loss|4:iscsi-storage-loss|4:mixed) ;;
     *)
-        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [restore|nfs|nfs-rollback|nfs-interruption|nfs-storage-loss|smb|smb-legacy|smb-loss|smb-storage-loss|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-rollback|iscsi-interruption|iscsi-loss|iscsi-storage-loss|mixed]' >&2
+        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [initial-recovery|restore|nfs|nfs-rollback|nfs-interruption|nfs-storage-loss|smb|smb-legacy|smb-loss|smb-storage-loss|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-rollback|iscsi-interruption|iscsi-loss|iscsi-storage-loss|mixed]' >&2
         exit 2 ;;
 esac
 images=$1
@@ -85,6 +85,8 @@ case " $(cat /proc/cmdline) " in
     *' phantowd.state=seed '*) phase=seed ;;
     *' phantowd.state=verify '*) phase=verify ;;
     *' phantowd.state=rotated '*) phase=rotated ;;
+    *' phantowd.state=initial-recovery-stage '*) phase=initial-recovery-stage ;;
+    *' phantowd.state=initial-recovery-resume '*) phase=initial-recovery-resume ;;
     *' phantowd.state=restore-seed '*) phase=restore-seed ;;
     *' phantowd.state=restore-reopen '*) phase=restore-reopen ;;
     *' phantowd.state=nfs-server '*) phase=nfs-server ;;
@@ -161,6 +163,24 @@ case "$(cat /sys/class/misc/hw_random/rng_current)" in
     *) echo 'RC0 fixture requires the virtual entropy source' >&2; exit 1 ;;
 esac
 mount -t ext4 /dev/sdb /mnt
+case "$phase" in
+    initial-recovery-*)
+        mkdir -m 0700 /run/rc0-recovery-confirmation
+        mount -t ext4 /dev/sdc /run/rc0-recovery-confirmation
+        if ! /rc0-fixture/runner "$phase"; then
+            echo PHANTOWD_RC0_SUPERVISOR_FAILED
+            exec reboot -f
+        fi
+        if [ "$phase" = initial-recovery-stage ]; then
+            sync
+            echo 'PHANTOWD_RC0_INITIAL_RECOVERY_STAGE roles=complete synced=true shutdown=awaited'
+            while :; do sleep 60; done
+        fi
+        umount /run/rc0-recovery-confirmation
+        umount /mnt
+        echo 'PHANTOWD_RC0_INITIAL_RECOVERY_READY mismatch=refused aliases=refused unknown=retained roles=unchanged retry=verified https_admin=verified unmounted=true'
+        exec reboot -f ;;
+esac
 mount -t tmpfs -o mode=0755,size=1m tmpfs /srv
 mkdir -m 0700 /run/phantowd-data-sources
 mkdir -m 0700 /run/phantowd-data-sources/boot-data
@@ -265,7 +285,7 @@ run_boot() {
     log="$log_prefix.$boot_phase.log"
     # The hosted reader has a different UID. Keep the fixture inputs private.
     (umask 022; : > "$log")
-    if ! timeout --signal=TERM --kill-after=5 75 "$qemu" \
+    set -- "$qemu" \
         -M versatilepb -cpu arm926 -m 256M -display none -serial stdio -monitor none -no-reboot -nic none \
         -kernel "$images/zImage" -dtb "$images/versatile-pb.dtb" \
         -drive "file=$image,if=none,id=rootdisk,format=raw,readonly=on" \
@@ -275,11 +295,39 @@ run_boot() {
         -drive "file=$3,if=none,id=datadisk,format=raw,cache=writethrough" \
         -device scsi-hd,bus=scsi0.0,drive=datadisk,serial=PHANTOWD-RC0-FIXTURE-DATA,wwn=0x500f000000000003,device_id=PHANTOWD-RC0-DATA \
         -object rng-random,id=rng0,filename=/dev/urandom -device virtio-rng-pci,rng=rng0 \
-        -append "console=ttyAMA0 root=/dev/sda rootwait ro panic=-1 init=/rc0-fixture/init phantowd.state=$boot_phase" \
-        > "$log" 2>&1; then
+        -append "console=ttyAMA0 root=/dev/sda rootwait ro panic=-1 init=/rc0-fixture/init phantowd.state=$boot_phase"
+    if [ "$boot_phase" = initial-recovery-stage ]; then
+        python3 -B "$support/qemu-rc0-initial-interrupt.py" "$log" "$@"
+        return
+    fi
+    if ! timeout --signal=TERM --kill-after=5 75 "$@" > "$log" 2>&1; then
         tail -n 25 "$log" >&2
         exit 1
     fi
+}
+
+run_initial_recovery() {
+    recovery_disk="$scratch/initial-recovery-state.ext4"
+    confirmation_disk="$scratch/initial-recovery-confirmation.ext4"
+    truncate -s 32M "$recovery_disk"
+    mkfs.ext4 -F -q "$recovery_disk"
+    truncate -s 16M "$confirmation_disk"
+    mkfs.ext4 -F -q "$confirmation_disk"
+    run_boot initial-recovery-stage "$recovery_disk" "$confirmation_disk"
+    run_boot initial-recovery-resume "$recovery_disk" "$confirmation_disk"
+    marker='PHANTOWD_RC0_INITIAL_RECOVERY_READY mismatch=refused aliases=refused unknown=retained roles=unchanged retry=verified https_admin=verified unmounted=true'
+    if ! awk -v marker="$marker" '
+        { sub(/\r$/, "") }
+        $0 == marker { receipts++; if (recovered != 1) failed++ }
+        /EXT4-fs \(sdb\): recovery complete/ { recovered++ }
+        /reboot: Restarting system/ { rebooted++; if (receipts != 1) failed++ }
+        /PHANTOWD_RC0_SUPERVISOR_FAILED|Kernel panic/ { failed++ }
+        END { exit !(receipts == 1 && recovered == 1 && rebooted == 1 && !failed) }
+    ' "$log"; then
+        tail -n 30 "$log" >&2
+        exit 1
+    fi
+    printf '%s\n' "$marker"
 }
 
 run_restore() {
@@ -365,6 +413,7 @@ run_archive_rollback() {
 
 if [ "$mode" != all ]; then
     case "$mode" in
+        initial-recovery) run_initial_recovery ;;
         restore) run_restore ;;
         nfs-rollback|nfs-interruption|iscsi-rollback|iscsi-interruption) run_archive_rollback ;;
         smb-upgrade|smb-rollback|smb-interruption) run_smb_upgrade ;;
@@ -448,6 +497,7 @@ tr -d '\r' < "$log_prefix.seed.log" |
 tr -d '\r' < "$log_prefix.rotated.log" |
     grep -Fx 'PHANTOWD_RC0_STATE_PUBLICATION absent=refused symlink=refused staging=refused credentials_pending=refused stale_policy=refused independent_tls=verified storage_hash=verified grant=published' >/dev/null
 echo 'PHANTOWD_RC0_TLS_PERSISTENCE initial=verified replacement=verified'
+run_initial_recovery
 run_restore
 run_pair nfs
 run_pair nfs-storage-loss

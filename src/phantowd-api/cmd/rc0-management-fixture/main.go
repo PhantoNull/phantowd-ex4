@@ -32,7 +32,7 @@ import (
 )
 
 const (
-	root          = "/mnt/rc0-state"
+	root          = initialStateParent + "/rc0-state"
 	proof         = "/run/rc0-confirmed-policy.json"
 	launch        = "/run/rc0-boot-v1.json"
 	bootDir       = "/run/phantowd-boot"
@@ -70,7 +70,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	if strings.HasPrefix(os.Args[1], "nfs-") || strings.HasPrefix(os.Args[1], "smb-") || strings.HasPrefix(os.Args[1], "iscsi-") || strings.HasPrefix(os.Args[1], "mixed-") || strings.HasPrefix(os.Args[1], "restore-") {
+	if strings.HasPrefix(os.Args[1], "nfs-") || strings.HasPrefix(os.Args[1], "smb-") || strings.HasPrefix(os.Args[1], "iscsi-") || strings.HasPrefix(os.Args[1], "mixed-") || strings.HasPrefix(os.Args[1], "restore-") || strings.HasPrefix(os.Args[1], "initial-recovery-") {
 		return
 	}
 	fmt.Printf("PHANTOWD_RC0_SUPERVISOR_READY phase=%s https_login=true tls=local_provisioned policy=confirmed same_file=refused wrong_bytes=refused synthetic_state=true clean_stop=true\n", os.Args[1])
@@ -85,7 +85,7 @@ func check() error {
 	}
 	phase := os.Args[1]
 	budget := 45 * time.Second
-	if phase == "seed" {
+	if phase == "seed" || strings.HasPrefix(phase, "initial-recovery-") {
 		budget = 60 * time.Second
 	}
 	if strings.HasPrefix(phase, "smb-") || strings.HasPrefix(phase, "iscsi-") || strings.HasPrefix(phase, "nfs-storage-loss-") || strings.HasPrefix(phase, "mixed-") {
@@ -105,7 +105,7 @@ func check() error {
 	case "iscsi-client", "iscsi-loss-client", "iscsi-storage-loss-client",
 		"iscsi-archive-seed-client", "iscsi-archive-candidate-client", "iscsi-archive-fallback-client", "iscsi-archive-interrupt-client":
 		return iscsiClient(phase)
-	case "seed", "verify", "rotated", "restore-seed", "restore-reopen", "nfs-server", "smb-server", "smb-legacy-server", "smb-loss-server",
+	case "seed", "verify", "rotated", "initial-recovery-stage", "initial-recovery-resume", "restore-seed", "restore-reopen", "nfs-server", "smb-server", "smb-legacy-server", "smb-loss-server",
 		"nfs-storage-loss-server", "smb-storage-loss-server", "iscsi-server", "iscsi-loss-server", "iscsi-storage-loss-server", "mixed-server",
 		"smb-upgrade-seed-server", "smb-upgrade-reopen-server", "smb-upgrade-rollback-server", "smb-upgrade-interrupt-server",
 		"nfs-archive-seed-server", "nfs-archive-candidate-server", "nfs-archive-interrupt-server", "nfs-archive-fallback-server",
@@ -120,6 +120,12 @@ func check() error {
 	credentials, err := json.Marshal(map[string]string{"username": "rc0-admin", "password": strings.TrimSpace(string(secret))})
 	if err != nil {
 		return err
+	}
+	switch phase {
+	case "initial-recovery-stage":
+		return prepareInitialRecovery(ctx, credentials)
+	case "initial-recovery-resume":
+		return checkInitialRecovery(ctx, credentials)
 	}
 	if strings.HasPrefix(phase, "nfs-") {
 		return nfsServer(ctx, credentials, phase)
@@ -267,11 +273,9 @@ func seed(ctx context.Context, credentials []byte, confirmedPolicy string, exerc
 }
 
 func seedManagementState(ctx context.Context, credentials []byte, confirmedPolicy string, exerciseRefusals bool) error {
-	const parent = "/mnt"
-	const stage = parent + "/.rc0-state.provisioning"
 	const policyInput = "/run/rc0-fixture-initial-policy.json"
 	const tlsInput = "/run/rc0-fixture-initial-tls.pem"
-	if err := os.Chmod(parent, 0700); err != nil {
+	if err := os.Chmod(initialStateParent, 0700); err != nil {
 		return err
 	}
 	pair, err := generateCertificate()
@@ -286,19 +290,8 @@ func seedManagementState(ctx context.Context, credentials []byte, confirmedPolic
 		return err
 	}
 	defer os.Remove(tlsInput)
-	installState := func(publicOrigin, policyFile string, admin []byte) (result error) {
-		cmd := exec.CommandContext(ctx, api, "--provision-rc0-state", "--nas-installation-id", install)
-		cmd.Env = []string{"PHANTOWD_PUBLIC_ORIGIN=" + publicOrigin}
-		cmd.Stdin, cmd.Stderr = bytes.NewReader(admin), os.Stderr
-		for _, path := range []string{parent, policyFile, tlsInput} {
-			file, err := os.Open(path)
-			if err != nil {
-				return err
-			}
-			defer func() { result = errors.Join(result, file.Close()) }()
-			cmd.ExtraFiles = append(cmd.ExtraFiles, file)
-		}
-		return cmd.Run()
+	installState := func(publicOrigin, policyFile string, admin []byte) error {
+		return invokeInitialState(ctx, "--provision-rc0-state", publicOrigin, policyFile, tlsInput, admin)
 	}
 	if !exerciseRefusals {
 		return installState(origin, policyInput, credentials)
@@ -311,7 +304,7 @@ func seedManagementState(ctx context.Context, credentials []byte, confirmedPolic
 		!refused(origin, tlsInput, credentials) || !refused(origin, policyInput, []byte(`{}`)) {
 		return errors.New("RC0 provisioning accepted invalid TLS, policy or administrator input")
 	}
-	lockedParent, err := os.Open(parent)
+	lockedParent, err := os.Open(initialStateParent)
 	if err != nil {
 		return err
 	}
@@ -322,24 +315,24 @@ func seedManagementState(ctx context.Context, credentials []byte, confirmedPolic
 	if err := lockedParent.Close(); err != nil || !excluded {
 		return errors.New("RC0 provisioning did not honor parent exclusion")
 	}
-	for _, path := range []string{stage, root} {
+	for _, path := range []string{initialStateStage, root} {
 		if _, err := os.Lstat(path); !os.IsNotExist(err) {
 			return errors.New("invalid provisioning input created state")
 		}
 	}
-	if err := os.Mkdir(stage, 0700); err != nil {
+	if err := os.Mkdir(initialStateStage, 0700); err != nil {
 		return err
 	}
 	if !refused(origin, policyInput, credentials) {
 		return errors.New("RC0 provisioning accepted interrupted staging")
 	}
-	if err := os.Remove(stage); err != nil {
+	if err := os.Remove(initialStateStage); err != nil {
 		return errors.New("provisioner failed to retain interrupted staging")
 	}
 	if err := installState(origin, policyInput, credentials); err != nil {
 		return fmt.Errorf("provision RC0 state: %w", err)
 	}
-	if _, err := os.Lstat(stage); !os.IsNotExist(err) {
+	if _, err := os.Lstat(initialStateStage); !os.IsNotExist(err) {
 		return errors.New("initialized RC0 state retained provisioning staging")
 	}
 	account := root + "/accounts/accounts.json"
@@ -898,25 +891,25 @@ func withdrawInitGrant(ctx context.Context) error {
 	return cmd.Run()
 }
 
-func publishProvisionedState(ctx context.Context, parent, confirmation, expectedTLS, expectedStorage string) error {
-	dir, err := os.Open(parent)
-	if err != nil {
-		return err
+func publishProvisionedState(ctx context.Context, parent, confirmation, expectedTLS, expectedStorage string) (result error) {
+	args := []string{"--publish-rc0-state", "--nas-installation-id", install, "--expected-tls-certificate", expectedTLS}
+	paths := []string{parent, confirmation}
+	if expectedStorage != "" {
+		args = append(args, "--expected-rc0-storage", expectedStorage)
+		paths = append(paths, storageProof)
 	}
-	proofFile, err := os.Open(confirmation)
-	if err != nil {
-		return errors.Join(err, dir.Close())
-	}
-	storage, err := os.Open(storageProof)
-	if err != nil {
-		return errors.Join(err, dir.Close(), proofFile.Close())
-	}
-	cmd := exec.CommandContext(ctx, api, "--publish-rc0-state", "--nas-installation-id", install,
-		"--expected-tls-certificate", expectedTLS, "--expected-rc0-storage", expectedStorage)
+	cmd := exec.CommandContext(ctx, api, args...)
 	cmd.Env = []string{"PHANTOWD_LISTEN_ADDR=" + address, "PHANTOWD_PUBLIC_ORIGIN=" + origin}
-	cmd.ExtraFiles = []*os.File{dir, proofFile, storage}
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	return errors.Join(cmd.Run(), dir.Close(), proofFile.Close(), storage.Close())
+	for _, path := range paths {
+		file, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer func() { result = errors.Join(result, file.Close()) }()
+		cmd.ExtraFiles = append(cmd.ExtraFiles, file)
+	}
+	return cmd.Run()
 }
 
 func proveInitPublication(ctx context.Context) error {
@@ -1169,6 +1162,10 @@ func observeHTTPSAtRevision(ctx context.Context, credentials []byte, expected ui
 		return "", err
 	}
 	defer clear(identity)
+	return observeHTTPSIdentity(ctx, credentials, identity, expected, probe)
+}
+
+func observeHTTPSIdentity(ctx context.Context, credentials, identity []byte, expected uint64, probe func(*http.Client) error) (string, error) {
 	public, _ := pem.Decode(identity)
 	roots := x509.NewCertPool()
 	if public == nil || !roots.AppendCertsFromPEM(pem.EncodeToMemory(public)) {

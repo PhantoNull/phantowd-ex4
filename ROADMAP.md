@@ -735,8 +735,12 @@ and recovery do not. **Depends on:** M0 for tests; M7 for physical placement.
   independently supplied revision-1 policy bytes, exact TLS bundle and the
   original administrator credentials. It syncs and publishes the original
   prepared directory while preserving incomplete or ambiguous evidence.
-  The boot handoff and physical power-interruption qualification remain
-  separate from this state reconciliation.
+  The RC0 QEMU suite recreates the fully synced prepublication directory from
+  normal provisioned output, interrupts the guest, and reopens the same ext4
+  state disk. It requires journal replay, retention of the original directory
+  and role bytes through refused confirmations and a repeated resume, then
+  separate boot admission and authentication using the original HTTPS identity.
+  Physical power-interruption qualification remains separate.
   **M1.2a/M1.3a — protected policy observation (host/ARM tested, not admission):**
   a bounded read-only observer/fixed NAS adapter distinguishes empty directory,
   valid current document, pending metadata, invalid/unsupported document and
