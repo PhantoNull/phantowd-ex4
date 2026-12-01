@@ -154,6 +154,15 @@ The local check reused the compiled files, kernel and DTB from the original
 build. The independent clean-build workflow exercises the complete source
 build with the new size.
 
+The first hosted build pair at `0d68339` produced identical pre-boot kernel,
+DTB and 112 MiB root image hashes. The archived serial logs from both lanes
+record two mixed SMB, NFS and iSCSI rounds, authenticated management and
+service drain. The jobs later failed before the full artifact comparison, so
+the retained receipt records agreement between the pre-boot manifests. Its shared
+`rootfs.ext2` SHA-256 is
+`1df63f92e811b5406c1fd0f318e60cdbb87c6f78af995896e7474da2e741a706`.
+[First hosted 112 MiB build pair](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46672724175)
+
 EX4 admission still needs the candidate production filesystem, actual boot
 and staging constraints, measured physical capacity and headroom for recovery.
 

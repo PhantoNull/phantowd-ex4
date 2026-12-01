@@ -177,11 +177,31 @@ the root into its own tmpfs before adding the test binary. The original image
 is checked before and after the fixture. The test reopens the journal on
 synthetic ext4, resets the first QEMU guest with the journal disk mounted,
 and confirms the simulated fallback using fresh evidence from a distinct
-kernel boot. The normal lane log archive includes `rc0-update-trial.log` and
-`source.txt` for the same workflow attempt. A lane can upload its small
-pre-boot hash evidence after failure. The successful full comparison requires
-the update-trial fixture to pass in both lanes.
+kernel boot. The successful full comparison requires the fixture to pass in
+both lanes. The ordinary one-day log archive also includes the trial log
+and lane source record after a failure, when available.
 [Trial test scope](../src/phantowd-api/internal/updatetrial/README.md#reproduce-the-tests)
+
+The small `phantowd-rc0-update-trial-ATTEMPT-LANE` archive keeps the successful
+log, `source.txt`, and the lane's `SHA256SUMS` for 30 days. Download them and
+the full comparison receipt from the same workflow attempt. With that exact
+Git checkout and the trusted receipt, check the archived files and identify
+the trial's lane and image checksums.
+
+```sh
+(
+  set -eu
+  (cd "$TRIAL_ARTIFACT" && sha256sum rc0-update-trial.log source.txt SHA256SUMS | cmp - evidence.sha256)
+  sh support/rc0-reproducibility-receipt.sh --lane-source "$RUN_ID" "$RUN_ATTEMPT" "$LANE" |
+    cmp - "$TRIAL_ARTIFACT/source.txt"
+  identity='/^(commit|tree|run_id|run_attempt)=/p'
+  test "$(sed -En "$identity" "$RC0_RECEIPT")" = "$(sed -En "$identity" "$TRIAL_ARTIFACT/source.txt")"
+  sed '1,/^sha256sums=$/d' "$RC0_RECEIPT" | cmp - "$TRIAL_ARTIFACT/SHA256SUMS"
+)
+```
+
+The retained checksums identify the test inputs after the image archive
+expires. Rechecking the actual image bytes requires the image archive.
 
 ## Keep the mixed-load measurements
 
