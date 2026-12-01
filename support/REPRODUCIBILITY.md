@@ -133,6 +133,17 @@ archive SHA-256 to the full comparison receipt SHA-256 and retains
 `flashable=no` and `installable=no`. Keep both archives stable for the check.
 Source distribution and hardware qualification remain separate release steps.
 
+The exported source from [run 46657294496](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46657294496)
+passed hosted and independent local verification. Both image lanes matched
+across the 12 allowlisted paths, and the same-attempt comparison receipt and
+the local replay yielded SHA-256
+`cf5b13feb897d7bd12059a67dab9224bfd422b4175f93fd2fd851ba814acd31e`.
+The verified source archive contained 376 legal inventory files and had
+SHA-256 `e63c97201185dec52d717406ca12126166b28e7994d48b146bd888835055e6d9`.
+Buildroot's warning about its missing source remains in the upstream report.
+The verifier checked the original Buildroot archive in the supplemental
+directory against the source checkout's pin.
+
 ## Replay the package patch inventory
 
 A replay used run [46648892766](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46648892766),
