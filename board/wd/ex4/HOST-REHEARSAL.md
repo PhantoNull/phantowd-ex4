@@ -104,7 +104,9 @@ Set `CURRENT_RELEASE` to the exact version recorded for the approved
 fallback, `FALLBACK_BUNDLE` to its local bundle directory, and
 `EXPECTED_FALLBACK_MANIFEST_SHA256` to the manifest SHA-256 from its retained
 verification report. Both bundles must use the approved key, model, revision
-and channel. The candidate must be newer.
+and channel. The candidate must be newer. Provide enough host scratch space
+for both payload sets at once. The rehearsal reads the fallback back again
+after staging the candidate and removes both sets before returning.
 
 ```bash
 status=0

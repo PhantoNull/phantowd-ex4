@@ -311,13 +311,15 @@ revision and channel, and support the supplied installer version. The signed
 fallback version must exactly match the supplied current version. The candidate
 must be strictly newer.
 
-The command checks both manifests before accessing payloads, stages and
-checks the fallback first, then stages and checks the candidate. The
-`fallback.verification` report identifies the checked fallback. A failed
-fallback prevents candidate payload access. Successful pair staging still
-exits 3 with unassigned destinations and no write operations. The rehearsal
-does not establish which image is installed or whether it can boot as a
-physical rollback.
+The command checks both manifests before accessing payloads. It stages and
+checks the fallback first, retains it while staging and checking the
+candidate, then reads the fallback back again. Allow temporary space for
+both sets of signed payloads on the same filesystem. The
+`fallback.verification` report identifies the checked fallback. An initial
+fallback failure prevents candidate payload access. Both temporary copies
+are removed before the command returns. Successful pair staging exits 3
+with unassigned destinations and no write operations. Installed image
+identity and physical rollback still require separate qualification.
 
 The signed JSON object uses these fields:
 

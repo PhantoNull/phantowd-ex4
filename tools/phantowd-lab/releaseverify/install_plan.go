@@ -84,8 +84,9 @@ func ValidateFallbackPin(pin string) error {
 }
 
 // PreviewUpgradeWithFallback admits both signatures before staging either
-// payload set. It stages and verifies the pinned fallback first, then the
-// newer candidate. The temporary copies do not survive the rehearsal.
+// payload set. It stages and verifies the pinned fallback first and keeps it
+// through staging and verification of the newer candidate. Both temporary
+// copies are removed before the rehearsal returns.
 func PreviewUpgradeWithFallback(manifestReader, signatureReader io.Reader, publicKey ed25519.PublicKey, artifactDirectory, modelID, hardwareRevision, channel string, prerequisites InspectionPrerequisites, fallback FallbackInput) (InstallationPreview, error) {
 	if err := ValidateFallbackPin(fallback.ExpectedManifestSHA256); err != nil {
 		return InstallationPreview{}, err
@@ -118,13 +119,10 @@ func PreviewUpgradeWithFallback(manifestReader, signatureReader io.Reader, publi
 			case retained.ReleaseVersion() != prerequisites.UpgradeFrom:
 				fallbackReport.Findings = append(fallbackReport.Findings, "signed fallback version does not match the supplied current version")
 			default:
-				fallbackReport = retained.verifyTemporaryStage(fallback.ArtifactDirectory)
+				report, fallbackReport = verifyPairedTemporaryStage(candidate, retained, artifactDirectory, fallback.ArtifactDirectory)
 			}
 		}
 		rehearsal.Verification = &fallbackReport
-		if fallbackReport.Valid {
-			report = candidate.verifyTemporaryStage(artifactDirectory)
-		}
 	}
 	return installationPreview(report, prerequisites.UpgradeFrom, true, rehearsal), nil
 }

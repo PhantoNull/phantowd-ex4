@@ -20,6 +20,46 @@ func stagingTempDir(t *testing.T, directory string) {
 	}
 }
 
+func TestPairedStageKeepsCandidateAndFallbackTogether(t *testing.T) {
+	candidateContent := []byte("candidate bytes")
+	fallbackContent := []byte("fallback bytes")
+	candidate := makeBundle(t, "wd-my-cloud-ex4", []string{"board-r1"}, candidateContent)
+	fallback := makeBundle(t, "wd-my-cloud-ex4", []string{"board-r1"}, fallbackContent)
+	admit := func(manifest, signature []byte, key ed25519.PublicKey) *VerifiedManifest {
+		t.Helper()
+		verified, _, err := inspectMetadataWithPrerequisites(bytes.NewReader(manifest), bytes.NewReader(signature), key,
+			"wd-my-cloud-ex4", "board-r1", "nightly", InspectionPrerequisites{InstallerVersion: "v0.1.0"})
+		if err != nil || verified == nil {
+			t.Fatalf("test bundle was refused: %v", err)
+		}
+		return verified
+	}
+	newer := admit(candidate.manifest, candidate.signature, candidate.publicKey)
+	retained := admit(fallback.manifest, fallback.signature, fallback.publicKey)
+	for _, candidatePlacementFails := range []bool{false, true} {
+		stage := t.TempDir()
+		if candidatePlacementFails {
+			if err := os.WriteFile(filepath.Join(stage, "candidate"), []byte("block stage directory"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		candidateReport, fallbackReport := verifyPairedStage(newer, retained, candidate.directory, fallback.directory, stage)
+		if candidateReport.Valid == candidatePlacementFails || !fallbackReport.Valid {
+			t.Fatalf("pair staging result with placement failure=%v: candidate %+v, fallback %+v", candidatePlacementFails, candidateReport, fallbackReport)
+		}
+		got, err := os.ReadFile(filepath.Join(stage, "fallback", "rootfs.swu"))
+		if err != nil || !bytes.Equal(got, fallbackContent) {
+			t.Fatalf("fallback bytes were lost while staging the candidate: %q, %v", got, err)
+		}
+		if !candidatePlacementFails {
+			got, err := os.ReadFile(filepath.Join(stage, "candidate", "rootfs.swu"))
+			if err != nil || !bytes.Equal(got, candidateContent) {
+				t.Fatalf("candidate bytes were lost while retaining the fallback: %q, %v", got, err)
+			}
+		}
+	}
+}
+
 func TestStagingRehearsalCleansVerifiedAndIncompleteBundles(t *testing.T) {
 	payload := []byte("synthetic stage")
 	f := makeBundle(t, "wd-my-cloud-ex4", []string{"board-r1"}, payload)

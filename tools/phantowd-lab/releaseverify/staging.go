@@ -17,13 +17,60 @@ func (v *VerifiedManifest) verifyTemporaryStage(source string) (report Report) {
 		report.Findings = append(report.Findings, "temporary staging directory could not be created")
 		return report
 	}
-	defer func() {
-		if os.RemoveAll(stage) != nil {
+	defer removeTemporaryStage(stage, &report)
+	return v.verifyStage(source, stage)
+}
+
+func verifyPairedTemporaryStage(candidate, fallback *VerifiedManifest, candidateSource, fallbackSource string) (report, fallbackReport Report) {
+	stage, err := os.MkdirTemp("", "phantowd-install-preview-")
+	if err != nil {
+		fallbackReport = fallback.report
+		fallbackReport.Findings = append(fallbackReport.Findings, "temporary staging directory could not be created")
+		return candidate.report, fallbackReport
+	}
+	defer removeTemporaryStage(stage, &report, &fallbackReport)
+	return verifyPairedStage(candidate, fallback, candidateSource, fallbackSource, stage)
+}
+
+func verifyPairedStage(candidate, fallback *VerifiedManifest, candidateSource, fallbackSource, stage string) (Report, Report) {
+	fallbackDirectory := filepath.Join(stage, "fallback")
+	fallbackReport := fallback.verifyNewStage(fallbackSource, fallbackDirectory)
+	if !fallbackReport.Valid {
+		return candidate.report, fallbackReport
+	}
+	report := candidate.verifyNewStage(candidateSource, filepath.Join(stage, "candidate"))
+	if !report.Valid {
+		return report, fallbackReport
+	}
+	// Recheck the retained fallback after copying and verifying the candidate.
+	// The two sets must coexist on the same scratch filesystem.
+	fallbackReport = fallback.VerifyArtifacts(fallbackDirectory)
+	if !fallbackReport.Valid {
+		report.Valid = false
+	}
+	return report, fallbackReport
+}
+
+func (v *VerifiedManifest) verifyNewStage(source, directory string) Report {
+	if err := os.Mkdir(directory, 0700); err != nil {
+		report := v.report
+		report.Findings = append(report.Findings, "temporary staging directory could not be created")
+		return report
+	}
+	return v.verifyStage(source, directory)
+}
+
+func removeTemporaryStage(stage string, reports ...*Report) {
+	if os.RemoveAll(stage) != nil {
+		for _, report := range reports {
 			report.Valid = false
 			report.Findings = append(report.Findings, "temporary staging directory could not be removed")
 		}
-	}()
+	}
+}
 
+func (v *VerifiedManifest) verifyStage(source, stage string) Report {
+	report := v.report
 	report.ArtifactsChecked = true
 	for _, spec := range v.manifest.Artifacts {
 		if !stageArtifact(source, stage, spec) {
