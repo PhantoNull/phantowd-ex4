@@ -181,6 +181,21 @@ PAIRS = {
     },
 }
 
+for index, stage in enumerate(("seed", "candidate", "fallback")):
+    protocol = f"nfs-archive-{stage}"
+    PAIRS[protocol] = {
+        "server": (
+            MARKERS["server"][0],
+            f"PHANTOWD_RC0_NFS_ARCHIVE_SERVER phase={protocol}-server prior={index} "
+            "saved_policy=verified ownership=verified checkpoint=verified",
+            f"PHANTOWD_RC0_STATE_UNMOUNTED phase={protocol}-server",
+        ),
+        "client": (
+            *MARKERS["client"],
+            f"PHANTOWD_RC0_NFS_ARCHIVE_CLIENT phase={protocol}-client prior={index} new_write=verified",
+        ),
+    }
+
 MIXED_OBSERVATION_PREFIX = "PHANTOWD_RC0_MIXED_OBSERVATION "
 MIXED_OBSERVATION = re.compile(
     MIXED_OBSERVATION_PREFIX + r"scope=qemu-armv5"
@@ -307,7 +322,7 @@ def interrupt_smb_upgrade(workers, deadline):
 
 def run(qemu, kernel, root, state, data, output, protocol="nfs", archive_rollback=False):
     workers = {}
-    deadline = time.monotonic() + (95 if protocol == "nfs" else 205)
+    deadline = time.monotonic() + (95 if protocol == "nfs" or protocol.startswith("nfs-archive-") else 205)
     try:
         with ExitStack() as stack:
             endpoints = tuple(stack.enter_context(endpoint) for endpoint in socket.socketpair())

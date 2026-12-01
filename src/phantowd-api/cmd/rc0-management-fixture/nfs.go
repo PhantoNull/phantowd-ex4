@@ -33,7 +33,37 @@ const (
 	rc0NFSReply     = "RC0 peer write\n"
 )
 
-func nfsServer(ctx context.Context, credentials []byte, storageLoss bool) error {
+var nfsArchiveWrites = [...]struct{ name, contents string }{
+	{"rollback-seed", "NFS write before the candidate boot\n"},
+	{"rollback-candidate", "NFS write from the candidate boot\n"},
+	{"rollback-fallback", "NFS write after returning to the fallback\n"},
+}
+
+func nfsArchiveIndex(phase string) int {
+	switch phase {
+	case "nfs-archive-seed-server", "nfs-archive-seed-client":
+		return 0
+	case "nfs-archive-candidate-server", "nfs-archive-candidate-client":
+		return 1
+	case "nfs-archive-fallback-server", "nfs-archive-fallback-client":
+		return 2
+	default:
+		return -1
+	}
+}
+
+func checkNFSArchiveWrites(directory string, count, uid, gid int) error {
+	for _, write := range nfsArchiveWrites[:count] {
+		if err := verifyNFSWritePayload(directory+"/"+write.name, write.contents, uid, gid); err != nil {
+			return fmt.Errorf("retained NFS checkpoint %q: %w", write.name, err)
+		}
+	}
+	return nil
+}
+
+func nfsServer(ctx context.Context, credentials []byte, phase string) error {
+	archive := nfsArchiveIndex(phase)
+	storageLoss := phase == "nfs-storage-loss-server"
 	nic, err := nfsInterface("52:54:00:12:34:01")
 	if err != nil {
 		return err
@@ -48,14 +78,25 @@ func nfsServer(ctx context.Context, credentials []byte, storageLoss bool) error 
 	volume := fmt.Sprintf(`"volumes":[{"id":"boot-data","filesystem_uuid":%q}]`, storageUUID)
 	confirmed := strings.Replace(policy, `"volumes":[]`, volume, 1)
 	confirmed = strings.Replace(confirmed, `"exports":[]`, fixtureNFSExport(uid, gid), 1)
-	if err := seed(ctx, credentials, confirmed, false); err != nil {
-		return fmt.Errorf("NFS state provisioning: %w", err)
+	dir := storageSource + "/" + rc0NFSExport
+	if archive <= 0 {
+		if err := seed(ctx, credentials, confirmed, false); err != nil {
+			return fmt.Errorf("NFS state provisioning: %w", err)
+		}
+		if _, err := prepareFixtureNFSFolder(uid, gid, !storageLoss); err != nil {
+			return err
+		}
+	}
+	if archive >= 0 {
+		raw, err := os.ReadFile(root + "/nas-policy/nas-services.json")
+		if err != nil || string(raw) != confirmed {
+			return errors.Join(errors.New("retained NFS policy differs from the original confirmed bytes"), err)
+		}
+		if err := checkNFSArchiveWrites(dir, archive, uid, gid); err != nil {
+			return err
+		}
 	}
 	if err := os.WriteFile(proof, []byte(confirmed), 0600); err != nil {
-		return err
-	}
-	dir, err := prepareFixtureNFSFolder(uid, gid, !storageLoss)
-	if err != nil {
 		return err
 	}
 	if err := prepareStorageApproval(nic.Index); err != nil {
@@ -116,7 +157,11 @@ func nfsServer(ctx context.Context, credentials []byte, storageLoss bool) error 
 	if err := readNFSTestMessage(client, "unmounted\n"); err != nil {
 		return err
 	}
-	if err := verifyNFSWrite(dir+"/reply", uid, gid); err != nil {
+	if archive >= 0 {
+		if err := checkNFSArchiveWrites(dir, archive+1, uid, gid); err != nil {
+			return err
+		}
+	} else if err := verifyNFSWrite(dir+"/reply", uid, gid); err != nil {
 		return err
 	}
 	if err := nfsCommand(ctx, api, "--rc0-boot-service=stop-nfs-drained"); err != nil {
@@ -132,6 +177,9 @@ func nfsServer(ctx context.Context, credentials []byte, storageLoss bool) error 
 		return err
 	}
 	fmt.Println("PHANTOWD_RC0_NFS_SERVER boot=init nftables=verified mounted_stop=refused https=preserved write=verified squash=verified drain=confirmed release=verified")
+	if archive >= 0 {
+		fmt.Printf("PHANTOWD_RC0_NFS_ARCHIVE_SERVER phase=%s prior=%d saved_policy=verified ownership=verified checkpoint=verified\n", phase, archive)
+	}
 	return nil
 }
 
@@ -204,7 +252,9 @@ func verifyNFSRelease(ctx context.Context) error {
 	return runtimeAbsent()
 }
 
-func nfsClient(ctx context.Context, storageLoss bool) error {
+func nfsClient(ctx context.Context, phase string) error {
+	archive := nfsArchiveIndex(phase)
+	storageLoss := phase == "nfs-storage-loss-client"
 	nic, err := nfsInterface("52:54:00:12:34:02")
 	if err != nil {
 		return err
@@ -252,7 +302,22 @@ func nfsClient(ctx context.Context, storageLoss bool) error {
 	if err := readNFSTestMessage(control, "write\n"); err != nil {
 		return err
 	}
-	if err := writeFixtureNFS(); err != nil {
+	if archive >= 0 {
+		uid, gid, err := nfsAnonymousIdentity()
+		if err != nil {
+			return err
+		}
+		if err := checkNFSArchiveWrites(rc0NFSClientDir, archive, uid, gid); err != nil {
+			return err
+		}
+		write := nfsArchiveWrites[archive]
+		if err := writeFixtureNFSFile(write.name, write.contents); err != nil {
+			return err
+		}
+		if err := checkNFSArchiveWrites(rc0NFSClientDir, archive+1, uid, gid); err != nil {
+			return err
+		}
+	} else if err := writeFixtureNFS(); err != nil {
 		return err
 	}
 	if storageLoss {
@@ -268,6 +333,9 @@ func nfsClient(ctx context.Context, storageLoss bool) error {
 		return err
 	}
 	fmt.Println("PHANTOWD_RC0_NFS_CLIENT transport=nfs3-tcp unlisted=dropped read=verified fsync=verified unmount=verified")
+	if archive >= 0 {
+		fmt.Printf("PHANTOWD_RC0_NFS_ARCHIVE_CLIENT phase=%s prior=%d new_write=verified\n", phase, archive)
+	}
 	return nil
 }
 

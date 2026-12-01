@@ -97,8 +97,9 @@ func check() error {
 	case "smb-client", "smb-legacy-client", "smb-loss-client", "smb-storage-loss-client",
 		"smb-upgrade-seed-client", "smb-upgrade-reopen-client", "smb-upgrade-rollback-client", "smb-upgrade-interrupt-client":
 		return smbClient(ctx, phase)
-	case "nfs-client", "nfs-storage-loss-client":
-		return nfsClient(ctx, phase == "nfs-storage-loss-client")
+	case "nfs-client", "nfs-storage-loss-client",
+		"nfs-archive-seed-client", "nfs-archive-candidate-client", "nfs-archive-fallback-client":
+		return nfsClient(ctx, phase)
 	case "mixed-client":
 		return mixedClient(ctx)
 	case "iscsi-client":
@@ -107,7 +108,8 @@ func check() error {
 		return iscsiClient(true)
 	case "seed", "verify", "rotated", "restore-seed", "restore-reopen", "nfs-server", "smb-server", "smb-legacy-server", "smb-loss-server",
 		"nfs-storage-loss-server", "smb-storage-loss-server", "iscsi-server", "iscsi-loss-server", "iscsi-storage-loss-server", "mixed-server",
-		"smb-upgrade-seed-server", "smb-upgrade-reopen-server", "smb-upgrade-rollback-server", "smb-upgrade-interrupt-server":
+		"smb-upgrade-seed-server", "smb-upgrade-reopen-server", "smb-upgrade-rollback-server", "smb-upgrade-interrupt-server",
+		"nfs-archive-seed-server", "nfs-archive-candidate-server", "nfs-archive-fallback-server":
 	default:
 		return errors.New("unknown guest phase")
 	}
@@ -119,8 +121,8 @@ func check() error {
 	if err != nil {
 		return err
 	}
-	if phase == "nfs-server" || phase == "nfs-storage-loss-server" {
-		return nfsServer(ctx, credentials, phase == "nfs-storage-loss-server")
+	if strings.HasPrefix(phase, "nfs-") {
+		return nfsServer(ctx, credentials, phase)
 	}
 	if phase == "mixed-server" {
 		return mixedServer(ctx, credentials, bytes.TrimSpace(secret))

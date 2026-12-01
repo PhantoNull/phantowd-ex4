@@ -224,6 +224,42 @@ Keep independent backups of data, share configuration and each iSCSI LUN
 before an approved hardware trial. Follow the [storage restore requirements](../../../STORAGE-COMPATIBILITY.md#backup-and-restore-qualification)
 for verified media, ownership, metadata and protocol-level access checks.
 
+## Rehearse NFS across a return to the previous image
+
+Verify the two different image archives against their independent full
+comparison receipts. Use each verified archive's `rc0-armv5` subdirectory.
+Run the rehearsal on a Linux host with the locked Go SDK, QEMU and e2fsprogs.
+Use a private scratch directory for the image copies and two disposable
+state and data disks.
+[Verify retained images](../../../support/REPRODUCIBILITY.md#recheck-a-retained-rc0-build)
+
+```sh
+TMPDIR="$FIXTURE_SCRATCH" PHANTOWD_RC0_NFS_ROLLBACK_FROM="$FALLBACK_DIR" \
+  sh support/qemu-rc0-management.sh "$CANDIDATE_DIR" "$HOST_GO" "$LOG_PREFIX" nfs-rollback
+```
+
+The fixture boots the previous image, the candidate and then the previous
+image again. Only the first server boot seeds the policy and export. The
+other two must match the original stored policy bytes and find their earlier
+checkpoints with the mapped anonymous ownership. Each isolated NFSv3 client
+reads the earlier files and creates, syncs and reads back a different file.
+It also verifies the restored ACL and the denial for an unlisted peer. Each
+server verifies the new data on the original disposable volume, drains the
+export and unmounts both disks.
+
+The local ARM926 replay used the 112 MiB archived candidate at `82fb07c`
+and the 128 MiB fallback at `d386c2c`. Both peers reported the expected
+root size in each of the three phases. The fallback read both earlier
+checkpoints and completed the third write, and all three server boots
+unmounted cleanly.
+[112 MiB candidate](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46675423255) ·
+[128 MiB fallback](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46661510267)
+
+The runner checks the original boot files after the rehearsal. Repeat the
+full checksum checks against the two receipts after recording the logs. The
+test covers a clean switch and return in QEMU using synthetic data. The
+dedicated EX4 campaign covers the physical boot path and recovery.
+
 ## Review a NAS configuration backup offline
 
 Keep a fresh export of the current configuration and the backup proposed for

@@ -3144,6 +3144,11 @@ not host/QEMU progress.
   running export. The permitted peer, mapped to its configured anonymous
   identity, reads exact bytes from one restored file and receives an access
   denial on a counterpart with the same owner, group and mode.
+  An archived NFS rollback rehearsal keeps the same disposable state and data
+  disks across the previous image, candidate and previous image again. It
+  checks the original policy, earlier file contents and anonymous ownership
+  before a separate fsynced write on each boot.
+  [NFS rollback rehearsal](board/wd/ex4/HOST-REHEARSAL.md#rehearse-nfs-across-a-return-to-the-previous-image)
   The offline NAS backup review validates two private exports, preserves the
   exact candidate bytes through the existing restore decoder, checks retained
   NFS sources, and records the input and rebased policy hashes for review.

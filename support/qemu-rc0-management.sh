@@ -4,9 +4,9 @@
 set -eu
 
 case "$#:${4:-}" in
-    3:|4:restore|4:nfs|4:nfs-storage-loss|4:smb|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:smb-upgrade|4:smb-rollback|4:smb-interruption|4:iscsi|4:iscsi-loss|4:iscsi-storage-loss|4:mixed) ;;
+    3:|4:restore|4:nfs|4:nfs-rollback|4:nfs-storage-loss|4:smb|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:smb-upgrade|4:smb-rollback|4:smb-interruption|4:iscsi|4:iscsi-loss|4:iscsi-storage-loss|4:mixed) ;;
     *)
-        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [restore|nfs|nfs-storage-loss|smb|smb-legacy|smb-loss|smb-storage-loss|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-loss|iscsi-storage-loss|mixed]' >&2
+        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [restore|nfs|nfs-rollback|nfs-storage-loss|smb|smb-legacy|smb-loss|smb-storage-loss|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-loss|iscsi-storage-loss|mixed]' >&2
         exit 2 ;;
 esac
 images=$1
@@ -31,6 +31,14 @@ verify_original_images() {
     [ -z "$(debugfs -R 'stat /rc0-fixture' "$1/rootfs.ext2" 2>/dev/null)" ]
 }
 verify_original_images "$images"
+if [ "$mode" = nfs-rollback ]; then
+    nfs_fallback=${PHANTOWD_RC0_NFS_ROLLBACK_FROM:?set the directory of the retained NFS fallback image}
+    verify_original_images "$nfs_fallback"
+    if cmp -s -- "$images/rootfs.ext2" "$nfs_fallback/rootfs.ext2"; then
+        echo 'NFS rollback requires different candidate and fallback roots' >&2
+        exit 1
+    fi
+fi
 
 umask 077
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/phantowd-rc0-management.XXXXXX")
@@ -74,6 +82,12 @@ case " $(cat /proc/cmdline) " in
     *' phantowd.state=nfs-client '*) phase=nfs-client ;;
     *' phantowd.state=nfs-storage-loss-server '*) phase=nfs-storage-loss-server ;;
     *' phantowd.state=nfs-storage-loss-client '*) phase=nfs-storage-loss-client ;;
+    *' phantowd.state=nfs-archive-seed-server '*) phase=nfs-archive-seed-server ;;
+    *' phantowd.state=nfs-archive-seed-client '*) phase=nfs-archive-seed-client ;;
+    *' phantowd.state=nfs-archive-candidate-server '*) phase=nfs-archive-candidate-server ;;
+    *' phantowd.state=nfs-archive-candidate-client '*) phase=nfs-archive-candidate-client ;;
+    *' phantowd.state=nfs-archive-fallback-server '*) phase=nfs-archive-fallback-server ;;
+    *' phantowd.state=nfs-archive-fallback-client '*) phase=nfs-archive-fallback-client ;;
     *' phantowd.state=smb-server '*) phase=smb-server ;;
     *' phantowd.state=smb-client '*) phase=smb-client ;;
     *' phantowd.state=smb-legacy-server '*) phase=smb-legacy-server ;;
@@ -134,7 +148,7 @@ mkdir -m 0700 /run/phantowd-data-sources/boot-data
 mkdir -p /srv/phantowd/volumes/boot-data
 mount -t ext4 /dev/sdc /run/phantowd-data-sources/boot-data
 case "$phase" in
-    nfs-server|nfs-storage-loss-server|mixed-server)
+    nfs-server|nfs-storage-loss-server|nfs-archive-*-server|mixed-server)
         mkdir /run/rpcbind
         mount -t nfsd nfsd /proc/fs/nfsd ;;
 esac
@@ -165,9 +179,7 @@ case "$phase" in
         sync
         exec reboot -f ;;
 esac
-if [ "$phase" = nfs-server ] || [ "$phase" = mixed-server ]; then
-    umount /proc/fs/nfsd
-fi
+case "$phase" in nfs-server|nfs-archive-*-server|mixed-server) umount /proc/fs/nfsd ;; esac
 umount /srv
 umount /run/phantowd-data-sources/boot-data
 umount /mnt
@@ -201,6 +213,15 @@ prepare_image() {
 }
 prepare_image "$images/rootfs.ext2"
 
+prepare_nfs_volume() {
+    reader_uid=$(debugfs -R 'cat /etc/passwd' "$1" | awk -F: '
+        $1 == "phantowd" && $3 ~ /^[1-9][0-9]*$/ { uid = $3; matches++ }
+        END { if (matches != 1) exit 1; print uid }
+    ')
+    python3 -B "$support/qemu-rc0-share-restore.py" "$scratch" nfs "$reader_uid"
+    mkfs.ext4 -F -q -U 11111111-2222-3333-4444-555555555555 -d "$scratch/nfs-share-volume" "$2"
+}
+
 run_pair() {
     protocol=$1
     state="$scratch/$protocol-state.ext4"
@@ -209,16 +230,10 @@ run_pair() {
     mkfs.ext4 -F -q "$state"
     truncate -s 16M "$data"
     case "$protocol" in
-        smb|nfs)
-            reader_uid=23000
-            if [ "$protocol" = nfs ]; then
-                reader_uid=$(debugfs -R 'cat /etc/passwd' "$image" | awk -F: '
-                    $1 == "phantowd" && $3 ~ /^[1-9][0-9]*$/ { uid = $3; matches++ }
-                    END { if (matches != 1) exit 1; print uid }
-                ')
-            fi
-            python3 -B "$support/qemu-rc0-share-restore.py" "$scratch" "$protocol" "$reader_uid"
-            mkfs.ext4 -F -q -U 11111111-2222-3333-4444-555555555555 -d "$scratch/$protocol-share-volume" "$data" ;;
+        smb)
+            python3 -B "$support/qemu-rc0-share-restore.py" "$scratch" smb 23000
+            mkfs.ext4 -F -q -U 11111111-2222-3333-4444-555555555555 -d "$scratch/smb-share-volume" "$data" ;;
+        nfs) prepare_nfs_volume "$image" "$data" ;;
         iscsi|iscsi-loss|iscsi-storage-loss|mixed) mkfs.ext4 -F -q -U 11111111-2222-3333-4444-555555555555 "$data" ;;
         *) mkfs.ext2 -F -q -U 11111111-2222-3333-4444-555555555555 "$data" ;;
     esac
@@ -306,9 +321,27 @@ run_smb_upgrade() {
     done
 }
 
+run_nfs_rollback() {
+    record_original_images "$nfs_fallback"
+    new_image=$image
+    old_image="$scratch/nfs-fallback-root.ext2"
+    image=$old_image
+    prepare_image "$nfs_fallback/rootfs.ext2"
+    prepare_nfs_volume "$old_image" "$volume"
+    for phase in nfs-archive-seed nfs-archive-candidate nfs-archive-fallback; do
+        (umask 022; : > "$log_prefix.$phase-server.log"; : > "$log_prefix.$phase-client.log")
+        case "$phase" in
+            nfs-archive-candidate) boot_images=$images; image=$new_image ;;
+            *) boot_images=$nfs_fallback; image=$old_image ;;
+        esac
+        python3 -B "$support/qemu-rc0-pair.py" "$qemu" "$boot_images" "$image" "$data" "$volume" "$log_prefix" "$phase"
+    done
+}
+
 if [ "$mode" != all ]; then
     case "$mode" in
         restore) run_restore ;;
+        nfs-rollback) run_nfs_rollback ;;
         smb-upgrade|smb-rollback|smb-interruption) run_smb_upgrade ;;
         *) run_pair "$mode" ;;
     esac
