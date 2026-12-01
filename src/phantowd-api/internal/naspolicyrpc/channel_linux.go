@@ -184,7 +184,10 @@ func dispatch(ctx context.Context, owner *naspolicystore.Owner, actions channelA
 			if actions.status != nil && ctx.Err() == nil {
 				observed := actions.status()
 				if observed.Valid() {
-					return message(0, 0, []byte{byte(observed.SMB), byte(observed.NFS), byte(observed.ISCSI)})
+					return message(0, 0, []byte{
+						byte(observed.SMB), byte(observed.NFS), byte(observed.ISCSI),
+						byte(observed.Reasons.SMB), byte(observed.Reasons.NFS), byte(observed.Reasons.ISCSI),
+					})
 				}
 			}
 		} else if request[1] == networkConfirm && expected == 0 && len(request) == 10+4+32 {

@@ -215,9 +215,13 @@ func serveNASRuntimeStatus(w http.ResponseWriter, r *http.Request, auth *authCon
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication_required"})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	reply := map[string]any{
 		"schema_version": 1, "scope": "supervisor-lifecycle", "services": observed.Labels(),
-	})
+	}
+	if reasons := observed.ReviewLabels(); len(reasons) != 0 {
+		reply["review_reasons"] = reasons
+	}
+	writeJSON(w, http.StatusOK, reply)
 }
 
 func nasStateError(w http.ResponseWriter, err error) {

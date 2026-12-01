@@ -46,7 +46,7 @@ func TestAwaitFixtureRuntimeStatusRequiresOneCompleteSnapshot(t *testing.T) {
 			})}
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			defer cancel()
-			err := awaitFixtureRuntimeStatus(ctx, client, want)
+			err := awaitFixtureRuntimeStatus(ctx, client, want, nil)
 			if tc.want == "" {
 				if err != nil {
 					t.Fatal(err)
@@ -69,7 +69,7 @@ func TestAwaitFixtureRuntimeStatusHonorsCancellation(t *testing.T) {
 		return fixtureRuntimeResponse(t, request, `{"smb":"admitted","nfs":"transitioning","iscsi":"admitted"}`), nil
 	})}
 	want := map[string]string{"smb": "admitted", "nfs": "admitted", "iscsi": "admitted"}
-	if err := awaitFixtureRuntimeStatus(ctx, client, want); !errors.Is(err, context.Canceled) {
+	if err := awaitFixtureRuntimeStatus(ctx, client, want, nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("runtime status wait returned %v after cancellation", err)
 	}
 }

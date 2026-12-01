@@ -7,9 +7,11 @@ idle follows cancellation; Owner filesystem/lock cancellation is cooperative.
 Host tests use real Unix streams/store; only root construction has a host seam.
 Channel loss never retries or closes the parent. No service activation follows.
 The retained client checks its root peer and refuses further I/O after uncertainty.
-The optional RC0 runtime status action returns exactly three enumerated bytes
-with revision zero. It carries no names, credentials, paths, errors or policy
-data. The original supervisor reports status from its owned lifetimes.
+The optional RC0 runtime status action returns six enumerated bytes with
+revision zero. Three service states in SMB, NFS and iSCSI order are followed by
+their review reasons in the same order. Zero means no specific reason. A
+storage reason requires the matching service to be in review. The original
+supervisor reports this fixed snapshot from its owned lifetimes.
 When the trusted boot plan admits an IPv4 trial owner, the same stream
 carries an optional confirmation action. Its payload is four address bytes
 and the 32-byte candidate digest. The authenticated HTTPS handler obtains

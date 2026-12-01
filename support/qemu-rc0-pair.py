@@ -43,6 +43,7 @@ PAIRS = {
     "nfs": MARKERS,
     "nfs-storage-loss": {
         "server": (
+            "PHANTOWD_RC0_STORAGE_REVIEW service=nfs reason=storage_unverified",
             "PHANTOWD_RC0_NFS_STORAGE_LOSS_SERVER approved_source=replaced original_bind=retained "
             "nfsd=retained ingress=quarantined source_restored=review data=preserved https=preserved",
         ),
@@ -115,6 +116,7 @@ PAIRS = {
     "smb-storage-loss": {
         "server": (
             SMB_ENROLLMENT,
+            "PHANTOWD_RC0_STORAGE_REVIEW service=smb reason=storage_unverified",
             "PHANTOWD_RC0_SMB_STORAGE_LOSS_SERVER boot=init approved_source=replaced "
             "original_bind=retained leader=settled ingress=quarantined source_restored=review "
             "data=preserved https=preserved",
@@ -138,8 +140,11 @@ PAIRS = {
         "client": (ISCSI_LOSS_CLIENT,),
     },
     "iscsi-storage-loss": {
-        "server": ("PHANTOWD_RC0_ISCSI_STORAGE_LOSS_SERVER approved_source=replaced original_bind=retained "
-                   "configfs=retained ingress=quarantined source_restored=review data=preserved https=preserved",),
+        "server": (
+            "PHANTOWD_RC0_STORAGE_REVIEW service=iscsi reason=storage_unverified",
+            "PHANTOWD_RC0_ISCSI_STORAGE_LOSS_SERVER approved_source=replaced original_bind=retained "
+            "configfs=retained ingress=quarantined source_restored=review data=preserved https=preserved",
+        ),
         "client": (ISCSI_LOSS_CLIENT,),
     },
     "mixed": {

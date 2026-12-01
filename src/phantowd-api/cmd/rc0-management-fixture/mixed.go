@@ -131,7 +131,7 @@ func mixedServer(ctx context.Context, credentials, secret []byte) error {
 			if round == 0 {
 				want := map[string]string{"smb": "admitted", "nfs": "admitted", "iscsi": "admitted"}
 				status, cancel := context.WithTimeout(ctx, fixtureRuntimeStatusTimeout)
-				err := awaitFixtureRuntimeStatus(status, client, want)
+				err := awaitFixtureRuntimeStatus(status, client, want, nil)
 				cancel()
 				if err != nil {
 					return fmt.Errorf("mixed services not simultaneously admitted: %w", err)

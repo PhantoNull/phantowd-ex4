@@ -39,6 +39,6 @@ func smbStorageLossServer(ctx context.Context, credentials []byte, peer net.Conn
 	if err != nil || string(data) != smbPayload {
 		return errors.Join(errors.New("storage loss changed the completed write"), err)
 	}
-	return confirmSMBLossReview(ctx, credentials, peer,
+	return confirmSMBLossReview(ctx, credentials, peer, storageReviewReason,
 		"PHANTOWD_RC0_SMB_STORAGE_LOSS_SERVER boot=init approved_source=replaced original_bind=retained leader=settled ingress=quarantined source_restored=review data=preserved https=preserved")
 }

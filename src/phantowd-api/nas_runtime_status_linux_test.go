@@ -68,6 +68,18 @@ func TestNASRuntimeStatusAuthAndRedaction(t *testing.T) {
 		json.Unmarshal(w.Body.Bytes(), &actual) != nil || !reflect.DeepEqual(actual, want) {
 		t.Fatal(w.Code, w.Body.String())
 	}
+	observation.Reasons.SMB = servicestatus.StorageUnverified
+	w = read()
+	want["review_reasons"] = map[string]any{"smb": "storage_unverified"}
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &actual) != nil || !reflect.DeepEqual(actual, want) {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	observation.Reasons.NFS = servicestatus.StorageUnverified
+	w = read()
+	if w.Code != 503 || strings.TrimSpace(w.Body.String()) != `{"error":"service_status_unavailable"}` {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	observation.Reasons = servicestatus.ReviewReasons{}
 	readErr = errors.New("private mount path and credentials omitted")
 	w = read()
 	if w.Code != 503 || strings.TrimSpace(w.Body.String()) != `{"error":"service_status_unavailable"}` {

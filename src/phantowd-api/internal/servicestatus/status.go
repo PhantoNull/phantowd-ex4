@@ -5,6 +5,8 @@
 // original boot supervisor. These states describe its authority and lifecycle.
 package servicestatus
 
+import "errors"
+
 type State byte
 
 const (
@@ -37,12 +39,45 @@ func (s State) label() string {
 
 type Snapshot struct {
 	SMB, NFS, ISCSI State
+	Reasons         ReviewReasons
+}
+
+type Reason byte
+
+const StorageUnverified Reason = 1
+
+var ErrStorageUnverified = errors.New("approved storage could not be verified")
+
+type ReviewReasons struct {
+	SMB, NFS, ISCSI Reason
+}
+
+func ReasonForReview(err error) Reason {
+	if errors.Is(err, ErrStorageUnverified) {
+		return StorageUnverified
+	}
+	return 0
+}
+
+func (r Reason) validFor(s State) bool {
+	return r == 0 || (r == StorageUnverified && s == ReviewRequired)
 }
 
 func (s Snapshot) Valid() bool {
-	return s.SMB.label() != "" && s.NFS.label() != "" && s.ISCSI.label() != ""
+	return s.SMB.label() != "" && s.NFS.label() != "" && s.ISCSI.label() != "" &&
+		s.Reasons.SMB.validFor(s.SMB) && s.Reasons.NFS.validFor(s.NFS) && s.Reasons.ISCSI.validFor(s.ISCSI)
 }
 
 func (s Snapshot) Labels() map[string]string {
 	return map[string]string{"smb": s.SMB.label(), "nfs": s.NFS.label(), "iscsi": s.ISCSI.label()}
+}
+
+func (s Snapshot) ReviewLabels() map[string]string {
+	labels := make(map[string]string)
+	for service, reason := range map[string]Reason{"smb": s.Reasons.SMB, "nfs": s.Reasons.NFS, "iscsi": s.Reasons.ISCSI} {
+		if reason == StorageUnverified {
+			labels[service] = "storage_unverified"
+		}
+	}
+	return labels
 }

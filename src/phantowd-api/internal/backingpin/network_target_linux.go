@@ -203,23 +203,23 @@ func (s *NetworkTarget) watch(ctx context.Context) {
 	}
 }
 
-// RuntimeState reports the retained supervisor state without performing I/O.
+// RuntimeStatus reports the retained supervisor state without performing I/O.
 // A draining but still retained target remains admitted.
-func (s *NetworkTarget) RuntimeState() servicestatus.State {
+func (s *NetworkTarget) RuntimeStatus() (servicestatus.State, servicestatus.Reason) {
 	if s == nil {
-		return servicestatus.Inactive
+		return servicestatus.Inactive, 0
 	}
 	if !s.mu.TryLock() {
-		return servicestatus.Transitioning
+		return servicestatus.Transitioning, 0
 	}
 	defer s.mu.Unlock()
 	switch {
 	case s.review != nil:
-		return servicestatus.ReviewRequired
+		return servicestatus.ReviewRequired, servicestatus.ReasonForReview(s.review)
 	case s.closed:
-		return servicestatus.Stopped
+		return servicestatus.Stopped, 0
 	default:
-		return servicestatus.Admitted
+		return servicestatus.Admitted, 0
 	}
 }
 

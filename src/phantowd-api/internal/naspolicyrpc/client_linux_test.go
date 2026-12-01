@@ -325,7 +325,8 @@ func TestRuntimeStatusWireSocket(t *testing.T) {
 	defer cancel()
 	c := newClient(a)
 	defer c.Close()
-	want := servicestatus.Snapshot{SMB: servicestatus.ReviewRequired, NFS: servicestatus.Admitted, ISCSI: servicestatus.Inactive}
+	want := servicestatus.Snapshot{SMB: servicestatus.ReviewRequired, NFS: servicestatus.Admitted, ISCSI: servicestatus.Inactive,
+		Reasons: servicestatus.ReviewReasons{SMB: servicestatus.StorageUnverified}}
 	done := make(chan error, 1)
 	go func() {
 		done <- serve(ctx, b, nil, channelActions{status: func() servicestatus.Snapshot { return want }})
@@ -338,25 +339,34 @@ func TestRuntimeStatusWireSocket(t *testing.T) {
 }
 
 func TestMalformedRuntimeStatusCannotLeaveStreamUsable(t *testing.T) {
-	a, b := net.Pipe()
-	c := newClient(a)
-	defer c.Close()
-	done := make(chan error, 1)
-	go func() {
-		defer b.Close()
-		if _, err := readFrame(b); err != nil {
-			done <- err
-			return
-		}
-		done <- writeFrame(b, message(0, 0, []byte{1, 2, 255}))
-	}()
-	if got, err := c.RuntimeStatus(context.Background()); !errors.Is(err, naspolicystore.ErrReview) || got.Valid() {
-		t.Fatal(got, err)
-	}
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	if _, err := c.Snapshot(context.Background()); !errors.Is(err, naspolicystore.ErrReview) {
-		t.Fatal(err)
+	for name, payload := range map[string][]byte{
+		"wrong-size":     {1, 2, 1},
+		"unknown-state":  {1, 2, 255, 0, 0, 0},
+		"unknown-reason": {5, 2, 1, 255, 0, 0},
+		"reason-on-live": {3, 2, 1, 1, 0, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, b := net.Pipe()
+			c := newClient(a)
+			defer c.Close()
+			done := make(chan error, 1)
+			go func() {
+				defer b.Close()
+				if _, err := readFrame(b); err != nil {
+					done <- err
+					return
+				}
+				done <- writeFrame(b, message(0, 0, payload))
+			}()
+			if got, err := c.RuntimeStatus(context.Background()); !errors.Is(err, naspolicystore.ErrReview) || got.Valid() {
+				t.Fatal(got, err)
+			}
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			if _, err := c.Snapshot(context.Background()); !errors.Is(err, naspolicystore.ErrReview) {
+				t.Fatal(err)
+			}
+		})
 	}
 }

@@ -348,6 +348,16 @@ async function testServiceRuntimeStatusClearsStaleValues() {
   assert.deepEqual(rows.children.map((row) => row.textContent), [
     "SMB: Review required", "NFSv3: Admitted for this boot", "iSCSI: Inactive",
   ]);
+  response = () => jsonResponse({ ...valid, review_reasons: { smb: "storage_unverified" } });
+  await h.context.loadServiceRuntimeStatus();
+  assert.equal(rows.children[0].textContent, "SMB: Review required (approved storage could not be verified)");
+  for (const review_reasons of [{ nfs: "storage_unverified" }, { smb: "raw private detail" }, null]) {
+    response = () => jsonResponse({ ...valid, review_reasons });
+    await h.context.loadServiceRuntimeStatus();
+    assert.equal(rows.hidden, true);
+    assert.equal(rows.children.length, 0);
+    assert.match(h.elements["runtime-status-message"].textContent, /unavailable/);
+  }
   response = () => jsonResponse({ ...valid, services: { ...valid.services, smb: "raw private detail" } });
   await h.context.loadServiceRuntimeStatus();
   assert.equal(rows.hidden, true);

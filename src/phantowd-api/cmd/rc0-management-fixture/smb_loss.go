@@ -29,11 +29,11 @@ func smbLossServer(ctx context.Context, credentials []byte, peer net.Conn) error
 	if err := unix.PidfdSendSignal(fd, unix.SIGKILL, nil, 0); err != nil {
 		return err
 	}
-	return confirmSMBLossReview(ctx, credentials, peer,
+	return confirmSMBLossReview(ctx, credentials, peer, "",
 		"PHANTOWD_RC0_SMB_LOSS_SERVER boot=init leader=lost ingress=quarantined https=preserved stop=review grant=retained")
 }
 
-func confirmSMBLossReview(ctx context.Context, credentials []byte, peer net.Conn, marker string) error {
+func confirmSMBLossReview(ctx context.Context, credentials []byte, peer net.Conn, reason, marker string) error {
 	if err := waitForSMBQuarantine(ctx); err != nil {
 		return err
 	}
@@ -46,7 +46,7 @@ func confirmSMBLossReview(ctx context.Context, credentials []byte, peer net.Conn
 	if err := readFixtureStopReply(ctx, 'S', 'R'); err != nil {
 		return err
 	}
-	if _, err := observeServiceStatus(ctx, credentials, "smb", "review_required"); err != nil {
+	if _, err := observeServiceStatusWithReason(ctx, credentials, "smb", "review_required", reason); err != nil {
 		return fmt.Errorf("HTTPS after Samba loss: %w", err)
 	}
 	if err := errors.Join(checkBootStorage(true), checkPersistentServiceLocks(true)); err != nil {

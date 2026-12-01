@@ -21,6 +21,7 @@ import (
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/nftguard"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/processowner"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/runtimebundle"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/servicestatus"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/smbprovision"
 	"golang.org/x/sys/unix"
 )
@@ -270,7 +271,7 @@ func (s *registeredSamba) check(ctx context.Context) error {
 func (s *registeredSamba) checkStorage(ctx context.Context) error {
 	volumes, err := s.storage.Volumes(ctx)
 	if err != nil || volumes != s.volumes {
-		return errors.Join(errRC0Review, err)
+		return errors.Join(errRC0Review, servicestatus.ErrStorageUnverified, err)
 	}
 	return nil
 }
@@ -328,7 +329,9 @@ func (s *registeredSamba) watch(ctx context.Context, exited <-chan struct{}) {
 			sample, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			failure = s.checkStorage(sample)
 			if failure == nil {
-				failure = s.shares.VerifySourceSet(s.volumes)
+				if err := s.shares.VerifySourceSet(s.volumes); err != nil {
+					failure = errors.Join(servicestatus.ErrStorageUnverified, err)
+				}
 			}
 			cancel()
 		}

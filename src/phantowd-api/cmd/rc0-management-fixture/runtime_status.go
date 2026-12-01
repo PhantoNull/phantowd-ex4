@@ -19,19 +19,31 @@ import (
 )
 
 const fixtureRuntimeStatusTimeout = 6 * time.Second
+const storageReviewReason = "storage_unverified"
 
 func observeServiceStatus(ctx context.Context, credentials []byte, service, state string) (string, error) {
+	return observeServiceStatusWithReason(ctx, credentials, service, state, "")
+}
+
+func observeServiceStatusWithReason(ctx context.Context, credentials []byte, service, state, reason string) (string, error) {
 	want := map[string]string{"smb": "inactive", "nfs": "inactive", "iscsi": "inactive"}
 	if service != "" {
 		want[service] = state
 	}
+	var reasons map[string]string
+	if reason != "" {
+		reasons = map[string]string{service: reason}
+	}
 	return observeHTTPSWithProbe(ctx, credentials, func(client *http.Client) error {
 		budget, cancel := context.WithTimeout(ctx, fixtureRuntimeStatusTimeout)
 		defer cancel()
-		if err := awaitFixtureRuntimeStatus(budget, client, want); err != nil {
+		if err := awaitFixtureRuntimeStatus(budget, client, want, reasons); err != nil {
 			return err
 		}
 		fmt.Printf("PHANTOWD_RC0_RUNTIME_STATUS smb=%s nfs=%s iscsi=%s\n", want["smb"], want["nfs"], want["iscsi"])
+		if reason != "" {
+			fmt.Printf("PHANTOWD_RC0_STORAGE_REVIEW service=%s reason=%s\n", service, reason)
+		}
 		if service == "" {
 			if err := readFixtureClockObservation(budget, client); err != nil {
 				return err
@@ -44,7 +56,7 @@ func observeServiceStatus(ctx context.Context, credentials []byte, service, stat
 
 // A registered owner reports transitioning when a storage check holds its
 // lock. Wait for one complete matching snapshot while the clients stay live.
-func awaitFixtureRuntimeStatus(ctx context.Context, client *http.Client, want map[string]string) error {
+func awaitFixtureRuntimeStatus(ctx context.Context, client *http.Client, want, reasons map[string]string) error {
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	waiting := false
@@ -53,11 +65,14 @@ func awaitFixtureRuntimeStatus(ctx context.Context, client *http.Client, want ma
 		if err != nil {
 			return err
 		}
-		if maps.Equal(got, want) {
+		if maps.Equal(got.Services, want) {
+			if !maps.Equal(got.ReviewReasons, reasons) {
+				return errors.New("supervisor runtime review reasons differ")
+			}
 			return nil
 		}
-		observed := fmt.Sprintf("smb=%q nfs=%q iscsi=%q", got["smb"], got["nfs"], got["iscsi"])
-		if !fixtureRuntimeStatusCanSettle(got, want) {
+		observed := fmt.Sprintf("smb=%q nfs=%q iscsi=%q", got.Services["smb"], got.Services["nfs"], got.Services["iscsi"])
+		if !fixtureRuntimeStatusCanSettle(got.Services, want) {
 			return fmt.Errorf("supervisor runtime status differs: %s", observed)
 		}
 		if !waiting {
@@ -163,25 +178,28 @@ func readFixtureNetworkObservation(ctx context.Context, client *http.Client) err
 	return nil
 }
 
-func readFixtureRuntimeStatus(ctx context.Context, client *http.Client) (map[string]string, error) {
+type fixtureRuntimeStatus struct {
+	SchemaVersion int               `json:"schema_version"`
+	Scope         string            `json:"scope"`
+	Services      map[string]string `json:"services"`
+	ReviewReasons map[string]string `json:"review_reasons"`
+}
+
+func readFixtureRuntimeStatus(ctx context.Context, client *http.Client) (fixtureRuntimeStatus, error) {
+	var result fixtureRuntimeStatus
 	request, err := http.NewRequestWithContext(ctx, "GET", origin+"/api/v1/nas-services/runtime-status", nil)
 	if err != nil {
-		return nil, err
+		return result, err
 	}
 	reply, err := client.Do(request)
 	if err != nil {
-		return nil, err
+		return result, err
 	}
 	defer reply.Body.Close()
-	var result struct {
-		SchemaVersion int               `json:"schema_version"`
-		Scope         string            `json:"scope"`
-		Services      map[string]string `json:"services"`
-	}
 	decode := json.NewDecoder(io.LimitReader(reply.Body, 1024))
 	decode.DisallowUnknownFields()
 	if reply.StatusCode != 200 || decode.Decode(&result) != nil || result.SchemaVersion != 1 || result.Scope != "supervisor-lifecycle" {
-		return nil, fmt.Errorf("runtime status unavailable: HTTP %d", reply.StatusCode)
+		return result, fmt.Errorf("runtime status unavailable: HTTP %d", reply.StatusCode)
 	}
-	return result.Services, nil
+	return result, nil
 }

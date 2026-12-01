@@ -33,46 +33,50 @@ func rc0InitialServiceStatus(approval *rc0StorageApproval) servicestatus.Snapsho
 }
 
 func (o *rc0ServiceOwners) status() servicestatus.Snapshot {
+	smb, smbReason := o.smb.runtimeState()
+	nfs, nfsReason := o.nfs.runtimeState()
+	iscsi, iscsiReason := o.iscsi.RuntimeStatus()
 	return servicestatus.Snapshot{
-		SMB: o.smb.runtimeState(), NFS: o.nfs.runtimeState(), ISCSI: o.iscsi.RuntimeState(),
+		SMB: smb, NFS: nfs, ISCSI: iscsi,
+		Reasons: servicestatus.ReviewReasons{SMB: smbReason, NFS: nfsReason, ISCSI: iscsiReason},
 	}
 }
 
-func (s *registeredSamba) runtimeState() servicestatus.State {
+func (s *registeredSamba) runtimeState() (servicestatus.State, servicestatus.Reason) {
 	if s == nil {
-		return servicestatus.Inactive
+		return servicestatus.Inactive, 0
 	}
 	if !s.mu.TryLock() {
-		return servicestatus.Transitioning
+		return servicestatus.Transitioning, 0
 	}
 	defer s.mu.Unlock()
 	switch {
 	case s.review != nil:
-		return servicestatus.ReviewRequired
+		return servicestatus.ReviewRequired, servicestatus.ReasonForReview(s.review)
 	case s.stopped || s.closed:
-		return servicestatus.Stopped
+		return servicestatus.Stopped, 0
 	case s.started:
-		return servicestatus.Admitted
+		return servicestatus.Admitted, 0
 	default:
-		return servicestatus.Starting
+		return servicestatus.Starting, 0
 	}
 }
 
-func (s *registeredNFS) runtimeState() servicestatus.State {
+func (s *registeredNFS) runtimeState() (servicestatus.State, servicestatus.Reason) {
 	if s == nil {
-		return servicestatus.Inactive
+		return servicestatus.Inactive, 0
 	}
 	if !s.mu.TryLock() {
-		return servicestatus.Transitioning
+		return servicestatus.Transitioning, 0
 	}
 	defer s.mu.Unlock()
 	switch {
 	case s.review != nil:
-		return servicestatus.ReviewRequired
+		return servicestatus.ReviewRequired, servicestatus.ReasonForReview(s.review)
 	case s.closed:
-		return servicestatus.Stopped
+		return servicestatus.Stopped, 0
 	default:
 		// Only the successfully started owner is published.
-		return servicestatus.Admitted
+		return servicestatus.Admitted, 0
 	}
 }

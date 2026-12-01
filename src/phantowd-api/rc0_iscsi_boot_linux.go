@@ -13,6 +13,7 @@ import (
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/iscsipolicy"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicystore"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/nftguard"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/servicestatus"
 )
 
 type rc0ISCSIApproval struct {
@@ -51,7 +52,7 @@ func startRC0ISCSI(ctx context.Context, approval *rc0ISCSIApproval, policy *nasp
 		Verify: func(ctx context.Context) error {
 			current, err := storage.Volumes(ctx)
 			if err != nil || current != volumes {
-				return errors.Join(errRC0Review, err)
+				return errors.Join(errRC0Review, servicestatus.ErrStorageUnverified, err)
 			}
 			return chap.check(ctx, state)
 		},

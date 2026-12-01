@@ -43,14 +43,19 @@ async function loadServiceRuntimeStatus() {
     const { value } = await fetchDocument("/api/v1/nas-services/runtime-status", { signal: controller.signal });
     if (!current()) return;
     const services = value?.services;
-    if (value?.schema_version !== 1 || value.scope !== "supervisor-lifecycle" || Object.keys(value).length !== 3 ||
+    const hasReasons = Object.hasOwn(value ?? {}, "review_reasons");
+    const reasons = hasReasons ? value.review_reasons : {};
+    if (value?.schema_version !== 1 || value.scope !== "supervisor-lifecycle" || Object.keys(value).length !== (hasReasons ? 4 : 3) ||
         !services || Array.isArray(services) || Object.keys(services).length !== runtimeStatusServices.length ||
-        runtimeStatusServices.some(([id]) => !runtimeStatusLabels.has(services[id]))) {
+        runtimeStatusServices.some(([id]) => !runtimeStatusLabels.has(services[id])) ||
+        !reasons || typeof reasons !== "object" || Array.isArray(reasons) ||
+        Object.entries(reasons).some(([id, reason]) => services[id] !== "review_required" || reason !== "storage_unverified")) {
       throw new Error("invalid runtime status");
     }
     const rows = runtimeStatusServices.map(([id, label]) => {
       const row = document.createElement("li");
-      row.textContent = `${label}: ${runtimeStatusLabels.get(services[id])}`;
+      const reason = reasons[id] === "storage_unverified" ? " (approved storage could not be verified)" : "";
+      row.textContent = `${label}: ${runtimeStatusLabels.get(services[id])}${reason}`;
       return row;
     });
     byId("runtime-status-services").replaceChildren(...rows);

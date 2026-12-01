@@ -74,11 +74,14 @@ func (c *Client) Commit(ctx context.Context, expected uint64, next naspolicy.Con
 func (c *Client) RuntimeStatus(ctx context.Context) (servicestatus.Snapshot, error) {
 	var result servicestatus.Snapshot
 	err := c.call(ctx, runtimeStatus, 0, nil, func(revision uint64, payload []byte) bool {
-		if revision != 0 || len(payload) != 3 {
+		if revision != 0 || len(payload) != 6 {
 			return false
 		}
-		got := servicestatus.Snapshot{SMB: servicestatus.State(payload[0]),
-			NFS: servicestatus.State(payload[1]), ISCSI: servicestatus.State(payload[2])}
+		got := servicestatus.Snapshot{
+			SMB: servicestatus.State(payload[0]), NFS: servicestatus.State(payload[1]), ISCSI: servicestatus.State(payload[2]),
+			Reasons: servicestatus.ReviewReasons{SMB: servicestatus.Reason(payload[3]),
+				NFS: servicestatus.Reason(payload[4]), ISCSI: servicestatus.Reason(payload[5])},
+		}
 		if !got.Valid() {
 			return false
 		}

@@ -78,11 +78,15 @@ SMB, NFSv3 and iSCSI. The same read is available at
 1, scope `supervisor-lifecycle`, and the three service states under `services`.
 The fixed states are `inactive`, `starting`, `admitted`, `transitioning`,
 `review_required` and `stopped`.
+When the supervisor enters review because an approved storage source could
+no longer be verified, the optional `review_reasons` object records
+`storage_unverified` for that service. The dashboard displays that reason
+alongside the service state.
 
 Admitted means the boot supervisor still holds that service claim. Direct
 client reachability can change during a drain. The check uses the original
-root peer over the retained local channel, exposes only the enumerated state,
-and performs no storage or network probes. A provider failure returns an
+root peer over the retained local channel, exposes only enumerated states and
+reasons, and performs no storage or network probes. A provider failure returns an
 unavailable result. The dashboard clears previous values on a fresh check
 and on session teardown.
 
