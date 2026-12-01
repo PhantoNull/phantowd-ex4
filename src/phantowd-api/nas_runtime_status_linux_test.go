@@ -13,15 +13,17 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicyrpc"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/servicestatus"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/updatetrial"
 )
 
 type runtimeStatusTestAuthority struct {
 	nasStateAuthority
-	read func() (servicestatus.Snapshot, error)
+	read func() (naspolicyrpc.RuntimeObservation, error)
 }
 
-func (s runtimeStatusTestAuthority) RuntimeStatus(context.Context) (servicestatus.Snapshot, error) {
+func (s runtimeStatusTestAuthority) RuntimeStatus(context.Context) (naspolicyrpc.RuntimeObservation, error) {
 	return s.read()
 }
 
@@ -29,10 +31,11 @@ func TestNASRuntimeStatusAuthAndRedaction(t *testing.T) {
 	auth, cookie := newTestAuth(t)
 	calls := 0
 	observation := servicestatus.Snapshot{SMB: servicestatus.ReviewRequired, NFS: servicestatus.Admitted, ISCSI: servicestatus.Inactive}
+	trial := updatetrial.StatusPublicationInterrupted
 	var readErr error
-	state := runtimeStatusTestAuthority{read: func() (servicestatus.Snapshot, error) {
+	state := runtimeStatusTestAuthority{read: func() (naspolicyrpc.RuntimeObservation, error) {
 		calls++
-		return observation, readErr
+		return naspolicyrpc.RuntimeObservation{Services: observation, UpdateTrial: trial}, readErr
 	}}
 	h := newHandlerWithNASPolicy(nil, nil, nil, nil, auth, nil, nil, nil, newNASStateHandler(auth, state))
 	for _, tc := range []struct {
@@ -63,14 +66,17 @@ func TestNASRuntimeStatusAuthAndRedaction(t *testing.T) {
 	w := read()
 	var actual map[string]any
 	want := map[string]any{"schema_version": float64(1), "scope": "supervisor-lifecycle",
-		"services": map[string]any{"smb": "review_required", "nfs": "admitted", "iscsi": "inactive"}}
+		"services":     map[string]any{"smb": "review_required", "nfs": "admitted", "iscsi": "inactive"},
+		"update_trial": "publication_interrupted"}
 	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" ||
 		json.Unmarshal(w.Body.Bytes(), &actual) != nil || !reflect.DeepEqual(actual, want) {
 		t.Fatal(w.Code, w.Body.String())
 	}
+	trial = updatetrial.StatusUnavailable
 	observation.Reasons.SMB = servicestatus.StorageUnverified
 	w = read()
 	want["review_reasons"] = map[string]any{"smb": "storage_unverified"}
+	want["update_trial"] = "unavailable"
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &actual) != nil || !reflect.DeepEqual(actual, want) {
 		t.Fatal(w.Code, w.Body.String())
 	}

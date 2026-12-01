@@ -25,6 +25,7 @@ import (
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicystore"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/networkpolicy"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/servicestatus"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/updatetrial"
 	"golang.org/x/sys/unix"
 )
 
@@ -34,8 +35,9 @@ const maxFrame = 10 + naspolicy.MaxInputBytes
 
 // Private wire v1: uint32 BE frame length, version byte, action/status byte,
 // uint64 BE revision, then optional strictly decoded complete policy JSON.
-// Actions 1 and 2 read and commit policy. Action 3 reports a fixed three-byte
-// SMB/NFS/iSCSI snapshot with revision zero. Action 4 carries an IPv4
+// Actions 1 and 2 read and commit policy. Action 3 reports six service status
+// and reason bytes, optionally followed by one update-trial status byte, with
+// revision zero. Action 4 carries an IPv4
 // connection destination and a SHA-256 policy digest with revision zero.
 const (
 	policySnapshot byte = 1
@@ -64,9 +66,15 @@ type NetworkTrials struct {
 	Start   func(context.Context, netip.Addr, [32]byte) (networkpolicy.IPv4TrialOffer, error)
 }
 
+type RuntimeObservation struct {
+	Services    servicestatus.Snapshot
+	UpdateTrial updatetrial.RuntimeStatus
+}
+
 type channelActions struct {
-	status func() servicestatus.Snapshot
-	trials NetworkTrials
+	status      func() servicestatus.Snapshot
+	trials      NetworkTrials
+	updateTrial func(context.Context) updatetrial.RuntimeStatus
 }
 
 var statuses = [...]error{nil, naspolicystore.ErrBusy, naspolicystore.ErrConflict,
@@ -97,10 +105,15 @@ func NewServerWithNetworkConfirmation(owner *naspolicystore.Owner, apiUID uint32
 
 func NewServerWithNetworkTrials(owner *naspolicystore.Owner, apiUID uint32,
 	status func() servicestatus.Snapshot, trials NetworkTrials) (*Server, error) {
+	return NewServerWithObservations(owner, apiUID, status, trials, nil)
+}
+
+func NewServerWithObservations(owner *naspolicystore.Owner, apiUID uint32,
+	status func() servicestatus.Snapshot, trials NetworkTrials, updateTrial func(context.Context) updatetrial.RuntimeStatus) (*Server, error) {
 	if owner == nil || os.Getuid() != 0 || os.Geteuid() != 0 || apiUID == 0 || apiUID > 65534 {
 		return nil, naspolicystore.ErrInvalid
 	}
-	s := &Server{owner: owner, uid: apiUID, actions: channelActions{status: status, trials: trials}}
+	s := &Server{owner: owner, uid: apiUID, actions: channelActions{status: status, trials: trials, updateTrial: updateTrial}}
 	s.self = s
 	return s, nil
 }
@@ -184,10 +197,18 @@ func dispatch(ctx context.Context, owner *naspolicystore.Owner, actions channelA
 			if actions.status != nil && ctx.Err() == nil {
 				observed := actions.status()
 				if observed.Valid() {
-					return message(0, 0, []byte{
+					payload := []byte{
 						byte(observed.SMB), byte(observed.NFS), byte(observed.ISCSI),
 						byte(observed.Reasons.SMB), byte(observed.Reasons.NFS), byte(observed.Reasons.ISCSI),
-					})
+					}
+					if actions.updateTrial != nil {
+						status := actions.updateTrial(ctx)
+						if status.Label() == "" {
+							status = updatetrial.StatusUnavailable
+						}
+						payload = append(payload, byte(status))
+					}
+					return message(0, 0, payload)
 				}
 			}
 		} else if request[1] == networkConfirm && expected == 0 && len(request) == 10+4+32 {

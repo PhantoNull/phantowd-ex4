@@ -4095,6 +4095,10 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   The read-only owner diagnostic can compare the current kernel boot with
   the retained ID before any trial transition and check the retained image
   binding against an independently verified candidate and fallback pair.
+  The authenticated dashboard's supervisor status also projects the
+  read-only trial result from the optional trusted state role. It reports
+  interrupted publication, required review, or a retained confirmation for
+  the current boot without returning image identifiers or journal contents.
   The QEMU fixture can also
   switch between distinct verified RC0 archives while retaining the same
   ext4 journal. Each guest checks its witness for the original kernel, DTB

@@ -342,19 +342,21 @@ run_cooling_hold() {
     run_boot cooling-hold "$cooling_disk" "$volume"
     marker='PHANTOWD_RC0_COOLING_HOLD smb=held nfs=held iscsi=held storage=unbound https=authenticated policy=unchanged'
     listeners='PHANTOWD_RC0_COOLING_LISTENERS before=none tcp4=https-loopback-only tcp6=none udp4=none udp6=none after=none'
-    if ! awk -v marker="$marker" -v listeners="$listeners" '
+    update_trial='PHANTOWD_RC0_UPDATE_TRIAL_STATUS absent=unavailable empty=no_trial retained_intent=review_required https=authenticated'
+    if ! awk -v marker="$marker" -v listeners="$listeners" -v update_trial="$update_trial" '
         { sub(/\r$/, "") }
         $0 == marker { held++ }
         $0 == listeners { counted++ }
+        $0 == update_trial { reviewed++ }
         $0 == "PHANTOWD_RC0_STATE_UNMOUNTED phase=cooling-hold" { unmounted++ }
         /reboot: Restarting system/ { rebooted++ }
         /PHANTOWD_RC0_SUPERVISOR_FAILED|Kernel panic/ { failed++ }
-        END { exit !(held == 1 && counted == 1 && unmounted == 1 && rebooted == 1 && !failed) }
+        END { exit !(held == 1 && counted == 1 && reviewed == 1 && unmounted == 1 && rebooted == 1 && !failed) }
     ' "$log"; then
         tail -n 30 "$log" >&2
         exit 1
     fi
-    printf '%s\n' "$marker" "$listeners"
+    printf '%s\n' "$marker" "$listeners" "$update_trial"
 }
 
 run_restore() {

@@ -76,6 +76,13 @@ The authenticated dashboard can check the boot supervisor's retained state for
 SMB, NFSv3 and iSCSI. The same read is available at
 `GET /api/v1/nas-services/runtime-status`. The result contains schema version
 1, scope `supervisor-lifecycle`, and the three service states under `services`.
+The supervised RC0 response also reports an enumerated `update_trial` status.
+The supervisor checks the retained `update-trial` directory, when available
+under its trusted state root, using the read-only journal observer. A confirmed
+candidate or fallback requires the same running kernel boot. A retained
+publication intent reports `publication_interrupted`. A missing journal or
+an unavailable observation reports `unavailable`. The dashboard displays these labels without
+paths, image or boot identifiers, or a recovery action.
 The fixed states are `inactive`, `starting`, `admitted`, `transitioning`,
 `review_required` and `stopped`.
 When the supervisor enters review because an approved storage source could

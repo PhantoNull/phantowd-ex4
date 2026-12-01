@@ -36,6 +36,34 @@ type ReviewOptions struct {
 	ExpectedFallbackSHA256  string
 }
 
+// RuntimeStatus projects internal diagnostic details onto the management view.
+func (r ReviewReport) RuntimeStatus() RuntimeStatus {
+	if r.State == "publication-intent" {
+		return StatusPublicationInterrupted
+	}
+	if r.ReviewRequired {
+		return StatusReviewRequired
+	}
+	switch r.State {
+	case "empty-directory":
+		return StatusNoTrial
+	case "current-record":
+		switch r.Phase {
+		case BootPending, BootObserved:
+			return StatusAwaitingConfirmation
+		case HealthConfirmed:
+			if r.RunningBoot == "same-boot" {
+				return StatusCandidateConfirmed
+			}
+		case FallbackConfirmed:
+			if r.RunningBoot == "same-boot" {
+				return StatusFallbackConfirmed
+			}
+		}
+	}
+	return StatusUnavailable
+}
+
 // InspectReview borrows a dedicated journal directory for a bounded read-only
 // diagnostic. Stage and intent files are identified by metadata only.
 func InspectReview(ctx context.Context, directory *os.File) (ReviewReport, error) {

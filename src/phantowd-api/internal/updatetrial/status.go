@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
+
+package updatetrial
+
+// RuntimeStatus is the bounded management view of the local trial journal.
+type RuntimeStatus byte
+
+const (
+	StatusUnavailable RuntimeStatus = iota + 1
+	StatusNoTrial
+	StatusAwaitingConfirmation
+	StatusCandidateConfirmed
+	StatusFallbackConfirmed
+	StatusReviewRequired
+	StatusPublicationInterrupted
+)
+
+func (s RuntimeStatus) Label() string {
+	switch s {
+	case StatusUnavailable:
+		return "unavailable"
+	case StatusNoTrial:
+		return "no_trial"
+	case StatusAwaitingConfirmation:
+		return "awaiting_confirmation"
+	case StatusCandidateConfirmed:
+		return "candidate_confirmed"
+	case StatusFallbackConfirmed:
+		return "fallback_confirmed"
+	case StatusReviewRequired:
+		return "review_required"
+	case StatusPublicationInterrupted:
+		return "publication_interrupted"
+	default:
+		return ""
+	}
+}

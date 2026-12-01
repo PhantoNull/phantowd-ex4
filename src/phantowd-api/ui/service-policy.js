@@ -24,6 +24,13 @@ const runtimeReviewLabels = new Map([
   ["storage_unverified", "approved storage could not be verified"],
   ["cooling_unverified", "board cooling could not be verified"],
 ]);
+const updateTrialLabels = new Map([
+  ["unavailable", "Status unavailable"], ["no_trial", "No trial recorded"],
+  ["awaiting_confirmation", "Awaiting confirmation"],
+  ["candidate_confirmed", "Current boot matches the candidate confirmation"],
+  ["fallback_confirmed", "Current boot matches the fallback confirmation"],
+  ["review_required", "Review required"], ["publication_interrupted", "Review required (interrupted record publication)"],
+]);
 
 function clearServiceRuntimeStatus() {
   runtimeStatusState.controller?.abort();
@@ -48,12 +55,14 @@ async function loadServiceRuntimeStatus() {
     if (!current()) return;
     const services = value?.services;
     const hasReasons = Object.hasOwn(value ?? {}, "review_reasons");
+    const hasTrial = Object.hasOwn(value ?? {}, "update_trial");
     const reasons = hasReasons ? value.review_reasons : {};
-    if (value?.schema_version !== 1 || value.scope !== "supervisor-lifecycle" || Object.keys(value).length !== (hasReasons ? 4 : 3) ||
+    if (value?.schema_version !== 1 || value.scope !== "supervisor-lifecycle" || Object.keys(value).length !== 3 + Number(hasReasons) + Number(hasTrial) ||
         !services || Array.isArray(services) || Object.keys(services).length !== runtimeStatusServices.length ||
         runtimeStatusServices.some(([id]) => !runtimeStatusLabels.has(services[id])) ||
         !reasons || typeof reasons !== "object" || Array.isArray(reasons) ||
-        Object.entries(reasons).some(([id, reason]) => services[id] !== "review_required" || !runtimeReviewLabels.has(reason))) {
+        Object.entries(reasons).some(([id, reason]) => services[id] !== "review_required" || !runtimeReviewLabels.has(reason)) ||
+        (hasTrial && !updateTrialLabels.has(value.update_trial))) {
       throw new Error("invalid runtime status");
     }
     const rows = runtimeStatusServices.map(([id, label]) => {
@@ -62,6 +71,11 @@ async function loadServiceRuntimeStatus() {
       row.textContent = `${label}: ${runtimeStatusLabels.get(services[id])}${reason ? ` (${reason})` : ""}`;
       return row;
     });
+    if (hasTrial) {
+      const row = document.createElement("li");
+      row.textContent = `Firmware update: ${updateTrialLabels.get(value.update_trial)}`;
+      rows.push(row);
+    }
     byId("runtime-status-services").replaceChildren(...rows);
     byId("runtime-status-services").hidden = false;
     setText("runtime-status-message", "Supervisor status checked.");

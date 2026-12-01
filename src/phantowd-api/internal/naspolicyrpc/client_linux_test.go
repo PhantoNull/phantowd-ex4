@@ -22,6 +22,7 @@ import (
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicystore"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/networkpolicy"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/servicestatus"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/updatetrial"
 )
 
 func TestRootServerIPv4ConfirmationPeer(t *testing.T) {
@@ -219,7 +220,7 @@ func TestIPv4ConfirmationOverRetainedUnixChannel(t *testing.T) {
 	if reply := exchange(t, a, networkConfirm, 1, payload); reply[1] != 3 {
 		t.Fatalf("invalid confirmation revision accepted: %v", reply)
 	}
-	if got, err := client.RuntimeStatus(ctx); err != nil || got != status {
+	if got, err := client.RuntimeStatus(ctx); err != nil || got != (RuntimeObservation{Services: status}) {
 		t.Fatal("network refusal impaired the original status channel", got, err)
 	}
 	cancel()
@@ -329,9 +330,12 @@ func TestRuntimeStatusWireSocket(t *testing.T) {
 		Reasons: servicestatus.ReviewReasons{SMB: servicestatus.StorageUnverified}}
 	done := make(chan error, 1)
 	go func() {
-		done <- serve(ctx, b, nil, channelActions{status: func() servicestatus.Snapshot { return want }})
+		done <- serve(ctx, b, nil, channelActions{
+			status:      func() servicestatus.Snapshot { return want },
+			updateTrial: func(context.Context) updatetrial.RuntimeStatus { return updatetrial.StatusPublicationInterrupted },
+		})
 	}()
-	if got, err := c.RuntimeStatus(ctx); err != nil || got != want {
+	if got, err := c.RuntimeStatus(ctx); err != nil || got != (RuntimeObservation{Services: want, UpdateTrial: updatetrial.StatusPublicationInterrupted}) {
 		t.Fatal(got, err)
 	}
 	cancel()
@@ -340,10 +344,12 @@ func TestRuntimeStatusWireSocket(t *testing.T) {
 
 func TestMalformedRuntimeStatusCannotLeaveStreamUsable(t *testing.T) {
 	for name, payload := range map[string][]byte{
-		"wrong-size":     {1, 2, 1},
-		"unknown-state":  {1, 2, 255, 0, 0, 0},
-		"unknown-reason": {5, 2, 1, 255, 0, 0},
-		"reason-on-live": {3, 2, 1, 1, 0, 0},
+		"wrong-size":          {1, 2, 1},
+		"unknown-state":       {1, 2, 255, 0, 0, 0},
+		"unknown-reason":      {5, 2, 1, 255, 0, 0},
+		"reason-on-live":      {3, 2, 1, 1, 0, 0},
+		"unknown-trial-state": {1, 2, 1, 0, 0, 0, 255},
+		"zero-trial-state":    {1, 2, 1, 0, 0, 0, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			a, b := net.Pipe()
@@ -358,7 +364,7 @@ func TestMalformedRuntimeStatusCannotLeaveStreamUsable(t *testing.T) {
 				}
 				done <- writeFrame(b, message(0, 0, payload))
 			}()
-			if got, err := c.RuntimeStatus(context.Background()); !errors.Is(err, naspolicystore.ErrReview) || got.Valid() {
+			if got, err := c.RuntimeStatus(context.Background()); !errors.Is(err, naspolicystore.ErrReview) || got != (RuntimeObservation{}) {
 				t.Fatal(got, err)
 			}
 			if err := <-done; err != nil {

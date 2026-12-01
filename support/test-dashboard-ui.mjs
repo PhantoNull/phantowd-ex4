@@ -354,6 +354,13 @@ async function testServiceRuntimeStatusClearsStaleValues() {
   response = () => jsonResponse({ ...valid, review_reasons: { smb: "cooling_unverified" } });
   await h.context.loadServiceRuntimeStatus();
   assert.equal(rows.children[0].textContent, "SMB: Review required (board cooling could not be verified)");
+  response = () => jsonResponse({ ...valid, update_trial: "publication_interrupted" });
+  await h.context.loadServiceRuntimeStatus();
+  assert.equal(rows.children[3].textContent, "Firmware update: Review required (interrupted record publication)");
+  response = () => jsonResponse({ ...valid, update_trial: { status: "publication_interrupted", boot_id: "private" } });
+  await h.context.loadServiceRuntimeStatus();
+  assert.equal(rows.hidden, true);
+  assert.equal(rows.children.length, 0);
   for (const review_reasons of [{ nfs: "storage_unverified" }, { nfs: "cooling_unverified" }, { smb: "raw private detail" }, null]) {
     response = () => jsonResponse({ ...valid, review_reasons });
     await h.context.loadServiceRuntimeStatus();

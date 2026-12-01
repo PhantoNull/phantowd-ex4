@@ -25,6 +25,7 @@ import (
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/runtimebundle"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/servicestatus"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/smbexec"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/updatetrial"
 	"golang.org/x/sys/unix"
 )
 
@@ -178,7 +179,10 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 	if networkErr != nil {
 		log.Print("RC0 IPv4 trial recovery requires review. Management listener startup continues.")
 	}
-	server, err := naspolicyrpc.NewServerWithNetworkTrials(owner, uid, serviceView, trials)
+	server, err := naspolicyrpc.NewServerWithObservations(owner, uid, serviceView, trials,
+		func(ctx context.Context) updatetrial.RuntimeStatus {
+			return observeRC0UpdateTrialStatus(ctx, stateRoot)
+		})
 	if err != nil {
 		return err
 	}

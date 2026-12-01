@@ -48,7 +48,10 @@ func proveCoolingHold(ctx context.Context, credentials []byte) (result error) {
 	_, statusErr := observeHTTPSWithProbe(ctx, credentials, func(client *http.Client) error {
 		budget, cancel := context.WithTimeout(ctx, fixtureRuntimeStatusTimeout)
 		defer cancel()
-		return awaitFixtureRuntimeStatus(budget, client, want, reasons)
+		if err := awaitFixtureRuntimeStatus(budget, client, want, reasons); err != nil {
+			return err
+		}
+		return proveUpdateTrialObservation(budget, client)
 	})
 	if err := errors.Join(statusErr, checkBootStorage(false), checkCoolingListeners(true),
 		runInitHook(ctx, "stop"), runtimeAbsent(), checkCoolingListeners(false), withdrawInitGrant(ctx)); err != nil {
@@ -59,5 +62,47 @@ func proveCoolingHold(ctx context.Context, credentials []byte) (result error) {
 	}
 	fmt.Println("PHANTOWD_RC0_COOLING_HOLD smb=held nfs=held iscsi=held storage=unbound https=authenticated policy=unchanged")
 	fmt.Println("PHANTOWD_RC0_COOLING_LISTENERS before=none tcp4=https-loopback-only tcp6=none udp4=none udp6=none after=none")
+	return nil
+}
+
+func proveUpdateTrialObservation(ctx context.Context, client *http.Client) (result error) {
+	check := func(want string) error {
+		got, err := readFixtureRuntimeStatus(ctx, client)
+		if err != nil {
+			return err
+		}
+		if got.UpdateTrial != want {
+			return fmt.Errorf("update trial observation did not report %s", want)
+		}
+		return nil
+	}
+	if err := check("unavailable"); err != nil {
+		return err
+	}
+	const role = root + "/update-trial"
+	if err := os.Mkdir(role, 0700); err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, os.Remove(role)) }()
+	if err := check("no_trial"); err != nil {
+		return err
+	}
+	const intent = role + "/trial.intent"
+	if err := os.WriteFile(intent, nil, 0600); err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, os.Remove(intent)) }()
+	before, err := os.Lstat(intent)
+	if err != nil {
+		return err
+	}
+	if err := check("publication_interrupted"); err != nil {
+		return err
+	}
+	after, err := os.Lstat(intent)
+	if err != nil || !os.SameFile(before, after) || before.Mode() != after.Mode() || after.Size() != 0 || !before.ModTime().Equal(after.ModTime()) {
+		return errors.New("supervisor update trial observation changed its intent marker")
+	}
+	fmt.Println("PHANTOWD_RC0_UPDATE_TRIAL_STATUS absent=unavailable empty=no_trial retained_intent=review_required https=authenticated")
 	return nil
 }

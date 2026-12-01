@@ -14,8 +14,8 @@ import (
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/fileservice"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicy"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicyrpc"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicystore"
-	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/servicestatus"
 )
 
 type nasStateResponse struct {
@@ -37,7 +37,7 @@ type nasStateAuthority interface {
 }
 
 type nasRuntimeStatusAuthority interface {
-	RuntimeStatus(context.Context) (servicestatus.Snapshot, error)
+	RuntimeStatus(context.Context) (naspolicyrpc.RuntimeObservation, error)
 }
 
 func newNASStateHandler(auth *authController, state nasStateAuthority) http.HandlerFunc {
@@ -207,7 +207,7 @@ func serveNASRuntimeStatus(w http.ResponseWriter, r *http.Request, auth *authCon
 		return
 	}
 	observed, err := status.RuntimeStatus(r.Context())
-	if err != nil || !observed.Valid() {
+	if err != nil || !observed.Services.Valid() {
 		writeJSON(w, http.StatusServiceUnavailable, unavailable)
 		return
 	}
@@ -216,10 +216,13 @@ func serveNASRuntimeStatus(w http.ResponseWriter, r *http.Request, auth *authCon
 		return
 	}
 	reply := map[string]any{
-		"schema_version": 1, "scope": "supervisor-lifecycle", "services": observed.Labels(),
+		"schema_version": 1, "scope": "supervisor-lifecycle", "services": observed.Services.Labels(),
 	}
-	if reasons := observed.ReviewLabels(); len(reasons) != 0 {
+	if reasons := observed.Services.ReviewLabels(); len(reasons) != 0 {
 		reply["review_reasons"] = reasons
+	}
+	if label := observed.UpdateTrial.Label(); label != "" {
+		reply["update_trial"] = label
 	}
 	writeJSON(w, http.StatusOK, reply)
 }

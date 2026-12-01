@@ -216,6 +216,7 @@ type fixtureRuntimeStatus struct {
 	Scope         string            `json:"scope"`
 	Services      map[string]string `json:"services"`
 	ReviewReasons map[string]string `json:"review_reasons"`
+	UpdateTrial   string            `json:"update_trial"`
 }
 
 func readFixtureRuntimeStatus(ctx context.Context, client *http.Client) (fixtureRuntimeStatus, error) {

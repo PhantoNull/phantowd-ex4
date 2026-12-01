@@ -100,6 +100,27 @@ func reviewStat(t *testing.T, path string) unix.Stat_t {
 	return st
 }
 
+func TestRuntimeTrialStatusRequiresCurrentBootForConfirmation(t *testing.T) {
+	for _, trial := range []struct {
+		report ReviewReport
+		want   RuntimeStatus
+	}{
+		{ReviewReport{State: "empty-directory"}, StatusNoTrial},
+		{ReviewReport{State: "publication-intent", ReviewRequired: true}, StatusPublicationInterrupted},
+		{ReviewReport{State: "pending-evidence", ReviewRequired: true}, StatusReviewRequired},
+		{ReviewReport{State: "current-record", Phase: BootPending}, StatusAwaitingConfirmation},
+		{ReviewReport{State: "current-record", Phase: BootObserved, ReviewRequired: true}, StatusReviewRequired},
+		{ReviewReport{State: "current-record", Phase: HealthConfirmed, RunningBoot: "same-boot"}, StatusCandidateConfirmed},
+		{ReviewReport{State: "current-record", Phase: FallbackConfirmed, RunningBoot: "same-boot"}, StatusFallbackConfirmed},
+		{ReviewReport{State: "current-record", Phase: FallbackConfirmed, RunningBoot: "different-boot", ReviewRequired: true}, StatusReviewRequired},
+		{ReviewReport{State: "current-record", Phase: HealthConfirmed}, StatusUnavailable},
+	} {
+		if got := trial.report.RuntimeStatus(); got != trial.want || got.Label() == "" {
+			t.Errorf("unexpected projection for %+v: %s (%d), want %s", trial.report, got.Label(), got, trial.want.Label())
+		}
+	}
+}
+
 func TestInspectReviewBootRelation(t *testing.T) {
 	pending, boot, health := newFixture(t)
 	observed, err := pending.ObserveBoot(boot)

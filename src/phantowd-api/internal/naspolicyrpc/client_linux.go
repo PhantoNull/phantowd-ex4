@@ -18,6 +18,7 @@ import (
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicystore"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/networkpolicy"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/servicestatus"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/updatetrial"
 )
 
 // Client owns one connection. It never dials/reconnects or changes authority.
@@ -71,10 +72,10 @@ func (c *Client) Commit(ctx context.Context, expected uint64, next naspolicy.Con
 	})
 }
 
-func (c *Client) RuntimeStatus(ctx context.Context) (servicestatus.Snapshot, error) {
-	var result servicestatus.Snapshot
+func (c *Client) RuntimeStatus(ctx context.Context) (RuntimeObservation, error) {
+	var result RuntimeObservation
 	err := c.call(ctx, runtimeStatus, 0, nil, func(revision uint64, payload []byte) bool {
-		if revision != 0 || len(payload) != 6 {
+		if revision != 0 || (len(payload) != 6 && len(payload) != 7) {
 			return false
 		}
 		got := servicestatus.Snapshot{
@@ -85,7 +86,14 @@ func (c *Client) RuntimeStatus(ctx context.Context) (servicestatus.Snapshot, err
 		if !got.Valid() {
 			return false
 		}
-		result = got
+		observed := RuntimeObservation{Services: got}
+		if len(payload) == 7 {
+			observed.UpdateTrial = updatetrial.RuntimeStatus(payload[6])
+			if observed.UpdateTrial.Label() == "" {
+				return false
+			}
+		}
+		result = observed
 		return true
 	})
 	return result, err
