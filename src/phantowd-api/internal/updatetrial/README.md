@@ -161,12 +161,13 @@ TMPDIR="$FIXTURE_TMPFS" bash support/tests/test-revisionstore-media-qemu.sh \
 
 The fixture checks every archive checksum and requires different root filesystem
 hashes. It opens the candidate copy first and the fallback copy after the reset,
-selecting the kernel and DTB from the corresponding archive in each case.
-Each copy contains a witness for its source root hash. The running guest reads
-that witness before submitting evidence for its role. Both guests use the same
-writable trial disk. The health checks are fixture data and the boot sequence
-is selected by the test. The original archive checksums are verified again
-when the trial finishes.
+selecting the kernel and DTB from the corresponding archive in each case. Each
+copy carries a witness for the SHA-256 of three checksum lines for `zImage`,
+`versatile-pb.dtb` and `rootfs.ext2`, in that order. The guest checks the witness
+and reports the corresponding candidate or fallback identity to the journal.
+Both guests use the same writable trial disk. The fixture supplies the witnesses,
+health checks and boot sequence, and rechecks the original archives and the two
+boot set digests when the trial finishes.
 
 The local replay switched from the newer RC0 archive to the older one on the
 same ext4 journal. Both guests reported the expected source root hash. When the
@@ -174,6 +175,17 @@ fallback root was deliberately connected for the candidate boot, the guest
 refused the mismatched witness before recording the candidate observation.
 [Candidate archive](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46661510267) ·
 [Fallback archive](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46648892766)
+
+The boot set check passed with the 112 MiB archived RC0 candidate at
+`82fb07c` and the 128 MiB fallback at `d386c2c`. The fixture enlarged only
+its private copies for the test runner. The fallback saw the original
+candidate observation on the retained ext4 disk, refused old health
+evidence, and confirmed with its own boot identity and fresh fixture health.
+A second run changed only the declared candidate kernel hash at reopen.
+With both boot inputs and the fallback witness fixed, the check refused
+the changed binding before confirmation.
+[112 MiB candidate](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46675423255) ·
+[128 MiB fallback](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46661510267)
 
 A product owner must independently qualify signed staging, boot identity,
 the state medium, and recovery of a retained intent. Physical boot selection,

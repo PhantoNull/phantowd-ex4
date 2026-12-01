@@ -30,10 +30,16 @@ verify_base() {
     done
     (cd "$archive" && sha256sum --strict -c SHA256SUMS)
 }
+boot_set_digest() {
+    local checksums
+    checksums=$(cd "$1" && sha256sum zImage versatile-pb.dtb rootfs.ext2) || return 1
+    printf '%s\n' "$checksums" | sha256sum | cut -d ' ' -f 1
+}
 verify_base "$base"
 base_hash=$(sha256sum "$base/rootfs.ext2" | cut -d ' ' -f 1)
 image_binding=
-fallback_hash=
+base_boot_set=
+fallback_boot_set=
 if [ -n "$fallback" ]; then
     case "$fallback" in /*) ;; *) exit 1 ;; esac
     case "$fallback" in *[!a-zA-Z0-9_./:-]*) exit 1 ;; esac
@@ -43,8 +49,10 @@ if [ -n "$fallback" ]; then
         echo 'A separate fallback archive must have a different root filesystem' >&2
         exit 1
     fi
-    image_binding="phantowd_update_trial_images=$base_hash:$fallback_hash"
-    printf 'RC0 trial input roots candidate_sha256=%s fallback_sha256=%s\n' "$base_hash" "$fallback_hash"
+    base_boot_set=$(boot_set_digest "$base")
+    fallback_boot_set=$(boot_set_digest "$fallback")
+    image_binding="phantowd_update_trial_images=$base_boot_set:$fallback_boot_set"
+    printf 'RC0 trial boot sets candidate_sha256=%s fallback_sha256=%s\n' "$base_boot_set" "$fallback_boot_set"
 fi
 scratch=$(mktemp -d "$tmpdir/phantowd-revisionstore-media.XXXXXX")
 worker=
@@ -86,18 +94,18 @@ prepare_fixture_root() {
     insert_fixture_file "$scratch/tests" /usr/sbin/phantowd-revisionstore-media-tests "$root"
     insert_fixture_file "$source/support/tests/revisionstore-media-init.sh" /usr/sbin/phantowd-revisionstore-media-init "$root"
     if [ -n "$image_binding" ]; then
-        printf '%s\n' "$digest" > "$scratch/source-root-sha256"
-        insert_fixture_file "$scratch/source-root-sha256" /usr/sbin/phantowd-revisionstore-media-root-sha256 "$root"
+        printf '%s\n' "$digest" > "$scratch/source-boot-set-sha256"
+        insert_fixture_file "$scratch/source-boot-set-sha256" /usr/sbin/phantowd-revisionstore-media-boot-set-sha256 "$root"
     fi
 }
 candidate_root="$scratch/rootfs.ext2"
-prepare_fixture_root "$base" "$candidate_root" "$base_hash"
+prepare_fixture_root "$base" "$candidate_root" "$base_boot_set"
 fallback_base=$base
 fallback_root=$candidate_root
 if [ -n "$fallback" ]; then
     fallback_base=$fallback
     fallback_root="$scratch/fallback.ext2"
-    prepare_fixture_root "$fallback" "$fallback_root" "$fallback_hash"
+    prepare_fixture_root "$fallback" "$fallback_root" "$fallback_boot_set"
 fi
 truncate -s 32M "$scratch/media.ext4"
 "$output/host/sbin/mke2fs" -q -F -t ext4 -m 0 -E lazy_itable_init=0,lazy_journal_init=0 "$scratch/media.ext4"
@@ -158,7 +166,8 @@ fi
 
 [ "$(sha256sum "$base/rootfs.ext2" | cut -d ' ' -f 1)" = "$base_hash" ]
 if [ -n "$fallback" ]; then
-    [ "$(sha256sum "$fallback/rootfs.ext2" | cut -d ' ' -f 1)" = "$fallback_hash" ]
+    [ "$(boot_set_digest "$base")" = "$base_boot_set" ]
+    [ "$(boot_set_digest "$fallback")" = "$fallback_boot_set" ]
     verify_base "$base"
     verify_base "$fallback"
 fi

@@ -36,6 +36,9 @@ func syntheticRunningBoot(t *testing.T, phase string) (Record, BootObservation) 
 	record, boot, _ := newFixture(t)
 	record = bindTrialFixtureImages(t, string(line), phase, record)
 	boot.ImageSHA256 = record.data.CandidateSHA256
+	if phase == "reopen" {
+		boot.ImageSHA256 = record.data.FallbackSHA256
+	}
 	boot.BootID = strings.ReplaceAll(strings.TrimSpace(string(id)), "-", "")
 	boot.At = time.Duration(clock.Nano())
 	if !boot.valid() {
@@ -46,7 +49,7 @@ func syntheticRunningBoot(t *testing.T, phase string) (Record, BootObservation) 
 
 func bindTrialFixtureImages(t *testing.T, commandLine, phase string, record Record) Record {
 	t.Helper()
-	const identityPath = "/usr/sbin/phantowd-revisionstore-media-root-sha256"
+	const identityPath = "/usr/sbin/phantowd-revisionstore-media-boot-set-sha256"
 	const prefix = "phantowd_update_trial_images="
 	var bindings []string
 	for _, field := range strings.Fields(commandLine) {
@@ -59,7 +62,7 @@ func bindTrialFixtureImages(t *testing.T, commandLine, phase string, record Reco
 		return record
 	}
 	if len(bindings) != 1 || err != nil {
-		t.Fatalf("expected one fixture image binding and its root witness: %v", err)
+		t.Fatalf("expected one fixture image binding and its boot set witness: %v", err)
 	}
 	candidate, fallback, ok := strings.Cut(bindings[0], ":")
 	if !ok || !nonzeroHex(candidate, 64) || !nonzeroHex(fallback, 64) || candidate == fallback {
@@ -70,7 +73,7 @@ func bindTrialFixtureImages(t *testing.T, commandLine, phase string, record Reco
 		expected = fallback
 	}
 	if string(identity) != expected+"\n" {
-		t.Fatal("booted fixture root does not match the selected archive")
+		t.Fatal("booted fixture witness does not match the selected archive boot set")
 	}
 	binding := record.data.Binding
 	binding.CandidateSHA256, binding.FallbackSHA256 = candidate, fallback
@@ -78,7 +81,7 @@ func bindTrialFixtureImages(t *testing.T, commandLine, phase string, record Reco
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("Verified %s root witness for archive SHA-256 %s", phase, expected)
+	t.Logf("Verified %s witness for archive boot set SHA-256 %s", phase, expected)
 	return record
 }
 
@@ -155,7 +158,7 @@ func TestTrialAfterGuestResetRetainsOriginalBoot(t *testing.T) {
 	}
 	t.Log("Running-boot diagnostic found a different boot without advancing the journal.")
 	allReady := readyHealth(retained.data.BootID, retained.data.ObservedAt)
-	review, err := journal.ConfirmHealth(retained.Revision(), boot.TrialID, boot.ImageSHA256, allReady, time.Second)
+	review, err := journal.ConfirmHealth(retained.Revision(), boot.TrialID, retained.data.CandidateSHA256, allReady, time.Second)
 	if err != nil || review.Phase() != ReviewRequired || review.Reason() != BootMismatch ||
 		review.data.BootID != retained.data.BootID || review.data.ObservedAt != retained.data.ObservedAt ||
 		review.data.Binding != retained.data.Binding || review.data.HealthDeadline != retained.data.HealthDeadline {
@@ -179,15 +182,15 @@ func TestTrialAfterGuestResetRetainsOriginalBoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer recoveryJournal.Close()
-	if _, err := recoveryJournal.ConfirmFallback(review.Revision(), boot.TrialID, review.data.FallbackSHA256, allReady, time.Second); !errors.Is(err, ErrHealthPending) {
+	if _, err := recoveryJournal.ConfirmFallback(review.Revision(), boot.TrialID, boot.ImageSHA256, allReady, time.Second); !errors.Is(err, ErrHealthPending) {
 		t.Fatalf("fallback accepted candidate health from the prior boot: %v", err)
 	}
 	_, running := syntheticRunningBoot(t, "reopen")
 	fallbackHealth := readyHealth(running.BootID, running.At)
-	if _, err := recoveryJournal.ConfirmFallback(review.Revision(), boot.TrialID, boot.ImageSHA256, fallbackHealth, time.Second); !errors.Is(err, ErrTransition) {
+	if _, err := recoveryJournal.ConfirmFallback(review.Revision(), boot.TrialID, review.data.CandidateSHA256, fallbackHealth, time.Second); !errors.Is(err, ErrTransition) {
 		t.Fatalf("fallback accepted the candidate image identity: %v", err)
 	}
-	fallback, err := recoveryJournal.ConfirmFallback(review.Revision(), boot.TrialID, review.data.FallbackSHA256, fallbackHealth, time.Second)
+	fallback, err := recoveryJournal.ConfirmFallback(review.Revision(), running.TrialID, running.ImageSHA256, fallbackHealth, time.Second)
 	if err != nil || fallback.Phase() != FallbackConfirmed || fallback.Reason() != BootMismatch ||
 		fallback.data.FallbackBootID != running.BootID || fallback.reviewedCandidate() != review {
 		t.Fatalf("fallback proof lost the candidate review: %+v, %v", fallback, err)
