@@ -451,6 +451,9 @@ EOF
 
 require_develop_push "$host_workflow"
 require_triggered_path "$host_workflow" versions.env
+for path in support/compare-build-artifacts.sh support/rc0-reproducibility-receipt.sh support/test-compare-build-artifacts.sh; do
+    require_triggered_path "$host_workflow" "$path"
+done
 require_triggered_path "$host_workflow" 'support/docker/**'
 require_triggered_path "$rc0_reproducibility_workflow" 'support/docker/**'
 for path in \

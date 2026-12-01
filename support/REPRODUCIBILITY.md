@@ -2,8 +2,14 @@
 
 `reproducibility.yml` builds the exact selected commit twice, without a compiler
 cache or shared workspace. Outputs remain research / compile-only / flashable=no.
-The existing allowlist and byte comparator are unchanged. Matching outputs do
-not qualify installation, recovery, hardware or licensing completeness.
+The comparator checks artifact equality byte for byte against a fixed allowlist.
+Installation, recovery, hardware and licensing completeness have separate gates.
+
+Each lane must provide separate file objects. The comparison rejects an inode
+present in both validated artifact sets, even if the paths and lane metadata
+differ. The pre-boot RC0 hash comparison also requires separate manifest files.
+Keep the two downloaded archives in their own directories for a local replay.
+The build workflow records the provenance of each independent compilation.
 
 The diagnostic lane uses five sequential steps in each unique build volume:
 

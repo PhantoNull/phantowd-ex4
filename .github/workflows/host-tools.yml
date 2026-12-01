@@ -7,6 +7,9 @@ on:
       - 'versions.env'
       - 'support/docker/**'
       - 'support/tests/test-sdk-apt-budgets.py'
+      - 'support/compare-build-artifacts.sh'
+      - 'support/rc0-reproducibility-receipt.sh'
+      - 'support/test-compare-build-artifacts.sh'
       - 'support/tests/test-migration-restore.py'
       - 'support/share_restore_evidence.py'
       - 'support/container/build-qemu-lio-kernel.sh'
@@ -121,6 +124,9 @@ on:
       - 'versions.env'
       - 'support/docker/**'
       - 'support/tests/test-sdk-apt-budgets.py'
+      - 'support/compare-build-artifacts.sh'
+      - 'support/rc0-reproducibility-receipt.sh'
+      - 'support/test-compare-build-artifacts.sh'
       - 'support/tests/test-migration-restore.py'
       - 'support/share_restore_evidence.py'
       - 'support/container/build-qemu-lio-kernel.sh'
@@ -251,6 +257,11 @@ jobs:
 
       - name: Verify SDK APT phase refusals
         run: python3 -B support/tests/test-sdk-apt-budgets.py
+
+      - name: Verify independent build comparison and receipt rules
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: sh support/test-compare-build-artifacts.sh
 
       - name: Verify release gate routing and promotion tree refusals
         run: |

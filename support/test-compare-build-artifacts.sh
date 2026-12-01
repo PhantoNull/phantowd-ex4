@@ -132,6 +132,13 @@ run_receipt "$rc0_a" "$rc0_b" 123456789 2 > "$temporary/receipt"
 cmp "$temporary/expected-receipt" "$temporary/receipt"
 full_receipt="$temporary/full-receipt"
 cp "$temporary/receipt" "$full_receipt"
+aliased_build="$temporary/aliased-build"
+cp -a "$rc0_b" "$aliased_build"
+unlink "$aliased_build/rc0-armv5/zImage"
+ln "$rc0_a/rc0-armv5/zImage" "$aliased_build/rc0-armv5/zImage"
+expect_rejection "a shared file inode in separate RC0 directories" --rc0-with-lane-evidence "$rc0_a" "$aliased_build"
+grep -F 'build-artifact sets share file objects' "$temporary/rejection.log" >/dev/null
+expect_no_receipt "$rc0_a" "$aliased_build" 123456789 2
 mv "$rc0_b" "$temporary/unavailable-peer"
 run_receipt --verify-candidate "$rc0_a" "$full_receipt" 123456789 2 one > "$temporary/receipt"
 printf '%s\n' format=phantowd-rc0-candidate-check-v1 "commit=$commit" "tree=$tree" \
@@ -231,6 +238,12 @@ run_receipt --compiled "$compiled_a" "$compiled_b" 123456789 2 > "$temporary/rec
 } > "$temporary/expected-receipt"
 cmp "$temporary/expected-receipt" "$temporary/receipt"
 cp "$temporary/receipt" "$temporary/compiled-comparison"
+compiled_alias="$temporary/compiled-alias"
+mkdir "$compiled_alias"
+cp "$compiled_b/source.txt" "$compiled_alias/source.txt"
+ln "$compiled_a/rc0-compiled-images.sha256" "$compiled_alias/rc0-compiled-images.sha256"
+expect_no_receipt --compiled "$compiled_a" "$compiled_alias" 123456789 2
+grep -F 'compiled hash manifests share one file object' "$temporary/receipt-error" >/dev/null
 expect_no_receipt --verify-candidate "$rc0_a" "$temporary/compiled-comparison" 123456789 2 one
 expect_no_receipt "$compiled_a" "$compiled_b" 123456789 2
 expect_no_receipt --compiled "$compiled_a" "$compiled_b" 123456789 1

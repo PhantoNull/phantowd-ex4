@@ -143,6 +143,11 @@ PY
     }
     validate_compiled_receipt "$left"
     validate_compiled_receipt "$right"
+    # shellcheck disable=SC3013
+    if [ "$left/rc0-compiled-images.sha256" -ef "$right/rc0-compiled-images.sha256" ]; then
+        echo 'compiled hash manifests share one file object' >&2
+        exit 1
+    fi
     if ! cmp -s -- "$left/rc0-compiled-images.sha256" "$right/rc0-compiled-images.sha256"; then
         echo 'compiled image hashes differ between the two build lanes' >&2
         exit 1

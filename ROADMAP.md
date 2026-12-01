@@ -4059,8 +4059,9 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   The comparison job keeps a small per-attempt receipt with the exact commit,
   tree and compared hashes after both builds pass. Each archive carries
   its own lane, run ID and attempt. The receipt checks both records against
-  the checked-out Git tree and hard-coded lane order. The pre-boot hash
-  fallback performs the same identity checks and keeps qualification false.
+  the checked-out Git tree and hard-coded lane order. The comparison rejects
+  any shared file object across the two artifact sets. The pre-boot hash
+  fallback also requires separate manifest files and keeps qualification false.
   These records are build metadata from the workflow. One retained
   lane can subsequently be [rechecked against the full receipt](support/REPRODUCIBILITY.md#recheck-a-retained-rc0-build).
   The recheck covers the packaged SBOM and license records as well as

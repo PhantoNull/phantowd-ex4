@@ -105,6 +105,11 @@ validate_build_directory() {
     validate_manifest "$directory/ex4-dtb-research" kirkwood-wd-mycloud-ex4.dtb
 }
 
+file_identities() (
+    cd "$1"
+    find . -type f -printf '%D %i\n'
+)
+
 validate_build_directory "$left"
 if [ "$verify_one" = yes ]; then
     echo 'Build artifact inventory and checksums verified.'
@@ -112,6 +117,20 @@ if [ "$verify_one" = yes ]; then
 fi
 right=$2
 validate_build_directory "$right"
+
+# Compare device/inode pairs across the entire allowlist. Copies on separate
+# paths can still refer to the same file via a hard link or a bind mount.
+left_ids=$(file_identities "$left")
+right_ids=$(file_identities "$right")
+shared=$(printf '%s\n' "$left_ids" --- "$right_ids" | awk '
+    $0 == "---" { second = 1; next }
+    !second { first[$0] = 1; next }
+    $0 in first { print "yes"; exit }
+')
+if [ -n "$shared" ]; then
+    echo 'build-artifact sets share file objects' >&2
+    exit 1
+fi
 
 different=0
 for artifact in $expected_files; do
