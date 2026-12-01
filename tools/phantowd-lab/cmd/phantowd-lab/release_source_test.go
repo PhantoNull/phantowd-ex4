@@ -5,7 +5,10 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -82,5 +85,66 @@ func TestExpectedReleaseSourceRejectsMalformedOrRepeatedPin(t *testing.T) {
 		if code != 1 || err == nil || !strings.HasPrefix(err.Error(), "usage:") || output.Len() != 0 {
 			t.Fatalf("malformed host pin reached manifest: exit=%d err=%v output=%s", code, err, output.String())
 		}
+	}
+}
+
+func TestExpectedArtifactChecksumsBeforePayloadAccess(t *testing.T) {
+	fixture := makeSignedResearchFixture(t, "v0.1.0")
+	payload, err := os.ReadFile(filepath.Join(fixture.dir, "payload.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	matching := fmt.Sprintf("%x  payload.bin\n", sha256.Sum256(payload))
+	wrong := fmt.Sprintf("%x  payload.bin\n", sha256.Sum256([]byte("other payload")))
+	for _, test := range []struct {
+		name, command, checksums string
+		exit                     int
+	}{
+		{"inspect-match", "inspect-release", matching, 0},
+		{"inspect-mismatch", "inspect-release", wrong, 2},
+		{"inspect-extra", "inspect-release", matching + strings.ReplaceAll(wrong, "payload.bin", "extra.bin"), 2},
+		{"inspect-substituted-name", "inspect-release", strings.ReplaceAll(matching, "payload.bin", "other.bin"), 2},
+		{"plan-match", "plan-install", matching, 3},
+		{"plan-mismatch", "plan-install", wrong, 2},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			pin := filepath.Join(t.TempDir(), "SHA256SUMS")
+			if err := os.WriteFile(pin, []byte(test.checksums), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			args := append(fixture.args(test.command, fixture), "--expected-artifact-checksums", pin)
+			match := test.exit != 2
+			if !match {
+				args[slices.Index(args, "--artifacts")+1] = filepath.Join(fixture.dir, "missing")
+			}
+			if test.command == "plan-install" {
+				args = append(args, "--installer-version", "v0.1.0", "--verify-staging")
+			}
+			var output bytes.Buffer
+			code, err := run(args, &output)
+			if err != nil || code != test.exit {
+				t.Fatalf("code=%d err=%v output=%s", code, err, output.String())
+			}
+			var report releaseverify.Report
+			if test.command == "plan-install" {
+				var plan releaseverify.InstallationPreview
+				if err := json.Unmarshal(output.Bytes(), &plan); err != nil || plan.StagingVerified == nil ||
+					*plan.StagingVerified != match || plan.InstallationAuthorized {
+					t.Fatalf("unexpected plan: %+v, %v", plan, err)
+				}
+				report = plan.Verification
+			} else if err := json.Unmarshal(output.Bytes(), &report); err != nil {
+				t.Fatal(err)
+			}
+			status := "mismatch"
+			if match {
+				status = "matched"
+			}
+			if !report.SignatureValid || report.ArtifactChecksumsStatus != status ||
+				report.ExpectedArtifactChecksumsSHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(test.checksums))) ||
+				report.ArtifactsChecked != match || report.Valid != match || report.InstallationAuthorized {
+				t.Fatalf("unexpected verification: %+v", report)
+			}
+		})
 	}
 }

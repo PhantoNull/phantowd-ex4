@@ -389,6 +389,7 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 	publicKeyPath := flags.String("public-key", "", "trusted raw Ed25519 public key (32 bytes)")
 	expectedKeyID := expectedReleaseKeyIDFlag(flags)
 	expectedSource := expectedReleaseSourceFlag(flags)
+	expectedChecksums := expectedArtifactChecksumsFlag(flags)
 	artifactDir := flags.String("artifacts", "", "directory containing the named release payloads")
 	modelID := flags.String("model", "", "exact requested model identifier")
 	revision := flags.String("revision", "", "exact requested hardware revision")
@@ -406,9 +407,9 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 	installerVersion := flags.String("installer-version", "", "caller-supplied installer version for optional signed-minimum preflight")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *manifestPath == "" || *signaturePath == "" || *publicKeyPath == "" || *artifactDir == "" || *modelID == "" || *revision == "" || *channel == "" {
 		if planMode {
-			return 1, errors.New("usage: phantowd-lab plan-install --manifest FILE --signature FILE --public-key FILE [--expected-key-id SHA256_ID] [--expected-source-commit COMMIT] --artifacts DIR --model ID --revision ID --channel stable|beta|nightly --installer-version VERSION [--current-version VERSION] [--verify-staging] [--fallback-bundle DIR --expected-fallback-manifest SHA256]")
+			return 1, errors.New("usage: phantowd-lab plan-install --manifest FILE --signature FILE --public-key FILE [--expected-key-id SHA256_ID] [--expected-source-commit COMMIT] [--expected-artifact-checksums FILE] --artifacts DIR --model ID --revision ID --channel stable|beta|nightly --installer-version VERSION [--current-version VERSION] [--verify-staging] [--fallback-bundle DIR --expected-fallback-manifest SHA256]")
 		}
-		return 1, errors.New("usage: phantowd-lab inspect-release --manifest FILE --signature FILE --public-key FILE [--expected-key-id SHA256_ID] [--expected-source-commit COMMIT] --artifacts DIR --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]")
+		return 1, errors.New("usage: phantowd-lab inspect-release --manifest FILE --signature FILE --public-key FILE [--expected-key-id SHA256_ID] [--expected-source-commit COMMIT] [--expected-artifact-checksums FILE] --artifacts DIR --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]")
 	}
 	if *requireUpgrade {
 		if _, err := releaseverify.CompareVersions(*currentVersion, *currentVersion); err != nil {
@@ -445,8 +446,12 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 	if signatureSize != 64 {
 		return 1, errors.New("detached Ed25519 signature must be exactly 64 bytes")
 	}
+	checksums, err := readExpectedArtifactChecksums(*expectedChecksums)
+	if err != nil {
+		return 1, err
+	}
 	prerequisites := releaseverify.InspectionPrerequisites{
-		ExpectedSourceCommit: *expectedSource, InstallerVersion: *installerVersion,
+		ExpectedSourceCommit: *expectedSource, ExpectedArtifactChecksums: checksums, InstallerVersion: *installerVersion,
 	}
 	if planMode {
 		prerequisites.UpgradeFrom = *currentVersion

@@ -24,3 +24,27 @@ func expectedReleaseSourceFlag(flags *flag.FlagSet) *string {
 	})
 	return expected
 }
+
+func expectedArtifactChecksumsFlag(flags *flag.FlagSet) *string {
+	path := new(string)
+	flags.Func("expected-artifact-checksums", "independently obtained sha256sum file for the exact artifact set", func(value string) error {
+		if *path != "" || value == "" {
+			return errors.New("--expected-artifact-checksums requires one file")
+		}
+		*path = value
+		return nil
+	})
+	return path
+}
+
+func readExpectedArtifactChecksums(path string) (*releaseverify.ArtifactChecksums, error) {
+	if path == "" {
+		return nil, nil
+	}
+	file, _, err := openRegular(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	return releaseverify.ReadArtifactChecksums(file)
+}

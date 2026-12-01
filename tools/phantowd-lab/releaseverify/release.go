@@ -97,6 +97,9 @@ type Report struct {
 	UpgradePrerequisite    *UpgradePrerequisite `json:"upgrade_prerequisite,omitempty"`
 	Findings               []string             `json:"findings"`
 	Limitations            []string             `json:"limitations"`
+
+	ArtifactChecksumsStatus         string `json:"artifact_checksums_status,omitempty"`
+	ExpectedArtifactChecksumsSHA256 string `json:"expected_artifact_checksums_sha256,omitempty"`
 }
 
 // UpdatePolicy reports only whether a fully verified release is newer than a
@@ -406,9 +409,10 @@ func InspectUpgrade(manifestReader, signatureReader io.Reader, publicKey ed25519
 
 // InspectionPrerequisites records optional host policy before payload access.
 type InspectionPrerequisites struct {
-	ExpectedSourceCommit string
-	InstallerVersion     string
-	UpgradeFrom          string
+	ExpectedSourceCommit      string
+	ExpectedArtifactChecksums *ArtifactChecksums
+	InstallerVersion          string
+	UpgradeFrom               string
 }
 
 // InspectWithPrerequisites verifies local payloads only after the requested
@@ -446,6 +450,15 @@ func inspectMetadataWithPrerequisites(manifestReader, signatureReader io.Reader,
 		modelID, hardwareRevision, channel, prerequisites.ExpectedSourceCommit)
 	if err != nil || verified == nil {
 		return nil, report, err
+	}
+	if checksums := prerequisites.ExpectedArtifactChecksums; checksums != nil {
+		report.ExpectedArtifactChecksumsSHA256 = checksums.digest
+		if !checksums.matches(verified.manifest.Artifacts) {
+			report.ArtifactChecksumsStatus = "mismatch"
+			report.Findings = append(report.Findings, "signed artifacts differ from the expected build checksums")
+			return nil, report, nil
+		}
+		report.ArtifactChecksumsStatus = "matched"
 	}
 	if installerVersion != "" {
 		assessment := verified.AssessInstallerVersion(installerVersion)

@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
+
+package releaseverify
+
+import (
+	"errors"
+	"io"
+	"strings"
+)
+
+// ArtifactChecksums holds a bounded list of independently obtained payload
+// names and SHA-256 digests in the ordinary sha256sum text format.
+type ArtifactChecksums struct {
+	hashes map[string]string
+	digest string
+}
+
+func ReadArtifactChecksums(r io.Reader) (*ArtifactChecksums, error) {
+	const maxBytes = maxArtifacts * (64 + 2 + 128 + 1)
+	if r == nil {
+		return nil, errors.New("expected artifact checksums require an input")
+	}
+	data, err := io.ReadAll(io.LimitReader(r, maxBytes+1))
+	if err != nil {
+		return nil, errors.New("could not read expected artifact checksums")
+	}
+	if len(data) == 0 || len(data) > maxBytes || data[len(data)-1] != '\n' {
+		return nil, errors.New("expected artifact checksums must be a bounded, newline-terminated sha256sum file")
+	}
+	lines := strings.Split(string(data[:len(data)-1]), "\n")
+	if len(lines) > maxArtifacts {
+		return nil, errors.New("too many expected artifact checksums")
+	}
+	hashes := make(map[string]string, len(lines))
+	for _, line := range lines {
+		checksum, name, found := strings.Cut(line, "  ")
+		if !found || !digestPattern.MatchString(checksum) || !validArtifactName(name) {
+			return nil, errors.New("invalid expected artifact checksum row")
+		}
+		if _, duplicate := hashes[name]; duplicate {
+			return nil, errors.New("duplicate name in expected artifact checksums")
+		}
+		hashes[name] = checksum
+	}
+	return &ArtifactChecksums{hashes: hashes, digest: digest(data)}, nil
+}
+
+func (c *ArtifactChecksums) matches(artifacts []Artifact) bool {
+	if len(c.hashes) != len(artifacts) {
+		return false
+	}
+	for _, artifact := range artifacts {
+		if c.hashes[artifact.Name] != artifact.SHA256 {
+			return false
+		}
+	}
+	return true
+}

@@ -111,3 +111,27 @@ from the pre-boot hash fallback. Use a trusted copy of the full receipt
 and keep the archive stable while checking it. The receipt does not
 carry a release signature. The result retains `flashable=no` and
 `installable=no`.
+
+## Match signed metadata to the retained build
+
+After rechecking the lane, use its `rc0-armv5/SHA256SUMS` as the expected
+artifact set when checking a signed bundle that carries those exact files.
+Supply the full source commit from the trusted receipt and the previously
+verified signing key and fingerprint.
+
+```sh
+phantowd-lab inspect-release \
+  --manifest "$SIGNED_BUNDLE/manifest.json" \
+  --signature "$SIGNED_BUNDLE/manifest.sig" \
+  --public-key "$TRUSTED_RESEARCH_KEY" --expected-key-id "$EXPECTED_RESEARCH_KEY_ID" \
+  --expected-source-commit "$RECEIPT_SOURCE_COMMIT" \
+  --expected-artifact-checksums "$RC0_ARCHIVE/rc0-armv5/SHA256SUMS" \
+  --artifacts "$SIGNED_BUNDLE" \
+  --model phantowd-ex4-research --revision qemu-armv5-only --channel nightly
+```
+
+The verifier requires exact agreement on names and SHA-256 values before
+opening payloads. Keep the report with the checked receipt and its expected
+checksum file. The report records both the signed manifest digest and the
+expected checksum file digest. If published assets are repacked, obtain an
+independently verified checksum list for the final asset set.
