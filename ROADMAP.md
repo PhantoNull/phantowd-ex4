@@ -2468,8 +2468,12 @@ milestone before enabling its controls; M1/M6 for deployment.
   leaf fingerprints under that lock. An operator can resume a complete stage
   using the previously recorded current identity and the independently approved
   staged identity. An already published match is reconciled without replacing
-  it. Unsafe or incomplete stages remain intact for offline review. Physical
-  power-interruption and device time recovery remain to be qualified.
+  it. An explicit offline command preserves a private incomplete stage in one
+  protected retention slot after confirming the prior identity. It leaves the
+  active identity untouched and lets first provisioning proceed or a valid
+  previous identity serve again. A complete stage, unsafe metadata or occupied
+  retention slot requires separate review. Physical power-interruption and
+  device time recovery remain to be qualified.
 - **M5.3 — Typed operation API.** Map privileges and state transitions to endpoints.
   Preserve strict decoding, origin/Host validation, CSRF, bounded requests,
   generic errors and per-operation concurrency limits. Long jobs return durable

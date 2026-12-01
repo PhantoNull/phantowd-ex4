@@ -44,7 +44,8 @@ func main() {
 	replaceTLS := flag.Bool("replace-rc0-tls", false, "replace the RC0 TLS identity while management is stopped")
 	reviewTLS := flag.Bool("review-rc0-tls", false, "report read-only evidence for the current and staged RC0 TLS roles")
 	resumeTLS := flag.Bool("resume-rc0-tls", false, "resume a confirmed staged RC0 TLS publication while management is stopped")
-	expectedTLS := flag.String("expected-tls-certificate", "", "SHA-256 fingerprint of the current TLS leaf certificate, or absent for resuming initial provisioning")
+	retainIncompleteTLS := flag.Bool("retain-incomplete-rc0-tls", false, "retain an incomplete RC0 TLS stage offline without changing the current identity")
+	expectedTLS := flag.String("expected-tls-certificate", "", "SHA-256 fingerprint of the current TLS leaf certificate, or absent for recovery of initial provisioning")
 	expectedStagedTLS := flag.String("expected-staged-tls-certificate", "", "SHA-256 fingerprint of the independently approved staged TLS leaf certificate")
 	expectedRC0Storage := flag.String("expected-rc0-storage", "", "SHA-256 of the storage approval supplied for RC0 state publication on FD 5")
 	superviseRC0 := flag.Bool("supervise-rc0", false, "launch RC0 management from inherited state and policy confirmation")
@@ -76,7 +77,7 @@ func main() {
 	modes := 0
 	for _, selected := range []bool{
 		*rc0BootService != "", *reviewUpdateTrial, *reviewNASBackup, *verifyLUNAllocation, *verifySambaCode, *runSambaChild, *runSambaStatus, *sambaWorker != "", *configureSamba != "", *provisionISCSI,
-		*selfTest, *storageBroker, *registryCommit, *provisionNAS, *provisionAdmin, *provisionRC0, *publishRC0, *provisionTLS, *provisionIdentities, *provisionSamba, *replaceTLS, *reviewTLS, *resumeTLS, *superviseRC0, *superviseRC0Boot, *nfsTest != "", *smbTest, *mountGuardTest,
+		*selfTest, *storageBroker, *registryCommit, *provisionNAS, *provisionAdmin, *provisionRC0, *publishRC0, *provisionTLS, *provisionIdentities, *provisionSamba, *replaceTLS, *reviewTLS, *resumeTLS, *retainIncompleteTLS, *superviseRC0, *superviseRC0Boot, *nfsTest != "", *smbTest, *mountGuardTest,
 		*mdStackTest, *mdV10Fixture, *mdV10BrokerClient, *stateTest != "", *identityClient != "", *nasPolicyClient != "", *identityOwnerService, *nasOwnerService, *writableConsumer, *targetConsumer, *lioCredentialTest, *lioTargetTest,
 	} {
 		if selected {
@@ -95,8 +96,8 @@ func main() {
 	if (*configureSamba == "") != (*sambaIdentityID == "") {
 		log.Fatal("RC0 Samba account configuration requires the identity ID and operation")
 	}
-	if (*replaceTLS || *publishRC0 || *resumeTLS) != (*expectedTLS != "") {
-		log.Fatal("RC0 TLS replacement, state publication and resumption require an expected current TLS identity")
+	if (*replaceTLS || *publishRC0 || *resumeTLS || *retainIncompleteTLS) != (*expectedTLS != "") {
+		log.Fatal("RC0 TLS replacement, state publication and recovery require an expected current TLS identity")
 	}
 	if *resumeTLS != (*expectedStagedTLS != "") {
 		log.Fatal("RC0 TLS resumption requires the expected staged certificate fingerprint")
@@ -122,6 +123,12 @@ func main() {
 	if *resumeTLS {
 		if err := resumeInheritedRC0TLS(os.Getenv(publicOriginEnv), *expectedTLS, *expectedStagedTLS); err != nil {
 			log.Fatal("RC0 TLS resumption refused or requires review")
+		}
+		return
+	}
+	if *retainIncompleteTLS {
+		if err := retainInheritedIncompleteRC0TLS(os.Getenv(publicOriginEnv), *expectedTLS); err != nil {
+			log.Fatal("RC0 incomplete TLS stage retention refused or requires review")
 		}
 		return
 	}

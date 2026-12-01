@@ -79,6 +79,9 @@ func TestRC0TLSRecoveryPublishesOnlyConfirmedCompleteStage(t *testing.T) {
 			if err := resumeRC0TLS(root, host, current, newFingerprint, now); err == nil {
 				t.Fatal("a symbolic link was promoted")
 			}
+			if err := retainIncompleteRC0TLS(root, host, current, now); err == nil {
+				t.Fatal("a symbolic link was retained as incomplete staging")
+			}
 			if after, err := stampRC0TLSRoles(root); err != nil || after != before {
 				t.Fatal("unsafe staging evidence changed during refusal")
 			}

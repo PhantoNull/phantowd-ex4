@@ -19,10 +19,11 @@ type rc0TLSRoleReview struct {
 }
 
 type rc0TLSReview struct {
-	SchemaVersion int              `json:"schema_version"`
-	Status        string           `json:"status"`
-	Current       rc0TLSRoleReview `json:"current"`
-	Staged        rc0TLSRoleReview `json:"staged"`
+	SchemaVersion        int              `json:"schema_version"`
+	Status               string           `json:"status"`
+	Current              rc0TLSRoleReview `json:"current"`
+	Staged               rc0TLSRoleReview `json:"staged"`
+	RetainedStagePresent bool             `json:"retained_stage_present"`
 }
 
 type rc0TLSRoleStamp struct {
@@ -30,7 +31,18 @@ type rc0TLSRoleStamp struct {
 	present bool
 }
 
-var rc0TLSRoleNames = [...]string{rc0TLSIdentity, rc0TLSStage}
+const rc0TLSRetainedStage = ".management-tls.retained"
+
+const (
+	rc0TLSCurrentIndex = iota
+	rc0TLSStageIndex
+	rc0TLSRetainedIndex
+	rc0TLSRoleCount
+)
+
+type rc0TLSRoleStamps [rc0TLSRoleCount]rc0TLSRoleStamp
+
+var rc0TLSRoleNames = [rc0TLSRoleCount]string{rc0TLSIdentity, rc0TLSStage, rc0TLSRetainedStage}
 
 func lockInheritedRC0TLSRoot() (*os.File, error) {
 	if developmentBrowserEnrollment || os.Getuid() != 0 || os.Geteuid() != 0 {
@@ -66,8 +78,8 @@ func writeInheritedRC0TLSReview(output io.Writer, origin string) error {
 	return json.NewEncoder(output).Encode(report)
 }
 
-func stampRC0TLSRoles(root *os.File) ([2]rc0TLSRoleStamp, error) {
-	var stamps [2]rc0TLSRoleStamp
+func stampRC0TLSRoles(root *os.File) (rc0TLSRoleStamps, error) {
+	var stamps rc0TLSRoleStamps
 	for i, name := range rc0TLSRoleNames {
 		var info unix.Stat_t
 		err := unix.Fstatat(int(root.Fd()), name, &info, unix.AT_SYMLINK_NOFOLLOW|unix.AT_NO_AUTOMOUNT)
@@ -75,19 +87,19 @@ func stampRC0TLSRoles(root *os.File) ([2]rc0TLSRoleStamp, error) {
 		case err == nil:
 			stamps[i] = rc0TLSRoleStamp{stat: info, present: true}
 		case !errors.Is(err, unix.ENOENT):
-			return [2]rc0TLSRoleStamp{}, errRC0TLSProvision
+			return rc0TLSRoleStamps{}, errRC0TLSProvision
 		}
 	}
 	return stamps, nil
 }
 
-func inspectRC0TLS(root *os.File, host string, now time.Time) (rc0TLSReview, [2]rc0TLSRoleStamp, error) {
+func inspectRC0TLS(root *os.File, host string, now time.Time) (rc0TLSReview, rc0TLSRoleStamps, error) {
 	stamps, err := stampRC0TLSRoles(root)
 	if err != nil {
 		return rc0TLSReview{}, stamps, err
 	}
-	current := inspectRC0TLSRole(root, rc0TLSIdentity, stamps[0], host, now)
-	staged := inspectRC0TLSRole(root, rc0TLSStage, stamps[1], host, now)
+	current := inspectRC0TLSRole(root, rc0TLSIdentity, stamps[rc0TLSCurrentIndex], host, now)
+	staged := inspectRC0TLSRole(root, rc0TLSStage, stamps[rc0TLSStageIndex], host, now)
 	if after, err := stampRC0TLSRoles(root); err != nil || after != stamps {
 		return rc0TLSReview{}, stamps, errRC0TLSProvision
 	}
@@ -100,15 +112,22 @@ func inspectRC0TLS(root *os.File, host string, now time.Time) (rc0TLSReview, [2]
 			status = "current-valid"
 		}
 	}
-	return rc0TLSReview{SchemaVersion: 1, Status: status, Current: current, Staged: staged}, stamps, nil
+	return rc0TLSReview{SchemaVersion: 1, Status: status, Current: current, Staged: staged,
+		RetainedStagePresent: stamps[rc0TLSRetainedIndex].present}, stamps, nil
 }
 
 func inspectRC0TLSRole(root *os.File, name string, stamp rc0TLSRoleStamp, host string, now time.Time) rc0TLSRoleReview {
 	if !stamp.present {
 		return rc0TLSRoleReview{Status: "absent"}
 	}
-	file, err := openRC0PrivateFile(root, name, maxTLSIdentityBytes)
+	file, err := openStampedRC0TLSRole(root, name, stamp)
 	if err != nil {
+		return rc0TLSRoleReview{Status: "unavailable"}
+	}
+	if emptyRC0TLSRole(stamp.stat) {
+		if file.Close() == nil {
+			return rc0TLSRoleReview{Status: "empty"}
+		}
 		return rc0TLSRoleReview{Status: "unavailable"}
 	}
 	bundle, info, err := readPrivateStartupFile(file, 0, maxTLSIdentityBytes)
@@ -117,6 +136,18 @@ func inspectRC0TLSRole(root *os.File, name string, stamp rc0TLSRoleStamp, host s
 		return rc0TLSRoleReview{Status: "unavailable"}
 	}
 	return reviewRC0TLSBundle(bundle, host, now)
+}
+
+func emptyRC0TLSRole(st unix.Stat_t) bool {
+	return st.Uid == 0 && st.Nlink == 1 && st.Size == 0 &&
+		(st.Mode == unix.S_IFREG || st.Mode == unix.S_IFREG|0400 || st.Mode == unix.S_IFREG|0600)
+}
+
+func matchesRC0TLSCurrent(current rc0TLSRoleReview, expected string) bool {
+	if expected == "absent" {
+		return current.Status == "absent"
+	}
+	return expected != "" && current.CertificateSHA256 == expected
 }
 
 func resumeInheritedRC0TLS(origin, current, staged string) (result error) {
@@ -147,22 +178,10 @@ func resumeRC0TLS(root *os.File, host, current, staged string, now time.Time) er
 		return unix.Fsync(int(root.Fd()))
 	}
 	if report.Staged.Status != "valid" || report.Staged.CertificateSHA256 != staged ||
-		(current == "absent" && report.Current.Status != "absent") ||
-		(current != "absent" && report.Current.CertificateSHA256 != current) {
+		!matchesRC0TLSCurrent(report.Current, current) {
 		return errRC0TLSProvision
 	}
-	file, err := openRC0PrivateFile(root, rc0TLSStage, maxTLSIdentityBytes)
-	if err != nil {
-		return err
-	}
-	var stat unix.Stat_t
-	err = unix.Fstat(int(file.Fd()), &stat)
-	if err == nil && stat == stamps[1].stat {
-		err = file.Sync()
-	} else {
-		err = errRC0TLSProvision
-	}
-	if err = errors.Join(err, file.Close()); err != nil {
+	if err := syncRC0TLSRole(root, rc0TLSStage, stamps[rc0TLSStageIndex]); err != nil {
 		return err
 	}
 	if after, err := stampRC0TLSRoles(root); err != nil || after != stamps {
@@ -176,4 +195,36 @@ func resumeRC0TLS(root *os.File, host, current, staged string, now time.Time) er
 		return errRC0TLSProvision
 	}
 	return nil
+}
+
+func openStampedRC0TLSRole(root *os.File, name string, expected rc0TLSRoleStamp) (*os.File, error) {
+	if !expected.present {
+		return nil, errRC0TLSProvision
+	}
+	var file *os.File
+	var err error
+	if emptyRC0TLSRole(expected.stat) {
+		file, err = openRC0Role(root, name, unix.O_PATH)
+	} else {
+		file, err = openRC0PrivateFile(root, name, maxTLSIdentityBytes)
+	}
+	if err != nil {
+		return nil, err
+	}
+	var observed unix.Stat_t
+	if err := unix.Fstat(int(file.Fd()), &observed); err != nil || observed != expected.stat {
+		return nil, errors.Join(errRC0TLSProvision, file.Close())
+	}
+	return file, nil
+}
+
+func syncRC0TLSRole(root *os.File, name string, expected rc0TLSRoleStamp) error {
+	file, err := openStampedRC0TLSRole(root, name, expected)
+	if err != nil {
+		return err
+	}
+	if !emptyRC0TLSRole(expected.stat) {
+		err = file.Sync()
+	}
+	return errors.Join(err, file.Close())
 }

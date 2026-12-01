@@ -821,9 +821,30 @@ and refuses non-Versatile PB machines. See the
   Resumption syncs the verified stage, publishes it and reopens the final
   identity under the same lock. If the earlier rename already completed, the
   same command recognizes the valid published new identity and syncs the
-  directory without replacing it. An incomplete, unsafe or mismatched stage
-  stays in place for offline review. Establish client trust independently
-  before using the endpoint.
+  directory without replacing it. The command leaves incomplete, unsafe and
+  mismatched stages in place. Establish client trust independently before
+  using the endpoint.
+- After an interrupted first TLS provisioning or replacement, the review may
+  report `empty` or `invalid-bundle` for a private incomplete stage. With
+  management stopped, confirm the prior certificate fingerprint from an
+  independent record. Use `absent` only for confirmed first TLS provisioning.
+  Set `PHANTOWD_PUBLIC_ORIGIN` and pass the same root on FD 3.
+
+  ```sh
+  phantowd-api --retain-incomplete-rc0-tls \
+    --expected-tls-certificate "$PREVIOUS_LEAF_SHA256" \
+    3<"$RC0_STATE_ROOT"
+  ```
+
+  The command keeps the original file under `.management-tls.retained` and
+  leaves the current certificate unchanged. The review reports that the
+  retention slot exists without reading its contents. A retry recognizes an
+  incomplete retained file when the staging name is already free. A second
+  incomplete stage with the retention slot occupied requires separate review,
+  as do complete and unsafe stages. Keep the retained file in protected storage
+  because it may contain private key material. Once the staging name is free,
+  a still-valid previous certificate can serve HTTPS. Use the existing first
+  provisioning or replacement command if an approved certificate is needed.
 - Runs as the dedicated `phantowd` user; serving as root is rejected.
 - `CGO_ENABLED=0`, ARMv5 `GOARM=5`. The isolated `passwordhash` package uses
   pinned, vendored `golang.org/x/crypto/argon2`; its BSD-3-Clause license ships
