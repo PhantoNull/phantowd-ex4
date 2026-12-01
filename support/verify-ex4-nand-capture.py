@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
 
-"""Check an offline EX4 NAND capture and an optional packed view."""
+"""Check an offline EX4 NAND capture and optional repeat and packed views."""
 
 import argparse
 from contextlib import ExitStack
@@ -91,45 +91,50 @@ def scan_raw_capture(stream, geometry, omitted, scan_reference):
     return raw.hexdigest(), data.hexdigest(), page_counts if scan_reference else None
 
 
-def verify_raw_capture(raw_path, packed_path, lengths, digests, geometry, omitted,
-                      scan_reference):
+def verify_raw_capture(inputs, geometry, omitted, scan_reference):
     try:
         with ExitStack() as stack:
-            captures = []
-            for label, path, length in zip(("raw", "packed"), (raw_path, packed_path), lengths):
-                if path is None:
-                    continue
+            captures = {}
+            identities = set()
+            for label, (path, length, _) in inputs.items():
                 pinned = stack.enter_context(opened(path, os.O_PATH | os.O_NOFOLLOW))
                 info = os.fstat(pinned)
                 if not stat.S_ISREG(info.st_mode):
                     return f"{label}-input-type", None
                 if info.st_size != length:
                     return f"{label}-capacity", None
+                identity = (info.st_dev, info.st_ino)
+                if identity in identities:
+                    return "shared-capture-input", None
+                identities.add(identity)
                 descriptor = stack.enter_context(opened(f"/proc/self/fd/{pinned}", os.O_RDONLY))
-                captures.append((label, path, descriptor, stable_metadata(info)))
-            _, _, raw, _ = captures[0]
-            with os.fdopen(raw, "rb", closefd=False) as stream:
-                scan = scan_raw_capture(stream, geometry, set(omitted), scan_reference)
-            packed_digest = None
-            if packed_path is not None:
-                _, _, packed, _ = captures[1]
-                packed_digest = hash_exact_image(packed, lengths[1])
-            for label, path, descriptor, original in captures:
+                captures[label] = (descriptor, stable_metadata(info))
+            observed = {}
+            projected_digest = page_counts = None
+            for label, (descriptor, _) in captures.items():
+                if label == "raw" and ("packed" in inputs or scan_reference):
+                    with os.fdopen(descriptor, "rb", closefd=False) as stream:
+                        scan = scan_raw_capture(stream, geometry, set(omitted), scan_reference)
+                    if scan is None:
+                        observed[label] = None
+                    else:
+                        observed[label], projected_digest, page_counts = scan
+                else:
+                    observed[label] = hash_exact_image(descriptor, inputs[label][1])
+            for label, (descriptor, original) in captures.items():
+                path = inputs[label][0]
                 if (stable_metadata(os.fstat(descriptor)) != original
                         or stable_metadata(os.stat(path, follow_symlinks=False)) != original):
                     return f"{label}-changed", None
-            if scan is None:
-                return "raw-capacity", None
-            raw_digest, projected_digest, page_counts = scan
-            if raw_digest != digests[0]:
-                return "raw-digest", None
-            if packed_path is not None:
-                if packed_digest is None:
-                    return "packed-capacity", None
-                if packed_digest != digests[1]:
-                    return "packed-digest", None
-                if projected_digest != packed_digest:
-                    return "packed-projection-mismatch", None
+            for label, (_, _, expected) in inputs.items():
+                if observed[label] is None:
+                    return f"{label}-capacity", None
+                if observed[label] != expected:
+                    return f"{label}-digest", None
+            if "repeat-raw" in inputs and observed["raw"] != observed["repeat-raw"]:
+                return "repeat-raw-disagreement", None
+            if "packed" in inputs and projected_digest != observed["packed"]:
+                return "packed-projection-mismatch", None
             return None, page_counts
     except OSError:
         return "unavailable", None
@@ -155,6 +160,8 @@ def main():
                         help="independently retained capture SHA-256")
     parser.add_argument("--reference-ecc", choices=("linux-hamming-256",),
                         help="compare every raw page with the source-derived Linux ECC layout")
+    parser.add_argument("--repeat-raw", help="second independently acquired raw page-and-OOB capture")
+    parser.add_argument("--repeat-raw-sha256", help="independently retained SHA-256 of the repeat capture")
     parser.add_argument("--packed-projection", help="existing uncorrected data-only capture to compare")
     parser.add_argument("--packed-sha256", help="independently retained packed capture SHA-256")
     parser.add_argument("--skip-block-offset", type=int, action="append", default=[],
@@ -169,6 +176,8 @@ def main():
     representation = args.pop("representation")
     capture = args.pop("capture")
     expected_hash = args.pop("sha256")
+    repeat_raw = args.pop("repeat_raw")
+    repeat_hash = args.pop("repeat_raw_sha256")
     packed = args.pop("packed_projection")
     packed_hash = args.pop("packed_sha256")
     omitted = args.pop("skip_block_offset")
@@ -182,29 +191,34 @@ def main():
             raise ValueError("partition binding requires both maps and one partition role")
         if packed is None and (packed_hash is not None or omitted):
             raise ValueError("projection options require a packed capture")
+        if (repeat_raw is None) != (repeat_hash is None):
+            raise ValueError("repeat-raw verification requires a file and its retained SHA-256")
         if reference and (args["page_bytes"], args["oob_bytes"]) != (PAGE_BYTES, OOB_BYTES):
             raise ValueError("the Linux ECC reference requires 2048 data and 64 spare bytes")
-        if (packed is not None or reference is not None) and representation != "raw-page-oob":
-            raise ValueError("projection and ECC checks require a complete raw page-and-OOB capture")
-        digests = (expected_hash,) if packed is None else (expected_hash, packed_hash)
-        if not all(re.fullmatch(r"[0-9a-f]{64}", digest or "") for digest in digests):
-            raise ValueError("independent lowercase SHA-256 values are required for the captures")
+        if representation != "raw-page-oob" and any(
+                value is not None for value in (repeat_raw, packed, reference)):
+            raise ValueError(
+                "repeat-raw, projection and ECC checks require a complete raw page-and-OOB capture")
+        inputs = {"raw": (capture, length, expected_hash)}
+        if repeat_raw is not None:
+            inputs["repeat-raw"] = (repeat_raw, length, repeat_hash)
         packed_length = None
         if packed is not None:
             validate_omissions(omitted, args)
             packed_length = expected_size(
                 "packed-data", **(args | {"omitted_blocks": len(omitted)}))
+            inputs["packed"] = (packed, packed_length, packed_hash)
+        if not all(re.fullmatch(r"[0-9a-f]{64}", digest or "") for _, _, digest in inputs.values()):
+            raise ValueError("independent lowercase SHA-256 values are required for the captures")
         failure = None
         if all(map_inputs):
             maps, failure = partition_evidence(*map_inputs, args)
         if failure is None:
-            if packed is None and reference is None:
+            if len(inputs) == 1 and reference is None:
                 failure = verify_image(
                     capture, length, expected_hash, require_allocation=False)
             else:
-                failure, page_counts = verify_raw_capture(
-                    capture, packed, (length, packed_length), (expected_hash, packed_hash),
-                    args, omitted, reference is not None)
+                failure, page_counts = verify_raw_capture(inputs, args, omitted, reference is not None)
     except ValueError as error:
         parser.error(str(error))
 
@@ -224,6 +238,8 @@ def main():
         report["sha256"] = expected_hash
     if failure is None:
         report.update(sha256=expected_hash, geometry=args)
+        if repeat_raw is not None:
+            report.update(repeat_raw="matched", repeat_raw_sha256=repeat_hash)
         if packed is not None:
             block_record = "".join(f"{offset}\n" for offset in omitted).encode("ascii")
             report.update(packed_projection="matched", packed_file_bytes=packed_length,

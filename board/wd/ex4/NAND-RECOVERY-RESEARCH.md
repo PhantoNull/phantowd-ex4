@@ -287,6 +287,15 @@ reports a file refusal and exit 2 reports invalid inputs. The checker uses the
 declared format and counts. Recovery acceptance still requires the separate
 ECC, layout, exact-unit identity and bootloader tests below.
 
+For two independent raw reads of the same physical window, add
+`--repeat-raw "$SECOND_CAPTURE" --repeat-raw-sha256 "$SECOND_CAPTURE_SHA256"`.
+Keep the separate acquisition records and use each record's own SHA-256.
+The checker verifies both regular files against their declared length and
+digest, refuses a shared file inode, and compares the complete raw hashes,
+including the spare bytes. A match records `repeat_raw: matched` and the
+repeat digest. Two valid but different reads report `repeat-raw-disagreement`.
+The acquisition records establish which unit and read each file came from.
+
 To compare with an independently acquired, uncorrected packed view of the same
 window, run the raw mode above with `--packed-projection "$PACKED_CAPTURE"` and
 `--packed-sha256 "$PACKED_CAPTURE_SHA256"`. Add one `--skip-block-offset BYTES`
@@ -340,7 +349,7 @@ the original unit identity and acquisition procedure.
 | Gate | Required evidence before advancing |
 | --- | --- |
 | Offline layout | Reconcile rescue producers and both readers, identify the originating selector setter and precedence, assign remaining header fields; test synthetic truncated/ambiguous inputs without executing vendor code |
-| Capture design | Separate raw data+OOB archives from ECC-corrected packed streams; record exact chip/geometry, ECC implementation/ordering, correction status, bad-block locations/scan policy, acquisition tool/version/options and hashes; preserve per-unit identity privately |
+| Capture design | Compare independent raw data+OOB reads. Record exact chip geometry, ECC implementation and ordering, correction status, bad-block locations, scan policy, acquisition tool and options, and hashes. Preserve per-unit identity privately. |
 | Independent review | Review source-derived parameters against the exact stock bootloader and a proposed Linux profile; do not infer parity from Linux readback alone |
 | Dedicated EX4 drill | On sacrificial exact-model hardware only, demonstrate bootloader-readable restoration, stock rescue selection, identity preservation and interruption recovery; no important-data disks |
 | Installation design | Only after those proofs select capacity/wear/state/rollback layout and signed transaction; a spare partition or valid SquashFS is insufficient |

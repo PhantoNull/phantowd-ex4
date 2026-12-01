@@ -110,6 +110,55 @@ class NANDCapture(unittest.TestCase):
             self.assertEqual(raw.read_bytes(), raw_data)
             self.assertEqual(packed.read_bytes(), packed_data)
 
+    def test_repeat_raw_checks_both_files_including_oob(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            raw, repeat = root / "raw", root / "repeat"
+            sample = (b"\xa5" * PAGE + b"\x3c" * OOB) * (WINDOW // PAGE)
+            digest = hashlib.sha256(sample).hexdigest()
+            raw.write_bytes(sample)
+            repeat.write_bytes(sample)
+
+            def compare(path, expected, status):
+                result = self.invoke(raw, digest, "raw-page-oob", 0, (
+                    "--repeat-raw", str(path), "--repeat-raw-sha256", expected))
+                self.assertEqual(result.returncode, status, result.stderr)
+                report = json.loads(result.stdout)
+                self.assertEqual(report["verified"], status == 0)
+                self.assertFalse(report["recovery_qualified"])
+                return report
+
+            report = compare(repeat, digest, 0)
+            self.assertEqual(report["repeat_raw"], "matched")
+            self.assertEqual(report["repeat_raw_sha256"], digest)
+            hardlink = root / "alias"
+            os.link(raw, hardlink)
+            self.assertEqual(compare(hardlink, digest, 1)["reason"], "shared-capture-input")
+            symlink = root / "symlink"
+            symlink.symlink_to(repeat)
+            self.assertEqual(compare(symlink, digest, 1)["reason"], "repeat-raw-input-type")
+
+            repeat.write_bytes(sample[:-1])
+            self.assertEqual(compare(repeat, digest, 1)["reason"], "repeat-raw-capacity")
+            changed_spare = sample[:PAGE] + b"\x3d" + sample[PAGE + 1:]
+            repeat.write_bytes(changed_spare)
+            self.assertEqual(compare(repeat, digest, 1)["reason"], "repeat-raw-digest")
+            report = compare(repeat, hashlib.sha256(changed_spare).hexdigest(), 1)
+            self.assertEqual(report["reason"], "repeat-raw-disagreement")
+            self.assertNotIn("repeat_raw", report)
+            self.assertEqual(raw.read_bytes(), sample)
+            self.assertEqual(repeat.read_bytes(), changed_spare)
+
+    def test_repeat_raw_options_require_a_complete_raw_window_and_digest(self):
+        flags = ["--repeat-raw", "absent", "--repeat-raw-sha256", "b" * 64]
+        for representation, extra in (
+                ("raw-page-oob", flags[:2]), ("raw-page-oob", flags[2:]),
+                ("raw-page-oob", flags[:3] + ["invalid"]), ("packed-data", flags)):
+            with self.subTest(representation=representation, extra=extra):
+                result = self.invoke("absent", "a" * 64, representation, 0, extra)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(result.stdout, b"")
+
     def test_invalid_projection_options_before_opening_files(self):
         raw_hash = "a" * 64
         base = ["--packed-projection", "absent", "--packed-sha256", "b" * 64]
