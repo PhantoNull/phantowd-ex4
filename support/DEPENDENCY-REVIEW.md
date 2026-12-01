@@ -169,6 +169,15 @@ replayed both ext4 journals, retained the account and ownership, and read
 both writes. The client verified a new authenticated write before normal
 service drain and unmount.
 
+A repeat used the verified 112 MiB candidate at `82fb07c` and the 128 MiB
+fallback at `d386c2c`. The guest kernels reported those distinct root sizes.
+The fallback replayed both ext4 journals after the synced stop of the
+candidate, kept the account and ownership, and verified both existing files
+and a new authenticated write. Both original build archives matched their
+full comparison receipts again after the rehearsal.
+[112 MiB candidate](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46675423255) ·
+[128 MiB fallback](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46661510267)
+
 The later Samba advisory CVE-2026-109411 covers the Ceph RGW VFS module
 introduced in the 4.25 series. The reproduced RC0 archive from
 [run 46213492716](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46213492716)

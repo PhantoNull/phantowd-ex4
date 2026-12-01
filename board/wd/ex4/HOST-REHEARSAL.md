@@ -150,6 +150,20 @@ are Linux host test conditions.
 [Older comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46648892766) ·
 [Newer comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46661510267)
 
+The 112 MiB RC0 candidate at `82fb07c` also staged and verified alongside
+the 128 MiB fallback at `d386c2c`. The two manifests used separate test
+keys and full comparison receipts. On a private Linux tmpfs with 4,096-byte
+pages, the signed payload copies used 122,638,336 bytes for the candidate
+and 139,415,552 bytes for the fallback, after rounding each file to a full
+page. Both verified at the combined 262,053,888-byte limit. Reducing the
+combined limit by one page stopped the last candidate copy after the fallback
+had verified. Reducing the fallback limit by one page stopped its last copy
+before the candidate payloads opened. A swapped receipt or wrong fallback key
+stopped both sets before payload access. Each run left the tmpfs empty and the
+installation preview refused writes. These are host staging measurements.
+[112 MiB candidate](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46675423255) ·
+[128 MiB fallback](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46661510267)
+
 For a planned key rotation, pass both `--fallback-public-key "$APPROVED_FALLBACK_KEY"`
 and `--expected-fallback-key-id "$APPROVED_FALLBACK_FINGERPRINT"` to the same
 command. Obtain these from the independent approval record for the exact
