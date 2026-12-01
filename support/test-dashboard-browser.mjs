@@ -40,7 +40,7 @@ async function freePort() {
 
 const scratch = mkdtempSync(join(tmpdir(), "phantowd-browser-"));
 const children = [];
-let devtools;
+const sockets = [];
 try {
   const state = join(scratch, "state");
   const cert = join(scratch, "cert.pem");
@@ -99,36 +99,40 @@ try {
     catch (error) { if (error.code !== "ENOENT") throw error; }
   });
   const targets = await (await fetch(`http://127.0.0.1:${debugPort}/json/list`, { signal: AbortSignal.timeout(4000) })).json();
-  devtools = new WebSocket(targets.find(target => target.type === "page").webSocketDebuggerUrl);
-  await new Promise((ready, reject) => {
-    devtools.addEventListener("open", ready, { once: true });
-    devtools.addEventListener("error", reject, { once: true });
-    AbortSignal.timeout(4000).addEventListener("abort", () => reject(new Error("DevTools connection timed out")));
-  });
-  let sequence = 0;
-  const pending = new Map();
-  devtools.addEventListener("message", ({ data }) => {
-    const reply = JSON.parse(data);
-    pending.get(reply.id)?.(reply);
-  });
-  async function send(method, params = {}) {
-    const id = ++sequence;
-    let timeout;
-    try {
-      const reply = await new Promise((ready, reject) => {
-        timeout = setTimeout(() => reject(new Error(`DevTools command timed out: ${method}`)), 4000);
-        pending.set(id, ready);
-        devtools.send(JSON.stringify({ id, method, params }));
-      });
-      assert(!reply.error, `${method}: ${reply.error?.message}`);
-      return reply.result;
-    } finally {
-      clearTimeout(timeout);
-      pending.delete(id);
-    }
+  async function connectDevTools(url) {
+    const socket = new WebSocket(url);
+    sockets.push(socket);
+    await new Promise((ready, reject) => {
+      socket.addEventListener("open", ready, { once: true });
+      socket.addEventListener("error", reject, { once: true });
+      AbortSignal.timeout(4000).addEventListener("abort", () => reject(new Error("DevTools connection timed out")));
+    });
+    let sequence = 0;
+    const pending = new Map();
+    socket.addEventListener("message", ({ data }) => {
+      const reply = JSON.parse(data);
+      pending.get(reply.id)?.(reply);
+    });
+    return async (method, params = {}) => {
+      const id = ++sequence;
+      let timeout;
+      try {
+        const reply = await new Promise((ready, reject) => {
+          timeout = setTimeout(() => reject(new Error(`DevTools command timed out: ${method}`)), 4000);
+          pending.set(id, ready);
+          socket.send(JSON.stringify({ id, method, params }));
+        });
+        assert(!reply.error, `${method}: ${reply.error?.message}`);
+        return reply.result;
+      } finally {
+        clearTimeout(timeout);
+        pending.delete(id);
+      }
+    };
   }
-  async function evaluate(expression) {
-    const result = await send("Runtime.evaluate", { expression, returnByValue: true });
+  const send = await connectDevTools(targets.find(target => target.type === "page").webSocketDebuggerUrl);
+  async function evaluate(expression, target = send) {
+    const result = await target("Runtime.evaluate", { expression, returnByValue: true });
     assert(!result.exceptionDetails, result.exceptionDetails?.exception?.description);
     return result.result.value;
   }
@@ -235,9 +239,114 @@ try {
   const after = await until("dashboard did not recover without another sign-in", currentSnapshot);
   assert(Date.parse(after) >= Date.parse(before), "recovered snapshot predates the first sample");
   assert.equal(await evaluate(`${status}.textContent`), availableStatus);
-  console.log("dashboard Chromium HTTPS sign-in, accessible keyboard refresh, 390/768/1280px layout and offline recovery passed");
+
+  const secondTarget = await fetch(`http://127.0.0.1:${debugPort}/json/new?${encodeURIComponent(origin)}`, {
+    method: "PUT", signal: AbortSignal.timeout(4000),
+  });
+  assert(secondTarget.ok, `could not open a second same-origin tab: ${secondTarget.status}`);
+  const peer = await connectDevTools((await secondTarget.json()).webSocketDebuggerUrl);
+  const peerRead = (expression) => evaluate(expression, peer);
+  const peerSnapshot = () => peerRead(
+    `document.querySelector("#dashboard-content")?.hidden === false && ${snapshot}.hasAttribute("datetime")`);
+  await until("second tab could not observe the shared browser session", peerSnapshot);
+  await peerRead(`(() => {
+    const originalFetch = window.fetch;
+    window.fetch = async (...args) => {
+      const response = await originalFetch(...args);
+      if (args[0] === "/api/v1/system" && !window.releaseSystemRead) {
+        await new Promise(resolve => { window.releaseSystemRead = resolve; });
+        window.heldSystemResponseReturned = true;
+      }
+      return response;
+    };
+    document.querySelector("#refresh").focus();
+    document.querySelector("#refresh").click();
+  })()`);
+  await until("second tab did not hold an authenticated response", () => peerRead('typeof window.releaseSystemRead === "function"'));
+  await peerRead('document.querySelector("#logout").focus();');
+  assert.equal(await peerRead("document.activeElement.id"), "logout");
+  const peerRetired = () => peerRead(`document.querySelector("#dashboard-content").hidden &&
+    !${snapshot}.hasAttribute("datetime") && document.querySelector("#support-download").disabled &&
+    !document.querySelector("#auth-retry").hidden`);
+  await evaluate('document.querySelector("#logout").click();');
+  await until("sign-out left private data visible in the second tab", peerRetired);
+  assert.equal(await peerRead("document.activeElement.id"), "auth-title");
+  await peerRead("window.releaseSystemRead();");
+  await until("held response was not returned", () => peerRead("window.heldSystemResponseReturned"));
+  assert(await peerRetired(), "a late authenticated response repopulated the retired tab");
+
+  async function signIn(password) {
+    await until("sign-in form did not open", () => evaluate('!document.querySelector("#auth-form").hidden'));
+    await evaluate(`document.querySelector("#auth-username").value = ${JSON.stringify(credentials.username)};
+      document.querySelector("#auth-password").value = ${JSON.stringify(password)};
+      document.querySelector("#auth-submit").focus();`);
+    await pressEnter();
+    await until("sign-in did not restore current diagnostics", currentSnapshot);
+  }
+  await signIn(credentials.password);
+  async function verifyPeerSession() {
+    await peerRead('document.querySelector("#auth-retry").click();');
+    await until("second tab did not verify the new sign-in", peerSnapshot);
+  }
+  await verifyPeerSession();
+
+  async function changePassword(current, next) {
+    await evaluate(`document.querySelector("#password-panel").open = true;
+      document.querySelector("#password-current").value = ${JSON.stringify(current)};
+      document.querySelector("#password-new").value = ${JSON.stringify(next)};
+      document.querySelector("#password-confirm").value = ${JSON.stringify(next)};
+      document.querySelector("#password-form").requestSubmit();`);
+  }
+  const nextPassword = randomBytes(24).toString("base64url");
+  await changePassword(credentials.password, nextPassword);
+  await until("password change left private data visible in the second tab", peerRetired);
+  await signIn(nextPassword);
+
+  await peerRead(`(() => {
+    const originalFetch = window.fetch;
+    window.fetch = async (...args) => {
+      const response = await originalFetch(...args);
+      if (args[0] === "/api/v1/auth/status" && !window.releaseAuthRead) {
+        await new Promise(resolve => { window.releaseAuthRead = resolve; });
+        window.heldAuthResponseReturned = true;
+      }
+      return response;
+    };
+    document.querySelector("#auth-retry").click();
+  })()`);
+  await until("second tab did not hold its authenticated status response", () => peerRead('typeof window.releaseAuthRead === "function"'));
+  await evaluate('document.querySelector("#logout-all").click();');
+  await until("sign out all did not end the primary session", () => evaluate('!document.querySelector("#auth-form").hidden'));
+  await peerRead("window.releaseAuthRead();");
+  await until("held status response was not processed", () => peerRead(
+    'window.heldAuthResponseReturned && !document.querySelector("#auth-retry").disabled'));
+  assert(await peerRetired(), "a late authenticated status reopened the retired tab");
+  await signIn(nextPassword);
+  await verifyPeerSession();
+
+  await evaluate(`(() => {
+    const originalFetch = window.fetch;
+    window.passwordPosts = 0;
+    window.fetch = async (...args) => {
+      if (args[0] !== "/api/v1/auth/password") return originalFetch(...args);
+      window.passwordPosts++;
+      const response = await originalFetch(...args);
+      window.passwordWriteAccepted = response.ok;
+      throw new TypeError("fixture withheld the password-change response");
+    };
+  })()`);
+  const recoveredPassword = randomBytes(24).toString("base64url");
+  await changePassword(nextPassword, recoveredPassword);
+  await until("uncertain password change left data visible in the other tab", peerRetired);
+  await until("primary tab did not report the uncertain outcome", () => evaluate(
+    'document.querySelector("#auth-error").textContent.includes("outcome could not be confirmed")'));
+  assert(await evaluate("window.passwordWriteAccepted"));
+  await evaluate('document.querySelector("#auth-retry").click();');
+  await signIn(recoveredPassword);
+  assert.equal(await evaluate("window.passwordPosts"), 1, "the uncertain change was automatically retried");
+  console.log("dashboard Chromium HTTPS sign-in, accessible keyboard refresh, 390/768/1280px layout, offline recovery and cross-tab session retirement passed");
 } finally {
-  devtools?.close();
+  for (const socket of sockets) socket.close();
   for (const { child } of children.reverse()) {
     if (child.pid) {
       try { process.kill(-child.pid, "SIGTERM"); }

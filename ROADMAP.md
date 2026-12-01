@@ -2606,6 +2606,17 @@ milestone before enabling its controls; M1/M6 for deployment.
   reconnect restores a current sample with the same authenticated session.
   Screen-reader output, other browsers and physical appliance performance
   still need qualification.
+  In a second same-origin tab, a sign-out or password change clears the
+  displayed observations and derived support report. This also applies if
+  a submitted change has an uncertain outcome. The browser sends a fixed
+  notification with no account or credential fields. In-flight diagnostic
+  and authentication results cannot restore the retired display. The
+  operator can check the current sign-in status from the affected tab.
+  Chromium tests use the shared first-party HTTPS session and cover a held
+  diagnostic response, a held session check, logout of all panel sessions
+  and a password change whose response is withheld after the server accepts
+  it. The operator can sign in with the updated password after the single
+  submission.
 - **M5.6 — Audit and diagnostics.** Record actor, operation ID, revisions and
   redacted outcome; bound retention. Export a sanitized support bundle that
   excludes credentials, private keys, passdb hashes and user file contents.

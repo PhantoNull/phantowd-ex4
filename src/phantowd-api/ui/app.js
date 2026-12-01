@@ -957,7 +957,8 @@ function setAuthError(message) {
   error.hidden = false;
 }
 
-function showAuthUnavailable() {
+function showAuthUnavailable(peerSessionChanged = false) {
+  const peer = peerSessionChanged === true;
   const moveFocus = ["dashboard-content", "logout", "auth-form"].some((id) => byId(id).contains(document.activeElement));
   clearSnapshot("Administrator session unavailable. No current diagnostic snapshot is shown.");
   clearGPTObservation("Administrator session unavailable. No GPT observation is shown.");
@@ -972,16 +973,43 @@ function showAuthUnavailable() {
   byId("auth-form").hidden = true;
   byId("auth-retry").hidden = false;
   byId("auth-password").value = "";
-  setText("auth-title", "Local API unavailable.");
-  setText("auth-description", "Sign-in status cannot be checked right now, so diagnostic data is hidden. Retry after the local service is available.");
-  setAuthError("The local API could not be reached. No current system or storage data is shown.");
-  setConnectionState("API unavailable", "unavailable");
+  setText("auth-title", peer ? "Session changed in another tab." : "Local API unavailable.");
+  setText("auth-description", peer ? "Check the current sign-in status to continue." :
+    "Sign-in status cannot be checked right now, so diagnostic data is hidden. Retry after the local service is available.");
+  setText("auth-retry", peer ? "Check sign-in status" : "Retry connection");
+  if (peer) byId("auth-error").hidden = true;
+  else setAuthError("The local API could not be reached. No current system or storage data is shown.");
+  setConnectionState(peer ? "Check sign-in status" : "API unavailable", "unavailable");
   if (moveFocus) byId("auth-title").focus({ preventScroll: true });
 }
 
+let authViewGeneration = 0;
+let panelSessionChannel;
+try {
+  if (typeof BroadcastChannel === "function") panelSessionChannel = new BroadcastChannel("phantowd-panel-session");
+} catch {
+  // Sign-in status remains available through the existing first-party API.
+}
+panelSessionChannel?.addEventListener("message", (event) => {
+  if (event.data !== "session-changed") return;
+  authViewGeneration++;
+  if (!byId("dashboard-content").hidden || byId("auth-panel").hidden) showAuthUnavailable(true);
+});
+
+function announcePanelSessionChange() {
+  panelSessionChannel?.postMessage("session-changed");
+}
+
 async function updateAuthView({ refresh = true, notice = "", current = () => true, signal } = {}) {
-  const status = await fetchJSON("/api/v1/auth/status", { signal });
-  if (!current()) return;
+  const generation = authViewGeneration;
+  let status;
+  try {
+    status = await fetchJSON("/api/v1/auth/status", { signal });
+  } catch (failure) {
+    if (generation === authViewGeneration && current()) throw failure;
+    return;
+  }
+  if (generation !== authViewGeneration || !current()) return;
   const authPanel = byId("auth-panel");
   const dashboard = byId("dashboard-content");
   const logout = byId("logout");
@@ -1101,11 +1129,13 @@ async function signOut(all = false) {
   byId("logout-all").disabled = true;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 10000);
+  let sessionMayHaveChanged = false;
   try {
     const sessionResponse = await fetch("/api/v1/auth/session", { credentials: "same-origin", cache: "no-store", signal: controller.signal });
     if (!sessionResponse.ok) throw new Error("Session unavailable");
     const session = await sessionResponse.json();
     if (typeof session.csrf_token !== "string" || session.csrf_token.length !== 43) throw new Error("Session unavailable");
+    sessionMayHaveChanged = true;
     const response = await fetch(all ? "/api/v1/auth/logout-all" : "/api/v1/auth/logout", {
       method: "POST",
       headers: { Accept: "application/json", "X-PhantoWD-CSRF": session.csrf_token },
@@ -1114,8 +1144,11 @@ async function signOut(all = false) {
       signal: controller.signal,
     });
     if (!response.ok) throw new Error("Could not safely end the session.");
+    sessionMayHaveChanged = false;
+    announcePanelSessionChange();
     await updateAuthView();
   } catch {
+    if (sessionMayHaveChanged) announcePanelSessionChange();
     showAuthUnavailable();
     setAuthError("Sign-out outcome could not be confirmed. Check connection status before signing in again; the request was not retried.");
   } finally {
@@ -1155,11 +1188,13 @@ byId("password-form").addEventListener("submit", async (event) => {
   setText("password-status", "Verifying and saving the new password…");
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 10000);
+  let sessionMayHaveChanged = false;
   try {
     const sessionResponse = await fetch("/api/v1/auth/session", { credentials: "same-origin", cache: "no-store", signal: controller.signal });
     if (!sessionResponse.ok) throw new Error("Session unavailable");
     const session = await sessionResponse.json();
     if (typeof session.csrf_token !== "string" || session.csrf_token.length !== 43) throw new Error("Session unavailable");
+    sessionMayHaveChanged = true;
     const response = await fetch("/api/v1/auth/password", {
       method: "POST", headers: { Accept: "application/json", "Content-Type": "application/json", "X-PhantoWD-CSRF": session.csrf_token },
       credentials: "same-origin", cache: "no-store", signal: controller.signal,
@@ -1170,14 +1205,21 @@ byId("password-form").addEventListener("submit", async (event) => {
       const message = response.status === 401 && result.error === "current_password_invalid" ? "Current password is not correct. No password was changed." :
         response.status === 422 && result.error === "new_password_invalid" ? "The new password does not meet the requirements. No password was changed." :
           response.status === 429 && result.error === "password_change_rate_limited" ? "Too many attempts. Wait one minute before trying again." : "";
-      if (message) { setText("password-status", message); return; }
+      if (message) {
+        sessionMayHaveChanged = false;
+        setText("password-status", message);
+        return;
+      }
       throw new Error("Unconfirmed password change");
     }
     if (result.password_changed !== true || result.reauthentication_required !== true || result.all_panel_sessions_revoked !== true) {
       throw new Error("Invalid confirmation");
     }
+    sessionMayHaveChanged = false;
+    announcePanelSessionChange();
     await updateAuthView({ refresh: false, notice: "Password changed. All panel sessions ended. Sign in with the new password." });
   } catch {
+    if (sessionMayHaveChanged) announcePanelSessionChange();
     showAuthUnavailable();
     setAuthError("Password-change outcome could not be confirmed. Do not repeat it automatically: reconnect and check sign-in with the new password first. If account storage is unavailable, stop and reconcile it. The request was not retried.");
   } finally {
