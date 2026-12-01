@@ -251,6 +251,33 @@ inside the retained evidence directory to recheck the files. A failed
 rehearsal can leave diagnostic logs without a success record. The
 rehearsal record carries no release signature and covers QEMU only.
 
+To bind this record to the [paired host release rehearsal](#rehearse-a-candidate-and-its-signed-fallback-together),
+produce `upgrade-pair.json` yourself with the trusted host tool using
+`--rc0-comparison-receipt` and `--fallback-rc0-comparison-receipt`.
+Use the same two image comparison receipts
+when running the QEMU command. Append `--release-preview "$evidence/upgrade-pair.json"`.
+The archive runner verifies that successful staging, the signed source commits,
+the pinned fallback manifest and the two exact comparison receipt digests
+agree before starting a guest. It includes the report in the evidence checklist
+and records `release_preview=matched` after the guest checks and boot-file
+rechecks pass. A report from another image pair or a failed staging report
+does not start QEMU.
+
+Keep both manifests, detached signatures and approved public keys with the
+release-side evidence so another operator can reproduce the signature and
+staging verification. The JSON is a local tool report. Use the independently
+trusted inputs to regenerate it when accepting evidence from another operator.
+
+In the paired rehearsal, two disposable Ed25519 keys authenticated ten
+payloads per archive. QEMU used those exact archive receipts for the NFS and
+SMB interruption tests. The fallback replayed the ext4 journals in both tests.
+NFS reopened the original policy and checkpoints and verified a new write.
+SMB retained the account database, ownership and both file checkpoints.
+A preview with the fallback receipt digest substituted by the candidate
+digest was refused before guest startup.
+[Candidate comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46703826034) ·
+[Fallback comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46698480870)
+
 ## Rehearse NFS across a return to the previous image
 
 Verify the two different image archives against their independent full

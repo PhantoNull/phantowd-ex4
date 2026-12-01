@@ -4008,6 +4008,10 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   receipt's commit and complete checksum roster before staging either set.
   The preview records the independently retained receipt digests for the
   candidate and fallback when supplied.
+  The QEMU archive recovery rehearsal can check those two digests and source
+  commits against a locally verified paired release preview before launching
+  either guest. It retains the preview with the guest logs and boot-file hashes.
+  The signed bundle remains scoped to the nightly QEMU research target.
 - **M10.3 — Target transaction.** Explicit preflight, staged, verified, installing,
   boot-pending, health-confirmed and recovery states. Journal durable boundaries;
   check space/power prerequisites. An ambiguous state must not restart installation

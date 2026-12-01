@@ -41,6 +41,8 @@ on:
       - 'support/qemu-rc0-*.sh'
       - 'support/qemu-rc0-pair.py'
       - 'support/qemu-rc0-initial-interrupt.py'
+      - 'support/verify-rc0-release-preview.py'
+      - 'support/tests/test-rc0-release-preview.py'
       - 'support/qemu-rc0-share-restore.py'
       - 'support/share_restore_evidence.py'
       - 'src/phantowd-api/cmd/rc0-management-fixture/**'
@@ -115,6 +117,8 @@ on:
       - 'support/qemu-rc0-*.sh'
       - 'support/qemu-rc0-pair.py'
       - 'support/qemu-rc0-initial-interrupt.py'
+      - 'support/verify-rc0-release-preview.py'
+      - 'support/tests/test-rc0-release-preview.py'
       - 'support/qemu-rc0-share-restore.py'
       - 'support/share_restore_evidence.py'
       - 'tools/phantowd-lab/**'
@@ -157,6 +161,7 @@ jobs:
           python3 -B support/container/test_augment_cyclonedx.py
           python3 -B support/container/test_rc0_license_coverage.py
           python3 -B support/tests/test-rc0-source-evidence.py
+          python3 -B support/tests/test-rc0-release-preview.py
           bash support/tests/test-revisionstore-media-log.sh "$PWD"
 
       - name: Prepare hosted runner disk budget
