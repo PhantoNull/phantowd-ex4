@@ -41,6 +41,14 @@ func provisionInheritedRC0TLS(io.Reader, string, string) error {
 	return errors.New("RC0 TLS provisioning requires Linux")
 }
 
+func writeInheritedRC0TLSReview(io.Writer, string) error {
+	return errors.New("RC0 TLS review requires Linux")
+}
+
+func resumeInheritedRC0TLS(string, string, string) error {
+	return errors.New("RC0 TLS resumption requires Linux")
+}
+
 func provisionInheritedRC0State(context.Context, io.Reader, string, string) error {
 	return errors.New("RC0 state provisioning requires Linux")
 }

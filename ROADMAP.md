@@ -2464,7 +2464,12 @@ milestone before enabling its controls; M1/M6 for deployment.
   issuance stay with the operator. Offline replacement requires the current
   leaf fingerprint and the exclusive state-root lock. The QEMU gate compares
   both identities actually served before and after separate guest boot cycles.
-  Interrupted-write recovery and device time recovery remain open.
+  The local TLS review reports current and staged role states and readable
+  leaf fingerprints under that lock. An operator can resume a complete stage
+  using the previously recorded current identity and the independently approved
+  staged identity. An already published match is reconciled without replacing
+  it. Unsafe or incomplete stages remain intact for offline review. Physical
+  power-interruption and device time recovery remain to be qualified.
 - **M5.3 — Typed operation API.** Map privileges and state transitions to endpoints.
   Preserve strict decoding, origin/Host validation, CSRF, bounded requests,
   generic errors and per-operation concurrency limits. Long jobs return durable

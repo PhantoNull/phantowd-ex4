@@ -795,6 +795,35 @@ and refuses non-Versatile PB machines. See the
   Restoring a still-valid identity uses the same replacement command with the
   current fingerprint. If the command reports an unconfirmed result, review the
   published identity and any staged file before proceeding.
+- With management stopped, `--review-rc0-tls` reads the current and staged
+  roles under the existing exclusive state-root lock. Supply the root on FD 3
+  and set `PHANTOWD_PUBLIC_ORIGIN` to the intended HTTPS origin. The JSON
+  result contains fixed role states and the SHA-256 of any readable, parsed
+  leaf from a matching key pair. `not-valid-for-origin` includes expiry and
+  hostname mismatch. An unreadable or unsafe role remains unavailable. The
+  report contains no PEM material, certificate names, paths or private keys.
+  A successful exit confirms that the report was read. Check its `status`
+  and both role results before selecting an action.
+- To resume a complete stage after interruption, compare the review with the
+  previous certificate record and the independently approved new certificate.
+  The new certificate must be valid at the current clock for the same HTTPS
+  origin. Keep the previous identity in protected external storage if it is
+  needed for rollback. With the same FD 3 and origin, run this command as the
+  trusted local launcher. Use `absent` only for confirmed first provisioning.
+
+  ```sh
+  phantowd-api --resume-rc0-tls \
+    --expected-tls-certificate "$PREVIOUS_LEAF_SHA256" \
+    --expected-staged-tls-certificate "$APPROVED_NEW_LEAF_SHA256" \
+    3<"$RC0_STATE_ROOT"
+  ```
+
+  Resumption syncs the verified stage, publishes it and reopens the final
+  identity under the same lock. If the earlier rename already completed, the
+  same command recognizes the valid published new identity and syncs the
+  directory without replacing it. An incomplete, unsafe or mismatched stage
+  stays in place for offline review. Establish client trust independently
+  before using the endpoint.
 - Runs as the dedicated `phantowd` user; serving as root is rejected.
 - `CGO_ENABLED=0`, ARMv5 `GOARM=5`. The isolated `passwordhash` package uses
   pinned, vendored `golang.org/x/crypto/argon2`; its BSD-3-Clause license ships

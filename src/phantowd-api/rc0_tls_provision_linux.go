@@ -80,23 +80,36 @@ func tlsLeafFingerprint(der []byte) string {
 }
 
 func rc0TLSBundleFingerprint(bundle []byte, origin string, now time.Time) string {
-	if len(bundle) == 0 || len(bundle) > maxTLSIdentityBytes {
-		return ""
-	}
 	parsed, err := parseOrigin(origin)
 	if err != nil || parsed.Scheme != "https" {
 		return ""
 	}
-	pair, err := tls.X509KeyPair(bundle, bundle)
-	if err != nil || validateTLSLeaf(&pair, parsed.Hostname(), now) != nil {
+	observed := reviewRC0TLSBundle(bundle, parsed.Hostname(), now)
+	if observed.Status != "valid" {
 		return ""
 	}
-	for _, der := range pair.Certificate[1:] {
+	return observed.CertificateSHA256
+}
+
+func reviewRC0TLSBundle(bundle []byte, host string, now time.Time) rc0TLSRoleReview {
+	invalid := rc0TLSRoleReview{Status: "invalid-bundle"}
+	if len(bundle) == 0 || len(bundle) > maxTLSIdentityBytes {
+		return invalid
+	}
+	pair, err := tls.X509KeyPair(bundle, bundle)
+	if err != nil {
+		return invalid
+	}
+	for _, der := range pair.Certificate {
 		if _, err := x509.ParseCertificate(der); err != nil {
-			return ""
+			return invalid
 		}
 	}
-	return tlsLeafFingerprint(pair.Certificate[0])
+	observed := rc0TLSRoleReview{Status: "valid", CertificateSHA256: tlsLeafFingerprint(pair.Certificate[0])}
+	if validateTLSLeaf(&pair, host, now) != nil {
+		observed.Status = "not-valid-for-origin"
+	}
+	return observed
 }
 
 // The retained state-root lock excludes the supervisor and other supported
@@ -123,6 +136,11 @@ func publishRC0TLS(root *os.File, bundle []byte, replace bool) error {
 	if closeErr := stage.Close(); err != nil || closeErr != nil {
 		return errRC0TLSProvision
 	}
+	return publishStagedRC0TLS(root, replace)
+}
+
+func publishStagedRC0TLS(root *os.File, replace bool) error {
+	dir := int(root.Fd())
 	flags := uint(unix.RENAME_NOREPLACE)
 	if replace {
 		flags = 0
