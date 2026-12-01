@@ -163,6 +163,14 @@ the retained receipt records agreement between the pre-boot manifests. Its share
 `1df63f92e811b5406c1fd0f318e60cdbb87c6f78af995896e7474da2e741a706`.
 [First hosted 112 MiB build pair](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46672724175)
 
+Both corrected clean builds at `82fb07c` passed the full comparison. A local
+replay of the 12 allowlisted paths produced the same receipt as CI with
+SHA-256 `d50750b7f681a49825ea724b121818be320ac9f5bf72d06b30f9b69fe2bfef0b`.
+Each root filesystem measured 117,440,512 bytes and retained the digest
+above. The replay matched the mixed-workload report and checked the retained
+license metadata from each lane independently.
+[Verified clean 112 MiB build pair](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46675423255)
+
 EX4 admission still needs the candidate production filesystem, actual boot
 and staging constraints, measured physical capacity and headroom for recovery.
 
