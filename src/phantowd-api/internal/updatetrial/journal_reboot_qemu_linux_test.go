@@ -22,10 +22,10 @@ const bootTrialDirectory = mediaMount + "/retained-boot-trial"
 
 func syntheticRunningBoot(t *testing.T, phase string) (Record, BootObservation) {
 	t.Helper()
-	requireSyntheticTrialMedia(t)
+	requireSyntheticTrialMediaMode(t, phase == "audit")
 	line, err := os.ReadFile("/proc/cmdline")
 	if err != nil || !strings.Contains(" "+strings.TrimSpace(string(line))+" ", " phantowd_update_trial_reboot="+phase+" ") {
-		t.Skip("dedicated two-boot fixture phase only")
+		t.Skip("dedicated multi-boot fixture phase only")
 	}
 	id, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
 	if err != nil || len(id) != 37 {
@@ -38,7 +38,7 @@ func syntheticRunningBoot(t *testing.T, phase string) (Record, BootObservation) 
 	record, boot, _ := newFixture(t)
 	record = bindTrialFixtureImages(t, string(line), phase, record)
 	boot.ImageSHA256 = record.data.CandidateSHA256
-	if phase == "reopen" {
+	if phase != "seed" {
 		boot.ImageSHA256 = record.data.FallbackSHA256
 	}
 	boot.BootID = strings.ReplaceAll(strings.TrimSpace(string(id)), "-", "")
@@ -71,7 +71,7 @@ func bindTrialFixtureImages(t *testing.T, commandLine, phase string, record Reco
 		t.Fatal("invalid candidate and fallback image digests")
 	}
 	expected := candidate
-	if phase == "reopen" {
+	if phase != "seed" {
 		expected = fallback
 	}
 	if string(identity) != expected+"\n" {
@@ -205,10 +205,45 @@ func TestTrialAfterGuestResetRetainsOriginalBoot(t *testing.T) {
 		report.RunningBoot != "same-boot" || report.ReviewRequired || report.Revision != fallback.Revision() {
 		t.Fatalf("durable review missed the confirmed fallback boot: %+v, %v", report, err)
 	}
-	verifyRunningFallbackCLI(t, directory, fallback)
+	verifyRunningFallbackCLI(t, directory, fallback, "same-boot")
 }
 
-func verifyRunningFallbackCLI(t *testing.T, directory *os.File, record Record) {
+func TestRetainedFallbackAfterAnotherBootRequiresReview(t *testing.T) {
+	pending, boot := syntheticRunningBoot(t, "audit")
+	directory, err := os.Open(bootTrialDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer directory.Close()
+	path := bootTrialDirectory + "/" + currentName
+	metadata := reviewStat(t, path)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, err := Decode(before)
+	if err != nil || record.Phase() != FallbackConfirmed || record.Revision() != 4 ||
+		record.Reason() != BootMismatch || record.data.Binding != pending.data.Binding ||
+		record.data.FallbackSHA256 != boot.ImageSHA256 || record.data.FallbackBootID == boot.BootID {
+		t.Fatalf("read-only boot did not retain the previous fallback confirmation: %v", err)
+	}
+	report, err := InspectReviewWithOptions(t.Context(), directory, ReviewOptions{
+		CompareCurrentBoot: true, ExpectedCandidateSHA256: record.data.CandidateSHA256,
+		ExpectedFallbackSHA256: record.data.FallbackSHA256,
+	})
+	if err != nil || report.Phase != FallbackConfirmed || report.Reason != BootMismatch ||
+		report.Revision != record.Revision() || report.RunningBoot != "different-boot" ||
+		report.ExpectedImageBinding != "matched" || !report.ReviewRequired {
+		t.Fatalf("prior fallback confirmation did not request review: %+v, %v", report, err)
+	}
+	verifyRunningFallbackCLI(t, directory, record, "different-boot")
+	after, err := os.ReadFile(path)
+	if err != nil || string(after) != string(before) || reviewStat(t, path) != metadata {
+		t.Fatal("review on the next boot changed the prior confirmation", err)
+	}
+}
+
+func verifyRunningFallbackCLI(t *testing.T, directory *os.File, record Record, relation string) {
 	t.Helper()
 	line, err := os.ReadFile("/proc/cmdline")
 	if err != nil {
@@ -230,7 +265,7 @@ func verifyRunningFallbackCLI(t *testing.T, directory *os.File, record Record) {
 		candidate, fallback, binding string
 		reviewRequired               bool
 	}{
-		{candidate, fallback, "matched", false},
+		{candidate, fallback, "matched", relation != "same-boot"},
 		{fallback, candidate, "mismatched", true},
 	} {
 		cmd := exec.CommandContext(ctx, "/usr/sbin/phantowd-revisionstore-media-api",
@@ -244,7 +279,7 @@ func verifyRunningFallbackCLI(t *testing.T, directory *os.File, record Record) {
 		var report ReviewReport
 		if err := json.Unmarshal(output, &report); err != nil || report.State != "current-record" ||
 			report.Phase != FallbackConfirmed || report.Reason != BootMismatch || report.Revision != record.Revision() ||
-			report.RunningBoot != "same-boot" || report.ExpectedImageBinding != check.binding || report.ReviewRequired != check.reviewRequired {
+			report.RunningBoot != relation || report.ExpectedImageBinding != check.binding || report.ReviewRequired != check.reviewRequired {
 			t.Fatalf("ordinary update-trial review lost the fallback evidence: %+v, %v", report, err)
 		}
 		for _, value := range []string{candidate, fallback, record.data.BootID, record.data.FallbackBootID} {
@@ -257,7 +292,7 @@ func verifyRunningFallbackCLI(t *testing.T, directory *os.File, record Record) {
 	if err != nil || string(after) != string(before) || reviewStat(t, path) != metadata {
 		t.Fatal("ordinary update-trial review changed the retained journal", err)
 	}
-	t.Log("Ordinary RC0 review matched the fallback image binding, refused swapped roles and preserved the retained journal.")
+	t.Logf("Ordinary RC0 review preserved the retained fallback and reported %s with the expected image binding.", relation)
 }
 
 func openBootTrial(t *testing.T) (*os.File, *Journal) {

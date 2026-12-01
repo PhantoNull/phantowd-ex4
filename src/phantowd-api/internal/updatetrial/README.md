@@ -109,10 +109,11 @@ phantowd-api --review-update-trial --compare-current-boot 3<"$TRIAL_JOURNAL_DIR"
 ```
 
 The optional `running_boot_relation` reports `same-boot`, `different-boot`,
-`not-recorded` or `unavailable`. A retained `boot-observed` trial needs
-review when this check finds a different kernel boot or cannot read a usable
-boot identifier. The report preserves the stored phase and reason. A matching
-ID establishes the boot relation. An observed schema 2 trial also reports
+`not-recorded` or `unavailable`. A retained observation, candidate health
+confirmation or fallback confirmation needs review when this check finds a
+different kernel boot or cannot read a usable boot identifier. The report
+preserves the stored phase and reason as historical evidence. A matching ID
+establishes the boot relation. An observed schema 2 trial also reports
 `health_deadline_status` as `open`, `expired` or `unavailable`. Expired or
 unavailable deadline evidence requests review while preserving the recorded
 phase. A `fallback-confirmed` result compares the running boot with the
@@ -209,7 +210,11 @@ After the second boot confirms the fallback, the ordinary command reviews
 the retained journal through its inherited directory descriptor. It reports
 the expected pair as matched and swapped roles as requiring review. The
 fixture checks the journal bytes and metadata and confirms that the JSON
-omits digests and boot IDs. For an archived rehearsal, set
+omits digests and boot IDs. A third boot of the same fallback mounts the
+journal disk read-only and requires review of the prior confirmation. The
+fixture checks its unchanged phase and reason, verifies that the exact image
+pair still matches, and compares the entire journal disk before and after the
+third boot. For an archived rehearsal, set
 `PHANTOWD_UPDATE_TRIAL_REVIEW_API` to the absolute path of a verified ARMv5
 `phantowd-api` binary before running the trial command above. The runner
 inserts the binary into its private fixture copy.

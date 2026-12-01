@@ -128,19 +128,27 @@ done <<<"$trial_proof"
 printf '%s\n' 'PHANTOWD_UPDATE_TRIAL_LOG_CONTROLS_DONE intent=verified diagnostic=verified scope=host-parser-only guest=false'
 
 reboot_line='reboot: Restarting system'
-for phase in seed reopen; do
-    if [ "$phase" = seed ]; then
-        stage='PHANTOWD_UPDATE_TRIAL_BOOT_SEED_PREPARED synthetic_ext4=true'
-        done='PHANTOWD_UPDATE_TRIAL_BOOT_SEED persisted=boot-observed reset=awaited'
-        expected=TestPersistTrialBeforeGuestReset
-    else
-        stage='PHANTOWD_UPDATE_TRIAL_BOOT_REOPEN_PREPARED synthetic_ext4=true'
-        done='PHANTOWD_UPDATE_TRIAL_BOOT_REOPEN original_boot=retained replay=refused review=boot-mismatch fallback=confirmed normal_unmount=true'
-        expected=TestTrialAfterGuestResetRetainsOriginalBoot
-    fi
+for phase in seed reopen audit; do
+    case "$phase" in
+        seed)
+            stage='PHANTOWD_UPDATE_TRIAL_BOOT_SEED_PREPARED synthetic_ext4=true'
+            done='PHANTOWD_UPDATE_TRIAL_BOOT_SEED persisted=boot-observed reset=awaited'
+            expected=TestPersistTrialBeforeGuestReset
+            ;;
+        reopen)
+            stage='PHANTOWD_UPDATE_TRIAL_BOOT_REOPEN_PREPARED synthetic_ext4=true'
+            done='PHANTOWD_UPDATE_TRIAL_BOOT_REOPEN original_boot=retained replay=refused review=boot-mismatch fallback=confirmed normal_unmount=true'
+            expected=TestTrialAfterGuestResetRetainsOriginalBoot
+            ;;
+        audit)
+            stage='PHANTOWD_UPDATE_TRIAL_BOOT_AUDIT_PREPARED synthetic_ext4=true readonly=true'
+            done='PHANTOWD_UPDATE_TRIAL_BOOT_AUDIT fallback=retained current_boot=different review=required normal_unmount=true'
+            expected=TestRetainedFallbackAfterAnotherBootRequiresReview
+            ;;
+    esac
     proof="$stage"$'\n'"--- PASS: $expected (0.01s)"$'\nPASS\n'"$done"
     invalid_reboot="$proof"$'\n'"$reboot_line"
-    if [ "$phase" = reopen ]; then
+    if [ "$phase" != seed ]; then
         proof="$invalid_reboot"
         invalid_reboot="$stage"$'\n'"--- PASS: $expected (0.01s)"$'\nPASS\n'"$done"
     fi
@@ -154,4 +162,4 @@ for phase in seed reopen; do
         fi
     done
 done
-printf '%s\n' 'PHANTOWD_UPDATE_TRIAL_REBOOT_LOG_CONTROLS_DONE seed_requires_no_reboot=true reopen_requires_reboot=true'
+printf '%s\n' 'PHANTOWD_UPDATE_TRIAL_REBOOT_LOG_CONTROLS_DONE seed_requires_no_reboot=true reopen_requires_reboot=true audit_requires_reboot=true'

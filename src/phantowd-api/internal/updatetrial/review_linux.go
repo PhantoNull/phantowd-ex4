@@ -113,19 +113,20 @@ func inspectReview(ctx context.Context, directory *os.File, readBoot func() (str
 				recordedBoot = decoded.data.FallbackBootID
 			}
 			report.RunningBoot = bootRelation(recordedBoot, runningBoot)
-			if decoded.Phase() == BootObserved {
+			switch decoded.Phase() {
+			case BootObserved, HealthConfirmed, FallbackConfirmed:
 				report.ReviewRequired = report.RunningBoot != "same-boot"
-				if decoded.data.HealthDeadline > 0 {
-					switch {
-					case report.RunningBoot != "same-boot" || elapsed < decoded.data.ObservedAt:
-						report.HealthDeadlineStatus = "unavailable"
-					case decoded.deadlineReached(elapsed):
-						report.HealthDeadlineStatus = "expired"
-					default:
-						report.HealthDeadlineStatus = "open"
-					}
-					report.ReviewRequired = report.HealthDeadlineStatus != "open"
+			}
+			if decoded.Phase() == BootObserved && decoded.data.HealthDeadline > 0 {
+				switch {
+				case report.RunningBoot != "same-boot" || elapsed < decoded.data.ObservedAt:
+					report.HealthDeadlineStatus = "unavailable"
+				case decoded.deadlineReached(elapsed):
+					report.HealthDeadlineStatus = "expired"
+				default:
+					report.HealthDeadlineStatus = "open"
 				}
+				report.ReviewRequired = report.HealthDeadlineStatus != "open"
 			}
 		}
 		if compareImages {

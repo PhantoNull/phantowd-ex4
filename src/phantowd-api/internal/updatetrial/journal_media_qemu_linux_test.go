@@ -24,6 +24,11 @@ const mediaMount = "/run/phantowd-revisionstore-media"
 
 func requireSyntheticTrialMedia(t *testing.T) {
 	t.Helper()
+	requireSyntheticTrialMediaMode(t, false)
+}
+
+func requireSyntheticTrialMediaMode(t *testing.T, readOnly bool) {
+	t.Helper()
 	if runtime.GOARCH != "arm" {
 		t.Skip("dedicated synthetic ARM guest only")
 	}
@@ -38,8 +43,12 @@ func requireSyntheticTrialMedia(t *testing.T) {
 	var fs, rootFS unix.Statfs_t
 	var mount, device unix.Stat_t
 	const flags = unix.ST_NOSUID | unix.ST_NODEV | unix.ST_NOEXEC
+	wantFlags := uint64(flags)
+	if readOnly {
+		wantFlags |= unix.ST_RDONLY
+	}
 	if unix.Statfs(mediaMount, &fs) != nil || fs.Type != unix.EXT4_SUPER_MAGIC ||
-		fs.Flags&(flags|unix.ST_RDONLY) != flags || fs.Bsize <= 0 ||
+		uint64(fs.Flags)&(flags|unix.ST_RDONLY) != wantFlags || fs.Bsize <= 0 ||
 		fs.Blocks*uint64(fs.Bsize) > 32<<20 ||
 		unix.Statfs("/", &rootFS) != nil || rootFS.Flags&unix.ST_RDONLY == 0 ||
 		unix.Lstat(mediaMount, &mount) != nil || mount.Mode&unix.S_IFMT != unix.S_IFDIR ||

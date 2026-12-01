@@ -112,6 +112,25 @@ func TestInspectReviewBootRelation(t *testing.T) {
 		t.Fatal(err)
 	}
 	other := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	deadlined, err := NewPendingWithHealthDeadline(pending.data.Binding, boot.At+time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidate, err := deadlined.ObserveBoot(boot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	interrupted, err := candidate.MarkInterrupted()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fallbackBoot := BootObservation{
+		TrialID: boot.TrialID, ImageSHA256: pending.data.FallbackSHA256, BootID: other, At: 2 * time.Second,
+	}
+	fallback, err := interrupted.ConfirmFallback(fallbackBoot, readyHealth(other, fallbackBoot.At), time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name, running, relation string
 		input                   Record
@@ -121,7 +140,12 @@ func TestInspectReviewBootRelation(t *testing.T) {
 		{"same", boot.BootID, "same-boot", observed, false},
 		{"different", other, "different-boot", observed, true},
 		{"unavailable", "", "unavailable", observed, true},
-		{"historically-confirmed", other, "different-boot", confirmed, false},
+		{"confirmed candidate same boot", boot.BootID, "same-boot", confirmed, false},
+		{"confirmed candidate after restart", other, "different-boot", confirmed, true},
+		{"confirmed candidate boot unavailable", "", "unavailable", confirmed, true},
+		{"confirmed fallback same boot", other, "same-boot", fallback, false},
+		{"confirmed fallback after restart", strings.Repeat("b", 32), "different-boot", fallback, true},
+		{"confirmed fallback boot unavailable", "", "unavailable", fallback, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path, directory := testDirectory(t)
@@ -142,6 +166,10 @@ func TestInspectReviewBootRelation(t *testing.T) {
 			}
 			if reviewStat(t, entry) != before {
 				t.Fatal("boot comparison changed the retained record metadata")
+			}
+			offline, err := InspectReview(context.Background(), directory)
+			if err != nil || offline.RunningBoot != "" || offline.ReviewRequired || offline.Phase != tc.input.Phase() {
+				t.Fatalf("offline review lost the historical record: %+v, %v", offline, err)
 			}
 		})
 	}

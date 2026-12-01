@@ -64,6 +64,10 @@ BEGIN {
         stage = "PHANTOWD_UPDATE_TRIAL_BOOT_REOPEN_PREPARED synthetic_ext4=true"
         done = "PHANTOWD_UPDATE_TRIAL_BOOT_REOPEN original_boot=retained replay=refused review=boot-mismatch fallback=confirmed normal_unmount=true"
         expected[++required] = "TestTrialAfterGuestResetRetainsOriginalBoot"
+    } else if (profile == "trial-boot-audit") {
+        stage = "PHANTOWD_UPDATE_TRIAL_BOOT_AUDIT_PREPARED synthetic_ext4=true readonly=true"
+        done = "PHANTOWD_UPDATE_TRIAL_BOOT_AUDIT fallback=retained current_boot=different review=required normal_unmount=true"
+        expected[++required] = "TestRetainedFallbackAfterAnotherBootRequiresReview"
     } else if (profile == "trial") {
         stage = "PHANTOWD_UPDATE_TRIAL_EXT4_PREPARED synthetic_ext4=true snapshot=true"
         done = "PHANTOWD_UPDATE_TRIAL_EXT4 status=verified short_write=verified enospc=verified intent=verified diagnostic=verified normal_unmount=true"
@@ -106,5 +110,5 @@ BEGIN {
 END {
     if (state != 3 || passed != required || refused ||
         (profile == "trial-boot-seed" && rebooted != 0) ||
-        (profile == "trial-boot-reopen" && rebooted != 1)) exit 1
+        ((profile == "trial-boot-reopen" || profile == "trial-boot-audit") && rebooted != 1)) exit 1
 }

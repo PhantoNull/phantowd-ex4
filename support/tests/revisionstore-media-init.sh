@@ -9,11 +9,16 @@ mount -t sysfs sysfs /sys
 awk '$2 == "/dev" && $3 == "devtmpfs" { found = 1 } END { exit !found }' /proc/mounts
 mount -t tmpfs -o nosuid,nodev,noexec,size=16m,mode=0755 tmpfs /run
 mkdir /run/phantowd-revisionstore-media
-mount -t ext4 -o rw,nosuid,nodev,noexec /dev/sdb /run/phantowd-revisionstore-media
+command_line=" $(cat /proc/cmdline) "
+mount_options=rw
+case "$command_line" in
+    *' phantowd_update_trial_reboot=audit '*) mount_options=ro,noload ;;
+esac
+mount -t ext4 -o "$mount_options,nosuid,nodev,noexec" /dev/sdb /run/phantowd-revisionstore-media
 export TMPDIR=/run/phantowd-revisionstore-media
-case " $(cat /proc/cmdline) " in
+case "$command_line" in
     *' phantowd_update_trial_media=1 '*)
-        case " $(cat /proc/cmdline) " in
+        case "$command_line" in
             *' phantowd_update_trial_reboot=seed '*)
                 echo 'PHANTOWD_UPDATE_TRIAL_BOOT_SEED_PREPARED synthetic_ext4=true'
                 if /usr/sbin/phantowd-revisionstore-media-tests -test.run '^TestPersistTrialBeforeGuestReset$' -test.timeout 45s -test.count 1 -test.v; then
@@ -33,6 +38,16 @@ case " $(cat /proc/cmdline) " in
                     echo PHANTOWD_UPDATE_TRIAL_EXT4_FAILED
                 fi
                 sync
+                exec reboot -f
+                ;;
+            *' phantowd_update_trial_reboot=audit '*)
+                echo 'PHANTOWD_UPDATE_TRIAL_BOOT_AUDIT_PREPARED synthetic_ext4=true readonly=true'
+                if /usr/sbin/phantowd-revisionstore-media-tests -test.run '^TestRetainedFallbackAfterAnotherBootRequiresReview$' -test.timeout 45s -test.count 1 -test.v &&
+                    umount "$TMPDIR"; then
+                    echo 'PHANTOWD_UPDATE_TRIAL_BOOT_AUDIT fallback=retained current_boot=different review=required normal_unmount=true'
+                else
+                    echo PHANTOWD_UPDATE_TRIAL_EXT4_FAILED
+                fi
                 exec reboot -f
                 ;;
         esac

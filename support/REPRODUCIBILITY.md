@@ -212,9 +212,13 @@ Git checkout and the trusted receipt, check the archived files, lane identity,
 image checksums and ordered trial completion markers.
 
 ```sh
-sh support/rc0-reproducibility-receipt.sh --verify-trial \
+sh support/rc0-reproducibility-receipt.sh --verify-trial-post-reboot \
   "$TRIAL_ARTIFACT" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE"
 ```
+
+The current check also requires the third boot to preserve the fallback
+confirmation as historical evidence and request review of the new boot.
+Use `--verify-trial` for older two-boot artifacts.
 
 The retained checksums identify the test inputs after the image archive
 expires. Rechecking the actual image bytes requires the image archive.

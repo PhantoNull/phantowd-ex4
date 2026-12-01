@@ -174,6 +174,24 @@ expect_no_receipt --verify-trial "$trial" "$full_receipt" 123456789 2 one
 cp "$temporary/trial-log" "$trial/rc0-update-trial.log"
 write_trial_checksums
 run_receipt --verify-trial "$trial" "$full_receipt" 123456789 2 one >/dev/null
+expect_no_receipt --verify-trial-post-reboot "$trial" "$full_receipt" 123456789 2 one
+audit='PHANTOWD_UPDATE_TRIAL_BOOT_AUDIT fallback=retained current_boot=different review=required normal_unmount=true'
+awk -v audit="$audit" '/^PHANTOWD_REVISIONSTORE_MEDIA_COMPLETE / { print audit } { print }' \
+    "$temporary/trial-log" > "$temporary/audited-trial-log"
+cp "$temporary/audited-trial-log" "$trial/rc0-update-trial.log"
+write_trial_checksums
+run_receipt --verify-trial-post-reboot "$trial" "$full_receipt" 123456789 2 one >/dev/null
+sed 's/current_boot=different/current_boot=same/' "$temporary/audited-trial-log" > "$trial/rc0-update-trial.log"
+write_trial_checksums
+expect_no_receipt --verify-trial-post-reboot "$trial" "$full_receipt" 123456789 2 one
+{
+    printf '%s\n' "$audit"
+    cat "$temporary/audited-trial-log"
+} > "$trial/rc0-update-trial.log"
+write_trial_checksums
+expect_no_receipt --verify-trial-post-reboot "$trial" "$full_receipt" 123456789 2 one
+cp "$temporary/trial-log" "$trial/rc0-update-trial.log"
+write_trial_checksums
 mixed="$temporary/mixed"
 mkdir "$mixed"
 cp "$trial/source.txt" "$trial/SHA256SUMS" "$mixed/"

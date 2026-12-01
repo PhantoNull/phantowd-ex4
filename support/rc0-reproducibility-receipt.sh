@@ -15,7 +15,7 @@ case "${1:-}" in
         run_attempt=$3
         lane=$4
         ;;
-    --verify-candidate|--verify-trial|--verify-mixed)
+    --verify-candidate|--verify-trial|--verify-trial-post-reboot|--verify-mixed)
         if [ "$#" -ne 6 ]; then
             echo "usage: $0 $1 EVIDENCE-DIRECTORY RECEIPT RUN-ID RUN-ATTEMPT {one|two}" >&2
             exit 2
@@ -139,7 +139,7 @@ if [ "$mode" = verify-candidate ]; then
     exit 0
 fi
 
-if [ "$mode" = verify-trial ]; then
+if [ "$mode" = verify-trial ] || [ "$mode" = verify-trial-post-reboot ]; then
     for name in rc0-update-trial.log SHA256SUMS evidence.sha256; do
         if [ ! -f "$left/$name" ] || [ -L "$left/$name" ]; then
             echo "update-trial evidence requires a regular $name" >&2
@@ -154,21 +154,23 @@ if [ "$mode" = verify-trial ]; then
         echo 'update-trial evidence does not match the full comparison receipt' >&2
         exit 1
     fi
-    if ! awk '
+    if ! awk -v mode="$mode" '
         BEGIN {
             expected[1] = "PHANTOWD_UPDATE_TRIAL_EXT4 status=verified short_write=verified enospc=verified intent=verified diagnostic=verified normal_unmount=true"
             expected[2] = "PHANTOWD_UPDATE_TRIAL_BOOT_SEED persisted=boot-observed reset=awaited"
             expected[3] = "PHANTOWD_UPDATE_TRIAL_GUEST_RESET kill=SIGKILL same_ext4=true"
             expected[4] = "PHANTOWD_UPDATE_TRIAL_BOOT_REOPEN original_boot=retained replay=refused review=boot-mismatch fallback=confirmed normal_unmount=true"
             expected[5] = "PHANTOWD_REVISIONSTORE_MEDIA_COMPLETE base_unchanged=true authority=false scope=qemu-only"
+            audit = "PHANTOWD_UPDATE_TRIAL_BOOT_AUDIT fallback=retained current_boot=different review=required normal_unmount=true"
         }
         { sub(/\r$/, "") }
-        /^PHANTOWD_(UPDATE_TRIAL_(EXT4 |BOOT_SEED |GUEST_RESET |BOOT_REOPEN )|REVISIONSTORE_MEDIA_COMPLETE )/ {
-            if ($0 != expected[++seen]) refused = 1
+        /^PHANTOWD_(UPDATE_TRIAL_(EXT4 |BOOT_SEED |GUEST_RESET |BOOT_REOPEN |BOOT_AUDIT )|REVISIONSTORE_MEDIA_COMPLETE )/ {
+            if ($0 == audit && seen == 4 && !audited) audited = 1
+            else if ($0 != expected[++seen]) refused = 1
         }
         /--- (FAIL|SKIP):|^FAIL$|Kernel panic|WARNING: DATA RACE/ { refused = 1 }
         NF { last = $0 }
-        END { exit !(seen == 5 && !refused && last == expected[5]) }
+        END { exit !(seen == 5 && !refused && last == expected[5] && (mode != "verify-trial-post-reboot" || audited)) }
     ' "$left/rc0-update-trial.log"; then
         echo 'update-trial evidence lacks ordered completion markers' >&2
         exit 1

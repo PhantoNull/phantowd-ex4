@@ -176,6 +176,17 @@ if [ "$profile" = trial ]; then
     cat "$reopen_log"
     [ "$status" -eq 0 ]
     awk -v profile=trial-boot-reopen -f "$verify_log" "$reopen_log"
+
+    retained_sha256=$(sha256sum "$retained")
+    audit_log="$scratch/audit.log"
+    status=0
+    (run_guest "file=$retained,format=raw,if=scsi,readonly=on" "phantowd_update_trial_reboot=audit" \
+        "$fallback_base" "$fallback_root" timeout --signal=TERM --kill-after=2 60) \
+        >"$audit_log" 2>&1 || status=$?
+    cat "$audit_log"
+    [ "$status" -eq 0 ]
+    awk -v profile=trial-boot-audit -f "$verify_log" "$audit_log"
+    [ "$(sha256sum "$retained")" = "$retained_sha256" ]
 fi
 
 [ "$(sha256sum "$base/rootfs.ext2" | cut -d ' ' -f 1)" = "$base_hash" ]
