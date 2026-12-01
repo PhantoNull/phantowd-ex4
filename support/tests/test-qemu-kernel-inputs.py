@@ -150,6 +150,22 @@ class KernelInputs(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         inputs.audit(config)
 
+    def test_rc0_requires_shared_storage_acl_and_unambiguous_packet_config(self):
+        with tempfile.TemporaryDirectory() as temp:
+            config = Path(temp) / "config"
+            good = "\n".join(inputs.REQUIRED + inputs.RC0_REQUIRED) + "\n"
+            config.write_text(good)
+            inputs.audit(config, rc0=True)
+            for key, text in (
+                    ("CONFIG_EXT4_FS_POSIX_ACL", good.replace(
+                        "CONFIG_EXT4_FS_POSIX_ACL=y",
+                        "# CONFIG_EXT4_FS_POSIX_ACL is not set")),
+                    ("CONFIG_PACKET", good + "# CONFIG_PACKET is not set\n")):
+                with self.subTest(key=key):
+                    config.write_text(text)
+                    with self.assertRaisesRegex(ValueError, key):
+                        inputs.audit(config, rc0=True)
+
 
 if __name__ == "__main__":
     unittest.main()

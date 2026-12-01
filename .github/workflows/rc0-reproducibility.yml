@@ -23,6 +23,7 @@ on:
       - 'support/tests/test-rc0-source-evidence.py'
       - 'support/tests/test-buildroot-samba-maintenance.sh'
       - 'support/container/build-qemu-iscsi-client.sh'
+      - 'support/container/qemu_kernel_inputs.py'
       - 'support/container/qemu_lio_inputs.py'
       - 'support/fixtures/patches/linux-lio-idle-disable.patch'
       - 'support/fixtures/qemu-rc0-lio-dormant.sh'

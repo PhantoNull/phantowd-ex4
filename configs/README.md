@@ -4,6 +4,11 @@
 uses QEMU's ARM926/VersatilePB machine to exercise an ARMv5 userspace and a
 modern kernel without pretending to emulate the EX4 board.
 
+`phantowd_rc0_armv5_defconfig` uses the same VersatilePB machine for managed
+storage and file services. Before booting the guest or exporting artifacts,
+the build checks its resolved Linux configuration for filesystem ACLs, RAID1,
+policy routing, nftables, NFSv3 and the file-backed iSCSI target.
+
 The QEMU configuration is deliberately named `qemu`, not `ex4`. An eventual
 EX4 defconfig will only be added after a model-specific device tree, peripheral
 bring-up, a non-persistent boot path, and recovery have been validated.
