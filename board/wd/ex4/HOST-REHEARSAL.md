@@ -103,10 +103,11 @@ Use the candidate's verification arguments in the same `args` array.
 Set `CURRENT_RELEASE` to the exact version recorded for the approved
 fallback, `FALLBACK_BUNDLE` to its local bundle directory, and
 `EXPECTED_FALLBACK_MANIFEST_SHA256` to the manifest SHA-256 from its retained
-verification report. Both bundles must use the approved key, model, revision
-and channel. The candidate must be newer. Provide enough host scratch space
-for both payload sets at once. The rehearsal reads the fallback back again
-after staging the candidate and removes both sets before returning.
+verification report. Both bundles must use their approved signing key and
+the same model, revision and channel. The candidate must be newer. Provide
+enough host scratch space for both payload sets at once. The rehearsal reads
+the fallback back again after staging the candidate and removes both sets
+before returning.
 
 ```bash
 status=0
@@ -124,6 +125,14 @@ jq -e --arg fallback "$EXPECTED_FALLBACK_MANIFEST_SHA256" '
 Retain the two manifest digests with the preview. The synthetic fixture
 exercises the two-bundle path, including refusal of a wrong fallback digest,
 an untrusted signature and corrupted payloads.
+
+For a planned key rotation, pass both `--fallback-public-key "$APPROVED_FALLBACK_KEY"`
+and `--expected-fallback-key-id "$APPROVED_FALLBACK_FINGERPRINT"` to the same
+command. Obtain these from the independent approval record for the exact
+fallback, along with its manifest digest. Keep the candidate's approved key
+and fingerprint in `args`. Retain each bundle's `signing_key_id` alongside its
+manifest digest in the preview. If a key has been revoked, use an approved
+fallback signed by a trusted key.
 
 ```bash
 GOTOOLCHAIN=local GOPROXY=off go -C tools/phantowd-lab test -v \

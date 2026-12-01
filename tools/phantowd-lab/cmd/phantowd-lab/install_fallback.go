@@ -14,7 +14,7 @@ import (
 )
 
 type fallbackFlags struct {
-	directory, pin string
+	directory, pin, keyPath, keyID string
 }
 
 func (f *fallbackFlags) bind(flags *flag.FlagSet) {
@@ -35,10 +35,21 @@ func (f *fallbackFlags) bind(flags *flag.FlagSet) {
 		f.pin = pin
 		return nil
 	})
+	flags.Func("fallback-public-key", "separately approved raw Ed25519 public key for the fallback", func(path string) error {
+		if path == "" || f.keyPath != "" {
+			return errors.New("--fallback-public-key requires one nonempty path")
+		}
+		f.keyPath = path
+		return nil
+	})
+	bindExpectedReleaseKeyID(flags, "expected-fallback-key-id", &f.keyID)
 }
 
 func (f fallbackFlags) validate(currentVersion string, stage bool) error {
-	if f.directory == "" && f.pin == "" {
+	if (f.keyPath == "") != (f.keyID == "") {
+		return errors.New("--fallback-public-key and --expected-fallback-key-id must be supplied together")
+	}
+	if f.directory == "" && f.pin == "" && f.keyPath == "" {
 		return nil
 	}
 	if f.directory == "" || f.pin == "" || currentVersion == "" || !stage {
@@ -47,7 +58,7 @@ func (f fallbackFlags) validate(currentVersion string, stage bool) error {
 	return nil
 }
 
-func (f fallbackFlags) preview(manifest, signature io.Reader, key ed25519.PublicKey, artifacts, model, revision, channel string, prerequisites releaseverify.InspectionPrerequisites, stage bool) (releaseverify.InstallationPreview, error) {
+func (f fallbackFlags) preview(manifest, signature io.Reader, key, fallbackKey ed25519.PublicKey, artifacts, model, revision, channel string, prerequisites releaseverify.InspectionPrerequisites, stage bool) (releaseverify.InstallationPreview, error) {
 	if f.directory == "" {
 		return releaseverify.PreviewInstallationWithPrerequisites(manifest, signature, key, artifacts, model, revision, channel, prerequisites, stage)
 	}
@@ -65,5 +76,8 @@ func (f fallbackFlags) preview(manifest, signature io.Reader, key ed25519.Public
 		return releaseverify.InstallationPreview{}, errors.New("fallback detached Ed25519 signature must be exactly 64 bytes")
 	}
 	return releaseverify.PreviewUpgradeWithFallback(manifest, signature, key, artifacts, model, revision, channel, prerequisites,
-		releaseverify.FallbackInput{Manifest: fallbackManifest, Signature: fallbackSignature, ArtifactDirectory: f.directory, ExpectedManifestSHA256: f.pin})
+		releaseverify.FallbackInput{
+			Manifest: fallbackManifest, Signature: fallbackSignature, PublicKey: fallbackKey,
+			ArtifactDirectory: f.directory, ExpectedManifestSHA256: f.pin,
+		})
 }

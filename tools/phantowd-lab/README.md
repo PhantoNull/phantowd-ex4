@@ -28,7 +28,7 @@ boundary, not a qualified controller driver or permission to transmit commands.
 phantowd-lab build-release-manifest --artifacts DIR --public-key FILE --release-version VERSION --channel stable|beta|nightly --model ID --revision ID --source-commit SHA --buildroot-version VERSION --kernel-version VERSION --minimum-installer VERSION --artifact NAME:ROLE [--revision ID ...] [--artifact NAME:ROLE ...]
 phantowd-lab inspect-github-release --tag VERSION --public-key FILE --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]
 phantowd-lab inspect-release --manifest FILE --signature FILE --public-key FILE --artifacts DIR --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]
-phantowd-lab plan-install --manifest FILE --signature FILE --public-key FILE --artifacts DIR --model ID --revision ID --channel stable|beta|nightly --installer-version VERSION [--current-version VERSION] [--verify-staging] [--fallback-bundle DIR --expected-fallback-manifest SHA256]
+phantowd-lab plan-install --manifest FILE --signature FILE --public-key FILE --artifacts DIR --model ID --revision ID --channel stable|beta|nightly --installer-version VERSION [--current-version VERSION] [--verify-staging] [--fallback-bundle DIR --expected-fallback-manifest SHA256 [--fallback-public-key FILE --expected-fallback-key-id SHA256_ID]]
 phantowd-lab inspect-update FILE
 phantowd-lab inspect-mtd3 FILE
 phantowd-lab inspect-rescue FILE
@@ -320,11 +320,14 @@ For an upgrade rehearsal, add `--fallback-bundle DIR` and
 `--expected-fallback-manifest SHA256` with both `--current-version` and
 `--verify-staging`. The fallback directory contains `manifest.json`,
 `manifest.sig` and its signed payload files. Use the exact manifest digest
-recorded when the fallback was independently approved. Both manifests must
-authenticate under the supplied key, target the requested model, hardware
-revision and channel, and support the supplied installer version. The signed
-fallback version must exactly match the supplied current version. The candidate
-must be strictly newer.
+recorded when the fallback was independently approved. By default both
+manifests authenticate under the supplied key. A fallback signed with a
+different approved key also requires `--fallback-public-key FILE` and
+`--expected-fallback-key-id sha256:<lowercase hex>`. The fingerprint is
+checked before opening either manifest. Both bundles target the requested
+model, hardware revision and channel and support the supplied installer
+version. The signed fallback version must exactly match the supplied current
+version. The candidate must be strictly newer.
 
 The command checks both manifests before accessing payloads. It stages and
 checks the fallback first, retains it while staging and checking the

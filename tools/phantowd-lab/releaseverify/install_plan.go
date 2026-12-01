@@ -36,6 +36,7 @@ type LogicalPayload struct {
 // FallbackInput describes a separately selected signed bundle on the host.
 type FallbackInput struct {
 	Manifest, Signature    io.Reader
+	PublicKey              ed25519.PublicKey // Independently trusted fallback key. Nil reuses the candidate key.
 	ArtifactDirectory      string
 	ExpectedManifestSHA256 string
 }
@@ -100,6 +101,12 @@ func PreviewUpgradeWithFallback(manifestReader, signatureReader io.Reader, publi
 	if fallback.Manifest == nil || fallback.Signature == nil || fallback.ArtifactDirectory == "" {
 		return InstallationPreview{}, errors.New("fallback manifest, signature and artifact directory are required")
 	}
+	fallbackKey := fallback.PublicKey
+	if fallbackKey == nil {
+		fallbackKey = publicKey
+	} else if len(fallbackKey) != ed25519.PublicKeySize {
+		return InstallationPreview{}, errors.New("trusted fallback public key must be exactly 32 bytes")
+	}
 	candidate, report, err := inspectMetadataWithPrerequisites(manifestReader, signatureReader, publicKey,
 		modelID, hardwareRevision, channel, prerequisites)
 	if err != nil {
@@ -107,7 +114,7 @@ func PreviewUpgradeWithFallback(manifestReader, signatureReader io.Reader, publi
 	}
 	rehearsal := &FallbackRehearsal{ExpectedManifestSHA256: fallback.ExpectedManifestSHA256}
 	if candidate != nil {
-		retained, fallbackReport, err := inspectMetadataWithPrerequisites(fallback.Manifest, fallback.Signature, publicKey,
+		retained, fallbackReport, err := inspectMetadataWithPrerequisites(fallback.Manifest, fallback.Signature, fallbackKey,
 			modelID, hardwareRevision, channel, InspectionPrerequisites{InstallerVersion: prerequisites.InstallerVersion})
 		if err != nil {
 			return InstallationPreview{}, err

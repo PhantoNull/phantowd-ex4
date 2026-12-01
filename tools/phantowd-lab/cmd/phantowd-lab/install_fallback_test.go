@@ -27,13 +27,17 @@ func TestPlanInstallFallbackRehearsal(t *testing.T) {
 	const installed = "v0.1.0"
 	for _, test := range []struct {
 		name, current, corrupt, blocker string
-		untrusted, wrongPin             bool
+		differentKey, trustFallbackKey  bool
+		wrongPin                        bool
 		fallbackRead, candidateRead     bool
 	}{
 		{name: "pair", current: installed, fallbackRead: true, candidateRead: true},
 		{name: "same-key-wrong-exact-manifest", current: installed, wrongPin: true, blocker: "fallback_verification_failed"},
 		{name: "wrong-exact-version", current: "v0.0.9", blocker: "fallback_verification_failed"},
-		{name: "untrusted-fallback", current: installed, untrusted: true, blocker: "fallback_verification_failed"},
+		{name: "untrusted-fallback", current: installed, differentKey: true, blocker: "fallback_verification_failed"},
+		{name: "approved-rotation", current: installed, differentKey: true, trustFallbackKey: true, fallbackRead: true, candidateRead: true},
+		{name: "rotated-fallback-still-needs-exact-manifest", current: installed, differentKey: true, trustFallbackKey: true, wrongPin: true, blocker: "fallback_verification_failed"},
+		{name: "wrong-approved-fallback-key", current: installed, blocker: "fallback_verification_failed"},
 		{name: "wrong-hardware", current: installed, blocker: "fallback_verification_failed"},
 		{name: "incompatible-fallback-installer", current: installed, blocker: "fallback_verification_failed"},
 		{name: "corrupt-fallback", current: installed, corrupt: "fallback", fallbackRead: true, blocker: "fallback_verification_failed"},
@@ -47,7 +51,7 @@ func TestPlanInstallFallbackRehearsal(t *testing.T) {
 			}
 			candidate := makeSignedResearchFixtureWithKey(t, "v0.1.1", key)
 			fallback := makeSignedResearchFixtureWithKey(t, installed, key)
-			if test.untrusted {
+			if test.differentKey {
 				fallback = makeSignedResearchFixture(t, installed)
 			}
 			switch test.name {
@@ -82,6 +86,15 @@ func TestPlanInstallFallbackRehearsal(t *testing.T) {
 			}
 			args := append(candidate.args("plan-install", candidate), "--installer-version", "v0.1.0", "--current-version", test.current,
 				"--verify-staging", "--fallback-bundle", fallback.dir, "--expected-fallback-manifest", pin)
+			signatureValid := !test.differentKey || test.trustFallbackKey
+			if test.trustFallbackKey {
+				args = append(args, "--fallback-public-key", fallback.publicKey, "--expected-fallback-key-id", fallback.keyID)
+			}
+			if test.name == "wrong-approved-fallback-key" {
+				wrongKey := makeSignedResearchFixture(t, installed)
+				args = append(args, "--fallback-public-key", wrongKey.publicKey, "--expected-fallback-key-id", wrongKey.keyID)
+				signatureValid = false
+			}
 			var output bytes.Buffer
 			code, err := run(args, &output)
 			var plan releaseverify.InstallationPreview
@@ -96,8 +109,11 @@ func TestPlanInstallFallbackRehearsal(t *testing.T) {
 					t.Fatal("ineligible candidate reached fallback verification")
 				}
 			} else if retained == nil || retained.ArtifactsChecked != test.fallbackRead ||
-				retained.Valid != (test.fallbackRead && test.corrupt != "fallback") || retained.SignatureValid == test.untrusted {
+				retained.Valid != (test.fallbackRead && test.corrupt != "fallback") || retained.SignatureValid != signatureValid {
 				t.Fatalf("unexpected fallback report: %+v", retained)
+			}
+			if test.trustFallbackKey && retained.SigningKeyID != fallback.keyID {
+				t.Fatal("fallback report did not identify the independently approved signing key")
 			}
 			if test.name == "wrong-hardware" && retained.TargetMatched {
 				t.Fatal("unmatched fallback reported exact hardware")
@@ -138,6 +154,7 @@ func TestPlanInstallFallbackFlagsBeforeOpeningFiles(t *testing.T) {
 	pin := fallbackManifestPin(t, fixture)
 	base := append(fixture.args("plan-install", fixture), "--installer-version", "v0.1.0")
 	base[slices.Index(base, "--manifest")+1] = "not-opened"
+	pair := []string{"--fallback-bundle", fixture.dir, "--expected-fallback-manifest", pin, "--current-version", "v0.1.0", "--verify-staging"}
 	for _, flags := range [][]string{
 		{"--fallback-bundle", ""},
 		{"--fallback-bundle", fixture.dir},
@@ -147,12 +164,24 @@ func TestPlanInstallFallbackFlagsBeforeOpeningFiles(t *testing.T) {
 		{"--fallback-bundle", fixture.dir, "--expected-fallback-manifest", pin, "--current-version", "v0.1.0"},
 		{"--fallback-bundle", fixture.dir, "--expected-fallback-manifest", pin[:12], "--current-version", "v0.1.0", "--verify-staging"},
 		{"--fallback-bundle", fixture.dir, "--expected-fallback-manifest", pin, "--expected-fallback-manifest", pin, "--current-version", "v0.1.0", "--verify-staging"},
+		{"--fallback-public-key", fixture.publicKey, "--expected-fallback-key-id", fixture.keyID},
+		append(slices.Clone(pair), "--fallback-public-key", fixture.publicKey),
+		append(slices.Clone(pair), "--expected-fallback-key-id", fixture.keyID),
+		append(slices.Clone(pair), "--fallback-public-key", fixture.publicKey, "--expected-fallback-key-id", "invalid"),
+		append(slices.Clone(pair), "--fallback-public-key", fixture.publicKey, "--expected-fallback-key-id", fixture.keyID, "--expected-fallback-key-id", fixture.keyID),
 	} {
 		var output bytes.Buffer
 		code, err := run(append(slices.Clone(base), flags...), &output)
 		if code != 1 || err == nil || strings.Contains(err.Error(), "not-opened") || output.Len() != 0 {
 			t.Fatalf("incomplete fallback preflight reached file opening: code=%d err=%v output=%s", code, err, &output)
 		}
+	}
+	wrongID := makeSignedResearchFixture(t, "v0.1.0")
+	args := append(append(base, pair...), "--fallback-public-key", fixture.publicKey, "--expected-fallback-key-id", wrongID.keyID)
+	var output bytes.Buffer
+	code, err := run(args, &output)
+	if code != 1 || err == nil || !strings.Contains(err.Error(), "does not match --expected-fallback-key-id") || output.Len() != 0 {
+		t.Fatalf("fallback fingerprint was not checked before metadata: code=%d err=%v output=%s", code, err, &output)
 	}
 }
 

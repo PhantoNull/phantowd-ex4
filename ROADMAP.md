@@ -3924,6 +3924,10 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   both on the same host filesystem and reads the fallback back again before
   removing both copies. See the
   [paired host rehearsal](board/wd/ex4/HOST-REHEARSAL.md#rehearse-a-candidate-and-its-signed-fallback-together).
+  For a planned signing-key rotation the same rehearsal accepts a separately
+  approved fallback key only with its independent fingerprint and exact
+  manifest digest. If verification with the selected fallback key fails,
+  the rehearsal stops before reading either payload set.
 - **M10.3 — Target transaction.** Explicit preflight, staged, verified, installing,
   boot-pending, health-confirmed and recovery states. Journal durable boundaries;
   check space/power prerequisites. An ambiguous state must not restart installation

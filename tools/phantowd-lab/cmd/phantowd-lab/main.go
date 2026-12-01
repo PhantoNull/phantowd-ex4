@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -328,7 +329,8 @@ func inspectGitHubRelease(args []string, output io.Writer) (int, error) {
 	flags.SetOutput(io.Discard)
 	tag := flags.String("tag", "", "exact versioned GitHub release tag")
 	publicKeyPath := flags.String("public-key", "", "trusted raw Ed25519 public key (32 bytes)")
-	expectedKeyID := expectedReleaseKeyIDFlag(flags)
+	var expectedKeyID string
+	bindExpectedReleaseKeyID(flags, "expected-key-id", &expectedKeyID)
 	expectedSource := expectedReleaseSourceFlag(flags)
 	expectedChecksums := expectedArtifactChecksumsFlag(flags)
 	modelID := flags.String("model", "", "exact requested model identifier")
@@ -347,7 +349,7 @@ func inspectGitHubRelease(args []string, output io.Writer) (int, error) {
 		}
 		upgradeFrom = *currentVersion
 	}
-	publicKey, err := readTrustedReleaseKey(*publicKeyPath, *expectedKeyID)
+	publicKey, err := readTrustedReleaseKey(*publicKeyPath, expectedKeyID, "expected-key-id")
 	if err != nil {
 		return 1, err
 	}
@@ -392,7 +394,8 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 	manifestPath := flags.String("manifest", "", "signed manifest JSON file")
 	signaturePath := flags.String("signature", "", "detached raw Ed25519 signature file")
 	publicKeyPath := flags.String("public-key", "", "trusted raw Ed25519 public key (32 bytes)")
-	expectedKeyID := expectedReleaseKeyIDFlag(flags)
+	var expectedKeyID string
+	bindExpectedReleaseKeyID(flags, "expected-key-id", &expectedKeyID)
 	expectedSource := expectedReleaseSourceFlag(flags)
 	expectedChecksums := expectedArtifactChecksumsFlag(flags)
 	artifactDir := flags.String("artifacts", "", "directory containing the named release payloads")
@@ -412,7 +415,7 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 	installerVersion := flags.String("installer-version", "", "caller-supplied installer version for optional signed-minimum preflight")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *manifestPath == "" || *signaturePath == "" || *publicKeyPath == "" || *artifactDir == "" || *modelID == "" || *revision == "" || *channel == "" {
 		if planMode {
-			return 1, errors.New("usage: phantowd-lab plan-install --manifest FILE --signature FILE --public-key FILE [--expected-key-id SHA256_ID] [--expected-source-commit COMMIT] [--expected-artifact-checksums FILE] --artifacts DIR --model ID --revision ID --channel stable|beta|nightly --installer-version VERSION [--current-version VERSION] [--verify-staging] [--fallback-bundle DIR --expected-fallback-manifest SHA256]")
+			return 1, errors.New("usage: phantowd-lab plan-install --manifest FILE --signature FILE --public-key FILE [--expected-key-id SHA256_ID] [--expected-source-commit COMMIT] [--expected-artifact-checksums FILE] --artifacts DIR --model ID --revision ID --channel stable|beta|nightly --installer-version VERSION [--current-version VERSION] [--verify-staging] [--fallback-bundle DIR --expected-fallback-manifest SHA256 [--fallback-public-key FILE --expected-fallback-key-id SHA256_ID]]")
 		}
 		return 1, errors.New("usage: phantowd-lab inspect-release --manifest FILE --signature FILE --public-key FILE [--expected-key-id SHA256_ID] [--expected-source-commit COMMIT] [--expected-artifact-checksums FILE] --artifacts DIR --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]")
 	}
@@ -434,9 +437,16 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 			return 1, err
 		}
 	}
-	publicKey, err := readTrustedReleaseKey(*publicKeyPath, *expectedKeyID)
+	publicKey, err := readTrustedReleaseKey(*publicKeyPath, expectedKeyID, "expected-key-id")
 	if err != nil {
 		return 1, err
+	}
+	var fallbackKey ed25519.PublicKey
+	if fallback.keyPath != "" {
+		fallbackKey, err = readTrustedReleaseKey(fallback.keyPath, fallback.keyID, "expected-fallback-key-id")
+		if err != nil {
+			return 1, err
+		}
 	}
 	manifest, _, err := openRegular(*manifestPath)
 	if err != nil {
@@ -460,7 +470,7 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 	}
 	if planMode {
 		prerequisites.UpgradeFrom = *currentVersion
-		plan, err := fallback.preview(manifest, signature, publicKey, *artifactDir, *modelID, *revision, *channel,
+		plan, err := fallback.preview(manifest, signature, publicKey, fallbackKey, *artifactDir, *modelID, *revision, *channel,
 			prerequisites, *rehearseStaging)
 		if err != nil {
 			return 1, err
