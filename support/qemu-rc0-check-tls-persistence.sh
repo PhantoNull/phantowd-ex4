@@ -5,9 +5,11 @@ set -eu
 
 interrupted=0
 pending=0
+incomplete=0
 case "${1:-}" in
     --interrupted) interrupted=1; shift ;;
     --pending-publication) interrupted=1; pending=1; shift ;;
+    --incomplete-publication) interrupted=1; incomplete=1; shift ;;
 esac
 if [ "$#" -ne 3 ]; then
     echo 'Regular seed, verify and rotated guest logs are required' >&2
@@ -17,7 +19,7 @@ for log do
     [ -f "$log" ] && [ ! -L "$log" ] || exit 1
 done
 
-awk -v interrupted="$interrupted" -v pending="$pending" '
+awk -v interrupted="$interrupted" -v pending="$pending" -v incomplete="$incomplete" '
     function observe(event) {
         if (index(remaining[phase], event " ") != 1) failed = 1
         else remaining[phase] = substr(remaining[phase], length(event) + 2)
@@ -38,6 +40,10 @@ awk -v interrupted="$interrupted" -v pending="$pending" '
             generation = "staged"
             remaining["verify"] = "verify staged stage_checkpoint interrupted "
             remaining["rotated"] = "journal review rotated ready unmount reboot "
+        }
+        if (incomplete) {
+            remaining["verify"] = "verify partial_checkpoint interrupted "
+            remaining["rotated"] = "journal retention rotated ready unmount reboot "
         }
         cert_prefix = "PHANTOWD_RC0_TLS_CERTIFICATE phase="
         ready = " https_login=true tls=local_provisioned policy=confirmed same_file=refused wrong_bytes=refused synthetic_state=true clean_stop=true"
@@ -69,6 +75,14 @@ awk -v interrupted="$interrupted" -v pending="$pending" '
         if ($0 != "PHANTOWD_RC0_TLS_STAGE_RECOVERY startup=refused wrong_approval=refused resume=verified original_inode=retained retry=verified") failed = 1
         observe("review")
     }
+    /^PHANTOWD_RC0_TLS_PARTIAL_READY / {
+        if ($0 != "PHANTOWD_RC0_TLS_PARTIAL_READY previous=authenticated approved=separate-volume stage=synced publication=incomplete") failed = 1
+        observe("partial_checkpoint")
+    }
+    /^PHANTOWD_RC0_TLS_PARTIAL_RECOVERY / {
+        if ($0 != "PHANTOWD_RC0_TLS_PARTIAL_RECOVERY startup=refused resume=refused wrong_approval=refused retained=verified original_inode=true retry=verified") failed = 1
+        observe("retention")
+    }
     /^PHANTOWD_RC0_TLS_GUEST_INTERRUPTED / {
         if ($0 != "PHANTOWD_RC0_TLS_GUEST_INTERRUPTED guest=armv5 signal=SIGKILL synced=true") failed = 1
         observe("interrupted")
@@ -88,8 +102,13 @@ awk -v interrupted="$interrupted" -v pending="$pending" '
     /PHANTOWD_RC0_SUPERVISOR_FAILED|Kernel panic/ { failed = 1 }
     END {
         if (failed || remaining["seed"] != "" || remaining["verify"] != "" || remaining["rotated"] != "" ||
-            fingerprints["seed"] != fingerprints["verify"] || fingerprints["seed"] == fingerprints[generation] ||
-            fingerprints[generation] != fingerprints["rotated"]) exit 1
+            fingerprints["seed"] != fingerprints["verify"]) exit 1
+        if (incomplete) {
+            if (fingerprints["seed"] != fingerprints["rotated"]) exit 1
+            print "PHANTOWD_RC0_TLS_PERSISTENCE initial=verified replacement=unpublished interruption=verified incomplete=retained"
+            exit
+        }
+        if (fingerprints["seed"] == fingerprints[generation] || fingerprints[generation] != fingerprints["rotated"]) exit 1
         print "PHANTOWD_RC0_TLS_PERSISTENCE initial=verified replacement=verified" \
             (interrupted ? " interruption=verified" : "") (pending ? " publication=reviewed" : "")
     }

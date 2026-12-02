@@ -374,6 +374,17 @@ ext4 recovery before the review log and the matching certificate after it.
 The same archived pair passed with evidence inventory SHA-256
 `7cda512c01d8c00d0bd1e8d7b346e86c11fdf6e8ae1018bf02a9755915d3038c`.
 
+Use `management-partial-interruption` for the incomplete case. The fixture
+syncs a staged certificate without its private key and records its hash on
+the separate confirmation disk. After the candidate stops, the fallback
+reports an invalid bundle and refuses ordinary startup, publication and
+retention with an incorrect fingerprint. With the original fingerprint
+confirmed, it retains the partial file and verifies that a retry preserves
+its inode, mode and bytes. The original certificate remains in place and
+authenticates the original administrator over HTTPS.
+The same archived pair passed with evidence inventory SHA-256
+`3d241dd8ce9d205e37cd06a86d6bc5988b41e643325f80fe95ffa7545665472b`.
+
 ### Review the interruption results for one image pair
 
 Run the journal and the three service interruption modes with the same verified

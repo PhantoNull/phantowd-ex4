@@ -21,8 +21,10 @@ PHASES = {
 }
 ROLES = ("candidate", "fallback")
 MANAGEMENT_BOOTS = (("seed", "fallback"), ("verify", "candidate"), ("rotated", "fallback"))
-MANAGEMENT_MODES = ("management-rollback", "management-interruption", "management-staged-interruption")
+MANAGEMENT_MODES = ("management-rollback", "management-interruption", "management-staged-interruption",
+                    "management-partial-interruption")
 TLS_PERSISTENCE = "PHANTOWD_RC0_TLS_PERSISTENCE initial=verified replacement=verified"
+TLS_INCOMPLETE = "PHANTOWD_RC0_TLS_PERSISTENCE initial=verified replacement=unpublished interruption=verified incomplete=retained"
 SHA256 = re.compile(r"[0-9a-f]{64}")
 BOOT_FILES = ("zImage", "versatile-pb.dtb", "rootfs.ext2")
 COMPARED_FILES = (*BOOT_FILES, "buildroot.config", "linux.config", "buildroot-show-info.json",
@@ -125,9 +127,12 @@ def verify_manifest(directory, mode, names, expected_digest):
 def check_management_rollback(content, boot, lines, mode="management-rollback"):
     interrupted = mode != "management-rollback"
     pending = mode == "management-staged-interruption"
+    incomplete = mode == "management-partial-interruption"
     with tempfile.TemporaryDirectory(prefix="phantowd-tls-evidence-") as directory:
         command = ["sh", SUPPORT / "qemu-rc0-check-tls-persistence.sh"]
-        if pending:
+        if incomplete:
+            command.append("--incomplete-publication")
+        elif pending:
             command.append("--pending-publication")
         elif interrupted:
             command.append("--interrupted")
@@ -147,7 +152,9 @@ def check_management_rollback(content, boot, lines, mode="management-rollback"):
             command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=15, check=False,
         )
     summary = TLS_PERSISTENCE + (" interruption=verified" if interrupted else "")
-    if pending:
+    if incomplete:
+        summary = TLS_INCOMPLETE
+    elif pending:
         summary += " publication=reviewed"
     if checked.returncode != 0 or checked.stdout != summary + "\n":
         raise ValueError("the management logs lack ordered authenticated TLS persistence")

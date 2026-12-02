@@ -120,6 +120,24 @@ class BuildFeedbackTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "ordered authenticated TLS persistence"):
             check(pending, boot, pending_runner, pending_mode)
 
+        partial = cut.copy()
+        partial_ready = b"PHANTOWD_RC0_TLS_PARTIAL_READY previous=authenticated approved=separate-volume stage=synced publication=incomplete"
+        retained = b"PHANTOWD_RC0_TLS_PARTIAL_RECOVERY startup=refused resume=refused wrong_approval=refused retained=verified original_inode=true retry=verified"
+        partial[candidate] = b"\r\n".join((
+            content[candidate].splitlines()[0], partial_ready, interrupted.encode(), b"",
+        ))
+        partial[rotated] = recovery + retained + b"\r\n" + stale[rotated]
+        partial_runner = [*cut_runner[:-1], verifier["TLS_INCOMPLETE"]]
+        partial_mode = "management-partial-interruption"
+        check(partial, boot, partial_runner, partial_mode)
+        switched = partial.copy()
+        switched[rotated] = partial[rotated].replace(original.encode(), replacement.encode())
+        with self.assertRaisesRegex(ValueError, "ordered authenticated TLS persistence"):
+            check(switched, boot, partial_runner, partial_mode)
+        partial[rotated] = partial[rotated].replace(retained + b"\r\n", b"")
+        with self.assertRaisesRegex(ValueError, "ordered authenticated TLS persistence"):
+            check(partial, boot, partial_runner, partial_mode)
+
         cut[candidate] = cut[candidate].replace(interrupted.encode(), b"")
         with self.assertRaisesRegex(ValueError, "ordered authenticated TLS persistence"):
             check(cut, boot, cut_runner, cut_mode)
@@ -159,7 +177,7 @@ class BuildFeedbackTests(unittest.TestCase):
                 'set -eu\n'
                 'test "$(cat "$1/rootfs.ext2")" = "candidate rootfs.ext2"\n'
                 'case "$4" in\n'
-                '    management-rollback|management-interruption|management-staged-interruption) fallback=$PHANTOWD_RC0_MANAGEMENT_ROLLBACK_FROM ;;\n'
+                '    management-rollback|management-interruption|management-staged-interruption|management-partial-interruption) fallback=$PHANTOWD_RC0_MANAGEMENT_ROLLBACK_FROM ;;\n'
                 '    nfs-interruption) fallback=$PHANTOWD_RC0_NFS_ROLLBACK_FROM ;;\n'
                 '    smb-interruption) fallback=$PHANTOWD_RC0_SMB_UPGRADE_FROM; test "$PHANTOWD_RC0_SMB_ARCHIVE_ROLLBACK" = 1 ;;\n'
                 '    iscsi-interruption) fallback=$PHANTOWD_RC0_ISCSI_ROLLBACK_FROM; test "$(cat "$PHANTOWD_RC0_ISCSI_CLIENT")" = "test initiator" ;;\n'
@@ -260,7 +278,8 @@ class BuildFeedbackTests(unittest.TestCase):
             self.assertIn("did not confirm both verified boot sets", result.stderr)
             self.assertFalse((changed_trial / "rehearsal.txt").exists())
             for mode in ("management-rollback", "management-interruption", "management-staged-interruption",
-                         "nfs-interruption", "smb-interruption", "iscsi-interruption", "trial-interruption"):
+                         "management-partial-interruption", "nfs-interruption", "smb-interruption",
+                         "iscsi-interruption", "trial-interruption"):
                 with self.subTest(mode=mode):
                     verified = root / mode
                     result = rehearse(verified, mode=mode)

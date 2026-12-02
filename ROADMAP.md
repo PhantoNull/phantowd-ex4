@@ -4154,6 +4154,11 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   approval are refused. Explicit resumption and retry keep the same staged
   inode, and HTTPS authenticates with the resumed certificate.
   [Staged certificate rehearsal](board/wd/ex4/HOST-REHEARSAL.md#rehearse-management-access-after-a-return-to-the-previous-image)
+  The incomplete case keeps a certificate without its private key across
+  the interruption. The fallback rejects publication and retains the
+  incomplete file only after confirming the old fingerprint. The file's
+  inode, mode and bytes survive a retry, and the previous certificate
+  serves authenticated HTTPS again.
   The QEMU fixture can also
   switch between distinct verified RC0 archives while retaining the same
   ext4 journal. Each guest checks its witness for the original kernel, DTB

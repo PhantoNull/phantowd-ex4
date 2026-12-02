@@ -214,13 +214,21 @@ func check() error {
 	case "verify":
 		if err = runtimeAbsent(); err == nil {
 			if os.Getenv("PHANTOWD_RC0_TLS_PENDING") == "1" {
-				return stageTLSFixture(ctx, credentials)
+				return stageTLSFixture(ctx, credentials, false)
+			}
+			if os.Getenv("PHANTOWD_RC0_TLS_INCOMPLETE") == "1" {
+				return stageTLSFixture(ctx, credentials, true)
 			}
 			err = renewCertificate(ctx, credentials)
 		}
 	case "rotated":
 		if os.Getenv("PHANTOWD_RC0_TLS_PENDING") == "1" {
 			if err := resumeTLSFixture(ctx); err != nil {
+				return err
+			}
+		}
+		if os.Getenv("PHANTOWD_RC0_TLS_INCOMPLETE") == "1" {
+			if err := retainTLSFixture(ctx); err != nil {
 				return err
 			}
 		}

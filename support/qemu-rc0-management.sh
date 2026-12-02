@@ -4,9 +4,9 @@
 set -eu
 
 case "$#:${4:-}" in
-    3:|4:cooling-hold|4:initial-recovery|4:restore|4:management-rollback|4:management-interruption|4:management-staged-interruption|4:nfs|4:nfs-rollback|4:nfs-interruption|4:nfs-storage-loss|4:smb|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:smb-upgrade|4:smb-rollback|4:smb-interruption|4:iscsi|4:iscsi-rollback|4:iscsi-interruption|4:iscsi-loss|4:iscsi-storage-loss|4:mixed) ;;
+    3:|4:cooling-hold|4:initial-recovery|4:restore|4:management-rollback|4:management-interruption|4:management-staged-interruption|4:management-partial-interruption|4:nfs|4:nfs-rollback|4:nfs-interruption|4:nfs-storage-loss|4:smb|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:smb-upgrade|4:smb-rollback|4:smb-interruption|4:iscsi|4:iscsi-rollback|4:iscsi-interruption|4:iscsi-loss|4:iscsi-storage-loss|4:mixed) ;;
     *)
-        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [cooling-hold|initial-recovery|restore|management-rollback|management-interruption|management-staged-interruption|nfs|nfs-rollback|nfs-interruption|nfs-storage-loss|smb|smb-legacy|smb-loss|smb-storage-loss|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-rollback|iscsi-interruption|iscsi-loss|iscsi-storage-loss|mixed]' >&2
+        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [cooling-hold|initial-recovery|restore|management-rollback|management-interruption|management-staged-interruption|management-partial-interruption|nfs|nfs-rollback|nfs-interruption|nfs-storage-loss|smb|smb-legacy|smb-loss|smb-storage-loss|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-rollback|iscsi-interruption|iscsi-loss|iscsi-storage-loss|mixed]' >&2
         exit 2 ;;
 esac
 images=$1
@@ -34,7 +34,7 @@ verify_original_images() {
 verify_original_images "$images"
 archive_service=
 case "$mode" in
-    management-rollback|management-interruption|management-staged-interruption)
+    management-rollback|management-interruption|management-staged-interruption|management-partial-interruption)
         archive_service=management
         archive_fallback=${PHANTOWD_RC0_MANAGEMENT_ROLLBACK_FROM:?set the directory of the retained management fallback image} ;;
     nfs-rollback|nfs-interruption)
@@ -147,6 +147,9 @@ case " $(cat /proc/cmdline) " in
     *' phantowd.tls-pending=1 '*)
         case "$phase" in verify|rotated) ;; *) exit 1 ;; esac
         export PHANTOWD_RC0_TLS_PENDING=1 ;;
+    *' phantowd.tls-incomplete=1 '*)
+        case "$phase" in verify|rotated) ;; *) exit 1 ;; esac
+        export PHANTOWD_RC0_TLS_INCOMPLETE=1 ;;
 esac
 mount -t tmpfs -o mode=0755,size=64m tmpfs /run
 ifconfig lo 127.0.0.1 up
@@ -304,6 +307,10 @@ run_boot() {
             tls_argument=' phantowd.tls-pending=1'
             cut_option=--tls-staged-replacement ;;
         management-staged-interruption:rotated) tls_argument=' phantowd.tls-pending=1' ;;
+        management-partial-interruption:verify)
+            tls_argument=' phantowd.tls-incomplete=1'
+            cut_option=--tls-incomplete-replacement ;;
+        management-partial-interruption:rotated) tls_argument=' phantowd.tls-incomplete=1' ;;
     esac
     # The hosted reader has a different UID. Keep the fixture inputs private.
     (umask 022; : > "$log")
@@ -450,7 +457,7 @@ run_tls_boots() {
         fi
         run_boot "$phase" "$data" "$volume" "$phase_source"
         case "$mode:$phase" in
-            management-interruption:verify|management-staged-interruption:verify) continue ;;
+            management-interruption:verify|management-staged-interruption:verify|management-partial-interruption:verify) continue ;;
         esac
         expected="PHANTOWD_RC0_SUPERVISOR_READY phase=$phase https_login=true tls=local_provisioned policy=confirmed same_file=refused wrong_bytes=refused synthetic_state=true clean_stop=true"
         identities="PHANTOWD_RC0_SERVICE_IDENTITIES_READY phase=$phase original=true runtime_lock=verified release=verified"
@@ -477,6 +484,7 @@ run_tls_boots() {
     case "$mode" in
         management-interruption) set -- --interrupted "$@" ;;
         management-staged-interruption) set -- --pending-publication "$@" ;;
+        management-partial-interruption) set -- --incomplete-publication "$@" ;;
     esac
     if ! sh "$support/qemu-rc0-check-tls-persistence.sh" "$@"; then
         echo 'RC0 did not retain both authenticated TLS generations across boots' >&2
@@ -499,7 +507,7 @@ if [ "$mode" != all ]; then
         cooling-hold) run_cooling_hold ;;
         initial-recovery) run_initial_recovery ;;
         restore) run_restore ;;
-        management-rollback|management-interruption|management-staged-interruption) run_management_rollback ;;
+        management-rollback|management-interruption|management-staged-interruption|management-partial-interruption) run_management_rollback ;;
         nfs-rollback|nfs-interruption|iscsi-rollback|iscsi-interruption) run_archive_rollback ;;
         smb-upgrade|smb-rollback|smb-interruption) run_smb_upgrade ;;
         *) run_pair "$mode" ;;
