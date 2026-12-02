@@ -112,6 +112,21 @@ and keep the archive stable while checking it. The receipt does not
 carry a release signature. The result retains `flashable=no` and
 `installable=no`.
 
+After the archive matches the full receipt, compare the Go portion of its
+CycloneDX SBOM with the API binary inside that archive. Use the Go SDK from
+`versions.env`, a trusted host `debugfs`, and `GO_VERSION` from the exact
+source checkout.
+
+```sh
+python3 -B support/container/augment-cyclonedx.py "$HOST_GO" "$DEBUGFS" \
+  "$RC0_ARCHIVE/rc0-armv5/rootfs.ext2" --verify-archived \
+  --expected-go-version "$GO_VERSION" < "$RC0_ARCHIVE/rc0-armv5/sbom.cdx.json"
+```
+
+The host tools extract the packaged API and read its build metadata without
+executing it. The check compares the compiler version, Linux ARMv5 settings,
+and the compiled Go modules and their recorded CycloneDX dependency edges.
+
 ## Check the retained source bundle with the build receipt
 
 The workflow runs this check when source export is enabled. To repeat it,

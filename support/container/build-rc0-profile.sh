@@ -159,6 +159,7 @@ if [ -n "$reports" ]; then
     python3 -B "$external/support/container/augment-cyclonedx.py" \
         "$output/host/bin/go" "$output/host/sbin/debugfs" \
         "$comparison/rootfs.ext2" "$output/target/usr/bin/phantowd-api" \
+        --expected-go-version "$GO_VERSION" \
         < "$output/buildroot-sbom.cdx.json" > "$comparison/sbom.cdx.json"
     build legal-info
     install -m 0644 "$output/legal-info/manifest.csv" "$comparison/license-manifest.csv"

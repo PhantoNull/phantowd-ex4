@@ -2,6 +2,7 @@
 """Unit tests for the image Go-module SBOM augmentation."""
 
 import importlib.util
+from copy import deepcopy
 import pathlib
 import unittest
 
@@ -75,6 +76,46 @@ class AugmentCycloneDXTests(unittest.TestCase):
         augmented = augment_cyclonedx.augment(self.bom, self.modules)
         with self.assertRaises(ValueError):
             augment_cyclonedx.augment(augmented, self.modules)
+
+    def test_archived_go_components_and_edges_match_packaged_modules(self):
+        document = augment_cyclonedx.augment(self.bom, self.modules)
+        augment_cyclonedx.verify_archived(document, self.modules)
+        for scenario in ("wrong version", "missing API edge",
+                         "unexpected API edge", "duplicate component"):
+            with self.subTest(scenario=scenario):
+                altered = deepcopy(document)
+                if scenario == "wrong version":
+                    altered["components"][1]["version"] = "v0.0.0"
+                elif scenario == "missing API edge":
+                    altered["dependencies"][0]["dependsOn"].pop()
+                elif scenario == "unexpected API edge":
+                    altered["dependencies"][0]["dependsOn"].append(
+                        "pkg:golang/example.invalid@v0.0.0",
+                    )
+                else:
+                    altered["components"].append(altered["components"][1])
+                with self.assertRaises(ValueError):
+                    augment_cyclonedx.verify_archived(altered, self.modules)
+
+    def test_requires_the_pinned_linux_armv5_compiler_and_target(self):
+        info = dict(self.info, GoVersion="go1.26.11", Settings=[
+            {"Key": "GOOS", "Value": "linux"},
+            {"Key": "GOARCH", "Value": "arm"},
+            {"Key": "GOARM", "Value": "5"},
+            {"Key": "CGO_ENABLED", "Value": "0"},
+        ])
+        augment_cyclonedx.check_armv5_build(info, "1.26.11")
+        with self.assertRaises(ValueError):
+            augment_cyclonedx.check_armv5_build(info, "1.26.10")
+        for index, value in enumerate(("windows", "arm64", "7", "1")):
+            altered = deepcopy(info)
+            altered["Settings"][index]["Value"] = value
+            setting = altered["Settings"][index]["Key"]
+            with self.subTest(setting=setting), self.assertRaises(ValueError):
+                augment_cyclonedx.check_armv5_build(altered, "1.26.11")
+        info["Settings"].append(info["Settings"][0])
+        with self.assertRaises(ValueError):
+            augment_cyclonedx.check_armv5_build(info, "1.26.11")
 
     def test_versions_follow_binary_regardless_of_dependency_order(self):
         self.info["Deps"][0]["Version"] = "v6.5.4"
