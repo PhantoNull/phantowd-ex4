@@ -436,6 +436,11 @@ button to an unqualified backend simply because the screen exists.
   fixed 65,536-byte read budget. The self-test now caps each response at the
   packaged asset's exact length plus one byte and compares the complete bytes
   and response headers. The tagged host test runs the same checks over HTTP.
+  At `0bb9e2f`, the generic ARMv5 smoke and two-boot state test passed.
+  Two line-length errors in the SBOM scripts then stopped the job before
+  artifact publication. The corrected SBOM lint and unit tests now run
+  before the first source download.
+  [QEMU run 46922808912](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46922808912)
 - **M0.2 — Resolve shutdown fixture ownership.** Reproduce the intermittent
   state-volume unmount refusal; capture only bounded, redacted process/FD/mount
   ownership evidence. Test the concrete owner/lifecycle defect before changing

@@ -97,7 +97,9 @@ class AugmentCycloneDXTests(unittest.TestCase):
                     augment_cyclonedx.augment(base, self.modules)
                 self.assertEqual(base, original)
             with self.subTest(scenario=scenario, mode="archive"):
-                archived = augment_cyclonedx.augment(deepcopy(self.bom), self.modules)
+                archived = augment_cyclonedx.augment(
+                    deepcopy(self.bom), self.modules
+                )
                 archived["components"].append(alias)
                 with self.assertRaises(ValueError):
                     augment_cyclonedx.verify_archived(archived, self.modules)

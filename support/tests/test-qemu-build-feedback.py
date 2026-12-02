@@ -1173,6 +1173,22 @@ class BuildFeedbackTests(unittest.TestCase):
         self.assertLess(full_build, checkpoint)
         self.assertLess(checkpoint, smoke)
 
+    def test_sbom_tool_lint_and_unit_checks_precede_source_fetch(self):
+        script = (ROOT / "support/container/build-qemu.sh").read_text()
+        container = '"$external_dir/support/container/'
+        augment = container + 'augment-cyclonedx.py"'
+        lint = script.index(
+            "python3 -B -m flake8 \\\n    " + augment
+        )
+        unit = script.index(
+            "python3 -B " + container + 'test_augment_cyclonedx.py"'
+        )
+        fetch = script.index('sh "$source_fetch" "$buildroot_url.sign"')
+        generate = script.index("python3 " + augment)
+        self.assertLess(lint, unit)
+        self.assertLess(unit, fetch)
+        self.assertLess(fetch, generate)
+
     def test_source_only_preparation_preserves_compile_checkpoint(self):
         script = (ROOT / "support/container/build-qemu.sh").read_text()
         self.assertIn(

@@ -49,6 +49,10 @@ shellcheck -s sh "$external_dir/support/container/build-qemu.sh" \
 python3 -B "$external_dir/support/tests/test-firmware-source-fetch.py"
 python3 -B "$external_dir/support/tests/test-repro-phases.py"
 python3 -B -m flake8 "$external_dir/support/tests/test-repro-phases.py"
+python3 -B -m flake8 \
+    "$external_dir/support/container/augment-cyclonedx.py" \
+    "$external_dir/support/container/test_augment_cyclonedx.py"
+python3 -B "$external_dir/support/container/test_augment_cyclonedx.py"
 
 shellcheck -s sh \
 	"$external_dir/support/compare-build-artifacts.sh" \
@@ -616,10 +620,6 @@ python3 "$external_dir/support/container/augment-cyclonedx.py" \
     < "$raw_sbom" > "$artifact_dir/sbom.cdx.json"
 rm -f "$raw_sbom"
 python3 -m json.tool "$artifact_dir/sbom.cdx.json" >/dev/null
-python3 -B -m flake8 \
-    "$external_dir/support/container/augment-cyclonedx.py" \
-    "$external_dir/support/container/test_augment_cyclonedx.py"
-python3 -B "$external_dir/support/container/test_augment_cyclonedx.py"
 grep -F '"bomFormat": "CycloneDX"' "$artifact_dir/sbom.cdx.json" >/dev/null
 grep -F "\"specVersion\": \"$CYCLONEDX_SPEC_VERSION\"" \
     "$artifact_dir/sbom.cdx.json" >/dev/null

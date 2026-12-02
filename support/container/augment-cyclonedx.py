@@ -142,7 +142,9 @@ def sbom_records(document):
     if not isinstance(api_ref, str) or not api_ref:
         raise ValueError("phantowd-api SBOM component has no bom-ref")
     if sum(item.get("bom-ref") == api_ref for item in components) != 1:
-        raise ValueError("multiple SBOM components share the phantowd-api bom-ref")
+        raise ValueError(
+            "multiple SBOM components share the phantowd-api bom-ref"
+        )
     return components, dependencies, api_ref
 
 
