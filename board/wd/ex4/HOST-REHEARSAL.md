@@ -165,6 +165,15 @@ the two retained receipts. A receipt for an unrelated build gives exit 2
 with both payload sets unchecked.
 [Match signed metadata to the retained build](../../../support/REPRODUCIBILITY.md#match-signed-metadata-to-the-retained-build)
 
+After both RC0 payload sets pass staging and readback, the schema 2 preview
+includes `rc0_trial_images.candidate_sha256` and
+`rc0_trial_images.fallback_sha256`. Each identifies the QEMU boot set by
+hashing the three canonical checksum rows for the kernel, DTB and root
+filesystem, in that order. The preview refuses a pair with the same root
+filesystem before staging. Keep the two values with the approved receipts for
+[journal review](../../../src/phantowd-api/internal/updatetrial/README.md#inspect-evidence-before-recovery).
+The archive runner recomputes both values from the receipts before starting QEMU.
+
 The host rehearsal paired the older archived build with the newer one. Each
 had ten payloads and a separately generated test signing key. Both signatures,
 source commits, checksum rosters and staged copies verified. Supplying the

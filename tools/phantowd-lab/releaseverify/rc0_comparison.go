@@ -14,10 +14,11 @@ import (
 // full image comparison, optionally accompanied by verified source assets.
 // Parsing does not establish its origin.
 type RC0ComparisonReceipt struct {
-	commit    string
-	checksums *ArtifactChecksums
-	versions  *ComponentVersions
-	sha256    string
+	commit        string
+	checksums     *ArtifactChecksums
+	versions      *ComponentVersions
+	sha256        string
+	bootSetSHA256 string
 }
 
 // ComponentVersions are the Buildroot and kernel releases in the build evidence.
@@ -40,7 +41,7 @@ func (r *RC0ComparisonReceipt) InspectionPrerequisites(modelID, revision, channe
 	if r == nil || r.checksums == nil || !rc0ResearchTarget(modelID, revision, channel) {
 		return InspectionPrerequisites{}, errRC0ResearchTarget
 	}
-	prerequisites := InspectionPrerequisites{ExpectedSourceCommit: r.commit, ExpectedArtifactChecksums: r.checksums}
+	prerequisites := InspectionPrerequisites{ExpectedSourceCommit: r.commit, ExpectedArtifactChecksums: r.checksums, rc0Comparison: r}
 	if r.versions != nil {
 		versions := *r.versions
 		prerequisites.ExpectedComponentVersions = &versions
@@ -116,7 +117,12 @@ func ReadRC0ComparisonReceipt(reader io.Reader) (*RC0ComparisonReceipt, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &RC0ComparisonReceipt{commit: commit, checksums: checksums, versions: versions, sha256: digest(data)}, nil
+	// The RC0 trial hashes the first three complete checksum rows in this order.
+	bootRows := strings.SplitN(lines[10], "\n", 4)
+	return &RC0ComparisonReceipt{
+		commit: commit, checksums: checksums, versions: versions, sha256: digest(data),
+		bootSetSHA256: digest([]byte(strings.Join(bootRows[:3], "\n") + "\n")),
+	}, nil
 }
 
 func rc0ComponentVersion(version string) bool {

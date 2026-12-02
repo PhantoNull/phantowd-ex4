@@ -240,30 +240,39 @@ func TestPlanInstallFallbackRC0Comparison(t *testing.T) {
 	const installed = "v0.1.0"
 	const first = "bd63a9efdbbb1e067f3815317db0c888ed09803e"
 	const second = "d386c2c5f81f1bcc1ebc76f98c7409c3fb6752fc"
-	fallback, fallbackRecord := makeComparedResearchFixture(t, "v0.1.0", first, key)
-	candidate, candidateRecord := makeComparedResearchFixture(t, "v0.1.1", second, key)
+	fallback, fallbackRecord := makeComparedResearchFixture(t, installed, first, installed, key)
+	candidate, candidateRecord := makeComparedResearchFixture(t, "v0.1.1", second, "v0.1.1", key)
+	sameRoot, sameRootRecord := makeComparedResearchFixture(t, installed, first, "v0.1.1", key)
 	recordPath := filepath.Join(t.TempDir(), "fallback-receipt.txt")
 	candidatePath := filepath.Join(t.TempDir(), "candidate-receipt.txt")
 	if err := os.WriteFile(candidatePath, []byte(candidateRecord), 0600); err != nil {
 		t.Fatal(err)
 	}
-	args := append(candidate.args("plan-install", candidate), "--installer-version", installed,
+	common := append(candidate.args("plan-install", candidate), "--installer-version", installed,
 		"--current-version", installed, "--verify-staging", "--rc0-comparison-receipt", candidatePath,
-		"--fallback-bundle", fallback.dir, "--expected-fallback-manifest", fallbackManifestPin(t, fallback),
 		"--fallback-rc0-comparison-receipt", recordPath)
 	start := strings.Index(fallbackRecord, "sha256sums=\n") + len("sha256sums=\n")
+	bootSet := func(record string) string {
+		rows := strings.Split(record[start:], "\n")
+		return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(rows[:3], "\n")+"\n")))
+	}
+	expected := releaseverify.RC0TrialImages{CandidateSHA256: bootSet(candidateRecord), FallbackSHA256: bootSet(fallbackRecord)}
 	for _, trial := range []struct {
 		name, record, sourceStatus, artifactStatus string
+		fallback                                   signedResearchFixture
 		code                                       int
 	}{
-		{"matching", fallbackRecord, "matched", "matched", 3},
-		{"swapped receipt", candidateRecord, "mismatch", "", 2},
-		{"wrong hashes", fallbackRecord[:start] + strings.Repeat("f", 64) + fallbackRecord[start+64:], "matched", "mismatch", 2},
+		{"matching", fallbackRecord, "matched", "matched", fallback, 3},
+		{"swapped receipt", candidateRecord, "mismatch", "", fallback, 2},
+		{"wrong hashes", fallbackRecord[:start] + strings.Repeat("f", 64) + fallbackRecord[start+64:], "matched", "mismatch", fallback, 2},
+		{"same root", sameRootRecord, "matched", "matched", sameRoot, 2},
 	} {
 		t.Run(trial.name, func(t *testing.T) {
 			if err := os.WriteFile(recordPath, []byte(trial.record), 0600); err != nil {
 				t.Fatal(err)
 			}
+			args := append(slices.Clone(common), "--fallback-bundle", trial.fallback.dir,
+				"--expected-fallback-manifest", fallbackManifestPin(t, trial.fallback))
 			var output bytes.Buffer
 			code, err := run(args, &output)
 			var plan releaseverify.InstallationPreview
@@ -281,11 +290,21 @@ func TestPlanInstallFallbackRC0Comparison(t *testing.T) {
 				*plan.StagingVerified != staged || plan.InstallationAuthorized || len(plan.WriteOperations) != 0 {
 				t.Fatalf("unexpected source and staging evidence: %s", &output)
 			}
+			if staged {
+				if plan.SchemaVersion != 2 || plan.RC0TrialImages == nil || *plan.RC0TrialImages != expected {
+					t.Fatalf("verified staging lacks exact ordered boot set digests: %s", &output)
+				}
+			} else if plan.SchemaVersion != 1 || plan.RC0TrialImages != nil {
+				t.Fatalf("refused staging declared a boot set binding: %s", &output)
+			}
+			if trial.name == "same root" && !slices.Contains(retained.Findings, "RC0 candidate and fallback must have different root filesystems") {
+				t.Fatalf("same root did not report its staging refusal: %s", &output)
+			}
 		})
 	}
 }
 
-func makeComparedResearchFixture(t *testing.T, version, commit string, key ed25519.PrivateKey) (signedResearchFixture, string) {
+func makeComparedResearchFixture(t *testing.T, version, commit, rootSeed string, key ed25519.PrivateKey) (signedResearchFixture, string) {
 	t.Helper()
 	fixture := makeSignedResearchFixtureWithKey(t, version, key)
 	var receipt strings.Builder
@@ -294,7 +313,11 @@ func makeComparedResearchFixture(t *testing.T, version, commit string, key ed255
 	var artifacts []releaseverify.Artifact
 	for _, name := range []string{"zImage", "versatile-pb.dtb", "rootfs.ext2", "buildroot.config", "linux.config",
 		"buildroot-show-info.json", "sbom.cdx.json", "license-manifest.csv", "host-license-manifest.csv", "legal-files.sha256"} {
-		payload := []byte(version + "/" + name)
+		seed := version
+		if name == "rootfs.ext2" {
+			seed = rootSeed
+		}
+		payload := []byte(seed + "/" + name)
 		if err := os.WriteFile(filepath.Join(fixture.dir, name), payload, 0600); err != nil {
 			t.Fatal(err)
 		}

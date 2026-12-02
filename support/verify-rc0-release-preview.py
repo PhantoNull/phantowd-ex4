@@ -75,8 +75,8 @@ def parse_receipt(receipt):
     return image, header[1].decode("ascii"), image[header.end():] + source_rows, names, versions
 
 
-def verified_payloads(report, receipt):
-    _, commit, checksums, names, versions = parse_receipt(receipt)
+def verified_payloads(report, receipt, parsed):
+    _, commit, checksums, names, versions = parsed
     if not (
         all(report[key] is True for key in (
             "valid", "signature_valid", "target_matched", "channel_matched",
@@ -117,22 +117,40 @@ def verified_payloads(report, receipt):
     return payloads
 
 
+def matches_trial_images(plan, candidate_checksums, fallback_checksums):
+    schema = plan["schema_version"]
+    if type(schema) is not int:
+        return False
+    if schema == 1:
+        return "rc0_trial_images" not in plan
+    if schema != 2:
+        return False
+    candidate = candidate_checksums.splitlines(keepends=True)[:3]
+    fallback = fallback_checksums.splitlines(keepends=True)[:3]
+    return candidate[2] != fallback[2] and plan.get("rc0_trial_images") == {
+        "candidate_sha256": hashlib.sha256(b"".join(candidate)).hexdigest(),
+        "fallback_sha256": hashlib.sha256(b"".join(fallback)).hexdigest(),
+    }
+
+
 def matches_preview(plan, candidate_receipt, fallback_receipt):
     candidate = plan["verification"]
     fallback_pin = plan["fallback"]
     fallback = fallback_pin["verification"]
     upgrade = candidate["upgrade_prerequisite"]
-    payloads = verified_payloads(candidate, candidate_receipt)
+    parsed_candidate = parse_receipt(candidate_receipt)
+    parsed_fallback = parse_receipt(fallback_receipt)
+    payloads = verified_payloads(candidate, candidate_receipt, parsed_candidate)
     return (
         plan["format"] == "phantowd-installation-preview"
-        and type(plan["schema_version"]) is int and plan["schema_version"] == 1
+        and matches_trial_images(plan, parsed_candidate[2], parsed_fallback[2])
         and plan["mode"] == "verify-only" and plan["status"] == "refused"
         and plan["staging_verified"] is True
         and plan["installation_authorized"] is False and plan["write_operations"] == []
         and payloads is not None and type(plan["logical_payloads"]) is list
         and all(type(item["size_bytes"]) is int for item in plan["logical_payloads"])
         and plan["logical_payloads"] == payloads
-        and verified_payloads(fallback, fallback_receipt) is not None
+        and verified_payloads(fallback, fallback_receipt, parsed_fallback) is not None
         and fallback_pin["expected_manifest_sha256"] == fallback["manifest_sha256"]
         and upgrade["evaluated"] is True and upgrade["strictly_newer"] is True
         and upgrade["current_version"] == fallback["release_version"]

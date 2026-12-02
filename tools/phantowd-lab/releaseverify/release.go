@@ -455,6 +455,7 @@ type InspectionPrerequisites struct {
 	InstallerVersion          string
 	UpgradeFrom               string
 	StagingLimitBytes         int64 // Optional byte limit for installation previews that rehearse staging.
+	rc0Comparison             *RC0ComparisonReceipt
 }
 
 // InspectWithPrerequisites verifies local payloads only after the requested

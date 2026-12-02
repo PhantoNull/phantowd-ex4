@@ -4146,6 +4146,9 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   The QEMU archive recovery rehearsal can check those two digests and source
   commits against a locally verified paired release preview before launching
   either guest. It retains the preview with the guest logs and boot-file hashes.
+  A successful paired RC0 preview records the candidate and fallback boot-set
+  digests used by journal review. The archive runner recomputes them from
+  the two receipts before booting.
   The `trial-interruption` mode uses that same pair for the durable update
   journal. It confirms the candidate and fallback boot-set digests and uses
   the management binary from the verified fallback to check the retained record.

@@ -165,7 +165,9 @@ phantowd-api --review-update-trial --from-rc0-boot \
 
 To check the retained record against the exact image identifiers from a
 separately verified update plan, supply both SHA-256 values used to create
-the trial.
+the trial. For a paired RC0 QEMU rehearsal, use
+`rc0_trial_images.candidate_sha256` and `rc0_trial_images.fallback_sha256`
+from the [verified host preview](../../../../board/wd/ex4/HOST-REHEARSAL.md#rehearse-a-candidate-and-its-signed-fallback-together).
 
 ```bash
 phantowd-api --review-update-trial \

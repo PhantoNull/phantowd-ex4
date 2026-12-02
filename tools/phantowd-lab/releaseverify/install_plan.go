@@ -20,6 +20,7 @@ type InstallationPreview struct {
 	StagingVerified        *bool              `json:"staging_verified,omitempty"`
 	StagingBudget          *StagingBudget     `json:"staging_budget,omitempty"`
 	Fallback               *FallbackRehearsal `json:"fallback,omitempty"`
+	RC0TrialImages         *RC0TrialImages    `json:"rc0_trial_images,omitempty"`
 	InstallationAuthorized bool               `json:"installation_authorized"`
 	WriteOperations        []string           `json:"write_operations"`
 	LogicalPayloads        []LogicalPayload   `json:"logical_payloads"`
@@ -58,6 +59,12 @@ type FallbackInput struct {
 type FallbackRehearsal struct {
 	ExpectedManifestSHA256 string  `json:"expected_manifest_sha256"`
 	Verification           *Report `json:"verification,omitempty"`
+}
+
+// RC0TrialImages identifies the two boot sets in a verified QEMU rehearsal.
+type RC0TrialImages struct {
+	CandidateSHA256 string `json:"candidate_sha256"`
+	FallbackSHA256  string `json:"fallback_sha256"`
 }
 
 // PreviewInstallation reuses signed-input and payload verification. G8 option
@@ -149,6 +156,12 @@ func PreviewUpgradeWithFallback(manifestReader, signatureReader io.Reader, publi
 		fallbackComparisonSHA256 = receipt.SHA256()
 	}
 	fallbackPrerequisites.InstallerVersion = prerequisites.InstallerVersion
+	candidateReceipt, fallbackReceipt := prerequisites.rc0Comparison, fallback.RC0ComparisonReceipt
+	if candidateReceipt != nil && (candidateReceipt.checksums != prerequisites.ExpectedArtifactChecksums ||
+		candidateReceipt.commit != prerequisites.ExpectedSourceCommit || !rc0ResearchTarget(modelID, hardwareRevision, channel)) {
+		return InstallationPreview{}, errors.New("candidate RC0 comparison prerequisites differ from the supplied receipt")
+	}
+	pairedRC0 := candidateReceipt != nil && fallbackReceipt != nil
 	candidate, report, err := inspectMetadataWithPrerequisites(manifestReader, signatureReader, publicKey,
 		modelID, hardwareRevision, channel, prerequisites)
 	if err != nil {
@@ -156,6 +169,7 @@ func PreviewUpgradeWithFallback(manifestReader, signatureReader io.Reader, publi
 	}
 	rehearsal := &FallbackRehearsal{ExpectedManifestSHA256: fallback.ExpectedManifestSHA256}
 	var budget *StagingBudget
+	var trialImages *RC0TrialImages
 	if candidate != nil {
 		retained, fallbackReport, err := inspectMetadataWithPrerequisites(fallback.Manifest, fallback.Signature, fallbackKey,
 			modelID, hardwareRevision, channel, fallbackPrerequisites)
@@ -168,19 +182,29 @@ func PreviewUpgradeWithFallback(manifestReader, signatureReader io.Reader, publi
 				fallbackReport.Findings = append(fallbackReport.Findings, "signed fallback manifest does not match the expected SHA-256")
 			case retained.ReleaseVersion() != prerequisites.UpgradeFrom:
 				fallbackReport.Findings = append(fallbackReport.Findings, "signed fallback version does not match the supplied current version")
+			case pairedRC0 && candidateReceipt.checksums.hashes["rootfs.ext2"] == fallbackReceipt.checksums.hashes["rootfs.ext2"]:
+				fallbackReport.Findings = append(fallbackReport.Findings, "RC0 candidate and fallback must have different root filesystems")
 			default:
 				budget = stagingBudget(prerequisites.StagingLimitBytes, candidate, retained)
 				if budget != nil && !budget.Fits {
 					report.Findings = append(report.Findings, stagingLimitFinding)
 				} else {
 					report, fallbackReport = verifyPairedTemporaryStage(candidate, retained, artifactDirectory, fallback.ArtifactDirectory)
+					if pairedRC0 && report.Valid && fallbackReport.Valid {
+						trialImages = &RC0TrialImages{CandidateSHA256: candidateReceipt.bootSetSHA256, FallbackSHA256: fallbackReceipt.bootSetSHA256}
+					}
 				}
 			}
 		}
 		fallbackReport.ExpectedRC0ComparisonSHA256 = fallbackComparisonSHA256
 		rehearsal.Verification = &fallbackReport
 	}
-	return installationPreview(report, prerequisites.UpgradeFrom, true, rehearsal, budget), nil
+	plan := installationPreview(report, prerequisites.UpgradeFrom, true, rehearsal, budget)
+	if trialImages != nil {
+		plan.SchemaVersion = 2
+		plan.RC0TrialImages = trialImages
+	}
+	return plan, nil
 }
 
 func installationPreview(report Report, currentVersion string, stage bool, fallback *FallbackRehearsal, budget *StagingBudget) InstallationPreview {

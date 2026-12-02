@@ -83,6 +83,33 @@ class ReleasePreviewTests(unittest.TestCase):
         self.fallback.write_bytes(self.fallback.read_bytes() + b"\n")
         self.check_preview(payload, 1)
 
+    def bind_trial_images(self, plan, candidate_image, fallback_image):
+        def boot_set(image):
+            rows = image.split(b"\nsha256sums=\n", 1)[1].splitlines(keepends=True)
+            return hashlib.sha256(b"".join(rows[:3])).hexdigest()
+
+        plan["schema_version"] = 2
+        plan["rc0_trial_images"] = {
+            "candidate_sha256": boot_set(candidate_image),
+            "fallback_sha256": boot_set(fallback_image),
+        }
+
+    def test_trial_images_require_both_roles_in_order(self):
+        self.bind_trial_images(self.plan, self.candidate.read_bytes(), self.fallback.read_bytes())
+        self.check_preview(json.dumps(self.plan).encode(), 0)
+        candidate = self.plan["rc0_trial_images"]["candidate_sha256"]
+        fallback = self.plan["rc0_trial_images"]["fallback_sha256"]
+        for replacement in (None, {}, {"candidate_sha256": candidate},
+                            {"candidate_sha256": fallback, "fallback_sha256": candidate},
+                            {"candidate_sha256": candidate, "fallback_sha256": "0" * 64}):
+            with self.subTest(replacement=replacement):
+                altered = {**self.plan, "rc0_trial_images": replacement}
+                self.check_preview(json.dumps(altered).encode(), 1)
+        altered = {**self.plan, "schema_version": 1}
+        self.check_preview(json.dumps(altered).encode(), 1)
+        del self.plan["rc0_trial_images"]
+        self.check_preview(json.dumps(self.plan).encode(), 1)
+
     def add_source_payloads(self, receipt, report, version_header=True):
         image = receipt.read_bytes()
         header = (b"format=phantowd-rc0-research-release-v2\n" if version_header else
@@ -107,7 +134,8 @@ class ReleasePreviewTests(unittest.TestCase):
 
     def test_source_inclusive_pair_keeps_exact_boot_comparison(self):
         image = self.add_source_payloads(self.candidate, self.plan["verification"])
-        self.add_source_payloads(self.fallback, self.plan["fallback"]["verification"], version_header=False)
+        fallback = self.add_source_payloads(self.fallback, self.plan["fallback"]["verification"], version_header=False)
+        self.bind_trial_images(self.plan, image, fallback)
         self.plan["logical_payloads"].extend(
             {"name": name, "role": "research", "size_bytes": 1, "destination": "unassigned"}
             for name in ("rc0-source.tar.gz", "spdx.schema.json")
