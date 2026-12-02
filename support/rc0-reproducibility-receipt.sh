@@ -15,7 +15,7 @@ case "${1:-}" in
         run_attempt=$3
         lane=$4
         ;;
-    --verify-candidate|--verify-trial|--verify-trial-post-reboot|--verify-trial-preparation-boot|--verify-mixed|--verify-cooling-hold|--verify-network-trial|--verify-initial-recovery|--verify-tls-persistence|--verify-nas-restore)
+    --verify-candidate|--verify-trial|--verify-trial-post-reboot|--verify-trial-preparation-boot|--verify-mixed|--verify-cooling-hold|--verify-network-trial|--verify-initial-recovery|--verify-tls-persistence|--verify-tls-and-boot-resumption|--verify-nas-restore)
         if [ "$#" -ne 6 ]; then
             echo "usage: $0 $1 EVIDENCE-DIRECTORY RECEIPT RUN-ID RUN-ATTEMPT {one|two}" >&2
             exit 2
@@ -187,13 +187,13 @@ if [ "$mode" = verify-mixed ]; then
 fi
 
 case "$mode" in
-verify-cooling-hold|verify-network-trial|verify-initial-recovery|verify-tls-persistence|verify-nas-restore)
+verify-cooling-hold|verify-network-trial|verify-initial-recovery|verify-tls-persistence|verify-tls-and-boot-resumption|verify-nas-restore)
     evidence_mode=${mode#verify-}
     case "$evidence_mode" in
         cooling-hold) set -- rc0-management.cooling-hold.log ;;
         network-trial) set -- rc0-network-trial.log ;;
         initial-recovery) set -- rc0-management.initial-recovery-stage.log rc0-management.initial-recovery-resume.log ;;
-        tls-persistence) set -- rc0-management.seed.log rc0-management.verify.log rc0-management.rotated.log ;;
+        tls-persistence|tls-and-boot-resumption) set -- rc0-management.seed.log rc0-management.verify.log rc0-management.rotated.log ;;
         nas-restore) set -- rc0-management.restore-seed.log rc0-management.restore-reopen.log ;;
     esac
     for name in "$@" SHA256SUMS evidence.sha256; do
@@ -229,13 +229,17 @@ verify-cooling-hold|verify-network-trial|verify-initial-recovery|verify-tls-pers
                 exit 1
             fi
             ;;
-        tls-persistence)
+        tls-persistence|tls-and-boot-resumption)
             set -- "$left/$1" "$left/$2" "$left/$3"
-            if grep -Eq '^PHANTOWD_RC0_TLS_(FULL_MEDIA |CERTIFICATE phase=full-media-recovery )' "$2"; then
+            failure='TLS persistence evidence lacks ordered authenticated boots and matching certificate generations'
+            if [ "$evidence_mode" = tls-and-boot-resumption ]; then
+                set -- --full-media-boot-resumption "$@"
+                failure='TLS and boot resumption evidence lacks ordered completion markers or matching certificate generations'
+            elif grep -Eq '^PHANTOWD_RC0_TLS_(FULL_MEDIA |CERTIFICATE phase=full-media-recovery )' "$2"; then
                 set -- --full-media "$@"
             fi
             if ! sh "$script_dir/qemu-rc0-check-tls-persistence.sh" "$@" >&2; then
-                echo 'TLS persistence evidence lacks ordered authenticated boots and matching certificate generations' >&2
+                echo "$failure" >&2
                 exit 1
             fi
             ;;

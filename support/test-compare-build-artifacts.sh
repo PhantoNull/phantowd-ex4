@@ -449,6 +449,43 @@ sed "/phase=full-media-recovery /s/$original_certificate/$replacement_certificat
     "$temporary/tls-full-media.log" > "$tls/rc0-management.verify.log"
 write_tls_checksums
 expect_no_receipt --verify-tls-persistence "$tls" "$full_receipt" 123456789 2 one
+cp "$temporary/tls-full-media.log" "$tls/rc0-management.verify.log"
+rotated="$tls/rc0-management.rotated.log"
+publication='PHANTOWD_RC0_PUBLICATION_RESUME incomplete=refused changed=retained complete=resumed clone=original startup=held withdrawal=verified'
+withdrawal='PHANTOWD_RC0_WITHDRAWAL_RESUME busy=reviewed attached=resumed detached=resumed partial_cleanup=resumed unknown=preserved original_state=unchanged'
+expect_no_boot_resumption() {
+    write_tls_checksums
+    expect_no_receipt --verify-tls-and-boot-resumption "$tls" "$full_receipt" 123456789 2 one
+    grep -F 'TLS and boot resumption evidence lacks ordered completion markers' "$temporary/receipt-error" >/dev/null
+}
+expect_no_boot_resumption
+for fault in missing reordered duplicate changed; do
+    {
+        case "$fault" in
+            missing) printf '%s\r\n' "$withdrawal" ;;
+            reordered) printf '%s\r\n' "$withdrawal" "$publication" ;;
+            duplicate) printf '%s\r\n' "$publication" "$publication" "$withdrawal" ;;
+            changed) printf '%s\r\n' "${publication%withdrawal=verified}withdrawal=unknown" "$withdrawal" ;;
+        esac
+        cat "$temporary/rc0-management.rotated.log"
+    } > "$rotated"
+    expect_no_boot_resumption
+done
+{
+    printf '%s\r\n' "$publication" "$withdrawal"
+    cat "$temporary/rc0-management.rotated.log"
+} > "$rotated"
+{
+    printf '%s\r\n' "$publication"
+    cat "$temporary/tls-full-media.log"
+} > "$tls/rc0-management.verify.log"
+expect_no_boot_resumption
+cp "$temporary/rc0-management.verify.log" "$tls/rc0-management.verify.log"
+expect_no_boot_resumption
+cp "$temporary/tls-full-media.log" "$tls/rc0-management.verify.log"
+write_tls_checksums
+run_receipt --verify-tls-and-boot-resumption "$tls" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 tls-and-boot-resumption evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
 restore="$temporary/nas-restore"
 mkdir "$restore"
 cp "$trial/source.txt" "$trial/SHA256SUMS" "$restore/"

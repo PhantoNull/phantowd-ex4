@@ -102,9 +102,10 @@ sh support/verify-rc0-run.sh "$RC0_RUN_ARTIFACTS" "$RC0_CHECKOUT" "$RUN_ID" "$RU
 ```
 
 The command reproduces the hosted comparison byte for byte and invokes the
-checkout's own guest verifiers. It prints a run record after both lanes and
-all guest records pass. Use the binary check below to verify the API recorded
-in the image SBOM.
+checkout's own guest verifiers, including the management boot comparison
+specified by that checkout's workflow. It prints a run record after both
+lanes and all guest records pass. Use the binary check below to verify the
+API recorded in the image SBOM.
 
 For a successful source export, also keep the original
 `phantowd-rc0-source-evidence`, `phantowd-rc0-research-release` and
@@ -496,14 +497,19 @@ replacement. The middle log records the refused replacement, explicitly
 retained empty stage and authenticated HTTPS with the original certificate
 before the successful rotation. The verifier checks the recovered
 fingerprint against the first boot.
+The comparison also requires exactly one completed publication recovery
+followed by one completed withdrawal recovery in the third boot, before
+the replacement certificate is reported.
 
 ```sh
-sh support/rc0-reproducibility-receipt.sh --verify-tls-persistence \
+sh support/rc0-reproducibility-receipt.sh --verify-tls-and-boot-resumption \
   "$TLS_PERSISTENCE_ARCHIVE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$BUILD_LANE"
 ```
 
 Use the artifact `phantowd-rc0-tls-persistence-ATTEMPT-LANE` for that run.
-The result covers the local certificate lifecycle in the three QEMU boots.
+For an older archive, use the verification mode named in its workflow.
+The result covers the local certificate and management boot lifecycle in
+the three QEMU boots.
 
 ## Verify NAS configuration restore across a reboot
 

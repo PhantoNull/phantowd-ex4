@@ -491,13 +491,13 @@ run_tls_boots() {
     done
     set -- "$log_prefix.seed.log" "$log_prefix.verify.log" "$log_prefix.rotated.log"
     case "$mode" in
-        all) set -- --full-media "$@" ;;
+        all) set -- --full-media-boot-resumption "$@" ;;
         management-interruption) set -- --interrupted "$@" ;;
         management-staged-interruption) set -- --pending-publication "$@" ;;
         management-partial-interruption) set -- --incomplete-publication "$@" ;;
     esac
     if ! sh "$support/qemu-rc0-check-tls-persistence.sh" "$@"; then
-        echo 'RC0 did not retain both authenticated TLS generations across boots' >&2
+        echo 'RC0 management boots did not meet the TLS and boot lifecycle evidence requirements' >&2
         exit 1
     fi
 }
@@ -573,10 +573,6 @@ tr -d '\r' < "$log_prefix.rotated.log" |
     grep -Fx 'PHANTOWD_RC0_BOOT_POLICY_DRIFT phase=ready status=review https=authenticated evidence=retained' >/dev/null
 tr -d '\r' < "$log_prefix.rotated.log" |
     grep -Fx 'PHANTOWD_RC0_CONTROL_MISSING status=review stop=refused start=refused withdraw=refused state_media=available https=authenticated' >/dev/null
-tr -d '\r' < "$log_prefix.rotated.log" |
-    grep -Fx 'PHANTOWD_RC0_WITHDRAWAL_RESUME busy=reviewed attached=resumed detached=resumed partial_cleanup=resumed unknown=preserved original_state=unchanged' >/dev/null
-tr -d '\r' < "$log_prefix.rotated.log" |
-    grep -Fx 'PHANTOWD_RC0_PUBLICATION_RESUME incomplete=refused changed=retained complete=resumed clone=original startup=held withdrawal=verified' >/dev/null
 for role in policy.json storage.json; do
     tr -d '\r' < "$log_prefix.rotated.log" |
         grep -Fx "PHANTOWD_RC0_STATE_INSPECTION missing=$role start=refused state_media=available update_trial=observed evidence=retained" >/dev/null

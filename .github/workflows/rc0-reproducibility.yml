@@ -473,10 +473,10 @@ jobs:
           pattern: phantowd-rc0-tls-persistence-${{ github.run_attempt }}-*
           path: ${{ runner.temp }}/rc0-tls-persistence
 
-      - name: Verify both TLS persistence records against the comparison receipt
+      - name: Verify TLS persistence and boot resumption against the comparison receipt
         run: |
           for lane in one two; do
-            sh support/rc0-reproducibility-receipt.sh --verify-tls-persistence \
+            sh support/rc0-reproducibility-receipt.sh --verify-tls-and-boot-resumption \
               "$RUNNER_TEMP/rc0-tls-persistence/phantowd-rc0-tls-persistence-$GITHUB_RUN_ATTEMPT-$lane" \
               "$RUNNER_TEMP/rc0-reproducibility.txt" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$lane"
           done

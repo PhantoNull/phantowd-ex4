@@ -7,8 +7,10 @@ interrupted=0
 pending=0
 incomplete=0
 full_media=0
+boot_resumption=0
 case "${1:-}" in
     --full-media) full_media=1; shift ;;
+    --full-media-boot-resumption) full_media=1; boot_resumption=1; shift ;;
     --interrupted) interrupted=1; shift ;;
     --pending-publication) interrupted=1; pending=1; shift ;;
     --incomplete-publication) interrupted=1; incomplete=1; shift ;;
@@ -21,7 +23,8 @@ for log do
     [ -f "$log" ] && [ ! -L "$log" ] || exit 1
 done
 
-awk -v interrupted="$interrupted" -v pending="$pending" -v incomplete="$incomplete" -v full_media="$full_media" '
+awk -v interrupted="$interrupted" -v pending="$pending" -v incomplete="$incomplete" \
+    -v full_media="$full_media" -v boot_resumption="$boot_resumption" '
     function observe(event) {
         if (index(remaining[phase], event " ") != 1) failed = 1
         else remaining[phase] = substr(remaining[phase], length(event) + 2)
@@ -34,6 +37,7 @@ awk -v interrupted="$interrupted" -v pending="$pending" -v incomplete="$incomple
         remaining["verify"] = "verify rotation replacement ready unmount reboot "
         if (full_media) remaining["verify"] = "verify full-media-recovery full_media rotation replacement ready unmount reboot "
         remaining["rotated"] = "rotated ready unmount reboot "
+        if (boot_resumption) remaining["rotated"] = "publication withdrawal " remaining["rotated"]
         generation = "replacement"
         if (interrupted) {
             remaining["verify"] = "verify rotation replacement checkpoint interrupted "
@@ -70,6 +74,14 @@ awk -v interrupted="$interrupted" -v pending="$pending" -v incomplete="$incomple
     /^PHANTOWD_RC0_TLS_FULL_MEDIA / {
         if ($0 != "PHANTOWD_RC0_TLS_FULL_MEDIA replace=refused reason=enospc original=unchanged stage=retained https=restored") failed = 1
         observe("full_media")
+    }
+    boot_resumption && /^PHANTOWD_RC0_PUBLICATION_RESUME([[:space:]]|$)/ {
+        if ($0 != "PHANTOWD_RC0_PUBLICATION_RESUME incomplete=refused changed=retained complete=resumed clone=original startup=held withdrawal=verified") failed = 1
+        observe("publication")
+    }
+    boot_resumption && /^PHANTOWD_RC0_WITHDRAWAL_RESUME([[:space:]]|$)/ {
+        if ($0 != "PHANTOWD_RC0_WITHDRAWAL_RESUME busy=reviewed attached=resumed detached=resumed partial_cleanup=resumed unknown=preserved original_state=unchanged") failed = 1
+        observe("withdrawal")
     }
     /^PHANTOWD_RC0_TLS_INTERRUPT_READY / {
         if ($0 != "PHANTOWD_RC0_TLS_INTERRUPT_READY replacement=authenticated synced=true supervisor=live") failed = 1
