@@ -232,6 +232,7 @@ mkdir "$mixed"
 cp "$trial/source.txt" "$trial/SHA256SUMS" "$mixed/"
 cat > "$mixed/rc0-management.mixed-server.log" <<'LOG'
 PHANTOWD_RC0_MIXED_LISTENING scope=qemu-armv5
+PHANTOWD_RC0_MIXED_DRAIN nfs=unmounted smb=disconnected iscsi=busy stop=pending https=preserved logout=verified retry=stopped
 PHANTOWD_RC0_MIXED_OBSERVATION scope=qemu-armv5 init_us=100 transfer_window_us=200 system_request_us=50 memory_total_bytes=1000 memory_before_bytes=900 memory_round1_bytes=800 memory_round2_bytes=850 cpu_active_ticks=80 cpu_total_ticks=100
 PHANTOWD_RC0_MIXED_ROUNDS count=2 management_each_round=true original_backings=verified
 PHANTOWD_RC0_MIXED_SERVER boot=normal https=authenticated admitted=smb,nfs,iscsi writes=verified stop_without_drain=refused release=verified
@@ -250,6 +251,16 @@ write_mixed_observation() {
 write_mixed_observation
 run_receipt --verify-mixed "$mixed" "$full_receipt" 123456789 2 one > "$temporary/receipt"
 grep -Fx 'Verified RC0 mixed-load evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+mixed_server="$mixed/rc0-management.mixed-server.log"
+cp "$mixed_server" "$temporary/mixed-server-complete.log"
+sed '/^PHANTOWD_RC0_MIXED_DRAIN /d' "$temporary/mixed-server-complete.log" > "$mixed_server"
+if write_mixed_observation 2> "$temporary/mixed-error"; then
+    echo 'Mixed evidence must include the verified drain' >&2
+    exit 1
+fi
+grep -Fx 'RC0 mixed server fixture failed' "$temporary/mixed-error" >/dev/null
+cp "$temporary/mixed-server-complete.log" "$mixed_server"
+write_mixed_observation
 expect_no_receipt --verify-mixed "$mixed" "$full_receipt" 123456789 2 two
 expect_no_receipt --verify-mixed "$mixed" "$full_receipt" 123456789 3 one
 expect_no_receipt --verify-mixed "$mixed" "$temporary/other-run" 123456789 2 one

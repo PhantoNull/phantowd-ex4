@@ -245,6 +245,14 @@ refused installation. Physical-model and same-version requests were refused
 before payload verification.
 [Repeated clean RC0 build and source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46943566111)
 
+The pull-request check for that source used merge commit
+`8e3d944adbf9ccb7f7ee95fffb825d79d83ba71c` with the same tree. A second local
+comparison verified all 12 allowed paths and seven guest records per lane.
+The comparison receipt matched the hosted copy and the ten payload digests
+matched the manual run. The merge receipt has SHA-256
+`ff04b6e19920272b7d7947e34315e267f7c0d5081d81e74e2ec1b3649eb134df`.
+[PR 337 RC0 build pair for ea68402](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46947714832)
+
 ## Replay the Buildroot download cache without network access
 
 Start with the exact source checkout, a [verified source bundle](#check-the-retained-source-bundle-with-the-build-receipt)

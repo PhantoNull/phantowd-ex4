@@ -1136,7 +1136,7 @@ and refuses non-Versatile PB machines. See the
   checks the other active services before teardown. A pending drain keeps
   HTTPS and the admitted storage available. After the remaining clients
   disconnect, retry the same action and wait for confirmation before
-  withdrawing the boot grant. Plain init stop asks for the NFS confirmation.
+  withdrawing the boot grant. An active NFS export requires that confirmation.
   An interrupted active lifetime retains the boot grant for review.
 - With RC0 stopped, a trusted root installer can run
   --provision-rc0-samba-state with the admitted state directory on FD 3.
