@@ -157,6 +157,12 @@ disks.
 
 ## Stage B3 combined network and sensor observation
 
+The compiled device-tree audit for Stage B2 and B3 checks that `/chosen`
+contains only the serial console selection and that one root memory node
+describes 512 MiB starting at address zero with one cell each for address and
+size. The check covers the packaged tree. Bootloader changes to the live tree
+remain part of hardware qualification.
+
 Stage B3 is a separate, compile-only RAM research target. It reports whether
 the two runtime MAC addresses are distinct and whether they match the live
 device tree. Both interfaces are raised together and sampled at two-second

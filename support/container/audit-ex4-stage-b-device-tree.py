@@ -34,15 +34,18 @@ def audit(fdtget, dtb, stage):
     if dtb.is_symlink() or not dtb.is_file():
         raise ValueError("compiled device tree must be a regular file")
 
-    def read(kind, node, key, options=()):
+    def query(options, node, *keys):
         try:
             return subprocess.run(
-                [fdtget, "-t", kind, *options, dtb, node, key],
+                [fdtget, *options, dtb, node, *keys],
                 check=True, text=True, stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL, timeout=5,
             ).stdout.strip()
         except subprocess.CalledProcessError:
-            raise ValueError(f"{node} {key} is unreadable") from None
+            raise ValueError(f"{' '.join((node, *keys))} is unreadable") from None
+
+    def read(kind, node, key, options=()):
+        return query(("-t", kind, *options), node, key)
 
     def expect(kind, node, key, expected):
         if read(kind, node, key) != expected:
@@ -55,11 +58,35 @@ def audit(fdtget, dtb, stage):
         encoded = b"\0".join(value.encode("ascii") for value in values) + b"\0"
         expect("bu", node, key, " ".join(str(byte) for byte in encoded))
 
+    def cells(node, key, *values):
+        encoded = b"".join(value.to_bytes(4, "big") for value in values)
+        expect("bx", node, key, " ".join(f"{byte:x}" for byte in encoded))
+
+    def properties(node, *names):
+        if sorted(query(("-p",), node).splitlines()) != sorted(names):
+            raise ValueError(f"{node} property list differs from the Stage {stage.upper()} profile")
+
     model = f"Western Digital My Cloud EX4 Stage {stage.upper()}"
     strings("/", "model", model + " (compile only)")
     strings("/", "compatible",
             "wd,my-cloud-ex4", "marvell,kirkwood-88f6282", "marvell,kirkwood")
-    expect("x", "/memory@0", "reg", "0 20000000")
+    cells("/", "#address-cells", 1)
+    cells("/", "#size-cells", 1)
+    properties("/memory@0", "device_type", "reg")
+    strings("/memory@0", "device_type", "memory")
+    cells("/memory@0", "reg", 0, 0x20000000)
+    memory_type = [str(byte) for byte in b"memory\0"]
+    for child in query(("-l",), "/").splitlines():
+        if child == "memory@0":
+            continue
+        node = f"/{child}"
+        device_type = read("bu", node, "device_type", ("-d", "")).split()
+        if (child == "memory" or child.startswith("memory@")
+                or device_type[:len(memory_type)] == memory_type):
+            raise ValueError(f"{node} is an additional RAM node")
+    properties("/chosen", "stdout-path")
+    if query(("-l",), "/chosen"):
+        raise ValueError("/chosen must have no child nodes")
     strings("/chosen", "stdout-path", "serial0:115200n8")
     strings("/aliases", "serial0", SERIAL)
     strings(THERMAL, "compatible", "marvell,kirkwood-thermal")
