@@ -101,7 +101,10 @@ client reachability can change during a drain. The check uses the original
 root peer over the retained local channel, exposes only enumerated states and
 reasons, and performs no storage or network probes. A provider failure returns an
 unavailable result. The dashboard clears previous values on a fresh check
-and on session teardown.
+and on session teardown. The check button retains keyboard focus during the
+request. If the supervisor rejects authentication, the dashboard clears the
+previous diagnostics and policy data before rechecking the session. A valid
+session then receives a fresh snapshot through the standard refresh flow.
 
 ## Sanitized browser diagnostic report
 

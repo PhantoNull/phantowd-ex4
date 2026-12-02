@@ -36,19 +36,20 @@ function clearServiceRuntimeStatus() {
   runtimeStatusState.controller?.abort();
   runtimeStatusState.controller = null;
   runtimeStatusState.observation = null;
-  byId("runtime-status-load").disabled = false;
+  setButtonBusy(byId("runtime-status-load"), false);
   byId("runtime-status-services").replaceChildren();
   byId("runtime-status-services").hidden = true;
   setText("runtime-status-message", "Status has not been checked.");
 }
 
 async function loadServiceRuntimeStatus() {
-  if (runtimeStatusState.controller) return;
+  if (runtimeStatusState.controller || logoutBusy || passwordBusy || byId("dashboard-content").hidden) return;
   clearServiceRuntimeStatus();
   const controller = new AbortController();
   runtimeStatusState.controller = controller;
   const current = () => runtimeStatusState.controller === controller;
-  byId("runtime-status-load").disabled = true;
+  const button = byId("runtime-status-load");
+  setButtonBusy(button, true);
   setText("runtime-status-message", "Checking supervisor status…");
   const timeout = setTimeout(() => controller.abort(), 10000);
   try {
@@ -75,16 +76,16 @@ async function loadServiceRuntimeStatus() {
   } catch (failure) {
     if (!current()) return;
     if (failure?.status === 401) {
-      clearServiceRuntimeStatus();
-      byId("dashboard-content").hidden = true;
-      try { await updateAuthView({ refresh: false, notice: "Session expired. Sign in again to check service status." }); }
+      authViewGeneration++;
+      showAuthUnavailable();
+      try { await updateAuthView({ notice: "Session expired. Sign in again to check service status." }); }
       catch { showAuthUnavailable(); }
     } else setText("runtime-status-message", "Supervisor status unavailable.");
   } finally {
     clearTimeout(timeout);
     if (current()) {
       runtimeStatusState.controller = null;
-      byId("runtime-status-load").disabled = false;
+      setButtonBusy(button, false);
     }
   }
 }

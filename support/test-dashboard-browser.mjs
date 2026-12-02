@@ -252,17 +252,35 @@ try {
   // that endpoint's bounded response to exercise the actual browser download.
   await evaluate(`(() => {
     window.fixtureOriginalFetch = window.fetch;
-    window.fetch = (input, ...options) => new URL(typeof input === "string" ? input : input.url, location.origin).pathname === "/api/v1/nas-services/runtime-status"
-      ? Promise.resolve(new Response(JSON.stringify({ schema_version: 1, scope: "supervisor-lifecycle",
-        services: { smb: "review_required", nfs: "inactive", iscsi: "inactive" },
-        review_reasons: { smb: "cooling_unverified" }, update_trial: "publication_interrupted" }),
-        { headers: { "Content-Type": "application/json" } }))
-      : window.fixtureOriginalFetch(input, ...options);
+    window.supervisorReads = 0;
+    window.fetch = (input, ...options) => {
+      if (input !== "/api/v1/nas-services/runtime-status") return window.fixtureOriginalFetch(input, ...options);
+      window.supervisorReads++;
+      return new Promise(resolve => {
+        window.releaseSupervisorStatus = () => resolve(Response.json({ schema_version: 1, scope: "supervisor-lifecycle",
+          services: { smb: "review_required", nfs: "inactive", iscsi: "inactive" },
+          review_reasons: { smb: "cooling_unverified" }, update_trial: "publication_interrupted" }));
+      });
+    };
     document.querySelector("#runtime-status-load").focus();
   })()`);
   await pressEnter();
+  await until("the supervisor status request was not sent", () => evaluate('typeof window.releaseSupervisorStatus === "function"'));
+  assert.equal(await evaluate("document.activeElement.id"), "runtime-status-load");
+  await evaluate(`(() => {
+    const button = document.querySelector("#runtime-status-load");
+    button.blur();
+    button.focus();
+  })()`);
+  assert.equal(await evaluate("document.activeElement.id"), "runtime-status-load", "the pending supervisor button lost its focusability");
+  assert.equal(await evaluate('document.activeElement.getAttribute("aria-disabled")'), "true");
+  await pressEnter();
+  assert.equal(await evaluate("window.supervisorReads"), 1, "a pending supervisor status request was duplicated");
+  await evaluate("window.releaseSupervisorStatus();");
   await until("firmware review status did not render", () => evaluate(`Array.from(document.querySelectorAll("#runtime-status-services li")).some(
     row => row.textContent === "Firmware update: Review required (interrupted record publication)")`));
+  assert.equal(await evaluate("document.activeElement.id"), "runtime-status-load");
+  assert.equal(await evaluate('document.activeElement.getAttribute("aria-disabled")'), null);
   await evaluate("window.fetch = window.fixtureOriginalFetch; delete window.fixtureOriginalFetch;");
 
   // The host fixture supplies the trial responses while using the real HTTPS session.
@@ -335,6 +353,30 @@ try {
   });
   assert.equal(await evaluate(apiRequests), beforeExport, "export triggered a new API request");
   assert.equal(await evaluate("document.activeElement.id"), "support-download", "export lost keyboard focus");
+
+  await evaluate(`(() => {
+    window.fixtureOriginalFetch = window.fetch;
+    window.fetch = (input, ...options) => {
+      if (input === "/api/v1/nas-services/runtime-status") {
+        return Promise.resolve(Response.json({ error: "authentication_required" }, { status: 401 }));
+      }
+      const response = window.fixtureOriginalFetch(input, ...options);
+      if (input !== "/api/v1/auth/status") return response;
+      return new Promise(resolve => { window.releaseSupervisorSessionCheck = () => resolve(response); });
+    };
+    document.querySelector("#runtime-status-load").focus();
+  })()`);
+  await pressEnter();
+  await until("the supervisor refusal did not trigger a session check", () => evaluate(
+    'typeof window.releaseSupervisorSessionCheck === "function"'));
+  assert(await evaluate(`document.querySelector("#dashboard-content").hidden &&
+    !${snapshot}.hasAttribute("datetime") && supportSnapshot === null && runtimeStatusState.observation === null`),
+  "a supervisor refusal left prior diagnostics or a support report available");
+  assert.equal(await evaluate("document.activeElement.id"), "auth-title");
+  await evaluate("window.releaseSupervisorSessionCheck();");
+  await until("the rechecked session did not load a fresh snapshot", currentSnapshot);
+  assert.equal(await evaluate("document.activeElement.id"), "page-title");
+  await evaluate("window.fetch = window.fixtureOriginalFetch; delete window.fixtureOriginalFetch;");
 
   await internet(true);
   await evaluate('document.querySelector("#refresh").focus();');
@@ -478,7 +520,7 @@ try {
   await evaluate('document.querySelector("#auth-retry").click();');
   await signIn(recoveredPassword);
   assert.equal(await evaluate("window.passwordPosts"), 1, "the uncertain change was automatically retried");
-  console.log("dashboard Chromium HTTPS sign-in, keyboard focus continuity, IPv4 trial reconciliation, support download, 390/768/1280px layout, offline recovery and cross-tab session retirement passed");
+  console.log("dashboard Chromium HTTPS sign-in, supervisor session recovery, keyboard focus continuity, IPv4 trial reconciliation, support download, 390/768/1280px layout, offline recovery and cross-tab session retirement passed");
 } finally {
   for (const socket of sockets) socket.close();
   for (const { child } of children.reverse()) {
