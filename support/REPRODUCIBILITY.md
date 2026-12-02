@@ -227,6 +227,24 @@ using that exact staging limit. It refused installation and left every
 destination unassigned. A physical model request and a same-version
 upgrade request both stopped before payload reads.
 
+Run `46943566111`, attempt 1, repeated the independent build and source
+export at `ea684022c425470ae1a2daf24d717200f88f710c` (tree
+`55af0e683cce41e0693e2101d79eaca909e2fd60`). The offline comparison matched
+all 12 paths and all seven guest records per lane. Both archived API binaries
+and the collected license inventories matched the SBOM and source evidence.
+The source bundle verification checked 1,401 API entries, two code-hash
+entries and 376 legal inventory files. The locally reproduced image comparison,
+combined release receipt and checksum list all matched GitHub byte for byte.
+The image comparison receipt had SHA-256
+`b54a990830928fad10af236e6922df7f8aa6ab70e9de77352a5426a0756eaf50`.
+The combined release receipt had SHA-256
+`6b3990b758f0c8c9599364e433b90798f9f0f13e4e6b1c17579a6d4af26ad970`.
+A disposable Ed25519 test key authenticated all 12 payloads. The host preview
+staged and reread 1,069,271,577 bytes, removed its temporary copies and
+refused installation. Physical-model and same-version requests were refused
+before payload verification.
+[Repeated clean RC0 build and source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46943566111)
+
 ## Replay the Buildroot download cache without network access
 
 Start with the exact source checkout, a [verified source bundle](#check-the-retained-source-bundle-with-the-build-receipt)
