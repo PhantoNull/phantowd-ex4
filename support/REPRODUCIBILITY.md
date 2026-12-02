@@ -103,8 +103,23 @@ sh support/verify-rc0-run.sh "$RC0_RUN_ARTIFACTS" "$RC0_CHECKOUT" "$RUN_ID" "$RU
 
 The command reproduces the hosted comparison byte for byte and invokes the
 checkout's own guest verifiers. It prints a run record after both lanes and
-all guest records pass. Use the individual binary and source bundle checks
-below when reviewing those release inputs.
+all guest records pass. Use the binary check below to verify the API recorded
+in the image SBOM.
+
+For a successful source export, also keep the original
+`phantowd-rc0-source-evidence`, `phantowd-rc0-research-release` and
+`phantowd-rc0-research-release-checksums` artifacts from the same attempt.
+
+```sh
+sh support/verify-rc0-run.sh --with-source \
+  "$RC0_RUN_ARTIFACTS" "$RC0_CHECKOUT" "$RUN_ID" "$RUN_ATTEMPT"
+```
+
+This mode independently verifies the source bundle, the SPDX schema and the
+collected license inventory against the compared images. It reconstructs the
+hosted research release receipt and its checksum list byte for byte and adds
+the release receipt digest to the run record. Keep the two image archives
+and the source archive stable throughout the check.
 
 After the RC0 comparison job succeeds, keep its full version 2 receipt
 and one extracted lane archive from the same workflow attempt. Obtain

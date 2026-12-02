@@ -4,8 +4,13 @@
 set -eu
 export GIT_NO_REPLACE_OBJECTS=1
 
+with_source=false
+if [ "${1-}" = '--with-source' ]; then
+    with_source=true
+    shift
+fi
 if [ "$#" -ne 4 ]; then
-    echo "Usage: $0 EXTRACTED-ARTIFACT-DIR EXACT-CHECKOUT RUN-ID RUN-ATTEMPT" >&2
+    echo "Usage: $0 [--with-source] EXTRACTED-ARTIFACT-DIR EXACT-CHECKOUT RUN-ID RUN-ATTEMPT" >&2
     exit 2
 fi
 for number in "$3" "$4"; do
@@ -39,13 +44,18 @@ case "$workflow" in
     *) echo 'The recorded RC0 workflow has no supported update-trial comparison' >&2; exit 1 ;;
 esac
 
+artifact_file() {
+    directory="$artifacts/$1-$attempt"
+    file="$directory/$2"
+    if [ ! -f "$file" ] || [ -L "$file" ] || [ -L "$directory" ]; then
+        printf 'Expected a regular hosted artifact file at %s/%s\n' "$1-$attempt" "$2" >&2
+        return 1
+    fi
+    printf '%s\n' "$file"
+}
+
 checker=support/rc0-reproducibility-receipt.sh
-comparison="$artifacts/phantowd-rc0-reproducibility-$attempt"
-receipt="$comparison/rc0-reproducibility.txt"
-if [ ! -f "$receipt" ] || [ -L "$receipt" ] || [ -L "$comparison" ]; then
-    echo 'A regular hosted full RC0 comparison receipt is required' >&2
-    exit 1
-fi
+receipt=$(artifact_file phantowd-rc0-reproducibility rc0-reproducibility.txt)
 images="$artifacts/phantowd-rc0-images-$attempt"
 reproduced=$(sh "$checker" "$images-one" "$images-two" "$run_id" "$attempt")
 if ! printf '%s\n' "$reproduced" | cmp -s -- "$receipt" -; then
@@ -61,7 +71,33 @@ for lane in one two; do
     done
 done
 
+if "$with_source"; then
+    hosted_release=$(artifact_file phantowd-rc0-research-release rc0-research-release.txt)
+    hosted_checksums=$(artifact_file phantowd-rc0-research-release-checksums rc0-research-release-checksums.txt)
+    source="$artifacts/phantowd-rc0-source-evidence-$attempt"
+    research=$(python3 -B support/container/rc0-source-evidence.py --verify-bundle \
+        "$source" "$images-one" "$checkout" --require-spdx-schema --require-local-sources \
+        --comparison-receipt "$receipt" --run-id "$run_id" --run-attempt "$attempt" --lane one \
+        --release-receipt)
+    if ! printf '%s\n' "$research" | cmp -s -- "$hosted_release" -; then
+        echo 'The locally reconstructed research release receipt differs from the hosted receipt' >&2
+        exit 1
+    fi
+    checksums=$(printf '%s\n' "$research" | awk '/^(sha256sums|source_sha256sums)=$/ { rows=1; next } rows')
+    if ! printf '%s\n' "$checksums" | cmp -s -- "$hosted_checksums" -; then
+        echo 'The locally reconstructed research release checksums differ from the hosted inventory' >&2
+        exit 1
+    fi
+    buildroot_version=$(printf '%s\n' "$research" | sed -n 's/^buildroot_version=//p')
+    python3 -B support/container/rc0-license-coverage.py \
+        "$images-one/rc0-armv5" "$buildroot_version" "$source/spdx.schema.json" --check-collected >&2
+    research_digest=$(printf '%s\n' "$research" | sha256sum)
+fi
+
 digest=$(printf '%s\n' "$reproduced" | sha256sum)
 printf '%s\n' format=phantowd-rc0-verified-run-v1 "commit=$commit" "tree=$tree" \
     "run_id=$run_id" "run_attempt=$attempt" lanes=one,two "comparison_sha256=${digest%% *}" \
     guest_reports_verified=14 flashable=no installable=no
+if "$with_source"; then
+    printf '%s\n' "research_release_sha256=${research_digest%% *}"
+fi
