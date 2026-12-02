@@ -391,7 +391,23 @@ authenticates the original administrator over HTTPS.
 The same archived pair passed with evidence inventory SHA-256
 `3d241dd8ce9d205e37cd06a86d6bc5988b41e643325f80fe95ffa7545665472b`.
 
+The source-inclusive interruption rehearsal paired candidate ea68402
+with fallback e69be8a. A disposable key had signed each bundle's 12 files.
+The host preview verified both signatures and reread 2,138,507,859 staged
+bytes. A one-byte-short budget refused before reading payloads. QEMU stopped
+the candidate while its replacement HTTPS certificate was active and its
+state filesystem was synced. The fallback replayed the ext4 journal and
+accepted the original administrator using the replacement certificate.
+The retained review verified both complete receipts and the boot-set digests.
+Substituting the fallback's image-only receipt refused the review.
+[Candidate build and source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46943566111) ·
+[Fallback build and source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46932714177)
+
 ### Review the interruption results for one image pair
+
+Use the harness checkout recorded with the rehearsal. The required guest log
+markers can change as new checks are added, including the NFS default ACL
+check.
 
 Run the four management modes, the journal interruption and the three
 service interruptions with the same verified release preview and two
