@@ -541,6 +541,20 @@ and a new write on both LUNs. The timeout remains an open reliability case.
 [Candidate comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46932714177) ·
 [Fallback comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46922798922)
 
+With the schema 2 host preview, candidate
+`263381221a81f5005f8b55b811ccf0e1b8eab0dd` and fallback
+`f4a4e392692cd7eb30c41ca48abf3a451ad73ed0` passed all eight modes in ARMv5
+QEMU. Two test keys authenticated ten payloads per archive. The journal
+replay used the boot digests in the preview and verified the packaged
+fallback reader before preparing the trial. The four management cases kept
+the original administrator access, and the fallback verified the saved SMB
+and NFS checkpoints and the committed blocks on both iSCSI LUNs. The archives
+passed their original checksum inventories after the campaign. The combined
+receipt SHA-256 is `46597a5ca55bbd6bcc2595e56fa640fd5372a4c816b96ed21fe5d1b37485f05a`.
+[Candidate comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46979878667) ·
+[Fallback comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46975697005) ·
+[Rehearsal source](https://github.com/PhantoNull/phantowd-ex4/commit/de827626da6f1c46c953713fc041ca1eed125b45)
+
 ## Rehearse NFS across a return to the previous image
 
 Verify the two different image archives against their independent full

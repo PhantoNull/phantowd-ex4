@@ -140,6 +140,13 @@ EX4 device-tree packaging. All eight payload hashes match run
 `46961931549`. The scope is compile-only.
 [Stage B3 PR run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46979878655)
 
+The PR build for head `b91b0f7` used merge commit
+`1522519017f32dcbc0c5fe054738e2b0159a99b5`. The downloaded archive matched
+GitHub's archive digest and its exact source receipt. Its eight payload hashes
+matched run `46979878655`, and the embedded configuration, initramfs and
+EX4 device-tree packaging passed the offline recheck. The scope is compile-only.
+[Stage B3 PR run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46992297120)
+
 ## Physical capability matrix
 
 | Capability | Evidence available | Acceptance evidence still needed |
@@ -198,7 +205,7 @@ source tree, workflow attempt and artifact digests before reusing a result.
 | M7 Board and cooling | Stage B3 passed compile and packaging checks. Both `c7d22ed` QEMU lanes withheld storage and data services when cooling evidence was unavailable, while admitting authenticated HTTPS. The SoC sensor has historical diskless observations. | Qualify the exact board and controller, cooling and shutdown behavior, NAND and an independent restore route. [Cooling procedure](THERMAL-QUALIFICATION.md) |
 | M8 RAID, health and migration | The synthetic restore rehearsal checks a generated share against its independently pinned manifest, including ACLs and hard links. For an ext4 LUN it checks the UUID, filesystem consistency and allocated extents. [Restore validation](../../../STORAGE-COMPATIBILITY.md#backup-and-restore-qualification) | Verify exact WD layouts, permissions, actual array behavior and restoration on disposable EX4 media. |
 | M9 iSCSI | After an interrupted QEMU boot, the signed archive fallback preserved CHAP and the last confirmed blocks on both LUNs and flushed a third pattern. [iSCSI rehearsal](HOST-REHEARSAL.md#rehearse-iscsi-across-a-return-to-the-previous-image) | Qualify supported devices and backing storage, session teardown, persistent identity and migration. |
-| M10 Installation and recovery | The signed `c7d22ed` and `e7cd062` pair passed the journal, SMB, NFS and iSCSI interruption rehearsals in QEMU using test keys. The `ea68402` and `e69be8a` pair also passed signed staging with both complete source bundles and a management interruption using the archived images. The logical trial fixture covers a candidate that records no boot observation. [Recovery rehearsal](HOST-REHEARSAL.md#review-the-interruption-results-for-one-image-pair) | Select an install layout with a proven independent rescue route on the dedicated EX4, then demonstrate interrupted installation, upgrade and rollback on that same board revision and image. |
+| M10 Installation and recovery | The test-signed `2633812` and `f4a4e39` pair passed all eight QEMU rehearsals with both boot digests in the host preview. The journal checked the fallback reader before preparing the trial and covers a candidate that records no boot observation. The `ea68402` and `e69be8a` pair passed signed staging with both complete source bundles and a management interruption using the archived images. [Recovery rehearsal](HOST-REHEARSAL.md#review-the-interruption-results-for-one-image-pair) | Select an install layout with a proven independent rescue route on the dedicated EX4, then demonstrate interrupted installation, upgrade and rollback on that same board revision and image. |
 | M11 Release | At `f4a4e39` the two build lanes matched on all 12 compared paths and passed 14 guest reports. Both packaged API binaries matched the Go records in their SBOMs. The source verifier checked the local package archives against Git and 376 legal inventory files. The locally reproduced image comparison, source-inclusive receipt and checksum list matched the hosted bytes. A disposable signing key authenticated all 12 research payloads for a host staging rehearsal. [Source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46975697005) · [Offline replay](../../../support/REPRODUCIBILITY.md#check-the-retained-source-bundle-with-the-build-receipt) | Set measured EX4 budgets, complete dependency and source distribution review, and reproduce the product procedures with the exact release assets. |
 
 Both `c7d22ed` lanes used the same compared images. They recorded the
