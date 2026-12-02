@@ -70,12 +70,28 @@ boot ID must differ from the recorded candidate boot. The checks use the
 fallback's elapsed clock and the same freshness rules. A failed or incomplete
 fallback leaves the candidate review available.
 
-Confirmation records schema 3 with the original candidate review, fallback
-boot ID and elapsed confirmation time. A reviewed schema 2 record with its
-candidate boot present is required. The reviewer keeps an earlier or incomplete
+For a schema 2 trial, confirmation requires a recorded candidate boot in
+review. It writes schema 3 with the original candidate review, fallback boot ID
+and elapsed confirmation time. The reviewer keeps an earlier or incomplete
 record available for the physical recovery path. An older reader reports schema
 3 as `invalid-record` and preserves the bytes. A product recovery image must
 carry a reader that understands the records its updater can produce.
+
+Use the journal's `BeginFromRunningBoot` when preparing a trial that must record
+recovery even if the candidate never reaches the journal. This creates a
+schema 4 record by reading the current kernel boot identity before returning
+the durable pending record. The preparation boot cannot be recorded as the
+candidate. The original boot identity, image digests and deadline persist
+through review and confirmation.
+
+If the candidate never reports its boot, the recovery owner records the
+interruption and supplies the same independently verified fallback digest and
+fresh readiness checks. Confirmation requires a new live boot distinct from
+the preparation boot and any recorded candidate boot. The record retains the
+original interruption reason and the absence of a candidate observation.
+The same schema supports normal candidate observation and health confirmation.
+The journal reads earlier schemas and keeps their original rules. A recovery
+image for schema 4 needs a reader that understands that format.
 
 ## Inspect evidence before recovery
 
@@ -113,7 +129,7 @@ The optional `running_boot_relation` reports `same-boot`, `different-boot`,
 confirmation or fallback confirmation needs review when this check finds a
 different kernel boot or cannot read a usable boot identifier. The report
 preserves the stored phase and reason as historical evidence. A matching ID
-establishes the boot relation. An observed schema 2 trial also reports
+establishes the boot relation. An observed trial with a deadline also reports
 `health_deadline_status` as `open`, `expired` or `unavailable`. Expired or
 unavailable deadline evidence requests review while preserving the recorded
 phase. A `fallback-confirmed` result compares the running boot with the

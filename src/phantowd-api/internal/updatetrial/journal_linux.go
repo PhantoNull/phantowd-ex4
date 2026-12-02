@@ -66,7 +66,28 @@ func (j *Journal) Load() (Record, error) { return j.store.Load() }
 // Begin publishes the initial trial in a pristine directory. The owner
 // independently verifies the staged candidate and fallback.
 func (j *Journal) Begin(initial Record) error {
+	if initial.data.SchemaVersion == initialBootSchema {
+		return ErrInvalid
+	}
 	return j.store.CommitPristine(initial)
+}
+
+// BeginFromRunningBoot records the preparation boot in a pristine journal.
+// The caller supplies the independently verified candidate and fallback.
+// A later observation must come from a different kernel boot.
+func (j *Journal) BeginFromRunningBoot(binding Binding, deadline time.Duration) (Record, error) {
+	id, _, err := j.readBoot()
+	if err != nil {
+		return Record{}, ErrBootEvidenceUnavailable
+	}
+	record, err := newPending(binding, initialBootSchema, deadline, strings.ReplaceAll(id, "-", ""))
+	if err != nil {
+		return Record{}, err
+	}
+	if err := j.store.CommitPristine(record); err != nil {
+		return Record{}, err
+	}
+	return record, nil
 }
 
 // ObserveBoot records the running kernel boot for an independently verified

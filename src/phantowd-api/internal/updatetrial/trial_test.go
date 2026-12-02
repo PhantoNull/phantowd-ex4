@@ -320,3 +320,34 @@ func TestFallbackConfirmationPreservesCandidateReview(t *testing.T) {
 		t.Fatalf("terminal recovery admitted another confirmation: %v", err)
 	}
 }
+
+func TestInitialBootBindingPreservesNormalCandidateConfirmation(t *testing.T) {
+	legacy, candidate, _ := newFixture(t)
+	initialID := strings.Repeat("a", 32)
+	pending, err := newPending(legacy.data.Binding, initialBootSchema, 10*time.Second, initialID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	observed, err := pending.ObserveBoot(candidate)
+	if err != nil || observed.Phase() != BootObserved || ValidateTransition(pending, observed) != nil {
+		t.Fatalf("new candidate boot refused: %+v, %v", observed, err)
+	}
+	changed := observed
+	changed.data.InitialBootID = strings.Repeat("b", 32)
+	if ValidateTransition(pending, changed) == nil {
+		t.Fatal("candidate observation replaced the preparation boot")
+	}
+	candidate.At += time.Second
+	confirmed, err := observed.ConfirmHealth(candidate, readyHealth(candidate.BootID, candidate.At), time.Second)
+	if err != nil || confirmed.Phase() != HealthConfirmed || confirmed.data.InitialBootID != initialID ||
+		ValidateTransition(observed, confirmed) != nil {
+		t.Fatalf("candidate health did not preserve the preparation boot: %+v, %v", confirmed, err)
+	}
+	encoded, err := json.Marshal(confirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decoded, err := Decode(encoded); err != nil || decoded != confirmed {
+		t.Fatalf("confirmed candidate failed to round trip: %+v, %v", decoded, err)
+	}
+}

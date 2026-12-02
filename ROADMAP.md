@@ -4156,6 +4156,12 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   boot and fresh readiness checks. It retains the original review reason and
   candidate observation. Product boot observation, storage placement, layout
   and rollback behavior require their own qualification.
+  The journal can also bind preparation to the running kernel boot. If the
+  candidate stops before recording its boot, the recovery owner can retain
+  interruption review and confirm the exact fallback from a distinct boot
+  with fresh readiness checks. The record preserves the absence of a candidate
+  observation. The boot path still needs its own fallback selection and
+  dedicated-unit qualification.
   The archived management rehearsal now boots the fallback, candidate and
   fallback on one disposable ARMv5 ext4 state disk. The original administrator
   authenticates over HTTPS on every boot and the policy is retained. The candidate

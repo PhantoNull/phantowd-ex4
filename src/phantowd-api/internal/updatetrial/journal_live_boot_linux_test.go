@@ -100,3 +100,70 @@ func TestJournalRequiresCurrentKernelEvidence(t *testing.T) {
 		})
 	}
 }
+
+func TestJournalRecoversWhenCandidateWasNeverObserved(t *testing.T) {
+	_, directory := testDirectory(t)
+	journal, err := OpenJournal(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+
+	legacy, _, _ := newFixture(t)
+	binding := legacy.data.Binding
+	initialID := strings.Repeat("a", 32)
+	fallbackID := strings.Repeat("b", 32)
+	liveID := initialID
+	journal.readBoot = func() (string, time.Duration, error) {
+		return liveID, 2 * time.Second, nil
+	}
+	prepared, err := newPending(binding, initialBootSchema, 10*time.Second, fallbackID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Begin(prepared); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("caller supplied the initial boot for a new journal: %v", err)
+	}
+	initial, err := journal.BeginFromRunningBoot(binding, 10*time.Second)
+	if err != nil || initial.Phase() != BootPending || initial.data.InitialBootID != initialID {
+		t.Fatalf("cannot retain the initial boot: %+v, %v", initial, err)
+	}
+	if _, err := journal.ObserveBoot(initial.Revision(), binding.TrialID, binding.CandidateSHA256); !errors.Is(err, ErrTransition) {
+		t.Fatalf("preparation boot counted as the candidate: %v", err)
+	}
+	review, err := journal.MarkInterrupted(initial.Revision())
+	if err != nil || review.Reason() != Interrupted || review.data.BootID != "" {
+		t.Fatalf("review fabricated a candidate boot: %+v, %v", review, err)
+	}
+	confirm := func(image string, health Health) (Record, error) {
+		return journal.ConfirmFallback(review.Revision(), binding.TrialID, image, health, time.Second)
+	}
+	originalHealth := readyHealth(initialID, 2*time.Second)
+	if _, err := confirm(binding.FallbackSHA256, originalHealth); !errors.Is(err, ErrTransition) {
+		t.Fatalf("preparation boot was accepted as the returned fallback: %v", err)
+	}
+	liveID = fallbackID
+	if _, err := confirm(binding.FallbackSHA256, originalHealth); !errors.Is(err, ErrHealthPending) {
+		t.Fatalf("original boot health was accepted on fallback: %v", err)
+	}
+	fallbackHealth := readyHealth(fallbackID, 2*time.Second)
+	if _, err := confirm(binding.CandidateSHA256, fallbackHealth); !errors.Is(err, ErrTransition) {
+		t.Fatalf("wrong image was accepted on fallback: %v", err)
+	}
+	failed := fallbackHealth
+	failed.Cooling.Status = Failed
+	if _, err := confirm(binding.FallbackSHA256, failed); !errors.Is(err, ErrFallbackUnhealthy) {
+		t.Fatalf("failed cooling was accepted on fallback: %v", err)
+	}
+	if retained, err := journal.Load(); err != nil || retained != review {
+		t.Fatalf("refused confirmation rewrote candidate review: %+v, %v", retained, err)
+	}
+	confirmed, err := confirm(binding.FallbackSHA256, fallbackHealth)
+	if err != nil || confirmed.Phase() != FallbackConfirmed || confirmed.reviewedCandidate() != review ||
+		confirmed.data.FallbackBootID != fallbackID || confirmed.data.InitialBootID != initialID {
+		t.Fatalf("fallback confirmation lost the original review: %+v, %v", confirmed, err)
+	}
+	if retained, err := journal.Load(); err != nil || retained != confirmed {
+		t.Fatalf("fallback was not persisted: %+v, %v", retained, err)
+	}
+}
