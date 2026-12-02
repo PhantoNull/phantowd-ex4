@@ -15,7 +15,7 @@ case "${1:-}" in
         run_attempt=$3
         lane=$4
         ;;
-    --verify-candidate|--verify-trial|--verify-trial-post-reboot|--verify-mixed|--verify-cooling-hold|--verify-network-trial|--verify-initial-recovery)
+    --verify-candidate|--verify-trial|--verify-trial-post-reboot|--verify-mixed|--verify-cooling-hold|--verify-network-trial|--verify-initial-recovery|--verify-tls-persistence)
         if [ "$#" -ne 6 ]; then
             echo "usage: $0 $1 EVIDENCE-DIRECTORY RECEIPT RUN-ID RUN-ATTEMPT {one|two}" >&2
             exit 2
@@ -201,12 +201,14 @@ if [ "$mode" = verify-mixed ]; then
     exit 0
 fi
 
-if [ "$mode" = verify-cooling-hold ] || [ "$mode" = verify-network-trial ] || [ "$mode" = verify-initial-recovery ]; then
+case "$mode" in
+verify-cooling-hold|verify-network-trial|verify-initial-recovery|verify-tls-persistence)
     evidence_mode=${mode#verify-}
     case "$evidence_mode" in
         cooling-hold) set -- rc0-management.cooling-hold.log ;;
         network-trial) set -- rc0-network-trial.log ;;
         initial-recovery) set -- rc0-management.initial-recovery-stage.log rc0-management.initial-recovery-resume.log ;;
+        tls-persistence) set -- rc0-management.seed.log rc0-management.verify.log rc0-management.rotated.log ;;
     esac
     for name in "$@" SHA256SUMS evidence.sha256; do
         if [ ! -f "$left/$name" ] || [ -L "$left/$name" ]; then
@@ -241,10 +243,16 @@ if [ "$mode" = verify-cooling-hold ] || [ "$mode" = verify-network-trial ] || [ 
                 exit 1
             fi
             ;;
+        tls-persistence)
+            if ! sh "$script_dir/qemu-rc0-check-tls-persistence.sh" "$left/$1" "$left/$2" "$left/$3" >&2; then
+                echo 'TLS persistence evidence lacks ordered authenticated boots and matching certificate generations' >&2
+                exit 1
+            fi
+            ;;
     esac
     printf 'Verified RC0 %s evidence for run %s attempt %s lane %s\n' "$evidence_mode" "$run_id" "$run_attempt" "$lane"
-    exit 0
-fi
+    exit 0 ;;
+esac
 
 # The Linux builder uses an inode comparison to reject directory aliases.
 # shellcheck disable=SC3013

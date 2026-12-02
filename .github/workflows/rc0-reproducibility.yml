@@ -42,6 +42,7 @@ on:
       - 'support/qemu-rc0-pair.py'
       - 'support/qemu-rc0-initial-interrupt.py'
       - 'support/qemu-rc0-check-initial-recovery.sh'
+      - 'support/qemu-rc0-check-tls-persistence.sh'
       - 'support/verify-rc0-release-preview.py'
       - 'support/tests/test-rc0-release-preview.py'
       - 'support/qemu-rc0-share-restore.py'
@@ -121,6 +122,7 @@ on:
       - 'support/qemu-rc0-pair.py'
       - 'support/qemu-rc0-initial-interrupt.py'
       - 'support/qemu-rc0-check-initial-recovery.sh'
+      - 'support/qemu-rc0-check-tls-persistence.sh'
       - 'support/verify-rc0-release-preview.py'
       - 'support/tests/test-rc0-release-preview.py'
       - 'support/qemu-rc0-share-restore.py'
@@ -297,6 +299,25 @@ jobs:
         with:
           name: phantowd-rc0-initial-recovery-${{ github.run_attempt }}-${{ matrix.instance }}
           path: ${{ runner.temp }}/rc0-initial-recovery/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Record management TLS persistence and replacement
+        run: |
+          reports="$RUNNER_TEMP/phantowd-rc0"
+          comparison="$RUNNER_TEMP/phantowd-rc0-comparison/rc0-armv5"
+          evidence="$RUNNER_TEMP/rc0-tls-persistence"
+          set -- rc0-management.seed.log rc0-management.verify.log rc0-management.rotated.log
+          mkdir "$evidence"
+          for name do cp "$reports/$name" "$evidence/"; done
+          cp "$reports/source.txt" "$comparison/SHA256SUMS" "$evidence/"
+          (cd "$evidence" && sha256sum "$@" source.txt SHA256SUMS > evidence.sha256)
+
+      - name: Keep the small TLS persistence evidence
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1bc6a0a # v7.0.1
+        with:
+          name: phantowd-rc0-tls-persistence-${{ github.run_attempt }}-${{ matrix.instance }}
+          path: ${{ runner.temp }}/rc0-tls-persistence/
           if-no-files-found: error
           retention-days: 30
 
@@ -502,6 +523,20 @@ jobs:
           for lane in one two; do
             sh support/rc0-reproducibility-receipt.sh --verify-initial-recovery \
               "$RUNNER_TEMP/rc0-initial-recovery/phantowd-rc0-initial-recovery-$GITHUB_RUN_ATTEMPT-$lane" \
+              "$RUNNER_TEMP/rc0-reproducibility.txt" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$lane"
+          done
+
+      - name: Download the two TLS persistence records
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: phantowd-rc0-tls-persistence-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/rc0-tls-persistence
+
+      - name: Verify both TLS persistence records against the comparison receipt
+        run: |
+          for lane in one two; do
+            sh support/rc0-reproducibility-receipt.sh --verify-tls-persistence \
+              "$RUNNER_TEMP/rc0-tls-persistence/phantowd-rc0-tls-persistence-$GITHUB_RUN_ATTEMPT-$lane" \
               "$RUNNER_TEMP/rc0-reproducibility.txt" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$lane"
           done
 

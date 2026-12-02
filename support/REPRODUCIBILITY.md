@@ -373,6 +373,23 @@ sh support/rc0-reproducibility-receipt.sh --verify-initial-recovery \
 Use the artifact `phantowd-rc0-initial-recovery-ATTEMPT-LANE` for that run.
 The result covers the two QEMU boots on disposable state media.
 
+## Verify the management certificate across boots
+
+Each clean RC0 build retains three management boot logs with its source
+record and image checksums. The verifier checks the fingerprint of the
+original certificate after a reboot, the explicit offline replacement, and
+the replacement certificate served on the next boot. Each boot must report
+authenticated HTTPS, a clean unmount and a reboot. The comparison job checks
+both archives before keeping the full receipt.
+
+```sh
+sh support/rc0-reproducibility-receipt.sh --verify-tls-persistence \
+  "$TLS_PERSISTENCE_ARCHIVE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$BUILD_LANE"
+```
+
+Use the artifact `phantowd-rc0-tls-persistence-ATTEMPT-LANE` for that run.
+The result covers the local certificate lifecycle in the three QEMU boots.
+
 ## Keep the mixed-load measurements
 
 The RC0 workflow keeps one small `phantowd-rc0-mixed-resources-ATTEMPT-LANE`

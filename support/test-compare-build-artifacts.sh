@@ -344,6 +344,53 @@ mv "$temporary/initial-without-interruption.log" "$initial/$stage"
 write_initial_checksums
 expect_no_receipt --verify-initial-recovery "$initial" "$full_receipt" 123456789 2 one
 grep -F 'initial-recovery evidence lacks ordered' "$temporary/receipt-error" >/dev/null
+tls="$temporary/tls-persistence"
+mkdir "$tls"
+cp "$trial/source.txt" "$trial/SHA256SUMS" "$tls/"
+original_certificate=$(printf '%064d' 1)
+replacement_certificate=$(printf '%064d' 2)
+for phase in seed verify rotated; do
+    case "$phase" in
+        rotated) certificate=$replacement_certificate ;;
+        *) certificate=$original_certificate ;;
+    esac
+    {
+        printf 'PHANTOWD_RC0_TLS_CERTIFICATE phase=%s sha256=%s\r\n' "$phase" "$certificate"
+        if [ "$phase" = verify ]; then
+            printf '%s\r\n' 'PHANTOWD_RC0_TLS_ROTATION live=refused wrong_fingerprint=refused stale=refused replacement=published'
+            printf 'PHANTOWD_RC0_TLS_CERTIFICATE phase=replacement sha256=%s\r\n' "$replacement_certificate"
+        fi
+        printf 'PHANTOWD_RC0_SUPERVISOR_READY phase=%s https_login=true tls=local_provisioned policy=confirmed same_file=refused wrong_bytes=refused synthetic_state=true clean_stop=true\r\n' "$phase"
+        printf 'PHANTOWD_RC0_STATE_UNMOUNTED phase=%s\r\n' "$phase"
+        printf '%s\r\n' '[   12.000000] reboot: Restarting system'
+    } > "$temporary/rc0-management.$phase.log"
+    cp "$temporary/rc0-management.$phase.log" "$tls/"
+done
+write_tls_checksums() (
+    cd "$tls"
+    sha256sum rc0-management.seed.log rc0-management.verify.log rc0-management.rotated.log source.txt SHA256SUMS > evidence.sha256
+)
+write_tls_checksums
+run_receipt --verify-tls-persistence "$tls" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 tls-persistence evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+expect_no_receipt --verify-tls-persistence "$tls" "$full_receipt" 123456789 2 two
+expect_no_receipt --verify-tls-persistence "$tls" "$temporary/other-run" 123456789 2 one
+sed "1s/$replacement_certificate/$original_certificate/" "$temporary/rc0-management.rotated.log" > "$tls/rc0-management.rotated.log"
+expect_no_receipt --verify-tls-persistence "$tls" "$full_receipt" 123456789 2 one
+write_tls_checksums
+expect_no_receipt --verify-tls-persistence "$tls" "$full_receipt" 123456789 2 one
+grep -F 'TLS persistence evidence lacks ordered' "$temporary/receipt-error" >/dev/null
+cp "$temporary/rc0-management.rotated.log" "$tls/"
+sed '/^PHANTOWD_RC0_SUPERVISOR_READY /d' "$temporary/rc0-management.seed.log" > "$tls/rc0-management.seed.log"
+write_tls_checksums
+expect_no_receipt --verify-tls-persistence "$tls" "$full_receipt" 123456789 2 one
+grep -F 'TLS persistence evidence lacks ordered' "$temporary/receipt-error" >/dev/null
+cp "$temporary/rc0-management.seed.log" "$tls/"
+awk 'NR == 2 { rotation = $0; next } { print } NR == 3 { print rotation }' \
+    "$temporary/rc0-management.verify.log" > "$tls/rc0-management.verify.log"
+write_tls_checksums
+expect_no_receipt --verify-tls-persistence "$tls" "$full_receipt" 123456789 2 one
+grep -F 'TLS persistence evidence lacks ordered' "$temporary/receipt-error" >/dev/null
 aliased_build="$temporary/aliased-build"
 cp -a "$rc0_b" "$aliased_build"
 unlink "$aliased_build/rc0-armv5/zImage"
