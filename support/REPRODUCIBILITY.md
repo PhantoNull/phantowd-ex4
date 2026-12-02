@@ -378,8 +378,9 @@ sh support/rc0-reproducibility-receipt.sh --verify-trial-preparation-boot \
   "$TRIAL_ARTIFACT" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE"
 ```
 
-The current check requires the preparation boot, recovery and read-only review
-evidence for the separate trial whose candidate boot was never recorded.
+The current check requires the fallback reader's format preflight, preparation
+boot, recovery and read-only review evidence for the separate trial whose
+candidate boot was never recorded.
 Use the exact source checkout and the check named in its workflow for earlier
 archives. `--verify-trial-post-reboot` requires the third boot to preserve the
 fallback confirmation as historical evidence and request review of the running

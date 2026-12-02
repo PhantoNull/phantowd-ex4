@@ -190,11 +190,12 @@ expect_no_receipt --verify-trial-post-reboot "$trial" "$full_receipt" 123456789 
 } > "$trial/rc0-update-trial.log"
 write_trial_checksums
 expect_no_receipt --verify-trial-post-reboot "$trial" "$full_receipt" 123456789 2 one
+reader='    journal_reboot_qemu_linux_test.go:97: Unobserved candidate: fallback reader verified the preparation format before trial staging.'
 preparation='    journal_reboot_qemu_linux_test.go:135: Unobserved candidate: review distinguished the running preparation boot from an unrecorded candidate.'
 fallback='    journal_reboot_qemu_linux_test.go:216: Unobserved candidate: fallback confirmed on a distinct boot after rejecting stale health.'
 readonly='    journal_reboot_qemu_linux_test.go:254: Unobserved candidate: read-only reboot preserved the fallback confirmation and required review.'
-awk -v preparation="$preparation" -v fallback="$fallback" -v readonly="$readonly" '
-    /^PHANTOWD_UPDATE_TRIAL_BOOT_SEED / { print preparation }
+awk -v reader="$reader" -v preparation="$preparation" -v fallback="$fallback" -v readonly="$readonly" '
+    /^PHANTOWD_UPDATE_TRIAL_BOOT_SEED / { print reader; print preparation }
     /^PHANTOWD_UPDATE_TRIAL_BOOT_REOPEN / { print fallback }
     /^PHANTOWD_UPDATE_TRIAL_BOOT_AUDIT / { print readonly }
     { print }
@@ -202,12 +203,12 @@ awk -v preparation="$preparation" -v fallback="$fallback" -v readonly="$readonly
 sed 's/$/\r/' "$temporary/preparation-trial-log" > "$trial/rc0-update-trial.log"
 write_trial_checksums
 run_receipt --verify-trial-preparation-boot "$trial" "$full_receipt" 123456789 2 one >/dev/null
-for marker in 'review distinguished' 'fallback confirmed on' 'read-only reboot'; do
+for marker in 'fallback reader verified' 'review distinguished' 'fallback confirmed on' 'read-only reboot'; do
     awk -v marker="$marker" 'index($0, marker) == 0' "$temporary/preparation-trial-log" > "$trial/rc0-update-trial.log"
     write_trial_checksums
     expect_no_receipt --verify-trial-preparation-boot "$trial" "$full_receipt" 123456789 2 one
 done
-for marker in "$preparation" "$fallback" "$readonly"; do
+for marker in "$reader" "$preparation" "$fallback" "$readonly"; do
     {
         printf '%s\n' "$marker"
         cat "$temporary/preparation-trial-log"

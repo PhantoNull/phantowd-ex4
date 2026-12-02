@@ -89,6 +89,7 @@ func bindTrialFixtureImages(t *testing.T, commandLine, phase string, record Reco
 
 func TestPersistTrialBeforeGuestReset(t *testing.T) {
 	legacy, boot := syntheticRunningBoot(t, "seed")
+	verifyFallbackTrialReader(t, legacy.data.Binding)
 	pending, err := NewPendingWithHealthDeadline(legacy.data.Binding, boot.At+30*time.Second)
 	if err != nil {
 		t.Fatal(err)

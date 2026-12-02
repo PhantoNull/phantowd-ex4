@@ -7,8 +7,11 @@ package updatetrial
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +22,55 @@ const unobservedTrialDirectory = mediaMount + "/unobserved-candidate-trial"
 func unobservedTrialBinding(binding Binding) Binding {
 	binding.TrialID = strings.Repeat("6", 32)
 	return binding
+}
+
+// Review a schema 4 probe on tmpfs before creating either retained trial.
+func verifyFallbackTrialReader(t *testing.T, binding Binding) {
+	t.Helper()
+	if !fixtureReviewCLIEnabled(t) {
+		return
+	}
+	path, err := os.MkdirTemp("/run", "phantowd-fallback-reader-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(path); err != nil {
+			t.Error(err)
+		}
+	})
+	directory, journal := openTrialDirectory(t, path)
+	defer directory.Close()
+	pending, storeErr := journal.BeginFromRunningBoot(binding, time.Minute)
+	if err := errors.Join(storeErr, journal.Close()); err != nil {
+		t.Fatal(err)
+	}
+	entry := filepath.Join(path, currentName)
+	before, err := os.ReadFile(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadata := reviewStat(t, entry)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	output, err := runFixtureReviewCLI(ctx, directory, binding.CandidateSHA256, binding.FallbackSHA256)
+	if err != nil {
+		t.Fatal("fallback review command cannot read the preparation journal before trial staging", err)
+	}
+	want := ReviewReport{
+		SchemaVersion: 1, State: "current-record", Revision: pending.Revision(), Phase: BootPending,
+		RunningBoot: "not-recorded", PreparationBoot: "same-boot", ExpectedImageBinding: "matched",
+		CandidateBootObservation: "not-recorded",
+	}
+	var report ReviewReport
+	if err := json.Unmarshal(output, &report); err != nil || report != want {
+		t.Fatalf("fallback review command cannot read the preparation journal before trial staging: state=%q, %v", report.State, err)
+	}
+	after, err := os.ReadFile(entry)
+	if err != nil || !bytes.Equal(before, after) || reviewStat(t, entry) != metadata {
+		t.Fatal("fallback review command changed its preparation probe", err)
+	}
+	t.Log("Unobserved candidate: fallback reader verified the preparation format before trial staging.")
 }
 
 func persistUnobservedTrial(t *testing.T, binding Binding, boot BootObservation) {

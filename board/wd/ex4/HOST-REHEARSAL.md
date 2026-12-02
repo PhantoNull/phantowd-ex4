@@ -270,7 +270,13 @@ Use the corresponding `-rollback` or `-interruption` mode for NFS, SMB or
 iSCSI. For iSCSI, supply `PHANTOWD_RC0_ISCSI_CLIENT` as described below.
 Use `trial-interruption` to rehearse the update journal on the same pair.
 Pass the pinned Buildroot output's `host/bin/go` as `HOST_GO` and use an
-executable tmpfs for `FIXTURE_SCRATCH`. The update trial records the candidate
+executable tmpfs for `FIXTURE_SCRATCH`. Before staging the retained trial, the
+fixture runs the packaged fallback reader against a temporary schema 4 record
+on tmpfs. The reader must recognize the preparation boot and the matched image
+pair and leave the probe intact. An incompatible reader stops the rehearsal
+before it creates either retained trial or reaches the reset point. Use the
+harness recorded with an older archived pair when rechecking its original proof.
+The update trial records the candidate
 boot, interrupts that guest, and starts the verified fallback with the same
 ext4 journal. The runner uses the management binary extracted from the
 verified fallback to inspect that journal. A further fallback boot checks the
