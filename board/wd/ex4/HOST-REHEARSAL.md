@@ -359,17 +359,23 @@ The preview left all write destinations unassigned.
 [Candidate comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46891165866) ·
 [Fallback comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46738265320)
 
-On the same pair, QEMU 10.0.13 ARMv5 guests completed the SMB and NFS
-interruption rehearsals. The fallback reopened the SMB account database and
-retained ownership and both file checkpoints. It also reopened the NFS
-policy, verified the two NFS checkpoints and completed a new write. The
-reviewer independently checked the log inventories below. The four-mode
-result above covers the journal and iSCSI on its own image pair.
+On the same pair, QEMU 10.0.13 ARMv5 guests completed all four interruption
+rehearsals. The journal rejected confirmation from the prior kernel boot
+and retained the original review. After fallback confirmation, another
+read-only boot kept that record and required review for the different boot.
+The fallback reopened the SMB account database and retained ownership and
+both file checkpoints. It also reopened the NFS policy, verified both
+checkpoints and completed a new write. For iSCSI it reopened both LUNs
+with the retained CHAP credentials, verified the previously flushed blocks
+and flushed new blocks. The reviewer independently checked all four log
+inventories against the same staging preview and comparison receipts.
 
 | Mode | SHA-256 of `evidence.sha256` |
 | --- | --- |
+| `trial-interruption` | `02f4861f76bea168b972654aec8a07e219c6c51b5695e32e2be59f62f1efea79` |
 | `nfs-interruption` | `787c7cdea6b74628f97b2801861290cca1c7b53736a9a25fbf20058dffeca7a9` |
 | `smb-interruption` | `7984f74a2b0d76052e1ba6251407166ba33d75f167d47c3931a0444291dff291` |
+| `iscsi-interruption` | `9f2a7a5efe279a648ed270b307e2e0645e5ddfd896d8007045c740f90e9a7ccc` |
 
 ## Rehearse NFS across a return to the previous image
 
