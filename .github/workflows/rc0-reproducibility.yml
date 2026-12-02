@@ -41,6 +41,7 @@ on:
       - 'support/qemu-rc0-*.sh'
       - 'support/qemu-rc0-pair.py'
       - 'support/qemu-rc0-initial-interrupt.py'
+      - 'support/qemu-rc0-check-initial-recovery.sh'
       - 'support/verify-rc0-release-preview.py'
       - 'support/tests/test-rc0-release-preview.py'
       - 'support/qemu-rc0-share-restore.py'
@@ -119,6 +120,7 @@ on:
       - 'support/qemu-rc0-*.sh'
       - 'support/qemu-rc0-pair.py'
       - 'support/qemu-rc0-initial-interrupt.py'
+      - 'support/qemu-rc0-check-initial-recovery.sh'
       - 'support/verify-rc0-release-preview.py'
       - 'support/tests/test-rc0-release-preview.py'
       - 'support/qemu-rc0-share-restore.py'
@@ -276,6 +278,25 @@ jobs:
         with:
           name: phantowd-rc0-cooling-hold-${{ github.run_attempt }}-${{ matrix.instance }}
           path: ${{ runner.temp }}/rc0-cooling-hold/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Record interrupted initial state recovery
+        run: |
+          reports="$RUNNER_TEMP/phantowd-rc0"
+          comparison="$RUNNER_TEMP/phantowd-rc0-comparison/rc0-armv5"
+          evidence="$RUNNER_TEMP/rc0-initial-recovery"
+          stage=rc0-management.initial-recovery-stage.log
+          resume=rc0-management.initial-recovery-resume.log
+          mkdir "$evidence"
+          cp "$reports/$stage" "$reports/$resume" "$reports/source.txt" "$comparison/SHA256SUMS" "$evidence/"
+          (cd "$evidence" && sha256sum "$stage" "$resume" source.txt SHA256SUMS > evidence.sha256)
+
+      - name: Keep the small initial state recovery evidence
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1bc6a0a # v7.0.1
+        with:
+          name: phantowd-rc0-initial-recovery-${{ github.run_attempt }}-${{ matrix.instance }}
+          path: ${{ runner.temp }}/rc0-initial-recovery/
           if-no-files-found: error
           retention-days: 30
 
@@ -467,6 +488,20 @@ jobs:
           for lane in one two; do
             sh support/rc0-reproducibility-receipt.sh --verify-cooling-hold \
               "$RUNNER_TEMP/rc0-cooling-hold/phantowd-rc0-cooling-hold-$GITHUB_RUN_ATTEMPT-$lane" \
+              "$RUNNER_TEMP/rc0-reproducibility.txt" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$lane"
+          done
+
+      - name: Download the two initial state recovery records
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: phantowd-rc0-initial-recovery-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/rc0-initial-recovery
+
+      - name: Verify both initial state recovery records against the comparison receipt
+        run: |
+          for lane in one two; do
+            sh support/rc0-reproducibility-receipt.sh --verify-initial-recovery \
+              "$RUNNER_TEMP/rc0-initial-recovery/phantowd-rc0-initial-recovery-$GITHUB_RUN_ATTEMPT-$lane" \
               "$RUNNER_TEMP/rc0-reproducibility.txt" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$lane"
           done
 

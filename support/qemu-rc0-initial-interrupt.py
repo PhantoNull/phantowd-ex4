@@ -40,6 +40,8 @@ def main():
     log = Path(sys.argv[1])
     try:
         interrupt_guest(log, sys.argv[2:])
+        with log.open("ab") as output:
+            output.write(f"\n{INTERRUPTED}\n".encode("ascii"))
     except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
         if log.is_file():
             print("\n".join(log.read_text(errors="replace").splitlines()[-25:]), file=sys.stderr)

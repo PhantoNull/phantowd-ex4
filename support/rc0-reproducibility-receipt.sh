@@ -15,7 +15,7 @@ case "${1:-}" in
         run_attempt=$3
         lane=$4
         ;;
-    --verify-candidate|--verify-trial|--verify-trial-post-reboot|--verify-mixed|--verify-cooling-hold|--verify-network-trial)
+    --verify-candidate|--verify-trial|--verify-trial-post-reboot|--verify-mixed|--verify-cooling-hold|--verify-network-trial|--verify-initial-recovery)
         if [ "$#" -ne 6 ]; then
             echo "usage: $0 $1 EVIDENCE-DIRECTORY RECEIPT RUN-ID RUN-ATTEMPT {one|two}" >&2
             exit 2
@@ -201,19 +201,20 @@ if [ "$mode" = verify-mixed ]; then
     exit 0
 fi
 
-if [ "$mode" = verify-cooling-hold ] || [ "$mode" = verify-network-trial ]; then
+if [ "$mode" = verify-cooling-hold ] || [ "$mode" = verify-network-trial ] || [ "$mode" = verify-initial-recovery ]; then
     evidence_mode=${mode#verify-}
     case "$evidence_mode" in
-        cooling-hold) log=rc0-management.cooling-hold.log ;;
-        network-trial) log=rc0-network-trial.log ;;
+        cooling-hold) set -- rc0-management.cooling-hold.log ;;
+        network-trial) set -- rc0-network-trial.log ;;
+        initial-recovery) set -- rc0-management.initial-recovery-stage.log rc0-management.initial-recovery-resume.log ;;
     esac
-    for name in "$log" SHA256SUMS evidence.sha256; do
+    for name in "$@" SHA256SUMS evidence.sha256; do
         if [ ! -f "$left/$name" ] || [ -L "$left/$name" ]; then
             echo "$evidence_mode evidence requires a regular $name" >&2
             exit 1
         fi
     done
-    if ! (cd "$left" && sha256sum "$log" source.txt SHA256SUMS) | cmp -s -- "$left/evidence.sha256" -; then
+    if ! (cd "$left" && sha256sum "$@" source.txt SHA256SUMS) | cmp -s -- "$left/evidence.sha256" -; then
         echo "$evidence_mode evidence checksums differ" >&2
         exit 1
     fi
@@ -223,14 +224,20 @@ if [ "$mode" = verify-cooling-hold ] || [ "$mode" = verify-network-trial ]; then
     fi
     case "$evidence_mode" in
         cooling-hold)
-            if ! sh "$script_dir/qemu-rc0-check-cooling-hold.sh" "$left/$log" >&2; then
+            if ! sh "$script_dir/qemu-rc0-check-cooling-hold.sh" "$left/$1" >&2; then
                 echo 'cooling-hold evidence lacks ordered trial, hold, listener, unmount and reboot markers' >&2
                 exit 1
             fi
             ;;
         network-trial)
-            if ! awk -v profile=network-pair -f "$script_dir/tests/verify-revisionstore-media-log.awk" "$left/$log"; then
+            if ! awk -v profile=network-pair -f "$script_dir/tests/verify-revisionstore-media-log.awk" "$left/$1"; then
                 echo 'network-trial evidence lacks ordered preparation, recovery, unmount and reboot markers' >&2
+                exit 1
+            fi
+            ;;
+        initial-recovery)
+            if ! sh "$script_dir/qemu-rc0-check-initial-recovery.sh" "$left/$1" "$left/$2" >&2; then
+                echo 'initial-recovery evidence lacks ordered staging, interruption, recovery and reboot markers' >&2
                 exit 1
             fi
             ;;

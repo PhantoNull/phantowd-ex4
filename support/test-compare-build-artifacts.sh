@@ -308,6 +308,42 @@ for bad_log in missing reordered failed; do
     expect_no_receipt --verify-cooling-hold "$cooling" "$full_receipt" 123456789 2 one
     grep -F 'cooling-hold evidence lacks ordered' "$temporary/receipt-error" >/dev/null
 done
+initial="$temporary/initial-recovery"
+mkdir "$initial"
+cp "$trial/source.txt" "$trial/SHA256SUMS" "$initial/"
+stage=rc0-management.initial-recovery-stage.log
+resume=rc0-management.initial-recovery-resume.log
+printf '%s\r\n' \
+    'PHANTOWD_RC0_INITIAL_RECOVERY_STAGE roles=complete synced=true shutdown=awaited' \
+    'PHANTOWD_RC0_INITIAL_RECOVERY_INTERRUPTED guest=armv5 signal=SIGKILL synced=true' > "$initial/$stage"
+printf '%s\r\n' \
+    '[   4.000000] EXT4-fs (sdb): recovery complete' \
+    'PHANTOWD_RC0_INITIAL_RETENTION_READY original_inode=retained partial_bytes=unchanged no_replace=verified retry=verified renewed_provisioning=verified published_state=protected' \
+    'PHANTOWD_RC0_INITIAL_REVIEW_READY busy=refused empty=verified incomplete=verified fifo=refused conflict=flagged unknown=flagged published=verified' \
+    'PHANTOWD_RC0_INITIAL_RECOVERY_READY mismatch=refused aliases=refused unknown=retained roles=unchanged retry=verified https_admin=verified unmounted=true' \
+    '[  10.000000] reboot: Restarting system' > "$temporary/initial-resume.log"
+cp "$temporary/initial-resume.log" "$initial/$resume"
+write_initial_checksums() (
+    cd "$initial"
+    sha256sum "$stage" "$resume" source.txt SHA256SUMS > evidence.sha256
+)
+write_initial_checksums
+run_receipt --verify-initial-recovery "$initial" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 initial-recovery evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+expect_no_receipt --verify-initial-recovery "$initial" "$full_receipt" 123456789 2 two
+expect_no_receipt --verify-initial-recovery "$initial" "$temporary/other-run" 123456789 2 one
+printf 'changed log\n' >> "$initial/$resume"
+expect_no_receipt --verify-initial-recovery "$initial" "$full_receipt" 123456789 2 one
+sed '1d' "$temporary/initial-resume.log" > "$initial/$resume"
+write_initial_checksums
+expect_no_receipt --verify-initial-recovery "$initial" "$full_receipt" 123456789 2 one
+grep -F 'initial-recovery evidence lacks ordered' "$temporary/receipt-error" >/dev/null
+cp "$temporary/initial-resume.log" "$initial/$resume"
+sed '$d' "$initial/$stage" > "$temporary/initial-without-interruption.log"
+mv "$temporary/initial-without-interruption.log" "$initial/$stage"
+write_initial_checksums
+expect_no_receipt --verify-initial-recovery "$initial" "$full_receipt" 123456789 2 one
+grep -F 'initial-recovery evidence lacks ordered' "$temporary/receipt-error" >/dev/null
 aliased_build="$temporary/aliased-build"
 cp -a "$rc0_b" "$aliased_build"
 unlink "$aliased_build/rc0-armv5/zImage"

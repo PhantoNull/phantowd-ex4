@@ -355,6 +355,24 @@ the base images stayed unchanged. This test exercises the RC0 journal on
 synthetic ext4 in ARMv5 QEMU. Physical port and network change behavior still
 requires the dedicated EX4 campaign.
 
+## Verify recovery of interrupted initial provisioning
+
+Each clean RC0 build retains separate staging and recovery guest logs with
+its source record and image checksums. The staging log includes the synced
+state marker and the host's confirmed interruption. The recovery log must
+show ext4 journal replay before preserving the incomplete attempt, then review,
+authenticated HTTPS and an unmounted reboot. The comparison job checks both
+archives before keeping the full receipt. Recheck one archived lane from the
+exact source checkout named by the receipt.
+
+```sh
+sh support/rc0-reproducibility-receipt.sh --verify-initial-recovery \
+  "$INITIAL_RECOVERY_ARCHIVE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$BUILD_LANE"
+```
+
+Use the artifact `phantowd-rc0-initial-recovery-ATTEMPT-LANE` for that run.
+The result covers the two QEMU boots on disposable state media.
+
 ## Keep the mixed-load measurements
 
 The RC0 workflow keeps one small `phantowd-rc0-mixed-resources-ATTEMPT-LANE`
