@@ -118,17 +118,18 @@ dedicated physical trial.
 ## First release evidence snapshot
 
 This snapshot records evidence available on 2026-12-02. Both independent
-builds of PR #337 used checkout `e7cd0629b987d8fc2e7f1463e4272b76af2fb941`,
-tree `e30eb9d76aac38d16764f23bf77d9268e05736f0`. All 12 compared paths
+builds of PR #337 used checkout `c7d22ed78e8309819a7d7dbe0e0ac27362963370`,
+tree `62156875b3350ed123645a9d2068425b4ac401f3`. All 12 compared paths
 matched and a local reconstruction produced the hosted receipt's SHA-256
-`87abe7f392b98c697a349b19cbcab59d89cdb5b0319036039f3ce1d242b0f1ce`.
-Both lane receipts for mixed load and the post-reboot update trial were
-rechecked against that comparison. The host checks, generic ARMv5 boot and
-Stage B3 compile-only build also passed for that PR checkpoint.
-[Independent RC0 builds](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46738265320) ·
-[Host checks](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46738265245) ·
-[Generic ARMv5 boot](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46738265194) ·
-[Stage B3 compile](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46738266630)
+`02548cac07020718e60a7c4bc7cb84a0e03bcb0b7e18f1a9e04f81fbd95ac591`.
+The local recheck bound the mixed load, network trial, post-reboot update
+trial and cooling startup hold records from both lanes to that receipt. The
+host checks, generic ARMv5 boot and Stage B3 compile-only build also passed
+for that checkout.
+[Independent RC0 builds](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46891165866) ·
+[Host checks](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46891165460) ·
+[Generic ARMv5 boot](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46891165439) ·
+[Stage B3 compile](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46891165272)
 
 The source export and local rehearsals below retain their own revisions.
 Use the recorded commit and artifact hashes when reusing any result.
@@ -139,26 +140,29 @@ Use the recorded commit and artifact hashes when reusing any result.
 | M1 Persistent state | ARMv5 QEMU at `313b509` retained incomplete first provisioning across guest interruption, admitted separately confirmed initial state and reopened HTTPS with the original administrator. [State procedure](../../../src/phantowd-api/README.md) | Select and verify persistent state placement and interruption behavior on the EX4. |
 | M2 Identities | The signed archive rehearsal preserved the Samba account database and ownership across image rollback. [Rollback procedure](HOST-REHEARSAL.md#record-a-rollback-rehearsal-with-verified-images) | Complete operator-facing identity management and verify permissions, revocation and legacy ownership on the supported configuration. |
 | M3 Storage lifecycle | The [baseline guest](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46703826086) tested disposable GPT/MD media. RC0 rehearsals retain mounted-volume identity and stop services on storage loss. | Qualify all advertised bays, replacement and reappearance rules, and the ownership of persistent mounts. |
-| M4 SMB and NFS | Both [clean RC0 lanes](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46738265320) tested concurrent authenticated sharing and controlled drain. Separate interrupted archive runs retained SMB accounts and files and NFS policy, ACLs and files. [Host rehearsal](HOST-REHEARSAL.md) | Repeat service and failure tests with dedicated EX4 storage and the supported client configurations. |
+| M4 SMB and NFS | Both clean RC0 lanes tested concurrent authenticated sharing and controlled drain. The generic ARMv5 boot retained NFS policy and data after a restart. Separate interrupted archive runs retained SMB accounts and files and NFS policy, ACLs and files. [Host rehearsal](HOST-REHEARSAL.md) | Repeat service and failure tests with dedicated EX4 storage and the supported client configurations. |
 | M5 Web management | RC0 authenticates over HTTPS after reboot, preserves TLS and the administrator, and provides a reviewed policy restore. [API and dashboard](../../../src/phantowd-api/README.md) | Qualify first-use trust, reset and recovery, the operator workflows and accessibility on the release configuration. |
-| M6 Networking and system services | RC0 exposes authenticated kernel observations and exercises isolated network rules in QEMU. The [two-boot journal fixture](https://github.com/PhantoNull/phantowd-ex4/commit/39bbbdfd552ecfa481b00b9b60bfd64357239e4a) ran locally on the `e7cd062` image and withheld replay of an interrupted IPv4 confirmation. Stage B3 links were observed in diskless research. [Board evidence](README.md#stage-b3-combined-network-and-sensor-observation) | Verify both factory port identities, sustained and interrupted traffic, recoverable configuration changes and time behavior. |
-| M7 Board and cooling | [Stage B3](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46738266630) passed compile and packaging checks. Both `e7cd062` QEMU lanes withheld storage and data services when cooling evidence was unavailable, while admitting authenticated HTTPS. The SoC sensor has historical diskless observations. | Qualify the exact board and controller, cooling and shutdown behavior, NAND and an independent restore route. [Cooling procedure](THERMAL-QUALIFICATION.md) |
-| M8 RAID, health and migration | The synthetic restore rehearsal compares a generated share and an ext4 LUN, including ACLs, hard links and allocated extents. A fresh restored-tree check binds its comparison to the independently pinned source manifest. [Restore validation](../../../STORAGE-COMPATIBILITY.md#backup-and-restore-qualification) | Verify exact WD layouts, permissions, actual array behavior and restoration on disposable EX4 media. |
+| M6 Networking and system services | The two-boot journal fixture in both `c7d22ed` lanes selected the previous IPv4 policy and withheld replay of an interrupted confirmation. Stage B3 links were observed in diskless research. [Network trial verification](../../../support/REPRODUCIBILITY.md#check-the-rc0-network-trial-across-two-boots) · [Board evidence](README.md#stage-b3-combined-network-and-sensor-observation) | Verify both factory port identities, sustained and interrupted traffic, recoverable configuration changes and time behavior. |
+| M7 Board and cooling | Stage B3 passed compile and packaging checks. Both `c7d22ed` QEMU lanes withheld storage and data services when cooling evidence was unavailable, while admitting authenticated HTTPS. The SoC sensor has historical diskless observations. | Qualify the exact board and controller, cooling and shutdown behavior, NAND and an independent restore route. [Cooling procedure](THERMAL-QUALIFICATION.md) |
+| M8 RAID, health and migration | The synthetic restore rehearsal checks a generated share against its independently pinned manifest, including ACLs and hard links. For an ext4 LUN it checks the UUID, filesystem consistency and allocated extents. [Restore validation](../../../STORAGE-COMPATIBILITY.md#backup-and-restore-qualification) | Verify exact WD layouts, permissions, actual array behavior and restoration on disposable EX4 media. |
 | M9 iSCSI | After an interrupted QEMU boot, the signed archive fallback preserved CHAP and the last confirmed blocks on both LUNs and flushed a third pattern. [iSCSI rehearsal](HOST-REHEARSAL.md#rehearse-iscsi-across-a-return-to-the-previous-image) | Qualify supported devices and backing storage, session teardown, persistent identity and migration. |
-| M10 Installation and recovery | The host rehearsal verified signatures and all 12 payloads of a research bundle. The signed pair at `8f39fd1` and `597bb59` passed the journal, SMB, NFS and iSCSI interruption rehearsals in QEMU. Both `e7cd062` lanes also verify the post-reboot update-trial audit. [Recovery rehearsal](HOST-REHEARSAL.md#review-the-interruption-results-for-one-image-pair) | Select an install layout with a proven independent rescue route on the dedicated EX4, then demonstrate interrupted installation, upgrade and rollback on that same board revision and image. |
-| M11 Release | The [full source-export run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46698480870) at `7c8dc8d` independently compared images and SBOM records, verified the source bundle, and produced the research receipt used by the signing rehearsal. The [offline replay](../../../support/REPRODUCIBILITY.md#check-the-retained-source-bundle-with-the-build-receipt) matched both local package source archives to the exact Git checkout. | Set measured EX4 budgets, complete dependency and source distribution review, and reproduce the product procedures with the exact release assets. |
+| M10 Installation and recovery | The host rehearsal verified signatures and all 12 payloads of a research bundle. The signed pair at `8f39fd1` and `597bb59` passed the journal, SMB, NFS and iSCSI interruption rehearsals in QEMU. Both `c7d22ed` lanes also passed the post-reboot update-trial audit. [Recovery rehearsal](HOST-REHEARSAL.md#review-the-interruption-results-for-one-image-pair) | Select an install layout with a proven independent rescue route on the dedicated EX4, then demonstrate interrupted installation, upgrade and rollback on that same board revision and image. |
+| M11 Release | The compared `c7d22ed` RC0 SBOM passed CycloneDX 1.6 schema and dependency checks and the legal index check found 71 source and 125 license entries. The separate `7c8dc8d` source export produced the research receipt used by the signing rehearsal, and the offline replay matched both local package source archives to that Git checkout. [Source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46698480870) · [Offline replay](../../../support/REPRODUCIBILITY.md#check-the-retained-source-bundle-with-the-build-receipt) | Set measured EX4 budgets, complete dependency and source distribution review, and reproduce the product procedures with the exact release assets. |
 
-Both `e7cd062` lanes used the same compared images. They recorded the
+Both `c7d22ed` lanes used the same compared images. They recorded the
 following bounded samples for the simultaneous SMB, NFS and iSCSI fixture.
 
 | Observation | Lane one | Lane two |
 | --- | ---: | ---: |
-| Normal init hook | 25.58 s | 36.66 s |
-| Two-round transfer window | 692.67 ms | 567.48 ms |
-| Slower authenticated system request | 33.23 ms | 40.51 ms |
-| Lowest available memory among the three samples | 207175680 bytes | 206876672 bytes |
+| Normal init hook | 25.98 s | 43.14 s |
+| Two-round transfer window | 761.51 ms | 424.14 ms |
+| Slower authenticated system request | 17.11 ms | 53.59 ms |
+| Lowest available memory among the three samples | 207781888 bytes | 207310848 bytes |
 
 The sample reports can be [reconstructed from both guest logs](../../../support/REPRODUCIBILITY.md#keep-the-mixed-load-measurements).
+The compared ext2 root filesystem is 117,440,512 bytes. A read-only filesystem
+check passed and the superblock reports 9,508,864 free bytes after subtracting
+reserved blocks. These values describe the research image.
 Define EX4 throughput, latency, memory and temperature budgets from the
 dedicated-unit campaign. Qualify independent physical recovery before testing
 persistent installation. Record the approved image, board revision and recovery
