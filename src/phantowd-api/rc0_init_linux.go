@@ -76,6 +76,14 @@ func manageRC0BootService(ctx context.Context, action string) error {
 	if action == "run" {
 		return runRC0BootService(ctx)
 	}
+	if action == "cooling-status" {
+		sys, ok := openThermalSysFS()
+		if !ok {
+			return writeRC0CoolingStatus(os.Stdout, nil)
+		}
+		defer sys.Close()
+		return writeRC0CoolingStatus(os.Stdout, sys)
+	}
 	if !safeRC0RunDirectory() {
 		return errRC0Review
 	}

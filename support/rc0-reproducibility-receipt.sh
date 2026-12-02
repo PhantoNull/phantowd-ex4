@@ -15,7 +15,7 @@ case "${1:-}" in
         run_attempt=$3
         lane=$4
         ;;
-    --verify-candidate|--verify-trial|--verify-trial-post-reboot|--verify-trial-preparation-boot|--verify-mixed|--verify-cooling-hold|--verify-network-trial|--verify-initial-recovery|--verify-tls-persistence|--verify-tls-and-boot-resumption|--verify-nas-restore)
+    --verify-candidate|--verify-trial|--verify-trial-post-reboot|--verify-trial-preparation-boot|--verify-mixed|--verify-cooling-hold|--verify-cooling-console|--verify-network-trial|--verify-initial-recovery|--verify-tls-persistence|--verify-tls-and-boot-resumption|--verify-nas-restore)
         if [ "$#" -ne 6 ]; then
             echo "usage: $0 $1 EVIDENCE-DIRECTORY RECEIPT RUN-ID RUN-ATTEMPT {one|two}" >&2
             exit 2
@@ -187,10 +187,10 @@ if [ "$mode" = verify-mixed ]; then
 fi
 
 case "$mode" in
-verify-cooling-hold|verify-network-trial|verify-initial-recovery|verify-tls-persistence|verify-tls-and-boot-resumption|verify-nas-restore)
+verify-cooling-hold|verify-cooling-console|verify-network-trial|verify-initial-recovery|verify-tls-persistence|verify-tls-and-boot-resumption|verify-nas-restore)
     evidence_mode=${mode#verify-}
     case "$evidence_mode" in
-        cooling-hold) set -- rc0-management.cooling-hold.log ;;
+        cooling-hold|cooling-console) set -- rc0-management.cooling-hold.log ;;
         network-trial) set -- rc0-network-trial.log ;;
         initial-recovery) set -- rc0-management.initial-recovery-stage.log rc0-management.initial-recovery-resume.log ;;
         tls-persistence|tls-and-boot-resumption) set -- rc0-management.seed.log rc0-management.verify.log rc0-management.rotated.log ;;
@@ -211,9 +211,13 @@ verify-cooling-hold|verify-network-trial|verify-initial-recovery|verify-tls-pers
         exit 1
     fi
     case "$evidence_mode" in
-        cooling-hold)
-            if ! sh "$script_dir/qemu-rc0-check-cooling-hold.sh" "$left/$1" >&2; then
-                echo 'cooling-hold evidence lacks ordered trial, hold, listener, unmount and reboot markers' >&2
+        cooling-hold|cooling-console)
+            set -- "$left/$1"
+            if [ "$evidence_mode" = cooling-console ]; then
+                set -- --require-console "$@"
+            fi
+            if ! sh "$script_dir/qemu-rc0-check-cooling-hold.sh" "$@" >&2; then
+                echo "$evidence_mode evidence lacks ordered trial, cooling, listener, unmount and reboot markers" >&2
                 exit 1
             fi
             ;;

@@ -44,6 +44,11 @@ case "$workflow" in
     *) echo 'The recorded RC0 workflow has no supported update-trial comparison' >&2; exit 1 ;;
 esac
 case "$workflow" in
+    *'--verify-cooling-console '*) cooling_check=cooling-console ;;
+    *'--verify-cooling-hold '*) cooling_check=cooling-hold ;;
+    *) echo 'The recorded RC0 workflow has no supported cooling comparison' >&2; exit 1 ;;
+esac
+case "$workflow" in
     *'--verify-tls-and-boot-resumption '*) management_check=tls-and-boot-resumption ;;
     *'--verify-tls-persistence '*) management_check=tls-persistence ;;
     *) echo 'The recorded RC0 workflow has no supported management boot comparison' >&2; exit 1 ;;
@@ -70,7 +75,7 @@ fi
 
 for lane in one two; do
     for evidence in mixed:mixed-resources "$trial_check:update-trial" network-trial:network-trial \
-        cooling-hold:cooling-hold initial-recovery:initial-recovery "$management_check:tls-persistence" nas-restore:nas-restore; do
+        "$cooling_check:cooling-hold" initial-recovery:initial-recovery "$management_check:tls-persistence" nas-restore:nas-restore; do
         sh "$checker" "--verify-${evidence%%:*}" \
             "$artifacts/phantowd-rc0-${evidence#*:}-$attempt-$lane" "$receipt" "$run_id" "$attempt" "$lane" >&2
     done

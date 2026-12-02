@@ -4,6 +4,8 @@
 package main
 
 import (
+	"fmt"
+	"io"
 	"io/fs"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/backingpin"
@@ -34,6 +36,27 @@ func rc0KernelVersatileResearchMachine() bool {
 	}
 	defer sys.Close()
 	return rc0VersatileResearchMachine(sys)
+}
+
+// Report the board basis for the startup gate independently of the SoC sample.
+// The sample is useful for diagnosis without qualifying the cooling system.
+func writeRC0CoolingStatus(output io.Writer, sys thermalSource) error {
+	cooling := "unverified"
+	sample := socTemperatureObservation{status: socTempUnavailable}
+	if sys != nil {
+		if rc0VersatileResearchMachine(sys) {
+			cooling = "qemu-research"
+			sample.status = socTempNotApplicable
+		} else {
+			sample = observeEX4SoCTemperature(sys)
+		}
+	}
+	line := fmt.Sprintf("cooling=%s soc_temperature_status=%s", cooling, sample.status)
+	if sample.milliC != nil {
+		line += fmt.Sprintf(" soc_temperature_millicelsius=%d", *sample.milliC)
+	}
+	_, err := fmt.Fprintln(output, line)
+	return err
 }
 
 // Device startup has no admitted cooling provider yet. Keep the existing

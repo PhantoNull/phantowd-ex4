@@ -348,6 +348,19 @@ for bad_log in missing unrecorded reordered failed; do
     expect_no_receipt --verify-cooling-hold "$cooling" "$full_receipt" 123456789 2 one
     grep -F 'cooling-hold evidence lacks ordered' "$temporary/receipt-error" >/dev/null
 done
+cp "$temporary/cooling-log" "$cooling_log"
+write_cooling_checksums
+expect_no_receipt --verify-cooling-console "$cooling" "$full_receipt" 123456789 2 one
+console='PHANTOWD_RC0_COOLING_CONSOLE qemu=observed unverified=observed sensor=not-applicable unprivileged=refused'
+awk -v marker="$console" '/^PHANTOWD_RC0_COOLING_HOLD / { print marker "\r" } { print }' \
+    "$temporary/cooling-log" > "$cooling_log"
+write_cooling_checksums
+run_receipt --verify-cooling-console "$cooling" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 cooling-console evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+printf '%s\r\n' "$console" >> "$cooling_log"
+write_cooling_checksums
+expect_no_receipt --verify-cooling-console "$cooling" "$full_receipt" 123456789 2 one
+grep -F 'cooling-console evidence lacks ordered' "$temporary/receipt-error" >/dev/null
 initial="$temporary/initial-recovery"
 mkdir "$initial"
 cp "$trial/source.txt" "$trial/SHA256SUMS" "$initial/"

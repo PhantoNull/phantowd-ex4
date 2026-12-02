@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net"
@@ -44,6 +45,33 @@ func TestRC0CoolingGateUsesExactResearchIdentity(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRC0ConsoleCoolingStatusDoesNotReuseTemperature(t *testing.T) {
+	const sensor = ex4ThermalDirectory + "/thermal_zone0"
+	check := func(sys thermalSource, want string) {
+		t.Helper()
+		var output bytes.Buffer
+		if err := writeRC0CoolingStatus(&output, sys); err != nil || output.String() != want+"\n" {
+			t.Fatalf("got %q, want %q (%v)", output.String(), want, err)
+		}
+	}
+	check(nil, "cooling=unverified soc_temperature_status=unavailable")
+	sys := thermalFixtureFS{fstest.MapFS{
+		deviceTreeModel: {Data: []byte("ARM Versatile PB\x00")},
+		ex4DeviceTree:   {Data: []byte("arm,versatile-pb\x00")},
+	}}
+	check(sys, "cooling=qemu-research soc_temperature_status=not-applicable")
+	sys.MapFS[deviceTreeModel].Data = []byte("Unverified board\x00")
+	check(sys, "cooling=unverified soc_temperature_status=not-applicable")
+	sys.MapFS[ex4DeviceTree].Data = []byte("wd,my-cloud-ex4\x00marvell,kirkwood-88f6282\x00")
+	sys.MapFS[sensor+"/type"] = &fstest.MapFile{Data: []byte("kirkwood_thermal\n")}
+	sys.MapFS[sensor+"/temp"] = &fstest.MapFile{Data: []byte("-733\n")}
+	check(sys, "cooling=unverified soc_temperature_status=observed soc_temperature_millicelsius=-733")
+	sys.MapFS[sensor+"/temp"].Data = []byte("-733")
+	check(sys, "cooling=unverified soc_temperature_status=invalid-reading")
+	delete(sys.MapFS, sensor+"/temp")
+	check(sys, "cooling=unverified soc_temperature_status=unavailable")
 }
 
 func TestRC0CoolingGateWithholdsDataBeforeTheStartupOwners(t *testing.T) {

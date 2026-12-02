@@ -556,14 +556,14 @@ The independent builds retain a serial log under
 same-attempt comparison receipt and use the exact checkout named there.
 
 ```sh
-sh support/rc0-reproducibility-receipt.sh --verify-cooling-hold \
+sh support/rc0-reproducibility-receipt.sh --verify-cooling-console \
   "$COOLING_EVIDENCE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE"
 ```
 
 The verifier matches the lane identity, log checksum and image inventory
 to the receipt. The guest log records authenticated HTTPS, the cooling hold,
-the listener census, state unmount and a clean reboot from the isolated
-Versatile PB test. The verifier at `f9ce1c3` also requires the authenticated
+the root console observations, the listener census, state unmount and a clean
+reboot from the isolated Versatile PB test. The verifier also requires the authenticated
 `candidate_boot_unrecorded` status and the
 fixture's unchanged-journal evidence. Recheck earlier archives with the
 checkout recorded in their receipt so the required markers match that test.

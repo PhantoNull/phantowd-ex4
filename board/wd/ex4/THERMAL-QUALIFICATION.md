@@ -10,6 +10,17 @@ Product qualification uses a dedicated EX4. The readings, RPM limits,
 startup state and stop times still need measurement.
 [G8](../../../ROADMAP.md#g8-qualifying-m10-while-preserving-the-only-ex4)
 
+## RC0 console observation
+
+From the RC0 root console run `/etc/init.d/S51phantowd-management cooling-status`
+to record the current startup gate basis and SoC sensor status. The command
+works before the management volume is published and reads the kernel sensor
+each time. An absent, invalid or ambiguous sensor produces a status without
+a number. A readable EX4 sensor reports signed millidegrees while the cooling
+status remains `unverified`. The external timing, controller and fan
+measurements below establish whether the registered readings are suitable for
+workload admission and ongoing thermal protection.
+
 ## Evidence per run
 
 Bind each run to the board, controller and bootloader revisions, image

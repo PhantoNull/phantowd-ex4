@@ -445,10 +445,10 @@ jobs:
           pattern: phantowd-rc0-cooling-hold-${{ github.run_attempt }}-*
           path: ${{ runner.temp }}/rc0-cooling-hold
 
-      - name: Verify both cooling startup hold records against the comparison receipt
+      - name: Verify cooling startup hold and console records against the comparison receipt
         run: |
           for lane in one two; do
-            sh support/rc0-reproducibility-receipt.sh --verify-cooling-hold \
+            sh support/rc0-reproducibility-receipt.sh --verify-cooling-console \
               "$RUNNER_TEMP/rc0-cooling-hold/phantowd-rc0-cooling-hold-$GITHUB_RUN_ATTEMPT-$lane" \
               "$RUNNER_TEMP/rc0-reproducibility.txt" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$lane"
           done

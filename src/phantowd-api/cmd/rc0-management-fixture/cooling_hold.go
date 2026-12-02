@@ -12,7 +12,9 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"os/exec"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/updatetrial"
@@ -20,6 +22,23 @@ import (
 )
 
 func proveCoolingHold(ctx context.Context, credentials []byte) (result error) {
+	observeCooling := func(want string) error {
+		output, err := exec.CommandContext(ctx, initHook, "cooling-status").Output()
+		if err != nil || string(output) != want+"\n" {
+			return fmt.Errorf("console cooling status got %q, want %q (%v)", output, want, err)
+		}
+		return nil
+	}
+	if err := observeCooling("cooling=qemu-research soc_temperature_status=not-applicable"); err != nil {
+		return err
+	}
+	unprivileged := exec.CommandContext(ctx, initHook, "cooling-status")
+	unprivileged.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 65534, Gid: 65534}}
+	output, err := unprivileged.Output()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || len(output) != 0 || !bytes.Contains(exit.Stderr, []byte("RC0 boot service requires review")) {
+		return errors.New("unprivileged console read returned cooling status")
+	}
 	if err := seed(ctx, credentials, managementPolicy, false); err != nil {
 		return err
 	}
@@ -41,6 +60,9 @@ func proveCoolingHold(ctx context.Context, credentials []byte) (result error) {
 		return err
 	}
 	defer func() { result = errors.Join(result, unix.Unmount(model, 0), os.Remove(alternateModel)) }()
+	if err := observeCooling("cooling=unverified soc_temperature_status=not-applicable"); err != nil {
+		return err
+	}
 	if err := checkCoolingListeners(false); err != nil {
 		return fmt.Errorf("before cooling hold startup: %w", err)
 	}
@@ -64,6 +86,7 @@ func proveCoolingHold(ctx context.Context, credentials []byte) (result error) {
 	if raw, err := os.ReadFile(root + "/nas-policy/nas-services.json"); err != nil || string(raw) != managementPolicy {
 		return errors.New("the cooling hold changed the desired configuration")
 	}
+	fmt.Println("PHANTOWD_RC0_COOLING_CONSOLE qemu=observed unverified=observed sensor=not-applicable unprivileged=refused")
 	fmt.Println("PHANTOWD_RC0_COOLING_HOLD smb=held nfs=held iscsi=held storage=unbound https=authenticated policy=unchanged")
 	fmt.Println("PHANTOWD_RC0_COOLING_LISTENERS before=none tcp4=https-loopback-only tcp6=none udp4=none udp6=none after=none")
 	return nil

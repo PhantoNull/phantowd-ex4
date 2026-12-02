@@ -1114,6 +1114,13 @@ and refuses non-Versatile PB machines. See the
   matching ext state mount and no unfinished boot staging. It reads allocation
   counts from that mount and leaves its contents intact. Query `status` for
   the startup state.
+  Run `/etc/init.d/S51phantowd-management cooling-status` from the root console
+  for cooling and SoC diagnostics before the state mount or HTTPS is available.
+  The report shows `cooling=qemu-research` for the exact Versatile PB profile
+  or `cooling=unverified` elsewhere. It rereads kernel evidence on each call.
+  Only an observed EX4 SoC value includes the millidegree field. See the
+  [cooling qualification](../../board/wd/ex4/THERMAL-QUALIFICATION.md#rc0-console-observation)
+  for the evidence required to qualify the board and fan.
   Run `/etc/init.d/S51phantowd-management update-trial` to review the update
   journal on that volume from the root console, including while management
   is stopped. The report compares the recorded boot with the running kernel
