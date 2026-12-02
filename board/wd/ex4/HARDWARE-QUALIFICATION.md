@@ -124,6 +124,14 @@ payload hashes matched the earlier Stage B3 archive. This is compile-only
 evidence for the same EX4 board profile.
 [Stage B3 PR run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46952456285)
 
+The PR build for head `72af3563c15834925e4e1f4e220efb3860390ed7` used merge
+commit `936067bf9b8d78a7367b9a1f176199852a6a677b`. Both resolve to tree
+`a1d1482b29d7263b0b0fb739b2e1297b528d1ad4`. An offline recheck verified the
+source receipt, embedded kernel configuration and initramfs, and compiled
+device tree. All eight payload hashes match the `ea68402` archive. The
+artifact retains compile-only status.
+[Stage B3 PR run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46961931549)
+
 ## Physical capability matrix
 
 | Capability | Evidence available | Acceptance evidence still needed |
@@ -161,14 +169,14 @@ for that checkout.
 [Generic ARMv5 boot](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46891165439) ·
 [Stage B3 compile](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46891165272)
 
-The source export and local rehearsals below retain their own revisions.
-Use the recorded commit and artifact hashes when reusing any result.
+Subsequent checks retain their own build and harness revisions. Match the
+source tree, workflow attempt and artifact digests before reusing a result.
 
-Both independent ARMv5 builds at `e69be8a` passed a newer comparison.
-The local replay matched the hosted image and source receipts, checked
-the SBOM and legal inventory in each lane, and rehearsed signed staging
-of all 12 research payloads. The signed target was `qemu-armv5-only`.
-[Build and source checkpoint](../../../support/REPRODUCIBILITY.md#check-the-retained-source-bundle-with-the-build-receipt)
+| Checkpoint | Scope of the verified evidence |
+| --- | --- |
+| Independent RC0 build for PR head `9f3c1cd` | Both lanes used merge commit `fef50b695eaedcd4d53b2a912bcbf271b8b10032`, tree `5053d66b09abf75359a06eb14effcb73717507dd`. A local recheck matched all 12 compared paths and both lanes’ seven guest records. The reproduced receipt matched the hosted bytes with SHA-256 `c0d9f4f532e13499cb8491fad898acf285339f0eb92d002b46f0593b9cb26dbc`. [RC0 run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46952456227) |
+| Signed source and image replay at `ea68402` and `e69be8a` | Independent comparisons and source checks provide the two 12-file research bundles. The host preview verified both signatures with a disposable key and reread 2,138,507,859 staged bytes. In ARMv5 QEMU, the archived fallback replayed the ext4 journal after interruption and accepted the original administrator with the replacement TLS certificate. [Build and source evidence](../../../support/REPRODUCIBILITY.md#check-the-retained-source-bundle-with-the-build-receipt) · [Recovery rehearsal](HOST-REHEARSAL.md#rehearse-management-access-after-a-return-to-the-previous-image) |
+| Journal and diagnostic rehearsals at `66a2938` and `f9ce1c3` | A disposable ARMv5 QEMU test reset the candidate before its boot observation and confirmed the expected fallback from a distinct kernel boot. A separate ARMv5 userspace overlay of the normal API and init script confirmed that authenticated HTTPS reported the missing observation and preserved the on-disk journal. These tests cover the logical journal and its read-only management path. [Trial scope](../../../src/phantowd-api/internal/updatetrial/README.md#reproduce-the-tests) · [Management path](../../../ROADMAP.md#m10-signed-installer-upgrades-and-recovery) |
 
 | Milestone | Evidence available | Evidence needed for the first release |
 | --- | --- | --- |
@@ -182,8 +190,8 @@ of all 12 research payloads. The signed target was `qemu-armv5-only`.
 | M7 Board and cooling | Stage B3 passed compile and packaging checks. Both `c7d22ed` QEMU lanes withheld storage and data services when cooling evidence was unavailable, while admitting authenticated HTTPS. The SoC sensor has historical diskless observations. | Qualify the exact board and controller, cooling and shutdown behavior, NAND and an independent restore route. [Cooling procedure](THERMAL-QUALIFICATION.md) |
 | M8 RAID, health and migration | The synthetic restore rehearsal checks a generated share against its independently pinned manifest, including ACLs and hard links. For an ext4 LUN it checks the UUID, filesystem consistency and allocated extents. [Restore validation](../../../STORAGE-COMPATIBILITY.md#backup-and-restore-qualification) | Verify exact WD layouts, permissions, actual array behavior and restoration on disposable EX4 media. |
 | M9 iSCSI | After an interrupted QEMU boot, the signed archive fallback preserved CHAP and the last confirmed blocks on both LUNs and flushed a third pattern. [iSCSI rehearsal](HOST-REHEARSAL.md#rehearse-iscsi-across-a-return-to-the-previous-image) | Qualify supported devices and backing storage, session teardown, persistent identity and migration. |
-| M10 Installation and recovery | The host rehearsal verified signatures and all 12 payloads of a research bundle. The signed pair at `8f39fd1` and `597bb59` passed the journal, SMB, NFS and iSCSI interruption rehearsals in QEMU. Both `c7d22ed` lanes passed the post-reboot update-trial audit. The signed `c7d22ed` and `e7cd062` pair passed host staging and the journal, SMB, NFS and iSCSI interruption rehearsals in QEMU using test keys. [Recovery rehearsal](HOST-REHEARSAL.md#review-the-interruption-results-for-one-image-pair) | Select an install layout with a proven independent rescue route on the dedicated EX4, then demonstrate interrupted installation, upgrade and rollback on that same board revision and image. |
-| M11 Release | The compared `c7d22ed` RC0 SBOM passed CycloneDX 1.6 schema and dependency checks and the legal index check found 71 source and 125 license entries. The separate `7c8dc8d` source export produced the research receipt used by the signing rehearsal, and the offline replay matched both local package source archives to that Git checkout. [Source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46698480870) · [Offline replay](../../../support/REPRODUCIBILITY.md#check-the-retained-source-bundle-with-the-build-receipt) | Set measured EX4 budgets, complete dependency and source distribution review, and reproduce the product procedures with the exact release assets. |
+| M10 Installation and recovery | The signed `c7d22ed` and `e7cd062` pair passed the journal, SMB, NFS and iSCSI interruption rehearsals in QEMU using test keys. The `ea68402` and `e69be8a` pair also passed signed staging with both complete source bundles and a management interruption using the archived images. The logical trial fixture covers a candidate that records no boot observation. [Recovery rehearsal](HOST-REHEARSAL.md#review-the-interruption-results-for-one-image-pair) | Select an install layout with a proven independent rescue route on the dedicated EX4, then demonstrate interrupted installation, upgrade and rollback on that same board revision and image. |
+| M11 Release | At `ea68402` both compared API binaries matched the Go dependency records in their SBOMs. The local source verification checked the local package archives against Git and 376 legal inventory files. The locally reproduced build receipt, combined release receipt and release checksum list matched the GitHub bytes. [Source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46943566111) · [Offline replay](../../../support/REPRODUCIBILITY.md#check-the-retained-source-bundle-with-the-build-receipt) | Set measured EX4 budgets, complete dependency and source distribution review, and reproduce the product procedures with the exact release assets. |
 
 Both `c7d22ed` lanes used the same compared images. They recorded the
 following bounded samples for the simultaneous SMB, NFS and iSCSI fixture.

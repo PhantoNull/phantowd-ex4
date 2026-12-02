@@ -496,7 +496,11 @@ sh support/rc0-reproducibility-receipt.sh --verify-cooling-hold \
 The verifier matches the lane identity, log checksum and image inventory
 to the receipt. The guest log records authenticated HTTPS, the cooling hold,
 the listener census, state unmount and a clean reboot from the isolated
-Versatile PB test. Physical fan and temperature qualification remains in
+Versatile PB test. The verifier at `f9ce1c3` also requires the authenticated
+`candidate_boot_unrecorded` status and the
+fixture's unchanged-journal evidence. Recheck earlier archives with the
+checkout recorded in their receipt so the required markers match that test.
+Physical fan and temperature qualification remains in
 the [dedicated EX4 cooling procedure](../board/wd/ex4/THERMAL-QUALIFICATION.md).
 
 ## Match signed metadata to the retained build
