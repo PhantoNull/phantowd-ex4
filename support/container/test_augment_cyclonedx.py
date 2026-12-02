@@ -77,6 +77,31 @@ class AugmentCycloneDXTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             augment_cyclonedx.augment(augmented, self.modules)
 
+    def test_refuses_other_components_claiming_a_linked_identity(self):
+        aliases = {
+            "API reference": {
+                "type": "library", "name": "another-api",
+                "bom-ref": "phantowd-api",
+            },
+            "Go package URL": {
+                "type": "library", "name": "another-module",
+                "bom-ref": "another-module", "purl": self.modules[1]["purl"],
+            },
+        }
+        for scenario, alias in aliases.items():
+            with self.subTest(scenario=scenario, mode="prepare"):
+                base = deepcopy(self.bom)
+                base["components"].append(alias)
+                original = deepcopy(base)
+                with self.assertRaises(ValueError):
+                    augment_cyclonedx.augment(base, self.modules)
+                self.assertEqual(base, original)
+            with self.subTest(scenario=scenario, mode="archive"):
+                archived = augment_cyclonedx.augment(deepcopy(self.bom), self.modules)
+                archived["components"].append(alias)
+                with self.assertRaises(ValueError):
+                    augment_cyclonedx.verify_archived(archived, self.modules)
+
     def test_archived_go_components_and_edges_match_packaged_modules(self):
         document = augment_cyclonedx.augment(self.bom, self.modules)
         augment_cyclonedx.verify_archived(document, self.modules)

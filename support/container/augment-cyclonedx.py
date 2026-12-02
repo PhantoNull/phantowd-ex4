@@ -141,6 +141,8 @@ def sbom_records(document):
     api_ref = api[0].get("bom-ref")
     if not isinstance(api_ref, str) or not api_ref:
         raise ValueError("phantowd-api SBOM component has no bom-ref")
+    if sum(item.get("bom-ref") == api_ref for item in components) != 1:
+        raise ValueError("multiple SBOM components share the phantowd-api bom-ref")
     return components, dependencies, api_ref
 
 
@@ -156,6 +158,7 @@ def module_component(module):
 def module_records(components, module):
     return [item for item in components
             if item.get("bom-ref") == module["purl"]
+            or item.get("purl") == module["purl"]
             or item.get("name") == module["name"]]
 
 
@@ -204,7 +207,7 @@ def augment(document, modules):
             raise ValueError(
                 f"Go module already present in CycloneDX input: {module_name}"
             )
-        components.append(module_component(module))
+    components.extend(module_component(module) for module in ordered_modules)
     _set_dependency(
         dependencies, api_ref, [module["purl"] for module in ordered_modules]
     )

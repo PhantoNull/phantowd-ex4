@@ -126,6 +126,9 @@ python3 -B support/container/augment-cyclonedx.py "$HOST_GO" "$DEBUGFS" \
 The host tools extract the packaged API and read its build metadata without
 executing it. The check compares the compiler version, Linux ARMv5 settings,
 and the compiled Go modules and their recorded CycloneDX dependency edges.
+It refuses a second component with the API's BOM reference or with a
+linked module's package URL, including entries with different display names.
+[CycloneDX 1.6 reference](https://cyclonedx.org/docs/1.6/json/)
 
 ## Check the retained source bundle with the build receipt
 
