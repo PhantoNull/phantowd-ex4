@@ -23,6 +23,8 @@ ROLES = ("candidate", "fallback")
 MANAGEMENT_BOOTS = (("seed", "fallback"), ("verify", "candidate"), ("rotated", "fallback"))
 MANAGEMENT_MODES = ("management-rollback", "management-interruption", "management-staged-interruption",
                     "management-partial-interruption")
+CAMPAIGN_MODES = ("trial-interruption", *MANAGEMENT_MODES, *PHASES)
+CAMPAIGN_PIN = re.compile(rb"([a-z-]+) ([0-9a-f]{64})\r?\n")
 TLS_PERSISTENCE = "PHANTOWD_RC0_TLS_PERSISTENCE initial=verified replacement=verified"
 TLS_INCOMPLETE = "PHANTOWD_RC0_TLS_PERSISTENCE initial=verified replacement=unpublished interruption=verified incomplete=retained"
 SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -196,14 +198,17 @@ def check_runner(mode, content, boot, pair):
                 raise ValueError(f"the {phase} {role} log lacks clean completion evidence")
 
 
-def verify(mode, directory, candidate, fallback, preview_digest, expected_evidence_digest=None):
+def load_mode_evidence(mode, directory, expected_evidence_digest):
     names = expected_files(mode)
     if directory.is_symlink() or {item.name for item in directory.iterdir()} != names | {"evidence.sha256", "rehearsal.txt"}:
         raise ValueError("unexpected files in the recovery evidence directory")
-    content, manifest_digest = verify_manifest(directory, mode, names, expected_evidence_digest)
+    return verify_manifest(directory, mode, names, expected_evidence_digest)
+
+
+def verify_mode_records(mode, content, receipts, preview_digest):
     pair = runpy.run_path(str(SUPPORT / "qemu-rc0-pair.py"))
-    boot = [verify_records(content, role, read(receipt), pair["RC0_LANE"])
-            for role, receipt in zip(ROLES, (candidate, fallback), strict=True)]
+    boot = [verify_records(content, role, receipt, pair["RC0_LANE"])
+            for role, receipt in zip(ROLES, receipts, strict=True)]
     if boot[0].splitlines()[-1] == boot[1].splitlines()[-1]:
         raise ValueError("candidate and fallback root filesystems must differ")
     if digest(content["release-preview.json"]) != preview_digest:
@@ -213,22 +218,75 @@ def verify(mode, directory, candidate, fallback, preview_digest, expected_eviden
     if not preview["matches_preview"](plan, content["candidate-comparison.txt"], content["fallback-comparison.txt"]):
         raise ValueError("the retained release preview differs from the verified receipts")
     check_runner(mode, content, boot, pair)
+
+
+def verify(mode, directory, candidate, fallback, preview_digest, expected_evidence_digest=None):
+    content, manifest_digest = load_mode_evidence(mode, directory, expected_evidence_digest)
+    verify_mode_records(mode, content, (read(candidate), read(fallback)), preview_digest)
     return manifest_digest
+
+
+def read_campaign_pins(path):
+    approved = {}
+    for row in read(path).splitlines(keepends=True):
+        match = CAMPAIGN_PIN.fullmatch(row)
+        if match is None:
+            raise ValueError("invalid campaign inventory approval row")
+        mode, pin = (part.decode("ascii") for part in match.groups())
+        if mode not in CAMPAIGN_MODES or mode in approved:
+            raise ValueError("unknown or duplicate campaign inventory approval")
+        approved[mode] = pin
+    if approved.keys() != set(CAMPAIGN_MODES):
+        raise ValueError("campaign inventory approvals are incomplete")
+    return approved
+
+
+def verify_campaign(directory, candidate, fallback, preview_digest, approvals):
+    approved = read_campaign_pins(approvals)
+    if directory.is_symlink() or not directory.is_dir():
+        raise ValueError("a recovery campaign evidence directory is required")
+    receipts = read(candidate), read(fallback)
+    for mode in CAMPAIGN_MODES:
+        try:
+            content, _ = load_mode_evidence(mode, directory / mode, approved[mode])
+            verify_mode_records(mode, content, receipts, preview_digest)
+        except (OSError, ValueError) as error:
+            raise ValueError(f"{mode}: {error}") from error
+    return (
+        "format=phantowd-rc0-recovery-campaign-v1",
+        "scope=qemu-armv5",
+        f"candidate_comparison_sha256={digest(receipts[0])}",
+        f"fallback_comparison_sha256={digest(receipts[1])}",
+        f"release_preview_sha256={preview_digest}",
+        *(f"{mode} {approved[mode]}" for mode in CAMPAIGN_MODES),
+        "independent_pins=matched",
+        "flashable=no",
+        "installable=no",
+    )
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=(*MANAGEMENT_MODES, "trial-interruption", *PHASES))
+    parser.add_argument("mode", choices=(*CAMPAIGN_MODES, "campaign"))
     for name in ("evidence", "candidate_receipt", "fallback_receipt"):
         parser.add_argument(name, type=Path)
     parser.add_argument("approved_preview_sha256", help="SHA-256 recorded separately when approving the paired preview")
-    parser.add_argument("--expected-evidence-sha256", help="SHA-256 of evidence.sha256 recorded separately after the rehearsal")
+    pins = parser.add_mutually_exclusive_group()
+    pins.add_argument("--expected-evidence-sha256", help="SHA-256 of evidence.sha256 recorded separately after the rehearsal")
+    pins.add_argument("--approved-inventories", type=Path, help="file of independently approved MODE SHA256 rows for the campaign")
     args = parser.parse_args()
     if not SHA256.fullmatch(args.approved_preview_sha256):
         parser.error("the approved preview SHA-256 must be 64 lowercase hex digits")
     if args.expected_evidence_sha256 is not None and not SHA256.fullmatch(args.expected_evidence_sha256):
         parser.error("--expected-evidence-sha256 must be 64 lowercase hex digits")
+    if (args.mode == "campaign") != (args.approved_inventories is not None):
+        parser.error("--approved-inventories is required for campaign mode and applies only to that mode")
     try:
+        if args.mode == "campaign":
+            report = verify_campaign(args.evidence, args.candidate_receipt, args.fallback_receipt,
+                                     args.approved_preview_sha256, args.approved_inventories)
+            print("\n".join(report))
+            return
         manifest_digest = verify(args.mode, args.evidence, args.candidate_receipt, args.fallback_receipt,
                                  args.approved_preview_sha256, args.expected_evidence_sha256)
     except (OSError, ValueError, RuntimeError, KeyError, TypeError, RecursionError,

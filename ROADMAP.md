@@ -4191,6 +4191,12 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   the two inputs and the guest logs by SHA-256 after rechecking the boot
   copies. The record covers the selected QEMU rehearsal.
   [Record the verified rehearsal](board/wd/ex4/HOST-REHEARSAL.md#record-a-rollback-rehearsal-with-verified-images)
+  The campaign checker binds the four management TLS modes, the update
+  journal interruption and the three service interruptions to one approved
+  release preview and the same pair of independently compared images.
+  It emits a combined QEMU receipt after all eight pinned inventories and
+  their log contracts pass.
+  [Review the campaign](board/wd/ex4/HOST-REHEARSAL.md#review-the-interruption-results-for-one-image-pair)
 - **M10.6 — User instructions.** Exact compatibility, backup, installation,
   verification, upgrade, rollback and unbrick steps; explicit unsupported cases.
   Do not publish plausible-looking flash commands before they are demonstrated.

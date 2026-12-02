@@ -163,6 +163,32 @@ class BuildFeedbackTests(unittest.TestCase):
             self.assertEqual(matched.returncode, 1, matched.stderr)
             self.assertIn("a regular runner.log is required", matched.stderr)
 
+    def test_recovery_campaign_requires_an_exact_set_of_independent_pins(self):
+        script = ROOT / "support/verify-rc0-recovery-evidence.py"
+        modes = ("trial-interruption", "management-rollback", "management-interruption",
+                 "management-staged-interruption", "management-partial-interruption",
+                 "nfs-interruption", "smb-interruption", "iscsi-interruption")
+        rows = [f"{mode} {'a' * 64}\n" for mode in modes]
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            approvals = root / "approved.txt"
+            args = [sys.executable, "-B", str(script), "campaign", root / "absent",
+                    root / "candidate", root / "fallback", "b" * 64, "--approved-inventories", approvals]
+            cases = (
+                (rows[:-1], "campaign inventory approvals are incomplete"),
+                ([*rows, rows[0]], "unknown or duplicate campaign inventory approval"),
+                ([*rows, f"extra-mode {'a' * 64}\n"], "unknown or duplicate campaign inventory approval"),
+                ([*rows[:-1], rows[-1].removesuffix("\n")], "invalid campaign inventory approval row"),
+                (rows, "a recovery campaign evidence directory is required"),
+            )
+            for content, diagnostic in cases:
+                with self.subTest(diagnostic=diagnostic):
+                    approvals.write_text("".join(content))
+                    result = subprocess.run(args, capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertEqual(result.stdout, "")
+                    self.assertIn(diagnostic, result.stderr)
+
     def test_archive_rehearsal_checks_the_boot_copies_and_records_evidence(self):
         names = ("zImage", "versatile-pb.dtb", "rootfs.ext2", "buildroot.config", "linux.config",
                  "buildroot-show-info.json", "sbom.cdx.json", "license-manifest.csv",

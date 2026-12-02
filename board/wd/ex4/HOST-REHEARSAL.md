@@ -387,33 +387,27 @@ The same archived pair passed with evidence inventory SHA-256
 
 ### Review the interruption results for one image pair
 
-Run the journal and the three service interruption modes with the same verified
-release preview and the same two independent comparison receipts. Keep each
-result in its own mode-named directory under `PAIR_EVIDENCE`. After reviewing
-each original run, record its `evidence_sha256` from the runner's completion
-output in `APPROVED_RECOVERY_DIGESTS`, one mode and digest per line. Keep that
-approval outside the archived evidence. Reuse those recorded values for each
-verification of the archived results.
+Run the four management modes, the journal interruption and the three
+service interruptions with the same verified release preview and two
+independent comparison receipts. Keep each result in its mode-named
+directory under `PAIR_EVIDENCE`. After reviewing each original run, record
+its `evidence_sha256` from the runner's completion output in
+`APPROVED_RECOVERY_DIGESTS`. Use one mode, a single space and its digest
+per line. Keep that approval outside the archived evidence.
 
 ```sh
-set -e
-preview_hash=$(sha256sum < "$RELEASE_PREVIEW")
-for mode in trial-interruption nfs-interruption smb-interruption iscsi-interruption; do
-  evidence_hash=$(awk -v mode="$mode" '
-    $1 == mode { value = $2; matches++ }
-    END { if (matches != 1) exit 1; print value }
-  ' "$APPROVED_RECOVERY_DIGESTS")
-  python3 -B support/verify-rc0-recovery-evidence.py "$mode" "$PAIR_EVIDENCE/$mode" \
-    "$CANDIDATE_RECEIPT" "$FALLBACK_RECEIPT" "${preview_hash%% *}" \
-    --expected-evidence-sha256 "$evidence_hash"
-done
+python3 -B support/verify-rc0-recovery-evidence.py campaign "$PAIR_EVIDENCE" \
+  "$CANDIDATE_RECEIPT" "$FALLBACK_RECEIPT" "$APPROVED_PREVIEW_SHA256" \
+  --approved-inventories "$APPROVED_RECOVERY_DIGESTS"
 ```
 
-Use the separately approved preview and comparison receipts as inputs. The
-checker matches the recorded checksum inventory before reading the guest
-logs, then verifies each listed hash, the image and source records, and the
-ordered results. It prints `independent_pin=matched` for an approved checksum
-inventory. Those logs remain records of the original ARMv5 QEMU rehearsal.
+Use the preview digest recorded at approval and the separately approved
+comparison receipts. The checker verifies each pinned checksum inventory
+before reading its guest logs, then checks the listed hashes, the image and
+source records, and the ordered results. It emits one receipt containing the
+two comparison digests, the preview digest and all eight inventory digests
+only after all modes pass. To check a historical subset, run each available
+mode with its own directory and `--expected-evidence-sha256` pin.
 
 The December 1, 2026 archive rehearsal checked all four results for candidate
 `8f39fd1324e4fdae5192e913a203c951fc8dee43` and fallback
@@ -456,9 +450,22 @@ with the retained CHAP credentials, verified the previously flushed blocks
 and flushed new blocks. The reviewer independently checked all four log
 inventories against the same staging preview and comparison receipts.
 
+A follow-up used the same archived images and staging preview in all four
+management modes. The previous image served the replacement certificate
+after a clean stop, after an interruption following publication, and after
+the explicit resumption of a complete staged file. When the staged file
+lacked its private key, the previous image retained it and served the
+original certificate. The same administrator authenticated in every mode.
+The eight-mode verifier produced combined receipt SHA-256
+`82727e6426c89450f5811ab424e00bb85770b47a67b284270cf9e4b4b273ce26`.
+
 | Mode | SHA-256 of `evidence.sha256` |
 | --- | --- |
 | `trial-interruption` | `02f4861f76bea168b972654aec8a07e219c6c51b5695e32e2be59f62f1efea79` |
+| `management-rollback` | `276a1e8c88cc1f0c091a3c0d0be7be2adf5885493216adde82c05ba02dca26bb` |
+| `management-interruption` | `527f347fd359df487d154ecae8c19d5571e31fd00dc0ccae8f73e9d3a79eb721` |
+| `management-staged-interruption` | `399b214ab8e86a0e747d05cb1cd152cec9ee67fd91e7d7f37083f8306e4a3528` |
+| `management-partial-interruption` | `ca714a9b364be0bad1db2ed1093e095ffdfa1a40d495a5432079904e34273b31` |
 | `nfs-interruption` | `787c7cdea6b74628f97b2801861290cca1c7b53736a9a25fbf20058dffeca7a9` |
 | `smb-interruption` | `7984f74a2b0d76052e1ba6251407166ba33d75f167d47c3931a0444291dff291` |
 | `iscsi-interruption` | `9f2a7a5efe279a648ed270b307e2e0645e5ddfd896d8007045c740f90e9a7ccc` |
