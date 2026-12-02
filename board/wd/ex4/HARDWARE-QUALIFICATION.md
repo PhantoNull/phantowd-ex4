@@ -87,6 +87,13 @@ local replay also matched its 1,793,536-byte root filesystem to the copy
 embedded in its kernel and checked the three tracked overlay files.
 [Stage B3 CI run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46738266630)
 
+The December 2 archive at `c7d22ed78e8309819a7d7dbe0e0ac27362963370`
+verified against its included source receipt and exact Git checkout. Its
+eight payload hashes matched the December 1 archive. The offline recheck
+also passed the device-tree, exported kernel configuration and embedded
+initramfs audits. This build predates the embedded kernel configuration check.
+[Stage B3 CI run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46891165272)
+
 ## Physical capability matrix
 
 | Capability | Evidence available | Acceptance evidence still needed |
