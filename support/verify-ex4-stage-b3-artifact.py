@@ -26,6 +26,7 @@ HEADER = struct.Struct(">7I4B32s")
 ARM_ZIMAGE = struct.Struct("<3I")
 MAX_KERNEL_BYTES = 32 * 1024 * 1024
 MAX_INITRAMFS_BYTES = 8 * 1024 * 1024
+MAX_KERNEL_CONFIG_BYTES = 256 * 1024
 MAX_GZIP_MARKERS = 128
 OVERLAY = "board/wd/ex4/stage-b3/rootfs-overlay"
 OVERLAY_FILES = {
@@ -106,7 +107,24 @@ def cpio_files(archive):
     raise ValueError("missing Stage B3 newc trailer")
 
 
-def audit_initramfs(directory, package_hashes):
+def audit_kernel_config(image, config):
+    start, end = b"IKCFG_ST", b"IKCFG_ED"
+    if image.count(start) != 1 or image.count(end) != 1:
+        raise ValueError("expected one embedded Stage B3 kernel configuration")
+    offset = image.index(start) + len(start)
+    finish = image.index(end)
+    if finish <= offset:
+        raise ValueError("invalid embedded Stage B3 kernel configuration bounds")
+    decoder = zlib.decompressobj(31)
+    try:
+        embedded = decoder.decompress(memoryview(image)[offset:finish], MAX_KERNEL_CONFIG_BYTES + 1)
+    except zlib.error as error:
+        raise ValueError("invalid embedded Stage B3 kernel configuration gzip member") from error
+    if not decoder.eof or decoder.unused_data or embedded != config:
+        raise ValueError("embedded Stage B3 kernel configuration differs from linux.config")
+
+
+def audit_initramfs(directory, package_hashes, verify_kernel_config=False):
     def checked_bytes(name, bound):
         data = read_bounded(directory / name, bound)
         if hashlib.sha256(data).hexdigest() != package_hashes[name]:
@@ -116,16 +134,21 @@ def audit_initramfs(directory, package_hashes):
     kernel = checked_bytes("zImage", MAX_IMAGE)
     if len(kernel) < 48 or ARM_ZIMAGE.unpack_from(kernel, 36) != (0x016F2818, 0, len(kernel)):
         raise ValueError("unexpected ARM zImage bounds")
-    config = checked_bytes("linux.config", 256 * 1024).splitlines()
+    config = checked_bytes("linux.config", MAX_KERNEL_CONFIG_BYTES)
+    config_lines = config.splitlines()
     required = (b"CONFIG_KERNEL_GZIP=y", b"CONFIG_BLK_DEV_INITRD=y",
                 b"CONFIG_INITRAMFS_COMPRESSION_GZIP=y",
                 b'CONFIG_INITRAMFS_SOURCE="${BR_BINARIES_DIR}/rootfs.cpio"')
-    if any(config.count(line) != 1 for line in required):
+    if any(config_lines.count(line) != 1 for line in required):
         raise ValueError("Stage B3 kernel configuration differs from the gzip initramfs profile")
+    if verify_kernel_config and config_lines.count(b"CONFIG_IKCONFIG=y") != 1:
+        raise ValueError("Stage B3 kernel configuration must enable CONFIG_IKCONFIG")
     rootfs = checked_bytes("rootfs.cpio", MAX_INITRAMFS_BYTES)
     images = list(islice(gzip_members(kernel, MAX_KERNEL_BYTES), 2))
     if len(images) != 1:
         raise ValueError("expected one gzipped ARM kernel image")
+    if verify_kernel_config:
+        audit_kernel_config(images[0], config)
     archives = (member for member in gzip_members(images[0], MAX_INITRAMFS_BYTES) if member.startswith(b"070701"))
     embedded = list(islice(archives, 2))
     if len(embedded) != 1 or embedded[0] != rootfs:
@@ -214,10 +237,15 @@ def main():
     source.add_argument("--require-source", nargs=2, metavar=("RUN_ID", "ATTEMPT"))
     parser.add_argument("--verify-initramfs", action="store_true",
                         help="match the kernel's embedded root filesystem and tracked overlay from the exact checkout")
+    parser.add_argument("--verify-kernel-config", action="store_true",
+                        help="also match the embedded kernel configuration to linux.config")
     args = parser.parse_args()
+    if args.verify_kernel_config and not args.verify_initramfs:
+        parser.error("--verify-kernel-config requires --verify-initramfs")
     try:
         inventory, package_hashes = audit_package(args.artifact, has_source=args.require_source is not None)
-        initramfs = audit_initramfs(args.artifact, package_hashes) if args.verify_initramfs else None
+        initramfs = (audit_initramfs(args.artifact, package_hashes, args.verify_kernel_config)
+                     if args.verify_initramfs else None)
         identity = args.record_source or args.require_source
         if identity:
             expected = source_receipt(*identity, inventory)
@@ -232,6 +260,8 @@ def main():
     print(f"Stage B3 package verified checksums_sha256={inventory} scope=compile-only")
     if initramfs is not None:
         print(f"Stage B3 initramfs verified sha256={initramfs} overlay_files={len(OVERLAY_FILES)}")
+    if args.verify_kernel_config:
+        print(f"Stage B3 embedded kernel configuration verified sha256={package_hashes['linux.config']}")
 
 
 if __name__ == "__main__":

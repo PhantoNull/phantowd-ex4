@@ -92,9 +92,9 @@ class StageB3ArtifactTests(unittest.TestCase):
         )
         return entries
 
-    def pack_runtime(self, rootfs):
+    def pack_runtime(self, rootfs, kernel_config=b""):
         self.payloads["rootfs.cpio"] = rootfs
-        member = gzip.compress(b"synthetic inflated kernel" + gzip.compress(rootfs, mtime=0), mtime=0)
+        member = gzip.compress(b"synthetic inflated kernel" + kernel_config + gzip.compress(rootfs, mtime=0), mtime=0)
         header = bytes(36) + struct.pack("<3I", 0x016F2818, 0, 48 + len(member))
         self.wrap_kernel(header + member)
 
@@ -144,6 +144,28 @@ class StageB3ArtifactTests(unittest.TestCase):
         self.payloads["rootfs.cpio"] = newc([*entries, ("additional", stat.S_IFREG | 0o644, b"changed")])
         self.write_archive()
         self.run_check("--verify-initramfs", status=1, message="embedded Stage B3 initramfs differs")
+
+    def test_kernel_config_must_match_the_compiled_image(self):
+        rootfs = newc(self.runtime_fixture())
+        self.payloads["linux.config"] += b"CONFIG_IKCONFIG=y\n# CONFIG_IKCONFIG_PROC is not set\n"
+        compressed = gzip.compress(self.payloads["linux.config"], mtime=0)
+        encoded = b"IKCFG_ST" + compressed + b"IKCFG_ED"
+        flags = ("--verify-initramfs", "--verify-kernel-config")
+        self.pack_runtime(rootfs, encoded)
+        self.run_check(*flags)
+
+        self.payloads["linux.config"] += b"# Replaced after building the kernel\n"
+        self.write_archive()
+        self.run_check(*flags, status=1, message="configuration differs from linux.config")
+        self.payloads["linux.config"] = gzip.decompress(compressed)
+
+        self.pack_runtime(rootfs, encoded * 2)
+        self.run_check(*flags, status=1, message="expected one embedded")
+        self.pack_runtime(rootfs, b"IKCFG_ST" + compressed + b"extra" + b"IKCFG_ED")
+        self.run_check(*flags, status=1, message="configuration differs from linux.config")
+        self.pack_runtime(rootfs)
+        self.run_check(*flags, status=1, message="expected one embedded")
+        self.run_check("--verify-initramfs")
 
     def test_rehashed_repacked_or_duplicate_init_is_refused(self):
         entries = self.runtime_fixture()

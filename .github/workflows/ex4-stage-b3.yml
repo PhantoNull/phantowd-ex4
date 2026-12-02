@@ -267,9 +267,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Verify pinned Linux versions across firmware profiles
+      - name: Verify firmware version pins and Stage B3 audit tests
         run: |
           sh support/test-firmware-version-locks.sh
+          sh support/tests/test-ex4-stage-b-kernel-config-audit.sh
           python3 -B support/tests/test-ex4-stage-b3-artifact.py
 
       - name: Build pinned environment
@@ -293,8 +294,9 @@ jobs:
           test "$(git rev-parse --verify HEAD)" = "$GITHUB_SHA"
           archive="$RUNNER_TEMP/ex4-stage-b3-compile-only"
           cp -r -- artifacts/ex4-stage-b3-compile-only "$archive"
+          sh support/container/audit-ex4-stage-b-kernel-config.sh b3 "$archive/linux.config"
           python3 -B support/verify-ex4-stage-b3-artifact.py "$archive" \
-            --verify-initramfs --record-source "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+            --verify-initramfs --verify-kernel-config --record-source "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
 
       - name: Upload compile-only EX4 Stage B3 artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

@@ -37,6 +37,8 @@ CONFIG_NET_SELFTESTS=y
 CONFIG_THERMAL=y
 CONFIG_THERMAL_OF=y
 CONFIG_KIRKWOOD_THERMAL=y
+CONFIG_IKCONFIG=y
+# CONFIG_IKCONFIG_PROC is not set
 CONFIG_CMDLINE="console=ttyS0,115200n8 rdinit=/init panic=-1"
 CONFIG_INITRAMFS_SOURCE="${BR_BINARIES_DIR}/rootfs.cpio"
 # CONFIG_NFS_FS is not set
@@ -76,6 +78,13 @@ EOF
 
 sh "$audit" b3 "$temp_dir/valid-b3.config" >/dev/null
 sh "$audit" b2 "$temp_dir/valid-b2.config" >/dev/null
+
+sed 's/^# CONFIG_IKCONFIG_PROC is not set$/CONFIG_IKCONFIG_PROC=y/' \
+    "$temp_dir/valid-b3.config" > "$temp_dir/live-config"
+if sh "$audit" b3 "$temp_dir/live-config" >/dev/null 2>&1; then
+    echo 'kernel-config audit accepted exposing the embedded configuration through procfs' >&2
+    exit 1
+fi
 
 cp "$temp_dir/valid-b3.config" "$temp_dir/unexpected-vendor.config"
 printf '%s\n' 'CONFIG_NET_VENDOR_REALTEK=y' >> "$temp_dir/unexpected-vendor.config"
