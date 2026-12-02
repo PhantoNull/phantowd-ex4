@@ -92,6 +92,8 @@ filesystem reserve, no free inodes, a read-only mount, or an unavailable
 observation. Available allocation describes the kernel counters at the
 time of the check. Individual operations still check their own admission.
 The dashboard displays this in the requested supervisor status.
+The status message announces which service, firmware update or management
+state requires review and shows when the browser received the observation.
 The fixed states are `inactive`, `starting`, `admitted`, `transitioning`,
 `review_required` and `stopped`.
 When the supervisor enters review because an approved storage source could

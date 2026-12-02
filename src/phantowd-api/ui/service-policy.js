@@ -66,18 +66,22 @@ async function loadServiceRuntimeStatus() {
     const observation = PhantoWDSupportBundle.runtimeObservation(value, Date.now());
     if (!observation) throw new Error("invalid runtime status");
     const { services, review_reasons: reasons = {}, update_trial: trial, state_media: media } = observation.value;
+    const review = [];
     const rows = runtimeStatusServices.map(([id, label]) => {
+      if (services[id] === "review_required") review.push(label);
       const row = document.createElement("li");
       const reason = runtimeReviewLabels.get(reasons[id]);
       row.textContent = `${label}: ${runtimeStatusLabels.get(services[id])}${reason ? ` (${reason})` : ""}`;
       return row;
     });
     if (trial !== undefined) {
+      if (["review_required", "publication_interrupted", "candidate_boot_unrecorded"].includes(trial)) review.push("firmware update");
       const row = document.createElement("li");
       row.textContent = `Firmware update: ${updateTrialLabels.get(trial)}`;
       rows.push(row);
     }
     if (media !== undefined) {
+      if (["no_available_blocks", "no_free_inodes", "read_only"].includes(media)) review.push("management state");
       const row = document.createElement("li");
       row.textContent = `Management state: ${stateMediaLabels.get(media)}`;
       rows.push(row);
@@ -85,7 +89,8 @@ async function loadServiceRuntimeStatus() {
     byId("runtime-status-services").replaceChildren(...rows);
     byId("runtime-status-services").hidden = false;
     runtimeStatusState.observation = observation;
-    setText("runtime-status-message", "Supervisor status checked.");
+    const summary = review.length ? `Review required for ${review.join(", ")}. ` : "";
+    setText("runtime-status-message", `${summary}Supervisor status checked at ${formatObservedTime(observation.receivedAt)}.`);
   } catch (failure) {
     if (!current()) return;
     if (failure?.status === 401) {

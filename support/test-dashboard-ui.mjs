@@ -348,10 +348,12 @@ async function testServiceRuntimeStatusClearsStaleValues() {
   });
   await h.elements["runtime-status-load"].listeners.get("click")();
   const rows = h.elements["runtime-status-services"];
+  const message = h.elements["runtime-status-message"];
   assert.equal(rows.hidden, false);
   assert.deepEqual(rows.children.map((row) => row.textContent), [
     "SMB: Review required", "NFSv3: Admitted for this boot", "iSCSI: Inactive",
   ]);
+  assert.match(message.textContent, /^Review required for SMB\. Supervisor status checked at .+\.$/);
   response = () => jsonResponse({ ...valid, review_reasons: { smb: "storage_unverified" } });
   await h.context.loadServiceRuntimeStatus();
   assert.equal(rows.children[0].textContent, "SMB: Review required (approved storage could not be verified)");
@@ -364,9 +366,13 @@ async function testServiceRuntimeStatusClearsStaleValues() {
   response = () => jsonResponse({ ...valid, update_trial: "candidate_boot_unrecorded" });
   await h.context.loadServiceRuntimeStatus();
   assert.equal(rows.children[3].textContent, "Firmware update: Review required (candidate boot was not recorded)");
-  response = () => jsonResponse({ ...valid, state_media: "no_available_blocks" });
+  response = () => jsonResponse({ ...valid, update_trial: "candidate_boot_unrecorded", state_media: "no_available_blocks" });
   await h.context.loadServiceRuntimeStatus();
-  assert.equal(rows.children[3].textContent, "Management state: No space outside the filesystem reserve");
+  assert.equal(rows.children[4].textContent, "Management state: No space outside the filesystem reserve");
+  assert.match(message.textContent, /^Review required for SMB, firmware update, management state\. Supervisor status checked at .+\.$/);
+  response = () => jsonResponse({ ...valid, services: { ...valid.services, smb: "admitted" }, state_media: "space_available" });
+  await h.context.loadServiceRuntimeStatus();
+  assert.match(message.textContent, /^Supervisor status checked at .+\.$/);
   response = () => jsonResponse({ ...valid, state_media: { status: "read_only", path: "private" } });
   await h.context.loadServiceRuntimeStatus();
   assert.equal(rows.hidden, true);
