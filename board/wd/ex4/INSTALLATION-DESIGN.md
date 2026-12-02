@@ -226,6 +226,25 @@ also passed for all three variants. Both guests mounted the root read-only.
 Each run exercised simultaneous SMB, NFS and iSCSI sessions across two rounds,
 with authenticated HTTPS management, write readback and verified release.
 
+An offline repeat with independently compared RC0 commit `ea68402` used the
+112 MiB ext2 from lane two of run `46943566111`, with SHA-256
+`76037f0c53bf7612ac25ab4f69ee00b721e30d679ced187cfb6c9718e00446fc`.
+The two packs per codec matched byte for byte with `mksquashfs` 4.6.1 and the
+same 128 KiB block size, using the new source commit time `1796236946`.
+
+| Compression | Stored image bytes including padding | SHA-256 |
+| --- | ---: | --- |
+| gzip | 25,145,344 | `e47d8efaf77682f3f86daf1f8c10b4a86ec5dd63ed1268a54d33ec4efd186e82` |
+| xz | 19,062,784 | `102d8316cafbdcc4342de6f9cc80ee920312652f2b24d8813919a5bbb9ce120d` |
+| zstd | 22,421,504 | `932f77beeeda36e5856e54e1c95573cc7cbe9bc30505a871fa106c014e477431` |
+
+Readback matched all 1,138 paths, regular-file hashes, symlink destinations,
+modes, numeric owners and second-precision modification times. The source
+and the three packed files had no extended attributes. Readback used the
+original ext2 inodes and the SquashFS listings and extraction. These are
+host size measurements. The kernel from this RC0 run has SquashFS disabled.
+[Verified RC0 build pair](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46943566111)
+
 Physical admission still depends on the boot path, image container overhead,
 usable storage and separately qualified state and recovery. Measure working
 memory, startup and sustained I/O on the dedicated EX4 before choosing the
