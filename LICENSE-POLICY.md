@@ -50,6 +50,15 @@ license notices and distribution obligations still require release review.
 The collected tree stays in the build workspace; the current binary CI artifact
 upload is not a publication of that source bundle.
 
+The immutable research release `v0.1.0-research.1` includes a signed
+`source-receipt` asset, `phantowd-qemu-research-source.zip`. It contains
+one `source.txt` file identifying the QEMU run, its checkout and its Git
+tree. The signed manifest names the promoted commit. Both commits resolve
+to the same Git tree. Use the retained source bundle, configurations and
+legal inventory for the corresponding-source review of a future release.
+[Published research assets](https://github.com/PhantoNull/phantowd-ex4/releases/tag/v0.1.0-research.1)
+· [Retained source bundle verification](support/REPRODUCIBILITY.md#check-the-retained-source-bundle-with-the-build-receipt)
+
 For the QEMU and RC0 images, the CycloneDX step extracts the packaged
 `phantowd-api` from the ext image and matches its bytes to the installed
 Buildroot executable. It reads embedded Go module metadata without running the

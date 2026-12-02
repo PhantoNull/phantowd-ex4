@@ -130,6 +130,18 @@ It refuses a second component with the API's BOM reference or with a
 linked module's package URL, including entries with different display names.
 [CycloneDX 1.6 reference](https://cyclonedx.org/docs/1.6/json/)
 
+Run `46906518520`, attempt 1, compared merge commit
+`62b7826c25f792dd47e357cb8c00add037528dd0` and tree
+`fd9001732242bd9515dad9c203d30dcbc605dafc`. A local replay matched all 12
+allowlisted paths and reproduced the hosted receipt with SHA-256
+`935cd2e285d152eb2851f5b429bf065acfabd7dd0cc5044c72b71139ef29792f`.
+Both image archives matched that receipt. The replay verified each lane's
+network and update trials, mixed service transfers and cooling hold. The
+archived API matched the Go module entries in both SBOMs. Each legal index
+contained the 71 source and 125 license entries required by the package
+graph. This checkpoint covers the compared research images.
+[RC0 build comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46906518520)
+
 ## Check the retained source bundle with the build receipt
 
 The workflow runs this check when source export is enabled. To repeat it,
