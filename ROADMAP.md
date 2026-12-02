@@ -4023,6 +4023,9 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   vet/tests/race plus reader race-count3 pass. This is synthetic error-injection
   evidence, not an observed public GitHub credential leak. No API/schema/CLI,
   trust root, redirect, byte/timeout limit, firmware build or device change.
+  The host GitHub check now verifies signed sizes and SHA-256 while streaming
+  payloads. The published research tag's 13 signed payloads produced the
+  retained offline report with an unusable temporary path. [Host rehearsal](board/wd/ex4/HOST-REHEARSAL.md#verify-the-published-release-directly-on-github)
   **M10.2f — opt-in host strict-upgrade prerequisite (partial; host-tested):**
   `--require-upgrade` requires valid caller-supplied `--current-version` and
   refuses equal/older authenticated releases before payload I/O/staging.

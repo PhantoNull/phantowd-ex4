@@ -9,9 +9,8 @@ the internal front-controller protocol.
 
 It intentionally provides **no** extraction, image construction, flash access,
 serial-port access, command transmission, firmware installation, or device
-discovery. The GitHub command performs anonymous HTTPS GETs and temporarily
-stages only the release payloads it is checking; it deletes that temporary
-directory before returning. Other artifact inspectors accept regular files only; symlinks,
+discovery. The GitHub command performs anonymous HTTPS GETs and reads the
+signed payloads without storing them on disk. Other artifact inspectors accept regular files only; symlinks,
 block/character devices and pipes are rejected. Rootfs inventory accepts an
 already extracted directory, never follows its symlinks and opens only regular
 children. Captures larger than 16 MiB are rejected where applicable.
@@ -296,10 +295,10 @@ observations cannot acquire published-release status. Additional GitHub fields
 remain supported; they are not treated as signed application metadata. It fetches
 `manifest.json` and `manifest.sig` first. The exact-byte signature, schema,
 model, board revision, channel and signed version-to-tag match must pass before
-the tool downloads any firmware payload. It then downloads exactly the assets
-listed in the signed manifest, rejects missing/unlisted release assets and
-size mismatches, hashes the downloaded bytes locally, and removes the private
-temporary staging directory. GitHub API metadata and transport hashes are not
+the tool requests any firmware payload. It streams exactly the assets listed
+in the signed manifest and checks their sizes and SHA-256 digests as it reads.
+Each response is bounded to the signed size plus one detection byte. Missing
+or unlisted assets and size mismatches are refused. GitHub API metadata and transport hashes are not
 used as a substitute for the detached Ed25519 signature or local SHA-256
 checks. GitHub anonymous API access is currently limited to 60 requests per
 hour per source IP, so this manual command does not poll or retry a `latest`
@@ -313,8 +312,8 @@ refused. The existing redirect limit and caller redirect policy still apply.
 Transport errors do not echo signed URLs or query credentials. Their underlying
 causes remain available for `errors.Is`/`errors.As`, not public logging.
 Local HTTP/TLS fixtures exercise complete signature/hash verification through
-redirects, authentication-before-payload, tampering refusal and failed-download
-staging cleanup. This does not qualify a real PhantoWD release or an installer.
+redirects, authentication-before-payload, tampering refusal and verification
+without scratch space.
 
 The public release is the distribution location, not the trust anchor. The
 caller still supplies a raw public key, so this host command cannot prove that

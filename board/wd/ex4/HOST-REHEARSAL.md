@@ -114,8 +114,10 @@ jq -e --arg release "$release" --slurpfile offline "$evidence/release.json" '
     .tag == $release and .verification == $offline[0]' "$evidence/github-release.json"
 ```
 
-Retain the GitHub release ID with both reports. The command removes its
-temporary payload copies after verification.
+Retain the GitHub release ID with both reports. The command checks each
+payload as it streams and needs no temporary payload directory.
+The host replay verified all 13 signed assets of this tag with an unusable
+temporary path and matched the retained offline verification report.
 
 ## Rehearse a candidate and its signed fallback together
 

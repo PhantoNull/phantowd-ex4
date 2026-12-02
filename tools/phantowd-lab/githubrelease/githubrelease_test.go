@@ -411,7 +411,7 @@ func TestInspectUpgradePrerequisiteDoesNotBypassAuthenticationOrPayload(t *testi
 	}
 }
 
-func TestInspectNonUpgradeRefusesBeforeTemporaryStaging(t *testing.T) {
+func TestInspectNonUpgradeRefusesBeforeStreamingPayloads(t *testing.T) {
 	fixture := newReleaseFixture(t, []byte("synthetic payload"))
 	fixture.serve(t, true, nil)
 	blocked := filepath.Join(t.TempDir(), "not-a-directory")
@@ -426,16 +426,49 @@ func TestInspectNonUpgradeRefusesBeforeTemporaryStaging(t *testing.T) {
 	result, err := Inspect(context.Background(), options)
 	if err != nil || result.Verification.Valid || result.Verification.ArtifactsChecked || fixture.payloadRequests != 0 ||
 		result.Verification.UpgradePrerequisite == nil || result.Verification.UpgradePrerequisite.StrictlyNewer {
-		t.Fatalf("equal release attempted staging: %+v err=%v", result, err)
+		t.Fatalf("equal release reached payload verification: %+v err=%v", result, err)
 	}
-	// Positive control: the same authenticated release with a lower supplied
-	// current version reaches MkdirTemp and fails on the deliberate file parent.
+	// A newer signed release verifies with a regular file as the scratch
+	// directory sentinel, so the positive path cannot require temporary storage.
 	options.RequireUpgradeFrom = "v0.0.9"
 	result, err = Inspect(context.Background(), options)
-	if err == nil || !strings.Contains(err.Error(), "create temporary release-check directory") || fixture.payloadRequests != 0 ||
+	if err != nil || fixture.payloadRequests != 1 ||
 		result.Verification.UpgradePrerequisite == nil || !result.Verification.UpgradePrerequisite.StrictlyNewer ||
-		result.Verification.Valid || result.Verification.ArtifactsChecked {
-		t.Fatalf("staging sentinel did not distinguish gate from failure: %+v err=%v", result, err)
+		!result.Verification.Valid || !result.Verification.ArtifactsChecked || !result.Verification.ArtifactsValid {
+		t.Fatalf("newer signed payload could not be verified without scratch space: %+v err=%v", result, err)
+	}
+}
+
+func TestInspectChecksChunkedPayloadAgainstSignedSize(t *testing.T) {
+	const payload = "signed payload"
+	for _, test := range []struct {
+		name, response string
+		valid          bool
+	}{
+		{"exact", payload, true},
+		{"truncated", payload[:len(payload)-1], false},
+		{"oversized", payload + " extra bytes", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := newReleaseFixture(t, []byte(payload))
+			fixture.chunkedPayload = []byte(test.response)
+			fixture.serve(t, true, nil)
+			result, err := Inspect(context.Background(), fixture.options())
+			report := result.Verification
+			if fixture.payloadRequests != 1 || !report.SignatureValid || report.Valid != test.valid ||
+				report.ArtifactsChecked != test.valid || report.ArtifactsValid != test.valid {
+				t.Fatalf("unexpected verification of chunked payload: %+v err=%v", result, err)
+			}
+			if test.valid {
+				if err != nil || len(report.Artifacts) != 1 || report.Artifacts[0].Actual != int64(len(payload)) ||
+					!report.Artifacts[0].SHA256Match {
+					t.Fatalf("complete chunked payload did not verify: %+v err=%v", result, err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), "artifact read did not match signed size") ||
+				len(report.Artifacts) != 0 {
+				t.Fatalf("bad stream length returned a partial report: %+v err=%v", result, err)
+			}
+		})
 	}
 }
 
@@ -783,6 +816,7 @@ type releaseFixture struct {
 	signature         []byte
 	publicKey         ed25519.PublicKey
 	payload           []byte
+	chunkedPayload    []byte
 	assets            []releaseAsset
 	releaseTag        string
 	optionsTag        string
@@ -872,6 +906,12 @@ func (f *releaseFixture) serve(t *testing.T, prerelease bool, payloadOverride []
 func (f *releaseFixture) writeAsset(w http.ResponseWriter, request *http.Request, id int, data []byte) {
 	if f.signedRedirects {
 		http.Redirect(w, request, fmt.Sprintf("https://release-assets.githubusercontent.com/fixture/%d?se=fixture-expiry&sig=synthetic", id), http.StatusFound)
+		return
+	}
+	if id == 3 && f.chunkedPayload != nil {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.(http.Flusher).Flush()
+		_, _ = w.Write(f.chunkedPayload)
 		return
 	}
 	writeBytes(w, data)

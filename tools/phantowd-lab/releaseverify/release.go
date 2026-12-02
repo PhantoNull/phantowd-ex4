@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
 
 // Package releaseverify checks a signed PhantoWD release description and its
-// regular-file payloads. It deliberately has no installation or device path.
+// payload bytes. It deliberately has no installation or device path.
 package releaseverify
 
 import (
@@ -155,7 +155,7 @@ type ArtifactResult struct {
 
 // VerifiedManifest is created only after signature, schema, exact target, and
 // channel checks pass. It exposes immutable copies of the signed artifact list
-// so a transport can fetch exactly those files before hashing them locally.
+// so a transport can fetch and hash exactly the authorized payloads.
 type VerifiedManifest struct {
 	manifest Manifest
 	report   Report
@@ -352,8 +352,39 @@ func InspectManifestForSource(manifestReader, signatureReader io.Reader, publicK
 // VerifyArtifacts hashes each signed payload from a directory containing only
 // regular files. Its report describes the bytes read in this invocation.
 func (v *VerifiedManifest) VerifyArtifacts(artifactDirectory string) Report {
+	report, _ := v.verifyArtifacts(func(artifact Artifact) (int64, string, error) {
+		return hashRegularArtifact(artifactDirectory, artifact.Name, artifact.SizeBytes)
+	}, false)
+	return report
+}
+
+// VerifyArtifactStreams opens, hashes and closes one signed payload at a
+// time. A transport or size error aborts the check without returning a
+// partial payload report. Digest mismatches are reported per payload.
+func (v *VerifiedManifest) VerifyArtifactStreams(open func(Artifact) (io.ReadCloser, error)) (Report, error) {
+	return v.verifyArtifacts(func(artifact Artifact) (int64, string, error) {
+		if open == nil {
+			return 0, "", errors.New("payload stream opener is required")
+		}
+		stream, err := open(artifact)
+		if err != nil {
+			return 0, "", err
+		}
+		if stream == nil {
+			return 0, "", errors.New("payload stream was not opened")
+		}
+		size, digest, readErr := hashArtifactBytes(stream, artifact.SizeBytes)
+		closeErr := stream.Close()
+		if readErr != nil {
+			return size, "", readErr
+		}
+		return size, digest, closeErr
+	}, true)
+}
+
+func (v *VerifiedManifest) verifyArtifacts(read func(Artifact) (int64, string, error), abortOnReadError bool) (Report, error) {
 	if v == nil {
-		return Report{Format: "phantowd-release-verification", Findings: []string{"manifest was not verified"}, Limitations: []string{"artifact checks require a verified signed manifest"}}
+		return Report{Format: "phantowd-release-verification", Findings: []string{"manifest was not verified"}, Limitations: []string{"artifact checks require a verified signed manifest"}}, nil
 	}
 	report := v.report
 	report.ArtifactsChecked = true
@@ -366,13 +397,16 @@ func (v *VerifiedManifest) VerifyArtifacts(artifactDirectory string) Report {
 			report.Artifacts = append(report.Artifacts, result)
 			continue
 		}
-		actualSize, actualDigest, fileErr := hashRegularArtifact(artifactDirectory, artifact.Name, artifact.SizeBytes)
+		actualSize, actualDigest, readErr := read(artifact)
+		if readErr != nil && abortOnReadError {
+			return v.report, fmt.Errorf("read release payload %s: %w", artifact.Name, readErr)
+		}
 		result.Actual = actualSize
-		result.SHA256Match = fileErr == nil && actualDigest == artifact.SHA256
-		result.Valid = fileErr == nil && actualSize == artifact.SizeBytes && result.SHA256Match
+		result.SHA256Match = readErr == nil && actualDigest == artifact.SHA256
+		result.Valid = readErr == nil && actualSize == artifact.SizeBytes && result.SHA256Match
 		if !result.Valid {
 			artifactOK = false
-			if fileErr != nil {
+			if readErr != nil {
 				report.Findings = append(report.Findings, "artifact "+artifact.Name+" is unavailable or not a regular file")
 			} else if actualSize != artifact.SizeBytes {
 				report.Findings = append(report.Findings, "artifact "+artifact.Name+" size does not match the signed manifest")
@@ -384,7 +418,7 @@ func (v *VerifiedManifest) VerifyArtifacts(artifactDirectory string) Report {
 	}
 	report.ArtifactsValid = artifactOK && len(v.manifest.Artifacts) > 0
 	report.Valid = report.SignatureValid && report.ArtifactsValid && report.TargetMatched && report.ChannelMatched && len(report.Findings) == 0
-	return report
+	return report, nil
 }
 
 // Inspect verifies the signature, schema, exact requested target, channel, and
@@ -677,7 +711,10 @@ func hashArtifactBytes(reader io.Reader, expectedSize int64) (int64, string, err
 	}
 	state := sha256.New()
 	count, err := io.Copy(state, io.LimitReader(reader, expectedSize+1))
-	if err != nil || count != expectedSize {
+	if err != nil {
+		return count, "", err
+	}
+	if count != expectedSize {
 		return count, "", errors.New("artifact read did not match signed size")
 	}
 	return count, hexHash(state), nil
