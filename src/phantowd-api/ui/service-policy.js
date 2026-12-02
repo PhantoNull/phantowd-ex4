@@ -14,7 +14,7 @@ const nasSummaryFields = [
   ["iscsi_luns", "iSCSI LUN mappings", 64],
 ];
 
-const runtimeStatusState = { controller: null, updateTrial: null };
+const runtimeStatusState = { controller: null, observation: null };
 const runtimeStatusServices = [["smb", "SMB"], ["nfs", "NFSv3"], ["iscsi", "iSCSI"]];
 const runtimeStatusLabels = new Map([
   ["inactive", "Inactive"], ["starting", "Starting"], ["admitted", "Admitted for this boot"],
@@ -35,7 +35,7 @@ const updateTrialLabels = new Map([
 function clearServiceRuntimeStatus() {
   runtimeStatusState.controller?.abort();
   runtimeStatusState.controller = null;
-  runtimeStatusState.updateTrial = null;
+  runtimeStatusState.observation = null;
   byId("runtime-status-load").disabled = false;
   byId("runtime-status-services").replaceChildren();
   byId("runtime-status-services").hidden = true;
@@ -54,32 +54,23 @@ async function loadServiceRuntimeStatus() {
   try {
     const { value } = await fetchDocument("/api/v1/nas-services/runtime-status", { signal: controller.signal });
     if (!current()) return;
-    const services = value?.services;
-    const hasReasons = Object.hasOwn(value ?? {}, "review_reasons");
-    const hasTrial = Object.hasOwn(value ?? {}, "update_trial");
-    const reasons = hasReasons ? value.review_reasons : {};
-    if (value?.schema_version !== 1 || value.scope !== "supervisor-lifecycle" || Object.keys(value).length !== 3 + Number(hasReasons) + Number(hasTrial) ||
-        !services || Array.isArray(services) || Object.keys(services).length !== runtimeStatusServices.length ||
-        runtimeStatusServices.some(([id]) => !runtimeStatusLabels.has(services[id])) ||
-        !reasons || typeof reasons !== "object" || Array.isArray(reasons) ||
-        Object.entries(reasons).some(([id, reason]) => services[id] !== "review_required" || !runtimeReviewLabels.has(reason)) ||
-        (hasTrial && !updateTrialLabels.has(value.update_trial))) {
-      throw new Error("invalid runtime status");
-    }
+    const observation = PhantoWDSupportBundle.runtimeObservation(value, Date.now());
+    if (!observation) throw new Error("invalid runtime status");
+    const { services, review_reasons: reasons = {}, update_trial: trial } = observation.value;
     const rows = runtimeStatusServices.map(([id, label]) => {
       const row = document.createElement("li");
       const reason = runtimeReviewLabels.get(reasons[id]);
       row.textContent = `${label}: ${runtimeStatusLabels.get(services[id])}${reason ? ` (${reason})` : ""}`;
       return row;
     });
-    if (hasTrial) {
+    if (trial !== undefined) {
       const row = document.createElement("li");
-      row.textContent = `Firmware update: ${updateTrialLabels.get(value.update_trial)}`;
+      row.textContent = `Firmware update: ${updateTrialLabels.get(trial)}`;
       rows.push(row);
-      runtimeStatusState.updateTrial = PhantoWDSupportBundle.updateTrialObservation(value.update_trial, Date.now());
     }
     byId("runtime-status-services").replaceChildren(...rows);
     byId("runtime-status-services").hidden = false;
+    runtimeStatusState.observation = observation;
     setText("runtime-status-message", "Supervisor status checked.");
   } catch (failure) {
     if (!current()) return;

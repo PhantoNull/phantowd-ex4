@@ -58,19 +58,41 @@ for (const key of ["effective_uid", "hostname", "token", "serial", "wwn", "uuid"
 assert.ok(new TextEncoder().encode(text).byteLength <= 4096);
 
 const trialTime = received + 3000;
+const runtimeValue = { schema_version: 1, scope: "supervisor-lifecycle",
+  services: { smb: "review_required", nfs: "review_required", iscsi: "stopped" },
+  review_reasons: { smb: "cooling_unverified", nfs: "storage_unverified" } };
+const runtimeTime = new Date(trialTime).toISOString();
 for (const status of ["unavailable", "no_trial", "awaiting_confirmation", "candidate_confirmed", "fallback_confirmed",
   "review_required", "publication_interrupted"]) {
-  const observation = factory.updateTrialObservation(status, trialTime);
-  assert.ok(Object.isFrozen(observation));
+  const observation = factory.runtimeObservation({ ...runtimeValue, update_trial: status }, trialTime);
+  assert.ok(Object.isFrozen(observation) && Object.isFrozen(observation.value.services) && Object.isFrozen(observation.value.review_reasons));
   const trialText = report.serialize(trialTime + 2000, { ...observation, binding: "PRIVATE-SENTINEL", raw: "PRIVATE-SENTINEL" });
-  assert.deepEqual(JSON.parse(trialText).observations.update_trial, { status, received_at: new Date(trialTime).toISOString() });
+  const observations = JSON.parse(trialText).observations;
+  assert.deepEqual(observations.update_trial, { status, received_at: runtimeTime });
+  assert.deepEqual(observations.service_runtime, { services: runtimeValue.services, review_reasons: runtimeValue.review_reasons, received_at: runtimeTime });
   assert.ok(!trialText.includes("PRIVATE-SENTINEL") && new TextEncoder().encode(trialText).byteLength <= 4096);
 }
-for (const invalid of [null, { status: "__proto__", receivedAt: trialTime },
-  { status: { raw: "PRIVATE-SENTINEL" }, receivedAt: trialTime }, { status: "review_required", receivedAt: "PRIVATE-SENTINEL" }]) {
-  assert.equal(JSON.parse(report.serialize(trialTime, invalid)).observations.update_trial, undefined);
+const runtimeInput = structuredClone(runtimeValue);
+const retainedRuntime = factory.runtimeObservation(runtimeInput, trialTime);
+runtimeInput.services.nfs = "inactive";
+runtimeInput.review_reasons.smb = "PRIVATE-SENTINEL";
+const exportedRuntime = JSON.parse(report.serialize(trialTime, retainedRuntime)).observations;
+assert.deepEqual(exportedRuntime.service_runtime, { services: runtimeValue.services, review_reasons: runtimeValue.review_reasons, received_at: runtimeTime });
+assert.equal(exportedRuntime.update_trial, undefined);
+for (const invalid of [null, { ...runtimeValue, update_trial: "__proto__" },
+  { ...runtimeValue, update_trial: { raw: "PRIVATE-SENTINEL" } },
+  { ...runtimeValue, boot_id: "PRIVATE-SENTINEL" },
+  { ...runtimeValue, services: { ...runtimeValue.services, unknown: "inactive" } },
+  { ...runtimeValue, review_reasons: { iscsi: "cooling_unverified" } },
+  { ...runtimeValue, review_reasons: { smb: "PRIVATE-SENTINEL" } }]) {
+  assert.equal(factory.runtimeObservation(invalid, trialTime), null);
+  const observations = JSON.parse(report.serialize(trialTime, { value: invalid, receivedAt: trialTime })).observations;
+  assert.equal(observations.service_runtime, undefined);
+  assert.equal(observations.update_trial, undefined);
 }
-assert.equal(JSON.parse(report.serialize(trialTime)).observations.update_trial, undefined, "the report must not retain an earlier exported status");
+assert.equal(factory.runtimeObservation(runtimeValue, "PRIVATE-SENTINEL"), null);
+assert.equal(JSON.parse(report.serialize(trialTime)).observations.service_runtime, undefined,
+  "the report must not retain an earlier exported supervisor observation");
 
 const projectedTemperature = (input) => JSON.parse(factory.create(input, received).serialize(received))
   .observations.system.soc_temperature;

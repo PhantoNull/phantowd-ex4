@@ -2201,33 +2201,43 @@ async function testSanitizedSupportDownloadFailure() {
   assert.equal(h.elements["support-download"].disabled, true);
 }
 
-async function testSupportFirmwareReviewRetiresWithItsObservation() {
+async function testSupportSupervisorReviewRetiresWithItsObservation() {
   const path = "/api/v1/nas-services/runtime-status";
-  const status = { schema_version: 1, scope: "supervisor-lifecycle", services: { smb: "inactive", nfs: "inactive", iscsi: "inactive" } };
+  const status = { schema_version: 1, scope: "supervisor-lifecycle",
+    services: { smb: "review_required", nfs: "review_required", iscsi: "inactive" },
+    review_reasons: { smb: "cooling_unverified", nfs: "storage_unverified" } };
   let reply = () => jsonResponse({ ...status, update_trial: "publication_interrupted" });
   const h = await createHarness(async (request) => {
     if (request === path) return reply();
     if (request === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
     return snapshotResponse(request);
   });
-  async function exportedUpdateTrial() {
+  async function exportedObservations() {
     const before = h.requests.length;
     const downloads = h.document.downloads.length;
     h.context.exportSupportSnapshot();
-    assert.equal(h.requests.length, before, "export must use the already loaded firmware status");
+    assert.equal(h.requests.length, before, "export must use the already loaded supervisor status");
     assert.equal(h.document.downloads.length, downloads + 1);
-    return JSON.parse(await h.document.blobs.at(-1).text()).observations.update_trial;
+    const text = await h.document.blobs.at(-1).text();
+    assert.ok(!text.includes("PRIVATE-SENTINEL"));
+    return JSON.parse(text).observations;
+  }
+  async function expectNoSupervisorObservation() {
+    const observations = await exportedObservations();
+    assert.equal(observations.service_runtime, undefined);
+    assert.equal(observations.update_trial, undefined);
   }
   await settleUI();
-  assert.equal(await exportedUpdateTrial(), undefined);
+  await expectNoSupervisorObservation();
   await h.context.loadServiceRuntimeStatus();
-  const trial = await exportedUpdateTrial();
+  const { update_trial: trial, service_runtime: services } = await exportedObservations();
   assert.deepEqual(Object.keys(trial), ["status", "received_at"]);
   assert.equal(trial.status, "publication_interrupted");
   assert.ok(Number.isFinite(Date.parse(trial.received_at)));
+  assert.deepEqual(services, { services: status.services, review_reasons: status.review_reasons, received_at: trial.received_at });
   reply = () => jsonResponse({ ...status, update_trial: { status: "publication_interrupted", boot_id: "PRIVATE-SENTINEL" } });
   await h.context.loadServiceRuntimeStatus();
-  assert.equal(await exportedUpdateTrial(), undefined, "a malformed status must retire the previous one");
+  await expectNoSupervisorObservation();
 
   let release;
   reply = () => new Promise(resolve => { release = resolve; });
@@ -2236,19 +2246,22 @@ async function testSupportFirmwareReviewRetiresWithItsObservation() {
   await h.context.refreshSnapshot();
   release(jsonResponse({ ...status, update_trial: "publication_interrupted" }));
   await previous;
-  assert.equal(await exportedUpdateTrial(), undefined, "a late reply cannot reach the refreshed report");
+  await expectNoSupervisorObservation();
   assert.equal(h.elements["runtime-status-services"].hidden, true);
 
-  reply = () => jsonResponse({ ...status, update_trial: "unavailable" });
+  reply = () => jsonResponse({ schema_version: 1, scope: "supervisor-lifecycle", services: status.services });
   await h.context.loadServiceRuntimeStatus();
-  assert.equal((await exportedUpdateTrial()).status, "unavailable");
+  const legacy = await exportedObservations();
+  assert.deepEqual(legacy.service_runtime.services, status.services);
+  assert.equal(legacy.service_runtime.review_reasons, undefined);
+  assert.equal(legacy.update_trial, undefined);
   await h.context.refreshSnapshot();
-  assert.equal(await exportedUpdateTrial(), undefined, "a new snapshot requires a new supervisor check");
+  await expectNoSupervisorObservation();
 }
 
 await testSanitizedSupportExportLifecycle();
 await testSanitizedSupportDownloadFailure();
-await testSupportFirmwareReviewRetiresWithItsObservation();
+await testSupportSupervisorReviewRetiresWithItsObservation();
 
 async function testMissingArrayListIsNotAnEmptyCurrentInventory() {
   let arrays = arraysFixture();
