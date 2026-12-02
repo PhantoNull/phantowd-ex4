@@ -54,7 +54,8 @@ func main() {
 	superviseRC0 := flag.Bool("supervise-rc0", false, "launch RC0 management from inherited state and policy confirmation")
 	superviseRC0Boot := flag.Bool("supervise-rc0-boot", false, "launch RC0 management from the trusted boot handoff")
 	rc0BootService := flag.String("rc0-boot-service", "", "manage RC0 boot and report service or state media status")
-	reviewUpdateTrial := flag.Bool("review-update-trial", false, "report read-only update trial evidence from inherited directory 3")
+	reviewUpdateTrial := flag.Bool("review-update-trial", false, "report read-only update trial evidence")
+	reviewTrialFromBoot := flag.Bool("from-rc0-boot", false, "review the trial on the published RC0 management volume")
 	compareCurrentBoot := flag.Bool("compare-current-boot", false, "compare update trial evidence with this running Linux boot")
 	expectedTrialCandidate := flag.String("expected-trial-candidate", "", "independently verified candidate SHA-256 for update trial review")
 	expectedTrialFallback := flag.String("expected-trial-fallback", "", "independently verified fallback SHA-256 for update trial review")
@@ -114,6 +115,9 @@ func main() {
 	if *compareCurrentBoot && !*reviewUpdateTrial {
 		log.Fatal("boot comparison requires update trial review mode")
 	}
+	if *reviewTrialFromBoot && !*reviewUpdateTrial {
+		log.Fatal("RC0 boot source requires update trial review mode")
+	}
 	if !*reviewUpdateTrial && (*expectedTrialCandidate != "" || *expectedTrialFallback != "") {
 		log.Fatal("expected trial images require update trial review mode")
 	}
@@ -149,7 +153,7 @@ func main() {
 	}
 	if *reviewUpdateTrial {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		err := writeInheritedUpdateTrialReview(ctx, os.Stdout, *compareCurrentBoot, *expectedTrialCandidate, *expectedTrialFallback)
+		err := writeUpdateTrialReview(ctx, os.Stdout, *reviewTrialFromBoot, *compareCurrentBoot, *expectedTrialCandidate, *expectedTrialFallback)
 		stop()
 		if err != nil {
 			log.Fatal("update trial evidence unavailable")

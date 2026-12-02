@@ -121,6 +121,22 @@ recorded fallback and retains the candidate's review reason. The command
 cannot confirm a trial or change its journal. For an offline copy on another
 machine, use the default review without the comparison.
 
+On RC0, a root operator can review the published management volume from the
+console with `/etc/init.d/S51phantowd-management update-trial`. The command
+holds the boot lifecycle lock, checks the published mount and inode, and opens
+the fixed `update-trial` directory. This mode always compares the running
+kernel boot. An unavailable grant or journal returns an error. The supervisor
+may be stopped during this review.
+
+To supply the independently verified pair for this mode, run the underlying
+command from the root console.
+
+```bash
+phantowd-api --review-update-trial --from-rc0-boot \
+  --expected-trial-candidate "$CANDIDATE_SHA256" \
+  --expected-trial-fallback "$FALLBACK_SHA256"
+```
+
 To check the retained record against the exact image identifiers from a
 separately verified update plan, supply both SHA-256 values used to create
 the trial.

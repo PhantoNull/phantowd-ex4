@@ -14,8 +14,12 @@ import (
 
 const rc0UpdateTrialStatusRole = "update-trial"
 
+func openRC0UpdateTrialDirectory(state *os.File) (*os.File, error) {
+	return openRC0Role(state, rc0UpdateTrialStatusRole, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOATIME)
+}
+
 func observeRC0UpdateTrialStatus(ctx context.Context, state *os.File) updatetrial.RuntimeStatus {
-	role, err := openRC0Role(state, rc0UpdateTrialStatusRole, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOATIME)
+	role, err := openRC0UpdateTrialDirectory(state)
 	if errors.Is(err, unix.ENOENT) {
 		return updatetrial.StatusUnavailable
 	}

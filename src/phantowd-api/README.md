@@ -1091,6 +1091,12 @@ and refuses non-Versatile PB machines. See the
   and `unavailable`. A missing, incomplete or mismatched grant reports
   `unavailable`. The observation reads allocation counts from the admitted
   mount and leaves its contents intact. Query `status` for the startup state.
+  Run `/etc/init.d/S51phantowd-management update-trial` to review the update
+  journal on that volume from the root console, including while management
+  is stopped. The report compares the recorded boot with the running kernel
+  and preserves interrupted publication evidence. Use the
+  [update trial review command](internal/updatetrial/README.md#inspect-evidence-before-recovery)
+  to compare independently verified candidate and fallback digests.
   The physical EX4 launcher that admits and mounts the medium needs separate
   qualification.
 - A trusted root launcher can publish those roles using
