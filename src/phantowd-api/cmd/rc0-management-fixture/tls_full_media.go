@@ -116,7 +116,8 @@ func proveOfflineStateMedia(ctx context.Context, slot string) error {
 	if err := unix.Mount(root, slot, "", unix.MS_BIND, ""); err != nil {
 		return err
 	}
-	mismatched := expectInitStateMedia(ctx, "unavailable")
+	mismatched := errors.Join(expectInitStateMedia(ctx, "unavailable"),
+		refuseConsoleUpdateTrial(exec.CommandContext(ctx, initHook, "update-trial")))
 	if err := errors.Join(mismatched, unix.Unmount(slot, 0)); err != nil {
 		return err
 	}

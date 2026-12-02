@@ -118,14 +118,17 @@ func proveConsoleUpdateTrial(ctx context.Context) error {
 	if err := os.WriteFile(intent, nil, 0600); err != nil {
 		return err
 	}
-	interrupted := updatetrial.ReviewReport{
-		SchemaVersion: 1, State: "publication-intent", ReviewRequired: true, RunningBoot: "unavailable",
-	}
-	if err := checkConsoleUpdateTrial(ordinary(), interrupted); err != nil {
+	if err := checkRetainedConsoleTrialIntent(ctx); err != nil {
 		return err
 	}
 	if err := unix.Stat(current, &after); err != nil || after != before {
 		return errors.New("console trial review changed the retained record")
 	}
 	return nil
+}
+
+func checkRetainedConsoleTrialIntent(ctx context.Context) error {
+	return checkConsoleUpdateTrial(exec.CommandContext(ctx, initHook, "update-trial"), updatetrial.ReviewReport{
+		SchemaVersion: 1, State: "publication-intent", ReviewRequired: true, RunningBoot: "unavailable",
+	})
 }

@@ -1100,21 +1100,22 @@ and refuses non-Versatile PB machines. See the
   supervisor's startup acknowledgement. Use the authenticated dashboard
   for current service and storage health.
   Start checks the policy digest before spawning the supervisor. The
-  supervisor checks it again before using the grant. If a readable boot
-  policy differs from the confirmed bytes, the console can still inspect
-  the independently admitted state volume and update journal.
+  supervisor checks it again before using the grant.
   Run `/etc/init.d/S51phantowd-management state-media` from the root console
   to check the published management volume even when HTTPS is unavailable.
   The command matches the mount ID and directory inode recorded in the
   current boot grant and prints one `state_media=` label. The labels are
   `space_available`, `no_available_blocks`, `no_free_inodes`, `read_only`
-  and `unavailable`. A missing, incomplete or mismatched grant reports
-  `unavailable`. The observation reads allocation counts from the admitted
-  mount and leaves its contents intact. Query `status` for the startup state.
+  and `unavailable`. The observation requires the protected boot record, a
+  matching ext state mount and no unfinished boot staging. It reads allocation
+  counts from that mount and leaves its contents intact. Query `status` for
+  the startup state.
   Run `/etc/init.d/S51phantowd-management update-trial` to review the update
   journal on that volume from the root console, including while management
   is stopped. The report compares the recorded boot with the running kernel
-  and preserves interrupted publication evidence. Use the
+  and preserves interrupted publication evidence. Both console observations
+  can use the confirmed state mount when the boot policy or storage approval
+  file is unavailable. Use the
   [update trial review command](internal/updatetrial/README.md#inspect-evidence-before-recovery)
   to compare independently verified candidate and fallback digests.
   The physical EX4 launcher that admits and mounts the medium needs separate

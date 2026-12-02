@@ -38,6 +38,7 @@ const (
 var errRC0BootStaging = errors.New("RC0 boot staging is unconfirmed")
 
 type rc0BootGrants struct {
+	directory                    *os.File
 	state, plan, policy, storage *os.File
 	record                       rc0BootPlan
 	timeout                      time.Duration
@@ -45,7 +46,7 @@ type rc0BootGrants struct {
 
 func (grants *rc0BootGrants) close() error {
 	var err error
-	for _, file := range []*os.File{grants.state, grants.plan, grants.policy, grants.storage} {
+	for _, file := range []*os.File{grants.directory, grants.state, grants.plan, grants.policy, grants.storage} {
 		if file != nil {
 			err = errors.Join(err, file.Close())
 		}
@@ -140,7 +141,7 @@ func rc0BootServiceStatus(ctx context.Context) (state, reason string) {
 }
 
 func rc0BootStateMedia(ctx context.Context) naspolicyrpc.StateMedia {
-	grants, err := openRC0BootGrants()
+	grants, err := openRC0BootStateGrant()
 	if err != nil || grants == nil {
 		return naspolicyrpc.StateMediaUnavailable
 	}
@@ -185,6 +186,42 @@ func lockRC0BootLifecycle() (*os.File, error) {
 }
 
 func openRC0BootGrants() (_ *rc0BootGrants, result error) {
+	grants, err := openRC0BootStateGrant()
+	if err != nil || grants == nil {
+		return nil, err
+	}
+	defer func() {
+		if result != nil {
+			result = errors.Join(result, grants.close())
+		}
+	}()
+	grants.policy, err = openRC0PrivateFile(grants.directory, "policy.json", naspolicy.MaxInputBytes)
+	if err != nil {
+		return nil, err
+	}
+	hasStorage := grants.record.StorageSHA256 != ""
+	if !fixedRC0BootInventory(grants.directory, hasStorage) {
+		return nil, errRC0Review
+	}
+	grants.timeout = rc0BootStartTimeout
+	if hasStorage {
+		grants.storage, err = openRC0PrivateFile(grants.directory, rc0StorageRole, rc0StorageApprovalLimit)
+		if err != nil {
+			return nil, err
+		}
+		data, _, err := readPrivateStartupFile(grants.storage, 0, rc0StorageApprovalLimit)
+		approval, decodeErr := decodeRC0StorageApproval(data, grants.record.StorageSHA256)
+		if err := errors.Join(err, decodeErr); err != nil {
+			return nil, err
+		}
+		grants.timeout = rc0BootReadinessTimeout(approval)
+	}
+	return grants, nil
+}
+
+// Console state readers need the same protected mount and boot record as
+// startup, even when the policy or protocol approval cannot be opened.
+func openRC0BootStateGrant() (_ *rc0BootGrants, result error) {
 	run, err := os.Open("/run")
 	if err != nil {
 		return nil, err
@@ -200,8 +237,7 @@ func openRC0BootGrants() (_ *rc0BootGrants, result error) {
 	if err != nil {
 		return nil, err
 	}
-	defer grantDir.Close()
-	grants := &rc0BootGrants{timeout: rc0BootStartTimeout}
+	grants := &rc0BootGrants{directory: grantDir}
 	defer func() {
 		if result != nil {
 			result = errors.Join(result, grants.close())
@@ -215,29 +251,13 @@ func openRC0BootGrants() (_ *rc0BootGrants, result error) {
 	if err != nil {
 		return nil, err
 	}
-	grants.policy, err = openRC0PrivateFile(grantDir, "policy.json", naspolicy.MaxInputBytes)
-	if err != nil {
-		return nil, err
-	}
 	data, _, err := readPrivateStartupFile(grants.plan, 0, rc0BootMaxBytes)
 	if err != nil {
 		return nil, err
 	}
 	grants.record, err = decodeRC0BootPlan(data)
-	if err != nil || !grants.record.matchesState(grants.state) || !fixedRC0BootInventory(grantDir, grants.record.StorageSHA256 != "") {
+	if err != nil || !grants.record.matchesState(grants.state) {
 		return nil, errRC0Review
-	}
-	if grants.record.StorageSHA256 != "" {
-		grants.storage, err = openRC0PrivateFile(grantDir, rc0StorageRole, rc0StorageApprovalLimit)
-		if err != nil {
-			return nil, err
-		}
-		data, _, err := readPrivateStartupFile(grants.storage, 0, rc0StorageApprovalLimit)
-		approval, decodeErr := decodeRC0StorageApproval(data, grants.record.StorageSHA256)
-		if err := errors.Join(err, decodeErr); err != nil {
-			return nil, err
-		}
-		grants.timeout = rc0BootReadinessTimeout(approval)
 	}
 	return grants, nil
 }

@@ -39,7 +39,7 @@ func writeRC0BootTrialReview(ctx context.Context, output io.Writer, options upda
 		return err
 	}
 	defer lock.Close()
-	grants, err := openRC0BootGrants()
+	grants, err := openRC0BootStateGrant()
 	if err != nil || grants == nil {
 		return errors.Join(errRC0Review, err)
 	}

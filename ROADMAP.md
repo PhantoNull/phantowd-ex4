@@ -857,8 +857,9 @@ and recovery do not. **Depends on:** M0 for tests; M7 for physical placement.
   did not acknowledge readiness. The diagnostic uses fixed labels.
   Status and startup verify the published policy bytes against the digest
   in the published boot record. A readable policy with a different digest
-  requires review before launch. The console keeps access to state-media and
-  update-journal diagnostics on the independently admitted volume.
+  requires review before launch. The console can inspect state media and the
+  update journal when the policy or protocol approval is unavailable. These
+  observations require the protected boot record and matching mount identity.
   The ARMv5 fixture checks all four states through the init hook, including
   interrupted staging, an unsolicited supervisor exit and unprivileged refusal.
   The root console can also query `state-media` through the same init hook

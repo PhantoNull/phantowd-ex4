@@ -823,6 +823,11 @@ func serveFromInit(ctx context.Context, credentials []byte) (result error) {
 		if err := proveBootPolicyDrift(ctx, credentials, false); err != nil {
 			return err
 		}
+		for _, role := range []string{"policy.json", "storage.json"} {
+			if err := proveStateInspectionWithoutBootRole(ctx, role); err != nil {
+				return err
+			}
+		}
 	}
 	if err := rejectOccupiedInitListener(ctx); err != nil {
 		return err
@@ -950,6 +955,38 @@ func proveBootPolicyDrift(ctx context.Context, credentials []byte, running bool)
 	} else {
 		fmt.Println("PHANTOWD_RC0_BOOT_POLICY_DRIFT phase=stopped status=review start=refused state_media=available update_trial=observed evidence=retained")
 	}
+	return nil
+}
+
+func proveStateInspectionWithoutBootRole(ctx context.Context, role string) (result error) {
+	path := bootDir + "/" + role
+	retained := "/run/.rc0-fixture-retained-" + role
+	original, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if err := os.Rename(path, retained); err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, os.Rename(retained, path)) }()
+	if err := errors.Join(expectInitStatus(ctx, "review-required", "boot-grant-unconfirmed"),
+		expectInitStateMedia(ctx, "space_available"), checkRetainedConsoleTrialIntent(ctx)); err != nil {
+		return err
+	}
+	var exit *exec.ExitError
+	if err := exec.CommandContext(ctx, initHook, "start").Run(); !errors.As(err, &exit) || ctx.Err() != nil {
+		return errors.New("init started without a required boot role")
+	}
+	if err := runtimeAbsent(); err != nil {
+		return err
+	}
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		return errors.New("init replaced an unavailable boot role")
+	}
+	if observed, err := os.ReadFile(retained); err != nil || !bytes.Equal(observed, original) {
+		return errors.New("init changed the retained boot role")
+	}
+	fmt.Printf("PHANTOWD_RC0_STATE_INSPECTION missing=%s start=refused state_media=available update_trial=observed evidence=retained\n", role)
 	return nil
 }
 
