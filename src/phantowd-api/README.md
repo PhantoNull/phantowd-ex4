@@ -1132,9 +1132,11 @@ and refuses non-Versatile PB machines. See the
   authenticating the management child. The default profile leaves NFS dormant.
   Keep the source mounts in place while NFS owns them. After ensuring all
   clients have flushed their writes and unmounted, root can run
-  `/usr/bin/phantowd-api --rc0-boot-service=stop-nfs-drained`. That request
-  applies to the running supervisor and waits for verified service teardown.
-  Plain init stop refuses while the NFS lifetime needs this confirmation.
+  `/etc/init.d/S51phantowd-management stop-nfs-drained`. The running supervisor
+  checks the other active services before teardown. A pending drain keeps
+  HTTPS and the admitted storage available. After the remaining clients
+  disconnect, retry the same action and wait for confirmation before
+  withdrawing the boot grant. Plain init stop asks for the NFS confirmation.
   An interrupted active lifetime retains the boot grant for review.
 - With RC0 stopped, a trusted root installer can run
   --provision-rc0-samba-state with the admitted state directory on FD 3.

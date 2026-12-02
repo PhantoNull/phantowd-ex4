@@ -2888,6 +2888,12 @@ board network observations limited.
 - **M6.5 — System jobs.** Time schedules, notifications and shutdown/reboot are
   typed, authorized and coordinated with services, active storage operations and
   cooling. Bound retention and notification repetition.
+  The root console exposes the existing NFS-confirmed stop through the normal
+  init hook. The mixed-service ARMv5 fixture unmounts NFS, disconnects SMB and
+  keeps the original iSCSI session active. It requires the console to report a
+  pending drain while authenticated HTTPS and the storage still work. After
+  iSCSI logout, the same console action must release all three services and
+  their storage before the boot grant can be withdrawn.
 
 **Acceptance:** host network-policy tests, isolated QEMU namespaces/clients where
 appropriate, then both EX4 ports under sustained traffic, reconnect, reboot and

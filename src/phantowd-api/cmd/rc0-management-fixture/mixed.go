@@ -7,6 +7,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -14,11 +15,13 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"strings"
 	"time"
 
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/processowner"
 	"golang.org/x/sys/unix"
 )
 
@@ -170,13 +173,7 @@ func mixedServer(ctx context.Context, credentials, secret []byte) error {
 	if err != nil {
 		return fmt.Errorf("mixed transfer and management: %w", err)
 	}
-	if _, err := io.WriteString(peer, "release\n"); err != nil {
-		return err
-	}
-	if err := readNFSTestMessage(peer, "closed\n"); err != nil {
-		return err
-	}
-	if err := nfsCommand(ctx, api, "--rc0-boot-service=stop-nfs-drained"); err != nil {
+	if err := drainMixedServices(ctx, peer, credentials); err != nil {
 		return err
 	}
 	if err := errors.Join(verifyNFSRelease(ctx), checkISCSIRelease(ctx), checkBootStorage(false),
@@ -198,6 +195,51 @@ func mixedServer(ctx context.Context, credentials, secret []byte) error {
 		before.Memory.TotalBytes, *before.Memory.AvailableBytes, roundMemory[0], roundMemory[1], cpuActive, cpuTotal)
 	fmt.Printf("PHANTOWD_RC0_MIXED_ROUNDS count=%d management_each_round=true original_backings=verified\n", len(mixedLUNWrites))
 	fmt.Println("PHANTOWD_RC0_MIXED_SERVER boot=normal https=authenticated admitted=smb,nfs,iscsi writes=verified stop_without_drain=refused release=verified")
+	return nil
+}
+
+func drainMixedServices(ctx context.Context, peer net.Conn, credentials []byte) error {
+	if _, err := io.WriteString(peer, "release-files\n"); err != nil {
+		return err
+	}
+	if err := readNFSTestMessage(peer, "files-closed\n"); err != nil {
+		return err
+	}
+	// The NFS peer has flushed and unmounted. This stop reaches the real
+	// service drain with the original iSCSI session still connected.
+	const action = "stop-nfs-drained"
+	output, err := exec.CommandContext(ctx, initHook, action).CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || ctx.Err() != nil ||
+		!bytes.Contains(output, []byte("RC0 file service drain is pending")) {
+		return fmt.Errorf("mixed stop did not report a pending drain: %q (%v)", output, err)
+	}
+	inode, idle, err := processowner.ObserveISCSITransport(ctx, netip.MustParseAddr(rc0NFSServer))
+	if err != nil || inode == 0 || idle {
+		return errors.Join(errors.New("mixed stop did not retain the active iSCSI transport"), err)
+	}
+	_, err = observeHTTPSWithProbe(ctx, credentials, func(client *http.Client) error {
+		want := map[string]string{"smb": "admitted", "nfs": "admitted", "iscsi": "admitted"}
+		status, cancel := context.WithTimeout(ctx, fixtureRuntimeStatusTimeout)
+		defer cancel()
+		return awaitFixtureRuntimeStatus(status, client, want, nil)
+	})
+	if err != nil {
+		return fmt.Errorf("mixed service status during pending iSCSI drain: %w", err)
+	}
+	if err := errors.Join(checkBootStorage(true), checkPersistentServiceLocks(true), checkBootRoleLock(chapRole, true)); err != nil {
+		return err
+	}
+	if _, err := io.WriteString(peer, "release-iscsi\n"); err != nil {
+		return err
+	}
+	if err := readNFSTestMessage(peer, "closed\n"); err != nil {
+		return err
+	}
+	if err := runInitHook(ctx, action); err != nil {
+		return fmt.Errorf("mixed drain after iSCSI logout: %w", err)
+	}
+	fmt.Println("PHANTOWD_RC0_MIXED_DRAIN nfs=unmounted smb=disconnected iscsi=busy stop=pending https=preserved logout=verified retry=stopped")
 	return nil
 }
 
@@ -265,7 +307,7 @@ func mixedClient(ctx context.Context) error {
 			return err
 		}
 	}
-	if err := readNFSTestMessage(peer, "release\n"); err != nil {
+	if err := readNFSTestMessage(peer, "release-files\n"); err != nil {
 		return err
 	}
 	if err := unix.Unmount(rc0NFSClientDir, 0); err != nil {
@@ -275,6 +317,12 @@ func mixedClient(ctx context.Context) error {
 		return err
 	}
 	if err := errors.Join(smbInput.Close(), smb.Wait()); err != nil {
+		return err
+	}
+	if _, err := io.WriteString(peer, "files-closed\n"); err != nil {
+		return err
+	}
+	if err := readNFSTestMessage(peer, "release-iscsi\n"); err != nil {
 		return err
 	}
 	if _, err := io.WriteString(iscsiInput, "L\n"); err != nil || !reader.Scan() ||
