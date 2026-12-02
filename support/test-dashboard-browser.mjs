@@ -264,6 +264,51 @@ try {
   await until("firmware review status did not render", () => evaluate(`Array.from(document.querySelectorAll("#runtime-status-services li")).some(
     row => row.textContent === "Firmware update: Review required (interrupted record publication)")`));
   await evaluate("window.fetch = window.fixtureOriginalFetch; delete window.fixtureOriginalFetch;");
+
+  // The host fixture supplies the trial responses while using the real HTTPS session.
+  await evaluate(`(() => {
+    window.fixtureOriginalFetch = window.fetch;
+    window.trialReads = 0;
+    const offer = { slot: "lan-1", previous: "192.0.2.10/24", candidate: "192.0.2.11/24",
+      candidate_sha256: "a".repeat(64), window_seconds: 60, phase: "candidate-observed" };
+    window.fetch = (input, ...options) => {
+      if (input === "/api/v1/network/trial") {
+        window.trialReads++;
+        return Promise.resolve(Response.json(offer));
+      }
+      if (input === "/api/v1/network/trial/confirmation") {
+        return new Promise(resolve => {
+          window.releaseTrialConfirmation = () => resolve(Response.json({
+            error: "network_trial_reconciliation_required",
+          }, { status: 503 }));
+        });
+      }
+      return window.fixtureOriginalFetch(input, ...options);
+    };
+    document.querySelector("#network-trial-panel summary").focus();
+  })()`);
+  await pressEnter();
+  await pressTab();
+  assert.equal(await evaluate("document.activeElement.id"), "network-trial-load");
+  await pressEnter();
+  await until("the candidate trial was not displayed", () => evaluate('!document.querySelector("#network-trial-confirm").hidden'));
+  assert.equal(await evaluate("document.activeElement.id"), "network-trial-load");
+  await pressTab();
+  assert.equal(await evaluate("document.activeElement.id"), "network-trial-confirm");
+  await pressEnter();
+  await until("the browser did not submit the reviewed trial", () => evaluate('typeof window.releaseTrialConfirmation === "function"'));
+  assert.equal(await evaluate("document.activeElement.id"), "network-trial-load");
+  assert.equal(await evaluate('document.activeElement.getAttribute("aria-disabled")'), "true");
+  await pressEnter();
+  assert.equal(await evaluate("window.trialReads"), 1, "a pending confirmation allowed another trial request");
+  await evaluate("window.releaseTrialConfirmation();");
+  await until("the trial reconciliation instructions were not displayed", () => evaluate(`
+    document.querySelector("#network-trial-message").textContent.includes("Reconnect using the original address") &&
+    document.querySelector("#network-trial-addresses").textContent.includes("192.0.2.10/24")`));
+  assert.equal(await evaluate("document.activeElement.id"), "network-trial-load");
+  assert.equal(await evaluate('document.activeElement.getAttribute("aria-disabled")'), null);
+  await evaluate("window.fetch = window.fixtureOriginalFetch; delete window.fixtureOriginalFetch;");
+
   const priorReport = await evaluate("JSON.parse(supportSnapshot.serialize(Date.now()))");
   const apiRequests = `performance.getEntriesByType("resource").filter(entry =>
     new URL(entry.name).pathname.startsWith("/api/v1/")).length`;
@@ -433,7 +478,7 @@ try {
   await evaluate('document.querySelector("#auth-retry").click();');
   await signIn(recoveredPassword);
   assert.equal(await evaluate("window.passwordPosts"), 1, "the uncertain change was automatically retried");
-  console.log("dashboard Chromium HTTPS sign-in, keyboard focus continuity, support download, 390/768/1280px layout, offline recovery and cross-tab session retirement passed");
+  console.log("dashboard Chromium HTTPS sign-in, keyboard focus continuity, IPv4 trial reconciliation, support download, 390/768/1280px layout, offline recovery and cross-tab session retirement passed");
 } finally {
   for (const socket of sockets) socket.close();
   for (const { child } of children.reverse()) {

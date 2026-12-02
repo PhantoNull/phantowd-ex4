@@ -711,7 +711,7 @@ function clearNetworkTrial() {
   networkTrialController?.abort();
   networkTrialController = null;
   showNetworkTrial(null);
-  byId("network-trial-load").disabled = false;
+  setButtonBusy(byId("network-trial-load"), false);
 }
 
 async function manageNetworkTrial(action) {
@@ -724,8 +724,13 @@ async function manageNetworkTrial(action) {
   networkTrialController = controller;
   const current = () => networkTrialController === controller;
   const timeout = setTimeout(() => controller.abort(), action === "start" ? 20000 : 10000);
+  const loadButton = byId("network-trial-load");
+  const focused = document.activeElement;
+  if (focused === byId("network-trial-start") || focused === byId("network-trial-confirm")) {
+    loadButton.focus({ preventScroll: true });
+  }
   showNetworkTrial(null, "Checking the network trial…");
-  byId("network-trial-load").disabled = true;
+  setButtonBusy(loadButton, true);
   const request = async (path, options = {}) => {
     const response = await fetch(path, { headers: { Accept: "application/json" },
       credentials: "same-origin", cache: "no-store", signal: controller.signal, ...options });
@@ -782,7 +787,7 @@ async function manageNetworkTrial(action) {
     clearTimeout(timeout);
     if (current()) {
       networkTrialController = null;
-      byId("network-trial-load").disabled = false;
+      setButtonBusy(loadButton, false);
     }
   }
 }
