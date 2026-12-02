@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 
@@ -69,7 +70,34 @@ func proveTLSFullMedia(ctx context.Context, credentials []byte, previous string,
 	return nil
 }
 
-func refuseTLSReplaceOnFullMedia(ctx context.Context, previous string, replacement []byte) (result error) {
+func proveStateMediaHTTPS(ctx context.Context, credentials []byte) error {
+	_, err := observeHTTPSWithProbe(ctx, credentials, func(client *http.Client) error {
+		check := func(want string) error {
+			status, err := readFixtureRuntimeStatus(ctx, client)
+			if err != nil {
+				return err
+			}
+			if status.StateMedia != want {
+				return fmt.Errorf("management media status is %q, want %q", status.StateMedia, want)
+			}
+			return nil
+		}
+		if err := check("space_available"); err != nil {
+			return err
+		}
+		if err := withFullTLSFixtureSpace(func() error { return check("no_available_blocks") }); err != nil {
+			return err
+		}
+		return check("space_available")
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Println("PHANTOWD_RC0_STATE_MEDIA before=space_available full=no_available_blocks restored=space_available https=authenticated")
+	return nil
+}
+
+func withFullTLSFixtureSpace(run func() error) (result error) {
 	filler, err := os.OpenFile(initialStateParent+"/.rc0-fixture-full", os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err
@@ -78,6 +106,14 @@ func refuseTLSReplaceOnFullMedia(ctx context.Context, previous string, replaceme
 	if err := exhaustTLSFixtureSpace(filler); err != nil {
 		return err
 	}
+	return run()
+}
+
+func refuseTLSReplaceOnFullMedia(ctx context.Context, previous string, replacement []byte) error {
+	return withFullTLSFixtureSpace(func() error { return attemptTLSReplaceOnFullMedia(ctx, previous, replacement) })
+}
+
+func attemptTLSReplaceOnFullMedia(ctx context.Context, previous string, replacement []byte) (result error) {
 	state, err := os.Open(root)
 	if err != nil {
 		return err

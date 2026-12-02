@@ -18,6 +18,7 @@ const PhantoWDSupportBundle = (() => {
   const serviceReviewReasons = ["storage_unverified", "cooling_unverified"];
   const updateTrialStates = ["unavailable", "no_trial", "awaiting_confirmation", "candidate_confirmed",
     "fallback_confirmed", "review_required", "publication_interrupted"];
+  const stateMediaStates = ["unavailable", "space_available", "no_available_blocks", "no_free_inodes", "read_only"];
   const histogram = (keys) => Object.fromEntries(keys.map((key) => [key, 0]));
 
   function socTemperature(millicelsius, status) {
@@ -114,19 +115,22 @@ const PhantoWDSupportBundle = (() => {
     if (!record(value) || !clock(receivedAt) || value.schema_version !== 1 || value.scope !== "supervisor-lifecycle") return null;
     const hasReasons = Object.hasOwn(value, "review_reasons");
     const hasTrial = Object.hasOwn(value, "update_trial");
+    const hasMedia = Object.hasOwn(value, "state_media");
     const services = value.services;
     const reasons = hasReasons ? value.review_reasons : {};
-    if (Object.keys(value).length !== 3 + Number(hasReasons) + Number(hasTrial) ||
+    if (Object.keys(value).length !== 3 + Number(hasReasons) + Number(hasTrial) + Number(hasMedia) ||
         !record(services) || Object.keys(services).length !== serviceNames.length ||
         serviceNames.some((name) => !Object.hasOwn(services, name) || !serviceStates.includes(services[name])) ||
         !record(reasons) || Object.entries(reasons).some(([name, reason]) =>
           !serviceNames.includes(name) || services[name] !== "review_required" || !serviceReviewReasons.includes(reason)) ||
-        (hasTrial && !updateTrialStates.includes(value.update_trial))) return null;
+        (hasTrial && !updateTrialStates.includes(value.update_trial)) ||
+        (hasMedia && !stateMediaStates.includes(value.state_media))) return null;
     return Object.freeze({ receivedAt, value: Object.freeze({
       schema_version: 1, scope: "supervisor-lifecycle",
       services: Object.freeze(Object.fromEntries(serviceNames.map((name) => [name, services[name]]))),
       ...(hasReasons ? { review_reasons: Object.freeze({ ...reasons }) } : {}),
       ...(hasTrial ? { update_trial: value.update_trial } : {}),
+      ...(hasMedia ? { state_media: value.state_media } : {}),
     }) });
   }
 
@@ -140,10 +144,11 @@ const PhantoWDSupportBundle = (() => {
       const reportObservations = { ...observations };
       const runtime = record(supervisor) ? runtimeObservation(supervisor.value, supervisor.receivedAt) : null;
       if (runtime) {
-        const { services, review_reasons, update_trial } = runtime.value;
+        const { services, review_reasons, update_trial, state_media } = runtime.value;
         const received_at = new Date(runtime.receivedAt).toISOString();
         reportObservations.service_runtime = { services, ...(review_reasons ? { review_reasons } : {}), received_at };
         if (update_trial !== undefined) reportObservations.update_trial = { status: update_trial, received_at };
+        if (state_media !== undefined) reportObservations.state_media = { status: state_media, received_at };
       }
       const text = JSON.stringify({
         format: "phantowd-sanitized-support", schema_version: 1,

@@ -31,6 +31,13 @@ const updateTrialLabels = new Map([
   ["fallback_confirmed", "Current boot matches the fallback confirmation"],
   ["review_required", "Review required"], ["publication_interrupted", "Review required (interrupted record publication)"],
 ]);
+const stateMediaLabels = new Map([
+  ["unavailable", "Status unavailable"],
+  ["space_available", "Space available"],
+  ["no_available_blocks", "No space outside the filesystem reserve"],
+  ["no_free_inodes", "No free file entries"],
+  ["read_only", "Read-only filesystem"],
+]);
 
 function clearServiceRuntimeStatus() {
   runtimeStatusState.controller?.abort();
@@ -57,7 +64,7 @@ async function loadServiceRuntimeStatus() {
     if (!current()) return;
     const observation = PhantoWDSupportBundle.runtimeObservation(value, Date.now());
     if (!observation) throw new Error("invalid runtime status");
-    const { services, review_reasons: reasons = {}, update_trial: trial } = observation.value;
+    const { services, review_reasons: reasons = {}, update_trial: trial, state_media: media } = observation.value;
     const rows = runtimeStatusServices.map(([id, label]) => {
       const row = document.createElement("li");
       const reason = runtimeReviewLabels.get(reasons[id]);
@@ -67,6 +74,11 @@ async function loadServiceRuntimeStatus() {
     if (trial !== undefined) {
       const row = document.createElement("li");
       row.textContent = `Firmware update: ${updateTrialLabels.get(trial)}`;
+      rows.push(row);
+    }
+    if (media !== undefined) {
+      const row = document.createElement("li");
+      row.textContent = `Management state: ${stateMediaLabels.get(media)}`;
       rows.push(row);
     }
     byId("runtime-status-services").replaceChildren(...rows);

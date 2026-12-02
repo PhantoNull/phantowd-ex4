@@ -32,10 +32,11 @@ func TestNASRuntimeStatusAuthAndRedaction(t *testing.T) {
 	calls := 0
 	observation := servicestatus.Snapshot{SMB: servicestatus.ReviewRequired, NFS: servicestatus.Admitted, ISCSI: servicestatus.Inactive}
 	trial := updatetrial.StatusPublicationInterrupted
+	var media naspolicyrpc.StateMedia
 	var readErr error
 	state := runtimeStatusTestAuthority{read: func() (naspolicyrpc.RuntimeObservation, error) {
 		calls++
-		return naspolicyrpc.RuntimeObservation{Services: observation, UpdateTrial: trial}, readErr
+		return naspolicyrpc.RuntimeObservation{Services: observation, UpdateTrial: trial, StateMedia: media}, readErr
 	}}
 	h := newHandlerWithNASPolicy(nil, nil, nil, nil, auth, nil, nil, nil, newNASStateHandler(auth, state))
 	for _, tc := range []struct {
@@ -73,10 +74,12 @@ func TestNASRuntimeStatusAuthAndRedaction(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	trial = updatetrial.StatusUnavailable
+	media = naspolicyrpc.StateMediaNoAvailableBlocks
 	observation.Reasons.SMB = servicestatus.StorageUnverified
 	w = read()
 	want["review_reasons"] = map[string]any{"smb": "storage_unverified"}
 	want["update_trial"] = "unavailable"
+	want["state_media"] = "no_available_blocks"
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &actual) != nil || !reflect.DeepEqual(actual, want) {
 		t.Fatal(w.Code, w.Body.String())
 	}

@@ -580,6 +580,9 @@ func renewCertificate(ctx context.Context, credentials []byte) error {
 		if err := replace(current); err == nil || ctx.Err() != nil {
 			return errors.New("TLS replacement was not refused while supervision held the state")
 		}
+		if os.Getenv("PHANTOWD_RC0_TLS_FULL") == "1" {
+			return proveStateMediaHTTPS(ctx, credentials)
+		}
 		return nil
 	})
 	if err != nil {

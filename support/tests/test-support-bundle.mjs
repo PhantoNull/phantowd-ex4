@@ -79,8 +79,16 @@ runtimeInput.review_reasons.smb = "PRIVATE-SENTINEL";
 const exportedRuntime = JSON.parse(report.serialize(trialTime, retainedRuntime)).observations;
 assert.deepEqual(exportedRuntime.service_runtime, { services: runtimeValue.services, review_reasons: runtimeValue.review_reasons, received_at: runtimeTime });
 assert.equal(exportedRuntime.update_trial, undefined);
+assert.equal(exportedRuntime.state_media, undefined);
+for (const state of ["unavailable", "space_available", "no_available_blocks", "no_free_inodes", "read_only"]) {
+  const observation = factory.runtimeObservation({ ...runtimeValue, state_media: state }, trialTime);
+  const mediaText = report.serialize(trialTime, observation);
+  assert.deepEqual(JSON.parse(mediaText).observations.state_media, { status: state, received_at: runtimeTime });
+  assert.ok(new TextEncoder().encode(mediaText).byteLength <= 4096);
+}
 for (const invalid of [null, { ...runtimeValue, update_trial: "__proto__" },
   { ...runtimeValue, update_trial: { raw: "PRIVATE-SENTINEL" } },
+  { ...runtimeValue, state_media: { status: "read_only", path: "PRIVATE-SENTINEL" } },
   { ...runtimeValue, boot_id: "PRIVATE-SENTINEL" },
   { ...runtimeValue, services: { ...runtimeValue.services, unknown: "inactive" } },
   { ...runtimeValue, review_reasons: { iscsi: "cooling_unverified" } },
@@ -89,6 +97,7 @@ for (const invalid of [null, { ...runtimeValue, update_trial: "__proto__" },
   const observations = JSON.parse(report.serialize(trialTime, { value: invalid, receivedAt: trialTime })).observations;
   assert.equal(observations.service_runtime, undefined);
   assert.equal(observations.update_trial, undefined);
+  assert.equal(observations.state_media, undefined);
 }
 assert.equal(factory.runtimeObservation(runtimeValue, "PRIVATE-SENTINEL"), null);
 assert.equal(JSON.parse(report.serialize(trialTime)).observations.service_runtime, undefined,

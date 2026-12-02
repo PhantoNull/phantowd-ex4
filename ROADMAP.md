@@ -2700,6 +2700,12 @@ milestone before enabling its controls; M1/M6 for deployment.
   and late or invalid replies cannot add it back. The keyboard download
   verifies interrupted publication is included after a successful check and
   omitted after an offline refresh.
+  The same authenticated supervisor response reports the current management
+  state filesystem allocation status. On generated ARMv5 ext4 media, a
+  guest observes space available, exhausted ordinary data blocks and
+  restored space in order through authenticated HTTPS after real ENOSPC.
+  The dashboard and sanitized report keep only the fixed label and use
+  the existing observation lifetime.
   Other browsers, screen-reader use and the remaining audit workflow are open.
   The authenticated RC0 dashboard now reports the original SMB, NFS and iSCSI
   supervisor states separately from the saved definitions. A mount failure

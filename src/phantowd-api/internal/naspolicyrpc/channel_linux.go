@@ -69,12 +69,14 @@ type NetworkTrials struct {
 type RuntimeObservation struct {
 	Services    servicestatus.Snapshot
 	UpdateTrial updatetrial.RuntimeStatus
+	StateMedia  StateMedia
 }
 
 type channelActions struct {
 	status      func() servicestatus.Snapshot
 	trials      NetworkTrials
 	updateTrial func(context.Context) updatetrial.RuntimeStatus
+	stateMedia  func(context.Context) StateMedia
 }
 
 var statuses = [...]error{nil, naspolicystore.ErrBusy, naspolicystore.ErrConflict,
@@ -105,15 +107,18 @@ func NewServerWithNetworkConfirmation(owner *naspolicystore.Owner, apiUID uint32
 
 func NewServerWithNetworkTrials(owner *naspolicystore.Owner, apiUID uint32,
 	status func() servicestatus.Snapshot, trials NetworkTrials) (*Server, error) {
-	return NewServerWithObservations(owner, apiUID, status, trials, nil)
+	return NewServerWithObservations(owner, apiUID, status, trials, nil, nil)
 }
 
 func NewServerWithObservations(owner *naspolicystore.Owner, apiUID uint32,
-	status func() servicestatus.Snapshot, trials NetworkTrials, updateTrial func(context.Context) updatetrial.RuntimeStatus) (*Server, error) {
+	status func() servicestatus.Snapshot, trials NetworkTrials,
+	updateTrial func(context.Context) updatetrial.RuntimeStatus, stateMedia func(context.Context) StateMedia) (*Server, error) {
 	if owner == nil || os.Getuid() != 0 || os.Geteuid() != 0 || apiUID == 0 || apiUID > 65534 {
 		return nil, naspolicystore.ErrInvalid
 	}
-	s := &Server{owner: owner, uid: apiUID, actions: channelActions{status: status, trials: trials, updateTrial: updateTrial}}
+	s := &Server{owner: owner, uid: apiUID, actions: channelActions{
+		status: status, trials: trials, updateTrial: updateTrial, stateMedia: stateMedia,
+	}}
 	s.self = s
 	return s, nil
 }
@@ -207,6 +212,15 @@ func dispatch(ctx context.Context, owner *naspolicystore.Owner, actions channelA
 							status = updatetrial.StatusUnavailable
 						}
 						payload = append(payload, byte(status))
+					} else if actions.stateMedia != nil {
+						payload = append(payload, 0)
+					}
+					if actions.stateMedia != nil {
+						state := actions.stateMedia(ctx)
+						if state.Label() == "" {
+							state = StateMediaUnavailable
+						}
+						payload = append(payload, byte(state))
 					}
 					return message(0, 0, payload)
 				}

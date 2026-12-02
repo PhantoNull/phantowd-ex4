@@ -224,6 +224,9 @@ func serveNASRuntimeStatus(w http.ResponseWriter, r *http.Request, auth *authCon
 	if label := observed.UpdateTrial.Label(); label != "" {
 		reply["update_trial"] = label
 	}
+	if label := observed.StateMedia.Label(); label != "" {
+		reply["state_media"] = label
+	}
 	writeJSON(w, http.StatusOK, reply)
 }
 

@@ -182,6 +182,8 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 	server, err := naspolicyrpc.NewServerWithObservations(owner, uid, serviceView, trials,
 		func(ctx context.Context) updatetrial.RuntimeStatus {
 			return observeRC0UpdateTrialStatus(ctx, stateRoot)
+		}, func(ctx context.Context) naspolicyrpc.StateMedia {
+			return observeRC0StateMedia(ctx, stateRoot)
 		})
 	if err != nil {
 		return err

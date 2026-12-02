@@ -321,25 +321,41 @@ func TestClientCanceledExchangeRefusesReuse(t *testing.T) {
 }
 
 func TestRuntimeStatusWireSocket(t *testing.T) {
-	a, b := net.Pipe()
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	c := newClient(a)
-	defer c.Close()
 	want := servicestatus.Snapshot{SMB: servicestatus.ReviewRequired, NFS: servicestatus.Admitted, ISCSI: servicestatus.Inactive,
 		Reasons: servicestatus.ReviewReasons{SMB: servicestatus.StorageUnverified}}
-	done := make(chan error, 1)
-	go func() {
-		done <- serve(ctx, b, nil, channelActions{
-			status:      func() servicestatus.Snapshot { return want },
-			updateTrial: func(context.Context) updatetrial.RuntimeStatus { return updatetrial.StatusPublicationInterrupted },
+	for _, test := range []struct {
+		name  string
+		trial updatetrial.RuntimeStatus
+		media StateMedia
+	}{
+		{"services", 0, 0},
+		{"trial-without-media", updatetrial.StatusPublicationInterrupted, 0},
+		{"media-without-trial", 0, StateMediaReadOnly},
+		{"trial-and-media", updatetrial.StatusPublicationInterrupted, StateMediaNoFreeInodes},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			a, b := net.Pipe()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			c := newClient(a)
+			defer c.Close()
+			actions := channelActions{status: func() servicestatus.Snapshot { return want }}
+			if test.trial != 0 {
+				actions.updateTrial = func(context.Context) updatetrial.RuntimeStatus { return test.trial }
+			}
+			if test.media != 0 {
+				actions.stateMedia = func(context.Context) StateMedia { return test.media }
+			}
+			done := make(chan error, 1)
+			go func() { done <- serve(ctx, b, nil, actions) }()
+			expected := RuntimeObservation{Services: want, UpdateTrial: test.trial, StateMedia: test.media}
+			if got, err := c.RuntimeStatus(ctx); err != nil || got != expected {
+				t.Fatal(got, err)
+			}
+			cancel()
+			<-done
 		})
-	}()
-	if got, err := c.RuntimeStatus(ctx); err != nil || got != (RuntimeObservation{Services: want, UpdateTrial: updatetrial.StatusPublicationInterrupted}) {
-		t.Fatal(got, err)
 	}
-	cancel()
-	<-done
 }
 
 func TestMalformedRuntimeStatusCannotLeaveStreamUsable(t *testing.T) {
@@ -350,6 +366,8 @@ func TestMalformedRuntimeStatusCannotLeaveStreamUsable(t *testing.T) {
 		"reason-on-live":      {3, 2, 1, 1, 0, 0},
 		"unknown-trial-state": {1, 2, 1, 0, 0, 0, 255},
 		"zero-trial-state":    {1, 2, 1, 0, 0, 0, 0},
+		"unknown-media":       {1, 2, 1, 0, 0, 0, 0, 255},
+		"zero-media":          {1, 2, 1, 0, 0, 0, 0, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			a, b := net.Pipe()

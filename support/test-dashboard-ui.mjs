@@ -361,6 +361,13 @@ async function testServiceRuntimeStatusClearsStaleValues() {
   response = () => jsonResponse({ ...valid, update_trial: "publication_interrupted" });
   await h.context.loadServiceRuntimeStatus();
   assert.equal(rows.children[3].textContent, "Firmware update: Review required (interrupted record publication)");
+  response = () => jsonResponse({ ...valid, state_media: "no_available_blocks" });
+  await h.context.loadServiceRuntimeStatus();
+  assert.equal(rows.children[3].textContent, "Management state: No space outside the filesystem reserve");
+  response = () => jsonResponse({ ...valid, state_media: { status: "read_only", path: "private" } });
+  await h.context.loadServiceRuntimeStatus();
+  assert.equal(rows.hidden, true);
+  assert.equal(rows.children.length, 0);
   response = () => jsonResponse({ ...valid, update_trial: { status: "publication_interrupted", boot_id: "private" } });
   await h.context.loadServiceRuntimeStatus();
   assert.equal(rows.hidden, true);

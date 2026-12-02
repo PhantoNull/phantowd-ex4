@@ -259,7 +259,8 @@ try {
       return new Promise(resolve => {
         window.releaseSupervisorStatus = () => resolve(Response.json({ schema_version: 1, scope: "supervisor-lifecycle",
           services: { smb: "review_required", nfs: "inactive", iscsi: "inactive" },
-          review_reasons: { smb: "cooling_unverified" }, update_trial: "publication_interrupted" }));
+          review_reasons: { smb: "cooling_unverified" }, update_trial: "publication_interrupted",
+          state_media: "no_available_blocks" }));
       });
     };
     document.querySelector("#runtime-status-load").focus();
@@ -279,6 +280,8 @@ try {
   await evaluate("window.releaseSupervisorStatus();");
   await until("firmware review status did not render", () => evaluate(`Array.from(document.querySelectorAll("#runtime-status-services li")).some(
     row => row.textContent === "Firmware update: Review required (interrupted record publication)")`));
+  assert(await evaluate(`Array.from(document.querySelectorAll("#runtime-status-services li")).some(
+    row => row.textContent === "Management state: No space outside the filesystem reserve")`));
   assert.equal(await evaluate("document.activeElement.id"), "runtime-status-load");
   assert.equal(await evaluate('document.activeElement.getAttribute("aria-disabled")'), null);
   await evaluate("window.fetch = window.fixtureOriginalFetch; delete window.fixtureOriginalFetch;");
@@ -342,11 +345,12 @@ try {
   await pressEnter();
   const downloaded = await readSupportDownload();
   assert.equal(downloaded.received_at, priorReport.received_at);
-  const { update_trial, service_runtime, ...snapshotObservations } = downloaded.observations;
+  const { update_trial, service_runtime, state_media, ...snapshotObservations } = downloaded.observations;
   assert.deepEqual(snapshotObservations, priorReport.observations);
   assert.deepEqual(Object.keys(update_trial), ["status", "received_at"]);
   assert.equal(update_trial.status, "publication_interrupted");
   assert(Number.isFinite(Date.parse(update_trial.received_at)));
+  assert.deepEqual(state_media, { status: "no_available_blocks", received_at: update_trial.received_at });
   assert.deepEqual(service_runtime, {
     services: { smb: "review_required", nfs: "inactive", iscsi: "inactive" },
     review_reasons: { smb: "cooling_unverified" }, received_at: update_trial.received_at,

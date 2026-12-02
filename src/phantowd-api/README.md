@@ -83,6 +83,12 @@ candidate or fallback requires the same running kernel boot. A retained
 publication intent reports `publication_interrupted`. A missing journal or
 an unavailable observation reports `unavailable`. The dashboard displays these labels without
 paths, image or boot identifiers, or a recovery action.
+The `state_media` label comes from the supervisor's retained management
+state filesystem. It reports available allocation, no blocks outside the
+filesystem reserve, no free inodes, a read-only mount, or an unavailable
+observation. Available allocation describes the kernel counters at the
+time of the check. Individual operations still check their own admission.
+The dashboard displays this in the requested supervisor status.
 The fixed states are `inactive`, `starting`, `admitted`, `transitioning`,
 `review_required` and `stopped`.
 When the supervisor enters review because an approved storage source could
@@ -114,9 +120,10 @@ versioned, at-most 4 KiB allowlist of runtime/memory values and aggregate sysfs,
 MD-health and visible-mount counts. After an explicit supervisor check in the
 same snapshot cycle, `observations.service_runtime` records the enumerated SMB,
 NFSv3 and iSCSI states and any storage or cooling review reasons. The firmware
-trial state remains in `observations.update_trial` when reported by the
-supervisor. Both fields share the supervisor reply's browser receipt time. An
-absent, failed or retired supervisor check leaves both fields absent. The
+trial and management state filesystem labels appear in
+`observations.update_trial` and `observations.state_media` when reported
+by the supervisor. These observations share the supervisor reply's browser
+receipt time. An absent, failed or retired supervisor check omits them. The
 report omits unknown fields, names, paths, raw identifiers, addresses,
 configuration, logs and credentials. Kernel build
 labels are stripped; filesystem types outside the fixed list become `other`.
