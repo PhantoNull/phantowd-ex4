@@ -533,7 +533,7 @@ tr -d '\r' < "$log_prefix.verify.log" |
 tr -d '\r' < "$log_prefix.rotated.log" |
     grep -Fx 'PHANTOWD_RC0_CONSOLE_STATE_MEDIA stopped=observed full=reported restored=reported wrong_mount=unavailable absent=unavailable' >/dev/null
 tr -d '\r' < "$log_prefix.rotated.log" |
-    grep -Fx 'PHANTOWD_RC0_CONSOLE_TRIAL stopped=observed previous_boot=review pair=matched swapped=review intent=retained absent_grant=refused unprivileged=refused' >/dev/null
+    grep -Fx 'PHANTOWD_RC0_CONSOLE_TRIAL stopped=observed previous_boot=review pair=matched swapped=review missing_journal=review invalid_args=refused intent=retained absent_grant=refused unprivileged=refused' >/dev/null
 
 tr -d '\r' < "$log_prefix.seed.log" |
     grep -Fx 'PHANTOWD_RC0_NFT_READY inet=verified json=1 table=removed scope=nicless-qemu' >/dev/null

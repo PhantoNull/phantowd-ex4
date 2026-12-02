@@ -155,12 +155,11 @@ kernel boot. An unavailable grant or journal returns an error. The supervisor
 may be stopped during this review.
 
 To supply the independently verified pair for this mode, run the underlying
-command from the root console.
+check through the same init script. For a paired RC0 QEMU rehearsal, take
+the candidate and fallback digests from the verified host preview.
 
 ```bash
-phantowd-api --review-update-trial --from-rc0-boot \
-  --expected-trial-candidate "$CANDIDATE_SHA256" \
-  --expected-trial-fallback "$FALLBACK_SHA256"
+/etc/init.d/S51phantowd-management update-trial "$CANDIDATE_SHA256" "$FALLBACK_SHA256"
 ```
 
 To check the retained record against the exact image identifiers from a
@@ -178,8 +177,9 @@ phantowd-api --review-update-trial \
 The report includes `expected_image_binding` only when both values are
 supplied. `matched` confirms both roles in a stable record. `mismatched`
 requests review and preserves the stored phase and reason. `unavailable`
-means the check had no stable current record to compare. The report keeps
-both digests private. This comparison can run together with
+means the check had no stable current record to compare and requests review
+even when the directory is empty. The report keeps both digests private.
+This comparison can run together with
 `--compare-current-boot` and grants no installation or recovery authority.
 
 ## Reproduce the tests

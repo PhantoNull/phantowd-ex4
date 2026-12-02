@@ -128,7 +128,7 @@ func inspectReview(ctx context.Context, directory *os.File, readBoot func() (str
 	}
 	switch observed.Kind {
 	case revisionstore.BootstrapEmptyDirectory:
-		report.ReviewRequired = false
+		report.ReviewRequired = compareImages
 		if readBoot != nil {
 			report.RunningBoot = "not-recorded"
 		}

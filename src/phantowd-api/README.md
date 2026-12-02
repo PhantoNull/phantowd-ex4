@@ -1119,9 +1119,10 @@ and refuses non-Versatile PB machines. See the
   is stopped. The report compares the recorded boot with the running kernel
   and preserves interrupted publication evidence. Both console observations
   can use the confirmed state mount when the boot policy or storage approval
-  file is unavailable. Use the
-  [update trial review command](internal/updatetrial/README.md#inspect-evidence-before-recovery)
-  to compare independently verified candidate and fallback digests.
+  file is unavailable. Pass the independently verified candidate and fallback
+  digests after `update-trial`, in that order, to check their roles. A report
+  requests review if the supplied pair cannot be matched to a stable record.
+  [Update trial review](internal/updatetrial/README.md#inspect-evidence-before-recovery)
   The physical EX4 launcher that admits and mounts the medium needs separate
   qualification.
 - A trusted root launcher can publish those roles using

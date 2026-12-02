@@ -101,8 +101,7 @@ func proveConsoleUpdateTrial(ctx context.Context) error {
 		return err
 	}
 	checkPair := func(candidate, fallback, expected string) error {
-		pair := exec.CommandContext(ctx, api, "--review-update-trial", "--from-rc0-boot",
-			"--expected-trial-candidate", candidate, "--expected-trial-fallback", fallback)
+		pair := exec.CommandContext(ctx, initHook, "update-trial", candidate, fallback)
 		result := want
 		result.ExpectedImageBinding = expected
 		return checkConsoleUpdateTrial(pair, result)
@@ -112,6 +111,20 @@ func proveConsoleUpdateTrial(ctx context.Context) error {
 		return err
 	}
 	if err := checkPair(binding.FallbackSHA256, binding.CandidateSHA256, "mismatched"); err != nil {
+		return err
+	}
+	for _, args := range [][]string{{"update-trial", binding.CandidateSHA256}, {"update-trial", binding.CandidateSHA256, binding.FallbackSHA256, "extra"}} {
+		output, err := exec.CommandContext(ctx, initHook, args...).Output()
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 2 || len(output) != 0 {
+			return errors.New("console trial review accepted the wrong number of operands")
+		}
+	}
+	if err := refuseConsoleUpdateTrial(exec.CommandContext(ctx, initHook, "update-trial", "", "")); err != nil {
+		return err
+	}
+	if err := refuseConsoleUpdateTrial(exec.CommandContext(ctx, api, "--review-update-trial", "--from-rc0-boot",
+		"--expected-trial-candidate=", "--expected-trial-fallback=")); err != nil {
 		return err
 	}
 	const intent = fixtureBootTrialRoot + "/trial.intent"
@@ -124,7 +137,20 @@ func proveConsoleUpdateTrial(ctx context.Context) error {
 	if err := unix.Stat(current, &after); err != nil || after != before {
 		return errors.New("console trial review changed the retained record")
 	}
-	return nil
+	retained := fixtureBootTrialRoot + ".fixture"
+	if err := os.Rename(fixtureBootTrialRoot, retained); err != nil {
+		return err
+	}
+	emptyErr := os.Mkdir(fixtureBootTrialRoot, 0700)
+	if emptyErr == nil {
+		empty := updatetrial.ReviewReport{SchemaVersion: 1, State: "empty-directory", RunningBoot: "not-recorded"}
+		ordinaryErr := checkConsoleUpdateTrial(ordinary(), empty)
+		empty.ReviewRequired, empty.ExpectedImageBinding = true, "unavailable"
+		pairErr := checkConsoleUpdateTrial(exec.CommandContext(ctx, initHook, "update-trial",
+			binding.CandidateSHA256, binding.FallbackSHA256), empty)
+		emptyErr = errors.Join(ordinaryErr, pairErr, os.Remove(fixtureBootTrialRoot))
+	}
+	return errors.Join(emptyErr, os.Rename(retained, fixtureBootTrialRoot))
 }
 
 func checkRetainedConsoleTrialIntent(ctx context.Context) error {

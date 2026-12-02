@@ -118,8 +118,19 @@ func main() {
 	if *reviewTrialFromBoot && !*reviewUpdateTrial {
 		log.Fatal("RC0 boot source requires update trial review mode")
 	}
-	if !*reviewUpdateTrial && (*expectedTrialCandidate != "" || *expectedTrialFallback != "") {
-		log.Fatal("expected trial images require update trial review mode")
+	trialComparisonRequested := false
+	flag.Visit(func(option *flag.Flag) {
+		if option.Name == "expected-trial-candidate" || option.Name == "expected-trial-fallback" {
+			trialComparisonRequested = true
+		}
+	})
+	if trialComparisonRequested {
+		if !*reviewUpdateTrial {
+			log.Fatal("expected trial images require update trial review mode")
+		}
+		if *expectedTrialCandidate == "" || *expectedTrialFallback == "" {
+			log.Fatal("update trial evidence unavailable: both expected image digests are required")
+		}
 	}
 	if *retainRC0 {
 		if err := retainInheritedIncompleteRC0State(); err != nil {

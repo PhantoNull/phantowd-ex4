@@ -908,7 +908,7 @@ func serveFromInit(ctx context.Context, credentials []byte) (result error) {
 			return err
 		}
 		fmt.Println("PHANTOWD_RC0_CONSOLE_STATE_MEDIA stopped=observed full=reported restored=reported wrong_mount=unavailable absent=unavailable")
-		fmt.Println("PHANTOWD_RC0_CONSOLE_TRIAL stopped=observed previous_boot=review pair=matched swapped=review intent=retained absent_grant=refused unprivileged=refused")
+		fmt.Println("PHANTOWD_RC0_CONSOLE_TRIAL stopped=observed previous_boot=review pair=matched swapped=review missing_journal=review invalid_args=refused intent=retained absent_grant=refused unprivileged=refused")
 	}
 	if _, err := os.Lstat(bootDir); !os.IsNotExist(err) {
 		return errors.New("boot grant remained published after withdrawal")

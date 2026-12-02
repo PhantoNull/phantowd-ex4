@@ -3,8 +3,16 @@
 # SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
 set -eu
 
-case "${1:-}" in
-    start|stop|stop-nfs-drained|status|state-media) exec /usr/bin/phantowd-api "--rc0-boot-service=$1" ;;
-    update-trial) exec /usr/bin/phantowd-api --review-update-trial --from-rc0-boot ;;
-    *) echo 'Usage: S51phantowd-management {start|stop|stop-nfs-drained|status|state-media|update-trial}' >&2; exit 2 ;;
+case "${1:-}:$#" in
+    start:*|stop:*|stop-nfs-drained:*|status:*|state-media:*) exec /usr/bin/phantowd-api "--rc0-boot-service=$1" ;;
+    update-trial:1) exec /usr/bin/phantowd-api --review-update-trial --from-rc0-boot ;;
+    update-trial:3)
+        exec /usr/bin/phantowd-api --review-update-trial --from-rc0-boot \
+            "--expected-trial-candidate=$2" "--expected-trial-fallback=$3"
+        ;;
+    *)
+        echo 'Usage: S51phantowd-management {start|stop|stop-nfs-drained|status|state-media}' >&2
+        echo '       S51phantowd-management update-trial [CANDIDATE_SHA256 FALLBACK_SHA256]' >&2
+        exit 2
+        ;;
 esac

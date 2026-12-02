@@ -306,6 +306,21 @@ func TestInspectReviewExpectedImages(t *testing.T) {
 	}
 }
 
+func TestInspectReviewExpectedImagesWithoutJournal(t *testing.T) {
+	_, directory := testDirectory(t)
+	options := ReviewOptions{
+		CompareCurrentBoot:      true,
+		ExpectedCandidateSHA256: strings.Repeat("b", 64),
+		ExpectedFallbackSHA256:  strings.Repeat("c", 64),
+	}
+	report, err := InspectReviewWithOptions(context.Background(), directory, options)
+	if err != nil || report.State != "empty-directory" || !report.ReviewRequired ||
+		report.ExpectedImageBinding != "unavailable" || report.RunningBoot != "not-recorded" ||
+		report.RuntimeStatus() != StatusReviewRequired {
+		t.Fatalf("missing journal did not require review for the expected pair: %+v, %v", report, err)
+	}
+}
+
 func TestInspectReviewReportsUnrecordedCandidateWithoutChangingState(t *testing.T) {
 	legacy, boot, _ := newFixture(t)
 	initialID := strings.Repeat("a", 32)
