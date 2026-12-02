@@ -678,6 +678,7 @@ async function observeNetwork() {
 let networkTrial = null;
 let networkTrialController = null;
 const networkTrialPath = "/api/v1/network/trial";
+const networkTrialConfirmationPath = `${networkTrialPath}/confirmation`;
 
 function validNetworkTrial(offer) {
   const prefix = /^(?:[0-9]{1,3}\.){3}[0-9]{1,3}\/[0-9]{1,2}$/;
@@ -700,7 +701,7 @@ function showNetworkTrial(offer, message) {
     available: `Start a ${offer?.window_seconds}-second trial. The original address stays available.`,
     pending: "Trial setup is incomplete. Check again before continuing.",
     "candidate-observed": "Use the configured HTTPS management name through the candidate address to confirm. An unconfirmed address expires.",
-    confirmed: "The candidate address was confirmed.",
+    confirmed: "Confirmation is recorded. Check that the candidate address is reachable before relying on it.",
     "restore-previous": "The trial ended. The original address remains selected.",
   };
   setText("network-trial-message", message ?? statuses[offer?.phase] ?? "");
@@ -731,7 +732,8 @@ async function manageNetworkTrial(action) {
     if (!response.ok) {
       const failure = new Error("network trial request refused");
       failure.status = response.status;
-      if (action === "start" && path === networkTrialPath && response.status === 409) {
+      if ((path === networkTrialPath && action === "start" && response.status === 409) ||
+          (path === networkTrialConfirmationPath && action === "confirm" && response.status === 503)) {
         try { failure.code = (await readDiagnosticJSON(response, 2048, controller.signal))?.error; }
         catch { /* retain status */ }
       } else {
@@ -749,7 +751,7 @@ async function manageNetworkTrial(action) {
       const session = await request("/api/v1/auth/session");
       if (!current() || controller.signal.aborted) return;
       if (typeof session.csrf_token !== "string" || session.csrf_token.length !== 43) throw new Error("session unavailable");
-      const path = action === "confirm" ? `${networkTrialPath}/confirmation` : networkTrialPath;
+      const path = action === "confirm" ? networkTrialConfirmationPath : networkTrialPath;
       const result = await request(path, { method: "POST",
         headers: { Accept: "application/json", "Content-Type": "application/json", "X-PhantoWD-CSRF": session.csrf_token },
         body: JSON.stringify({ candidate_sha256: reviewed.candidate_sha256 }) });
@@ -767,8 +769,11 @@ async function manageNetworkTrial(action) {
       byId("dashboard-content").hidden = true;
       try { await updateAuthView({ refresh: false, notice: "Session expired. Sign in again to review the network trial." }); }
       catch { showAuthUnavailable(); }
-    } else if (failure?.code === "network_trial_address_in_use") {
+    } else if (action === "start" && failure?.code === "network_trial_address_in_use") {
       showNetworkTrial(null, "The candidate address is already in use on this link. The original address is still selected.");
+    } else if (action === "confirm" && failure?.code === "network_trial_reconciliation_required") {
+      showNetworkTrial({ ...reviewed, phase: "confirmed" },
+        "Confirmation is recorded. The live address change could not be verified. Reconnect using the original address.");
     } else {
       showNetworkTrial(null, mutating ? "Trial outcome unavailable. Check the current trial before trying again." :
         "An approved address trial is unavailable.");

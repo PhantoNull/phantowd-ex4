@@ -1027,6 +1027,12 @@ and refuses non-Versatile PB machines. See the
   uses the platform's Linux packet socket on the selected Ethernet link.
   The panel reports a detected conflict while the original address remains
   selected.
+  The `confirmed` phase from GET describes the durable journal decision.
+  If the live address change cannot be verified after writing that decision,
+  the confirmation request returns 503 `network_trial_reconciliation_required`.
+  The panel keeps the original and candidate addresses visible and directs
+  the administrator to reconnect using the original address. Check that the
+  candidate address is reachable before relying on it.
 - The RC0 BusyBox init hook `/etc/init.d/S51phantowd-management` starts and
   stops the same supervisor. Before starting, a trusted platform launcher
   stages `/run/phantowd-boot` as a root-owned mode-0700 directory. Its fixed

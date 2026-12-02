@@ -438,13 +438,19 @@ async function testReviewedNetworkTrial() {
   const offer = { slot: "lan-1", previous: "192.0.2.10/24", candidate: "192.0.2.11/24",
     candidate_sha256: "a".repeat(64), window_seconds: 60, phase: "available" };
   let conflicts = false;
+  let recorded = false;
+  let promotionNeedsReview = false;
   const h = await createHarness(async (url, options) => {
     if (url === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
     if (url === "/api/v1/auth/session") return jsonResponse({ csrf_token: csrf });
     if (url === path && options.method === "POST") return conflicts ?
       jsonResponse({ error: "network_trial_address_in_use" }, 409) : jsonResponse({ ...offer, phase: "candidate-observed" });
-    if (url === path) return jsonResponse(offer);
-    if (url === `${path}/confirmation`) return jsonResponse({ confirmed: true });
+    if (url === path) return jsonResponse({ ...offer, phase: recorded ? "confirmed" : "available" });
+    if (url === `${path}/confirmation`) {
+      recorded = true;
+      return promotionNeedsReview ? jsonResponse({ error: "network_trial_reconciliation_required" }, 503) :
+        jsonResponse({ confirmed: true });
+    }
     return snapshotResponse(url);
   });
   const count = () => h.requests.filter(({ path: url }) => url.startsWith(path)).length;
@@ -461,16 +467,35 @@ async function testReviewedNetworkTrial() {
   assert.equal(stage.options.headers["X-PhantoWD-CSRF"], csrf);
   assert.deepEqual(JSON.parse(stage.options.body), { candidate_sha256: offer.candidate_sha256 });
   await h.elements["network-trial-confirm"].listeners.get("click")();
-  assert.match(h.elements["network-trial-message"].textContent, /confirmed/);
+  assert.match(h.elements["network-trial-message"].textContent, /Confirmation is recorded/);
   h.context.clearSnapshot("Session ended");
   assert.equal(h.elements["network-trial-addresses"].hidden, true);
   assert.equal(h.elements["network-trial-start"].hidden, true);
   assert.equal(h.elements["network-trial-confirm"].hidden, true);
+  recorded = false;
   conflicts = true;
   await h.elements["network-trial-load"].listeners.get("click")();
   await h.elements["network-trial-start"].listeners.get("click")();
   assert.match(h.elements["network-trial-message"].textContent, /already in use/);
   assert.equal(h.elements["network-trial-start"].hidden, true);
+
+  conflicts = false;
+  promotionNeedsReview = true;
+  await h.elements["network-trial-load"].listeners.get("click")();
+  await h.elements["network-trial-start"].listeners.get("click")();
+  await h.elements["network-trial-confirm"].listeners.get("click")();
+  const message = h.elements["network-trial-message"];
+  const addresses = h.elements["network-trial-addresses"];
+  assert.match(message.textContent, /Confirmation is recorded.*Reconnect using the original address/);
+  assert.equal(addresses.hidden, false);
+  assert.match(addresses.textContent, /192\.0\.2\.10\/24.*192\.0\.2\.11\/24/);
+  assert.equal(h.elements["network-trial-start"].hidden, true);
+  assert.equal(h.elements["network-trial-confirm"].hidden, true);
+  const afterConfirmation = count();
+  await h.elements["network-trial-confirm"].listeners.get("click")();
+  assert.equal(count(), afterConfirmation, "an already recorded decision cannot be resubmitted");
+  await h.elements["network-trial-load"].listeners.get("click")();
+  assert.match(message.textContent, /Confirmation is recorded.*check that the candidate address is reachable/i);
 }
 
 await testReviewedNetworkTrial();
