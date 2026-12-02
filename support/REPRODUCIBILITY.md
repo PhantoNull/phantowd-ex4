@@ -91,6 +91,21 @@ interruption failed, and a complete response with the wrong SHA-256 failed.
 
 ## Recheck a retained RC0 build
 
+To recheck both lanes and all fourteen guest records together, download and
+extract the two `phantowd-rc0-images` artifacts, the full comparison and the
+seven small guest artifacts per lane from one successful workflow attempt.
+Keep the original artifact names as subdirectories of `RC0_RUN_ARTIFACTS`.
+Supply a trusted checkout at the exact commit named by the full receipt.
+
+```sh
+sh support/verify-rc0-run.sh "$RC0_RUN_ARTIFACTS" "$RC0_CHECKOUT" "$RUN_ID" "$RUN_ATTEMPT"
+```
+
+The command reproduces the hosted comparison byte for byte and invokes the
+checkout's own guest verifiers. It prints a run record after both lanes and
+all guest records pass. Use the individual binary and source bundle checks
+below when reviewing those release inputs.
+
 After the RC0 comparison job succeeds, keep its full version 2 receipt
 and one extracted lane archive from the same workflow attempt. Obtain
 the receipt and archive from that exact GitHub run while they are still
