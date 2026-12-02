@@ -18,7 +18,7 @@ fi
 mode=$1
 smb_archive=0
 case "$mode" in
-    management-rollback|nfs-rollback|nfs-interruption|iscsi-rollback|iscsi-interruption|trial-interruption) ;;
+    management-rollback|management-interruption|nfs-rollback|nfs-interruption|iscsi-rollback|iscsi-interruption|trial-interruption) ;;
     smb-rollback|smb-interruption) smb_archive=1 ;;
     *) echo 'Choose an RC0 rollback or interruption mode' >&2; exit 2 ;;
 esac

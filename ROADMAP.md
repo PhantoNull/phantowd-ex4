@@ -4143,6 +4143,11 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   read-only trial result from the optional trusted state role. It reports
   interrupted publication, required review, or a retained confirmation for
   the current boot without returning image identifiers or journal contents.
+  The archived management interruption case stops the candidate VM after
+  authenticated HTTPS presents the replacement certificate and the state
+  filesystem sync succeeds. The fallback replays that ext4 journal and
+  authenticates the original administrator using the replacement certificate.
+  [Management interruption rehearsal](board/wd/ex4/HOST-REHEARSAL.md#rehearse-management-access-after-a-return-to-the-previous-image)
   The QEMU fixture can also
   switch between distinct verified RC0 archives while retaining the same
   ext4 journal. Each guest checks its witness for the original kernel, DTB

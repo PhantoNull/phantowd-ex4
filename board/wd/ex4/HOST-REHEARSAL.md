@@ -347,6 +347,20 @@ candidate. The independent evidence recheck matched the inventory digest
 [Candidate comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46922798922) ·
 [Fallback comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46906518520)
 
+Run `management-interruption` with the same arguments to stop the candidate
+VM after the replacement certificate is serving authenticated HTTPS. The
+runner waits for a successful state filesystem sync and a live supervisor,
+then verifies that QEMU exits from `SIGKILL`. The fallback must report ext4
+journal recovery on the shared state disk and authenticate the original
+administrator with the certificate published by the candidate.
+
+The same archived pair passed this case. The checker verified the order of
+the boot sets, the live interruption and the recovery before the replacement
+certificate was observed again. Its approved evidence inventory SHA-256 is
+`a3d52cb398188b64ca5c58bcaa2103399099371af7d1f245442d826191720605`.
+Use `management-interruption` as the mode when auditing those logs. This
+rehearsal covers interruption after the certificate was published and synced.
+
 ### Review the interruption results for one image pair
 
 Run the journal and the three service interruption modes with the same verified

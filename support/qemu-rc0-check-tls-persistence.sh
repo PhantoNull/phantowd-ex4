@@ -3,6 +3,11 @@
 # SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
 set -eu
 
+interrupted=0
+if [ "${1:-}" = --interrupted ]; then
+    interrupted=1
+    shift
+fi
 if [ "$#" -ne 3 ]; then
     echo 'Regular seed, verify and rotated guest logs are required' >&2
     exit 1
@@ -11,7 +16,7 @@ for log do
     [ -f "$log" ] && [ ! -L "$log" ] || exit 1
 done
 
-awk '
+awk -v interrupted="$interrupted" '
     function observe(event) {
         if (index(remaining[phase], event " ") != 1) failed = 1
         else remaining[phase] = substr(remaining[phase], length(event) + 2)
@@ -23,6 +28,10 @@ awk '
         remaining["seed"] = "seed ready unmount reboot "
         remaining["verify"] = "verify rotation replacement ready unmount reboot "
         remaining["rotated"] = "rotated ready unmount reboot "
+        if (interrupted) {
+            remaining["verify"] = "verify rotation replacement checkpoint interrupted "
+            remaining["rotated"] = "journal rotated ready unmount reboot "
+        }
         cert_prefix = "PHANTOWD_RC0_TLS_CERTIFICATE phase="
         ready = " https_login=true tls=local_provisioned policy=confirmed same_file=refused wrong_bytes=refused synthetic_state=true clean_stop=true"
         rotation = "PHANTOWD_RC0_TLS_ROTATION live=refused wrong_fingerprint=refused stale=refused replacement=published"
@@ -41,6 +50,17 @@ awk '
         if ($0 != rotation) failed = 1
         observe("rotation")
     }
+    /^PHANTOWD_RC0_TLS_INTERRUPT_READY / {
+        if ($0 != "PHANTOWD_RC0_TLS_INTERRUPT_READY replacement=authenticated synced=true supervisor=live") failed = 1
+        observe("checkpoint")
+    }
+    /^PHANTOWD_RC0_TLS_GUEST_INTERRUPTED / {
+        if ($0 != "PHANTOWD_RC0_TLS_GUEST_INTERRUPTED guest=armv5 signal=SIGKILL synced=true") failed = 1
+        observe("interrupted")
+    }
+    /EXT4-fs \(sdb\): recovery complete$/ {
+        if (interrupted && phase == "rotated") observe("journal")
+    }
     /^PHANTOWD_RC0_SUPERVISOR_READY / {
         if ($0 != "PHANTOWD_RC0_SUPERVISOR_READY phase=" phase ready) failed = 1
         observe("ready")
@@ -55,6 +75,6 @@ awk '
         if (failed || remaining["seed"] != "" || remaining["verify"] != "" || remaining["rotated"] != "" ||
             fingerprints["seed"] != fingerprints["verify"] || fingerprints["seed"] == fingerprints["replacement"] ||
             fingerprints["replacement"] != fingerprints["rotated"]) exit 1
-        print "PHANTOWD_RC0_TLS_PERSISTENCE initial=verified replacement=verified"
+        print "PHANTOWD_RC0_TLS_PERSISTENCE initial=verified replacement=verified" (interrupted ? " interruption=verified" : "")
     }
 ' "$1" "$2" "$3"

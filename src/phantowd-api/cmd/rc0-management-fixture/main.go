@@ -592,6 +592,24 @@ func renewCertificate(ctx context.Context, credentials []byte) error {
 	if err := os.WriteFile(tlsProof, []byte(fingerprint), 0600); err != nil {
 		return err
 	}
+	if os.Getenv("PHANTOWD_RC0_TLS_INTERRUPTION") == "1" {
+		return serve(ctx, "replacement", credentials, func(liveFingerprint string) error {
+			if liveFingerprint != fingerprint {
+				return errors.New("live HTTPS has a different replacement certificate")
+			}
+			state, err := os.Open(root)
+			if err != nil {
+				return err
+			}
+			if err := errors.Join(unix.Syncfs(int(state.Fd())), state.Close()); err != nil {
+				return fmt.Errorf("sync management state before interruption: %w", err)
+			}
+			fmt.Printf("PHANTOWD_RC0_TLS_CERTIFICATE phase=replacement sha256=%s\n", liveFingerprint)
+			fmt.Println("PHANTOWD_RC0_TLS_INTERRUPT_READY replacement=authenticated synced=true supervisor=live")
+			<-ctx.Done()
+			return ctx.Err()
+		})
+	}
 	return serve(ctx, "replacement", credentials, nil)
 }
 

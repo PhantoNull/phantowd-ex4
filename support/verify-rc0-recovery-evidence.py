@@ -21,6 +21,7 @@ PHASES = {
 }
 ROLES = ("candidate", "fallback")
 MANAGEMENT_BOOTS = (("seed", "fallback"), ("verify", "candidate"), ("rotated", "fallback"))
+MANAGEMENT_MODES = ("management-rollback", "management-interruption")
 TLS_PERSISTENCE = "PHANTOWD_RC0_TLS_PERSISTENCE initial=verified replacement=verified"
 SHA256 = re.compile(r"[0-9a-f]{64}")
 BOOT_FILES = ("zImage", "versatile-pb.dtb", "rootfs.ext2")
@@ -56,7 +57,7 @@ def expected_files(mode):
     names.update(("release-preview.json", "runner.log"))
     if mode == "trial-interruption":
         names.add("fallback-review-api.sha256")
-    elif mode == "management-rollback":
+    elif mode in MANAGEMENT_MODES:
         names.update(f"rc0-management.{phase}.log" for phase, _ in MANAGEMENT_BOOTS)
     else:
         names.update(guest_log_name(phase, role) for phase in PHASES[mode] for role in ("server", "client"))
@@ -121,35 +122,38 @@ def verify_manifest(directory, mode, names, expected_digest):
     return content, manifest_digest
 
 
-def check_management_rollback(content, boot, lines):
+def check_management_rollback(content, boot, lines, interrupted=False):
     with tempfile.TemporaryDirectory(prefix="phantowd-tls-evidence-") as directory:
-        logs = []
+        command = ["sh", SUPPORT / "qemu-rc0-check-tls-persistence.sh"]
+        if interrupted:
+            command.append("--interrupted")
         expected = []
         for phase, role in MANAGEMENT_BOOTS:
             name = f"rc0-management.{phase}.log"
             path = Path(directory) / name
             path.write_bytes(content[name])
-            logs.append(path)
+            command.append(path)
             boot_set = digest(boot[ROLES.index(role)])
             expected.append(f"PHANTOWD_RC0_TLS_ARCHIVE_BOOT phase={phase} role={role} boot_set_sha256={boot_set}")
-            ready = [line for line in content[name].decode("utf-8", errors="replace").splitlines()
-                     if line.startswith("PHANTOWD_RC0_SUPERVISOR_READY ")]
-            expected.extend(ready)
+            marker = ("PHANTOWD_RC0_TLS_GUEST_INTERRUPTED " if interrupted and phase == "verify"
+                      else "PHANTOWD_RC0_SUPERVISOR_READY ")
+            expected.extend(line for line in content[name].decode("utf-8", errors="replace").splitlines()
+                            if line.startswith(marker))
         checked = subprocess.run(
-            ["sh", SUPPORT / "qemu-rc0-check-tls-persistence.sh", *logs],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=15, check=False,
+            command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=15, check=False,
         )
-    if checked.returncode != 0 or checked.stdout != TLS_PERSISTENCE + "\n":
+    summary = TLS_PERSISTENCE + (" interruption=verified" if interrupted else "")
+    if checked.returncode != 0 or checked.stdout != summary + "\n":
         raise ValueError("the management logs lack ordered authenticated TLS persistence")
-    expected.append(TLS_PERSISTENCE)
+    expected.append(summary)
     if [line for line in lines if line.startswith("PHANTOWD_RC0_")] != expected:
         raise ValueError("the management log differs from the verified fallback, candidate and fallback boot order")
 
 
 def check_runner(mode, content, boot, pair):
     lines = content["runner.log"].decode("utf-8", errors="replace").splitlines()
-    if mode == "management-rollback":
-        return check_management_rollback(content, boot, lines)
+    if mode in MANAGEMENT_MODES:
+        return check_management_rollback(content, boot, lines, interrupted=mode == "management-interruption")
     if mode == "trial-interruption":
         sets = f"RC0 trial boot sets candidate_sha256={digest(boot[0])} fallback_sha256={digest(boot[1])}"
         markers = (sets, *TRIAL_MARKERS)
@@ -201,7 +205,7 @@ def verify(mode, directory, candidate, fallback, preview_digest, expected_eviden
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("management-rollback", "trial-interruption", *PHASES))
+    parser.add_argument("mode", choices=(*MANAGEMENT_MODES, "trial-interruption", *PHASES))
     for name in ("evidence", "candidate_receipt", "fallback_receipt"):
         parser.add_argument(name, type=Path)
     parser.add_argument("approved_preview_sha256", help="SHA-256 recorded separately when approving the paired preview")
