@@ -68,6 +68,14 @@ replaced or mismatched module requires review before the build can publish the
 SBOM. The embedded metadata covers linked Go modules. Buildroot's package and
 legal inventories still require source-coverage and distribution review.
 
+In the signed `v0.1.0-research.1` archive, the ARMv5 binary, its source
+requirements and both CycloneDX component records agree on the versions of
+`golang.org/x/crypto` and `golang.org/x/sys`. The historical API dependency row
+reaches `golang.org/x/sys` through `golang.org/x/crypto`. The current RC0 archive
+check requires both direct edges and rejects that earlier graph. The signed
+artifact and source identity checks for the research release passed separately.
+[Research release](https://github.com/PhantoNull/phantowd-ex4/releases/tag/v0.1.0-research.1)
+
 The RC0 ARMv5 clean-build workflow verifies Buildroot's generated
 `legal-info.sha256` against the collected files, adds the authenticated
 Buildroot archive, and compares an augmented `legal-files.sha256` between its
