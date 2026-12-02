@@ -33,9 +33,10 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual([path for path in entries if path.startswith("!")], ["!**/*.md"])
         self.assertEqual(entries[-1], "!**/*.md")
         for path in (
-            ".github/workflows/rc0-reproducibility.yml", "versions.env", "Config.in", "external.*",
+            ".github/workflows/rc0-reproducibility.yml", "versions.env", "Config.in", "external.*", "LICENSE",
             "configs/phantowd_rc0_armv5_defconfig", "board/rc0/**", "board/qemu/armv5/linux-qemu-rng.fragment",
-            "package/phantowd-api/**", "src/phantowd-api/**", "support/buildroot-patches/**",
+            "package/phantowd-api/**", "package/phantowd-code-hash/**",
+            "src/phantowd-api/**", "src/phantowd-code-hash/**", "support/buildroot-patches/**",
             "support/container/**", "support/docker/**", "support/qemu-rc0-pair.py", "support/qemu-rc0-*.sh",
             "support/tests/test-revisionstore-media-qemu.sh", "support/tests/revisionstore-media-init.sh",
             "support/tests/verify-revisionstore-media-log.awk", "support/tests/test-revisionstore-media-log.sh",
