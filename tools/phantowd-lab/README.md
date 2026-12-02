@@ -612,11 +612,12 @@ for a plausible superblock, `2` for absent/damaged/unsupported metadata and
 `1` for usage, I/O or file-open errors. Like the GPT command, it never opens a
 block device, mounts, or writes the input image.
 
-For ext4 `bigalloc`, the inspector checks the cluster size and the declared
-cluster and block counts per group. It recognizes first data block zero for
-1 KiB blocks when the filesystem uses larger allocation clusters. The
-image-set report still requires review for the `bigalloc` feature.
-[Linux ext4 geometry checks](https://github.com/gregkh/linux/blob/v6.18.55/fs/ext4/super.c#L4538-L4542)
+Each group's block and inode counts must fit their allocation bitmaps. For
+ext4 `bigalloc`, the data bitmap counts clusters, and the declared blocks
+per group must agree with the cluster size and count. The inspector
+recognizes first data block zero for 1 KiB blocks with larger allocation
+clusters. The image-set report still requires review for `bigalloc`.
+[Block and cluster checks](https://github.com/torvalds/linux/blob/v6.18/fs/ext4/super.c#L4167-L4186) · [Inode check](https://github.com/torvalds/linux/blob/v6.18/fs/ext4/super.c#L4912-L4925)
 
 Ext report schema **4** retains the raw clean bit independently from errors,
 unknown state flags and recovery indicators. `needs_orphan_recovery` observes

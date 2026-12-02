@@ -169,6 +169,10 @@ func InspectExtSuperblock(image io.ReaderAt, imageSize int64, firstLBA, lastLBA 
 		report.SuperblockChecksumStatus = "not-advertised-or-unknown"
 	}
 
+	bitmapCapacity := blockSize * 8
+	if uint64(inodesPerGroup) > bitmapCapacity {
+		return damagedExt(report, "ext inodes per group exceed the inode bitmap capacity"), nil
+	}
 	clusterRatio := uint64(1)
 	if report.FeatureROCompat&extROCompatBigalloc != 0 {
 		clusterSizeLog := binary.LittleEndian.Uint32(superblock[0x1c:0x20])
@@ -177,10 +181,12 @@ func InspectExtSuperblock(image io.ReaderAt, imageSize int64, firstLBA, lastLBA 
 		}
 		clusterRatio <<= clusterSizeLog - blockSizeLog
 		clustersPerGroup := uint64(binary.LittleEndian.Uint32(superblock[0x24:0x28]))
-		if clustersPerGroup == 0 || clustersPerGroup > blockSize*8 ||
+		if clustersPerGroup == 0 || clustersPerGroup > bitmapCapacity ||
 			clustersPerGroup*clusterRatio != uint64(blocksPerGroup) {
 			return damagedExt(report, "ext bigalloc cluster and block counts per group are inconsistent"), nil
 		}
+	} else if uint64(blocksPerGroup) > bitmapCapacity {
+		return damagedExt(report, "ext blocks per group exceed the block bitmap capacity"), nil
 	}
 	if blockSize == 1024 && firstDataBlock == 0 && clusterRatio == 1 {
 		return damagedExt(report, "1 KiB ext filesystem has an invalid first data block"), nil
