@@ -452,6 +452,26 @@ class SourceEvidenceTests(unittest.TestCase):
         self.assertIn("image archive does not match the full comparison receipt",
                       result.stderr)
 
+    def test_checksum_covers_the_compressed_archive_bytes(self):
+        checkout = self.retain_release_fixture()
+        bundle = self.bundle / "rc0-source.tar.gz"
+        original = bundle.read_bytes()
+        # The gzip modification time changes the compressed bytes only.
+        changed = original[:4] + (1).to_bytes(4, "little") + original[8:]
+        self.assertNotEqual(changed, original)
+        self.assertEqual(gzip.decompress(changed), gzip.decompress(original))
+        bundle.write_bytes(changed)
+
+        result = self.verify(checkout)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("outer source archive checksum differs", result.stderr)
+
+        (self.bundle / "SHA256SUMS").write_text(f"{digest(changed)}  {bundle.name}\n")
+        result = self.verify(checkout)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"archive_sha256={digest(changed)} ", result.stdout)
+
     def test_refuses_repacked_archive_even_with_a_current_outer_checksum(self):
         checkout = self.retain_release_fixture()
         bundle = self.bundle / "rc0-source.tar.gz"

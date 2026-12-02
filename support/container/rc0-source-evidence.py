@@ -37,6 +37,17 @@ def sha256(path):
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
+class HashingReader:
+    def __init__(self, stream):
+        self.stream = stream
+        self.digest = hashlib.sha256()
+
+    def read(self, size=-1):
+        data = self.stream.read(size)
+        self.digest.update(data)
+        return data
+
+
 def regular(path):
     if path.is_symlink() or not path.is_file():
         raise ValueError(f"expected a regular input file: {path.name}")
@@ -276,11 +287,11 @@ def verify_local_source(data, prefix, expected):
         raise ValueError(f"local source archive is missing Git entries for {prefix}")
 
 
-def verify_archive_members(bundle, expected_files, expected_dirs, local_sources=None):
+def verify_archive_members(compressed, expected_files, expected_dirs, local_sources=None):
     local_sources = local_sources or {}
     seen = set()
     required = set(expected_files) | expected_dirs
-    with gzip.open(bundle, "rb") as payload, tarfile.open(fileobj=payload, mode="r|") as archive:
+    with gzip.GzipFile(fileobj=compressed, mode="rb") as payload, tarfile.open(fileobj=payload, mode="r|") as archive:
         for member in archive:
             name = member.name
             if name in seen or name not in required:
@@ -374,12 +385,14 @@ def verify_bundle(source, build, checkout, comparison_hash=None, require_schema=
     if has_schema:
         _, schema_hash = pinned_spdx_schema(source / SPDX_SCHEMA, values)
     bundle = regular(source / SOURCE_ARCHIVE)
-    bundle_hash = sha256(bundle)
-    checksum = f"{bundle_hash}  {bundle.name}\n"
+    checksum_suffix = f"  {bundle.name}\n"
     if schema_hash is not None:
-        checksum += f"{schema_hash}  {SPDX_SCHEMA}\n"
-    if regular(source / "SHA256SUMS").read_bytes() != checksum.encode("ascii"):
-        raise ValueError("outer source archive checksum differs")
+        checksum_suffix += f"{schema_hash}  {SPDX_SCHEMA}\n"
+    suffix = checksum_suffix.encode("ascii")
+    with regular(source / "SHA256SUMS").open("rb") as sums:
+        checksum = sums.read(64 + len(suffix) + 1)
+    if not re.fullmatch(rb"[0-9a-f]{64}" + re.escape(suffix), checksum):
+        raise ValueError("invalid outer source archive checksum inventory")
     version = checkout_version(values, "BUILDROOT_VERSION", r"[0-9]+(?:\.[0-9]+)+")
     buildroot_hash = checkout_version(values, "BUILDROOT_ARCHIVE_SHA256", r"[0-9a-f]{64}")
     comparison = build / "rc0-armv5"
@@ -417,7 +430,12 @@ def verify_bundle(source, build, checkout, comparison_hash=None, require_schema=
     directories.update(parent.as_posix() for name in legal
                        for parent in PurePosixPath("legal-info", name).parents if parent.parts)
     local_sources = expected_local_sources(git, commit, legal) if require_local_sources else {}
-    verify_archive_members(bundle, expected, directories, local_sources)
+    with bundle.open("rb") as archive_file:
+        compressed = HashingReader(archive_file)
+        verify_archive_members(compressed, expected, directories, local_sources)
+        bundle_hash = compressed.digest.hexdigest()
+    if checksum[:64] != bundle_hash.encode("ascii"):
+        raise ValueError("outer source archive checksum differs")
     for prefix, entries in local_sources.values():
         print(f"PHANTOWD_RC0_LOCAL_SOURCE_VERIFIED package={prefix} entries={len(entries)}", file=diagnostics)
     receipt_identity = (f" comparison_receipt_sha256={comparison_hash}"
@@ -426,7 +444,7 @@ def verify_bundle(source, build, checkout, comparison_hash=None, require_schema=
     print(f"PHANTOWD_RC0_SOURCE_BUNDLE_VERIFIED commit={commit} tree={tree} "
           f"archive_sha256={bundle_hash} legal_files={len(legal)} flashable=no installable=no"
           f"{receipt_identity}{schema_identity}", file=diagnostics)
-    return checksum.encode("ascii"), versions
+    return checksum, versions
 
 
 def verify_retained_source(arguments):
