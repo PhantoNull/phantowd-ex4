@@ -132,6 +132,14 @@ device tree. All eight payload hashes match the `ea68402` archive. The
 artifact retains compile-only status.
 [Stage B3 PR run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46961931549)
 
+The PR build for head `040592956aea1362b53c086e3a2faa7acb536f5c` used merge
+commit `263381221a81f5005f8b55b811ccf0e1b8eab0dd` and tree
+`8572d372646a8003744e53cd2a3a20de0674bb94`. The offline check verified the
+exact source receipt, embedded kernel configuration and initramfs, and
+EX4 device-tree packaging. All eight payload hashes match run
+`46961931549`. The scope is compile-only.
+[Stage B3 PR run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46979878655)
+
 ## Physical capability matrix
 
 | Capability | Evidence available | Acceptance evidence still needed |
@@ -191,7 +199,7 @@ source tree, workflow attempt and artifact digests before reusing a result.
 | M8 RAID, health and migration | The synthetic restore rehearsal checks a generated share against its independently pinned manifest, including ACLs and hard links. For an ext4 LUN it checks the UUID, filesystem consistency and allocated extents. [Restore validation](../../../STORAGE-COMPATIBILITY.md#backup-and-restore-qualification) | Verify exact WD layouts, permissions, actual array behavior and restoration on disposable EX4 media. |
 | M9 iSCSI | After an interrupted QEMU boot, the signed archive fallback preserved CHAP and the last confirmed blocks on both LUNs and flushed a third pattern. [iSCSI rehearsal](HOST-REHEARSAL.md#rehearse-iscsi-across-a-return-to-the-previous-image) | Qualify supported devices and backing storage, session teardown, persistent identity and migration. |
 | M10 Installation and recovery | The signed `c7d22ed` and `e7cd062` pair passed the journal, SMB, NFS and iSCSI interruption rehearsals in QEMU using test keys. The `ea68402` and `e69be8a` pair also passed signed staging with both complete source bundles and a management interruption using the archived images. The logical trial fixture covers a candidate that records no boot observation. [Recovery rehearsal](HOST-REHEARSAL.md#review-the-interruption-results-for-one-image-pair) | Select an install layout with a proven independent rescue route on the dedicated EX4, then demonstrate interrupted installation, upgrade and rollback on that same board revision and image. |
-| M11 Release | At `ea68402` both compared API binaries matched the Go dependency records in their SBOMs. The local source verification checked the local package archives against Git and 376 legal inventory files. The locally reproduced build receipt, combined release receipt and release checksum list matched the GitHub bytes. [Source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46943566111) · [Offline replay](../../../support/REPRODUCIBILITY.md#check-the-retained-source-bundle-with-the-build-receipt) | Set measured EX4 budgets, complete dependency and source distribution review, and reproduce the product procedures with the exact release assets. |
+| M11 Release | At `f4a4e39` the two build lanes matched on all 12 compared paths and passed 14 guest reports. Both packaged API binaries matched the Go records in their SBOMs. The source verifier checked the local package archives against Git and 376 legal inventory files. The locally reproduced image comparison, source-inclusive receipt and checksum list matched the hosted bytes. A disposable signing key authenticated all 12 research payloads for a host staging rehearsal. [Source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46975697005) · [Offline replay](../../../support/REPRODUCIBILITY.md#check-the-retained-source-bundle-with-the-build-receipt) | Set measured EX4 budgets, complete dependency and source distribution review, and reproduce the product procedures with the exact release assets. |
 
 Both `c7d22ed` lanes used the same compared images. They recorded the
 following bounded samples for the simultaneous SMB, NFS and iSCSI fixture.
