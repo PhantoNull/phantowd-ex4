@@ -28,6 +28,7 @@ on:
       - 'support/tests/test-revisionstore-media-qemu.sh'
       - 'support/tests/revisionstore-media-init.sh'
       - 'support/tests/verify-revisionstore-media-log.awk'
+      - 'support/tests/verify-rc0-update-trial-log.awk'
       - 'support/tests/test-revisionstore-media-log.sh'
       - 'support/fixtures/patches/linux-lio-idle-disable.patch'
       - 'support/fixtures/qemu-rc0-lio-dormant.sh'

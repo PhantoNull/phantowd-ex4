@@ -155,41 +155,7 @@ verify-trial|verify-trial-post-reboot|verify-trial-preparation-boot)
         echo 'update-trial evidence does not match the full comparison receipt' >&2
         exit 1
     fi
-    if ! awk -v mode="$mode" '
-        BEGIN {
-            strict = mode == "verify-trial-preparation-boot"
-            expected[1] = "PHANTOWD_UPDATE_TRIAL_EXT4 status=verified short_write=verified enospc=verified intent=verified diagnostic=verified normal_unmount=true"
-            expected[2] = "PHANTOWD_UPDATE_TRIAL_BOOT_SEED persisted=boot-observed reset=awaited"
-            expected[3] = "PHANTOWD_UPDATE_TRIAL_GUEST_RESET kill=SIGKILL same_ext4=true"
-            expected[4] = "PHANTOWD_UPDATE_TRIAL_BOOT_REOPEN original_boot=retained replay=refused review=boot-mismatch fallback=confirmed normal_unmount=true"
-            expected[5] = "PHANTOWD_REVISIONSTORE_MEDIA_COMPLETE base_unchanged=true authority=false scope=qemu-only"
-            audit = "PHANTOWD_UPDATE_TRIAL_BOOT_AUDIT fallback=retained current_boot=different review=required normal_unmount=true"
-            proof[1] = "Unobserved candidate: fallback reader verified the preparation format before trial staging."
-            proof[2] = "Unobserved candidate: review distinguished the running preparation boot from an unrecorded candidate."
-            proof[3] = "Unobserved candidate: fallback confirmed on a distinct boot after rejecting stale health."
-            proof[4] = "Unobserved candidate: read-only reboot preserved the fallback confirmation and required review."
-            phase[1] = 1
-            phase[2] = 1
-            phase[3] = 3
-            phase[4] = 4
-        }
-        { sub(/\r$/, "") }
-        strict && /^[[:space:]]*journal_reboot_qemu_linux_test[.]go:[0-9]+: Unobserved candidate: (fallback reader|review distinguished|fallback confirmed on|read-only reboot)/ {
-            line = $0
-            sub(/^[[:space:]]*journal_reboot_qemu_linux_test[.]go:[0-9]+: /, "", line)
-            if (line != proof[++proved] || seen != phase[proved] || audited) refused = 1
-        }
-        /^PHANTOWD_(UPDATE_TRIAL_(EXT4 |BOOT_SEED |GUEST_RESET |BOOT_REOPEN |BOOT_AUDIT )|REVISIONSTORE_MEDIA_COMPLETE )/ {
-            if ($0 == audit && seen == 4 && !audited) audited = 1
-            else if ($0 != expected[++seen]) refused = 1
-        }
-        /--- (FAIL|SKIP):|^FAIL$|Kernel panic|WARNING: DATA RACE/ { refused = 1 }
-        NF { last = $0 }
-        END {
-            if ((mode != "verify-trial" && !audited) || (strict && proved != 4)) refused = 1
-            exit !(seen == 5 && !refused && last == expected[5])
-        }
-    ' "$left/rc0-update-trial.log"; then
+    if ! awk -v mode="$mode" -f "$script_dir/tests/verify-rc0-update-trial-log.awk" "$left/rc0-update-trial.log"; then
         echo 'update-trial evidence lacks ordered completion markers' >&2
         exit 1
     fi

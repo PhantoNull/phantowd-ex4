@@ -162,7 +162,7 @@ def check_management_rollback(content, boot, lines, mode="management-rollback"):
         raise ValueError("the management log differs from the verified fallback, candidate and fallback boot order")
 
 
-def check_runner(mode, content, boot, pair):
+def check_runner(mode, content, boot, pair, require_preparation_boot=False):
     lines = content["runner.log"].decode("utf-8", errors="replace").splitlines()
     if mode in MANAGEMENT_MODES:
         return check_management_rollback(content, boot, lines, mode)
@@ -174,6 +174,14 @@ def check_runner(mode, content, boot, pair):
         if seen != list(markers) or lines[-1:] != [TRIAL_MARKERS[-1]] or any(
                 line.startswith(("--- FAIL:", "--- SKIP:", "FAIL")) or "Kernel panic" in line for line in lines):
             raise ValueError("the trial log lacks the ordered interruption and fallback evidence")
+        if require_preparation_boot:
+            checked = subprocess.run(
+                ["awk", "-v", "mode=verify-trial-preparation-boot", "-f",
+                 str(SUPPORT / "tests/verify-rc0-update-trial-log.awk")],
+                input=content["runner.log"], timeout=15, check=False,
+            )
+            if checked.returncode != 0:
+                raise ValueError("the trial log lacks the fallback reader preflight and ordered preparation evidence")
         return
 
     seed, interrupt, fallback = PHASES[mode]
@@ -202,7 +210,7 @@ def load_mode_evidence(mode, directory, expected_evidence_digest):
     return verify_manifest(directory, mode, names, expected_evidence_digest)
 
 
-def verify_mode_records(mode, content, receipts, preview_digest):
+def verify_mode_records(mode, content, receipts, preview_digest, require_preparation_boot=False):
     pair = runpy.run_path(str(SUPPORT / "qemu-rc0-pair.py"))
     preview = runpy.run_path(str(SUPPORT / "verify-rc0-release-preview.py"))
     boot = [verify_records(content, role, receipt, preview["parse_receipt"](receipt)[0], pair["RC0_LANE"])
@@ -214,12 +222,13 @@ def verify_mode_records(mode, content, receipts, preview_digest):
     plan = json.loads(content["release-preview.json"].decode("utf-8"), object_pairs_hook=preview["unique_object"])
     if not preview["matches_preview"](plan, content["candidate-comparison.txt"], content["fallback-comparison.txt"]):
         raise ValueError("the retained release preview differs from the verified receipts")
-    check_runner(mode, content, boot, pair)
+    check_runner(mode, content, boot, pair, require_preparation_boot)
 
 
-def verify(mode, directory, candidate, fallback, preview_digest, expected_evidence_digest=None):
+def verify(mode, directory, candidate, fallback, preview_digest, expected_evidence_digest=None,
+           require_preparation_boot=False):
     content, manifest_digest = load_mode_evidence(mode, directory, expected_evidence_digest)
-    verify_mode_records(mode, content, (read(candidate), read(fallback)), preview_digest)
+    verify_mode_records(mode, content, (read(candidate), read(fallback)), preview_digest, require_preparation_boot)
     return manifest_digest
 
 
@@ -238,7 +247,7 @@ def read_campaign_pins(path):
     return approved
 
 
-def verify_campaign(directory, candidate, fallback, preview_digest, approvals):
+def verify_campaign(directory, candidate, fallback, preview_digest, approvals, require_preparation_boot=False):
     approved = read_campaign_pins(approvals)
     if directory.is_symlink() or not directory.is_dir():
         raise ValueError("a recovery campaign evidence directory is required")
@@ -246,9 +255,10 @@ def verify_campaign(directory, candidate, fallback, preview_digest, approvals):
     for mode in CAMPAIGN_MODES:
         try:
             content, _ = load_mode_evidence(mode, directory / mode, approved[mode])
-            verify_mode_records(mode, content, receipts, preview_digest)
+            verify_mode_records(mode, content, receipts, preview_digest, require_preparation_boot)
         except (OSError, ValueError) as error:
             raise ValueError(f"{mode}: {error}") from error
+    preparation = ("trial_preparation_evidence=verified",) if require_preparation_boot else ()
     return (
         "format=phantowd-rc0-recovery-campaign-v1",
         "scope=qemu-armv5",
@@ -256,6 +266,7 @@ def verify_campaign(directory, candidate, fallback, preview_digest, approvals):
         f"fallback_comparison_sha256={digest(receipts[1])}",
         f"release_preview_sha256={preview_digest}",
         *(f"{mode} {approved[mode]}" for mode in CAMPAIGN_MODES),
+        *preparation,
         "independent_pins=matched",
         "flashable=no",
         "installable=no",
@@ -268,6 +279,8 @@ def main():
     for name in ("evidence", "candidate_receipt", "fallback_receipt"):
         parser.add_argument(name, type=Path)
     parser.add_argument("approved_preview_sha256", help="SHA-256 recorded separately when approving the paired preview")
+    parser.add_argument("--require-preparation-boot", action="store_true",
+                        help="require the fallback reader preflight and preparation evidence in the trial log")
     pins = parser.add_mutually_exclusive_group()
     pins.add_argument("--expected-evidence-sha256", help="SHA-256 of evidence.sha256 recorded separately after the rehearsal")
     pins.add_argument("--approved-inventories", type=Path, help="file of independently approved MODE SHA256 rows for the campaign")
@@ -278,18 +291,22 @@ def main():
         parser.error("--expected-evidence-sha256 must be 64 lowercase hex digits")
     if (args.mode == "campaign") != (args.approved_inventories is not None):
         parser.error("--approved-inventories is required for campaign mode and applies only to that mode")
+    if args.require_preparation_boot and args.mode not in ("trial-interruption", "campaign"):
+        parser.error("--require-preparation-boot applies to trial-interruption and campaign modes")
     try:
         if args.mode == "campaign":
             report = verify_campaign(args.evidence, args.candidate_receipt, args.fallback_receipt,
-                                     args.approved_preview_sha256, args.approved_inventories)
+                                     args.approved_preview_sha256, args.approved_inventories, args.require_preparation_boot)
             print("\n".join(report))
             return
         manifest_digest = verify(args.mode, args.evidence, args.candidate_receipt, args.fallback_receipt,
-                                 args.approved_preview_sha256, args.expected_evidence_sha256)
+                                 args.approved_preview_sha256, args.expected_evidence_sha256, args.require_preparation_boot)
     except (OSError, ValueError, RuntimeError, KeyError, TypeError, RecursionError,
             subprocess.TimeoutExpired) as error:
         parser.exit(1, f"RC0 recovery evidence check failed: {error}\n")
     print(f"Verified RC0 {args.mode} records and guest logs against both comparison receipts (QEMU only).")
+    if args.require_preparation_boot:
+        print("trial_preparation_evidence=verified")
     pin = "matched" if args.expected_evidence_sha256 is not None else "unprovided"
     print(f"evidence_sha256={manifest_digest} independent_pin={pin}")
 

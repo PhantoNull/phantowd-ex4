@@ -426,8 +426,14 @@ per line. Keep that approval outside the archived evidence.
 ```sh
 python3 -B support/verify-rc0-recovery-evidence.py campaign "$PAIR_EVIDENCE" \
   "$CANDIDATE_RECEIPT" "$FALLBACK_RECEIPT" "$APPROVED_PREVIEW_SHA256" \
-  --approved-inventories "$APPROVED_RECOVERY_DIGESTS"
+  --approved-inventories "$APPROVED_RECOVERY_DIGESTS" --require-preparation-boot
 ```
+
+The current campaign checks the fallback reader preflight and each preparation,
+recovery and read-only review checkpoint with the same verifier as clean RC0 CI.
+Use `--require-preparation-boot` with `trial-interruption` when checking one new
+trial on its own. For an older approved campaign use its recorded harness and
+arguments.
 
 Use the preview digest recorded at approval and the separately approved
 comparison receipts. The checker verifies each pinned checksum inventory

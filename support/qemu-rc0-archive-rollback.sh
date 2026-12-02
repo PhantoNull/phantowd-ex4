@@ -130,8 +130,8 @@ if [ -n "$trial_api" ]; then
     candidate_set=$(sha256sum < "$scratch/candidate-boot.sha256")
     fallback_set=$(sha256sum < "$scratch/fallback-boot.sha256")
     if ! grep -Fxq "RC0 trial boot sets candidate_sha256=${candidate_set%% *} fallback_sha256=${fallback_set%% *}" "$evidence/runner.log" ||
-        ! grep -Fxq 'PHANTOWD_REVISIONSTORE_MEDIA_COMPLETE base_unchanged=true authority=false scope=qemu-only' "$evidence/runner.log"; then
-        echo 'The journal rehearsal did not confirm both verified boot sets and completion' >&2
+        ! awk -v mode=verify-trial-preparation-boot -f "$support/tests/verify-rc0-update-trial-log.awk" "$evidence/runner.log"; then
+        echo 'The journal rehearsal lacks verified boot sets or ordered preparation and fallback evidence' >&2
         exit 1
     fi
     (cd "$scratch" && sha256sum --strict -c fallback-review-api.sha256)
