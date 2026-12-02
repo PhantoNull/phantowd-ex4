@@ -18,7 +18,7 @@ fi
 mode=$1
 smb_archive=0
 case "$mode" in
-    nfs-rollback|nfs-interruption|iscsi-rollback|iscsi-interruption|trial-interruption) ;;
+    management-rollback|nfs-rollback|nfs-interruption|iscsi-rollback|iscsi-interruption|trial-interruption) ;;
     smb-rollback|smb-interruption) smb_archive=1 ;;
     *) echo 'Choose an RC0 rollback or interruption mode' >&2; exit 2 ;;
 esac
@@ -135,6 +135,7 @@ if [ -n "$trial_api" ]; then
     (cd "$scratch" && sha256sum --strict -c fallback-review-api.sha256)
 else
     PHANTOWD_RC0_NFS_ROLLBACK_FROM="$scratch/fallback" PHANTOWD_RC0_ISCSI_ROLLBACK_FROM="$scratch/fallback" \
+        PHANTOWD_RC0_MANAGEMENT_ROLLBACK_FROM="$scratch/fallback" \
         PHANTOWD_RC0_SMB_UPGRADE_FROM="$scratch/fallback" PHANTOWD_RC0_SMB_ARCHIVE_ROLLBACK="$smb_archive" \
         PHANTOWD_RC0_ISCSI_CLIENT="$initiator" sh "$support/qemu-rc0-management.sh" \
         "$scratch/candidate" "$host_go" "$evidence/rc0-management" "$mode" > "$evidence/runner.log" 2>&1

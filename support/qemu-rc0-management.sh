@@ -4,9 +4,9 @@
 set -eu
 
 case "$#:${4:-}" in
-    3:|4:cooling-hold|4:initial-recovery|4:restore|4:nfs|4:nfs-rollback|4:nfs-interruption|4:nfs-storage-loss|4:smb|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:smb-upgrade|4:smb-rollback|4:smb-interruption|4:iscsi|4:iscsi-rollback|4:iscsi-interruption|4:iscsi-loss|4:iscsi-storage-loss|4:mixed) ;;
+    3:|4:cooling-hold|4:initial-recovery|4:restore|4:management-rollback|4:nfs|4:nfs-rollback|4:nfs-interruption|4:nfs-storage-loss|4:smb|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:smb-upgrade|4:smb-rollback|4:smb-interruption|4:iscsi|4:iscsi-rollback|4:iscsi-interruption|4:iscsi-loss|4:iscsi-storage-loss|4:mixed) ;;
     *)
-        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [cooling-hold|initial-recovery|restore|nfs|nfs-rollback|nfs-interruption|nfs-storage-loss|smb|smb-legacy|smb-loss|smb-storage-loss|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-rollback|iscsi-interruption|iscsi-loss|iscsi-storage-loss|mixed]' >&2
+        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [cooling-hold|initial-recovery|restore|management-rollback|nfs|nfs-rollback|nfs-interruption|nfs-storage-loss|smb|smb-legacy|smb-loss|smb-storage-loss|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-rollback|iscsi-interruption|iscsi-loss|iscsi-storage-loss|mixed]' >&2
         exit 2 ;;
 esac
 images=$1
@@ -34,6 +34,9 @@ verify_original_images() {
 verify_original_images "$images"
 archive_service=
 case "$mode" in
+    management-rollback)
+        archive_service=management
+        archive_fallback=${PHANTOWD_RC0_MANAGEMENT_ROLLBACK_FROM:?set the directory of the retained management fallback image} ;;
     nfs-rollback|nfs-interruption)
         archive_service=nfs
         archive_fallback=${PHANTOWD_RC0_NFS_ROLLBACK_FROM:?set the directory of the retained NFS fallback image} ;;
@@ -283,12 +286,13 @@ run_pair() {
 
 run_boot() {
     boot_phase=$1
+    boot_source=${4:-$images}
     log="$log_prefix.$boot_phase.log"
     # The hosted reader has a different UID. Keep the fixture inputs private.
     (umask 022; : > "$log")
     set -- "$qemu" \
         -M versatilepb -cpu arm926 -m 256M -display none -serial stdio -monitor none -no-reboot -nic none \
-        -kernel "$images/zImage" -dtb "$images/versatile-pb.dtb" \
+        -kernel "$boot_source/zImage" -dtb "$boot_source/versatile-pb.dtb" \
         -drive "file=$image,if=none,id=rootdisk,format=raw,readonly=on" \
         -device lsi53c895a,id=scsi0 -device scsi-hd,bus=scsi0.0,drive=rootdisk,serial=RC0-ROOT \
         -drive "file=$2,if=none,id=statedisk,format=raw,cache=writethrough" \
@@ -404,11 +408,69 @@ run_archive_rollback() {
     done
 }
 
+run_tls_boots() {
+    candidate_fixture=$image
+    fallback_source=${1:-}
+    fallback_fixture=${2:-}
+    for phase in seed verify rotated; do
+        role=candidate
+        phase_source=$images
+        image=$candidate_fixture
+        if [ "$phase" != verify ] && [ -n "$fallback_source" ]; then
+            role=fallback
+            phase_source=$fallback_source
+            image=$fallback_fixture
+        fi
+        if [ -n "$fallback_source" ]; then
+            boot_hashes=$(cd "$phase_source" && sha256sum -- zImage versatile-pb.dtb rootfs.ext2)
+            boot_set=$(printf '%s\n' "$boot_hashes" | sha256sum)
+            printf 'PHANTOWD_RC0_TLS_ARCHIVE_BOOT phase=%s role=%s boot_set_sha256=%s\n' \
+                "$phase" "$role" "${boot_set%% *}"
+        fi
+        run_boot "$phase" "$data" "$volume" "$phase_source"
+        expected="PHANTOWD_RC0_SUPERVISOR_READY phase=$phase https_login=true tls=local_provisioned policy=confirmed same_file=refused wrong_bytes=refused synthetic_state=true clean_stop=true"
+        identities="PHANTOWD_RC0_SERVICE_IDENTITIES_READY phase=$phase original=true runtime_lock=verified release=verified"
+        storage="PHANTOWD_RC0_BOOT_STORAGE_READY phase=$phase exact_bind=true registry_lock=verified release=verified"
+        samba="PHANTOWD_RC0_SAMBA_STATE_READY phase=$phase original=true runtime_lock=verified release=verified"
+        chap="PHANTOWD_RC0_ISCSI_CREDENTIALS phase=$phase opaque=true original=true lock_released=true"
+        if ! awk -v ready="$expected" -v identities="$identities" -v storage="$storage" -v samba="$samba" -v chap="$chap" -v stopped="PHANTOWD_RC0_STATE_UNMOUNTED phase=$phase" '
+            { sub(/\r$/, "") }
+            $0 == ready { startup++ }
+            $0 == identities { identity++ }
+            $0 == storage { roster++ }
+            $0 == samba { samba_state++ }
+            $0 == chap { credential_state++ }
+            $0 == stopped { unmount++ }
+            END { exit !(startup == 1 && identity == 1 && roster == 1 && samba_state == 1 && credential_state == 1 && unmount == 1) }
+        ' "$log" || ! grep -F 'reboot: Restarting system' "$log" >/dev/null ||
+            grep -Eq 'PHANTOWD_RC0_SUPERVISOR_FAILED|Kernel panic' "$log"; then
+            tail -n 25 "$log" >&2
+            exit 1
+        fi
+        printf '%s\n' "$expected"
+    done
+    if ! sh "$support/qemu-rc0-check-tls-persistence.sh" "$log_prefix.seed.log" "$log_prefix.verify.log" "$log_prefix.rotated.log"; then
+        echo 'RC0 did not retain both authenticated TLS generations across boots' >&2
+        exit 1
+    fi
+}
+
+run_management_rollback() {
+    record_original_images "$archive_fallback"
+    candidate_root=$image
+    fallback_root="$scratch/fallback-root.ext2"
+    image=$fallback_root
+    prepare_image "$archive_fallback/rootfs.ext2"
+    image=$candidate_root
+    run_tls_boots "$archive_fallback" "$fallback_root"
+}
+
 if [ "$mode" != all ]; then
     case "$mode" in
         cooling-hold) run_cooling_hold ;;
         initial-recovery) run_initial_recovery ;;
         restore) run_restore ;;
+        management-rollback) run_management_rollback ;;
         nfs-rollback|nfs-interruption|iscsi-rollback|iscsi-interruption) run_archive_rollback ;;
         smb-upgrade|smb-rollback|smb-interruption) run_smb_upgrade ;;
         *) run_pair "$mode" ;;
@@ -418,29 +480,7 @@ if [ "$mode" != all ]; then
 fi
 
 run_cooling_hold
-for phase in seed verify rotated; do
-    run_boot "$phase" "$data" "$volume"
-    expected="PHANTOWD_RC0_SUPERVISOR_READY phase=$phase https_login=true tls=local_provisioned policy=confirmed same_file=refused wrong_bytes=refused synthetic_state=true clean_stop=true"
-    identities="PHANTOWD_RC0_SERVICE_IDENTITIES_READY phase=$phase original=true runtime_lock=verified release=verified"
-    storage="PHANTOWD_RC0_BOOT_STORAGE_READY phase=$phase exact_bind=true registry_lock=verified release=verified"
-    samba="PHANTOWD_RC0_SAMBA_STATE_READY phase=$phase original=true runtime_lock=verified release=verified"
-    chap="PHANTOWD_RC0_ISCSI_CREDENTIALS phase=$phase opaque=true original=true lock_released=true"
-    if ! awk -v ready="$expected" -v identities="$identities" -v storage="$storage" -v samba="$samba" -v chap="$chap" -v stopped="PHANTOWD_RC0_STATE_UNMOUNTED phase=$phase" '
-        { sub(/\r$/, "") }
-        $0 == ready { startup++ }
-        $0 == identities { identity++ }
-        $0 == storage { roster++ }
-        $0 == samba { samba_state++ }
-        $0 == chap { credential_state++ }
-        $0 == stopped { unmount++ }
-        END { exit !(startup == 1 && identity == 1 && roster == 1 && samba_state == 1 && credential_state == 1 && unmount == 1) }
-    ' "$log" || ! grep -F 'reboot: Restarting system' "$log" >/dev/null ||
-        grep -Eq 'PHANTOWD_RC0_SUPERVISOR_FAILED|Kernel panic' "$log"; then
-        tail -n 25 "$log" >&2
-        exit 1
-    fi
-    printf '%s\n' "$expected"
-done
+run_tls_boots
 
 tr -d '\r' < "$log_prefix.seed.log" |
     grep -Fx 'PHANTOWD_RC0_NFT_READY inet=verified json=1 table=removed scope=nicless-qemu' >/dev/null
@@ -472,10 +512,6 @@ tr -d '\r' < "$log_prefix.seed.log" |
     grep -Fx 'PHANTOWD_RC0_ISCSI_PROVISION policy=confirmed mismatch=refused reuse=refused interrupted=retained pending=retained published=true replay=refused' >/dev/null
 tr -d '\r' < "$log_prefix.rotated.log" |
     grep -Fx 'PHANTOWD_RC0_STATE_PUBLICATION absent=refused symlink=refused staging=refused credentials_pending=refused stale_policy=refused independent_tls=verified storage_hash=verified grant=published' >/dev/null
-if ! sh "$support/qemu-rc0-check-tls-persistence.sh" "$log_prefix.seed.log" "$log_prefix.verify.log" "$log_prefix.rotated.log"; then
-    echo 'RC0 did not retain both authenticated TLS generations across boots' >&2
-    exit 1
-fi
 run_initial_recovery
 run_restore
 run_pair nfs

@@ -46,6 +46,40 @@ def make_target_position(script, target):
 
 
 class BuildFeedbackTests(unittest.TestCase):
+    def test_management_rollback_binds_boot_roles_and_rotated_certificate(self):
+        verifier = runpy.run_path(str(ROOT / "support/verify-rc0-recovery-evidence.py"))
+        boot = (b"candidate boot checksums\n", b"fallback boot checksums\n")
+        original, replacement = "1" * 64, "2" * 64
+        content, runner = {}, []
+        for phase, role, boot_index in (
+            ("seed", "fallback", 1), ("verify", "candidate", 0), ("rotated", "fallback", 1),
+        ):
+            ready = (
+                f"PHANTOWD_RC0_SUPERVISOR_READY phase={phase} https_login=true tls=local_provisioned "
+                "policy=confirmed same_file=refused wrong_bytes=refused synthetic_state=true clean_stop=true"
+            )
+            fingerprint = replacement if phase == "rotated" else original
+            lines = [f"PHANTOWD_RC0_TLS_CERTIFICATE phase={phase} sha256={fingerprint}"]
+            if phase == "verify":
+                lines.extend((
+                    "PHANTOWD_RC0_TLS_ROTATION live=refused wrong_fingerprint=refused stale=refused replacement=published",
+                    f"PHANTOWD_RC0_TLS_CERTIFICATE phase=replacement sha256={replacement}",
+                ))
+            lines.extend((ready, f"PHANTOWD_RC0_STATE_UNMOUNTED phase={phase}", "reboot: Restarting system"))
+            content[f"rc0-management.{phase}.log"] = ("\r\n".join(lines) + "\r\n").encode()
+            checksum = hashlib.sha256(boot[boot_index]).hexdigest()
+            runner.extend((f"PHANTOWD_RC0_TLS_ARCHIVE_BOOT phase={phase} role={role} boot_set_sha256={checksum}", ready))
+        runner.append("PHANTOWD_RC0_TLS_PERSISTENCE initial=verified replacement=verified")
+        check = verifier["check_management_rollback"]
+        check(content, boot, runner)
+        with self.assertRaisesRegex(ValueError, "fallback, candidate and fallback boot order"):
+            check(content, boot[::-1], runner)
+        rotated = "rc0-management.rotated.log"
+        stale = content.copy()
+        stale[rotated] = content[rotated].replace(replacement.encode(), original.encode())
+        with self.assertRaisesRegex(ValueError, "ordered authenticated TLS persistence"):
+            check(stale, boot, runner)
+
     def test_recovery_evidence_checks_the_independent_pin_before_logs(self):
         script = ROOT / "support/verify-rc0-recovery-evidence.py"
         mode = "trial-interruption"
@@ -81,6 +115,7 @@ class BuildFeedbackTests(unittest.TestCase):
                 'set -eu\n'
                 'test "$(cat "$1/rootfs.ext2")" = "candidate rootfs.ext2"\n'
                 'case "$4" in\n'
+                '    management-rollback) fallback=$PHANTOWD_RC0_MANAGEMENT_ROLLBACK_FROM ;;\n'
                 '    nfs-interruption) fallback=$PHANTOWD_RC0_NFS_ROLLBACK_FROM ;;\n'
                 '    smb-interruption) fallback=$PHANTOWD_RC0_SMB_UPGRADE_FROM; test "$PHANTOWD_RC0_SMB_ARCHIVE_ROLLBACK" = 1 ;;\n'
                 '    iscsi-interruption) fallback=$PHANTOWD_RC0_ISCSI_ROLLBACK_FROM; test "$(cat "$PHANTOWD_RC0_ISCSI_CLIENT")" = "test initiator" ;;\n'
@@ -180,7 +215,7 @@ class BuildFeedbackTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("did not confirm both verified boot sets", result.stderr)
             self.assertFalse((changed_trial / "rehearsal.txt").exists())
-            for mode in ("nfs-interruption", "smb-interruption", "iscsi-interruption", "trial-interruption"):
+            for mode in ("management-rollback", "nfs-interruption", "smb-interruption", "iscsi-interruption", "trial-interruption"):
                 with self.subTest(mode=mode):
                     verified = root / mode
                     result = rehearse(verified, mode=mode)

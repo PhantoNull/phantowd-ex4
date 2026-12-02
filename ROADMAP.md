@@ -4109,6 +4109,12 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   boot and fresh readiness checks. It retains the original review reason and
   candidate observation. Product boot observation, storage placement, layout
   and rollback behavior require their own qualification.
+  The archived management rehearsal now boots the fallback, candidate and
+  fallback on one disposable ARMv5 ext4 state disk. The original administrator
+  authenticates over HTTPS on every boot and the policy is retained. The candidate
+  retains the original certificate before rotation, and the fallback
+  presents the separately observed replacement afterward.
+  [Management rollback rehearsal](board/wd/ex4/HOST-REHEARSAL.md#rehearse-management-access-after-a-return-to-the-previous-image)
 - **M10.5 — Interruption campaign.** Inject corrupt/truncated/wrong-model payloads,
   bad signatures, stale versions, unavailable state, full media and process exits
   in simulation. Physical power interruption at durable boundaries is a separate

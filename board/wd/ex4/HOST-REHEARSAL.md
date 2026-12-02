@@ -321,6 +321,32 @@ digest was refused before guest startup.
 [Candidate comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46703826034) ·
 [Fallback comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46698480870)
 
+### Rehearse management access after a return to the previous image
+
+Use the archive runner above with `management-rollback` and the paired
+`--release-preview`. It boots the fallback, the candidate and the fallback
+again on the same disposable ext4 state disk. The first boot provisions an
+administrator and TLS certificate. The candidate requires the original
+certificate and administrator over authenticated HTTPS before publishing a
+replacement certificate. After a controlled shutdown, the fallback must
+read the same account and policy and present the replacement certificate.
+Each guest records a clean stop and state unmount.
+
+The host records the verified kernel, DTB and root filesystem set for each
+boot. To audit the evidence, run the checker below once with
+`management-rollback` and its approved checksum inventory digest.
+The verifier checks the image order and both certificate generations against
+the retained guest logs.
+
+The December 2, 2026 rehearsal used candidate `0bb9e2f` and fallback
+`62b7826`. The two manifests authenticated ten payloads each under separate
+test keys. All three guests authenticated with the original administrator.
+The fallback presented the replacement certificate installed by the
+candidate. The independent evidence recheck matched the inventory digest
+`af518c786a44c699b13a3a5f20c119cff5354617fe7f89a7f4bd56a6f7414e82`.
+[Candidate comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46922798922) ·
+[Fallback comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46906518520)
+
 ### Review the interruption results for one image pair
 
 Run the journal and the three service interruption modes with the same verified

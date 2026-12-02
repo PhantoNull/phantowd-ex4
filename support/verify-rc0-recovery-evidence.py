@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
 
-"""Recheck retained RC0 interruption evidence against two trusted receipts."""
+"""Recheck retained RC0 recovery evidence against two trusted receipts."""
 
 import argparse
 import hashlib
@@ -9,6 +9,8 @@ import json
 from pathlib import Path
 import re
 import runpy
+import subprocess
+import tempfile
 
 
 SUPPORT = Path(__file__).resolve().parent
@@ -18,6 +20,8 @@ PHASES = {
     "iscsi-interruption": ("iscsi-archive-seed", "iscsi-archive-interrupt", "iscsi-archive-fallback"),
 }
 ROLES = ("candidate", "fallback")
+MANAGEMENT_BOOTS = (("seed", "fallback"), ("verify", "candidate"), ("rotated", "fallback"))
+TLS_PERSISTENCE = "PHANTOWD_RC0_TLS_PERSISTENCE initial=verified replacement=verified"
 SHA256 = re.compile(r"[0-9a-f]{64}")
 BOOT_FILES = ("zImage", "versatile-pb.dtb", "rootfs.ext2")
 COMPARED_FILES = (*BOOT_FILES, "buildroot.config", "linux.config", "buildroot-show-info.json",
@@ -52,6 +56,8 @@ def expected_files(mode):
     names.update(("release-preview.json", "runner.log"))
     if mode == "trial-interruption":
         names.add("fallback-review-api.sha256")
+    elif mode == "management-rollback":
+        names.update(f"rc0-management.{phase}.log" for phase, _ in MANAGEMENT_BOOTS)
     else:
         names.update(guest_log_name(phase, role) for phase in PHASES[mode] for role in ("server", "client"))
     if mode == "iscsi-interruption":
@@ -115,8 +121,35 @@ def verify_manifest(directory, mode, names, expected_digest):
     return content, manifest_digest
 
 
+def check_management_rollback(content, boot, lines):
+    with tempfile.TemporaryDirectory(prefix="phantowd-tls-evidence-") as directory:
+        logs = []
+        expected = []
+        for phase, role in MANAGEMENT_BOOTS:
+            name = f"rc0-management.{phase}.log"
+            path = Path(directory) / name
+            path.write_bytes(content[name])
+            logs.append(path)
+            boot_set = digest(boot[ROLES.index(role)])
+            expected.append(f"PHANTOWD_RC0_TLS_ARCHIVE_BOOT phase={phase} role={role} boot_set_sha256={boot_set}")
+            ready = [line for line in content[name].decode("utf-8", errors="replace").splitlines()
+                     if line.startswith("PHANTOWD_RC0_SUPERVISOR_READY ")]
+            expected.extend(ready)
+        checked = subprocess.run(
+            ["sh", SUPPORT / "qemu-rc0-check-tls-persistence.sh", *logs],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=15, check=False,
+        )
+    if checked.returncode != 0 or checked.stdout != TLS_PERSISTENCE + "\n":
+        raise ValueError("the management logs lack ordered authenticated TLS persistence")
+    expected.append(TLS_PERSISTENCE)
+    if [line for line in lines if line.startswith("PHANTOWD_RC0_")] != expected:
+        raise ValueError("the management log differs from the verified fallback, candidate and fallback boot order")
+
+
 def check_runner(mode, content, boot, pair):
     lines = content["runner.log"].decode("utf-8", errors="replace").splitlines()
+    if mode == "management-rollback":
+        return check_management_rollback(content, boot, lines)
     if mode == "trial-interruption":
         sets = f"RC0 trial boot sets candidate_sha256={digest(boot[0])} fallback_sha256={digest(boot[1])}"
         markers = (sets, *TRIAL_MARKERS)
@@ -168,7 +201,7 @@ def verify(mode, directory, candidate, fallback, preview_digest, expected_eviden
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("trial-interruption", *PHASES))
+    parser.add_argument("mode", choices=("management-rollback", "trial-interruption", *PHASES))
     for name in ("evidence", "candidate_receipt", "fallback_receipt"):
         parser.add_argument(name, type=Path)
     parser.add_argument("approved_preview_sha256", help="SHA-256 recorded separately when approving the paired preview")
@@ -181,7 +214,8 @@ def main():
     try:
         manifest_digest = verify(args.mode, args.evidence, args.candidate_receipt, args.fallback_receipt,
                                  args.approved_preview_sha256, args.expected_evidence_sha256)
-    except (OSError, ValueError, RuntimeError, KeyError, TypeError, RecursionError) as error:
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError, RecursionError,
+            subprocess.TimeoutExpired) as error:
         parser.exit(1, f"RC0 recovery evidence check failed: {error}\n")
     print(f"Verified RC0 {args.mode} records and guest logs against both comparison receipts (QEMU only).")
     pin = "matched" if args.expected_evidence_sha256 is not None else "unprovided"
