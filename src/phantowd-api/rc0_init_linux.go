@@ -123,6 +123,9 @@ func rc0BootServiceStatus(ctx context.Context) (state, reason string) {
 	var control unix.Stat_t
 	err = unix.Lstat(rc0BootControlDir, &control)
 	if errors.Is(err, unix.ENOENT) {
+		if !rc0RuntimeAbsent() {
+			return "review-required", "control-directory-unconfirmed"
+		}
 		if grants == nil {
 			return "waiting-for-grant", ""
 		}
@@ -138,6 +141,11 @@ func rc0BootServiceStatus(ctx context.Context) (state, reason string) {
 		return "review-required", "supervisor-unconfirmed"
 	}
 	return "ready", ""
+}
+
+func rc0RuntimeAbsent() bool {
+	_, err := os.Lstat(rc0RuntimeDirectory)
+	return errors.Is(err, os.ErrNotExist)
 }
 
 func rc0BootStateMedia(ctx context.Context) naspolicyrpc.StateMedia {
@@ -480,7 +488,7 @@ func stopRC0BootService(ctx context.Context, request byte) error {
 	var st unix.Stat_t
 	err := unix.Lstat(rc0BootControlDir, &st)
 	if errors.Is(err, unix.ENOENT) {
-		if request == rc0StopRequest {
+		if request == rc0StopRequest && rc0RuntimeAbsent() {
 			return nil
 		}
 		return errRC0Review

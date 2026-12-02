@@ -571,6 +571,8 @@ tr -d '\r' < "$log_prefix.rotated.log" |
     grep -Fx 'PHANTOWD_RC0_BOOT_POLICY_DRIFT phase=stopped status=review start=refused state_media=available update_trial=observed evidence=retained' >/dev/null
 tr -d '\r' < "$log_prefix.rotated.log" |
     grep -Fx 'PHANTOWD_RC0_BOOT_POLICY_DRIFT phase=ready status=review https=authenticated evidence=retained' >/dev/null
+tr -d '\r' < "$log_prefix.rotated.log" |
+    grep -Fx 'PHANTOWD_RC0_CONTROL_MISSING status=review stop=refused start=refused withdraw=refused state_media=available https=authenticated' >/dev/null
 for role in policy.json storage.json; do
     tr -d '\r' < "$log_prefix.rotated.log" |
         grep -Fx "PHANTOWD_RC0_STATE_INSPECTION missing=$role start=refused state_media=available update_trial=observed evidence=retained" >/dev/null

@@ -844,6 +844,8 @@ and recovery do not. **Depends on:** M0 for tests; M7 for physical placement.
   An admitted supervisor exit outside verified init stop retains the protected
   boot-local control directory. The init lifecycle refuses to confirm stop,
   restart management or withdraw the grant after that exit.
+  A remaining runtime directory also requires review if the control directory
+  is absent. Init preserves the grant and refuses to confirm teardown.
   From a root console, `/etc/init.d/S51phantowd-management status` reports
   `state=waiting-for-grant` before boot admission, `state=stopped` with a
   published handoff and no supervisor, or `state=ready` after the active

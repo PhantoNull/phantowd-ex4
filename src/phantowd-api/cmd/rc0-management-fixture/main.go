@@ -855,6 +855,12 @@ func serveFromInit(ctx context.Context, credentials []byte) (result error) {
 		return err
 	}
 	if os.Getenv("PHANTOWD_RC0_INIT_STATUS_FIXTURE") == "1" {
+		if err := proveMissingBootControlRequiresReview(ctx, credentials); err != nil {
+			return err
+		}
+		if err := expectInitStatus(ctx, "ready", ""); err != nil {
+			return err
+		}
 		if err := proveBootPolicyDrift(ctx, credentials, true); err != nil {
 			return err
 		}
@@ -914,6 +920,32 @@ func serveFromInit(ctx context.Context, credentials []byte) (result error) {
 	fmt.Println("PHANTOWD_RC0_INIT symlink=refused address_in_use=refused duplicate=refused immediate_stop=confirmed https=verified shutdown=confirmed")
 	fmt.Println("PHANTOWD_RC0_NFS_DRAIN management_only=refused https=preserved")
 	fmt.Printf("PHANTOWD_RC0_TLS_CERTIFICATE phase=rotated sha256=%s\n", fingerprint)
+	return nil
+}
+
+func proveMissingBootControlRequiresReview(ctx context.Context, credentials []byte) (result error) {
+	const retained = "/run/.rc0-fixture-retained-control"
+	if err := os.Rename(control, retained); err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, os.Rename(retained, control)) }()
+	var exit *exec.ExitError
+	for _, action := range []string{"stop", "start", "withdraw"} {
+		cmd := exec.CommandContext(ctx, api, "--rc0-boot-service="+action)
+		if err := cmd.Run(); !errors.As(err, &exit) || ctx.Err() != nil {
+			return fmt.Errorf("init accepted %s with the live runtime and missing control directory", action)
+		}
+	}
+	if err := expectInitStatus(ctx, "review-required", "control-directory-unconfirmed"); err != nil {
+		return err
+	}
+	if err := expectInitStateMedia(ctx, "space_available"); err != nil {
+		return err
+	}
+	if _, err := observeHTTPS(ctx, credentials); err != nil {
+		return err
+	}
+	fmt.Println("PHANTOWD_RC0_CONTROL_MISSING status=review stop=refused start=refused withdraw=refused state_media=available https=authenticated")
 	return nil
 }
 

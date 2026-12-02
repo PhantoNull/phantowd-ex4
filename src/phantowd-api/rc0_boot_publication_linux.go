@@ -181,7 +181,7 @@ func writeRC0BootRole(stage *os.File, name string, data []byte) error {
 
 func rc0BootServiceAbsent() bool {
 	_, err := os.Lstat(rc0BootControlDir)
-	return errors.Is(err, os.ErrNotExist)
+	return errors.Is(err, os.ErrNotExist) && rc0RuntimeAbsent()
 }
 
 func withdrawRC0BootGrant() error {

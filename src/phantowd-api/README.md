@@ -1073,6 +1073,9 @@ and refuses non-Versatile PB machines. See the
   socket. An admitted supervisor that exits without a verified stop leaves
   its protected control directory in `/run`. Init refuses stop and restart,
   and the publisher refuses to withdraw the grant for the rest of that boot.
+  If the control directory disappears while the runtime directory remains,
+  init reports review and refuses stop, start and grant publication or
+  withdrawal. The state commands can still inspect the admitted mount.
   Run `/etc/init.d/S51phantowd-management status` as root to inspect boot
   progress from the console. It prints one line and exits zero after a
   successful observation:
@@ -1092,7 +1095,7 @@ and refuses non-Versatile PB machines. See the
   | `boot-staging-unconfirmed` | The init hook could not confirm that boot staging was absent. |
   | `boot-grant-unconfirmed` | The init hook could not open the published grant, or the control directory remained after the grant disappeared. |
   | `policy-confirmation-unavailable` | The policy bytes could not be matched to the digest in the boot record. |
-  | `control-directory-unconfirmed` | The control directory could not be verified as a private root-owned directory. |
+  | `control-directory-unconfirmed` | The control directory is unverified, or it is absent while the management runtime directory remains. |
   | `supervisor-unconfirmed` | The expected root supervisor did not acknowledge readiness over its private socket. |
 
   A locked or unsafe lifecycle namespace causes a nonzero exit. Status
