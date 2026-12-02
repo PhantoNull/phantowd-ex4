@@ -4,9 +4,9 @@
 set -eu
 
 case "$#:${4:-}" in
-    3:|4:cooling-hold|4:initial-recovery|4:restore|4:management-rollback|4:management-interruption|4:nfs|4:nfs-rollback|4:nfs-interruption|4:nfs-storage-loss|4:smb|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:smb-upgrade|4:smb-rollback|4:smb-interruption|4:iscsi|4:iscsi-rollback|4:iscsi-interruption|4:iscsi-loss|4:iscsi-storage-loss|4:mixed) ;;
+    3:|4:cooling-hold|4:initial-recovery|4:restore|4:management-rollback|4:management-interruption|4:management-staged-interruption|4:nfs|4:nfs-rollback|4:nfs-interruption|4:nfs-storage-loss|4:smb|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:smb-upgrade|4:smb-rollback|4:smb-interruption|4:iscsi|4:iscsi-rollback|4:iscsi-interruption|4:iscsi-loss|4:iscsi-storage-loss|4:mixed) ;;
     *)
-        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [cooling-hold|initial-recovery|restore|management-rollback|management-interruption|nfs|nfs-rollback|nfs-interruption|nfs-storage-loss|smb|smb-legacy|smb-loss|smb-storage-loss|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-rollback|iscsi-interruption|iscsi-loss|iscsi-storage-loss|mixed]' >&2
+        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [cooling-hold|initial-recovery|restore|management-rollback|management-interruption|management-staged-interruption|nfs|nfs-rollback|nfs-interruption|nfs-storage-loss|smb|smb-legacy|smb-loss|smb-storage-loss|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-rollback|iscsi-interruption|iscsi-loss|iscsi-storage-loss|mixed]' >&2
         exit 2 ;;
 esac
 images=$1
@@ -34,7 +34,7 @@ verify_original_images() {
 verify_original_images "$images"
 archive_service=
 case "$mode" in
-    management-rollback|management-interruption)
+    management-rollback|management-interruption|management-staged-interruption)
         archive_service=management
         archive_fallback=${PHANTOWD_RC0_MANAGEMENT_ROLLBACK_FROM:?set the directory of the retained management fallback image} ;;
     nfs-rollback|nfs-interruption)
@@ -144,6 +144,9 @@ case " $(cat /proc/cmdline) " in
     *' phantowd.tls-interruption=1 '*)
         [ "$phase" = verify ]
         export PHANTOWD_RC0_TLS_INTERRUPTION=1 ;;
+    *' phantowd.tls-pending=1 '*)
+        case "$phase" in verify|rotated) ;; *) exit 1 ;; esac
+        export PHANTOWD_RC0_TLS_PENDING=1 ;;
 esac
 mount -t tmpfs -o mode=0755,size=64m tmpfs /run
 ifconfig lo 127.0.0.1 up
@@ -291,10 +294,17 @@ run_boot() {
     boot_phase=$1
     boot_source=${4:-$images}
     log="$log_prefix.$boot_phase.log"
-    tls_interrupt=
-    if [ "$mode:$boot_phase" = management-interruption:verify ]; then
-        tls_interrupt=' phantowd.tls-interruption=1'
-    fi
+    tls_argument=
+    cut_option=
+    case "$mode:$boot_phase" in
+        management-interruption:verify)
+            tls_argument=' phantowd.tls-interruption=1'
+            cut_option=--tls-replacement ;;
+        management-staged-interruption:verify)
+            tls_argument=' phantowd.tls-pending=1'
+            cut_option=--tls-staged-replacement ;;
+        management-staged-interruption:rotated) tls_argument=' phantowd.tls-pending=1' ;;
+    esac
     # The hosted reader has a different UID. Keep the fixture inputs private.
     (umask 022; : > "$log")
     set -- "$qemu" \
@@ -307,13 +317,13 @@ run_boot() {
         -drive "file=$3,if=none,id=datadisk,format=raw,cache=writethrough" \
         -device scsi-hd,bus=scsi0.0,drive=datadisk,serial=PHANTOWD-RC0-FIXTURE-DATA,wwn=0x500f000000000003,device_id=PHANTOWD-RC0-DATA \
         -object rng-random,id=rng0,filename=/dev/urandom -device virtio-rng-pci,rng=rng0 \
-        -append "console=ttyAMA0 root=/dev/sda rootwait ro panic=-1 init=/rc0-fixture/init phantowd.state=$boot_phase$tls_interrupt"
+        -append "console=ttyAMA0 root=/dev/sda rootwait ro panic=-1 init=/rc0-fixture/init phantowd.state=$boot_phase$tls_argument"
     if [ "$boot_phase" = initial-recovery-stage ]; then
         python3 -B "$support/qemu-rc0-initial-interrupt.py" "$log" "$@"
         return
     fi
-    if [ -n "$tls_interrupt" ]; then
-        python3 -B "$support/qemu-rc0-initial-interrupt.py" --tls-replacement "$log" "$@"
+    if [ -n "$cut_option" ]; then
+        python3 -B "$support/qemu-rc0-initial-interrupt.py" "$cut_option" "$log" "$@"
         return
     fi
     if ! timeout --signal=TERM --kill-after=5 75 "$@" > "$log" 2>&1; then
@@ -439,9 +449,9 @@ run_tls_boots() {
                 "$phase" "$role" "${boot_set%% *}"
         fi
         run_boot "$phase" "$data" "$volume" "$phase_source"
-        if [ "$mode:$phase" = management-interruption:verify ]; then
-            continue
-        fi
+        case "$mode:$phase" in
+            management-interruption:verify|management-staged-interruption:verify) continue ;;
+        esac
         expected="PHANTOWD_RC0_SUPERVISOR_READY phase=$phase https_login=true tls=local_provisioned policy=confirmed same_file=refused wrong_bytes=refused synthetic_state=true clean_stop=true"
         identities="PHANTOWD_RC0_SERVICE_IDENTITIES_READY phase=$phase original=true runtime_lock=verified release=verified"
         storage="PHANTOWD_RC0_BOOT_STORAGE_READY phase=$phase exact_bind=true registry_lock=verified release=verified"
@@ -464,9 +474,10 @@ run_tls_boots() {
         printf '%s\n' "$expected"
     done
     set -- "$log_prefix.seed.log" "$log_prefix.verify.log" "$log_prefix.rotated.log"
-    if [ "$mode" = management-interruption ]; then
-        set -- --interrupted "$@"
-    fi
+    case "$mode" in
+        management-interruption) set -- --interrupted "$@" ;;
+        management-staged-interruption) set -- --pending-publication "$@" ;;
+    esac
     if ! sh "$support/qemu-rc0-check-tls-persistence.sh" "$@"; then
         echo 'RC0 did not retain both authenticated TLS generations across boots' >&2
         exit 1
@@ -488,7 +499,7 @@ if [ "$mode" != all ]; then
         cooling-hold) run_cooling_hold ;;
         initial-recovery) run_initial_recovery ;;
         restore) run_restore ;;
-        management-rollback|management-interruption) run_management_rollback ;;
+        management-rollback|management-interruption|management-staged-interruption) run_management_rollback ;;
         nfs-rollback|nfs-interruption|iscsi-rollback|iscsi-interruption) run_archive_rollback ;;
         smb-upgrade|smb-rollback|smb-interruption) run_smb_upgrade ;;
         *) run_pair "$mode" ;;

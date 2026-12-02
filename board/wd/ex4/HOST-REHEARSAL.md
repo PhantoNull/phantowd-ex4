@@ -361,6 +361,19 @@ certificate was observed again. Its approved evidence inventory SHA-256 is
 Use `management-interruption` as the mode when auditing those logs. This
 rehearsal covers interruption after the certificate was published and synced.
 
+Run `management-staged-interruption` to rehearse recovery from a complete
+certificate that has yet to be published. The fixture prepares the
+pre-rename state on the disposable state disk, syncs it, and stops the
+candidate VM. It keeps both expected certificate fingerprints on a separate
+virtual disk. The fallback's packaged management binary must report review
+required, refuse startup and refuse an incorrect fingerprint. It then
+publishes the original staged file using the two confirmed fingerprints.
+The fixture checks the inode across publication and retry, and authenticates
+over HTTPS with the resumed certificate. The archived verifier requires
+ext4 recovery before the review log and the matching certificate after it.
+The same archived pair passed with evidence inventory SHA-256
+`7cda512c01d8c00d0bd1e8d7b346e86c11fdf6e8ae1018bf02a9755915d3038c`.
+
 ### Review the interruption results for one image pair
 
 Run the journal and the three service interruption modes with the same verified

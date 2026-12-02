@@ -184,7 +184,7 @@ func check() error {
 		if err := proveStorageStartupRefusal(ctx); err != nil {
 			return err
 		}
-		stage := root + "/.management-tls.provisioning"
+		stage := tlsStage
 		if err := os.WriteFile(stage, []byte("interrupted TLS fixture"), 0600); err != nil {
 			return err
 		}
@@ -213,9 +213,17 @@ func check() error {
 	switch phase {
 	case "verify":
 		if err = runtimeAbsent(); err == nil {
+			if os.Getenv("PHANTOWD_RC0_TLS_PENDING") == "1" {
+				return stageTLSFixture(ctx, credentials)
+			}
 			err = renewCertificate(ctx, credentials)
 		}
 	case "rotated":
+		if os.Getenv("PHANTOWD_RC0_TLS_PENDING") == "1" {
+			if err := resumeTLSFixture(ctx); err != nil {
+				return err
+			}
+		}
 		err = serveFromInit(ctx, credentials)
 	default:
 		if err = serve(ctx, phase, credentials, nil); err == nil {

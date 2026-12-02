@@ -104,6 +104,11 @@ interface disabled. The archive retains compile-only status.
 [Stage B3 CI run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46906518696) ·
 [Linux extractor](https://github.com/gregkh/linux/blob/v6.18.55/scripts/extract-ikconfig)
 
+The Stage B3 archive at `a7befd4` matched all eight payload hashes from
+`0bb9e2f`. The source receipt, embedded initramfs and kernel configuration,
+and compiled device tree passed the offline recheck. The archive remains
+compile-only. [Stage B3 CI run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46932362663)
+
 ## Physical capability matrix
 
 | Capability | Evidence available | Acceptance evidence still needed |

@@ -92,18 +92,37 @@ class BuildFeedbackTests(unittest.TestCase):
         cut_runner = runner.copy()
         cut_runner[3] = interrupted
         cut_runner[-1] += " interruption=verified"
-        check(cut, boot, cut_runner, interrupted=True)
+        cut_mode = "management-interruption"
+        check(cut, boot, cut_runner, cut_mode)
         with self.assertRaisesRegex(ValueError, "ordered authenticated TLS persistence"):
-            check(content, boot, cut_runner, interrupted=True)
+            check(content, boot, cut_runner, cut_mode)
         with self.assertRaisesRegex(ValueError, "ordered authenticated TLS persistence"):
             check(cut, boot, cut_runner)
         without_recovery = cut.copy()
         without_recovery[rotated] = content[rotated]
         with self.assertRaisesRegex(ValueError, "ordered authenticated TLS persistence"):
-            check(without_recovery, boot, cut_runner, interrupted=True)
+            check(without_recovery, boot, cut_runner, cut_mode)
+
+        pending = cut.copy()
+        staged = f"PHANTOWD_RC0_TLS_CERTIFICATE phase=staged sha256={replacement}".encode()
+        checkpoint = b"PHANTOWD_RC0_TLS_STAGE_READY previous=authenticated approved=separate-volume stage=synced publication=pending"
+        recovery_review = b"PHANTOWD_RC0_TLS_STAGE_RECOVERY startup=refused wrong_approval=refused resume=verified original_inode=retained retry=verified"
+        pending[candidate] = b"\r\n".join((
+            content[candidate].splitlines()[0], staged, checkpoint, interrupted.encode(), b"",
+        ))
+        pending[rotated] = recovery + recovery_review + b"\r\n" + content[rotated]
+        pending_runner = [*cut_runner[:-1], cut_runner[-1] + " publication=reviewed"]
+        pending_mode = "management-staged-interruption"
+        check(pending, boot, pending_runner, pending_mode)
+        with self.assertRaisesRegex(ValueError, "ordered authenticated TLS persistence"):
+            check(cut, boot, pending_runner, pending_mode)
+        pending[rotated] = pending[rotated].replace(recovery_review + b"\r\n", b"")
+        with self.assertRaisesRegex(ValueError, "ordered authenticated TLS persistence"):
+            check(pending, boot, pending_runner, pending_mode)
+
         cut[candidate] = cut[candidate].replace(interrupted.encode(), b"")
         with self.assertRaisesRegex(ValueError, "ordered authenticated TLS persistence"):
-            check(cut, boot, cut_runner, interrupted=True)
+            check(cut, boot, cut_runner, cut_mode)
 
     def test_recovery_evidence_checks_the_independent_pin_before_logs(self):
         script = ROOT / "support/verify-rc0-recovery-evidence.py"
@@ -140,7 +159,7 @@ class BuildFeedbackTests(unittest.TestCase):
                 'set -eu\n'
                 'test "$(cat "$1/rootfs.ext2")" = "candidate rootfs.ext2"\n'
                 'case "$4" in\n'
-                '    management-rollback|management-interruption) fallback=$PHANTOWD_RC0_MANAGEMENT_ROLLBACK_FROM ;;\n'
+                '    management-rollback|management-interruption|management-staged-interruption) fallback=$PHANTOWD_RC0_MANAGEMENT_ROLLBACK_FROM ;;\n'
                 '    nfs-interruption) fallback=$PHANTOWD_RC0_NFS_ROLLBACK_FROM ;;\n'
                 '    smb-interruption) fallback=$PHANTOWD_RC0_SMB_UPGRADE_FROM; test "$PHANTOWD_RC0_SMB_ARCHIVE_ROLLBACK" = 1 ;;\n'
                 '    iscsi-interruption) fallback=$PHANTOWD_RC0_ISCSI_ROLLBACK_FROM; test "$(cat "$PHANTOWD_RC0_ISCSI_CLIENT")" = "test initiator" ;;\n'
@@ -240,8 +259,8 @@ class BuildFeedbackTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("did not confirm both verified boot sets", result.stderr)
             self.assertFalse((changed_trial / "rehearsal.txt").exists())
-            for mode in ("management-rollback", "management-interruption", "nfs-interruption",
-                         "smb-interruption", "iscsi-interruption", "trial-interruption"):
+            for mode in ("management-rollback", "management-interruption", "management-staged-interruption",
+                         "nfs-interruption", "smb-interruption", "iscsi-interruption", "trial-interruption"):
                 with self.subTest(mode=mode):
                     verified = root / mode
                     result = rehearse(verified, mode=mode)

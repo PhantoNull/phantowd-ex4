@@ -4148,6 +4148,12 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   filesystem sync succeeds. The fallback replays that ext4 journal and
   authenticates the original administrator using the replacement certificate.
   [Management interruption rehearsal](board/wd/ex4/HOST-REHEARSAL.md#rehearse-management-access-after-a-return-to-the-previous-image)
+  A second archived test interrupts the VM with a synced, unpublished
+  certificate staged on ext4. The fallback's packaged review command
+  identifies both leaf fingerprints. Normal startup and an incorrect
+  approval are refused. Explicit resumption and retry keep the same staged
+  inode, and HTTPS authenticates with the resumed certificate.
+  [Staged certificate rehearsal](board/wd/ex4/HOST-REHEARSAL.md#rehearse-management-access-after-a-return-to-the-previous-image)
   The QEMU fixture can also
   switch between distinct verified RC0 archives while retaining the same
   ext4 journal. Each guest checks its witness for the original kernel, DTB

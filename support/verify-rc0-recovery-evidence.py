@@ -21,7 +21,7 @@ PHASES = {
 }
 ROLES = ("candidate", "fallback")
 MANAGEMENT_BOOTS = (("seed", "fallback"), ("verify", "candidate"), ("rotated", "fallback"))
-MANAGEMENT_MODES = ("management-rollback", "management-interruption")
+MANAGEMENT_MODES = ("management-rollback", "management-interruption", "management-staged-interruption")
 TLS_PERSISTENCE = "PHANTOWD_RC0_TLS_PERSISTENCE initial=verified replacement=verified"
 SHA256 = re.compile(r"[0-9a-f]{64}")
 BOOT_FILES = ("zImage", "versatile-pb.dtb", "rootfs.ext2")
@@ -122,10 +122,14 @@ def verify_manifest(directory, mode, names, expected_digest):
     return content, manifest_digest
 
 
-def check_management_rollback(content, boot, lines, interrupted=False):
+def check_management_rollback(content, boot, lines, mode="management-rollback"):
+    interrupted = mode != "management-rollback"
+    pending = mode == "management-staged-interruption"
     with tempfile.TemporaryDirectory(prefix="phantowd-tls-evidence-") as directory:
         command = ["sh", SUPPORT / "qemu-rc0-check-tls-persistence.sh"]
-        if interrupted:
+        if pending:
+            command.append("--pending-publication")
+        elif interrupted:
             command.append("--interrupted")
         expected = []
         for phase, role in MANAGEMENT_BOOTS:
@@ -143,6 +147,8 @@ def check_management_rollback(content, boot, lines, interrupted=False):
             command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=15, check=False,
         )
     summary = TLS_PERSISTENCE + (" interruption=verified" if interrupted else "")
+    if pending:
+        summary += " publication=reviewed"
     if checked.returncode != 0 or checked.stdout != summary + "\n":
         raise ValueError("the management logs lack ordered authenticated TLS persistence")
     expected.append(summary)
@@ -153,7 +159,7 @@ def check_management_rollback(content, boot, lines, interrupted=False):
 def check_runner(mode, content, boot, pair):
     lines = content["runner.log"].decode("utf-8", errors="replace").splitlines()
     if mode in MANAGEMENT_MODES:
-        return check_management_rollback(content, boot, lines, interrupted=mode == "management-interruption")
+        return check_management_rollback(content, boot, lines, mode)
     if mode == "trial-interruption":
         sets = f"RC0 trial boot sets candidate_sha256={digest(boot[0])} fallback_sha256={digest(boot[1])}"
         markers = (sets, *TRIAL_MARKERS)

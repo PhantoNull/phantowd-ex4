@@ -11,6 +11,7 @@ STAGED = b"PHANTOWD_RC0_INITIAL_RECOVERY_STAGE roles=complete synced=true shutdo
 INTERRUPTED = "PHANTOWD_RC0_INITIAL_RECOVERY_INTERRUPTED guest=armv5 signal=SIGKILL synced=true"
 TLS_READY = b"PHANTOWD_RC0_TLS_INTERRUPT_READY replacement=authenticated synced=true supervisor=live"
 TLS_INTERRUPTED = "PHANTOWD_RC0_TLS_GUEST_INTERRUPTED guest=armv5 signal=SIGKILL synced=true"
+TLS_STAGE_READY = b"PHANTOWD_RC0_TLS_STAGE_READY previous=authenticated approved=separate-volume stage=synced publication=pending"
 
 
 def interrupt_guest(log, command, ready=STAGED):
@@ -44,8 +45,11 @@ def main():
     if arguments[:1] == ["--tls-replacement"]:
         arguments = arguments[1:]
         ready, interrupted = TLS_READY, TLS_INTERRUPTED
+    elif arguments[:1] == ["--tls-staged-replacement"]:
+        arguments = arguments[1:]
+        ready, interrupted = TLS_STAGE_READY, TLS_INTERRUPTED
     if len(arguments) < 2:
-        sys.exit("usage: qemu-rc0-initial-interrupt.py [--tls-replacement] LOG COMMAND [ARGUMENT ...]")
+        sys.exit("usage: qemu-rc0-initial-interrupt.py [--tls-replacement|--tls-staged-replacement] LOG COMMAND [ARGUMENT ...]")
     log = Path(arguments[0])
     try:
         interrupt_guest(log, arguments[1:], ready)
