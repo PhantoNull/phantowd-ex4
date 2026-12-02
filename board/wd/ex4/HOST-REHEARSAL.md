@@ -348,6 +348,29 @@ The table gives the recorded checksum inventory digests for that pair.
 | `smb-interruption` | `8ce5dfde4d24ce1bf8876f643cc8805dd118268f002306b1f2e8cf4858e1d4f6` |
 | `iscsi-interruption` | `bcdaf15ed596a529313b90854ed4b338560417f46e265311b5d099eff20f0c36` |
 
+The December 2, 2026 rehearsal used candidate
+`c7d22ed78e8309819a7d7dbe0e0ac27362963370` and fallback
+`e7cd0629b987d8fc2e7f1463e4272b76af2fb941`. The two independent
+comparison receipts matched the original image archives. The staging
+preview verified ten payloads from each archive and the signatures from
+two disposable Ed25519 keys. The combined 245,219,740-byte payload limit
+passed, and a limit of 245,219,739 bytes refused both payload reads.
+The preview left all write destinations unassigned.
+[Candidate comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46891165866) ·
+[Fallback comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46738265320)
+
+On the same pair, QEMU 10.0.13 ARMv5 guests completed the SMB and NFS
+interruption rehearsals. The fallback reopened the SMB account database and
+retained ownership and both file checkpoints. It also reopened the NFS
+policy, verified the two NFS checkpoints and completed a new write. The
+reviewer independently checked the log inventories below. The four-mode
+result above covers the journal and iSCSI on its own image pair.
+
+| Mode | SHA-256 of `evidence.sha256` |
+| --- | --- |
+| `nfs-interruption` | `787c7cdea6b74628f97b2801861290cca1c7b53736a9a25fbf20058dffeca7a9` |
+| `smb-interruption` | `7984f74a2b0d76052e1ba6251407166ba33d75f167d47c3931a0444291dff291` |
+
 ## Rehearse NFS across a return to the previous image
 
 Verify the two different image archives against their independent full
