@@ -32,7 +32,13 @@ profile and serializes decisions. `Observe` evaluates the current phase.
 ready. Once shutdown is required, the supervisor retains the first shutdown
 decision and its issue flags for its lifetime, even if later readings recover.
 A regressed elapsed time holds startup or requests shutdown in operation.
-An ordinary cooling warning can clear when current observations recover.
+During operation, the first warning starts the profile's required cooling
+recovery duration. A complete normal assessment at or before the deadline
+clears the warning if all its acquisition windows start after the warning.
+A warning that persists at the deadline or a first
+assessment after the deadline requires shutdown with `CoolingRecoveryExpired`.
+The runtime owner must arrange an assessment by that deadline. During startup,
+a warning withholds admission until fresh evidence shows normal conditions.
 
 On Linux, `StartRestartGuard` commits an armed record for the running kernel
 boot in a dedicated directory before admission. The startup owner supplies

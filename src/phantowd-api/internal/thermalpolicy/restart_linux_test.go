@@ -185,6 +185,27 @@ func TestThermalRestartRetainsReviewAfterPublicationFailure(t *testing.T) {
 	}
 }
 
+func TestThermalRestartRetainsExpiredCoolingDecision(t *testing.T) {
+	directory := openTestRestartDirectory(t, testRestartPath(t))
+	profile, _ := fixture()
+	guard := startTestRestartGuard(t, directory, profile)
+	warm := profile.Temperatures[SoC].WarningMilliC
+	requireDecision(t, guard.Admit(0, coolingSampleAt(0, warm-1)), Decision{Action: Ready})
+	requireDecision(t, guard.Observe(0, coolingSampleAt(0, warm)), Decision{CoolingRequired, TemperatureWarning})
+	deadline := profile.MaximumWarningDuration
+	want := Decision{ShutdownRequired, TemperatureWarning | CoolingRecoveryExpired}
+	requireDecision(t, guard.Observe(deadline, coolingSampleAt(deadline, warm)), want)
+	if err := guard.RecordShutdown(); err != nil {
+		t.Fatal(err)
+	}
+	if err := guard.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := RecoverRestartDecision(directory); err != nil || got != want {
+		t.Fatalf("restart got %+v, %v, want %+v", got, err, want)
+	}
+}
+
 func TestThermalRestartRejectsDifferentBootAndInvalidRecord(t *testing.T) {
 	boot, err := bootidentity.Read()
 	if err != nil {

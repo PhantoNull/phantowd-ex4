@@ -36,7 +36,7 @@ type restartRecord struct {
 
 func (r restartRecord) validate() error {
 	const assessedIssues = InvalidInput | TemperatureUnavailable | ControllerUnavailable | FanUnavailable |
-		TemperatureWarning | CriticalTemperature | ControllerFault | FanTooSlow | ObservationsSeparated
+		TemperatureWarning | CriticalTemperature | ControllerFault | FanTooSlow | ObservationsSeparated | CoolingRecoveryExpired
 	if bootidentity.Valid(r.BootID) {
 		if r.Revision == 1 && r.Issues == 0 {
 			return nil

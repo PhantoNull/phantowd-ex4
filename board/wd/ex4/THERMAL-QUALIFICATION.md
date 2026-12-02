@@ -48,7 +48,9 @@ observations with the reason. Keep raw captures and unit identifiers private.
 
 Derive the channel ranges, warning and shutdown levels, minimum and maximum
 fan RPM, maximum observation age and maximum sample separation from the
-measured results and their uncertainty. Record the reviewed stop deadline and
+measured results and their uncertainty. Measure and record the time allowed
+to confirm cooling after an operating warning and verify that the runtime
+assesses the system by that deadline. Record the reviewed stop deadline and
 verify the outcome against it. Bind the accepted values and evidence to the
 specific supported board, fan and controller combination. The policy can
 evaluate that profile once the physical evidence and runtime ownership

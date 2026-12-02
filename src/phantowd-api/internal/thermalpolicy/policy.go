@@ -38,6 +38,9 @@ type Profile struct {
 	MaximumFanRPM uint32
 	MaximumAge    time.Duration // maximum age from the earliest possible acquisition
 	MaximumSkew   time.Duration // maximum span across all usable acquisition windows
+	// MaximumWarningDuration bounds the time allowed for confirmed cooling
+	// recovery in the operating phase. Supervisor requires a positive value.
+	MaximumWarningDuration time.Duration
 }
 
 // AcquisitionWindow bounds the possible acquisition time on the caller's
@@ -83,6 +86,7 @@ const (
 	FanTooSlow
 	ObservationsSeparated
 	SupervisionInterrupted
+	CoolingRecoveryExpired
 )
 
 type Decision struct {
@@ -94,8 +98,13 @@ type Decision struct {
 // evidence at now. The caller owns device and clock provenance, runtime
 // lifecycle and any handling of previous decisions.
 func Assess(profile Profile, phase Phase, now time.Duration, snapshot Snapshot) Decision {
+	decision, _ := assessSnapshot(profile, phase, now, snapshot)
+	return decision
+}
+
+func assessSnapshot(profile Profile, phase Phase, now time.Duration, snapshot Snapshot) (Decision, time.Duration) {
 	if (phase != Startup && phase != Operating) || now < 0 || !profile.valid() {
-		return decide(phase, InvalidInput)
+		return decide(phase, InvalidInput), 0
 	}
 	var issues Issue
 	oldest, newest := now, time.Duration(0)
@@ -137,7 +146,7 @@ func Assess(profile Profile, phase Phase, now time.Duration, snapshot Snapshot) 
 	if newest-oldest > profile.MaximumSkew {
 		issues |= ObservationsSeparated
 	}
-	return decide(phase, issues)
+	return decide(phase, issues), oldest
 }
 
 func (window *AcquisitionWindow) fresh(now, maximumAge time.Duration) bool {
@@ -161,11 +170,11 @@ func (p Profile) valid() bool {
 }
 
 func decide(phase Phase, issues Issue) Decision {
-	const confirmedHazards = CriticalTemperature | ControllerFault | FanTooSlow
+	const shutdownEvidence = CriticalTemperature | ControllerFault | FanTooSlow | CoolingRecoveryExpired
 	const missingEvidence = InvalidInput | TemperatureUnavailable | ControllerUnavailable | FanUnavailable | ObservationsSeparated
 	var action Action
 	switch {
-	case issues&confirmedHazards != 0:
+	case issues&shutdownEvidence != 0:
 		action = ShutdownRequired
 	case issues&missingEvidence != 0:
 		if phase == Operating {

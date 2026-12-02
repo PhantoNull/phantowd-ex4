@@ -38,9 +38,12 @@ func TestThermalSupervisorRequiresAnExplicitCurrentAdmission(t *testing.T) {
 	requireDecision(t, supervisor.Admit(current, missing), Decision{Hold, FanUnavailable})
 	requireDecision(t, supervisor.Admit(current, ready), Decision{Action: Ready})
 	requireDecision(t, supervisor.Observe(current, warm), Decision{CoolingRequired, TemperatureWarning})
-	requireDecision(t, supervisor.Observe(current, ready), Decision{Action: Ready})
-	requireDecision(t, supervisor.Observe(current, missing), Decision{ShutdownRequired, FanUnavailable})
-	requireDecision(t, supervisor.Admit(current, ready), Decision{ShutdownRequired, FanUnavailable})
+	later := current + time.Nanosecond
+	recovered := coolingSampleAt(later, profile.Temperatures[SoC].WarningMilliC-1)
+	requireDecision(t, supervisor.Observe(later, recovered), Decision{Action: Ready})
+	recovered.Fan = nil
+	requireDecision(t, supervisor.Observe(later, recovered), Decision{ShutdownRequired, FanUnavailable})
+	requireDecision(t, supervisor.Admit(later, ready), Decision{ShutdownRequired, FanUnavailable})
 }
 
 func TestThermalSupervisorRetainsFirstShutdownDecision(t *testing.T) {
@@ -89,4 +92,78 @@ func TestThermalSupervisorOwnsQualifiedProfile(t *testing.T) {
 	delete(profile.Temperatures, Thermistor1)
 	delete(sample.Temperatures, Thermistor1)
 	requireDecision(t, supervisor.Admit(current, sample), Decision{Hold, TemperatureUnavailable})
+}
+
+func coolingSampleAt(at time.Duration, temperature int32) Snapshot {
+	_, sample := fixture()
+	for source, reading := range sample.Temperatures {
+		reading.Window = windowAt(at)
+		sample.Temperatures[source] = reading
+	}
+	sample.Temperatures[SoC] = Reading[int32]{Window: windowAt(at), Value: temperature}
+	sample.Fan.Window = windowAt(at)
+	sample.Controller.Window = windowAt(at)
+	return sample
+}
+
+func TestThermalSupervisorBoundsOperatingCoolingRecovery(t *testing.T) {
+	profile, _ := fixture()
+	warm := profile.Temperatures[SoC].WarningMilliC
+	normal := warm - 1
+	warning := Decision{CoolingRequired, TemperatureWarning}
+	deadline := profile.MaximumWarningDuration
+	t.Run("startup withholds admission while cooling", func(t *testing.T) {
+		supervisor := createSupervisor(t, profile)
+		requireDecision(t, supervisor.Admit(0, coolingSampleAt(0, warm)), warning)
+		requireDecision(t, supervisor.Admit(2*deadline, coolingSampleAt(2*deadline, warm)), warning)
+		requireDecision(t, supervisor.Admit(2*deadline, coolingSampleAt(2*deadline, normal)), Decision{Action: Ready})
+		requireDecision(t, supervisor.Observe(2*deadline, coolingSampleAt(2*deadline, warm)), warning)
+	})
+	t.Run("fresh snapshot from before the warning cannot clear it", func(t *testing.T) {
+		supervisor := createSupervisor(t, profile)
+		old := coolingSampleAt(current-time.Nanosecond, normal)
+		requireDecision(t, supervisor.Admit(current, old), Decision{Action: Ready})
+		requireDecision(t, supervisor.Observe(current, coolingSampleAt(current, warm)), warning)
+		requireDecision(t, supervisor.Observe(current+time.Nanosecond, old), warning)
+		later := current + time.Second
+		recovered := coolingSampleAt(later, normal)
+		recovered.Fan.Window = &AcquisitionWindow{Earliest: current, Latest: later}
+		requireDecision(t, supervisor.Observe(later, recovered), warning)
+		recovered.Fan.Window = windowAt(later)
+		requireDecision(t, supervisor.Observe(later, recovered), Decision{Action: Ready})
+	})
+	for _, test := range []struct {
+		name        string
+		at          time.Duration
+		temperature int32
+		want        Decision
+	}{
+		{"persists at deadline", deadline, warm, Decision{ShutdownRequired, TemperatureWarning | CoolingRecoveryExpired}},
+		{"clears at deadline", deadline, normal, Decision{Action: Ready}},
+		{"cooling confirmed too late", deadline + time.Nanosecond, normal, Decision{ShutdownRequired, CoolingRecoveryExpired}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			supervisor := createSupervisor(t, profile)
+			requireDecision(t, supervisor.Admit(0, coolingSampleAt(0, normal)), Decision{Action: Ready})
+			requireDecision(t, supervisor.Observe(0, coolingSampleAt(0, warm)), warning)
+			before := deadline - time.Nanosecond
+			requireDecision(t, supervisor.Observe(before, coolingSampleAt(before, warm)), warning)
+			requireDecision(t, supervisor.Observe(test.at, coolingSampleAt(test.at, test.temperature)), test.want)
+			if test.want.Action == Ready {
+				requireDecision(t, supervisor.Observe(test.at, coolingSampleAt(test.at, warm)), warning)
+			} else {
+				requireDecision(t, supervisor.Observe(test.at+time.Second, coolingSampleAt(test.at+time.Second, normal)), test.want)
+			}
+		})
+	}
+}
+
+func TestThermalSupervisorRequiresAQualifiedWarningDuration(t *testing.T) {
+	profile, _ := fixture()
+	for _, duration := range []time.Duration{0, -time.Nanosecond} {
+		profile.MaximumWarningDuration = duration
+		if _, err := NewSupervisor(profile); err == nil {
+			t.Errorf("unqualified warning duration %s was accepted", duration)
+		}
+	}
 }

@@ -21,7 +21,7 @@ func fixture() (Profile, Snapshot) {
 	profile := Profile{
 		Temperatures:  map[TemperatureSource]TemperatureLimits{SoC: limits, Thermistor1: limits},
 		MinimumFanRPM: 500, MaximumFanRPM: 4000, MaximumAge: 2 * time.Second,
-		MaximumSkew: 2 * time.Second,
+		MaximumSkew: 2 * time.Second, MaximumWarningDuration: 5 * time.Second,
 	}
 	snapshot := Snapshot{
 		Temperatures: map[TemperatureSource]Reading[int32]{

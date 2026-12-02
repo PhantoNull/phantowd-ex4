@@ -2896,8 +2896,11 @@ stop conditions and suitable equipment/media; not ordinary software work.
   The in-memory supervisor evaluates current evidence on explicit workload
   admission, and preserves the first shutdown decision for its lifetime.
   A regressed observation time holds startup or requests shutdown in operation.
-  A recovered reading can clear a warning while a retained shutdown still takes
-  priority. The Linux restart guard records that supervision is armed before
+  A complete normal assessment can clear an operating warning within the
+  profile's required cooling recovery interval. Missing that deadline requests
+  shutdown and the restart guard retains the reason. The supported interval
+  and assessment schedule require dedicated-board evidence. The Linux restart
+  guard records that supervision is armed before
   admitting work. A same-boot restart requires shutdown even if the previous
   process died before recording the cause. The first fault flags can be saved
   after dispatching protection. RC0 startup withholds approved data mounts and

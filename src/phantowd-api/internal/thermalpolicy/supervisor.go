@@ -18,11 +18,13 @@ type Supervisor struct {
 	profile        Profile
 	phase          Phase
 	lastAssessment time.Duration
+	warningSince   time.Duration
+	warningActive  bool
 	shutdownIssues Issue
 }
 
 func NewSupervisor(profile Profile) (*Supervisor, error) {
-	if !profile.valid() {
+	if !profile.valid() || profile.MaximumWarningDuration <= 0 {
 		return nil, errors.New("invalid thermal profile")
 	}
 	profile.Temperatures = maps.Clone(profile.Temperatures)
@@ -49,11 +51,28 @@ func (s *Supervisor) evaluate(now time.Duration, snapshot Snapshot, admit bool) 
 	}
 
 	var decision Decision
+	var oldest time.Duration
 	if now < s.lastAssessment {
 		decision = decide(s.phase, InvalidInput)
 	} else {
 		s.lastAssessment = now
-		decision = Assess(s.profile, s.phase, now, snapshot)
+		decision, oldest = assessSnapshot(s.profile, s.phase, now, snapshot)
+	}
+	if s.phase == Operating && decision.Action != ShutdownRequired {
+		if s.warningActive && decision.Action == Ready && oldest <= s.warningSince {
+			// An acceptable snapshot taken before the warning cannot establish recovery.
+			decision = decide(Operating, TemperatureWarning)
+		}
+		elapsed := now - s.warningSince
+		limit := s.profile.MaximumWarningDuration
+		switch {
+		case s.warningActive && (elapsed > limit || elapsed == limit && decision.Action != Ready):
+			decision = decide(Operating, decision.Issues|CoolingRecoveryExpired)
+		case decision.Action == CoolingRequired && !s.warningActive:
+			s.warningSince, s.warningActive = now, true
+		case decision.Action == Ready:
+			s.warningActive = false
+		}
 	}
 	switch {
 	case decision.Action == ShutdownRequired:
