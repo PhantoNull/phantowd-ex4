@@ -39,16 +39,12 @@ func writeRC0BootTrialReview(ctx context.Context, output io.Writer, options upda
 		return err
 	}
 	defer lock.Close()
-	grants, _, err := openRC0BootGrants()
+	grants, err := openRC0BootGrants()
 	if err != nil || grants == nil {
 		return errors.Join(errRC0Review, err)
 	}
-	defer func() {
-		for _, grant := range grants {
-			grant.Close()
-		}
-	}()
-	directory, err := openRC0UpdateTrialDirectory(grants[0])
+	defer grants.close()
+	directory, err := openRC0UpdateTrialDirectory(grants.state)
 	if err != nil {
 		return err
 	}

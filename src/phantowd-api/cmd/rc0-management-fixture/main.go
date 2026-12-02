@@ -820,7 +820,7 @@ func serveFromInit(ctx context.Context, credentials []byte) (result error) {
 		return err
 	}
 	if os.Getenv("PHANTOWD_RC0_INIT_STATUS_FIXTURE") == "1" {
-		if err := proveConsoleUpdateTrial(ctx); err != nil {
+		if err := proveBootPolicyDrift(ctx, credentials, false); err != nil {
 			return err
 		}
 	}
@@ -848,6 +848,11 @@ func serveFromInit(ctx context.Context, credentials []byte) (result error) {
 	}()
 	if err := errors.Join(expectInitStatus(ctx, "ready", ""), refuseUnprivilegedInitStatus(ctx)); err != nil {
 		return err
+	}
+	if os.Getenv("PHANTOWD_RC0_INIT_STATUS_FIXTURE") == "1" {
+		if err := proveBootPolicyDrift(ctx, credentials, true); err != nil {
+			return err
+		}
 	}
 	var exit *exec.ExitError
 	if err := runInitHook(ctx, "start"); !errors.As(err, &exit) || ctx.Err() != nil {
@@ -904,6 +909,47 @@ func serveFromInit(ctx context.Context, credentials []byte) (result error) {
 	fmt.Println("PHANTOWD_RC0_INIT symlink=refused address_in_use=refused duplicate=refused immediate_stop=confirmed https=verified shutdown=confirmed")
 	fmt.Println("PHANTOWD_RC0_NFS_DRAIN management_only=refused https=preserved")
 	fmt.Printf("PHANTOWD_RC0_TLS_CERTIFICATE phase=rotated sha256=%s\n", fingerprint)
+	return nil
+}
+
+func proveBootPolicyDrift(ctx context.Context, credentials []byte, running bool) (result error) {
+	const policy = bootDir + "/policy.json"
+	original, err := os.ReadFile(policy)
+	if err != nil {
+		return err
+	}
+	changed := append(bytes.Clone(original), '\n')
+	defer func() { result = errors.Join(result, os.WriteFile(policy, original, 0600)) }()
+	if err := os.WriteFile(policy, changed, 0600); err != nil {
+		return err
+	}
+	if err := errors.Join(expectInitStatus(ctx, "review-required", "policy-confirmation-unavailable"),
+		expectInitStateMedia(ctx, "space_available")); err != nil {
+		return err
+	}
+	if running {
+		if _, err := observeHTTPS(ctx, credentials); err != nil {
+			return err
+		}
+	} else {
+		output, err := exec.CommandContext(ctx, initHook, "start").CombinedOutput()
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || ctx.Err() != nil ||
+			!bytes.Contains(output, []byte("stage=boot-grant reason=refused")) {
+			return fmt.Errorf("init did not refuse changed policy before spawning: %q (%v)", output, err)
+		}
+		if err := errors.Join(runtimeAbsent(), proveConsoleUpdateTrial(ctx)); err != nil {
+			return err
+		}
+	}
+	if retained, err := os.ReadFile(policy); err != nil || !bytes.Equal(retained, changed) {
+		return errors.New("init changed the unconfirmed policy evidence")
+	}
+	if running {
+		fmt.Println("PHANTOWD_RC0_BOOT_POLICY_DRIFT phase=ready status=review https=authenticated evidence=retained")
+	} else {
+		fmt.Println("PHANTOWD_RC0_BOOT_POLICY_DRIFT phase=stopped status=review start=refused state_media=available update_trial=observed evidence=retained")
+	}
 	return nil
 }
 

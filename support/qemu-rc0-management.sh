@@ -563,10 +563,14 @@ for state in waiting-for-grant stopped ready review-required; do
 done
 tr -d '\r' < "$log_prefix.seed.log" |
     grep -Fx 'PHANTOWD_RC0_INIT_REVIEW_REASON reason=supervisor-unconfirmed' >/dev/null
-for reason in boot-staging-unconfirmed boot-grant-unconfirmed control-directory-unconfirmed; do
+for reason in boot-staging-unconfirmed boot-grant-unconfirmed control-directory-unconfirmed policy-confirmation-unavailable; do
     tr -d '\r' < "$log_prefix.rotated.log" |
         grep -Fx "PHANTOWD_RC0_INIT_REVIEW_REASON reason=$reason" >/dev/null
 done
+tr -d '\r' < "$log_prefix.rotated.log" |
+    grep -Fx 'PHANTOWD_RC0_BOOT_POLICY_DRIFT phase=stopped status=review start=refused state_media=available update_trial=observed evidence=retained' >/dev/null
+tr -d '\r' < "$log_prefix.rotated.log" |
+    grep -Fx 'PHANTOWD_RC0_BOOT_POLICY_DRIFT phase=ready status=review https=authenticated evidence=retained' >/dev/null
 tr -d '\r' < "$log_prefix.rotated.log" |
     grep -Fx 'PHANTOWD_RC0_INIT_STATUS unprivileged=refused' >/dev/null
 tr -d '\r' < "$log_prefix.seed.log" |

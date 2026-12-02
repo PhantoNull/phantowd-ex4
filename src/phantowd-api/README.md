@@ -1080,8 +1080,8 @@ and refuses non-Versatile PB machines. See the
   | Output | Observed boot state |
   | --- | --- |
   | `state=waiting-for-grant` | No published or staged boot handoff is visible. |
-  | `state=stopped` | The published grant opens successfully and the supervisor control directory is absent. |
-  | `state=ready` | A ready root supervisor replies over its private Unix socket. |
+  | `state=stopped` | The published grant and policy confirmation match, and the supervisor control directory is absent. |
+  | `state=ready` | The published grant and policy confirmation match, and a ready root supervisor replies over its private Unix socket. |
   | `state=review-required` | Boot staging, unreadable grant data or an unconfirmed control channel needs review. |
 
   When review is required, the console writes one of these fixed diagnostics
@@ -1091,6 +1091,7 @@ and refuses non-Versatile PB machines. See the
   | --- | --- |
   | `boot-staging-unconfirmed` | The init hook could not confirm that boot staging was absent. |
   | `boot-grant-unconfirmed` | The init hook could not open the published grant, or the control directory remained after the grant disappeared. |
+  | `policy-confirmation-unavailable` | The policy bytes could not be matched to the digest in the boot record. |
   | `control-directory-unconfirmed` | The control directory could not be verified as a private root-owned directory. |
   | `supervisor-unconfirmed` | The expected root supervisor did not acknowledge readiness over its private socket. |
 
@@ -1098,6 +1099,10 @@ and refuses non-Versatile PB machines. See the
   leaves the handoff and running services intact. Readiness is the
   supervisor's startup acknowledgement. Use the authenticated dashboard
   for current service and storage health.
+  Start checks the policy digest before spawning the supervisor. The
+  supervisor checks it again before using the grant. If a readable boot
+  policy differs from the confirmed bytes, the console can still inspect
+  the independently admitted state volume and update journal.
   Run `/etc/init.d/S51phantowd-management state-media` from the root console
   to check the published management volume even when HTTPS is unavailable.
   The command matches the mount ID and directory inode recorded in the

@@ -37,6 +37,33 @@ const (
 
 var errRC0BootStaging = errors.New("RC0 boot staging is unconfirmed")
 
+type rc0BootGrants struct {
+	state, plan, policy, storage *os.File
+	record                       rc0BootPlan
+	timeout                      time.Duration
+}
+
+func (grants *rc0BootGrants) close() error {
+	var err error
+	for _, file := range []*os.File{grants.state, grants.plan, grants.policy, grants.storage} {
+		if file != nil {
+			err = errors.Join(err, file.Close())
+		}
+	}
+	return err
+}
+
+func (grants *rc0BootGrants) verifyPolicy() error {
+	data, _, err := readPrivateStartupFile(grants.policy, 0, naspolicy.MaxInputBytes)
+	if err != nil {
+		return err
+	}
+	if !grants.record.matchesPolicy(data) {
+		return errRC0Review
+	}
+	return nil
+}
+
 func manageRC0BootService(ctx context.Context, action string) error {
 	if developmentBrowserEnrollment || os.Getuid() != 0 || os.Geteuid() != 0 {
 		return errRC0Review
@@ -79,15 +106,18 @@ func manageRC0BootService(ctx context.Context, action string) error {
 }
 
 func rc0BootServiceStatus(ctx context.Context) (state, reason string) {
-	grants, _, err := openRC0BootGrants()
+	grants, err := openRC0BootGrants()
 	if errors.Is(err, errRC0BootStaging) {
 		return "review-required", "boot-staging-unconfirmed"
 	}
 	if err != nil {
 		return "review-required", "boot-grant-unconfirmed"
 	}
-	for _, grant := range grants {
-		grant.Close()
+	if grants != nil {
+		defer grants.close()
+		if grants.verifyPolicy() != nil {
+			return "review-required", "policy-confirmation-unavailable"
+		}
 	}
 	var control unix.Stat_t
 	err = unix.Lstat(rc0BootControlDir, &control)
@@ -110,16 +140,12 @@ func rc0BootServiceStatus(ctx context.Context) (state, reason string) {
 }
 
 func rc0BootStateMedia(ctx context.Context) naspolicyrpc.StateMedia {
-	grants, _, err := openRC0BootGrants()
+	grants, err := openRC0BootGrants()
 	if err != nil || grants == nil {
 		return naspolicyrpc.StateMediaUnavailable
 	}
-	defer func() {
-		for _, grant := range grants {
-			grant.Close()
-		}
-	}()
-	return observeRC0StateMedia(ctx, grants[0])
+	defer grants.close()
+	return observeRC0StateMedia(ctx, grants.state)
 }
 
 func probeRC0BootReadiness(ctx context.Context) bool {
@@ -158,59 +184,62 @@ func lockRC0BootLifecycle() (*os.File, error) {
 	return lock, nil
 }
 
-func openRC0BootGrants() ([]*os.File, time.Duration, error) {
+func openRC0BootGrants() (_ *rc0BootGrants, result error) {
 	run, err := os.Open("/run")
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	defer run.Close()
 	if !rc0AbsentRole(run, rc0BootStagingName) {
-		return nil, 0, errors.Join(errRC0Review, errRC0BootStaging)
+		return nil, errors.Join(errRC0Review, errRC0BootStaging)
 	}
 	grantDir, err := openRC0BootDirectory(run, rc0BootGrantName)
 	if errors.Is(err, unix.ENOENT) {
-		return nil, 0, nil
+		return nil, nil
 	}
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	defer grantDir.Close()
-	state, err := openRC0BootState(grantDir)
+	grants := &rc0BootGrants{timeout: rc0BootStartTimeout}
+	defer func() {
+		if result != nil {
+			result = errors.Join(result, grants.close())
+		}
+	}()
+	grants.state, err = openRC0BootState(grantDir)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
-	plan, err := openRC0PrivateFile(grantDir, "boot.json", rc0BootMaxBytes)
+	grants.plan, err = openRC0PrivateFile(grantDir, "boot.json", rc0BootMaxBytes)
 	if err != nil {
-		return nil, 0, errors.Join(err, state.Close())
+		return nil, err
 	}
-	policy, err := openRC0PrivateFile(grantDir, "policy.json", naspolicy.MaxInputBytes)
+	grants.policy, err = openRC0PrivateFile(grantDir, "policy.json", naspolicy.MaxInputBytes)
 	if err != nil {
-		return nil, 0, errors.Join(err, state.Close(), plan.Close())
+		return nil, err
 	}
-	data, _, err := readPrivateStartupFile(plan, 0, rc0BootMaxBytes)
+	data, _, err := readPrivateStartupFile(grants.plan, 0, rc0BootMaxBytes)
 	if err != nil {
-		return nil, 0, errors.Join(err, state.Close(), plan.Close(), policy.Close())
+		return nil, err
 	}
-	boot, err := decodeRC0BootPlan(data)
-	if err != nil || !boot.matchesState(state) || !fixedRC0BootInventory(grantDir, boot.StorageSHA256 != "") {
-		return nil, 0, errors.Join(errRC0Review, state.Close(), plan.Close(), policy.Close())
+	grants.record, err = decodeRC0BootPlan(data)
+	if err != nil || !grants.record.matchesState(grants.state) || !fixedRC0BootInventory(grantDir, grants.record.StorageSHA256 != "") {
+		return nil, errRC0Review
 	}
-	grants := []*os.File{state, plan, policy}
-	wait := rc0BootStartTimeout
-	if boot.StorageSHA256 != "" {
-		storage, err := openRC0PrivateFile(grantDir, rc0StorageRole, rc0StorageApprovalLimit)
+	if grants.record.StorageSHA256 != "" {
+		grants.storage, err = openRC0PrivateFile(grantDir, rc0StorageRole, rc0StorageApprovalLimit)
 		if err != nil {
-			return nil, 0, errors.Join(err, state.Close(), plan.Close(), policy.Close())
+			return nil, err
 		}
-		data, _, err := readPrivateStartupFile(storage, 0, rc0StorageApprovalLimit)
-		approval, decodeErr := decodeRC0StorageApproval(data, boot.StorageSHA256)
+		data, _, err := readPrivateStartupFile(grants.storage, 0, rc0StorageApprovalLimit)
+		approval, decodeErr := decodeRC0StorageApproval(data, grants.record.StorageSHA256)
 		if err := errors.Join(err, decodeErr); err != nil {
-			return nil, 0, errors.Join(err, state.Close(), plan.Close(), policy.Close(), storage.Close())
+			return nil, err
 		}
-		wait = rc0BootReadinessTimeout(approval)
-		grants = append(grants, storage)
+		grants.timeout = rc0BootReadinessTimeout(approval)
 	}
-	return grants, wait, nil
+	return grants, nil
 }
 
 // The service supervisor admits the selected protocols sequentially before
@@ -259,7 +288,7 @@ func startRC0BootService(ctx context.Context) error {
 	if !rc0BootServiceAbsent() {
 		return errRC0Review
 	}
-	grants, readyTimeout, err := openRC0BootGrants()
+	grants, err := openRC0BootGrants()
 	if err != nil {
 		return rc0StartupFailure(rc0StartupGrant, err)
 	}
@@ -267,11 +296,10 @@ func startRC0BootService(ctx context.Context) error {
 		fmt.Println("PhantoWD management waiting for admitted boot state")
 		return nil
 	}
-	defer func() {
-		for _, grant := range grants {
-			grant.Close()
-		}
-	}()
+	defer grants.close()
+	if err := grants.verifyPolicy(); err != nil {
+		return rc0StartupFailure(rc0StartupGrant, err)
+	}
 	ack, childAck, err := os.Pipe()
 	if err != nil {
 		return err
@@ -279,14 +307,16 @@ func startRC0BootService(ctx context.Context) error {
 	defer ack.Close()
 	defer childAck.Close()
 	cmd := exec.Command("/proc/self/exe", "--rc0-boot-service=run")
-	cmd.ExtraFiles = append(grants[:3:3], childAck)
-	cmd.ExtraFiles = append(cmd.ExtraFiles, grants[3:]...)
+	cmd.ExtraFiles = []*os.File{grants.state, grants.plan, grants.policy, childAck}
+	if grants.storage != nil {
+		cmd.ExtraFiles = append(cmd.ExtraFiles, grants.storage)
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := ack.SetReadDeadline(time.Now().Add(readyTimeout)); err != nil {
+	if err := ack.SetReadDeadline(time.Now().Add(grants.timeout)); err != nil {
 		return rc0StartupFailure(rc0StartupReadiness, err)
 	}
 	if err := cmd.Start(); err != nil {

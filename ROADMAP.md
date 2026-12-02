@@ -855,6 +855,10 @@ and recovery do not. **Depends on:** M0 for tests; M7 for physical placement.
   For `review-required`, stderr distinguishes unconfirmed staging, an
   unconfirmed grant, an unverified control directory and a supervisor that
   did not acknowledge readiness. The diagnostic uses fixed labels.
+  Status and startup verify the published policy bytes against the digest
+  in the published boot record. A readable policy with a different digest
+  requires review before launch. The console keeps access to state-media and
+  update-journal diagnostics on the independently admitted volume.
   The ARMv5 fixture checks all four states through the init hook, including
   interrupted staging, an unsolicited supervisor exit and unprivileged refusal.
   The root console can also query `state-media` through the same init hook
