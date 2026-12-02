@@ -6,8 +6,10 @@
 
 import argparse
 import hashlib
+from itertools import islice
 from pathlib import Path
 import re
+import stat
 import struct
 import subprocess
 import sys
@@ -21,6 +23,17 @@ MANIFEST = "UIMAGE-RESEARCH-MANIFEST.txt"
 PAYLOADS = ("zImage", DTB, APPENDED, WRAPPED, "linux.config", "rootfs.cpio", "COMPILE-ONLY.txt", MANIFEST)
 MAX_IMAGE = 5242880  # The limit in the Stage B3 builder.
 HEADER = struct.Struct(">7I4B32s")
+ARM_ZIMAGE = struct.Struct("<3I")
+MAX_KERNEL_BYTES = 32 * 1024 * 1024
+MAX_INITRAMFS_BYTES = 8 * 1024 * 1024
+MAX_GZIP_MARKERS = 128
+OVERLAY = "board/wd/ex4/stage-b3/rootfs-overlay"
+OVERLAY_FILES = {
+    b"init": 0o755,
+    b"etc/phantowd-release": 0o644,
+    b"usr/lib/phantowd/stage-b3/mac-policy.sh": 0o644,
+}
+CPIO_HEADER = re.compile(rb"070701" + rb"([0-9a-fA-F]{8})" * 13)
 
 
 def open_regular(path):
@@ -35,6 +48,98 @@ def read_bounded(path, limit):
     if len(data) > limit:
         raise ValueError(f"{path.name} exceeds its size bound")
     return data
+
+
+def gzip_members(data, limit):
+    source = memoryview(data)
+    markers = member_end = 0
+    for magic in re.finditer(rb"\x1f\x8b\x08", data):
+        if magic.start() < member_end:
+            continue
+        markers += 1
+        if markers > MAX_GZIP_MARKERS:
+            raise ValueError("too many gzip markers in the Stage B3 image")
+        decoder = zlib.decompressobj(31)
+        try:
+            plain = decoder.decompress(source[magic.start():], limit + 1)
+        except zlib.error:
+            continue
+        if len(plain) > limit:
+            raise ValueError("Stage B3 gzip member exceeds its expanded size bound")
+        if decoder.eof:
+            member_end = len(data) - len(decoder.unused_data)
+            yield plain
+
+
+def align_cpio(offset):
+    return (offset + 3) & ~3
+
+
+def cpio_files(archive):
+    position = 0
+    entries = {}
+    while position < len(archive):
+        header = CPIO_HEADER.fullmatch(archive[position:position + 110])
+        if header is None:
+            raise ValueError("invalid Stage B3 newc header")
+        _, mode, uid, gid, links, _, size, _, _, _, _, name_size, check = (
+            int(field, 16) for field in header.groups()
+        )
+        name_start = position + 110
+        name_end = name_start + name_size
+        data_start = align_cpio(name_end)
+        data_end = data_start + size
+        position = align_cpio(data_end)
+        name = archive[name_start:name_end]
+        if not name or name[-1:] != b"\0" or b"\0" in name[:-1] or position > len(archive) or check != 0:
+            raise ValueError("invalid Stage B3 newc name or size")
+        name = name[:-1]
+        if name == b"TRAILER!!!":
+            if size or archive[position:].strip(b"\0"):
+                raise ValueError("unexpected data after Stage B3 newc trailer")
+            return entries
+        if name != b"." and any(part in (b"", b".", b"..") for part in name.split(b"/")):
+            raise ValueError("noncanonical Stage B3 newc pathname")
+        if name in entries:
+            raise ValueError("duplicate Stage B3 newc entry")
+        entries[name] = (mode, uid, gid, links, archive[data_start:data_end])
+    raise ValueError("missing Stage B3 newc trailer")
+
+
+def audit_initramfs(directory, package_hashes):
+    def checked_bytes(name, bound):
+        data = read_bounded(directory / name, bound)
+        if hashlib.sha256(data).hexdigest() != package_hashes[name]:
+            raise ValueError(f"{name} changed after the Stage B3 package check")
+        return data
+
+    kernel = checked_bytes("zImage", MAX_IMAGE)
+    if len(kernel) < 48 or ARM_ZIMAGE.unpack_from(kernel, 36) != (0x016F2818, 0, len(kernel)):
+        raise ValueError("unexpected ARM zImage bounds")
+    config = checked_bytes("linux.config", 256 * 1024).splitlines()
+    required = (b"CONFIG_KERNEL_GZIP=y", b"CONFIG_BLK_DEV_INITRD=y",
+                b"CONFIG_INITRAMFS_COMPRESSION_GZIP=y",
+                b'CONFIG_INITRAMFS_SOURCE="${BR_BINARIES_DIR}/rootfs.cpio"')
+    if any(config.count(line) != 1 for line in required):
+        raise ValueError("Stage B3 kernel configuration differs from the gzip initramfs profile")
+    rootfs = checked_bytes("rootfs.cpio", MAX_INITRAMFS_BYTES)
+    images = list(islice(gzip_members(kernel, MAX_KERNEL_BYTES), 2))
+    if len(images) != 1:
+        raise ValueError("expected one gzipped ARM kernel image")
+    archives = (member for member in gzip_members(images[0], MAX_INITRAMFS_BYTES) if member.startswith(b"070701"))
+    embedded = list(islice(archives, 2))
+    if len(embedded) != 1 or embedded[0] != rootfs:
+        raise ValueError("embedded Stage B3 initramfs differs from the exported root filesystem")
+
+    entries = cpio_files(rootfs)
+    for path, permissions in OVERLAY_FILES.items():
+        tracked = subprocess.check_output(
+            ["git", "--no-replace-objects", "show", f"HEAD:{OVERLAY}/{path.decode('ascii')}"],
+            stderr=subprocess.DEVNULL,
+        )
+        if entries.get(path) != (stat.S_IFREG | permissions, 0, 0, 1, tracked):
+            raise ValueError(f"Stage B3 initramfs differs from tracked overlay: {path.decode('ascii')}")
+    return hashlib.sha256(rootfs).hexdigest()
 
 
 def audit_package(directory, has_source=False):
@@ -83,7 +188,7 @@ def audit_package(directory, has_source=False):
                           "approved_boot_command=no", "")).encode("ascii")
     if manifest_data != manifest:
         raise ValueError("Stage B3 manifest differs from the observed compile-only payload and wrapper")
-    return hashlib.sha256(checksums).hexdigest()
+    return hashlib.sha256(checksums).hexdigest(), hashes
 
 
 def source_receipt(run_id, attempt, inventory):
@@ -107,9 +212,12 @@ def main():
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--record-source", nargs=2, metavar=("RUN_ID", "ATTEMPT"))
     source.add_argument("--require-source", nargs=2, metavar=("RUN_ID", "ATTEMPT"))
+    parser.add_argument("--verify-initramfs", action="store_true",
+                        help="match the kernel's embedded root filesystem and tracked overlay from the exact checkout")
     args = parser.parse_args()
     try:
-        inventory = audit_package(args.artifact, has_source=args.require_source is not None)
+        inventory, package_hashes = audit_package(args.artifact, has_source=args.require_source is not None)
+        initramfs = audit_initramfs(args.artifact, package_hashes) if args.verify_initramfs else None
         identity = args.record_source or args.require_source
         if identity:
             expected = source_receipt(*identity, inventory)
@@ -122,6 +230,8 @@ def main():
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Stage B3 artifact check failed: {error}\n")
     print(f"Stage B3 package verified checksums_sha256={inventory} scope=compile-only")
+    if initramfs is not None:
+        print(f"Stage B3 initramfs verified sha256={initramfs} overlay_files={len(OVERLAY_FILES)}")
 
 
 if __name__ == "__main__":

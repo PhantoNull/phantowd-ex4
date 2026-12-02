@@ -62,20 +62,26 @@ checkout, recheck the extracted archive and the existing B3 profile audits.
 
 ```sh
 python3 -B support/verify-ex4-stage-b3-artifact.py "$STAGE_B3_ARCHIVE" \
-  --require-source "$RUN_ID" "$RUN_ATTEMPT"
+  --verify-initramfs --require-source "$RUN_ID" "$RUN_ATTEMPT"
 sh support/container/audit-ex4-stage-b-kernel-config.sh b3 "$STAGE_B3_ARCHIVE/linux.config"
 python3 -B support/container/audit-ex4-stage-b-device-tree.py b3 "$FDTGET" \
   "$STAGE_B3_ARCHIVE/kirkwood-wd-mycloud-ex4-stage-b3.dtb"
 ```
 
 The package check verifies the inventory, both legacy header and payload CRCs,
-the appended device tree, and the compile-only manifest. For an older archive
+the appended device tree, and the compile-only manifest. The initramfs check
+inflates the ARM kernel and matches its embedded gzip archive byte for byte
+against the exported `rootfs.cpio`. It checks the stored mode, root ownership
+and exact Git bytes of `init`, `etc/phantowd-release` and the MAC policy script.
+For an older archive
 without `source.txt`, run the package check without `--require-source` and use
 the original job's checkout log to establish the build revision.
 
 The December 1, 2026 archive at `e7cd0629b987d8fc2e7f1463e4272b76af2fb941`
 passed the package, kernel configuration, and device-tree checks. Its eight
-file hashes matched the previously checked archive at `597bb595`.
+file hashes matched the previously checked archive at `597bb595`. A later
+local replay also matched its 1,793,536-byte root filesystem to the copy
+embedded in its kernel and checked the three tracked overlay files.
 [Stage B3 CI run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46738266630)
 
 ## Physical capability matrix

@@ -294,7 +294,7 @@ jobs:
           archive="$RUNNER_TEMP/ex4-stage-b3-compile-only"
           cp -r -- artifacts/ex4-stage-b3-compile-only "$archive"
           python3 -B support/verify-ex4-stage-b3-artifact.py "$archive" \
-            --record-source "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+            --verify-initramfs --record-source "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
 
       - name: Upload compile-only EX4 Stage B3 artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
