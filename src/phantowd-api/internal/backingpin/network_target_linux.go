@@ -180,13 +180,13 @@ func (s *NetworkTarget) fenceReview(ctx context.Context, cause error) error {
 
 func (s *NetworkTarget) watch(ctx context.Context) {
 	defer close(s.done)
-	ticker := time.NewTicker(writableSupervisionInterval)
-	defer ticker.Stop()
+	timer := time.NewTimer(writableSupervisionInterval)
+	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-timer.C:
 		}
 		s.mu.Lock()
 		if s.closed || s.review != nil || ctx.Err() != nil {
@@ -200,6 +200,8 @@ func (s *NetworkTarget) watch(ctx context.Context) {
 		if err != nil {
 			return
 		}
+		// Leave time for stop and status calls after a slow observation.
+		timer.Reset(writableSupervisionInterval)
 	}
 }
 
