@@ -426,6 +426,52 @@ def verify_lun_concurrent_change(root, original, expected_sha256):
                 "a different pathname object must fail even with identical bytes")
 
 
+def rehearse_lun_filesystem_check(root, restored, expected_sha256):
+    before = restored.stat()
+    verified = lun_command(restored, expected_sha256, "--ext4-uuid", LUN_FS_UUID)
+    require(verified.returncode == 0 and json.loads(verified.stdout)["filesystem_check"] == "ext4-read-only" and
+            LUN_FS_UUID.encode() not in verified.stdout,
+            "the read-only ext4 check must verify the pinned filesystem without disclosing its UUID")
+    require(restored.stat().st_ctime_ns == before.st_ctime_ns and digest(restored) == expected_sha256,
+            "checking ext4 must preserve the restored file")
+    if api := os.environ.get("PHANTOWD_RC0_ALLOCATION_API"):
+        combined = lun_command(restored, expected_sha256, "--ext4-uuid", LUN_FS_UUID, "--rc0-api", api)
+        require(combined.returncode == 0 and json.loads(combined.stdout) == {
+            "format": "phantowd-lun-restore-check-v1", "verified": True,
+            "capacity_bytes": LUN_CAPACITY, "sha256": expected_sha256,
+            "allocation_check": "rc0-ext4-extents", "filesystem_check": "ext4-read-only",
+        }, "the same LUN must pass both RC0 allocation and ext4 consistency checks")
+
+    wrong = lun_command(restored, expected_sha256, "--ext4-uuid", "11111111-2222-3333-4444-555555555555")
+    require(wrong.returncode == 1 and json.loads(wrong.stdout)["reason"] == "filesystem-uuid",
+            "the filesystem check must refuse an independently pinned but different UUID")
+
+    inconsistent = root / "lun-bad-reference-count.raw"
+    copy_lun(restored, inconsistent)
+    ext_tool("debugfs", "-w", "-R", "set_inode_field /checkpoint links_count 2", inconsistent)
+    inconsistent_sha = digest(inconsistent)
+    corrupt = lun_command(inconsistent, inconsistent_sha, "--ext4-uuid", LUN_FS_UUID)
+    require(corrupt.returncode == 1 and json.loads(corrupt.stdout)["reason"] == "filesystem-inconsistent",
+            "matching logical bytes must still refuse an internally inconsistent filesystem")
+    require(digest(inconsistent) == inconsistent_sha, "the checker must leave the inconsistent image for review")
+
+    for kind, offset, change in (("external-journal", 0xd0, b"\x01"),
+                                 ("recovery-required", 0x3a, b"\x00\x00")):
+        invalid = root / f"lun-{kind}.raw"
+        copy_lun(restored, invalid)
+        with invalid.open("r+b") as stream:
+            stream.seek(1024 + offset)
+            stream.write(change)
+        with mock.patch.object(lun_restore_evidence.subprocess, "run") as blocked:
+            require(lun_restore_evidence.verify_image(invalid, LUN_CAPACITY, digest(invalid), ext4_uuid=LUN_FS_UUID)
+                    == f"filesystem-{kind}" and not blocked.called,
+                    "external journal or unresolved filesystem recovery must refuse before external checks")
+
+    with mock.patch.object(lun_restore_evidence.subprocess, "run", side_effect=FileNotFoundError):
+        require(lun_restore_evidence.verify_image(restored, LUN_CAPACITY, expected_sha256, ext4_uuid=LUN_FS_UUID)
+                == "filesystem-check-unavailable", "a missing native tool must refuse verification")
+
+
 def rehearse_lun_restore(root):
     filesystem = root / "lun-data"
     filesystem.mkdir(mode=0o700)
@@ -454,6 +500,7 @@ def rehearse_lun_restore(root):
             "the restored filesystem must retain its UUID")
     require(ext_tool("debugfs", "-R", "cat /checkpoint", restored) == LUN_CONTENT,
             "the restored application checkpoint must be readable")
+    rehearse_lun_filesystem_check(root, restored, expected_sha256)
 
     sparse = root / "lun-sparse.raw"
     subprocess.run(["cp", "--reflink=never", "--sparse=always", restored, sparse], check=True, timeout=20)
@@ -635,6 +682,8 @@ def main():
           f"distinct_group_exercised={str(alternate_gid is not None).lower()}")
     print("PHANTOWD_LUN_RESTORE_REHEARSAL pass=true ext4=verified capacity=verified allocation=verified "
           "sparse_copy=refused changed_bytes=refused truncated_copy=refused")
+    print("PHANTOWD_LUN_EXT4_RESTORE read_only=verified identity=verified "
+          "inconsistent=refused external_journal=refused recovery_required=refused missing_tool=refused")
 
 
 if __name__ == "__main__":

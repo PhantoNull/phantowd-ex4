@@ -206,6 +206,16 @@ metadata again before emitting a result. An unsupported hole query, a changed
 file or a mismatch produces a refusal. Filesystem or application recovery and
 free-space guarantees on the destination require separate evidence.
 
+For a quiesced ext4 filesystem that starts at byte zero of the LUN, add
+`--ext4-uuid "$SOURCE_EXT4_UUID"` using the UUID recorded with the source
+backup. Use the host's `blkid` and `e2fsck` from `PATH`. After the length,
+digest and allocation checks pass, the tool checks the filesystem on the
+same pinned read-only file and runs a forced read-only consistency check.
+The report records `filesystem_check: ext4-read-only` and omits the UUID.
+A different filesystem or UUID, an external journal, pending filesystem
+recovery or a failed consistency check refuses verification. Application
+recovery still requires reading the restored data with the intended client.
+
 For a preallocated file intended for RC0, add `--rc0-api "$HOST_PHANTOWD_API"`
 to the command. Use a trusted native Linux build from the same source as
 the candidate RC0 image. The verifier applies the same ext4 extent check
