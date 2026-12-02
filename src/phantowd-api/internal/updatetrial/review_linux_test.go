@@ -181,7 +181,7 @@ func TestInspectReviewBootRelation(t *testing.T) {
 			before := reviewStat(t, entry)
 			report, err := inspectReview(context.Background(), directory,
 				func() (string, time.Duration) { return tc.running, boot.At }, ReviewOptions{})
-			if err != nil || report.RunningBoot != tc.relation || report.ReviewRequired != tc.wantReview ||
+			if err != nil || report.RunningBoot != tc.relation || report.PreparationBoot != "" || report.ReviewRequired != tc.wantReview ||
 				report.Revision != tc.input.Revision() || report.Phase != tc.input.Phase() || report.Reason != tc.input.Reason() {
 				t.Fatalf("unexpected running boot observation: %+v, %v", report, err)
 			}
@@ -307,7 +307,7 @@ func TestInspectReviewExpectedImages(t *testing.T) {
 }
 
 func TestInspectReviewReportsUnrecordedCandidateWithoutChangingState(t *testing.T) {
-	legacy, _, _ := newFixture(t)
+	legacy, boot, _ := newFixture(t)
 	initialID := strings.Repeat("a", 32)
 	pending, err := newPending(legacy.data.Binding, initialBootSchema, 10*time.Second, initialID)
 	if err != nil {
@@ -329,8 +329,19 @@ func TestInspectReviewReportsUnrecordedCandidateWithoutChangingState(t *testing.
 	before := reviewStat(t, recordPath)
 	report, err := InspectReview(t.Context(), directory)
 	if err != nil || !report.ReviewRequired || report.Reason != Interrupted ||
-		report.CandidateBootObservation != "not-recorded" || report.RuntimeStatus() != StatusCandidateBootUnrecorded {
+		report.PreparationBoot != "" || report.CandidateBootObservation != "not-recorded" ||
+		report.RuntimeStatus() != StatusCandidateBootUnrecorded {
 		t.Fatalf("unrecorded candidate was not reported: %+v, %v", report, err)
+	}
+	for _, check := range []struct{ running, relation string }{
+		{initialID, "same-boot"}, {boot.BootID, "different-boot"}, {"", "unavailable"},
+	} {
+		live, err := inspectReview(t.Context(), directory,
+			func() (string, time.Duration) { return check.running, boot.At }, ReviewOptions{})
+		if err != nil || live.PreparationBoot != check.relation || live.RunningBoot != "not-recorded" ||
+			live.RuntimeStatus() != StatusCandidateBootUnrecorded {
+			t.Fatalf("unexpected preparation boot comparison: %+v, %v", live, err)
+		}
 	}
 	mismatched, err := InspectReviewWithOptions(t.Context(), directory, ReviewOptions{
 		ExpectedCandidateSHA256: legacy.data.FallbackSHA256,
@@ -347,5 +358,26 @@ func TestInspectReviewReportsUnrecordedCandidateWithoutChangingState(t *testing.
 	}
 	if reviewStat(t, recordPath) != before {
 		t.Fatal("trial review changed journal metadata")
+	}
+	boot.ImageSHA256 = legacy.data.FallbackSHA256
+	mismatch, err := pending.ObserveBoot(boot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err = json.Marshal(mismatch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(recordPath, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	before = reviewStat(t, recordPath)
+	report, err = InspectReview(t.Context(), directory)
+	if err != nil || !report.ReviewRequired || report.Reason != BootMismatch ||
+		report.CandidateBootObservation != "not-recorded" || report.RuntimeStatus() != StatusReviewRequired {
+		t.Fatalf("unrecorded candidate masked the recorded boot mismatch: %+v, %v", report, err)
+	}
+	if reviewStat(t, recordPath) != before {
+		t.Fatal("trial review changed mismatch metadata")
 	}
 }

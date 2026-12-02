@@ -24,6 +24,7 @@ type ReviewReport struct {
 	Phase                    Phase        `json:"phase,omitempty"`
 	Reason                   ReviewReason `json:"reason,omitempty"`
 	RunningBoot              string       `json:"running_boot_relation,omitempty"`
+	PreparationBoot          string       `json:"preparation_boot_relation,omitempty"`
 	HealthDeadlineStatus     string       `json:"health_deadline_status,omitempty"`
 	ExpectedImageBinding     string       `json:"expected_image_binding,omitempty"`
 	CandidateBootObservation string       `json:"candidate_boot_observation,omitempty"`
@@ -43,7 +44,7 @@ func (r ReviewReport) RuntimeStatus() RuntimeStatus {
 		return StatusPublicationInterrupted
 	}
 	if r.ReviewRequired {
-		if r.State == "current-record" && r.Phase == ReviewRequired &&
+		if r.State == "current-record" && r.Phase == ReviewRequired && r.Reason == Interrupted &&
 			r.CandidateBootObservation == "not-recorded" && r.ExpectedImageBinding != "mismatched" {
 			return StatusCandidateBootUnrecorded
 		}
@@ -147,6 +148,9 @@ func inspectReview(ctx context.Context, directory *os.File, readBoot func() (str
 		}
 		if readBoot != nil {
 			runningBoot, elapsed := readBoot()
+			if decoded.data.InitialBootID != "" {
+				report.PreparationBoot = bootRelation(decoded.data.InitialBootID, runningBoot)
+			}
 			recordedBoot := decoded.data.BootID
 			if decoded.Phase() == FallbackConfirmed {
 				recordedBoot = decoded.data.FallbackBootID

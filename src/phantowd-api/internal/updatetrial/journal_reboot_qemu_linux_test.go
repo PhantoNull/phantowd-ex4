@@ -283,6 +283,10 @@ func verifyRunningFallbackCLI(t *testing.T, directory *os.File, record Record, j
 	}
 	metadata := reviewStat(t, path)
 	candidate, fallback := record.data.CandidateSHA256, record.data.FallbackSHA256
+	preparationRelation := ""
+	if record.data.InitialBootID != "" {
+		preparationRelation = "different-boot"
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	for _, check := range []struct {
@@ -299,7 +303,8 @@ func verifyRunningFallbackCLI(t *testing.T, directory *os.File, record Record, j
 		var report ReviewReport
 		if err := json.Unmarshal(output, &report); err != nil || report.State != "current-record" ||
 			report.Phase != FallbackConfirmed || report.Reason != record.Reason() || report.Revision != record.Revision() ||
-			report.RunningBoot != relation || report.ExpectedImageBinding != check.binding || report.ReviewRequired != check.reviewRequired {
+			report.RunningBoot != relation || report.PreparationBoot != preparationRelation ||
+			report.ExpectedImageBinding != check.binding || report.ReviewRequired != check.reviewRequired {
 			t.Fatalf("ordinary update-trial review lost the fallback evidence: %+v, %v", report, err)
 		}
 		for _, value := range []string{candidate, fallback, record.data.InitialBootID, record.data.BootID, record.data.FallbackBootID} {

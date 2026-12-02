@@ -131,7 +131,11 @@ phantowd-api --review-update-trial --compare-current-boot 3<"$TRIAL_JOURNAL_DIR"
 ```
 
 The optional `running_boot_relation` reports `same-boot`, `different-boot`,
-`not-recorded` or `unavailable`. A retained observation, candidate health
+`not-recorded` or `unavailable`. A stable schema 4 record also reports
+`preparation_boot_relation` as `same-boot`, `different-boot` or `unavailable`.
+This compares the running kernel with the boot that prepared the trial.
+Determining which image started after preparation still requires independent
+image evidence. A retained observation, candidate health
 confirmation or fallback confirmation needs review when this check finds a
 different kernel boot or cannot read a usable boot identifier. The report
 preserves the stored phase and reason as historical evidence. A matching ID

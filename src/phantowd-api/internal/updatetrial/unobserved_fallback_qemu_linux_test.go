@@ -37,6 +37,15 @@ func persistUnobservedTrial(t *testing.T, binding Binding, boot BootObservation)
 	if retained, err := journal.Load(); err != nil || retained != pending {
 		t.Fatalf("refusal changed the pending trial: %+v, %v", retained, err)
 	}
+	if err := journal.Close(); err != nil {
+		t.Fatal(err)
+	}
+	report, err := InspectRunningBoot(t.Context(), directory)
+	if err != nil || report.PreparationBoot != "same-boot" || report.RunningBoot != "not-recorded" ||
+		report.RuntimeStatus() != StatusAwaitingConfirmation {
+		t.Fatalf("unexpected preparation boot review: %+v, %v", report, err)
+	}
+	t.Log("Unobserved candidate: review distinguished the running preparation boot from an unrecorded candidate.")
 	t.Log("Unobserved candidate: persisted the preparation boot before reset.")
 }
 
@@ -94,7 +103,7 @@ func inspectUnobservedFallback(t *testing.T, binding Binding, running BootObserv
 	}
 	report, err := InspectRunningBoot(t.Context(), directory)
 	if err != nil || report.Phase != FallbackConfirmed || report.Reason != Interrupted ||
-		report.RunningBoot != "different-boot" || !report.ReviewRequired {
+		report.RunningBoot != "different-boot" || report.PreparationBoot != "different-boot" || !report.ReviewRequired {
 		t.Fatalf("historic fallback confirmation did not request review: %+v, %v", report, err)
 	}
 	verifyRunningFallbackCLI(t, directory, record, unobservedTrialDirectory, "different-boot")
