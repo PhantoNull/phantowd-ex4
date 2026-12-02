@@ -94,6 +94,16 @@ also passed the device-tree, exported kernel configuration and embedded
 initramfs audits. This build predates the embedded kernel configuration check.
 [Stage B3 CI run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46891165272)
 
+The Stage B3 archive at `62b7826c25f792dd47e357cb8c00add037528dd0`
+passed all eight payload checks and matched the initramfs and configuration
+embedded in its kernel. The upstream Linux extractor independently produced
+the same `linux.config` bytes. Compared with `c7d22ed`, the device tree
+and initramfs were byte-identical. The only resolved configuration change
+was embedding the configuration with `CONFIG_IKCONFIG=y`, with the procfs
+interface disabled. The archive retains compile-only status.
+[Stage B3 CI run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46906518696) ·
+[Linux extractor](https://github.com/gregkh/linux/blob/v6.18.55/scripts/extract-ikconfig)
+
 ## Physical capability matrix
 
 | Capability | Evidence available | Acceptance evidence still needed |
