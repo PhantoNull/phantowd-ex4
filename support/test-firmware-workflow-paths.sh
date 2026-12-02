@@ -465,14 +465,6 @@ for path in support/compare-build-artifacts.sh support/rc0-reproducibility-recei
     require_triggered_path "$host_workflow" "$path"
 done
 require_triggered_path "$host_workflow" 'support/docker/**'
-require_triggered_path "$rc0_reproducibility_workflow" 'support/docker/**'
-for path in support/tests/test-revisionstore-media-qemu.sh support/tests/revisionstore-media-init.sh \
-    support/tests/verify-revisionstore-media-log.awk support/tests/test-revisionstore-media-log.sh; do
-    require_triggered_path "$rc0_reproducibility_workflow" "$path"
-done
-for package in updatetrial bootidentity revisionstore configjson; do
-    require_event_path "$rc0_reproducibility_workflow" pull_request "src/phantowd-api/internal/$package/**"
-done
 for path in \
     'support/container/build-qemu-lio-kernel.sh' \
     'support/container/build-qemu-iscsi-client.sh' \

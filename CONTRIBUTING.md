@@ -92,6 +92,9 @@ The HTTPS fixture checks that QEMU provides entropy through its virtual RNG.
 For a local container run, pass an empty report directory to
 `build-rc0-profile.sh` to retain these files and logs. The workflow keeps images,
 logs, and the optional provisional source bundle for one day.
+The workflow uses the same firmware input paths for pull requests and
+`develop` pushes, including the management API, toolchain pins and Buildroot
+package inputs. Changes limited to Markdown skip the independent builds.
 
 ## Dashboard preview
 

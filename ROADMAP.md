@@ -450,6 +450,14 @@ button to an unqualified backend simply because the screen exists.
   checks per lane. The local comparison, combined source receipt and
   release checksum list matched the hosted bytes.
   [RC0 run 46932714177](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46932714177)
+  The generic ARMv5 build at ea68402 passed. The offline recheck matched the
+  source receipt and all seven guest payload hashes. It verified that the
+  packaged API matched the exported binary, checked its two Go modules against
+  the SBOM, and found the expected markers in all five retained serial logs.
+  [QEMU run 46943566502](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46943566502)
+  Pull requests and develop pushes now apply the same RC0 build-input filter.
+  Changes to the API entry point, package recipes and version locks trigger
+  the two clean builds. Markdown-only changes skip that workflow.
 - **M0.2 — Resolve shutdown fixture ownership.** Reproduce the intermittent
   state-volume unmount refusal; capture only bounded, redacted process/FD/mount
   ownership evidence. Test the concrete owner/lifecycle defect before changing

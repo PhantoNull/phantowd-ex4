@@ -117,6 +117,13 @@ configuration and initramfs, and the three tracked overlay files. This is
 a compile-only result for the EX4 Stage B3 profile.
 [Stage B3 CI run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46943566175)
 
+The PR build for head 9f3c1cd used merge commit
+fef50b695eaedcd4d53b2a912bcbf271b8b10032. An offline check verified the exact
+receipt, kernel configuration, initramfs and compiled device tree. All eight
+payload hashes matched the earlier Stage B3 archive. This is compile-only
+evidence for the same EX4 board profile.
+[Stage B3 PR run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46952456285)
+
 ## Physical capability matrix
 
 | Capability | Evidence available | Acceptance evidence still needed |

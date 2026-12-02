@@ -20,6 +20,28 @@ class RoutingTests(unittest.TestCase):
         self.assertIn('timeout-minutes: 150', text)
         self.assertIn('PHANTOWD_REPRO_COMPARE_FAILED', text)
 
+    def test_rc0_pr_and_develop_builds_share_the_firmware_input_paths(self):
+        text = (ROOT / ".github/workflows/rc0-reproducibility.yml").read_text()
+        _, events = text.split("\non:\n", 1)
+        push, pull = events.split("  pull_request:\n", 1)
+        pull, _ = pull.split("  workflow_dispatch:\n", 1)
+        self.assertIn("    branches: [develop]\n", push)
+        self.assertIn("    paths: *rc0_build_paths\n", pull)
+        paths = push.split("    paths: &rc0_build_paths\n", 1)[1]
+        entries = re.findall(r"^      - '([^']+)'$", paths, re.M)
+        self.assertEqual(len(entries), len(set(entries)))
+        self.assertEqual([path for path in entries if path.startswith("!")], ["!**/*.md"])
+        self.assertEqual(entries[-1], "!**/*.md")
+        for path in (
+            ".github/workflows/rc0-reproducibility.yml", "versions.env", "Config.in", "external.*",
+            "configs/phantowd_rc0_armv5_defconfig", "board/rc0/**", "board/qemu/armv5/linux-qemu-rng.fragment",
+            "package/phantowd-api/**", "src/phantowd-api/**", "support/buildroot-patches/**",
+            "support/container/**", "support/docker/**", "support/qemu-rc0-pair.py", "support/qemu-rc0-*.sh",
+            "support/tests/test-revisionstore-media-qemu.sh", "support/tests/revisionstore-media-init.sh",
+            "support/tests/verify-revisionstore-media-log.awk", "support/tests/test-revisionstore-media-log.sh",
+        ):
+            self.assertIn(path, entries)
+
     def test_rc0_comparison_carries_lane_identity_in_both_paths(self):
         text = (ROOT / ".github/workflows/rc0-reproducibility.yml").read_text()
         build, compare = text.split("  compare-compiled:\n", 1)
