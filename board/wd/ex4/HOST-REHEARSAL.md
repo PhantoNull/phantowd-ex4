@@ -409,6 +409,21 @@ Substituting the fallback's image-only receipt refused the review.
 [Candidate build and source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46943566111) ·
 [Fallback build and source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46932714177)
 
+The candidate at `f4a4e392692cd7eb30c41ca48abf3a451ad73ed0` and fallback at
+`936067bf9b8d78a7367b9a1f176199852a6a677b` passed the three management
+interruption cases using one verified host preview. Separate disposable
+Ed25519 keys authenticated ten image and metadata files for each role. The
+host reread all 245,219,740 staged bytes and left the destinations unassigned.
+After ext4 recovery, the archived fallback authenticated the original
+administrator with the certificate already published by the candidate, or
+resumed the original complete staged file when publication was pending. For
+an incomplete stage it retained the original partial file and served the
+original certificate. An independent check matched each evidence inventory
+and its ordered guest logs to both comparison receipts and that preview.
+Changing the fallback manifest pin refused before QEMU started.
+[Candidate comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46975697005) ·
+[Fallback comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46961931595)
+
 ### Review the interruption results for one image pair
 
 Use the harness checkout recorded with the rehearsal. The required guest log
