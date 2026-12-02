@@ -39,7 +39,9 @@ class ReleasePreviewTests(unittest.TestCase):
     def make_release(self, directory, role, seed, version):
         commit = seed * 40
         receipt = directory / role
-        names = ["zImage", "versatile-pb.dtb", "rootfs.ext2"]
+        names = ["zImage", "versatile-pb.dtb", "rootfs.ext2", "buildroot.config", "linux.config",
+                 "buildroot-show-info.json", "sbom.cdx.json", "license-manifest.csv",
+                 "host-license-manifest.csv", "legal-files.sha256"]
         checksums = "".join(f"{seed * 64}  {name}\n" for name in names).encode("ascii")
         header = (f"format=phantowd-rc0-reproducibility-v2\ncommit={commit}\ntree={commit}\n"
                   "run_id=1234\nrun_attempt=1\nlanes=one,two\nflashable=no\ninstallable=no\n"
@@ -80,6 +82,58 @@ class ReleasePreviewTests(unittest.TestCase):
         self.check_preview(payload, 1, (self.fallback, self.candidate))
         self.fallback.write_bytes(self.fallback.read_bytes() + b"\n")
         self.check_preview(payload, 1)
+
+    def add_source_payloads(self, receipt, report, version_header=True):
+        image = receipt.read_bytes()
+        header = (b"format=phantowd-rc0-research-release-v2\n" if version_header else
+                  b"format=phantowd-rc0-research-release-v1\n")
+        header += b"image_comparison_sha256=" + hashlib.sha256(image).hexdigest().encode() + b"\n"
+        if version_header:
+            header += b"buildroot_version=2025.02.18\nkernel_version=6.18.55\n"
+            versions = {"buildroot": "2025.02.18", "kernel": "6.18.55"}
+            report.update(component_versions=versions, expected_component_versions=versions,
+                          component_versions_status="matched")
+        names = ("rc0-source.tar.gz", "spdx.schema.json")
+        source_rows = "".join(f"{'d' * 64}  {name}\n" for name in names).encode()
+        receipt.write_bytes(header + image + b"source_sha256sums=\n" + source_rows)
+        report["expected_rc0_comparison_sha256"] = hashlib.sha256(receipt.read_bytes()).hexdigest()
+        checksums = image.split(b"\nsha256sums=\n", 1)[1] + source_rows
+        report["expected_artifact_checksums_sha256"] = hashlib.sha256(checksums).hexdigest()
+        report["artifacts"].extend(
+            {"name": name, "role": "research", "expected_size_bytes": 1,
+             "actual_size_bytes": 1, "sha256_match": True, "valid": True} for name in names
+        )
+        return image
+
+    def test_source_inclusive_pair_keeps_exact_boot_comparison(self):
+        image = self.add_source_payloads(self.candidate, self.plan["verification"])
+        self.add_source_payloads(self.fallback, self.plan["fallback"]["verification"], version_header=False)
+        self.plan["logical_payloads"].extend(
+            {"name": name, "role": "research", "size_bytes": 1, "destination": "unassigned"}
+            for name in ("rc0-source.tar.gz", "spdx.schema.json")
+        )
+        payload = json.dumps(self.plan).encode()
+        self.check_preview(payload, 0)
+        extraction = subprocess.run(
+            [sys.executable, "-B", str(CHECKER), "--image-receipt", str(self.candidate)],
+            capture_output=True, check=True,
+        )
+        self.assertEqual(extraction.stdout, image)
+        self.check_preview(payload, 1, (self.fallback, self.candidate))
+        full = self.candidate.read_bytes()
+        broken = full.replace(image, image.replace(b"  rootfs.ext2", b"  wrong.img"))
+        self.candidate.write_bytes(broken)
+        self.check_preview(payload, 1)
+        self.candidate.write_bytes(full)
+        invalid_version = copy.deepcopy(self.plan)
+        invalid_version["verification"]["expected_component_versions"] = {"buildroot": "2025.02.18", "kernel": "6.18.54"}
+        self.check_preview(json.dumps(invalid_version).encode(), 1)
+        self.candidate.write_bytes(image)
+        self.check_preview(payload, 1)
+
+    def test_source_inclusive_fallback_with_image_only_candidate(self):
+        self.add_source_payloads(self.fallback, self.plan["fallback"]["verification"])
+        self.check_preview(json.dumps(self.plan).encode(), 0)
 
     def test_refused_or_ambiguous_evidence(self):
         for path, replacement in (

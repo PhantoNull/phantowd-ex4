@@ -45,12 +45,14 @@ stage_archive() (
         [ "$(wc -c < "$scratch/$role-comparison.txt")" -gt 8192 ]; then
         echo "$role source or comparison record exceeds its size limit" >&2; exit 1
     fi
+    python3 -B "$support/verify-rc0-release-preview.py" --image-receipt \
+        "$scratch/$role-comparison.txt" > "$scratch/$role-image.txt"
     run=$(sed -n '4s/^run_id=//p' "$scratch/$role-source.txt")
     attempt=$(sed -n '5s/^run_attempt=//p' "$scratch/$role-source.txt")
     lane=$(sed -n '6s/^lane=//p' "$scratch/$role-source.txt")
     cd "$checkout"
     GIT_NO_REPLACE_OBJECTS=1 sh "$support/rc0-reproducibility-receipt.sh" --verify-candidate \
-        "$archive" "$scratch/$role-comparison.txt" "$run" "$attempt" "$lane" > "$scratch/$role-check.txt"
+        "$archive" "$scratch/$role-image.txt" "$run" "$attempt" "$lane" > "$scratch/$role-check.txt"
     cmp -- "$source" "$scratch/$role-source.txt"
 
     destination="$scratch/$role"
@@ -59,7 +61,7 @@ stage_archive() (
         cp -- "$archive/rc0-armv5/$boot_file" "$destination/"
     done
     awk '/^sha256sums=$/ { for (i = 0; i < 3; i++) { getline; print }; exit }' \
-        "$scratch/$role-comparison.txt" > "$scratch/$role-boot.sha256"
+        "$scratch/$role-image.txt" > "$scratch/$role-boot.sha256"
     (cd "$destination" && sha256sum --strict -c "$scratch/$role-boot.sha256")
 )
 

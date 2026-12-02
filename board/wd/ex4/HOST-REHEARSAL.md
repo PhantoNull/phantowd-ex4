@@ -253,9 +253,10 @@ for verified media, ownership, metadata and protocol-level access checks.
 
 ## Record a rollback rehearsal with verified images
 
-Keep one full comparison receipt and an extracted image archive for each
-role. Check out the exact Git revision named in each receipt. Pass the
-outer archives that contain `source.txt` and `rc0-armv5/`.
+Keep one verified receipt and an extracted image archive for each role.
+The receipt can be the full image comparison or the combined research release
+receipt with source evidence. Check out the exact Git revision named in its
+image comparison. Pass the outer archives that contain `source.txt` and `rc0-armv5/`.
 [Verify retained images](../../../support/REPRODUCIBILITY.md#recheck-a-retained-rc0-build)
 
 ```sh
@@ -292,11 +293,16 @@ rehearsal record carries no release signature and covers QEMU only.
 To bind this record to the [paired host release rehearsal](#rehearse-a-candidate-and-its-signed-fallback-together),
 produce `upgrade-pair.json` yourself with the trusted host tool using
 `--rc0-comparison-receipt` and `--fallback-rc0-comparison-receipt`.
-Use the same two image comparison receipts
-when running the QEMU command. Append `--release-preview "$evidence/upgrade-pair.json"`.
+Use those same two receipts when running the QEMU command. For a signed
+bundle that includes sources, supply the combined receipt for that role.
+The runner checks its embedded image comparison and uses that comparison to
+verify the boot files. It keeps the entire combined receipt in the evidence.
+Append `--release-preview "$evidence/upgrade-pair.json"`.
 The archive runner verifies that successful staging, the signed source commits,
-the pinned fallback manifest and the two exact comparison receipt digests
-agree before starting a guest. It also checks each report's payload names,
+the pinned fallback manifest and the digests of the two supplied receipts agree before starting a guest.
+For a combined receipt, it checks the source archive and SPDX schema entries
+in the signed roster and verifies the Buildroot and Linux versions when the
+receipt specifies them. The QEMU guest still boots the three verified images. It also checks each report's payload names,
 matching sizes and hash results against its checksum inventory. The candidate's
 logical payloads must agree with those entries and remain unassigned.
 It includes the report in the evidence checklist

@@ -4126,6 +4126,10 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   journal. It confirms the candidate and fallback boot-set digests and uses
   the management binary from the verified fallback to check the retained record.
   The signed bundle remains scoped to the nightly QEMU research target.
+  The archive runner accepts combined image and source receipts for either
+  role. The paired preview checks the entire signed roster and the locked
+  component versions. The runner rechecks the embedded image comparison
+  and stages only its verified kernel, device tree and root filesystem.
 - **M10.3 — Target transaction.** Explicit preflight, staged, verified, installing,
   boot-pending, health-confirmed and recovery states. Journal durable boundaries;
   check space/power prerequisites. An ambiguous state must not restart installation

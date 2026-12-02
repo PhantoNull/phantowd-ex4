@@ -29,8 +29,6 @@ TLS_PERSISTENCE = "PHANTOWD_RC0_TLS_PERSISTENCE initial=verified replacement=ver
 TLS_INCOMPLETE = "PHANTOWD_RC0_TLS_PERSISTENCE initial=verified replacement=unpublished interruption=verified incomplete=retained"
 SHA256 = re.compile(r"[0-9a-f]{64}")
 BOOT_FILES = ("zImage", "versatile-pb.dtb", "rootfs.ext2")
-COMPARED_FILES = (*BOOT_FILES, "buildroot.config", "linux.config", "buildroot-show-info.json",
-                  "sbom.cdx.json", "license-manifest.csv", "host-license-manifest.csv", "legal-files.sha256")
 TRIAL_MARKERS = (
     "PHANTOWD_UPDATE_TRIAL_EXT4 status=verified short_write=verified enospc=verified intent=verified diagnostic=verified normal_unmount=true",
     "PHANTOWD_UPDATE_TRIAL_BOOT_SEED persisted=boot-observed reset=awaited",
@@ -78,7 +76,7 @@ def guest_log(content, phase, role):
     return content[guest_log_name(phase, role)].decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
 
 
-def verify_records(content, role, trusted, lane_record):
+def verify_records(content, role, trusted, image_receipt, lane_record):
     source = content[f"{role}-source.txt"]
     lane = lane_record.fullmatch(source)
     if lane is None or content[f"{role}-comparison.txt"] != trusted:
@@ -87,12 +85,11 @@ def verify_records(content, role, trusted, lane_record):
     header = (b"format=phantowd-rc0-reproducibility-v2\ncommit=" + commit + b"\ntree=" + tree
               + b"\nrun_id=" + run + b"\nrun_attempt=" + attempt
               + b"\nlanes=one,two\nflashable=no\ninstallable=no\ncomparison=byte-for-byte\nsha256sums=\n")
-    roster = b"".join(rb"[0-9a-f]{64}  " + re.escape(name.encode("ascii")) + b"\n" for name in COMPARED_FILES)
-    if not trusted.startswith(header) or re.fullmatch(roster, trusted[len(header):]) is None:
-        raise ValueError(f"{role} comparison inventory or source identity differs")
+    if not image_receipt.startswith(header):
+        raise ValueError(f"{role} image comparison source identity differs")
     check = (source.replace(b"format=phantowd-rc0-research-source-v2\n",
                             b"format=phantowd-rc0-candidate-check-v1\n", 1) + b"matches_comparison_receipt=yes\n")
-    boot = b"".join(trusted[len(header):].splitlines(keepends=True)[:len(BOOT_FILES)])
+    boot = b"".join(image_receipt[len(header):].splitlines(keepends=True)[:len(BOOT_FILES)])
     if content[f"{role}-check.txt"] != check or content[f"{role}-boot.sha256"] != boot:
         raise ValueError(f"{role} verified checkout or boot record differs")
     return boot
@@ -207,13 +204,13 @@ def load_mode_evidence(mode, directory, expected_evidence_digest):
 
 def verify_mode_records(mode, content, receipts, preview_digest):
     pair = runpy.run_path(str(SUPPORT / "qemu-rc0-pair.py"))
-    boot = [verify_records(content, role, receipt, pair["RC0_LANE"])
+    preview = runpy.run_path(str(SUPPORT / "verify-rc0-release-preview.py"))
+    boot = [verify_records(content, role, receipt, preview["parse_receipt"](receipt)[0], pair["RC0_LANE"])
             for role, receipt in zip(ROLES, receipts, strict=True)]
     if boot[0].splitlines()[-1] == boot[1].splitlines()[-1]:
         raise ValueError("candidate and fallback root filesystems must differ")
     if digest(content["release-preview.json"]) != preview_digest:
         raise ValueError("the retained release preview differs from the independently pinned preview")
-    preview = runpy.run_path(str(SUPPORT / "verify-rc0-release-preview.py"))
     plan = json.loads(content["release-preview.json"].decode("utf-8"), object_pairs_hook=preview["unique_object"])
     if not preview["matches_preview"](plan, content["candidate-comparison.txt"], content["fallback-comparison.txt"]):
         raise ValueError("the retained release preview differs from the verified receipts")

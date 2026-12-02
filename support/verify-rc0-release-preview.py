@@ -10,6 +10,19 @@ import re
 import sys
 
 
+IMAGE_FILES = (
+    "zImage", "versatile-pb.dtb", "rootfs.ext2", "buildroot.config", "linux.config",
+    "buildroot-show-info.json", "sbom.cdx.json", "license-manifest.csv",
+    "host-license-manifest.csv", "legal-files.sha256",
+)
+SOURCE_FILES = ("rc0-source.tar.gz", "spdx.schema.json")
+IMAGE_HEADER = re.compile(
+    rb"format=phantowd-rc0-reproducibility-v2\ncommit=([0-9a-f]{40})\ntree=[0-9a-f]{40}\n"
+    rb"run_id=[1-9][0-9]*\nrun_attempt=[1-9][0-9]*\nlanes=one,two\n"
+    rb"flashable=no\ninstallable=no\ncomparison=byte-for-byte\nsha256sums=\n"
+)
+
+
 def unique_object(pairs):
     result = {}
     for key, value in pairs:
@@ -27,17 +40,43 @@ def read_bounded(path, limit):
     return data
 
 
+def checksum_rows_match(rows, names):
+    pattern = b"".join(rb"[0-9a-f]{64}  " + re.escape(name.encode("ascii")) + b"\n" for name in names)
+    return re.fullmatch(pattern, rows) is not None
+
+
+def parse_receipt(receipt):
+    """Return the exact boot comparison, signed payload roster and locked versions."""
+    image = receipt
+    source_rows = b""
+    names = IMAGE_FILES
+    versions = None
+    format_line, _, remainder = receipt.partition(b"\n")
+    if format_line in (b"format=phantowd-rc0-research-release-v1", b"format=phantowd-rc0-research-release-v2"):
+        pin_line, _, embedded = remainder.partition(b"\n")
+        if format_line.endswith(b"-v2"):
+            version_header = re.match(rb"buildroot_version=([0-9]+\.[0-9]+\.[0-9]+)\n"
+                                      rb"kernel_version=([0-9]+\.[0-9]+\.[0-9]+)\n", embedded)
+            if version_header is None:
+                raise ValueError("invalid RC0 research component versions")
+            versions = {"buildroot": version_header[1].decode("ascii"), "kernel": version_header[2].decode("ascii")}
+            embedded = embedded[version_header.end():]
+        body, separator, source_rows = embedded.partition(b"\nsource_sha256sums=\n")
+        image = body + b"\n"
+        if not separator or pin_line != b"image_comparison_sha256=" + hashlib.sha256(image).hexdigest().encode():
+            raise ValueError("the embedded RC0 image comparison digest differs")
+        if not checksum_rows_match(source_rows, SOURCE_FILES):
+            raise ValueError("the RC0 research source payload roster differs")
+        names += SOURCE_FILES
+
+    header = IMAGE_HEADER.match(image)
+    if header is None or not checksum_rows_match(image[header.end():], IMAGE_FILES):
+        raise ValueError("expected the full RC0 image comparison")
+    return image, header[1].decode("ascii"), image[header.end():] + source_rows, names, versions
+
+
 def verified_payloads(report, receipt):
-    header, separator, checksums = receipt.partition(b"\nsha256sums=\n")
-    lines = header.split(b"\n")
-    if not separator or lines[0] != b"format=phantowd-rc0-reproducibility-v2" or lines[-3:] != [
-        b"flashable=no", b"installable=no", b"comparison=byte-for-byte",
-    ]:
-        return None
-    commit_row = re.fullmatch(rb"commit=([0-9a-f]{40})", lines[1])
-    if commit_row is None:
-        return None
-    commit = commit_row[1].decode("ascii")
+    _, commit, checksums, names, versions = parse_receipt(receipt)
     if not (
         all(report[key] is True for key in (
             "valid", "signature_valid", "target_matched", "channel_matched",
@@ -57,27 +96,23 @@ def verified_payloads(report, receipt):
     ):
         return None
 
-    names = set()
-    for row in checksums.splitlines(keepends=True):
-        match = re.fullmatch(rb"[0-9a-f]{64}  ([A-Za-z0-9._+-]{1,128})\n", row)
-        if match is None:
-            return None
-        name = match[1].decode("ascii")
-        if name in names:
-            return None
-        names.add(name)
-    artifacts = report["artifacts"]
-    if not isinstance(artifacts, list) or not names or len(artifacts) != len(names):
+    if versions is not None and (report.get("component_versions") != versions
+                                 or report.get("expected_component_versions") != versions
+                                 or report.get("component_versions_status") != "matched"):
         return None
+    artifacts = report["artifacts"]
+    if not isinstance(artifacts, list) or len(artifacts) != len(names):
+        return None
+    remaining_names = set(names)
     payloads = []
     for artifact in artifacts:
         name, role = artifact["name"], artifact["role"]
         expected, actual = artifact["expected_size_bytes"], artifact["actual_size_bytes"]
-        if (not isinstance(name, str) or name not in names or re.fullmatch(r"[a-z][a-z0-9-]{0,31}", role) is None
+        if (not isinstance(name, str) or name not in remaining_names or re.fullmatch(r"[a-z][a-z0-9-]{0,31}", role) is None
                 or type(expected) is not int or type(actual) is not int or expected <= 0 or actual != expected
                 or artifact["sha256_match"] is not True or artifact["valid"] is not True):
             return None
-        names.remove(name)
+        remaining_names.remove(name)
         payloads.append({"name": name, "role": role, "size_bytes": expected, "destination": "unassigned"})
     return payloads
 
@@ -106,8 +141,15 @@ def matches_preview(plan, candidate_receipt, fallback_receipt):
 
 
 def main(args):
+    if len(args) == 2 and args[0] == "--image-receipt":
+        try:
+            image, *_ = parse_receipt(read_bounded(Path(args[1]), 8192))
+        except (OSError, ValueError) as error:
+            sys.exit(f"RC0 receipt extraction failed: {error}")
+        sys.stdout.buffer.write(image)
+        return
     if len(args) != 3:
-        sys.exit("Usage: verify-rc0-release-preview.py PREVIEW CANDIDATE_RECEIPT FALLBACK_RECEIPT")
+        sys.exit("Usage: verify-rc0-release-preview.py PREVIEW CANDIDATE_RECEIPT FALLBACK_RECEIPT | --image-receipt RECEIPT")
     preview, candidate, fallback = map(Path, args)
     try:
         # The host tool emits UTF-8. Refuse ambiguous duplicate field names.
