@@ -287,6 +287,9 @@ func main() {
 	}
 	if *provisionTLS || *replaceTLS {
 		if err := provisionInheritedRC0TLS(os.Stdin, os.Getenv(publicOriginEnv), *expectedTLS); err != nil {
+			if errors.Is(err, syscall.ENOSPC) {
+				log.Fatal("RC0 TLS state filesystem is full. Review the TLS roles before retrying.")
+			}
 			log.Fatal(err)
 		}
 		return

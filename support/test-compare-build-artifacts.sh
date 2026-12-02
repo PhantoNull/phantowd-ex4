@@ -391,6 +391,24 @@ awk 'NR == 2 { rotation = $0; next } { print } NR == 3 { print rotation }' \
 write_tls_checksums
 expect_no_receipt --verify-tls-persistence "$tls" "$full_receipt" 123456789 2 one
 grep -F 'TLS persistence evidence lacks ordered' "$temporary/receipt-error" >/dev/null
+awk -v original="$original_certificate" '
+    { print }
+    NR == 1 {
+        printf "PHANTOWD_RC0_TLS_CERTIFICATE phase=full-media-recovery sha256=%s\r\n", original
+        print "PHANTOWD_RC0_TLS_FULL_MEDIA replace=refused reason=enospc original=unchanged stage=retained https=restored\r"
+    }
+' "$temporary/rc0-management.verify.log" > "$temporary/tls-full-media.log"
+cp "$temporary/tls-full-media.log" "$tls/rc0-management.verify.log"
+write_tls_checksums
+run_receipt --verify-tls-persistence "$tls" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 tls-persistence evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+sed '/^PHANTOWD_RC0_TLS_FULL_MEDIA /d' "$temporary/tls-full-media.log" > "$tls/rc0-management.verify.log"
+write_tls_checksums
+expect_no_receipt --verify-tls-persistence "$tls" "$full_receipt" 123456789 2 one
+sed "/phase=full-media-recovery /s/$original_certificate/$replacement_certificate/" \
+    "$temporary/tls-full-media.log" > "$tls/rc0-management.verify.log"
+write_tls_checksums
+expect_no_receipt --verify-tls-persistence "$tls" "$full_receipt" 123456789 2 one
 restore="$temporary/nas-restore"
 mkdir "$restore"
 cp "$trial/source.txt" "$trial/SHA256SUMS" "$restore/"

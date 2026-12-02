@@ -824,6 +824,10 @@ and refuses non-Versatile PB machines. See the
   Restoring a still-valid identity uses the same replacement command with the
   current fingerprint. If the command reports an unconfirmed result, review the
   published identity and any staged file before proceeding.
+  An explicit full-filesystem message reports that the kernel returned
+  `ENOSPC` while publishing the TLS identity. Restore free space on the
+  admitted state filesystem and use the read-only review command. Use the
+  current and staged roles in that report to select the recovery action.
 - With management stopped, `--review-rc0-tls` reads the current and staged
   roles under the existing exclusive state-root lock. Supply the root on FD 3
   and set `PHANTOWD_PUBLIC_ORIGIN` to the intended HTTPS origin. The JSON

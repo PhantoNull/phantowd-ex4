@@ -6,7 +6,9 @@ set -eu
 interrupted=0
 pending=0
 incomplete=0
+full_media=0
 case "${1:-}" in
+    --full-media) full_media=1; shift ;;
     --interrupted) interrupted=1; shift ;;
     --pending-publication) interrupted=1; pending=1; shift ;;
     --incomplete-publication) interrupted=1; incomplete=1; shift ;;
@@ -19,7 +21,7 @@ for log do
     [ -f "$log" ] && [ ! -L "$log" ] || exit 1
 done
 
-awk -v interrupted="$interrupted" -v pending="$pending" -v incomplete="$incomplete" '
+awk -v interrupted="$interrupted" -v pending="$pending" -v incomplete="$incomplete" -v full_media="$full_media" '
     function observe(event) {
         if (index(remaining[phase], event " ") != 1) failed = 1
         else remaining[phase] = substr(remaining[phase], length(event) + 2)
@@ -30,6 +32,7 @@ awk -v interrupted="$interrupted" -v pending="$pending" -v incomplete="$incomple
         phases[ARGV[3]] = "rotated"
         remaining["seed"] = "seed ready unmount reboot "
         remaining["verify"] = "verify rotation replacement ready unmount reboot "
+        if (full_media) remaining["verify"] = "verify full-media-recovery full_media rotation replacement ready unmount reboot "
         remaining["rotated"] = "rotated ready unmount reboot "
         generation = "replacement"
         if (interrupted) {
@@ -53,6 +56,7 @@ awk -v interrupted="$interrupted" -v pending="$pending" -v incomplete="$incomple
     /^PHANTOWD_RC0_TLS_CERTIFICATE / {
         identity = phase
         if (phase == "verify" && index($0, cert_prefix generation " sha256=") == 1) identity = generation
+        if (full_media && phase == "verify" && index($0, cert_prefix "full-media-recovery sha256=") == 1) identity = "full-media-recovery"
         prefix = cert_prefix identity " sha256="
         digest = substr($0, length(prefix) + 1)
         if (index($0, prefix) != 1 || length(digest) != 64 || digest !~ /^[0-9a-f]+$/) failed = 1
@@ -62,6 +66,10 @@ awk -v interrupted="$interrupted" -v pending="$pending" -v incomplete="$incomple
     /^PHANTOWD_RC0_TLS_ROTATION / {
         if ($0 != rotation) failed = 1
         observe("rotation")
+    }
+    /^PHANTOWD_RC0_TLS_FULL_MEDIA / {
+        if ($0 != "PHANTOWD_RC0_TLS_FULL_MEDIA replace=refused reason=enospc original=unchanged stage=retained https=restored") failed = 1
+        observe("full_media")
     }
     /^PHANTOWD_RC0_TLS_INTERRUPT_READY / {
         if ($0 != "PHANTOWD_RC0_TLS_INTERRUPT_READY replacement=authenticated synced=true supervisor=live") failed = 1
@@ -103,6 +111,7 @@ awk -v interrupted="$interrupted" -v pending="$pending" -v incomplete="$incomple
     END {
         if (failed || remaining["seed"] != "" || remaining["verify"] != "" || remaining["rotated"] != "" ||
             fingerprints["seed"] != fingerprints["verify"]) exit 1
+        if (full_media && fingerprints["seed"] != fingerprints["full-media-recovery"]) exit 1
         if (incomplete) {
             if (fingerprints["seed"] != fingerprints["rotated"]) exit 1
             print "PHANTOWD_RC0_TLS_PERSISTENCE initial=verified replacement=unpublished interruption=verified incomplete=retained"

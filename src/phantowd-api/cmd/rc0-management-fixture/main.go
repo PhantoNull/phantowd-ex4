@@ -588,6 +588,11 @@ func renewCertificate(ctx context.Context, credentials []byte) error {
 	if err := replace(strings.Repeat("0", 64)); err == nil || ctx.Err() != nil {
 		return errors.New("TLS replacement accepted an unrelated fingerprint or timed out")
 	}
+	if os.Getenv("PHANTOWD_RC0_TLS_FULL") == "1" {
+		if err := proveTLSFullMedia(ctx, credentials, previous, pair); err != nil {
+			return err
+		}
+	}
 	if err := replace(previous); err != nil {
 		return fmt.Errorf("TLS replacement: %w", err)
 	}

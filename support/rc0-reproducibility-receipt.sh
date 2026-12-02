@@ -245,7 +245,11 @@ verify-cooling-hold|verify-network-trial|verify-initial-recovery|verify-tls-pers
             fi
             ;;
         tls-persistence)
-            if ! sh "$script_dir/qemu-rc0-check-tls-persistence.sh" "$left/$1" "$left/$2" "$left/$3" >&2; then
+            set -- "$left/$1" "$left/$2" "$left/$3"
+            if grep -Eq '^PHANTOWD_RC0_TLS_(FULL_MEDIA |CERTIFICATE phase=full-media-recovery )' "$2"; then
+                set -- --full-media "$@"
+            fi
+            if ! sh "$script_dir/qemu-rc0-check-tls-persistence.sh" "$@" >&2; then
                 echo 'TLS persistence evidence lacks ordered authenticated boots and matching certificate generations' >&2
                 exit 1
             fi

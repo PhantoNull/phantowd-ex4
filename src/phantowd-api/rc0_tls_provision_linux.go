@@ -120,7 +120,7 @@ func publishRC0TLS(root *os.File, bundle []byte, replace bool) error {
 	}
 	stage, err := openRC0Role(root, rc0TLSStage, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL)
 	if err != nil {
-		return errRC0TLSProvision
+		return rc0TLSPublicationFailure(err)
 	}
 	dir := int(root.Fd())
 	err = stage.Chmod(0600)
@@ -133,8 +133,8 @@ func publishRC0TLS(root *os.File, bundle []byte, replace bool) error {
 	if err == nil {
 		err = stage.Sync()
 	}
-	if closeErr := stage.Close(); err != nil || closeErr != nil {
-		return errRC0TLSProvision
+	if err := errors.Join(err, stage.Close()); err != nil {
+		return rc0TLSPublicationFailure(err)
 	}
 	return publishStagedRC0TLS(root, replace)
 }
@@ -145,11 +145,20 @@ func publishStagedRC0TLS(root *os.File, replace bool) error {
 	if replace {
 		flags = 0
 	}
-	if unix.Renameat2(dir, rc0TLSStage, dir, rc0TLSIdentity, flags) != nil ||
-		unix.Fsync(dir) != nil {
-		return errRC0TLSProvision
+	if err := unix.Renameat2(dir, rc0TLSStage, dir, rc0TLSIdentity, flags); err != nil {
+		return rc0TLSPublicationFailure(err)
+	}
+	if err := unix.Fsync(dir); err != nil {
+		return rc0TLSPublicationFailure(err)
 	}
 	return nil
+}
+
+func rc0TLSPublicationFailure(err error) error {
+	if errors.Is(err, unix.ENOSPC) {
+		return errors.Join(errRC0TLSProvision, unix.ENOSPC)
+	}
+	return errRC0TLSProvision
 }
 
 func rc0AbsentRole(root *os.File, name string) bool {

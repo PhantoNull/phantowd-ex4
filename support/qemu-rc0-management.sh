@@ -144,6 +144,9 @@ case " $(cat /proc/cmdline) " in
     *' phantowd.tls-interruption=1 '*)
         [ "$phase" = verify ]
         export PHANTOWD_RC0_TLS_INTERRUPTION=1 ;;
+    *' phantowd.tls-full=1 '*)
+        [ "$phase" = verify ]
+        export PHANTOWD_RC0_TLS_FULL=1 ;;
     *' phantowd.tls-pending=1 '*)
         case "$phase" in verify|rotated) ;; *) exit 1 ;; esac
         export PHANTOWD_RC0_TLS_PENDING=1 ;;
@@ -305,6 +308,7 @@ run_boot() {
     # Older archive fallback images use the original init hook.
     case "$mode:$boot_phase" in
         all:seed|all:rotated) fixture_arguments=' phantowd.init-status-fixture=1' ;;
+        all:verify) fixture_arguments=' phantowd.tls-full=1' ;;
         management-interruption:verify)
             fixture_arguments=' phantowd.tls-interruption=1'
             cut_option=--tls-replacement ;;
@@ -487,6 +491,7 @@ run_tls_boots() {
     done
     set -- "$log_prefix.seed.log" "$log_prefix.verify.log" "$log_prefix.rotated.log"
     case "$mode" in
+        all) set -- --full-media "$@" ;;
         management-interruption) set -- --interrupted "$@" ;;
         management-staged-interruption) set -- --pending-publication "$@" ;;
         management-partial-interruption) set -- --incomplete-publication "$@" ;;

@@ -383,6 +383,11 @@ original certificate after a reboot, the explicit offline replacement, and
 the replacement certificate served on the next boot. Each boot must report
 authenticated HTTPS, a clean unmount and a reboot. The comparison job checks
 both archives before keeping the full receipt.
+The current guest suite also exhausts the disposable state volume before
+replacement. The middle log records the refused replacement, explicitly
+retained empty stage and authenticated HTTPS with the original certificate
+before the successful rotation. The verifier checks the recovered
+fingerprint against the first boot.
 
 ```sh
 sh support/rc0-reproducibility-receipt.sh --verify-tls-persistence \

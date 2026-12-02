@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
+
+//go:build linux && qemu
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+
+	"golang.org/x/sys/unix"
+)
+
+func proveTLSFullMedia(ctx context.Context, credentials []byte, previous string, replacement []byte) error {
+	original, err := os.Stat(tlsRole)
+	if err != nil {
+		return err
+	}
+	before, err := os.ReadFile(tlsRole)
+	defer clear(before)
+	if err != nil {
+		return err
+	}
+	if err := refuseTLSReplaceOnFullMedia(ctx, previous, replacement); err != nil {
+		return err
+	}
+	current, err := os.Stat(tlsRole)
+	if err != nil || !os.SameFile(original, current) || original.Mode() != current.Mode() {
+		return errors.New("full TLS state volume changed the original identity inode or mode")
+	}
+	after, err := os.ReadFile(tlsRole)
+	defer clear(after)
+	if err != nil || !bytes.Equal(before, after) {
+		return errors.New("full TLS state volume changed the original identity bytes")
+	}
+	stage, err := os.Stat(tlsStage)
+	if err != nil || stage.Size() != 0 || stage.Mode() != 0600 {
+		return errors.New("failed TLS replacement did not leave an empty private stage for review")
+	}
+	wanted := tlsPublicationReview{SchemaVersion: 1, Status: "review-required",
+		Current: tlsPublicationRole{"valid", previous}, Staged: tlsPublicationRole{Status: "empty"}}
+	if err := checkTLSFixtureReview(ctx, wanted); err != nil {
+		return err
+	}
+	if err := expectRefusal(ctx, proof, nil); err != nil {
+		return err
+	}
+	if err := runTLSFixtureRecovery(ctx, "--retain-incomplete-rc0-tls", previous, ""); err != nil {
+		return err
+	}
+	retained, err := os.Stat(tlsRetained)
+	if err != nil || !os.SameFile(stage, retained) || retained.Size() != 0 || retained.Mode() != stage.Mode() {
+		return errors.New("TLS retention changed the original empty stage")
+	}
+	if err := serve(ctx, "full-media-recovery", credentials, func(fingerprint string) error {
+		if fingerprint != previous {
+			return errors.New("TLS recovery after full state media changed the HTTPS certificate")
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	fmt.Println("PHANTOWD_RC0_TLS_FULL_MEDIA replace=refused reason=enospc original=unchanged stage=retained https=restored")
+	return nil
+}
+
+func refuseTLSReplaceOnFullMedia(ctx context.Context, previous string, replacement []byte) (result error) {
+	filler, err := os.OpenFile(initialStateParent+"/.rc0-fixture-full", os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, filler.Close(), os.Remove(filler.Name())) }()
+	if err := exhaustTLSFixtureSpace(filler); err != nil {
+		return err
+	}
+	state, err := os.Open(root)
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, state.Close()) }()
+	cmd := exec.CommandContext(ctx, api, "--replace-rc0-tls", "--expected-tls-certificate", previous)
+	cmd.Env = []string{"PHANTOWD_PUBLIC_ORIGIN=" + origin}
+	cmd.ExtraFiles = []*os.File{state}
+	cmd.Stdin = bytes.NewReader(replacement)
+	output, err := cmd.CombinedOutput()
+	if !tlsFixtureRecoveryRefused(ctx, err) ||
+		!bytes.Contains(output, []byte("RC0 TLS state filesystem is full. Review the TLS roles before retrying.")) {
+		return fmt.Errorf("TLS replacement did not report real state exhaustion: %q", output)
+	}
+	return nil
+}
+
+func exhaustTLSFixtureSpace(filler *os.File) error {
+	const stateCapacity = 32 << 20
+	fd := int(filler.Fd())
+	var fs unix.Statfs_t
+	if err := unix.Fstatfs(fd, &fs); err != nil {
+		return err
+	}
+	if fs.Type != unix.EXT4_SUPER_MAGIC || fs.Bsize < 1024 || fs.Bsize > 4096 ||
+		fs.Blocks > stateCapacity/uint64(fs.Bsize) {
+		return errors.New("TLS fill requires the bounded fixture ext4 disk")
+	}
+	var offset int64
+	for _, step := range []int64{1 << 20, int64(fs.Bsize)} {
+		for offset+step <= stateCapacity {
+			err := unix.Fallocate(fd, 0, offset, step)
+			if errors.Is(err, unix.ENOSPC) {
+				if step == int64(fs.Bsize) {
+					return filler.Sync()
+				}
+				break
+			}
+			if err != nil {
+				return err
+			}
+			offset += step
+		}
+	}
+	return errors.New("bounded TLS fixture did not reach ENOSPC")
+}
