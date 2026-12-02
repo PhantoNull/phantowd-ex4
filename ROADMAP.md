@@ -441,6 +441,11 @@ button to an unqualified backend simply because the screen exists.
   artifact publication. The corrected SBOM lint and unit tests now run
   before the first source download.
   [QEMU run 46922808912](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46922808912)
+  At `a7befd4`, both RC0 jobs stopped before checkout because three recovery
+  proof uploads referenced a mistyped action revision. All RC0 upload steps
+  now use the reviewed revision, and the host workflow check detects a
+  mismatched reference.
+  [RC0 run 46932364714](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46932364714)
 - **M0.2 — Resolve shutdown fixture ownership.** Reproduce the intermittent
   state-volume unmount refusal; capture only bounded, redacted process/FD/mount
   ownership evidence. Test the concrete owner/lifecycle defect before changing

@@ -297,7 +297,7 @@ jobs:
           (cd "$evidence" && sha256sum "$stage" "$resume" source.txt SHA256SUMS > evidence.sha256)
 
       - name: Keep the small initial state recovery evidence
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1bc6a0a # v7.0.1
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: phantowd-rc0-initial-recovery-${{ github.run_attempt }}-${{ matrix.instance }}
           path: ${{ runner.temp }}/rc0-initial-recovery/
@@ -316,7 +316,7 @@ jobs:
           (cd "$evidence" && sha256sum "$@" source.txt SHA256SUMS > evidence.sha256)
 
       - name: Keep the small TLS persistence evidence
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1bc6a0a # v7.0.1
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: phantowd-rc0-tls-persistence-${{ github.run_attempt }}-${{ matrix.instance }}
           path: ${{ runner.temp }}/rc0-tls-persistence/
@@ -335,7 +335,7 @@ jobs:
           (cd "$evidence" && sha256sum "$@" source.txt SHA256SUMS > evidence.sha256)
 
       - name: Keep the small NAS restore evidence
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1bc6a0a # v7.0.1
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: phantowd-rc0-nas-restore-${{ github.run_attempt }}-${{ matrix.instance }}
           path: ${{ runner.temp }}/rc0-nas-restore/

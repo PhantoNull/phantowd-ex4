@@ -504,6 +504,20 @@ for path in 'support/build-qemu.ps1' \
     require_ignored_path "$stage_b3_workflow" "$path"
 done
 require_bounded_qemu_ccache "$qemu_workflow"
+if ! awk '
+    $1 == "uses:" && $2 ~ /^actions\/upload-artifact@/ {
+        uploads++
+        expected = "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a"
+        if ($2 != expected) {
+            printf "invalid RC0 upload-artifact pin at %s:%d\n", FILENAME, FNR
+            bad = 1
+        }
+    }
+    END { exit bad || !uploads }
+' "$rc0_reproducibility_workflow" >&2; then
+    printf 'RC0 artifact uploads must use the reviewed action revision\n' >&2
+    exit 1
+fi
 require_fixed_fuzz_campaigns "$repo_root/support/container/test-api.sh" 22
 require_fixed_fuzz_campaigns "$repo_root/support/container/test-lab-tools.sh" 5
 require_fixed_fuzz_campaigns "$host_workflow" 4
