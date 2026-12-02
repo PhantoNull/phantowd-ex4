@@ -1083,6 +1083,14 @@ and refuses non-Versatile PB machines. See the
   leaves the handoff and running services intact. Readiness is the
   supervisor's startup acknowledgement. Use the authenticated dashboard
   for current service and storage health.
+  Run `/etc/init.d/S51phantowd-management state-media` from the root console
+  to check the published management volume even when HTTPS is unavailable.
+  The command matches the mount ID and directory inode recorded in the
+  current boot grant and prints one `state_media=` label. The labels are
+  `space_available`, `no_available_blocks`, `no_free_inodes`, `read_only`
+  and `unavailable`. A missing, incomplete or mismatched grant reports
+  `unavailable`. The observation reads allocation counts from the admitted
+  mount and leaves its contents intact. Query `status` for the startup state.
   The physical EX4 launcher that admits and mounts the medium needs separate
   qualification.
 - A trusted root launcher can publish those roles using

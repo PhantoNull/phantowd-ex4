@@ -97,6 +97,35 @@ func proveStateMediaHTTPS(ctx context.Context, credentials []byte) error {
 	return nil
 }
 
+func expectInitStateMedia(ctx context.Context, want string) error {
+	output, err := exec.CommandContext(ctx, initHook, "state-media").Output()
+	if err != nil || string(output) != "state_media="+want+"\n" {
+		return fmt.Errorf("init state media expected %s, got %q (%v)", want, output, err)
+	}
+	return nil
+}
+
+func proveOfflineStateMedia(ctx context.Context, slot string) error {
+	if os.Getenv("PHANTOWD_RC0_INIT_STATUS_FIXTURE") != "1" {
+		return nil
+	}
+	if err := expectInitStateMedia(ctx, "space_available"); err != nil {
+		return err
+	}
+	// A second view of the same ext4 directory has a different mount ID.
+	if err := unix.Mount(root, slot, "", unix.MS_BIND, ""); err != nil {
+		return err
+	}
+	mismatched := expectInitStateMedia(ctx, "unavailable")
+	if err := errors.Join(mismatched, unix.Unmount(slot, 0)); err != nil {
+		return err
+	}
+	if err := withFullTLSFixtureSpace(func() error { return expectInitStateMedia(ctx, "no_available_blocks") }); err != nil {
+		return err
+	}
+	return expectInitStateMedia(ctx, "space_available")
+}
+
 func withFullTLSFixtureSpace(run func() error) (result error) {
 	filler, err := os.OpenFile(initialStateParent+"/.rc0-fixture-full", os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {

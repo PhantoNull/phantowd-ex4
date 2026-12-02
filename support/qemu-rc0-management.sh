@@ -530,6 +530,8 @@ run_cooling_hold
 run_tls_boots
 tr -d '\r' < "$log_prefix.verify.log" |
     grep -Fx 'PHANTOWD_RC0_STATE_MEDIA before=space_available full=no_available_blocks restored=space_available https=authenticated' >/dev/null
+tr -d '\r' < "$log_prefix.rotated.log" |
+    grep -Fx 'PHANTOWD_RC0_CONSOLE_STATE_MEDIA stopped=observed full=reported restored=reported wrong_mount=unavailable absent=unavailable' >/dev/null
 
 tr -d '\r' < "$log_prefix.seed.log" |
     grep -Fx 'PHANTOWD_RC0_NFT_READY inet=verified json=1 table=removed scope=nicless-qemu' >/dev/null

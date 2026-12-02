@@ -16,6 +16,7 @@ import (
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/constructionreview"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicy"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicyrpc"
 	"golang.org/x/sys/unix"
 )
 
@@ -55,6 +56,9 @@ func manageRC0BootService(ctx context.Context, action string) error {
 	case "status":
 		_, err := fmt.Println("state=" + rc0BootServiceStatus(ctx))
 		return err
+	case "state-media":
+		_, err := fmt.Println("state_media=" + rc0BootStateMedia(ctx).Label())
+		return err
 	case "stop":
 		return stopRC0BootService(ctx, rc0StopRequest)
 	case "stop-nfs-drained":
@@ -89,6 +93,19 @@ func rc0BootServiceStatus(ctx context.Context) string {
 		return "review-required"
 	}
 	return "ready"
+}
+
+func rc0BootStateMedia(ctx context.Context) naspolicyrpc.StateMedia {
+	grants, _, err := openRC0BootGrants()
+	if err != nil || grants == nil {
+		return naspolicyrpc.StateMediaUnavailable
+	}
+	defer func() {
+		for _, grant := range grants {
+			grant.Close()
+		}
+	}()
+	return observeRC0StateMedia(ctx, grants[0])
 }
 
 func probeRC0BootReadiness(ctx context.Context) bool {
@@ -161,7 +178,7 @@ func openRC0BootGrants() ([]*os.File, time.Duration, error) {
 		return nil, 0, errors.Join(err, state.Close(), plan.Close(), policy.Close())
 	}
 	boot, err := decodeRC0BootPlan(data)
-	if err != nil || !fixedRC0BootInventory(grantDir, boot.StorageSHA256 != "") {
+	if err != nil || !boot.matchesState(state) || !fixedRC0BootInventory(grantDir, boot.StorageSHA256 != "") {
 		return nil, 0, errors.Join(errRC0Review, state.Close(), plan.Close(), policy.Close())
 	}
 	grants := []*os.File{state, plan, policy}

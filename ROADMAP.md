@@ -839,6 +839,9 @@ and recovery do not. **Depends on:** M0 for tests; M7 for physical placement.
   observation and returns an error if it cannot acquire the lifecycle lock.
   The ARMv5 fixture checks all four states through the init hook, including
   interrupted staging, an unsolicited supervisor exit and unprivileged refusal.
+  The root console can also query `state-media` through the same init hook
+  while management is stopped. It checks the published mount and inode
+  before reporting free blocks, inode exhaustion or read-only state.
   Explicit RC0 management provisioning validates independent policy, TLS and
   administrator inputs before staging on an already admitted local ext parent.
   It publishes all three management roles together and retains interrupted

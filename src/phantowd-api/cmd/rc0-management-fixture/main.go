@@ -757,15 +757,17 @@ func refuseUnprivilegedInitStatus(ctx context.Context) error {
 	if os.Getenv("PHANTOWD_RC0_INIT_STATUS_FIXTURE") != "1" {
 		return nil
 	}
-	cmd := exec.CommandContext(ctx, api, "--rc0-boot-service=status")
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		Credential: &syscall.Credential{Uid: 65534, Gid: 65534},
-	}
-	output, err := cmd.Output()
-	var exit *exec.ExitError
-	if !errors.As(err, &exit) || ctx.Err() != nil || len(output) != 0 ||
-		!bytes.Contains(exit.Stderr, []byte("RC0 boot service requires review")) {
-		return errors.New("unprivileged init status returned an unexpected result")
+	for _, action := range []string{"status", "state-media"} {
+		cmd := exec.CommandContext(ctx, api, "--rc0-boot-service="+action)
+		cmd.SysProcAttr = &syscall.SysProcAttr{
+			Credential: &syscall.Credential{Uid: 65534, Gid: 65534},
+		}
+		output, err := cmd.Output()
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || ctx.Err() != nil || len(output) != 0 ||
+			!bytes.Contains(exit.Stderr, []byte("RC0 boot service requires review")) {
+			return fmt.Errorf("unprivileged init %s returned an unexpected result", action)
+		}
 	}
 	fmt.Println("PHANTOWD_RC0_INIT_STATUS unprivileged=refused")
 	return nil
@@ -796,7 +798,7 @@ func serveFromInit(ctx context.Context, credentials []byte) (result error) {
 			result = errors.Join(result, withdrawInitGrant(ctx))
 		}
 	}()
-	if err := expectInitStatus(ctx, "stopped"); err != nil {
+	if err := errors.Join(expectInitStatus(ctx, "stopped"), proveOfflineStateMedia(ctx, slot)); err != nil {
 		return err
 	}
 	if err := rejectOccupiedInitListener(ctx); err != nil {
@@ -858,6 +860,12 @@ func serveFromInit(ctx context.Context, credentials []byte) (result error) {
 	withdrawn = true
 	if err := expectInitStatus(ctx, "waiting-for-grant"); err != nil {
 		return err
+	}
+	if os.Getenv("PHANTOWD_RC0_INIT_STATUS_FIXTURE") == "1" {
+		if err := expectInitStateMedia(ctx, "unavailable"); err != nil {
+			return err
+		}
+		fmt.Println("PHANTOWD_RC0_CONSOLE_STATE_MEDIA stopped=observed full=reported restored=reported wrong_mount=unavailable absent=unavailable")
 	}
 	if _, err := os.Lstat(bootDir); !os.IsNotExist(err) {
 		return errors.New("boot grant remained published after withdrawal")
