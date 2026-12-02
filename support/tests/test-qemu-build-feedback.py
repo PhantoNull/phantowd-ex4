@@ -197,7 +197,8 @@ class BuildFeedbackTests(unittest.TestCase):
             root = pathlib.Path(temporary)
             scripts = root / "scripts"
             scripts.mkdir()
-            for name in ("qemu-rc0-archive-rollback.sh", "rc0-reproducibility-receipt.sh", "compare-build-artifacts.sh"):
+            for name in ("qemu-rc0-archive-rollback.sh", "rc0-reproducibility-receipt.sh", "compare-build-artifacts.sh",
+                         "verify-rc0-release-preview.py"):
                 shutil.copyfile(ROOT / "support" / name, scripts / name)
             (scripts / "qemu-rc0-management.sh").write_text(
                 'set -eu\n'
@@ -215,6 +216,8 @@ class BuildFeedbackTests(unittest.TestCase):
             )
             trial = scripts / "tests" / "test-revisionstore-media-qemu.sh"
             trial.parent.mkdir()
+            checker = "verify-rc0-update-trial-log.awk"
+            shutil.copyfile(ROOT / "support/tests" / checker, trial.parent / checker)
             trial.write_text(
                 'set -eu\n'
                 'test "$4" = trial\n'
@@ -227,7 +230,20 @@ class BuildFeedbackTests(unittest.TestCase):
                 'fallback=$(sha256sum < "$5/SHA256SUMS")\n'
                 'if [ "$FIXTURE_TEST_CHANGE" = swap-binding ]; then candidate=$fallback; fi\n'
                 'printf "RC0 trial boot sets candidate_sha256=%s fallback_sha256=%s\\n" "${candidate%% *}" "${fallback%% *}"\n'
-                'echo "PHANTOWD_REVISIONSTORE_MEDIA_COMPLETE base_unchanged=true authority=false scope=qemu-only"\n'
+                'echo "PHANTOWD_UPDATE_TRIAL_EXT4 status=verified short_write=verified enospc=verified intent=verified diagnostic=verified normal_unmount=true"\n'
+                'if [ "$FIXTURE_TEST_CHANGE" != missing-preflight ]; then\n'
+                '    echo "    journal_reboot_qemu_linux_test.go:92: Unobserved candidate: fallback reader verified the preparation format before trial staging."\n'
+                'fi\n'
+                'cat <<\'LOG\'\n'
+                '    journal_reboot_qemu_linux_test.go:136: Unobserved candidate: review distinguished the running preparation boot from an unrecorded candidate.\n'
+                'PHANTOWD_UPDATE_TRIAL_BOOT_SEED persisted=boot-observed reset=awaited\n'
+                'PHANTOWD_UPDATE_TRIAL_GUEST_RESET kill=SIGKILL same_ext4=true\n'
+                '    journal_reboot_qemu_linux_test.go:217: Unobserved candidate: fallback confirmed on a distinct boot after rejecting stale health.\n'
+                'PHANTOWD_UPDATE_TRIAL_BOOT_REOPEN original_boot=retained replay=refused review=boot-mismatch fallback=confirmed normal_unmount=true\n'
+                '    journal_reboot_qemu_linux_test.go:255: Unobserved candidate: read-only reboot preserved the fallback confirmation and required review.\n'
+                'PHANTOWD_UPDATE_TRIAL_BOOT_AUDIT fallback=retained current_boot=different review=required normal_unmount=true\n'
+                'PHANTOWD_REVISIONSTORE_MEDIA_COMPLETE base_unchanged=true authority=false scope=qemu-only\n'
+                'LOG\n'
             )
             host = root / "build-output" / "host"
             host_go = host / "bin" / "go"
@@ -298,11 +314,13 @@ class BuildFeedbackTests(unittest.TestCase):
             self.assertIn("rootfs.ext2: FAILED", result.stdout)
             self.assertTrue((altered / "rc0-management.example.log").is_file())
             self.assertFalse((altered / "rehearsal.txt").exists())
-            changed_trial = root / "bad-trial-binding"
-            result = rehearse(changed_trial, change="swap-binding", mode="trial-interruption")
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("did not confirm both verified boot sets", result.stderr)
-            self.assertFalse((changed_trial / "rehearsal.txt").exists())
+            for change in ("swap-binding", "missing-preflight"):
+                with self.subTest(change=change):
+                    changed_trial = root / change
+                    result = rehearse(changed_trial, change=change, mode="trial-interruption")
+                    self.assertNotEqual(result.returncode, 0, result.stderr)
+                    self.assertIn("lacks verified boot sets or ordered preparation and fallback evidence", result.stderr)
+                    self.assertFalse((changed_trial / "rehearsal.txt").exists())
             for mode in ("management-rollback", "management-interruption", "management-staged-interruption",
                          "management-partial-interruption", "nfs-interruption", "smb-interruption",
                          "iscsi-interruption", "trial-interruption"):

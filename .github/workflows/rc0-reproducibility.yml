@@ -25,6 +25,7 @@ on:
       - 'support/test-firmware-version-locks.sh'
       - 'support/tests/test-firmware-source-fetch.py'
       - 'support/tests/test-buildroot-samba-maintenance.sh'
+      - 'support/tests/test-qemu-build-feedback.py'
       - 'support/tests/test-revisionstore-media-qemu.sh'
       - 'support/tests/revisionstore-media-init.sh'
       - 'support/tests/verify-revisionstore-media-log.awk'
@@ -82,6 +83,7 @@ jobs:
       - name: Check version locks and comparison policy
         run: |
           sh support/test-firmware-version-locks.sh
+          python3 -B support/tests/test-qemu-build-feedback.py
           comparator_test="$PWD/support/test-compare-build-artifacts.sh"
           (cd "$RUNNER_TEMP" && sh "$comparator_test")
           python3 -B support/container/test_augment_cyclonedx.py

@@ -446,6 +446,13 @@ button to an unqualified backend simply because the screen exists.
   now use the reviewed revision, and the host workflow check detects a
   mismatched reference.
   [RC0 run 46932364714](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46932364714)
+  Both `c0842b9` source-export lanes stopped during the build-feedback tests.
+  The isolated archive rehearsal test omitted the release preview verifier
+  from its temporary tools. It now includes that verifier and the shared
+  trial log checker. Its controls require refusal when a boot-set binding or
+  fallback reader preflight is missing. Both lanes run the build-feedback
+  tests before preparing the container.
+  [RC0 run 46974940391](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46974940391)
   A clean run at `e69be8a` passed both builds and all seven guest-evidence
   checks per lane. The local comparison, combined source receipt and
   release checksum list matched the hosted bytes.
