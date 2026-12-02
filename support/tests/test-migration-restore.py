@@ -201,6 +201,26 @@ def compare_reports(root, source, restored, expected_code):
     return report
 
 
+def verify_restored_report(source, restored, source_sha256, expected_code):
+    result = subprocess.run(
+        [sys.executable, "-B", str(SUPPORT / "share_restore_evidence.py"), "--verify-restored",
+         source, restored, "--source-sha256", source_sha256],
+        capture_output=True, timeout=20,
+    )
+    require(result.returncode == expected_code, f"unexpected direct verification exit: {result.returncode} {result.stderr!r}")
+    if expected_code == 1:
+        require(not result.stdout and str(source).encode() not in result.stderr and str(restored).encode() not in result.stderr,
+                "invalid direct verification must withhold both paths")
+        return None
+    require(not result.stderr and b"data/" not in result.stdout and b"system.posix" not in result.stdout,
+            "direct verification must withhold private file and ACL names")
+    report = json.loads(result.stdout)
+    require(report["format"] == "phantowd-share-restore-verification-v1" and
+            report["source_manifest_sha256"] == source_sha256 and report["verified"] == (expected_code == 0),
+            "unexpected direct restore verdict or source identity")
+    return report
+
+
 def check_invalid_saved_manifests(root, source):
     def altered(change):
         report = json.loads(source)
@@ -532,6 +552,22 @@ def main():
         matched = compare_reports(root, source_report.stdout, restored_report.stdout, 0)
         require(not matched["differences"] and all(matched[name] == 0 for name in
                 ("added_entries", "missing_entries", "changed_entries")), "exact restore reported a mismatch")
+        pinned_source = root / "pinned-source.json"
+        pinned_source.write_bytes(source_report.stdout)
+        source_pin = hashlib.sha256(source_report.stdout).hexdigest()
+        verified = verify_restored_report(pinned_source, restored, source_pin, 0)
+        require(verified["restored_manifest_sha256"] == hashlib.sha256(restored_report.stdout).hexdigest() and
+                not verified["differences"], "fresh verification differs from the independently captured restore")
+        verify_restored_report(pinned_source, restored, "0" * 64, 1)
+        with mock.patch.object(share_restore_evidence, "manifest", side_effect=AssertionError("unexpected tree walk")):
+            pinned_source.write_bytes(source_report.stdout + b"\n")
+            try:
+                share_restore_evidence.verify_restored_tree(pinned_source, restored, source_pin)
+            except ValueError:
+                pass
+            else:
+                raise RuntimeError("tree verification accepted a modified source manifest")
+            pinned_source.write_bytes(source_report.stdout)
         check_invalid_saved_manifests(root, source_report.stdout)
         require_closed_hardlink_groups(source, outside)
         require_closed_hardlink_groups(restored, outside)
@@ -560,6 +596,10 @@ def main():
         changed = manifest_command(restored)
         require(changed.returncode == 0, "could not capture the deliberately changed restore")
         mismatched = compare_reports(root, source_report.stdout, changed.stdout, 2)
+        verified = verify_restored_report(pinned_source, restored, source_pin, 2)
+        require(verified["restored_manifest_sha256"] == hashlib.sha256(changed.stdout).hexdigest() and
+                verified["differences"] == mismatched["differences"],
+                "fresh verification changed the mismatch accounting")
         reasons = {"permissions", "content", "hardlink_group", "sparse_holes", "symlink_target", "posix_acl"}
         if alternate_gid is not None:
             reasons.add("ownership")
@@ -590,6 +630,7 @@ def main():
         if api := os.environ.get("PHANTOWD_RC0_ALLOCATION_API"):
             rehearse_rc0_extent_check(root, api)
     print("PHANTOWD_SHARE_RESTORE_COMPARISON exact=verified invalid=refused metadata_and_data=reported paths=withheld")
+    print("PHANTOWD_SHARE_RESTORE_DIRECT source_pin=verified fresh_tree=verified altered_source=refused metadata_and_data=reported")
     print("PHANTOWD_MIGRATION_RESTORE_REHEARSAL pass=true "
           f"distinct_group_exercised={str(alternate_gid is not None).lower()}")
     print("PHANTOWD_LUN_RESTORE_REHEARSAL pass=true ext4=verified capacity=verified allocation=verified "

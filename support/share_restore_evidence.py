@@ -298,7 +298,7 @@ def complete_entries(report):
     return entries
 
 
-def load_entries(path):
+def load_entries(path, expected_sha256=None):
     # Inspect the object before opening it for input. The read is bounded
     # by its original length, and the pathname must still name that object.
     with opened(path, os.O_PATH | os.O_NOFOLLOW) as descriptor:
@@ -306,11 +306,19 @@ def load_entries(path):
         if not stat.S_ISREG(before.st_mode):
             raise ValueError("manifest must be a regular file")
         with open(f"/proc/self/fd/{descriptor}", "rb") as file:
+            if expected_sha256 is not None:
+                # Check the independent pin in bounded chunks before allocating
+                # space for the JSON or walking the restored tree.
+                if hash_exact_file(file.fileno(), before.st_size) != expected_sha256:
+                    raise ValueError("source manifest SHA-256 differs")
+                file.seek(0)
             payload = file.read(before.st_size + 1)
         expected = stable_metadata(before)
         if (len(payload) != before.st_size or stable_metadata(os.fstat(descriptor)) != expected or
                 stable_metadata(os.stat(path, follow_symlinks=False)) != expected):
             raise ValueError("manifest changed while being read")
+    if expected_sha256 is not None and hashlib.sha256(payload).hexdigest() != expected_sha256:
+        raise ValueError("source manifest SHA-256 changed")
     return complete_entries(json.loads(payload.decode("utf-8"), object_pairs_hook=unique_object))
 
 
@@ -342,8 +350,7 @@ def differences(before, after):
             yield "sparse_holes"
 
 
-def compare_manifests(source, restored):
-    before, after = load_entries(source), load_entries(restored)
+def compare_entries(before, after):
     categories = Counter()
     changed = 0
     for path in before.keys() & after.keys():
@@ -354,12 +361,48 @@ def compare_manifests(source, restored):
     missing = len(before.keys() - after.keys())
     added = len(after.keys() - before.keys())
     return {
-        "format": "phantowd-share-restore-comparison-v1",
         "verified": missing == added == changed == 0,
         "missing_entries": missing,
         "added_entries": added,
         "changed_entries": changed,
         "differences": dict(categories),
+    }
+
+def compare_manifests(source, restored):
+    return {"format": "phantowd-share-restore-comparison-v1",
+            **compare_entries(load_entries(source), load_entries(restored))}
+
+
+def collect_entries(root):
+    entries = {}
+    for path, entry in manifest(root).items():
+        row = asdict(entry)
+        row["attributes"] = {name: value.hex() for name, value in entry.attributes}
+        if entry.sparse_holes is not None:
+            row["sparse_holes"] = [list(hole) for hole in entry.sparse_holes]
+        entries[path] = row
+    return entries
+
+
+def manifest_chunks(entries):
+    encoder = json.JSONEncoder(sort_keys=True, separators=(",", ":"))
+    yield from encoder.iterencode({"format": MANIFEST_FORMAT, "entries": entries})
+    yield "\n"
+
+
+def verify_restored_tree(source, restored, source_sha256):
+    if not DIGEST.fullmatch(source_sha256):
+        raise ValueError("source manifest SHA-256 must be lowercase hexadecimal")
+    before = load_entries(source, source_sha256)
+    after = collect_entries(restored)
+    restored_sha256 = hashlib.sha256()
+    for chunk in manifest_chunks(after):
+        restored_sha256.update(chunk.encode("ascii"))
+    return {
+        "format": "phantowd-share-restore-verification-v1",
+        "source_manifest_sha256": source_sha256,
+        "restored_manifest_sha256": restored_sha256.hexdigest(),
+        **compare_entries(before, after),
     }
 
 
@@ -368,27 +411,27 @@ def main():
     parser.add_argument("root", nargs="?", help="root of a quiesced source or restored share")
     parser.add_argument("--compare", nargs=2, metavar=("SOURCE", "RESTORED"),
                         help="compare two complete saved manifests")
+    parser.add_argument("--verify-restored", nargs=2, metavar=("SOURCE_MANIFEST", "RESTORED_ROOT"),
+                        help="compare an independently pinned source manifest with a fresh restored-tree observation")
+    parser.add_argument("--source-sha256", help="independently recorded SHA-256 of the source manifest")
     args = parser.parse_args()
-    if (args.root is None) == (args.compare is None):
-        parser.error("supply a share root or two saved manifests")
-    if args.compare is not None:
+    if sum(value is not None for value in (args.root, args.compare, args.verify_restored)) != 1:
+        parser.error("choose a share root, --compare or --verify-restored")
+    if (args.source_sha256 is None) != (args.verify_restored is None) or (
+            args.source_sha256 is not None and not DIGEST.fullmatch(args.source_sha256)):
+        parser.error("--verify-restored requires --source-sha256 with 64 lowercase hexadecimal digits")
+    if args.compare is not None or args.verify_restored is not None:
         try:
-            comparison = compare_manifests(*args.compare)
-        except (OSError, ValueError, RecursionError, OverflowError):
+            comparison = (compare_manifests(*args.compare) if args.compare is not None
+                          else verify_restored_tree(*args.verify_restored, args.source_sha256))
+        except (OSError, ValueError, RuntimeError, OverflowError):
             print("Share manifest comparison input is invalid, changed or unavailable", file=sys.stderr)
             return 1
         json.dump(comparison, sys.stdout, sort_keys=True, separators=(",", ":"))
         sys.stdout.write("\n")
         return 0 if comparison["verified"] else 2
     try:
-        entries = {}
-        for path, entry in manifest(args.root).items():
-            row = asdict(entry)
-            row["attributes"] = {name: value.hex() for name, value in entry.attributes}
-            entries[path] = row
-        json.dump({"format": MANIFEST_FORMAT, "entries": entries},
-                  sys.stdout, sort_keys=True, separators=(",", ":"))
-        sys.stdout.write("\n")
+        sys.stdout.writelines(manifest_chunks(collect_entries(args.root)))
     except (OSError, RuntimeError) as error:
         print(f"Share manifest collection failed: {error}", file=sys.stderr)
         return 1
