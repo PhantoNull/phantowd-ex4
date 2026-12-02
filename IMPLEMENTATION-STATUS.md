@@ -128,8 +128,16 @@ locked state-root descriptor and separate exact policy confirmation. It runs
 the HTTPS API as `phantowd`, with confined account and TLS descriptors, and
 accepts the original child's policy connection using kernel credentials and
 a pidfd. The supervisor handles clean shutdown and stops the child on channel
-failure. State discovery, automated boot, durable reconciliation and data
-service activation remain open.
+failure.
+
+The managed RC0 boot uses `/etc/init.d/S51phantowd-management` after a trusted
+launcher admits the state medium and publishes the boot grant. With the
+required grants and cooling evidence, the supervisor can start SMB, NFS and
+iSCSI on the same boot. Both independent ARMv5 QEMU builds exercised concurrent
+transfers and clean drain. A separate boot held all three services when cooling
+evidence was unavailable and kept authenticated HTTPS available. Physical state
+placement, power interruption and recovery remain open.
+[RC0 build and boot comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46906518520)
 
 The normal RC0 init command reports a fixed stage and reason when startup
 requires review. The parent distinguishes an expired readiness wait from a

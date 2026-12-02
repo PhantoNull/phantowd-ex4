@@ -97,6 +97,26 @@ Keep the three JSON reports with the exact checkout commit and release
 identifier. The refusal reports distinguish signature, targeting, version
 and staging failures during qualification.
 
+## Verify the published release directly on GitHub
+
+Continue in the same Bash session with the independently confirmed key,
+fingerprint and source commit. The verification checks the exact tag and
+authenticates its signed manifest before downloading the payloads. Compare
+the result with the offline report from the same release.
+
+```bash
+"$lab" inspect-github-release --tag "$release" --public-key "$key" \
+  --expected-key-id "$EXPECTED_RESEARCH_KEY_ID" \
+  --expected-source-commit "$EXPECTED_RESEARCH_SOURCE_COMMIT" \
+  --model phantowd-ex4-research --revision qemu-armv5-only --channel nightly \
+  --installer-version "$release" > "$evidence/github-release.json"
+jq -e --arg release "$release" --slurpfile offline "$evidence/release.json" '
+    .tag == $release and .verification == $offline[0]' "$evidence/github-release.json"
+```
+
+Retain the GitHub release ID with both reports. The command removes its
+temporary payload copies after verification.
+
 ## Rehearse a candidate and its signed fallback together
 
 Use the candidate's verification arguments in the same `args` array.
