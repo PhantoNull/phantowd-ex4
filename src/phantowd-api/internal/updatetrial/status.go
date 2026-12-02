@@ -14,6 +14,7 @@ const (
 	StatusFallbackConfirmed
 	StatusReviewRequired
 	StatusPublicationInterrupted
+	StatusCandidateBootUnrecorded
 )
 
 func (s RuntimeStatus) Label() string {
@@ -32,6 +33,8 @@ func (s RuntimeStatus) Label() string {
 		return "review_required"
 	case StatusPublicationInterrupted:
 		return "publication_interrupted"
+	case StatusCandidateBootUnrecorded:
+		return "candidate_boot_unrecorded"
 	default:
 		return ""
 	}

@@ -17,15 +17,16 @@ import (
 // ReviewReport describes journal evidence seen under the writer's lock.
 // It omits boot IDs and image digests and cannot authorize an action.
 type ReviewReport struct {
-	SchemaVersion        int          `json:"schema_version"`
-	State                string       `json:"state"`
-	ReviewRequired       bool         `json:"review_required"`
-	Revision             uint64       `json:"revision,omitempty"`
-	Phase                Phase        `json:"phase,omitempty"`
-	Reason               ReviewReason `json:"reason,omitempty"`
-	RunningBoot          string       `json:"running_boot_relation,omitempty"`
-	HealthDeadlineStatus string       `json:"health_deadline_status,omitempty"`
-	ExpectedImageBinding string       `json:"expected_image_binding,omitempty"`
+	SchemaVersion            int          `json:"schema_version"`
+	State                    string       `json:"state"`
+	ReviewRequired           bool         `json:"review_required"`
+	Revision                 uint64       `json:"revision,omitempty"`
+	Phase                    Phase        `json:"phase,omitempty"`
+	Reason                   ReviewReason `json:"reason,omitempty"`
+	RunningBoot              string       `json:"running_boot_relation,omitempty"`
+	HealthDeadlineStatus     string       `json:"health_deadline_status,omitempty"`
+	ExpectedImageBinding     string       `json:"expected_image_binding,omitempty"`
+	CandidateBootObservation string       `json:"candidate_boot_observation,omitempty"`
 }
 
 // ReviewOptions enable independent comparisons without exposing the retained
@@ -42,6 +43,10 @@ func (r ReviewReport) RuntimeStatus() RuntimeStatus {
 		return StatusPublicationInterrupted
 	}
 	if r.ReviewRequired {
+		if r.State == "current-record" && r.Phase == ReviewRequired &&
+			r.CandidateBootObservation == "not-recorded" && r.ExpectedImageBinding != "mismatched" {
+			return StatusCandidateBootUnrecorded
+		}
 		return StatusReviewRequired
 	}
 	switch r.State {
@@ -134,6 +139,12 @@ func inspectReview(ctx context.Context, directory *os.File, readBoot func() (str
 		report.State = "current-record"
 		report.Revision, report.Phase, report.Reason = observed.Revision, decoded.Phase(), decoded.Reason()
 		report.ReviewRequired = decoded.Phase() == ReviewRequired
+		if decoded.data.SchemaVersion == initialBootSchema {
+			report.CandidateBootObservation = "not-recorded"
+			if decoded.data.BootID != "" {
+				report.CandidateBootObservation = "observed"
+			}
+		}
 		if readBoot != nil {
 			runningBoot, elapsed := readBoot()
 			recordedBoot := decoded.data.BootID

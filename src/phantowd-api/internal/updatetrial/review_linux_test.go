@@ -108,10 +108,10 @@ func TestRuntimeTrialStatusRequiresCurrentBootForConfirmation(t *testing.T) {
 		{ReviewReport{State: "empty-directory"}, StatusNoTrial},
 		{ReviewReport{State: "publication-intent", ReviewRequired: true}, StatusPublicationInterrupted},
 		{ReviewReport{State: "pending-evidence", ReviewRequired: true}, StatusReviewRequired},
-		{ReviewReport{State: "current-record", Phase: BootPending}, StatusAwaitingConfirmation},
+		{ReviewReport{State: "current-record", Phase: BootPending, CandidateBootObservation: "not-recorded"}, StatusAwaitingConfirmation},
 		{ReviewReport{State: "current-record", Phase: BootObserved, ReviewRequired: true}, StatusReviewRequired},
 		{ReviewReport{State: "current-record", Phase: HealthConfirmed, RunningBoot: "same-boot"}, StatusCandidateConfirmed},
-		{ReviewReport{State: "current-record", Phase: FallbackConfirmed, RunningBoot: "same-boot"}, StatusFallbackConfirmed},
+		{ReviewReport{State: "current-record", Phase: FallbackConfirmed, RunningBoot: "same-boot", CandidateBootObservation: "not-recorded"}, StatusFallbackConfirmed},
 		{ReviewReport{State: "current-record", Phase: FallbackConfirmed, RunningBoot: "different-boot", ReviewRequired: true}, StatusReviewRequired},
 		{ReviewReport{State: "current-record", Phase: HealthConfirmed}, StatusUnavailable},
 	} {
@@ -303,5 +303,49 @@ func TestInspectReviewExpectedImages(t *testing.T) {
 		if report, err := InspectReviewWithOptions(context.Background(), nil, options); !errors.Is(err, ErrInvalid) || report != (ReviewReport{}) {
 			t.Fatalf("invalid expected images reached journal observation: %+v, %v", report, err)
 		}
+	}
+}
+
+func TestInspectReviewReportsUnrecordedCandidateWithoutChangingState(t *testing.T) {
+	legacy, _, _ := newFixture(t)
+	initialID := strings.Repeat("a", 32)
+	pending, err := newPending(legacy.data.Binding, initialBootSchema, 10*time.Second, initialID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	review, err := pending.MarkInterrupted()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(review)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, directory := testDirectory(t)
+	recordPath := filepath.Join(path, currentName)
+	if err := os.WriteFile(recordPath, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	before := reviewStat(t, recordPath)
+	report, err := InspectReview(t.Context(), directory)
+	if err != nil || !report.ReviewRequired || report.Reason != Interrupted ||
+		report.CandidateBootObservation != "not-recorded" || report.RuntimeStatus() != StatusCandidateBootUnrecorded {
+		t.Fatalf("unrecorded candidate was not reported: %+v, %v", report, err)
+	}
+	mismatched, err := InspectReviewWithOptions(t.Context(), directory, ReviewOptions{
+		ExpectedCandidateSHA256: legacy.data.FallbackSHA256,
+		ExpectedFallbackSHA256:  legacy.data.CandidateSHA256,
+	})
+	if err != nil || mismatched.ExpectedImageBinding != "mismatched" || mismatched.RuntimeStatus() != StatusReviewRequired {
+		t.Fatalf("unrecorded candidate masked a binding mismatch: %+v, %v", mismatched, err)
+	}
+	diagnostic, err := json.Marshal(report)
+	if err != nil || strings.Contains(string(diagnostic), initialID) ||
+		strings.Contains(string(diagnostic), legacy.data.CandidateSHA256) ||
+		strings.Contains(string(diagnostic), legacy.data.FallbackSHA256) {
+		t.Fatal("trial review carried a private identity", err)
+	}
+	if reviewStat(t, recordPath) != before {
+		t.Fatal("trial review changed journal metadata")
 	}
 }

@@ -287,6 +287,7 @@ cp "$trial/source.txt" "$trial/SHA256SUMS" "$cooling/"
 {
     printf '%s\r\n' \
         'PHANTOWD_RC0_UPDATE_TRIAL_STATUS absent=unavailable empty=no_trial retained_intent=review_required https=authenticated' \
+        'PHANTOWD_RC0_UNRECORDED_CANDIDATE https=authenticated state=review_required journal=unchanged' \
         'PHANTOWD_RC0_COOLING_HOLD smb=held nfs=held iscsi=held storage=unbound https=authenticated policy=unchanged' \
         'PHANTOWD_RC0_COOLING_LISTENERS before=none tcp4=https-loopback-only tcp6=none udp4=none udp6=none after=none' \
         'PHANTOWD_RC0_STATE_UNMOUNTED phase=cooling-hold' \
@@ -305,8 +306,10 @@ expect_no_receipt --verify-cooling-hold "$cooling" "$full_receipt" 123456789 2 t
 expect_no_receipt --verify-cooling-hold "$cooling" "$temporary/other-run" 123456789 2 one
 printf 'changed log\n' >> "$cooling_log"
 expect_no_receipt --verify-cooling-hold "$cooling" "$full_receipt" 123456789 2 one
-for bad_log in missing reordered failed; do
+for bad_log in missing unrecorded reordered failed; do
     case "$bad_log" in
+        unrecorded)
+            sed '/^PHANTOWD_RC0_UNRECORDED_CANDIDATE /d' "$temporary/cooling-log" > "$cooling_log" ;;
         missing)
             sed '/^PHANTOWD_RC0_STATE_UNMOUNTED /d' "$temporary/cooling-log" > "$cooling_log" ;;
         reordered)

@@ -30,6 +30,7 @@ const updateTrialLabels = new Map([
   ["candidate_confirmed", "Current boot matches the candidate confirmation"],
   ["fallback_confirmed", "Current boot matches the fallback confirmation"],
   ["review_required", "Review required"], ["publication_interrupted", "Review required (interrupted record publication)"],
+  ["candidate_boot_unrecorded", "Review required (candidate boot was not recorded)"],
 ]);
 const stateMediaLabels = new Map([
   ["unavailable", "Status unavailable"],

@@ -17,7 +17,7 @@ const PhantoWDSupportBundle = (() => {
   const serviceStates = ["inactive", "starting", "admitted", "transitioning", "review_required", "stopped"];
   const serviceReviewReasons = ["storage_unverified", "cooling_unverified"];
   const updateTrialStates = ["unavailable", "no_trial", "awaiting_confirmation", "candidate_confirmed",
-    "fallback_confirmed", "review_required", "publication_interrupted"];
+    "fallback_confirmed", "review_required", "publication_interrupted", "candidate_boot_unrecorded"];
   const stateMediaStates = ["unavailable", "space_available", "no_available_blocks", "no_free_inodes", "read_only"];
   const histogram = (keys) => Object.fromEntries(keys.map((key) => [key, 0]));
 

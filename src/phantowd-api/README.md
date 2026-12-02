@@ -80,9 +80,12 @@ The supervised RC0 response also reports an enumerated `update_trial` status.
 The supervisor checks the retained `update-trial` directory, when available
 under its trusted state root, using the read-only journal observer. A confirmed
 candidate or fallback requires the same running kernel boot. A retained
-publication intent reports `publication_interrupted`. A missing journal or
-an unavailable observation reports `unavailable`. The dashboard displays these labels without
-paths, image or boot identifiers, or a recovery action.
+publication intent reports `publication_interrupted`. A retained interruption
+with a recorded preparation boot and no candidate observation reports
+`candidate_boot_unrecorded`. The dashboard and sanitized support report show
+this as a review condition. A missing journal or an unavailable observation
+reports `unavailable`. The dashboard displays these labels without paths,
+image or boot identifiers, or a recovery action.
 The `state_media` label comes from the supervisor's retained management
 state filesystem. It reports available allocation, no blocks outside the
 filesystem reserve, no free inodes, a read-only mount, or an unavailable

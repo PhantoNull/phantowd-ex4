@@ -330,6 +330,7 @@ func TestRuntimeStatusWireSocket(t *testing.T) {
 	}{
 		{"services", 0, 0},
 		{"trial-without-media", updatetrial.StatusPublicationInterrupted, 0},
+		{"unrecorded-candidate", updatetrial.StatusCandidateBootUnrecorded, StateMediaReadOnly},
 		{"media-without-trial", 0, StateMediaReadOnly},
 		{"trial-and-media", updatetrial.StatusPublicationInterrupted, StateMediaNoFreeInodes},
 	} {

@@ -4162,6 +4162,10 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   with fresh readiness checks. The record preserves the absence of a candidate
   observation. The boot path still needs its own fallback selection and
   dedicated-unit qualification.
+  The authenticated dashboard and sanitized support report distinguish that
+  review from interrupted journal publication. The root console exposes the
+  presence of a candidate observation while keeping boot and image identities
+  private. QEMU verifies the status on the normal management path.
   The archived management rehearsal now boots the fallback, candidate and
   fallback on one disposable ARMv5 ext4 state disk. The original administrator
   authenticates over HTTPS on every boot and the policy is retained. The candidate

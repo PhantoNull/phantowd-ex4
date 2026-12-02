@@ -110,6 +110,12 @@ Exit 0 means that the command produced one JSON diagnostic. The `state` is
 precedence over a pending file. A current record includes its revision, phase
 and applicable review reason. Retained markers, invalid or unfamiliar data,
 and records already in `review-required` set `review_required` to true.
+A stable schema 4 record also reports `candidate_boot_observation` as
+`observed` or `not-recorded`. The latter is historical evidence. Pending
+trials still await confirmation, and a fallback confirmed on the current boot
+keeps its confirmation status. A trial in interruption review with no
+candidate observation produces the supervisor status
+`candidate_boot_unrecorded`.
 The report omits paths, boot IDs and image digests. An active writer or an
 unsafe directory produces a nonzero exit without a report.
 

@@ -361,6 +361,9 @@ async function testServiceRuntimeStatusClearsStaleValues() {
   response = () => jsonResponse({ ...valid, update_trial: "publication_interrupted" });
   await h.context.loadServiceRuntimeStatus();
   assert.equal(rows.children[3].textContent, "Firmware update: Review required (interrupted record publication)");
+  response = () => jsonResponse({ ...valid, update_trial: "candidate_boot_unrecorded" });
+  await h.context.loadServiceRuntimeStatus();
+  assert.equal(rows.children[3].textContent, "Firmware update: Review required (candidate boot was not recorded)");
   response = () => jsonResponse({ ...valid, state_media: "no_available_blocks" });
   await h.context.loadServiceRuntimeStatus();
   assert.equal(rows.children[3].textContent, "Management state: No space outside the filesystem reserve");
@@ -2302,6 +2305,11 @@ async function testSupportSupervisorReviewRetiresWithItsObservation() {
   assert.equal(trial.status, "publication_interrupted");
   assert.ok(Number.isFinite(Date.parse(trial.received_at)));
   assert.deepEqual(services, { services: status.services, review_reasons: status.review_reasons, received_at: trial.received_at });
+  reply = () => jsonResponse({ ...status, update_trial: "candidate_boot_unrecorded" });
+  await h.context.loadServiceRuntimeStatus();
+  const { update_trial: unrecorded } = await exportedObservations();
+  assert.deepEqual(Object.keys(unrecorded), ["status", "received_at"]);
+  assert.equal(unrecorded.status, "candidate_boot_unrecorded");
   reply = () => jsonResponse({ ...status, update_trial: { status: "publication_interrupted", boot_id: "PRIVATE-SENTINEL" } });
   await h.context.loadServiceRuntimeStatus();
   await expectNoSupervisorObservation();

@@ -6,12 +6,16 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
+	"time"
 
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/updatetrial"
 	"golang.org/x/sys/unix"
 )
 
@@ -87,7 +91,14 @@ func proveUpdateTrialObservation(ctx context.Context, client *http.Client) (resu
 	if err := check("no_trial"); err != nil {
 		return err
 	}
-	const intent = role + "/trial.intent"
+	if err := proveTrialIntentObservation(role, check); err != nil {
+		return err
+	}
+	return proveUnrecordedCandidateObservation(role, check)
+}
+
+func proveTrialIntentObservation(role string, check func(string) error) (result error) {
+	intent := role + "/trial.intent"
 	if err := os.WriteFile(intent, nil, 0600); err != nil {
 		return err
 	}
@@ -104,5 +115,51 @@ func proveUpdateTrialObservation(ctx context.Context, client *http.Client) (resu
 		return errors.New("supervisor update trial observation changed its intent marker")
 	}
 	fmt.Println("PHANTOWD_RC0_UPDATE_TRIAL_STATUS absent=unavailable empty=no_trial retained_intent=review_required https=authenticated")
+	return nil
+}
+
+func proveUnrecordedCandidateObservation(role string, check func(string) error) (result error) {
+	directory, err := os.Open(role)
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, directory.Close()) }()
+	journal, err := updatetrial.OpenJournal(directory)
+	if err != nil {
+		return err
+	}
+	defer journal.Close()
+	pending, err := journal.BeginFromRunningBoot(updatetrial.Binding{
+		TrialID: strings.Repeat("3", 32), CandidateSHA256: strings.Repeat("4", 64),
+		FallbackSHA256: strings.Repeat("5", 64),
+	}, time.Minute)
+	if err != nil {
+		return err
+	}
+	_, reviewErr := journal.MarkInterrupted(pending.Revision())
+	if err := errors.Join(reviewErr, journal.Close()); err != nil {
+		return err
+	}
+	path := role + "/trial.json"
+	defer func() { result = errors.Join(result, os.Remove(path)) }()
+	before, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	bytesBefore, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if err := check("candidate_boot_unrecorded"); err != nil {
+		return err
+	}
+	after, statErr := os.Lstat(path)
+	bytesAfter, readErr := os.ReadFile(path)
+	if statErr != nil || readErr != nil || !os.SameFile(before, after) ||
+		before.Mode() != after.Mode() || !before.ModTime().Equal(after.ModTime()) ||
+		!bytes.Equal(bytesBefore, bytesAfter) {
+		return errors.New("supervisor update trial observation changed its review record")
+	}
+	fmt.Println("PHANTOWD_RC0_UNRECORDED_CANDIDATE https=authenticated state=review_required journal=unchanged")
 	return nil
 }

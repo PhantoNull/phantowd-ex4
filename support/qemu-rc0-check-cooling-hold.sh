@@ -11,20 +11,22 @@ fi
 awk '
     BEGIN {
         expected[1] = "PHANTOWD_RC0_UPDATE_TRIAL_STATUS absent=unavailable empty=no_trial retained_intent=review_required https=authenticated"
-        expected[2] = "PHANTOWD_RC0_COOLING_HOLD smb=held nfs=held iscsi=held storage=unbound https=authenticated policy=unchanged"
-        expected[3] = "PHANTOWD_RC0_COOLING_LISTENERS before=none tcp4=https-loopback-only tcp6=none udp4=none udp6=none after=none"
-        expected[4] = "PHANTOWD_RC0_STATE_UNMOUNTED phase=cooling-hold"
+        expected[2] = "PHANTOWD_RC0_UNRECORDED_CANDIDATE https=authenticated state=review_required journal=unchanged"
+        expected[3] = "PHANTOWD_RC0_COOLING_HOLD smb=held nfs=held iscsi=held storage=unbound https=authenticated policy=unchanged"
+        expected[4] = "PHANTOWD_RC0_COOLING_LISTENERS before=none tcp4=https-loopback-only tcp6=none udp4=none udp6=none after=none"
+        expected[5] = "PHANTOWD_RC0_STATE_UNMOUNTED phase=cooling-hold"
     }
     { sub(/\r$/, "") }
-    /^PHANTOWD_RC0_(UPDATE_TRIAL_STATUS|COOLING_HOLD|COOLING_LISTENERS|STATE_UNMOUNTED) / {
+    /^PHANTOWD_RC0_(UPDATE_TRIAL_STATUS|UNRECORDED_CANDIDATE|COOLING_HOLD|COOLING_LISTENERS|STATE_UNMOUNTED) / {
         if ($0 != expected[++seen]) failed = 1
     }
-    /reboot: Restarting system/ { if (++seen != 5) failed = 1 }
+    /reboot: Restarting system/ { if (++seen != 6) failed = 1 }
     /PHANTOWD_RC0_SUPERVISOR_FAILED|Kernel panic/ { failed = 1 }
     END {
-        if (failed || seen != 5) exit 1
-        print expected[2]
+        if (failed || seen != 6) exit 1
         print expected[3]
+        print expected[4]
         print expected[1]
+        print expected[2]
     }
 ' "$1"
