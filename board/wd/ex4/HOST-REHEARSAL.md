@@ -470,6 +470,19 @@ The eight-mode verifier produced combined receipt SHA-256
 | `smb-interruption` | `7984f74a2b0d76052e1ba6251407166ba33d75f167d47c3931a0444291dff291` |
 | `iscsi-interruption` | `9f2a7a5efe279a648ed270b307e2e0645e5ddfd896d8007045c740f90e9a7ccc` |
 
+The next campaign paired candidate `e69be8a9ebe2e88b78cf03325a9a7662162b1861`
+with fallback `0bb9e2fea2e1da12eea1b144eafb14be0db0acf5`. The host verified
+both disposable Ed25519 signatures and read back 245,219,740 staged bytes
+across the two ten-payload sets. The ARMv5 campaign passed all eight modes
+and rechecked both original image archives. The combined receipt SHA-256
+is `e073e8f82ba711e64ca67309653aa99fbb48643affe3c7387cc44b1b36a84076`.
+The first iSCSI attempt timed out reading the authenticated runtime status
+while the active session held the drain open. The retry on the same pair
+reached the interruption boundary and verified the previously flushed blocks
+and a new write on both LUNs. The timeout remains an open reliability case.
+[Candidate comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46932714177) ·
+[Fallback comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46922798922)
+
 ## Rehearse NFS across a return to the previous image
 
 Verify the two different image archives against their independent full

@@ -109,6 +109,14 @@ The Stage B3 archive at `a7befd4` matched all eight payload hashes from
 and compiled device tree passed the offline recheck. The archive remains
 compile-only. [Stage B3 CI run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46932362663)
 
+The Stage B3 archive at `ea684022c425470ae1a2daf24d717200f88f710c`
+matched all eight payload hashes from `a7befd4`. Its source receipt
+identified the new checkout and workflow attempt. The offline recheck
+verified the two legacy image CRCs, appended device tree, embedded kernel
+configuration and initramfs, and the three tracked overlay files. This is
+a compile-only result for the EX4 Stage B3 profile.
+[Stage B3 CI run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46943566175)
+
 ## Physical capability matrix
 
 | Capability | Evidence available | Acceptance evidence still needed |
