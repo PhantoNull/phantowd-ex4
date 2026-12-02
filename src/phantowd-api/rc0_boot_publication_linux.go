@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -79,20 +80,28 @@ func stageRC0BootGrant(ctx context.Context, root *os.File, plan rc0BootPlan, pol
 		!rc0AbsentRole(run, rc0BootWithdrawingName) || !rc0AbsentRole(run, rc0BootRetiredName) {
 		return errRC0Review
 	}
-	// A partial staging directory is deliberately retained for review. The
-	// private tmpfs contains all publication changes, including the mount clone.
-	if err := unix.Mkdirat(int(run.Fd()), rc0BootStagingName, 0700); err != nil {
-		return err
+	// The old staging name could also contain an interrupted withdrawal.
+	// Only the dedicated publication role is eligible for a retry.
+	resume := !rc0AbsentRole(run, rc0BootPublishingName)
+	if !resume {
+		if err := unix.Mkdirat(int(run.Fd()), rc0BootPublishingName, 0700); err != nil {
+			return err
+		}
 	}
-	stage, err := openRC0BootDirectory(run, rc0BootStagingName)
+	stage, err := openRC0BootDirectory(run, rc0BootPublishingName)
 	if err != nil {
 		return err
 	}
 	defer stage.Close()
-	if err := unix.Mkdirat(int(stage.Fd()), "state", 0700); err != nil {
-		return err
+	var observed unix.Statx_t
+	if resume {
+		observed, err = inspectRC0BootCloneFrom(root, stage)
+	} else {
+		if err := unix.Mkdirat(int(stage.Fd()), "state", 0700); err != nil {
+			return err
+		}
+		observed, err = attachRC0BootClone(root, stage)
 	}
-	observed, err := attachRC0BootClone(root, stage)
 	if err != nil || observed.Mnt_id == plan.StateMountID || observed.Ino != plan.StateRootInode {
 		return errRC0Review
 	}
@@ -104,14 +113,21 @@ func stageRC0BootGrant(ctx context.Context, root *os.File, plan rc0BootPlan, pol
 	if len(data) > rc0BootMaxBytes {
 		return errRC0Review
 	}
-	if err := writeRC0BootRole(stage, "boot.json", data); err != nil {
+	prepareRole := writeRC0BootRole
+	if resume {
+		if !fixedRC0BootInventory(stage, storage != nil) {
+			return errRC0Review
+		}
+		prepareRole = verifyRC0BootRole
+	}
+	if err := prepareRole(stage, "boot.json", data); err != nil {
 		return err
 	}
-	if err := writeRC0BootRole(stage, "policy.json", policy); err != nil {
+	if err := prepareRole(stage, "policy.json", policy); err != nil {
 		return err
 	}
 	if storage != nil {
-		if err := writeRC0BootRole(stage, rc0StorageRole, storage); err != nil {
+		if err := prepareRole(stage, rc0StorageRole, storage); err != nil {
 			return err
 		}
 	}
@@ -119,7 +135,23 @@ func stageRC0BootGrant(ctx context.Context, root *os.File, plan rc0BootPlan, pol
 		return err
 	}
 	fd := int(run.Fd())
-	return unix.Renameat2(fd, rc0BootStagingName, fd, rc0BootGrantName, unix.RENAME_NOREPLACE)
+	return unix.Renameat2(fd, rc0BootPublishingName, fd, rc0BootGrantName, unix.RENAME_NOREPLACE)
+}
+
+func verifyRC0BootRole(stage *os.File, name string, expected []byte) error {
+	limit := int64(len(expected))
+	file, err := openRC0PrivateFile(stage, name, limit)
+	if err != nil {
+		return err
+	}
+	data, _, readErr := readPrivateStartupFile(file, 0, limit)
+	if err := errors.Join(readErr, file.Close()); err != nil {
+		return err
+	}
+	if !bytes.Equal(data, expected) {
+		return errRC0Review
+	}
+	return nil
 }
 
 func attachRC0BootClone(source, stage *os.File) (unix.Statx_t, error) {
@@ -141,6 +173,10 @@ func attachRC0BootClone(source, stage *os.File) (unix.Statx_t, error) {
 		unix.MOVE_MOUNT_F_EMPTY_PATH|unix.MOVE_MOUNT_T_EMPTY_PATH); err != nil {
 		return unix.Statx_t{}, err
 	}
+	return inspectRC0BootCloneFrom(source, stage)
+}
+
+func inspectRC0BootCloneFrom(source, stage *os.File) (unix.Statx_t, error) {
 	attached, err := openRC0BootState(stage)
 	if err != nil {
 		return unix.Statx_t{}, err
@@ -191,7 +227,8 @@ func withdrawRC0BootGrant() error {
 		return err
 	}
 	defer run.Close()
-	if !rc0BootServiceAbsent() || !rc0AbsentRole(run, rc0BootStagingName) {
+	if !rc0BootServiceAbsent() || !rc0AbsentRole(run, rc0BootStagingName) ||
+		!rc0AbsentRole(run, rc0BootPublishingName) {
 		return errRC0Review
 	}
 	published := !rc0AbsentRole(run, rc0BootGrantName)

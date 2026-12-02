@@ -1205,11 +1205,90 @@ func proveInitPublication(ctx context.Context) error {
 		return err
 	}
 	if os.Getenv("PHANTOWD_RC0_INIT_STATUS_FIXTURE") == "1" {
+		if err := proveBootPublicationResume(ctx); err != nil {
+			return err
+		}
 		if err := proveBootWithdrawalResume(ctx); err != nil {
 			return err
 		}
 	}
 	return proveProvisionedStatePublication(ctx)
+}
+
+func proveBootPublicationResume(ctx context.Context) error {
+	const publishing = "/run/.phantowd-boot.publishing"
+	const removedPolicy = "/run/.rc0-fixture-staged-policy"
+	if err := publishInitGrant(ctx, proof, nil); err != nil {
+		return err
+	}
+	if err := os.Rename(bootDir, publishing); err != nil {
+		return err
+	}
+	if err := expectInitStatus(ctx, "review-required", "boot-staging-unconfirmed"); err != nil {
+		return err
+	}
+	var exit *exec.ExitError
+	if err := runInitHook(ctx, "start"); !errors.As(err, &exit) || ctx.Err() != nil {
+		return errors.New("init started during a retained publication")
+	}
+	if err := withdrawInitGrant(ctx); !errors.As(err, &exit) || ctx.Err() != nil {
+		return errors.New("withdrawal accepted a staged publication")
+	}
+	stagedBoot := publishing + "/boot.json"
+	original, err := os.ReadFile(stagedBoot)
+	if err != nil {
+		return err
+	}
+	stamp, err := os.Stat(stagedBoot)
+	if err != nil {
+		return err
+	}
+	policy := publishing + "/policy.json"
+	if err := os.Rename(policy, removedPolicy); err != nil {
+		return err
+	}
+	refused := publishInitGrant(ctx, proof, nil)
+	if err := os.Rename(removedPolicy, policy); err != nil {
+		return err
+	}
+	if !errors.As(refused, &exit) || ctx.Err() != nil {
+		return errors.New("publisher resumed an incomplete boot grant")
+	}
+	policyBytes, err := os.ReadFile(policy)
+	if err != nil {
+		return err
+	}
+	changed := append(bytes.Clone(policyBytes), '\n')
+	if err := os.WriteFile(policy, changed, 0600); err != nil {
+		return err
+	}
+	if err := publishInitGrant(ctx, proof, nil); !errors.As(err, &exit) || ctx.Err() != nil {
+		return errors.New("publisher resumed with different staged policy bytes")
+	}
+	if observed, err := os.ReadFile(policy); err != nil || !bytes.Equal(observed, changed) {
+		return errors.New("publisher changed the mismatched stage")
+	}
+	if err := os.WriteFile(policy, policyBytes, 0600); err != nil {
+		return err
+	}
+	if err := publishInitGrant(ctx, proof, nil); err != nil {
+		return fmt.Errorf("resume an independently verified boot publication: %w", err)
+	}
+	currentBoot := bootDir + "/boot.json"
+	if current, err := os.Stat(currentBoot); err != nil || !os.SameFile(stamp, current) {
+		return errors.New("resumed publication did not preserve the boot record inode")
+	}
+	if current, err := os.ReadFile(currentBoot); err != nil || !bytes.Equal(original, current) {
+		return errors.New("resumed publication did not preserve the bound mount identity")
+	}
+	if err := expectInitStatus(ctx, "stopped", ""); err != nil {
+		return err
+	}
+	if err := withdrawInitGrant(ctx); err != nil {
+		return err
+	}
+	fmt.Println("PHANTOWD_RC0_PUBLICATION_RESUME incomplete=refused changed=retained complete=resumed clone=original startup=held withdrawal=verified")
+	return nil
 }
 
 func proveBootWithdrawalResume(ctx context.Context) error {

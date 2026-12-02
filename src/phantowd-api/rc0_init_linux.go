@@ -23,6 +23,7 @@ import (
 const (
 	rc0BootGrantName                = "phantowd-boot"
 	rc0BootStagingName              = ".phantowd-boot.staging"
+	rc0BootPublishingName           = ".phantowd-boot.publishing"
 	rc0BootWithdrawingName          = ".phantowd-boot.withdrawing"
 	rc0BootRetiredName              = ".phantowd-boot.retired"
 	rc0BootControlDir               = "/run/phantowd-boot-control"
@@ -241,7 +242,7 @@ func openRC0BootStateGrant() (_ *rc0BootGrants, result error) {
 		return nil, err
 	}
 	defer run.Close()
-	if !rc0AbsentRole(run, rc0BootStagingName) {
+	if !rc0AbsentRole(run, rc0BootStagingName) || !rc0AbsentRole(run, rc0BootPublishingName) {
 		return nil, errors.Join(errRC0Review, errRC0BootStaging)
 	}
 	if !rc0AbsentRole(run, rc0BootWithdrawingName) || !rc0AbsentRole(run, rc0BootRetiredName) {

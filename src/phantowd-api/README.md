@@ -1132,6 +1132,12 @@ and refuses non-Versatile PB machines. See the
   tmpfs staging area with `nosuid,nodev,noexec`, records the clone's mount ID
   and atomically publishes the directory. The policy Owner still checks
   complete state admission when management starts.
+  If publication stops after completing the stage, repeat the same publish
+  command with the independently confirmed inputs. RC0 verifies the held clone
+  against the original state mount and compares every staged role before
+  publishing that same directory. It preserves incomplete or mismatched
+  stages for review. Legacy staging may represent an interrupted withdrawal
+  and also requires review.
   After verified stop, `--rc0-boot-service=withdraw` detaches the identified
   clone and removes the fixed runtime roles. The platform keeps its original
   mount. Publication and withdrawal each retain their own review state and

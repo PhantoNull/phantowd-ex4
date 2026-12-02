@@ -841,6 +841,9 @@ and recovery do not. **Depends on:** M0 for tests; M7 for physical placement.
   is staged. The trusted launcher can publish and withdraw the volatile
   handoff from admitted descriptors, with an independent policy confirmation
   and a pinned certificate. Withdrawing releases only the mount clone.
+  An explicit repeat publication can finish a complete interrupted preparation
+  after rechecking the original mount and exact independently confirmed roles.
+  Incomplete, mismatched and legacy stages stay available for review.
   An admitted supervisor exit outside verified init stop retains the protected
   boot-local control directory. The init lifecycle refuses to confirm stop,
   restart management or withdraw the grant after that exit.
