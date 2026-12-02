@@ -91,6 +91,60 @@ def scan_raw_capture(stream, geometry, omitted, scan_reference):
     return raw.hexdigest(), data.hexdigest(), page_counts if scan_reference else None
 
 
+def compare_capture_region(first, second, length, first_hash, second_hash):
+    differs = False
+    while length:
+        size = min(length, 1 << 20)
+        left, right = first.read(size), second.read(size)
+        if len(left) != size or len(right) != size:
+            return None
+        first_hash.update(left)
+        second_hash.update(right)
+        differs |= left != right
+        length -= size
+    return differs
+
+
+def compare_repeat_pages(first, second, geometry, expected_hashes):
+    counts = {
+        "matching_pages": 0,
+        "data_only_pages": 0,
+        "oob_only_pages": 0,
+        "data_and_oob_pages": 0,
+        "affected_erase_blocks": 0,
+    }
+    categories = {
+        (False, False): "matching_pages",
+        (True, False): "data_only_pages",
+        (False, True): "oob_only_pages",
+        (True, True): "data_and_oob_pages",
+    }
+    hashes = (hashlib.sha256(), hashlib.sha256())
+    page, oob = geometry["page_bytes"], geometry["oob_bytes"]
+    erase = geometry["erase_bytes"]
+    for _ in range(geometry["window_bytes"] // erase):
+        affected = False
+        for _ in range(erase // page):
+            data_differs = compare_capture_region(first, second, page, *hashes)
+            oob_differs = compare_capture_region(first, second, oob, *hashes)
+            if data_differs is None or oob_differs is None:
+                return None
+            counts[categories[data_differs, oob_differs]] += 1
+            affected |= data_differs or oob_differs
+        counts["affected_erase_blocks"] += affected
+    if first.read(1) or second.read(1) or tuple(hasher.hexdigest() for hasher in hashes) != expected_hashes:
+        return None
+    return counts
+
+
+def changed_capture(inputs, captures):
+    for label, (descriptor, original) in captures.items():
+        if (stable_metadata(os.fstat(descriptor)) != original
+                or stable_metadata(os.stat(inputs[label][0], follow_symlinks=False)) != original):
+            return label
+    return None
+
+
 def verify_raw_capture(inputs, geometry, omitted, scan_reference):
     try:
         with ExitStack() as stack:
@@ -121,21 +175,30 @@ def verify_raw_capture(inputs, geometry, omitted, scan_reference):
                         observed[label], projected_digest, page_counts = scan
                 else:
                     observed[label] = hash_exact_image(descriptor, inputs[label][1])
-            for label, (descriptor, original) in captures.items():
-                path = inputs[label][0]
-                if (stable_metadata(os.fstat(descriptor)) != original
-                        or stable_metadata(os.stat(path, follow_symlinks=False)) != original):
-                    return f"{label}-changed", None
+            if label := changed_capture(inputs, captures):
+                return f"{label}-changed", None
             for label, (_, _, expected) in inputs.items():
                 if observed[label] is None:
                     return f"{label}-capacity", None
                 if observed[label] != expected:
                     return f"{label}-digest", None
             if "repeat-raw" in inputs and observed["raw"] != observed["repeat-raw"]:
-                return "repeat-raw-disagreement", None
+                raw_fd, repeat_fd = captures["raw"][0], captures["repeat-raw"][0]
+                os.lseek(raw_fd, 0, os.SEEK_SET)
+                os.lseek(repeat_fd, 0, os.SEEK_SET)
+                with os.fdopen(raw_fd, "rb", closefd=False) as first, os.fdopen(repeat_fd, "rb", closefd=False) as second:
+                    expected = (observed["raw"], observed["repeat-raw"])
+                    differences = compare_repeat_pages(first, second, geometry, expected)
+                if label := changed_capture(inputs, captures):
+                    return f"{label}-changed", None
+                if differences is None:
+                    return "repeat-raw-comparison-changed", None
+                return "repeat-raw-disagreement", {"repeat_raw_differences": {
+                    "raw_sha256": expected[0], "repeat_raw_sha256": expected[1], **differences,
+                }}
             if "packed" in inputs and projected_digest != observed["packed"]:
                 return "packed-projection-mismatch", None
-            return None, page_counts
+            return None, {"reference_ecc": page_counts} if page_counts is not None else None
     except OSError:
         return "unavailable", None
 
@@ -209,7 +272,7 @@ def main():
     budget_inputs = (stream, stream_bytes, stream_hash, reserve)
     budget = None
     maps = None
-    page_counts = None
+    raw_diagnostics = None
     try:
         length = expected_size(representation, **args)
         if any(value is not None for value in map_inputs) and not all(map_inputs):
@@ -254,10 +317,11 @@ def main():
                 failure = verify_image(
                     capture, length, expected_hash, require_allocation=False)
             else:
-                failure, page_counts = verify_raw_capture(inputs, args, omitted, reference is not None)
+                failure, raw_diagnostics = verify_raw_capture(inputs, args, omitted, reference is not None)
     except ValueError as error:
         parser.error(str(error))
 
+    page_counts = (raw_diagnostics or {}).get("reference_ecc")
     if page_counts is not None and page_counts["different_pages"]:
         failure = "reference-ecc-mismatch"
     report = {
@@ -269,6 +333,8 @@ def main():
     }
     if maps is not None:
         report["partition_maps"] = maps
+    if raw_diagnostics is not None and "repeat_raw_differences" in raw_diagnostics:
+        report["repeat_raw_differences"] = raw_diagnostics["repeat_raw_differences"]
     if page_counts is not None:
         report["reference_ecc"] = {"profile": reference, **page_counts}
         report["sha256"] = expected_hash

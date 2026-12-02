@@ -131,6 +131,7 @@ class NANDCapture(unittest.TestCase):
             report = compare(repeat, digest, 0)
             self.assertEqual(report["repeat_raw"], "matched")
             self.assertEqual(report["repeat_raw_sha256"], digest)
+            self.assertNotIn("repeat_raw_differences", report)
             hardlink = root / "alias"
             os.link(raw, hardlink)
             self.assertEqual(compare(hardlink, digest, 1)["reason"], "shared-capture-input")
@@ -140,14 +141,30 @@ class NANDCapture(unittest.TestCase):
 
             repeat.write_bytes(sample[:-1])
             self.assertEqual(compare(repeat, digest, 1)["reason"], "repeat-raw-capacity")
-            changed_spare = sample[:PAGE] + b"\x3d" + sample[PAGE + 1:]
-            repeat.write_bytes(changed_spare)
-            self.assertEqual(compare(repeat, digest, 1)["reason"], "repeat-raw-digest")
-            report = compare(repeat, hashlib.sha256(changed_spare).hexdigest(), 1)
+            changed = bytearray(sample)
+            second_page = PAGE + OOB
+            second_block = (ERASE // PAGE) * (PAGE + OOB)
+            for offset in (PAGE, second_page, second_page + PAGE, second_block):
+                changed[offset] ^= 1
+            repeat.write_bytes(changed)
+            report = compare(repeat, digest, 1)
+            self.assertEqual(report["reason"], "repeat-raw-digest")
+            self.assertNotIn("repeat_raw_differences", report)
+            changed_digest = hashlib.sha256(changed).hexdigest()
+            report = compare(repeat, changed_digest, 1)
             self.assertEqual(report["reason"], "repeat-raw-disagreement")
             self.assertNotIn("repeat_raw", report)
+            self.assertEqual(report["repeat_raw_differences"], {
+                "raw_sha256": digest,
+                "repeat_raw_sha256": changed_digest,
+                "matching_pages": WINDOW // PAGE - 3,
+                "data_only_pages": 1,
+                "oob_only_pages": 1,
+                "data_and_oob_pages": 1,
+                "affected_erase_blocks": 2,
+            })
             self.assertEqual(raw.read_bytes(), sample)
-            self.assertEqual(repeat.read_bytes(), changed_spare)
+            self.assertEqual(repeat.read_bytes(), changed)
 
     def test_stream_capacity_uses_verified_packed_window_and_reserves(self):
         with tempfile.TemporaryDirectory() as directory:

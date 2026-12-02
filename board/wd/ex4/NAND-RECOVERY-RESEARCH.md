@@ -294,7 +294,12 @@ The checker verifies both regular files against their declared length and
 digest, refuses a shared file inode, and compares the complete raw hashes,
 including the spare bytes. A match records `repeat_raw: matched` and the
 repeat digest. Two valid but different reads report `repeat-raw-disagreement`.
-The acquisition records establish which unit and read each file came from.
+After checking both retained digests, the checker rereads the same files in
+page order. Its `repeat_raw_differences` entry binds the two digests to counts
+of matching pages, pages that differ in data, spare bytes or both, and
+affected erase blocks. The report still returns exit 1. Use the independent
+acquisition records to investigate the differences before selecting a backup.
+Those records establish which unit and read each file came from.
 
 To compare with an independently acquired, uncorrected packed view of the same
 window, run the raw mode above with `--packed-projection "$PACKED_CAPTURE"` and
