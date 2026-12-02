@@ -11,6 +11,17 @@ function setText(id, value) {
   byId(id).textContent = String(value);
 }
 
+// Pending actions keep keyboard focus. Their handlers guard repeated activation.
+function setButtonBusy(button, busy) {
+  if (busy) {
+    button.setAttribute("aria-disabled", "true");
+    button.setAttribute("aria-busy", "true");
+  } else {
+    button.removeAttribute("aria-disabled");
+    button.removeAttribute("aria-busy");
+  }
+}
+
 function formatUptime(seconds) {
   if (!Number.isFinite(seconds) || seconds < 0) return "Uptime unavailable";
   const total = Math.floor(seconds);
@@ -829,8 +840,7 @@ function clearSnapshot(message) {
   clearMountObservation();
   clearNetworkObservation();
   clearNetworkTrial();
-  byId("refresh").disabled = false;
-  byId("refresh").removeAttribute("aria-busy");
+  setButtonBusy(byId("refresh"), false);
   setText("refresh-label", "Refresh snapshot");
   setText("snapshot-status", message);
   byId("error-banner").hidden = true;
@@ -849,8 +859,7 @@ async function refreshSnapshot() {
   const error = byId("error-banner");
   const status = byId("snapshot-status");
   const label = byId("refresh-label");
-  button.disabled = true;
-  button.setAttribute("aria-busy", "true");
+  setButtonBusy(button, true);
   label.textContent = "Refreshing…";
   status.textContent = "Refreshing the read-only snapshot…";
   error.hidden = true;
@@ -946,8 +955,7 @@ async function refreshSnapshot() {
     clearTimeout(timeout);
     if (current()) {
       snapshotController = null;
-      button.disabled = false;
-      button.removeAttribute("aria-busy");
+      setButtonBusy(button, false);
       label.textContent = "Refresh snapshot";
     }
   }
@@ -1062,14 +1070,15 @@ async function updateAuthView({ refresh = true, notice = "", current = () => tru
 
 byId("auth-retry").addEventListener("click", async () => {
   const retry = byId("auth-retry");
-  retry.disabled = true;
+  if (retry.getAttribute("aria-disabled") === "true") return;
+  setButtonBusy(retry, true);
   setConnectionState("Checking local API…", "loading");
   try {
     await updateAuthView();
   } catch {
     showAuthUnavailable();
   } finally {
-    retry.disabled = false;
+    setButtonBusy(retry, false);
   }
 });
 
@@ -1077,6 +1086,7 @@ byId("auth-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const form = byId("auth-form");
   const submit = byId("auth-submit");
+  if (submit.getAttribute("aria-disabled") === "true") return;
   const error = byId("auth-error");
   const username = byId("auth-username").value;
   const password = byId("auth-password").value;
@@ -1089,7 +1099,7 @@ byId("auth-form").addEventListener("submit", async (event) => {
     setAuthError("The password is longer than the 1024-byte limit.");
     return;
   }
-  submit.disabled = true;
+  setButtonBusy(submit, true);
   error.hidden = true;
   try {
     const response = await fetch(route, {
@@ -1112,7 +1122,7 @@ byId("auth-form").addEventListener("submit", async (event) => {
   } catch (failure) {
     setAuthError(failure instanceof Error ? failure.message : "Authentication request failed.");
   } finally {
-    submit.disabled = false;
+    setButtonBusy(submit, false);
   }
 });
 
@@ -1127,8 +1137,8 @@ async function signOut(all = false) {
   clearISCSIPreview();
   clearPasswordFields();
   const logout = byId("logout");
-  logout.disabled = true;
-  byId("logout-all").disabled = true;
+  setButtonBusy(logout, true);
+  setButtonBusy(byId("logout-all"), true);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 10000);
   let sessionMayHaveChanged = false;
@@ -1155,8 +1165,8 @@ async function signOut(all = false) {
     setAuthError("Sign-out outcome could not be confirmed. Check connection status before signing in again; the request was not retried.");
   } finally {
     clearTimeout(timeout);
-    logout.disabled = false;
-    byId("logout-all").disabled = false;
+    setButtonBusy(logout, false);
+    setButtonBusy(byId("logout-all"), false);
     logoutBusy = false;
   }
 }
@@ -1186,7 +1196,7 @@ byId("password-form").addEventListener("submit", async (event) => {
   clearSavedPolicy();
   clearPolicyDraft();
   clearISCSIPreview();
-  for (const id of ["password-submit", "logout", "logout-all"]) byId(id).disabled = true;
+  for (const id of ["password-submit", "logout", "logout-all"]) setButtonBusy(byId(id), true);
   setText("password-status", "Verifying and saving the new password…");
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 10000);
@@ -1227,7 +1237,7 @@ byId("password-form").addEventListener("submit", async (event) => {
   } finally {
     clearTimeout(timeout);
     clearPasswordFields();
-    for (const id of ["password-submit", "logout", "logout-all"]) byId(id).disabled = false;
+    for (const id of ["password-submit", "logout", "logout-all"]) setButtonBusy(byId(id), false);
     passwordBusy = false;
   }
 });

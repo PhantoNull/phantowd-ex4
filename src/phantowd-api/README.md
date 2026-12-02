@@ -320,8 +320,9 @@ capture that focus and transfer it to the newly visible heading with
 `preventScroll`. Do not autofocus on initial status or move focus during an
 unchanged view, a retired response or when the focused control remains visible.
 Shared keyboard outlines and system-color overrides cover the existing
-interactive elements. No request, retry, authentication semantics, endpoint,
-privilege or activation is added.
+interactive elements. Pending authentication and snapshot buttons remain
+focusable and expose `aria-disabled` and `aria-busy`. The handlers check
+their in-flight state before accepting another activation.
 
 Actual-source DOM tests model containment/focus retirement and reproduce the
 missing destination on the frozen prior JavaScript. Three regression groups
@@ -332,6 +333,9 @@ the pinned Go 1.26.8 Linux host verifies embedded dashboard assets and the QEMU
 self-test markers. These are DOM/source/host-asset proofs, not actual browser
 keyboard navigation, CSS rendering, screen-reader announcements, WCAG
 conformance, current ARMv5 execution or new complete image qualification.
+The [Chromium HTTPS fixture](../../support/test-dashboard-browser.mjs) also
+checks focus during a pending refresh, after success or a failed connection,
+and across sign-in, sign-out, session recheck and password change.
 
 ## M5.5c secondary text palette guard
 

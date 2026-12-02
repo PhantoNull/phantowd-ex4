@@ -180,6 +180,7 @@ try {
     })`);
     throw new Error(`${error.message}: ${view}`);
   });
+  assert.equal(await evaluate("document.activeElement.id"), "page-title", "keyboard sign-in lost its focus destination");
   const availableStatus = await evaluate(`${status}.textContent`);
   const temperature = await evaluate(`(() => {
     const element = document.querySelector("#soc-temperature-value");
@@ -299,6 +300,7 @@ try {
     document.querySelector("#kernel-value").textContent === "Unavailable" &&
     document.querySelector("#soc-temperature-value").hidden &&
     !document.querySelector("#error-banner").hidden`));
+  assert.equal(await evaluate("document.activeElement.id"), "refresh", "failed refresh lost keyboard focus");
   await evaluate('document.querySelector("#support-download").focus();');
   await pressEnter();
   const unavailableReport = await readSupportDownload();
@@ -311,6 +313,7 @@ try {
   const after = await until("dashboard did not recover without another sign-in", currentSnapshot);
   assert(Date.parse(after) >= Date.parse(before), "recovered snapshot predates the first sample");
   assert.equal(await evaluate(`${status}.textContent`), availableStatus);
+  assert.equal(await evaluate("document.activeElement.id"), "refresh", "successful refresh lost keyboard focus");
   assert(await evaluate('!document.querySelector("#support-download").disabled'));
 
   const secondTarget = await fetch(`http://127.0.0.1:${debugPort}/json/new?${encodeURIComponent(origin)}`, {
@@ -336,6 +339,11 @@ try {
     document.querySelector("#refresh").click();
   })()`);
   await until("second tab did not hold an authenticated response", () => peerRead('typeof window.releaseSystemRead === "function"'));
+  assert.equal(await peerRead("document.activeElement.id"), "refresh", "pending refresh lost keyboard focus");
+  const pendingTree = await peer("Accessibility.getFullAXTree");
+  const pendingRefresh = pendingTree.nodes.find(node => node.role.value === "button" && node.name?.value === "Refreshing…");
+  assert(pendingRefresh?.properties?.some(property => property.name === "disabled" && property.value.value === true),
+    "pending refresh is missing its disabled state from the accessibility tree");
   assert(await peerRead('document.querySelector("#support-download").disabled && supportSnapshot === null'),
     "an in-flight refresh left the prior support report available");
   await peerRead('document.querySelector("#logout").focus();');
@@ -343,8 +351,10 @@ try {
   const peerRetired = () => peerRead(`document.querySelector("#dashboard-content").hidden &&
     !${snapshot}.hasAttribute("datetime") && document.querySelector("#support-download").disabled &&
     !document.querySelector("#auth-retry").hidden`);
-  await evaluate('document.querySelector("#logout").click();');
+  await evaluate('document.querySelector("#logout").focus();');
+  await pressEnter();
   await until("sign-out left private data visible in the second tab", peerRetired);
+  await until("keyboard sign-out lost its focus destination", () => evaluate('document.activeElement.id === "auth-title"'));
   assert.equal(await peerRead("document.activeElement.id"), "auth-title");
   await peerRead("window.releaseSystemRead();");
   await until("held response was not returned", () => peerRead("window.heldSystemResponseReturned"));
@@ -360,8 +370,9 @@ try {
   }
   await signIn(credentials.password);
   async function verifyPeerSession() {
-    await peerRead('document.querySelector("#auth-retry").click();');
+    await peerRead('document.querySelector("#auth-retry").focus(); document.activeElement.click();');
     await until("second tab did not verify the new sign-in", peerSnapshot);
+    assert.equal(await peerRead("document.activeElement.id"), "page-title", "session check lost its focus destination");
   }
   await verifyPeerSession();
 
@@ -370,11 +381,13 @@ try {
       document.querySelector("#password-current").value = ${JSON.stringify(current)};
       document.querySelector("#password-new").value = ${JSON.stringify(next)};
       document.querySelector("#password-confirm").value = ${JSON.stringify(next)};
-      document.querySelector("#password-form").requestSubmit();`);
+      document.querySelector("#password-submit").focus();`);
+    await pressEnter();
   }
   const nextPassword = randomBytes(24).toString("base64url");
   await changePassword(credentials.password, nextPassword);
   await until("password change left private data visible in the second tab", peerRetired);
+  await until("password change lost its focus destination", () => evaluate('document.activeElement.id === "auth-title"'));
   await signIn(nextPassword);
 
   await peerRead(`(() => {
@@ -394,7 +407,7 @@ try {
   await until("sign out all did not end the primary session", () => evaluate('!document.querySelector("#auth-form").hidden'));
   await peerRead("window.releaseAuthRead();");
   await until("held status response was not processed", () => peerRead(
-    'window.heldAuthResponseReturned && !document.querySelector("#auth-retry").disabled'));
+    'window.heldAuthResponseReturned && !document.querySelector("#auth-retry").hasAttribute("aria-disabled")'));
   assert(await peerRetired(), "a late authenticated status reopened the retired tab");
   await signIn(nextPassword);
   await verifyPeerSession();
@@ -415,11 +428,12 @@ try {
   await until("uncertain password change left data visible in the other tab", peerRetired);
   await until("primary tab did not report the uncertain outcome", () => evaluate(
     'document.querySelector("#auth-error").textContent.includes("outcome could not be confirmed")'));
+  assert.equal(await evaluate("document.activeElement.id"), "auth-title", "uncertain password change lost its focus destination");
   assert(await evaluate("window.passwordWriteAccepted"));
   await evaluate('document.querySelector("#auth-retry").click();');
   await signIn(recoveredPassword);
   assert.equal(await evaluate("window.passwordPosts"), 1, "the uncertain change was automatically retried");
-  console.log("dashboard Chromium HTTPS sign-in, keyboard refresh and support download, 390/768/1280px layout, offline recovery and cross-tab session retirement passed");
+  console.log("dashboard Chromium HTTPS sign-in, keyboard focus continuity, support download, 390/768/1280px layout, offline recovery and cross-tab session retirement passed");
 } finally {
   for (const socket of sockets) socket.close();
   for (const { child } of children.reverse()) {

@@ -2645,6 +2645,12 @@ milestone before enabling its controls; M1/M6 for deployment.
   and a password change whose response is withheld after the server accepts
   it. The operator can sign in with the updated password after the single
   submission.
+  An in-flight snapshot keeps its button focus and exposes its disabled
+  state in Chromium's accessibility tree. Sign-in, sign-out, session
+  recheck and password change move focus to the visible heading when the
+  active panel disappears. The DOM tests also verify that repeated
+  activation during a pending sign-in, session recheck or refresh issues
+  only one request or snapshot.
 - **M5.6 — Audit and diagnostics.** Record actor, operation ID, revisions and
   redacted outcome; bound retention. Export a sanitized support bundle that
   excludes credentials, private keys, passdb hashes and user file contents.

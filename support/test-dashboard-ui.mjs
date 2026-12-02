@@ -125,6 +125,10 @@ class FixtureElement {
     this.attributes.set(name, String(value));
   }
 
+  getAttribute(name) {
+    return this.attributes.get(name) ?? null;
+  }
+
   removeAttribute(name) {
     this.attributes.delete(name);
   }
@@ -474,9 +478,17 @@ await testReviewedNetworkTrial();
 async function testAuthFocusMovesOnlyWhenItsControlIsHidden() {
   for (const setup of [false, true]) {
     let authenticated = false;
+    let releaseAuth, releaseRetry;
+    const pendingAuth = new Promise((resolve) => { releaseAuth = resolve; });
+    const pendingRetry = new Promise((resolve) => { releaseRetry = resolve; });
+    let holdRetry = false;
     const h = await createHarness(async (path) => {
-      if (path === "/api/v1/auth/status") return jsonResponse({ authenticated, setup_required: setup });
+      if (path === "/api/v1/auth/status") {
+        if (holdRetry) await pendingRetry;
+        return jsonResponse({ authenticated, setup_required: setup });
+      }
       if (path === (setup ? "/api/v1/auth/setup" : "/api/v1/auth/login")) {
+        await pendingAuth;
         authenticated = true;
         return jsonResponse({ authenticated: true });
       }
@@ -486,7 +498,15 @@ async function testAuthFocusMovesOnlyWhenItsControlIsHidden() {
     h.elements["auth-username"].value = "fixture-admin";
     h.elements["auth-password"].value = "public fixture passphrase";
     h.elements["auth-submit"].focus();
-    await h.elements["auth-form"].listeners.get("submit")({ preventDefault() {} });
+    const submit = h.elements["auth-form"].listeners.get("submit");
+    const pending = submit({ preventDefault() {} });
+    assert.equal(h.elements["auth-submit"].attributes.get("aria-disabled"), "true");
+    assert.equal(h.elements["auth-submit"].disabled, false);
+    const duplicate = submit({ preventDefault() {} });
+    assert.equal(h.requests.filter(({ options }) => options?.method === "POST").length, 1);
+    releaseAuth();
+    await Promise.all([pending, duplicate]);
+    assert.equal(h.elements["auth-submit"].attributes.has("aria-disabled"), false);
     assert.ok(h.document.activeElement === h.elements["page-title"], "hidden login/setup control loses focus without a visible destination");
     assert.equal(h.document.focusCalls.at(-1).options.preventScroll, true);
 
@@ -507,7 +527,17 @@ async function testAuthFocusMovesOnlyWhenItsControlIsHidden() {
     h.elements["auth-retry"].focus();
     h.context.showAuthUnavailable();
     assert.ok(h.document.activeElement === h.elements["auth-retry"], "visible retry control must retain focus");
-    await h.context.updateAuthView({ refresh: false });
+    holdRetry = true;
+    const authRequestsBeforeRetry = h.requests.filter(({ path }) => path === "/api/v1/auth/status").length;
+    const retry = h.elements["auth-retry"].listeners.get("click");
+    const retrying = retry();
+    assert.equal(h.elements["auth-retry"].attributes.get("aria-disabled"), "true");
+    assert.equal(h.elements["auth-retry"].disabled, false);
+    const duplicateRetry = retry();
+    assert.equal(h.requests.filter(({ path }) => path === "/api/v1/auth/status").length, authRequestsBeforeRetry + 1);
+    releaseRetry();
+    await Promise.all([retrying, duplicateRetry]);
+    assert.equal(h.elements["auth-retry"].attributes.has("aria-disabled"), false);
     assert.ok(h.document.activeElement === h.elements["auth-title"], "hidden retry control must return focus to authentication heading");
   }
 
@@ -770,13 +800,15 @@ async function testSnapshotLateAuthBodyCannotReplaceNewSession() {
   await settleUI();
   assert.equal(elements["dashboard-content"].hidden, false);
   assert.equal(elements["auth-panel"].hidden, true);
-  assert.equal(elements.refresh.disabled, true, "retired finalizer unlocked a current refresh");
+  assert.equal(elements.refresh.disabled, false, "pending refresh must stay keyboard focusable");
+  assert.equal(elements.refresh.attributes.get("aria-disabled"), "true", "retired finalizer unlocked a current refresh");
   assert.equal(elements.refresh.attributes.get("aria-busy"), "true");
   assert.equal(elements["refresh-label"].textContent, "Refreshing…");
   releaseCurrent();
   await fresh;
   assert.equal(elements["kernel-value"].textContent, "Linux current-session-kernel");
   assert.equal(elements.refresh.disabled, false);
+  assert.equal(elements.refresh.attributes.has("aria-disabled"), false);
 }
 
 async function testSnapshotReadIsSingleFlight() {
@@ -794,6 +826,7 @@ async function testSnapshotReadIsSingleFlight() {
   await settleUI();
   assert.equal(countWhilePending, 4, "concurrent refresh started duplicate diagnostic reads");
   assert.equal(elements.refresh.disabled, false);
+  assert.equal(elements.refresh.attributes.has("aria-disabled"), false);
   assert.equal(elements["refresh-label"].textContent, "Refresh snapshot");
   const reads = requests.filter(({ path }) => path !== "/api/v1/auth/status");
   assert.ok(reads[0].options.signal);
@@ -821,6 +854,7 @@ async function testSnapshotDeadlineIncludesBodyAndDoesNotRetry() {
   assert.equal(elements["kernel-value"].textContent, "Unavailable");
   assert.match(elements["snapshot-status"].textContent, /system observation unavailable/);
   assert.equal(elements.refresh.disabled, false);
+  assert.equal(elements.refresh.attributes.has("aria-disabled"), false);
   assert.equal(timers.size, 0);
   const before = elements["snapshot-status"].textContent;
   releaseBody({ ...systemFixture(), kernel: "late-body-kernel" });
@@ -1682,8 +1716,8 @@ for (const outcome of ["success", "uncertain", "rejected"]) {
   });
   const first = elements["logout-all"].listeners.get("click")();
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(elements["logout-all"].disabled, true);
-  assert.equal(elements.logout.disabled, true);
+  assert.equal(elements["logout-all"].attributes.get("aria-disabled"), "true");
+  assert.equal(elements.logout.attributes.get("aria-disabled"), "true");
   await elements["logout-all"].listeners.get("click")();
   await elements.logout.listeners.get("click")();
   const writes = requests.filter(({ options }) => options?.method === "POST");
@@ -1697,7 +1731,8 @@ for (const outcome of ["success", "uncertain", "rejected"]) {
   await first;
   assert.equal(elements["dashboard-content"].hidden, true);
   assert.equal(elements["auth-panel"].hidden, false);
-  assert.equal(elements["logout-all"].disabled, false);
+  assert.equal(elements["logout-all"].attributes.has("aria-disabled"), false);
+  assert.equal(elements.logout.attributes.has("aria-disabled"), false);
   assert.equal(requests.filter(({ options }) => options?.method === "POST").length, 1);
   if (outcome !== "success") assert.match(elements["auth-error"].textContent, /could not be confirmed/);
 }
@@ -1727,7 +1762,7 @@ for (const outcome of ["success", "wrong-current", "uncertain", "rejected", "mal
   const first = elements["password-form"].listeners.get("submit")({ preventDefault() {} });
   await new Promise((resolve) => setImmediate(resolve));
   for (const field of ["current", "new", "confirm"]) assert.equal(elements[`password-${field}`].value, "");
-  assert.equal(elements["password-submit"].disabled, true);
+  assert.equal(elements["password-submit"].attributes.get("aria-disabled"), "true");
   await elements["password-form"].listeners.get("submit")({ preventDefault() {} });
   await elements["logout-all"].listeners.get("click")();
   const writes = requests.filter(({ options }) => options?.method === "POST");
@@ -1742,7 +1777,7 @@ for (const outcome of ["success", "wrong-current", "uncertain", "rejected", "mal
     outcome === "wrong-current" ? jsonResponse({ error: "current_password_invalid" }, 401) :
       outcome === "rejected" ? jsonResponse({}, 403) : outcome === "malformed" ? jsonResponse({}) : new Error("lost reply"));
   await first;
-  assert.equal(elements["password-submit"].disabled, false);
+  assert.equal(elements["password-submit"].attributes.has("aria-disabled"), false);
   assert.equal(requests.filter(({ options }) => options?.method === "POST").length, 1);
   if (outcome === "wrong-current") {
     assert.equal(elements["dashboard-content"].hidden, false);
