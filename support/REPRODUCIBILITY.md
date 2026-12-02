@@ -91,6 +91,36 @@ interruption failed, and a complete response with the wrong SHA-256 failed.
 
 ## Recheck a retained RC0 build
 
+To recheck both lanes and all fourteen guest records together, download and
+extract the two `phantowd-rc0-images` artifacts, the full comparison and the
+seven small guest artifacts per lane from one successful workflow attempt.
+Keep the original artifact names as subdirectories of `RC0_RUN_ARTIFACTS`.
+Supply a trusted checkout at the exact commit named by the full receipt.
+
+```sh
+sh support/verify-rc0-run.sh "$RC0_RUN_ARTIFACTS" "$RC0_CHECKOUT" "$RUN_ID" "$RUN_ATTEMPT"
+```
+
+The command reproduces the hosted comparison byte for byte and invokes the
+checkout's own guest verifiers. It prints a run record after both lanes and
+all guest records pass. Use the binary check below to verify the API recorded
+in the image SBOM.
+
+For a successful source export, also keep the original
+`phantowd-rc0-source-evidence`, `phantowd-rc0-research-release` and
+`phantowd-rc0-research-release-checksums` artifacts from the same attempt.
+
+```sh
+sh support/verify-rc0-run.sh --with-source \
+  "$RC0_RUN_ARTIFACTS" "$RC0_CHECKOUT" "$RUN_ID" "$RUN_ATTEMPT"
+```
+
+This mode independently verifies the source bundle, the SPDX schema and the
+collected license inventory against the compared images. It reconstructs the
+hosted research release receipt and its checksum list byte for byte and adds
+the release receipt digest to the run record. Keep the two image archives
+and the source archive stable throughout the check.
+
 After the RC0 comparison job succeeds, keep its full version 2 receipt
 and one extracted lane archive from the same workflow attempt. Obtain
 the receipt and archive from that exact GitHub run while they are still
@@ -253,6 +283,28 @@ matched the manual run. The merge receipt has SHA-256
 `ff04b6e19920272b7d7947e34315e267f7c0d5081d81e74e2ec1b3649eb134df`.
 [PR 337 RC0 build pair for ea68402](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46947714832)
 
+Run `46975697005`, attempt 1, verified the source export at
+`f4a4e392692cd7eb30c41ca48abf3a451ad73ed0` (tree
+`b4c726b28a78dbb9144b0ae0d23620ca2f9f8ddc`). The independent host replay
+matched all 12 compared paths, checked all 14 guest reports and verified the
+packaged API against both SBOMs. Each update-trial report retained the
+fallback reader, preparation boot, separate fallback boot and read-only
+reboot observations. The source verifier matched 1,403 API files, two
+code-hash files and 376 legal inventory files. The locally reproduced
+image comparison, source-inclusive receipt and checksum list matched
+the hosted bytes.
+[Clean RC0 comparison and source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46975697005)
+
+The image comparison receipt had SHA-256
+`98de1622bf35df5167b6bbde0988da3cca55f799bfea3255b13c3671cf81dd15`.
+The source-inclusive receipt had SHA-256
+`4e58b691b384fbcfcc3f31677d8cb5854fb3d64af85e22a69112e12428ef1976`.
+A disposable Ed25519 test key authenticated all 12 research payloads. The
+host preview staged and verified 1,069,299,627 bytes, removed its temporary
+copies and reported installation refused with every destination unassigned.
+Requests for the physical model and for a same-version upgrade were
+refused before payload inspection.
+
 ## Replay the Buildroot download cache without network access
 
 Start with the exact source checkout, a [verified source bundle](#check-the-retained-source-bundle-with-the-build-receipt)
@@ -314,6 +366,11 @@ The Go package source target refused the missing binary SDK. With the
 hash-verified SDK in place, the full `make source` completed with network
 access disabled and all 55 cache entries retained their expected hashes.
 [Buildroot manual](https://buildroot.org/downloads/manual/manual.html#offline-builds)
+
+Run `46975697005` also supplied all 54 planned archive members. An independent
+cache assembly verified those bytes and the separately pinned Go 1.26.11 SDK.
+All 55 cache files matched on readback. This replay covers cache materialization.
+[RC0 source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46975697005)
 
 An independent clean replay of `7c8dc8d6138bb4c6b9eb3ddcaeb3d67074dbdca7`
 used those cached inputs and the authenticated Debian SDK. Buildroot `make all`
