@@ -27,6 +27,9 @@ const (
 	rc0BootStartTimeout             = 20 * time.Second
 	rc0BootExtendedServiceAllowance = 40 * time.Second
 	rc0BootStopTimeout              = 45 * time.Second
+	rc0BootStatusTimeout            = time.Second
+	rc0BootStatusRequest            = 'Q'
+	rc0BootReadyReply               = 'A'
 	rc0StopRequest                  = 'S'
 	rc0DrainedStopRequest           = 'D'
 )
@@ -49,6 +52,9 @@ func manageRC0BootService(ctx context.Context, action string) error {
 	switch action {
 	case "start":
 		return startRC0BootService(ctx)
+	case "status":
+		_, err := fmt.Println("state=" + rc0BootServiceStatus(ctx))
+		return err
 	case "stop":
 		return stopRC0BootService(ctx, rc0StopRequest)
 	case "stop-nfs-drained":
@@ -60,6 +66,50 @@ func manageRC0BootService(ctx context.Context, action string) error {
 	default:
 		return errRC0Review
 	}
+}
+
+func rc0BootServiceStatus(ctx context.Context) string {
+	grants, _, err := openRC0BootGrants()
+	if err != nil {
+		return "review-required"
+	}
+	for _, grant := range grants {
+		grant.Close()
+	}
+	var control unix.Stat_t
+	err = unix.Lstat(rc0BootControlDir, &control)
+	if errors.Is(err, unix.ENOENT) {
+		if grants == nil {
+			return "waiting-for-grant"
+		}
+		return "stopped"
+	}
+	if err != nil || control.Mode != unix.S_IFDIR|0700 || control.Uid != 0 ||
+		grants == nil || !probeRC0BootReadiness(ctx) {
+		return "review-required"
+	}
+	return "ready"
+}
+
+func probeRC0BootReadiness(ctx context.Context) bool {
+	ctx, cancel := context.WithTimeout(ctx, rc0BootStatusTimeout)
+	defer cancel()
+	dialer := net.Dialer{}
+	conn, err := dialer.DialContext(ctx, "unix", rc0BootControlSocket)
+	if err != nil {
+		return false
+	}
+	defer conn.Close()
+	deadline, _ := ctx.Deadline()
+	if !rootRC0BootPeer(conn) || conn.SetDeadline(deadline) != nil {
+		return false
+	}
+	if _, err := conn.Write([]byte{rc0BootStatusRequest}); err != nil {
+		return false
+	}
+	var reply [1]byte
+	_, err = io.ReadFull(conn, reply[:])
+	return err == nil && reply[0] == rc0BootReadyReply
 }
 
 func lockRC0BootLifecycle() (*os.File, error) {
@@ -248,7 +298,7 @@ func runRC0BootService(ctx context.Context) error {
 	defer cancel()
 	stop := make(chan *net.UnixConn, 1)
 	control := &rc0BootStopAuthority{}
-	go receiveRC0Stop(ctx, listener, control, cancel, stop)
+	go receiveRC0BootRequests(ctx, listener, control, cancel, stop)
 
 	admitted := false
 	err = runRC0BootManagement(ctx, control, func() error {
@@ -280,14 +330,23 @@ func runRC0BootService(ctx context.Context) error {
 	return err
 }
 
-func receiveRC0Stop(ctx context.Context, listener *net.UnixListener, control *rc0BootStopAuthority, cancel context.CancelFunc, stop chan<- *net.UnixConn) {
+func receiveRC0BootRequests(ctx context.Context, listener *net.UnixListener, control *rc0BootStopAuthority, cancel context.CancelFunc, stop chan<- *net.UnixConn) {
 	for {
 		conn, err := listener.AcceptUnix()
 		if err != nil {
 			stop <- nil
 			return
 		}
-		if receiveRC0StopRequest(conn, control) {
+		request, ok := readRC0BootRequest(conn)
+		if ok && request == rc0BootStatusRequest {
+			if ctx.Err() == nil && control.ready.Load() &&
+				conn.SetWriteDeadline(time.Now().Add(rc0BootStatusTimeout)) == nil {
+				_, _ = conn.Write([]byte{rc0BootReadyReply})
+			}
+			conn.Close()
+			continue
+		}
+		if ok && control.accept(request) {
 			drainCtx, done := context.WithTimeout(ctx, rc0BootStopTimeout-time.Second)
 			err := control.drainServices(drainCtx)
 			done()
@@ -310,8 +369,21 @@ func receiveRC0Stop(ctx context.Context, listener *net.UnixListener, control *rc
 	}
 }
 
-func receiveRC0StopRequest(conn *net.UnixConn, control *rc0BootStopAuthority) bool {
-	raw, err := conn.SyscallConn()
+func readRC0BootRequest(conn *net.UnixConn) (byte, bool) {
+	if !rootRC0BootPeer(conn) || conn.SetReadDeadline(time.Now().Add(time.Second)) != nil {
+		return 0, false
+	}
+	var request [1]byte
+	_, err := io.ReadFull(conn, request[:])
+	return request[0], err == nil
+}
+
+func rootRC0BootPeer(conn net.Conn) bool {
+	socket, ok := conn.(*net.UnixConn)
+	if !ok {
+		return false
+	}
+	raw, err := socket.SyscallConn()
 	if err != nil {
 		return false
 	}
@@ -320,12 +392,7 @@ func receiveRC0StopRequest(conn *net.UnixConn, control *rc0BootStopAuthority) bo
 		peer, err := unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
 		root = err == nil && peer.Uid == 0 && peer.Pid > 0
 	})
-	if err != nil || !root || conn.SetReadDeadline(time.Now().Add(time.Second)) != nil {
-		return false
-	}
-	var request [1]byte
-	_, err = io.ReadFull(conn, request[:])
-	return err == nil && control.accept(request[0])
+	return err == nil && root
 }
 
 func stopRC0BootService(ctx context.Context, request byte) error {

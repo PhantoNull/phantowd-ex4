@@ -1057,6 +1057,21 @@ and refuses non-Versatile PB machines. See the
   socket. An admitted supervisor that exits without a verified stop leaves
   its protected control directory in `/run`. Init refuses stop and restart,
   and the publisher refuses to withdraw the grant for the rest of that boot.
+  Run `/etc/init.d/S51phantowd-management status` as root to inspect boot
+  progress from the console. It prints one line and exits zero after a
+  successful observation:
+
+  | Output | Observed boot state |
+  | --- | --- |
+  | `state=waiting-for-grant` | No published or staged boot handoff is visible. |
+  | `state=stopped` | The published grant opens successfully and the supervisor control directory is absent. |
+  | `state=ready` | A ready root supervisor replies over its private Unix socket. |
+  | `state=review-required` | Boot staging, unreadable grant data or an unconfirmed control channel needs review. |
+
+  A locked or unsafe lifecycle namespace causes a nonzero exit. Status
+  leaves the handoff and running services intact. Readiness is the
+  supervisor's startup acknowledgement. Use the authenticated dashboard
+  for current service and storage health.
   The physical EX4 launcher that admits and mounts the medium needs separate
   qualification.
 - A trusted root launcher can publish those roles using

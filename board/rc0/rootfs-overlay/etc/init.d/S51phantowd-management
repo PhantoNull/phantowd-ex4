@@ -4,6 +4,6 @@
 set -eu
 
 case "${1:-}" in
-    start|stop) exec /usr/bin/phantowd-api "--rc0-boot-service=$1" ;;
-    *) echo 'Usage: S51phantowd-management {start|stop}' >&2; exit 2 ;;
+    start|stop|status) exec /usr/bin/phantowd-api "--rc0-boot-service=$1" ;;
+    *) echo 'Usage: S51phantowd-management {start|stop|status}' >&2; exit 2 ;;
 esac

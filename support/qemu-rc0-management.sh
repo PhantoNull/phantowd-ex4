@@ -152,6 +152,9 @@ case " $(cat /proc/cmdline) " in
         export PHANTOWD_RC0_TLS_INCOMPLETE=1 ;;
 esac
 mount -t tmpfs -o mode=0755,size=64m tmpfs /run
+case " $(cat /proc/cmdline) " in
+    *' phantowd.init-status-fixture=1 '*) export PHANTOWD_RC0_INIT_STATUS_FIXTURE=1 ;;
+esac
 ifconfig lo 127.0.0.1 up
 case "$phase" in
     iscsi-client|iscsi-loss-client|iscsi-storage-loss-client|iscsi-archive-*-client)
@@ -297,20 +300,22 @@ run_boot() {
     boot_phase=$1
     boot_source=${4:-$images}
     log="$log_prefix.$boot_phase.log"
-    tls_argument=
+    fixture_arguments=
     cut_option=
+    # Older archive fallback images use the original init hook.
     case "$mode:$boot_phase" in
+        all:seed|all:rotated) fixture_arguments=' phantowd.init-status-fixture=1' ;;
         management-interruption:verify)
-            tls_argument=' phantowd.tls-interruption=1'
+            fixture_arguments=' phantowd.tls-interruption=1'
             cut_option=--tls-replacement ;;
         management-staged-interruption:verify)
-            tls_argument=' phantowd.tls-pending=1'
+            fixture_arguments=' phantowd.tls-pending=1'
             cut_option=--tls-staged-replacement ;;
-        management-staged-interruption:rotated) tls_argument=' phantowd.tls-pending=1' ;;
+        management-staged-interruption:rotated) fixture_arguments=' phantowd.tls-pending=1' ;;
         management-partial-interruption:verify)
-            tls_argument=' phantowd.tls-incomplete=1'
+            fixture_arguments=' phantowd.tls-incomplete=1'
             cut_option=--tls-incomplete-replacement ;;
-        management-partial-interruption:rotated) tls_argument=' phantowd.tls-incomplete=1' ;;
+        management-partial-interruption:rotated) fixture_arguments=' phantowd.tls-incomplete=1' ;;
     esac
     # The hosted reader has a different UID. Keep the fixture inputs private.
     (umask 022; : > "$log")
@@ -324,7 +329,7 @@ run_boot() {
         -drive "file=$3,if=none,id=datadisk,format=raw,cache=writethrough" \
         -device scsi-hd,bus=scsi0.0,drive=datadisk,serial=PHANTOWD-RC0-FIXTURE-DATA,wwn=0x500f000000000003,device_id=PHANTOWD-RC0-DATA \
         -object rng-random,id=rng0,filename=/dev/urandom -device virtio-rng-pci,rng=rng0 \
-        -append "console=ttyAMA0 root=/dev/sda rootwait ro panic=-1 init=/rc0-fixture/init phantowd.state=$boot_phase$tls_argument"
+        -append "console=ttyAMA0 root=/dev/sda rootwait ro panic=-1 init=/rc0-fixture/init phantowd.state=$boot_phase$fixture_arguments"
     if [ "$boot_phase" = initial-recovery-stage ]; then
         python3 -B "$support/qemu-rc0-initial-interrupt.py" "$log" "$@"
         return
@@ -541,6 +546,12 @@ tr -d '\r' < "$log_prefix.rotated.log" |
     grep -Fx 'PHANTOWD_RC0_SOC_TEMPERATURE_ABSENT target=versatilepb status=not-applicable' >/dev/null
 tr -d '\r' < "$log_prefix.seed.log" |
     grep -Fx 'PHANTOWD_RC0_INIT_REVIEW supervisor_exit=unsolicited listener=closed stop=refused start=refused withdraw=refused grant=retained' >/dev/null
+for state in waiting-for-grant stopped ready review-required; do
+    tr -d '\r' < "$log_prefix.rotated.log" |
+        grep -Fx "PHANTOWD_RC0_INIT_STATUS state=$state" >/dev/null
+done
+tr -d '\r' < "$log_prefix.rotated.log" |
+    grep -Fx 'PHANTOWD_RC0_INIT_STATUS unprivileged=refused' >/dev/null
 tr -d '\r' < "$log_prefix.seed.log" |
     grep -Fx 'PHANTOWD_RC0_SAMBA_STATE_REFUSAL duplicate=refused interrupted=refused mount_alias=refused' >/dev/null
 tr -d '\r' < "$log_prefix.seed.log" |

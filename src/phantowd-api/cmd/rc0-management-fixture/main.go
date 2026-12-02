@@ -145,7 +145,7 @@ func check() error {
 		return smbServer(ctx, credentials, bytes.TrimSpace(secret), phase)
 	}
 	if phase == "seed" {
-		if err := errors.Join(runInitHook(ctx, "start"), runtimeAbsent()); err != nil {
+		if err := errors.Join(runInitHook(ctx, "start"), runtimeAbsent(), expectInitStatus(ctx, "waiting-for-grant")); err != nil {
 			return err
 		}
 		if err := seed(ctx, credentials, managementPolicy, true); err != nil {
@@ -733,6 +733,36 @@ func runInitHook(ctx context.Context, action string) error {
 	return cmd.Run()
 }
 
+func expectInitStatus(ctx context.Context, want string) error {
+	if os.Getenv("PHANTOWD_RC0_INIT_STATUS_FIXTURE") != "1" {
+		return nil
+	}
+	output, err := exec.CommandContext(ctx, initHook, "status").Output()
+	if err != nil || string(output) != "state="+want+"\n" {
+		return fmt.Errorf("init status expected %s, got %q (%v)", want, output, err)
+	}
+	fmt.Printf("PHANTOWD_RC0_INIT_STATUS state=%s\n", want)
+	return nil
+}
+
+func refuseUnprivilegedInitStatus(ctx context.Context) error {
+	if os.Getenv("PHANTOWD_RC0_INIT_STATUS_FIXTURE") != "1" {
+		return nil
+	}
+	cmd := exec.CommandContext(ctx, api, "--rc0-boot-service=status")
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		Credential: &syscall.Credential{Uid: 65534, Gid: 65534},
+	}
+	output, err := cmd.Output()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || ctx.Err() != nil || len(output) != 0 ||
+		!bytes.Contains(exit.Stderr, []byte("RC0 boot service requires review")) {
+		return errors.New("unprivileged init status returned an unexpected result")
+	}
+	fmt.Println("PHANTOWD_RC0_INIT_STATUS unprivileged=refused")
+	return nil
+}
+
 func serveFromInit(ctx context.Context, credentials []byte) (result error) {
 	if err := os.Mkdir(bootDir, 0700); err != nil {
 		return err
@@ -758,6 +788,9 @@ func serveFromInit(ctx context.Context, credentials []byte) (result error) {
 			result = errors.Join(result, withdrawInitGrant(ctx))
 		}
 	}()
+	if err := expectInitStatus(ctx, "stopped"); err != nil {
+		return err
+	}
 	if err := rejectOccupiedInitListener(ctx); err != nil {
 		return err
 	}
@@ -780,6 +813,9 @@ func serveFromInit(ctx context.Context, credentials []byte) (result error) {
 			result = errors.Join(result, runInitHook(ctx, "stop"))
 		}
 	}()
+	if err := errors.Join(expectInitStatus(ctx, "ready"), refuseUnprivilegedInitStatus(ctx)); err != nil {
+		return err
+	}
 	var exit *exec.ExitError
 	if err := runInitHook(ctx, "start"); !errors.As(err, &exit) || ctx.Err() != nil {
 		return errors.New("init accepted a duplicate supervisor")
@@ -801,7 +837,7 @@ func serveFromInit(ctx context.Context, credentials []byte) (result error) {
 		return fmt.Errorf("init could not confirm management shutdown: %w", err)
 	}
 	stopped = true
-	if err := errors.Join(runtimeAbsent(), runInitHook(ctx, "stop"), checkPersistentServiceLocks(false), checkBootStorage(false)); err != nil {
+	if err := errors.Join(runtimeAbsent(), runInitHook(ctx, "stop"), checkPersistentServiceLocks(false), checkBootStorage(false), expectInitStatus(ctx, "stopped")); err != nil {
 		return err
 	}
 	if conn, err := net.DialTimeout("tcp", address, time.Second); err == nil {
@@ -812,6 +848,9 @@ func serveFromInit(ctx context.Context, credentials []byte) (result error) {
 		return fmt.Errorf("withdraw after confirmed shutdown: %w", err)
 	}
 	withdrawn = true
+	if err := expectInitStatus(ctx, "waiting-for-grant"); err != nil {
+		return err
+	}
 	if _, err := os.Lstat(bootDir); !os.IsNotExist(err) {
 		return errors.New("boot grant remained published after withdrawal")
 	}
@@ -833,6 +872,9 @@ func proveInterruptedInitLifetime(ctx context.Context) error {
 		return err
 	}
 	if err := terminateInitSupervisor(ctx); err != nil {
+		return err
+	}
+	if err := expectInitStatus(ctx, "review-required"); err != nil {
 		return err
 	}
 	if info, err := os.Lstat(control); err != nil || info.Mode() != os.ModeDir|0700 {
@@ -951,6 +993,9 @@ func publishProvisionedState(ctx context.Context, parent, confirmation, expected
 func proveInitPublication(ctx context.Context) error {
 	const staged = "/run/.phantowd-boot.staging"
 	if err := os.Mkdir(staged, 0700); err != nil {
+		return err
+	}
+	if err := expectInitStatus(ctx, "review-required"); err != nil {
 		return err
 	}
 	var exit *exec.ExitError
