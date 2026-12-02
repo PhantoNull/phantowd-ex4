@@ -35,6 +35,8 @@ const (
 	rc0DrainedStopRequest           = 'D'
 )
 
+var errRC0BootStaging = errors.New("RC0 boot staging is unconfirmed")
+
 func manageRC0BootService(ctx context.Context, action string) error {
 	if developmentBrowserEnrollment || os.Getuid() != 0 || os.Geteuid() != 0 {
 		return errRC0Review
@@ -54,7 +56,11 @@ func manageRC0BootService(ctx context.Context, action string) error {
 	case "start":
 		return startRC0BootService(ctx)
 	case "status":
-		_, err := fmt.Println("state=" + rc0BootServiceStatus(ctx))
+		state, reason := rc0BootServiceStatus(ctx)
+		if reason != "" {
+			fmt.Fprintln(os.Stderr, "RC0 boot review: reason="+reason)
+		}
+		_, err := fmt.Println("state=" + state)
 		return err
 	case "state-media":
 		_, err := fmt.Println("state_media=" + rc0BootStateMedia(ctx).Label())
@@ -72,10 +78,13 @@ func manageRC0BootService(ctx context.Context, action string) error {
 	}
 }
 
-func rc0BootServiceStatus(ctx context.Context) string {
+func rc0BootServiceStatus(ctx context.Context) (state, reason string) {
 	grants, _, err := openRC0BootGrants()
+	if errors.Is(err, errRC0BootStaging) {
+		return "review-required", "boot-staging-unconfirmed"
+	}
 	if err != nil {
-		return "review-required"
+		return "review-required", "boot-grant-unconfirmed"
 	}
 	for _, grant := range grants {
 		grant.Close()
@@ -84,15 +93,20 @@ func rc0BootServiceStatus(ctx context.Context) string {
 	err = unix.Lstat(rc0BootControlDir, &control)
 	if errors.Is(err, unix.ENOENT) {
 		if grants == nil {
-			return "waiting-for-grant"
+			return "waiting-for-grant", ""
 		}
-		return "stopped"
+		return "stopped", ""
 	}
-	if err != nil || control.Mode != unix.S_IFDIR|0700 || control.Uid != 0 ||
-		grants == nil || !probeRC0BootReadiness(ctx) {
-		return "review-required"
+	if err != nil || control.Mode != unix.S_IFDIR|0700 || control.Uid != 0 {
+		return "review-required", "control-directory-unconfirmed"
 	}
-	return "ready"
+	if grants == nil {
+		return "review-required", "boot-grant-unconfirmed"
+	}
+	if !probeRC0BootReadiness(ctx) {
+		return "review-required", "supervisor-unconfirmed"
+	}
+	return "ready", ""
 }
 
 func rc0BootStateMedia(ctx context.Context) naspolicyrpc.StateMedia {
@@ -151,7 +165,7 @@ func openRC0BootGrants() ([]*os.File, time.Duration, error) {
 	}
 	defer run.Close()
 	if !rc0AbsentRole(run, rc0BootStagingName) {
-		return nil, 0, errRC0Review
+		return nil, 0, errors.Join(errRC0Review, errRC0BootStaging)
 	}
 	grantDir, err := openRC0BootDirectory(run, rc0BootGrantName)
 	if errors.Is(err, unix.ENOENT) {

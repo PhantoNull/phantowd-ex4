@@ -1084,6 +1084,16 @@ and refuses non-Versatile PB machines. See the
   | `state=ready` | A ready root supervisor replies over its private Unix socket. |
   | `state=review-required` | Boot staging, unreadable grant data or an unconfirmed control channel needs review. |
 
+  When review is required, the console writes one of these fixed diagnostics
+  to stderr. Scripts reading just stdout still receive one state line.
+
+  | Review reason | Observation |
+  | --- | --- |
+  | `boot-staging-unconfirmed` | The init hook could not confirm that boot staging was absent. |
+  | `boot-grant-unconfirmed` | The init hook could not open the published grant, or the control directory remained after the grant disappeared. |
+  | `control-directory-unconfirmed` | The control directory could not be verified as a private root-owned directory. |
+  | `supervisor-unconfirmed` | The expected root supervisor did not acknowledge readiness over its private socket. |
+
   A locked or unsafe lifecycle namespace causes a nonzero exit. Status
   leaves the handoff and running services intact. Readiness is the
   supervisor's startup acknowledgement. Use the authenticated dashboard

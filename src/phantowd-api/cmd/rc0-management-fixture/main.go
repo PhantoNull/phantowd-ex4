@@ -145,7 +145,7 @@ func check() error {
 		return smbServer(ctx, credentials, bytes.TrimSpace(secret), phase)
 	}
 	if phase == "seed" {
-		if err := errors.Join(runInitHook(ctx, "start"), runtimeAbsent(), expectInitStatus(ctx, "waiting-for-grant")); err != nil {
+		if err := errors.Join(runInitHook(ctx, "start"), runtimeAbsent(), expectInitStatus(ctx, "waiting-for-grant", "")); err != nil {
 			return err
 		}
 		if err := seed(ctx, credentials, managementPolicy, true); err != nil {
@@ -746,15 +746,28 @@ func runInitHook(ctx context.Context, action string) error {
 	return cmd.Run()
 }
 
-func expectInitStatus(ctx context.Context, want string) error {
+func expectInitStatus(ctx context.Context, want, reason string) error {
 	if os.Getenv("PHANTOWD_RC0_INIT_STATUS_FIXTURE") != "1" {
 		return nil
 	}
-	output, err := exec.CommandContext(ctx, initHook, "status").Output()
+	cmd := exec.CommandContext(ctx, initHook, "status")
+	var diagnostic bytes.Buffer
+	cmd.Stderr = &diagnostic
+	output, err := cmd.Output()
 	if err != nil || string(output) != "state="+want+"\n" {
 		return fmt.Errorf("init status expected %s, got %q (%v)", want, output, err)
 	}
+	expected := ""
+	if reason != "" {
+		expected = "RC0 boot review: reason=" + reason + "\n"
+	}
+	if diagnostic.String() != expected {
+		return fmt.Errorf("init status diagnostic = %q, want %q", diagnostic.String(), expected)
+	}
 	fmt.Printf("PHANTOWD_RC0_INIT_STATUS state=%s\n", want)
+	if reason != "" {
+		fmt.Printf("PHANTOWD_RC0_INIT_REVIEW_REASON reason=%s\n", reason)
+	}
 	return nil
 }
 
@@ -803,7 +816,7 @@ func serveFromInit(ctx context.Context, credentials []byte) (result error) {
 			result = errors.Join(result, withdrawInitGrant(ctx))
 		}
 	}()
-	if err := errors.Join(expectInitStatus(ctx, "stopped"), proveOfflineStateMedia(ctx, slot)); err != nil {
+	if err := errors.Join(expectInitStatus(ctx, "stopped", ""), proveOfflineStateMedia(ctx, slot)); err != nil {
 		return err
 	}
 	if os.Getenv("PHANTOWD_RC0_INIT_STATUS_FIXTURE") == "1" {
@@ -833,7 +846,7 @@ func serveFromInit(ctx context.Context, credentials []byte) (result error) {
 			result = errors.Join(result, runInitHook(ctx, "stop"))
 		}
 	}()
-	if err := errors.Join(expectInitStatus(ctx, "ready"), refuseUnprivilegedInitStatus(ctx)); err != nil {
+	if err := errors.Join(expectInitStatus(ctx, "ready", ""), refuseUnprivilegedInitStatus(ctx)); err != nil {
 		return err
 	}
 	var exit *exec.ExitError
@@ -857,7 +870,7 @@ func serveFromInit(ctx context.Context, credentials []byte) (result error) {
 		return fmt.Errorf("init could not confirm management shutdown: %w", err)
 	}
 	stopped = true
-	if err := errors.Join(runtimeAbsent(), runInitHook(ctx, "stop"), checkPersistentServiceLocks(false), checkBootStorage(false), expectInitStatus(ctx, "stopped")); err != nil {
+	if err := errors.Join(runtimeAbsent(), runInitHook(ctx, "stop"), checkPersistentServiceLocks(false), checkBootStorage(false), expectInitStatus(ctx, "stopped", "")); err != nil {
 		return err
 	}
 	if conn, err := net.DialTimeout("tcp", address, time.Second); err == nil {
@@ -868,7 +881,7 @@ func serveFromInit(ctx context.Context, credentials []byte) (result error) {
 		return fmt.Errorf("withdraw after confirmed shutdown: %w", err)
 	}
 	withdrawn = true
-	if err := expectInitStatus(ctx, "waiting-for-grant"); err != nil {
+	if err := expectInitStatus(ctx, "waiting-for-grant", ""); err != nil {
 		return err
 	}
 	if os.Getenv("PHANTOWD_RC0_INIT_STATUS_FIXTURE") == "1" {
@@ -904,7 +917,7 @@ func proveInterruptedInitLifetime(ctx context.Context) error {
 	if err := terminateInitSupervisor(ctx); err != nil {
 		return err
 	}
-	if err := expectInitStatus(ctx, "review-required"); err != nil {
+	if err := expectInitStatus(ctx, "review-required", "supervisor-unconfirmed"); err != nil {
 		return err
 	}
 	if info, err := os.Lstat(control); err != nil || info.Mode() != os.ModeDir|0700 {
@@ -1025,7 +1038,7 @@ func proveInitPublication(ctx context.Context) error {
 	if err := os.Mkdir(staged, 0700); err != nil {
 		return err
 	}
-	if err := expectInitStatus(ctx, "review-required"); err != nil {
+	if err := expectInitStatus(ctx, "review-required", "boot-staging-unconfirmed"); err != nil {
 		return err
 	}
 	var exit *exec.ExitError
@@ -1037,6 +1050,15 @@ func proveInitPublication(ctx context.Context) error {
 	}
 	if err := os.Remove(staged); err != nil {
 		return err
+	}
+	if os.Getenv("PHANTOWD_RC0_INIT_STATUS_FIXTURE") == "1" {
+		unexpected, err := os.OpenFile(control, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err != nil {
+			return err
+		}
+		if err := errors.Join(unexpected.Close(), expectInitStatus(ctx, "review-required", "control-directory-unconfirmed"), os.Remove(control)); err != nil {
+			return err
+		}
 	}
 	current := root + "/nas-policy/nas-services.json"
 	if err := publishInitGrant(ctx, current, nil); !errors.As(err, &exit) || ctx.Err() != nil {
@@ -1187,6 +1209,9 @@ func rejectSymlinkedInitState(ctx context.Context, slot string) (result error) {
 		return err
 	}
 	defer func() { result = errors.Join(result, os.Remove(slot)) }()
+	if err := expectInitStatus(ctx, "review-required", "boot-grant-unconfirmed"); err != nil {
+		return err
+	}
 	var exit *exec.ExitError
 	if err := runInitHook(ctx, "start"); !errors.As(err, &exit) || ctx.Err() != nil {
 		return errors.Join(errors.New("init accepted a symlinked state role"), runInitHook(ctx, "stop"))

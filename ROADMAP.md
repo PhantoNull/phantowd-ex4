@@ -852,6 +852,9 @@ and recovery do not. **Depends on:** M0 for tests; M7 for physical placement.
   Interrupted staging or an unconfirmed control channel yields
   `state=review-required`. The command exits zero after reporting an
   observation and returns an error if it cannot acquire the lifecycle lock.
+  For `review-required`, stderr distinguishes unconfirmed staging, an
+  unconfirmed grant, an unverified control directory and a supervisor that
+  did not acknowledge readiness. The diagnostic uses fixed labels.
   The ARMv5 fixture checks all four states through the init hook, including
   interrupted staging, an unsolicited supervisor exit and unprivileged refusal.
   The root console can also query `state-media` through the same init hook
