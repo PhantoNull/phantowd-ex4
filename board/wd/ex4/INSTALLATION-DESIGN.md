@@ -107,6 +107,11 @@ without operating headroom is not a proposed budget. Round raw logical streams
 to qualified erase geometry; UBI instead needs its actual logical-eraseblock
 capacity and metadata/reserve accounting. Do not reuse one calculation for both.
 
+The [paired host rehearsal](HOST-REHEARSAL.md#rehearse-a-candidate-and-its-signed-fallback-together)
+can compare the authenticated candidate and fallback byte totals with a
+scratch budget before copying either payload set. A physical capacity budget
+requires the deployed representation, filesystem costs and measured headroom.
+
 For a proposed packed data stream, the
 [offline capture check](NAND-RECOVERY-RESEARCH.md#compare-a-stream-with-the-observed-packed-capacity)
 can use checked stream bytes, a matching partition window, repeat raw reads

@@ -109,6 +109,11 @@ enough host scratch space for both payload sets at once. The rehearsal reads
 the fallback back again after staging the candidate and removes both sets
 before returning.
 
+For a bounded host rehearsal, add `--staging-limit-bytes "$STAGING_LIMIT_BYTES"`
+to the command. The tool checks both signatures and compares the total payload
+length from the manifests to that limit before copying either bundle. Set the
+limit from the scratch budget after reserving filesystem and operating space.
+
 ```bash
 status=0
 "$lab" plan-install "${args[@]}" --current-version "$CURRENT_RELEASE" --verify-staging \

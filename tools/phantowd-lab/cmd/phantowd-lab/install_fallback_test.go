@@ -13,11 +13,94 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-lab/releaseverify"
 )
+
+func TestPlanInstallStagingByteLimit(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidate := makeSignedResearchFixtureWithKey(t, "v0.1.1", key)
+	fallback := makeSignedResearchFixtureWithKey(t, "v0.1.0", key)
+	sizeOf := func(fixture signedResearchFixture) int64 {
+		info, err := os.Stat(filepath.Join(fixture.dir, "payload.bin"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.Size()
+	}
+	candidateBytes, fallbackBytes := sizeOf(candidate), sizeOf(fallback)
+	for _, test := range []struct {
+		name     string
+		fallback bool
+		limit    int64
+		fits     bool
+	}{
+		{"single exceeds", false, candidateBytes - 1, false},
+		{"single exact", false, candidateBytes, true},
+		{"pair exceeds", true, candidateBytes + fallbackBytes - 1, false},
+		{"pair exact", true, candidateBytes + fallbackBytes, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			scratch := t.TempDir()
+			temp := scratch
+			if !test.fits {
+				temp = filepath.Join(scratch, "absent")
+			}
+			for _, name := range []string{"TMPDIR", "TMP", "TEMP"} {
+				t.Setenv(name, temp)
+			}
+			args := append(candidate.args("plan-install", candidate), "--installer-version", "v0.1.0",
+				"--current-version", "v0.1.0", "--verify-staging", "--staging-limit-bytes", strconv.FormatInt(test.limit, 10))
+			retained := int64(0)
+			if test.fallback {
+				args = append(args, "--fallback-bundle", fallback.dir, "--expected-fallback-manifest", fallbackManifestPin(t, fallback))
+				retained = fallbackBytes
+			}
+			want := releaseverify.StagingBudget{CandidatePayloadBytes: candidateBytes, FallbackPayloadBytes: retained,
+				RequiredPayloadBytes: candidateBytes + retained, LimitBytes: test.limit, Fits: test.fits}
+			var output bytes.Buffer
+			code, err := run(args, &output)
+			var plan releaseverify.InstallationPreview
+			if err != nil || json.Unmarshal(output.Bytes(), &plan) != nil || plan.StagingBudget == nil || *plan.StagingBudget != want ||
+				plan.InstallationAuthorized || len(plan.WriteOperations) != 0 || !plan.Verification.SignatureValid {
+				t.Fatalf("unexpected limit report, code=%d err=%v: %s", code, err, &output)
+			}
+			if test.fallback && (plan.Fallback == nil || plan.Fallback.Verification == nil ||
+				!plan.Fallback.Verification.SignatureValid || plan.Fallback.Verification.ArtifactsChecked != test.fits) {
+				t.Fatalf("unexpected fallback coverage: %s", &output)
+			}
+			if test.fits && (code != 3 || !plan.Verification.Valid || plan.StagingVerified == nil || !*plan.StagingVerified) {
+				t.Fatalf("exact limit did not stage verified bytes: %s", &output)
+			}
+			if !test.fits && (code != 2 || plan.Verification.ArtifactsChecked || plan.StagingVerified == nil || *plan.StagingVerified ||
+				len(plan.LogicalPayloads) != 0 || !slices.Contains(plan.Blockers, "staging_byte_limit_exceeded") ||
+				slices.Contains(plan.Verification.Findings, "temporary staging directory could not be created")) {
+				t.Fatalf("byte refusal reached payload or scratch I/O: %s", &output)
+			}
+			entries, err := os.ReadDir(scratch)
+			if err != nil || len(entries) != 0 {
+				t.Fatal("staging left temporary files", entries, err)
+			}
+		})
+	}
+	args := append(candidate.args("plan-install", candidate), "--installer-version", "v0.1.0")
+	for _, flags := range [][]string{
+		{"--staging-limit-bytes", "1"},
+		{"--verify-staging", "--staging-limit-bytes", "0"},
+		{"--verify-staging", "--staging-limit-bytes", "1", "--staging-limit-bytes", "2"},
+	} {
+		var output bytes.Buffer
+		if code, err := run(append(slices.Clone(args), flags...), &output); code != 1 || err == nil || output.Len() != 0 {
+			t.Fatalf("invalid staging flags produced a plan: %v, %d, %v", flags, code, err)
+		}
+	}
+}
 
 func TestPlanInstallFallbackRehearsal(t *testing.T) {
 	_, key, err := ed25519.GenerateKey(rand.Reader)

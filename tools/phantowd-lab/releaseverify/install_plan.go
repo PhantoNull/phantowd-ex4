@@ -18,6 +18,7 @@ type InstallationPreview struct {
 	Status                 string             `json:"status"`
 	Verification           Report             `json:"verification"`
 	StagingVerified        *bool              `json:"staging_verified,omitempty"`
+	StagingBudget          *StagingBudget     `json:"staging_budget,omitempty"`
 	Fallback               *FallbackRehearsal `json:"fallback,omitempty"`
 	InstallationAuthorized bool               `json:"installation_authorized"`
 	WriteOperations        []string           `json:"write_operations"`
@@ -31,6 +32,16 @@ type LogicalPayload struct {
 	Role        string `json:"role"`
 	SizeBytes   int64  `json:"size_bytes"`
 	Destination string `json:"destination"`
+}
+
+// StagingBudget compares authenticated payload lengths with a caller's limit.
+// Filesystem and transaction overhead need a separate allowance.
+type StagingBudget struct {
+	CandidatePayloadBytes int64 `json:"candidate_payload_bytes"`
+	FallbackPayloadBytes  int64 `json:"fallback_payload_bytes"`
+	RequiredPayloadBytes  int64 `json:"required_payload_bytes"`
+	LimitBytes            int64 `json:"limit_bytes"`
+	Fits                  bool  `json:"fits"`
 }
 
 // FallbackInput describes a separately selected signed bundle on the host.
@@ -69,12 +80,28 @@ func PreviewInstallationWithPrerequisites(manifestReader, signatureReader io.Rea
 	if _, err := CompareVersions(prerequisites.InstallerVersion, prerequisites.InstallerVersion); err != nil {
 		return InstallationPreview{}, errors.New("installer version must use strict v-prefixed SemVer syntax")
 	}
-	report, err := inspectWithPrerequisites(manifestReader, signatureReader, publicKey, artifactDirectory,
-		modelID, hardwareRevision, channel, prerequisites, stage)
+	limit := prerequisites.StagingLimitBytes
+	if limit < 0 || limit > 0 && !stage {
+		return InstallationPreview{}, errors.New("staging byte limit must be positive and requires a staging rehearsal")
+	}
+	verified, report, err := inspectMetadataWithPrerequisites(manifestReader, signatureReader, publicKey,
+		modelID, hardwareRevision, channel, prerequisites)
 	if err != nil {
 		return InstallationPreview{}, err
 	}
-	return installationPreview(report, prerequisites.UpgradeFrom, stage, nil), nil
+	var budget *StagingBudget
+	if verified != nil {
+		budget = stagingBudget(limit, verified, nil)
+		switch {
+		case budget != nil && !budget.Fits:
+			report.Findings = append(report.Findings, stagingLimitFinding)
+		case stage:
+			report = verified.verifyTemporaryStage(artifactDirectory)
+		default:
+			report = verified.VerifyArtifacts(artifactDirectory)
+		}
+	}
+	return installationPreview(report, prerequisites.UpgradeFrom, stage, nil, budget), nil
 }
 
 // ValidateFallbackPin checks the exact manifest digest from independent evidence.
@@ -92,6 +119,9 @@ func ValidateFallbackPin(pin string) error {
 func PreviewUpgradeWithFallback(manifestReader, signatureReader io.Reader, publicKey ed25519.PublicKey, artifactDirectory, modelID, hardwareRevision, channel string, prerequisites InspectionPrerequisites, fallback FallbackInput) (InstallationPreview, error) {
 	if err := ValidateFallbackPin(fallback.ExpectedManifestSHA256); err != nil {
 		return InstallationPreview{}, err
+	}
+	if prerequisites.StagingLimitBytes < 0 {
+		return InstallationPreview{}, errors.New("staging byte limit must be positive")
 	}
 	if _, err := CompareVersions(prerequisites.UpgradeFrom, prerequisites.UpgradeFrom); err != nil {
 		return InstallationPreview{}, errors.New("current version must use strict v-prefixed SemVer syntax")
@@ -125,6 +155,7 @@ func PreviewUpgradeWithFallback(manifestReader, signatureReader io.Reader, publi
 		return InstallationPreview{}, err
 	}
 	rehearsal := &FallbackRehearsal{ExpectedManifestSHA256: fallback.ExpectedManifestSHA256}
+	var budget *StagingBudget
 	if candidate != nil {
 		retained, fallbackReport, err := inspectMetadataWithPrerequisites(fallback.Manifest, fallback.Signature, fallbackKey,
 			modelID, hardwareRevision, channel, fallbackPrerequisites)
@@ -138,19 +169,25 @@ func PreviewUpgradeWithFallback(manifestReader, signatureReader io.Reader, publi
 			case retained.ReleaseVersion() != prerequisites.UpgradeFrom:
 				fallbackReport.Findings = append(fallbackReport.Findings, "signed fallback version does not match the supplied current version")
 			default:
-				report, fallbackReport = verifyPairedTemporaryStage(candidate, retained, artifactDirectory, fallback.ArtifactDirectory)
+				budget = stagingBudget(prerequisites.StagingLimitBytes, candidate, retained)
+				if budget != nil && !budget.Fits {
+					report.Findings = append(report.Findings, stagingLimitFinding)
+				} else {
+					report, fallbackReport = verifyPairedTemporaryStage(candidate, retained, artifactDirectory, fallback.ArtifactDirectory)
+				}
 			}
 		}
 		fallbackReport.ExpectedRC0ComparisonSHA256 = fallbackComparisonSHA256
 		rehearsal.Verification = &fallbackReport
 	}
-	return installationPreview(report, prerequisites.UpgradeFrom, true, rehearsal), nil
+	return installationPreview(report, prerequisites.UpgradeFrom, true, rehearsal, budget), nil
 }
 
-func installationPreview(report Report, currentVersion string, stage bool, fallback *FallbackRehearsal) InstallationPreview {
+func installationPreview(report Report, currentVersion string, stage bool, fallback *FallbackRehearsal, budget *StagingBudget) InstallationPreview {
 	plan := InstallationPreview{
 		Format: "phantowd-installation-preview", SchemaVersion: 1, Mode: "verify-only", Status: "refused", Verification: report,
 		Fallback:        fallback,
+		StagingBudget:   budget,
 		WriteOperations: []string{}, LogicalPayloads: []LogicalPayload{},
 		Blockers:     []string{"g8_target_qualification_deferred", "recovery_unqualified", "installation_layout_unapproved"},
 		LayoutReview: []string{"space-and-wear", "boot-and-rescue", "state-data-separation", "per-unit-identity", "power-loss-and-rollback", "payload-format"},
@@ -162,7 +199,9 @@ func installationPreview(report Report, currentVersion string, stage bool, fallb
 	if !report.Valid {
 		plan.Status = "verification-failed"
 		blocker := "bundle_verification_failed"
-		if fallback != nil && fallback.Verification != nil && !fallback.Verification.Valid {
+		if budget != nil && !budget.Fits {
+			blocker = "staging_byte_limit_exceeded"
+		} else if fallback != nil && fallback.Verification != nil && !fallback.Verification.Valid {
 			blocker = "fallback_verification_failed"
 		}
 		plan.Blockers = append([]string{blocker}, plan.Blockers...)

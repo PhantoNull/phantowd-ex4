@@ -8,6 +8,35 @@ import (
 	"path/filepath"
 )
 
+const stagingLimitFinding = "signed payload lengths exceed the temporary staging byte limit"
+
+func stagingBudget(limit int64, candidate, fallback *VerifiedManifest) *StagingBudget {
+	if limit == 0 {
+		return nil
+	}
+	candidateBytes, fallbackBytes := signedPayloadBytes(candidate), signedPayloadBytes(fallback)
+	required := candidateBytes + fallbackBytes
+	return &StagingBudget{
+		CandidatePayloadBytes: candidateBytes,
+		FallbackPayloadBytes:  fallbackBytes,
+		RequiredPayloadBytes:  required,
+		LimitBytes:            limit,
+		Fits:                  required <= limit,
+	}
+}
+
+func signedPayloadBytes(manifest *VerifiedManifest) int64 {
+	if manifest == nil {
+		return 0
+	}
+	// Each admitted manifest already limits its entire roster to 2 GiB.
+	var total int64
+	for _, spec := range manifest.manifest.Artifacts {
+		total += spec.SizeBytes
+	}
+	return total
+}
+
 // verifyTemporaryStage is called after all signed metadata checks. It exposes
 // a report only. The same process owns and removes the temporary copy.
 func (v *VerifiedManifest) verifyTemporaryStage(source string) (report Report) {

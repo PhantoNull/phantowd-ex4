@@ -418,22 +418,19 @@ type InspectionPrerequisites struct {
 	ExpectedComponentVersions *ComponentVersions
 	InstallerVersion          string
 	UpgradeFrom               string
+	StagingLimitBytes         int64 // Optional byte limit for installation previews that rehearse staging.
 }
 
 // InspectWithPrerequisites verifies local payloads only after the requested
 // source and version prerequisites pass.
 func InspectWithPrerequisites(manifestReader, signatureReader io.Reader, publicKey ed25519.PublicKey, artifactDirectory, modelID, hardwareRevision, channel string, prerequisites InspectionPrerequisites) (Report, error) {
-	return inspectWithPrerequisites(manifestReader, signatureReader, publicKey, artifactDirectory, modelID, hardwareRevision, channel, prerequisites, false)
-}
-
-func inspectWithPrerequisites(manifestReader, signatureReader io.Reader, publicKey ed25519.PublicKey, artifactDirectory, modelID, hardwareRevision, channel string, prerequisites InspectionPrerequisites, stage bool) (Report, error) {
+	if prerequisites.StagingLimitBytes != 0 {
+		return Report{}, errors.New("staging byte limit requires a staging rehearsal")
+	}
 	verified, report, err := inspectMetadataWithPrerequisites(manifestReader, signatureReader, publicKey,
 		modelID, hardwareRevision, channel, prerequisites)
 	if err != nil || verified == nil {
 		return report, err
-	}
-	if stage {
-		return verified.verifyTemporaryStage(artifactDirectory), nil
 	}
 	return verified.VerifyArtifacts(artifactDirectory), nil
 }

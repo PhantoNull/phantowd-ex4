@@ -20,6 +20,15 @@ Verification is point-in-time, not retained staging or installation authority.
 CLI exits: 1 for input/structure/I/O error, 2 for failed verification or upgrade
 prerequisite, 3 for verified bytes with installation refused. It never exits 0.
 
+With `--verify-staging`, the optional `--staging-limit-bytes BYTES` sets a
+positive payload limit for the host rehearsal. After signature, version and
+other metadata checks, the tool sums the signed candidate lengths and the
+signed fallback lengths when both bundles are supplied. A result over the
+limit returns exit 2 before creating temporary copies or opening payloads.
+The `staging_budget` report records the two subtotals, their sum and the
+limit. Use a limit that leaves separate space for filesystem overhead and
+other work on the scratch volume.
+
 ## Opt-in strict-upgrade preflight
 
 `InspectUpgrade` requires a valid caller-supplied current version, then checks

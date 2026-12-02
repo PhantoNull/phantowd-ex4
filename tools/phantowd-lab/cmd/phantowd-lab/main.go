@@ -406,17 +406,29 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 	currentVersion := flags.String("current-version", "", "installed vMAJOR.MINOR.PATCH for optional monotonic-upgrade assessment")
 	requireUpgrade := new(bool)
 	rehearseStaging := new(bool)
+	var stagingLimit int64
 	var fallback fallbackFlags
 	if !planMode {
 		requireUpgrade = flags.Bool("require-upgrade", false, "refuse equal/older signed releases before payload I/O; requires --current-version")
 	} else {
 		rehearseStaging = flags.Bool("verify-staging", false, "rehearse verification of a disposable host copy of signed payloads")
+		flags.Func("staging-limit-bytes", "positive limit for the signed payload bytes staged at once", func(value string) error {
+			if stagingLimit != 0 {
+				return errors.New("staging byte limit can only be supplied once")
+			}
+			limit, err := strconv.ParseInt(value, 10, 64)
+			if err != nil || limit <= 0 {
+				return errors.New("staging byte limit must be a positive decimal integer")
+			}
+			stagingLimit = limit
+			return nil
+		})
 		fallback.bind(flags)
 	}
 	installerVersion := flags.String("installer-version", "", "caller-supplied installer version for optional signed-minimum preflight")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *manifestPath == "" || *signaturePath == "" || *publicKeyPath == "" || *artifactDir == "" || *modelID == "" || *revision == "" || *channel == "" {
 		if planMode {
-			return 1, errors.New("usage: phantowd-lab plan-install --manifest FILE --signature FILE --public-key FILE [--expected-key-id SHA256_ID] [--expected-source-commit COMMIT] [--expected-artifact-checksums FILE] [--rc0-comparison-receipt FILE] --artifacts DIR --model ID --revision ID --channel stable|beta|nightly --installer-version VERSION [--current-version VERSION] [--verify-staging] [--fallback-bundle DIR --expected-fallback-manifest SHA256 [--fallback-rc0-comparison-receipt FILE] [--fallback-public-key FILE --expected-fallback-key-id SHA256_ID]]")
+			return 1, errors.New("usage: phantowd-lab plan-install --manifest FILE --signature FILE --public-key FILE [--expected-key-id SHA256_ID] [--expected-source-commit COMMIT] [--expected-artifact-checksums FILE] [--rc0-comparison-receipt FILE] --artifacts DIR --model ID --revision ID --channel stable|beta|nightly --installer-version VERSION [--current-version VERSION] [--verify-staging [--staging-limit-bytes BYTES]] [--fallback-bundle DIR --expected-fallback-manifest SHA256 [--fallback-rc0-comparison-receipt FILE] [--fallback-public-key FILE --expected-fallback-key-id SHA256_ID]]")
 		}
 		return 1, errors.New("usage: phantowd-lab inspect-release --manifest FILE --signature FILE --public-key FILE [--expected-key-id SHA256_ID] [--expected-source-commit COMMIT] [--expected-artifact-checksums FILE] [--rc0-comparison-receipt FILE] --artifacts DIR --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]")
 	}
@@ -426,6 +438,9 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 		}
 	}
 	if planMode {
+		if stagingLimit != 0 && !*rehearseStaging {
+			return 1, errors.New("--staging-limit-bytes requires --verify-staging")
+		}
 		if _, err := releaseverify.CompareVersions(*installerVersion, *installerVersion); err != nil {
 			return 1, errors.New("--installer-version is required with strict v-prefixed SemVer syntax")
 		}
@@ -473,6 +488,7 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 	}
 	if planMode {
 		prerequisites.UpgradeFrom = *currentVersion
+		prerequisites.StagingLimitBytes = stagingLimit
 		plan, err := fallback.preview(manifest, signature, publicKey, fallbackKey, *artifactDir, *modelID, *revision, *channel,
 			prerequisites, fallbackComparison, *rehearseStaging)
 		if err != nil {
