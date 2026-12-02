@@ -391,6 +391,39 @@ awk 'NR == 2 { rotation = $0; next } { print } NR == 3 { print rotation }' \
 write_tls_checksums
 expect_no_receipt --verify-tls-persistence "$tls" "$full_receipt" 123456789 2 one
 grep -F 'TLS persistence evidence lacks ordered' "$temporary/receipt-error" >/dev/null
+restore="$temporary/nas-restore"
+mkdir "$restore"
+cp "$trial/source.txt" "$trial/SHA256SUMS" "$restore/"
+for phase in restore-seed restore-reopen; do
+    case "$phase" in
+        restore-seed) marker='PHANTOWD_RC0_NAS_RESTORE_SAVED https=verified preview=unchanged explicit_put=verified stale=refused revision=2' ;;
+        restore-reopen) marker='PHANTOWD_RC0_NAS_RESTORE_REOPENED https=verified stale_confirmation=refused exact_bytes=verified revision=2' ;;
+    esac
+    printf '%s\r\n' "$marker" "PHANTOWD_RC0_STATE_UNMOUNTED phase=$phase" \
+        '[   12.000000] reboot: Restarting system' > "$temporary/rc0-management.$phase.log"
+    cp "$temporary/rc0-management.$phase.log" "$restore/"
+done
+write_restore_checksums() (
+    cd "$restore"
+    sha256sum rc0-management.restore-seed.log rc0-management.restore-reopen.log source.txt SHA256SUMS > evidence.sha256
+)
+write_restore_checksums
+run_receipt --verify-nas-restore "$restore" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 nas-restore evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+expect_no_receipt --verify-nas-restore "$restore" "$full_receipt" 123456789 2 two
+expect_no_receipt --verify-nas-restore "$restore" "$temporary/other-run" 123456789 2 one
+sed 's/exact_bytes=verified/exact_bytes=changed/' \
+    "$temporary/rc0-management.restore-reopen.log" > "$restore/rc0-management.restore-reopen.log"
+expect_no_receipt --verify-nas-restore "$restore" "$full_receipt" 123456789 2 one
+write_restore_checksums
+expect_no_receipt --verify-nas-restore "$restore" "$full_receipt" 123456789 2 one
+grep -F 'NAS restore evidence lacks ordered' "$temporary/receipt-error" >/dev/null
+cp "$temporary/rc0-management.restore-reopen.log" "$restore/"
+awk 'NR == 1 { saved = $0; next } { print } NR == 2 { print saved }' \
+    "$temporary/rc0-management.restore-seed.log" > "$restore/rc0-management.restore-seed.log"
+write_restore_checksums
+expect_no_receipt --verify-nas-restore "$restore" "$full_receipt" 123456789 2 one
+grep -F 'NAS restore evidence lacks ordered' "$temporary/receipt-error" >/dev/null
 aliased_build="$temporary/aliased-build"
 cp -a "$rc0_b" "$aliased_build"
 unlink "$aliased_build/rc0-armv5/zImage"

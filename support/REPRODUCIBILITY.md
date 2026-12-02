@@ -390,6 +390,23 @@ sh support/rc0-reproducibility-receipt.sh --verify-tls-persistence \
 Use the artifact `phantowd-rc0-tls-persistence-ATTEMPT-LANE` for that run.
 The result covers the local certificate lifecycle in the three QEMU boots.
 
+## Verify NAS configuration restore across a reboot
+
+Each clean RC0 build retains its two NAS restore guest logs with the source
+record and image checksums. The first boot must report an unchanged preview,
+an explicit save over authenticated HTTPS and refusal of a stale write. The
+second boot must report refusal of stale confirmation and exact readback at
+the saved revision. Both boots must unmount the state and reboot in order.
+The comparison job checks both archives before keeping the full receipt.
+
+```sh
+sh support/rc0-reproducibility-receipt.sh --verify-nas-restore \
+  "$NAS_RESTORE_ARCHIVE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$BUILD_LANE"
+```
+
+Use the artifact `phantowd-rc0-nas-restore-ATTEMPT-LANE` for that run.
+The result covers the saved configuration on disposable QEMU state media.
+
 ## Keep the mixed-load measurements
 
 The RC0 workflow keeps one small `phantowd-rc0-mixed-resources-ATTEMPT-LANE`

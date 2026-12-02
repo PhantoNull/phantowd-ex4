@@ -343,23 +343,12 @@ run_restore() {
     mkfs.ext2 -F -q -U 11111111-2222-3333-4444-555555555555 "$restore_volume"
     for phase in restore-seed restore-reopen; do
         run_boot "$phase" "$restore_disk" "$restore_volume"
-        case "$phase" in
-            restore-seed) marker='PHANTOWD_RC0_NAS_RESTORE_SAVED https=verified preview=unchanged explicit_put=verified stale=refused revision=2' ;;
-            restore-reopen) marker='PHANTOWD_RC0_NAS_RESTORE_REOPENED https=verified stale_confirmation=refused exact_bytes=verified revision=2' ;;
-        esac
-        if ! awk -v marker="$marker" -v unmount="PHANTOWD_RC0_STATE_UNMOUNTED phase=$phase" '
-            { sub(/\r$/, "") }
-            $0 == marker { receipts++ }
-            $0 == unmount { stopped++ }
-            /reboot: Restarting system/ { rebooted++ }
-            /PHANTOWD_RC0_SUPERVISOR_FAILED|Kernel panic/ { failed++ }
-            END { exit !(receipts == 1 && stopped == 1 && rebooted == 1 && !failed) }
-        ' "$log"; then
-            tail -n 30 "$log" >&2
-            exit 1
-        fi
-        printf '%s\n' "$marker"
     done
+    seed_log="$log_prefix.restore-seed.log"
+    if ! sh "$support/qemu-rc0-check-nas-restore.sh" "$seed_log" "$log"; then
+        tail -n 30 "$seed_log" "$log" >&2
+        exit 1
+    fi
 }
 
 run_smb_upgrade() {
