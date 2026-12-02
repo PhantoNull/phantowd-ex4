@@ -206,6 +206,27 @@ re-export also included the pinned schema, and the offline metadata check
 verified 30 target packages, 39 host packages, 71 sources and 125 license
 files against the retained image lane.
 
+Run `46932714177`, attempt 1, compared checkout
+`e69be8a9ebe2e88b78cf03325a9a7662162b1861` and tree
+`3c8737da480ca2f8178e80745377213c02855a10`. The two independent clean
+builds matched on all 12 allowlisted paths. The local replay verified both
+archived API binaries against their SBOMs and checked the same seven guest
+records in each lane. The source verifier matched 1,396 API entries and
+two code-hash entries to that checkout and checked 376 legal inventory files.
+The locally regenerated full comparison receipt had SHA-256
+`846ff3c1164847406e0e4c0862cc543887b4d83d0ce8c010109dbe99a7d3d091`.
+The combined release receipt had SHA-256
+`bfa13cd14f2cd785fd993b41644c007b7120d9e6a7666c1d39b3ef9b2bf8a0bb`.
+Both and the release checksum list matched GitHub byte for byte.
+[Independent RC0 build and source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46932714177)
+
+A disposable Ed25519 key authenticated all 12 research payloads named by
+that combined receipt, including the source archive and SPDX schema.
+The host preview copied, verified and removed the 1,069,236,282-byte set
+using that exact staging limit. It refused installation and left every
+destination unassigned. A physical model request and a same-version
+upgrade request both stopped before payload reads.
+
 ## Replay the Buildroot download cache without network access
 
 Start with the exact source checkout, a [verified source bundle](#check-the-retained-source-bundle-with-the-build-receipt)

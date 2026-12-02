@@ -446,6 +446,10 @@ button to an unqualified backend simply because the screen exists.
   now use the reviewed revision, and the host workflow check detects a
   mismatched reference.
   [RC0 run 46932364714](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46932364714)
+  A clean run at `e69be8a` passed both builds and all seven guest-evidence
+  checks per lane. The local comparison, combined source receipt and
+  release checksum list matched the hosted bytes.
+  [RC0 run 46932714177](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46932714177)
 - **M0.2 — Resolve shutdown fixture ownership.** Reproduce the intermittent
   state-volume unmount refusal; capture only bounded, redacted process/FD/mount
   ownership evidence. Test the concrete owner/lifecycle defect before changing

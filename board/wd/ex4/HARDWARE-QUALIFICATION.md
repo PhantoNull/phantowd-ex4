@@ -149,6 +149,12 @@ for that checkout.
 The source export and local rehearsals below retain their own revisions.
 Use the recorded commit and artifact hashes when reusing any result.
 
+Both independent ARMv5 builds at `e69be8a` passed a newer comparison.
+The local replay matched the hosted image and source receipts, checked
+the SBOM and legal inventory in each lane, and rehearsed signed staging
+of all 12 research payloads. The signed target was `qemu-armv5-only`.
+[Build and source checkpoint](../../../support/REPRODUCIBILITY.md#check-the-retained-source-bundle-with-the-build-receipt)
+
 | Milestone | Evidence available | Evidence needed for the first release |
 | --- | --- | --- |
 | M0 Engineering baseline | Host, Stage B3 and independent builds passed at `5eb1374`. The [ARMv5 rerun](https://github.com/PhantoNull/phantowd-ex4/actions/runs/43211735264/attempts/2) passed at that same commit. The [first attempt](https://github.com/PhantoNull/phantowd-ex4/actions/runs/43211735264/attempts/1) stopped at an APT transport error while downloading the SDK packages, before firmware compilation. The earlier NFS reapply issue is [closed](https://github.com/PhantoNull/phantowd-ex4/issues/287) and the [provider-loss regression](https://github.com/PhantoNull/phantowd-ex4/pull/286) and [NFS rebind fix](https://github.com/PhantoNull/phantowd-ex4/pull/289) are merged. | Verify host, QEMU, board configuration and independent-build checks on the final candidate tree. |
