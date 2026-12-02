@@ -389,13 +389,17 @@ func prepareSMBRestoredFiles(share string) error {
 	if err := os.Rename(storageSource+"/"+smbRestored, restored); err != nil {
 		return err
 	}
+	return createRestoredDefaultACLFiles(restored, smbInheritedFile, smbInheritedData)
+}
+
+func createRestoredDefaultACLFiles(restored, filename, content string) error {
 	for _, directory := range []string{"inherit-readable", "inherit-restricted"} {
-		path := restored + "/" + directory + "/" + smbInheritedFile
+		path := restored + "/" + directory + "/" + filename
 		file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0640)
 		if err != nil {
 			return err
 		}
-		_, writeErr := file.WriteString(smbInheritedData)
+		_, writeErr := file.WriteString(content)
 		if err := errors.Join(writeErr, file.Close()); err != nil {
 			return err
 		}

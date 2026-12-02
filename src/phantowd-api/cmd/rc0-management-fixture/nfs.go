@@ -23,14 +23,16 @@ import (
 )
 
 const (
-	rc0NFSServer    = "192.0.2.1"
-	rc0NFSAllowed   = "192.0.2.2"
-	rc0NFSDenied    = "192.0.2.3"
-	rc0NFSControl   = rc0NFSServer + ":30001"
-	rc0NFSExport    = "fixture-export"
-	rc0NFSClientDir = "/run/rc0-nfs-client"
-	rc0NFSGreeting  = "original RC0 export\n"
-	rc0NFSReply     = "RC0 peer write\n"
+	rc0NFSServer     = "192.0.2.1"
+	rc0NFSAllowed    = "192.0.2.2"
+	rc0NFSDenied     = "192.0.2.3"
+	rc0NFSControl    = rc0NFSServer + ":30001"
+	rc0NFSExport     = "fixture-export"
+	rc0NFSClientDir  = "/run/rc0-nfs-client"
+	rc0NFSGreeting   = "original RC0 export\n"
+	rc0NFSReply      = "RC0 peer write\n"
+	nfsInheritedFile = "created-after-restore"
+	nfsInheritedData = "RC0 NFS default ACL inherited after restore\n"
 )
 
 var nfsArchiveWrites = [...]struct{ name, contents string }{
@@ -210,6 +212,9 @@ func prepareFixtureNFSFolder(uid, gid int, restored bool) (string, error) {
 	if restored {
 		if err := os.Chmod(dir, 0700); err != nil {
 			return "", fmt.Errorf("prepare restored NFS export: %w", err)
+		}
+		if err := createRestoredDefaultACLFiles(dir, nfsInheritedFile, nfsInheritedData); err != nil {
+			return "", fmt.Errorf("create files with restored NFS default ACLs: %w", err)
 		}
 	} else if err := os.Mkdir(dir, 0700); err != nil {
 		return "", err
@@ -391,8 +396,21 @@ func mountFixtureNFS(ctx context.Context, storageLoss bool) error {
 }
 
 func verifyRestoredNFSACL() error {
-	readable := rc0NFSClientDir + "/readable"
-	restricted := rc0NFSClientDir + "/restricted"
+	if err := verifyRestoredNFSFileACL("readable", "restricted", "RC0 restored NFS file\n"); err != nil {
+		return err
+	}
+	fmt.Println("PHANTOWD_RC0_NFS_RESTORED_ACL ownership=matched mode=matched read=verified denied=verified")
+	if err := verifyRestoredNFSFileACL("inherit-readable/"+nfsInheritedFile,
+		"inherit-restricted/"+nfsInheritedFile, nfsInheritedData); err != nil {
+		return fmt.Errorf("inherited default ACL: %w", err)
+	}
+	fmt.Println("PHANTOWD_RC0_NFS_RESTORED_DEFAULT_ACL new_file=verified ownership=matched mode=matched read=verified denied=verified write_denied=verified")
+	return nil
+}
+
+func verifyRestoredNFSFileACL(allowed, denied, expected string) error {
+	readable := rc0NFSClientDir + "/" + allowed
+	restricted := rc0NFSClientDir + "/" + denied
 	var allowedInfo, deniedInfo unix.Stat_t
 	if err := errors.Join(unix.Lstat(readable, &allowedInfo), unix.Lstat(restricted, &deniedInfo)); err != nil {
 		return fmt.Errorf("inspect restored NFS entries: %w", err)
@@ -402,13 +420,19 @@ func verifyRestoredNFSACL() error {
 		return errors.New("restored NFS permission controls have different type, mode or ownership")
 	}
 	data, err := os.ReadFile(readable)
-	if err != nil || string(data) != "RC0 restored NFS file\n" {
+	if err != nil || string(data) != expected {
 		return errors.Join(errors.New("restored NFS file was not readable with exact contents"), err)
 	}
 	if _, err := os.ReadFile(restricted); !errors.Is(err, os.ErrPermission) {
 		return fmt.Errorf("restored NFS file did not return a permission denial: %v", err)
 	}
-	fmt.Println("PHANTOWD_RC0_NFS_RESTORED_ACL ownership=matched mode=matched read=verified denied=verified")
+	file, err := os.OpenFile(readable, os.O_WRONLY, 0)
+	if err == nil {
+		return errors.Join(errors.New("restored NFS ACL allowed writable access to the readable file"), file.Close())
+	}
+	if !errors.Is(err, os.ErrPermission) {
+		return fmt.Errorf("restored NFS file did not return a write permission denial: %w", err)
+	}
 	return nil
 }
 

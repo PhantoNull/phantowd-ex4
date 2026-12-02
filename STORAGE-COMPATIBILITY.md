@@ -271,7 +271,11 @@ volume. Both comparison files retain the same numeric owner, group and mode.
 The allowed peer uses the configured all-squash identity. It reads the exact
 bytes from the file granted a named ACL and receives a permission denial for
 the other file. This exercises the restored ACL through the running NFS
-server before the existing write, drain and unmount checks.
+server before the existing write, drain and unmount checks. Two additional
+files created after the restore inherit their permissions from restored
+default ACLs. The same client must read the expected bytes from the allowed
+file, receive a denial on the other file, and be denied writable access
+to the readable file. Both controls have identical numeric owners and modes.
 
 The same Linux migration test backs up a separate 16 MiB synthetic LUN containing ext4,
 restores into a newly allocated regular file and verifies its logical size,

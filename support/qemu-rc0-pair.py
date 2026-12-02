@@ -26,6 +26,8 @@ MARKERS = {
         "read=verified fsync=verified unmount=verified",
         "PHANTOWD_RC0_NFS_RESTORED_ACL ownership=matched mode=matched "
         "read=verified denied=verified",
+        "PHANTOWD_RC0_NFS_RESTORED_DEFAULT_ACL new_file=verified ownership=matched "
+        "mode=matched read=verified denied=verified write_denied=verified",
     ),
 }
 SMB_CLIENT = (
