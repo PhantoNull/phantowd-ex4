@@ -23,6 +23,8 @@ import (
 const (
 	rc0BootGrantName                = "phantowd-boot"
 	rc0BootStagingName              = ".phantowd-boot.staging"
+	rc0BootWithdrawingName          = ".phantowd-boot.withdrawing"
+	rc0BootRetiredName              = ".phantowd-boot.retired"
 	rc0BootControlDir               = "/run/phantowd-boot-control"
 	rc0BootControlSocket            = rc0BootControlDir + "/stop"
 	rc0BootStartTimeout             = 20 * time.Second
@@ -36,6 +38,7 @@ const (
 )
 
 var errRC0BootStaging = errors.New("RC0 boot staging is unconfirmed")
+var errRC0BootWithdrawal = errors.New("RC0 boot withdrawal is unconfirmed")
 
 type rc0BootGrants struct {
 	directory                    *os.File
@@ -110,6 +113,9 @@ func rc0BootServiceStatus(ctx context.Context) (state, reason string) {
 	grants, err := openRC0BootGrants()
 	if errors.Is(err, errRC0BootStaging) {
 		return "review-required", "boot-staging-unconfirmed"
+	}
+	if errors.Is(err, errRC0BootWithdrawal) {
+		return "review-required", "boot-withdrawal-unconfirmed"
 	}
 	if err != nil {
 		return "review-required", "boot-grant-unconfirmed"
@@ -237,6 +243,9 @@ func openRC0BootStateGrant() (_ *rc0BootGrants, result error) {
 	defer run.Close()
 	if !rc0AbsentRole(run, rc0BootStagingName) {
 		return nil, errors.Join(errRC0Review, errRC0BootStaging)
+	}
+	if !rc0AbsentRole(run, rc0BootWithdrawingName) || !rc0AbsentRole(run, rc0BootRetiredName) {
+		return nil, errors.Join(errRC0Review, errRC0BootWithdrawal)
 	}
 	grantDir, err := openRC0BootDirectory(run, rc0BootGrantName)
 	if errors.Is(err, unix.ENOENT) {

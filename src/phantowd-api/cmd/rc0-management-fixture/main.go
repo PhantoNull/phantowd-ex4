@@ -1204,7 +1204,99 @@ func proveInitPublication(ctx context.Context) error {
 	if err := withdrawInitGrant(ctx); err != nil {
 		return err
 	}
+	if os.Getenv("PHANTOWD_RC0_INIT_STATUS_FIXTURE") == "1" {
+		if err := proveBootWithdrawalResume(ctx); err != nil {
+			return err
+		}
+	}
 	return proveProvisionedStatePublication(ctx)
+}
+
+func proveBootWithdrawalResume(ctx context.Context) error {
+	const withdrawal = "/run/.phantowd-boot.withdrawing"
+	const retired = "/run/.phantowd-boot.retired"
+	const account = root + "/accounts/accounts.json"
+	original, err := os.ReadFile(account)
+	if err != nil {
+		return err
+	}
+	if err := publishInitGrant(ctx, proof, nil); err != nil {
+		return err
+	}
+	pinned, err := os.Open(bootDir + "/state")
+	if err != nil {
+		return err
+	}
+	refused := withdrawInitGrant(ctx)
+	if err := pinned.Close(); err != nil {
+		return err
+	}
+	var exit *exec.ExitError
+	if !errors.As(refused, &exit) || ctx.Err() != nil {
+		return errors.New("withdrawal did not preserve the busy boot state clone")
+	}
+	if err := expectInitStatus(ctx, "review-required", "boot-withdrawal-unconfirmed"); err != nil {
+		return err
+	}
+	if err := runInitHook(ctx, "start"); !errors.As(err, &exit) || ctx.Err() != nil {
+		return errors.New("init started during a retained withdrawal")
+	}
+	if err := publishInitGrant(ctx, proof, nil); !errors.As(err, &exit) || ctx.Err() != nil {
+		return errors.New("publisher replaced a retained withdrawal")
+	}
+	if err := withdrawInitGrant(ctx); err != nil {
+		return fmt.Errorf("resume withdrawal after releasing the clone: %w", err)
+	}
+	if err := shapeDetachedBootWithdrawal(ctx, withdrawal); err != nil {
+		return err
+	}
+	if err := errors.Join(expectInitStatus(ctx, "review-required", "boot-withdrawal-unconfirmed"),
+		withdrawInitGrant(ctx)); err != nil {
+		return err
+	}
+	if err := shapeDetachedBootWithdrawal(ctx, withdrawal); err != nil {
+		return err
+	}
+	if err := os.Rename(withdrawal, retired); err != nil {
+		return err
+	}
+	if err := os.Remove(retired + "/policy.json"); err != nil {
+		return err
+	}
+	const unknown = retired + "/unexpected"
+	if err := os.WriteFile(unknown, []byte("fixture withdrawal observation"), 0600); err != nil {
+		return err
+	}
+	if err := withdrawInitGrant(ctx); !errors.As(err, &exit) || ctx.Err() != nil {
+		return errors.New("withdrawal accepted an unexpected retirement role")
+	}
+	for _, path := range []string{retired + "/boot.json", retired + "/storage.json", retired + "/state", unknown} {
+		if _, err := os.Lstat(path); err != nil {
+			return errors.New("withdrawal changed a retained role before inventory approval")
+		}
+	}
+	if err := os.Remove(unknown); err != nil {
+		return err
+	}
+	if err := errors.Join(expectInitStatus(ctx, "review-required", "boot-withdrawal-unconfirmed"),
+		withdrawInitGrant(ctx), expectInitStatus(ctx, "waiting-for-grant", "")); err != nil {
+		return err
+	}
+	if observed, err := os.ReadFile(account); err != nil || !bytes.Equal(observed, original) {
+		return errors.New("resumed withdrawal changed the original admitted state")
+	}
+	fmt.Println("PHANTOWD_RC0_WITHDRAWAL_RESUME busy=reviewed attached=resumed detached=resumed partial_cleanup=resumed unknown=preserved original_state=unchanged")
+	return nil
+}
+
+func shapeDetachedBootWithdrawal(ctx context.Context, withdrawal string) error {
+	if err := publishInitGrant(ctx, proof, nil); err != nil {
+		return err
+	}
+	if err := os.Rename(bootDir, withdrawal); err != nil {
+		return err
+	}
+	return unix.Unmount(withdrawal+"/state", 0)
 }
 
 func proveRefusalToWithdrawMountedStorage(ctx context.Context) error {

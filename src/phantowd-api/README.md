@@ -1093,6 +1093,7 @@ and refuses non-Versatile PB machines. See the
   | Review reason | Observation |
   | --- | --- |
   | `boot-staging-unconfirmed` | The init hook could not confirm that boot staging was absent. |
+  | `boot-withdrawal-unconfirmed` | A boot grant withdrawal or removal of its detached runtime files needs review. |
   | `boot-grant-unconfirmed` | The init hook could not open the published grant, or the control directory remained after the grant disappeared. |
   | `policy-confirmation-unavailable` | The policy bytes could not be matched to the digest in the boot record. |
   | `control-directory-unconfirmed` | The control directory is unverified, or it is absent while the management runtime directory remains. |
@@ -1133,8 +1134,13 @@ and refuses non-Versatile PB machines. See the
   complete state admission when management starts.
   After verified stop, `--rc0-boot-service=withdraw` detaches the identified
   clone and removes the fixed runtime roles. The platform keeps its original
-  mount. An interrupted publication or withdrawal retains staging for review
-  and inhibits the next start. A new boot clears the volatile publication.
+  mount. Publication and withdrawal each retain their own review state and
+  inhibit a new start. After confirming that management and its service mounts
+  are stopped, run `withdraw` again to continue an interrupted withdrawal.
+  It rechecks an attached clone against the boot record before detaching it.
+  After detachment it clears only verified runtime roles. Ambiguous publication
+  staging, competing grants and unexpected retirement entries require review.
+  A new boot clears the volatile publication.
 - The boot record can also carry `storage_sha256` for a separate root-private
   tmpfs document on FD 6. Publication stores these exact bytes as
   `storage.json` in the runtime grant. Its format is

@@ -846,6 +846,10 @@ and recovery do not. **Depends on:** M0 for tests; M7 for physical placement.
   restart management or withdraw the grant after that exit.
   A remaining runtime directory also requires review if the control directory
   is absent. Init preserves the grant and refuses to confirm teardown.
+  Withdrawal keeps separate states before and after detaching the verified
+  mount clone. An explicit retry can resume an interrupted detach or finish
+  clearing fixed volatile roles after detachment. An unexpected role requires
+  review. The original state mount and its contents remain available.
   From a root console, `/etc/init.d/S51phantowd-management status` reports
   `state=waiting-for-grant` before boot admission, `state=stopped` with a
   published handoff and no supervisor, or `state=ready` after the active

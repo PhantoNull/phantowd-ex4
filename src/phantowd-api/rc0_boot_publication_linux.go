@@ -75,7 +75,8 @@ func stageRC0BootGrant(ctx context.Context, root *os.File, plan rc0BootPlan, pol
 		return err
 	}
 	defer run.Close()
-	if !rc0AbsentRole(run, rc0BootGrantName) || !rc0AbsentRole(run, rc0BootStagingName) {
+	if !rc0AbsentRole(run, rc0BootGrantName) || !rc0AbsentRole(run, rc0BootStagingName) ||
+		!rc0AbsentRole(run, rc0BootWithdrawingName) || !rc0AbsentRole(run, rc0BootRetiredName) {
 		return errRC0Review
 	}
 	// A partial staging directory is deliberately retained for review. The
@@ -193,7 +194,29 @@ func withdrawRC0BootGrant() error {
 	if !rc0BootServiceAbsent() || !rc0AbsentRole(run, rc0BootStagingName) {
 		return errRC0Review
 	}
-	grant, err := openRC0BootDirectory(run, rc0BootGrantName)
+	published := !rc0AbsentRole(run, rc0BootGrantName)
+	withdrawing := !rc0AbsentRole(run, rc0BootWithdrawingName)
+	if !rc0AbsentRole(run, rc0BootRetiredName) {
+		if published || withdrawing {
+			return errRC0Review
+		}
+		return removeRetiredRC0BootGrant(run)
+	}
+	name := rc0BootGrantName
+	if withdrawing {
+		if published {
+			return errRC0Review
+		}
+		name = rc0BootWithdrawingName
+	}
+	if err := detachRC0BootGrant(run, name); err != nil {
+		return err
+	}
+	return removeRetiredRC0BootGrant(run)
+}
+
+func detachRC0BootGrant(run *os.File, name string) error {
+	grant, err := openRC0BootDirectory(run, name)
 	if err != nil {
 		return err
 	}
@@ -216,6 +239,21 @@ func withdrawRC0BootGrant() error {
 	if err := requireWithdrawableRC0BootStorage(grant, plan); err != nil {
 		return err
 	}
+	// A retry after unmount may find only the empty tmpfs placeholder.
+	// A normal withdrawal must still identify the published ext clone.
+	if name != rc0BootWithdrawingName || !emptyRC0BootStatePlaceholder(grant) {
+		if err := unmountRC0BootGrant(run, grant, name, plan); err != nil {
+			return err
+		}
+	}
+	if !emptyRC0BootStatePlaceholder(grant) {
+		return errRC0Review
+	}
+	fd := int(run.Fd())
+	return unix.Renameat2(fd, rc0BootWithdrawingName, fd, rc0BootRetiredName, unix.RENAME_NOREPLACE)
+}
+
+func unmountRC0BootGrant(run, grant *os.File, name string, plan rc0BootPlan) error {
 	state, err := openRC0BootState(grant)
 	if err != nil {
 		return err
@@ -232,32 +270,74 @@ func withdrawRC0BootGrant() error {
 	}
 
 	fd := int(run.Fd())
-	if err := unix.Renameat2(fd, rc0BootGrantName, fd, rc0BootStagingName, unix.RENAME_NOREPLACE); err != nil {
-		return err
+	if name == rc0BootGrantName {
+		if err := unix.Renameat2(fd, name, fd, rc0BootWithdrawingName, unix.RENAME_NOREPLACE); err != nil {
+			return err
+		}
 	}
 	// The clone's descriptors would keep the mount busy. The published path
 	// has already been removed and the lifecycle lock still excludes init.
 	if err := errors.Join(root.Close(), state.Close()); err != nil {
 		return err
 	}
-	if err := unix.Unmount("/run/"+rc0BootStagingName+"/state", 0); err != nil {
+	return unix.Unmount("/run/"+rc0BootWithdrawingName+"/state", 0)
+}
+
+func emptyRC0BootStatePlaceholder(grant *os.File) bool {
+	// The confined open rejects any filesystem mounted at this role.
+	state, err := openRC0BootDirectory(grant, "state")
+	if err != nil {
+		return false
+	}
+	defer state.Close()
+	entries, err := state.ReadDir(1)
+	return len(entries) == 0 && errors.Is(err, io.EOF)
+}
+
+func removeRetiredRC0BootGrant(run *os.File) error {
+	grant, err := openRC0BootDirectory(run, rc0BootRetiredName)
+	if err != nil {
 		return err
+	}
+	defer grant.Close()
+	// Detachment is recorded by the rename to retired before cleanup.
+	// Validate the full remaining inventory before deleting any role.
+	entries, err := grant.ReadDir(5)
+	if (err != nil && !errors.Is(err, io.EOF)) || len(entries) > 4 {
+		return errRC0Review
 	}
 	dir := int(grant.Fd())
-	for _, name := range []string{"boot.json", "policy.json"} {
-		if err := unix.Unlinkat(dir, name, 0); err != nil {
+	for _, entry := range entries {
+		switch entry.Name() {
+		case "state":
+			if !emptyRC0BootStatePlaceholder(grant) {
+				return errRC0Review
+			}
+		case "boot.json", "policy.json", rc0StorageRole:
+			file, err := openRC0Role(grant, entry.Name(), unix.O_PATH)
+			if err != nil {
+				return err
+			}
+			var metadata unix.Stat_t
+			statErr := unix.Fstat(int(file.Fd()), &metadata)
+			if errors.Join(statErr, file.Close()) != nil || metadata.Uid != 0 || metadata.Nlink != 1 ||
+				(metadata.Mode != unix.S_IFREG|0400 && metadata.Mode != unix.S_IFREG|0600) {
+				return errRC0Review
+			}
+		default:
+			return errRC0Review
+		}
+	}
+	for _, entry := range entries {
+		flags := 0
+		if entry.Name() == "state" {
+			flags = unix.AT_REMOVEDIR
+		}
+		if err := unix.Unlinkat(dir, entry.Name(), flags); err != nil {
 			return err
 		}
 	}
-	if plan.StorageSHA256 != "" {
-		if err := unix.Unlinkat(dir, rc0StorageRole, 0); err != nil {
-			return err
-		}
-	}
-	if err := unix.Unlinkat(dir, "state", unix.AT_REMOVEDIR); err != nil {
-		return err
-	}
-	return unix.Unlinkat(fd, rc0BootStagingName, unix.AT_REMOVEDIR)
+	return unix.Unlinkat(int(run.Fd()), rc0BootRetiredName, unix.AT_REMOVEDIR)
 }
 
 func fixedRC0BootInventory(grant *os.File, hasStorage bool) bool {
