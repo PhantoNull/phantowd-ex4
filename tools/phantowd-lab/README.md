@@ -77,8 +77,13 @@ Layout reference: [Linux primary-entry declarations](https://github.com/torvalds
 `build-release-manifest` emits **unsigned** schema1 JSON on stdout. It accepts
 only a raw 32-byte public key, not a private key. Repeat `--artifact NAME:ROLE`
 and `--revision ID` for explicit lists (at most16 each); payload filenames must
-be flat, unique and safe. Revisions/names are sorted for reproducible bytes;
-the public-key fingerprint, payload sizes and SHA-256 values are measured.
+be flat and unique when compared without case. The manifest, signature and
+Windows device names are reserved, and payload names cannot end in a period.
+Signed manifests and independently obtained checksum lists apply the same
+rules. Verification still matches the exact spelling of each signed name.
+Revisions and names are sorted for reproducible bytes. The public-key
+fingerprint, payload sizes and SHA-256 values are measured.
+[Windows filename rules](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file#naming-conventions)
 The existing manifest validators and size+1 bounded reader are reused. The
 whole set's 1 GiB/member and 2 GiB/combined limits, plus the 64 KiB encoded
 manifest limit, are checked before hashing. Source/target/version declarations

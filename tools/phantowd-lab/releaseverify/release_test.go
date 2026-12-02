@@ -35,6 +35,63 @@ func TestInspectVerifiedExactTargetBundle(t *testing.T) {
 	}
 }
 
+func TestBundleRejectsNonportablePayloadNamesBeforeFileAccess(t *testing.T) {
+	fixture := makeBundle(t, "wd-my-cloud-ex4", []string{"board-r1"}, []byte("fixture"))
+	var template Manifest
+	if err := decodeManifest(fixture.manifest, &template); err != nil {
+		t.Fatal(err)
+	}
+	spec := BuildSpec{
+		ReleaseVersion: template.ReleaseVersion, Channel: template.Channel, ModelID: template.ModelID,
+		HardwareRevisions: template.HardwareRevisions, MinimumInstaller: template.MinimumInstaller,
+		SourceCommit: template.SourceCommit, BuildrootVersion: template.BuildrootVersion, KernelVersion: template.KernelVersion,
+	}
+	for _, trial := range []struct {
+		name  string
+		files []string
+	}{
+		{"case aliases", []string{"zImage", "ZIMAGE"}},
+		{"reserved manifest", []string{"manifest.json"}},
+		{"reserved signature alias", []string{"Manifest.SIG"}},
+		{"trailing dot", []string{"kernel.img."}},
+		{"reserved Windows name", []string{"NUL"}},
+		{"reserved Windows name with extension", []string{"Lpt9.tar.gz"}},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			manifest := template
+			manifest.Artifacts = make([]Artifact, len(trial.files))
+			payloads := make([]PayloadSpec, len(trial.files))
+			var checksums strings.Builder
+			for i, name := range trial.files {
+				artifact := template.Artifacts[0]
+				artifact.Name = name
+				manifest.Artifacts[i] = artifact
+				payloads[i] = PayloadSpec{Name: name, Role: artifact.Role}
+				checksums.WriteString(artifact.SHA256 + "  " + name + "\n")
+			}
+			data, err := json.Marshal(manifest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			signature := ed25519.Sign(fixture.privateKey, data)
+			missing := filepath.Join(fixture.directory, "missing")
+			report, err := Inspect(bytes.NewReader(data), bytes.NewReader(signature), fixture.publicKey,
+				missing, spec.ModelID, spec.HardwareRevisions[0], spec.Channel)
+			if err != nil || !report.SignatureValid || report.ArtifactsChecked || report.Valid ||
+				!strings.Contains(strings.Join(report.Findings, " "), "invalid or duplicate filename") {
+				t.Errorf("inspection did not refuse the payload names before access: %+v, %v", report, err)
+			}
+			unsigned, err := BuildUnsignedManifest(spec, payloads, missing, fixture.publicKey)
+			if len(unsigned) != 0 || err == nil || !strings.Contains(err.Error(), "invalid or duplicate filename") {
+				t.Errorf("builder did not refuse the payload names before access: %v", err)
+			}
+			if _, err := ReadArtifactChecksums(strings.NewReader(checksums.String())); err == nil {
+				t.Error("checksum roster accepted the payload names")
+			}
+		})
+	}
+}
+
 func TestInspectRejectsInvalidSignatureAndTargetMismatch(t *testing.T) {
 	fixture := makeBundle(t, "wd-my-cloud-ex4", []string{"board-r1"}, []byte("signed bytes"))
 	badSignature := append([]byte(nil), fixture.signature...)

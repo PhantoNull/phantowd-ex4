@@ -33,14 +33,17 @@ func ReadArtifactChecksums(r io.Reader) (*ArtifactChecksums, error) {
 		return nil, errors.New("too many expected artifact checksums")
 	}
 	hashes := make(map[string]string, len(lines))
+	seen := make(map[string]bool, len(lines))
 	for _, line := range lines {
 		checksum, name, found := strings.Cut(line, "  ")
 		if !found || !digestPattern.MatchString(checksum) || !validArtifactName(name) {
 			return nil, errors.New("invalid expected artifact checksum row")
 		}
-		if _, duplicate := hashes[name]; duplicate {
+		folded := strings.ToLower(name)
+		if seen[folded] {
 			return nil, errors.New("duplicate name in expected artifact checksums")
 		}
+		seen[folded] = true
 		hashes[name] = checksum
 	}
 	return &ArtifactChecksums{hashes: hashes, digest: digest(data)}, nil

@@ -28,8 +28,8 @@ const (
 	DefaultAPIBase    = "https://api.github.com"
 	ProjectOwner      = "PhantoNull"
 	ProjectRepository = "phantowd-ex4"
-	ManifestName      = "manifest.json"
-	SignatureName     = "manifest.sig"
+	ManifestName      = releaseverify.ManifestFilename
+	SignatureName     = releaseverify.SignatureFilename
 	maxReleaseJSON    = 1 << 20
 	maxReleaseAssets  = 18
 )
@@ -212,10 +212,6 @@ func Inspect(ctx context.Context, options Options) (Result, error) {
 		return result, nil
 	}
 	for _, specification := range specifications {
-		if specification.Name == ManifestName || specification.Name == SignatureName {
-			result.Verification.Findings = append(result.Verification.Findings, "signed payload name collides with a reserved release metadata asset")
-			return result, nil
-		}
 		asset, ok := assets[specification.Name]
 		if !ok || asset.Size != specification.SizeBytes {
 			result.Verification.Findings = append(result.Verification.Findings, "GitHub asset is missing or its advertised size differs from the signed manifest: "+specification.Name)

@@ -22,6 +22,8 @@ import (
 )
 
 const (
+	ManifestFilename     = "manifest.json"
+	SignatureFilename    = "manifest.sig"
 	manifestFormat       = "phantowd-release-manifest"
 	manifestVersion      = 1
 	maxManifestSize      = 64 * 1024
@@ -576,11 +578,12 @@ func validateManifest(manifest Manifest) error {
 	seen := make(map[string]bool, len(manifest.Artifacts))
 	var totalSize int64
 	for _, artifact := range manifest.Artifacts {
-		if !validArtifactName(artifact.Name) || seen[artifact.Name] {
+		folded := strings.ToLower(artifact.Name)
+		if !validArtifactName(artifact.Name) || seen[folded] {
 			problems = append(problems, "artifacts contains an invalid or duplicate filename")
 			break
 		}
-		seen[artifact.Name] = true
+		seen[folded] = true
 		if !rolePattern.MatchString(artifact.Role) {
 			problems = append(problems, "artifacts contains an invalid role")
 			break
@@ -688,7 +691,21 @@ func digest(data []byte) string {
 }
 
 func validArtifactName(name string) bool {
-	return name != "." && name != ".." && filenamePattern.MatchString(name) && !strings.ContainsAny(name, `/\\:`) && filepath.Base(name) == name
+	if !filenamePattern.MatchString(name) || strings.HasSuffix(name, ".") || filepath.Base(name) != name {
+		return false
+	}
+	folded := strings.ToLower(name)
+	if folded == ManifestFilename || folded == SignatureFilename {
+		return false
+	}
+	// Windows reserves device names even when followed by an extension.
+	stem, _, _ := strings.Cut(folded, ".")
+	switch stem {
+	case "con", "prn", "aux", "nul":
+		return false
+	}
+	return !(len(stem) == 4 && (stem[:3] == "com" || stem[:3] == "lpt") &&
+		stem[3] >= '1' && stem[3] <= '9')
 }
 
 func validHardwareRevision(revision string) bool {

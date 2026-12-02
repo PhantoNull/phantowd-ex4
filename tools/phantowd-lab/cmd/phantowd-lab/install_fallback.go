@@ -63,12 +63,12 @@ func (f fallbackFlags) preview(manifest, signature io.Reader, key, fallbackKey e
 	if f.directory == "" {
 		return releaseverify.PreviewInstallationWithPrerequisites(manifest, signature, key, artifacts, model, revision, channel, prerequisites, stage)
 	}
-	fallbackManifest, _, err := openRegular(filepath.Join(f.directory, "manifest.json"))
+	fallbackManifest, _, err := openRegular(filepath.Join(f.directory, releaseverify.ManifestFilename))
 	if err != nil {
 		return releaseverify.InstallationPreview{}, err
 	}
 	defer fallbackManifest.Close()
-	fallbackSignature, size, err := openRegular(filepath.Join(f.directory, "manifest.sig"))
+	fallbackSignature, size, err := openRegular(filepath.Join(f.directory, releaseverify.SignatureFilename))
 	if err != nil {
 		return releaseverify.InstallationPreview{}, err
 	}
