@@ -192,6 +192,41 @@ write_trial_checksums
 expect_no_receipt --verify-trial-post-reboot "$trial" "$full_receipt" 123456789 2 one
 cp "$temporary/trial-log" "$trial/rc0-update-trial.log"
 write_trial_checksums
+network="$temporary/network-trial"
+mkdir "$network"
+cp "$trial/source.txt" "$trial/SHA256SUMS" "$network/"
+cat > "$temporary/network-trial.log" <<'LOG'
+PHANTOWD_NETWORK_TRIAL_MEDIA_PREPARED phase=prepare synthetic_ext4=true
+--- PASS: TestNetworkTrialAcrossGuestBoots (0.01s)
+PASS
+PHANTOWD_NETWORK_TRIAL_MEDIA_DONE phase=prepare evidence=previous_pending,interrupted_confirmation normal_unmount=true
+reboot: Restarting system
+PHANTOWD_NETWORK_TRIAL_MEDIA_PREPARED phase=recover synthetic_ext4=true
+--- PASS: TestNetworkTrialAcrossGuestBoots (0.01s)
+PASS
+PHANTOWD_NETWORK_TRIAL_MEDIA_DONE phase=recover evidence=previous_selected,replay_withheld normal_unmount=true
+reboot: Restarting system
+PHANTOWD_REVISIONSTORE_MEDIA_COMPLETE base_unchanged=true authority=false scope=qemu-only
+LOG
+write_network_checksums() (
+    cd "$network"
+    sha256sum rc0-network-trial.log source.txt SHA256SUMS > evidence.sha256
+)
+sed 's/$/\r/' "$temporary/network-trial.log" > "$network/rc0-network-trial.log"
+write_network_checksums
+run_receipt --verify-network-trial "$network" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 network-trial evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+expect_no_receipt --verify-network-trial "$network" "$full_receipt" 123456789 2 two
+expect_no_receipt --verify-network-trial "$network" "$temporary/other-run" 123456789 2 one
+cp "$temporary/network-trial.log" "$network/rc0-network-trial.log"
+expect_no_receipt --verify-network-trial "$network" "$full_receipt" 123456789 2 one
+for edit in '5d' '10d' '11d' '7s/PASS/SKIP/' '9s/replay_withheld/replay_applied/' '11s/base_unchanged=true/base_unchanged=false/'; do
+    sed "$edit" "$temporary/network-trial.log" > "$network/rc0-network-trial.log"
+    write_network_checksums
+    expect_no_receipt --verify-network-trial "$network" "$full_receipt" 123456789 2 one
+    grep -F 'network-trial evidence lacks ordered preparation, recovery, unmount and reboot markers' \
+        "$temporary/receipt-error" >/dev/null
+done
 mixed="$temporary/mixed"
 mkdir "$mixed"
 cp "$trial/source.txt" "$trial/SHA256SUMS" "$mixed/"

@@ -306,6 +306,25 @@ Use `--verify-trial` for older two-boot artifacts.
 The retained checksums identify the test inputs after the image archive
 expires. Rechecking the actual image bytes requires the image archive.
 
+## Check the RC0 network trial across two boots
+
+Each clean lane retains `phantowd-rc0-network-trial-ATTEMPT-LANE` for 30 days.
+It includes the serial log, lane source record, compared image checksum list
+and evidence inventory. From the exact workflow checkout, verify the record
+against the full comparison receipt for that attempt.
+
+```sh
+sh support/rc0-reproducibility-receipt.sh --verify-network-trial \
+  "$NETWORK_TRIAL_EVIDENCE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$BUILD_LANE"
+```
+
+The checker verifies both guest test results, both controlled reboots, the
+retained interrupted confirmation, selection of the previous policy and the
+refusal to replay the change. It also checks the final runner record that
+the base images stayed unchanged. This test exercises the RC0 journal on
+synthetic ext4 in ARMv5 QEMU. Physical port and network change behavior still
+requires the dedicated EX4 campaign.
+
 ## Keep the mixed-load measurements
 
 The RC0 workflow keeps one small `phantowd-rc0-mixed-resources-ATTEMPT-LANE`

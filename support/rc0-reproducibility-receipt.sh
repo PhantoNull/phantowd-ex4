@@ -15,7 +15,7 @@ case "${1:-}" in
         run_attempt=$3
         lane=$4
         ;;
-    --verify-candidate|--verify-trial|--verify-trial-post-reboot|--verify-mixed|--verify-cooling-hold)
+    --verify-candidate|--verify-trial|--verify-trial-post-reboot|--verify-mixed|--verify-cooling-hold|--verify-network-trial)
         if [ "$#" -ne 6 ]; then
             echo "usage: $0 $1 EVIDENCE-DIRECTORY RECEIPT RUN-ID RUN-ATTEMPT {one|two}" >&2
             exit 2
@@ -201,26 +201,41 @@ if [ "$mode" = verify-mixed ]; then
     exit 0
 fi
 
-if [ "$mode" = verify-cooling-hold ]; then
-    for name in rc0-management.cooling-hold.log SHA256SUMS evidence.sha256; do
+if [ "$mode" = verify-cooling-hold ] || [ "$mode" = verify-network-trial ]; then
+    evidence_mode=${mode#verify-}
+    case "$evidence_mode" in
+        cooling-hold) log=rc0-management.cooling-hold.log ;;
+        network-trial) log=rc0-network-trial.log ;;
+    esac
+    for name in "$log" SHA256SUMS evidence.sha256; do
         if [ ! -f "$left/$name" ] || [ -L "$left/$name" ]; then
-            echo "cooling-hold evidence requires a regular $name" >&2
+            echo "$evidence_mode evidence requires a regular $name" >&2
             exit 1
         fi
     done
-    if ! (cd "$left" && sha256sum rc0-management.cooling-hold.log source.txt SHA256SUMS) | cmp -s -- "$left/evidence.sha256" -; then
-        echo 'cooling-hold evidence checksums differ' >&2
+    if ! (cd "$left" && sha256sum "$log" source.txt SHA256SUMS) | cmp -s -- "$left/evidence.sha256" -; then
+        echo "$evidence_mode evidence checksums differ" >&2
         exit 1
     fi
     if ! matches_full_receipt_from_checksums "$left/SHA256SUMS"; then
-        echo 'cooling-hold evidence does not match the full comparison receipt' >&2
+        echo "$evidence_mode evidence does not match the full comparison receipt" >&2
         exit 1
     fi
-    if ! sh "$script_dir/qemu-rc0-check-cooling-hold.sh" "$left/rc0-management.cooling-hold.log" >&2; then
-        echo 'cooling-hold evidence lacks ordered trial, hold, listener, unmount and reboot markers' >&2
-        exit 1
-    fi
-    printf 'Verified RC0 cooling-hold evidence for run %s attempt %s lane %s\n' "$run_id" "$run_attempt" "$lane"
+    case "$evidence_mode" in
+        cooling-hold)
+            if ! sh "$script_dir/qemu-rc0-check-cooling-hold.sh" "$left/$log" >&2; then
+                echo 'cooling-hold evidence lacks ordered trial, hold, listener, unmount and reboot markers' >&2
+                exit 1
+            fi
+            ;;
+        network-trial)
+            if ! awk -v profile=network-pair -f "$script_dir/tests/verify-revisionstore-media-log.awk" "$left/$log"; then
+                echo 'network-trial evidence lacks ordered preparation, recovery, unmount and reboot markers' >&2
+                exit 1
+            fi
+            ;;
+    esac
+    printf 'Verified RC0 %s evidence for run %s attempt %s lane %s\n' "$evidence_mode" "$run_id" "$run_attempt" "$lane"
     exit 0
 fi
 

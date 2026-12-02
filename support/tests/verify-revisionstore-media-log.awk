@@ -55,6 +55,13 @@ function policy() {
     }
     expected[++required] = "TestNASBootstrapAdapterNeverImportsLegacyState"
 }
+function network(phase, evidence) {
+    evidence = phase == "prepare" ? "previous_pending,interrupted_confirmation" : "previous_selected,replay_withheld"
+    stage = "PHANTOWD_NETWORK_TRIAL_MEDIA_PREPARED phase=" phase " synthetic_ext4=true"
+    done = "PHANTOWD_NETWORK_TRIAL_MEDIA_DONE phase=" phase " evidence=" evidence " normal_unmount=true"
+    required = 1
+    expected[1] = "TestNetworkTrialAcrossGuestBoots"
+}
 BEGIN {
     if (profile == "trial-boot-seed") {
         stage = "PHANTOWD_UPDATE_TRIAL_BOOT_SEED_PREPARED synthetic_ext4=true"
@@ -68,12 +75,13 @@ BEGIN {
         stage = "PHANTOWD_UPDATE_TRIAL_BOOT_AUDIT_PREPARED synthetic_ext4=true readonly=true"
         done = "PHANTOWD_UPDATE_TRIAL_BOOT_AUDIT fallback=retained current_boot=different review=required normal_unmount=true"
         expected[++required] = "TestRetainedFallbackAfterAnotherBootRequiresReview"
+    } else if (profile == "network-pair") {
+        network("prepare")
+        expected_reboots = 2
+        completion = "PHANTOWD_REVISIONSTORE_MEDIA_COMPLETE base_unchanged=true authority=false scope=qemu-only"
     } else if (profile == "network-prepare" || profile == "network-recover") {
-        phase = substr(profile, 9)
-        evidence = phase == "prepare" ? "previous_pending,interrupted_confirmation" : "previous_selected,replay_withheld"
-        stage = "PHANTOWD_NETWORK_TRIAL_MEDIA_PREPARED phase=" phase " synthetic_ext4=true"
-        done = "PHANTOWD_NETWORK_TRIAL_MEDIA_DONE phase=" phase " evidence=" evidence " normal_unmount=true"
-        expected[++required] = "TestNetworkTrialAcrossGuestBoots"
+        network(substr(profile, 9))
+        expected_reboots = 1
     } else if (profile == "trial") {
         stage = "PHANTOWD_UPDATE_TRIAL_EXT4_PREPARED synthetic_ext4=true snapshot=true"
         done = "PHANTOWD_UPDATE_TRIAL_EXT4 status=verified short_write=verified enospc=verified intent=verified diagnostic=verified normal_unmount=true"
@@ -95,6 +103,7 @@ BEGIN {
     }
 }
 { sub(/\r$/, "") }
+NF { last = $0 }
 /^[ \t]*--- PASS: / {
     name = $0
     sub(/^[ \t]*--- PASS: /, "", name)
@@ -109,12 +118,27 @@ BEGIN {
 /PHANTOWD_/ {
     if (state == 0 && $0 == stage) { state = 1; next }
     if (state == 2 && $0 == done) { state = 3; next }
+    if (profile == "network-pair" && state == 3 && rebooted == 2 && $0 == completion && !completed) {
+        completed = 1
+        next
+    }
     refused = 1
 }
 /--- (FAIL|SKIP):|^FAIL$|testing: warning: no tests to run|Kernel panic|INTERNAL ERROR|AddressSanitizer|runtime error:|WARNING: DATA RACE/ { refused = 1 }
-/reboot: Restarting system/ { rebooted++ }
+/reboot: Restarting system/ {
+    rebooted++
+    if (profile == "network-pair") {
+        if (state != 3) { refused = 1 }
+        if (rebooted == 1) {
+            network("recover")
+            state = passed = 0
+        }
+    }
+}
 END {
     if (state != 3 || passed != required || refused ||
         (profile == "trial-boot-seed" && rebooted != 0) ||
-        ((profile == "trial-boot-reopen" || profile == "trial-boot-audit" || profile ~ /^network-/) && rebooted != 1)) exit 1
+        ((profile == "trial-boot-reopen" || profile == "trial-boot-audit") && rebooted != 1) ||
+        (expected_reboots && rebooted != expected_reboots) ||
+        (profile == "network-pair" && (!completed || last != completion))) exit 1
 }
