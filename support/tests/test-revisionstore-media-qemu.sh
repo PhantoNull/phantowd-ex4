@@ -13,9 +13,11 @@ if [ "$#" -eq 5 ] && { [ "$profile" != trial ] || [ -z "$fallback" ]; }; then
     echo 'A separate fallback archive requires the trial profile' >&2
     exit 1
 fi
+compile_timeout=30
 case "$profile" in
     policy) package=revisionstore; marker=phantowd_revisionstore_media_fixture; image_size=128M ;;
     trial) package=updatetrial; marker=phantowd_update_trial_media; image_size=176M ;;
+    network) package=networkpolicy; marker=phantowd_network_trial_media; image_size=160M; compile_timeout=60 ;;
     *) exit 1 ;;
 esac
 review_mode=
@@ -80,7 +82,7 @@ go="$output/host/bin/go"
 export GOPROXY=off GOTOOLCHAIN=local GOFLAGS='-mod=vendor -buildvcs=false'
 export GOCACHE="$scratch/go-cache" GOPATH="$scratch/go-path"
 (cd "$source/src/phantowd-api" && CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=5 \
-    timeout --signal=TERM --kill-after=1 30 "$go" test -tags=qemu -c -trimpath -o "$scratch/tests" "./internal/$package")
+    timeout --signal=TERM --kill-after=1 "$compile_timeout" "$go" test -tags=qemu -c -trimpath -o "$scratch/tests" "./internal/$package")
 debugfs="$output/host/sbin/debugfs"
 insert_fixture_file() {
     local input=$1 name=$2 root=$3 metadata
@@ -136,11 +138,24 @@ run_guest() {
 }
 verify_log="$source/support/tests/verify-revisionstore-media-log.awk"
 status=0
-(run_guest "file=$scratch/media.ext4,format=raw,if=scsi,snapshot=on" "" "$base" "$candidate_root" timeout --signal=TERM --kill-after=2 60) \
-    >"$scratch/guest.log" 2>&1 || status=$?
-cat "$scratch/guest.log"
-[ "$status" -eq 0 ] || exit 1
-awk -v profile="$profile" -f "$verify_log" "$scratch/guest.log"
+if [ "$profile" = network ]; then
+    for phase in prepare recover; do
+        status=0
+        (run_guest "file=$scratch/media.ext4,format=raw,if=scsi,cache=writethrough" \
+            "phantowd_network_trial_phase=$phase" "$base" "$candidate_root" timeout --signal=TERM --kill-after=2 60) \
+            >"$scratch/$phase.log" 2>&1 || status=$?
+        cat "$scratch/$phase.log"
+        [ "$status" -eq 0 ] || exit 1
+        awk -v profile="network-$phase" -f "$verify_log" "$scratch/$phase.log"
+    done
+    verify_base "$base"
+else
+    (run_guest "file=$scratch/media.ext4,format=raw,if=scsi,snapshot=on" "" "$base" "$candidate_root" timeout --signal=TERM --kill-after=2 60) \
+        >"$scratch/guest.log" 2>&1 || status=$?
+    cat "$scratch/guest.log"
+    [ "$status" -eq 0 ] || exit 1
+    awk -v profile="$profile" -f "$verify_log" "$scratch/guest.log"
+fi
 
 if [ "$profile" = trial ]; then
     retained="$scratch/retained.ext4"

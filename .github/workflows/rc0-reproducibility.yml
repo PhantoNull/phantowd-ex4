@@ -271,6 +271,7 @@ jobs:
             ${{ runner.temp }}/phantowd-rc0/source.txt
             ${{ runner.temp }}/phantowd-rc0/rc0-compiled-images.sha256
             ${{ runner.temp }}/phantowd-rc0/rc0-update-trial.log
+            ${{ runner.temp }}/phantowd-rc0/rc0-network-trial.log
             ${{ runner.temp }}/phantowd-rc0/rc0-profile-serial.log
             ${{ runner.temp }}/phantowd-rc0/rc0-samba-child.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.cooling-hold.log

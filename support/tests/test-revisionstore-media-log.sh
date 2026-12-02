@@ -163,3 +163,22 @@ for phase in seed reopen audit; do
     done
 done
 printf '%s\n' 'PHANTOWD_UPDATE_TRIAL_REBOOT_LOG_CONTROLS_DONE seed_requires_no_reboot=true reopen_requires_reboot=true audit_requires_reboot=true'
+
+for phase in prepare recover; do
+    case "$phase" in
+        prepare) evidence=previous_pending,interrupted_confirmation ;;
+        recover) evidence=previous_selected,replay_withheld ;;
+    esac
+    stage="PHANTOWD_NETWORK_TRIAL_MEDIA_PREPARED phase=$phase synthetic_ext4=true"
+    done="PHANTOWD_NETWORK_TRIAL_MEDIA_DONE phase=$phase evidence=$evidence normal_unmount=true"
+    proof="$stage"$'\n--- PASS: TestNetworkTrialAcrossGuestBoots (0.01s)\nPASS\n'"$done"$'\n'"$reboot_line"
+    verify_network() { awk -v profile="network-$phase" -f "$source/support/tests/verify-revisionstore-media-log.awk"; }
+    printf '%s\n' "$proof" | verify_network
+    for value in "${proof/"$reboot_line"/}" "${proof/--- PASS:/--- SKIP:}" "${proof/evidence=$evidence/evidence=unavailable}"; do
+        if printf '%s\n' "$value" | verify_network; then
+            echo 'Media verifier accepted incomplete network trial evidence' >&2
+            exit 1
+        fi
+    done
+done
+printf '%s\n' 'PHANTOWD_NETWORK_TRIAL_LOG_CONTROLS_DONE prepare_and_recover=verified scope=host-parser-only'

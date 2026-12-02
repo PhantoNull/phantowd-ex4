@@ -17,6 +17,22 @@ esac
 mount -t ext4 -o "$mount_options,nosuid,nodev,noexec" /dev/sdb /run/phantowd-revisionstore-media
 export TMPDIR=/run/phantowd-revisionstore-media
 case "$command_line" in
+    *' phantowd_network_trial_media=1 '*)
+        case "$command_line" in
+            *' phantowd_network_trial_phase=prepare '*) phase=prepare; evidence=previous_pending,interrupted_confirmation ;;
+            *' phantowd_network_trial_phase=recover '*) phase=recover; evidence=previous_selected,replay_withheld ;;
+            *) echo PHANTOWD_NETWORK_TRIAL_MEDIA_FAILED; exec reboot -f ;;
+        esac
+        echo "PHANTOWD_NETWORK_TRIAL_MEDIA_PREPARED phase=$phase synthetic_ext4=true"
+        export PHANTOWD_NETWORK_TRIAL_GUEST="$phase"
+        if /usr/sbin/phantowd-revisionstore-media-tests -test.run '^TestNetworkTrialAcrossGuestBoots$' -test.timeout 45s -test.count 1 -test.v &&
+            umount "$TMPDIR"; then
+            echo "PHANTOWD_NETWORK_TRIAL_MEDIA_DONE phase=$phase evidence=$evidence normal_unmount=true"
+        else
+            echo PHANTOWD_NETWORK_TRIAL_MEDIA_FAILED
+        fi
+        exec reboot -f
+        ;;
     *' phantowd_update_trial_media=1 '*)
         case "$command_line" in
             *' phantowd_update_trial_reboot=seed '*)

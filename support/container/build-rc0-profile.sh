@@ -196,5 +196,13 @@ if [ -n "$reports" ]; then
             exit 1
         fi
         tail -n 1 "$trial_log"
+        network_log="$reports/rc0-network-trial.log"
+        if ! TMPDIR="$trial_tmpfs" bash "$external/support/tests/test-revisionstore-media-qemu.sh" \
+            "$comparison" "$output" "$external" network > "$network_log" 2>&1; then
+            echo 'RC0 network-trial QEMU fixture failed' >&2
+            tail -n 80 "$network_log" >&2
+            exit 1
+        fi
+        grep -F 'PHANTOWD_NETWORK_TRIAL_MEDIA_DONE ' "$network_log"
     fi
 fi

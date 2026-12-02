@@ -152,6 +152,13 @@ pristine journal before adding the leased alias. The panel can inspect the
 outcome after a transport interruption. The kernel lease supplies the
 automatic fallback, and confirmed selection remains durable.
 
+The RC0 media fixture boots twice with one disposable ext4 journal disk.
+The first boot leaves one unconfirmed policy and interrupts a separate
+confirmation writer just after rename. The next boot selects the previous
+policy for the unconfirmed trial and requires review of the interrupted one,
+even though its replacement record is present. Both phases check the
+retained publication intent. The fixture uses no network device.
+
 From the checkout, compile the Linux network-policy test binary and ordinary
 management binary with the pinned Go SDK. Pass their paths in that order to
 `support/tests/test-network-trial-link.sh`. Optionally pass a third argument,
