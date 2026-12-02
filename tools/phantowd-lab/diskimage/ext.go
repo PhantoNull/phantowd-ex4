@@ -16,8 +16,10 @@ const (
 	extSuperblockOffset         = 1024
 	extMagic                    = 0xef53
 	extMaxBlockSizeLog          = 6
+	extMaxClusterSizeLog        = 20 // Linux ext4 permits up to 1 GiB clusters.
 	extIncompatRecover          = 0x0004
 	extIncompat64Bit            = 0x0080
+	extROCompatBigalloc         = 0x0200
 	extROCompatMetadataChecksum = 0x0400
 	extROCompatOrphanPresent    = 0x10000
 	extStateClean               = 0x0001
@@ -141,9 +143,6 @@ func InspectExtSuperblock(image io.ReaderAt, imageSize int64, firstLBA, lastLBA 
 	}
 	blockSize := uint64(1) << (10 + blockSizeLog)
 	firstDataBlock := binary.LittleEndian.Uint32(superblock[0x14:0x18])
-	if blockSize == 1024 && firstDataBlock == 0 {
-		return damagedExt(report, "1 KiB ext filesystem has an invalid first data block"), nil
-	}
 	blocksPerGroup := binary.LittleEndian.Uint32(superblock[0x20:0x24])
 	inodesPerGroup := binary.LittleEndian.Uint32(superblock[0x28:0x2c])
 	if blocksPerGroup == 0 || inodesPerGroup == 0 {
@@ -169,6 +168,24 @@ func InspectExtSuperblock(image io.ReaderAt, imageSize int64, firstLBA, lastLBA 
 	} else {
 		report.SuperblockChecksumStatus = "not-advertised-or-unknown"
 	}
+
+	clusterRatio := uint64(1)
+	if report.FeatureROCompat&extROCompatBigalloc != 0 {
+		clusterSizeLog := binary.LittleEndian.Uint32(superblock[0x1c:0x20])
+		if clusterSizeLog < blockSizeLog || clusterSizeLog > extMaxClusterSizeLog {
+			return damagedExt(report, "ext bigalloc cluster size is inconsistent with ext4 geometry"), nil
+		}
+		clusterRatio <<= clusterSizeLog - blockSizeLog
+		clustersPerGroup := uint64(binary.LittleEndian.Uint32(superblock[0x24:0x28]))
+		if clustersPerGroup == 0 || clustersPerGroup > blockSize*8 ||
+			clustersPerGroup*clusterRatio != uint64(blocksPerGroup) {
+			return damagedExt(report, "ext bigalloc cluster and block counts per group are inconsistent"), nil
+		}
+	}
+	if blockSize == 1024 && firstDataBlock == 0 && clusterRatio == 1 {
+		return damagedExt(report, "1 KiB ext filesystem has an invalid first data block"), nil
+	}
+
 	blockCount := uint64(binary.LittleEndian.Uint32(superblock[0x04:0x08]))
 	reservedBlocks := uint64(binary.LittleEndian.Uint32(superblock[0x08:0x0c]))
 	freeBlockCount := uint64(binary.LittleEndian.Uint32(superblock[0x0c:0x10]))

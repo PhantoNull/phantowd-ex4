@@ -3027,6 +3027,12 @@ not host/QEMU progress.
   Feature declarations and unclassified bits also remain explicit; selected
   constraints require review without inspecting file contents or claiming
   kernel/product feature support. A quiet review is not migration admission.
+  The ext inspector recognizes the geometry from an e2fsprogs-generated
+  1 KiB ext4 filesystem with 16 KiB allocation clusters and first data
+  block zero. The whole-image report retains `bigalloc` for review while
+  showing the recorded free and reserved counts. The fixture used a regular
+  GPT image and independently checked the filesystem and counters with
+  e2fsprogs.
   A host-only DOS primary-entry observer reads one 512-byte header, withholds
   the whole partition list on ambiguity/unsupported containers and preserves
   slot numbering without returning disk signatures. It does not follow EBRs,
