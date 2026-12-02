@@ -303,22 +303,31 @@ digest was refused before guest startup.
 
 Run the journal and the three service interruption modes with the same verified
 release preview and the same two independent comparison receipts. Keep each
-result in its own mode-named directory under `PAIR_EVIDENCE`. Recheck those
-retained local results and the exact references before relying on them together.
+result in its own mode-named directory under `PAIR_EVIDENCE`. After reviewing
+each original run, record its `evidence_sha256` from the runner's completion
+output in `APPROVED_RECOVERY_DIGESTS`, one mode and digest per line. Keep that
+approval outside the archived evidence. Reuse those recorded values for each
+verification of the archived results.
 
 ```sh
 set -e
 preview_hash=$(sha256sum < "$RELEASE_PREVIEW")
 for mode in trial-interruption nfs-interruption smb-interruption iscsi-interruption; do
+  evidence_hash=$(awk -v mode="$mode" '
+    $1 == mode { value = $2; matches++ }
+    END { if (matches != 1) exit 1; print value }
+  ' "$APPROVED_RECOVERY_DIGESTS")
   python3 -B support/verify-rc0-recovery-evidence.py "$mode" "$PAIR_EVIDENCE/$mode" \
-    "$CANDIDATE_RECEIPT" "$FALLBACK_RECEIPT" "${preview_hash%% *}"
+    "$CANDIDATE_RECEIPT" "$FALLBACK_RECEIPT" "${preview_hash%% *}" \
+    --expected-evidence-sha256 "$evidence_hash"
 done
 ```
 
 Use the separately approved preview and comparison receipts as inputs. The
-checker verifies the exact evidence roster and hashes, the image and source
-records, the ordered journal results and the guest logs from all the service
-phases. Those logs remain records of the original ARMv5 QEMU rehearsal.
+checker matches the recorded checksum inventory before reading the guest
+logs, then verifies each listed hash, the image and source records, and the
+ordered results. It prints `independent_pin=matched` for an approved checksum
+inventory. Those logs remain records of the original ARMv5 QEMU rehearsal.
 
 The December 1, 2026 archive rehearsal checked all four results for candidate
 `8f39fd1324e4fdae5192e913a203c951fc8dee43` and fallback
@@ -329,6 +338,15 @@ on both LUNs. Each service also verified its fallback writes. The four results
 used the same two independent receipts and the same signed release preview.
 [Candidate comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46721332680) ·
 [Fallback comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46703826034)
+
+The table gives the recorded checksum inventory digests for that pair.
+
+| Mode | SHA-256 of `evidence.sha256` |
+| --- | --- |
+| `trial-interruption` | `e762a10e7917e0bbe33a2086c2bbd6cc750cbaa54333cf6e89be6bf4d34680ed` |
+| `nfs-interruption` | `783869bbe3e45f7108c8ea43cb7d9d4a9da8f98788a10703288c43712ec3b491` |
+| `smb-interruption` | `8ce5dfde4d24ce1bf8876f643cc8805dd118268f002306b1f2e8cf4858e1d4f6` |
+| `iscsi-interruption` | `bcdaf15ed596a529313b90854ed4b338560417f46e265311b5d099eff20f0c36` |
 
 ## Rehearse NFS across a return to the previous image
 

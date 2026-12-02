@@ -18,6 +18,7 @@ PHASES = {
     "iscsi-interruption": ("iscsi-archive-seed", "iscsi-archive-interrupt", "iscsi-archive-fallback"),
 }
 ROLES = ("candidate", "fallback")
+SHA256 = re.compile(r"[0-9a-f]{64}")
 BOOT_FILES = ("zImage", "versatile-pb.dtb", "rootfs.ext2")
 COMPARED_FILES = (*BOOT_FILES, "buildroot.config", "linux.config", "buildroot-show-info.json",
                   "sbom.cdx.json", "license-manifest.csv", "host-license-manifest.csv", "legal-files.sha256")
@@ -86,8 +87,12 @@ def verify_records(content, role, trusted, lane_record):
     return boot
 
 
-def verify_manifest(directory, mode, content):
+def verify_manifest(directory, mode, names, expected_digest):
     manifest = read(directory / "evidence.sha256")
+    manifest_digest = digest(manifest)
+    if expected_digest is not None and manifest_digest != expected_digest:
+        raise ValueError("the rehearsal checksum inventory differs from the independently pinned inventory")
+    content = {name: read(directory / name, 2 * 1024 * 1024 if name.endswith(".log") else 65536) for name in names}
     expected_names = set(content)
     for row in manifest.splitlines(keepends=True):
         match = re.fullmatch(rb"([0-9a-f]{64})  (?:\./)?([a-zA-Z0-9._-]+)\n", row)
@@ -99,7 +104,7 @@ def verify_manifest(directory, mode, content):
         expected_names.remove(name)
     summary = (f"format=phantowd-rc0-archive-rehearsal-v1\nmode={mode}\nscope=qemu-armv5\n"
                "checkout_records=verified\nboot_files_before_and_after=verified\nflashable=no\ninstallable=no\n"
-               f"release_preview=matched\nevidence_sha256={digest(manifest)}\n").encode("ascii")
+               f"release_preview=matched\nevidence_sha256={manifest_digest}\n").encode("ascii")
     if expected_names or read(directory / "rehearsal.txt") != summary:
         raise ValueError("rehearsal completion record or file roster differs")
     for record_name, artifact in (("fallback-review-api.sha256", b"fallback-review-api"),
@@ -107,6 +112,7 @@ def verify_manifest(directory, mode, content):
         record = content.get(record_name)
         if record is not None and re.fullmatch(rb"[0-9a-f]{64}  " + artifact + b"\n", record) is None:
             raise ValueError(f"{record_name} has an invalid checksum row")
+    return content, manifest_digest
 
 
 def check_runner(mode, content, boot, pair):
@@ -140,13 +146,12 @@ def check_runner(mode, content, boot, pair):
                 raise ValueError(f"the {phase} {role} log lacks clean completion evidence")
 
 
-def verify(mode, directory, candidate, fallback, preview_digest):
-    pair = runpy.run_path(str(SUPPORT / "qemu-rc0-pair.py"))
+def verify(mode, directory, candidate, fallback, preview_digest, expected_evidence_digest=None):
     names = expected_files(mode)
     if directory.is_symlink() or {item.name for item in directory.iterdir()} != names | {"evidence.sha256", "rehearsal.txt"}:
         raise ValueError("unexpected files in the recovery evidence directory")
-    content = {name: read(directory / name, 2 * 1024 * 1024 if name.endswith(".log") else 65536) for name in names}
-    verify_manifest(directory, mode, content)
+    content, manifest_digest = verify_manifest(directory, mode, names, expected_evidence_digest)
+    pair = runpy.run_path(str(SUPPORT / "qemu-rc0-pair.py"))
     boot = [verify_records(content, role, read(receipt), pair["RC0_LANE"])
             for role, receipt in zip(ROLES, (candidate, fallback), strict=True)]
     if boot[0].splitlines()[-1] == boot[1].splitlines()[-1]:
@@ -158,6 +163,7 @@ def verify(mode, directory, candidate, fallback, preview_digest):
     if not preview["matches_preview"](plan, content["candidate-comparison.txt"], content["fallback-comparison.txt"]):
         raise ValueError("the retained release preview differs from the verified receipts")
     check_runner(mode, content, boot, pair)
+    return manifest_digest
 
 
 def main():
@@ -166,14 +172,20 @@ def main():
     for name in ("evidence", "candidate_receipt", "fallback_receipt"):
         parser.add_argument(name, type=Path)
     parser.add_argument("approved_preview_sha256", help="SHA-256 recorded separately when approving the paired preview")
+    parser.add_argument("--expected-evidence-sha256", help="SHA-256 of evidence.sha256 recorded separately after the rehearsal")
     args = parser.parse_args()
-    if not re.fullmatch(r"[0-9a-f]{64}", args.approved_preview_sha256):
+    if not SHA256.fullmatch(args.approved_preview_sha256):
         parser.error("the approved preview SHA-256 must be 64 lowercase hex digits")
+    if args.expected_evidence_sha256 is not None and not SHA256.fullmatch(args.expected_evidence_sha256):
+        parser.error("--expected-evidence-sha256 must be 64 lowercase hex digits")
     try:
-        verify(args.mode, args.evidence, args.candidate_receipt, args.fallback_receipt, args.approved_preview_sha256)
+        manifest_digest = verify(args.mode, args.evidence, args.candidate_receipt, args.fallback_receipt,
+                                 args.approved_preview_sha256, args.expected_evidence_sha256)
     except (OSError, ValueError, RuntimeError, KeyError, TypeError, RecursionError) as error:
         parser.exit(1, f"RC0 recovery evidence check failed: {error}\n")
     print(f"Verified RC0 {args.mode} records and guest logs against both comparison receipts (QEMU only).")
+    pin = "matched" if args.expected_evidence_sha256 is not None else "unprovided"
+    print(f"evidence_sha256={manifest_digest} independent_pin={pin}")
 
 
 if __name__ == "__main__":

@@ -9,6 +9,7 @@ import json
 import os
 import pathlib
 import re
+import runpy
 import shlex
 import shutil
 import subprocess
@@ -45,6 +46,27 @@ def make_target_position(script, target):
 
 
 class BuildFeedbackTests(unittest.TestCase):
+    def test_recovery_evidence_checks_the_independent_pin_before_logs(self):
+        script = ROOT / "support/verify-rc0-recovery-evidence.py"
+        mode = "trial-interruption"
+        names = runpy.run_path(str(script))["expected_files"](mode)
+        with tempfile.TemporaryDirectory() as temporary:
+            evidence = pathlib.Path(temporary)
+            for name in (names - {"runner.log"}) | {"rehearsal.txt"}:
+                (evidence / name).touch()
+            (evidence / "runner.log").mkdir()
+            replacement = b"replacement checksum inventory\n"
+            (evidence / "evidence.sha256").write_bytes(replacement)
+            args = [sys.executable, "-B", str(script), mode, evidence, evidence / "candidate",
+                    evidence / "fallback", "a" * 64, "--expected-evidence-sha256"]
+
+            rejected = subprocess.run([*args, "b" * 64], capture_output=True, text=True)
+            self.assertEqual(rejected.returncode, 1, rejected.stderr)
+            self.assertIn("differs from the independently pinned inventory", rejected.stderr)
+            matched = subprocess.run([*args, hashlib.sha256(replacement).hexdigest()], capture_output=True, text=True)
+            self.assertEqual(matched.returncode, 1, matched.stderr)
+            self.assertIn("a regular runner.log is required", matched.stderr)
+
     def test_archive_rehearsal_checks_the_boot_copies_and_records_evidence(self):
         names = ("zImage", "versatile-pb.dtb", "rootfs.ext2", "buildroot.config", "linux.config",
                  "buildroot-show-info.json", "sbom.cdx.json", "license-manifest.csv",
