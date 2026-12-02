@@ -3874,8 +3874,8 @@ produce refusal. No NAND/MTD/device writer, flash backend or vendor execution
 is added; passing this interface does not make an artifact installable.
 
 **Parked:** target installation, physical M10 qualification and an installable
-release. No A/B layout is assumed and no M7/M8/M10 acceptance is waived. Thermal
-M7.3 is outside this release task and is not the blocker for this decision.
+release. No A/B layout is assumed and no M7/M8/M10 acceptance is waived.
+Thermal qualification under M7.3 remains required for an installable release.
 
 **Evidence to reconsider:** an available sacrificial exact-model EX4, reviewed
 M7.6b producer/body/reader agreement, demonstrated recovery entry and restoration
