@@ -547,8 +547,10 @@ copies. The command requires one metadata-consistent RAID1 with zero
 feature map, layout and component data offset, one distinct identified
 member per active slot, and sufficient space on each component. The report
 adds `raid1_data_comparison` with `identical`, `different`, or `unavailable`.
-The last two outcomes return exit `2`; read errors or observed file changes
-return exit `1`. The command reads the whole extent in bounded chunks and
+The last two outcomes return exit `2`. Before returning a comparison, the
+command checks that each path still identifies the original regular file with
+the same size, mode and modification time. A read error or a detected change
+returns exit `1`. The command reads the whole extent in bounded chunks and
 can take hours for large images. Superblocks and unused component tails
 fall outside the comparison. Matching bytes are evidence about the
 supplied copies. Filesystem integrity, health and WD compatibility

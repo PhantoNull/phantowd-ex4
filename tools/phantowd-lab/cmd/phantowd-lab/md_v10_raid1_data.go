@@ -103,10 +103,12 @@ func compareMDV10RAID1Data(inputs []raid1DataInput, components []diskimage.MDV10
 		return nil, err
 	}
 	for _, input := range inputs {
-		current, err := input.file.Stat()
+		// The retained descriptor pins the bytes. Recheck that the supplied
+		// pathname still names that same image before reporting a comparison.
+		current, err := os.Lstat(input.file.Name())
 		if err != nil || !os.SameFile(input.initial, current) || current.Mode() != input.initial.Mode() ||
 			current.Size() != input.initial.Size() || !current.ModTime().Equal(input.initial.ModTime()) {
-			return nil, errors.New("observed component image metadata changed during comparison")
+			return nil, errors.New("observed component image pathname or metadata changed during comparison")
 		}
 	}
 	result.ExtentBytes = extentBytes

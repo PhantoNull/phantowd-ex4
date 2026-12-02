@@ -10,6 +10,7 @@ import (
 	"hash/crc32"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -83,6 +84,30 @@ func TestInspectMDV10RAID1Data(t *testing.T) {
 }
 
 func TestCompareMDV10RAID1DataRefusesObservedChanges(t *testing.T) {
+	t.Run("modified-in-place", func(t *testing.T) {
+		assertRAID1ComparisonRefusesChangedInput(t, func(path string, image []byte, info os.FileInfo) error {
+			modified := info.ModTime().Add(-3 * time.Second)
+			return os.Chtimes(path, modified, modified)
+		})
+	})
+	t.Run("replaced-input-path", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("requires replacing a pathname while its original file is open")
+		}
+		assertRAID1ComparisonRefusesChangedInput(t, func(path string, image []byte, info os.FileInfo) error {
+			if err := os.Rename(path, path+".original"); err != nil {
+				return err
+			}
+			if err := os.WriteFile(path, image, 0o600); err != nil {
+				return err
+			}
+			return os.Chtimes(path, info.ModTime(), info.ModTime())
+		})
+	})
+}
+
+func assertRAID1ComparisonRefusesChangedInput(t *testing.T, change func(string, []byte, os.FileInfo) error) {
+	t.Helper()
 	var inputs []raid1DataInput
 	var components []diskimage.MDV10ImageComponent
 	for index := range 2 {
@@ -107,8 +132,7 @@ func TestCompareMDV10RAID1DataRefusesObservedChanges(t *testing.T) {
 		inputs = append(inputs, raid1DataInput{file: file, initial: info, data: file})
 		components = append(components, diskimage.MDV10ImageComponent{InputIndex: index + 1, Report: report})
 		if index == 1 {
-			modified := info.ModTime().Add(-3 * time.Second)
-			if err := os.Chtimes(path, modified, modified); err != nil {
+			if err := change(path, image, info); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -118,7 +142,7 @@ func TestCompareMDV10RAID1DataRefusesObservedChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	if result, err := compareMDV10RAID1Data(inputs, components, comparison); err == nil || result != nil {
-		t.Fatalf("observed in-place drift accepted: %#v, %v", result, err)
+		t.Fatalf("observed image change accepted: %#v, %v", result, err)
 	}
 }
 
