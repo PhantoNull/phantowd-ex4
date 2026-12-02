@@ -3043,8 +3043,13 @@ not host/QEMU progress.
   optional MD 1.0 component-set comparison reads the declared RAID1 data
   extent across all members after checking metadata and geometry. It
   distinguishes matching bytes, differences and unsupported input, and the
-  synthetic mdadm fixture covers the complete extent. Physical provenance
-  and WD import qualification still require the exact-model corpus.
+  synthetic mdadm fixture covers the complete extent. The host command can
+  also compare explicitly selected partitions directly in regular GPT images,
+  without extracting temporary copies. The ARMv5 fixture matched direct and
+  extracted comparisons, with all source image hashes unchanged. The replay
+  used the [archived generic ARMv5 guest](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46891165439)
+  from `c7d22ed`. Physical provenance and WD import qualification still
+  require the exact-model corpus.
 - **M8.3 — Import identity and settings.** Preserve qualified volume/array identity,
   ownership and access policy across bay moves. Refuse collisions. Incompatible
   credentials need explicit reset/re-enrollment, never silent permissive access.

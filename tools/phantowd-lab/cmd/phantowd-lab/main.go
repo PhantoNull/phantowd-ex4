@@ -577,14 +577,8 @@ func inspectExtPartition(args []string, output io.Writer) (int, error) {
 		}
 		return 2, nil
 	}
-	var selected *diskimage.Partition
-	for index := range gpt.Partitions {
-		if gpt.Partitions[index].Number == int(partitionNumber) {
-			selected = &gpt.Partitions[index]
-			break
-		}
-	}
-	if selected == nil {
+	selected, found := findGPTPartition(gpt.Partitions, int(partitionNumber))
+	if !found {
 		result.Findings = []string{"requested GPT partition number is not present"}
 		if err := writeJSON(output, result); err != nil {
 			return 1, err
@@ -800,9 +794,10 @@ func inspectMDV10Component(args []string, output io.Writer) (int, error) {
 }
 
 type mdV10ComponentSetInput struct {
-	InputIndex int                   `json:"input_index"`
-	Status     diskimage.MDV10Status `json:"status"`
-	Report     diskimage.MDV10Report `json:"report"`
+	InputIndex      int                   `json:"input_index"`
+	PartitionNumber int                   `json:"partition_number,omitempty"`
+	Status          diskimage.MDV10Status `json:"status"`
+	Report          diskimage.MDV10Report `json:"report"`
 }
 
 type mdV10ComponentSetInspection struct {
@@ -822,12 +817,28 @@ type mdV10ComponentSetInspection struct {
 }
 
 func inspectMDV10ComponentSet(args []string, output io.Writer) (int, error) {
-	compareData := len(args) > 0 && args[0] == "--compare-raid1-data"
-	if compareData {
-		args = args[1:]
+	flags := flag.NewFlagSet("inspect-md-v1.0-component-set", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	compareDataFlag := flags.Bool("compare-raid1-data", false, "")
+	var gptPartitions []int
+	flags.Func("gpt-partitions", "", func(value string) error {
+		if gptPartitions != nil {
+			return errors.New("specify --gpt-partitions once")
+		}
+		var err error
+		gptPartitions, err = parseRAID1GPTPartitions(value)
+		return err
+	})
+	if err := flags.Parse(args); err != nil {
+		return 1, err
 	}
-	if len(args) < 2 || len(args) > maxStorageImageSetInputs {
-		return 1, errors.New("usage: phantowd-lab inspect-md-v1.0-component-set [--compare-raid1-data] COMPONENT-IMAGE-1 COMPONENT-IMAGE-2 [COMPONENT-IMAGE-3 [COMPONENT-IMAGE-4]]")
+	compareData := *compareDataFlag
+	paths := flags.Args()
+	if len(paths) < 2 || len(paths) > maxStorageImageSetInputs {
+		return 1, errors.New("usage: phantowd-lab inspect-md-v1.0-component-set [--compare-raid1-data [--gpt-partitions N,N[,N[,N]]]] IMAGE-1 IMAGE-2 [IMAGE-3 [IMAGE-4]]")
+	}
+	if gptPartitions != nil && (!compareData || len(gptPartitions) != len(paths)) {
+		return 1, errors.New("--gpt-partitions requires --compare-raid1-data and one partition number per disk image")
 	}
 	result := mdV10ComponentSetInspection{
 		Format: "phantowd-md-v1.0-component-set-inspection", SchemaVersion: 1,
@@ -844,11 +855,20 @@ func inspectMDV10ComponentSet(args []string, output io.Writer) (int, error) {
 		result.Limitations[0] = "each input is a caller-selected regular file containing one generic MD v1.0 component; GPT, WD XML, other metadata versions, and filesystem structures are not interpreted"
 		result.Limitations = append(result.Limitations, "array data comparison requires stable offline copies; matching bytes do not establish disk health, filesystem integrity, or migration safety")
 	}
-	components := make([]diskimage.MDV10ImageComponent, 0, len(args))
-	for index, path := range args {
+	if gptPartitions != nil {
+		result.Limitations[0] = "each input is a caller-selected regular GPT disk image; only its selected partition supplies an MD v1.0 component; WD XML, other metadata versions, and filesystem structures are not interpreted"
+	}
+	components := make([]diskimage.MDV10ImageComponent, 0, len(paths))
+	for index, path := range paths {
 		file, size, err := openRegular(path)
 		if err != nil {
 			return 1, err
+		}
+		inputIndex := index + 1
+		partitionNumber := 0
+		firstLBA, lastLBA := uint64(0), uint64(0)
+		if size >= 512 {
+			lastLBA = uint64(size/512) - 1
 		}
 		if compareData {
 			defer file.Close()
@@ -856,13 +876,24 @@ func inspectMDV10ComponentSet(args []string, output io.Writer) (int, error) {
 			if err != nil || info.Size() != size {
 				return 1, errors.New("could not retain stable component image metadata")
 			}
-			opened = append(opened, raid1DataInput{file: file, initial: info})
+			input := raid1DataInput{file: file, initial: info, data: file}
+			if gptPartitions != nil {
+				for _, earlier := range opened {
+					if os.SameFile(info, earlier.initial) {
+						return 1, fmt.Errorf("GPT input %d refers to a disk image already supplied", inputIndex)
+					}
+				}
+				partition, err := readRAID1GPTPartition(file, size, gptPartitions[index])
+				if err != nil {
+					return 1, fmt.Errorf("GPT input %d: %w", inputIndex, err)
+				}
+				partitionNumber = partition.Number
+				firstLBA, lastLBA = partition.FirstLBA, partition.LastLBA
+				input.data = io.NewSectionReader(file, int64(firstLBA*512), int64(partition.SizeBytes))
+			}
+			opened = append(opened, input)
 		}
-		lastLBA := uint64(0)
-		if size >= 512 {
-			lastLBA = uint64(size/512) - 1
-		}
-		component, inspectErr := diskimage.InspectMDV10Superblock(file, size, 0, lastLBA)
+		component, inspectErr := diskimage.InspectMDV10Superblock(file, size, firstLBA, lastLBA)
 		var closeErr error
 		if !compareData {
 			closeErr = file.Close()
@@ -873,12 +904,11 @@ func inspectMDV10ComponentSet(args []string, output io.Writer) (int, error) {
 		if closeErr != nil {
 			return 1, errors.New("could not close component image")
 		}
-		inputIndex := index + 1
 		result.Components = append(result.Components, mdV10ComponentSetInput{
-			InputIndex: inputIndex, Status: component.Status, Report: component,
+			InputIndex: inputIndex, PartitionNumber: partitionNumber, Status: component.Status, Report: component,
 		})
 		components = append(components, diskimage.MDV10ImageComponent{
-			InputIndex: inputIndex, PartitionNumber: 0, Report: component,
+			InputIndex: inputIndex, PartitionNumber: partitionNumber, Report: component,
 		})
 	}
 	comparison, err := diskimage.CompareMDV10ImageSet(components)

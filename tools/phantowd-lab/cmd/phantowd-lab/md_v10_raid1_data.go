@@ -6,7 +6,11 @@ package main
 import (
 	"bytes"
 	"errors"
+	"fmt"
+	"io"
 	"os"
+	"strconv"
+	"strings"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-lab/diskimage"
 )
@@ -14,6 +18,7 @@ import (
 type raid1DataInput struct {
 	file    *os.File
 	initial os.FileInfo
+	data    io.ReaderAt
 }
 
 type raid1DataComparison struct {
@@ -21,6 +26,49 @@ type raid1DataComparison struct {
 	ExtentBytes int64  `json:"extent_bytes_per_member,omitempty"`
 	Members     int    `json:"members,omitempty"`
 	Finding     string `json:"finding"`
+}
+
+func parseRAID1GPTPartitions(value string) ([]int, error) {
+	if len(value) > maxStorageImageSetInputs*4-1 {
+		return nil, errors.New("expected two to four comma-separated partition numbers")
+	}
+	fields := strings.Split(value, ",")
+	if len(fields) < 2 || len(fields) > maxStorageImageSetInputs {
+		return nil, errors.New("expected two to four comma-separated partition numbers")
+	}
+	partitions := make([]int, 0, len(fields))
+	for _, field := range fields {
+		number, err := strconv.Atoi(field)
+		if err != nil || number < 1 || number > 128 || strconv.Itoa(number) != field {
+			return nil, errors.New("partition numbers must be decimal integers from 1 to 128")
+		}
+		partitions = append(partitions, number)
+	}
+	return partitions, nil
+}
+
+func readRAID1GPTPartition(file io.ReaderAt, size int64, number int) (diskimage.Partition, error) {
+	gpt, err := diskimage.Inspect(file, size)
+	if err != nil {
+		return diskimage.Partition{}, errors.New("could not read GPT metadata")
+	}
+	if gpt.Status != diskimage.StatusValid {
+		return diskimage.Partition{}, errors.New("the protective MBR and both GPT tables must validate")
+	}
+	partition, found := findGPTPartition(gpt.Partitions, number)
+	if !found {
+		return diskimage.Partition{}, fmt.Errorf("selected partition %d is absent", number)
+	}
+	return partition, nil
+}
+
+func findGPTPartition(partitions []diskimage.Partition, number int) (diskimage.Partition, bool) {
+	for _, partition := range partitions {
+		if partition.Number == number {
+			return partition, true
+		}
+	}
+	return diskimage.Partition{}, false
 }
 
 func compareMDV10RAID1Data(inputs []raid1DataInput, components []diskimage.MDV10ImageComponent,
@@ -79,11 +127,11 @@ func matchRAID1Extent(inputs []raid1DataInput, extentBytes int64) (bool, error) 
 	other := make([]byte, chunkSize)
 	for offset := int64(0); offset < extentBytes; {
 		width := min(chunkSize, extentBytes-offset)
-		if _, err := inputs[0].file.ReadAt(first[:width], offset); err != nil {
+		if _, err := inputs[0].data.ReadAt(first[:width], offset); err != nil {
 			return false, errors.New("could not read the complete data extent of RAID1 input 1")
 		}
 		for _, input := range inputs[1:] {
-			if _, err := input.file.ReadAt(other[:width], offset); err != nil {
+			if _, err := input.data.ReadAt(other[:width], offset); err != nil {
 				return false, errors.New("could not read a complete RAID1 member data extent")
 			}
 			if !bytes.Equal(first[:width], other[:width]) {

@@ -7,8 +7,10 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"hash/crc32"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -102,7 +104,7 @@ func TestCompareMDV10RAID1DataRefusesObservedChanges(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		inputs = append(inputs, raid1DataInput{file, info})
+		inputs = append(inputs, raid1DataInput{file: file, initial: info, data: file})
 		components = append(components, diskimage.MDV10ImageComponent{InputIndex: index + 1, Report: report})
 		if index == 1 {
 			modified := info.ModTime().Add(-3 * time.Second)
@@ -117,5 +119,100 @@ func TestCompareMDV10RAID1DataRefusesObservedChanges(t *testing.T) {
 	}
 	if result, err := compareMDV10RAID1Data(inputs, components, comparison); err == nil || result != nil {
 		t.Fatalf("observed in-place drift accepted: %#v, %v", result, err)
+	}
+}
+
+func TestInspectMDV10RAID1DataDirectlyFromGPT(t *testing.T) {
+	dir := t.TempDir()
+	firstPath := filepath.Join(dir, "first-disk")
+	secondPath := filepath.Join(dir, "second-disk")
+	first := syntheticGPTImageForMDV10Member(0, 0, 42)
+	second := syntheticGPTImageForMDV10Member(1, 1, 42)
+	const sector = 512
+	const extent = 40 * sector
+	const firstStart = 3 * sector
+	const secondStart = 4 * sector
+	moveToSecondGPTSlot(second)
+	first[firstStart+extent-1], second[secondStart+extent-1] = 27, 27
+	second[62*sector-1] = 80 // Outside the declared extent, within partition 2.
+	write := func(path string, image []byte) {
+		t.Helper()
+		if err := os.WriteFile(path, image, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(firstPath, first)
+	compare := func(status string, wantCode int) {
+		t.Helper()
+		write(secondPath, second)
+		var output bytes.Buffer
+		args := []string{"inspect-md-v1.0-component-set", "--compare-raid1-data",
+			"--gpt-partitions", "1,2", firstPath, secondPath}
+		code, err := run(args, &output)
+		var report mdV10ComponentSetInspection
+		decodeErr := json.Unmarshal(output.Bytes(), &report)
+		if err != nil || decodeErr != nil || code != wantCode ||
+			report.RAID1Data == nil || report.RAID1Data.Status != status ||
+			report.RAID1Data.ExtentBytes != extent || report.RAID1Data.Members != 2 ||
+			report.WDCompatibility != "unqualified" || report.BlockDeviceOpened || report.MutationsPerformed ||
+			report.AssemblyPerformed || report.MountPerformed || len(report.Components) != 2 ||
+			len(report.Comparison.Arrays) != 1 || len(report.Comparison.Arrays[0].Members) != 2 {
+			t.Fatalf("code=%d err=%v decoder=%v report=%s", code, err, decodeErr, output.String())
+		}
+		for i, start := range []uint64{3, 4} {
+			if report.Components[i].PartitionNumber != i+1 || report.Components[i].Report.PartitionFirstLBA != start ||
+				report.Comparison.Arrays[0].Members[i].PartitionNumber != i+1 {
+				t.Fatalf("partition mapping differs: %s", output.String())
+			}
+		}
+		for i, path := range []string{firstPath, secondPath} {
+			current, err := os.ReadFile(path)
+			if err != nil || !bytes.Equal(current, [][]byte{first, second}[i]) {
+				t.Fatalf("disk %d changed during inspection: %v", i+1, err)
+			}
+			if strings.Contains(output.String(), path) {
+				t.Fatalf("disk %d path was exposed", i+1)
+			}
+		}
+	}
+	compare("identical", 0)
+	second[secondStart+extent-1]++
+	compare("different", 2)
+
+	refuse := func(reason string, args ...string) {
+		t.Helper()
+		var output bytes.Buffer
+		code, err := run(append([]string{"inspect-md-v1.0-component-set"}, args...), &output)
+		if code != 1 || err == nil || !strings.Contains(err.Error(), reason) || output.Len() != 0 {
+			t.Fatalf("args=%q code=%d err=%v output=%s", args, code, err, output.String())
+		}
+	}
+	refuse("requires --compare-raid1-data", "--gpt-partitions", "1,2", firstPath, secondPath)
+	refuse("one partition number per disk image", "--compare-raid1-data", "--gpt-partitions", "1,2,3", firstPath, secondPath)
+	refuse("decimal integers from 1 to 128", "--compare-raid1-data", "--gpt-partitions", "0,2", firstPath, secondPath)
+	refuse("selected partition 1 is absent", "--compare-raid1-data", "--gpt-partitions", "1,1", firstPath, secondPath)
+	refuse("disk image already supplied", "--compare-raid1-data", "--gpt-partitions", "1,1", firstPath, firstPath)
+	second[63*sector] ^= 0x01
+	write(secondPath, second)
+	refuse("both GPT tables must validate", "--compare-raid1-data", "--gpt-partitions", "1,2", firstPath, secondPath)
+}
+
+func moveToSecondGPTSlot(image []byte) {
+	const sector = 512
+	const entryBytes = 128
+	copy(image[4*sector:62*sector], image[3*sector:61*sector])
+	clear(image[3*sector : 4*sector])
+	entries := image[2*sector : 2*sector+2*entryBytes]
+	copy(entries[entryBytes:], entries[:entryBytes])
+	clear(entries[:entryBytes])
+	binary.LittleEndian.PutUint64(entries[entryBytes+32:], 4)
+	binary.LittleEndian.PutUint64(entries[entryBytes+40:], 61)
+	copy(image[62*sector:], entries)
+	for _, offset := range []int{sector, 63 * sector} {
+		header := image[offset : offset+92]
+		binary.LittleEndian.PutUint32(header[80:84], 2)
+		binary.LittleEndian.PutUint32(header[88:92], crc32.ChecksumIEEE(entries))
+		clear(header[16:20])
+		binary.LittleEndian.PutUint32(header[16:20], crc32.ChecksumIEEE(header))
 	}
 }

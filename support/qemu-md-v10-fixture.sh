@@ -34,7 +34,7 @@ cleanup() {
     rm -f "$workspace/member-a.raw" "$workspace/member-b.raw" \
         "$workspace/member-a-component.raw" "$workspace/member-b-component.raw" \
         "$workspace/member-a.json" "$workspace/member-b.json" "$workspace/member-set.json" \
-        "$workspace/component-set.json" \
+        "$workspace/component-set.json" "$workspace/gpt-component-set.json" \
         "$workspace/phantowd-lab" "$workspace/qemu.log"
     rmdir "$workspace"
 }
@@ -157,6 +157,11 @@ if ! "$workspace/phantowd-lab" inspect-md-v1.0-component-set --compare-raid1-dat
     cat "$workspace/component-set.json" >&2
     exit 1
 fi
+if ! "$workspace/phantowd-lab" inspect-md-v1.0-component-set --compare-raid1-data --gpt-partitions 1,1 \
+    "$workspace/member-a.raw" "$workspace/member-b.raw" > "$workspace/gpt-component-set.json"; then
+    cat "$workspace/gpt-component-set.json" >&2
+    exit 1
+fi
 [ "$(sha256sum "$workspace/member-a.raw" | awk '{print $1}')" = "$member_a_hash" ] || {
     echo 'Host parser modified MD v1.0 component A' >&2
     exit 1
@@ -174,7 +179,7 @@ fi
     exit 1
 }
 python3 - "$workspace/member-a.json" "$workspace/member-b.json" "$workspace/member-set.json" \
-    "$workspace/component-set.json" <<'PY'
+    "$workspace/component-set.json" "$workspace/gpt-component-set.json" <<'PY'
 import json
 import sys
 
@@ -187,6 +192,8 @@ try:
         component_set = json.load(stream)
     with open(sys.argv[4], encoding="utf-8") as stream:
         extracted_set = json.load(stream)
+    with open(sys.argv[5], encoding="utf-8") as stream:
+        gpt_set = json.load(stream)
     reports = [first, second]
 except (OSError, json.JSONDecodeError):
     raise SystemExit("host MD v1.0 parser returned invalid JSON")
@@ -321,12 +328,28 @@ if (extracted_set.get("format") != "phantowd-md-v1.0-component-set-inspection"
         or extracted_set.get("mount_performed") is not False):
     raise SystemExit("host extracted-component parser did not confirm a generic read-only array: "
                      + json.dumps(extracted_set, sort_keys=True))
-serialized = json.dumps([reports, component_set, extracted_set], sort_keys=True)
+gpt_components = gpt_set.get("components", [])
+gpt_arrays = gpt_set.get("comparison", {}).get("arrays", [])
+if (gpt_set.get("format") != extracted_set["format"]
+        or gpt_set.get("schema_version") != extracted_set["schema_version"]
+        or gpt_set.get("status") != extracted_set["status"]
+        or gpt_set.get("wd_compatibility") != "unqualified"
+        or gpt_set.get("raid1_data_comparison") != raid1_data
+        or [item.get("partition_number") for item in gpt_components] != [1, 1]
+        or [item.get("report") for item in gpt_components] != [item["md_superblock"] for item in reports]
+        or len(gpt_arrays) != 1
+        or gpt_arrays[0].get("members") != members
+        or any(gpt_set.get(field) is not False for field in
+               ("block_device_opened", "mutations_performed", "assembly_performed", "mount_performed"))):
+    raise SystemExit("direct GPT comparison differs from independently inspected partitions or extracted mirror bytes: "
+                     + json.dumps(gpt_set, sort_keys=True))
+serialized = json.dumps([reports, component_set, extracted_set, gpt_set], sort_keys=True)
 for private_value in ("PHANTOWD-QEMU-MDV10-A", "PHANTOWD-QEMU-MDV10-B", "PHANTOWD-QEMU-MDV10-ROOT"):
     if private_value in serialized:
         raise SystemExit("host parser report leaked a QEMU-only VPD identity")
 PY
 echo 'PHANTOWD_MD_V10_MIRROR_BYTES status=identical extent=declared members=2 input_unchanged=true scope=tmpfs-qemu-only' | tee -a "$log"
+echo 'PHANTOWD_MD_V10_GPT_MIRROR_BYTES status=identical partitions=1,1 extracted_comparison=matched input_unchanged=true scope=tmpfs-qemu-only' | tee -a "$log"
 echo 'PHANTOWD_MD_V10_COMPONENT_SET_HOST_READY components=2 metadata=1.0 checksums=valid status=metadata-consistent active_roles=complete descriptor_readonly=true input_unchanged=true wd_compatibility=unqualified assembly=false mount=false scope=tmpfs-qemu-only' | tee -a "$log"
 echo 'PHANTOWD_MD_V10_HOST_READY disks=2 gpt=valid partition=1 type=linux-raid metadata=1.0 checksums=valid same_array=true distinct_members=true active_roles=complete set_comparison=expected-filesystem-uuid-review md_metadata_consistent=true input_unchanged=true scope=tmpfs-qemu-only' | tee -a "$log"
 grep -F 'PHANTOWD_MD_V10_COMPONENT_SET_HOST_READY components=2 metadata=1.0 checksums=valid status=metadata-consistent active_roles=complete descriptor_readonly=true input_unchanged=true wd_compatibility=unqualified assembly=false mount=false scope=tmpfs-qemu-only' "$log" >/dev/null
