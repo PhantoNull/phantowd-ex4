@@ -231,8 +231,34 @@ sh support/verify-rc0-run.sh "$RC0_RUN_ARTIFACTS" "$RC0_CHECKOUT" "$RUN_ID" "$RU
 The command reproduces the hosted comparison byte for byte and invokes the
 checkout's own guest verifiers, including the management boot comparison
 specified by that checkout's workflow. It prints a run record after both
-lanes and all guest records pass. Use the binary check below to verify the
-API recorded in the image SBOM.
+lanes and all guest records pass.
+
+Add `--with-sbom` to include both packaged API and package-license checks
+in the same replay. Supply the pinned host Go SDK and the SPDX schema whose
+SHA-256 is recorded in the exact checkout's `versions.env`. Include
+`debugfs` on `PATH`.
+
+```sh
+sh support/verify-rc0-run.sh --with-sbom "$HOST_GO" "$SPDX_SCHEMA" \
+  "$RC0_RUN_ARTIFACTS" "$RC0_CHECKOUT" "$RUN_ID" "$RUN_ATTEMPT"
+```
+
+The verifier checks each packaged API's Go module entries against the
+compiled binary, reconstructs the Buildroot license coverage for host and
+target packages, and checks the retained source and license inventory.
+It records both lane names and the schema digest after both lanes pass.
+
+Run `47120013359`, attempt 1, passed both clean lanes at `ce786e6`, tree
+`a713be2a47bb6c1cf62b167caf4700276377f548`. The local replay verified
+all 27 ZIP digests from GitHub, reconstructed the image and native XZ
+comparison receipts byte for byte, and checked 18 ext2 guest reports.
+The two native roots matched at 19,128,320 bytes and the comparison
+verified 1,137 filesystem paths. Both packaged APIs matched the two Go
+module entries, and each Buildroot inventory covered 76 required source
+records and 136 license copies. The additional startup review logs in
+both lanes verified authenticated HTTPS, the retained IPv4 policy and
+the refusal to advance an interrupted trial.
+[Independent RC0 build comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47120013359)
 
 For a successful source export, also keep the original
 `phantowd-rc0-source-evidence`, `phantowd-rc0-research-release` and

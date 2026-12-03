@@ -4757,6 +4757,11 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   The RC0 check also compares the exported Buildroot dependency edges with
   the package graph, including provider substitutions for virtual packages
   and the project component's direct dependencies.
+  The offline build replay can check both packaged APIs and both license
+  inventories against the SPDX schema pinned by the exact build checkout.
+  Run `47120013359` at `ce786e6` reproduced both comparison receipts and
+  passed this check for each lane.
+  [Independent build replay](support/REPRODUCIBILITY.md#recheck-a-retained-rc0-build)
   A [download cache replay](support/REPRODUCIBILITY.md#replay-the-buildroot-download-cache-without-network-access)
   reconstructed the RC0 graph from a verified source export. The retained
   bundle yielded 54 cache entries. With the separately pinned Go binary SDK,
