@@ -47,6 +47,35 @@ or a stale cache. Establish which occurred from the acquisition evidence and
 leave ambiguous samples unavailable. Surface omitted, failed and interrupted
 observations with the reason. Keep raw captures and unit identifiers private.
 
+## Replay a captured boot timeline
+
+Run the host replay tool from a private workspace after reviewing a capture.
+From the repository, build it with the pinned Go toolchain.
+
+```sh
+cd src/phantowd-api
+go build -mod=vendor -o "$REPLAY_BIN" ./cmd/ex4-cooling-replay
+"$REPLAY_BIN" < "$REVIEWED_TRACE" > "$REPLAY_REPORT"
+```
+
+Use the `phantowd-ex4-cooling-trace-v1` format. Include the reviewed profile and
+every assessment in order, using nanoseconds from the boot reference for
+`at_ns`, `earliest_ns` and `latest_ns`. Profile durations also use
+nanoseconds. Temperature values and limits use signed millidegrees Celsius,
+and fan readings and limits use RPM. Omit an unavailable feed and retain the
+reason with the capture. Use an `admit` step for an explicit workload admission
+attempt and `observe` for other assessments. Record the expected action and
+issue names for each step based on the trial plan.
+
+The tool runs the shared thermal supervisor. It returns 0 when all decisions
+match, 1 when a decision differs and 2 when the trace cannot be read or
+validated. Keep the report and its input SHA-256 with the private capture. The
+report covers software decisions and sets `hardware_qualified` to `false`.
+Record the observed fan, shutdown and subsequent restart separately. The
+[example trace](../../../src/phantowd-api/cmd/ex4-cooling-replay/testdata/synthetic-warning.json)
+uses synthetic timestamps and limits for software testing. Use measured values
+and their uncertainty for an EX4 trial.
+
 ## Exercise and review
 
 | Stage | Required evidence |

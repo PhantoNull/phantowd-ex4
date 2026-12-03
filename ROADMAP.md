@@ -3003,7 +3003,8 @@ stop conditions and suitable equipment/media; not ordinary software work.
   makes the reading unavailable. An incomplete temperature line is invalid.
   The [cooling qualification plan](board/wd/ex4/THERMAL-QUALIFICATION.md)
   defines the timing, independent measurements and stop evidence for the
-  dedicated unit.
+  dedicated unit. Its host replay tool checks reviewed measurement timelines
+  against the shared supervisor and records the decisions with a trace digest.
   The dashboard and sanitized support report now share validation of the
   sensor state and millidegree value. A failed system refresh clears the temperature from both.
   Stage B3 carries a signed arithmetic fix for the pinned Kirkwood kernel

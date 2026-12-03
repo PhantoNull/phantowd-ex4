@@ -54,6 +54,9 @@ on:
       - 'support/tests/smart-replay-arm-init.sh'
       - 'support/tests/smart-replay-corpus.py'
       - 'tools/phantowd-lab/**'
+      - 'src/phantowd-api/cmd/ex4-cooling-replay/**'
+      - 'src/phantowd-api/internal/configjson/**'
+      - 'src/phantowd-api/internal/thermalpolicy/**'
       - 'src/phantowd-api/fileservice/**'
       - 'src/phantowd-api/nfsconfig/**'
       - 'src/phantowd-api/shareconfig/**'
@@ -184,6 +187,9 @@ on:
       - 'support/tests/smart-replay-arm-init.sh'
       - 'support/tests/smart-replay-corpus.py'
       - 'tools/phantowd-lab/**'
+      - 'src/phantowd-api/cmd/ex4-cooling-replay/**'
+      - 'src/phantowd-api/internal/configjson/**'
+      - 'src/phantowd-api/internal/thermalpolicy/**'
       - 'src/phantowd-api/fileservice/**'
       - 'src/phantowd-api/nfsconfig/**'
       - 'src/phantowd-api/shareconfig/**'
@@ -336,6 +342,14 @@ jobs:
           GOTOOLCHAIN: local
           GOFLAGS: -mod=vendor
         run: go test -race -count=3 ./fileservice ./internal/revisionstore ./fileservicestore ./internal/naspolicystore ./internal/naspolicyevidence
+
+      - name: Replay synthetic EX4 cooling observations
+        working-directory: src/phantowd-api
+        env:
+          GOPROXY: off
+          GOTOOLCHAIN: local
+          GOFLAGS: -mod=vendor
+        run: go test -count=1 ./cmd/ex4-cooling-replay ./internal/thermalpolicy
 
       - name: Verify NAS evidence media fixture contracts
         working-directory: src/phantowd-api
