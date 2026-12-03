@@ -61,7 +61,7 @@ func writeInheritedRC0StateReview(io.Writer) error {
 	return errors.New("RC0 initial state review requires Linux")
 }
 
-func provisionInheritedRC0State(context.Context, io.Reader, string, string, bool) error {
+func provisionInheritedRC0State(context.Context, io.Reader, string, string, bool, bool) error {
 	return errors.New("RC0 state provisioning requires Linux")
 }
 

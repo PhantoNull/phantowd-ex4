@@ -20,6 +20,8 @@ import (
 const rc0PrebindEnv = "PHANTOWD_RC0_PREBIND"
 
 var errRC0DrainPending = errors.New("RC0 file service drain is pending")
+var errRC0ConsoleUnavailable = errors.New("RC0 administrator input requires a foreground console")
+var errRC0ConsoleInput = errors.New("RC0 administrator details are invalid or the passwords do not match")
 
 func main() {
 	selfTest := flag.Bool("self-test", false, "test the fixed guest-loopback endpoint; QEMU only")
@@ -30,6 +32,7 @@ func main() {
 	provisionAdmin := flag.Bool("provision-administrator", false, "initialize administrator from private stdin under inherited directory 3")
 	provisionRC0 := flag.Bool("provision-rc0-state", false, "provision RC0 from an inherited parent, initial policy, TLS bundle and private admin input")
 	resumeRC0 := flag.Bool("resume-rc0-state", false, "resume a complete, independently confirmed RC0 state provision")
+	consoleAdmin := flag.Bool("rc0-console-admin", false, "prompt for the administrator on the foreground console during RC0 state provisioning or resumption")
 	reviewRC0 := flag.Bool("review-rc0-state", false, "report initial RC0 state layout from inherited directory 3")
 	retainRC0 := flag.Bool("retain-incomplete-rc0-state", false, "preserve an incomplete initial RC0 stage on inherited directory 3")
 	publishRC0 := flag.Bool("publish-rc0-state", false, "publish the management boot grant from an inherited provisioned-state parent")
@@ -111,6 +114,9 @@ func main() {
 	}
 	if !*provisionNAS && !*provisionRC0 && !*resumeRC0 && !*provisionISCSI && !*publishRC0 && !*superviseRC0 && *nasInstallation != "" {
 		log.Fatal("NAS installation ID requires provisioning, publication or supervision mode")
+	}
+	if *consoleAdmin && !*provisionRC0 && !*resumeRC0 {
+		log.Fatal("RC0 console administrator input requires state provisioning or resumption")
 	}
 	if *compareCurrentBoot && !*reviewUpdateTrial {
 		log.Fatal("boot comparison requires update trial review mode")
@@ -277,9 +283,16 @@ func main() {
 		return
 	}
 	if *provisionRC0 || *resumeRC0 {
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		err := provisionInheritedRC0State(ctx, os.Stdin, *nasInstallation, os.Getenv(publicOriginEnv), *resumeRC0)
+		signals := []os.Signal{os.Interrupt, syscall.SIGTERM}
+		if *consoleAdmin {
+			signals = append(signals, syscall.SIGHUP, syscall.SIGQUIT)
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), signals...)
+		err := provisionInheritedRC0State(ctx, os.Stdin, *nasInstallation, os.Getenv(publicOriginEnv), *resumeRC0, *consoleAdmin)
 		stop()
+		if errors.Is(err, errRC0ConsoleUnavailable) || errors.Is(err, errRC0ConsoleInput) {
+			log.Fatal(err)
+		}
 		if err != nil {
 			log.Fatal("RC0 state provisioning refused or requires review")
 		}

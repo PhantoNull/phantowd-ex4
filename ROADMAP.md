@@ -2536,8 +2536,11 @@ milestone before enabling its controls; M1/M6 for deployment.
   The ordinary API starts only with initialized administrator credentials.
   A trusted supervisor can provision the first administrator over private
   stdin and a locked, empty credential directory on FD 3. Browser enrollment
-  is limited to the QEMU development build. A persistent first-use authority,
-  operator interaction and reset recovery remain open.
+  is limited to the QEMU development build. An operator can enter and
+  confirm the credentials on an admitted foreground root console while
+  provisioning or resuming RC0 state. The same independently confirmed
+  policy and TLS grants apply. Platform admission of the console and state
+  medium, persistent first-use authority and reset recovery remain open.
 - **M5.2 — HTTPS lifecycle.** Specify initial certificate trust, device naming,
   replacement/renewal, key permissions, time errors and restart behavior.
   The Linux API accepts one root-owned certificate/key bundle from its

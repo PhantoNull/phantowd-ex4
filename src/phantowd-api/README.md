@@ -946,6 +946,15 @@ and refuses non-Versatile PB machines. See the
   `.rc0-state.provisioning`, then publishes `rc0-state` after syncing all
   roles. A repeat or interrupted stage requires review. Retain the independent
   policy and certificate confirmation for the boot handoff.
+- From a trusted foreground root console, add `--rc0-console-admin` to
+  `--provision-rc0-state` or `--resume-rc0-state`. Keep the same installation
+  ID, HTTPS origin and grants on FD 3, 4 and 5. The prompts read the
+  administrator name and the password twice from the controlling terminal
+  with echo disabled. Invalid input or a mismatch stops the command before
+  publishing state. An ordinary interruption restores the terminal settings.
+  Scripted provisioning continues to accept the bounded JSON input on stdin.
+  The console option uses the existing provisioning transaction and the
+  platform's independent admission of the state medium and console.
 - The local Linux root command `--review-rc0-state` checks the same private
   parent on FD 3 and refuses a busy provisioning lock. Its JSON describes the
   fixed published and staged directory names. A staged layout reports missing

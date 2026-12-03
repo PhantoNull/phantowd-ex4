@@ -24,7 +24,7 @@ const (
 
 // The caller authorizes first provisioning on an already selected local ext
 // parent. The original operator policy copy remains outside this transaction.
-func provisionInheritedRC0State(ctx context.Context, input io.Reader, installation, origin string, resume bool) (result error) {
+func provisionInheritedRC0State(ctx context.Context, input io.Reader, installation, origin string, resume, console bool) (result error) {
 	if developmentBrowserEnrollment || os.Getuid() != 0 || os.Geteuid() != 0 {
 		return errRC0Review
 	}
@@ -46,9 +46,17 @@ func provisionInheritedRC0State(ctx context.Context, input io.Reader, installati
 	if errors.Join(err, tls.Close()) != nil || rc0TLSBundleFingerprint(bundle, origin, time.Now()) == "" {
 		return errRC0Review
 	}
-	credentials, err := io.ReadAll(io.LimitReader(input, maxAdministratorProvisionInput+1))
+	var credentials []byte
+	if console {
+		credentials, err = readRC0ConsoleAdministrator(ctx)
+	} else {
+		credentials, err = io.ReadAll(io.LimitReader(input, maxAdministratorProvisionInput+1))
+	}
 	defer clear(credentials)
 	if err != nil {
+		if console {
+			return err
+		}
 		return errRC0Review
 	}
 	admin, err := decodeAdministratorProvisioning(bytes.NewReader(credentials))
