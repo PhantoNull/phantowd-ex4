@@ -97,7 +97,15 @@ time of the check. Individual operations still check their own admission.
 The dashboard displays this in the requested supervisor status.
 The `state-media` QEMU management fixture verifies inode exhaustion and a
 read-only ext4 remount through the normal authenticated endpoint. It also
-requires the original policy and writable media status after cleanup.
+fills the disposable state volume during an authenticated policy save. The
+save requests reconciliation and closes the private policy channel. The console
+reports `state=review-required` with reason `policy-reconciliation-required`.
+HTTPS authentication and the original console stop authority stay available. After
+space is freed, the console can stop management, withdraw the boot grant and
+retain the unpublished base stage with the original policy approval. The
+fixture checks the retained stage inode, the original policy and TLS identity,
+and the writable media status after a new boot grant starts management.
+An unexpected policy transport failure still leaves the boot in review.
 The `cooling_gate` label reflects the supervisor's current admission basis.
 `verification_required` means cooling evidence is unavailable or has been
 lost during operation. It is visible even with all three services inactive.

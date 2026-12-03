@@ -871,6 +871,10 @@ and recovery do not. **Depends on:** M0 for tests; M7 for physical placement.
   For `review-required`, stderr distinguishes unconfirmed staging, an
   unconfirmed grant, an unverified control directory and a supervisor that
   did not acknowledge readiness. The diagnostic uses fixed labels.
+  A policy save that reaches reconciliation also reports
+  `policy-reconciliation-required`. The management listener retains HTTPS
+  authentication and the original console stop authority until the operator
+  stops the supervisor for offline recovery.
   Status and startup verify the published policy bytes against the digest
   in the published boot record. A readable policy with a different digest
   requires review before launch. The console can inspect state media and the

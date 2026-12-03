@@ -557,6 +557,17 @@ state_boot_log state-media "EXT4-fs (sdb): re-mounted $registry_uuid ro." \
     "EXT4-fs (sdb): re-mounted $registry_uuid r/w." \
     'PHANTOWD_RC0_STATE_MEDIA_ALLOCATIONS inodes=exhausted blocks=available read_only=observed writes=refused restored=available https=authenticated policy=unchanged' \
     > "$temporary/state-media.log"
+state_checker="$script_dir/qemu-rc0-check-state-recovery.sh"
+if sh "$state_checker" --require-full-media-save state-media "$temporary/state-media.log"; then
+    echo 'strict state-media review accepted a report without the full media save record' >&2
+    exit 1
+fi
+state_boot_log state-media "EXT4-fs (sdb): re-mounted $registry_uuid ro." \
+    "EXT4-fs (sdb): re-mounted $registry_uuid r/w." \
+    'PHANTOWD_RC0_NAS_FULL_MEDIA save=refused reason=enospc console=review pending=retained policy=original tls=original https=restored' \
+    'PHANTOWD_RC0_STATE_MEDIA_ALLOCATIONS inodes=exhausted blocks=available read_only=observed writes=refused restored=available https=authenticated policy=unchanged' \
+    > "$temporary/state-full-media.log"
+sh "$state_checker" --require-full-media-save state-media "$temporary/state-full-media.log" >/dev/null
 cp "$temporary/state-media.log" "$state_recovery/$media_log"
 state_boot_log network-boot-review \
     'PHANTOWD_RC0_NETWORK_BOOT_REVIEW https=authenticated policy=preserved status=review-required start=refused confirm=refused stage=retained' \

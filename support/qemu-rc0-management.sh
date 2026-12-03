@@ -643,7 +643,11 @@ run_state_recovery() {
 }
 
 check_state_recovery() {
-    if ! sh "$support/qemu-rc0-check-state-recovery.sh" "$1" "$log"; then
+    set -- "$1" "$log"
+    if [ "$1" = state-media ]; then
+        set -- --require-full-media-save "$@"
+    fi
+    if ! sh "$support/qemu-rc0-check-state-recovery.sh" "$@"; then
         tail -n 25 "$log" >&2
         exit 1
     fi
