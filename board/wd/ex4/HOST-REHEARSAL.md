@@ -330,6 +330,20 @@ release-side evidence so another operator can reproduce the signature and
 staging verification. The JSON is a local tool report. Use the independently
 trusted inputs to regenerate it when accepting evidence from another operator.
 
+After checking both detached signatures against independently approved public
+keys, use the exact signed manifest bytes to check the retained report.
+
+```sh
+python3 -B support/verify-rc0-release-preview.py "$evidence/upgrade-pair.json" \
+  "$CANDIDATE_RECEIPT" "$FALLBACK_RECEIPT" \
+  --approved-manifests "$SIGNED_CANDIDATE_MANIFEST" "$SIGNED_FALLBACK_MANIFEST"
+```
+
+This checks both manifest digests, signing-key IDs, declared targets, installer
+minimums and payload names, roles, lengths and SHA-256 values. Supply the same
+two files with `--approved-manifests` when replaying the interruption campaign
+to record the match in its combined receipt.
+
 In the paired rehearsal, two disposable Ed25519 keys authenticated ten
 payloads per archive. QEMU used those exact archive receipts for the NFS,
 SMB and iSCSI interruption tests. The fallback replayed the ext4 journals

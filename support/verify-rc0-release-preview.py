@@ -3,6 +3,7 @@
 
 """Match a trusted local plan-install report to two verified QEMU archive receipts."""
 
+import argparse
 import hashlib
 import json
 from pathlib import Path
@@ -166,7 +167,42 @@ def matches_trial_images(plan, candidate_checksums, fallback_checksums):
     }
 
 
-def matches_preview(plan, candidate_receipt, fallback_receipt):
+def matches_approved_manifest(report, payloads, parsed_receipt, manifest_bytes):
+    if hashlib.sha256(manifest_bytes).hexdigest() != report["manifest_sha256"]:
+        return False
+
+    manifest = json.loads(manifest_bytes.decode("utf-8"), object_pairs_hook=unique_object)
+    fields = ("source_commit", "model_id", "hardware_revisions", "channel", "release_version", "signing_key_id")
+    policy = report["installer_policy"]
+    if (manifest["format"] != "phantowd-release-manifest" or manifest["product"] != "phantowd"
+            or type(manifest["schema_version"]) is not int or manifest["schema_version"] != 1
+            or any(manifest[field] != report[field] for field in fields)
+            or policy["evaluated"] is not True or policy["compatible"] is not True
+            or policy["installation_authorized"] is not False
+            or policy["minimum_installer"] != manifest["minimum_installer"]):
+        return False
+
+    _, _, checksums, _, versions = parsed_receipt
+    if versions is not None and (manifest["buildroot_version"] != versions["buildroot"]
+                                 or manifest["kernel_version"] != versions["kernel"]):
+        return False
+    hashes = {name.decode("ascii"): sha256.decode("ascii")
+              for sha256, name in (row.split(b"  ", 1) for row in checksums.splitlines())}
+    expected = {
+        item["name"]: {"name": item["name"], "role": item["role"],
+                       "size_bytes": item["size_bytes"], "sha256": hashes[item["name"]]}
+        for item in payloads
+    }
+    artifacts = manifest["artifacts"]
+    if not isinstance(artifacts, list) or len(artifacts) != len(expected):
+        return False
+    for artifact in artifacts:
+        if type(artifact["size_bytes"]) is not int or artifact != expected.pop(artifact["name"], None):
+            return False
+    return not expected
+
+
+def matches_preview(plan, candidate_receipt, fallback_receipt, approved_manifests=None):
     candidate = plan["verification"]
     fallback_pin = plan["fallback"]
     fallback = fallback_pin["verification"]
@@ -175,7 +211,7 @@ def matches_preview(plan, candidate_receipt, fallback_receipt):
     parsed_fallback = parse_receipt(fallback_receipt)
     payloads = verified_payloads(candidate, candidate_receipt, parsed_candidate)
     fallback_payloads = verified_payloads(fallback, fallback_receipt, parsed_fallback)
-    return (
+    matched = (
         plan["format"] == "phantowd-installation-preview"
         and matches_trial_images(plan, parsed_candidate[2], parsed_fallback[2])
         and plan["mode"] == "verify-only" and plan["status"] == "refused"
@@ -191,6 +227,13 @@ def matches_preview(plan, candidate_receipt, fallback_receipt):
         and upgrade["current_version"] == fallback["release_version"]
         and upgrade["release_version"] == candidate["release_version"]
     )
+    if not matched or approved_manifests is None:
+        return matched
+    candidate_manifest, fallback_manifest = approved_manifests
+    return (
+        matches_approved_manifest(candidate, payloads, parsed_candidate, candidate_manifest)
+        and matches_approved_manifest(fallback, fallback_payloads, parsed_fallback, fallback_manifest)
+    )
 
 
 def main(args):
@@ -201,13 +244,19 @@ def main(args):
             sys.exit(f"RC0 receipt extraction failed: {error}")
         sys.stdout.buffer.write(image)
         return
-    if len(args) != 3:
-        sys.exit("Usage: verify-rc0-release-preview.py PREVIEW CANDIDATE_RECEIPT FALLBACK_RECEIPT | --image-receipt RECEIPT")
-    preview, candidate, fallback = map(Path, args)
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("preview", "candidate_receipt", "fallback_receipt"):
+        parser.add_argument(name, type=Path)
+    parser.add_argument("--approved-manifests", nargs=2, type=Path, metavar=("CANDIDATE", "FALLBACK"),
+                        help="exact bytes of the two independently signature-verified manifests")
+    options = parser.parse_args(args)
     try:
         # The host tool emits UTF-8. Refuse ambiguous duplicate field names.
-        plan = json.loads(read_bounded(preview, 65536).decode("utf-8"), object_pairs_hook=unique_object)
-        matched = matches_preview(plan, read_bounded(candidate, 8192), read_bounded(fallback, 8192))
+        plan = json.loads(read_bounded(options.preview, 65536).decode("utf-8"), object_pairs_hook=unique_object)
+        manifests = (tuple(read_bounded(path, 65536) for path in options.approved_manifests)
+                     if options.approved_manifests is not None else None)
+        matched = matches_preview(plan, read_bounded(options.candidate_receipt, 8192),
+                                  read_bounded(options.fallback_receipt, 8192), manifests)
     except (OSError, ValueError, IndexError, KeyError, TypeError, RecursionError):
         matched = False
     if not matched:

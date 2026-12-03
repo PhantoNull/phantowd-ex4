@@ -65,14 +65,14 @@ class ReleasePreviewTests(unittest.TestCase):
         )
         return receipt, report
 
-    def check_preview(self, payload, expected, receipts=None):
+    def check_preview(self, payload, expected, receipts=None, approved_manifests=None):
         self.preview.write_bytes(payload)
         if receipts is None:
             receipts = (self.candidate, self.fallback)
-        result = subprocess.run(
-            [sys.executable, "-B", str(CHECKER), str(self.preview), *map(str, receipts)],
-            capture_output=True, check=False,
-        )
+        command = [sys.executable, "-B", str(CHECKER), str(self.preview), *map(str, receipts)]
+        if approved_manifests is not None:
+            command.extend(("--approved-manifests", *map(str, approved_manifests)))
+        result = subprocess.run(command, capture_output=True, check=False)
         self.assertEqual(result.returncode, expected, result.stderr)
         self.assertEqual(result.stdout, b"")
 
@@ -208,6 +208,55 @@ class ReleasePreviewTests(unittest.TestCase):
                         if role == "candidate":
                             altered["logical_payloads"][i]["size_bytes"] = size
                     self.check_preview(json.dumps(altered).encode(), expected)
+
+    def test_preview_binds_payload_lengths_and_roles_to_approved_manifest_bytes(self):
+        paths = []
+        reports = (self.plan["verification"], self.plan["fallback"]["verification"])
+        for report, receipt, digit in zip(reports, (self.candidate, self.fallback), ("a", "b"), strict=True):
+            path = receipt.with_suffix(".approved.json")
+            fields = ("source_commit", "model_id", "hardware_revisions", "channel", "release_version")
+            report["signing_key_id"] = "sha256:" + digit * 64
+            report["installer_policy"] = {
+                "minimum_installer": "v0.1.0", "compatible": True, "evaluated": True,
+                "installation_authorized": False,
+            }
+            manifest = {
+                "format": "phantowd-release-manifest", "schema_version": 1, "product": "phantowd",
+                **{field: report[field] for field in fields},
+                "signing_key_id": report["signing_key_id"], "minimum_installer": "v0.1.0",
+                "artifacts": [
+                    {"name": item["name"], "role": item["role"],
+                     "size_bytes": item["expected_size_bytes"], "sha256": digit * 64}
+                    for item in report["artifacts"]
+                ],
+            }
+            path.write_text(json.dumps(manifest), encoding="utf-8")
+            report["manifest_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+            paths.append(path)
+        self.plan["fallback"]["expected_manifest_sha256"] = reports[1]["manifest_sha256"]
+        self.check_preview(json.dumps(self.plan).encode(), 0, approved_manifests=paths)
+        self.check_preview(json.dumps(self.plan).encode(), 1, approved_manifests=paths[::-1])
+
+        for edit in ("length", "role", "fallback digest", "signing key", "minimum installer"):
+            altered = copy.deepcopy(self.plan)
+            candidate = altered["verification"]
+            payload = candidate["artifacts"][0]
+            logical = altered["logical_payloads"][0]
+            if edit == "length":
+                payload["actual_size_bytes"] = payload["expected_size_bytes"] = logical["size_bytes"] = 2
+            elif edit == "role":
+                payload["role"] = logical["role"] = "other"
+            elif edit == "fallback digest":
+                altered["fallback"]["verification"]["manifest_sha256"] = "c" * 64
+                altered["fallback"]["expected_manifest_sha256"] = "c" * 64
+            elif edit == "signing key":
+                candidate["signing_key_id"] = "sha256:" + "d" * 64
+            else:
+                candidate["installer_policy"]["minimum_installer"] = "v0.0.1"
+            with self.subTest(edit=edit):
+                changed = json.dumps(altered).encode()
+                self.check_preview(changed, 0)
+                self.check_preview(changed, 1, approved_manifests=paths)
 
     def test_refused_or_ambiguous_evidence(self):
         for path, replacement in (

@@ -221,7 +221,7 @@ def load_mode_evidence(mode, directory, expected_evidence_digest):
 
 
 def verify_mode_records(mode, content, receipts, preview_digest, require_preparation_boot=False,
-                        require_service_boot_sets=False):
+                        require_service_boot_sets=False, approved_manifests=None):
     pair = runpy.run_path(str(SUPPORT / "qemu-rc0-pair.py"))
     preview = runpy.run_path(str(SUPPORT / "verify-rc0-release-preview.py"))
     boot = [verify_records(content, role, receipt, preview["parse_receipt"](receipt)[0], pair["RC0_LANE"])
@@ -231,16 +231,17 @@ def verify_mode_records(mode, content, receipts, preview_digest, require_prepara
     if digest(content["release-preview.json"]) != preview_digest:
         raise ValueError("the retained release preview differs from the independently pinned preview")
     plan = json.loads(content["release-preview.json"].decode("utf-8"), object_pairs_hook=preview["unique_object"])
-    if not preview["matches_preview"](plan, content["candidate-comparison.txt"], content["fallback-comparison.txt"]):
-        raise ValueError("the retained release preview differs from the verified receipts")
+    if not preview["matches_preview"](plan, content["candidate-comparison.txt"], content["fallback-comparison.txt"],
+                                      approved_manifests):
+        raise ValueError("the retained release preview differs from the verified receipts or approved manifests")
     check_runner(mode, content, boot, pair, require_preparation_boot, require_service_boot_sets)
 
 
 def verify(mode, directory, candidate, fallback, preview_digest, expected_evidence_digest=None,
-           require_preparation_boot=False, require_service_boot_sets=False):
+           require_preparation_boot=False, require_service_boot_sets=False, approved_manifests=None):
     content, manifest_digest = load_mode_evidence(mode, directory, expected_evidence_digest)
     verify_mode_records(mode, content, (read(candidate), read(fallback)), preview_digest,
-                        require_preparation_boot, require_service_boot_sets)
+                        require_preparation_boot, require_service_boot_sets, approved_manifests)
     return manifest_digest
 
 
@@ -260,7 +261,7 @@ def read_campaign_pins(path):
 
 
 def verify_campaign(directory, candidate, fallback, preview_digest, approvals, require_preparation_boot=False,
-                    require_service_boot_sets=False):
+                    require_service_boot_sets=False, approved_manifests=None):
     approved = read_campaign_pins(approvals)
     if directory.is_symlink() or not directory.is_dir():
         raise ValueError("a recovery campaign evidence directory is required")
@@ -269,11 +270,12 @@ def verify_campaign(directory, candidate, fallback, preview_digest, approvals, r
         try:
             content, _ = load_mode_evidence(mode, directory / mode, approved[mode])
             verify_mode_records(mode, content, receipts, preview_digest,
-                                require_preparation_boot, require_service_boot_sets)
+                                require_preparation_boot, require_service_boot_sets, approved_manifests)
         except (OSError, ValueError) as error:
             raise ValueError(f"{mode}: {error}") from error
     preparation = ("trial_preparation_evidence=verified",) if require_preparation_boot else ()
     service_boot_sets = ("service_boot_sets=verified",) if require_service_boot_sets else ()
+    manifest_check = ("approved_manifests=matched",) if approved_manifests is not None else ()
     return (
         "format=phantowd-rc0-recovery-campaign-v1",
         "scope=qemu-armv5",
@@ -283,6 +285,7 @@ def verify_campaign(directory, candidate, fallback, preview_digest, approvals, r
         *(f"{mode} {approved[mode]}" for mode in CAMPAIGN_MODES),
         *preparation,
         *service_boot_sets,
+        *manifest_check,
         "independent_pins=matched",
         "flashable=no",
         "installable=no",
@@ -299,6 +302,8 @@ def main():
                         help="require the fallback reader preflight and preparation evidence in the trial log")
     parser.add_argument("--require-service-boot-sets", action="store_true",
                         help="require the recorded boot set for each phase of a service interruption")
+    parser.add_argument("--approved-manifests", nargs=2, type=Path, metavar=("CANDIDATE", "FALLBACK"),
+                        help="exact bytes of the two independently signature-verified manifests")
     pins = parser.add_mutually_exclusive_group()
     pins.add_argument("--expected-evidence-sha256", help="SHA-256 of evidence.sha256 recorded separately after the rehearsal")
     pins.add_argument("--approved-inventories", type=Path, help="file of independently approved MODE SHA256 rows for the campaign")
@@ -318,6 +323,8 @@ def main():
         "require_service_boot_sets": args.require_service_boot_sets,
     }
     try:
+        if args.approved_manifests is not None:
+            requirements["approved_manifests"] = tuple(read(path, 65536) for path in args.approved_manifests)
         if args.mode == "campaign":
             report = verify_campaign(args.evidence, args.candidate_receipt, args.fallback_receipt,
                                      args.approved_preview_sha256, args.approved_inventories, **requirements)
@@ -333,6 +340,8 @@ def main():
         print("trial_preparation_evidence=verified")
     if args.require_service_boot_sets:
         print("service_boot_sets=verified")
+    if args.approved_manifests is not None:
+        print("approved_manifests=matched")
     pin = "matched" if args.expected_evidence_sha256 is not None else "unprovided"
     print(f"evidence_sha256={manifest_digest} independent_pin={pin}")
 
