@@ -195,7 +195,8 @@ python3 -B support/share_restore_evidence.py \
 
 The report contains the two verified digests and the archive byte count.
 The verifier reads a pinned regular file without interpreting the archive
-format. It refuses a mismatched digest, path replacement or observed changes.
+format. It retains both inputs through the check and refuses a mismatched
+digest, path replacement or observed changes.
 Keep the archive quiesced and use the recorded backup tool to restore onto
 disposable media. Then verify the restored data and metadata against the
 source manifest.
@@ -212,6 +213,8 @@ python3 -B support/share_restore_evidence.py \
 ```
 
 The checker verifies the exact source file before walking the restored tree.
+Before emitting the comparison, it checks that the original file and mount
+still match the manifest path. A replacement with identical bytes also fails.
 Its path-free report includes the source manifest digest, the digest of the
 freshly collected restored manifest and the same mismatch counts. On a
 quiesced tree, a separately saved restored manifest has that same digest.
@@ -353,7 +356,9 @@ contents, timestamps, links, sparse ranges and other comparable metadata.
 Invalid pins, missing mappings, colliding IDs and opaque access metadata
 refuse before collection. Exit 2 reports a valid comparison with
 differences. The report binds the three approved inputs and the restored
-manifest hash. It contains aggregate counts. Establish identity equivalence
+manifest hash. The verifier retains and rechecks the approved source
+manifest, roster and identity map through the comparison. The report
+contains aggregate counts. Establish identity equivalence
 independently and check effective access using the intended SMB or NFS
 accounts before accepting a restore.
 The same `--backup-archive` and `--backup-sha256` options include the approved

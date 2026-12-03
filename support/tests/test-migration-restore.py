@@ -22,6 +22,7 @@ from unittest import mock
 SUPPORT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SUPPORT))
 import lun_restore_evidence
+import share_identity_review
 import share_restore_evidence
 from share_restore_evidence import manifest
 
@@ -45,6 +46,29 @@ def require(condition, message):
 def digest(path):
     with path.open("rb") as file:
         return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def require_restore_inputs_retained(module, paths, verify):
+    collect = module.collect_entries
+    for path in paths:
+        original_digest = digest(path)
+        original_inode = path.stat().st_ino
+        replacement = path.with_name(path.name + ".replacement")
+        shutil.copyfile(path, replacement)
+
+        def replace_before_collection(tree):
+            replacement.replace(path)
+            return collect(tree)
+
+        with mock.patch.object(module, "collect_entries", side_effect=replace_before_collection):
+            try:
+                verify()
+            except ValueError:
+                pass
+            else:
+                raise RuntimeError("restore accepted a late replacement of approved input")
+        require(digest(path) == original_digest and path.stat().st_ino != original_inode,
+                "late replacement must have identical bytes on a different inode")
 
 
 def acl(named_uid, named_gid=None, *, extra_uid=None):
@@ -509,6 +533,12 @@ def check_remapped_share_restore(root, archive, source):
     require(pinned == {**matched, "backup_archive_sha256": approved_archive_pin,
                        "backup_archive_bytes": archive.stat().st_size},
             "mapped verification did not preserve the result with a pinned archive")
+    mapping_pin = digest(mapping)
+    require_restore_inputs_retained(
+        share_identity_review, (legacy, roster, mapping),
+        lambda: share_identity_review.verify_remapped(legacy, roster, restored, mapping, original_pin,
+                                                     roster_pin, mapping_pin),
+    )
     check(approved_map, 1, archive_options=("--backup-archive", archive, "--backup-sha256", "0" * 64))
     observed = manifest_command(restored)
     require(observed.returncode == 0 and not matched["differences"] and
@@ -1004,6 +1034,10 @@ def main():
         require(verified["restored_manifest_sha256"] == hashlib.sha256(restored_report.stdout).hexdigest() and
                 not verified["differences"], "fresh verification differs from the independently captured restore")
         verify_restored_report(pinned_source, restored, "0" * 64, 1)
+        require_restore_inputs_retained(
+            share_restore_evidence, (pinned_source,),
+            lambda: share_restore_evidence.verify_restored_tree(pinned_source, restored, source_pin),
+        )
         check_pinned_backup(root, pinned_source, restored, source_pin, archive, archive_hash)
         check_restore_space_budget(pinned_source, source_pin, expected)
         check_share_identity_review(root, pinned_source, expected)
