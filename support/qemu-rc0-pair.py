@@ -48,6 +48,7 @@ SMB_STOP = (
 )
 MIXED_LISTENING = "PHANTOWD_RC0_MIXED_LISTENING scope=qemu-armv5"
 SQUASHFS_ROOT = "VFS: Mounted root (squashfs filesystem) readonly on device 8:0."
+EXT2_ROOT = "VFS: Mounted root (ext2 filesystem) readonly on device 8:0."
 SMB_INTERRUPTION = "smb-upgrade-interrupt"
 ISCSI_INTERRUPTION = "iscsi-archive-interrupt"
 NFS_INTERRUPTION = "nfs-archive-interrupt"
@@ -329,11 +330,11 @@ def wait_for_mixed_listener(worker, log, deadline):
     raise RuntimeError("RC0 mixed server listener deadline expired")
 
 
-def interruption_ready(protocol, role, log):
-    return has_interruption_checkpoint(protocol, role, log.read_text(errors="replace"))
+def interruption_ready(protocol, role, log, *, squashfs=False):
+    return has_interruption_checkpoint(protocol, role, log.read_text(errors="replace"), squashfs=squashfs)
 
 
-def has_interruption_checkpoint(protocol, role, evidence):
+def has_interruption_checkpoint(protocol, role, evidence, *, squashfs=False):
     forbidden = ("PHANTOWD_RC0_SUPERVISOR_FAILED", "PHANTOWD_RC0_STATE_UNMOUNTED",
                  "PHANTOWD_RC0_SMB_SERVER boot=init", "PHANTOWD_RC0_SMB_CLIENT read=",
                  "PHANTOWD_RC0_NFS_SERVER boot=init", "PHANTOWD_RC0_NFS_CLIENT transport=",
@@ -343,24 +344,27 @@ def has_interruption_checkpoint(protocol, role, evidence):
     if any(marker in evidence for marker in forbidden):
         raise RuntimeError(f"RC0 {protocol} {role} passed the intended stop boundary")
     lines = [line.rstrip("\n") for line in evidence.splitlines(keepends=True) if line.endswith("\n")]
+    if squashfs and (lines.count(SQUASHFS_ROOT) != 1 or EXT2_ROOT in lines):
+        return False
     counts = [lines.count(marker) for marker in PAIRS[protocol][role]]
     if any(count > 1 for count in counts):
         raise RuntimeError(f"RC0 {protocol} {role} repeated its observation")
     return all(counts)
 
 
-def interrupt_rehearsal(protocol, workers, deadline):
+def interrupt_rehearsal(protocol, workers, deadline, squashfs):
     while time.monotonic() < deadline:
         ready = []
         for role, (worker, log) in workers.items():
             if worker.poll() is not None:
                 raise RuntimeError(f"RC0 {protocol} {role} stopped before the controller")
-            ready.append(interruption_ready(protocol, role, log))
+            ready.append(interruption_ready(protocol, role, log, squashfs=squashfs))
         if all(ready):
             for worker, _ in workers.values():
                 worker.kill()
             for role, (worker, log) in workers.items():
-                if worker.wait(timeout=10) != -signal.SIGKILL or not interruption_ready(protocol, role, log):
+                if worker.wait(timeout=10) != -signal.SIGKILL or not interruption_ready(
+                        protocol, role, log, squashfs=squashfs):
                     raise RuntimeError(f"RC0 {protocol} {role} lacks confirmed abrupt termination")
             print(f"PHANTOWD_RC0_{INTERRUPTIONS[protocol]}_INTERRUPTED "
                   "signal=SIGKILL guests=2 synced=true clean_shutdown=false")
@@ -386,9 +390,10 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
                 fd = endpoint.fileno()
                 log = Path(f"{output}.{protocol}-{role}.log")
                 capture = stack.enter_context(log.open("wb"))
-                init = f"init=/rc0-fixture/init phantowd.state={protocol}-{role}"
+                fixture_args = f"phantowd.state={protocol}-{role}"
                 if archive_rollback:
-                    init += " phantowd.smb_archive_rollback=1"
+                    fixture_args += " phantowd.smb_archive_rollback=1"
+                init = f"init=/rc0-fixture/init {fixture_args}"
                 if protocol == "lio":
                     init = "init=/usr/libexec/phantowd-lio-fixture-init phantowd.lio_idle=guarded " \
                            f"phantowd.lio_mutual=default phantowd.lio_network={role}"
@@ -424,7 +429,7 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
                         "-device", "scsi-hd,bus=scsi0.0,drive=fixturedisk",
                     ])
                     device = "/dev/sdd" if role == "server" else "/dev/sdb"
-                    init = (f'init=/bin/sh phantowd.state={protocol}-{role} -- -c '
+                    init = (f'init=/bin/sh {fixture_args} -- -c '
                             f'"mount -t ext2 -o ro,nosuid,nodev {device} /media && exec /media/init"')
                 args.extend(["-append", "console=ttyAMA0 root=/dev/sda rootwait ro panic=-1 " + root_type + init])
                 workers[role] = (
@@ -433,7 +438,7 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
                     log,
                 )
         if protocol in INTERRUPTIONS:
-            interrupt_rehearsal(protocol, workers, deadline)
+            interrupt_rehearsal(protocol, workers, deadline, squashfs)
             return
         pending = set(workers)
         while pending:
@@ -508,7 +513,7 @@ if __name__ == "__main__":
             native_fixture = None
             if operands[:1] == ["--native-fixture"]:
                 if len(operands) != 9:
-                    sys.exit("A native fixture disk and the mixed guest inputs are required")
+                    sys.exit("A native fixture disk and the guest inputs are required")
                 native_fixture = Path(operands[1])
                 if native_fixture.is_symlink() or not native_fixture.is_file() or not native_fixture.stat().st_size:
                     sys.exit("A regular native fixture disk is required")
@@ -523,8 +528,8 @@ if __name__ == "__main__":
             )):
                 sys.exit("Invalid RC0 archive rollback phase")
             evaluation_kernel = os.environ.get("PHANTOWD_RC0_MIXED_SQUASHFS_KERNEL")
-            if native_fixture is not None and (protocol != "mixed" or evaluation_kernel):
-                sys.exit("The native fixture requires the mixed profile and its Buildroot kernel")
+            if native_fixture is not None and (protocol not in ("mixed", *INTERRUPTIONS) or evaluation_kernel):
+                sys.exit("The native fixture requires a mixed or interruption profile and its Buildroot kernel")
             if evaluation_kernel:
                 if protocol != "mixed":
                     sys.exit("The SquashFS evaluation kernel requires the mixed fixture")

@@ -49,7 +49,7 @@ func iscsiArchiveIndex(phase string) int {
 }
 
 func iscsiClient(phase string) error {
-	const initiator = "/rc0-fixture/initiator"
+	initiator := fixtureFile("initiator")
 	if phase == "iscsi-loss-client" || phase == "iscsi-storage-loss-client" {
 		return backingpin.RunQEMULIONetworkPeer(initiator, true)
 	}

@@ -26,7 +26,9 @@ MANAGEMENT_MODES = ("management-rollback", "management-interruption", "managemen
                     "management-partial-interruption")
 NATIVE_MANAGEMENT_MODES = ("native-xz-rollback", "native-xz-interruption")
 NATIVE_TRIAL_MODE = "native-xz-trial-interruption"
-NATIVE_MODES = (*NATIVE_MANAGEMENT_MODES, NATIVE_TRIAL_MODE)
+NATIVE_SERVICE_MODES = tuple(f"native-xz-{mode}" for mode in PHASES)
+SIGNED_NATIVE_MODES = (NATIVE_TRIAL_MODE, *NATIVE_SERVICE_MODES)
+NATIVE_MODES = (*NATIVE_MANAGEMENT_MODES, *SIGNED_NATIVE_MODES)
 TRIAL_MODES = ("trial-interruption", NATIVE_TRIAL_MODE)
 NATIVE_XZ_COMPARISON = "candidate-xz-comparison.txt"
 NATIVE_XZ_BOOT = "candidate-xz-boot.sha256"
@@ -63,6 +65,7 @@ def read(path, limit=8192):
 
 
 def expected_files(mode):
+    service_mode = mode.removeprefix("native-xz-")
     names = {f"{role}-{suffix}" for role in ROLES for suffix in
              ("source.txt", "comparison.txt", "check.txt", "boot.sha256")}
     names.update(("release-preview.json", "runner.log"))
@@ -71,8 +74,8 @@ def expected_files(mode):
     elif mode in (*MANAGEMENT_MODES, *NATIVE_MANAGEMENT_MODES):
         names.update(f"rc0-management.{phase}.log" for phase, _ in MANAGEMENT_BOOTS)
     else:
-        names.update(guest_log_name(phase, role) for phase in PHASES[mode] for role in ("server", "client"))
-    if mode == "iscsi-interruption":
+        names.update(guest_log_name(phase, role) for phase in PHASES[service_mode] for role in ("server", "client"))
+    if service_mode == "iscsi-interruption":
         names.add("initiator.sha256")
     if mode in NATIVE_MODES:
         names.update((NATIVE_XZ_COMPARISON, NATIVE_XZ_BOOT))
@@ -245,7 +248,9 @@ def check_runner(mode, content, boot, pair, require_preparation_boot=False, requ
                 raise ValueError("the trial log lacks the fallback reader preflight and ordered preparation evidence")
         return
 
-    seed, interrupt, fallback = PHASES[mode]
+    native = mode in NATIVE_SERVICE_MODES
+    service_mode = mode.removeprefix("native-xz-")
+    seed, interrupt, fallback = PHASES[service_mode]
     ready = "guests=2 normal_init=true nftables=true host_network=none"
     prefix = pair["INTERRUPTIONS"][interrupt]
     expected = [
@@ -254,7 +259,7 @@ def check_runner(mode, content, boot, pair, require_preparation_boot=False, requ
         f"PHANTOWD_RC0_{fallback.replace('-', '_').upper()}_READY {ready}",
     ]
     seen = [line for line in lines if line.startswith("PHANTOWD_RC0_")]
-    if require_service_boot_sets or any(line.startswith(SERVICE_BOOT) for line in seen):
+    if native or require_service_boot_sets or any(line.startswith(SERVICE_BOOT) for line in seen):
         ordered = []
         for phase, role, outcome in zip(
                 (seed, interrupt, fallback), ("fallback", "candidate", "fallback"), expected, strict=True):
@@ -265,11 +270,15 @@ def check_runner(mode, content, boot, pair, require_preparation_boot=False, requ
     elif seen != expected:
         raise ValueError("the service log lacks the ordered seed, interruption and fallback evidence")
     for role in ("server", "client"):
-        if not pair["has_interruption_checkpoint"](interrupt, role, guest_log(content, interrupt, role)):
+        if not pair["has_interruption_checkpoint"](interrupt, role, guest_log(content, interrupt, role),
+                                                   squashfs=native):
             raise ValueError(f"the {role} log lacks the retained interruption checkpoint")
         for phase in (seed, fallback):
-            if not pair["has_clean_guest_markers"](phase, role, guest_log(content, phase, role).splitlines(),
-                                                   archive_rollback=mode == "smb-interruption"):
+            guest_lines = guest_log(content, phase, role).splitlines()
+            if native and (guest_lines.count(pair["EXT2_ROOT"]) != 1 or pair["SQUASHFS_ROOT"] in guest_lines):
+                raise ValueError(f"the {phase} {role} log lacks the read-only ext2 fallback mount")
+            if not pair["has_clean_guest_markers"](phase, role, guest_lines,
+                                                   archive_rollback=service_mode == "smb-interruption"):
                 raise ValueError(f"the {phase} {role} log lacks clean completion evidence")
 
 
@@ -313,11 +322,11 @@ def verify_mode_records(mode, content, receipts, preview_digest, require_prepara
         if content[NATIVE_XZ_BOOT] != native_boot:
             raise ValueError("the native XZ boot record differs from the approved comparison")
         boot[0] = native_boot
-        if mode == NATIVE_TRIAL_MODE and (not embedded or approved_manifests is None
+        if mode in SIGNED_NATIVE_MODES and (not embedded or approved_manifests is None
                 or APPROVED_MANIFESTS_RECORD not in content or plan.get("rc0_native_trial_images") != {
                     "candidate_sha256": digest(boot[0]), "fallback_sha256": digest(boot[1]),
                 }):
-            raise ValueError("the native journal trial differs from the signed candidate and fallback boot sets")
+            raise ValueError("the native rehearsal differs from the signed candidate and fallback boot sets")
     check_runner(mode, content, boot, pair, require_preparation_boot, require_service_boot_sets,
                  require_seed_rollback)
 
@@ -420,7 +429,7 @@ def main():
         parser.error("--approved-inventories is required for campaign mode and applies only to that mode")
     if args.require_preparation_boot and args.mode not in (*TRIAL_MODES, "campaign"):
         parser.error("--require-preparation-boot applies to journal trial and campaign modes")
-    if args.require_service_boot_sets and args.mode not in (*PHASES, "campaign"):
+    if args.require_service_boot_sets and args.mode not in (*PHASES, *NATIVE_SERVICE_MODES, "campaign"):
         parser.error("--require-service-boot-sets applies to service interruption and campaign modes")
     if args.require_seed_rollback and args.mode not in ("management-rollback", "native-xz-rollback", "campaign"):
         parser.error("--require-seed-rollback applies to management-rollback, native-xz-rollback and campaign modes")
@@ -429,8 +438,8 @@ def main():
             parser.error("--approved-xz-sha256 is required for native XZ recovery")
     elif args.approved_xz_sha256 is not None:
         parser.error("--approved-xz-sha256 applies only to native XZ recovery")
-    if args.mode == NATIVE_TRIAL_MODE and args.approved_manifests is None:
-        parser.error("--approved-manifests is required for the native XZ journal trial")
+    if args.mode in SIGNED_NATIVE_MODES and args.approved_manifests is None:
+        parser.error("--approved-manifests is required for the native XZ journal trial and service interruptions")
     requirements = {
         "require_preparation_boot": args.require_preparation_boot,
         "require_service_boot_sets": args.require_service_boot_sets,

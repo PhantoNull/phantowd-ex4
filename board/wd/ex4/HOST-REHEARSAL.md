@@ -571,6 +571,21 @@ The archive runner and offline reviewer require the XZ comparison to
 match the exact receipt included in the signed payload roster. Ext2-only
 fallback and candidate receipts keep their existing independent checks.
 
+For service recovery, use `native-xz-smb-interruption`,
+`native-xz-nfs-interruption` or `native-xz-iscsi-interruption` in both
+archive commands. Omit the seed options and supply the schema 3 preview,
+both approved manifests and the approved XZ comparison digest. For iSCSI,
+set `PHANTOWD_RC0_ISCSI_CLIENT` to the pinned ARMv5 test initiator.
+Use a fresh evidence directory for each service.
+
+Each rehearsal seeds state and data with the ext2 fallback, boots the
+candidate SquashFS read-only with a separate fixture disk, and stops both
+candidate guests after they confirm the service's synced checkpoint. The
+ext2 fallback then checks the retained data and completes another write.
+The reviewer checks the signed boot-set digests in order, the read-only
+root filesystem in both guest logs for each phase, and the service markers.
+Each guest pair communicates over a private QEMU socket.
+
 The two independently built XZ images at `bd793fe` matched. The rehearsal
 paired that native image and its verified source bundle with the previous
 `ad8c2db` ext2 archive. Separate disposable keys signed the two manifests,
@@ -580,6 +595,16 @@ QEMU rollback checked the original administrator, certificate replacement
 and random seed across the same image pair. In the native interruption case
 the fallback replayed the same ext4 state disk and served the replacement
 certificate after stopping the candidate at its authenticated checkpoint.
+With the same signed pair, each of the three service rehearsals recovered
+the synced writes and completed a new write. The independently checked
+rehearsal inventories have these SHA-256 digests.
+
+| Service | Evidence inventory SHA-256 |
+|---|---|
+| SMB | `ac4680bfdf695ed96ddd7d3813a3c92f6d1459a2dd62a967fdc190b1dcb7719d` |
+| NFS | `dd92b9f5ac2f7d4a8cad744ca284c22d3df0155455006fdcc65dd4727552bea8` |
+| iSCSI | `3ca40e6bf81799870a6cf2cdfde86dda5e87573ec51e60bf6daef8274a5dcb69` |
+
 [Candidate build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47037145621)
 
 ### Review the interruption results for one image pair

@@ -35,19 +35,27 @@ fi
 mode=$1
 smb_archive=0
 native_trial=0
+native_service=0
 [ "$mode" != native-xz-trial-interruption ] || native_trial=1
 case "$mode" in
-    native-xz-rollback|native-xz-interruption|native-xz-trial-interruption)
+    native-xz-nfs-interruption|native-xz-smb-interruption|native-xz-iscsi-interruption)
+        native_service=1 ;;
+esac
+case "$mode" in
+    native-xz-*)
         if [ -z "$native_image" ] || [ -z "$release_preview" ]; then
             echo 'Native XZ recovery requires an approved XZ comparison and a paired release preview' >&2
             exit 2
         fi ;;
+esac
+case "$mode" in
+    native-xz-rollback|native-xz-interruption|native-xz-trial-interruption|native-xz-nfs-interruption|native-xz-iscsi-interruption) ;;
     management-rollback|management-interruption|management-staged-interruption|management-partial-interruption|nfs-rollback|nfs-interruption|iscsi-rollback|iscsi-interruption|trial-interruption) ;;
-    smb-rollback|smb-interruption) smb_archive=1 ;;
+    smb-rollback|smb-interruption|native-xz-smb-interruption) smb_archive=1 ;;
     *) echo 'Choose an RC0 rollback or interruption mode' >&2; exit 2 ;;
 esac
-if [ "$native_trial" = 1 ] && ! "$with_manifests"; then
-    echo 'The native XZ journal trial requires both approved manifests' >&2
+if { [ "$native_trial" = 1 ] || [ "$native_service" = 1 ]; } && ! "$with_manifests"; then
+    echo 'This native XZ rehearsal requires both approved manifests' >&2
     exit 2
 fi
 case "$mode:$native_image" in
@@ -112,7 +120,7 @@ if [ "$#" -ge 11 ]; then
         else
             set --
         fi
-        if [ "$native_trial" = 1 ]; then
+        if [ "$native_trial" = 1 ] || [ "$native_service" = 1 ]; then
             set -- "$@" --native-trial
         fi
         python3 -B "$support/verify-rc0-release-preview.py" "$scratch/release-preview.json" \
@@ -148,7 +156,7 @@ initiator=
 trial_api=
 trial_host_tools=
 case "$mode" in
-    iscsi-*)
+    iscsi-*|native-xz-iscsi-interruption)
         supplied=${PHANTOWD_RC0_ISCSI_CLIENT:?set the pinned ARMv5 fixture initiator}
         [ -f "$supplied" ] && [ ! -L "$supplied" ] || exit 1
         initiator="$scratch/iscsi-initiator"

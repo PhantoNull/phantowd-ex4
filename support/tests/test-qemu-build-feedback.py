@@ -197,8 +197,7 @@ class BuildFeedbackTests(unittest.TestCase):
         check = verifier["check_runner"]
         real_pair = runpy.run_path(str(ROOT / "support/qemu-rc0-pair.py"))
         pair = {
-            "INTERRUPTIONS": real_pair["INTERRUPTIONS"],
-            "has_interruption_checkpoint": lambda *_: True,
+            **real_pair,
             "has_clean_guest_markers": lambda *_, **__: True,
         }
         candidate, fallback = b"candidate boot checksums\n", b"fallback boot checksums\n"
@@ -214,10 +213,13 @@ class BuildFeedbackTests(unittest.TestCase):
             )
             logs = {f"rc0-management.{phase}-{role}.log": b""
                     for phase in phases for role in ("server", "client")}
+            for role in ("server", "client"):
+                name = verifier["guest_log_name"](interrupted, role)
+                logs[name] = ("\n".join(pair["PAIRS"][interrupted][role]) + "\n").encode()
 
-            def run(lines, strict=False, selected=boot):
-                evidence = {**logs, "runner.log": ("\n".join(lines) + "\n").encode()}
-                check(mode, evidence, selected, pair, require_service_boot_sets=strict)
+            def run(lines, strict=False, selected=boot, selected_mode=mode, guest_logs=logs):
+                evidence = {**guest_logs, "runner.log": ("\n".join(lines) + "\n").encode()}
+                check(selected_mode, evidence, selected, pair, require_service_boot_sets=strict)
 
             stamps = [
                 f"PHANTOWD_RC0_SERVICE_ARCHIVE_BOOT phase={phase} role={role} "
@@ -238,6 +240,28 @@ class BuildFeedbackTests(unittest.TestCase):
                 ):
                     with self.assertRaisesRegex(ValueError, "ordered service boot sets"):
                         run(changed, strict=strict, selected=selected)
+
+            native_mode = f"native-xz-{mode}"
+            ext2_mount = (pair["EXT2_ROOT"] + "\n").encode()
+            xz_mount = (pair["SQUASHFS_ROOT"] + "\n").encode()
+            native_logs = {
+                verifier["guest_log_name"](phase, role):
+                    (xz_mount if phase == interrupted else ext2_mount)
+                    + logs[verifier["guest_log_name"](phase, role)]
+                for phase in phases for role in ("server", "client")
+            }
+            with self.subTest(mode=native_mode):
+                run(ordered, selected_mode=native_mode, guest_logs=native_logs)
+                with self.assertRaisesRegex(ValueError, "ordered service boot sets"):
+                    run(results, selected_mode=native_mode, guest_logs=native_logs)
+                name = verifier["guest_log_name"](interrupted, "client")
+                without_native_boot = {**native_logs, name: ext2_mount + logs[name]}
+                with self.assertRaisesRegex(ValueError, "interruption checkpoint"):
+                    run(ordered, selected_mode=native_mode, guest_logs=without_native_boot)
+                name = verifier["guest_log_name"](restored, "server")
+                without_ext2_boot = {**native_logs, name: xz_mount}
+                with self.assertRaisesRegex(ValueError, "read-only ext2 fallback mount"):
+                    run(ordered, selected_mode=native_mode, guest_logs=without_ext2_boot)
 
     def test_recovery_evidence_checks_the_independent_pin_before_logs(self):
         script = ROOT / "support/verify-rc0-recovery-evidence.py"

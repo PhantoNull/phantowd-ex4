@@ -4,10 +4,10 @@
 set -eu
 
 case "$#:${4:-}" in
-    4:squashfs-persistence|4:native-xz-persistence|4:native-xz-mixed|4:native-xz-rollback|4:native-xz-interruption) ;;
+    4:squashfs-persistence|4:native-xz-persistence|4:native-xz-mixed|4:native-xz-rollback|4:native-xz-interruption|4:native-xz-nfs-interruption|4:native-xz-smb-interruption|4:native-xz-iscsi-interruption) ;;
     3:|4:cooling-hold|4:initial-recovery|4:restore|4:management-rollback|4:management-interruption|4:management-staged-interruption|4:management-partial-interruption|4:nfs|4:nfs-rollback|4:nfs-interruption|4:nfs-storage-loss|4:smb|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:smb-upgrade|4:smb-rollback|4:smb-interruption|4:iscsi|4:iscsi-rollback|4:iscsi-interruption|4:iscsi-loss|4:iscsi-storage-loss|4:mixed) ;;
     *)
-        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [cooling-hold|initial-recovery|restore|squashfs-persistence|native-xz-persistence|native-xz-mixed|native-xz-rollback|native-xz-interruption|management-rollback|management-interruption|management-staged-interruption|management-partial-interruption|nfs|nfs-rollback|nfs-interruption|nfs-storage-loss|smb|smb-legacy|smb-loss|smb-storage-loss|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-rollback|iscsi-interruption|iscsi-loss|iscsi-storage-loss|mixed]' >&2
+        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [cooling-hold|initial-recovery|restore|squashfs-persistence|native-xz-persistence|native-xz-mixed|native-xz-rollback|native-xz-interruption|native-xz-nfs-interruption|native-xz-smb-interruption|native-xz-iscsi-interruption|management-rollback|management-interruption|management-staged-interruption|management-partial-interruption|nfs|nfs-rollback|nfs-interruption|nfs-storage-loss|smb|smb-legacy|smb-loss|smb-storage-loss|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-rollback|iscsi-interruption|iscsi-loss|iscsi-storage-loss|mixed]' >&2
         exit 2 ;;
 esac
 images=$1
@@ -53,13 +53,15 @@ if [ -n "${PHANTOWD_RC0_MIXED_SQUASHFS_KERNEL:-}" ] && [ "$mode" != mixed ]; the
 fi
 archive_rollback=${PHANTOWD_RC0_SMB_ARCHIVE_ROLLBACK:-0}
 case "$archive_rollback:$mode" in
-    0:*|1:smb-rollback|1:smb-interruption) ;;
-    *) echo 'Archive rollback requires smb-rollback or smb-interruption mode' >&2; exit 2 ;;
+    1:native-xz-smb-interruption|1:smb-rollback|1:smb-interruption) ;;
+    0:native-xz-smb-interruption) echo 'Native SMB interruption requires signed archive rollback' >&2; exit 2 ;;
+    0:*) ;;
+    *) echo 'Archive rollback requires an SMB rollback or interruption mode' >&2; exit 2 ;;
 esac
 initiator=${PHANTOWD_RC0_ISCSI_CLIENT:-}
 case "$mode:$initiator" in
     native-xz-persistence:?*|native-xz-rollback:?*|native-xz-interruption:?*) exit 2 ;;
-    iscsi:*|iscsi-*:*|mixed:*|native-xz-mixed:*|*:?*)
+    iscsi:*|iscsi-*:*|native-xz-iscsi-interruption:*|mixed:*|native-xz-mixed:*|*:?*)
         [ -f "$initiator" ] && [ ! -L "$initiator" ] || exit 1 ;;
 esac
 qemu=${QEMU_SYSTEM_ARM:-qemu-system-arm}
@@ -76,10 +78,10 @@ case "$mode" in
     management-rollback|management-interruption|management-staged-interruption|management-partial-interruption|native-xz-rollback|native-xz-interruption)
         archive_service=management
         archive_fallback=${PHANTOWD_RC0_MANAGEMENT_ROLLBACK_FROM:?set the directory of the retained management fallback image} ;;
-    nfs-rollback|nfs-interruption)
+    nfs-rollback|nfs-interruption|native-xz-nfs-interruption)
         archive_service=nfs
         archive_fallback=${PHANTOWD_RC0_NFS_ROLLBACK_FROM:?set the directory of the retained NFS fallback image} ;;
-    iscsi-rollback|iscsi-interruption)
+    iscsi-rollback|iscsi-interruption|native-xz-iscsi-interruption)
         archive_service=iscsi
         archive_fallback=${PHANTOWD_RC0_ISCSI_ROLLBACK_FROM:?set the directory of the retained iSCSI fallback image} ;;
 esac
@@ -544,6 +546,21 @@ record_archive_boot() {
         "$1" "$2" "$3" "${boot_set%% *}"
 }
 
+run_archive_pair() {
+    (umask 022; : > "$log_prefix.$phase-server.log"; : > "$log_prefix.$phase-client.log")
+    root_kind=rootfs.ext2
+    set -- "$qemu" "$boot_images" "$image" "$data" "$volume" "$log_prefix" "$phase"
+    case "$mode:$role" in
+        native-xz-*:candidate)
+            root_kind=rootfs.squashfs
+            set -- --native-fixture "$fixture_disk" "$@" ;;
+    esac
+    if [ "$archive_rollback" = 1 ] || [ -n "$archive_service" ]; then
+        record_archive_boot SERVICE "$phase" "$role" "$boot_images" "$root_kind"
+    fi
+    python3 -B "$support/qemu-rc0-pair.py" "$@"
+}
+
 run_smb_upgrade() {
     old_images=${PHANTOWD_RC0_SMB_UPGRADE_FROM:?set the directory of the retained fallback image}
     verify_original_images "$old_images"
@@ -559,21 +576,17 @@ run_smb_upgrade() {
     set -- smb-upgrade-seed smb-upgrade-reopen
     case "$mode" in
         smb-rollback) set -- "$@" smb-upgrade-rollback ;;
-        smb-interruption)
+        smb-interruption|native-xz-smb-interruption)
             mkfs.ext4 -F -q -U 11111111-2222-3333-4444-555555555555 "$volume"
             set -- smb-upgrade-seed smb-upgrade-interrupt smb-upgrade-rollback
             ;;
     esac
     for phase do
-        (umask 022; : > "$log_prefix.$phase-server.log"; : > "$log_prefix.$phase-client.log")
         case "$phase" in
             smb-upgrade-reopen|smb-upgrade-interrupt) role=candidate; boot_images=$images; image=$new_image ;;
             *) role=fallback; boot_images=$old_images; image=$old_image ;;
         esac
-        if [ "$archive_rollback" = 1 ]; then
-            record_archive_boot SERVICE "$phase" "$role" "$boot_images"
-        fi
-        python3 -B "$support/qemu-rc0-pair.py" "$qemu" "$boot_images" "$image" "$data" "$volume" "$log_prefix" "$phase"
+        run_archive_pair
     done
 }
 
@@ -591,13 +604,11 @@ run_archive_rollback() {
     case "$mode" in *-interruption) set -- seed interrupt fallback ;; esac
     for stage do
         phase="$archive_service-archive-$stage"
-        (umask 022; : > "$log_prefix.$phase-server.log"; : > "$log_prefix.$phase-client.log")
         case "$stage" in
             candidate|interrupt) role=candidate; boot_images=$images; image=$new_image ;;
             *) role=fallback; boot_images=$archive_fallback; image=$old_image ;;
         esac
-        record_archive_boot SERVICE "$phase" "$role" "$boot_images"
-        python3 -B "$support/qemu-rc0-pair.py" "$qemu" "$boot_images" "$image" "$data" "$volume" "$log_prefix" "$phase"
+        run_archive_pair
     done
 }
 
@@ -729,10 +740,14 @@ prepare_native_fixture() {
 }
 
 case "$mode" in
-    native-xz-rollback|native-xz-interruption)
+    native-xz-rollback|native-xz-interruption|native-xz-nfs-interruption|native-xz-smb-interruption|native-xz-iscsi-interruption)
         python3 -B "$support/build-rc0-squashfs.py" --check-native "$images/rootfs.ext2" "$images/rootfs.squashfs"
         prepare_native_fixture
-        run_management_rollback
+        case "$mode" in
+            native-xz-nfs-interruption|native-xz-iscsi-interruption) run_archive_rollback ;;
+            native-xz-smb-interruption) run_smb_upgrade ;;
+            *) run_management_rollback ;;
+        esac
         sha256sum -c "$scratch/base.sha256"
         exit ;;
     native-xz-persistence)

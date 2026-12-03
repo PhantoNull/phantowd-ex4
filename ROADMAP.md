@@ -4286,6 +4286,10 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   ext2 boot sets in the preview. It records a trial on read-only SquashFS,
   resets QEMU after journal persistence and checks fallback confirmation
   on two ext2 boots, with read-only audit media on the last boot.
+  The native service rehearsals use the same signed boot-set pairing. They
+  stop the SMB, NFS or iSCSI guest pair after its synced checkpoint on
+  read-only SquashFS and check that the ext2 fallback can recover the same
+  state and data disks and complete a new write.
   [Native archive rehearsal](board/wd/ex4/HOST-REHEARSAL.md#record-a-rollback-rehearsal-with-verified-images)
 - **M10.6 — User instructions.** Exact compatibility, backup, installation,
   verification, upgrade, rollback and unbrick steps; explicit unsupported cases.
