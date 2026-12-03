@@ -396,6 +396,9 @@ archive reached the normal login with no state disk and no seed write. The
 three-boot management rehearsal verified a private root-owned seed, a changed
 seed after restart and HTTPS operation when a redirected seed was left
 untouched.
+Each clean RC0 build now requires those seed checks during its three
+management boots. Set `PHANTOWD_RC0_SEED_FIXTURE=1` for the optional XZ
+rehearsal with an archive built after the read-only seed change.
 
 Physical admission still depends on the boot path, image container overhead,
 usable storage and separately qualified state and recovery. Measure working

@@ -81,6 +81,10 @@ if grep -Fx 'BR2_PACKAGE_SAMBA4_AD_DC=y' "$output/.config" >/dev/null; then
     exit 1
 fi
 build all
+if [ -e "$output/target/etc/init.d/S01seedrng" ] || [ -L "$output/target/etc/init.d/S01seedrng" ]; then
+    echo 'RC0 must refresh the random seed through admitted state' >&2
+    exit 1
+fi
 if [ -n "$(find "$output/target/usr/lib" \( -name ceph.so -o -name ceph_new.so \
     -o -name ceph_snapshots.so -o -name ceph_rgw.so \) -print -quit)" ]; then
     echo 'RC0 must not package Samba Ceph VFS modules' >&2
@@ -124,7 +128,7 @@ curl --fail --location --max-time 60 --proto '=https' --tlsv1.2 \
     https://codeload.github.com/sahlberg/libiscsi/tar.gz/refs/tags/1.20.0
 sh "$external/support/container/build-qemu-iscsi-client.sh" "$external" \
     "$output/libiscsi-1.20.0.tar.gz" "$output/host" "$iscsi_build"
-PHANTOWD_RC0_ISCSI_CLIENT="$iscsi_build/phantowd-iscsi-fixture-client" \
+PHANTOWD_RC0_SEED_FIXTURE=1 PHANTOWD_RC0_ISCSI_CLIENT="$iscsi_build/phantowd-iscsi-fixture-client" \
     sh "$external/support/qemu-rc0-management.sh" "$output/images" "$output/host/bin/go" \
     "$evidence/rc0-management"
 

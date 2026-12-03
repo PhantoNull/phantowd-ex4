@@ -14,6 +14,11 @@ images=$1
 host_go=$2
 log_prefix=$3
 mode=${4:-all}
+seed_fixture=${PHANTOWD_RC0_SEED_FIXTURE:-0}
+case "$seed_fixture:$mode" in
+    0:*|1:all|1:squashfs-persistence) ;;
+    *) echo 'The seed fixture requires the three-boot management rehearsal' >&2; exit 2 ;;
+esac
 persistence_kernel=${PHANTOWD_RC0_PERSISTENCE_SQUASHFS_KERNEL:-}
 case "$mode:$persistence_kernel" in
     squashfs-persistence:?*)
@@ -247,10 +252,52 @@ if [ "$phase" = seed ]; then
     if grep -F "\"$table\"" /run/rc0-nft-after.json; then exit 1; fi
     echo 'PHANTOWD_RC0_NFT_READY inet=verified json=1 table=removed scope=nicless-qemu'
 fi
+seed_fixture=0
+case " $(cat /proc/cmdline) " in *' phantowd.seed-fixture=1 '*) seed_fixture=1 ;; esac
+check_private_seed() {
+    test -f "$seed_file" && test ! -L "$seed_file" || return 1
+    set -- $(ls -ln "$seed_file")
+    test "$1:$2:$3" = "-r--------:1:0" && test "$5" -ge 32 && test "$5" -le 256
+}
+if [ "$seed_fixture" = 1 ]; then
+    seed_file=/mnt/rc0-state/seedrng/seed.credit
+    case "$phase" in
+        seed)
+            test ! -e "$seed_file"
+            test ! -L "$seed_file" ;;
+        verify|rotated)
+            check_private_seed
+            cp "$seed_file" /run/rc0-previous-seed ;;
+        *) exit 1 ;;
+    esac
+    if [ "$phase" = rotated ]; then
+        mv "$seed_file" /run/rc0-seed-outside-state
+        ln -s /run/rc0-seed-outside-state "$seed_file"
+    fi
+fi
 if ! /rc0-fixture/runner "$phase"; then
     echo PHANTOWD_RC0_SUPERVISOR_FAILED
     sync
     exec reboot -f
+fi
+if [ "$seed_fixture" = 1 ]; then
+    case "$phase" in
+        seed) check_private_seed ;;
+        verify)
+            check_private_seed
+            comparison=0
+            cmp -s -- /run/rc0-previous-seed "$seed_file" || comparison=$?
+            if [ "$comparison" -ne 1 ]; then
+                echo 'RC0 seed replacement could not be verified' >&2
+                exit 1
+            fi ;;
+        rotated)
+            test -L "$seed_file"
+            test "$(readlink "$seed_file")" = /run/rc0-seed-outside-state
+            cmp -s -- /run/rc0-previous-seed /run/rc0-seed-outside-state
+            test ! -e /mnt/rc0-state/seedrng/seed.no-credit ;;
+    esac
+    echo "PHANTOWD_RC0_SEED_CONTROL phase=$phase verified=true"
 fi
 # The review fixtures retain storage and their firewall. The emulator
 # discards both disposable disks after the verified reboot.
@@ -349,6 +396,9 @@ run_boot() {
             fixture_arguments=' phantowd.tls-incomplete=1'
             cut_option=--tls-incomplete-replacement ;;
         management-partial-interruption:rotated) fixture_arguments=' phantowd.tls-incomplete=1' ;;
+    esac
+    case "$seed_fixture:$boot_phase" in
+        1:seed|1:verify|1:rotated) fixture_arguments="$fixture_arguments phantowd.seed-fixture=1" ;;
     esac
     # The hosted reader has a different UID. Keep the fixture inputs private.
     (umask 022; : > "$log")
@@ -518,6 +568,14 @@ run_tls_boots() {
         storage="PHANTOWD_RC0_BOOT_STORAGE_READY phase=$phase exact_bind=true registry_lock=verified release=verified"
         samba="PHANTOWD_RC0_SAMBA_STATE_READY phase=$phase original=true runtime_lock=verified release=verified"
         chap="PHANTOWD_RC0_ISCSI_CREDENTIALS phase=$phase opaque=true original=true lock_released=true"
+        if [ "$seed_fixture" = 1 ] && ! awk -v expected="PHANTOWD_RC0_SEED_CONTROL phase=$phase verified=true" '
+            { sub(/\r$/, "") }
+            $0 == expected { verified++ }
+            END { exit !(verified == 1) }
+        ' "$log"; then
+            echo "The $phase boot did not verify the RC0 seed lifecycle" >&2
+            exit 1
+        fi
         if ! awk -v ready="$expected" -v identities="$identities" -v storage="$storage" -v samba="$samba" -v chap="$chap" -v stopped="PHANTOWD_RC0_STATE_UNMOUNTED phase=$phase" '
             { sub(/\r$/, "") }
             $0 == ready { startup++ }

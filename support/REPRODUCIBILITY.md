@@ -118,6 +118,13 @@ attempt. The evidence covers the generic ARMv5 boot and separately compiled
 EX4 device tree. Physical qualification still follows the
 [EX4 hardware matrix](../board/wd/ex4/HARDWARE-QUALIFICATION.md).
 
+For PR #337 at head `a5b6cf1`, the first attempt tested merge `ad8c2db` and
+tree `9126af7`. A local replay checked all four archive digests and reproduced
+the hosted receipt byte for byte. It verified the seven QEMU payload files,
+one EX4 device tree and five guest logs. The state-reboot log reached the NFS
+reboot marker and the persistent-state reboot marker.
+[ARMv5 baseline](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47014389055)
+
 ## Recheck a retained RC0 build
 
 To recheck both lanes and all fourteen guest records together, download and
