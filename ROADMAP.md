@@ -4466,6 +4466,10 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   interruption, the ext2 fallback must replay the state journal, reject the
   previous password and authenticate the new one using the original TLS
   certificate and NAS policy.
+  The native replay can now require the password interruption as its seventh
+  independently pinned record. It checks the same signed preview, manifests
+  and boot-set receipts for this record as for the journal, TLS and service
+  rehearsals.
   [Password rollback rehearsal](board/wd/ex4/HOST-REHEARSAL.md#rehearse-administrator-access-after-a-native-xz-rollback)
 - **M10.6 — User instructions.** Exact compatibility, backup, installation,
   verification, upgrade, rollback and unbrick steps; explicit unsupported cases.

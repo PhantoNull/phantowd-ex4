@@ -640,7 +640,7 @@ SHA-256 is `f1d645edbe4ea0c1ac4915c61db3791d245a9ecda5df8c9685ccae4d57721634`.
 
 ### Review the signed native XZ campaign
 
-Retain the six rehearsal directories under `NATIVE_PAIR_EVIDENCE`, with each
+Retain the seven rehearsal directories under `NATIVE_PAIR_EVIDENCE`, with each
 directory named for the mode passed to the archive runner.
 
 - `native-xz-trial-interruption`
@@ -649,8 +649,9 @@ directory named for the mode passed to the archive runner.
 - `native-xz-smb-interruption`
 - `native-xz-nfs-interruption`
 - `native-xz-iscsi-interruption`
+- `native-xz-password-interruption`
 
-Keep the six approved inventory digests in a separate file, using one mode,
+Keep the seven approved inventory digests in a separate file, using one mode,
 a single space and its digest per line. Verify both detached signatures
 and retain the exact approved manifests, the same schema 3 preview and
 its separately recorded digest, and the independently approved XZ
@@ -660,20 +661,26 @@ comparison digest.
 python3 -B support/verify-rc0-recovery-evidence.py native-xz-campaign \
   "$NATIVE_PAIR_EVIDENCE" "$CANDIDATE_NATIVE_RECEIPT" "$FALLBACK_RECEIPT" \
   "$APPROVED_PREVIEW_SHA256" --approved-xz-sha256 "$APPROVED_XZ_SHA256" \
-  --require-fallback-approval \
+  --require-fallback-approval --require-password-interruption \
   --approved-inventories "$APPROVED_RECOVERY_DIGESTS" \
   --approved-manifests "$SIGNED_CANDIDATE_MANIFEST" "$SIGNED_FALLBACK_MANIFEST"
 ```
 
-For archived evidence that covers the first-boot deadline only, use
+For the earlier six-mode archive, use its six directories and pin file without
+`--require-password-interruption`. For archived journal evidence that covers
+the first-boot deadline only, use
 `--require-first-boot-deadline`. Earlier archives use the default journal
 preparation check.
 Add `--require-seed-rollback` if the management rollback used the older
 fallback and seed check described above. The reviewer always checks the
 journal preparation and the ordered service boot sets. It requires the
-same signed native candidate, ext2 fallback and preview in all six modes.
-The receipt binds both manifest hashes to the approved XZ comparison,
-preview and six evidence inventories.
+same signed native candidate, ext2 fallback and preview in every mode.
+The password check also requires the recorded boot order, password change
+and separate session revocation before interruption, and recovery of access
+with the replacement password and original TLS certificate. The receipt
+binds both manifest hashes to the approved XZ comparison, preview and every
+evidence inventory. It records `admin_password_interruption=verified` when
+the seventh mode passes.
 
 The verified `bd793fe` and `ad8c2db` campaign, including the seed check,
 produced receipt SHA-256
@@ -692,6 +699,10 @@ receipt SHA-256 `0bcca4cc48dc4802fdc7a862b240c5043e29870482613996d154b9b729fc7f1
 This journal run preserved the replaced confirmation on ext4 and resumed it
 from an independently retained approval with fresh checks on that kernel boot.
 The next kernel boot refused to reuse the approval.
+The seven-mode replay used the approval-required journal and the previously
+recorded password interruption for that same signed pair. It verified all
+seven pinned directories and produced receipt SHA-256
+`a9ca387938344899dbbb24ec5c0cdd215744bbdb11dceec9a658b0236ce41537`.
 These receipts cover disposable ARMv5 QEMU guests. The physical recovery
 and installation requirements are recorded in the board matrix.
 [Hardware qualification](HARDWARE-QUALIFICATION.md#physical-capability-matrix)

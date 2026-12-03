@@ -399,7 +399,7 @@ class BuildFeedbackTests(unittest.TestCase):
                     self.assertEqual(result.stdout, "")
                     self.assertIn(diagnostic, result.stderr)
 
-    def test_native_recovery_campaign_requires_bound_inputs_and_all_six_modes(self):
+    def test_native_recovery_campaign_requires_bound_inputs_and_exact_roster(self):
         script = ROOT / "support/verify-rc0-recovery-evidence.py"
         modes = ("native-xz-trial-interruption", "native-xz-rollback", "native-xz-interruption",
                  "native-xz-nfs-interruption", "native-xz-smb-interruption", "native-xz-iscsi-interruption")
@@ -410,8 +410,9 @@ class BuildFeedbackTests(unittest.TestCase):
             evidence = root / "evidence"
             evidence.mkdir()
             approvals.write_text("".join(rows))
-            args = [sys.executable, "-B", str(script), "native-xz-campaign", evidence,
-                    root / "candidate", root / "fallback", "b" * 64, "--approved-inventories", approvals]
+            command = [sys.executable, "-B", str(script)]
+            inputs = [evidence, root / "candidate", root / "fallback", "b" * 64, "--approved-inventories", approvals]
+            args = [*command, "native-xz-campaign", *inputs]
             xz = [*args, "--approved-xz-sha256", "d" * 64]
             candidate_manifest, fallback_manifest = root / "candidate.json", root / "fallback.json"
             candidate_manifest.write_text("{}\n")
@@ -433,8 +434,19 @@ class BuildFeedbackTests(unittest.TestCase):
             approvals.write_text("".join(rows))
             for mode in modes:
                 (evidence / mode).mkdir()
-            (evidence / "extra").touch()
+            password_mode = "native-xz-password-interruption"
+            password_row = f"{password_mode} {'c' * 64}\n"
+            strict = [*complete, "--require-password-interruption"]
+            refuse(strict, 1, "campaign inventory approvals are incomplete")
+            approvals.write_text("".join([*rows, password_row]))
+            refuse(complete, 1, "unknown or duplicate campaign inventory approval")
+            refuse(strict, 1, "unexpected recovery campaign evidence roster")
+            (evidence / password_mode).mkdir()
+            refuse(strict, 1, "a regular candidate is required")
+            approvals.write_text("".join(rows))
             refuse(complete, 1, "unexpected recovery campaign evidence roster")
+            refuse([*command, "campaign", *inputs, "--require-password-interruption"], 2,
+                   "--require-password-interruption applies only to the native XZ campaign")
 
     def test_initial_recovery_console_evidence_requires_the_ordered_actions(self):
         script = ROOT / "support/qemu-rc0-check-initial-recovery.sh"

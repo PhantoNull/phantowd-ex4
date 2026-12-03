@@ -427,9 +427,14 @@ def read_campaign_pins(path, modes):
 
 def verify_campaign(campaign, directory, candidate, fallback, preview_digest, approvals, require_preparation_boot=False,
                     require_service_boot_sets=False, approved_manifests=None, require_seed_rollback=False,
-                    approved_xz_sha256=None, *, require_first_boot_deadline=False, require_fallback_approval=False):
+                    approved_xz_sha256=None, *, require_first_boot_deadline=False, require_fallback_approval=False,
+                    require_password_interruption=False):
     modes = CAMPAIGNS[campaign]
     native = campaign == NATIVE_CAMPAIGN
+    if require_password_interruption:
+        if not native:
+            raise ValueError("password interruption applies only to the native XZ campaign")
+        modes = (*modes, NATIVE_PASSWORD_MODE)
     approved = read_campaign_pins(approvals, modes)
     if directory.is_symlink() or not directory.is_dir():
         raise ValueError("a recovery campaign evidence directory is required")
@@ -460,6 +465,7 @@ def verify_campaign(campaign, directory, candidate, fallback, preview_digest, ap
     preparation = ("trial_preparation_evidence=verified",) if require_preparation_boot or require_first_boot_deadline or require_fallback_approval else ()
     deadline = ("trial_first_boot_deadline=verified",) if require_first_boot_deadline or require_fallback_approval else ()
     approval = ("trial_fallback_approval=verified",) if require_fallback_approval else ()
+    password_interruption = ("admin_password_interruption=verified",) if require_password_interruption else ()
     service_boot_sets = ("service_boot_sets=verified",) if require_service_boot_sets else ()
     seed_rollback = ("seed_rollback=verified",) if require_seed_rollback else ()
     manifest_check = ("approved_manifests=matched",) if approved_manifests is not None else ()
@@ -475,6 +481,7 @@ def verify_campaign(campaign, directory, candidate, fallback, preview_digest, ap
         *preparation,
         *deadline,
         *approval,
+        *password_interruption,
         *service_boot_sets,
         *seed_rollback,
         *manifest_check,
@@ -516,6 +523,8 @@ def main():
                         help="require ordered evidence of a missed first boot observation in the trial log")
     parser.add_argument("--require-fallback-approval", action="store_true",
                         help="require the first-boot deadline, exact fallback approval recovery and refusal after reboot")
+    parser.add_argument("--require-password-interruption", action="store_true",
+                        help="require a separately pinned administrator password interruption in the native XZ campaign")
     parser.add_argument("--require-service-boot-sets", action="store_true",
                         help="require the recorded boot set for each phase of a service interruption")
     parser.add_argument("--require-seed-rollback", action="store_true",
@@ -540,6 +549,8 @@ def main():
         parser.error("--require-first-boot-deadline applies to journal trial and campaign modes")
     if args.require_fallback_approval and args.mode not in (*TRIAL_MODES, *CAMPAIGNS):
         parser.error("--require-fallback-approval applies to journal trial and campaign modes")
+    if args.require_password_interruption and args.mode != NATIVE_CAMPAIGN:
+        parser.error("--require-password-interruption applies only to the native XZ campaign")
     if args.require_service_boot_sets and args.mode not in (*PHASES, *NATIVE_SERVICE_MODES, *CAMPAIGNS):
         parser.error("--require-service-boot-sets applies to service interruption and campaign modes")
     if args.require_seed_rollback and args.mode not in ("management-rollback", "native-xz-rollback", *CAMPAIGNS):
@@ -565,7 +576,8 @@ def main():
             requirements["approved_manifests"] = tuple(read(path, 65536) for path in args.approved_manifests)
         if args.mode in CAMPAIGNS:
             report = verify_campaign(args.mode, args.evidence, args.candidate_receipt, args.fallback_receipt,
-                                     args.approved_preview_sha256, args.approved_inventories, **requirements)
+                                     args.approved_preview_sha256, args.approved_inventories,
+                                     require_password_interruption=args.require_password_interruption, **requirements)
             print("\n".join(report))
             return
         manifest_digest = verify(args.mode, args.evidence, args.candidate_receipt, args.fallback_receipt,
