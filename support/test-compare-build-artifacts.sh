@@ -499,14 +499,26 @@ expect_no_receipt --verify-volume-registry "$registry" "$temporary/other-run" 12
 sed 's/https=verified/https=skipped/' "$temporary/registry-reopen.log" > "$registry/$registry_reopen"
 expect_no_receipt --verify-volume-registry "$registry" "$full_receipt" 123456789 2 one
 grep -F 'volume-registry evidence checksums differ' "$temporary/receipt-error" >/dev/null
+awk '/^EXT4-fs \(sdb\): unmounting/ { kernel = $0; next }
+    /^PHANTOWD_RC0_STATE_UNMOUNTED / { print; print kernel; next }
+    1' "$temporary/registry-reopen.log" > "$registry/$registry_reopen"
+seal_registry
+run_receipt --verify-volume-registry "$registry" "$full_receipt" 123456789 2 one >/dev/null
 for edit in "s/$registry_uuid/22222222-3333-4444-5555-666666666666/g" 's/r\/w/ro/' \
-    '/^EXT4-fs (sdb): unmounting/d' 's/intent_review=verified/intent_review=unknown/'
+    '/^EXT4-fs (sdb): unmounting/d' '/^PHANTOWD_RC0_STATE_UNMOUNTED /d' \
+    '/^EXT4-fs (sdb): unmounting/p' '/^PHANTOWD_RC0_STATE_UNMOUNTED /p' \
+    's/intent_review=verified/intent_review=unknown/'
 do
     sed "$edit" "$temporary/registry-reopen.log" > "$registry/$registry_reopen"
     seal_registry
     expect_no_receipt --verify-volume-registry "$registry" "$full_receipt" 123456789 2 one
     grep -F 'volume-registry evidence lacks ordered recovery on the same state disk' "$temporary/receipt-error" >/dev/null
 done
+awk '/^EXT4-fs \(sdb\): unmounting/ { kernel = $0; next } 1
+    END { print kernel }' "$temporary/registry-reopen.log" > "$registry/$registry_reopen"
+seal_registry
+expect_no_receipt --verify-volume-registry "$registry" "$full_receipt" 123456789 2 one
+grep -F 'volume-registry evidence lacks ordered recovery on the same state disk' "$temporary/receipt-error" >/dev/null
 malformed_uuid=1111111-2222-3333-4444-5555555555555
 sed "s/$registry_uuid/$malformed_uuid/g" "$temporary/registry-seed.log" > "$registry/$registry_seed"
 sed "s/$registry_uuid/$malformed_uuid/g" "$temporary/registry-reopen.log" > "$registry/$registry_reopen"

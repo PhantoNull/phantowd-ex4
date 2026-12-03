@@ -750,12 +750,21 @@ sh support/rc0-reproducibility-receipt.sh --verify-volume-registry \
 
 The logs must report the same writable ext4 state disk on both boots, each
 with an ordered read-only ext2 root, registry result, state unmount and
-reboot. The first boot checks the interrupted stage and resumes the original
+reboot. The kernel unmount message and the init completion marker must both
+appear once between the registry result and the reboot. They can arrive in
+either order because kernel console delivery can follow the init message.
+The first boot checks the interrupted stage and resumes the original
 volume. The second reviews the remaining publication intent, confirms the
 approved registry and verifies HTTPS and the data on both volumes. The
 comparison binds both logs to the workflow run, attempt, source, image
 checksums and build lane. The complete offline replay requires these
 archives when the recorded workflow checks them.
+
+In run `47109387958`, attempt 1, lane two recorded the same state UUID and
+completed both registry boots. The reopen boot printed the two unmount
+messages in the opposite order and the older checker rejected the lane. The
+updated checker accepts those archived guest logs. The failed run still has
+no successful image-comparison receipt for that lane.
 
 Run `47082586445`, attempt 1, tested commit `6db013f` with the earlier
 registry markers. A local replay verified 22 artifact digests, reproduced

@@ -21,6 +21,10 @@ awk '
             length(groups[4]) == 4 && length(groups[5]) == 12 &&
             uuid != "00000000-0000-0000-0000-000000000000"
     }
+    function observe_shutdown(event, order) {
+        order = ++seen[phase]
+        if ((order != 4 && order != 5) || ++shutdown[phase, event] != 1) failed = 1
+    }
     BEGIN {
         phases[ARGV[1]] = "registry-seed"
         phases[ARGV[2]] = "registry-reopen"
@@ -41,10 +45,13 @@ awk '
     /^EXT4-fs \(sdb\): unmounting filesystem / {
         uuid = $5
         sub(/\.$/, "", uuid)
-        if (++seen[phase] != 4 || uuid != state_disk[phase]) failed = 1
+        if (uuid != state_disk[phase]) failed = 1
+        observe_shutdown("kernel")
     }
     /^PHANTOWD_RC0_STATE_UNMOUNTED / {
-        if (++seen[phase] != 5 || $0 != "PHANTOWD_RC0_STATE_UNMOUNTED phase=" phase) failed = 1
+        if ($0 != "PHANTOWD_RC0_STATE_UNMOUNTED phase=" phase) failed = 1
+        # Kernel console delivery can follow the init message from umount.
+        observe_shutdown("init")
     }
     /reboot: Restarting system/ { if (++seen[phase] != 6) failed = 1 }
     /PHANTOWD_RC0_SUPERVISOR_FAILED|Kernel panic/ { failed = 1 }
