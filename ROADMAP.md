@@ -4678,7 +4678,11 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   phase for the matched SDK and package graph. The subsequent clean offline
   build of `7c8dc8d` matched the three hosted boot images, both resolved
   configurations and the package graph byte for byte, and passed the normal
-  ARMv5 QEMU boot. The corresponding-source distribution review and full
+  ARMv5 QEMU boot. A host check now regenerates the download plan and
+  verifies the exact staged cache before an offline run. It checks the
+  separately supplied Go SDK against the prepared recipe after matching
+  the recipe's Go source pin to the retained source evidence. The
+  corresponding-source distribution review and full
   product qualification remain open.
 - **M11.5 — Staged publication.** Contributor builds → qualified limited beta →
   stable release after issue triage and recovery drills. Drafting a GitHub Release

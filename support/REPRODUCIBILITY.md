@@ -502,6 +502,24 @@ target also requires the Go source archive, which the plan restores from the
 source bundle. Buildroot uses the project checkout directly for the local API
 and code-hash packages.
 
+After preparing Buildroot from the verified archive and exact checkout,
+check the staged cache before the first Buildroot invocation.
+
+```sh
+python3 -B support/container/rc0-license-coverage.py \
+  "$IMAGE_LANE/rc0-armv5" "$BUILDROOT_VERSION" "$SOURCE_ARTIFACT/spdx.schema.json" \
+  --verify-download-cache "$SCRATCH/cache" \
+  --go-sdk-hash-file "$PREPARED_BUILDROOT/package/go/go.hash"
+```
+
+The checker reconstructs the plan from the retained image metadata. It
+requires every planned file, refuses extra entries and symlinks, and hashes
+the cache files in sorted path order. The Go source pin in the prepared
+recipe must match the retained source archive digest before the checker
+accepts the separate binary SDK pin. Keep the emitted inventory digest
+with the offline build record. Check a fresh cache, since Buildroot can
+add bookkeeping entries during its run.
+
 Use the retained Buildroot archive and the patch order from the RC0 build
 recipe, including the Linux license hash and OpenSSL changes applied by the
 QEMU preparation step. Resolve `phantowd_rc0_armv5_defconfig` with the same
@@ -526,7 +544,11 @@ access disabled and all 55 cache entries retained their expected hashes.
 
 Run `46975697005` also supplied all 54 planned archive members. An independent
 cache assembly verified those bytes and the separately pinned Go 1.26.11 SDK.
-All 55 cache files matched on readback. This replay covers cache materialization.
+The host checker reproduced the retained source receipt and verified all 55
+cache files with inventory SHA-256
+`aa71bd7fe0fa014660ee20d0bec4f901b13dcdb3b1a351e8128147d9020ae895`.
+It rejected a replaced SDK and reproduced the same digest after restoration.
+This replay covers cache materialization.
 [RC0 source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46975697005)
 
 An independent clean replay of `7c8dc8d6138bb4c6b9eb3ddcaeb3d67074dbdca7`

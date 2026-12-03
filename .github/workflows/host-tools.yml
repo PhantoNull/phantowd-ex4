@@ -9,6 +9,8 @@ on:
       - 'support/tests/test-sdk-apt-budgets.py'
       - 'support/compare-build-artifacts.sh'
       - 'support/rc0-reproducibility-receipt.sh'
+      - 'support/container/rc0-license-coverage.py'
+      - 'support/tests/test-rc0-source-evidence.py'
       - 'support/tests/verify-rc0-update-trial-log.awk'
       - 'support/qemu-rc0-check-initial-recovery.sh'
       - 'support/qemu-rc0-check-tls-persistence.sh'
@@ -146,6 +148,8 @@ on:
       - 'support/tests/test-sdk-apt-budgets.py'
       - 'support/compare-build-artifacts.sh'
       - 'support/rc0-reproducibility-receipt.sh'
+      - 'support/container/rc0-license-coverage.py'
+      - 'support/tests/test-rc0-source-evidence.py'
       - 'support/tests/verify-rc0-update-trial-log.awk'
       - 'support/qemu-rc0-check-initial-recovery.sh'
       - 'support/qemu-rc0-check-tls-persistence.sh'
@@ -302,6 +306,11 @@ jobs:
         env:
           TMPDIR: ${{ runner.temp }}
         run: sh support/test-compare-build-artifacts.sh
+
+      - name: Verify RC0 source evidence and staged download cache
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: python3 -B support/tests/test-rc0-source-evidence.py
 
       - name: Verify release gate routing and promotion tree refusals
         run: |

@@ -75,6 +75,60 @@ class DownloadPlanTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unsupported download directory"):
             record_downloads({}, "host-go-bin", package, source_dir, {archive}, {})
 
+    def test_verify_staged_download_cache_against_source_and_sdk_pins(self):
+        verify_cache = runpy.run_path(str(LICENSE_COVERAGE))["verify_download_cache"]
+        sdk = "go1.26.11.linux-amd64.tar.gz"
+        source = "go1.26.11.src.tar.gz"
+        cache_files = {f"go/{sdk}": b"binary", f"go/{source}": b"source", "other/item.tar.gz": b"package"}
+        plan = {name: {"package": "host-go-bin" if name.startswith("go/") else "other",
+                       "member": None if name == f"go/{sdk}" else f"legal-info/{name}",
+                       "sha256": None if name == f"go/{sdk}" else digest(data)}
+                for name, data in cache_files.items()}
+        pin_rows = (f"sha256 {digest(b'binary')} {sdk}\n"
+                    f"sha256 {digest(b'source')} {source}\n")
+        expected = "".join(f"{digest(data)}  {name}\n" for name, data in sorted(cache_files.items()))
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            cache = root / "cache"
+            pins = root / "go.hash"
+            pins.write_text(pin_rows)
+            for name, data in cache_files.items():
+                path = cache / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+            self.assertEqual(verify_cache(cache, plan, pins), digest(expected.encode()))
+
+            path = cache / "go" / sdk
+            path.write_bytes(b"incorrect SDK")
+            with self.assertRaisesRegex(ValueError, "file differs from its pin: go/go"):
+                verify_cache(cache, plan, pins)
+            path.unlink()
+            with self.assertRaisesRegex(ValueError, "unexpected download cache file roster: go"):
+                verify_cache(cache, plan, pins)
+            (root / "sdk").write_bytes(b"binary")
+            path.symlink_to(root / "sdk")
+            with self.assertRaisesRegex(ValueError, "expected a regular download cache file"):
+                verify_cache(cache, plan, pins)
+            path.unlink()
+            path.write_bytes(b"binary")
+
+            archive = cache / "other/item.tar.gz"
+            archive.write_bytes(b"incorrect retained source")
+            with self.assertRaisesRegex(ValueError, "file differs from its pin: other/item.tar.gz"):
+                verify_cache(cache, plan, pins)
+            archive.write_bytes(cache_files["other/item.tar.gz"])
+            extra = cache / "other" / "unexpected"
+            extra.touch()
+            with self.assertRaisesRegex(ValueError, "unexpected download cache file roster: other"):
+                verify_cache(cache, plan, pins)
+            extra.unlink()
+            pins.write_text(pin_rows + pin_rows)
+            with self.assertRaisesRegex(ValueError, "invalid or duplicate Go archive pin"):
+                verify_cache(cache, plan, pins)
+            pins.write_text(pin_rows.replace(digest(b"source"), "0" * 64))
+            with self.assertRaisesRegex(ValueError, "pins differ from the retained Go source"):
+                verify_cache(cache, plan, pins)
+
 
 class SourceEvidenceTests(unittest.TestCase):
     def setUp(self):

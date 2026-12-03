@@ -261,6 +261,62 @@ def record_downloads(plan, reference, package, source_dir, archives, collected):
             raise ValueError(f"conflicting sources for download cache entry: {destination}")
 
 
+def go_sdk_pin(plan, recipe_hash):
+    external = [name for name, row in plan.items() if row["member"] is None]
+    if len(external) != 1:
+        raise ValueError("expected one separately supplied Go binary SDK")
+    sdk, = external
+    match = re.fullmatch(r"go/(go[0-9]+\.[0-9]+\.[0-9]+)\.linux-amd64\.tar\.gz", sdk)
+    if match is None or plan[sdk]["package"] != "host-go-bin":
+        raise ValueError("unexpected separately supplied download")
+    source_name = f"{match[1]}.src.tar.gz"
+    source = plan.get(f"go/{source_name}")
+    if source is None or source["package"] != "host-go-bin" or source["member"] is None:
+        raise ValueError("the download plan lacks the corresponding Go source archive")
+    if recipe_hash.is_symlink() or not recipe_hash.is_file():
+        raise ValueError("a regular prepared Buildroot Go hash file is required")
+    wanted = {Path(sdk).name, source_name}
+    pins = {}
+    for row in recipe_hash.read_text(encoding="utf-8").splitlines():
+        fields = row.split("#", 1)[0].split()
+        if not fields or fields[-1] not in wanted:
+            continue
+        if (len(fields) != 3 or fields[0] != "sha256" or fields[-1] in pins
+                or not re.fullmatch(r"[0-9a-f]{64}", fields[1])):
+            raise ValueError("invalid or duplicate Go archive pin in the prepared recipe")
+        pins[fields[-1]] = fields[1]
+    if pins.keys() != wanted or pins[source_name] != source["sha256"]:
+        raise ValueError("prepared Go recipe pins differ from the retained Go source")
+    return sdk, pins[Path(sdk).name]
+
+
+def verify_download_cache(cache, plan, recipe_hash):
+    sdk, sdk_pin = go_sdk_pin(plan, recipe_hash)
+    expected = {}
+    for destination in plan:
+        directory, filename = destination.split("/")
+        expected.setdefault(directory, set()).add(filename)
+    if (cache.is_symlink() or not cache.is_dir()
+            or {entry.name for entry in cache.iterdir()} != expected.keys()):
+        raise ValueError("unexpected download cache directory roster")
+    for name, files in sorted(expected.items()):
+        directory = cache / name
+        if (directory.is_symlink() or not directory.is_dir()
+                or {entry.name for entry in directory.iterdir()} != files):
+            raise ValueError(f"unexpected download cache file roster: {name}")
+    inventory = hashlib.sha256()
+    for destination, row in sorted(plan.items()):
+        path = cache / destination
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"expected a regular download cache file: {destination}")
+        with path.open("rb") as payload:
+            actual = hashlib.file_digest(payload, "sha256").hexdigest()
+        if actual != (sdk_pin if destination == sdk else row["sha256"]):
+            raise ValueError(f"download cache file differs from its pin: {destination}")
+        inventory.update(f"{actual}  {destination}\n".encode("ascii"))
+    return inventory.hexdigest()
+
+
 def applied_patch_records(build, reference, version, source_dir, archives):
     if (not re.fullmatch(r"[a-z0-9_.-]+", reference)
             or not re.fullmatch(r"[A-Za-z0-9_.+~-]+", version)):
@@ -386,22 +442,31 @@ def main():
                         help="require source archives and license copies in legal-files.sha256")
     parser.add_argument("--applied-patches", type=Path, metavar="BUILD_DIR",
                         help="also check the exact patch bytes and order against the build")
-    parser.add_argument("--emit-download-plan", action="store_true",
-                        help="report Buildroot download cache inputs as JSON on stdout")
+    download = parser.add_mutually_exclusive_group()
+    download.add_argument("--emit-download-plan", action="store_true",
+                          help="report Buildroot download cache inputs as JSON on stdout")
+    download.add_argument("--verify-download-cache", type=Path, metavar="CACHE_DIR",
+                          help="check all staged cache inputs before an offline Buildroot run")
+    parser.add_argument("--go-sdk-hash-file", type=Path, metavar="GO_HASH",
+                        help="package/go/go.hash from the independently prepared Buildroot checkout")
     args = parser.parse_args()
-    plan = {} if args.emit_download_plan else None
+    if (args.verify_download_cache is None) != (args.go_sdk_hash_file is None):
+        parser.error("--verify-download-cache and --go-sdk-hash-file must be supplied together")
+    plan = {} if args.emit_download_plan or args.verify_download_cache is not None else None
     try:
         counts, in_tree, collected, patches = verify(
             args.comparison, args.buildroot_version, args.spdx_schema,
             args.check_collected or args.applied_patches is not None or plan is not None,
             args.applied_patches, plan,
         )
+        if args.verify_download_cache is not None:
+            inventory_sha256 = verify_download_cache(args.verify_download_cache, plan, args.go_sdk_hash_file)
     except (OSError, TypeError, AttributeError, KeyError,
             ValueError, csv.Error) as error:
         print(f"RC0 license metadata check failed: {error}", file=sys.stderr)
         return 1
     in_tree_report = ",".join(in_tree) or "none"
-    diagnostics = sys.stderr if plan is not None else sys.stdout
+    diagnostics = sys.stderr if args.emit_download_plan else sys.stdout
     print("PHANTOWD_RC0_LICENSE_METADATA", f"target={counts['target']}",
           f"host={counts['host']}", f"buildroot_only={in_tree_report}", file=diagnostics)
     if collected is not None:
@@ -412,9 +477,12 @@ def main():
         series = sum(name.endswith("/series") for name in patches)
         print("PHANTOWD_RC0_APPLIED_PATCHES", f"patches={len(patches) - series}", f"series={series}",
               file=diagnostics)
-    if plan is not None:
+    if args.emit_download_plan:
         print(json.dumps({"format": "phantowd-rc0-download-plan-v1", "cache": plan},
                          indent=2, sort_keys=True))
+    if args.verify_download_cache is not None:
+        print("PHANTOWD_RC0_DOWNLOAD_CACHE_VERIFIED", f"files={len(plan)}",
+              f"inventory_sha256={inventory_sha256}")
     return 0
 
 
