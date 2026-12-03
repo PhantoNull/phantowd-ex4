@@ -1117,7 +1117,12 @@ and refuses non-Versatile PB machines. See the
   address on the original subnet. It keeps the original address and all
   other settings. The launcher retains independent LAN allocation authority.
   An administrator can review the offer with `GET /api/v1/network/trial` and
-  start it using the IPv4 address trial panel. The start request requires
+  start it using the IPv4 address trial panel. A first offer requires the
+  original address on its approved port and the candidate address absent
+  from the local address table. The status check returns 503
+  `network_trial_reconciliation_required` if it cannot verify that state,
+  or if the same check fails after the previous policy was restored.
+  The start request requires
   the digest, an authenticated HTTPS session and a CSRF token, and must reach
   the original address. Confirm through the same trusted HTTPS management
   name on a connection to the candidate address. The dedicated journal
@@ -1151,7 +1156,8 @@ and refuses non-Versatile PB machines. See the
   conflicting evidence requires review. Both actions leave the live addresses
   alone. Publish a new boot grant with the same approved network binding
   and start RC0 normally to reconcile the address selected by that record.
-  The `confirmed` phase from GET describes the durable journal decision.
+  The `confirmed` phase from GET requires the durable journal decision and
+  observation of the permanent alias on the approved port.
   If the live address change cannot be verified after writing that decision,
   the confirmation request returns 503 `network_trial_reconciliation_required`.
   The panel keeps the original and candidate addresses visible and directs

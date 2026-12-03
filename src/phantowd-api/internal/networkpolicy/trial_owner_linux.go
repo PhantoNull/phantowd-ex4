@@ -66,7 +66,14 @@ func (j *TrialJournal) ProposalStatus(p IPv4TrialProposal, port IPv4TrialPort) (
 	offer := p.Offer()
 	trial, alias, err := j.loadProposal(p, port)
 	if errors.Is(err, revisionstore.ErrNotInitialized) {
+		alias := IPv4Alias{Slot: offer.Slot, Previous: offer.Previous, Added: offer.Candidate}
+		if err := observePreviousIPv4State(port, alias); err != nil {
+			return IPv4TrialOffer{}, errors.Join(ErrIPv4TrialReconciliation, err)
+		}
 		return offer, nil
+	}
+	if errors.Is(err, revisionstore.ErrReview) {
+		return IPv4TrialOffer{}, errors.Join(ErrIPv4TrialReconciliation, err)
 	}
 	if err != nil {
 		return IPv4TrialOffer{}, err
@@ -84,7 +91,7 @@ func (j *TrialJournal) ProposalStatus(p IPv4TrialProposal, port IPv4TrialPort) (
 	switch trial.Phase() {
 	case TrialUsePrevious:
 		if err := observePreviousIPv4State(port, alias); err != nil {
-			return IPv4TrialOffer{}, err
+			return IPv4TrialOffer{}, errors.Join(ErrIPv4TrialReconciliation, err)
 		}
 	case TrialApplied, TrialConfirmed:
 		if err := trial.observeIPv4Lease(port, alias); err != nil {

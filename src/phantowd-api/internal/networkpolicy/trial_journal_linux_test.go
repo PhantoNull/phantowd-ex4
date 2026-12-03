@@ -15,6 +15,42 @@ import (
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/revisionstore"
 )
 
+func TestFirstProposalRequiresOriginalIPv4BeforeOfferingTrial(t *testing.T) {
+	path := t.TempDir()
+	if err := os.Chmod(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	journal := openTrialJournalAt(t, path)
+	clock, err := ReadTrialClock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous, candidate := linkTrialPolicies()
+	data, err := json.Marshal(map[string]any{
+		"format": ipv4TrialProposalFormat, "window_seconds": 60,
+		"previous": previous, "candidate": candidate,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	proposal, err := DecodeIPv4TrialProposal(bytes.NewReader(data), clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An interface index of zero cannot identify a live link.
+	port := IPv4TrialPort{Slot: "lan-1", MAC: [6]byte{0x02, 0, 0, 0, 0, 1}}
+	if got, err := journal.ProposalStatus(proposal, port); !errors.Is(err, ErrIPv4TrialReconciliation) || got.Valid() {
+		t.Fatalf("an unverified previous address produced an offer: %+v %v", got, err)
+	}
+	offer := proposal.Offer()
+	if got, err := journal.StartProposal(t.Context(), proposal, port, offer.Previous.Addr(), proposal.digest); !errors.Is(err, ErrIPv4TrialReconciliation) || got.Valid() {
+		t.Fatalf("an unverified previous address allowed a start: %+v %v", got, err)
+	}
+	if _, err := journal.Load(); !errors.Is(err, revisionstore.ErrNotInitialized) {
+		t.Fatalf("refusal changed the empty journal: %v", err)
+	}
+}
+
 func TestProposalStatusBindsRetainedWindowAndPort(t *testing.T) {
 	path := t.TempDir()
 	if err := os.Chmod(path, 0700); err != nil {
