@@ -155,8 +155,13 @@ journal for the lifetime of the stream. The panel can review and start a
 proposal whose bytes are pinned by the trusted boot grant. It sends the
 reviewed digest. The owner checks the original destination and requires a
 pristine journal before adding the leased alias. The panel can inspect the
-outcome after a transport interruption. The kernel lease supplies the
-automatic fallback, and confirmed selection remains durable.
+outcome after a transport interruption. The status check expects both the
+original and candidate addresses on the approved link. The candidate must
+have a kernel lifetime bounded by the trial deadline and a permanent lifetime
+after confirmation. A mismatch requests review while preserving the journal
+and original HTTPS address. On boot the owner validates the approved proposal
+before restoring a previously confirmed address. The kernel lease supplies
+automatic fallback for an unconfirmed trial.
 
 The RC0 media fixture boots twice with one disposable ext4 journal disk.
 The first boot leaves one unconfirmed policy and interrupts a separate

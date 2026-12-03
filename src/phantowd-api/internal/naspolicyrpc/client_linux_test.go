@@ -176,7 +176,9 @@ func TestIPv4ConfirmationOverRetainedUnixChannel(t *testing.T) {
 	status := servicestatus.Snapshot{SMB: servicestatus.Admitted, NFS: servicestatus.Inactive, ISCSI: servicestatus.Inactive}
 	actions := channelActions{
 		status: func() servicestatus.Snapshot { return status },
-		trials: NetworkTrials{Confirm: func(ctx context.Context, observed netip.Addr, proposed [32]byte) (bool, error) {
+		trials: NetworkTrials{Offer: func(context.Context) (networkpolicy.IPv4TrialOffer, error) {
+			return networkpolicy.IPv4TrialOffer{}, networkpolicy.ErrIPv4TrialReconciliation
+		}, Confirm: func(ctx context.Context, observed netip.Addr, proposed [32]byte) (bool, error) {
 			if _, bounded := ctx.Deadline(); !bounded || observed != address {
 				return false, naspolicystore.ErrInvalid
 			}
@@ -219,6 +221,9 @@ func TestIPv4ConfirmationOverRetainedUnixChannel(t *testing.T) {
 	}
 	if reply := exchange(t, a, networkConfirm, 1, payload); reply[1] != 3 {
 		t.Fatalf("invalid confirmation revision accepted: %v", reply)
+	}
+	if offer, err := client.IPv4TrialOffer(ctx); !errors.Is(err, networkpolicy.ErrIPv4TrialReconciliation) || offer.Valid() {
+		t.Fatal("address reconciliation did not survive the private status channel", err)
 	}
 	if got, err := client.RuntimeStatus(ctx); err != nil || got != (RuntimeObservation{Services: status}) {
 		t.Fatal("network refusal impaired the original status channel", got, err)

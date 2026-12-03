@@ -2905,6 +2905,11 @@ board network observations limited.
   original address and creates a finite lease. The owner probes that one
   candidate on the bound Ethernet link before installing it or replaying
   it after a reboot. A conflict leaves the original address selected.
+  The authenticated status check compares the journal with both addresses
+  and the candidate's live kernel lifetime. A missing address, a lease extending
+  past the trial deadline, or a finite lease after confirmation requires review.
+  A private-link HTTPS test checks these cases and confirms that startup
+  restores the approved address while preserving the original HTTPS endpoint.
   Factory port identity, LAN address allocation, ongoing conflict handling,
   broader changes and physical testing remain open.
 - **M6.3 — Port modes.** Validate independent interfaces before choosing failover

@@ -24,6 +24,7 @@ const maxTrialBytes = 2*MaxInputBytes + 1024
 
 var ErrTrial = errors.New("network trial record or transition refused")
 var ErrIPv4AddressConflict = errors.New("candidate IPv4 address is already in use on this link")
+var ErrIPv4TrialReconciliation = errors.New("live IPv4 address does not match the retained trial")
 
 type TrialPhase string
 

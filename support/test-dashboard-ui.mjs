@@ -472,7 +472,9 @@ async function testReviewedNetworkTrial() {
     if (url === "/api/v1/auth/session") return jsonResponse({ csrf_token: csrf });
     if (url === path && options.method === "POST") return conflicts ?
       jsonResponse({ error: "network_trial_address_in_use" }, 409) : jsonResponse({ ...offer, phase: "candidate-observed" });
-    if (url === path) return jsonResponse({ ...offer, phase: recorded ? "confirmed" : "available" });
+    if (url === path) return recorded && promotionNeedsReview ?
+      jsonResponse({ error: "network_trial_reconciliation_required" }, 503) :
+      jsonResponse({ ...offer, phase: recorded ? "confirmed" : "available" });
     if (url === `${path}/confirmation`) {
       recorded = true;
       return promotionNeedsReview ? jsonResponse({ error: "network_trial_reconciliation_required" }, 503) :
@@ -521,6 +523,12 @@ async function testReviewedNetworkTrial() {
   const afterConfirmation = count();
   await h.elements["network-trial-confirm"].listeners.get("click")();
   assert.equal(count(), afterConfirmation, "an already recorded decision cannot be resubmitted");
+  await h.elements["network-trial-load"].listeners.get("click")();
+  assert.match(message.textContent, /live address needs review.*Reconnect using the original address/i);
+  assert.equal(addresses.hidden, true);
+  assert.equal(h.elements["network-trial-start"].hidden, true);
+  assert.equal(h.elements["network-trial-confirm"].hidden, true);
+  promotionNeedsReview = false;
   await h.elements["network-trial-load"].listeners.get("click")();
   assert.match(message.textContent, /Confirmation is recorded.*check that the candidate address is reachable/i);
 }

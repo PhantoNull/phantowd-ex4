@@ -110,7 +110,7 @@ func openRC0IPv4Trial(state *os.File, plan rc0BootPlan) (*rc0IPv4TrialOwner, err
 		if err != nil {
 			return nil, errors.Join(err, journal.Close())
 		}
-		if _, err := journal.ProposalStatus(proposal, port); err != nil {
+		if err := journal.ValidateProposal(proposal, port); err != nil {
 			return nil, errors.Join(err, journal.Close())
 		}
 		owner.proposal = proposal

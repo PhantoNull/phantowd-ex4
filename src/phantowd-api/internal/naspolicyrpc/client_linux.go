@@ -166,7 +166,7 @@ func (c *Client) networkTrialOffer(ctx context.Context, action byte, evidence []
 		switch outcome {
 		case networkApplied:
 			return json.Unmarshal(reply[1:], &offer) == nil && offer.Valid()
-		case networkRefused, networkUnavailable, networkAddressConflict:
+		case networkRefused, networkUnavailable, networkAddressConflict, networkReconcile:
 			return len(reply) == 1
 		default:
 			return false
@@ -182,6 +182,8 @@ func (c *Client) networkTrialOffer(ctx context.Context, action byte, evidence []
 		return networkpolicy.IPv4TrialOffer{}, networkpolicy.ErrTrial
 	case networkAddressConflict:
 		return networkpolicy.IPv4TrialOffer{}, networkpolicy.ErrIPv4AddressConflict
+	case networkReconcile:
+		return networkpolicy.IPv4TrialOffer{}, networkpolicy.ErrIPv4TrialReconciliation
 	default:
 		return networkpolicy.IPv4TrialOffer{}, naspolicystore.ErrBusy
 	}

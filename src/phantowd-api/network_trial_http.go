@@ -97,6 +97,8 @@ func newNetworkTrialOfferHandler(auth *authController, trial *networkTrialHTTP) 
 		}
 		if errors.Is(err, networkpolicy.ErrIPv4AddressConflict) {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": "network_trial_address_in_use"})
+		} else if errors.Is(err, networkpolicy.ErrIPv4TrialReconciliation) {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "network_trial_reconciliation_required"})
 		} else if errors.Is(err, networkpolicy.ErrTrial) {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": "network_trial_refused"})
 		} else if err != nil || !offer.Valid() {

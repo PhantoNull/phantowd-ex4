@@ -264,6 +264,9 @@ func dispatch(ctx context.Context, owner *naspolicystore.Owner, actions channelA
 }
 
 func networkOfferReply(offer networkpolicy.IPv4TrialOffer, err error) []byte {
+	if errors.Is(err, networkpolicy.ErrIPv4TrialReconciliation) {
+		return message(0, 0, []byte{networkReconcile})
+	}
 	if errors.Is(err, networkpolicy.ErrIPv4AddressConflict) {
 		return message(0, 0, []byte{networkAddressConflict})
 	}

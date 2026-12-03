@@ -290,12 +290,14 @@ try {
   await evaluate(`(() => {
     window.fixtureOriginalFetch = window.fetch;
     window.trialReads = 0;
+    window.trialNeedsLiveReview = false;
     const offer = { slot: "lan-1", previous: "192.0.2.10/24", candidate: "192.0.2.11/24",
       candidate_sha256: "a".repeat(64), window_seconds: 60, phase: "candidate-observed" };
     window.fetch = (input, ...options) => {
       if (input === "/api/v1/network/trial") {
         window.trialReads++;
-        return Promise.resolve(Response.json(offer));
+        return Promise.resolve(window.trialNeedsLiveReview ?
+          Response.json({ error: "network_trial_reconciliation_required" }, { status: 503 }) : Response.json(offer));
       }
       if (input === "/api/v1/network/trial/confirmation") {
         return new Promise(resolve => {
@@ -328,6 +330,13 @@ try {
     document.querySelector("#network-trial-addresses").textContent.includes("192.0.2.10/24")`));
   assert.equal(await evaluate("document.activeElement.id"), "network-trial-load");
   assert.equal(await evaluate('document.activeElement.getAttribute("aria-disabled")'), null);
+  await evaluate("window.trialNeedsLiveReview = true;");
+  await pressEnter();
+  await until("refresh did not clear the stale address trial", () => evaluate(`
+    document.querySelector("#network-trial-message").textContent.includes("The live address needs review") &&
+    document.querySelector("#network-trial-addresses").hidden &&
+    document.querySelector("#network-trial-confirm").hidden`));
+  assert.equal(await evaluate("document.activeElement.id"), "network-trial-load");
   await evaluate("window.fetch = window.fixtureOriginalFetch; delete window.fixtureOriginalFetch;");
 
   const priorReport = await evaluate("JSON.parse(supportSnapshot.serialize(Date.now()))");

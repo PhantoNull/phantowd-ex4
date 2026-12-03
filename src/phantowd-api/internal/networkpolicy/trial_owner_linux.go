@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"reflect"
 	"runtime"
+	"syscall"
 	"time"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/revisionstore"
@@ -27,30 +28,46 @@ type IPv4TrialPort struct {
 }
 
 const maxIPv4TrialLease = 5 * time.Minute
+const permanentIPv4Lifetime = ^uint32(0)
 
 var errPreviousIPv4Unconfirmed = errors.New("previous IPv4 state could not be verified")
 
-// ProposalStatus observes the approved candidate without changing the journal
-// or renewing its kernel lifetime. A return to the previous policy requires
-// the original address to be present and the trial alias to be absent.
-func (j *TrialJournal) ProposalStatus(p IPv4TrialProposal, port IPv4TrialPort) (IPv4TrialOffer, error) {
+func (j *TrialJournal) loadProposal(p IPv4TrialProposal, port IPv4TrialPort) (Trial, IPv4Alias, error) {
 	offer := p.Offer()
-	if !offer.Valid() {
-		return IPv4TrialOffer{}, ErrTrial
+	if !offer.Valid() || port.Slot != offer.Slot {
+		return Trial{}, IPv4Alias{}, ErrTrial
 	}
 	trial, err := j.Load()
-	if errors.Is(err, revisionstore.ErrNotInitialized) {
-		return offer, nil
-	}
 	if err != nil {
-		return IPv4TrialOffer{}, err
+		return Trial{}, IPv4Alias{}, err
 	}
 	window := time.Duration(offer.WindowSeconds) * time.Second
 	if trial.doc.Deadline-trial.doc.Started != window ||
 		!reflect.DeepEqual(trial.doc.Previous, p.previous) || !reflect.DeepEqual(trial.doc.Candidate, p.candidate) {
-		return IPv4TrialOffer{}, ErrTrial
+		return Trial{}, IPv4Alias{}, ErrTrial
 	}
 	alias, err := trial.boundIPv4Alias(port)
+	return trial, alias, err
+}
+
+// ValidateProposal checks the journal binding before startup recovery has
+// reconciled the live address table.
+func (j *TrialJournal) ValidateProposal(p IPv4TrialProposal, port IPv4TrialPort) error {
+	_, _, err := j.loadProposal(p, port)
+	if errors.Is(err, revisionstore.ErrNotInitialized) {
+		return nil
+	}
+	return err
+}
+
+// ProposalStatus observes the approved candidate without changing the journal
+// or renewing its kernel lifetime.
+func (j *TrialJournal) ProposalStatus(p IPv4TrialProposal, port IPv4TrialPort) (IPv4TrialOffer, error) {
+	offer := p.Offer()
+	trial, alias, err := j.loadProposal(p, port)
+	if errors.Is(err, revisionstore.ErrNotInitialized) {
+		return offer, nil
+	}
 	if err != nil {
 		return IPv4TrialOffer{}, err
 	}
@@ -64,9 +81,14 @@ func (j *TrialJournal) ProposalStatus(p IPv4TrialProposal, port IPv4TrialPort) (
 			return IPv4TrialOffer{}, err
 		}
 	}
-	if trial.Phase() == TrialUsePrevious {
+	switch trial.Phase() {
+	case TrialUsePrevious:
 		if err := observePreviousIPv4State(port, alias); err != nil {
 			return IPv4TrialOffer{}, err
+		}
+	case TrialApplied, TrialConfirmed:
+		if err := trial.observeIPv4Lease(port, alias); err != nil {
+			return IPv4TrialOffer{}, ErrIPv4TrialReconciliation
 		}
 	}
 	offer.Phase = trial.Phase()
@@ -147,7 +169,7 @@ func (j *TrialJournal) StageIPv4Alias(ctx context.Context, previous, candidate P
 	if err := updateIPv4Alias(trial, port.IfIndex, alias.Added, true); err != nil {
 		return Trial{}, fmt.Errorf("apply IPv4 trial lease: %w", err)
 	}
-	if err := observeIPv4Alias(port, alias, true); err != nil {
+	if err := trial.observeIPv4Lease(port, alias); err != nil {
 		return Trial{}, err
 	}
 	_, digest, err := trial.Candidate()
@@ -191,7 +213,7 @@ func (j *TrialJournal) ConfirmIPv4Alias(port IPv4TrialPort, local netip.Addr, di
 		trial.doc.PortMAC != net.HardwareAddr(port.MAC[:]).String() {
 		return Trial{}, ErrTrial
 	}
-	if err := observeIPv4Alias(port, alias, true); err != nil {
+	if err := trial.observeIPv4Lease(port, alias); err != nil {
 		return Trial{}, err
 	}
 	now, err := ReadTrialClock()
@@ -205,13 +227,13 @@ func (j *TrialJournal) ConfirmIPv4Alias(port IPv4TrialPort, local netip.Addr, di
 	if err := j.Advance(trial.Revision(), confirmed); err != nil {
 		return Trial{}, fmt.Errorf("record IPv4 trial confirmation: %w", err)
 	}
-	if err := observeIPv4Alias(port, alias, true); err != nil {
+	if err := trial.observeIPv4Lease(port, alias); err != nil {
 		return confirmed, err
 	}
 	if err := updateIPv4Alias(confirmed, port.IfIndex, alias.Added, false); err != nil {
 		return confirmed, fmt.Errorf("promote confirmed IPv4 trial: %w", err)
 	}
-	return confirmed, observeIPv4Alias(port, alias, true)
+	return confirmed, confirmed.observeIPv4Lease(port, alias)
 }
 
 // RecoverIPv4Alias reconciles a trusted startup binding with the durable trial.
@@ -275,7 +297,7 @@ func (j *TrialJournal) RecoverIPv4Alias(ctx context.Context, port IPv4TrialPort)
 		if err := updateIPv4Alias(trial, port.IfIndex, alias.Added, !present); err != nil {
 			return fmt.Errorf("replay confirmed IPv4 trial: %w", err)
 		}
-		return observeIPv4Alias(port, alias, true)
+		return trial.observeIPv4Lease(port, alias)
 	default:
 		return ErrTrial
 	}
@@ -359,6 +381,98 @@ func portMACMatches(link net.Interface, expected [6]byte) bool {
 	return len(link.HardwareAddr) == len(expected) && [6]byte(link.HardwareAddr) == expected
 }
 
+func (t Trial) observeIPv4Lease(port IPv4TrialPort, alias IPv4Alias) error {
+	var remaining time.Duration
+	if t.Phase() != TrialConfirmed {
+		now, err := ReadTrialClock()
+		if err != nil || now.BootID != t.doc.BootID || now.Elapsed < max(t.doc.Started, t.doc.Applied) || now.Elapsed >= t.doc.Deadline {
+			return ErrTrial
+		}
+		remaining = t.doc.Deadline - now.Elapsed
+	}
+	if err := observeIPv4Alias(port, alias, true); err != nil {
+		return err
+	}
+	lifetime, err := ipv4AliasLifetime(port.IfIndex, alias.Added)
+	if err != nil {
+		return err
+	}
+	if t.Phase() == TrialConfirmed {
+		if lifetime != permanentIPv4Lifetime {
+			return ErrTrial
+		}
+	} else if lifetime == 0 || time.Duration(lifetime)*time.Second > remaining+time.Second {
+		// Netlink reports whole seconds while the journal uses an elapsed clock.
+		return ErrTrial
+	}
+	return nil
+}
+
+func ipv4AliasLifetime(index uint32, prefix netip.Prefix) (uint32, error) {
+	// Use a read-only address dump for the same prefix observed by net.Interface.
+	// Its ordinary address list omits the preferred and valid lifetimes.
+	data, err := syscall.NetlinkRIB(unix.RTM_GETADDR, unix.AF_INET)
+	if err != nil {
+		return 0, err
+	}
+	messages, err := syscall.ParseNetlinkMessage(data)
+	if err != nil {
+		return 0, err
+	}
+	var lifetime uint32
+	var found bool
+	for _, message := range messages {
+		if message.Header.Flags&unix.NLM_F_DUMP_INTR != 0 {
+			return 0, ErrTrial
+		}
+		if message.Header.Type != unix.RTM_NEWADDR {
+			continue
+		}
+		addr := message.Data
+		if len(addr) < unix.SizeofIfAddrmsg {
+			return 0, ErrTrial
+		}
+		if addr[0] != unix.AF_INET || int(addr[1]) != prefix.Bits() || binary.NativeEndian.Uint32(addr[4:8]) != index {
+			continue
+		}
+		attrs, err := syscall.ParseNetlinkRouteAttr(&message)
+		if err != nil {
+			return 0, err
+		}
+		var local, cache []byte
+		for _, attr := range attrs {
+			switch attr.Attr.Type {
+			case unix.IFA_LOCAL:
+				if local != nil || len(attr.Value) != 4 {
+					return 0, ErrTrial
+				}
+				local = attr.Value
+			case unix.IFA_CACHEINFO:
+				if cache != nil || len(attr.Value) != 16 {
+					return 0, ErrTrial
+				}
+				cache = attr.Value
+			}
+		}
+		address, ok := netip.AddrFromSlice(local)
+		if !ok || address != prefix.Addr() {
+			continue
+		}
+		if found || cache == nil {
+			return 0, ErrTrial
+		}
+		lifetime = binary.NativeEndian.Uint32(cache[4:8])
+		if binary.NativeEndian.Uint32(cache[:4]) != lifetime {
+			return 0, ErrTrial
+		}
+		found = true
+	}
+	if !found {
+		return 0, ErrTrial
+	}
+	return lifetime, nil
+}
+
 func updateIPv4Alias(trial Trial, index uint32, prefix netip.Prefix, create bool) error {
 	fd, err := unix.Socket(unix.AF_NETLINK, unix.SOCK_RAW|unix.SOCK_CLOEXEC, unix.NETLINK_ROUTE)
 	if err != nil {
@@ -380,7 +494,7 @@ func updateIPv4Alias(trial Trial, index uint32, prefix netip.Prefix, create bool
 	if err != nil || !ok || local.Pid == 0 || local.Groups != 0 {
 		return ErrTrial
 	}
-	requestFlags, lifetime := uint16(unix.NLM_F_REPLACE), ^uint32(0)
+	requestFlags, lifetime := uint16(unix.NLM_F_REPLACE), permanentIPv4Lifetime
 	if create {
 		requestFlags = unix.NLM_F_CREATE | unix.NLM_F_EXCL
 	}

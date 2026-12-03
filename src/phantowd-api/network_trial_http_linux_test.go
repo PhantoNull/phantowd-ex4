@@ -222,6 +222,20 @@ func TestIPv4TrialConfirmationHTTPS(t *testing.T) {
 		t.Fatal("ARP conflict consumed the proposal")
 	}
 	configurePeer("del")
+	configureCandidate := func(action string, lifetime ...string) {
+		t.Helper()
+		args := []string{"addr", action, newIP + "/24", "dev", link.Name}
+		if out, err := exec.Command("ip", append(args, lifetime...)...).CombinedOutput(); err != nil {
+			t.Fatalf("fixture candidate configuration failed: %s %v", out, err)
+		}
+	}
+	requireLiveReview := func() {
+		t.Helper()
+		got := request(oldClient, http.MethodGet, networkTrialPath, auth.allowedOrigin, "", "", http.StatusServiceUnavailable)
+		if got.Error != "network_trial_reconciliation_required" || got.IPv4TrialOffer.Valid() {
+			t.Fatal("address drift did not request live network trial review", got.Error)
+		}
+	}
 	started := request(oldClient, http.MethodPost, networkTrialPath, auth.allowedOrigin, body, csrf, http.StatusAccepted).IPv4TrialOffer
 	if started.Phase != networkpolicy.TrialApplied || started.CandidateSHA256 != offer.CandidateSHA256 {
 		t.Fatal("approved HTTPS request did not start the exact offer")
@@ -231,6 +245,16 @@ func TestIPv4TrialConfirmationHTTPS(t *testing.T) {
 	request(newClient, http.MethodPost, networkTrialConfirmationPath, "https://other.example.com", body, csrf, http.StatusForbidden)
 	request(oldClient, http.MethodPost, networkTrialConfirmationPath, auth.allowedOrigin, body, csrf, http.StatusConflict)
 	request(newClient, http.MethodPost, networkTrialConfirmationPath, auth.allowedOrigin, wrongBody, csrf, http.StatusConflict)
+	if live := request(oldClient, http.MethodGet, networkTrialPath, auth.allowedOrigin, "", "", http.StatusOK); live.Phase != networkpolicy.TrialApplied {
+		t.Fatal("live finite lease did not match the applied trial")
+	}
+	configureCandidate("change", "valid_lft", "forever", "preferred_lft", "forever", "noprefixroute")
+	requireLiveReview()
+	request(newClient, http.MethodPost, networkTrialConfirmationPath, auth.allowedOrigin, body, csrf, http.StatusConflict)
+	configureCandidate("change", "valid_lft", "60", "preferred_lft", "60", "noprefixroute")
+	requireLiveReview()
+	request(newClient, http.MethodPost, networkTrialConfirmationPath, auth.allowedOrigin, body, csrf, http.StatusConflict)
+	configureCandidate("change", "valid_lft", "8", "preferred_lft", "8", "noprefixroute")
 	if stored, err := journal.Load(); err != nil || stored.Phase() != networkpolicy.TrialApplied {
 		t.Fatal("rejected requests advanced the journal", err)
 	}
@@ -244,6 +268,12 @@ func TestIPv4TrialConfirmationHTTPS(t *testing.T) {
 	if selectedPolicy, err := selected.BootPolicy(); err != nil || selectedPolicy.Revision != 2 {
 		t.Fatal("confirmed policy was not selected on restart", err)
 	}
+	if live := request(oldClient, http.MethodGet, networkTrialPath, auth.allowedOrigin, "", "", http.StatusOK); live.Phase != networkpolicy.TrialConfirmed {
+		t.Fatal("permanent address did not match the confirmed trial")
+	}
+	configureCandidate("change", "valid_lft", "5", "preferred_lft", "5", "noprefixroute")
+	requireLiveReview()
+	configureCandidate("change", "valid_lft", "forever", "preferred_lft", "forever", "noprefixroute")
 	time.Sleep(window + time.Second)
 	newClient.CloseIdleConnections()
 	request(newClient, http.MethodGet, authSessionPath, auth.allowedOrigin, "", "", http.StatusOK)
@@ -252,6 +282,13 @@ func TestIPv4TrialConfirmationHTTPS(t *testing.T) {
 	if !bytes.Equal(routes(), originalRoutes) {
 		t.Fatal("confirmation changed the original main routes")
 	}
+	configureCandidate("del")
+	requireLiveReview()
+	unchanged, err := journal.Load()
+	if err != nil || unchanged.Revision() != selected.Revision() || unchanged.Phase() != selected.Phase() {
+		t.Fatal("live review changed the confirmed journal", err)
+	}
+	t.Log("IPV4_TRIAL_LIVE_STATUS finite=verified permanent=verified drift=reviewed original_https=preserved")
 	if err := journal.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +311,6 @@ func TestIPv4TrialConfirmationHTTPS(t *testing.T) {
 			t.Fatalf("fixture link configuration failed: %s %v", out, err)
 		}
 	}
-	configure("del", newIP+"/24")
 	plan := rc0BootPlan{Address: "0.0.0.0:" + port, NetworkTrialSlot: "lan-1", NetworkTrialMAC: link.HardwareAddr.String()}
 	recoverTrial := func(plan rc0BootPlan) error {
 		owner, err := openRC0IPv4Trial(state, plan)

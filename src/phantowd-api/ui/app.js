@@ -738,7 +738,7 @@ async function manageNetworkTrial(action) {
       const failure = new Error("network trial request refused");
       failure.status = response.status;
       if ((path === networkTrialPath && action === "start" && response.status === 409) ||
-          (path === networkTrialConfirmationPath && action === "confirm" && response.status === 503)) {
+          ([networkTrialPath, networkTrialConfirmationPath].includes(path) && response.status === 503)) {
         try { failure.code = (await readDiagnosticJSON(response, 2048, controller.signal))?.error; }
         catch { /* retain status */ }
       } else {
@@ -779,6 +779,8 @@ async function manageNetworkTrial(action) {
     } else if (action === "confirm" && failure?.code === "network_trial_reconciliation_required") {
       showNetworkTrial({ ...reviewed, phase: "confirmed" },
         "Confirmation is recorded. The live address change could not be verified. Reconnect using the original address.");
+    } else if (failure?.code === "network_trial_reconciliation_required") {
+      showNetworkTrial(null, "The live address needs review. Reconnect using the original address and check the trial again.");
     } else {
       showNetworkTrial(null, mutating ? "Trial outcome unavailable. Check the current trial before trying again." :
         "An approved address trial is unavailable.");
