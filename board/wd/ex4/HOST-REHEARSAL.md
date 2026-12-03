@@ -607,6 +607,46 @@ rehearsal inventories have these SHA-256 digests.
 
 [Candidate build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47037145621)
 
+### Review the signed native XZ campaign
+
+Retain the six rehearsal directories under `NATIVE_PAIR_EVIDENCE`, with each
+directory named for the mode passed to the archive runner.
+
+- `native-xz-trial-interruption`
+- `native-xz-rollback`
+- `native-xz-interruption`
+- `native-xz-smb-interruption`
+- `native-xz-nfs-interruption`
+- `native-xz-iscsi-interruption`
+
+Keep the six approved inventory digests in a separate file, using one mode,
+a single space and its digest per line. Verify both detached signatures
+and retain the exact approved manifests, the same schema 3 preview and
+its separately recorded digest, and the independently approved XZ
+comparison digest.
+
+```sh
+python3 -B support/verify-rc0-recovery-evidence.py native-xz-campaign \
+  "$NATIVE_PAIR_EVIDENCE" "$CANDIDATE_NATIVE_RECEIPT" "$FALLBACK_RECEIPT" \
+  "$APPROVED_PREVIEW_SHA256" --approved-xz-sha256 "$APPROVED_XZ_SHA256" \
+  --approved-inventories "$APPROVED_RECOVERY_DIGESTS" \
+  --approved-manifests "$SIGNED_CANDIDATE_MANIFEST" "$SIGNED_FALLBACK_MANIFEST"
+```
+
+Add `--require-seed-rollback` if the management rollback used the older
+fallback and seed check described above. The reviewer always checks the
+journal preparation and the ordered service boot sets. It requires the
+same signed native candidate, ext2 fallback and preview in all six modes.
+The receipt binds both manifest hashes to the approved XZ comparison,
+preview and six evidence inventories.
+
+The verified `bd793fe` and `ad8c2db` campaign, including the seed check,
+produced receipt SHA-256
+`6b19346ffa4fa1b4972bfe9d6332756e087a592f5b01e22da7aa3f8a6d618bdb`.
+This receipt covers disposable ARMv5 QEMU guests. The physical recovery
+and installation requirements are recorded in the board matrix.
+[Hardware qualification](HARDWARE-QUALIFICATION.md#physical-capability-matrix)
+
 ### Review the interruption results for one image pair
 
 Use the harness checkout recorded with the rehearsal. The required guest log

@@ -310,6 +310,43 @@ class BuildFeedbackTests(unittest.TestCase):
                     self.assertEqual(result.stdout, "")
                     self.assertIn(diagnostic, result.stderr)
 
+    def test_native_recovery_campaign_requires_bound_inputs_and_all_six_modes(self):
+        script = ROOT / "support/verify-rc0-recovery-evidence.py"
+        modes = ("native-xz-trial-interruption", "native-xz-rollback", "native-xz-interruption",
+                 "native-xz-nfs-interruption", "native-xz-smb-interruption", "native-xz-iscsi-interruption")
+        rows = [f"{mode} {'a' * 64}\n" for mode in modes]
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            approvals = root / "approved.txt"
+            evidence = root / "evidence"
+            evidence.mkdir()
+            approvals.write_text("".join(rows))
+            args = [sys.executable, "-B", str(script), "native-xz-campaign", evidence,
+                    root / "candidate", root / "fallback", "b" * 64, "--approved-inventories", approvals]
+            xz = [*args, "--approved-xz-sha256", "d" * 64]
+            candidate_manifest, fallback_manifest = root / "candidate.json", root / "fallback.json"
+            candidate_manifest.write_text("{}\n")
+            fallback_manifest.write_text("{}\n")
+            complete = [*xz, "--approved-manifests", candidate_manifest, fallback_manifest]
+
+            def refuse(command, code, message):
+                result = subprocess.run(command, capture_output=True, text=True, check=False)
+                self.assertEqual(result.returncode, code, result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertIn(message, result.stderr)
+
+            refuse(args, 2, "--approved-xz-sha256 is required")
+            refuse(xz, 2, "--approved-manifests is required")
+            approvals.write_text("".join(rows[:-1]))
+            refuse(complete, 1, "campaign inventory approvals are incomplete")
+            approvals.write_text("".join([*rows[:-1], f"iscsi-interruption {'a' * 64}\n"]))
+            refuse(complete, 1, "unknown or duplicate campaign inventory approval")
+            approvals.write_text("".join(rows))
+            for mode in modes:
+                (evidence / mode).mkdir()
+            (evidence / "extra").touch()
+            refuse(complete, 1, "unexpected recovery campaign evidence roster")
+
     def test_archive_rehearsal_checks_preview_before_opening_images(self):
         script = ROOT / "support/qemu-rc0-archive-rollback.sh"
         with tempfile.TemporaryDirectory() as temporary:

@@ -4291,6 +4291,12 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   read-only SquashFS and check that the ext2 fallback can recover the same
   state and data disks and complete a new write.
   [Native archive rehearsal](board/wd/ex4/HOST-REHEARSAL.md#record-a-rollback-rehearsal-with-verified-images)
+  A native campaign receipt binds the journal, both management modes and all
+  three service interruptions to one approved signed pair. It records both
+  manifest digests, the preview and XZ comparison digests, and six independently
+  pinned evidence inventories. The first complete replay used the `bd793fe`
+  native candidate and `ad8c2db` ext2 fallback.
+  [Native campaign replay](board/wd/ex4/HOST-REHEARSAL.md#review-the-signed-native-xz-campaign)
 - **M10.6 — User instructions.** Exact compatibility, backup, installation,
   verification, upgrade, rollback and unbrick steps; explicit unsupported cases.
   Do not publish plausible-looking flash commands before they are demonstrated.
