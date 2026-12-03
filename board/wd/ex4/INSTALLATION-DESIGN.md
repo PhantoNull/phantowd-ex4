@@ -376,6 +376,14 @@ receipt verifier rejected these SquashFS logs, while the two original ext2
 lanes still passed it.
 [RC0 source comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47014389161)
 
+Packing both `ad8c2db` archives independently produced the same
+19,070,976-byte XZ image, with 1,138 filesystem paths verified per lane. The
+unmodified guest init reached the login prompt from that packed root. It also
+logged that `S01seedrng` could not create `/var/lib/seedrng` on the read-only
+image. Before admitting the production layout, qualify a protected seed
+location on admitted writable state and an entropy-readiness check for
+credential generation. Include first boot, reboot and unavailable state.
+
 Physical admission still depends on the boot path, image container overhead,
 usable storage and separately qualified state and recovery. Measure working
 memory, startup and sustained I/O on the dedicated EX4 before choosing the
