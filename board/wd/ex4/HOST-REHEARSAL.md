@@ -571,6 +571,17 @@ The archive runner and offline reviewer require the XZ comparison to
 match the exact receipt included in the signed payload roster. Ext2-only
 fallback and candidate receipts keep their existing independent checks.
 
+The two independently built XZ images at `bd793fe` matched. The rehearsal
+paired that native image and its verified source bundle with the previous
+`ad8c2db` ext2 archive. Separate disposable keys signed the two manifests,
+and staging verified the signed payloads. The four journal boots passed
+against the exact approved comparison and manifest digests. A separate
+QEMU rollback checked the original administrator, certificate replacement
+and random seed across the same image pair. In the native interruption case
+the fallback replayed the same ext4 state disk and served the replacement
+certificate after stopping the candidate at its authenticated checkpoint.
+[Candidate build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47037145621)
+
 ### Review the interruption results for one image pair
 
 Use the harness checkout recorded with the rehearsal. The required guest log

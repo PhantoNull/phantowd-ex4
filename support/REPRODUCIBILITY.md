@@ -185,6 +185,23 @@ when it tried to add the source record there. Artifact collection now copies
 the files into a runner-owned directory and adds the source record there.
 [Hosted XZ build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47030067319)
 
+Both clean lanes of run `47037145621` completed with that fix at
+`bd793fe85d649934f9d4acecacee61dc4b0acc7e`. The two independent Buildroot
+SquashFS/XZ images matched byte for byte at 19,070,976 bytes, alongside
+the 117,440,512-byte ext2 images. The comparison recorded XZ image
+SHA-256 `0cfb35f3ab38c9f7851518dce724acac3040bc0abb44a8538471d44341672c59`.
+A local replay rechecked 1,137 filesystem paths and reproduced the hosted
+XZ comparison with SHA-256
+`5099bf0e5a9de7b3ac08d855c5d13d48cba9235e5c5d6bb9d52c9847477702bd`.
+The replay checked both cold boots, six management boots, the four mixed
+service guests and all fourteen reports for the companion ext2 builds.
+Both packaged ARMv5 APIs matched the Go dependency records in their SBOMs.
+The source bundle recheck matched the exact Git tree, the pinned SPDX schema
+and 398 legal inventory files. The locally reproduced source-inclusive
+receipt had SHA-256
+`b5d6f200793d7bb1f4118cb02684587d9f6041373d4f491f8bffdcc8a015bdc1`.
+[Independent native XZ builds](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47037145621)
+
 ```sh
 sh support/verify-rc0-run.sh "$RC0_RUN_ARTIFACTS" "$RC0_CHECKOUT" "$RUN_ID" "$RUN_ATTEMPT"
 ```
