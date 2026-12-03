@@ -306,6 +306,21 @@ copies and reported installation refused with every destination unassigned.
 Requests for the physical model and for a same-version upgrade were
 refused before payload inspection.
 
+Run `46991216548`, attempt 1, verified the source export at
+`b91b0f7d32d4796a37a2164df27151c5dd2f90e5` (tree
+`55a07e960c7669d7609129ca6900a7d6022f3352`). The offline replay matched
+20 GitHub ZIP checksums, compared 12 paths across both builds, verified
+14 guest reports and checked both ARMv5 API binaries against their SBOMs.
+The source bundle matched 1,403 API files, two code-hash files and 376 legal
+inventory files. The locally reproduced comparison receipt had SHA-256
+`05dab77bbeb62f5ca9bce7325cebe043100828eef6a2f067c88077fa2d708877`.
+The source-inclusive receipt had SHA-256
+`2626abdc29ae2227d29caf2babe922c7929a9b9f83eb8389a7dd06a42badb963`.
+A disposable Ed25519 key authenticated all 12 payloads. The host preview
+staged and reread 1,069,300,503 bytes with that exact limit. A limit one byte
+smaller refused before payload access. Both previews refused installation.
+[Clean RC0 comparison and source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46991216548)
+
 ## Replay the Buildroot download cache without network access
 
 Start with the exact source checkout, a [verified source bundle](#check-the-retained-source-bundle-with-the-build-receipt)
