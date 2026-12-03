@@ -36,6 +36,7 @@ phantowd-lab inspect-dos-primary-image FILE
 phantowd-lab inspect-storage-image DISK-IMAGE-FILE
 phantowd-lab inspect-storage-image-set DISK-IMAGE-1 [DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]]
 phantowd-lab inspect-md-v1.2-image-set DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]
+phantowd-lab inspect-md-v1.2-image-set --compare-raid1-data --gpt-partitions N,N[,N[,N]] DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]
 phantowd-lab inspect-md-v0.90-image-set DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]
 phantowd-lab inspect-ext-partition IMAGE-FILE GPT-PARTITION-NUMBER
 phantowd-lab inspect-md-v1.2-partition IMAGE-FILE GPT-PARTITION-NUMBER
@@ -517,6 +518,18 @@ from the report and inputs are identified by ordinal only. MD 0.90 candidates
 are counted but not compared by this command. No block device is opened, no
 array is assembled, no filesystem is mounted, and no image is changed. This
 tool does not authorize an import or migration.
+
+For a data comparison, use `--compare-raid1-data --gpt-partitions` with one
+partition number per image in input order. This mode reports the selected
+partitions and requires one metadata-consistent RAID1 group, with distinct
+identified members covering every active role, layout zero, a zero feature
+map and enough declared data space on every member. The comparator reads
+the array's declared length starting at each member's own data offset.
+It excludes the superblocks, reserved space and unused tails. A matching
+result returns exit `0`; a byte difference or an unavailable comparison
+returns `2`. Invalid inputs and read errors return `1`. Use stable offline
+copies because the tool cannot lock or snapshot them. Time depends on the
+declared extent, and memory is bounded by the streaming buffers.
 
 `inspect-md-v1.0-partition` first requires a structurally valid GPT and then
 reads one generic Linux MD metadata 1.0 component superblock at its standard

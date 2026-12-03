@@ -97,7 +97,10 @@ func compareMDV10RAID1Data(inputs []raid1DataInput, components []diskimage.MDV10
 	// The component parser bounds its data region to the portion before its
 	// superblock. Only the array's declared span is mirrored and compared.
 	const logicalSector = 512
-	extentBytes := int64(array.ArraySizeSectors * logicalSector)
+	return compareRAID1Extent(inputs, int64(array.ArraySizeSectors*logicalSector))
+}
+
+func compareRAID1Extent(inputs []raid1DataInput, extentBytes int64) (*raid1DataComparison, error) {
 	identical, err := matchRAID1Extent(inputs, extentBytes)
 	if err != nil {
 		return nil, err
@@ -111,8 +114,7 @@ func compareMDV10RAID1Data(inputs []raid1DataInput, components []diskimage.MDV10
 			return nil, errors.New("observed component image pathname or metadata changed during comparison")
 		}
 	}
-	result.ExtentBytes = extentBytes
-	result.Members = len(inputs)
+	result := &raid1DataComparison{ExtentBytes: extentBytes, Members: len(inputs)}
 	if identical {
 		result.Status = "identical"
 		result.Finding = "every supplied mirror contains identical bytes throughout the declared RAID1 data extent"

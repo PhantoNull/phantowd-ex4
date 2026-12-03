@@ -3222,6 +3222,11 @@ not host/QEMU progress.
   used the [archived generic ARMv5 guest](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46891165439)
   from `c7d22ed`. Physical provenance and WD import qualification still
   require the exact-model corpus.
+  The MD 1.2 image-set command also compares one explicitly selected GPT
+  partition per active RAID1 member. It uses each checksummed member's own
+  data offset. The generic ARMv5 guest and native host agree on the declared
+  16 MiB of an mdadm-created mirror with differing offsets. The last-byte
+  control requires review, and the original image checksums remain stable.
   The offline share identity review checks numeric file owners, owning groups
   and named access and default ACL entries against an independently pinned
   destination roster. It reports unresolved numeric IDs and additional system

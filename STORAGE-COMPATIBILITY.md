@@ -95,6 +95,12 @@ checks every byte in the declared array extent after the metadata agrees.
 Use extracted component files or explicitly select one partition per
 whole GPT image. The latter reads the selected partition ranges directly
 and requires no temporary extracted copies.
+For MD 1.2 RAID1, the selected-partition mode starts at each member's
+declared data offset. A generic ARMv5 QEMU rehearsal compared a 16 MiB mirror
+with different partition numbers and offsets. A host control changed a reserved
+byte and kept the result identical. The host and ARMv5 runs both requested
+review for a change to the last byte in the declared extent. The parser
+preserved the input image checksums.
 Record this independently from the metadata comparison and the filesystem
 restore manifest. Use stable offline copies of every active member. For
 the mapping used by this check, see the Linux descriptions of

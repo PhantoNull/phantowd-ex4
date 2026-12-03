@@ -1439,6 +1439,7 @@ func duplicateFingerprintGroupCount(fingerprints []string) int {
 
 type storageImageSetInput struct {
 	InputIndex              int              `json:"input_index"`
+	PartitionNumber         int              `json:"partition_number,omitempty"`
 	GPTStatus               diskimage.Status `json:"gpt_status"`
 	MDV12Candidates         int              `json:"md_v1_2_candidates"`
 	MDV12Unqualified        int              `json:"md_v1_2_unqualified_partitions"`
@@ -1451,6 +1452,7 @@ type storageImageSetReport struct {
 	WDCompatibility    string                        `json:"wd_compatibility"`
 	Inputs             []storageImageSetInput        `json:"inputs"`
 	Comparison         diskimage.MDV12ImageSetReport `json:"md_v1_2_comparison"`
+	RAID1Data          *raid1DataComparison          `json:"raid1_data_comparison,omitempty"`
 	BlockDeviceOpened  bool                          `json:"block_device_opened"`
 	MutationsPerformed bool                          `json:"mutations_performed"`
 	AssemblyPerformed  bool                          `json:"assembly_performed"`
@@ -1459,6 +1461,9 @@ type storageImageSetReport struct {
 }
 
 func inspectMDV12ImageSet(args []string, output io.Writer) (int, error) {
+	if len(args) > 0 && args[0] == "--compare-raid1-data" {
+		return inspectMDV12RAID1DataSet(args[1:], output)
+	}
 	if len(args) < 2 || len(args) > maxStorageImageSetInputs {
 		return 1, errors.New("usage: phantowd-lab inspect-md-v1.2-image-set DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]")
 	}
