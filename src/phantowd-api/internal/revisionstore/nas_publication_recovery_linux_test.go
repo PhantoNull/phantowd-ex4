@@ -153,6 +153,85 @@ func TestNASPublicationRecoveryAfterWriterSIGKILL(t *testing.T) {
 	}
 }
 
+func TestRetainNASReceiptStagePreservesInterruptedWrite(t *testing.T) {
+	for _, state := range []string{"empty", "partial", "complete"} {
+		t.Run(state, func(t *testing.T) {
+			ctx, path, parentPath := t.Context(), nasEvidenceFixture(t), t.TempDir()
+			if err := os.Chmod(parentPath, 0700); err != nil {
+				t.Fatal(err)
+			}
+			base, next := nasWriterPolicy(t, 2), nasWriterPolicy(t, 3)
+			intent, receipt, err := naspolicyevidence.EncodeOperation(evidenceInstallation, "440dcb8efed24931b2c520a2472c5732", base, next)
+			if err != nil {
+				t.Fatal(err)
+			}
+			write := func(name string, data []byte) {
+				t.Helper()
+				if err := os.WriteFile(name, data, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			pending := filepath.Join(path, ".nas-services.pending")
+			active := filepath.Join(path, ".nas-services.receipt")
+			saved := filepath.Join(parentPath, ".nas-policy-retained-receipt-stage-3")
+			approval := filepath.Join(parentPath, "approved.json")
+			write(filepath.Join(path, "nas-services.json"), next)
+			write(filepath.Join(path, ".nas-services.base"), base)
+			write(filepath.Join(path, ".nas-services.intent"), intent)
+			write(approval, next)
+			var pin unix.Stat_t
+			if err := unix.Stat(approval, &pin); err != nil {
+				t.Fatal(err)
+			}
+			open := func(name string) *os.File {
+				t.Helper()
+				file, err := os.Open(name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = file.Close() })
+				return file
+			}
+			dir, parent := open(path), open(parentPath)
+			retain := func() error { return RetainNASReceiptStage(ctx, dir, parent, evidenceInstallation, next, pin) }
+			length := map[string]int{"empty": 0, "partial": len(receipt) / 2, "complete": len(receipt)}[state]
+			write(pending, receipt[:length])
+			if err := retain(); !errors.Is(err, ErrReview) {
+				t.Fatal("existing inconsistent receipt was accepted", err)
+			}
+			if err := os.Remove(active); err != nil {
+				t.Fatal(err)
+			}
+			stage, err := os.Stat(pending)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := retain(); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(active); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("retention published a receipt", err)
+			}
+			if err := ConfirmNASPublication(ctx, dir, evidenceInstallation, next); err != nil {
+				t.Fatal(err)
+			}
+			if err := retain(); err != nil {
+				t.Fatal("retention repeat after confirmation did not preserve the stage", err)
+			}
+			preserved, err := os.Stat(saved)
+			if err != nil || !os.SameFile(stage, preserved) {
+				t.Fatal("retention replaced the staged inode", err)
+			}
+			for name, want := range map[string][]byte{saved: receipt[:length], active: receipt} {
+				got, err := os.ReadFile(name)
+				if err != nil || !bytes.Equal(got, want) {
+					t.Fatalf("file %s differs: %v", name, err)
+				}
+			}
+		})
+	}
+}
+
 func TestReviewNASPublicationThroughTrustedDirectory(t *testing.T) {
 	ctx, path := context.Background(), nasEvidenceFixture(t)
 	directory, err := os.Open(path)

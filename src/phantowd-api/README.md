@@ -1080,6 +1080,16 @@ and refuses non-Versatile PB machines. See the
   synchronizes the evidence, and creates only the local receipt. A pending
   file, stale approval or conflicting receipt stays in review. Publish a
   new boot grant separately to resume ordinary startup.
+  If the remaining stage contains an interrupted receipt write, first run
+  `--retain-rc0-nas-receipt-stage --nas-installation-id ID` with the same
+  stopped state on FD 3 and the independently approved current policy on
+  FD 4. The command checks the published policy against the base and intent,
+  then preserves the stage only if its bytes are an exact prefix of the
+  expected receipt. The retained file is named
+  `.nas-policy-retained-receipt-stage-REVISION` in the state root. Rerun
+  `--confirm-rc0-nas-publication` with the same proof to publish the receipt.
+  An unrelated stage or a second stage beside the occupied retention role
+  requires separate review.
 - If a save stopped before replacing `nas-services.json`, the stopped root
   console can run `--retain-rc0-nas-stage --nas-installation-id ID` after
   withdrawing the boot grant. Supply the original admitted state directory

@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"strconv"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicy"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicyevidence"
@@ -53,15 +54,8 @@ func ConfirmNASPublication(ctx context.Context, directory *os.File, installation
 	default:
 		return ErrReview
 	}
-	var prior struct {
-		OperationID string `json:"operation_id"`
-	}
-	if json.Unmarshal(w.files[".nas-services.intent"].data, &prior) != nil {
-		return ErrReview
-	}
-	intent, receipt, err := naspolicyevidence.EncodeOperation(installation, prior.OperationID,
-		w.files[".nas-services.base"].data, approved)
-	if err != nil || !bytes.Equal(intent, w.files[".nas-services.intent"].data) {
+	receipt, err := approvedNASReceipt(installation, approved, w.files)
+	if err != nil {
 		return ErrReview
 	}
 	const receiptRole = ".nas-services.receipt"
@@ -90,10 +84,106 @@ func ConfirmNASPublication(ctx context.Context, directory *os.File, installation
 	return nil
 }
 
+// RetainNASReceiptStage preserves an interrupted receipt write once the exact
+// approved policy is already current. The caller excludes consumers and locks
+// the trusted parent. A subsequent confirmation publishes the receipt.
+func RetainNASReceiptStage(ctx context.Context, directory, parent *os.File, installation string,
+	approved []byte, proof unix.Stat_t) (result error) {
+	if ctx == nil || naspolicyevidence.Inspect(installation, approved, nil, nil, true) != naspolicyevidence.NoRecordedOperation {
+		return ErrInvalid
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	root, stamp, err := lockPublicationDirectory(directory)
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, root.Close()) }()
+	destination, err := openNASPublicationRetentionParent(parent, stamp)
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, destination.Close()) }()
+	fd, parentFD := int(root.Fd()), int(destination.Fd())
+	set, err := collectNASEvidenceSet(ctx, root, stamp, installation)
+	if err != nil || !bytes.Equal(set.files["nas-services.json"].data, approved) {
+		return ErrReview
+	}
+	for _, file := range set.files {
+		if sameNASProofFile(file.stat, proof) {
+			return ErrReview
+		}
+	}
+	kind, revision := nasEvidenceKind(installation, set.files)
+	if kind != naspolicyevidence.UnconfirmedPublication && kind != naspolicyevidence.MatchingLocalRecords {
+		return ErrReview
+	}
+	receipt, err := approvedNASReceipt(installation, approved, set.files)
+	if err != nil || (kind == naspolicyevidence.MatchingLocalRecords && !bytes.Equal(receipt, set.files[".nas-services.receipt"].data)) {
+		return ErrReview
+	}
+	codec := nasEvidenceCodec()
+	retained := ".nas-policy-retained-receipt-stage-" + strconv.FormatUint(revision, 10)
+	stage, err := openPublicationEvidence(fd, parentFD, codec.PendingName, retained, stamp, len(receipt))
+	if err != nil {
+		return err
+	}
+	if stage == nil {
+		return ErrReview
+	}
+	defer func() { result = errors.Join(result, stage.file.Close()) }()
+	if sameNASProofFile(stage.stamp, proof) || stage.inSource != set.observation.Pending ||
+		(stage.inSource && (kind != naspolicyevidence.UnconfirmedPublication || stage.stamp != set.files[codec.PendingName].stat)) {
+		return ErrReview
+	}
+	staged, err := readRetainedNASPublicationRole(ctx, fd, parentFD, stage, len(receipt))
+	if err != nil || !bytes.HasPrefix(receipt, staged) {
+		return ErrReview
+	}
+	delete(set.files, codec.PendingName)
+	if err := syncNASPublicationFiles(ctx, fd, set.files); err != nil {
+		return err
+	}
+	if err := stage.retain(ctx, root, destination); err != nil {
+		return err
+	}
+	roles := make([]string, 0, len(set.files))
+	for role, expected := range set.files {
+		if !publicationRoleMatches(fd, role, expected.stat) {
+			return ErrReview
+		}
+		roles = append(roles, role)
+	}
+	store := Store[naspolicy.Config]{dir: fd, noAtime: true, codec: codec}
+	return store.checkDirectoryEntries(roles...)
+}
+
+func approvedNASReceipt(installation string, approved []byte, files map[string]nasEvidenceFile) ([]byte, error) {
+	var prior struct {
+		OperationID string `json:"operation_id"`
+	}
+	if json.Unmarshal(files[".nas-services.intent"].data, &prior) != nil {
+		return nil, ErrReview
+	}
+	intent, receipt, err := naspolicyevidence.EncodeOperation(installation, prior.OperationID, files[".nas-services.base"].data, approved)
+	if err != nil || !bytes.Equal(intent, files[".nas-services.intent"].data) {
+		return nil, ErrReview
+	}
+	return receipt, nil
+}
+
 func (w *nasWriter) syncPublication(ctx context.Context) error {
-	fd := int(w.retention.root.Fd())
+	if err := syncNASPublicationFiles(ctx, int(w.retention.root.Fd()), w.files); err != nil {
+		return err
+	}
+	_, err := w.refresh(ctx, w.files, "")
+	return err
+}
+
+func syncNASPublicationFiles(ctx context.Context, fd int, files map[string]nasEvidenceFile) error {
 	store := Store[naspolicy.Config]{dir: fd, noAtime: true, codec: nasEvidenceCodec()}
-	for role, expected := range w.files {
+	for role, expected := range files {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -113,6 +203,5 @@ func (w *nasWriter) syncPublication(ctx context.Context) error {
 	if unix.Fsync(fd) != nil {
 		return ErrReview
 	}
-	_, err := w.refresh(ctx, w.files, "")
-	return err
+	return nil
 }

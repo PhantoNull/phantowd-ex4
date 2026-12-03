@@ -28,6 +28,12 @@ func retainInheritedRC0NASStage(ctx context.Context, installation string) error 
 	})
 }
 
+func retainInheritedRC0NASReceiptStage(ctx context.Context, installation string) error {
+	return withInheritedRC0NASPublication(ctx, installation, func(policy, root *os.File, approved []byte, proof unix.Stat_t) error {
+		return revisionstore.RetainNASReceiptStage(ctx, policy, root, installation, approved, proof)
+	})
+}
+
 func withInheritedRC0NASPublication(ctx context.Context, installation string,
 	operation func(policy, root *os.File, approved []byte, proof unix.Stat_t) error) error {
 	if installation == "" {

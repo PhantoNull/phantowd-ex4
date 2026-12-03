@@ -31,18 +31,12 @@ func RetainUnpublishedNASPolicy(ctx context.Context, directory, parent *os.File,
 		return err
 	}
 	defer func() { result = errors.Join(result, root.Close()) }()
-	parentFD, err := borrowDirectoryDescription(parent, unix.O_NOATIME)
+	destination, err := openNASPublicationRetentionParent(parent, stamp)
 	if err != nil {
 		return err
 	}
-	destination := os.NewFile(uintptr(parentFD), "nas-publication-evidence-parent")
 	defer func() { result = errors.Join(result, destination.Close()) }()
-	var parentStamp unix.Stat_t
-	if unix.Fstat(parentFD, &parentStamp) != nil || parentStamp.Mode != unix.S_IFDIR|0700 ||
-		parentStamp.Dev != stamp.Dev || parentStamp.Ino == stamp.Ino || parentStamp.Uid != stamp.Uid || parentStamp.Gid != stamp.Gid {
-		return ErrUnsafe
-	}
-	fd := int(root.Fd())
+	fd, parentFD := int(root.Fd()), int(destination.Fd())
 	set, err := collectNASEvidenceSet(ctx, root, stamp, installation)
 	current := set.files["nas-services.json"]
 	if err != nil || !bytes.Equal(current.data, approved) || sameNASProofFile(current.stat, proof) {
@@ -126,6 +120,20 @@ func RetainUnpublishedNASPolicy(ctx context.Context, directory, parent *os.File,
 		}
 	}
 	return nil
+}
+
+func openNASPublicationRetentionParent(parent *os.File, journal unix.Stat_t) (*os.File, error) {
+	fd, err := borrowDirectoryDescription(parent, unix.O_NOATIME)
+	if err != nil {
+		return nil, err
+	}
+	destination := os.NewFile(uintptr(fd), "nas-publication-evidence-parent")
+	var observed unix.Stat_t
+	if unix.Fstat(fd, &observed) != nil || observed.Mode != unix.S_IFDIR|0700 ||
+		observed.Dev != journal.Dev || observed.Ino == journal.Ino || observed.Uid != journal.Uid || observed.Gid != journal.Gid {
+		return nil, errors.Join(ErrUnsafe, destination.Close())
+	}
+	return destination, nil
 }
 
 func readRetainedNASPublicationRole(ctx context.Context, fd, parentFD int, role *publicationEvidence, limit int) ([]byte, error) {
