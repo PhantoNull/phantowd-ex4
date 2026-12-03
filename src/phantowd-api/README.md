@@ -1331,8 +1331,13 @@ and refuses non-Versatile PB machines. See the
   desired account and shares. If maintenance ends after disable, a separate
   `reenable` can restore the retained credential. A confirmed replacement
   stays disabled until explicit re-enable. When an interrupted journal
-  requires review, keep the state and resolve it before publishing a new
-  boot grant. Publish the grant and start normally once rotation is complete.
+  requires review, keep the state and use `review-journal` with the same
+  FD 3 and identity ID. The stopped console reports the observed phase,
+  revision and whether a stage exists. It checks the registry and Unix
+  journal bindings and leaves the interrupted bytes in place. The result
+  describes the journal only. Resolve the operation before publishing a
+  new boot grant. Publish the grant and start normally once rotation is
+  complete.
 - With RC0 stopped, a trusted root launcher can initialize the CHAP
   credential role using `--provision-rc0-iscsi-credentials` and
   `--nas-installation-id`. Pass the admitted state directory on FD 3 and an

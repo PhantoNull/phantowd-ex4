@@ -55,6 +55,9 @@ func fixtureSMBMutationRefused(ctx context.Context, err error) bool {
 
 func rotateFixtureSMBAccount(ctx context.Context) error {
 	const initialRevision = 7
+	if err := proveFixtureSambaJournalReview(ctx, initialRevision); err != nil {
+		return err
+	}
 	if err := expectSMBRotationStatus(ctx, initialRevision, smbprovision.Enabled); err != nil {
 		return err
 	}
@@ -83,6 +86,81 @@ func rotateFixtureSMBAccount(ctx context.Context) error {
 		return fmt.Errorf("re-enable rotated Samba account: %w", err)
 	}
 	return expectSMBRotationStatus(ctx, initialRevision+6, smbprovision.Enabled)
+}
+
+func proveFixtureSambaJournalReview(ctx context.Context, revision uint64) (result error) {
+	const journal = root + "/service-identities/operations/" + smbID + "/smb/smb-operation.json"
+	const stage = root + "/service-identities/operations/" + smbID + "/smb/.smb-operation.pending"
+	const original = root + "/.fixture-original-smb-operation"
+	check := func(state, phase string, revision uint64, staged bool) error {
+		var output bytes.Buffer
+		if err := runFixtureSMBRotation(ctx, "review-journal", 0, nil, &output); err != nil {
+			return err
+		}
+		want := fmt.Sprintf("{\"schema_version\":1,\"state\":%q,\"revision\":%d,\"phase\":%q,\"stage_present\":%t}\n", state, revision, phase, staged)
+		if output.String() != want {
+			return errors.New("Samba journal review returned unexpected evidence")
+		}
+		return nil
+	}
+	if err := check("journal-observed", smbprovision.Enabled, revision, false); err != nil {
+		return err
+	}
+	if !fixtureSMBMutationRefused(ctx, runFixtureSMBRotation(ctx, "review-journal", revision, nil, nil)) {
+		return errors.New("Samba journal review accepted a mutation revision")
+	}
+	data, err := os.ReadFile(journal)
+	if err != nil {
+		return err
+	}
+	interrupted, err := smbprovision.Decode(bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	interrupted.Revision++
+	interrupted.Phase = smbprovision.DisableIntent
+	intent, err := json.Marshal(interrupted)
+	if err != nil {
+		return err
+	}
+	// Substitute an interrupted record only on the disposable guest state.
+	// Return the original inode before continuing with actual rotation.
+	if err := os.Rename(journal, original); err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, os.Rename(original, journal)) }()
+	if err := os.WriteFile(journal, intent, 0600); err != nil {
+		return err
+	}
+	before, err := os.Stat(journal)
+	if err != nil {
+		return err
+	}
+	if err := check("review-required", smbprovision.DisableIntent, revision+1, false); err != nil {
+		return err
+	}
+	stageData := []byte("partial fixture stage")
+	if err := os.WriteFile(stage, stageData, 0600); err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, os.Remove(stage)) }()
+	stageBefore, err := os.Stat(stage)
+	if err != nil {
+		return err
+	}
+	if err := check("review-required", smbprovision.DisableIntent, revision+1, true); err != nil {
+		return err
+	}
+	after, statErr := os.Stat(journal)
+	seen, readErr := os.ReadFile(journal)
+	staged, stageErr := os.ReadFile(stage)
+	stageAfter, stageStatErr := os.Stat(stage)
+	if errors.Join(statErr, readErr, stageErr, stageStatErr) != nil || !os.SameFile(before, after) || !os.SameFile(stageBefore, stageAfter) ||
+		!bytes.Equal(seen, intent) || !bytes.Equal(staged, stageData) {
+		return errors.New("Samba journal review changed the retained intent or stage")
+	}
+	fmt.Println("PHANTOWD_RC0_SAMBA_JOURNAL_REVIEW live=refused stable=observed intent=observed stage=retained bytes=unchanged")
+	return nil
 }
 
 func verifyFixtureSMBRotation(ctx context.Context) error {

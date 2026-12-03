@@ -191,9 +191,11 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 	if err := configureSMBAccount(ctx, "enable", nil); err == nil || ctx.Err() != nil {
 		return errors.New("offline Samba configuration accepted a live state mount")
 	}
-	if phase == "smb-server" &&
-		!fixtureSMBMutationRefused(ctx, runFixtureSMBRotation(ctx, "disable-for-rotation", 7, nil, nil)) {
-		return errors.New("Samba rotation accepted a live service lifetime")
+	if phase == "smb-server" {
+		if !fixtureSMBMutationRefused(ctx, runFixtureSMBRotation(ctx, "disable-for-rotation", 7, nil, nil)) ||
+			!fixtureSMBMutationRefused(ctx, runFixtureSMBRotation(ctx, "review-journal", 0, nil, nil)) {
+			return errors.New("stopped Samba inspection or rotation accepted a live service lifetime")
+		}
 	}
 	if reopen {
 		fmt.Println("PHANTOWD_RC0_SMB_UPGRADE_ACCOUNT reprovisioning=skipped live_state=refused")

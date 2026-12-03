@@ -986,6 +986,11 @@ The RC0 console can rotate one provisioned Samba credential after verifying
 management is stopped and the boot grant is withdrawn. The isolated worker
 performs a revision-checked disable, replacement while disabled and explicit
 re-enable. A stopped-only backend cannot stand in for live session revocation.
+The stopped console can inspect a provisioned account's Samba journal
+against the identity registry and Unix journal. It reports an interrupted
+operation's phase and revision and any retained stage without opening the
+ordinary Owner. The SMB fixture tests this before a normal rotation and
+requires the original journal and stage bytes to survive the inspection.
 The normal two-guest SMB run drains the first daemon, rotates its existing
 account and starts again from the same volume. The old password is refused at
 login, and the replacement reads the prior file through the original share.
