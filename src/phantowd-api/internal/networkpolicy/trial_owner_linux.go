@@ -223,16 +223,9 @@ func (j *TrialJournal) ConfirmIPv4Alias(port IPv4TrialPort, local netip.Addr, di
 	if err := trial.observeIPv4Lease(port, alias); err != nil {
 		return Trial{}, err
 	}
-	now, err := ReadTrialClock()
+	confirmed, err := j.publishIPv4Confirmation(trial, digest, ReadTrialClock)
 	if err != nil {
-		return Trial{}, err
-	}
-	confirmed, err := trial.Confirm(now, digest)
-	if err != nil {
-		return Trial{}, err
-	}
-	if err := j.Advance(trial.Revision(), confirmed); err != nil {
-		return Trial{}, fmt.Errorf("record IPv4 trial confirmation: %w", err)
+		return confirmed, err
 	}
 	if err := trial.observeIPv4Lease(port, alias); err != nil {
 		return confirmed, err

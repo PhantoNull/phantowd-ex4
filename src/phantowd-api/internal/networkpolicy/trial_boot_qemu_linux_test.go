@@ -97,6 +97,7 @@ func TestNetworkTrialAcrossGuestBoots(t *testing.T) {
 	path := filepath.Join(networkTrialMedia, "network-trial")
 	interrupted := filepath.Join(networkTrialMedia, "interrupted-confirmation")
 	confirmed := filepath.Join(networkTrialMedia, "confirmed-address")
+	expired := filepath.Join(networkTrialMedia, "expired-confirmation")
 	linkIndex := filepath.Join(networkTrialMedia, "approved-link-index")
 	switch phase {
 	case "prepare":
@@ -108,6 +109,7 @@ func TestNetworkTrialAcrossGuestBoots(t *testing.T) {
 		if output, err := exec.CommandContext(t.Context(), "ip", "addr", "del", alias.Added.String(), "dev", "eth0").CombinedOutput(); err != nil {
 			t.Fatalf("release the confirmed fixture address before the next trial: %v: %s", err, output)
 		}
+		exerciseNetworkTrialPublicationDeadline(t, expired, port)
 		pending, _ := startNetworkGuestTrial(t, path, port)
 		applied, err := pending.Load()
 		if err != nil || applied.Phase() != TrialApplied || applied.observeIPv4Lease(port, alias) != nil {
@@ -160,6 +162,15 @@ func TestNetworkTrialAcrossGuestBoots(t *testing.T) {
 		if err != nil || selected.Revision != 1 || observePreviousIPv4State(port, alias) != nil {
 			t.Fatal("unconfirmed replay changed the original address", err)
 		}
+		expiredJournal := openNetworkTrialFixture(t, expired)
+		expiredRecord, err := expiredJournal.Load()
+		if err != nil || expiredRecord.Phase() != TrialUsePrevious || expiredRecord.doc.BootID == now.BootID {
+			t.Fatal("new boot did not retain the expired confirmation decision", err)
+		}
+		if err := expiredJournal.RecoverIPv4Alias(t.Context(), port); err != nil {
+			t.Fatal("new boot did not preserve the original address after expiration", err)
+		}
+		t.Log("ARMv5 IPv4 confirmation expiry survived a new boot with the original address")
 		replayConfirmedGuestAddress(t, confirmed, port, now)
 		verifyInterruptedNetworkConfirmation(t, interrupted)
 		fmt.Println("PHANTOWD_NETWORK_TRIAL_KERNEL_REPLAY port=reindexed original=retained unconfirmed=absent confirmed=permanent")
@@ -207,6 +218,55 @@ func startNetworkGuestTrial(t *testing.T, path string, port IPv4TrialPort) (*Tri
 		t.Fatal("could not start the finite guest lease", err)
 	}
 	return journal, proposal
+}
+
+func exerciseNetworkTrialPublicationDeadline(t *testing.T, path string, port IPv4TrialPort) {
+	t.Helper()
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	journal := openNetworkTrialFixture(t, path)
+	previous, candidate := linkTrialPolicies()
+	applied, err := journal.StageIPv4Alias(t.Context(), previous, candidate, port, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alias, err := applied.boundIPv4Alias(port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, digest, err := applied.Candidate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pauseReached := false
+	journal.store.PauseAfterRenameForQEMU(func() {
+		if pauseReached {
+			return
+		}
+		pauseReached = true
+		now, err := ReadTrialClock()
+		if err != nil || now.BootID != applied.doc.BootID || now.Elapsed >= applied.doc.Deadline {
+			t.Fatal("expected a live boot and deadline at the confirmation rename", err)
+		}
+		time.Sleep(applied.doc.Deadline - now.Elapsed)
+	})
+	result, err := journal.ConfirmIPv4Alias(port, alias.Added.Addr(), digest)
+	if !pauseReached || result.Phase() != TrialUsePrevious || !errors.Is(err, ErrTrial) {
+		t.Fatal("expired confirmation did not preserve the previous address", result.Phase(), err)
+	}
+	if err := journal.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened := openNetworkTrialFixture(t, path)
+	retained, err := reopened.Load()
+	if err != nil || retained.Phase() != TrialUsePrevious || retained.Revision() != result.Revision() {
+		t.Fatal("reopen did not retain the previous policy decision", retained.Phase(), err)
+	}
+	if err := reopened.RecoverIPv4Alias(t.Context(), port); err != nil {
+		t.Fatal("original address was lost or expired lease was promoted", err)
+	}
+	t.Log("ARMv5 IPv4 confirmation expired during publication: previous address retained and candidate absent")
 }
 
 func exerciseNetworkTrialLease(t *testing.T, path string, port IPv4TrialPort) IPv4Alias {

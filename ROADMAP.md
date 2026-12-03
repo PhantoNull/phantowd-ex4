@@ -2990,7 +2990,10 @@ board network observations limited.
   A Linux journal retains both exact policies and the original boot identity.
   Only an observed candidate and a matching management confirmation before
   the deadline select the new policy. Restart or expiry selects the previous
-  policy.
+  policy. The owner checks the elapsed deadline again after syncing the
+  confirmation and before clearing its publication intent. If it expires
+  during that write, the journal keeps the previous policy and the owner
+  leaves the candidate lease unpromoted.
   A private Linux link rehearsal qualifies a single additive static IPv4
   alias on the same subnet. A client verifies the certificate, logs in to
   the normal RC0 management binary through both addresses and reads system

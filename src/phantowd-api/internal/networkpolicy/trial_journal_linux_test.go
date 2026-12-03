@@ -114,6 +114,87 @@ func TestProposalStatusBindsRetainedWindowAndPort(t *testing.T) {
 	}
 }
 
+func TestTrialConfirmationChecksElapsedTimeAfterSyncedReplacement(t *testing.T) {
+	const boot = "9db5149b-0ea4-493b-a659-756f3b0711a6"
+	const otherBoot = "43275851-b86f-4e51-8c28-60215435941c"
+	const deadline = 12 * time.Second
+	first := TrialClock{BootID: boot, Elapsed: 11 * time.Second}
+	for _, test := range []struct {
+		name     string
+		latest   TrialClock
+		clockErr error
+		want     TrialPhase
+	}{
+		{name: "within deadline", latest: TrialClock{boot, deadline - 1}, want: TrialConfirmed},
+		{name: "exact deadline", latest: TrialClock{boot, deadline}, want: TrialUsePrevious},
+		{name: "after deadline", latest: TrialClock{boot, deadline + 1}, want: TrialUsePrevious},
+		{name: "boot changed", latest: TrialClock{otherBoot, time.Second}, want: TrialUsePrevious},
+		{name: "clock moved back", latest: TrialClock{boot, first.Elapsed - 1}},
+		{name: "clock unavailable", clockErr: ErrTrial},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			path := t.TempDir()
+			if err := os.Chmod(path, 0700); err != nil {
+				t.Fatal(err)
+			}
+			journal := openTrialJournalAt(t, path)
+			previous, candidate := linkTrialPolicies()
+			start := TrialClock{BootID: boot, Elapsed: 10 * time.Second}
+			pending, err := NewTrial(previous, candidate, start, deadline-start.Elapsed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := journal.Begin(pending); err != nil {
+				t.Fatal(err)
+			}
+			_, digest, err := pending.Candidate()
+			if err != nil {
+				t.Fatal(err)
+			}
+			applied, err := pending.ObserveApplied(start, digest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := journal.Advance(pending.Revision(), applied); err != nil {
+				t.Fatal(err)
+			}
+			reads := 0
+			outcome, err := journal.publishIPv4Confirmation(applied, digest, func() (TrialClock, error) {
+				reads++
+				if reads == 1 {
+					return first, nil
+				}
+				// The named record is protected by the synced intent at this point.
+				if intent, err := os.Stat(filepath.Join(path, "network-trial.intent")); err != nil || !intent.Mode().IsRegular() {
+					t.Fatalf("clock recheck preceded the publication intent: %v", err)
+				}
+				return test.latest, test.clockErr
+			})
+			if outcome.Phase() != test.want || reads != 2 || (test.want == TrialConfirmed) != (err == nil) {
+				t.Fatalf("confirmation after %d clock reads returned %q, %v; want %q", reads, outcome.Phase(), err, test.want)
+			}
+			retained, err := journal.Load()
+			if test.want == "" {
+				if !errors.Is(err, revisionstore.ErrReview) {
+					t.Fatalf("unreliable clock did not preserve the publication intent: %v", err)
+				}
+				return
+			}
+			if err != nil || retained.Phase() != test.want || retained.Revision() != 3 {
+				t.Fatalf("retained confirmation returned %q, %v; want %q", retained.Phase(), err, test.want)
+			}
+			policy, err := retained.BootPolicy()
+			wantRevision := previous.Revision
+			if test.want == TrialConfirmed {
+				wantRevision = candidate.Revision
+			}
+			if err != nil || policy.Revision != wantRevision {
+				t.Fatalf("retained boot policy revision %d, %v; want %d", policy.Revision, err, wantRevision)
+			}
+		})
+	}
+}
+
 func TestNetworkTrialJournalRetainsTheLastConfirmedPolicy(t *testing.T) {
 	path := t.TempDir()
 	if err := os.Chmod(path, 0700); err != nil {
