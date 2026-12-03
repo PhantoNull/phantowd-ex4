@@ -11,6 +11,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"maps"
 	"os"
 
@@ -18,6 +19,9 @@ import (
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicyevidence"
 	"golang.org/x/sys/unix"
 )
+
+// ErrNASReadOnly reports a refusal before the first transaction write.
+var ErrNASReadOnly = errors.New("NAS configuration storage is read-only")
 
 type nasWriterBackend struct {
 	io     fileOps
@@ -151,6 +155,14 @@ func (w *nasWriter) Commit(ctx context.Context, base, next []byte) (result error
 	base, next = bytes.Clone(base), bytes.Clone(next)
 	if !bytes.Equal(base, w.files["nas-services.json"].data) {
 		return ErrConflict
+	}
+	var fs unix.Statfs_t
+	if unix.Fstatfs(int(r.root.Fd()), &fs) != nil {
+		r.review = true
+		return ErrReview
+	}
+	if fs.Flags&unix.ST_RDONLY != 0 {
+		return ErrNASReadOnly
 	}
 	var id [16]byte
 	n, err := w.backend.random(id[:])

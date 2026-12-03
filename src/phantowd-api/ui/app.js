@@ -594,15 +594,18 @@ async function readDiagnosticJSON(response, limit, signal) {
   return (await readBoundedJSON(response, limit, signal)).value;
 }
 
-async function nasPolicyRecoveryResponse(path, response, signal) {
+async function nasPolicyProblemResponse(path, response, signal) {
   if (response.status !== 503 || !["/api/v1/nas-services/configuration", "/api/v1/nas-services/summary",
-    "/api/v1/nas-services/backup", "/api/v1/nas-services/restore-preview"].includes(path)) return false;
+    "/api/v1/nas-services/backup", "/api/v1/nas-services/restore-preview"].includes(path)) return "";
   try {
     const problem = await readDiagnosticJSON(response, 1024, signal);
-    return problem?.error === "nas_configuration_reconciliation_required" && Object.keys(problem).length === 1;
+    if (Object.keys(problem).length !== 1) return "";
+    if (problem.error === "nas_configuration_reconciliation_required" ||
+        (path === "/api/v1/nas-services/configuration" && problem.error === "nas_configuration_read_only")) return problem.error;
+    return "";
   } catch (failure) {
     if (failure?.name === "AbortError") throw failure;
-    return false;
+    return "";
   }
 }
 
@@ -620,7 +623,7 @@ async function fetchDocument(path, { signal } = {}) {
     if (!response.ok) {
       const failure = new Error("diagnostics unavailable");
       failure.status = response.status;
-      failure.policyRecovery = await nasPolicyRecoveryResponse(path, response, signal);
+      failure.policyRecovery = await nasPolicyProblemResponse(path, response, signal) === "nas_configuration_reconciliation_required";
       try { Promise.resolve(response.body?.cancel()).catch(() => {}); } catch { /* keep original HTTP refusal */ }
       throw failure;
     }

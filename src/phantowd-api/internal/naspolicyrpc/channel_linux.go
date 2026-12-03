@@ -80,8 +80,10 @@ type channelActions struct {
 	stateMedia  func(context.Context) StateMedia
 }
 
+const policyReadOnlyReply byte = 6
+
 var statuses = [...]error{nil, naspolicystore.ErrBusy, naspolicystore.ErrConflict,
-	naspolicystore.ErrInvalid, naspolicystore.ErrReview, naspolicystore.ErrClosed}
+	naspolicystore.ErrInvalid, naspolicystore.ErrReview, naspolicystore.ErrClosed, policyReadOnlyReply: naspolicystore.ErrReadOnly}
 
 // ErrCommitReviewDelivered means the owner required reconciliation and the
 // server wrote the review reply to its peer before closing the policy channel.
@@ -178,7 +180,7 @@ func serve(ctx context.Context, conn net.Conn, owner *naspolicystore.Owner, acti
 		if commitReview && err == nil {
 			return ErrCommitReviewDelivered
 		}
-		if err != nil || response[1] >= 4 {
+		if err != nil || (response[1] >= 4 && response[1] != policyReadOnlyReply) {
 			return naspolicystore.ErrReview
 		}
 	}

@@ -95,6 +95,12 @@ filesystem reserve, no free inodes, a read-only mount, or an unavailable
 observation. Available allocation describes the kernel counters at the
 time of the check. Individual operations still check their own admission.
 The dashboard displays this in the requested supervisor status.
+If the confirmed NAS policy is still intact and its retained filesystem is
+read-only before a save begins, the save returns HTTP 503 with
+`nas_configuration_read_only`. The current policy and authenticated
+management remain available. Once the volume is writable, reload the saved
+configuration and submit the change explicitly. A failure during transaction
+publication still requires reconciliation.
 The `state-media` QEMU management fixture verifies inode exhaustion and a
 read-only ext4 remount through the normal authenticated endpoint. It also
 fills the disposable state volume during an authenticated policy save. The

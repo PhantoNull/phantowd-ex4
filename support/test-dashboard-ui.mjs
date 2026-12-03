@@ -2986,6 +2986,7 @@ async function nasRestoreHarness(oldCapacity = "512", capacity = "92233720368547
     }
     if (path === "/api/v1/nas-services/configuration" && options.method === "PUT") {
       if (state.saveReply === "conflict") return jsonResponse({}, 409);
+      if (state.saveReply === "read-only") return jsonResponse({ error: "nas_configuration_read_only" }, 503);
       if (state.saveReply === "recovery") {
         state.recoveryReply = { error: "nas_configuration_reconciliation_required" };
         return jsonResponse(state.recoveryReply, 503);
@@ -3063,6 +3064,18 @@ async function testNASRestoreNamesConsoleRecoveryAndKeepsTheAttempt() {
   assert.doesNotMatch(unknown.elements["nas-restore-status"].textContent, /root console|ignored/i);
 }
 await testNASRestoreNamesConsoleRecoveryAndKeepsTheAttempt();
+
+async function testNASRestoreNamesReadOnlySaveRefusal() {
+  const h = await nasRestoreHarness();
+  h.state.saveReply = "read-only";
+  await h.context.previewNASRestore();
+  await h.context.saveNASRestore();
+  assert.match(h.elements["nas-restore-status"].textContent, /save refused.*read-only.*root console/i);
+  assert.equal(h.state.committed, false);
+  await h.context.saveNASRestore();
+  assert.equal(h.requests.filter((r) => r.options.method === "PUT").length, 1);
+}
+await testNASRestoreNamesReadOnlySaveRefusal();
 
 async function testNASRestoreRejectsInconsistentExactComparison() {
   const h = await nasRestoreHarness("9223372036854773760", "9223372036854774272");

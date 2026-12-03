@@ -635,7 +635,9 @@ async function serviceOperation(action, nasRestore = false, errorTarget = "servi
         "Policy rejected. Check paths, identities, grants, client networks and existing overlaps." : response.status === 403 ?
         "Session security check failed. Reload and sign in again." : "Configuration service unavailable, disabled or busy. Reload when available.");
       failure.status = response.status;
-      failure.policyRecovery = await nasPolicyRecoveryResponse(path, response, controller.signal);
+      const problem = await nasPolicyProblemResponse(path, response, controller.signal);
+      failure.policyRecovery = problem === "nas_configuration_reconciliation_required";
+      failure.policyReadOnly = problem === "nas_configuration_read_only" && options.method === "PUT";
       throw failure;
     }
     let body;
@@ -667,6 +669,9 @@ async function serviceOperation(action, nasRestore = false, errorTarget = "servi
       clearNASPolicySummary();
       const save = nasRestoreState.attempted !== null ? "Save outcome is unconfirmed. " : "";
       setText(nasRestore ? "nas-restore-status" : errorTarget, save + nasPolicyRecoveryMessage);
+    } else if (failure?.policyReadOnly) {
+      setText(nasRestore ? "nas-restore-status" : errorTarget,
+        "Save refused because the management state volume is read-only. Check the volume at the root console, then reload saved configuration before trying again.");
     } else if (nasRestore) {
       setText("nas-restore-status", nasRestoreState.attempted !== null ? "Save is not confirmed and may have committed. Reconcile saved configuration before another save; no automatic retry." :
         failure?.name === "AbortError" ? "Restore request timed out. No save was sent." : failure instanceof Error ? failure.message : "Restore request failed.");

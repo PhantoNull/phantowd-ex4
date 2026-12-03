@@ -31,6 +31,7 @@ var (
 	ErrUncertain      = revisionstore.ErrUncertain
 	ErrReview         = revisionstore.ErrReview
 	ErrClosed         = revisionstore.ErrClosed
+	ErrReadOnly       = revisionstore.ErrNASReadOnly
 )
 
 // Open requires a separately provisioned private directory and holds its

@@ -7,6 +7,9 @@ idle follows cancellation; Owner filesystem/lock cancellation is cooperative.
 Host tests use real Unix streams/store; only root construction has a host seam.
 Channel loss never retries or closes the parent. No service activation follows.
 The retained client checks its root peer and refuses further I/O after uncertainty.
+Commit status 6 means the retained policy filesystem was read-only before
+publication began. The stream stays available for snapshots and later
+explicit commits. A review response after an uncertain write ends the stream.
 The optional RC0 runtime status action returns six enumerated service bytes with
 revision zero. Three service states in SMB, NFS and iSCSI order are followed by
 their review reasons in the same order. Zero means no specific reason. A
