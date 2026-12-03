@@ -15,7 +15,7 @@ case "${1:-}" in
         run_attempt=$3
         lane=$4
         ;;
-    --verify-candidate|--verify-trial|--verify-trial-post-reboot|--verify-trial-preparation-boot|--verify-trial-first-boot-deadline|--verify-mixed|--verify-cooling-hold|--verify-cooling-console|--verify-network-trial|--verify-initial-recovery|--verify-initial-recovery-console|--verify-tls-persistence|--verify-tls-and-boot-resumption|--verify-nas-restore|--verify-nas-restore-recovery)
+    --verify-candidate|--verify-trial|--verify-trial-post-reboot|--verify-trial-preparation-boot|--verify-trial-first-boot-deadline|--verify-mixed|--verify-cooling-hold|--verify-cooling-console|--verify-cooling-runtime|--verify-network-trial|--verify-initial-recovery|--verify-initial-recovery-console|--verify-tls-persistence|--verify-tls-and-boot-resumption|--verify-nas-restore|--verify-nas-restore-recovery)
         if [ "$#" -ne 6 ]; then
             echo "usage: $0 $1 EVIDENCE-DIRECTORY RECEIPT RUN-ID RUN-ATTEMPT {one|two}" >&2
             exit 2
@@ -187,10 +187,11 @@ if [ "$mode" = verify-mixed ]; then
 fi
 
 case "$mode" in
-verify-cooling-hold|verify-cooling-console|verify-network-trial|verify-initial-recovery|verify-initial-recovery-console|verify-tls-persistence|verify-tls-and-boot-resumption|verify-nas-restore|verify-nas-restore-recovery)
+verify-cooling-hold|verify-cooling-console|verify-cooling-runtime|verify-network-trial|verify-initial-recovery|verify-initial-recovery-console|verify-tls-persistence|verify-tls-and-boot-resumption|verify-nas-restore|verify-nas-restore-recovery)
     evidence_mode=${mode#verify-}
     case "$evidence_mode" in
         cooling-hold|cooling-console) set -- rc0-management.cooling-hold.log ;;
+        cooling-runtime) set -- rc0-management.mixed-cooling-loss-server.log rc0-management.mixed-cooling-loss-client.log ;;
         network-trial) set -- rc0-network-trial.log ;;
         initial-recovery|initial-recovery-console) set -- rc0-management.initial-recovery-stage.log rc0-management.initial-recovery-resume.log ;;
         tls-persistence|tls-and-boot-resumption) set -- rc0-management.seed.log rc0-management.verify.log rc0-management.rotated.log ;;
@@ -234,6 +235,9 @@ verify-cooling-hold|verify-cooling-console|verify-network-trial|verify-initial-r
                 echo "$evidence_mode evidence lacks ordered trial, cooling, listener, unmount and reboot markers" >&2
                 exit 1
             fi
+            ;;
+        cooling-runtime)
+            python3 -B "$script_dir/qemu-rc0-pair.py" --mixed-cooling-loss-evidence "$left/$1" "$left/$2"
             ;;
         network-trial)
             if ! awk -v profile=network-pair -f "$script_dir/tests/verify-revisionstore-media-log.awk" "$left/$1"; then

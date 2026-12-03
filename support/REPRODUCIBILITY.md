@@ -134,9 +134,12 @@ the committed policy retained and stale writes refused.
 
 ## Recheck a retained RC0 build
 
-To recheck both lanes and all fourteen guest records together, download and
+To recheck both lanes and their guest records together, download and
 extract the two `phantowd-rc0-images` artifacts, the full comparison and the
-seven small guest artifacts per lane from one successful workflow attempt.
+small guest artifacts from one successful workflow attempt. Runs that record
+[cooling loss during active sessions](#check-rc0-cooling-loss-during-active-sessions)
+have eight guest records per lane, including `phantowd-rc0-cooling-runtime`.
+Earlier runs have seven per lane.
 Keep the original artifact names as subdirectories of `RC0_RUN_ARTIFACTS`.
 Supply a trusted checkout at the exact commit named by the full receipt.
 
@@ -752,6 +755,27 @@ fixture's unchanged-journal evidence. Recheck earlier archives with the
 checkout recorded in their receipt so the required markers match that test.
 Physical fan and temperature qualification remains in
 the [dedicated EX4 cooling procedure](../board/wd/ex4/THERMAL-QUALIFICATION.md).
+
+## Check RC0 cooling loss during active sessions
+
+Each build lane retains the server and client serial logs for 30 days under
+`phantowd-rc0-cooling-runtime-ATTEMPT-LANE`. Keep both archives with the
+same-attempt comparison receipt and use the exact checkout named there.
+Run the check for `one` and `two` with the corresponding archive directory.
+
+```sh
+sh support/rc0-reproducibility-receipt.sh --verify-cooling-runtime \
+  "$COOLING_RUNTIME_EVIDENCE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE"
+```
+
+Both logs must have an ext2 boot, role-specific completion and a clean
+reboot, in order. The server must also record readiness before completion.
+The pair records retained ingress quarantine after restoring the emulated
+board observation, refused connections, a blocked lookup on the original
+NFS mount, preserved backing data and authenticated HTTPS. The verifier
+matches the log checksums, source commit, run, attempt, lane and image
+inventory to the workflow evidence. The test exercises the generic ARMv5
+research profile. Physical qualification follows the EX4 cooling procedure above.
 
 ## Match signed metadata to the retained build
 

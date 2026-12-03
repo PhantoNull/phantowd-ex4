@@ -3079,6 +3079,9 @@ stop conditions and suitable equipment/media; not ordinary software work.
   authenticated HTTPS. Restoring the model observation leaves quarantine in
   place. The fixture verifies the saved backing bytes, refused new connections
   on all three protocols and blocked lookup from the existing NFS mount.
+  The clean comparison requires both lanes' startup and runtime cooling
+  records. The [runtime replay](support/REPRODUCIBILITY.md#check-rc0-cooling-loss-during-active-sessions)
+  checks both serial logs against the matching release research image receipt.
   Integrating a qualified provider, confirmed actuation and dedicated-board
   qualification remain open.
   RC0 management distinguishes another board from missing, invalid or

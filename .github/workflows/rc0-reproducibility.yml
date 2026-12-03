@@ -216,6 +216,25 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Record cooling loss with the original data sessions open
+        run: |
+          reports="$RUNNER_TEMP/phantowd-rc0"
+          comparison="$RUNNER_TEMP/phantowd-rc0-comparison/rc0-armv5"
+          evidence="$RUNNER_TEMP/rc0-cooling-runtime"
+          server=rc0-management.mixed-cooling-loss-server.log
+          client=rc0-management.mixed-cooling-loss-client.log
+          mkdir "$evidence"
+          cp "$reports/$server" "$reports/$client" "$reports/source.txt" "$comparison/SHA256SUMS" "$evidence/"
+          (cd "$evidence" && sha256sum "$server" "$client" source.txt SHA256SUMS > evidence.sha256)
+
+      - name: Keep the small cooling loss evidence
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: phantowd-rc0-cooling-runtime-${{ github.run_attempt }}-${{ matrix.instance }}
+          path: ${{ runner.temp }}/rc0-cooling-runtime/
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Record interrupted initial state recovery
         run: |
           reports="$RUNNER_TEMP/phantowd-rc0"
@@ -521,6 +540,20 @@ jobs:
           for lane in one two; do
             sh support/rc0-reproducibility-receipt.sh --verify-cooling-console \
               "$RUNNER_TEMP/rc0-cooling-hold/phantowd-rc0-cooling-hold-$GITHUB_RUN_ATTEMPT-$lane" \
+              "$RUNNER_TEMP/rc0-reproducibility.txt" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$lane"
+          done
+
+      - name: Download the two runtime cooling loss records
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: phantowd-rc0-cooling-runtime-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/rc0-cooling-runtime
+
+      - name: Verify both runtime cooling loss records against the comparison receipt
+        run: |
+          for lane in one two; do
+            sh support/rc0-reproducibility-receipt.sh --verify-cooling-runtime \
+              "$RUNNER_TEMP/rc0-cooling-runtime/phantowd-rc0-cooling-runtime-$GITHUB_RUN_ATTEMPT-$lane" \
               "$RUNNER_TEMP/rc0-reproducibility.txt" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$lane"
           done
 

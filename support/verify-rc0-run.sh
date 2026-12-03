@@ -99,9 +99,13 @@ case "$workflow" in
         ;;
 esac
 
+set -- mixed:mixed-resources "$trial_check:update-trial" network-trial:network-trial \
+    "$cooling_check:cooling-hold" "$initial_check:initial-recovery" "$management_check:tls-persistence" "$restore_check:nas-restore"
+case "$workflow" in
+    *'--verify-cooling-runtime '*) set -- "$@" cooling-runtime:cooling-runtime ;;
+esac
 for lane in one two; do
-    for evidence in mixed:mixed-resources "$trial_check:update-trial" network-trial:network-trial \
-        "$cooling_check:cooling-hold" "$initial_check:initial-recovery" "$management_check:tls-persistence" "$restore_check:nas-restore"; do
+    for evidence do
         sh "$checker" "--verify-${evidence%%:*}" \
             "$artifacts/phantowd-rc0-${evidence#*:}-$attempt-$lane" "$receipt" "$run_id" "$attempt" "$lane" >&2
     done
@@ -145,7 +149,7 @@ fi
 digest=$(printf '%s\n' "$reproduced" | sha256sum)
 printf '%s\n' format=phantowd-rc0-verified-run-v1 "commit=$commit" "tree=$tree" \
     "run_id=$run_id" "run_attempt=$attempt" lanes=one,two "comparison_sha256=${digest%% *}" \
-    guest_reports_verified=14 flashable=no installable=no
+    "guest_reports_verified=$(($# * 2))" flashable=no installable=no
 if [ -n "$xz_digest" ]; then
     printf '%s\n' "xz_comparison_sha256=${xz_digest%% *}"
 fi

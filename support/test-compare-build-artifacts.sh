@@ -378,6 +378,56 @@ printf '%s\r\n' "$console" >> "$cooling_log"
 write_cooling_checksums
 expect_no_receipt --verify-cooling-console "$cooling" "$full_receipt" 123456789 2 one
 grep -F 'cooling-console evidence lacks ordered' "$temporary/receipt-error" >/dev/null
+runtime="$temporary/cooling-runtime"
+mkdir "$runtime"
+cp "$trial/source.txt" "$trial/SHA256SUMS" "$runtime/"
+runtime_server=rc0-management.mixed-cooling-loss-server.log
+runtime_client=rc0-management.mixed-cooling-loss-client.log
+ext2='VFS: Mounted root (ext2 filesystem) readonly on device 8:0.'
+printf '%s\r\n' "$ext2" \
+    'PHANTOWD_RC0_MIXED_LISTENING scope=qemu-armv5' \
+    'PHANTOWD_RC0_MIXED_COOLING_SERVER admitted=smb,nfs,iscsi runtime_loss=latched model_restored=verified ingress=quarantined data=preserved https=authenticated' \
+    'reboot: Restarting system' > "$temporary/cooling-server.log"
+printf '%s\n' "$ext2" \
+    'PHANTOWD_RC0_MIXED_COOLING_CLIENT sessions=held original_writes=verified smb_new=dropped nfs_new=dropped nfs_mounted_io=blocked iscsi_new=dropped' \
+    '[   12.000000] reboot: Restarting system' > "$temporary/cooling-client.log"
+write_runtime_checksums() (
+    cd "$runtime"
+    sha256sum "$runtime_server" "$runtime_client" source.txt SHA256SUMS > evidence.sha256
+)
+cp "$temporary/cooling-server.log" "$runtime/$runtime_server"
+cp "$temporary/cooling-client.log" "$runtime/$runtime_client"
+write_runtime_checksums
+run_receipt --verify-cooling-runtime "$runtime" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 cooling-runtime evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+expect_no_receipt --verify-cooling-runtime "$runtime" "$full_receipt" 123456789 2 two
+expect_no_receipt --verify-cooling-runtime "$runtime" "$full_receipt" 123456789 3 one
+expect_no_receipt --verify-cooling-runtime "$runtime" "$temporary/other-run" 123456789 2 one
+printf 'changed log\n' >> "$runtime/$runtime_client"
+expect_no_receipt --verify-cooling-runtime "$runtime" "$full_receipt" 123456789 2 one
+cp "$temporary/cooling-client.log" "$runtime/$runtime_client"
+for edit in '1d' '3d' '3p' '2{h;d;};3G' '1s/ext2/squashfs/' '$a\PHANTOWD_RC0_SUPERVISOR_FAILED'; do
+    sed "$edit" "$temporary/cooling-server.log" > "$runtime/$runtime_server"
+    write_runtime_checksums
+    expect_no_receipt --verify-cooling-runtime "$runtime" "$full_receipt" 123456789 2 one
+done
+cp "$temporary/cooling-server.log" "$runtime/$runtime_server"
+cp "$temporary/cooling-server.log" "$runtime/$runtime_client"
+write_runtime_checksums
+expect_no_receipt --verify-cooling-runtime "$runtime" "$full_receipt" 123456789 2 one
+mv "$runtime/$runtime_client" "$temporary/wrong-role.log"
+ln -s "$temporary/cooling-client.log" "$runtime/$runtime_client"
+write_runtime_checksums
+expect_no_receipt --verify-cooling-runtime "$runtime" "$full_receipt" 123456789 2 one
+rm "$runtime/$runtime_client"
+cp "$temporary/cooling-client.log" "$runtime/$runtime_client"
+sed '1s/^[0-9a-f]/z/' "$trial/SHA256SUMS" > "$runtime/SHA256SUMS"
+write_runtime_checksums
+expect_no_receipt --verify-cooling-runtime "$runtime" "$full_receipt" 123456789 2 one
+cp "$trial/SHA256SUMS" "$runtime/SHA256SUMS"
+run_receipt --lane-source 123456789 2 two > "$runtime/source.txt"
+write_runtime_checksums
+run_receipt --verify-cooling-runtime "$runtime" "$full_receipt" 123456789 2 two >/dev/null
 initial="$temporary/initial-recovery"
 mkdir "$initial"
 cp "$trial/source.txt" "$trial/SHA256SUMS" "$initial/"

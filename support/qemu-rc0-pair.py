@@ -49,6 +49,8 @@ SMB_STOP = (
 MIXED_LISTENING = "PHANTOWD_RC0_MIXED_LISTENING scope=qemu-armv5"
 SQUASHFS_ROOT = "VFS: Mounted root (squashfs filesystem) readonly on device 8:0."
 EXT2_ROOT = "VFS: Mounted root (ext2 filesystem) readonly on device 8:0."
+REBOOT = "reboot: Restarting system"
+GUEST_REBOOT = re.compile(r"(?:\[\s*[0-9]+\.[0-9]+\]\s*)?" + re.escape(REBOOT))
 SMB_INTERRUPTION = "smb-upgrade-interrupt"
 ISCSI_INTERRUPTION = "iscsi-archive-interrupt"
 NFS_INTERRUPTION = "nfs-archive-interrupt"
@@ -318,7 +320,7 @@ def has_clean_guest_markers(protocol, role, lines, archive_rollback=False):
         markers = tuple(marker.replace(" version=4.22.11 ", " version=4.25.1 ") for marker in markers)
     failures = ("PHANTOWD_RC0_SUPERVISOR_FAILED", "PHANTOWD_LIO_ERROR", "PHANTOWD_LIO_CLIENT_ERROR", "Kernel panic")
     return (all(lines.count(marker) == 1 for marker in markers)
-            and any("reboot: Restarting system" in line for line in lines)
+            and any(REBOOT in line for line in lines)
             and not any(marker in line for line in lines for marker in failures))
 
 
@@ -330,6 +332,15 @@ def check_guest(protocol, role, code, log, archive_rollback=False, squashfs=Fals
         raise RuntimeError(f"RC0 {protocol} {role} fixture failed")
     if squashfs and lines.count(SQUASHFS_ROOT) != 1:
         raise RuntimeError(f"RC0 {protocol} {role} did not confirm a read-only SquashFS root")
+    if protocol == "mixed-cooling-loss":
+        sequence = []
+        for line in lines:
+            if line in (EXT2_ROOT, SQUASHFS_ROOT, MIXED_LISTENING) or line.startswith("PHANTOWD_RC0_MIXED_COOLING_"):
+                sequence.append(line)
+            elif GUEST_REBOOT.fullmatch(line):
+                sequence.append(REBOOT)
+        if sequence != [EXT2_ROOT, *PAIRS[protocol][role], REBOOT]:
+            raise RuntimeError(f"RC0 {protocol} {role} lacks the ordered ext2 boot, cooling and reboot markers")
     if protocol == "mixed" and require_full_volume and lines.count(MIXED_FULL_VOLUME[role]) != 1:
         raise RuntimeError(f"RC0 mixed {role} lacks the full data volume result")
     if protocol == "mixed" and role == "server":
@@ -558,6 +569,11 @@ if __name__ == "__main__":
                          "SERVER_LOG CLIENT_LOG SOURCE_RECORD IMAGE_CHECKSUMS")
             print(json.dumps(report_mixed_observation(*map(Path, sys.argv[2:])),
                              sort_keys=True))
+        elif sys.argv[1:2] == ["--mixed-cooling-loss-evidence"]:
+            if len(sys.argv) != 4:
+                sys.exit("Usage: qemu-rc0-pair.py --mixed-cooling-loss-evidence SERVER_LOG CLIENT_LOG")
+            check_guest("mixed-cooling-loss", "server", 0, Path(sys.argv[2]))
+            check_guest("mixed-cooling-loss", "client", 0, Path(sys.argv[3]))
         else:
             operands = sys.argv[1:]
             native_fixture = None
