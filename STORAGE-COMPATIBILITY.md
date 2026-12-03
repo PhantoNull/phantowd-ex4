@@ -106,6 +106,11 @@ superblock from the bytes that matched on every active member. Record the
 filesystem's declared size, feature and recovery flags, and space counters
 before planning a restore. The tool checks the filesystem size against the
 declared mirror extent. Divergent mirrors withhold the filesystem observation.
+The optional `--required-per-filesystem-bytes` check compares a planned
+restore's byte requirement with the logical filesystem's recorded free bytes
+outside its reservation. Mirror copies are counted once. A shortfall or an
+unavailable counter requires review, alongside any existing filesystem or
+mirror findings. Live allocation and migration suitability remain separate.
 Record this independently from the metadata comparison and the filesystem
 restore manifest. Use stable offline copies of every active member. For
 the mapping used by this check, see the Linux descriptions of

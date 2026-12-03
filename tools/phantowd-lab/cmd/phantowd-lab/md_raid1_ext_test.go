@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -34,12 +35,19 @@ func TestInspectExtFromComparedRAID1Extent(t *testing.T) {
 				ext        diskimage.ExtStatus
 				wantReview bool
 				exit       int
+				request    string
+				relation   string
+				shortfall  uint64
 			}{
-				{"observed", "identical", diskimage.ExtStatusCandidate, false, 0},
-				{"needs-journal", "identical", diskimage.ExtStatusCandidate, true, 2},
-				{"beyond-array", "identical", diskimage.ExtStatusDamaged, true, 2},
-				{"absent", "identical", diskimage.ExtStatusNotFound, true, 2},
-				{"last-byte-differs", "different", "", false, 2},
+				{"observed", "identical", diskimage.ExtStatusCandidate, false, 0, "", "", 0},
+				{"explicit-zero", "identical", diskimage.ExtStatusCandidate, false, 0, "0", "recorded-at-least-requested", 0},
+				{"exact-fit", "identical", diskimage.ExtStatusCandidate, false, 0, "1024", "recorded-at-least-requested", 0},
+				{"one-byte-short", "identical", diskimage.ExtStatusCandidate, false, 2, "1025", "recorded-shortfall", 1},
+				{"max-request", "identical", diskimage.ExtStatusCandidate, false, 2, "18446744073709551615", "recorded-shortfall", ^uint64(0) - 1024},
+				{"needs-journal", "identical", diskimage.ExtStatusCandidate, true, 2, "1024", "recorded-at-least-requested", 0},
+				{"beyond-array", "identical", diskimage.ExtStatusDamaged, true, 2, "1", "unobserved", 0},
+				{"absent", "identical", diskimage.ExtStatusNotFound, true, 2, "0", "unobserved", 0},
+				{"last-byte-differs", "different", "", false, 2, "1", "unobserved", 0},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					paths := make([]string, 0, 2)
@@ -72,13 +80,35 @@ func TestInspectExtFromComparedRAID1Extent(t *testing.T) {
 						paths = append(paths, path)
 					}
 					var output bytes.Buffer
-					args := append([]string{profile.command, "--compare-raid1-data", "--inspect-ext", "--gpt-partitions", "1,2"}, paths...)
-					code, err := run(args, &output)
+					args := []string{profile.command, "--compare-raid1-data", "--inspect-ext", "--gpt-partitions", "1,2"}
+					if tc.request != "" {
+						args = append(args, "--required-per-filesystem-bytes", tc.request)
+					}
+					code, err := run(append(args, paths...), &output)
 					var report struct {
 						Data raid1DataComparison `json:"raid1_data_comparison"`
 					}
 					if decodeErr := json.Unmarshal(output.Bytes(), &report); err != nil || decodeErr != nil || code != tc.exit || report.Data.Status != tc.mirror {
 						t.Fatalf("code=%d err=%v decoder=%v report=%s", code, err, decodeErr, output.String())
+					}
+					budget, requested := report.Data.ExtSpaceBudgetReview, report.Data.RequestedPerFilesystemBytes
+					if tc.request == "" {
+						if budget != nil || requested != nil {
+							t.Fatal("an absent byte request changed the report")
+						}
+					} else {
+						if requested == nil || strconv.FormatUint(*requested, 10) != tc.request || budget == nil ||
+							budget.Relation != tc.relation || budget.MigrationCapacityQualified {
+							t.Fatalf("unexpected byte comparison: %s", output.String())
+						}
+						if tc.relation == "unobserved" {
+							if budget.RecordedShortfallBytes != nil || budget.RecordedUnreservedFreeBytes != nil {
+								t.Fatal("unobserved space was reported as a number")
+							}
+						} else if budget.RecordedShortfallBytes == nil || *budget.RecordedShortfallBytes != tc.shortfall ||
+							budget.RecordedUnreservedFreeBytes == nil || *budget.RecordedUnreservedFreeBytes != 1024 {
+							t.Fatalf("incorrect shortfall or budget added across mirrors: %s", output.String())
+						}
 					}
 					if tc.ext == "" {
 						if report.Data.ExtSuperblock != nil || report.Data.ExtReviewRequired != nil {
@@ -97,5 +127,25 @@ func TestInspectExtFromComparedRAID1Extent(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+func TestRAID1ByteRequestRejectsInvalidFlagsBeforeOpeningImages(t *testing.T) {
+	for _, command := range []string{"inspect-md-v1.0-component-set", "inspect-md-v1.2-image-set"} {
+		for _, tc := range []struct {
+			flags []string
+			want  string
+		}{
+			{[]string{"--required-per-filesystem-bytes", "0"}, "requires --inspect-ext"},
+			{[]string{"--inspect-ext", "--required-per-filesystem-bytes", "01"}, "invalid or repeated byte request"},
+			{[]string{"--inspect-ext", "--required-per-filesystem-bytes", "0", "--required-per-filesystem-bytes", "1"}, "invalid or repeated byte request"},
+		} {
+			args := append([]string{command, "--compare-raid1-data", "--gpt-partitions", "1,2"}, tc.flags...)
+			var output bytes.Buffer
+			code, err := run(append(args, "first-nonexistent.img", "second-nonexistent.img"), &output)
+			if code != 1 || err == nil || !strings.Contains(err.Error(), tc.want) || output.Len() != 0 {
+				t.Fatalf("args=%q code=%d error=%v output=%s", args, code, err, output.String())
+			}
+		}
 	}
 }

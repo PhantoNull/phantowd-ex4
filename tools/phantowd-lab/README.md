@@ -36,14 +36,14 @@ phantowd-lab inspect-dos-primary-image FILE
 phantowd-lab inspect-storage-image DISK-IMAGE-FILE
 phantowd-lab inspect-storage-image-set DISK-IMAGE-1 [DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]]
 phantowd-lab inspect-md-v1.2-image-set DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]
-phantowd-lab inspect-md-v1.2-image-set --compare-raid1-data [--inspect-ext] --gpt-partitions N,N[,N[,N]] DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]
+phantowd-lab inspect-md-v1.2-image-set --compare-raid1-data [--inspect-ext [--required-per-filesystem-bytes UINT64]] --gpt-partitions N,N[,N[,N]] DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]
 phantowd-lab inspect-md-v0.90-image-set DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]
 phantowd-lab inspect-ext-partition IMAGE-FILE GPT-PARTITION-NUMBER
 phantowd-lab inspect-md-v1.2-partition IMAGE-FILE GPT-PARTITION-NUMBER
 phantowd-lab inspect-md-v1.0-partition IMAGE-FILE GPT-PARTITION-NUMBER
 phantowd-lab inspect-md-v1.0-component COMPONENT-IMAGE-FILE
-phantowd-lab inspect-md-v1.0-component-set [--compare-raid1-data [--inspect-ext]] COMPONENT-IMAGE-1 COMPONENT-IMAGE-2 [COMPONENT-IMAGE-3 [COMPONENT-IMAGE-4]]
-phantowd-lab inspect-md-v1.0-component-set --compare-raid1-data [--inspect-ext] --gpt-partitions N,N[,N[,N]] DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]
+phantowd-lab inspect-md-v1.0-component-set [--compare-raid1-data [--inspect-ext [--required-per-filesystem-bytes UINT64]]] COMPONENT-IMAGE-1 COMPONENT-IMAGE-2 [COMPONENT-IMAGE-3 [COMPONENT-IMAGE-4]]
+phantowd-lab inspect-md-v1.0-component-set --compare-raid1-data [--inspect-ext [--required-per-filesystem-bytes UINT64]] --gpt-partitions N,N[,N[,N]] DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]
 phantowd-lab inspect-md-v0.90-component COMPONENT-IMAGE-FILE
 phantowd-lab inspect-md-v0.90-partition DISK-IMAGE-FILE GPT-PARTITION-NUMBER
 phantowd-lab inventory-rootfs [--summary] DIRECTORY
@@ -542,6 +542,17 @@ requiring recovery, or a feature requiring review sets `ext_review_required`
 and returns exit `2` even when the mirror matches. A divergent or unavailable
 mirror leaves the filesystem observation absent. Filesystem integrity, mount
 safety and migration capacity require independent checks.
+
+With `--inspect-ext`, supply `--required-per-filesystem-bytes` to compare a
+prospective restore's byte requirement with the recorded unreserved free
+bytes of the single logical filesystem. The comparison reports the request,
+the recorded counter and any shortfall under `raid1_data_comparison`. It
+counts the filesystem once across all members. A recorded shortfall or an
+unobserved counter returns exit `2`. An equal counter has zero recorded
+shortfall, and any separate mirror or filesystem review still applies.
+`migration_capacity_qualified` remains false because the values are recorded
+superblock counters. Live allocation, staging overhead and quotas need their
+own checks.
 
 `inspect-md-v1.0-partition` first requires a structurally valid GPT and then
 reads one generic Linux MD metadata 1.0 component superblock at its standard

@@ -5,6 +5,7 @@ package main
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -13,18 +14,23 @@ import (
 )
 
 func inspectMDV12RAID1DataSet(args []string, output io.Writer) (int, error) {
-	inspectExt := len(args) > 0 && args[0] == "--inspect-ext"
-	if inspectExt {
-		args = args[1:]
-	}
-	if len(args) < 4 || args[0] != "--gpt-partitions" {
-		return 1, errors.New("usage: phantowd-lab inspect-md-v1.2-image-set --compare-raid1-data [--inspect-ext] --gpt-partitions N,N[,N[,N]] DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]")
-	}
-	partitions, err := parseRAID1GPTPartitions(args[1])
-	if err != nil {
+	flags := flag.NewFlagSet("inspect-md-v1.2-image-set", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	inspectExt := flags.Bool("inspect-ext", false, "")
+	var requested *uint64
+	bindFilesystemByteRequest(flags, &requested)
+	var partitions []int
+	bindRAID1GPTPartitions(flags, &partitions)
+	if err := flags.Parse(args); err != nil {
 		return 1, err
 	}
-	paths := args[2:]
+	if partitions == nil {
+		return 1, errors.New("usage: phantowd-lab inspect-md-v1.2-image-set --compare-raid1-data [--inspect-ext [--required-per-filesystem-bytes UINT64]] --gpt-partitions N,N[,N[,N]] DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]")
+	}
+	if requested != nil && !*inspectExt {
+		return 1, errors.New("--required-per-filesystem-bytes requires --inspect-ext")
+	}
+	paths := flags.Args()
 	if len(partitions) != len(paths) {
 		return 1, errors.New("specify one partition number per disk image")
 	}
@@ -73,14 +79,16 @@ func inspectMDV12RAID1DataSet(args []string, output io.Writer) (int, error) {
 		inputs = append(inputs, raid1DataInput{file: file, initial: info,
 			data: io.NewSectionReader(file, int64(partition.FirstLBA*512), int64(partition.SizeBytes))})
 	}
+	var err error
 	result.Comparison, err = diskimage.CompareMDV12ImageSet(components)
 	if err != nil {
 		return 1, err
 	}
-	result.RAID1Data, err = compareMDV12RAID1Data(inputs, components, result.Comparison, inspectExt)
+	result.RAID1Data, err = compareMDV12RAID1Data(inputs, components, result.Comparison, *inspectExt)
 	if err != nil {
 		return 1, err
 	}
+	result.RAID1Data.applyExtSpaceRequest(requested)
 	if err := writeJSON(output, result); err != nil {
 		return 1, err
 	}

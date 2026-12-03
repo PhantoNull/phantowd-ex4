@@ -821,22 +821,20 @@ func inspectMDV10ComponentSet(args []string, output io.Writer) (int, error) {
 	flags.SetOutput(io.Discard)
 	compareDataFlag := flags.Bool("compare-raid1-data", false, "")
 	inspectExt := flags.Bool("inspect-ext", false, "")
+	var requested *uint64
+	bindFilesystemByteRequest(flags, &requested)
 	var gptPartitions []int
-	flags.Func("gpt-partitions", "", func(value string) error {
-		if gptPartitions != nil {
-			return errors.New("specify --gpt-partitions once")
-		}
-		var err error
-		gptPartitions, err = parseRAID1GPTPartitions(value)
-		return err
-	})
+	bindRAID1GPTPartitions(flags, &gptPartitions)
 	if err := flags.Parse(args); err != nil {
 		return 1, err
 	}
 	compareData := *compareDataFlag
 	paths := flags.Args()
 	if len(paths) < 2 || len(paths) > maxStorageImageSetInputs {
-		return 1, errors.New("usage: phantowd-lab inspect-md-v1.0-component-set [--compare-raid1-data [--inspect-ext] [--gpt-partitions N,N[,N[,N]]]] IMAGE-1 IMAGE-2 [IMAGE-3 [IMAGE-4]]")
+		return 1, errors.New("usage: phantowd-lab inspect-md-v1.0-component-set [--compare-raid1-data [--inspect-ext [--required-per-filesystem-bytes UINT64]] [--gpt-partitions N,N[,N[,N]]]] IMAGE-1 IMAGE-2 [IMAGE-3 [IMAGE-4]]")
+	}
+	if requested != nil && !*inspectExt {
+		return 1, errors.New("--required-per-filesystem-bytes requires --inspect-ext")
 	}
 	if *inspectExt && !compareData {
 		return 1, errors.New("--inspect-ext requires --compare-raid1-data")
@@ -945,6 +943,7 @@ func inspectMDV10ComponentSet(args []string, output io.Writer) (int, error) {
 		if err != nil {
 			return 1, err
 		}
+		result.RAID1Data.applyExtSpaceRequest(requested)
 		if result.RAID1Data.requiresReview() {
 			result.Status = "review-required"
 		}

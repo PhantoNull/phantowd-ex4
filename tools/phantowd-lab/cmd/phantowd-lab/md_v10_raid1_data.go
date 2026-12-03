@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -22,16 +23,45 @@ type raid1DataInput struct {
 }
 
 type raid1DataComparison struct {
-	Status            string               `json:"status"`
-	ExtentBytes       int64                `json:"extent_bytes_per_member,omitempty"`
-	Members           int                  `json:"members,omitempty"`
-	Finding           string               `json:"finding"`
-	ExtSuperblock     *diskimage.ExtReport `json:"ext_superblock,omitempty"`
-	ExtReviewRequired *bool                `json:"ext_review_required,omitempty"`
+	Status                      string                `json:"status"`
+	ExtentBytes                 int64                 `json:"extent_bytes_per_member,omitempty"`
+	Members                     int                   `json:"members,omitempty"`
+	Finding                     string                `json:"finding"`
+	ExtSuperblock               *diskimage.ExtReport  `json:"ext_superblock,omitempty"`
+	ExtReviewRequired           *bool                 `json:"ext_review_required,omitempty"`
+	RequestedPerFilesystemBytes *uint64               `json:"requested_per_filesystem_bytes,omitempty"`
+	ExtSpaceBudgetReview        *extSpaceBudgetReview `json:"ext_space_budget_review,omitempty"`
 }
 
 func (r raid1DataComparison) requiresReview() bool {
-	return r.Status != "identical" || (r.ExtReviewRequired != nil && *r.ExtReviewRequired)
+	return r.Status != "identical" || (r.ExtReviewRequired != nil && *r.ExtReviewRequired) ||
+		(r.ExtSpaceBudgetReview != nil && r.ExtSpaceBudgetReview.requiresReview())
+}
+
+func (r *raid1DataComparison) applyExtSpaceRequest(requested *uint64) {
+	if requested == nil {
+		return
+	}
+	var counters *diskimage.ExtSpaceCounters
+	if r.ExtSuperblock != nil {
+		counters = r.ExtSuperblock.SpaceCounters
+	}
+	r.RequestedPerFilesystemBytes = requested
+	r.ExtSpaceBudgetReview = reviewRecordedExtSpace(counters, *requested)
+}
+
+func bindRAID1GPTPartitions(flags *flag.FlagSet, partitions *[]int) {
+	flags.Func("gpt-partitions", "one GPT partition number per disk image", func(text string) error {
+		if *partitions != nil {
+			return errors.New("specify --gpt-partitions once")
+		}
+		selected, err := parseRAID1GPTPartitions(text)
+		if err != nil {
+			return err
+		}
+		*partitions = selected
+		return nil
+	})
 }
 
 func parseRAID1GPTPartitions(value string) ([]int, error) {

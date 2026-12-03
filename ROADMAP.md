@@ -3235,6 +3235,13 @@ not host/QEMU progress.
   valid ext4 checksums for both metadata versions, and the host matched the
   free and reserved counters to `dumpe2fs` on the synthetic reference. A
   matching ext4 error flag still required review in the host control.
+  The mirror check also accepts a planned per-filesystem byte requirement.
+  It compares the requirement to the logical filesystem's unreserved
+  superblock counter once across the array. Shortfall or an unobserved
+  counter requires review, independently of any filesystem or mirror finding.
+  The native and ARMv5 fixtures agreed on an exact fit and a one-byte
+  shortfall for both metadata versions. The fixtures used the independent
+  `dumpe2fs` counters from the synthetic ext4 reference.
   The offline share identity review checks numeric file owners, owning groups
   and named access and default ACL entries against an independently pinned
   destination roster. It reports unresolved numeric IDs and additional system
