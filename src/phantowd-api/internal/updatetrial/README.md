@@ -34,6 +34,14 @@ from the retained revision. A different boot puts an observed trial in review
 even if the supplied health belongs to the original boot. Missing clock
 evidence leaves the record unchanged and still permits `MarkInterrupted`.
 
+Before making a saved candidate confirmation visible, the journal checks the
+running boot and health evidence again. If the deadline expires during
+synchronization, it records deadline review. A changed boot records boot
+mismatch. Stale or unavailable readiness at this point records interruption.
+The final review retains the trial binding and candidate observation, and
+the approved fallback can still be confirmed. If saving the review fails,
+the durable intent keeps the journal in review.
+
 `NewPendingWithHealthDeadline` records a positive, owner-selected deadline in
 schema 2. It is measured from the candidate kernel boot using Linux
 `CLOCK_BOOTTIME`. The journal admits both the first boot observation and the

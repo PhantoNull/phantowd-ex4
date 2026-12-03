@@ -127,6 +127,76 @@ func TestJournalRefusesReplayedHealthFromDifferentKernelBoot(t *testing.T) {
 	}
 }
 
+func TestCandidateConfirmationRechecksDeadlineBeforePublishing(t *testing.T) {
+	for _, check := range []struct {
+		name string
+		id   string
+		at   time.Duration
+		want ReviewReason
+	}{
+		{"deadline at publication", strings.Repeat("4", 32), 10 * time.Second, HealthDeadlineExpired},
+		{"readiness expired", strings.Repeat("4", 32), 9*time.Second + 2*time.Millisecond, Interrupted},
+		{"boot changed", strings.Repeat("5", 32), 9 * time.Second, BootMismatch},
+		{"readiness still current", strings.Repeat("4", 32), 9 * time.Second, ""},
+	} {
+		t.Run(check.name, func(t *testing.T) {
+			_, directory := testDirectory(t)
+			journal, err := OpenJournal(directory)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer journal.Close()
+			initial, boot, _ := newFixture(t)
+			initial, err = NewPendingWithHealthDeadline(initial.data.Binding, 10*time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := journal.Begin(initial); err != nil {
+				t.Fatal(err)
+			}
+			setFixtureJournalBoot(journal, &boot)
+			observed, err := journal.ObserveBoot(initial.Revision(), boot.TrialID, boot.ImageSHA256)
+			if err != nil {
+				t.Fatal(err)
+			}
+			boot.At = 9 * time.Second
+			health := readyHealth(boot.BootID, boot.At)
+			reads := 0
+			journal.readBoot = func() (string, time.Duration, error) {
+				reads++
+				if reads == 1 {
+					return boot.BootID, boot.At, nil
+				}
+				return check.id, check.at, nil
+			}
+			wantPhase := ReviewRequired
+			if check.want == "" {
+				wantPhase = HealthConfirmed
+			}
+			result, err := journal.ConfirmHealth(observed.Revision(), boot.TrialID, boot.ImageSHA256, health, time.Millisecond)
+			if err != nil || result.Phase() != wantPhase || result.Reason() != check.want || reads != 2 {
+				t.Fatalf("publication used outdated candidate evidence: reads=%d phase=%v reason=%v err=%v",
+					reads, result.Phase(), result.Reason(), err)
+			}
+			loaded, err := journal.Load()
+			if err != nil || loaded != result || loaded.Revision() != observed.Revision()+1 ||
+				loaded.data.BootID != observed.data.BootID || loaded.data.Binding != observed.data.Binding {
+				t.Fatalf("confirmation did not leave the original binding and a stable result: %+v %v", loaded, err)
+			}
+			if wantPhase == ReviewRequired {
+				fallback := BootObservation{TrialID: boot.TrialID, ImageSHA256: initial.data.FallbackSHA256,
+					BootID: strings.Repeat("6", 32), At: 2 * time.Second}
+				setFixtureJournalBoot(journal, &fallback)
+				recovered, err := journal.ConfirmFallback(result.Revision(), fallback.TrialID, fallback.ImageSHA256,
+					readyHealth(fallback.BootID, fallback.At), time.Second)
+				if err != nil || recovered.Phase() != FallbackConfirmed || recovered.reviewedCandidate() != result {
+					t.Fatalf("late candidate review blocked fallback confirmation: %+v %v", recovered, err)
+				}
+			}
+		})
+	}
+}
+
 func TestJournalRequiresCurrentKernelEvidence(t *testing.T) {
 	for _, name := range []string{"current kernel", "clock unavailable"} {
 		t.Run(name, func(t *testing.T) {

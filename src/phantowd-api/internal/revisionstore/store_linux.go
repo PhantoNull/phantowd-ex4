@@ -269,12 +269,25 @@ func (s *Store[T]) Commit(expected uint64, next T) error {
 // keeps both the durable replacement and the intent for review. The check
 // runs under the store lock and must not access the locked directory.
 func (s *Store[T]) CommitWithPublicationCheck(expected uint64, next T, check func() error) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if check == nil || s.codec.IntentName == "" {
+	if check == nil {
 		return ErrInvalid
 	}
-	return s.commitLocked(expected, next, false, check)
+	return s.CommitWithPublicationDecision(expected, next, func() (*T, error) {
+		return nil, check()
+	})
+}
+
+// CommitWithPublicationDecision allows a trusted check to substitute another
+// valid outcome for the same revision before the intent is retired. Both
+// outcomes remain protected by the same durable intent until the selected
+// record is synced. The decision must not access the locked directory.
+func (s *Store[T]) CommitWithPublicationDecision(expected uint64, next T, decide func() (*T, error)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if decide == nil || s.codec.IntentName == "" {
+		return ErrInvalid
+	}
+	return s.commitLocked(expected, next, false, decide)
 }
 
 // CommitPristine publishes revision 1 only in an empty, exclusively locked
@@ -286,26 +299,13 @@ func (s *Store[T]) CommitPristine(next T) error {
 	return s.commitLocked(0, next, true, nil)
 }
 
-func (s *Store[T]) commitLocked(expected uint64, next T, pristine bool, check func() error) error {
+func (s *Store[T]) commitLocked(expected uint64, next T, pristine bool, decide func() (*T, error)) error {
 	if err := s.check(); err != nil {
 		return err
 	}
-	if expected == math.MaxUint64 || s.codec.Revision(next) != expected+1 {
-		return ErrConflict
-	}
-	// Bound constructed input before JSON allocation, then independently check
-	// the encoded/decoded persistence contract below.
-	if s.codec.Validate(next) != nil {
-		return ErrInvalid
-	}
-	data, err := json.Marshal(next)
-	if err != nil || len(data) > s.codec.MaxBytes {
-		return ErrInvalid
-	}
-	// Match the exact persistence decoding contract, including encoded size.
-	persisted, err := s.codec.Decode(bytes.NewReader(data))
+	data, persisted, err := s.encodeReplacement(expected, next)
 	if err != nil {
-		return ErrInvalid
+		return err
 	}
 	current, err := s.load()
 	if err != nil && !errors.Is(err, ErrNotInitialized) {
@@ -322,7 +322,6 @@ func (s *Store[T]) commitLocked(expected uint64, next T, pristine bool, check fu
 		s.codec.ValidateTransition(current, persisted) != nil {
 		return ErrInvalid
 	}
-	currentName, pendingName := s.codec.CurrentName, s.codec.PendingName
 	var beforeStage error
 	if pristine {
 		beforeStage = s.checkDirectoryEntries("")
@@ -332,6 +331,73 @@ func (s *Store[T]) commitLocked(expected uint64, next T, pristine bool, check fu
 	if beforeStage != nil {
 		return beforeStage
 	}
+	if err := s.writeStage(data); err != nil {
+		return err
+	}
+	if s.codec.IntentName != "" {
+		if err := s.publishIntent(); err != nil {
+			return err
+		}
+	}
+	if err := s.replaceStaged(pristine); err != nil {
+		return err
+	}
+	if decide != nil {
+		alternative, err := decide()
+		if err != nil {
+			return err
+		}
+		if alternative != nil {
+			data, persisted, err := s.encodeReplacement(expected, *alternative)
+			if err != nil {
+				return err
+			}
+			if currentRevision != 0 && s.codec.ValidateTransition != nil &&
+				s.codec.ValidateTransition(current, persisted) != nil {
+				return ErrInvalid
+			}
+			if err := s.writeStage(data); err != nil {
+				return err
+			}
+			if err := s.replaceStaged(false); err != nil {
+				return err
+			}
+		}
+	}
+	if s.codec.IntentName != "" {
+		// The selected record is durable before we remove the review marker.
+		// If removal is interrupted, either the final record or review remains.
+		if unix.Unlinkat(s.dir, s.codec.IntentName, 0) != nil || s.io.syncDir(s.dir) != nil {
+			s.uncertain = true
+			return ErrUncertain
+		}
+	}
+	return nil
+}
+
+func (s *Store[T]) encodeReplacement(expected uint64, next T) ([]byte, T, error) {
+	var zero T
+	if expected == math.MaxUint64 || s.codec.Revision(next) != expected+1 {
+		return nil, zero, ErrConflict
+	}
+	// Bound constructed input before JSON allocation and check the encoded
+	// document against the same persistence rules as a future reader.
+	if s.codec.Validate(next) != nil {
+		return nil, zero, ErrInvalid
+	}
+	data, err := json.Marshal(next)
+	if err != nil || len(data) > s.codec.MaxBytes {
+		return nil, zero, ErrInvalid
+	}
+	persisted, err := s.codec.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, zero, ErrInvalid
+	}
+	return data, persisted, nil
+}
+
+func (s *Store[T]) writeStage(data []byte) error {
+	pendingName := s.codec.PendingName
 	fd, err := unix.Openat(s.dir, pendingName, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
 	if err != nil {
 		return ErrIO
@@ -347,11 +413,12 @@ func (s *Store[T]) commitLocked(expected uint64, next T, pristine bool, check fu
 	if writeErr != nil || n != len(data) || syncErr != nil || closeErr != nil {
 		return ErrIO
 	}
-	if s.codec.IntentName != "" {
-		if err := s.publishIntent(); err != nil {
-			return err
-		}
-	}
+	return nil
+}
+
+func (s *Store[T]) replaceStaged(pristine bool) error {
+	currentName, pendingName := s.codec.CurrentName, s.codec.PendingName
+	var err error
 	if pristine {
 		err = unix.Renameat2(s.dir, pendingName, s.dir, currentName, unix.RENAME_NOREPLACE)
 	} else {
@@ -364,19 +431,6 @@ func (s *Store[T]) commitLocked(expected uint64, next T, pristine bool, check fu
 	if s.io.syncDir(s.dir) != nil {
 		s.uncertain = true
 		return ErrUncertain
-	}
-	if s.codec.IntentName != "" {
-		// The candidate is durable before we remove the review marker. If its
-		// removal is interrupted, either a durable record or review is safe.
-		if check != nil {
-			if err := check(); err != nil {
-				return err
-			}
-		}
-		if unix.Unlinkat(s.dir, s.codec.IntentName, 0) != nil || s.io.syncDir(s.dir) != nil {
-			s.uncertain = true
-			return ErrUncertain
-		}
 	}
 	return nil
 }

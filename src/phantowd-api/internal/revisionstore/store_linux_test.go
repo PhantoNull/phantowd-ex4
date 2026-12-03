@@ -98,6 +98,54 @@ func TestInitializeReopenAndRevision(t *testing.T) {
 	}
 }
 
+func TestFailedPublicationDecisionRetainsIntentAndStage(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	codec := shareCodec()
+	codec.IntentName = ".shares.intent"
+	codec.RefusePending = true
+	s, err := OpenWithCodec(dir, codec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.CommitPristine(policy(1)); err != nil {
+		t.Fatal(err)
+	}
+	syncStage := s.io.sync
+	stages := 0
+	s.io.sync = func(file *os.File) error {
+		stages++
+		if stages == 2 {
+			return unix.ENOSPC
+		}
+		return syncStage(file)
+	}
+	err = s.CommitWithPublicationDecision(1, policy(2), func() (*shareconfig.Config, error) {
+		alternative := policy(2)
+		return &alternative, nil
+	})
+	if !errors.Is(err, ErrIO) || stages != 2 {
+		t.Fatalf("alternative staging failure was not reported: stages=%d err=%v", stages, err)
+	}
+	for _, name := range []string{codec.IntentName, codec.PendingName} {
+		if _, err := os.Lstat(filepath.Join(dir, name)); err != nil {
+			t.Fatalf("failed publication lost %s: %v", name, err)
+		}
+	}
+	if _, err := s.Load(); !errors.Is(err, ErrReview) {
+		t.Fatalf("failed publication became visible: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if reopened, err := OpenWithCodec(dir, codec); reopened != nil || !errors.Is(err, ErrReview) {
+		t.Fatalf("reopened store admitted a partially completed publication: %v", err)
+	}
+}
+
 func TestCommitPristinePreservesUnrecognizedOrPendingState(t *testing.T) {
 	for _, name := range []string{pendingName, "ownership-evidence"} {
 		t.Run(name, func(t *testing.T) {

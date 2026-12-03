@@ -103,17 +103,51 @@ func (j *Journal) ObserveBoot(expected uint64, trialID, imageSHA256 string) (Rec
 	})
 }
 
-// ConfirmHealth compares the supplied evidence with the current kernel boot
-// and elapsed time before attempting the journal commit. The owner verifies
-// the image identity and establishes the individual readiness observations.
+// ConfirmHealth checks the current kernel boot and elapsed time before
+// preparing a confirmation and again before making it visible to readers.
+// The owner verifies the image identity and establishes readiness evidence.
 func (j *Journal) ConfirmHealth(expected uint64, trialID, imageSHA256 string, health Health, maximumAge time.Duration) (Record, error) {
-	return j.advance(expected, func(current Record) (Record, error) {
-		boot, err := j.observeRunningBoot(trialID, imageSHA256)
+	var current Record
+	var boot BootObservation
+	var review *Record
+	result, err := j.advanceWithCommit(expected, func(retained Record) (Record, error) {
+		current = retained
+		var err error
+		boot, err = j.observeRunningBoot(trialID, imageSHA256)
 		if err != nil {
 			return Record{}, err
 		}
 		return current.ConfirmHealth(boot, health, maximumAge)
+	}, func(revision uint64, next Record) error {
+		if next.Phase() != HealthConfirmed {
+			return j.store.Commit(revision, next)
+		}
+		return j.store.CommitWithPublicationDecision(revision, next, func() (*Record, error) {
+			review = j.candidatePublicationReview(current, boot, health, maximumAge)
+			return review, nil
+		})
 	})
+	if err == nil && review != nil {
+		return *review, nil
+	}
+	return result, err
+}
+
+func (j *Journal) candidatePublicationReview(current Record, boot BootObservation, health Health, maximumAge time.Duration) *Record {
+	latest, err := j.observeRunningBoot(boot.TrialID, boot.ImageSHA256)
+	if err == nil && (latest.BootID != boot.BootID || latest.At >= boot.At) {
+		checked, err := current.ConfirmHealth(latest, health, maximumAge)
+		if err == nil {
+			if checked.Phase() == HealthConfirmed {
+				return nil
+			}
+			return &checked
+		}
+	}
+	// Missing or stale evidence cannot confirm a candidate that was already
+	// staged behind a durable intent. Leave a stable outcome for fallback.
+	review := current.review(Interrupted)
+	return &review
 }
 
 // ConfirmFallback checks a separately verified fallback image against the
@@ -220,10 +254,20 @@ func observeRunningBoot(readBoot func() (string, time.Duration, error), trialID,
 }
 
 func (j *Journal) advance(expected uint64, decide func(Record) (Record, error)) (Record, error) {
-	return j.advanceWithPublicationCheck(expected, decide, nil)
+	return j.advanceWithCommit(expected, decide, j.store.Commit)
 }
 
 func (j *Journal) advanceWithPublicationCheck(expected uint64, decide func(Record) (Record, error), check func() error) (Record, error) {
+	if check == nil {
+		return j.advance(expected, decide)
+	}
+	return j.advanceWithCommit(expected, decide, func(revision uint64, next Record) error {
+		return j.store.CommitWithPublicationCheck(revision, next, check)
+	})
+}
+
+func (j *Journal) advanceWithCommit(expected uint64, decide func(Record) (Record, error),
+	commit func(uint64, Record) error) (Record, error) {
 	if expected == 0 {
 		return Record{}, ErrTransition
 	}
@@ -238,12 +282,7 @@ func (j *Journal) advanceWithPublicationCheck(expected uint64, decide func(Recor
 	if err != nil {
 		return Record{}, err
 	}
-	if check == nil {
-		err = j.store.Commit(expected, next)
-	} else {
-		err = j.store.CommitWithPublicationCheck(expected, next, check)
-	}
-	if err != nil {
+	if err := commit(expected, next); err != nil {
 		return Record{}, err
 	}
 	return next, nil
