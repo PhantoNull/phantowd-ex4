@@ -210,6 +210,16 @@ verify-cooling-hold|verify-cooling-console|verify-network-trial|verify-initial-r
         echo "$evidence_mode evidence does not match the full comparison receipt" >&2
         exit 1
     fi
+    for name in "$@"; do
+        if awk '
+            { sub(/\r$/, "") }
+            $0 == "VFS: Mounted root (squashfs filesystem) readonly on device 8:0." { squashfs = 1 }
+            END { exit !squashfs }
+        ' "$left/$name"; then
+            echo "$evidence_mode evidence requires the archived ext2 root" >&2
+            exit 1
+        fi
+    done
     case "$evidence_mode" in
         cooling-hold|cooling-console)
             set -- "$left/$1"

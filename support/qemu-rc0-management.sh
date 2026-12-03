@@ -4,15 +4,33 @@
 set -eu
 
 case "$#:${4:-}" in
+    4:squashfs-persistence) ;;
     3:|4:cooling-hold|4:initial-recovery|4:restore|4:management-rollback|4:management-interruption|4:management-staged-interruption|4:management-partial-interruption|4:nfs|4:nfs-rollback|4:nfs-interruption|4:nfs-storage-loss|4:smb|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:smb-upgrade|4:smb-rollback|4:smb-interruption|4:iscsi|4:iscsi-rollback|4:iscsi-interruption|4:iscsi-loss|4:iscsi-storage-loss|4:mixed) ;;
     *)
-        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [cooling-hold|initial-recovery|restore|management-rollback|management-interruption|management-staged-interruption|management-partial-interruption|nfs|nfs-rollback|nfs-interruption|nfs-storage-loss|smb|smb-legacy|smb-loss|smb-storage-loss|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-rollback|iscsi-interruption|iscsi-loss|iscsi-storage-loss|mixed]' >&2
+        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [cooling-hold|initial-recovery|restore|squashfs-persistence|management-rollback|management-interruption|management-staged-interruption|management-partial-interruption|nfs|nfs-rollback|nfs-interruption|nfs-storage-loss|smb|smb-legacy|smb-loss|smb-storage-loss|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-rollback|iscsi-interruption|iscsi-loss|iscsi-storage-loss|mixed]' >&2
         exit 2 ;;
 esac
 images=$1
 host_go=$2
 log_prefix=$3
 mode=${4:-all}
+persistence_kernel=${PHANTOWD_RC0_PERSISTENCE_SQUASHFS_KERNEL:-}
+case "$mode:$persistence_kernel" in
+    squashfs-persistence:?*)
+        if [ ! -f "$persistence_kernel" ] || [ -L "$persistence_kernel" ] || [ ! -s "$persistence_kernel" ]; then
+            echo 'The persistence fixture requires a regular SquashFS evaluation kernel' >&2
+            exit 2
+        fi
+        for phase in seed verify rotated; do
+            if [ -e "$log_prefix.$phase.log" ] || [ -L "$log_prefix.$phase.log" ]; then
+                echo 'Choose a new log prefix for the SquashFS persistence fixture' >&2
+                exit 2
+            fi
+        done ;;
+    squashfs-persistence:|*:?*)
+        echo 'Set PHANTOWD_RC0_PERSISTENCE_SQUASHFS_KERNEL only for squashfs-persistence mode' >&2
+        exit 2 ;;
+esac
 if [ -n "${PHANTOWD_RC0_MIXED_SQUASHFS_KERNEL:-}" ] && [ "$mode" != mixed ]; then
     echo 'The SquashFS evaluation kernel requires the mixed fixture' >&2
     exit 2
@@ -307,12 +325,19 @@ run_boot() {
     boot_phase=$1
     boot_source=${4:-$images}
     log="$log_prefix.$boot_phase.log"
+    boot_kernel="$boot_source/zImage"
+    root_arguments=
+    if [ "$mode" = squashfs-persistence ]; then
+        boot_kernel=$persistence_kernel
+        root_arguments=' rootfstype=squashfs'
+    fi
     fixture_arguments=
     cut_option=
     # Older archive fallback images use the original init hook.
     case "$mode:$boot_phase" in
-        all:seed|all:rotated) fixture_arguments=' phantowd.init-status-fixture=1' ;;
-        all:verify) fixture_arguments=' phantowd.tls-full=1' ;;
+        all:seed|all:rotated|squashfs-persistence:seed|squashfs-persistence:rotated)
+            fixture_arguments=' phantowd.init-status-fixture=1' ;;
+        all:verify|squashfs-persistence:verify) fixture_arguments=' phantowd.tls-full=1' ;;
         management-interruption:verify)
             fixture_arguments=' phantowd.tls-interruption=1'
             cut_option=--tls-replacement ;;
@@ -329,7 +354,7 @@ run_boot() {
     (umask 022; : > "$log")
     set -- "$qemu" \
         -M versatilepb -cpu arm926 -m 256M -display none -serial stdio -monitor none -no-reboot -nic none \
-        -kernel "$boot_source/zImage" -dtb "$boot_source/versatile-pb.dtb" \
+        -kernel "$boot_kernel" -dtb "$boot_source/versatile-pb.dtb" \
         -drive "file=$image,if=none,id=rootdisk,format=raw,readonly=on" \
         -device lsi53c895a,id=scsi0 -device scsi-hd,bus=scsi0.0,drive=rootdisk,serial=RC0-ROOT \
         -drive "file=$2,if=none,id=statedisk,format=raw,cache=writethrough" \
@@ -337,7 +362,7 @@ run_boot() {
         -drive "file=$3,if=none,id=datadisk,format=raw,cache=writethrough" \
         -device scsi-hd,bus=scsi0.0,drive=datadisk,serial=PHANTOWD-RC0-FIXTURE-DATA,wwn=0x500f000000000003,device_id=PHANTOWD-RC0-DATA \
         -object rng-random,id=rng0,filename=/dev/urandom -device virtio-rng-pci,rng=rng0 \
-        -append "console=ttyAMA0 root=/dev/sda rootwait ro panic=-1 init=/rc0-fixture/init phantowd.state=$boot_phase$fixture_arguments"
+        -append "console=ttyAMA0 root=/dev/sda rootwait ro panic=-1 init=/rc0-fixture/init phantowd.state=$boot_phase$fixture_arguments$root_arguments"
     if [ "$boot_phase" = initial-recovery-stage ]; then
         python3 -B "$support/qemu-rc0-initial-interrupt.py" "$log" "$@"
         return
@@ -348,6 +373,14 @@ run_boot() {
     fi
     if ! timeout --signal=TERM --kill-after=5 75 "$@" > "$log" 2>&1; then
         tail -n 25 "$log" >&2
+        exit 1
+    fi
+    if [ "$mode" = squashfs-persistence ] && ! awk '
+        { sub(/\r$/, "") }
+        $0 == "VFS: Mounted root (squashfs filesystem) readonly on device 8:0." { roots++ }
+        END { exit !(roots == 1) }
+    ' "$log"; then
+        echo "The $boot_phase boot did not confirm a read-only SquashFS root" >&2
         exit 1
     fi
 }
@@ -503,7 +536,7 @@ run_tls_boots() {
     done
     set -- "$log_prefix.seed.log" "$log_prefix.verify.log" "$log_prefix.rotated.log"
     case "$mode" in
-        all) set -- --full-media-boot-resumption "$@" ;;
+        all|squashfs-persistence) set -- --full-media-boot-resumption "$@" ;;
         management-interruption) set -- --interrupted "$@" ;;
         management-staged-interruption) set -- --pending-publication "$@" ;;
         management-partial-interruption) set -- --incomplete-publication "$@" ;;
@@ -523,6 +556,34 @@ run_management_rollback() {
     image=$candidate_root
     run_tls_boots "$archive_fallback" "$fallback_root"
 }
+
+run_squashfs_persistence() {
+    packed="$scratch/rootfs.squashfs"
+    mkdir "$scratch/pack"
+    sha256sum -- "$persistence_kernel" "$image" >> "$scratch/base.sha256"
+    python3 -B - "$support/build-rc0-squashfs.py" "$image" "$packed" "$scratch/pack" <<'PY'
+from pathlib import Path
+import runpy
+import sys
+
+module = runpy.run_path(sys.argv[1])
+source, packed, scratch = map(Path, sys.argv[2:])
+paths = module["pack_ext"](source, packed, "xz", "0", scratch)
+print(f"PHANTOWD_RC0_SQUASHFS_FIXTURE codec=xz paths={paths} bytes={packed.stat().st_size} "
+      f"sha256={module['sha256'](packed)}")
+PY
+    chmod a-w "$packed"
+    sha256sum -- "$packed" >> "$scratch/base.sha256"
+    image=$packed
+    run_tls_boots
+    sha256sum -c "$scratch/base.sha256"
+    echo 'PHANTOWD_RC0_SQUASHFS_PERSISTENCE scope=qemu-armv5 roots=readonly boots=3 state=retained host_network=none'
+}
+
+if [ "$mode" = squashfs-persistence ]; then
+    run_squashfs_persistence
+    exit
+fi
 
 if [ "$mode" != all ]; then
     case "$mode" in

@@ -348,6 +348,34 @@ writable filesystems after draining the clients. The archived root, kernel
 and DTB retained their original hashes.
 [RC0 source comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47003848802)
 
+#### Rehearse management persistence with the XZ root
+
+Use the verified archive's `rc0-armv5` directory, the XZ evaluation kernel,
+the pinned host Go SDK, a private scratch directory and a fresh log prefix.
+
+```sh
+TMPDIR="$FIXTURE_SCRATCH" \
+  PHANTOWD_RC0_PERSISTENCE_SQUASHFS_KERNEL="$EVALUATION_ZIMAGE" \
+  sh support/qemu-rc0-management.sh "$RC0_IMAGES" "$HOST_GO" "$LOG_PREFIX" squashfs-persistence
+```
+
+The three boots share the same read-only XZ image and disposable writable
+state disk. The guest verifies authenticated HTTPS after reopening the
+original state, handles certificate rotation and verifies the replacement
+certificate on the following boot. The existing checks also cover state
+media exhaustion and recovery, boot resumption and clean unmounts. QEMU has
+no network interface. Keep the three serial logs and the runner output,
+which records the packed root digest and checks the archived input hashes
+again. The private root and writable disks are removed after the rehearsal.
+
+All three boots passed with the verified `ad8c2db` archive in QEMU 10.0.13.
+Each mounted the XZ root read-only and unmounted the writable state before
+rebooting. The guest retained the original certificate through state
+exhaustion and verified the replacement after reboot. The archived ext2
+receipt verifier rejected these SquashFS logs, while the two original ext2
+lanes still passed it.
+[RC0 source comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47014389161)
+
 Physical admission still depends on the boot path, image container overhead,
 usable storage and separately qualified state and recovery. Measure working
 memory, startup and sustained I/O on the dedicated EX4 before choosing the
