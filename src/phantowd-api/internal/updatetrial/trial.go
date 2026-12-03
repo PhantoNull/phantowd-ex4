@@ -192,15 +192,8 @@ func (r Record) ConfirmFallback(observation BootObservation, health Health, maxi
 	if r.data.SchemaVersion != initialBootSchema && (r.data.SchemaVersion != 2 || r.data.BootID == "") {
 		return Record{}, ErrTransition
 	}
-	pending, failed, err := evaluateHealth(observation, health, 0, maximumAge)
-	if err != nil {
+	if err := validateFallbackHealth(observation, health, 0, maximumAge); err != nil {
 		return Record{}, err
-	}
-	if failed {
-		return Record{}, ErrFallbackUnhealthy
-	}
-	if pending {
-		return Record{}, ErrHealthPending
 	}
 	r.data.Revision++
 	if r.data.SchemaVersion == 2 {
@@ -210,6 +203,20 @@ func (r Record) ConfirmFallback(observation BootObservation, health Health, maxi
 	r.data.FallbackBootID = observation.BootID
 	r.data.FallbackConfirmedAt = observation.At
 	return r, nil
+}
+
+func validateFallbackHealth(boot BootObservation, health Health, earliest, maximumAge time.Duration) error {
+	pending, failed, err := evaluateHealth(boot, health, earliest, maximumAge)
+	if err != nil {
+		return err
+	}
+	if failed {
+		return ErrFallbackUnhealthy
+	}
+	if pending {
+		return ErrHealthPending
+	}
+	return nil
 }
 
 func evaluateHealth(boot BootObservation, health Health, earliest, maximumAge time.Duration) (pending, failed bool, err error) {

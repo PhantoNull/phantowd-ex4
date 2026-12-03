@@ -4,6 +4,7 @@
 package updatetrial
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -118,12 +119,50 @@ func (j *Journal) ConfirmHealth(expected uint64, trialID, imageSHA256 string, he
 // ConfirmFallback checks a separately verified fallback image against the
 // retained review and records evidence from the running fallback kernel.
 func (j *Journal) ConfirmFallback(expected uint64, trialID, imageSHA256 string, health Health, maximumAge time.Duration) (Record, error) {
+	return j.confirmFallback(expected, trialID, imageSHA256, health, maximumAge, nil)
+}
+
+// ConfirmFallbackWithReceipt gives the owner the exact approved replacement to
+// retain durably outside the journal before the journal publishes it. A receipt
+// records approval only. Publication may still be interrupted or refused.
+func (j *Journal) ConfirmFallbackWithReceipt(ctx context.Context, expected uint64, trialID, imageSHA256 string,
+	health Health, maximumAge time.Duration, retain func(Record) error) (Record, error) {
+	if ctx == nil || retain == nil {
+		return Record{}, ErrInvalid
+	}
+	return j.confirmFallback(expected, trialID, imageSHA256, health, maximumAge, func(next Record) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := retain(next); err != nil {
+			return err
+		}
+		return ctx.Err()
+	})
+}
+
+func (j *Journal) confirmFallback(expected uint64, trialID, imageSHA256 string, health Health, maximumAge time.Duration,
+	retain func(Record) error) (Record, error) {
 	return j.advance(expected, func(current Record) (Record, error) {
 		boot, err := j.observeRunningBoot(trialID, imageSHA256)
 		if err != nil {
 			return Record{}, err
 		}
-		return current.ConfirmFallback(boot, health, maximumAge)
+		next, err := current.ConfirmFallback(boot, health, maximumAge)
+		if err != nil || retain == nil {
+			return next, err
+		}
+		if err := retain(next); err != nil {
+			return Record{}, err
+		}
+		stillRunning, err := j.observeRunningBoot(trialID, imageSHA256)
+		if err != nil {
+			return Record{}, err
+		}
+		if stillRunning.BootID != boot.BootID || stillRunning.At < boot.At {
+			return Record{}, ErrTransition
+		}
+		return next, validateFallbackHealth(stillRunning, health, 0, maximumAge)
 	})
 }
 
@@ -159,7 +198,11 @@ func (j *Journal) MarkUnobservedAfterDeadline(expected uint64) (Record, error) {
 }
 
 func (j *Journal) observeRunningBoot(trialID, imageSHA256 string) (BootObservation, error) {
-	id, elapsed, err := j.readBoot()
+	return observeRunningBoot(j.readBoot, trialID, imageSHA256)
+}
+
+func observeRunningBoot(readBoot func() (string, time.Duration, error), trialID, imageSHA256 string) (BootObservation, error) {
+	id, elapsed, err := readBoot()
 	if err != nil {
 		return BootObservation{}, ErrBootEvidenceUnavailable
 	}

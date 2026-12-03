@@ -70,6 +70,24 @@ boot ID must differ from the recorded candidate boot. The checks use the
 fallback's elapsed clock and the same freshness rules. A failed or incomplete
 fallback leaves the candidate review available.
 
+An owner can use `ConfirmFallbackWithReceipt` to durably retain the exact
+approved replacement outside the journal. The callback receives the proposed
+record before publication and runs under the journal's lifetime lock. It must
+return only after the external receipt is durable. A completed callback records
+approval. The journal separately rechecks the kernel boot and readiness
+freshness before publishing.
+
+If the writer exits after the replacement reached its final name, close the
+journal before calling `ReconcilePublishedFallback`. Supply the separately
+retained approval, the independently verified trial binding and running
+fallback image, and all four health observations from the original fallback
+boot. Their timestamps must be at or after the approved confirmation and
+within the freshness bound. Recovery compares the exact published bytes before
+syncing and retiring the intent. A pending stage, altered bytes or another
+kernel boot leaves the evidence for review. The stored confirmation keeps its
+original timestamp and revision. The dedicated EX4 still needs an independently
+qualified recovery route and a place to retain the approval receipt.
+
 For a schema 2 trial, confirmation requires a recorded candidate boot in
 review. It writes schema 3 with the original candidate review, fallback boot ID
 and elapsed confirmation time. The reviewer keeps an earlier or incomplete

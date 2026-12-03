@@ -4340,7 +4340,15 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   record. A synced publication intent remains until the replaced record is
   durable. A process killed just after rename leaves review evidence, even
   when the pending file is gone. The trial journal preserves the intent and
-  record for recovery on the dedicated unit. An unfamiliar entry alongside
+  record for recovery. An explicit same-boot rehearsal now retains the exact
+  approval outside the journal before publishing a fallback confirmation.
+  On ARMv5, stopping the writer just after rename keeps review until a new
+  observer verifies the original approved bytes, running fallback and fresh
+  readiness. Recovery retires the intent and keeps the original inode,
+  revision and candidate review. The previous approval cannot be reused on
+  a different kernel boot. The dedicated unit still needs a qualified place
+  to retain the approval and an independent physical recovery route.
+  An unfamiliar entry alongside
   a valid record also blocks reopening, reads and updates while preserving
   both items for review. A two-boot ARMv5 test also kills the guest after
   publishing a boot observation and reopens the same disposable ext4 disk.

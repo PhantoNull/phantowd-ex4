@@ -57,6 +57,55 @@ func setFixtureJournalBoot(journal *Journal, boot *BootObservation) {
 	}
 }
 
+func TestFallbackPublicationRequiresDurableReceiptAndStillFreshHealth(t *testing.T) {
+	_, directory := testDirectory(t)
+	journal, err := OpenJournal(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	initial, boot, _ := newFixture(t)
+	initial, err = NewPendingWithHealthDeadline(initial.data.Binding, boot.At+time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setFixtureJournalBoot(journal, &boot)
+	if err := journal.Begin(initial); err != nil {
+		t.Fatal(err)
+	}
+	observed, err := journal.ObserveBoot(initial.Revision(), boot.TrialID, boot.ImageSHA256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	review, err := journal.MarkInterrupted(observed.Revision())
+	if err != nil {
+		t.Fatal(err)
+	}
+	boot.BootID = strings.Repeat("9", 32)
+	boot.ImageSHA256 = initial.data.FallbackSHA256
+	health := readyHealth(boot.BootID, boot.At)
+	failure := errors.New("receipt sync failed")
+	confirm := func(ctx context.Context, retain func(Record) error) error {
+		_, err := journal.ConfirmFallbackWithReceipt(ctx, review.Revision(), boot.TrialID, boot.ImageSHA256,
+			health, time.Second, retain)
+		return err
+	}
+	if err := confirm(t.Context(), func(Record) error { return failure }); !errors.Is(err, failure) {
+		t.Fatalf("failed receipt did not stop publication: %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if err := confirm(ctx, func(Record) error { cancel(); return nil }); !errors.Is(err, context.Canceled) {
+		t.Fatalf("publication continued after cancellation: %v", err)
+	}
+	if err := confirm(t.Context(), func(Record) error { boot.At += 2 * time.Second; return nil }); !errors.Is(err, ErrHealthPending) {
+		t.Fatalf("receipt publication used expired readiness: %v", err)
+	}
+	if got, err := journal.Load(); err != nil || got != review {
+		t.Fatalf("refusal changed the reviewed journal: %+v, %v", got, err)
+	}
+}
+
 func TestTrialRecordAfterProcessExit(t *testing.T) {
 	for _, name := range []string{"same boot requires new confirmation", "different boot enters review"} {
 		t.Run(name, func(t *testing.T) {

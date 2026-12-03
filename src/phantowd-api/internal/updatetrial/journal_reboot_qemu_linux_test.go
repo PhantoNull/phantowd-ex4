@@ -205,7 +205,8 @@ func TestTrialAfterGuestResetRetainsOriginalBoot(t *testing.T) {
 	if _, err := recoveryJournal.ConfirmFallback(review.Revision(), boot.TrialID, review.data.CandidateSHA256, fallbackHealth, time.Second); !errors.Is(err, ErrTransition) {
 		t.Fatalf("fallback accepted the candidate image identity: %v", err)
 	}
-	interruptFallbackPublication(t, review, running)
+	interruptFallbackPublication(t, review, running, false)
+	interruptFallbackPublication(t, review, running, true)
 	_, running = syntheticRunningBoot(t, "reopen")
 	fallbackHealth = readyHealth(running.BootID, running.At)
 	fallback, err := recoveryJournal.ConfirmFallback(review.Revision(), running.TrialID, running.ImageSHA256, fallbackHealth, time.Second)
@@ -258,8 +259,26 @@ func TestRetainedFallbackAfterAnotherBootRequiresReview(t *testing.T) {
 	if err != nil || string(after) != string(before) || reviewStat(t, path) != metadata {
 		t.Fatal("review on the next boot changed the prior confirmation", err)
 	}
-	checkInterruptedFallbackPublication(t, record.reviewedCandidate(), record.data.FallbackBootID)
+	checkInterruptedFallbackPublication(t, interruptedFallbackDirectory, record.reviewedCandidate(), record.data.FallbackBootID)
 	t.Log("Read-only reboot retained the interrupted fallback publication and still refused confirmation.")
+	recovered, err := os.Open(recoverableFallbackDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer recovered.Close()
+	encoded, err := os.ReadFile(independentFallbackReceipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approved, err := Decode(encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ReconcilePublishedFallback(t.Context(), recovered, approved, pending.data.Binding, boot.ImageSHA256,
+		readyHealth(boot.BootID, boot.At), time.Second); !errors.Is(err, ErrTransition) {
+		t.Fatalf("another boot could reuse the previous fallback approval: %v", err)
+	}
+	t.Log("A new boot could not reuse the previous fallback publication receipt.")
 	inspectUnobservedFallback(t, pending.data.Binding, boot)
 }
 
