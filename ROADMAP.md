@@ -4559,6 +4559,9 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   the compared configurations, checked against the exact checkout locks.
   Signed local and GitHub inspection refuses a version mismatch before
   staging, reading or downloading payloads.
+  The native XZ receipt also binds the byte counts of the SquashFS image and
+  its comparison file. Manifest preparation checks both lengths before hashing;
+  signed inspection and the offline preview enforce the same receipt lengths.
   Both retained lanes of the integration candidate at tree `462290a`
   matched the full version 2 receipt and all 12 allowlisted paths. Their
   serial logs record mixed protocol I/O, restored SMB ACL access and

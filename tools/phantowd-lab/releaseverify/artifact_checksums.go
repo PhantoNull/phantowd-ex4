@@ -12,8 +12,9 @@ import (
 // ArtifactChecksums holds a bounded list of independently obtained payload
 // names and SHA-256 digests in the ordinary sha256sum text format.
 type ArtifactChecksums struct {
-	hashes map[string]string
-	digest string
+	hashes     map[string]string
+	knownSizes map[string]int64
+	digest     string
 }
 
 func ReadArtifactChecksums(r io.Reader) (*ArtifactChecksums, error) {
@@ -54,16 +55,21 @@ func (c *ArtifactChecksums) matches(artifacts []Artifact) bool {
 		return false
 	}
 	for _, artifact := range artifacts {
-		if c.hashes[artifact.Name] != artifact.SHA256 {
+		if c.hashes[artifact.Name] != artifact.SHA256 || !c.matchesSize(artifact.Name, artifact.SizeBytes) {
 			return false
 		}
 	}
 	return true
 }
 
+func (c *ArtifactChecksums) matchesSize(name string, size int64) bool {
+	expected, known := c.knownSizes[name]
+	return !known || size == expected
+}
+
 // RequireArtifactChecksums binds an independently obtained artifact roster to
-// an authenticated manifest. The bound manifest carries the match result into
-// later artifact verification.
+// an authenticated manifest, including sizes supplied by a build receipt. The
+// bound manifest carries the match result into later artifact verification.
 func (v *VerifiedManifest) RequireArtifactChecksums(checksums *ArtifactChecksums) (*VerifiedManifest, Report) {
 	if v == nil {
 		return nil, Report{}
@@ -75,7 +81,7 @@ func (v *VerifiedManifest) RequireArtifactChecksums(checksums *ArtifactChecksums
 	report.ExpectedArtifactChecksumsSHA256 = checksums.digest
 	if !checksums.matches(v.manifest.Artifacts) {
 		report.ArtifactChecksumsStatus = "mismatch"
-		report.Findings = append(report.Findings, "signed artifacts differ from the expected build checksums")
+		report.Findings = append(report.Findings, "signed artifacts differ from the expected build checksums or sizes")
 		return nil, report
 	}
 	report.ArtifactChecksumsStatus = "matched"

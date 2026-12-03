@@ -128,6 +128,9 @@ func BuildUnsignedManifest(spec BuildSpec, payloads []PayloadSpec, directory str
 			total > maxBundleSize-before.Size() {
 			return nil, errors.New("release payload is unavailable, nonregular or over budget")
 		}
+		if checksums != nil && !checksums.matchesSize(artifact.Name, before.Size()) {
+			return nil, errors.New("payload size differs from " + checksumEvidence)
+		}
 		witnesses[i], artifact.SizeBytes = before, before.Size()
 		total += before.Size()
 	}

@@ -409,11 +409,25 @@ func TestBuildReleaseManifestWithRC0Comparison(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	sizeLine := fmt.Sprintf("squashfs_bytes=%d\n", len(xzImage))
+	wrongSizeRecord := strings.Replace(xzRecord, sizeLine, fmt.Sprintf("squashfs_bytes=%d\n", len(xzImage)+1), 1)
+	comparisonPath := filepath.Join(root, "rc0-xz-comparison.txt")
+	if err := os.WriteFile(comparisonPath, []byte(wrongSizeRecord), 0600); err != nil {
+		t.Fatal(err)
+	}
+	putReceipt(nativeReceipt(wrongSizeRecord))
+	refused(nativeArgs, "payload size differs from the RC0 comparison receipt")
+	putReceipt(nativeReceipt(strings.Replace(xzRecord, sizeLine, "squashfs_bytes=1073741825\n", 1)))
+	refused(nativeArgs, "invalid native XZ image or packing evidence")
+	if err := os.WriteFile(comparisonPath, []byte(xzRecord), 0600); err != nil {
+		t.Fatal(err)
+	}
+	putReceipt(nativeReceipt(xzRecord))
 	output.Reset()
 	if code, err := run(nativeArgs, &output); code != 0 || err != nil {
 		t.Fatal(code, err)
 	}
-	nativeManifest := output.Bytes()
+	nativeManifest := bytes.Clone(output.Bytes())
 	if err := os.WriteFile(manifestPath, nativeManifest, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -423,6 +437,37 @@ func TestBuildReleaseManifestWithRC0Comparison(t *testing.T) {
 	report = readInspection(0, inspection...)
 	if !report.Valid || len(report.Artifacts) != 14 || report.ComponentVersionsStatus != "matched" {
 		t.Fatal("native receipt did not bind signed images, source and component versions", report)
+	}
+	for _, name := range []string{"rootfs.squashfs", "rc0-xz-comparison.txt"} {
+		var changed releaseverify.Manifest
+		if err := json.Unmarshal(nativeManifest, &changed); err != nil {
+			t.Fatal(err)
+		}
+		for i := range changed.Artifacts {
+			if changed.Artifacts[i].Name == name {
+				changed.Artifacts[i].SizeBytes++
+			}
+		}
+		raw, err := json.Marshal(changed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(manifestPath, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(signaturePath, ed25519.Sign(private, raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		report = readInspection(2, absent...)
+		if !report.SignatureValid || report.ArtifactsChecked || report.ArtifactChecksumsStatus != "mismatch" {
+			t.Fatal("signed native size mismatch reached payload access", name, report)
+		}
+	}
+	if err := os.WriteFile(manifestPath, nativeManifest, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(signaturePath, ed25519.Sign(private, nativeManifest), 0600); err != nil {
+		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "rootfs.squashfs"), bytes.Repeat([]byte{'x'}, len(xzImage)), 0600); err != nil {
 		t.Fatal(err)

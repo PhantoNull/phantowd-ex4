@@ -792,8 +792,14 @@ phantowd-lab inspect-release \
 ```
 
 The verifier requires exact agreement on names and SHA-256 values before
-opening payloads. Keep the report with the checked receipt. The report records
-the signed manifest digest, the required checksum roster digest and the
+opening payloads. For a native XZ release receipt, use that receipt with the
+14 explicit payloads, including `rootfs.squashfs` and `rc0-xz-comparison.txt`.
+The builder checks their sizes from filesystem metadata before hashing the
+bundle. Local and GitHub inspection check the authenticated manifest sizes
+against the image length and the exact embedded comparison length before
+opening or requesting payloads. The offline preview recheck uses the same
+lengths from the approved receipt. Keep the report with the checked receipt.
+The report records the signed manifest digest, the required checksum roster digest and the
 complete expected receipt digest. If published assets are repacked, obtain an
 independently verified checksum list for the final asset set.
 

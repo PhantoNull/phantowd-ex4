@@ -150,9 +150,10 @@ class ReleasePreviewTests(unittest.TestCase):
         command = [sys.executable, "-B", CHECKER, "--native-release", self.candidate, compare]
         result = subprocess.run(command, capture_output=True, check=True)
         parse = runpy.run_path(str(CHECKER))["parse_receipt"]
-        inner, _, checksums, names, _ = parse(result.stdout)
+        inner, _, checksums, names, _, sizes = parse(result.stdout)
         self.assertEqual(inner, image)
         self.assertEqual(names[-2:], ("rootfs.squashfs", "rc0-xz-comparison.txt"))
+        self.assertEqual(sizes, {"rootfs.squashfs": 1, "rc0-xz-comparison.txt": len(compare.read_bytes())})
         self.assertTrue(checksums.endswith(hashlib.sha256(compare.read_bytes()).hexdigest().encode()
                                            + b"  rc0-xz-comparison.txt\n"))
         signed = self.candidate.with_name("native-release.txt")
@@ -161,11 +162,19 @@ class ReleasePreviewTests(unittest.TestCase):
         candidate["expected_rc0_comparison_sha256"] = hashlib.sha256(result.stdout).hexdigest()
         candidate["expected_artifact_checksums_sha256"] = hashlib.sha256(checksums).hexdigest()
         for name in names[-2:]:
-            candidate["artifacts"].append(dict(candidate["artifacts"][0], name=name))
-            self.plan["logical_payloads"].append(dict(self.plan["logical_payloads"][0], name=name))
+            candidate["artifacts"].append(dict(candidate["artifacts"][0], name=name,
+                                               expected_size_bytes=sizes[name], actual_size_bytes=sizes[name]))
+            self.plan["logical_payloads"].append(dict(self.plan["logical_payloads"][0], name=name,
+                                                      size_bytes=sizes[name]))
         pair = (signed, self.fallback)
         self.bind_trial_images(self.plan, image, self.fallback.read_bytes())
         self.check_preview(json.dumps(self.plan).encode(), 0, pair)
+        for offset, name in enumerate(names[-2:], start=-2):
+            artifact = candidate["artifacts"][offset]
+            logical = self.plan["logical_payloads"][offset]
+            artifact["expected_size_bytes"] = artifact["actual_size_bytes"] = logical["size_bytes"] = sizes[name] + 1
+            self.check_preview(json.dumps(self.plan).encode(), 1, pair)
+            artifact["expected_size_bytes"] = artifact["actual_size_bytes"] = logical["size_bytes"] = sizes[name]
         self.check_preview(json.dumps(self.plan).encode(), 1, pair, native_trial=True)
         self.plan["schema_version"] = 3
         self.check_preview(json.dumps(self.plan).encode(), 1, pair, native_trial=True)
@@ -180,6 +189,12 @@ class ReleasePreviewTests(unittest.TestCase):
         self.check_preview(json.dumps(self.plan).encode(), 1, pair, native_trial=True)
         with self.assertRaisesRegex(ValueError, "embedded native XZ release digest"):
             parse(result.stdout.replace(b"squashfs_bytes=1", b"squashfs_bytes=2"))
+        good_comparison = compare.read_bytes()
+        compare.write_bytes(good_comparison.replace(b"squashfs_bytes=1\n", b"squashfs_bytes=1073741825\n"))
+        result = subprocess.run(command, capture_output=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(b"exceeds the release payload limit", result.stderr)
+        compare.write_bytes(good_comparison)
         compare.write_bytes(compare.read_bytes().replace(b"lane_two_source_", b"wrong_lane_source_"))
         result = subprocess.run(command, capture_output=True)
         self.assertEqual(result.returncode, 1)

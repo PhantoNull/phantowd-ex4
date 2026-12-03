@@ -107,20 +107,16 @@ def native_comparison_fields(comparison, image, header):
         value = fields.get(number, b"")
         if not re.fullmatch(rb"[1-9][0-9]{0,19}", value) or int(value) >= 1 << 64:
             raise ValueError("the native XZ comparison has invalid file sizes")
+    if int(fields[b"squashfs_bytes"]) > MAX_ARTIFACT_BYTES:
+        raise ValueError("the native XZ image exceeds the release payload limit")
     xz_hash = fields.get(b"squashfs_sha256", b"")
     if not SHA256.fullmatch(xz_hash) or not SHA256.fullmatch(fields.get(b"packing_report_sha256", b"")):
         raise ValueError("invalid native XZ image or packing evidence")
     return fields
 
 
-def native_checksum_rows(comparison, image, header):
-    fields = native_comparison_fields(comparison, image, header)
-    return (fields[b"squashfs_sha256"] + b"  rootfs.squashfs\n"
-            + hashlib.sha256(comparison).hexdigest().encode() + b"  rc0-xz-comparison.txt\n")
-
-
 def parse_receipt(receipt):
-    """Return the exact boot comparison, signed payload roster and locked versions."""
+    """Return the boot comparison, signed payload roster and known versions and sizes."""
     image, native = split_native_release(receipt)
     source_rows = b""
     names = IMAGE_FILES
@@ -147,14 +143,18 @@ def parse_receipt(receipt):
     if header is None or not checksum_rows_match(image[header.end():], IMAGE_FILES):
         raise ValueError("expected the full RC0 image comparison")
     checksums = image[header.end():] + source_rows
+    sizes = {}
     if native:
-        checksums += native_checksum_rows(native, image, header)
+        fields = native_comparison_fields(native, image, header)
+        checksums += (fields[b"squashfs_sha256"] + b"  rootfs.squashfs\n"
+                      + hashlib.sha256(native).hexdigest().encode() + b"  rc0-xz-comparison.txt\n")
+        sizes = {"rootfs.squashfs": int(fields[b"squashfs_bytes"]), "rc0-xz-comparison.txt": len(native)}
         names += NATIVE_FILES
-    return image, header[1].decode("ascii"), checksums, names, versions
+    return image, header[1].decode("ascii"), checksums, names, versions, sizes
 
 
 def verified_payloads(report, receipt, parsed):
-    _, commit, checksums, names, versions = parsed
+    _, commit, checksums, names, versions, sizes = parsed
     if not (
         all(report[key] is True for key in (
             "valid", "signature_valid", "target_matched", "channel_matched",
@@ -188,7 +188,7 @@ def verified_payloads(report, receipt, parsed):
         expected, actual = artifact["expected_size_bytes"], artifact["actual_size_bytes"]
         if (not isinstance(name, str) or name not in remaining_names or re.fullmatch(r"[a-z][a-z0-9-]{0,31}", role) is None
                 or type(expected) is not int or type(actual) is not int
-                or not 0 < expected <= MAX_ARTIFACT_BYTES or actual != expected
+                or not 0 < expected <= MAX_ARTIFACT_BYTES or actual != expected or expected != sizes.get(name, expected)
                 or artifact["sha256_match"] is not True or artifact["valid"] is not True):
             return None
         remaining_names.remove(name)
@@ -266,7 +266,7 @@ def matches_approved_manifest(report, payloads, parsed_receipt, manifest_bytes):
             or policy["minimum_installer"] != manifest["minimum_installer"]):
         return False
 
-    _, _, checksums, _, versions = parsed_receipt
+    _, _, checksums, _, versions, _ = parsed_receipt
     if versions is not None and (manifest["buildroot_version"] != versions["buildroot"]
                                  or manifest["kernel_version"] != versions["kernel"]):
         return False
