@@ -308,19 +308,17 @@ class BuildFeedbackTests(unittest.TestCase):
                 without_ext2_boot = {**native_logs, name: xz_mount}
                 with self.assertRaisesRegex(ValueError, "read-only ext2 fallback mount"):
                     run(ordered, selected_mode=native_mode, guest_logs=without_ext2_boot)
-                if mode in ("smb-interruption", "nfs-interruption"):
-                    protocol = mode.removesuffix("-interruption")
-                    remap = (f"PHANTOWD_RC0_SHARE_REMAP protocol={protocol} "
-                             "identity_map=verified tree=verified archive=verified")
+                remap = ("PHANTOWD_RC0_SHARE_REMAP protocol=nfs "
+                         "identity_map=verified tree=verified archive=verified")
+                if mode == "nfs-interruption":
                     run([remap, *ordered], selected_mode=native_mode, guest_logs=native_logs, require_remap=True)
                     run([remap, *ordered], selected_mode=native_mode, guest_logs=native_logs)
                     for changed in (ordered, [*ordered, remap], [remap, remap, *ordered],
-                                    [remap.replace(f"protocol={protocol}", "protocol=iscsi"), *ordered],
+                                    [remap.replace("protocol=nfs", "protocol=smb"), *ordered],
                                     [remap.replace("tree=verified", "tree=unchecked"), *ordered]):
                         with self.assertRaisesRegex(ValueError, "share remap"):
                             run(changed, selected_mode=native_mode, guest_logs=native_logs, require_remap=True)
                 else:
-                    remap = "PHANTOWD_RC0_SHARE_REMAP protocol=iscsi identity_map=verified tree=verified archive=verified"
                     with self.assertRaisesRegex(ValueError, "share remap"):
                         run([remap, *ordered], selected_mode=native_mode, guest_logs=native_logs)
 

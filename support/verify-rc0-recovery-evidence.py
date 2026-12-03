@@ -54,7 +54,7 @@ KEY_ID = re.compile(r"sha256:[0-9a-f]{64}")
 BOOT_FILES = ("zImage", "versatile-pb.dtb", "rootfs.ext2")
 SERVICE_BOOT = "PHANTOWD_RC0_SERVICE_ARCHIVE_BOOT"
 SHARE_REMAP = "PHANTOWD_RC0_SHARE_REMAP"
-SHARE_MODES = ("nfs-interruption", "smb-interruption")
+SHARE_REMAP_MODE = "nfs-interruption"
 APPROVED_MANIFESTS_RECORD = "approved-manifests.sha256"
 TRIAL_MARKERS = (
     "PHANTOWD_UPDATE_TRIAL_EXT4 status=verified short_write=verified enospc=verified intent=verified diagnostic=verified normal_unmount=true",
@@ -334,11 +334,10 @@ def check_runner(mode, content, boot, pair, require_preparation_boot=False, requ
     seen = [line for line in lines if line.startswith("PHANTOWD_RC0_")]
     remap_records = [line for line in seen if line.startswith(SHARE_REMAP)]
     if require_share_remap or remap_records:
-        protocol = service_mode.removesuffix("-interruption")
-        expected_remap = (f"{SHARE_REMAP} protocol={protocol} "
+        expected_remap = (f"{SHARE_REMAP} protocol=nfs "
                           "identity_map=verified tree=verified archive=verified")
-        if service_mode not in SHARE_MODES or remap_records != [expected_remap] or seen[:1] != remap_records:
-            raise ValueError("the share remap record must match the service and precede the archive boots")
+        if service_mode != SHARE_REMAP_MODE or remap_records != [expected_remap] or seen[:1] != remap_records:
+            raise ValueError("the NFS share remap record must precede the archive boots")
         seen = seen[1:]
     if native or require_service_boot_sets or any(line.startswith(SERVICE_BOOT) for line in seen):
         ordered = []
@@ -586,7 +585,7 @@ def main():
     parser.add_argument("--require-service-boot-sets", action="store_true",
                         help="require the recorded boot set for each phase of a service interruption")
     parser.add_argument("--require-share-remap", action="store_true",
-                        help="require the verified share restore and identity mapping before the SMB or NFS boots")
+                        help="require the verified share restore and identity mapping before the NFS boots")
     parser.add_argument("--require-seed-rollback", action="store_true",
                         help="require seed persistence evidence in all three management rollback boots")
     parser.add_argument("--approved-manifests", nargs=2, type=Path, metavar=("CANDIDATE", "FALLBACK"),
@@ -620,8 +619,8 @@ def main():
         parser.error("--require-tls-publication-interruptions applies only to the native XZ campaign")
     if args.require_service_boot_sets and args.mode not in (*PHASES, *NATIVE_SERVICE_MODES, *CAMPAIGNS):
         parser.error("--require-service-boot-sets applies to service interruption and campaign modes")
-    if args.require_share_remap and args.mode.removeprefix("native-xz-") not in SHARE_MODES:
-        parser.error("--require-share-remap applies to individual SMB and NFS interruption modes")
+    if args.require_share_remap and args.mode.removeprefix("native-xz-") != SHARE_REMAP_MODE:
+        parser.error("--require-share-remap applies to individual NFS interruption modes")
     if args.require_seed_rollback and args.mode not in ("management-rollback", "native-xz-rollback", *CAMPAIGNS):
         parser.error("--require-seed-rollback applies to management rollback and campaign modes")
     if args.mode in (*NATIVE_MODES, NATIVE_CAMPAIGN):
