@@ -39,6 +39,7 @@ if ! git diff --quiet "$commit" -- support .github/workflows/rc0-reproducibility
 fi
 workflow=$(git show "$commit:.github/workflows/rc0-reproducibility.yml")
 case "$workflow" in
+    *'--verify-trial-first-boot-deadline '*) trial_check=trial-first-boot-deadline ;;
     *'--verify-trial-preparation-boot '*) trial_check=trial-preparation-boot ;;
     *'--verify-trial-post-reboot '*) trial_check=trial-post-reboot ;;
     *) echo 'The recorded RC0 workflow has no supported update-trial comparison' >&2; exit 1 ;;

@@ -202,6 +202,24 @@ receipt had SHA-256
 `b5d6f200793d7bb1f4118cb02684587d9f6041373d4f491f8bffdcc8a015bdc1`.
 [Independent native XZ builds](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47037145621)
 
+Run `47042750656`, attempt 1, passed both clean lanes and the hosted
+comparison at `7dc6c1a93da8d98dc8bf2b94d55dbbfa37379d4d`, tree
+`8e9e7c95dffd24924340031f7e326d2108bafdbd`. The local replay verified the
+downloaded archive digests, then independently compared both 19,075,072-byte
+SquashFS/XZ files and 1,137 filesystem paths against the companion ext2
+images. The native image SHA-256 was
+`360ef8a758ffa66ab37aeab645aa2398b8757c6baf781a06c54c1681133bacee`.
+All fourteen ext2 guest reports passed. The two network trial guests retained
+the previous IPv4 policy and withheld an interrupted confirmation after
+reboot. The packaged ARMv5 API matched the Go SBOM records in both lanes.
+The source-inclusive replay verified 398 legal inventory files and reproduced
+the hosted comparison receipt, XZ comparison and native release receipt with
+SHA-256 digests `5c049e39bf753f53ef92655fc04fac7342e0aca955b9124b132d20d71455c628`,
+`174f860566606094baf22e52dac724ca215e4e71a574658fbb5be5ac6b5f0b98`
+and `b701b7614b0aa61d4e5ce90eeb0c332dd64406e1a0a8e7d7ba90dcc63fa7af75`,
+respectively. This run records research images for ARMv5 QEMU.
+[Independent build and source replay](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47042750656)
+
 ```sh
 sh support/verify-rc0-run.sh "$RC0_RUN_ARTIFACTS" "$RC0_CHECKOUT" "$RUN_ID" "$RUN_ATTEMPT"
 ```
@@ -567,17 +585,19 @@ Git checkout and the trusted receipt, check the archived files, lane identity,
 image checksums and ordered trial completion markers.
 
 ```sh
-sh support/rc0-reproducibility-receipt.sh --verify-trial-preparation-boot \
+sh support/rc0-reproducibility-receipt.sh --verify-trial-first-boot-deadline \
   "$TRIAL_ARTIFACT" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE"
 ```
 
-The current check requires the fallback reader's format preflight, preparation
-boot, recovery and read-only review evidence for the separate trial whose
-candidate boot was never recorded.
+The current check requires the fallback reader's format preflight, the
+preparation boot, deadline review after a distinct boot, fallback confirmation,
+and the final read-only reboot for the trial without a candidate observation.
 Use the exact source checkout and the check named in its workflow for earlier
-archives. `--verify-trial-post-reboot` requires the third boot to preserve the
-fallback confirmation as historical evidence and request review of the running
-boot. `--verify-trial` also accepts older two-boot artifacts.
+archives. `--verify-trial-preparation-boot` covers preparation and recovery in
+earlier three-boot artifacts. `--verify-trial-post-reboot` requires the third
+boot to preserve the fallback confirmation as historical evidence and request
+review of the running boot. `--verify-trial` also accepts older two-boot
+artifacts.
 
 The retained checksums identify the test inputs after the image archive
 expires. Rechecking the actual image bytes requires the image archive.

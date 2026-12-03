@@ -216,6 +216,23 @@ for marker in "$reader" "$preparation" "$fallback" "$readonly"; do
     write_trial_checksums
     expect_no_receipt --verify-trial-preparation-boot "$trial" "$full_receipt" 123456789 2 one
 done
+deadline='    journal_reboot_qemu_linux_test.go:225: Unobserved candidate: the later kernel recorded deadline review without a candidate boot.'
+awk -v deadline="$deadline" '/Unobserved candidate: fallback confirmed on/ { print deadline } { print }' \
+    "$temporary/preparation-trial-log" > "$temporary/deadline-trial-log"
+cp "$temporary/deadline-trial-log" "$trial/rc0-update-trial.log"
+write_trial_checksums
+run_receipt --verify-trial-first-boot-deadline "$trial" "$full_receipt" 123456789 2 one >/dev/null
+for input in "$temporary/preparation-trial-log" "$temporary/deadline-trial-log"; do
+    {
+        printf '%s\n' "$deadline"
+        cat "$input"
+    } > "$trial/rc0-update-trial.log"
+    write_trial_checksums
+    expect_no_receipt --verify-trial-first-boot-deadline "$trial" "$full_receipt" 123456789 2 one
+done
+cp "$temporary/preparation-trial-log" "$trial/rc0-update-trial.log"
+write_trial_checksums
+expect_no_receipt --verify-trial-first-boot-deadline "$trial" "$full_receipt" 123456789 2 one
 cp "$temporary/trial-log" "$trial/rc0-update-trial.log"
 write_trial_checksums
 network="$temporary/network-trial"
