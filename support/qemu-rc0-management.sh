@@ -4,10 +4,10 @@
 set -eu
 
 case "$#:${4:-}" in
-    4:squashfs-persistence|4:native-xz-persistence|4:native-xz-mixed) ;;
+    4:squashfs-persistence|4:native-xz-persistence|4:native-xz-mixed|4:native-xz-rollback|4:native-xz-interruption) ;;
     3:|4:cooling-hold|4:initial-recovery|4:restore|4:management-rollback|4:management-interruption|4:management-staged-interruption|4:management-partial-interruption|4:nfs|4:nfs-rollback|4:nfs-interruption|4:nfs-storage-loss|4:smb|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:smb-upgrade|4:smb-rollback|4:smb-interruption|4:iscsi|4:iscsi-rollback|4:iscsi-interruption|4:iscsi-loss|4:iscsi-storage-loss|4:mixed) ;;
     *)
-        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [cooling-hold|initial-recovery|restore|squashfs-persistence|native-xz-persistence|native-xz-mixed|management-rollback|management-interruption|management-staged-interruption|management-partial-interruption|nfs|nfs-rollback|nfs-interruption|nfs-storage-loss|smb|smb-legacy|smb-loss|smb-storage-loss|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-rollback|iscsi-interruption|iscsi-loss|iscsi-storage-loss|mixed]' >&2
+        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [cooling-hold|initial-recovery|restore|squashfs-persistence|native-xz-persistence|native-xz-mixed|native-xz-rollback|native-xz-interruption|management-rollback|management-interruption|management-staged-interruption|management-partial-interruption|nfs|nfs-rollback|nfs-interruption|nfs-storage-loss|smb|smb-legacy|smb-loss|smb-storage-loss|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-rollback|iscsi-interruption|iscsi-loss|iscsi-storage-loss|mixed]' >&2
         exit 2 ;;
 esac
 images=$1
@@ -16,7 +16,7 @@ log_prefix=$3
 mode=${4:-all}
 seed_fixture=${PHANTOWD_RC0_SEED_FIXTURE:-0}
 case "$seed_fixture:$mode" in
-    0:*|1:all|1:squashfs-persistence|1:native-xz-persistence|rollback:management-rollback) ;;
+    0:*|1:all|1:squashfs-persistence|1:native-xz-persistence|rollback:management-rollback|rollback:native-xz-rollback) ;;
     *) echo 'The seed fixture requires the three-boot management rehearsal' >&2; exit 2 ;;
 esac
 persistence_kernel=${PHANTOWD_RC0_PERSISTENCE_SQUASHFS_KERNEL:-}
@@ -31,10 +31,10 @@ case "$mode:$persistence_kernel" in
         exit 2 ;;
 esac
 case "$mode" in
-    squashfs-persistence|native-xz-persistence)
+    squashfs-persistence|native-xz-persistence|native-xz-rollback|native-xz-interruption)
         for phase in seed verify rotated; do
             if [ -e "$log_prefix.$phase.log" ] || [ -L "$log_prefix.$phase.log" ]; then
-                echo 'Choose a new log prefix for the SquashFS persistence fixture' >&2
+                echo 'Choose a new log prefix for the SquashFS management fixture' >&2
                 exit 2
             fi
         done ;;
@@ -58,7 +58,7 @@ case "$archive_rollback:$mode" in
 esac
 initiator=${PHANTOWD_RC0_ISCSI_CLIENT:-}
 case "$mode:$initiator" in
-    native-xz-persistence:?*) exit 2 ;;
+    native-xz-persistence:?*|native-xz-rollback:?*|native-xz-interruption:?*) exit 2 ;;
     iscsi:*|iscsi-*:*|mixed:*|native-xz-mixed:*|*:?*)
         [ -f "$initiator" ] && [ ! -L "$initiator" ] || exit 1 ;;
 esac
@@ -73,7 +73,7 @@ verify_original_images() {
 verify_original_images "$images"
 archive_service=
 case "$mode" in
-    management-rollback|management-interruption|management-staged-interruption|management-partial-interruption)
+    management-rollback|management-interruption|management-staged-interruption|management-partial-interruption|native-xz-rollback|native-xz-interruption)
         archive_service=management
         archive_fallback=${PHANTOWD_RC0_MANAGEMENT_ROLLBACK_FROM:?set the directory of the retained management fallback image} ;;
     nfs-rollback|nfs-interruption)
@@ -421,11 +421,13 @@ run_boot() {
     boot_kernel="$boot_source/zImage"
     root_arguments=
     init_arguments='init=/rc0-fixture/init'
-    case "$mode" in
-        squashfs-persistence)
+    native_boot=false
+    case "$mode:$boot_phase" in
+        squashfs-persistence:*)
             boot_kernel=$persistence_kernel
             root_arguments=' rootfstype=squashfs' ;;
-        native-xz-persistence)
+        native-xz-persistence:*|native-xz-rollback:verify|native-xz-interruption:verify)
+            native_boot=true
             root_arguments=' rootfstype=squashfs'
             init_arguments='init=/bin/sh' ;;
     esac
@@ -436,7 +438,7 @@ run_boot() {
         all:seed|all:rotated|*-persistence:seed|*-persistence:rotated)
             fixture_arguments=' phantowd.init-status-fixture=1' ;;
         all:verify|*-persistence:verify) fixture_arguments=' phantowd.tls-full=1' ;;
-        management-interruption:verify)
+        management-interruption:verify|native-xz-interruption:verify)
             fixture_arguments=' phantowd.tls-interruption=1'
             cut_option=--tls-replacement ;;
         management-staged-interruption:verify)
@@ -464,7 +466,7 @@ run_boot() {
         -drive "file=$3,if=none,id=datadisk,format=raw,cache=writethrough" \
         -device scsi-hd,bus=scsi0.0,drive=datadisk,serial=PHANTOWD-RC0-FIXTURE-DATA,wwn=0x500f000000000003,device_id=PHANTOWD-RC0-DATA \
         -object rng-random,id=rng0,filename=/dev/urandom -device virtio-rng-pci,rng=rng0
-    if [ "$mode" = native-xz-persistence ]; then
+    if "$native_boot"; then
         set -- "$@" -drive "file=$fixture_disk,if=none,id=fixturedisk,format=raw,readonly=on" \
             -device scsi-hd,bus=scsi0.0,drive=fixturedisk
         # The stock shell starts the test runner from its own disposable disk.
@@ -477,23 +479,18 @@ run_boot() {
     fi
     if [ -n "$cut_option" ]; then
         python3 -B "$support/qemu-rc0-initial-interrupt.py" "$cut_option" "$log" "$@"
-        return
-    fi
-    if ! timeout --signal=TERM --kill-after=5 75 "$@" > "$log" 2>&1; then
+    elif ! timeout --signal=TERM --kill-after=5 75 "$@" > "$log" 2>&1; then
         tail -n 25 "$log" >&2
         exit 1
     fi
-    case "$mode" in
-        squashfs-persistence|native-xz-persistence)
-            if ! awk '
-                { sub(/\r$/, "") }
-                $0 == "VFS: Mounted root (squashfs filesystem) readonly on device 8:0." { roots++ }
-                END { exit !(roots == 1) }
-            ' "$log"; then
-                echo "The $boot_phase boot did not confirm a read-only SquashFS root" >&2
-                exit 1
-            fi ;;
-    esac
+    if [ -n "$root_arguments" ] && ! awk '
+        { sub(/\r$/, "") }
+        $0 == "VFS: Mounted root (squashfs filesystem) readonly on device 8:0." { roots++ }
+        END { exit !(roots == 1) }
+    ' "$log"; then
+        echo "The $boot_phase boot did not confirm a read-only SquashFS root" >&2
+        exit 1
+    fi
 }
 
 run_initial_recovery() {
@@ -541,7 +538,7 @@ run_restore() {
 }
 
 record_archive_boot() {
-    boot_hashes=$(cd "$4" && sha256sum -- zImage versatile-pb.dtb rootfs.ext2)
+    boot_hashes=$(cd "$4" && sha256sum -- zImage versatile-pb.dtb "${5:-rootfs.ext2}")
     boot_set=$(printf '%s\n' "$boot_hashes" | sha256sum)
     printf 'PHANTOWD_RC0_%s_ARCHIVE_BOOT phase=%s role=%s boot_set_sha256=%s\n' \
         "$1" "$2" "$3" "${boot_set%% *}"
@@ -618,11 +615,16 @@ run_tls_boots() {
             image=$fallback_fixture
         fi
         if [ -n "$fallback_source" ]; then
-            record_archive_boot TLS "$phase" "$role" "$phase_source"
+            original_root=rootfs.ext2
+            case "$mode:$role" in
+                native-xz-rollback:candidate|native-xz-interruption:candidate) original_root=rootfs.squashfs ;;
+            esac
+            record_archive_boot TLS "$phase" "$role" "$phase_source" "$original_root"
         fi
         run_boot "$phase" "$data" "$volume" "$phase_source"
         case "$mode:$phase" in
-            management-interruption:verify|management-staged-interruption:verify|management-partial-interruption:verify) continue ;;
+            management-interruption:verify|management-staged-interruption:verify|management-partial-interruption:verify|native-xz-interruption:verify)
+                continue ;;
         esac
         expected="PHANTOWD_RC0_SUPERVISOR_READY phase=$phase https_login=true tls=local_provisioned policy=confirmed same_file=refused wrong_bytes=refused synthetic_state=true clean_stop=true"
         identities="PHANTOWD_RC0_SERVICE_IDENTITIES_READY phase=$phase original=true runtime_lock=verified release=verified"
@@ -658,15 +660,16 @@ run_tls_boots() {
         printf '%s\n' "$expected"
     done
     set -- "$log_prefix.seed.log" "$log_prefix.verify.log" "$log_prefix.rotated.log"
-    case "$mode" in
-        all|squashfs-persistence|native-xz-persistence) set -- --full-media-boot-resumption "$@" ;;
-        management-interruption) set -- --interrupted "$@" ;;
-        management-staged-interruption) set -- --pending-publication "$@" ;;
-        management-partial-interruption) set -- --incomplete-publication "$@" ;;
+    case "$mode:$seed_fixture" in
+        all:*|squashfs-persistence:*|native-xz-persistence:*) set -- --full-media-boot-resumption "$@" ;;
+        management-interruption:*) set -- --interrupted "$@" ;;
+        management-staged-interruption:*) set -- --pending-publication "$@" ;;
+        management-partial-interruption:*) set -- --incomplete-publication "$@" ;;
+        management-rollback:rollback) set -- --seed-rollback "$@" ;;
+        native-xz-rollback:rollback) set -- --native-xz-seed-rollback "$@" ;;
+        native-xz-rollback:*) set -- --native-xz-rollback "$@" ;;
+        native-xz-interruption:*) set -- --native-xz-interruption "$@" ;;
     esac
-    if [ "$seed_fixture" = rollback ]; then
-        set -- --seed-rollback "$@"
-    fi
     if ! sh "$support/qemu-rc0-check-tls-persistence.sh" "$@"; then
         echo 'RC0 management boots did not meet the TLS and boot lifecycle evidence requirements' >&2
         exit 1
@@ -726,6 +729,12 @@ prepare_native_fixture() {
 }
 
 case "$mode" in
+    native-xz-rollback|native-xz-interruption)
+        python3 -B "$support/build-rc0-squashfs.py" --check-native "$images/rootfs.ext2" "$images/rootfs.squashfs"
+        prepare_native_fixture
+        run_management_rollback
+        sha256sum -c "$scratch/base.sha256"
+        exit ;;
     native-xz-persistence)
         prepare_native_fixture
         run_tls_boots

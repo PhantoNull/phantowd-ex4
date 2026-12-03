@@ -9,6 +9,7 @@ incomplete=0
 full_media=0
 boot_resumption=0
 seed_rollback=0
+native_xz=0
 case "${1:-}" in
     --full-media) full_media=1; shift ;;
     --full-media-boot-resumption) full_media=1; boot_resumption=1; shift ;;
@@ -16,6 +17,9 @@ case "${1:-}" in
     --pending-publication) interrupted=1; pending=1; shift ;;
     --incomplete-publication) interrupted=1; incomplete=1; shift ;;
     --seed-rollback) seed_rollback=1; shift ;;
+    --native-xz-rollback) native_xz=1; shift ;;
+    --native-xz-seed-rollback) native_xz=1; seed_rollback=1; shift ;;
+    --native-xz-interruption) native_xz=1; interrupted=1; shift ;;
 esac
 if [ "$#" -ne 3 ]; then
     echo 'Regular seed, verify and rotated guest logs are required' >&2
@@ -26,7 +30,8 @@ for log do
 done
 
 awk -v interrupted="$interrupted" -v pending="$pending" -v incomplete="$incomplete" \
-    -v full_media="$full_media" -v boot_resumption="$boot_resumption" -v seed_rollback="$seed_rollback" '
+    -v full_media="$full_media" -v boot_resumption="$boot_resumption" -v seed_rollback="$seed_rollback" \
+    -v native_xz="$native_xz" '
     function observe(event) {
         if (index(remaining[phase], event " ") != 1) failed = 1
         else remaining[phase] = substr(remaining[phase], length(event) + 2)
@@ -57,11 +62,19 @@ awk -v interrupted="$interrupted" -v pending="$pending" -v incomplete="$incomple
             remaining["verify"] = "verify partial_checkpoint interrupted "
             remaining["rotated"] = "journal retention rotated ready unmount reboot "
         }
+        if (native_xz) {
+            for (phase in remaining) remaining[phase] = "root " remaining[phase]
+        }
         cert_prefix = "PHANTOWD_RC0_TLS_CERTIFICATE phase="
         ready = " https_login=true tls=local_provisioned policy=confirmed same_file=refused wrong_bytes=refused synthetic_state=true clean_stop=true"
         rotation = "PHANTOWD_RC0_TLS_ROTATION live=refused wrong_fingerprint=refused stale=refused replacement=published"
     }
     { sub(/\r$/, ""); phase = phases[FILENAME] }
+    native_xz && /^VFS: Mounted root / {
+        filesystem = phase == "verify" ? "squashfs" : "ext2"
+        if ($0 != "VFS: Mounted root (" filesystem " filesystem) readonly on device 8:0.") failed = 1
+        observe("root")
+    }
     /^PHANTOWD_RC0_TLS_CERTIFICATE / {
         identity = phase
         if (phase == "verify" && index($0, cert_prefix generation " sha256=") == 1) identity = generation

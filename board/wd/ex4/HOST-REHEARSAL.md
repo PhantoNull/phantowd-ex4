@@ -475,6 +475,40 @@ Changing the fallback manifest pin refused before QEMU started.
 [Candidate comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46975697005) ·
 [Fallback comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46961931595)
 
+#### Rehearse a return from the native XZ image
+
+Use the native Buildroot candidate's `rootfs.squashfs`, its matching
+`rootfs.ext2`, `zImage` and `versatile-pb.dtb` in the same directory.
+Verify the two clean builds and XZ comparison before using their artifacts.
+Use the `rc0-armv5` directory from the independently verified previous
+image as the fallback. The host needs `debugfs`, `unsquashfs`, QEMU and
+the locked Go toolchain.
+
+```sh
+PHANTOWD_RC0_MANAGEMENT_ROLLBACK_FROM="$FALLBACK_IMAGES" \
+  PHANTOWD_RC0_SEED_FIXTURE=rollback \
+  sh support/qemu-rc0-management.sh "$CANDIDATE_IMAGES" "$HOST_GO" "$LOG_PREFIX" \
+  native-xz-rollback
+
+sh support/qemu-rc0-check-tls-persistence.sh --native-xz-seed-rollback \
+  "$LOG_PREFIX.seed.log" "$LOG_PREFIX.verify.log" "$LOG_PREFIX.rotated.log"
+```
+
+Use the seed option with a fallback from before the managed-seed change.
+For other compatible fallbacks, omit that option and use
+`--native-xz-rollback` for the log check. Keep the runner output and the
+three serial logs together. The runner validates the XZ filesystem against
+its companion ext2, checks the source boot files before and after the
+rehearsal, and records the boot-set digest for each phase. The middle boot
+uses the native XZ root read-only. The first and last boots use the previous
+image's read-only ext2 root with the same disposable state disk.
+
+To exercise an interruption after the candidate has authenticated the
+replacement certificate and synced state, choose a fresh log prefix and
+use `native-xz-interruption` with the seed option omitted. The matching
+`--native-xz-interruption` log check requires the recorded stop, ext4
+journal recovery and a clean fallback boot with the replacement certificate.
+
 ### Review the interruption results for one image pair
 
 Use the harness checkout recorded with the rehearsal. The required guest log

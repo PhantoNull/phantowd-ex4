@@ -125,6 +125,13 @@ one EX4 device tree and five guest logs. The state-reboot log reached the NFS
 reboot marker and the persistent-state reboot marker.
 [ARMv5 baseline](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47014389055)
 
+For PR #337 at head `1cd2c85`, run `47025291840` tested merge `2ac951d`
+and tree `9095dd2`. The offline replay verified all four artifact digests
+and reproduced the hosted receipt byte for byte. The state log records
+two clean NFSv3 boots with verified writes and teardown, and two boots with
+the committed policy retained and stale writes refused.
+[ARMv5 baseline](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47025291840)
+
 ## Recheck a retained RC0 build
 
 To recheck both lanes and all fourteen guest records together, download and
