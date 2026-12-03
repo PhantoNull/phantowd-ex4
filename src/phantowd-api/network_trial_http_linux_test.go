@@ -104,7 +104,9 @@ func TestIPv4TrialConfirmationHTTPS(t *testing.T) {
 	port := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
 	auth.allowedOrigin = "https://example.com:" + port
 	server := httptest.NewUnstartedServer(newHandlerWithNetworkTrial(nil, nil, nil, nil, auth, nil, nil, nil, nil, &networkTrialHTTP{
-		offer: func(context.Context) (networkpolicy.IPv4TrialOffer, error) { return journal.ProposalStatus(proposal) },
+		offer: func(context.Context) (networkpolicy.IPv4TrialOffer, error) {
+			return journal.ProposalStatus(proposal, binding)
+		},
 		start: func(ctx context.Context, local netip.Addr, digest [32]byte) (networkpolicy.IPv4TrialOffer, error) {
 			return journal.StartProposal(ctx, proposal, binding, local, digest)
 		},

@@ -30,7 +30,7 @@ func (owner *rc0IPv4TrialOwner) offer(ctx context.Context) (networkpolicy.IPv4Tr
 	if err := ctx.Err(); err != nil {
 		return networkpolicy.IPv4TrialOffer{}, err
 	}
-	return owner.journal.ProposalStatus(owner.proposal)
+	return owner.journal.ProposalStatus(owner.proposal, owner.port)
 }
 
 func (owner *rc0IPv4TrialOwner) start(ctx context.Context, local netip.Addr, digest [32]byte) (networkpolicy.IPv4TrialOffer, error) {
@@ -110,7 +110,7 @@ func openRC0IPv4Trial(state *os.File, plan rc0BootPlan) (*rc0IPv4TrialOwner, err
 		if err != nil {
 			return nil, errors.Join(err, journal.Close())
 		}
-		if _, err := journal.ProposalStatus(proposal); err != nil {
+		if _, err := journal.ProposalStatus(proposal, port); err != nil {
 			return nil, errors.Join(err, journal.Close())
 		}
 		owner.proposal = proposal

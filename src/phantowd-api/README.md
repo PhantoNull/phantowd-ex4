@@ -1046,6 +1046,11 @@ and refuses non-Versatile PB machines. See the
   uses the platform's Linux packet socket on the selected Ethernet link.
   The panel reports a detected conflict while the original address remains
   selected.
+  At expiry or on a later boot, recovery records the previous policy only
+  after observing the original address on its approved port and confirming
+  that the trial address is absent. The status request makes the same check
+  without writing the journal. If the previous address cannot be verified,
+  the trial remains available for review and management can still start.
   The `confirmed` phase from GET describes the durable journal decision.
   If the live address change cannot be verified after writing that decision,
   the confirmation request returns 503 `network_trial_reconciliation_required`.

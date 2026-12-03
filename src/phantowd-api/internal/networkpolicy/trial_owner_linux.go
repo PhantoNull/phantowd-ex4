@@ -28,9 +28,12 @@ type IPv4TrialPort struct {
 
 const maxIPv4TrialLease = 5 * time.Minute
 
+var errPreviousIPv4Unconfirmed = errors.New("previous IPv4 state could not be verified")
+
 // ProposalStatus observes the approved candidate without changing the journal
-// or renewing its kernel lifetime. A spent journal cannot start again.
-func (j *TrialJournal) ProposalStatus(p IPv4TrialProposal) (IPv4TrialOffer, error) {
+// or renewing its kernel lifetime. A return to the previous policy requires
+// the original address to be present and the trial alias to be absent.
+func (j *TrialJournal) ProposalStatus(p IPv4TrialProposal, port IPv4TrialPort) (IPv4TrialOffer, error) {
 	offer := p.Offer()
 	if !offer.Valid() {
 		return IPv4TrialOffer{}, ErrTrial
@@ -55,6 +58,15 @@ func (j *TrialJournal) ProposalStatus(p IPv4TrialProposal) (IPv4TrialOffer, erro
 			return IPv4TrialOffer{}, err
 		}
 	}
+	if trial.Phase() == TrialUsePrevious {
+		alias, err := trial.boundIPv4Alias(port)
+		if err != nil {
+			return IPv4TrialOffer{}, err
+		}
+		if err := observePreviousIPv4State(port, alias); err != nil {
+			return IPv4TrialOffer{}, err
+		}
+	}
 	offer.Phase = trial.Phase()
 	return offer, nil
 }
@@ -64,7 +76,7 @@ func (j *TrialJournal) StartProposal(ctx context.Context, p IPv4TrialProposal, p
 	if !offer.Valid() || port.Slot != offer.Slot || local != offer.Previous.Addr() || digest != p.digest {
 		return IPv4TrialOffer{}, ErrTrial
 	}
-	status, err := j.ProposalStatus(p)
+	status, err := j.ProposalStatus(p, port)
 	if err != nil {
 		return IPv4TrialOffer{}, err
 	}
@@ -219,9 +231,9 @@ func (j *TrialJournal) RecoverIPv4Alias(ctx context.Context, port IPv4TrialPort)
 	if err != nil {
 		return err
 	}
-	alias, err := trial.additiveIPv4Alias()
-	if err != nil || alias.Slot != port.Slot || trial.doc.PortMAC != net.HardwareAddr(port.MAC[:]).String() {
-		return ErrTrial
+	alias, err := trial.boundIPv4Alias(port)
+	if err != nil {
+		return err
 	}
 	switch trial.Phase() {
 	case TrialPending, TrialApplied:
@@ -236,9 +248,12 @@ func (j *TrialJournal) RecoverIPv4Alias(ctx context.Context, port IPv4TrialPort)
 		if next.Phase() != TrialUsePrevious {
 			return nil
 		}
+		if err := observePreviousIPv4State(port, alias); err != nil {
+			return err
+		}
 		return j.Advance(trial.Revision(), next)
 	case TrialUsePrevious:
-		return nil
+		return observePreviousIPv4State(port, alias)
 	case TrialConfirmed:
 		present, err := ipv4AliasPresence(port, alias)
 		if err != nil {
@@ -262,6 +277,21 @@ func (j *TrialJournal) RecoverIPv4Alias(ctx context.Context, port IPv4TrialPort)
 	default:
 		return ErrTrial
 	}
+}
+
+func (t Trial) boundIPv4Alias(port IPv4TrialPort) (IPv4Alias, error) {
+	alias, err := t.additiveIPv4Alias()
+	if err != nil || alias.Slot != port.Slot || t.doc.PortMAC != net.HardwareAddr(port.MAC[:]).String() {
+		return IPv4Alias{}, ErrTrial
+	}
+	return alias, nil
+}
+
+func observePreviousIPv4State(port IPv4TrialPort, alias IPv4Alias) error {
+	if err := observeIPv4Alias(port, alias, false); err != nil {
+		return errPreviousIPv4Unconfirmed
+	}
+	return nil
 }
 
 func observeIPv4Alias(port IPv4TrialPort, alias IPv4Alias, applied bool) error {

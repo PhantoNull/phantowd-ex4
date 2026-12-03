@@ -74,8 +74,12 @@ A new kernel boot before confirmation or an elapsed deadline selects the previou
 policy. Only a durable confirmation selects the candidate on future boots.
 A retained partial stage or publication intent requires review of the
 journal. The boot supervisor can reconcile the selected policy when the
-launcher supplies an independently qualified binding. Hardware identity and
-the physical two-port campaign remain release requirements.
+launcher supplies an independently qualified binding. To record or report
+the previous configuration as restored, the owner observes its address on
+the selected link and confirms that the candidate address is absent. If
+the addresses do not match, recovery preserves the journal for review.
+Status leaves the journal unchanged. Hardware identity and the physical
+two-port campaign remain release requirements.
 [M6](../../../../ROADMAP.md#m6-network-and-system-services)
 
 The first link rehearsal adds one static IPv4 alias on the existing subnet.

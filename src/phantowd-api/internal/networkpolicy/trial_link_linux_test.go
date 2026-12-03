@@ -154,7 +154,8 @@ func TestNetworkTrialOverPrivateLink(t *testing.T) {
 		if err != nil || now.BootID == oldBoot.BootID {
 			t.Fatal("fixture expected its recorded and current boot IDs to differ", err)
 		}
-		trial, err := NewTrial(previous, candidate, oldBoot, ownerLeaseWindow)
+		const recoveryWindow = 15 * time.Second
+		trial, err := NewTrial(previous, candidate, oldBoot, recoveryWindow)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -174,6 +175,49 @@ func TestNetworkTrialOverPrivateLink(t *testing.T) {
 		if err := journal.Advance(trial.Revision(), applied); err != nil {
 			t.Fatal(err)
 		}
+		alias, err := trial.AdditiveIPv4Alias()
+		if err != nil {
+			t.Fatal(err)
+		}
+		proposalJSON, err := json.Marshal(map[string]any{
+			"format": ipv4TrialProposalFormat, "window_seconds": int(recoveryWindow / time.Second),
+			"previous": previous, "candidate": candidate,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		proposal, err := DecodeIPv4TrialProposal(bytes.NewReader(proposalJSON), now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		management := startTrialManagement(t, peer)
+		setCandidate := func(action string) {
+			t.Helper()
+			if raw, err := exec.Command("ip", "addr", action, alias.Added.String(), "dev", selected.Name).CombinedOutput(); err != nil {
+				t.Fatalf("fixture candidate %s failed: %s %v", action, raw, err)
+			}
+		}
+		setCandidate("add")
+		if err := journal.RecoverIPv4Alias(t.Context(), binding); !errors.Is(err, errPreviousIPv4Unconfirmed) {
+			t.Fatal("startup reported rollback while the unconfirmed address was still present")
+		}
+		if offer, err := journal.ProposalStatus(proposal, binding); !errors.Is(err, errPreviousIPv4Unconfirmed) || offer.Valid() {
+			t.Fatal("status reported rollback while the unconfirmed address was still present", err)
+		}
+		retained, err := journal.Load()
+		if err != nil || retained.Phase() != TrialApplied || observeIPv4Alias(binding, alias, true) != nil {
+			t.Fatal("unverified rollback changed the journal or the address", err)
+		}
+		if err := management.probe(t, alias.Previous.Addr().String()); err != nil {
+			t.Fatal("the previous HTTPS endpoint became unavailable", err)
+		}
+		setCandidate("del")
+		if offer, err := journal.ProposalStatus(proposal, binding); err != nil || offer.Phase != TrialUsePrevious {
+			t.Fatal("status did not recognize the verified original address", err)
+		}
+		if retained, err := journal.Load(); err != nil || retained.Phase() != TrialApplied {
+			t.Fatal("read-only status advanced the journal", err)
+		}
 		if err := journal.RecoverIPv4Alias(t.Context(), binding); err != nil {
 			t.Fatal(err)
 		}
@@ -181,10 +225,24 @@ func TestNetworkTrialOverPrivateLink(t *testing.T) {
 		if err != nil || recovered.Phase() != TrialUsePrevious {
 			t.Fatal("startup did not restore the previous policy", err)
 		}
-		alias, err := trial.AdditiveIPv4Alias()
-		if err != nil || observeIPv4Alias(binding, alias, false) != nil {
+		if err := observeIPv4Alias(binding, alias, false); err != nil {
 			t.Fatal("startup installed an unconfirmed candidate", err)
 		}
+		setCandidate("add")
+		if err := journal.RecoverIPv4Alias(t.Context(), binding); !errors.Is(err, errPreviousIPv4Unconfirmed) {
+			t.Fatal("retained rollback was accepted despite a changed live address", err)
+		}
+		if offer, err := journal.ProposalStatus(proposal, binding); !errors.Is(err, errPreviousIPv4Unconfirmed) || offer.Valid() {
+			t.Fatal("status accepted a retained rollback despite a changed live address", err)
+		}
+		setCandidate("del")
+		if err := journal.RecoverIPv4Alias(t.Context(), binding); err != nil {
+			t.Fatal("verified recovery could not be repeated", err)
+		}
+		if err := management.probe(t, alias.Previous.Addr().String()); err != nil {
+			t.Fatal("the previous HTTPS endpoint became unavailable after recovery", err)
+		}
+		t.Log("IPV4_TRIAL_PREVIOUS_ADDRESS_VERIFIED unconfirmed=retained status=read-only restored=verified drift=refused https=available")
 	})
 }
 
