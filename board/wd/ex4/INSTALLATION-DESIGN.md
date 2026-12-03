@@ -286,6 +286,35 @@ kernel with the chosen decoder. The JSON retains `flashable=false` and
 `installable=false`.
 [Verified RC0 build pair](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47003848802)
 
+#### Check a normal read-only QEMU boot
+
+Build an ARMv5 evaluation kernel from the pinned Linux source and the
+archived `linux.config`. Apply the checkout's tracked
+`support/fixtures/patches/linux-lio-idle-disable.patch`. Enable built-in
+`CONFIG_SQUASHFS` and `CONFIG_SQUASHFS_XZ` for XZ. Resolve the configuration
+with `olddefconfig`, then build `zImage` with an ARMv5 soft-float toolchain.
+Keep the resolved configuration and its diff from the archived configuration.
+Use the archived Versatile PB DTB and a new path for the serial log.
+
+```sh
+python3 -B support/qemu-rc0-compressed-boot.py \
+  "$PACKING_REPORT" "$SQUASHFS_IMAGE" "$EVALUATION_ZIMAGE" "$RC0_DTB" \
+  "$SERIAL_LOG" > "$BOOT_REPORT"
+```
+
+The checker matches the packed image to the report and starts an ARM926
+Versatile PB guest with a read-only root disk. It requires the kernel's
+read-only SquashFS mount, the normal RC0 login and management waiting for
+admitted state. It records the image, kernel, DTB and serial log hashes.
+Networking is disabled and the guest has no state or data disk.
+
+The verified XZ and gzip packs from `395a399` both reached this login with
+Linux 6.18.55, Debian GCC 14.2.0 and QEMU 10.0.13. Both mounted SquashFS
+read-only and waited for admitted state. The original archived kernel lacked
+SquashFS and the negative control reached a root-mount failure without a boot
+report. The archived inputs retained their original hashes.
+[RC0 source comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47003848802)
+
 Physical admission still depends on the boot path, image container overhead,
 usable storage and separately qualified state and recovery. Measure working
 memory, startup and sustained I/O on the dedicated EX4 before choosing the

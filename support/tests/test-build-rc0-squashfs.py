@@ -98,5 +98,68 @@ class RootPackingTests(unittest.TestCase):
         self.assertEqual(list(self.scratch.glob("phantowd-squashfs-*")), [])
 
 
+class CompressedBootTests(unittest.TestCase):
+    def setUp(self):
+        scratch = TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.scratch = Path(scratch.name)
+        self.image = self.scratch / "rootfs.squashfs"
+        self.kernel = self.scratch / "kernel"
+        self.dtb = self.scratch / "board.dtb"
+        for path in (self.image, self.kernel, self.dtb):
+            path.write_bytes(path.name.encode("ascii"))
+        self.report = self.scratch / "packing.json"
+        self.report.write_text(json.dumps({
+            "format": "phantowd-rc0-squashfs-evaluation-v1", "codec": "xz",
+            "flashable": False, "installable": False, "squashfs_bytes": self.image.stat().st_size,
+            "squashfs_sha256": hashlib.sha256(self.image.read_bytes()).hexdigest(),
+        }))
+        self.log = self.scratch / "serial.log"
+        self.qemu = self.scratch / "qemu-fixture"
+        self.qemu.write_text(
+            f"#!{sys.executable}\n"
+            "import json, os, sys\n"
+            "args = sys.argv\n"
+            "root = json.loads(args[args.index('-blockdev') + 1])\n"
+            "assert args[args.index('-nic') + 1] == 'none'\n"
+            "assert root['read-only'] and root['file']['read-only']\n"
+            "assert 'rootfstype=squashfs ro ' in args[args.index('-append') + 1]\n"
+            "if os.environ['FIXTURE_MODE'] != 'missing-mount':\n"
+            "    print('VFS: Mounted root (squashfs filesystem) readonly')\n"
+            "print('PhantoWD management waiting for admitted boot state')\n"
+            "print('PhantoWD RC0 research image')\n"
+            "print('phantowd-rc0 login:')\n"
+        )
+        self.qemu.chmod(0o700)
+
+    def boot(self, mode):
+        return subprocess.run(
+            [sys.executable, "-B", ROOT / "support/qemu-rc0-compressed-boot.py",
+             self.report, self.image, self.kernel, self.dtb, self.log],
+            env={**os.environ, "QEMU_SYSTEM_ARM": str(self.qemu), "FIXTURE_MODE": mode},
+            capture_output=True, check=False,
+        )
+
+    def test_guest_requires_read_only_root_and_login(self):
+        result = self.boot("normal")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertTrue(report["root_read_only"] and report["login_reached"])
+        self.assertEqual(report["serial_log_sha256"], hashlib.sha256(self.log.read_bytes()).hexdigest())
+        self.log.unlink()
+        result = self.boot("missing-mount")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(b"before the read-only RC0 login", result.stderr)
+        self.assertEqual(result.stdout, b"")
+
+    def test_changed_image_refuses_before_creating_a_log(self):
+        self.image.write_bytes(b"_ootfs.squashfs")
+        result = self.boot("normal")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(b"differs from the packing report", result.stderr)
+        self.assertEqual(result.stdout, b"")
+        self.assertFalse(self.log.exists())
+
+
 if __name__ == "__main__":
     unittest.main()
