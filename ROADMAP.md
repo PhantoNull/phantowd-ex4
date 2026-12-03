@@ -2635,6 +2635,11 @@ milestone before enabling its controls; M1/M6 for deployment.
   previous identity serve again. A complete stage, unsafe metadata or occupied
   retention slot requires separate review. Physical power-interruption and
   device time recovery remain to be qualified.
+  The authenticated system snapshot reports the active HTTPS leaf's UTC
+  validity interval and its status according to the device clock. The ARMv5
+  maintenance boot compares both dates with the peer certificate. Chromium
+  checks the dashboard expiry against the fixture certificate and the
+  disappearance of the value after a failed refresh.
 - **M5.3 — Typed operation API.** Map privileges and state transitions to endpoints.
   Preserve strict decoding, origin/Host validation, CSRF, bounded requests,
   generic errors and per-operation concurrency limits. Long jobs return durable

@@ -638,7 +638,8 @@ func main() {
 		log.Fatal("development service configuration storage is unavailable")
 	}
 	defer closeServiceState()
-	server := newConfiguredServer(newHandlerWithNetworkTrial(collectLiveSystem, func() (storageSnapshot, error) {
+	collectDiagnostics := transport.withTLSCertificateObservation(collectLiveSystem)
+	server := newConfiguredServer(newHandlerWithNetworkTrial(collectDiagnostics, func() (storageSnapshot, error) {
 		return collectStorageFromBroker()
 	}, func() mdArraySnapshot {
 		return collectMDArrayInventory(os.DirFS("/proc"), os.DirFS("/sys"), time.Now())

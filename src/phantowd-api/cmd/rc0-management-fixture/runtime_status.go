@@ -107,7 +107,12 @@ type fixtureSystemObservation struct {
 	ClockSynchronization string `json:"clock_synchronization"`
 	SoCTemperatureStatus string `json:"soc_temperature_status"`
 	SoCTemperatureMilliC *int32 `json:"soc_temperature_millicelsius"`
-	Memory               struct {
+	TLSCertificate       *struct {
+		Status    string    `json:"status"`
+		NotBefore time.Time `json:"not_before"`
+		NotAfter  time.Time `json:"not_after"`
+	} `json:"tls_certificate"`
+	Memory struct {
 		TotalBytes     uint64  `json:"total_bytes"`
 		AvailableBytes *uint64 `json:"available_bytes"`
 	} `json:"memory"`
@@ -129,6 +134,13 @@ func readFixtureSystemObservation(ctx context.Context, client *http.Client) (fix
 		result.SchemaVersion != 1 || result.EffectiveUID <= 0 || result.Memory.TotalBytes == 0 ||
 		result.Memory.AvailableBytes == nil || *result.Memory.AvailableBytes > result.Memory.TotalBytes {
 		return result, fmt.Errorf("system observation unavailable or unexpected: HTTP %d", reply.StatusCode)
+	}
+	if observation := result.TLSCertificate; observation != nil {
+		if reply.TLS == nil || len(reply.TLS.PeerCertificates) == 0 ||
+			!observation.NotBefore.Equal(reply.TLS.PeerCertificates[0].NotBefore) ||
+			!observation.NotAfter.Equal(reply.TLS.PeerCertificates[0].NotAfter) {
+			return result, errors.New("certificate validity observation differs from the HTTPS peer")
+		}
 	}
 	return result, nil
 }

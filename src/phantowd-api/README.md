@@ -1552,7 +1552,7 @@ and refuses non-Versatile PB machines. See the
 | `PUT /api/v1/file-services/configuration` | Development-only, Origin/CSRF-protected full revision commit; never activation |
 | `GET /api/v1/file-services/backup` | Authenticated download of initialized desired SMB/NFS policy; private configuration, not credentials or data |
 | `POST /api/v1/file-services/restore-preview` | Origin/CSRF-protected strict backup validation against an explicit expected revision; returns an unsaved replacement candidate |
-| `GET /api/v1/system` | Authenticated versioned JSON with observation time, kernel, architecture/GOARM, uptime, total/available memory, effective UID, kernel clock synchronization, optional EX4 SoC temperature and development safety flags |
+| `GET /api/v1/system` | Authenticated versioned JSON with observation time, kernel, architecture/GOARM, uptime, total/available memory, effective UID, kernel clock synchronization, optional HTTPS certificate validity and EX4 SoC temperature, and development safety flags |
 | `GET /api/v1/network/observation` | Authenticated manual observation of aggregate local kernel network counts |
 | `GET /api/v1/storage` | Authenticated, sorted, bounded kernel block-node observations, schema v2: name, major/minor, 512-byte-sector capacity, read-only/removable flags, partition number, transient parent name/major/minor for partitions, and `serial_status` / `wwn_status` for non-partition block nodes |
 | Incomplete or inconsistent storage inventory | `503 storage_unavailable`; no partial observations, raw identifiers or sysfs paths |
@@ -1570,6 +1570,12 @@ is returned. The live system snapshot also queries Linux with
 `kernel-unsynchronized`, `leap-adjustment` or `unavailable`. Query failure
 keeps the rest of the system snapshot usable. Clock-source trust and RTC
 accuracy require separate evidence. [Linux clock query](https://man7.org/linux/man-pages/man2/adjtimex.2.html)
+
+On the HTTPS listener, `tls_certificate` reports the UTC start and end dates
+of the loaded server leaf. Its `status` is `not-yet-valid`, `valid` or `expired`
+relative to the sample's device clock. The dashboard shows the expiry alongside
+the clock synchronization observation. Certificate contents, names and
+fingerprints are omitted. The field is absent on the development HTTP listener.
 
 `soc_temperature_millicelsius` is a kernel reading. The API includes it when
 the kernel device tree identifies the EX4 with a Kirkwood 88F6282 and a bounded

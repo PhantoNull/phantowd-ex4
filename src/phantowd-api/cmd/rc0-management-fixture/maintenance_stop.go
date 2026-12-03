@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"strings"
@@ -61,7 +62,19 @@ func proveMaintenanceStop(ctx context.Context, credentials []byte) error {
 	if err != nil || !os.SameFile(before, after) {
 		return errors.New("refused maintenance stop changed the original boot grant")
 	}
-	if _, err := observeServiceStatus(ctx, credentials, "nfs", "admitted"); err != nil {
+	if _, err := observeHTTPSWithProbe(ctx, credentials, func(client *http.Client) error {
+		observed, err := readFixtureSystemObservation(ctx, client)
+		if err != nil {
+			return err
+		}
+		if observed.TLSCertificate == nil || observed.TLSCertificate.Status != "valid" {
+			return errors.New("HTTPS management certificate validity is missing or unexpected")
+		}
+		fmt.Println("PHANTOWD_RC0_TLS_VALIDITY https=authenticated certificate=matched dates=verified status=valid")
+		status, cancel := context.WithTimeout(ctx, fixtureRuntimeStatusTimeout)
+		defer cancel()
+		return awaitFixtureRuntimeStatus(status, client, map[string]string{"smb": "inactive", "nfs": "admitted", "iscsi": "inactive"}, nil)
+	}); err != nil {
 		return err
 	}
 	if err := checkBootStorage(true); err != nil {

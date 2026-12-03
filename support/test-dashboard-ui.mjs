@@ -257,7 +257,7 @@ async function createHarness(respond, timing = {}) {
     "auth-password", "auth-submit", "auth-retry", "auth-error", "dashboard-content",
     "logout", "logout-all", "refresh", "refresh-label", "snapshot-status", "error-banner",
     ...["panel", "form", "current", "new", "confirm", "submit", "status"].map((id) => `password-${id}`),
-    "service-status-dot", "build-label", "kernel-value", "runtime-value", "clock-sync-value",
+    "service-status-dot", "build-label", "kernel-value", "runtime-value", "clock-sync-value", "tls-certificate-value",
     "soc-temperature-value", "target-value",
     "memory-value", "memory-detail", "memory-meter", "firmware-value", "firmware-detail",
     "profile-notice-title", "profile-notice-copy", "profile-notice-mark",
@@ -2462,6 +2462,38 @@ async function testSystemClockObservation() {
   assert.equal(clock.textContent, "Clock synchronization unavailable");
 }
 await testSystemClockObservation();
+
+async function testTLSCertificateObservation() {
+  const validity = { status: "valid", not_before: "2026-12-01T10:00:00Z", not_after: "2027-01-02T03:04:05Z" };
+  let system = { ...systemFixture(), tls_certificate: validity };
+  const h = await createHarness(async (path) => path === "/api/v1/auth/status" ? jsonResponse({ authenticated: true }) :
+    path === "/api/v1/system" ? system ? jsonResponse(system) : jsonResponse({ error: "unavailable" }, 503) : snapshotResponse(path));
+  await settleUI();
+  const row = h.elements["tls-certificate-value"];
+  assert.equal(row.hidden, false);
+  assert.equal(row.textContent, "HTTPS certificate expires 2027-01-02 03:04:05 UTC");
+  for (const [value, expected] of [
+    [{ ...validity, status: "expired" }, "HTTPS certificate expired 2027-01-02 03:04:05 UTC per device clock"],
+    [{ ...validity, status: "not-yet-valid" }, "HTTPS certificate starts 2026-12-01 10:00:00 UTC per device clock"],
+    [{ ...validity, not_after: "2027-02-29T03:04:05Z" }, "HTTPS certificate validity unavailable"],
+    [{ ...validity, not_after: validity.not_before, not_before: validity.not_after }, "HTTPS certificate validity unavailable"],
+    [{ ...validity, status: "unknown" }, "HTTPS certificate validity unavailable"],
+  ]) {
+    system = { ...systemFixture(), tls_certificate: value };
+    await h.context.refreshSnapshot();
+    assert.equal(row.textContent, expected);
+    assert.equal(h.elements["kernel-value"].textContent, "Linux 6.18.54");
+  }
+  for (const value of [systemFixture(), null]) {
+    system = { ...systemFixture(), tls_certificate: validity };
+    await h.context.refreshSnapshot();
+    system = value;
+    await h.context.refreshSnapshot();
+    assert.equal(row.hidden, true);
+    assert.equal(row.textContent, "");
+  }
+}
+await testTLSCertificateObservation();
 
 async function testSoCTemperatureObservation() {
   let system = { ...systemFixture(), soc_temperature_millicelsius: 47500 };
