@@ -190,6 +190,7 @@ source tree, workflow attempt and artifact digests before reusing a result.
 | Checkpoint | Scope of the verified evidence |
 | --- | --- |
 | Independent RC0 replay on `develop` at `a9b4071` | Both clean ARMv5 builds matched byte for byte. The offline replay checked all 27 hosted archive digests, reproduced the image and native XZ comparisons, and verified 18 ext2 guest reports. It also checked both packaged API SBOMs and collected license inventories. Stage B3 passed its separate compile and packaging audit at the same commit, including the embedded initramfs and kernel configuration. [RC0 run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47148479375) · [Stage B3 run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47148479198) |
+| Independent RC0 replay for PR #344 at `01091c4` | Both clean builds used tree `688c898830622f10f3270a3fac2803146b82a124`. A local replay checked all 29 hosted archive SHA-256 digests, matched both clean builds and the native XZ comparison, and verified both SBOMs, both license inventories and 20 ext2 guest reports. The reports include complete offline state recovery. The reproduced comparison receipt has SHA-256 `1270fd763107d904310b98fdc4107512ac096187f6328bc1fde019eb47da29e9`. [RC0 run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47152435072) |
 | Independent RC0 replay at `ce786e6` | Both clean builds matched byte for byte. The replay checked 18 ext2 guest reports, the native XZ filesystem, the two packaged API SBOMs and both collected license inventories. Both guests retained authenticated HTTPS and the previous IPv4 policy when startup found interrupted publication. [RC0 run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47120013359) · [Local replay procedure](../../../support/REPRODUCIBILITY.md#recheck-a-retained-rc0-build) |
 | Native SquashFS/XZ build at `bd793fe` | Both clean ARMv5 lanes produced the same 19,070,976-byte native root. The local replay compared its contents with the companion ext2 image and checked all fourteen ext2 guest reports and the retained XZ boot, management and mixed-service logs. Both packaged APIs matched their Go SBOM records. [RC0 run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47037145621) · [Local replay procedure](../../../support/REPRODUCIBILITY.md#recheck-a-retained-rc0-build) |
 | Source-inclusive SquashFS/XZ replay at `7dc6c1a` | Both independent ARMv5 builds produced the same 19,075,072-byte native root. The local replay verified both SBOMs, all fourteen ext2 guest reports, the XZ filesystem, the source bundle and its hosted receipts. The QEMU network trial retained the previous IPv4 policy after interruption in both lanes. [RC0 run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47042750656) · [Local replay procedure](../../../support/REPRODUCIBILITY.md#recheck-a-retained-rc0-build) |
@@ -230,9 +231,59 @@ The compared ext2 root filesystem is 117,440,512 bytes. A read-only filesystem
 check passed and the superblock reports 9,508,864 free bytes after subtracting
 reserved blocks. These values describe the research image.
 Define EX4 throughput, latency, memory and temperature budgets from the
-dedicated-unit campaign. Qualify independent physical recovery before testing
+dedicated-unit campaign [described below](#measure-performance-on-the-dedicated-ex4).
+Qualify independent physical recovery before testing
 persistent installation. Record the approved image, board revision and recovery
 procedure together before advertising support.
+
+## Measure performance on the dedicated EX4
+
+Run this campaign after the [G8 hardware gate](../../../ROADMAP.md#g8-qualifying-m10-while-preserving-the-only-ex4),
+independent physical recovery, and baseline storage and cooling checks for the
+intended board and firmware. Use disposable disks and an isolated client
+network. Complete the matrix for every release configuration claimed, including
+the advertised disk population, filesystem, RAID mode, and port topology.
+Baseline characterization supplies the measurements for the budgets. Freeze
+those budgets with the test definitions before running release acceptance.
+
+Record the signed manifest and image digests, board, fan and controller
+revisions, storage layout, client versions and configuration, link speed and
+topology, and ambient temperature before the run. Keep transport versions,
+concurrency, transfer sizes, cache conditions and initial free space fixed
+between repetitions. Use a seed to generate disposable data and record its
+SHA-256 inventory before testing. Give SMB and NFS separate test directories
+and iSCSI its own dedicated LUN. Size the sustained dataset beyond reported
+NAS RAM while leaving room for the declared workload and storage reserve.
+Use a separate disposable test volume for the full-volume case.
+
+| Trial | Procedure and evidence |
+| --- | --- |
+| Cold boot, warm restart and idle | Record three cold boots and three clean restarts for the same configuration. Time power or restart, link, authenticated HTTPS, eligible storage, and the first verified operation for each claimed service. After each eligible boot, record ten minutes of idle CPU, memory, process and cooling samples. |
+| Individual services | Run sequential reads and writes and small-file or small-block operations for each service. Record each workload's mix, operation size, outstanding requests, client count, successfully committed bytes and errors. Repeat on each claimed port. |
+| Mixed sustained load | Use one independent client for each SMB, NFS and iSCSI workload, plus an authenticated management client. Start with one active stream per data client, then repeat at the concurrency the release claims. Run at least two hours after warm-up for each claimed topology. If using both ports, record the client-to-port placement and counters for both ports. Record the start and end of normal health sampling and compare its timing with I/O and HTTPS observations. |
+| Storage pressure and recovery | Fill the disposable share filesystem under measured load. Check the expected out-of-space response and data already committed on SMB, NFS and the LUN. Reclaim space, verify fresh writes, then flush and reread the expected contents. Record every unexpected client error or reconnect. |
+| Resource headroom and final restart | Raise client concurrency within the reviewed test envelope while tracking memory, CPU and open files. Record any limit, OOM, I/O failure or missed sampling interval. Stop the workload through the normal drain path, restart, and verify authenticated management, all committed file and LUN hashes, identity and permissions. |
+
+Use monotonic elapsed time for durations and align each client and instrument
+timeline to the beginning and end of the run. Sample host resource and link
+counters every five seconds. Sample authenticated system management every five
+seconds on a separate client and retain response status with monotonic latency.
+Sample temperatures and fan RPM at the intervals approved in the
+[cooling profile](THERMAL-QUALIFICATION.md#exercise-and-review). Record gaps,
+actual sampling intervals and alignment uncertainty. Record per-stream
+successful bytes, elapsed time, and operation latencies. Report p50, p95 and
+p99 with their sample counts and timeouts separately. Keep the per-run raw
+observations behind each summary.
+
+For acceptance, record numeric limits and the supporting baseline measurements
+for boot readiness, committed transfer rate, management latency, memory, open
+files and CPU. Include sampling work and observed peaks when reserving headroom.
+Record the image, maximum state allocation, and log retention against the
+reviewed storage budget. Use the approved cooling limits and stop conditions
+throughout. Data or identity mismatch, unexpected service loss, an OOM, or
+failure to drain and restart fails the affected trial. Record an interrupted
+run or a missing measurement as incomplete. Keep repeated results individually
+and require every claimed configuration to meet all its approved limits.
 
 ## Record a qualification result
 

@@ -4680,8 +4680,10 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   [Recheck a mixed-load record](support/REPRODUCIBILITY.md#keep-the-mixed-load-measurements)
   [Linux CPU counter reference](https://docs.kernel.org/filesystems/proc.html)
   These are bounded samples from two 256 MiB Versatile PB guests with synthetic data.
-  The dedicated EX4 campaign must measure sustained throughput, tail latency,
-  memory peaks, CPU and thermal behavior before setting release budgets.
+  The [dedicated EX4 performance campaign](board/wd/ex4/HARDWARE-QUALIFICATION.md#measure-performance-on-the-dedicated-ex4)
+  specifies repeated startup and sustained workloads, resource sampling,
+  recovery and integrity checks. Its physical baseline results establish the
+  budgets for the subsequent release acceptance run.
 - **M11.3 — Security review.** Inventory exposed listeners, privileged boundaries,
   enrollment/recovery, updates, sessions, secrets, application execution and data
   access. Review dependency advisories and document mitigation/response ownership.
