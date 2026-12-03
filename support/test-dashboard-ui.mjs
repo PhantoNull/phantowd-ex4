@@ -125,6 +125,10 @@ class FixtureElement {
     this.attributes.set(name, String(value));
   }
 
+  getAttribute(name) {
+    return this.attributes.get(name) ?? null;
+  }
+
   removeAttribute(name) {
     this.attributes.delete(name);
   }
@@ -253,11 +257,15 @@ async function createHarness(respond, timing = {}) {
     "auth-password", "auth-submit", "auth-retry", "auth-error", "dashboard-content",
     "logout", "logout-all", "refresh", "refresh-label", "snapshot-status", "error-banner",
     ...["panel", "form", "current", "new", "confirm", "submit", "status"].map((id) => `password-${id}`),
-    "service-status-dot", "build-label", "kernel-value", "runtime-value", "target-value",
+    "service-status-dot", "build-label", "kernel-value", "runtime-value", "clock-sync-value",
+    "soc-temperature-value", "target-value",
     "memory-value", "memory-detail", "memory-meter", "firmware-value", "firmware-detail",
     "profile-notice-title", "profile-notice-copy", "profile-notice-mark",
     "observed-at", "device-count", "device-list", "array-count", "array-list", "mount-count", "mount-list",
     "gpt-observe", "gpt-observation-status",
+    "runtime-status-load", "runtime-status-message", "runtime-status-services",
+    "network-observe", "network-observation-message", "network-observation-counts",
+    ...["load", "start", "confirm", "message", "addresses"].map((name) => `network-trial-${name}`),
     "support-panel", "support-help", "support-download", "support-status",
     ...["load", "status", "result", "summary", "shares"].map((id) => `saved-${id}`),
     ...["load", "prepare", "save", "status", "current", "summary", "document", "review", "change", "samba", "nfs", "editor", "target", "member", "action", "edit-preview", "diff", "diff-summary", "overlaps", "overlap-summary", "backup-controls", "backup-download", "restore-file", "restore-preview"].map((id) => `service-${id}`),
@@ -324,12 +332,243 @@ async function createHarness(respond, timing = {}) {
   return { context, elements, requests, document };
 }
 
+async function testServiceRuntimeStatusClearsStaleValues() {
+  const path = "/api/v1/nas-services/runtime-status";
+  const valid = { schema_version: 1, scope: "supervisor-lifecycle",
+    services: { smb: "review_required", nfs: "admitted", iscsi: "inactive" } };
+  let response = () => jsonResponse(valid);
+  const h = await createHarness(async (request) => {
+    if (request === path) return response();
+    if (request === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
+    if (request === "/api/v1/system") return jsonResponse(systemFixture());
+    if (request === "/api/v1/storage") return jsonResponse(storageFixture());
+    if (request === "/api/v1/arrays") return jsonResponse(arraysFixture());
+    if (request === "/api/v1/mounts") return jsonResponse(mountsFixture());
+    throw new Error(`Unexpected request ${request}`);
+  });
+  await h.elements["runtime-status-load"].listeners.get("click")();
+  const rows = h.elements["runtime-status-services"];
+  const message = h.elements["runtime-status-message"];
+  assert.equal(rows.hidden, false);
+  assert.deepEqual(rows.children.map((row) => row.textContent), [
+    "SMB: Review required", "NFSv3: Admitted for this boot", "iSCSI: Inactive",
+  ]);
+  assert.match(message.textContent, /^Review required for SMB\. Supervisor status checked at .+\.$/);
+  response = () => jsonResponse({ ...valid, review_reasons: { smb: "storage_unverified" } });
+  await h.context.loadServiceRuntimeStatus();
+  assert.equal(rows.children[0].textContent, "SMB: Review required (approved storage could not be verified)");
+  response = () => jsonResponse({ ...valid, review_reasons: { smb: "cooling_unverified" } });
+  await h.context.loadServiceRuntimeStatus();
+  assert.equal(rows.children[0].textContent, "SMB: Review required (board cooling could not be verified)");
+  response = () => jsonResponse({ ...valid, update_trial: "publication_interrupted" });
+  await h.context.loadServiceRuntimeStatus();
+  assert.equal(rows.children[3].textContent, "Firmware update: Review required (interrupted record publication)");
+  response = () => jsonResponse({ ...valid, update_trial: "candidate_boot_unrecorded" });
+  await h.context.loadServiceRuntimeStatus();
+  assert.equal(rows.children[3].textContent, "Firmware update: Review required (candidate boot was not recorded)");
+  for (const [status, reason] of [
+    ["candidate_confirmation_expired", "candidate confirmation deadline passed"],
+    ["fallback_confirmation_historical", "fallback was confirmed on a previous boot"],
+  ]) {
+    response = () => jsonResponse({ ...valid, update_trial: status });
+    await h.context.loadServiceRuntimeStatus();
+    assert.equal(rows.children[3].textContent, `Firmware update: Review required (${reason})`);
+    assert.match(message.textContent, /^Review required for SMB, firmware update\./);
+  }
+  response = () => jsonResponse({ ...valid, update_trial: "candidate_boot_unrecorded", state_media: "no_available_blocks" });
+  await h.context.loadServiceRuntimeStatus();
+  assert.equal(rows.children[4].textContent, "Management state: No space outside the filesystem reserve");
+  assert.match(message.textContent, /^Review required for SMB, firmware update, management state\. Supervisor status checked at .+\.$/);
+  response = () => jsonResponse({ ...valid, services: { ...valid.services, smb: "admitted" }, state_media: "space_available" });
+  await h.context.loadServiceRuntimeStatus();
+  assert.match(message.textContent, /^Supervisor status checked at .+\.$/);
+  const idle = { ...valid, services: { smb: "inactive", nfs: "inactive", iscsi: "inactive" } };
+  response = () => jsonResponse({ ...idle, cooling_gate: "verification_required" });
+  await h.context.loadServiceRuntimeStatus();
+  assert.equal(rows.children[3]?.textContent, "Cooling: Verification required");
+  assert.match(message.textContent, /^Review required for cooling\./);
+  response = () => jsonResponse({ ...idle, cooling_gate: "qemu_research" });
+  await h.context.loadServiceRuntimeStatus();
+  assert.equal(rows.children[3]?.textContent, "Cooling: QEMU research");
+  response = () => jsonResponse({ ...idle, cooling_gate: { status: "verification_required", path: "private" } });
+  await h.context.loadServiceRuntimeStatus();
+  assert.equal(rows.hidden, true);
+  response = () => jsonResponse({ ...valid, state_media: { status: "read_only", path: "private" } });
+  await h.context.loadServiceRuntimeStatus();
+  assert.equal(rows.hidden, true);
+  assert.equal(rows.children.length, 0);
+  response = () => jsonResponse({ ...valid, update_trial: { status: "publication_interrupted", boot_id: "private" } });
+  await h.context.loadServiceRuntimeStatus();
+  assert.equal(rows.hidden, true);
+  assert.equal(rows.children.length, 0);
+  for (const review_reasons of [{ nfs: "storage_unverified" }, { nfs: "cooling_unverified" }, { smb: "raw private detail" }, null]) {
+    response = () => jsonResponse({ ...valid, review_reasons });
+    await h.context.loadServiceRuntimeStatus();
+    assert.equal(rows.hidden, true);
+    assert.equal(rows.children.length, 0);
+    assert.match(h.elements["runtime-status-message"].textContent, /unavailable/);
+  }
+  response = () => jsonResponse({ ...valid, services: { ...valid.services, smb: "raw private detail" } });
+  await h.context.loadServiceRuntimeStatus();
+  assert.equal(rows.hidden, true);
+  assert.equal(rows.children.length, 0);
+  assert.match(h.elements["runtime-status-message"].textContent, /unavailable/);
+  let release;
+  response = () => new Promise((resolve) => { release = resolve; });
+  const late = h.context.loadServiceRuntimeStatus();
+  await new Promise((resolve) => setImmediate(resolve));
+  h.context.clearServicePolicy();
+  release(jsonResponse(valid));
+  await late;
+  assert.equal(h.requests.filter(({ path: url }) => url === path).at(-1).options.signal.aborted, true);
+  assert.equal(rows.hidden, true);
+  assert.equal(rows.children.length, 0);
+}
+
+await testServiceRuntimeStatusClearsStaleValues();
+
+async function testManualNetworkObservation() {
+  const path = "/api/v1/network/observation";
+  const valid = { schema_version: 1, scope: "local-kernel-network", counts: {
+    interfaces: 2, addresses: 3, routes: 4, unresolved_routes: 1,
+    rules: 2, unresolved_rules: 0, next_hop_objects: 0, unresolved_next_hop_objects: 0,
+  } };
+  let response = () => jsonResponse(valid);
+  const h = await createHarness(async (request) => {
+    if (request === path) return response();
+    if (request === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
+    return snapshotResponse(request);
+  });
+  const networkRequests = () => h.requests.filter(({ path: url }) => path === url);
+  assert.equal(networkRequests().length, 0, "network observation requires an explicit action");
+  await h.elements["network-observe"].listeners.get("click")();
+  const rows = h.elements["network-observation-counts"];
+  assert.equal(networkRequests().length, 1);
+  assert.equal(rows.hidden, false);
+  assert.deepEqual(rows.children.map((row) => row.textContent), [
+    "Interfaces: 2", "Addresses: 3", "Routes: 4", "Unresolved routes: 1",
+    "Routing rules: 2", "Unresolved rules: 0", "Next hop objects: 0", "Unresolved next hops: 0",
+  ]);
+  response = () => jsonResponse({ ...valid, counts: { ...valid.counts, unresolved_routes: 5 } });
+  await h.context.observeNetwork();
+  assert.equal(rows.hidden, true);
+  assert.equal(rows.children.length, 0);
+  assert.match(h.elements["network-observation-message"].textContent, /unavailable/);
+  let release;
+  response = () => new Promise((resolve) => { release = resolve; });
+  const pending = h.context.observeNetwork();
+  await new Promise((resolve) => setImmediate(resolve));
+  h.context.clearSnapshot("Session ended");
+  release(jsonResponse(valid));
+  await pending;
+  assert.equal(networkRequests().at(-1).options.signal.aborted, true);
+  assert.equal(rows.hidden, true);
+  assert.equal(rows.children.length, 0);
+}
+
+await testManualNetworkObservation();
+
+async function testReviewedNetworkTrial() {
+  const path = "/api/v1/network/trial";
+  const csrf = "t".repeat(43);
+  const offer = { slot: "lan-1", previous: "192.0.2.10/24", candidate: "192.0.2.11/24",
+    candidate_sha256: "a".repeat(64), window_seconds: 60, phase: "available" };
+  let conflicts = false;
+  let recorded = false;
+  let startupNeedsReview = true;
+  let promotionNeedsReview = false;
+  const h = await createHarness(async (url, options) => {
+    if (url === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
+    if (url === "/api/v1/auth/session") return jsonResponse({ csrf_token: csrf });
+    if (url === path && options.method === "POST") return conflicts ?
+      jsonResponse({ error: "network_trial_address_in_use" }, 409) : jsonResponse({ ...offer, phase: "candidate-observed" });
+    if (url === path) return startupNeedsReview || (recorded && promotionNeedsReview) ?
+      jsonResponse({ error: "network_trial_reconciliation_required" }, 503) :
+      jsonResponse({ ...offer, phase: recorded ? "confirmed" : "available" });
+    if (url === `${path}/confirmation`) {
+      recorded = true;
+      return promotionNeedsReview ? jsonResponse({ error: "network_trial_reconciliation_required" }, 503) :
+        jsonResponse({ confirmed: true });
+    }
+    return snapshotResponse(url);
+  });
+  const count = () => h.requests.filter(({ path: url }) => url.startsWith(path)).length;
+  const message = h.elements["network-trial-message"];
+  const addresses = h.elements["network-trial-addresses"];
+  assert.equal(count(), 0);
+  await h.elements["network-trial-start"].listeners.get("click")();
+  assert.equal(count(), 0, "a trial requires an explicit proposal review");
+  await h.elements["network-trial-load"].listeners.get("click")();
+  assert.match(message.textContent, /network trial needs review.*Reconnect using the original address/i);
+  assert.equal(addresses.hidden, true);
+  assert.equal(h.elements["network-trial-start"].hidden, true);
+  assert.equal(h.elements["network-trial-confirm"].hidden, true);
+  await h.elements["network-trial-start"].listeners.get("click")();
+  await h.elements["network-trial-confirm"].listeners.get("click")();
+  assert.equal(count(), 1, "startup review did not make a proposal actionable");
+
+  startupNeedsReview = false;
+  await h.elements["network-trial-load"].listeners.get("click")();
+  assert.match(h.elements["network-trial-addresses"].textContent, /192\.0\.2\.11\/24/);
+  assert.equal(h.elements["network-trial-start"].hidden, false);
+  await h.elements["network-trial-start"].listeners.get("click")();
+  assert.equal(count(), 3);
+  assert.equal(h.elements["network-trial-confirm"].hidden, false);
+  const stage = h.requests.find(({ path: url, options }) => url === path && options.method === "POST");
+  assert.equal(stage.options.headers["X-PhantoWD-CSRF"], csrf);
+  assert.deepEqual(JSON.parse(stage.options.body), { candidate_sha256: offer.candidate_sha256 });
+  await h.elements["network-trial-confirm"].listeners.get("click")();
+  assert.match(h.elements["network-trial-message"].textContent, /Confirmation is recorded/);
+  h.context.clearSnapshot("Session ended");
+  assert.equal(h.elements["network-trial-addresses"].hidden, true);
+  assert.equal(h.elements["network-trial-start"].hidden, true);
+  assert.equal(h.elements["network-trial-confirm"].hidden, true);
+  recorded = false;
+  conflicts = true;
+  await h.elements["network-trial-load"].listeners.get("click")();
+  await h.elements["network-trial-start"].listeners.get("click")();
+  assert.match(h.elements["network-trial-message"].textContent, /already in use/);
+  assert.equal(h.elements["network-trial-start"].hidden, true);
+
+  conflicts = false;
+  promotionNeedsReview = true;
+  await h.elements["network-trial-load"].listeners.get("click")();
+  await h.elements["network-trial-start"].listeners.get("click")();
+  await h.elements["network-trial-confirm"].listeners.get("click")();
+  assert.match(message.textContent, /Confirmation is recorded.*Reconnect using the original address/);
+  assert.equal(addresses.hidden, false);
+  assert.match(addresses.textContent, /192\.0\.2\.10\/24.*192\.0\.2\.11\/24/);
+  assert.equal(h.elements["network-trial-start"].hidden, true);
+  assert.equal(h.elements["network-trial-confirm"].hidden, true);
+  const afterConfirmation = count();
+  await h.elements["network-trial-confirm"].listeners.get("click")();
+  assert.equal(count(), afterConfirmation, "an already recorded decision cannot be resubmitted");
+  await h.elements["network-trial-load"].listeners.get("click")();
+  assert.match(message.textContent, /network trial needs review.*Reconnect using the original address/i);
+  assert.equal(addresses.hidden, true);
+  assert.equal(h.elements["network-trial-start"].hidden, true);
+  assert.equal(h.elements["network-trial-confirm"].hidden, true);
+  promotionNeedsReview = false;
+  await h.elements["network-trial-load"].listeners.get("click")();
+  assert.match(message.textContent, /Confirmation is recorded.*check that the candidate address is reachable/i);
+}
+
+await testReviewedNetworkTrial();
+
 async function testAuthFocusMovesOnlyWhenItsControlIsHidden() {
   for (const setup of [false, true]) {
     let authenticated = false;
+    let releaseAuth, releaseRetry;
+    const pendingAuth = new Promise((resolve) => { releaseAuth = resolve; });
+    const pendingRetry = new Promise((resolve) => { releaseRetry = resolve; });
+    let holdRetry = false;
     const h = await createHarness(async (path) => {
-      if (path === "/api/v1/auth/status") return jsonResponse({ authenticated, setup_required: setup });
+      if (path === "/api/v1/auth/status") {
+        if (holdRetry) await pendingRetry;
+        return jsonResponse({ authenticated, setup_required: setup });
+      }
       if (path === (setup ? "/api/v1/auth/setup" : "/api/v1/auth/login")) {
+        await pendingAuth;
         authenticated = true;
         return jsonResponse({ authenticated: true });
       }
@@ -339,7 +578,15 @@ async function testAuthFocusMovesOnlyWhenItsControlIsHidden() {
     h.elements["auth-username"].value = "fixture-admin";
     h.elements["auth-password"].value = "public fixture passphrase";
     h.elements["auth-submit"].focus();
-    await h.elements["auth-form"].listeners.get("submit")({ preventDefault() {} });
+    const submit = h.elements["auth-form"].listeners.get("submit");
+    const pending = submit({ preventDefault() {} });
+    assert.equal(h.elements["auth-submit"].attributes.get("aria-disabled"), "true");
+    assert.equal(h.elements["auth-submit"].disabled, false);
+    const duplicate = submit({ preventDefault() {} });
+    assert.equal(h.requests.filter(({ options }) => options?.method === "POST").length, 1);
+    releaseAuth();
+    await Promise.all([pending, duplicate]);
+    assert.equal(h.elements["auth-submit"].attributes.has("aria-disabled"), false);
     assert.ok(h.document.activeElement === h.elements["page-title"], "hidden login/setup control loses focus without a visible destination");
     assert.equal(h.document.focusCalls.at(-1).options.preventScroll, true);
 
@@ -360,7 +607,17 @@ async function testAuthFocusMovesOnlyWhenItsControlIsHidden() {
     h.elements["auth-retry"].focus();
     h.context.showAuthUnavailable();
     assert.ok(h.document.activeElement === h.elements["auth-retry"], "visible retry control must retain focus");
-    await h.context.updateAuthView({ refresh: false });
+    holdRetry = true;
+    const authRequestsBeforeRetry = h.requests.filter(({ path }) => path === "/api/v1/auth/status").length;
+    const retry = h.elements["auth-retry"].listeners.get("click");
+    const retrying = retry();
+    assert.equal(h.elements["auth-retry"].attributes.get("aria-disabled"), "true");
+    assert.equal(h.elements["auth-retry"].disabled, false);
+    const duplicateRetry = retry();
+    assert.equal(h.requests.filter(({ path }) => path === "/api/v1/auth/status").length, authRequestsBeforeRetry + 1);
+    releaseRetry();
+    await Promise.all([retrying, duplicateRetry]);
+    assert.equal(h.elements["auth-retry"].attributes.has("aria-disabled"), false);
     assert.ok(h.document.activeElement === h.elements["auth-title"], "hidden retry control must return focus to authentication heading");
   }
 
@@ -623,13 +880,15 @@ async function testSnapshotLateAuthBodyCannotReplaceNewSession() {
   await settleUI();
   assert.equal(elements["dashboard-content"].hidden, false);
   assert.equal(elements["auth-panel"].hidden, true);
-  assert.equal(elements.refresh.disabled, true, "retired finalizer unlocked a current refresh");
+  assert.equal(elements.refresh.disabled, false, "pending refresh must stay keyboard focusable");
+  assert.equal(elements.refresh.attributes.get("aria-disabled"), "true", "retired finalizer unlocked a current refresh");
   assert.equal(elements.refresh.attributes.get("aria-busy"), "true");
   assert.equal(elements["refresh-label"].textContent, "Refreshing…");
   releaseCurrent();
   await fresh;
   assert.equal(elements["kernel-value"].textContent, "Linux current-session-kernel");
   assert.equal(elements.refresh.disabled, false);
+  assert.equal(elements.refresh.attributes.has("aria-disabled"), false);
 }
 
 async function testSnapshotReadIsSingleFlight() {
@@ -647,6 +906,7 @@ async function testSnapshotReadIsSingleFlight() {
   await settleUI();
   assert.equal(countWhilePending, 4, "concurrent refresh started duplicate diagnostic reads");
   assert.equal(elements.refresh.disabled, false);
+  assert.equal(elements.refresh.attributes.has("aria-disabled"), false);
   assert.equal(elements["refresh-label"].textContent, "Refresh snapshot");
   const reads = requests.filter(({ path }) => path !== "/api/v1/auth/status");
   assert.ok(reads[0].options.signal);
@@ -674,6 +934,7 @@ async function testSnapshotDeadlineIncludesBodyAndDoesNotRetry() {
   assert.equal(elements["kernel-value"].textContent, "Unavailable");
   assert.match(elements["snapshot-status"].textContent, /system observation unavailable/);
   assert.equal(elements.refresh.disabled, false);
+  assert.equal(elements.refresh.attributes.has("aria-disabled"), false);
   assert.equal(timers.size, 0);
   const before = elements["snapshot-status"].textContent;
   releaseBody({ ...systemFixture(), kernel: "late-body-kernel" });
@@ -1535,8 +1796,8 @@ for (const outcome of ["success", "uncertain", "rejected"]) {
   });
   const first = elements["logout-all"].listeners.get("click")();
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(elements["logout-all"].disabled, true);
-  assert.equal(elements.logout.disabled, true);
+  assert.equal(elements["logout-all"].attributes.get("aria-disabled"), "true");
+  assert.equal(elements.logout.attributes.get("aria-disabled"), "true");
   await elements["logout-all"].listeners.get("click")();
   await elements.logout.listeners.get("click")();
   const writes = requests.filter(({ options }) => options?.method === "POST");
@@ -1550,7 +1811,8 @@ for (const outcome of ["success", "uncertain", "rejected"]) {
   await first;
   assert.equal(elements["dashboard-content"].hidden, true);
   assert.equal(elements["auth-panel"].hidden, false);
-  assert.equal(elements["logout-all"].disabled, false);
+  assert.equal(elements["logout-all"].attributes.has("aria-disabled"), false);
+  assert.equal(elements.logout.attributes.has("aria-disabled"), false);
   assert.equal(requests.filter(({ options }) => options?.method === "POST").length, 1);
   if (outcome !== "success") assert.match(elements["auth-error"].textContent, /could not be confirmed/);
 }
@@ -1580,7 +1842,7 @@ for (const outcome of ["success", "wrong-current", "uncertain", "rejected", "mal
   const first = elements["password-form"].listeners.get("submit")({ preventDefault() {} });
   await new Promise((resolve) => setImmediate(resolve));
   for (const field of ["current", "new", "confirm"]) assert.equal(elements[`password-${field}`].value, "");
-  assert.equal(elements["password-submit"].disabled, true);
+  assert.equal(elements["password-submit"].attributes.get("aria-disabled"), "true");
   await elements["password-form"].listeners.get("submit")({ preventDefault() {} });
   await elements["logout-all"].listeners.get("click")();
   const writes = requests.filter(({ options }) => options?.method === "POST");
@@ -1595,7 +1857,7 @@ for (const outcome of ["success", "wrong-current", "uncertain", "rejected", "mal
     outcome === "wrong-current" ? jsonResponse({ error: "current_password_invalid" }, 401) :
       outcome === "rejected" ? jsonResponse({}, 403) : outcome === "malformed" ? jsonResponse({}) : new Error("lost reply"));
   await first;
-  assert.equal(elements["password-submit"].disabled, false);
+  assert.equal(elements["password-submit"].attributes.has("aria-disabled"), false);
   assert.equal(requests.filter(({ options }) => options?.method === "POST").length, 1);
   if (outcome === "wrong-current") {
     assert.equal(elements["dashboard-content"].hidden, false);
@@ -2054,8 +2316,81 @@ async function testSanitizedSupportDownloadFailure() {
   assert.equal(h.elements["support-download"].disabled, true);
 }
 
+async function testSupportSupervisorReviewRetiresWithItsObservation() {
+  const path = "/api/v1/nas-services/runtime-status";
+  const status = { schema_version: 1, scope: "supervisor-lifecycle",
+    services: { smb: "review_required", nfs: "review_required", iscsi: "inactive" },
+    review_reasons: { smb: "cooling_unverified", nfs: "storage_unverified" }, cooling_gate: "verification_required" };
+  let reply = () => jsonResponse({ ...status, update_trial: "publication_interrupted" });
+  const h = await createHarness(async (request) => {
+    if (request === path) return reply();
+    if (request === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
+    return snapshotResponse(request);
+  });
+  async function exportedObservations() {
+    const before = h.requests.length;
+    const downloads = h.document.downloads.length;
+    h.context.exportSupportSnapshot();
+    assert.equal(h.requests.length, before, "export must use the already loaded supervisor status");
+    assert.equal(h.document.downloads.length, downloads + 1);
+    const text = await h.document.blobs.at(-1).text();
+    assert.ok(!text.includes("PRIVATE-SENTINEL"));
+    return JSON.parse(text).observations;
+  }
+  async function expectNoSupervisorObservation() {
+    const observations = await exportedObservations();
+    assert.equal(observations.service_runtime, undefined);
+    assert.equal(observations.update_trial, undefined);
+    assert.equal(observations.cooling_gate, undefined);
+  }
+  await settleUI();
+  await expectNoSupervisorObservation();
+  await h.context.loadServiceRuntimeStatus();
+  const { update_trial: trial, service_runtime: services, cooling_gate: cooling } = await exportedObservations();
+  assert.deepEqual(Object.keys(trial), ["status", "received_at"]);
+  assert.equal(trial.status, "publication_interrupted");
+  assert.ok(Number.isFinite(Date.parse(trial.received_at)));
+  assert.deepEqual(cooling, { status: "verification_required", received_at: trial.received_at });
+  assert.deepEqual(services, { services: status.services, review_reasons: status.review_reasons, received_at: trial.received_at });
+  reply = () => jsonResponse({ ...status, update_trial: "candidate_boot_unrecorded" });
+  await h.context.loadServiceRuntimeStatus();
+  const { update_trial: unrecorded } = await exportedObservations();
+  assert.deepEqual(Object.keys(unrecorded), ["status", "received_at"]);
+  assert.equal(unrecorded.status, "candidate_boot_unrecorded");
+  for (const update_trial of ["candidate_confirmation_expired", "fallback_confirmation_historical"]) {
+    reply = () => jsonResponse({ ...status, update_trial });
+    await h.context.loadServiceRuntimeStatus();
+    const observations = await exportedObservations();
+    const { received_at } = observations.service_runtime;
+    assert.deepEqual(observations.update_trial, { status: update_trial, received_at });
+  }
+  reply = () => jsonResponse({ ...status, update_trial: { status: "publication_interrupted", boot_id: "PRIVATE-SENTINEL" } });
+  await h.context.loadServiceRuntimeStatus();
+  await expectNoSupervisorObservation();
+
+  let release;
+  reply = () => new Promise(resolve => { release = resolve; });
+  const previous = h.context.loadServiceRuntimeStatus();
+  await settleUI();
+  await h.context.refreshSnapshot();
+  release(jsonResponse({ ...status, update_trial: "publication_interrupted" }));
+  await previous;
+  await expectNoSupervisorObservation();
+  assert.equal(h.elements["runtime-status-services"].hidden, true);
+
+  reply = () => jsonResponse({ schema_version: 1, scope: "supervisor-lifecycle", services: status.services });
+  await h.context.loadServiceRuntimeStatus();
+  const legacy = await exportedObservations();
+  assert.deepEqual(legacy.service_runtime.services, status.services);
+  assert.equal(legacy.service_runtime.review_reasons, undefined);
+  assert.equal(legacy.update_trial, undefined);
+  await h.context.refreshSnapshot();
+  await expectNoSupervisorObservation();
+}
+
 await testSanitizedSupportExportLifecycle();
 await testSanitizedSupportDownloadFailure();
+await testSupportSupervisorReviewRetiresWithItsObservation();
 
 async function testMissingArrayListIsNotAnEmptyCurrentInventory() {
   let arrays = arraysFixture();
@@ -2101,6 +2436,77 @@ async function testInvalidMemoryDoesNotBecomeAHealthySystemSample() {
   assert.equal(h.elements["memory-value"].textContent, "0 MiB available", "A valid exhausted-memory sample is not missing data");
 }
 await testInvalidMemoryDoesNotBecomeAHealthySystemSample();
+
+async function testSystemClockObservation() {
+  let system = { ...systemFixture(), clock_synchronization: "kernel-unsynchronized" };
+  const h = await createHarness(async (path) => path === "/api/v1/auth/status" ? jsonResponse({ authenticated: true }) :
+    path === "/api/v1/system" ? system ? jsonResponse(system) : jsonResponse({ error: "unavailable" }, 503) : snapshotResponse(path));
+  await settleUI();
+  const clock = h.elements["clock-sync-value"];
+  assert.equal(clock.textContent, "Kernel clock is unsynchronized");
+  for (const [status, label] of [
+    ["kernel-synchronized", "Kernel clock reports synchronization"],
+    ["leap-adjustment", "Kernel clock reports a leap adjustment"],
+    [{ unexpected: "raw process data" }, "Clock synchronization unavailable"],
+    [undefined, "Clock synchronization unavailable"],
+  ]) {
+    system = { ...systemFixture(), clock_synchronization: status };
+    await h.context.refreshSnapshot();
+    assert.equal(clock.textContent, label);
+    assert.equal(h.elements["kernel-value"].textContent, "Linux 6.18.54");
+  }
+  system = { ...systemFixture(), clock_synchronization: "kernel-synchronized" };
+  await h.context.refreshSnapshot();
+  system = null;
+  await h.context.refreshSnapshot();
+  assert.equal(clock.textContent, "Clock synchronization unavailable");
+}
+await testSystemClockObservation();
+
+async function testSoCTemperatureObservation() {
+  let system = { ...systemFixture(), soc_temperature_millicelsius: 47500 };
+  const h = await createHarness(async (path) => path === "/api/v1/auth/status" ? jsonResponse({ authenticated: true }) :
+    path === "/api/v1/system" ? system ? jsonResponse(system) : jsonResponse({ error: "unavailable" }, 503) : snapshotResponse(path));
+  await settleUI();
+  const temperature = h.elements["soc-temperature-value"];
+  assert.equal(temperature.hidden, false);
+  assert.equal(temperature.textContent, "SoC 47.5 °C");
+  for (const input of ["47500", undefined, null]) {
+    system = { ...systemFixture(), soc_temperature_millicelsius: input };
+    await h.context.refreshSnapshot();
+    assert.equal(temperature.hidden, true);
+    assert.equal(temperature.textContent, "");
+  }
+  for (const [status, value, text] of [
+    ["observed", 0, "SoC 0.0 °C"],
+    ["unavailable", 47500, "SoC temperature unavailable"],
+    ["invalid-reading", 47500, "SoC temperature reading invalid"],
+    ["ambiguous-zone", 47500, "SoC temperature sensor ambiguous"],
+    ["observed", null, "SoC temperature unavailable"],
+    ["observed", 2147483648, "SoC temperature reading invalid"],
+    ["observed", "47500", "SoC temperature reading invalid"],
+    ["not-applicable", 47500, ""],
+    [{ raw: "untrusted" }, 47500, ""],
+  ]) {
+    system = { ...systemFixture(), soc_temperature_status: status, soc_temperature_millicelsius: value };
+    await h.context.refreshSnapshot();
+    assert.equal(temperature.textContent, text);
+    assert.equal(temperature.hidden, text === "");
+  }
+  system = { ...systemFixture(), soc_temperature_status: "observed", soc_temperature_millicelsius: 47500 };
+  await h.context.refreshSnapshot();
+  assert.equal(temperature.textContent, "SoC 47.5 °C");
+  const thermalReport = () => JSON.parse(new Script("supportSnapshot.serialize(Date.now())").runInContext(h.context))
+    .observations.system.soc_temperature;
+  assert.deepEqual(thermalReport(), { status: "observed", millicelsius: 47500 });
+  system = null;
+  await h.context.refreshSnapshot();
+  assert.equal(temperature.hidden, true);
+  assert.equal(temperature.textContent, "");
+  assert.equal(thermalReport(), undefined);
+}
+
+await testSoCTemperatureObservation();
 
 async function testInvalidPrivateArrayDetailCannotBecomeAnAvailableReport() {
   const arrays = { ...arraysFixture(), array_count: 1, arrays: [{ ...arraysFixture().arrays[0], members: [null] }] };

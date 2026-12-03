@@ -23,20 +23,20 @@ import (
 // Trusted startup configuration only. Parents must be root-managed. The held
 // stream, not a later pathname lookup, is the authority: no reconnect/fallback.
 // This never creates a socket, opens state or admits an Owner at product boot.
-func openNASPolicyHTTP(auth *authController, path string, legacy, tls bool) (http.Handler, func() error, error) {
+func openNASPolicyHTTP(auth *authController, path string, legacy, tls bool) (http.Handler, *networkTrialHTTP, func() error, error) {
 	if path == "" {
-		return nil, func() error { return nil }, nil
+		return nil, nil, func() error { return nil }, nil
 	}
 	refused := errors.New("NAS policy channel unavailable")
 	if auth == nil || !nasPolicyStartupAllowed(path, legacy, tls, os.Getuid(), os.Geteuid(), os.Getgid()) {
-		return nil, nil, refused
+		return nil, nil, nil, refused
 	}
 	dir, err := unix.Openat2(unix.AT_FDCWD, filepath.Dir(path), &unix.OpenHow{
 		Flags:   unix.O_PATH | unix.O_DIRECTORY | unix.O_CLOEXEC,
 		Resolve: unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS,
 	})
 	if err != nil {
-		return nil, nil, refused
+		return nil, nil, nil, refused
 	}
 	keep := false
 	var conn *net.UnixConn
@@ -57,21 +57,21 @@ func openNASPolicyHTTP(auth *authController, path string, legacy, tls bool) (htt
 		return nasPolicySocketSafe(st, parent, gid)
 	}
 	if unix.Fstat(dir, &parent) != nil || !nasPolicyParentSafe(parent, gid) || unix.Fstatat(dir, "channel", &before, unix.AT_SYMLINK_NOFOLLOW) != nil || !socketSafe(before) {
-		return nil, nil, refused
+		return nil, nil, nil, refused
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	raw, err := (&net.Dialer{}).DialContext(ctx, "unix", "/proc/self/fd/"+strconv.Itoa(dir)+"/channel")
 	if err != nil {
-		return nil, nil, refused
+		return nil, nil, nil, refused
 	}
 	conn = raw.(*net.UnixConn)
 	client, err = naspolicyrpc.NewClient(conn)
 	if err != nil {
-		return nil, nil, refused
+		return nil, nil, nil, refused
 	}
 	if unix.Fstat(dir, &finalParent) != nil || finalParent.Mode != parent.Mode || finalParent.Uid != 0 || finalParent.Gid != gid || unix.Fstatat(dir, "channel", &after, unix.AT_SYMLINK_NOFOLLOW) != nil || !socketSafe(after) || after.Ino != before.Ino || after.Ctim != before.Ctim {
-		return nil, nil, refused
+		return nil, nil, nil, refused
 	}
 	var once sync.Once
 	var closeErr error
@@ -84,7 +84,9 @@ func openNASPolicyHTTP(auth *authController, path string, legacy, tls bool) (htt
 		return closeErr
 	}
 	keep = true
-	return newNASStateHandler(auth, client), close, nil
+	return newNASStateHandler(auth, client), &networkTrialHTTP{
+		confirm: client.ConfirmIPv4Trial, offer: client.IPv4TrialOffer, start: client.StartIPv4Trial,
+	}, close, nil
 }
 
 func nasPolicyStartupAllowed(path string, legacy, tls bool, uid, euid, gid int) bool {

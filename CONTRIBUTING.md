@@ -84,11 +84,17 @@ the serial logs and source commit and tree for that attempt. After its QEMU
 checks pass, it exports the original kernel, Versatile PB DTB and root
 filesystem along with the resolved Buildroot and Linux configurations,
 Buildroot package information, CycloneDX SBOM, host and target license
-manifests, and checksums. A separate job verifies the source commit and
-compares both sets byte for byte. The HTTPS fixture checks that QEMU provides
-entropy through its virtual RNG. For a local container run, pass an empty
-report directory to `build-rc0-profile.sh` to retain these files and logs.
-The workflow keeps the artifacts for one day.
+manifests, source-file checksums, and payload checksums. A separate job verifies
+the source commit and compares both sets byte for byte. A successful comparison
+keeps a 30-day receipt with the commit, tree, run, attempt, and compared
+checksums. The receipt records the CI result for the compile-only profile.
+The HTTPS fixture checks that QEMU provides entropy through its virtual RNG.
+For a local container run, pass an empty report directory to
+`build-rc0-profile.sh` to retain these files and logs. The workflow keeps images,
+logs, and the optional provisional source bundle for one day.
+The workflow uses the same firmware input paths for pull requests and
+`develop` pushes, including the management API, toolchain pins and Buildroot
+package inputs. Changes limited to Markdown skip the independent builds.
 
 ## Dashboard preview
 

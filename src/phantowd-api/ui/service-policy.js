@@ -14,6 +14,115 @@ const nasSummaryFields = [
   ["iscsi_luns", "iSCSI LUN mappings", 64],
 ];
 
+const runtimeStatusState = { controller: null, observation: null };
+const runtimeStatusServices = [["smb", "SMB"], ["nfs", "NFSv3"], ["iscsi", "iSCSI"]];
+const runtimeStatusLabels = new Map([
+  ["inactive", "Inactive"], ["starting", "Starting"], ["admitted", "Admitted for this boot"],
+  ["transitioning", "Transition in progress"], ["review_required", "Review required"], ["stopped", "Stopped"],
+]);
+const runtimeReviewLabels = new Map([
+  ["storage_unverified", "approved storage could not be verified"],
+  ["cooling_unverified", "board cooling could not be verified"],
+]);
+const updateTrialLabels = new Map([
+  ["unavailable", "Status unavailable"], ["no_trial", "No trial recorded"],
+  ["awaiting_confirmation", "Awaiting confirmation"],
+  ["candidate_confirmed", "Current boot matches the candidate confirmation"],
+  ["fallback_confirmed", "Current boot matches the fallback confirmation"],
+  ["review_required", "Review required"], ["publication_interrupted", "Review required (interrupted record publication)"],
+  ["candidate_boot_unrecorded", "Review required (candidate boot was not recorded)"],
+  ["candidate_confirmation_expired", "Review required (candidate confirmation deadline passed)"],
+  ["fallback_confirmation_historical", "Review required (fallback was confirmed on a previous boot)"],
+]);
+const updateTrialReviewStates = new Set(["review_required", "publication_interrupted", "candidate_boot_unrecorded",
+  "candidate_confirmation_expired", "fallback_confirmation_historical"]);
+const stateMediaLabels = new Map([
+  ["unavailable", "Status unavailable"],
+  ["space_available", "Space available"],
+  ["no_available_blocks", "No space outside the filesystem reserve"],
+  ["no_free_inodes", "No free file entries"],
+  ["read_only", "Read-only filesystem"],
+]);
+
+const coolingGateLabels = new Map([
+  ["verification_required", "Verification required"],
+  ["qemu_research", "QEMU research"],
+]);
+
+function clearServiceRuntimeStatus() {
+  runtimeStatusState.controller?.abort();
+  runtimeStatusState.controller = null;
+  runtimeStatusState.observation = null;
+  setButtonBusy(byId("runtime-status-load"), false);
+  byId("runtime-status-services").replaceChildren();
+  byId("runtime-status-services").hidden = true;
+  setText("runtime-status-message", "Status has not been checked.");
+}
+
+async function loadServiceRuntimeStatus() {
+  if (runtimeStatusState.controller || logoutBusy || passwordBusy || byId("dashboard-content").hidden) return;
+  clearServiceRuntimeStatus();
+  const controller = new AbortController();
+  runtimeStatusState.controller = controller;
+  const current = () => runtimeStatusState.controller === controller;
+  const button = byId("runtime-status-load");
+  setButtonBusy(button, true);
+  setText("runtime-status-message", "Checking supervisor status…");
+  const timeout = setTimeout(() => controller.abort(), 10000);
+  try {
+    const { value } = await fetchDocument("/api/v1/nas-services/runtime-status", { signal: controller.signal });
+    if (!current()) return;
+    const observation = PhantoWDSupportBundle.runtimeObservation(value, Date.now());
+    if (!observation) throw new Error("invalid runtime status");
+    const { services, review_reasons: reasons = {}, update_trial: trial, state_media: media, cooling_gate: cooling } = observation.value;
+    const review = [];
+    const rows = runtimeStatusServices.map(([id, label]) => {
+      if (services[id] === "review_required") review.push(label);
+      const row = document.createElement("li");
+      const reason = runtimeReviewLabels.get(reasons[id]);
+      row.textContent = `${label}: ${runtimeStatusLabels.get(services[id])}${reason ? ` (${reason})` : ""}`;
+      return row;
+    });
+    if (trial !== undefined) {
+      if (updateTrialReviewStates.has(trial)) review.push("firmware update");
+      const row = document.createElement("li");
+      row.textContent = `Firmware update: ${updateTrialLabels.get(trial)}`;
+      rows.push(row);
+    }
+    if (media !== undefined) {
+      if (["no_available_blocks", "no_free_inodes", "read_only"].includes(media)) review.push("management state");
+      const row = document.createElement("li");
+      row.textContent = `Management state: ${stateMediaLabels.get(media)}`;
+      rows.push(row);
+    }
+    if (cooling !== undefined) {
+      if (cooling === "verification_required") review.push("cooling");
+      const row = document.createElement("li");
+      row.textContent = `Cooling: ${coolingGateLabels.get(cooling)}`;
+      rows.push(row);
+    }
+    byId("runtime-status-services").replaceChildren(...rows);
+    byId("runtime-status-services").hidden = false;
+    runtimeStatusState.observation = observation;
+    const summary = review.length ? `Review required for ${review.join(", ")}. ` : "";
+    setText("runtime-status-message", `${summary}Supervisor status checked at ${formatObservedTime(observation.receivedAt)}.`);
+  } catch (failure) {
+    if (!current()) return;
+    if (failure?.status === 401) {
+      authViewGeneration++;
+      showAuthUnavailable();
+      try { await updateAuthView({ notice: "Session expired. Sign in again to check service status." }); }
+      catch { showAuthUnavailable(); }
+    } else setText("runtime-status-message", "Supervisor status unavailable.");
+  } finally {
+    clearTimeout(timeout);
+    if (current()) {
+      runtimeStatusState.controller = null;
+      setButtonBusy(button, false);
+    }
+  }
+}
+
 function clearNASPolicySummary() {
   nasSummaryState.generation++;
   nasSummaryState.controller?.abort();
@@ -125,6 +234,7 @@ function clearServicePolicy() {
   nasRestoreState.attempted = null; byId("nas-restore-file").value = "";
   setText("nas-restore-status", "Not loaded. An interrupted save may have committed; review saved state before another save.");
   clearNASPolicySummary();
+  clearServiceRuntimeStatus();
   serviceState.generation++;
   serviceState.controller?.abort();
   Object.assign(serviceState, { baseline: undefined, candidate: null, attempted: null, busy: false, controller: null });
@@ -734,9 +844,14 @@ function invalidateNASRestore() {
 }
 function syncNASRestoreControls() {
   const locked = serviceState.busy || serviceState.attempted !== null;
-  byId("nas-restore-file").disabled = locked || nasRestoreState.attempted !== null;
-  byId("nas-restore-preview").disabled = locked || (nasRestoreState.attempted === null && byId("nas-restore-file").files?.length !== 1);
-  byId("nas-restore-preview").textContent = nasRestoreState.attempted !== null ? "Reconcile saved configuration" : "Review complete backup";
+  const file = byId("nas-restore-file"), preview = byId("nas-restore-preview");
+  const reconcile = nasRestoreState.attempted !== null;
+  file.disabled = locked || reconcile;
+  const previewUnavailable = serviceState.attempted !== null || (!reconcile && file.files?.length !== 1);
+  if (previewUnavailable && !file.disabled && document.activeElement === preview) file.focus();
+  preview.disabled = previewUnavailable;
+  setButtonBusy(preview, serviceState.busy && !previewUnavailable);
+  preview.textContent = reconcile ? "Reconcile saved configuration" : "Review complete backup";
   byId("nas-restore-save").disabled = locked || nasRestoreState.attempted !== null || nasRestoreState.candidate === null;
   byId("iscsi-load").disabled = locked || nasRestoreState.attempted !== null || iscsiPreviewState.operation !== null;
   byId("iscsi-review-save").disabled = locked || nasRestoreState.attempted !== null || iscsiPreviewState.staged === null || iscsiPreviewState.operation !== null;
@@ -816,6 +931,7 @@ async function previewNASRestoreSource(source) {
   return serviceOperation(async (request, session, current, signal) => {
     invalidateServiceDraft();
     const pending = nasRestoreState.attempted, file = byId("nas-restore-file").files?.[0], generation = policyGeneration;
+    setText("nas-restore-status", pending ? "Comparing the saved configuration with the attempted backup." : "Preparing the complete configuration review.");
     let backup = source?.backup ?? pending?.backup;
     if (!pending && !source) {
       if (byId("nas-restore-file").files?.length !== 1 || !file || !Number.isSafeInteger(file.size) || file.size < 1 || file.size > 656384) throw new Error("Choose one complete NAS JSON backup of at most 656384 bytes.");
@@ -864,8 +980,12 @@ async function previewNASRestoreSource(source) {
   }, true);
 }
 async function saveNASRestore() {
-  if (!nasRestoreState.candidate || nasRestoreState.attempted !== null || serviceState.attempted !== null) return;
-  return serviceOperation(async (request, session) => {
+  if (!nasRestoreState.candidate || nasRestoreState.attempted !== null || serviceState.attempted !== null || serviceState.busy) return;
+  const status = byId("nas-restore-status");
+  const fromSave = document.activeElement === byId("nas-restore-save");
+  if (fromSave) status.focus();
+  await serviceOperation(async (request, session) => {
+    setText("nas-restore-status", "Saving the reviewed NAS configuration.");
     const candidate = nasRestoreState.candidate, headers = await session();
     if (nasRestoreState.candidate !== candidate) return;
     if (candidate.current && !candidate.current()) { invalidateServiceDraft(); throw new Error("iSCSI draft changed. Review it again before saving."); }
@@ -875,4 +995,6 @@ async function saveNASRestore() {
     nasRestoreState.attempted = null; clearNASPolicySummary(); byId("nas-restore-file").value = "";
     setText("nas-restore-status", `Revision ${candidate.revision} confirmed saved. Data and credentials were not restored; services were not activated. Reload configuration before another edit.`);
   }, true);
+  const preview = byId("nas-restore-preview");
+  if (fromSave && document.activeElement === status && !preview.disabled) preview.focus();
 }

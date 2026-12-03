@@ -55,6 +55,14 @@ func TestCompareMDV12ImageSetFailsClosedForIncompleteOrConflictingMembers(t *tes
 			status: MDV12ArrayAmbiguous,
 		},
 		{
+			name: "distinct roles on one image",
+			input: []MDV12ImageComponent{
+				arrayComponent(1, 1, 0, 0, 41),
+				arrayComponent(1, 2, 1, 1, 41),
+			},
+			status: MDV12ArrayAmbiguous,
+		},
+		{
 			name: "event counter mismatch",
 			input: []MDV12ImageComponent{
 				arrayComponent(1, 1, 0, 0, 41),

@@ -32,7 +32,6 @@ import (
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/revisionstore"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/nfsconfig"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/serviceaccounts"
-	"github.com/PhantoNull/phantowd-ex4/phantowd-api/serviceaccountstore"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/shareconfig"
 	"golang.org/x/sys/unix"
 )
@@ -53,23 +52,15 @@ type ownerNFSQEMU struct {
 	policyLease    *naspolicystore.Lease
 	policyEvidence *revisionstore.NASEvidenceAuthority
 	management     *qemuNASPolicyHTTP
-	kernel         *nfskernel.Controller
-	helpers        [2]*ownerNFSChild
-	options        string
-	access         string
 	phase          string
 	uid, gid       uint32
-	exported       bool
 }
 
-type ownerNFSChild struct {
-	command *exec.Cmd
-	done    chan error
-}
 type ownerNFSReview struct {
 	constructionreview.Marker
 	backend     *ownerNFSQEMU
 	owner       *nfsowner.Owner
+	registered  *registeredNFS
 	cause       error
 	contextDone bool
 }
@@ -100,8 +91,16 @@ func runQEMUNFSOwnerActivation() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	err := mountowner.WithQEMUMountedSet(smbFixtureAnchor, func(set *mountowner.MountedVolumeSet) (result error) {
-		b := &ownerNFSQEMU{storage: set, phase: "prepare", access: "ro"}
+	defaultTables, err := qemuNFSDefaultTables()
+	if err != nil {
+		return err
+	}
+	removeStateConfig, err := nfsowner.InstallManagedStateConfigQEMU(ctx)
+	if err != nil {
+		return err
+	}
+	err = mountowner.WithQEMUMountedSet(smbFixtureAnchor, func(set *mountowner.MountedVolumeSet) (result error) {
+		b := &ownerNFSQEMU{storage: set, phase: "prepare"}
 		var owner *nfsowner.Owner
 		defer func() {
 			// No release or retry after uncertainty. The returned review object
@@ -111,39 +110,7 @@ func runQEMUNFSOwnerActivation() error {
 			}
 		}()
 		var err error
-		b.uid, b.gid, err = qemuIdentityOwnerAPIIdentity()
-		if err != nil {
-			return err
-		}
-		const authority = "/run/phantowd-nfs-owner-identity"
-		for _, p := range []string{authority, authority + "/registry", authority + "/operations"} {
-			if err := os.Mkdir(p, 0700); err != nil {
-				return err
-			}
-		}
-		seed, err := serviceaccountstore.Open(authority + "/registry")
-		if err != nil {
-			return err
-		}
-		if err := errors.Join(seed.Initialize(23000, 23010), seed.Close()); err != nil {
-			return err
-		}
-		// No imported identities exist in this guarded synthetic guest. The
-		// Owner independently reads the actual /etc Unix census on each check.
-		b.identity, err = identityowner.Open(authority, func(context.Context) (serviceaccounts.Reservations, error) {
-			return serviceaccounts.Reservations{UIDs: []uint32{}, GIDs: []uint32{}, Names: []string{}}, nil
-		})
-		if err != nil {
-			return err
-		}
-		config := emptyQEMUFileServiceConfig()
-		config.Shares.Volumes = []shareconfig.Volume{{ID: qemuPlannerVolumeID, FilesystemUUID: qemuNFSVolumeUUID}}
-		config.NFS.Exports = []nfsconfig.Export{{ID: "bbbbbbbb-cccc-dddd-eeee-ffffffffffff", VolumeID: qemuPlannerVolumeID, RelativePath: "nfs-owner",
-			Clients: []nfsconfig.Client{{Network: "127.0.0.1/32", Access: "ro", Squash: "all", AnonymousUID: b.uid, AnonymousGID: b.gid, Security: "sys"}}}}
-		document := naspolicy.Config{Format: naspolicy.Format, SchemaVersion: 1, Revision: 1, FileServices: config,
-			ISCSI: iscsipolicy.Policy{Format: iscsipolicy.Format, SchemaVersion: 1, Revision: 1, VolumeRevision: 1,
-				Backings: []iscsipolicy.Backing{}, Targets: []iscsipolicy.Target{}}}
-		if err := b.retainPolicy(ctx, document); err != nil {
+		if err := b.prepareFixtureSources(ctx, "127.0.0.1/32", "ro"); err != nil {
 			return err
 		}
 		b.management, err = newQEMUNASPolicyHTTP(b.policyOwner)
@@ -152,23 +119,6 @@ func runQEMUNFSOwnerActivation() error {
 		}
 		before, err := os.ReadFile(ownerNFSPolicy + "/nas-services.json")
 		if err != nil {
-			return err
-		}
-		identity, err := b.identity.FileServiceSnapshot(ctx)
-		if err != nil {
-			return err
-		}
-		b.identityLease, err = b.identity.RetainFileServiceSnapshot(ctx, identity.Fingerprint)
-		if err != nil {
-			return err
-		}
-		if err := os.Mkdir(ownerNFSRoot, 0700); err != nil {
-			return err
-		}
-		if err := os.Chown(ownerNFSRoot, int(b.uid), int(b.gid)); err != nil {
-			return err
-		}
-		if err := os.WriteFile(ownerNFSRoot+"/marker", []byte("owner-derived-nfs\n"), 0644); err != nil {
 			return err
 		}
 		var candidate fileserviceplan.NFSv3Candidate
@@ -184,18 +134,19 @@ func runQEMUNFSOwnerActivation() error {
 		if err != nil || !enabled || len(roots) != 1 || len(lines) != 2 || !matchesQEMUOwnerMountedExport(lines[1], ownerNFSRoot, b.uid, b.gid) {
 			return errors.New("NFS generated policy differs from the fixed owner fixture")
 		}
-		peer := strings.Fields(lines[1])[1]
-		b.options = strings.TrimSuffix(strings.TrimPrefix(peer, "127.0.0.1/32("), ")")
-		owner, err = nfsowner.NewLinux(b.inputs, b)
+		owner, err = prepareOwnerNFSRuntime(ctx, b.inputs)
 		if err != nil {
 			return err
 		}
-		if duplicate, err := nfsowner.NewLinux(b.inputs, b); duplicate != nil || !errors.Is(err, nfsowner.ErrState) {
+		if duplicate, err := nfsowner.NewManagedLinuxQEMU(ctx, b.inputs, nfsowner.LinuxServiceGrants{}); duplicate != nil || !errors.Is(err, nfsowner.ErrState) {
 			return errors.New("NFS runtime took the same retained inputs twice")
 		}
 		b.phase = "start"
 		if err := owner.Start(ctx); err != nil {
 			return fmt.Errorf("owner-start: %w", err)
+		}
+		if err := nfsowner.CheckManagedRefusalsQEMU(ctx, owner); err != nil {
+			return err
 		}
 		if !errors.Is(b.inputs.Close(), nfsowner.ErrState) || !errors.Is(b.inputs.Check(ctx, candidate), nfsowner.ErrState) {
 			return errors.New("running NFS input ownership could be bypassed")
@@ -204,7 +155,7 @@ func runQEMUNFSOwnerActivation() error {
 		if err := os.Mkdir(ownerNFSClient, 0700); err != nil {
 			return err
 		}
-		if err := b.command(ctx, "/bin/mount", "-t", "nfs", "-o", "rw,vers=3,proto=tcp,nolock,soft,timeo=5,retrans=1", "127.0.0.1:"+ownerNFSRoot, ownerNFSClient); err != nil {
+		if err := b.command(ctx, "/bin/mount", "-t", "nfs", "-o", "rw,vers=3,proto=tcp,mountproto=tcp,nolock,soft,timeo=5,retrans=1", "127.0.0.1:"+ownerNFSRoot, ownerNFSClient); err != nil {
 			return err
 		}
 		mounts, err := os.ReadFile("/proc/mounts")
@@ -216,6 +167,9 @@ func runQEMUNFSOwnerActivation() error {
 		data, err := os.ReadFile(ownerNFSClient + "/marker")
 		if err != nil || string(data) != "owner-derived-nfs\n" {
 			return errors.New("NFS owner client read differs")
+		}
+		if err := nfsowner.CheckManagedTablesQEMU(ctx, ownerNFSRoot, "127.0.0.1"); err != nil {
+			return err
 		}
 		f, err := os.OpenFile(ownerNFSClient+"/denied", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 		if f != nil {
@@ -327,9 +281,22 @@ func runQEMUNFSOwnerActivation() error {
 	if err != nil {
 		return err
 	}
+	afterTables, err := qemuNFSDefaultTables()
+	if err != nil || afterTables != defaultTables {
+		return errors.Join(errors.New("managed NFS changed the default nfs-utils tables"), err)
+	}
+	if err := removeStateConfig(); err != nil {
+		return err
+	}
 	fmt.Println("PHANTOWD_NFS_OWNER_ACTIVATION_READY original_identity=true original_storage=true generated_policy=true owner_running=true kernel_backend=true activation=true read=true write=EROFS stopped=true sources_released=true scope=qemu-loopback-only")
 	fmt.Println("PHANTOWD_NFS_LINUX_OWNER_READY input_owner=exclusive duplicate=refused live_close=refused borrowed_claims=retained shutdown=verified scope=qemu-loopback-only")
 	fmt.Println("PHANTOWD_NFS_LINUX_KERNEL_READY grants=retained swapped_namespace=refused lock=exclusive lifetimes=2 threads=verified scope=qemu-loopback-only")
+	fmt.Println("PHANTOWD_NFS_MANAGED_RPC_READY code=retained order=verified live_close=refused helpers=reaped lifetimes=2 scope=qemu-loopback-only")
+	fmt.Println("PHANTOWD_NFS_RPC_LOCAL_READY peer=owned inode=retained foreign=refused shutdown=absent lifetimes=2 scope=qemu-loopback-only")
+	fmt.Println("PHANTOWD_NFS_MOUNT_TRANSPORT_READY profile=tcp port=20048 listener=owned occupied_udp=refused teardown=verified lifetimes=2 scope=qemu-loopback-only")
+	fmt.Println("PHANTOWD_NFS_MANAGED_RUNTIME_READY grants=retained rollback=verified lifetimes=2 teardown=verified scope=qemu-loopback-only")
+	fmt.Println("PHANTOWD_NFS_PRIVATE_STATE_READY etab=private rmtab=private defaults=unchanged stale=refused lifetimes=2 cleanup=verified scope=qemu-loopback-only")
+	fmt.Println("PHANTOWD_NFS_MANAGED_EXPORTS_READY candidate=retained readback=exact live_close=refused withdrawal=verified lifetimes=2 scope=qemu-loopback-only")
 	fmt.Println("PHANTOWD_NFS_POLICY_ACTIVATION_READY original_policy=true revision=1 update_while_running=busy active_bytes_unchanged=true update_after_close=committed released_after_stop=true kernel_backend=true activation=true scope=qemu-loopback-only")
 	fmt.Println("PHANTOWD_NFS_POLICY_REAPPLY_READY revision=2 lifetimes=2 original_policy=true fresh_claims=true read=true write=sync-verified uid_gid=verified old_owner=inert teardown=clean kernel_backend=true activation=true scope=qemu-loopback-only")
 	fmt.Println("PHANTOWD_NFS_OWNER_TCP_REBIND_READY previous_server_time_wait=true live_duplicate_refused=true reapply=true teardown=clean scope=qemu-loopback-only")
@@ -339,6 +306,78 @@ func runQEMUNFSOwnerActivation() error {
 		return err
 	}
 	return exerciseQEMUNASPolicyMainProcess()
+}
+
+type qemuNFSTable struct {
+	found bool
+	data  string
+}
+
+func qemuNFSDefaultTables() ([2]qemuNFSTable, error) {
+	var tables [2]qemuNFSTable
+	for i, path := range []string{"/var/lib/nfs/etab", "/var/lib/nfs/rmtab"} {
+		data, err := os.ReadFile(path)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return tables, err
+		}
+		tables[i] = qemuNFSTable{found: err == nil, data: string(data)}
+	}
+	return tables, nil
+}
+
+func (b *ownerNFSQEMU) prepareFixtureSources(ctx context.Context, network, access string) error {
+	var err error
+	b.uid, b.gid, err = qemuIdentityOwnerAPIIdentity()
+	if err != nil {
+		return err
+	}
+	const authority = "/run/phantowd-nfs-owner-identity"
+	if err := os.Mkdir(authority, 0700); err != nil {
+		return err
+	}
+	state, err := os.Open(authority)
+	if err != nil {
+		return err
+	}
+	if err := identityowner.ProvisionInitial(ctx, state, 23000, 23010); err != nil {
+		return errors.Join(err, state.Close())
+	}
+	// No imported identities exist in this guarded synthetic guest. The
+	// Owner independently reads the actual /etc Unix census on each check.
+	b.identity, err = identityowner.OpenProvisioned(state, func(context.Context) (serviceaccounts.Reservations, error) {
+		return serviceaccounts.Reservations{UIDs: []uint32{}, GIDs: []uint32{}, Names: []string{}}, nil
+	})
+	if err := errors.Join(err, state.Close()); err != nil {
+		return err
+	}
+	config := emptyQEMUFileServiceConfig()
+	config.Shares.Volumes = []shareconfig.Volume{{ID: qemuPlannerVolumeID, FilesystemUUID: qemuNFSVolumeUUID}}
+	config.NFS.Exports = []nfsconfig.Export{{ID: "bbbbbbbb-cccc-dddd-eeee-ffffffffffff", VolumeID: qemuPlannerVolumeID, RelativePath: "nfs-owner",
+		Clients: []nfsconfig.Client{{Network: network, Access: access, Squash: "all", AnonymousUID: b.uid, AnonymousGID: b.gid, Security: "sys"}}}}
+	document := naspolicy.Config{Format: naspolicy.Format, SchemaVersion: 1, Revision: 1, FileServices: config,
+		ISCSI: iscsipolicy.Policy{Format: iscsipolicy.Format, SchemaVersion: 1, Revision: 1, VolumeRevision: 1,
+			Backings: []iscsipolicy.Backing{}, Targets: []iscsipolicy.Target{}}}
+	if err := b.retainPolicy(ctx, document); err != nil {
+		return err
+	}
+	identity, err := b.identity.FileServiceSnapshot(ctx)
+	if err != nil {
+		return err
+	}
+	b.identityLease, err = b.identity.RetainFileServiceSnapshot(ctx, identity.Fingerprint)
+	if err != nil {
+		return err
+	}
+	if err := os.Mkdir(ownerNFSRoot, 0700); err != nil {
+		return err
+	}
+	if err := os.Chown(ownerNFSRoot, int(b.uid), int(b.gid)); err != nil {
+		return err
+	}
+	if err := os.WriteFile(ownerNFSRoot+"/marker", []byte("owner-derived-nfs\n"), 0644); err != nil {
+		return err
+	}
+	return nil
 }
 
 // Bootstrap only this synthetic guest document through the existing store.
@@ -379,160 +418,89 @@ func (b *ownerNFSQEMU) retainPolicy(ctx context.Context, document naspolicy.Conf
 	return err
 }
 
-func (b *ownerNFSQEMU) VerifyStopped(ctx context.Context) error {
-	if b.exported || b.helpers[0] != nil || b.helpers[1] != nil {
-		return errors.New("NFS consumers remain")
-	}
+func verifyOwnerNFSClientAbsent(ctx context.Context) error {
 	mounts, err := os.ReadFile("/proc/mounts")
 	if err != nil || strings.Contains(string(mounts), " "+ownerNFSClient+" ") {
 		return errors.New("NFS client absence uncertain")
 	}
-	if b.kernel != nil {
-		return b.kernel.CheckStopped(ctx)
-	}
-	threads, e1 := os.ReadFile("/proc/fs/nfsd/threads")
-	versions, e2 := os.ReadFile("/proc/fs/nfsd/versions")
-	ports, e3 := os.ReadFile("/proc/fs/nfsd/portlist")
-	return errors.Join(e1, e2, e3, nfskernel.ValidateProfileQEMU(threads, versions, ports, false))
+	return ctx.Err()
 }
 
-func (b *ownerNFSQEMU) Start(ctx context.Context) error {
-	phase := b.phase
-	b.phase = phase + "-export-table"
-	before, err := runQEMUExportfsContext(ctx, "-s")
-	if err != nil || len(normalizedQEMUExportLines(before)) != 0 {
-		return errors.New("NFS fixture requires empty export table")
-	}
-	b.phase = phase + "-kernel-open"
-	b.kernel, err = openOwnerNFSKernel(ctx)
-	if err != nil {
-		return err
-	}
-	b.phase = phase + "-rpcbind-start"
-	b.helpers[0], err = startOwnerNFSChild("/usr/sbin/rpcbind", "-f", "-h", "127.0.0.1")
-	if err != nil {
-		return err
-	}
-	b.phase = phase + "-rpcbind-ready"
-	if err := b.waitRPC(ctx, "100000", "4"); err != nil {
-		return err
-	}
-	b.phase = phase + "-kernel-start"
-	if err := b.kernel.Start(ctx); err != nil {
-		fmt.Fprintf(os.Stderr, "PHANTOWD_NFS_OWNER_KERNEL_START_REFUSED owner_phase=%s cause=%v\n", b.phase, err)
-		return err
-	}
-	b.phase = phase + "-mountd-start"
-	b.helpers[1], err = startOwnerNFSChild("/usr/sbin/rpc.mountd", "-F", "-N", "2", "-N", "4", "-V", "3", "-p", "20048")
-	if err != nil {
-		return err
-	}
-	b.phase = phase + "-mountd-ready"
-	if err := b.waitRPC(ctx, "100005", "3"); err != nil {
-		return err
-	}
-	b.phase = phase + "-export"
-	b.exported = true // Retain ownership even if exportfs completion is uncertain.
-	_, err = runQEMUExportfsContext(ctx, "-i", "-o", b.options, "127.0.0.1/32:"+ownerNFSRoot)
-	if err == nil {
-		b.phase = phase + "-verify-ready"
-	}
-	return err
-}
-
-func openOwnerNFSKernel(ctx context.Context) (_ *nfskernel.Controller, result error) {
-	// The caller already established the disposable Versatile guest and data
-	// disk. These grants come from the same current thread and NFSD mount.
+func withQEMUNFSGrants(address netip.Addr, quiescent func(context.Context) error,
+	use func(nfsowner.LinuxServiceGrants) (*nfsowner.Owner, error)) (_ *nfsowner.Owner, result error) {
+	// The caller established the disposable guest and synthetic disk. Acquire
+	// the originals from this thread and close them before the service starts.
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	var grants [3]*os.File
-	for i, path := range []string{"/proc/fs/nfsd", "/proc/thread-self/ns/net", "/proc/thread-self/ns/mnt"} {
-		grant, err := os.Open(path)
+	grants := nfsowner.LinuxServiceGrants{
+		Address: address, Quiescent: quiescent,
+	}
+	for _, entry := range []struct {
+		path string
+		file **os.File
+	}{
+		{"/proc/fs/nfsd", &grants.NFSD},
+		{"/proc/thread-self/ns/net", &grants.Network},
+		{"/proc/thread-self/ns/mnt", &grants.MountNamespace},
+		{"/usr/sbin/exportfs", &grants.ExportFS},
+		{"/usr/sbin/rpcbind", &grants.RPCBind},
+		{"/usr/sbin/rpc.mountd", &grants.Mountd},
+		{"/usr/bin/rpcinfo", &grants.Info},
+	} {
+		file, err := os.Open(entry.path)
 		if err != nil {
 			return nil, err
 		}
-		defer func() { result = errors.Join(result, grant.Close()) }()
-		grants[i] = grant
+		defer func() { result = errors.Join(result, file.Close()) }()
+		*entry.file = file
 	}
-	address := netip.AddrFrom4([4]byte{127, 0, 0, 1})
-	if controller, err := nfskernel.OpenLinux(ctx, grants[0], grants[2], grants[1], address); controller != nil || !errors.Is(err, nfskernel.ErrRefused) {
-		return controller, errors.New("Linux NFSD accepted swapped namespace grants")
-	}
-	controller, err := nfskernel.OpenLinux(ctx, grants[0], grants[1], grants[2], address)
-	if err != nil {
-		return controller, err
-	}
-	lock, err := os.OpenFile("/run/.phantowd-nfs-kernel.lock", os.O_WRONLY, 0)
-	if err != nil {
-		return controller, err
-	}
-	defer func() { result = errors.Join(result, lock.Close()) }()
-	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); !errors.Is(err, unix.EWOULDBLOCK) {
-		return controller, errors.New("Linux NFSD admitted another lock claimant")
-	}
-	return controller, nil
+	return use(grants)
 }
 
-func (b *ownerNFSQEMU) VerifyReady(ctx context.Context) error {
-	if err := b.kernel.CheckRunning(ctx); err != nil {
-		return err
-	}
-	for _, child := range b.helpers {
-		if child == nil {
-			return errors.New("NFS helper absent")
-		}
-		select {
-		case err := <-child.done:
-			return errors.Join(errors.New("NFS helper exited"), err)
-		default:
-		}
-	}
-	current, err := runQEMUExportfsContext(ctx, "-s")
-	lines := normalizedQEMUExportLines(current)
-	if err != nil || len(lines) != 1 || !matchesQEMUOwnerMountedExportAccess(lines[0], ownerNFSRoot, b.uid, b.gid, b.access) {
-		return errors.New("NFS live export differs from generated policy")
-	}
-	return nil
-}
+func prepareOwnerNFSRuntime(ctx context.Context, inputs *nfsowner.RetainedInputs) (*nfsowner.Owner, error) {
+	return withQEMUNFSGrants(netip.AddrFrom4([4]byte{127, 0, 0, 1}), verifyOwnerNFSClientAbsent, func(grants nfsowner.LinuxServiceGrants) (_ *nfsowner.Owner, result error) {
 
-func (b *ownerNFSQEMU) Stop(ctx context.Context) error {
-	if b.kernel != nil {
-		if err := b.kernel.Stop(ctx); err != nil {
-			return err
+		wrong := grants
+		wrong.Network, wrong.MountNamespace = wrong.MountNamespace, wrong.Network
+		if owner, err := nfsowner.NewManagedLinuxQEMU(ctx, inputs, wrong); owner != nil || !errors.Is(err, nfskernel.ErrRefused) || constructionreview.Contains(err) {
+			return owner, errors.Join(errors.New("managed NFSD did not cleanly refuse swapped namespace grants"), err)
 		}
-	}
-	if b.exported {
-		if _, err := runQEMUExportfsContext(ctx, "-u", "127.0.0.1/32:"+ownerNFSRoot); err != nil {
-			return err
+		if err := nfsowner.CheckStaleManagedStateQEMU(ctx, inputs, grants); err != nil {
+			return nil, err
 		}
-		out, err := runQEMUExportfsContext(ctx, "-s")
-		if err != nil || len(normalizedQEMUExportLines(out)) != 0 {
-			return errors.New("NFS export removal uncertain")
+		incomplete := grants
+		incomplete.Mountd = nil
+		if owner, err := nfsowner.NewManagedLinuxQEMU(ctx, inputs, incomplete); owner != nil || err == nil || constructionreview.Contains(err) {
+			return owner, errors.Join(errors.New("managed construction did not unwind a refused mountd grant"), err)
 		}
-		b.exported = false
-	}
-	for i := len(b.helpers) - 1; i >= 0; i-- {
-		if b.helpers[i] == nil {
-			continue
-		}
-		if err := b.helpers[i].stop(ctx); err != nil {
-			return err
-		}
-		b.helpers[i] = nil
-	}
-	return nil
-}
 
-func (b *ownerNFSQEMU) Close(ctx context.Context) error {
-	if b.kernel != nil {
-		if err := b.kernel.Close(ctx); err != nil {
-			return err
+		owner, err := nfsowner.NewManagedLinuxQEMU(ctx, inputs, grants)
+		if err != nil {
+			return owner, err
 		}
-	}
-	return os.Remove(ownerNFSClient)
+		lock, err := os.OpenFile("/run/.phantowd-nfs-kernel.lock", os.O_WRONLY, 0)
+		if err != nil {
+			return owner, err
+		}
+		defer func() { result = errors.Join(result, lock.Close()) }()
+		if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); !errors.Is(err, unix.EWOULDBLOCK) {
+			return owner, errors.New("Linux NFSD admitted another lock claimant")
+		}
+		return owner, nfsowner.CheckManagedRefusalsQEMU(ctx, owner)
+	})
 }
 
 func (b *ownerNFSQEMU) releaseBorrowedInputs(ctx context.Context) error {
+	if err := nfsowner.CheckManagedStateReapedQEMU(); err != nil {
+		return err
+	}
+	if err := os.Remove(ownerNFSClient); err != nil {
+		return err
+	}
+	return b.releaseFixtureClaims(ctx)
+}
+
+func (b *ownerNFSQEMU) releaseFixtureClaims(ctx context.Context) error {
 	// The parent owns both claims through verified service and storage close.
 	if err := errors.Join(b.identityLease.Verify(ctx), b.policyLease.Verify(ctx)); err != nil {
 		return err
@@ -550,45 +518,4 @@ func (b *ownerNFSQEMU) command(ctx context.Context, path string, args ...string)
 		return fmt.Errorf("NFS command %s: %w", path, err)
 	}
 	return nil
-}
-
-func (b *ownerNFSQEMU) waitRPC(ctx context.Context, program, version string) error {
-	for {
-		if b.command(ctx, "/usr/bin/rpcinfo", "-T", "tcp", "127.0.0.1", program, version) == nil {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(50 * time.Millisecond):
-		}
-	}
-}
-
-func startOwnerNFSChild(path string, args ...string) (*ownerNFSChild, error) {
-	// Owner.Start's short context ends on return; it must not kill healthy children.
-	cmd := exec.Command(path, args...)
-	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
-	if err := cmd.Start(); err != nil {
-		return nil, err
-	}
-	child := &ownerNFSChild{command: cmd, done: make(chan error, 1)}
-	go func() { child.done <- cmd.Wait() }()
-	return child, nil
-}
-
-func (child *ownerNFSChild) stop(ctx context.Context) error {
-	if err := child.command.Process.Signal(syscall.SIGTERM); err != nil {
-		return err
-	}
-	select {
-	case err := <-child.done:
-		var exit *exec.ExitError
-		if err == nil || errors.As(err, &exit) && exit.ProcessState.Sys().(syscall.WaitStatus).Signal() == syscall.SIGTERM {
-			return nil
-		}
-		return err
-	case <-ctx.Done():
-		return ctx.Err()
-	}
 }

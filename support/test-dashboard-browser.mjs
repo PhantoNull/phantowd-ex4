@@ -1,0 +1,644 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
+
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { createHash, randomBytes, X509Certificate } from "node:crypto";
+import { closeSync, mkdtempSync, mkdirSync, openSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { get } from "node:https";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
+
+const [api, browser = "chromium"] = process.argv.slice(2);
+assert(api && process.argv.length <= 4, "usage: node support/test-dashboard-browser.mjs API_BINARY [CHROMIUM]");
+assert(process.getuid?.() > 0, "run the fixture and Chromium sandbox as an ordinary Linux user");
+
+function command(file, args, options = {}) {
+  const result = spawnSync(file, args, { ...options, timeout: 10000 });
+  assert.equal(result.status, 0, result.error?.message ?? String(result.stderr));
+}
+
+async function until(description, read) {
+  const deadline = Date.now() + 12000;
+  do {
+    const value = await read();
+    if (value) return value;
+    await pause(75);
+  } while (Date.now() < deadline);
+  assert.fail(description);
+}
+
+async function freePort() {
+  const socket = createServer();
+  await new Promise((ready, reject) => socket.listen(0, "127.0.0.1", ready).once("error", reject));
+  const { port } = socket.address();
+  await new Promise((ready, reject) => socket.close(error => error ? reject(error) : ready()));
+  return port;
+}
+
+const scratch = mkdtempSync(join(tmpdir(), "phantowd-browser-"));
+const children = [];
+const sockets = [];
+try {
+  const state = join(scratch, "state");
+  const cert = join(scratch, "cert.pem");
+  const key = join(scratch, "key.pem");
+  const profile = join(scratch, "profile");
+  const credentials = { username: "browser-admin", password: randomBytes(24).toString("base64url") };
+  mkdirSync(state, { mode: 0o700 });
+  const stateFD = openSync(state, "r");
+  try {
+    command(resolve(api), ["--provision-administrator"], {
+      input: JSON.stringify(credentials), stdio: ["pipe", "ignore", "pipe", stateFD],
+    });
+  } finally {
+    closeSync(stateFD);
+  }
+  command("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+    "-nodes", "-days", "1", "-subj",
+    "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1", "-keyout", key, "-out", cert]);
+  const ca = readFileSync(cert);
+  const spki = new X509Certificate(ca).publicKey.export({ type: "spki", format: "der" });
+  const pin = createHash("sha256").update(spki).digest("base64");
+  const listen = `127.0.0.1:${await freePort()}`;
+  const origin = `https://${listen}`;
+
+  function start(file, args, options) {
+    const child = spawn(file, args, { ...options, detached: true, stdio: ["ignore", "ignore", "inherit"] });
+    const done = new Promise(ready => {
+      child.once("exit", ready);
+      child.once("error", error => { console.error(error.message); ready(); });
+    });
+    children.push({ child, done });
+    return child;
+  }
+
+  const server = start(resolve(api), [], { env: {
+    PATH: process.env.PATH, PHANTOWD_STATE_DIR: state, PHANTOWD_LISTEN_ADDR: listen,
+    PHANTOWD_PUBLIC_ORIGIN: origin, PHANTOWD_TLS_CERT_FILE: cert, PHANTOWD_TLS_KEY_FILE: key,
+  } });
+  await until("management HTTPS endpoint did not become first-party TLS-ready", () => new Promise(ready => {
+    assert.equal(server.exitCode, null, "management process exited");
+    get(`${origin}/healthz`, { ca, timeout: 750 }, response => {
+      response.resume();
+      ready(response.statusCode === 200 && response.socket.authorized);
+    }).on("error", () => ready(false)).on("timeout", function () { this.destroy(); });
+  }));
+
+  const chromium = start(browser, ["--headless=new", "--remote-debugging-port=0",
+    `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check",
+    "--disable-background-networking", "--disable-component-update", "--disable-sync",
+    "--no-proxy-server", `--ignore-certificate-errors-spki-list=${pin}`, "about:blank"],
+  { env: { ...process.env, TMPDIR: scratch } });
+  const debugFile = join(profile, "DevToolsActivePort");
+  const debugPort = await until("Chromium did not open its local DevTools endpoint", () => {
+    assert.equal(chromium.exitCode, null, "Chromium exited");
+    try { return readFileSync(debugFile, "utf8").split("\n")[0]; }
+    catch (error) { if (error.code !== "ENOENT") throw error; }
+  });
+  const targets = await (await fetch(`http://127.0.0.1:${debugPort}/json/list`, { signal: AbortSignal.timeout(4000) })).json();
+  async function connectDevTools(url) {
+    const socket = new WebSocket(url);
+    sockets.push(socket);
+    await new Promise((ready, reject) => {
+      socket.addEventListener("open", ready, { once: true });
+      socket.addEventListener("error", reject, { once: true });
+      AbortSignal.timeout(4000).addEventListener("abort", () => reject(new Error("DevTools connection timed out")));
+    });
+    let sequence = 0;
+    const pending = new Map();
+    socket.addEventListener("message", ({ data }) => {
+      const reply = JSON.parse(data);
+      pending.get(reply.id)?.(reply);
+    });
+    return async (method, params = {}) => {
+      const id = ++sequence;
+      let timeout;
+      try {
+        const reply = await new Promise((ready, reject) => {
+          timeout = setTimeout(() => reject(new Error(`DevTools command timed out: ${method}`)), 4000);
+          pending.set(id, ready);
+          socket.send(JSON.stringify({ id, method, params }));
+        });
+        assert(!reply.error, `${method}: ${reply.error?.message}`);
+        return reply.result;
+      } finally {
+        clearTimeout(timeout);
+        pending.delete(id);
+      }
+    };
+  }
+  const send = await connectDevTools(targets.find(target => target.type === "page").webSocketDebuggerUrl);
+  async function evaluate(expression, target = send) {
+    const result = await target("Runtime.evaluate", { expression, returnByValue: true });
+    assert(!result.exceptionDetails, result.exceptionDetails?.exception?.description);
+    return result.result.value;
+  }
+  async function pressEnter() {
+    const key = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 };
+    await send("Input.dispatchKeyEvent", { type: "keyDown", text: "\r", unmodifiedText: "\r", ...key });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", ...key });
+  }
+  async function pressTab() {
+    const key = { key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9 };
+    await send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...key });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", ...key });
+  }
+  async function internet(offline) {
+    const throughput = offline ? 0 : -1;
+    await send("Network.emulateNetworkConditions", {
+      offline, latency: 0, downloadThroughput: throughput, uploadThroughput: throughput,
+    });
+  }
+  const snapshot = `document.querySelector("#observed-at")`;
+  const status = `document.querySelector("#snapshot-status")`;
+  await send("Network.enable");
+  await send("Accessibility.enable");
+  const page = await send("Page.navigate", { url: origin });
+  assert(!page.errorText, page.errorText);
+  await until("initial sign-in form is missing", () => evaluate(
+    `document.querySelector("#auth-form")?.dataset.mode === "login" && document.querySelector("#dashboard-content").hidden`));
+  assert(await evaluate("window.isSecureContext"));
+  assert(await evaluate(`(() => {
+    const username = document.querySelector("#auth-username");
+    username.value = "invalid / username";
+    return username.validity.patternMismatch;
+  })()`), "the browser accepted a username outside the allowed characters");
+  await evaluate(`document.querySelector("#auth-username").value = ${JSON.stringify(credentials.username)};
+    document.querySelector("#auth-password").value = ${JSON.stringify(credentials.password)};
+    document.querySelector("#auth-submit").focus();`);
+  await pressEnter();
+  const currentSnapshot = () => evaluate(`!document.querySelector("#dashboard-content").hidden &&
+    ${snapshot}.getAttribute("datetime")`);
+  const before = await until("sign-in did not render a current snapshot", currentSnapshot).catch(async error => {
+    const view = await evaluate(`JSON.stringify({
+      focus: document.activeElement.id, status: ${status}.textContent,
+      auth: document.querySelector("#auth-error").hidden ? "" : document.querySelector("#auth-error").textContent,
+      invalid: [...document.querySelectorAll("#auth-form :invalid")].map(input => input.id),
+    })`);
+    throw new Error(`${error.message}: ${view}`);
+  });
+  assert.equal(await evaluate("document.activeElement.id"), "page-title", "keyboard sign-in lost its focus destination");
+  const availableStatus = await evaluate(`${status}.textContent`);
+  const temperature = await evaluate(`(() => {
+    const element = document.querySelector("#soc-temperature-value");
+    const system = JSON.parse(supportSnapshot.serialize(Date.now())).observations.system;
+    return { report: system.soc_temperature, text: element.textContent, hidden: element.hidden };
+  })()`);
+  const thermalLabels = {
+    unavailable: "SoC temperature unavailable",
+    "invalid-reading": "SoC temperature reading invalid",
+    "ambiguous-zone": "SoC temperature sensor ambiguous",
+    "not-applicable": "",
+  };
+  const sample = temperature.report;
+  assert(sample, "the real system response did not include a thermal diagnostic");
+  if (sample.status === "observed") {
+    assert(Number.isInteger(sample.millicelsius));
+    assert.equal(temperature.text, `SoC ${(sample.millicelsius / 1000).toFixed(1)} °C`);
+  } else {
+    assert(Object.hasOwn(thermalLabels, sample.status));
+    assert.equal(temperature.text, thermalLabels[sample.status]);
+    assert(!Object.hasOwn(sample, "millicelsius"));
+  }
+  assert.equal(temperature.hidden, temperature.text === "");
+  const { cookies } = await send("Network.getCookies", { urls: [origin] });
+  assert(cookies.some(cookie => cookie.httpOnly && cookie.secure && cookie.sameSite === "Strict"),
+    "the browser did not store a strict, secure, HttpOnly session cookie");
+  const { nodes } = await send("Accessibility.getFullAXTree");
+  const refresh = nodes.find(node => node.role.value === "button" && node.name?.value === "Refresh snapshot");
+  assert(refresh, "Refresh snapshot button missing from accessibility tree");
+  assert(nodes.some(node => node.role.value === "status" && node.properties?.some(property =>
+    property.name === "live" && property.value.value === "polite")), "live status missing from accessibility tree");
+
+  for (const width of [390, 768, 1280]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: false });
+    const layout = await evaluate(`({
+      viewportWidth: window.innerWidth,
+      contentWidth: document.documentElement.clientWidth,
+      pageWidth: document.documentElement.scrollWidth,
+      actions: ["#logout", "#refresh"].map(selector => {
+        const { left, right } = document.querySelector(selector).getBoundingClientRect();
+        return { left, right };
+      }),
+    })`);
+    assert.equal(layout.viewportWidth, width);
+    assert.equal(layout.pageWidth, layout.contentWidth, `dashboard scroll width at ${width}px`);
+    assert(layout.actions.every(({ left, right }) => left >= 0 && right <= layout.contentWidth && right > left),
+      `dashboard actions exceed the ${width}px viewport: ${JSON.stringify(layout.actions)}`);
+  }
+
+  const downloads = join(scratch, "downloads");
+  mkdirSync(downloads, { mode: 0o700 });
+  await send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: downloads });
+  await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 900, deviceScaleFactor: 1, mobile: false });
+  const supportPath = join(downloads, "phantowd-sanitized-support-v1.json");
+  async function readSupportDownload() {
+    const bytes = await until("the browser did not save the requested support file", () => {
+      try { return readFileSync(supportPath); }
+      catch (error) { if (error.code !== "ENOENT") throw error; }
+    });
+    unlinkSync(supportPath);
+    assert(bytes.byteLength <= 4096);
+    assert(!bytes.includes(credentials.username) && !bytes.includes(credentials.password));
+    const report = JSON.parse(bytes.toString("utf8"));
+    assert.equal(report.format, "phantowd-sanitized-support");
+    assert.equal(report.schema_version, 1);
+    return report;
+  }
+  // The host HTTPS fixture lacks the privileged RC0 supervisor. Supply only
+  // that endpoint's bounded response to exercise the actual browser download.
+  await evaluate(`(() => {
+    window.fixtureOriginalFetch = window.fetch;
+    window.supervisorReads = 0;
+    window.fetch = (input, ...options) => {
+      if (input !== "/api/v1/nas-services/runtime-status") return window.fixtureOriginalFetch(input, ...options);
+      window.supervisorReads++;
+      return new Promise(resolve => {
+        window.releaseSupervisorStatus = () => resolve(Response.json({ schema_version: 1, scope: "supervisor-lifecycle",
+          services: { smb: "review_required", nfs: "inactive", iscsi: "inactive" },
+          review_reasons: { smb: "cooling_unverified" }, update_trial: "fallback_confirmation_historical",
+          state_media: "no_available_blocks" }));
+      });
+    };
+    document.querySelector("#runtime-status-load").focus();
+  })()`);
+  await pressEnter();
+  await until("the supervisor status request was not sent", () => evaluate('typeof window.releaseSupervisorStatus === "function"'));
+  assert.equal(await evaluate("document.activeElement.id"), "runtime-status-load");
+  await evaluate(`(() => {
+    const button = document.querySelector("#runtime-status-load");
+    button.blur();
+    button.focus();
+  })()`);
+  assert.equal(await evaluate("document.activeElement.id"), "runtime-status-load", "the pending supervisor button lost its focusability");
+  assert.equal(await evaluate('document.activeElement.getAttribute("aria-disabled")'), "true");
+  await pressEnter();
+  assert.equal(await evaluate("window.supervisorReads"), 1, "a pending supervisor status request was duplicated");
+  await evaluate("window.releaseSupervisorStatus();");
+  await until("firmware review status did not render", () => evaluate(`Array.from(document.querySelectorAll("#runtime-status-services li")).some(
+    row => row.textContent === "Firmware update: Review required (fallback was confirmed on a previous boot)")`));
+  assert(await evaluate(`Array.from(document.querySelectorAll("#runtime-status-services li")).some(
+    row => row.textContent === "Management state: No space outside the filesystem reserve")`));
+  assert.equal(await evaluate("document.activeElement.id"), "runtime-status-load");
+  assert.equal(await evaluate('document.activeElement.getAttribute("aria-disabled")'), null);
+  await evaluate("window.fetch = window.fixtureOriginalFetch; delete window.fixtureOriginalFetch;");
+
+  // The host fixture supplies the trial responses while using the real HTTPS session.
+  await evaluate(`(() => {
+    window.fixtureOriginalFetch = window.fetch;
+    window.trialReads = 0;
+    window.trialNeedsReview = false;
+    const offer = { slot: "lan-1", previous: "192.0.2.10/24", candidate: "192.0.2.11/24",
+      candidate_sha256: "a".repeat(64), window_seconds: 60, phase: "candidate-observed" };
+    window.fetch = (input, ...options) => {
+      if (input === "/api/v1/network/trial") {
+        window.trialReads++;
+        return Promise.resolve(window.trialNeedsReview ?
+          Response.json({ error: "network_trial_reconciliation_required" }, { status: 503 }) : Response.json(offer));
+      }
+      if (input === "/api/v1/network/trial/confirmation") {
+        return new Promise(resolve => {
+          window.releaseTrialConfirmation = () => resolve(Response.json({
+            error: "network_trial_reconciliation_required",
+          }, { status: 503 }));
+        });
+      }
+      return window.fixtureOriginalFetch(input, ...options);
+    };
+    document.querySelector("#network-trial-panel summary").focus();
+  })()`);
+  await pressEnter();
+  await pressTab();
+  assert.equal(await evaluate("document.activeElement.id"), "network-trial-load");
+  await pressEnter();
+  await until("the candidate trial was not displayed", () => evaluate('!document.querySelector("#network-trial-confirm").hidden'));
+  assert.equal(await evaluate("document.activeElement.id"), "network-trial-load");
+  await pressTab();
+  assert.equal(await evaluate("document.activeElement.id"), "network-trial-confirm");
+  await pressEnter();
+  await until("the browser did not submit the reviewed trial", () => evaluate('typeof window.releaseTrialConfirmation === "function"'));
+  assert.equal(await evaluate("document.activeElement.id"), "network-trial-load");
+  assert.equal(await evaluate('document.activeElement.getAttribute("aria-disabled")'), "true");
+  await pressEnter();
+  assert.equal(await evaluate("window.trialReads"), 1, "a pending confirmation allowed another trial request");
+  await evaluate("window.releaseTrialConfirmation();");
+  await until("the trial reconciliation instructions were not displayed", () => evaluate(`
+    document.querySelector("#network-trial-message").textContent.includes("Reconnect using the original address") &&
+    document.querySelector("#network-trial-addresses").textContent.includes("192.0.2.10/24")`));
+  assert.equal(await evaluate("document.activeElement.id"), "network-trial-load");
+  assert.equal(await evaluate('document.activeElement.getAttribute("aria-disabled")'), null);
+  await evaluate("window.trialNeedsReview = true;");
+  await pressEnter();
+  await until("refresh did not clear the stale address trial", () => evaluate(`
+    document.querySelector("#network-trial-message").textContent.includes("The network trial needs review") &&
+    document.querySelector("#network-trial-addresses").hidden &&
+    document.querySelector("#network-trial-start").hidden &&
+    document.querySelector("#network-trial-confirm").hidden`));
+  assert.equal(await evaluate("document.activeElement.id"), "network-trial-load");
+  await evaluate("window.fetch = window.fixtureOriginalFetch; delete window.fixtureOriginalFetch;");
+
+  // The host daemon supplies HTTPS and the actual administrator session. Only
+  // the retained NAS owner is simulated here, including its lost PUT reply.
+  const capacity = "9223372036854775296";
+  function restoreWire(revision, bytes) {
+    const schema_version = 1;
+    const policyRevision = { schema_version, revision };
+    return JSON.stringify({ format: "phantowd-nas-service-config", ...policyRevision,
+      file_services: { format: "phantowd-file-service-config", ...policyRevision,
+        shares: { format: "phantowd-share-config", ...policyRevision, volumes: [
+          { id: "media", filesystem_uuid: "11111111-2222-3333-4444-555555555555" },
+        ], users: [], shares: [] },
+        nfs: { format: "phantowd-nfs-policy", ...policyRevision, volume_revision: revision, exports: [] } },
+      iscsi: { format: "phantowd-iscsi-policy", ...policyRevision, volume_revision: revision,
+        backings: [{ id: "lun", volume_id: "media", relative_path: "blocks/lun.img", capacity_bytes: 512,
+          block_size: 512, allocation: "preallocated" }], targets: [] },
+    }).replace('"capacity_bytes":512', `"capacity_bytes":${bytes}`);
+  }
+  const restoreBackup = '{"format":"phantowd-nas-policy-backup","schema_version":1,"configuration":' + restoreWire(4, capacity) + '}';
+  const backupPath = join(scratch, "nas-backup.json");
+  writeFileSync(backupPath, restoreBackup, { mode: 0o600 });
+  await evaluate(`(() => {
+    const savedScope = "stored-desired-nas-policy-only";
+    const flags = { schema_version: 1, saved: false, applied: false, activation_available: false };
+    const originals = [${JSON.stringify(restoreWire(4, "512"))}, ${JSON.stringify(restoreWire(5, capacity))}];
+    const candidates = [${JSON.stringify(restoreWire(5, capacity))}, ${JSON.stringify(restoreWire(6, capacity))}];
+    const originalFetch = window.fetch;
+    const trace = window.fixtureRestore = { reads: 0, previews: [], writes: [], committed: false };
+    window.fixtureOriginalFetch = originalFetch;
+    window.fetch = (input, options) => {
+      const current = Number(trace.committed);
+      if (input === "/api/v1/nas-services/configuration") {
+        if (options.method === "GET") {
+          trace.reads++;
+          return Promise.resolve(Response.json({ ...flags, scope: savedScope, revision: 4 + current,
+            configuration: JSON.parse(originals[current]), backing_capacities: { lun: current ? ${JSON.stringify(capacity)} : "512" } }));
+        }
+        trace.writes.push({ body: options.body, csrf: Boolean(options.headers["X-PhantoWD-CSRF"]) });
+        trace.committed = true;
+        return new Promise((resolve, reject) => { trace.loseReply = () => reject(new TypeError("Response lost")); });
+      }
+      if (input === "/api/v1/nas-services/restore-preview") {
+        trace.previews.push({ body: options.body, expected: options.headers["X-PhantoWD-Expected-Revision"] });
+        const reply = Response.json({ ...flags, scope: "nas-policy-restore-preview-only", runtime_validated: false,
+          expected_revision: 4 + current, candidate_json: candidates[current], matches_current: trace.committed,
+          backing_capacities: { lun: ${JSON.stringify(capacity)} } });
+        if (trace.committed) return Promise.resolve(reply);
+        return new Promise(resolve => { trace.finishReview = () => resolve(reply); });
+      }
+      return originalFetch(input, options);
+    };
+  })()`);
+  const { root } = await send("DOM.getDocument");
+  const { nodeId: upload } = await send("DOM.querySelector", { nodeId: root.nodeId, selector: "#nas-restore-file" });
+  await send("DOM.setFileInputFiles", { nodeId: upload, files: [backupPath] });
+  assert.match(await evaluate('document.querySelector("#nas-restore-status").textContent'), /Backup selected/);
+  await evaluate('document.querySelector("#nas-restore-file").focus();');
+  await pressTab();
+  assert.equal(await evaluate("document.activeElement.id"), "nas-restore-preview");
+  await pressEnter();
+  await until("the NAS backup review request was not sent", () => evaluate('typeof fixtureRestore.finishReview === "function"'));
+  assert.equal(await evaluate("document.activeElement.id"), "nas-restore-preview", "pending review lost keyboard focus");
+  assert.equal(await evaluate('document.activeElement.getAttribute("aria-disabled")'), "true");
+  await pressEnter();
+  assert.equal(await evaluate("fixtureRestore.previews.length"), 1);
+  await evaluate("fixtureRestore.finishReview();");
+  await until("the NAS review did not show the exact 64-bit capacity", () => evaluate(
+    `!document.querySelector("#nas-restore-review").hidden && document.querySelector("#nas-restore-diff").textContent.includes(${JSON.stringify(capacity)})`));
+  assert.equal(await evaluate("fixtureRestore.writes.length"), 0);
+  await pressTab();
+  assert.equal(await evaluate("document.activeElement.id"), "nas-restore-review", "the review must precede Save in keyboard order");
+  await pressTab();
+  assert.equal(await evaluate("document.activeElement.id"), "nas-restore-save");
+  await pressEnter();
+  await until("no explicit reviewed PUT was sent", () => evaluate('typeof fixtureRestore.loseReply === "function"'));
+  assert.equal(await evaluate("document.activeElement.id"), "nas-restore-status", "saving lost its status focus");
+  await pressEnter();
+  assert.deepEqual(await evaluate("fixtureRestore.writes"), [{ body: restoreWire(5, capacity), csrf: true }]);
+  await evaluate("fixtureRestore.loseReply();");
+  await until("the lost reply did not offer reconciliation", () => evaluate(
+    'document.querySelector("#nas-restore-status").textContent.includes("may have committed") && !document.querySelector("#nas-restore-preview").disabled'));
+  assert.equal(await evaluate("document.activeElement.id"), "nas-restore-preview", "the next recovery action did not receive focus");
+  await pressEnter();
+  await until("reconciliation did not compare the retained result", () => evaluate(
+    'document.querySelector("#nas-restore-status").textContent.includes("definitions match the attempted backup")'));
+  assert.equal(await evaluate("document.activeElement.id"), "nas-restore-file", "reconciliation did not return focus to the file field");
+  assert.deepEqual(await evaluate("fixtureRestore.previews"), [
+    { body: restoreBackup, expected: "4" }, { body: restoreBackup, expected: "5" },
+  ]);
+  assert.equal(await evaluate("fixtureRestore.reads"), 2);
+  assert.equal(await evaluate("fixtureRestore.writes.length"), 1);
+  await evaluate("window.fetch = window.fixtureOriginalFetch; delete window.fixtureOriginalFetch;");
+
+  const priorReport = await evaluate("JSON.parse(supportSnapshot.serialize(Date.now()))");
+  const apiRequests = `performance.getEntriesByType("resource").filter(entry =>
+    new URL(entry.name).pathname.startsWith("/api/v1/")).length`;
+  const beforeExport = await evaluate(apiRequests);
+  await evaluate('document.querySelector("#support-panel summary").focus();');
+  await pressEnter();
+  assert(await evaluate('document.querySelector("#support-panel").open'));
+  const supportTree = await send("Accessibility.getFullAXTree");
+  assert(supportTree.nodes.some(node => node.role.value === "button" && node.name?.value === "Download sanitized report"),
+    "support download is missing from the accessibility tree");
+  await pressTab();
+  assert.equal(await evaluate("document.activeElement.id"), "support-download");
+  await pressEnter();
+  const downloaded = await readSupportDownload();
+  assert.equal(downloaded.received_at, priorReport.received_at);
+  const { update_trial, service_runtime, state_media, ...snapshotObservations } = downloaded.observations;
+  assert.deepEqual(snapshotObservations, priorReport.observations);
+  assert.deepEqual(Object.keys(update_trial), ["status", "received_at"]);
+  assert.equal(update_trial.status, "fallback_confirmation_historical");
+  assert(Number.isFinite(Date.parse(update_trial.received_at)));
+  assert.deepEqual(state_media, { status: "no_available_blocks", received_at: update_trial.received_at });
+  assert.deepEqual(service_runtime, {
+    services: { smb: "review_required", nfs: "inactive", iscsi: "inactive" },
+    review_reasons: { smb: "cooling_unverified" }, received_at: update_trial.received_at,
+  });
+  assert.equal(await evaluate(apiRequests), beforeExport, "export triggered a new API request");
+  assert.equal(await evaluate("document.activeElement.id"), "support-download", "export lost keyboard focus");
+
+  await evaluate(`(() => {
+    window.fixtureOriginalFetch = window.fetch;
+    window.fetch = (input, ...options) => {
+      if (input === "/api/v1/nas-services/runtime-status") {
+        return Promise.resolve(Response.json({ error: "authentication_required" }, { status: 401 }));
+      }
+      const response = window.fixtureOriginalFetch(input, ...options);
+      if (input !== "/api/v1/auth/status") return response;
+      return new Promise(resolve => { window.releaseSupervisorSessionCheck = () => resolve(response); });
+    };
+    document.querySelector("#runtime-status-load").focus();
+  })()`);
+  await pressEnter();
+  await until("the supervisor refusal did not trigger a session check", () => evaluate(
+    'typeof window.releaseSupervisorSessionCheck === "function"'));
+  assert(await evaluate(`document.querySelector("#dashboard-content").hidden &&
+    !${snapshot}.hasAttribute("datetime") && supportSnapshot === null && runtimeStatusState.observation === null`),
+  "a supervisor refusal left prior diagnostics or a support report available");
+  assert.equal(await evaluate("document.activeElement.id"), "auth-title");
+  await evaluate("window.releaseSupervisorSessionCheck();");
+  await until("the rechecked session did not load a fresh snapshot", currentSnapshot);
+  assert.equal(await evaluate("document.activeElement.id"), "page-title");
+  await evaluate("window.fetch = window.fixtureOriginalFetch; delete window.fixtureOriginalFetch;");
+
+  await internet(true);
+  await evaluate('document.querySelector("#refresh").focus();');
+  await pressEnter();
+  await until("offline refresh left stale values visible", () => evaluate(
+    `${status}.textContent.includes("Current values were cleared") &&
+    !${snapshot}.hasAttribute("datetime") &&
+    document.querySelector("#kernel-value").textContent === "Unavailable" &&
+    document.querySelector("#soc-temperature-value").hidden &&
+    !document.querySelector("#error-banner").hidden`));
+  assert.equal(await evaluate("document.activeElement.id"), "refresh", "failed refresh lost keyboard focus");
+  await evaluate('document.querySelector("#support-download").focus();');
+  await pressEnter();
+  const unavailableReport = await readSupportDownload();
+  assert.notEqual(unavailableReport.received_at, downloaded.received_at);
+  assert.deepEqual(unavailableReport.observations, Object.fromEntries(
+    ["system", "storage", "arrays", "mounts"].map(domain => [domain, { status: "unavailable" }])));
+  await internet(false);
+  await evaluate('document.querySelector("#refresh").focus();');
+  await pressEnter();
+  const after = await until("dashboard did not recover without another sign-in", currentSnapshot);
+  assert(Date.parse(after) >= Date.parse(before), "recovered snapshot predates the first sample");
+  assert.equal(await evaluate(`${status}.textContent`), availableStatus);
+  assert.equal(await evaluate("document.activeElement.id"), "refresh", "successful refresh lost keyboard focus");
+  assert(await evaluate('!document.querySelector("#support-download").disabled'));
+
+  const secondTarget = await fetch(`http://127.0.0.1:${debugPort}/json/new?${encodeURIComponent(origin)}`, {
+    method: "PUT", signal: AbortSignal.timeout(4000),
+  });
+  assert(secondTarget.ok, `could not open a second same-origin tab: ${secondTarget.status}`);
+  const peer = await connectDevTools((await secondTarget.json()).webSocketDebuggerUrl);
+  const peerRead = (expression) => evaluate(expression, peer);
+  const peerSnapshot = () => peerRead(
+    `document.querySelector("#dashboard-content")?.hidden === false && ${snapshot}.hasAttribute("datetime")`);
+  await until("second tab could not observe the shared browser session", peerSnapshot);
+  await peerRead(`(() => {
+    const originalFetch = window.fetch;
+    window.fetch = async (...args) => {
+      const response = await originalFetch(...args);
+      if (args[0] === "/api/v1/system" && !window.releaseSystemRead) {
+        await new Promise(resolve => { window.releaseSystemRead = resolve; });
+        window.heldSystemResponseReturned = true;
+      }
+      return response;
+    };
+    document.querySelector("#refresh").focus();
+    document.querySelector("#refresh").click();
+  })()`);
+  await until("second tab did not hold an authenticated response", () => peerRead('typeof window.releaseSystemRead === "function"'));
+  assert.equal(await peerRead("document.activeElement.id"), "refresh", "pending refresh lost keyboard focus");
+  const pendingTree = await peer("Accessibility.getFullAXTree");
+  const pendingRefresh = pendingTree.nodes.find(node => node.role.value === "button" && node.name?.value === "Refreshing…");
+  assert(pendingRefresh?.properties?.some(property => property.name === "disabled" && property.value.value === true),
+    "pending refresh is missing its disabled state from the accessibility tree");
+  assert(await peerRead('document.querySelector("#support-download").disabled && supportSnapshot === null'),
+    "an in-flight refresh left the prior support report available");
+  await peerRead('document.querySelector("#logout").focus();');
+  assert.equal(await peerRead("document.activeElement.id"), "logout");
+  const peerRetired = () => peerRead(`document.querySelector("#dashboard-content").hidden &&
+    !${snapshot}.hasAttribute("datetime") && document.querySelector("#support-download").disabled &&
+    !document.querySelector("#auth-retry").hidden`);
+  await evaluate('document.querySelector("#logout").focus();');
+  await pressEnter();
+  await until("sign-out left private data visible in the second tab", peerRetired);
+  await until("keyboard sign-out lost its focus destination", () => evaluate('document.activeElement.id === "auth-title"'));
+  assert.equal(await peerRead("document.activeElement.id"), "auth-title");
+  await peerRead("window.releaseSystemRead();");
+  await until("held response was not returned", () => peerRead("window.heldSystemResponseReturned"));
+  assert(await peerRetired(), "a late authenticated response repopulated the retired tab");
+
+  async function signIn(password) {
+    await until("sign-in form did not open", () => evaluate('!document.querySelector("#auth-form").hidden'));
+    await evaluate(`document.querySelector("#auth-username").value = ${JSON.stringify(credentials.username)};
+      document.querySelector("#auth-password").value = ${JSON.stringify(password)};
+      document.querySelector("#auth-submit").focus();`);
+    await pressEnter();
+    await until("sign-in did not restore current diagnostics", currentSnapshot);
+  }
+  await signIn(credentials.password);
+  async function verifyPeerSession() {
+    await peerRead('document.querySelector("#auth-retry").focus(); document.activeElement.click();');
+    await until("second tab did not verify the new sign-in", peerSnapshot);
+    assert.equal(await peerRead("document.activeElement.id"), "page-title", "session check lost its focus destination");
+  }
+  await verifyPeerSession();
+
+  async function changePassword(current, next) {
+    await evaluate(`document.querySelector("#password-panel").open = true;
+      document.querySelector("#password-current").value = ${JSON.stringify(current)};
+      document.querySelector("#password-new").value = ${JSON.stringify(next)};
+      document.querySelector("#password-confirm").value = ${JSON.stringify(next)};
+      document.querySelector("#password-submit").focus();`);
+    await pressEnter();
+  }
+  const nextPassword = randomBytes(24).toString("base64url");
+  await changePassword(credentials.password, nextPassword);
+  await until("password change left private data visible in the second tab", peerRetired);
+  await until("password change lost its focus destination", () => evaluate('document.activeElement.id === "auth-title"'));
+  await signIn(nextPassword);
+
+  await peerRead(`(() => {
+    const originalFetch = window.fetch;
+    window.fetch = async (...args) => {
+      const response = await originalFetch(...args);
+      if (args[0] === "/api/v1/auth/status" && !window.releaseAuthRead) {
+        await new Promise(resolve => { window.releaseAuthRead = resolve; });
+        window.heldAuthResponseReturned = true;
+      }
+      return response;
+    };
+    document.querySelector("#auth-retry").click();
+  })()`);
+  await until("second tab did not hold its authenticated status response", () => peerRead('typeof window.releaseAuthRead === "function"'));
+  await evaluate('document.querySelector("#logout-all").click();');
+  await until("sign out all did not end the primary session", () => evaluate('!document.querySelector("#auth-form").hidden'));
+  await peerRead("window.releaseAuthRead();");
+  await until("held status response was not processed", () => peerRead(
+    'window.heldAuthResponseReturned && !document.querySelector("#auth-retry").hasAttribute("aria-disabled")'));
+  assert(await peerRetired(), "a late authenticated status reopened the retired tab");
+  await signIn(nextPassword);
+  await verifyPeerSession();
+
+  await evaluate(`(() => {
+    const originalFetch = window.fetch;
+    window.passwordPosts = 0;
+    window.fetch = async (...args) => {
+      if (args[0] !== "/api/v1/auth/password") return originalFetch(...args);
+      window.passwordPosts++;
+      const response = await originalFetch(...args);
+      window.passwordWriteAccepted = response.ok;
+      throw new TypeError("fixture withheld the password-change response");
+    };
+  })()`);
+  const recoveredPassword = randomBytes(24).toString("base64url");
+  await changePassword(nextPassword, recoveredPassword);
+  await until("uncertain password change left data visible in the other tab", peerRetired);
+  await until("primary tab did not report the uncertain outcome", () => evaluate(
+    'document.querySelector("#auth-error").textContent.includes("outcome could not be confirmed")'));
+  assert.equal(await evaluate("document.activeElement.id"), "auth-title", "uncertain password change lost its focus destination");
+  assert(await evaluate("window.passwordWriteAccepted"));
+  await evaluate('document.querySelector("#auth-retry").click();');
+  await signIn(recoveredPassword);
+  assert.equal(await evaluate("window.passwordPosts"), 1, "the uncertain change was automatically retried");
+  console.log("dashboard Chromium HTTPS sign-in, supervisor session recovery, keyboard focus continuity, IPv4 trial reconciliation, NAS restore reconciliation, support download, 390/768/1280px layout, offline recovery and cross-tab session retirement passed");
+} finally {
+  for (const socket of sockets) socket.close();
+  for (const { child } of children.reverse()) {
+    if (child.pid) {
+      try { process.kill(-child.pid, "SIGTERM"); }
+      catch (error) { if (error.code !== "ESRCH") throw error; }
+    }
+  }
+  await Promise.race([Promise.all(children.map(({ done }) => done)), pause(2000, undefined, { ref: false })]);
+  for (const { child } of children) {
+    if (child.pid && child.exitCode === null && child.signalCode === null) process.kill(-child.pid, "SIGKILL");
+  }
+  await Promise.all(children.map(({ done }) => done));
+  rmSync(scratch, { recursive: true, force: true });
+}

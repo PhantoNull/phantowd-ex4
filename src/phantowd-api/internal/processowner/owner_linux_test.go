@@ -297,6 +297,28 @@ func TestFailedStartForcedCleanupCannotClearReview(t *testing.T) {
 	}
 }
 
+func TestExpiredReadinessCannotAdmitAnAffirmativeProbe(t *testing.T) {
+	if mode, ok := processOwnerChildMode(os.Args); ok {
+		runProcessOwnerChild(t, mode)
+		return
+	}
+	owner := New()
+	started, err := owner.Start(t.Context(), Spec{
+		Executable: os.Args[0],
+		Args:       []string{"-test.run=^TestExpiredReadinessCannotAdmitAnAffirmativeProbe$", "--", "wait"},
+		Ready: func(ctx context.Context) (bool, error) {
+			<-ctx.Done()
+			return true, nil
+		},
+		ReadyTimeout: 100 * time.Millisecond, ProbeInterval: 10 * time.Millisecond,
+		StopTimeout: time.Second,
+	})
+	if !errors.Is(err, ErrNotReady) || !errors.Is(err, context.DeadlineExceeded) ||
+		started.State != StateStopped || started.Generation != 0 || started.PID != 0 {
+		t.Fatalf("expired probe was admitted or lost its deadline: snapshot=%+v err=%v", started, err)
+	}
+}
+
 func TestReadinessFailureRetainsOnlyBoundedPrivateDiagnostics(t *testing.T) {
 	if mode, ok := processOwnerChildMode(os.Args); ok {
 		runProcessOwnerChild(t, mode)

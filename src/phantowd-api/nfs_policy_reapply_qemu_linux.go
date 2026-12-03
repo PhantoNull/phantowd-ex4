@@ -22,7 +22,7 @@ import (
 // The parent retains the original policy/identity/storage Owners and dataset.
 func (parent *ownerNFSQEMU) reapplySavedPolicy(ctx context.Context, previous *nfsowner.Owner, previousTCPPeer string) (result error) {
 	b := &ownerNFSQEMU{storage: parent.storage, identity: parent.identity, policyOwner: parent.policyOwner,
-		uid: parent.uid, gid: parent.gid, access: "rw", phase: "revision2-prepare"}
+		uid: parent.uid, gid: parent.gid, phase: "revision2-prepare"}
 	var owner *nfsowner.Owner
 	defer func() {
 		if result != nil {
@@ -52,12 +52,11 @@ func (parent *ownerNFSQEMU) reapplySavedPolicy(ctx context.Context, previous *nf
 	if err != nil || !enabled || len(roots) != 1 || len(lines) != 2 || !matchesQEMUOwnerMountedExportAccess(lines[1], ownerNFSRoot, b.uid, b.gid, "rw") {
 		return errors.New("saved NFS revision did not derive the fixed read-write export")
 	}
-	b.options = strings.TrimSuffix(strings.TrimPrefix(strings.Fields(lines[1])[1], "127.0.0.1/32("), ")")
 	before, err := os.ReadFile(ownerNFSPolicy + "/nas-services.json")
 	if err != nil {
 		return err
 	}
-	owner, err = nfsowner.NewLinux(b.inputs, b)
+	owner, err = prepareOwnerNFSRuntime(ctx, b.inputs)
 	if err != nil {
 		return err
 	}
@@ -67,6 +66,9 @@ func (parent *ownerNFSQEMU) reapplySavedPolicy(ctx context.Context, previous *nf
 	}
 	b.phase = "revision2-start"
 	if err := owner.Start(ctx); err != nil {
+		return err
+	}
+	if err := nfsowner.CheckManagedRefusalsQEMU(ctx, owner); err != nil {
 		return err
 	}
 	// The old Owner is closed; its calls cannot touch the new backend.
@@ -85,7 +87,7 @@ func (parent *ownerNFSQEMU) reapplySavedPolicy(ctx context.Context, previous *nf
 	if err := os.Mkdir(ownerNFSClient, 0700); err != nil {
 		return err
 	}
-	if err := b.command(ctx, "/bin/mount", "-t", "nfs", "-o", "rw,vers=3,proto=tcp,nolock,soft,timeo=5,retrans=1", "127.0.0.1:"+ownerNFSRoot, ownerNFSClient); err != nil {
+	if err := b.command(ctx, "/bin/mount", "-t", "nfs", "-o", "rw,vers=3,proto=tcp,mountproto=tcp,nolock,soft,timeo=5,retrans=1", "127.0.0.1:"+ownerNFSRoot, ownerNFSClient); err != nil {
 		return err
 	}
 	mounts, err := os.ReadFile("/proc/mounts")
@@ -97,6 +99,9 @@ func (parent *ownerNFSQEMU) reapplySavedPolicy(ctx context.Context, previous *nf
 	data, err := os.ReadFile(ownerNFSClient + "/marker")
 	if err != nil || string(data) != "owner-derived-nfs\n" {
 		return errors.New("saved-policy client lost the previous dataset")
+	}
+	if err := nfsowner.CheckManagedTablesQEMU(ctx, ownerNFSRoot, "127.0.0.1"); err != nil {
+		return err
 	}
 	const payload = "saved-policy-nfs-revision2\n"
 	f, err := os.OpenFile(ownerNFSClient+"/updated", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)

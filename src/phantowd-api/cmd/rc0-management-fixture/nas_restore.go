@@ -1,0 +1,323 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
+
+//go:build linux && qemu
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"strings"
+
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicy"
+)
+
+const configurationPath = "/api/v1/nas-services/configuration"
+
+const restoreCurrentPolicy = root + "/nas-policy/nas-services.json"
+
+func rehearseNASRestore(ctx context.Context, credentials []byte, phase string) error {
+	firstBoot := phase == "restore-seed"
+	recovery := phase == "restore-recovery"
+	proposed := strings.Replace(policy, `"volumes":[]`,
+		`"volumes":[{"id":"boot-data","filesystem_uuid":"`+storageUUID+`"}]`, 1)
+	// Construct the expected confirmation from fixed fixture inputs on each
+	// boot. The reopened policy cannot serve as its own approval.
+	expected := []byte(strings.NewReplacer(`"revision":1`, `"revision":2`,
+		`"volume_revision":1`, `"volume_revision":2`).Replace(proposed))
+	if err := prepareStorageApproval(0); err != nil {
+		return err
+	}
+	if firstBoot {
+		if err := seed(ctx, credentials, policy, false); err != nil {
+			return err
+		}
+		bundle, err := os.ReadFile(tlsRole)
+		if err != nil {
+			return err
+		}
+		fingerprint, err := fixtureCertificateFingerprint(bundle)
+		clear(bundle)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(tlsProof, []byte(fingerprint), 0600); err != nil {
+			return err
+		}
+	}
+	if err := os.WriteFile(proof, []byte(policy), 0600); err != nil {
+		return err
+	}
+	confirmedTLS, tlsErr := os.ReadFile(tlsProof)
+	storage, storageErr := os.ReadFile(storageProof)
+	if err := errors.Join(tlsErr, storageErr); err != nil {
+		return err
+	}
+	storageHash := fmt.Sprintf("%x", sha256.Sum256(storage))
+	publish := func() error {
+		return publishProvisionedState(ctx, "/mnt", proof, string(confirmedTLS), storageHash)
+	}
+	revision := uint64(1)
+	if !firstBoot {
+		if !nasRestoreRefused(ctx, publish()) {
+			return errors.New("reopen accepted the stale restore confirmation")
+		}
+		revision = 2
+		if err := os.WriteFile(proof, expected, 0600); err != nil {
+			return err
+		}
+	}
+	if recovery {
+		if err := recoverFixtureNASPublication(ctx, publish); err != nil {
+			return err
+		}
+	}
+	if err := publish(); err != nil {
+		return fmt.Errorf("publish NAS restore boot grant: %w", err)
+	}
+	if err := runInitHook(ctx, "start"); err != nil {
+		return fmt.Errorf("start management for NAS restore: %w", err)
+	}
+	_, err := observeHTTPSAtRevision(ctx, credentials, revision, func(client *http.Client) error {
+		if firstBoot {
+			return saveFixtureRestore(ctx, client, []byte(proposed), expected)
+		}
+		if recovery && (!nasRestoreRefused(ctx, confirmFixtureNASPublication(ctx, proof)) ||
+			!nasRestoreRefused(ctx, checkFixtureNASPublicationReview(ctx, "matching-local-records", false))) {
+			return errors.New("policy publication review or recovery accepted a live boot grant")
+		}
+		return checkFixtureRestoreReadback(ctx, client, expected)
+	})
+	stopErr := runInitHook(ctx, "stop")
+	if err := errors.Join(err, stopErr); err != nil {
+		return err
+	}
+	if err := errors.Join(runtimeAbsent(), checkBootStorage(false), withdrawInitGrant(ctx)); err != nil {
+		return err
+	}
+	saved, err := os.ReadFile(restoreCurrentPolicy)
+	if err != nil || !bytes.Equal(saved, expected) {
+		return errors.New("saved NAS restore bytes differ after shutdown")
+	}
+	switch phase {
+	case "restore-seed":
+		fmt.Println("PHANTOWD_RC0_NAS_RESTORE_SAVED https=verified preview=unchanged explicit_put=verified stale=refused revision=2")
+	case "restore-reopen":
+		fmt.Println("PHANTOWD_RC0_NAS_RESTORE_REOPENED https=verified stale_confirmation=refused exact_bytes=verified revision=2")
+	case "restore-recovery":
+		fmt.Println("PHANTOWD_RC0_NAS_PUBLICATION_REVIEW missing_receipt=observed pending=observed confirmed=observed live=refused original=retained revision=2")
+		fmt.Println("PHANTOWD_RC0_NAS_RESTORE_RECOVERED stale=refused pending=retained same_file=refused incomplete_boot=refused live_recovery=refused receipt=verified inode=retained https=verified revision=2")
+	}
+	return nil
+}
+
+func nasRestoreRefused(ctx context.Context, err error) bool {
+	var exit *exec.ExitError
+	return errors.As(err, &exit) && exit.ExitCode() == 1 && ctx.Err() == nil
+}
+
+func confirmFixtureNASPublication(ctx context.Context, approval string) (result error) {
+	state, err := os.Open(root)
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, state.Close()) }()
+	confirmation, err := os.Open(approval)
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, confirmation.Close()) }()
+	cmd := exec.CommandContext(ctx, api, "--confirm-rc0-nas-publication", "--nas-installation-id", install)
+	cmd.ExtraFiles = []*os.File{state, confirmation}
+	cmd.Stderr = os.Stderr
+	return cmd.Run()
+}
+
+func checkFixtureNASPublicationReview(ctx context.Context, wantState string, wantStage bool) (result error) {
+	state, err := os.Open(root)
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, state.Close()) }()
+	cmd := exec.CommandContext(ctx, api, "--review-rc0-nas-publication", "--nas-installation-id", install)
+	cmd.ExtraFiles = []*os.File{state}
+	cmd.Stderr = os.Stderr
+	data, err := cmd.Output()
+	if err != nil {
+		return err
+	}
+	expected := fmt.Sprintf("{\"schema_version\":1,\"state\":%q,\"current_revision\":2,\"base_present\":true,\"stage_present\":%t}\n", wantState, wantStage)
+	if string(data) != expected {
+		return errors.New("unexpected NAS policy publication observation")
+	}
+	return nil
+}
+
+func recoverFixtureNASPublication(ctx context.Context, tryBoot func() error) error {
+	const receipt = root + "/nas-policy/.nas-services.receipt"
+	const pending = root + "/nas-policy/.nas-services.pending"
+	original, err := os.Stat(restoreCurrentPolicy)
+	if err != nil {
+		return err
+	}
+	expected, err := os.ReadFile(receipt)
+	if err != nil {
+		return err
+	}
+	// Reproduce on the disposable disk the four committed roles left when
+	// the policy rename has happened and the receipt has not been published.
+	if err := os.Remove(receipt); err != nil {
+		return err
+	}
+	const staleApproval = "/run/rc0-restore-prior-policy.json"
+	if err := os.WriteFile(staleApproval, []byte(policy), 0600); err != nil {
+		return err
+	}
+	if !nasRestoreRefused(ctx, tryBoot()) ||
+		!nasRestoreRefused(ctx, confirmFixtureNASPublication(ctx, staleApproval)) ||
+		!nasRestoreRefused(ctx, confirmFixtureNASPublication(ctx, restoreCurrentPolicy)) {
+		return errors.New("incomplete policy boot, prior revision or same-file confirmation was accepted")
+	}
+	if err := checkFixtureNASPublicationReview(ctx, "unconfirmed-publication", false); err != nil {
+		return err
+	}
+	if err := os.WriteFile(pending, expected, 0600); err != nil {
+		return err
+	}
+	beforeStage, err := os.Stat(pending)
+	if err != nil {
+		return err
+	}
+	if err := checkFixtureNASPublicationReview(ctx, "inconsistent", true); err != nil {
+		return err
+	}
+	stage, err := os.Stat(pending)
+	if err != nil || !os.SameFile(beforeStage, stage) || stage.Size() != beforeStage.Size() || !stage.ModTime().Equal(beforeStage.ModTime()) {
+		return errors.New("publication review changed the pending evidence inode")
+	}
+	if !nasRestoreRefused(ctx, confirmFixtureNASPublication(ctx, proof)) {
+		return errors.New("recovery accepted a surviving pending file")
+	}
+	got, err := os.ReadFile(pending)
+	if err != nil || !bytes.Equal(got, expected) {
+		return errors.New("pending evidence was changed")
+	}
+	if _, err := os.Lstat(receipt); !errors.Is(err, os.ErrNotExist) {
+		return errors.New("a refused recovery published a receipt")
+	}
+	if err := os.Remove(pending); err != nil {
+		return err
+	}
+	if err := confirmFixtureNASPublication(ctx, proof); err != nil {
+		return err
+	}
+	if err := checkFixtureNASPublicationReview(ctx, "matching-local-records", false); err != nil {
+		return err
+	}
+	got, err = os.ReadFile(receipt)
+	if err != nil || !bytes.Equal(got, expected) {
+		return errors.New("recovered policy receipt differs from the original completed operation")
+	}
+	after, err := os.Stat(restoreCurrentPolicy)
+	if err != nil || !os.SameFile(original, after) {
+		return errors.New("policy recovery replaced the original file")
+	}
+	return nil
+}
+
+func saveFixtureRestore(ctx context.Context, client *http.Client, proposed, expected []byte) error {
+	get := func(path string) ([]byte, error) {
+		return fixtureManagementRequest(ctx, client, http.MethodGet, path, nil, "", 200)
+	}
+	session, err := get("/api/v1/auth/session")
+	var auth struct {
+		CSRF string `json:"csrf_token"`
+	}
+	if err != nil || json.Unmarshal(session, &auth) != nil || len(auth.CSRF) != 43 {
+		return errors.New("fixture restore session unavailable")
+	}
+	backup, err := get("/api/v1/nas-services/backup")
+	baseline, decodeErr := naspolicy.DecodeBackup(backup)
+	if err != nil || decodeErr != nil || baseline.Revision != 1 {
+		return errors.New("fixture restore baseline backup unavailable")
+	}
+	archived := fmt.Appendf(nil, `{"format":%q,"schema_version":1,"configuration":%s}`, naspolicy.BackupFormat, proposed)
+	preview, err := fixtureManagementRequest(ctx, client, http.MethodPost, "/api/v1/nas-services/restore-preview", archived, auth.CSRF, 200)
+	var candidate struct {
+		Candidate string `json:"candidate_json"`
+		Saved     bool   `json:"saved"`
+		Applied   bool   `json:"applied"`
+	}
+	if err != nil || json.Unmarshal(preview, &candidate) != nil || candidate.Saved || candidate.Applied ||
+		candidate.Candidate != string(expected) {
+		return errors.New("fixture restore preview differs from expected candidate")
+	}
+	afterPreview, err := get("/api/v1/nas-services/backup")
+	if err != nil || !bytes.Equal(afterPreview, backup) {
+		return errors.New("preview changed the original backup")
+	}
+	ack, err := fixtureManagementRequest(ctx, client, http.MethodPut, configurationPath, []byte(candidate.Candidate), auth.CSRF, 200)
+	var save struct {
+		Revision uint64 `json:"revision"`
+		Saved    bool   `json:"saved"`
+		Applied  bool   `json:"applied"`
+	}
+	if err != nil || json.Unmarshal(ack, &save) != nil || save.Revision != 2 || !save.Saved || save.Applied {
+		return errors.New("fixture restore save acknowledgement differs")
+	}
+	if _, err := fixtureManagementRequest(ctx, client, http.MethodPut, configurationPath, []byte(candidate.Candidate), auth.CSRF, 409); err != nil {
+		return err
+	}
+	return checkFixtureRestoreReadback(ctx, client, expected)
+}
+
+func checkFixtureRestoreReadback(ctx context.Context, client *http.Client, expected []byte) error {
+	body, err := fixtureManagementRequest(ctx, client, http.MethodGet, configurationPath, nil, "", 200)
+	var result struct {
+		Revision      uint64          `json:"revision"`
+		Configuration json.RawMessage `json:"configuration"`
+		Applied       bool            `json:"applied"`
+	}
+	if err != nil || json.Unmarshal(body, &result) != nil || result.Revision != 2 ||
+		result.Applied || !bytes.Equal(result.Configuration, expected) {
+		return errors.New("restored NAS configuration readback differs")
+	}
+	return nil
+}
+
+func fixtureManagementRequest(ctx context.Context, client *http.Client, method, path string, data []byte, csrf string, status int) ([]byte, error) {
+	request, err := http.NewRequestWithContext(ctx, method, origin+path, bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	if method != http.MethodGet {
+		request.Header.Set("Origin", origin)
+		request.Header.Set("Content-Type", "application/json")
+		if csrf != "" {
+			request.Header.Set("X-PhantoWD-CSRF", csrf)
+		}
+	}
+	if path == "/api/v1/nas-services/restore-preview" {
+		request.Header.Set("X-PhantoWD-Expected-Revision", "1")
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	const limit = 2 * naspolicy.MaxBackupBytes
+	body, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
+	if err != nil || len(body) > limit || response.StatusCode != status {
+		return nil, fmt.Errorf("management fixture %s %s returned %d, want %d", method, path, response.StatusCode, status)
+	}
+	return body, nil
+}

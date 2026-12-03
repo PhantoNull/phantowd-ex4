@@ -41,7 +41,9 @@ supporting code alone.
 
 ### Reproducible input identities
 
-The archive is available from the [WD GPL source distribution](https://downloads.wdc.com/gpl/WDMyCloud_EX4_GPL_v2.12.127_20181219.tar.gz).
+The [WD GPL source distribution](https://downloads.wdc.com/gpl/WDMyCloud_EX4_GPL_v2.12.127_20181219.tar.gz)
+is 1,088,585,585 bytes, SHA-256
+`59bdd9f5fd901247e2d282bc43a68df122c53e7df628a48ec04f0b91a0818f41`.
 The nested `kernel/linux-3.2.40.tar.gz` is 108,758,174 bytes, SHA-256
 `bdd034a67b011a850ad4d4a2eb76e3c171f1e0a9442496318ad80bf127e93f9e`.
 Member hashes below are over raw archive-member bytes, not line-normalized
@@ -79,14 +81,52 @@ A future installer must reconcile the profile and boot consumers explicitly,
 not treat a parser fallback as a validated physical layout. See the
 [installation layout review](INSTALLATION-DESIGN.md); no layout is selected.
 
+## Supplied rescue kernel configuration
+
+The published kernel TAR contains a separate `linux-3.2.40/config_rescue_fw`,
+SHA-256 `f1550cbabdd55566c8681feaac7165f1b0b094d943c25a23df8156dedbcc9552`.
+Both profiles select `CONFIG_MACH_RD88F6282_A=y`, enable the external initrd
+and gzip decompression, and leave the built-in `CONFIG_INITRAMFS_SOURCE` empty.
+Both enable Orion NAND and command-line MTD partitions with RS ECC and SMC ECC
+byte ordering disabled. The standard configuration enables `CONFIG_MD`, MD RAID
+and device mapper. The rescue configuration disables `CONFIG_MD` and contains
+no MD RAID or device-mapper selections. See lines 100–102, 284, 676, 739–755
+and 981 of the rescue member and lines 103–105, 288, 825, 888–904 and
+1130–1143 of the standard member.
+
+The outer TAR lists 22,007 entries. A case-insensitive name scan of all 167
+directly nested TARs enumerated 221,062 more paths. The patterns
+`u[-_]?boot`, `bootloader`, `kwboot` and `resc(?:ue|ure)` matched names only
+in the nested Linux, GRUB and Samba TARs. The outer paths also include the
+`rescue_fw` userspace program. This scan covered path names one TAR level deep
+and excluded the Python test ZIP and other member contents. The exact shipped
+EX4 bootloader, a built rescue image tied to this configuration and the
+factory rescue-selection path remain unresolved.
+
+## Published kernel and ramdisk boundaries
+
+Both members below are under `firmware/merge/` in the same outer GPL TAR.
+The legacy header CRC was computed with its own field cleared. The data CRC
+was computed over exactly the header-declared data range.
+
+| Member | Stored bytes | CRC-covered data bytes | SHA-256 of stored bytes |
+| --- | ---: | ---: | --- |
+| `uImage` | 3,459,232 | 3,459,168 | `7201bcfee26c251fec0dfe51c5e6de2945aeaf2f9cf0c7b3ef588f93bb5c194d` |
+| `uRamdisk` | 2,003,252 | 2,003,187 | `87b5dbdb547209f7257ab26bb0b9dc2fd4b0900ba7a29aad96f7aa94fa48511d` |
+
+Both 64-byte headers and both declared data ranges pass CRC verification.
+The uncompressed ARM Linux kernel declares load and entry address `0x8000`.
+It exceeds the 2 MiB board fallback `uImage` range by 1,362,080 bytes before
+reserve or erase-block overhead. The ARM Linux ramdisk declares gzip
+compression, and the member has one trailing `0xff` byte beyond the
+header-declared data range. These boundaries apply to the two published
+members. Their placement and the shipped bootloader's treatment of trailing
+bytes still require independent evidence.
+
 ## GPL dump lengths do not identify a rescue body
 
-The verified outer GPL archive contains 22,007 entries, including 166 nested
-archives. The previously extracted local `firmware/` and `kernel/` directories
-are only a partial view. An outer-name inventory is not a content search of all
-nested packages and cannot prove that every possible producer is absent.
-
-Its `Open_Source_packages/mtd-utils-20080508.tar.gz` is 378,738 bytes, SHA-256
+The outer GPL archive member `Open_Source_packages/mtd-utils-20080508.tar.gz`
+is 378,738 bytes, SHA-256
 `4b227e9beb69c45bb1c8105687dffffef08095ebe91a0b253906f02f845b725e`.
 Member `mtd-utils-20080508/nanddump.c` has SHA-256
 `65a1fea3b4eec1966a942ab8a2e9d2befa4ef55ea22b6478644846f9900fed46`.
@@ -220,12 +260,125 @@ direct writer of the rescue-selection register was established in the traced
 helper; indirect effects of its external programs remain unexamined. The
 originating selector setter and complete rescue boot selection are still unknown.
 
+## Check an existing capture on the host
+
+Keep the acquisition record with the exact chip geometry, physical window,
+representation, acquisition tool/options, ECC mode and independently recorded
+file SHA-256. For a packed stream also retain the bad-block map and which
+blocks the acquisition omitted. Keep the file and capture record private.
+
+On a Linux host use the acquisition record to supply the inputs below.
+The host checker expects a complete erase-block-aligned physical window.
+`raw-page-oob` includes the spare bytes for each page and retains every block.
+`packed-data` contains data bytes and can omit the declared whole blocks.
+Use decimal byte values and set the omitted count to zero for a raw capture.
+
+```bash
+python3 -B support/verify-ex4-nand-capture.py "$CAPTURE" \
+  --representation "$CAPTURE_FORMAT" --sha256 "$CAPTURE_SHA256" \
+  --chip-bytes "$CHIP_DATA_BYTES" --offset-bytes "$WINDOW_OFFSET_BYTES" \
+  --window-bytes "$WINDOW_DATA_BYTES" --page-bytes "$PAGE_BYTES" \
+  --oob-bytes "$OOB_BYTES" --erase-bytes "$ERASE_BLOCK_BYTES" \
+  --omitted-blocks "$OMITTED_BLOCKS"
+```
+
+Exit 0 confirms the regular file's expected length and SHA-256. Exit 1
+reports a file refusal and exit 2 reports invalid inputs. The checker uses the
+declared format and counts. Recovery acceptance still requires the separate
+ECC, layout, exact-unit identity and bootloader tests below.
+
+For two independent raw reads of the same physical window, add
+`--repeat-raw "$SECOND_CAPTURE" --repeat-raw-sha256 "$SECOND_CAPTURE_SHA256"`.
+Keep the separate acquisition records and use each record's own SHA-256.
+The checker verifies both regular files against their declared length and
+digest, refuses a shared file inode, and compares the complete raw hashes,
+including the spare bytes. A match records `repeat_raw: matched` and the
+repeat digest. Two valid but different reads report `repeat-raw-disagreement`.
+After checking both retained digests, the checker rereads the same files in
+page order. Its `repeat_raw_differences` entry binds the two digests to counts
+of matching pages, pages that differ in data, spare bytes or both, and
+affected erase blocks. The report still returns exit 1. Use the independent
+acquisition records to investigate the differences before selecting a backup.
+Those records establish which unit and read each file came from.
+
+To compare with an independently acquired, uncorrected packed view of the same
+window, run the raw mode above with `--packed-projection "$PACKED_CAPTURE"` and
+`--packed-sha256 "$PACKED_CAPTURE_SHA256"`. Add one `--skip-block-offset BYTES`
+for each recorded omission in ascending order. These are absolute physical
+erase-block starts, and the original raw file still retains every block.
+Keep the omission list with the acquisition record.
+
+The comparison hashes both regular files and checks whether the packed bytes
+match the raw data bytes in order after removing every OOB area and the
+specified whole blocks. Successful output records the packed checksum and the
+SHA-256 of the omission list encoded as decimal offsets, one per line.
+A packed stream produced with ECC correction can differ and needs its own
+assessment. Equality establishes byte agreement for the supplied omission
+list. Actual bad-block identification, ECC correctness and restoration still
+need their independent evidence.
+
+To compare raw pages with the configuration described in
+[Stock Linux ECC path](#stock-linux-ecc-path), add
+`--reference-ecc linux-hamming-256` to the raw capture check. This mode requires
+2,048 data bytes and 64 spare bytes per page. It compares all eight 256-byte
+codewords against spare offsets 40–63. Entirely `0xff` pages have a separate
+count. Every retained raw page is considered, even if a separate packed view
+omitted its block.
+
+Once the input checks pass, the JSON report counts matching pages, differing
+pages and all-`0xff` pages. A difference returns exit 1 with
+`reference-ecc-mismatch`. The counters describe agreement with the reference
+encoding. The host tool neither corrects nor rewrites the capture. A differing
+page may use another encoding or have changed; the comparison alone cannot
+identify the cause or establish bootloader parity. An all-`0xff` capture
+supplies no programmed-page evidence.
+
+The host parity calculation was compared with the standalone routine from
+Linux 3.2.40. Its source file is byte-identical to the hash identified in the
+WD GPL archive above. All 2,048 single-bit positions and 10,000 seeded data
+steps matched, in the non-SmartMedia byte order.
+[Linux reference routine](https://raw.githubusercontent.com/gregkh/linux/v3.2.40/drivers/mtd/nand/nand_ecc.c)
+
+For a capture of one complete named partition, add
+`--bootloader-map "$BOOTLOADER_MAP" --linux-map "$LINUX_MAP"` and
+`--partition-role "$ROLE"` to the check. The independently reviewed maps
+must agree for every role. The selected role's physical offset and length
+must match the capture window exactly, including for a packed view.
+The JSON records the two reviewed map digests and the matched role.
+Keep the maps and capture evidence together. The check still relies on
+the original unit identity and acquisition procedure.
+[Normalized map format](INSTALLATION-DESIGN.md#compare-observed-physical-ranges-offline)
+
+### Compare a stream with the observed packed capacity
+
+For a complete named partition, use both reviewed maps, the second raw read
+and the packed projection options shown above. Add the independently measured
+stream length, digest and proposed reserve.
+
+```text
+--stream-file "$STREAM" --stream-bytes "$STREAM_BYTES" --stream-sha256 "$STREAM_SHA256"
+--reserve-erase-blocks "$RESERVE_BLOCKS"
+```
+
+The checker verifies the exact stream bytes as a distinct regular input.
+After the capture, map and projection checks succeed, the capacity report
+rounds the stream length up to whole erase blocks. It subtracts that count
+and the positive reserve from the number of blocks represented in the
+verified packed view. A negative margin returns exit 1 with the capture
+inputs still marked as verified. Retain the report, its exact stream input
+and the basis for the reserve.
+
+The calculation applies to this captured window, the supplied omission list
+and a packed data stream with all of its required container bytes included.
+UBI overhead, persistent state and other layout or recovery costs require
+their own measurements. `recovery_qualified` remains false.
+
 ## Qualification sequence still required
 
 | Gate | Required evidence before advancing |
 | --- | --- |
 | Offline layout | Reconcile rescue producers and both readers, identify the originating selector setter and precedence, assign remaining header fields; test synthetic truncated/ambiguous inputs without executing vendor code |
-| Capture design | Separate raw data+OOB archives from ECC-corrected packed streams; record exact chip/geometry, ECC implementation/ordering, correction status, bad-block locations/scan policy, acquisition tool/version/options and hashes; preserve per-unit identity privately |
+| Capture design | Compare independent raw data+OOB reads. Record exact chip geometry, ECC implementation and ordering, correction status, bad-block locations, scan policy, acquisition tool and options, and hashes. Preserve per-unit identity privately. |
 | Independent review | Review source-derived parameters against the exact stock bootloader and a proposed Linux profile; do not infer parity from Linux readback alone |
 | Dedicated EX4 drill | On sacrificial exact-model hardware only, demonstrate bootloader-readable restoration, stock rescue selection, identity preservation and interruption recovery; no important-data disks |
 | Installation design | Only after those proofs select capacity/wear/state/rollback layout and signed transaction; a spare partition or valid SquashFS is insufficient |

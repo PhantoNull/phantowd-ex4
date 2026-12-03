@@ -1,5 +1,14 @@
 # Internal volume registry (M3.2g)
 
+Linux storage admission now retains a protected reader while the registered
+volume roster is active. Every claim must match an independently approved
+mounted descriptor and backing proof against the complete scoped census.
+Only verified service mount additions may appear between the initial and
+final observations. Empty committed claims produce a dormant lifetime and
+hold the same reader lock. The ARMv5 NFS peer fixture supplies synthetic
+storage authority. Physical compatibility approval and the boot provider
+remain separate prerequisites.
+
 ## Explicit persistent claims: task contract
 
 The following reader contracts describe earlier read-only increments. The new
@@ -30,7 +39,20 @@ N+1. Success prints only revision/claim counts. The command neither provisions
 the directory nor changes default server privileges. Invalid inputs, concurrent
 readers, stale revisions and retained-binding changes fail without registration;
 uncertain results require manual state inspection before another operation.
-No HTTP, product bootstrap, mount/import or service activation is added.
+If an interruption leaves a pending file or publication intent, both the
+writer and protected reader require review. The RC0 boot publisher also
+requires exact agreement on revision and all ID/UUID pairs before staging a
+storage grant. With the grant withdrawn, the root console can report the
+observed revision and reserved publication roles while keeping the staged
+bytes opaque. The report is read-only and omits the registry claims.
+Explicit confirmation can retire an intent for an already published registry
+using an independently approved
+copy of its exact bytes. If a pending file survives, the stopped-state
+retention operation requires the original confirmed current bytes, moves
+the opaque stage and any intent to revision-specific state-root roles, and
+keeps the existing registry. It synchronizes the evidence file and both
+directories. Evidence collisions and stale confirmation require review.
+See [RC0 state and boot publication](../../README.md).
 Registration is not adoption. Disposable guest tests use this same CLI before
 protected reads and across two independent kernels, preserving existing IDs
 and refusing stale revisions. Physical/power-loss durability remains unqualified.

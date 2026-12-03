@@ -9,6 +9,7 @@ stage_b2_workflow="$repo_root/.github/workflows/ex4-stage-b2.yml"
 stage_b3_workflow="$repo_root/.github/workflows/ex4-stage-b3.yml"
 host_workflow="$repo_root/.github/workflows/host-tools.yml"
 reproducibility_workflow="$repo_root/.github/workflows/reproducibility.yml"
+rc0_reproducibility_workflow="$repo_root/.github/workflows/rc0-reproducibility.yml"
 
 require_event_path() {
     workflow=$1
@@ -401,6 +402,7 @@ board/wd/ex4/stage-b3/**
 support/container/build-ex4-stage-b2.sh
 support/container/build-ex4-stage-b3.sh
 support/container/audit-ex4-stage-b-kernel-config.sh
+support/container/audit-ex4-stage-b-device-tree.py
 support/tests/test-ex4-stage-b-kernel-config-audit.sh
 '
 
@@ -428,8 +430,12 @@ require_manual_only "$stage_b_workflow"
 require_manual_only "$stage_b2_workflow"
 
 for event in push pull_request; do
+	require_not_ignored_pattern "$stage_b3_workflow" "$event" support/docker/sdk-install.sh
+	require_not_ignored_pattern "$qemu_workflow" "$event" support/docker/sdk-install.sh
 	require_not_ignored_pattern \
 		"$stage_b3_workflow" "$event" support/container/audit-ex4-stage-b-kernel-config.sh
+	require_not_ignored_pattern \
+		"$stage_b3_workflow" "$event" support/container/audit-ex4-stage-b-device-tree.py
 	require_not_ignored_pattern \
 		"$qemu_workflow" "$event" support/buildroot-patches/**
 	require_not_ignored_pattern \
@@ -448,6 +454,18 @@ EOF
 
 require_develop_push "$host_workflow"
 require_triggered_path "$host_workflow" versions.env
+require_triggered_path "$host_workflow" support/lun_restore_evidence.py
+require_triggered_path "$host_workflow" support/share_identity_review.py
+require_triggered_path "$host_workflow" support/verify-ex4-nand-capture.py
+require_triggered_path "$host_workflow" support/ex4_hamming_ecc.py
+require_triggered_path "$host_workflow" support/tests/test-ex4-nand-capture.py
+require_triggered_path "$host_workflow" support/compare-ex4-partition-maps.py
+require_triggered_path "$host_workflow" support/ex4_partition_maps.py
+require_triggered_path "$host_workflow" support/tests/test-ex4-partition-maps.py
+for path in support/compare-build-artifacts.sh support/rc0-reproducibility-receipt.sh support/test-compare-build-artifacts.sh; do
+    require_triggered_path "$host_workflow" "$path"
+done
+require_triggered_path "$host_workflow" 'support/docker/**'
 for path in \
     'support/container/build-qemu-lio-kernel.sh' \
     'support/container/build-qemu-iscsi-client.sh' \
@@ -479,6 +497,20 @@ for path in 'support/build-qemu.ps1' \
     require_ignored_path "$stage_b3_workflow" "$path"
 done
 require_bounded_qemu_ccache "$qemu_workflow"
+if ! awk '
+    $1 == "uses:" && $2 ~ /^actions\/upload-artifact@/ {
+        uploads++
+        expected = "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a"
+        if ($2 != expected) {
+            printf "invalid RC0 upload-artifact pin at %s:%d\n", FILENAME, FNR
+            bad = 1
+        }
+    }
+    END { exit bad || !uploads }
+' "$rc0_reproducibility_workflow" >&2; then
+    printf 'RC0 artifact uploads must use the reviewed action revision\n' >&2
+    exit 1
+fi
 require_fixed_fuzz_campaigns "$repo_root/support/container/test-api.sh" 22
 require_fixed_fuzz_campaigns "$repo_root/support/container/test-lab-tools.sh" 5
 require_fixed_fuzz_campaigns "$host_workflow" 4
@@ -503,6 +535,8 @@ require_triggered_path \
     "$host_workflow" support/container/audit-ex4-stage-b-kernel-config.sh
 require_manual_dispatch "$host_workflow"
 require_triggered_path "$host_workflow" support/tests/test-qemu-build-feedback.py
+require_triggered_path "$host_workflow" support/qemu-rc0-pair.py
+require_triggered_path "$host_workflow" support/verify-rc0-recovery-evidence.py
 require_triggered_path "$host_workflow" support/container/build_jobs.py
 require_triggered_path "$host_workflow" support/tests/test-build-jobs.py
 require_triggered_path "$host_workflow" support/container/save-qemu-failure-log.sh

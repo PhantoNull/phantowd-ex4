@@ -57,6 +57,79 @@ for (const key of ["effective_uid", "hostname", "token", "serial", "wwn", "uuid"
 }
 assert.ok(new TextEncoder().encode(text).byteLength <= 4096);
 
+const trialTime = received + 3000;
+const runtimeValue = { schema_version: 1, scope: "supervisor-lifecycle",
+  services: { smb: "review_required", nfs: "review_required", iscsi: "stopped" },
+  review_reasons: { smb: "cooling_unverified", nfs: "storage_unverified" } };
+const runtimeTime = new Date(trialTime).toISOString();
+for (const status of ["unavailable", "no_trial", "awaiting_confirmation", "candidate_confirmed", "fallback_confirmed",
+  "review_required", "publication_interrupted", "candidate_boot_unrecorded",
+  "candidate_confirmation_expired", "fallback_confirmation_historical"]) {
+  const observation = factory.runtimeObservation({ ...runtimeValue, update_trial: status }, trialTime);
+  assert.ok(Object.isFrozen(observation) && Object.isFrozen(observation.value.services) && Object.isFrozen(observation.value.review_reasons));
+  const trialText = report.serialize(trialTime + 2000, { ...observation, binding: "PRIVATE-SENTINEL", raw: "PRIVATE-SENTINEL" });
+  const observations = JSON.parse(trialText).observations;
+  assert.deepEqual(observations.update_trial, { status, received_at: runtimeTime });
+  assert.deepEqual(observations.service_runtime, { services: runtimeValue.services, review_reasons: runtimeValue.review_reasons, received_at: runtimeTime });
+  assert.ok(!trialText.includes("PRIVATE-SENTINEL") && new TextEncoder().encode(trialText).byteLength <= 4096);
+}
+const runtimeInput = structuredClone(runtimeValue);
+const retainedRuntime = factory.runtimeObservation(runtimeInput, trialTime);
+runtimeInput.services.nfs = "inactive";
+runtimeInput.review_reasons.smb = "PRIVATE-SENTINEL";
+const exportedRuntime = JSON.parse(report.serialize(trialTime, retainedRuntime)).observations;
+assert.deepEqual(exportedRuntime.service_runtime, { services: runtimeValue.services, review_reasons: runtimeValue.review_reasons, received_at: runtimeTime });
+assert.equal(exportedRuntime.update_trial, undefined);
+assert.equal(exportedRuntime.state_media, undefined);
+for (const state of ["unavailable", "space_available", "no_available_blocks", "no_free_inodes", "read_only"]) {
+  const observation = factory.runtimeObservation({ ...runtimeValue, state_media: state }, trialTime);
+  const mediaText = report.serialize(trialTime, observation);
+  assert.deepEqual(JSON.parse(mediaText).observations.state_media, { status: state, received_at: runtimeTime });
+  assert.ok(new TextEncoder().encode(mediaText).byteLength <= 4096);
+}
+for (const invalid of [null, { ...runtimeValue, update_trial: "__proto__" },
+  { ...runtimeValue, update_trial: { raw: "PRIVATE-SENTINEL" } },
+  { ...runtimeValue, state_media: { status: "read_only", path: "PRIVATE-SENTINEL" } },
+  { ...runtimeValue, boot_id: "PRIVATE-SENTINEL" },
+  { ...runtimeValue, services: { ...runtimeValue.services, unknown: "inactive" } },
+  { ...runtimeValue, review_reasons: { iscsi: "cooling_unverified" } },
+  { ...runtimeValue, review_reasons: { smb: "PRIVATE-SENTINEL" } }]) {
+  assert.equal(factory.runtimeObservation(invalid, trialTime), null);
+  const observations = JSON.parse(report.serialize(trialTime, { value: invalid, receivedAt: trialTime })).observations;
+  assert.equal(observations.service_runtime, undefined);
+  assert.equal(observations.update_trial, undefined);
+  assert.equal(observations.state_media, undefined);
+}
+assert.equal(factory.runtimeObservation(runtimeValue, "PRIVATE-SENTINEL"), null);
+assert.equal(JSON.parse(report.serialize(trialTime)).observations.service_runtime, undefined,
+  "the report must not retain an earlier exported supervisor observation");
+
+const projectedTemperature = (input) => JSON.parse(factory.create(input, received).serialize(received))
+  .observations.system.soc_temperature;
+assert.equal(projectedTemperature(supportFixture()), undefined);
+for (const [status, input, expected] of [
+  ["observed", 0, { status: "observed", millicelsius: 0 }],
+  ["observed", -500, { status: "observed", millicelsius: -500 }],
+  ["observed", null, { status: "unavailable" }],
+  ["observed", "47500", { status: "invalid-reading" }],
+  ["observed", 2147483648, { status: "invalid-reading" }],
+  ["observed", -2147483649, { status: "invalid-reading" }],
+  ["observed", 51000.5, { status: "invalid-reading" }],
+  ["unavailable", 47500, { status: "unavailable" }],
+  ["invalid-reading", 47500, { status: "invalid-reading" }],
+  ["ambiguous-zone", 47500, { status: "ambiguous-zone" }],
+  ["not-applicable", 47500, { status: "not-applicable" }],
+  ["__proto__", 47500, undefined],
+  [{ private: "PRIVATE-SENTINEL" }, 47500, undefined],
+  [undefined, 47500, { status: "legacy-observation", millicelsius: 47500 }],
+  [undefined, "47500", undefined],
+]) {
+  const inputSystem = supportFixture();
+  inputSystem.system.soc_temperature_status = status;
+  inputSystem.system.soc_temperature_millicelsius = input;
+  assert.deepEqual(projectedTemperature(inputSystem), expected);
+}
+
 // Factory projections have no references to mutable source objects.
 const mutable = supportFixture();
 const retained = factory.create(mutable, received);

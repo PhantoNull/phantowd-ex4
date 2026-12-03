@@ -37,7 +37,7 @@
         <p class="lede" id="auth-description">This initial account is stored in the configured system-state directory. Use at least 15 characters; a longer passphrase is better.</p>
         <form id="auth-form" class="auth-form">
           <label for="auth-username">Username</label>
-          <input id="auth-username" name="username" autocomplete="username" minlength="1" maxlength="32" pattern="[A-Za-z0-9._-]+" required>
+          <input id="auth-username" name="username" autocomplete="username" minlength="1" maxlength="32" pattern="[A-Za-z0-9._\-]+" required>
           <label for="auth-password">Password</label>
           <input id="auth-password" name="password" type="password" autocomplete="new-password" minlength="15" maxlength="1024" required>
           <button class="refresh-button" id="auth-submit" type="submit">Create account</button>
@@ -86,7 +86,7 @@
 
       <details class="card policy-panel" id="support-panel">
         <summary>Sanitized diagnostic report</summary>
-        <p class="policy-help" id="support-help">Download a small versioned report of the already loaded snapshot: runtime and memory values plus storage, RAID and mount counts. No new API request or disk operation is performed. Names, paths, UUIDs, serials, addresses, credentials, configuration, logs and file contents are omitted. Counts, times and runtime details remain: review the file before sharing it. This is not a backup, device attestation or health qualification.</p>
+        <p class="policy-help" id="support-help">Download the loaded runtime and memory values, storage, RAID and mount counts, and any firmware update status checked since the last snapshot refresh. Downloading uses the observations already on this page. The report omits names, paths, UUIDs, serials, addresses, credentials, configuration, logs and file contents. Review the report before sharing it.</p>
         <button class="refresh-button" id="support-download" type="button" disabled aria-describedby="support-help support-status">Download sanitized report</button>
         <p class="snapshot-status" id="support-status" role="status" aria-live="polite">Load a snapshot before exporting a report.</p>
       </details>
@@ -107,6 +107,8 @@
           </div>
           <p class="primary-value" id="kernel-value">—</p>
           <p class="secondary-value" id="runtime-value">Waiting for API</p>
+          <p class="secondary-value" id="clock-sync-value">Clock synchronization unavailable</p>
+          <p class="secondary-value" id="soc-temperature-value" hidden></p>
           <span class="pill pill-neutral" id="target-value">Target unknown</span>
         </article>
 
@@ -132,6 +134,22 @@
           <span class="pill pill-warning">Not for installation</span>
         </article>
       </section>
+
+      <details class="card policy-panel" id="network-observation-panel">
+        <summary>Local network observation</summary>
+        <button class="refresh-button" id="network-observe" type="button" aria-describedby="network-observation-message">Check network counts</button>
+        <p class="snapshot-status" id="network-observation-message" role="status" aria-live="polite">Network counts have not been checked.</p>
+        <ul id="network-observation-counts" hidden></ul>
+      </details>
+
+      <details class="card policy-panel" id="network-trial-panel">
+        <summary>IPv4 address trial</summary>
+        <button class="refresh-button" id="network-trial-load" type="button">Check approved trial</button>
+        <p id="network-trial-addresses" hidden></p>
+        <button class="refresh-button" id="network-trial-start" type="button" hidden>Start address trial</button>
+        <button class="refresh-button" id="network-trial-confirm" type="button" hidden>Confirm address</button>
+        <p class="snapshot-status" id="network-trial-message" role="status" aria-live="polite"></p>
+      </details>
 
       <div class="section-heading storage-heading">
         <div>
@@ -205,6 +223,13 @@
         </div>
       </section>
 
+      <section class="policy-panel card" aria-labelledby="runtime-status-title">
+        <h2 id="runtime-status-title">Supervisor status</h2>
+        <button id="runtime-status-load" class="refresh-button" type="button">Check supervisor status</button>
+        <p id="runtime-status-message" class="snapshot-status" role="status" aria-live="polite">Status has not been checked.</p>
+        <ul id="runtime-status-services" class="saved-shares" hidden></ul>
+      </section>
+
       <section class="policy-panel card" aria-labelledby="nas-title">
         <h2 id="nas-title">Saved NAS configuration</h2>
         <p class="policy-help">One saved revision for SMB, NFS and iSCSI. Counts describe definitions, not running services, available disks or effective access.</p>
@@ -213,10 +238,10 @@
         <p class="policy-help">The download contains SMB/NFS/iSCSI definitions, including private names and identifiers. Data, account passwords and CHAP secrets need separate backups.</p>
         <label for="nas-restore-file">Complete NAS configuration backup (JSON)</label>
         <input id="nas-restore-file" type="file" accept="application/json,.json" aria-describedby="nas-restore-status">
-        <button id="nas-restore-preview" class="refresh-button" type="button" disabled>Review complete backup</button>
-        <button id="nas-restore-save" class="refresh-button" type="button" disabled>Save reviewed NAS configuration</button>
-        <p id="nas-restore-status" class="snapshot-status" role="status" aria-live="polite">No restore prepared. Saving replaces all SMB/NFS/iSCSI definitions; data and credentials are separate.</p>
+        <button id="nas-restore-preview" class="refresh-button" type="button" aria-describedby="nas-restore-status" disabled>Review complete backup</button>
         <div id="nas-restore-review" class="policy-diff-scroll" role="region" aria-label="Complete NAS restore changes" tabindex="0" hidden><table class="policy-diff-table"><caption>Complete NAS replacement: changed definitions and declaration order</caption><thead><tr><th scope="col">Definition</th><th scope="col">Before</th><th scope="col">After</th></tr></thead><tbody id="nas-restore-diff"></tbody></table></div>
+        <button id="nas-restore-save" class="refresh-button" type="button" aria-describedby="nas-restore-status" disabled>Save reviewed NAS configuration</button>
+        <p id="nas-restore-status" class="snapshot-status" role="status" aria-live="polite" tabindex="-1">No restore prepared. Saving replaces all SMB/NFS/iSCSI definitions; data and credentials are separate.</p>
         <p id="nas-status" class="snapshot-status" role="status" aria-live="polite">Not loaded.</p>
         <div id="nas-result" hidden>
           <p id="nas-revision" class="policy-help"></p>

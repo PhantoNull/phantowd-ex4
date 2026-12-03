@@ -1,0 +1,262 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
+
+// Command ex4-cooling-replay checks a single-boot trace against RC0's cooling policy.
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"time"
+
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/configjson"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/thermalpolicy"
+)
+
+const maxTraceBytes = 1 << 20
+
+var traceKeys = map[string]bool{
+	"format": true, "profile": true, "steps": true,
+	"temperatures": true, "soc": true, "thermistor_1": true, "thermistor_2": true,
+	"minimum_millicelsius": true, "warning_millicelsius": true,
+	"shutdown_millicelsius": true, "maximum_millicelsius": true,
+	"minimum_fan_rpm": true, "maximum_fan_rpm": true,
+	"maximum_age_ns": true, "maximum_skew_ns": true, "maximum_warning_duration_ns": true,
+	"at_ns": true, "operation": true, "fan": true, "controller": true,
+	"earliest_ns": true, "latest_ns": true, "value": true,
+	"expected": true, "action": true, "issues": true,
+}
+
+var sources = map[string]thermalpolicy.TemperatureSource{
+	"soc": thermalpolicy.SoC, "thermistor_1": thermalpolicy.Thermistor1, "thermistor_2": thermalpolicy.Thermistor2,
+}
+
+type limits struct {
+	Minimum  *int32 `json:"minimum_millicelsius"`
+	Warning  *int32 `json:"warning_millicelsius"`
+	Shutdown *int32 `json:"shutdown_millicelsius"`
+	Maximum  *int32 `json:"maximum_millicelsius"`
+}
+
+type profile struct {
+	Temperatures     map[string]limits `json:"temperatures"`
+	MinimumFanRPM    uint32            `json:"minimum_fan_rpm"`
+	MaximumFanRPM    uint32            `json:"maximum_fan_rpm"`
+	MaximumAgeNS     time.Duration     `json:"maximum_age_ns"`
+	MaximumSkewNS    time.Duration     `json:"maximum_skew_ns"`
+	MaximumWarningNS time.Duration     `json:"maximum_warning_duration_ns"`
+}
+
+func (p profile) supervisor() (*thermalpolicy.Supervisor, error) {
+	policy := thermalpolicy.Profile{
+		Temperatures:  make(map[thermalpolicy.TemperatureSource]thermalpolicy.TemperatureLimits),
+		MinimumFanRPM: p.MinimumFanRPM, MaximumFanRPM: p.MaximumFanRPM,
+		MaximumAge: p.MaximumAgeNS, MaximumSkew: p.MaximumSkewNS, MaximumWarningDuration: p.MaximumWarningNS,
+	}
+	for name, limit := range p.Temperatures {
+		source, ok := sources[name]
+		if !ok || limit.Minimum == nil || limit.Warning == nil || limit.Shutdown == nil || limit.Maximum == nil {
+			return nil, errors.New("incomplete or unknown temperature profile")
+		}
+		policy.Temperatures[source] = thermalpolicy.TemperatureLimits{
+			MinimumMilliC: *limit.Minimum, WarningMilliC: *limit.Warning,
+			ShutdownMilliC: *limit.Shutdown, MaximumMilliC: *limit.Maximum,
+		}
+	}
+	return thermalpolicy.NewSupervisor(policy)
+}
+
+type reading[T any] struct {
+	EarliestNS *time.Duration `json:"earliest_ns"`
+	LatestNS   *time.Duration `json:"latest_ns"`
+	Value      *T             `json:"value"`
+}
+
+func (r *reading[T]) observation() (*thermalpolicy.Reading[T], error) {
+	if r == nil {
+		return nil, nil
+	}
+	if r.EarliestNS == nil || r.LatestNS == nil || r.Value == nil {
+		return nil, errors.New("an observation requires a value and both acquisition bounds")
+	}
+	return &thermalpolicy.Reading[T]{
+		Window: &thermalpolicy.AcquisitionWindow{Earliest: *r.EarliestNS, Latest: *r.LatestNS},
+		Value:  *r.Value,
+	}, nil
+}
+
+type outcome struct {
+	Action string   `json:"action"`
+	Issues []string `json:"issues"`
+}
+
+type step struct {
+	AtNS         *time.Duration            `json:"at_ns"`
+	Operation    string                    `json:"operation"`
+	Temperatures map[string]reading[int32] `json:"temperatures"`
+	Fan          *reading[uint32]          `json:"fan"`
+	Controller   *reading[bool]            `json:"controller"`
+	Expected     outcome                   `json:"expected"`
+}
+
+func (s step) observations(profile profile) (thermalpolicy.Snapshot, error) {
+	var snapshot thermalpolicy.Snapshot
+	var err error
+	snapshot.Fan, err = s.Fan.observation()
+	if err != nil {
+		return snapshot, err
+	}
+	snapshot.Controller, err = s.Controller.observation()
+	if err != nil {
+		return snapshot, err
+	}
+	snapshot.Temperatures = make(map[thermalpolicy.TemperatureSource]thermalpolicy.Reading[int32])
+	for name, value := range s.Temperatures {
+		if _, selected := profile.Temperatures[name]; !selected {
+			return snapshot, errors.New("temperature observation is outside the profile")
+		}
+		sample, err := value.observation()
+		if err != nil {
+			return snapshot, err
+		}
+		snapshot.Temperatures[sources[name]] = *sample
+	}
+	return snapshot, nil
+}
+
+var actions = [...]string{
+	thermalpolicy.Hold: "hold", thermalpolicy.Ready: "ready",
+	thermalpolicy.CoolingRequired: "cooling_required", thermalpolicy.ShutdownRequired: "shutdown_required",
+}
+
+var issues = []struct {
+	flag thermalpolicy.Issue
+	name string
+}{
+	{thermalpolicy.InvalidInput, "invalid_input"},
+	{thermalpolicy.TemperatureUnavailable, "temperature_unavailable"},
+	{thermalpolicy.ControllerUnavailable, "controller_unavailable"},
+	{thermalpolicy.FanUnavailable, "fan_unavailable"},
+	{thermalpolicy.TemperatureWarning, "temperature_warning"},
+	{thermalpolicy.CriticalTemperature, "critical_temperature"},
+	{thermalpolicy.ControllerFault, "controller_fault"},
+	{thermalpolicy.FanTooSlow, "fan_too_slow"},
+	{thermalpolicy.ObservationsSeparated, "observations_separated"},
+	{thermalpolicy.SupervisionInterrupted, "supervision_interrupted"},
+	{thermalpolicy.CoolingRecoveryExpired, "cooling_recovery_expired"},
+	{thermalpolicy.ObservationDeadlineExpired, "observation_deadline_expired"},
+}
+
+func describe(decision thermalpolicy.Decision) (outcome, error) {
+	if int(decision.Action) >= len(actions) || actions[decision.Action] == "" {
+		return outcome{}, errors.New("unknown cooling decision")
+	}
+	result := outcome{Action: actions[decision.Action], Issues: []string{}}
+	for _, issue := range issues {
+		if decision.Issues&issue.flag != 0 {
+			result.Issues = append(result.Issues, issue.name)
+			decision.Issues &^= issue.flag
+		}
+	}
+	if decision.Issues != 0 {
+		return outcome{}, errors.New("unknown cooling issue")
+	}
+	slices.Sort(result.Issues)
+	return result, nil
+}
+
+type result struct {
+	Step    int     `json:"step"`
+	Outcome outcome `json:"outcome"`
+	Matched bool    `json:"matched"`
+}
+
+func replay(input io.Reader, output io.Writer) (bool, error) {
+	data, err := io.ReadAll(io.LimitReader(input, maxTraceBytes+1))
+	if err != nil || len(data) > maxTraceBytes {
+		return false, errors.New("cannot read bounded cooling trace")
+	}
+	var trace struct {
+		Format  string  `json:"format"`
+		Profile profile `json:"profile"`
+		Steps   []step  `json:"steps"`
+	}
+	if err := configjson.Decode(bytes.NewReader(data), &trace, maxTraceBytes, 8, traceKeys); err != nil {
+		return false, err
+	}
+	if trace.Format != "phantowd-ex4-cooling-trace-v1" || len(trace.Steps) == 0 {
+		return false, errors.New("expected a version 1 cooling trace with explicit steps")
+	}
+	supervisor, err := trace.Profile.supervisor()
+	if err != nil {
+		return false, err
+	}
+	results := make([]result, 0, len(trace.Steps))
+	matched := true
+	for i, step := range trace.Steps {
+		if step.AtNS == nil || step.Expected.Issues == nil || !slices.Contains(actions[:], step.Expected.Action) {
+			return false, fmt.Errorf("step %d requires an assessment time and expected outcome", i+1)
+		}
+		snapshot, err := step.observations(trace.Profile)
+		if err != nil {
+			return false, fmt.Errorf("step %d: %w", i+1, err)
+		}
+		var decision thermalpolicy.Decision
+		switch step.Operation {
+		case "observe":
+			decision = supervisor.Observe(*step.AtNS, snapshot)
+		case "admit":
+			decision = supervisor.Admit(*step.AtNS, snapshot)
+		case "expire":
+			if len(snapshot.Temperatures) != 0 || snapshot.Fan != nil || snapshot.Controller != nil {
+				return false, fmt.Errorf("step %d cannot supply observations during a deadline check", i+1)
+			}
+			var expired bool
+			decision, expired = supervisor.CheckAssessmentDeadline(*step.AtNS)
+			if !expired {
+				return false, fmt.Errorf("step %d does not reach an operating shutdown decision", i+1)
+			}
+		default:
+			return false, fmt.Errorf("step %d requires observe, admit or expire", i+1)
+		}
+		got, err := describe(decision)
+		if err != nil {
+			return false, err
+		}
+		slices.Sort(step.Expected.Issues)
+		agreed := got.Action == step.Expected.Action && slices.Equal(got.Issues, step.Expected.Issues)
+		matched = matched && agreed
+		results = append(results, result{Step: i + 1, Outcome: got, Matched: agreed})
+	}
+	return matched, json.NewEncoder(output).Encode(struct {
+		Format            string   `json:"format"`
+		TraceSHA256       string   `json:"trace_sha256"`
+		Matched           bool     `json:"matched"`
+		HardwareQualified bool     `json:"hardware_qualified"`
+		Results           []result `json:"results"`
+	}{
+		Format: "phantowd-ex4-cooling-replay-v1", TraceSHA256: fmt.Sprintf("%x", sha256.Sum256(data)),
+		Matched: matched, HardwareQualified: false, Results: results,
+	})
+}
+
+func main() {
+	if len(os.Args) != 1 {
+		fmt.Fprintln(os.Stderr, "usage: ex4-cooling-replay < trace.json")
+		os.Exit(2)
+	}
+	matched, err := replay(os.Stdin, os.Stdout)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	if !matched {
+		os.Exit(1)
+	}
+}

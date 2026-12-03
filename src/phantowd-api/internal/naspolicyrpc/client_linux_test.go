@@ -7,14 +7,232 @@ package naspolicyrpc
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net"
+	"net/netip"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicystore"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/networkpolicy"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/servicestatus"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/updatetrial"
 )
+
+func TestRootServerIPv4ConfirmationPeer(t *testing.T) {
+	const apiID = 65534
+	address := netip.MustParseAddr("192.0.2.11")
+	digest := [32]byte{1, 9, 3}
+	conflictDigest := [32]byte{1, 9, 4}
+	offer := networkpolicy.IPv4TrialOffer{Slot: "lan-1", Previous: netip.MustParsePrefix("192.0.2.10/24"),
+		Candidate: netip.PrefixFrom(address, 24), CandidateSHA256: hex.EncodeToString(digest[:]),
+		WindowSeconds: 60, Phase: networkpolicy.TrialAvailable}
+	if path := os.Getenv("PHANTOWD_TEST_TRIAL_CHANNEL"); path != "" {
+		if os.Getuid() != apiID || os.Geteuid() != apiID {
+			t.Fatal("expected the unprivileged API identity")
+		}
+		conn, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: path, Net: "unix"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		client, err := NewClient(conn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer client.Close()
+		if observed, err := client.IPv4TrialOffer(t.Context()); err != nil || observed != offer {
+			t.Fatal("root supervisor did not return the exact approved candidate", err)
+		}
+		if _, err := client.StartIPv4Trial(t.Context(), address, digest); !errors.Is(err, networkpolicy.ErrTrial) {
+			t.Fatal("root supervisor accepted a trial from the candidate address", err)
+		}
+		if _, err := client.StartIPv4Trial(t.Context(), offer.Previous.Addr(), conflictDigest); !errors.Is(err, networkpolicy.ErrIPv4AddressConflict) {
+			t.Fatal("root supervisor did not report the address conflict", err)
+		}
+		if started, err := client.StartIPv4Trial(t.Context(), offer.Previous.Addr(), digest); err != nil ||
+			started.Phase != networkpolicy.TrialApplied || started.Candidate != offer.Candidate {
+			t.Fatal("root supervisor did not start the approved trial", err)
+		}
+		if recorded, err := client.ConfirmIPv4Trial(t.Context(), address, digest); err != nil || !recorded {
+			t.Fatal("root supervisor did not confirm the exact evidence", err)
+		}
+		return
+	}
+	scratch := os.Getenv("PHANTOWD_TEST_TRIAL_ROOT")
+	if scratch == "" {
+		t.Skip("dedicated root and non-root Unix credential fixture")
+	}
+	if os.Geteuid() != 0 {
+		t.Fatal("fixture needs its private root supervisor")
+	}
+	dir, err := os.MkdirTemp(scratch, "peer-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	if err := os.Chmod(dir, 0711); err != nil {
+		t.Fatal(err)
+	}
+	state := filepath.Join(dir, "state")
+	if err := os.Mkdir(state, 0700); err != nil {
+		t.Fatal(err)
+	}
+	store, err := naspolicystore.Open(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(store.Commit(0, policy(1)), store.Close()); err != nil {
+		t.Fatal(err)
+	}
+	owner, err := naspolicystore.OpenOwner(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+	server, err := NewServerWithNetworkTrials(owner, apiID, nil, NetworkTrials{
+		Offer: func(context.Context) (networkpolicy.IPv4TrialOffer, error) { return offer, nil },
+		Start: func(ctx context.Context, local netip.Addr, proposed [32]byte) (networkpolicy.IPv4TrialOffer, error) {
+			deadline, _ := ctx.Deadline()
+			if remaining := time.Until(deadline); remaining < 8*time.Second || remaining > networkStartBudget {
+				return networkpolicy.IPv4TrialOffer{}, naspolicystore.ErrInvalid
+			}
+			if local == offer.Previous.Addr() && proposed == conflictDigest {
+				return networkpolicy.IPv4TrialOffer{}, networkpolicy.ErrIPv4AddressConflict
+			}
+			if local != offer.Previous.Addr() || proposed != digest {
+				return networkpolicy.IPv4TrialOffer{}, networkpolicy.ErrTrial
+			}
+			result := offer
+			result.Phase = networkpolicy.TrialApplied
+			return result, nil
+		},
+		Confirm: func(_ context.Context, local netip.Addr, proposed [32]byte) (bool, error) {
+			if local != address || proposed != digest {
+				return false, networkpolicy.ErrTrial
+			}
+			return true, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "channel")
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	if err := errors.Join(os.Chown(path, 0, apiID), os.Chmod(path, 0660), listener.SetDeadline(time.Now().Add(4*time.Second))); err != nil {
+		t.Fatal(err)
+	}
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 18*time.Second)
+	defer cancel()
+	child := exec.CommandContext(ctx, binary, "-test.run", "^TestRootServerIPv4ConfirmationPeer$")
+	child.Env = []string{"PHANTOWD_TEST_TRIAL_CHANNEL=" + path}
+	child.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: apiID, Gid: apiID, Groups: []uint32{}}}
+	child.Stderr = os.Stderr
+	child.Stdout = os.Stdout
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if child.ProcessState == nil {
+			cancel()
+			child.Wait()
+		}
+	}()
+	conn, err := listener.AcceptUnix()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := server.Serve(ctx, conn); err != naspolicystore.ErrReview {
+		t.Fatal("supervisor teardown after its admitted peer returned", err)
+	}
+	if err := child.Wait(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestIPv4ConfirmationOverRetainedUnixChannel(t *testing.T) {
+	a, b := pair(t)
+	client := newClient(a)
+	t.Cleanup(func() { client.Close() })
+	address := netip.MustParseAddr("192.0.2.11")
+	digest := [32]byte{0x21, 0x35, 0xa9}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	status := servicestatus.Snapshot{SMB: servicestatus.Admitted, NFS: servicestatus.Inactive, ISCSI: servicestatus.Inactive}
+	actions := channelActions{
+		status: func() servicestatus.Snapshot { return status },
+		trials: NetworkTrials{Offer: func(context.Context) (networkpolicy.IPv4TrialOffer, error) {
+			return networkpolicy.IPv4TrialOffer{}, networkpolicy.ErrIPv4TrialReconciliation
+		}, Confirm: func(ctx context.Context, observed netip.Addr, proposed [32]byte) (bool, error) {
+			if _, bounded := ctx.Deadline(); !bounded || observed != address {
+				return false, naspolicystore.ErrInvalid
+			}
+			switch proposed[31] {
+			case 1:
+				return true, naspolicystore.ErrReview
+			case 2:
+				return false, naspolicystore.ErrReview
+			default:
+				if proposed != digest {
+					return false, networkpolicy.ErrTrial
+				}
+				return true, nil
+			}
+		}},
+	}
+	go func() { done <- serve(ctx, b, nil, actions) }()
+	for _, tc := range []struct {
+		modify   byte
+		recorded bool
+		err      error
+	}{
+		{0, true, nil}, {1, true, naspolicystore.ErrReview}, {2, false, naspolicystore.ErrBusy}, {3, false, networkpolicy.ErrTrial},
+	} {
+		request := digest
+		request[31] = tc.modify
+		recorded, err := client.ConfirmIPv4Trial(ctx, address, request)
+		if recorded != tc.recorded || !errors.Is(err, tc.err) {
+			t.Fatalf("owner outcome %d: recorded=%t, error=%v", tc.modify, recorded, err)
+		}
+	}
+	if recorded, err := client.ConfirmIPv4Trial(ctx, netip.IPv4Unspecified(), digest); recorded || !errors.Is(err, networkpolicy.ErrTrial) {
+		t.Fatal("wildcard destination forwarded", err)
+	}
+	payload := make([]byte, 4+32)
+	for _, input := range [][]byte{payload[:len(payload)-1], append(payload, 0)} {
+		if reply := exchange(t, a, networkConfirm, 0, input); reply[1] != 3 {
+			t.Fatalf("invalid confirmation length accepted: %v", reply)
+		}
+	}
+	if reply := exchange(t, a, networkConfirm, 1, payload); reply[1] != 3 {
+		t.Fatalf("invalid confirmation revision accepted: %v", reply)
+	}
+	if offer, err := client.IPv4TrialOffer(ctx); !errors.Is(err, networkpolicy.ErrIPv4TrialReconciliation) || offer.Valid() {
+		t.Fatal("address reconciliation did not survive the private status channel", err)
+	}
+	if got, err := client.RuntimeStatus(ctx); err != nil || got != (RuntimeObservation{Services: status}) {
+		t.Fatal("network refusal impaired the original status channel", got, err)
+	}
+	cancel()
+	if err := <-done; err != naspolicystore.ErrReview {
+		t.Fatal("canceled server returned unexpected result", err)
+	}
+}
 
 func TestClientPeerExitAfterSnapshotRefusesUntilCleanClose(t *testing.T) {
 	a, b := net.Pipe()
@@ -105,4 +323,91 @@ func TestClientCanceledExchangeRefusesReuse(t *testing.T) {
 		t.Fatal("canceled exchange reused", err)
 	}
 	<-done
+}
+
+func TestRuntimeStatusWireSocket(t *testing.T) {
+	want := servicestatus.Snapshot{SMB: servicestatus.ReviewRequired, NFS: servicestatus.Admitted, ISCSI: servicestatus.Inactive,
+		Reasons: servicestatus.ReviewReasons{SMB: servicestatus.StorageUnverified}}
+	for _, test := range []struct {
+		name    string
+		trial   updatetrial.RuntimeStatus
+		media   StateMedia
+		cooling servicestatus.CoolingGate
+	}{
+		{"services", 0, 0, 0},
+		{"trial-without-media", updatetrial.StatusPublicationInterrupted, 0, 0},
+		{"unrecorded-candidate", updatetrial.StatusCandidateBootUnrecorded, StateMediaReadOnly, 0},
+		{"expired-candidate", updatetrial.StatusCandidateConfirmationExpired, 0, 0},
+		{"historical-fallback", updatetrial.StatusFallbackConfirmationHistorical, StateMediaReadOnly, servicestatus.CoolingQEMUResearch},
+		{"media-without-trial", 0, StateMediaReadOnly, 0},
+		{"trial-and-media", updatetrial.StatusPublicationInterrupted, StateMediaNoFreeInodes, 0},
+		{"cooling-only", 0, 0, servicestatus.CoolingVerificationRequired},
+		{"cooling-without-trial", 0, StateMediaReadOnly, servicestatus.CoolingVerificationRequired},
+		{"all-observations", updatetrial.StatusPublicationInterrupted, StateMediaNoFreeInodes, servicestatus.CoolingQEMUResearch},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			a, b := net.Pipe()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			c := newClient(a)
+			defer c.Close()
+			services := want
+			services.CoolingGate = test.cooling
+			actions := channelActions{status: func() servicestatus.Snapshot { return services }}
+			if test.trial != 0 {
+				actions.updateTrial = func(context.Context) updatetrial.RuntimeStatus { return test.trial }
+			}
+			if test.media != 0 {
+				actions.stateMedia = func(context.Context) StateMedia { return test.media }
+			}
+			done := make(chan error, 1)
+			go func() { done <- serve(ctx, b, nil, actions) }()
+			expected := RuntimeObservation{Services: services, UpdateTrial: test.trial, StateMedia: test.media}
+			if got, err := c.RuntimeStatus(ctx); err != nil || got != expected {
+				t.Fatal(got, err)
+			}
+			cancel()
+			<-done
+		})
+	}
+}
+
+func TestMalformedRuntimeStatusCannotLeaveStreamUsable(t *testing.T) {
+	for name, payload := range map[string][]byte{
+		"wrong-size":                 {1, 2, 1},
+		"unknown-state":              {1, 2, 255, 0, 0, 0},
+		"unknown-reason":             {5, 2, 1, 255, 0, 0},
+		"reason-on-live":             {3, 2, 1, 1, 0, 0},
+		"unknown-trial-state":        {1, 2, 1, 0, 0, 0, 255},
+		"zero-trial-state":           {1, 2, 1, 0, 0, 0, 0},
+		"unknown-media":              {1, 2, 1, 0, 0, 0, 0, 255},
+		"zero-media":                 {1, 2, 1, 0, 0, 0, 0, 0},
+		"unknown-cooling":            {1, 2, 1, 0, 0, 0, 0, 0, 255},
+		"zero-cooling":               {1, 2, 1, 0, 0, 0, 0, 0, 0},
+		"unknown-media-with-cooling": {1, 2, 1, 0, 0, 0, 0, 255, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, b := net.Pipe()
+			c := newClient(a)
+			defer c.Close()
+			done := make(chan error, 1)
+			go func() {
+				defer b.Close()
+				if _, err := readFrame(b); err != nil {
+					done <- err
+					return
+				}
+				done <- writeFrame(b, message(0, 0, payload))
+			}()
+			if got, err := c.RuntimeStatus(context.Background()); !errors.Is(err, naspolicystore.ErrReview) || got != (RuntimeObservation{}) {
+				t.Fatal(got, err)
+			}
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			if _, err := c.Snapshot(context.Background()); !errors.Is(err, naspolicystore.ErrReview) {
+				t.Fatal(err)
+			}
+		})
+	}
 }

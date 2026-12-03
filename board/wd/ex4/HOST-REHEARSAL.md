@@ -1,0 +1,1017 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors -->
+
+# EX4 release verification and recovery rehearsal
+
+The signed example is [research release v0.1.0-research.1](https://github.com/PhantoNull/phantowd-ex4/releases/tag/v0.1.0-research.1).
+Its signed model is `phantowd-ex4-research` and its revision is
+`qemu-armv5-only`. The [hardware matrix](HARDWARE-QUALIFICATION.md) lists
+the current physical support status. Keep the EX4 in service and its disks
+outside this rehearsal. [G8](../../../ROADMAP.md#g8-qualifying-m10-while-preserving-the-only-ex4)
+reserves physical NAND, boot and recovery work for a second dedicated unit.
+
+## Verify the release on a Linux host
+
+Run the following in Bash from the source checkout. Use the Go SDK pinned in
+`versions.env` and ensure `jq` is available. Set `BUNDLE_DIR` to a local
+directory containing all assets from the exact tag. Set `TRUSTED_RESEARCH_KEY`
+to the raw Ed25519 public key obtained through a separate trusted channel.
+Set `EXPECTED_RESEARCH_KEY_ID` to the fingerprint confirmed through a trusted
+channel independent of the release assets. Its format is `sha256:` followed
+by the lowercase hexadecimal SHA-256 of the raw 32-byte public key. Set
+`EXPECTED_RESEARCH_SOURCE_COMMIT` to the full checkout commit recorded in
+the independent build evidence for this tag. The published research example
+used `1cbe30932f900dc0731f2dca03e8b4d62b355db8`.
+Set `EVIDENCE_DIR` to a new private directory for the binary and small JSON reports.
+The example builds the current host tool for its staging rehearsal.
+
+```bash
+set -euo pipefail
+bundle=$(realpath -- "$BUNDLE_DIR")
+key=$(realpath -- "$TRUSTED_RESEARCH_KEY")
+(umask 077; mkdir -- "$EVIDENCE_DIR")
+evidence=$(realpath -- "$EVIDENCE_DIR")
+lab="$evidence/phantowd-lab"
+git rev-parse --verify HEAD > "$evidence/tool-source-commit.txt"
+GOTOOLCHAIN=local GOPROXY=off go -C tools/phantowd-lab build -o "$lab" ./cmd/phantowd-lab
+
+release=v0.1.0-research.1
+args=(
+  --manifest "$bundle/manifest.json"
+  --signature "$bundle/manifest.sig"
+  --public-key "$key"
+  --expected-key-id "$EXPECTED_RESEARCH_KEY_ID"
+  --expected-source-commit "$EXPECTED_RESEARCH_SOURCE_COMMIT"
+  --artifacts "$bundle"
+  --model phantowd-ex4-research
+  --revision qemu-armv5-only
+  --channel nightly
+  --installer-version "$release"
+)
+"$lab" inspect-release "${args[@]}" > "$evidence/release.json"
+jq -e --arg release "$release" --arg key_id "$EXPECTED_RESEARCH_KEY_ID" \
+       --arg commit "$EXPECTED_RESEARCH_SOURCE_COMMIT" '
+       .release_version == $release and .signing_key_id == $key_id
+       and .source_commit == $commit and .source_commit_status == "matched"
+       and .valid and .signature_valid and .artifacts_valid
+       and .target_matched and .channel_matched
+       and .hardware_qualified == false
+       and .installation_authorized == false' "$evidence/release.json"
+```
+
+The command exits 0 when the signed research target and all payload hashes
+match. The report records the manifest digest, signing key fingerprint and
+the signed source commit. A source mismatch returns exit 2 before payload
+access. Keep the independent build evidence with the report.
+The research release declares a minimum verifier version of
+`v0.1.0-research.1`. The example supplies that exact version for this
+compatibility check.
+
+## Rehearse staging and an upgrade refusal
+
+Continue in the same Bash session. The first command verifies a private
+temporary copy, syncs it, reads it back and removes it. It returns exit 3,
+`staging_verified: true`, an empty write list and unassigned destinations.
+The second command simulates offering the same release version again. It
+returns exit 2 before any payload check.
+
+```bash
+status=0
+"$lab" plan-install "${args[@]}" --verify-staging > "$evidence/staging.json" || status=$?
+test "$status" -eq 3
+jq -e '.status == "refused" and .staging_verified and .verification.valid
+       and .installation_authorized == false and .write_operations == []
+       and (.logical_payloads | length > 0 and all(.destination == "unassigned"))' "$evidence/staging.json"
+
+status=0
+"$lab" inspect-release "${args[@]}" --current-version "$release" --require-upgrade \
+  > "$evidence/same-version.json" || status=$?
+test "$status" -eq 2
+jq -e '.signature_valid and .target_matched and .channel_matched
+       and .upgrade_prerequisite.evaluated
+       and .upgrade_prerequisite.strictly_newer == false
+       and .artifacts_checked == false' "$evidence/same-version.json"
+```
+
+Keep the three JSON reports with the exact checkout commit and release
+identifier. The refusal reports distinguish signature, targeting, version
+and staging failures during qualification.
+
+## Verify the published release directly on GitHub
+
+Continue in the same Bash session with the independently confirmed key,
+fingerprint and source commit. The verification checks the exact tag and
+authenticates its signed manifest before downloading the payloads. Compare
+the result with the offline report from the same release.
+
+```bash
+"$lab" inspect-github-release --tag "$release" --public-key "$key" \
+  --expected-key-id "$EXPECTED_RESEARCH_KEY_ID" \
+  --expected-source-commit "$EXPECTED_RESEARCH_SOURCE_COMMIT" \
+  --model phantowd-ex4-research --revision qemu-armv5-only --channel nightly \
+  --installer-version "$release" > "$evidence/github-release.json"
+jq -e --arg release "$release" --slurpfile offline "$evidence/release.json" '
+    .tag == $release and .verification == $offline[0]' "$evidence/github-release.json"
+```
+
+Retain the GitHub release ID with both reports. The command checks each
+payload as it streams and needs no temporary payload directory.
+The host replay verified all 13 signed assets of this tag with an unusable
+temporary path and matched the retained offline verification report.
+
+## Rehearse a candidate and its signed fallback together
+
+Use the candidate's verification arguments in the same `args` array.
+Set `CURRENT_RELEASE` to the exact version recorded for the approved
+fallback, `FALLBACK_BUNDLE` to its local bundle directory, and
+`EXPECTED_FALLBACK_MANIFEST_SHA256` to the manifest SHA-256 from its retained
+verification report. Both bundles must use their approved signing key and
+the same model, revision and channel. The candidate must be newer. Provide
+enough host scratch space for both payload sets at once. The rehearsal reads
+the fallback back again after staging the candidate and removes both sets
+before returning.
+
+For a bounded host rehearsal, add `--staging-limit-bytes "$STAGING_LIMIT_BYTES"`
+to the command. The tool checks both signatures and compares the total payload
+length from the manifests to that limit before copying either bundle. Set the
+limit from the scratch budget after reserving filesystem and operating space.
+On Linux, macOS and Windows the rehearsal also checks the scratch filesystem
+before opening either payload set. Linux and macOS account for each file's
+blocks separately and check the reported file entries for both bundles and
+their directories. Windows checks the available bytes for the caller. A
+shortfall returns exit 2 with `staging_space_unavailable` and leaves both
+payload sets unchecked.
+
+```bash
+status=0
+"$lab" plan-install "${args[@]}" --current-version "$CURRENT_RELEASE" --verify-staging \
+  --fallback-bundle "$FALLBACK_BUNDLE" --expected-fallback-manifest "$EXPECTED_FALLBACK_MANIFEST_SHA256" \
+  > "$evidence/upgrade-pair.json" || status=$?
+test "$status" -eq 3
+jq -e --arg fallback "$EXPECTED_FALLBACK_MANIFEST_SHA256" '
+    .status == "refused" and .staging_verified
+    and .verification.valid and .verification.upgrade_prerequisite.strictly_newer
+    and .fallback.verification.valid and .fallback.verification.manifest_sha256 == $fallback
+    and .installation_authorized == false and .write_operations == []' "$evidence/upgrade-pair.json"
+```
+
+Retain the two manifest digests with the preview. The synthetic fixture
+exercises the two-bundle path, including refusal of a wrong fallback digest,
+an untrusted signature and corrupted payloads.
+
+For two archived RC0 research builds, add `--rc0-comparison-receipt` with
+the candidate receipt and `--fallback-rc0-comparison-receipt` with the
+independently verified fallback receipt. Keep the exact fallback manifest
+pin. To bind the rehearsal to the exact approved receipts, also supply
+`--rc0-comparison-receipt-sha256` and
+`--fallback-rc0-comparison-receipt-sha256` with the independently recorded
+digests. A different receipt is refused before either manifest is opened.
+Each receipt supplies the expected source commit and the full roster of
+payload names and hashes for that bundle. The verifier checks both bundles'
+signed metadata before staging either set. Compare
+`verification.expected_rc0_comparison_sha256` and
+`fallback.verification.expected_rc0_comparison_sha256` with the SHA-256 of
+the two retained receipts. A receipt for an unrelated build gives exit 2
+with both payload sets unchecked.
+[Match signed metadata to the retained build](../../../support/REPRODUCIBILITY.md#match-signed-metadata-to-the-retained-build)
+
+After both RC0 payload sets pass staging and readback, the schema 2 preview
+includes `rc0_trial_images.candidate_sha256` and
+`rc0_trial_images.fallback_sha256`. Each identifies the QEMU boot set by
+hashing the three canonical checksum rows for the kernel, DTB and root
+filesystem, in that order. The preview refuses a pair with the same root
+filesystem before staging. Keep the two values with the approved receipts for
+[journal review](../../../src/phantowd-api/internal/updatetrial/README.md#inspect-evidence-before-recovery).
+The archive runner recomputes both values from the receipts before starting QEMU.
+When the signed candidate includes the native XZ root, schema 3 also provides
+`rc0_native_trial_images`. Its candidate digest identifies the kernel,
+DTB and `rootfs.squashfs`. Its fallback digest identifies the previous
+kernel, DTB and `rootfs.ext2`. The `rc0_trial_images` field still identifies
+the ext2 trial pair.
+
+The host rehearsal paired the older archived build with the newer one. Each
+had ten payloads and a separately generated test signing key. Both signatures,
+source commits, checksum rosters and staged copies verified. Supplying the
+candidate receipt for the fallback or changing a fallback checksum refused
+before payload verification. With private scratch capped at 24 MiB, fallback
+staging failed before any candidate payload was checked. With 155 MiB,
+fallback staging and readback passed, then candidate staging failed. Both
+failures refused installation and removed the temporary copies. These sizes
+are Linux host test conditions.
+[Older comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46648892766) ·
+[Newer comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46661510267)
+
+The 112 MiB RC0 candidate at `82fb07c` also staged and verified alongside
+the 128 MiB fallback at `d386c2c`. The two manifests used separate test
+keys and full comparison receipts. On a private Linux tmpfs with 4,096-byte
+pages, the signed payload copies used 122,638,336 bytes for the candidate
+and 139,415,552 bytes for the fallback, after rounding each file to a full
+page. Both verified at the combined 262,053,888-byte limit. Reducing the
+combined limit by one page stopped the last candidate copy after the fallback
+had verified. Reducing the fallback limit by one page stopped its last copy
+before the candidate payloads opened. A swapped receipt or wrong fallback key
+stopped both sets before payload access. Each run left the tmpfs empty and the
+installation preview refused writes. These are host staging measurements.
+[112 MiB candidate](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46675423255) ·
+[128 MiB fallback](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46661510267)
+
+For a planned key rotation, pass both `--fallback-public-key "$APPROVED_FALLBACK_KEY"`
+and `--expected-fallback-key-id "$APPROVED_FALLBACK_FINGERPRINT"` to the same
+command. Obtain these from the independent approval record for the exact
+fallback, along with its manifest digest. Keep the candidate's approved key
+and fingerprint in `args`. Retain each bundle's `signing_key_id` alongside its
+manifest digest in the preview. If a key has been revoked, use an approved
+fallback signed by a trusted key.
+
+```bash
+GOTOOLCHAIN=local GOPROXY=off go -C tools/phantowd-lab test -v \
+  -run '^TestPlanInstallFallback' ./cmd/phantowd-lab
+```
+
+## Rehearse replacing the trusted signing key
+
+Run the offline rehearsal from the checkout with the pinned Go SDK. It
+generates two throwaway Ed25519 keys in memory, signs a synthetic bundle
+with each key, verifies both bundles under their matching fingerprints and
+checks that the replacement can be staged. When given the replacement key
+and fingerprint, the verifier rejects the old signature before inspecting
+any payload. The second test verifies that a mismatched fingerprint exits 1
+before opening the local manifest or contacting GitHub.
+
+```bash
+GOTOOLCHAIN=local GOPROXY=off go -C tools/phantowd-lab test -v \
+  -run 'TestRelease(TrustReplacementOffline|FingerprintCheckedBeforeManifestOrNetwork)$' \
+  ./cmd/phantowd-lab
+```
+
+For an authorized replacement, obtain the replacement key and its confirmed
+fingerprint through the project’s trusted channel and set both inputs in the
+verification commands. Use the exact replacement version and retain its
+manifest digest, signing fingerprint, source commit and staging report.
+With the replacement inputs, inspect a previously signed bundle offline and
+require exit 2 with `signature_valid` and `artifacts_checked` both false.
+After a suspected compromise, stop using the affected key and verify the
+approved recovery bundle under the replacement fingerprint before relying on
+it. The dedicated-unit trial must separately qualify recovery and device trust
+provisioning. [Installation design](INSTALLATION-DESIGN.md#boot-and-trust-contract-to-qualify)
+
+## Rehearse a data restore
+
+On a Linux host with GNU tar, GNU coreutils, e2fsprogs and `blkid`, run the
+synthetic restore test on temporary storage that supports POSIX ACLs and
+sparse files. It creates and removes its own scratch files. The share check
+detects missing metadata. The raw LUN check verifies a restored ext4 filesystem
+and detects truncated, changed and sparse copies. Expect one success line for
+the share and one for the LUN.
+
+```bash
+python3 -B support/tests/test-migration-restore.py
+```
+
+Use the [same manifest collector on quiesced source and restored shares](../../../STORAGE-COMPATIBILITY.md#backup-and-restore-qualification)
+to capture file and metadata evidence for a particular rehearsal.
+
+Keep independent backups of data, share configuration and each iSCSI LUN
+before an approved hardware trial. Follow the [storage restore requirements](../../../STORAGE-COMPATIBILITY.md#backup-and-restore-qualification)
+for verified media, ownership, metadata and protocol-level access checks.
+
+## Record a rollback rehearsal with verified images
+
+Keep one verified receipt and an extracted image archive for each role.
+The receipt can be the full image comparison or the combined research release
+receipt with source evidence. Check out the exact Git revision named in its
+image comparison. Pass the outer archives that contain `source.txt` and `rc0-armv5/`.
+[Verify retained images](../../../support/REPRODUCIBILITY.md#recheck-a-retained-rc0-build)
+
+```sh
+TMPDIR="$FIXTURE_SCRATCH" sh support/qemu-rc0-archive-rollback.sh \
+  nfs-interruption "$HOST_GO" "$NEW_EVIDENCE_DIRECTORY" \
+  "$CANDIDATE_CHECKOUT" "$CANDIDATE_ARCHIVE" "$CANDIDATE_RECEIPT" \
+  "$FALLBACK_CHECKOUT" "$FALLBACK_ARCHIVE" "$FALLBACK_RECEIPT"
+```
+
+Use the corresponding `-rollback` or `-interruption` mode for NFS, SMB or
+iSCSI. For iSCSI, supply `PHANTOWD_RC0_ISCSI_CLIENT` as described below.
+Use `trial-interruption` to rehearse the update journal on the same pair.
+Use an executable tmpfs for `FIXTURE_SCRATCH`. Pass the pinned Buildroot
+output's `host/bin/go` as `HOST_GO`. With archived images and a standalone Go
+SDK, pass its `go` as `HOST_GO` and set `PHANTOWD_RC0_TRIAL_E2FS_DIR` to the
+absolute directory containing trusted `debugfs`, `resize2fs` and `mke2fs`.
+The runner checks the versions against the candidate checkout and its
+verified host package manifest, and records the standalone versions in the
+evidence. Before staging the retained trial, the
+fixture runs the packaged fallback reader against a temporary schema 4 record
+on tmpfs. The reader must recognize the preparation boot and the matched image
+pair and leave the probe intact. An incompatible reader stops the rehearsal
+before it creates either retained trial or reaches the reset point. Use the
+harness recorded with an older archived pair when rechecking its original proof.
+The update trial records the candidate
+boot, interrupts that guest, and starts the verified fallback with the same
+ext4 journal. The runner uses the management binary extracted from the
+verified fallback to inspect that journal. A further fallback boot checks the
+stored confirmation on a read-only journal disk. The evidence includes the
+fallback management binary's digest and the observed boot-set digests.
+The fallback must understand the journal's `fallback-confirmed` phase and
+request review when its recorded boot differs from the current kernel boot.
+A fallback which reads the phase but misses that review fails the final audit.
+Current trial runs also rehearse the separate journal whose candidate missed
+its first boot observation. The fallback observes the expired deadline in
+the read-only report, records the interruption, confirms itself independently
+and rechecks the confirmation after another boot with the journal read-only.
+The host verifies both full receipts before starting QEMU. It copies only
+the kernel, DTB and root filesystem to private scratch and checks those
+copies against the receipts before and after the rehearsal. QEMU boots a
+separate copy of each root filesystem with the test fixture injected. Use a new
+evidence directory for each run. Keep `rehearsal.txt`, `evidence.sha256`
+and the files listed in it. The record covers the source and comparison
+records, boot digests and raw logs. Run `sha256sum -c evidence.sha256`
+inside the retained evidence directory to recheck the files. A failed
+rehearsal can leave diagnostic logs without a success record. The
+rehearsal record carries no release signature and covers QEMU only.
+
+To bind this record to the [paired host release rehearsal](#rehearse-a-candidate-and-its-signed-fallback-together),
+produce `upgrade-pair.json` yourself with the trusted host tool using
+`--rc0-comparison-receipt` and `--fallback-rc0-comparison-receipt`.
+Use those same two receipts when running the QEMU command. For a signed
+bundle that includes sources, supply the combined receipt for that role.
+The runner checks its embedded image comparison and uses that comparison to
+verify the boot files. It keeps the entire combined receipt in the evidence.
+Append `--release-preview "$evidence/upgrade-pair.json"`. To bind the run to
+the exact authorized manifest bytes, first verify both detached signatures
+with the independently approved keys. Then also append
+`--approved-manifests "$SIGNED_CANDIDATE_MANIFEST" "$SIGNED_FALLBACK_MANIFEST"`.
+The archive runner checks the paired preview and any supplied manifests
+before opening the images. It checks successful staging, the signed source
+commits, the pinned fallback manifest and the digests of the two receipts.
+For a run with both approved manifests, it retains their digests in
+`approved-manifests.sha256`. The replay compares that file with the verified
+preview and includes it in the pinned evidence inventory.
+For a combined receipt, it checks the source archive and SPDX schema entries
+in the signed roster and verifies the Buildroot and Linux versions when the
+receipt specifies them. The QEMU guest still boots the three verified images. It also checks each report's payload names,
+matching sizes and hash results against its checksum inventory. The candidate's
+logical payloads must agree with those entries and remain unassigned.
+It includes the report in the evidence checklist
+and records `release_preview=matched` after the guest checks and boot-file
+rechecks pass. A report from another image pair or a failed staging report
+does not start QEMU.
+
+Keep both manifests, detached signatures and approved public keys with the
+release-side evidence so another operator can reproduce the signature and
+staging verification. The JSON is a local tool report. Use the independently
+trusted inputs to regenerate it when accepting evidence from another operator.
+
+After checking both detached signatures against independently approved public
+keys, use the exact signed manifest bytes to check the retained report.
+
+```sh
+python3 -B support/verify-rc0-release-preview.py "$evidence/upgrade-pair.json" \
+  "$CANDIDATE_RECEIPT" "$FALLBACK_RECEIPT" \
+  --approved-manifests "$SIGNED_CANDIDATE_MANIFEST" "$SIGNED_FALLBACK_MANIFEST"
+```
+
+This checks both manifest digests, signing-key IDs, declared targets, installer
+minimums and payload names, roles, lengths and SHA-256 values. Supply the same
+two files with `--approved-manifests` when replaying the interruption campaign
+to record the match in its combined receipt.
+
+In the paired rehearsal, two disposable Ed25519 keys authenticated ten
+payloads per archive. QEMU used those exact archive receipts for the NFS,
+SMB and iSCSI interruption tests. The fallback replayed the ext4 journals
+in all three tests. NFS reopened the original policy and checkpoints and
+verified a new write. SMB retained the account database, ownership and both
+file checkpoints. iSCSI authenticated with the retained CHAP credentials,
+read the last flushed blocks on both LUNs and flushed a new pattern on each.
+A preview with the fallback receipt digest substituted by the candidate
+digest was refused before guest startup.
+[Candidate comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46703826034) ·
+[Fallback comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46698480870)
+
+### Rehearse management access after a return to the previous image
+
+Use the archive runner above with `management-rollback` and the paired
+`--release-preview`. It boots the fallback, the candidate and the fallback
+again on the same disposable ext4 state disk. The first boot provisions an
+administrator and TLS certificate. The candidate requires the original
+certificate and administrator over authenticated HTTPS before publishing a
+replacement certificate. After a controlled shutdown, the fallback must
+read the same account and policy and present the replacement certificate.
+Each guest records a clean stop and state unmount.
+
+The host records the verified kernel, DTB and root filesystem set for each
+boot. To audit the evidence, run the checker below once with
+`management-rollback` and its approved checksum inventory digest.
+The verifier checks the image order and both certificate generations against
+the retained guest logs.
+
+For a candidate that manages the random seed on admitted state and a fallback
+from before that change, set `PHANTOWD_RC0_SEED_FIXTURE=rollback` on the same
+command. The first fallback boot must leave the seed absent. The candidate
+must create a private seed on state. The final fallback boot must authenticate
+over HTTPS and leave that seed byte for byte unchanged. The three
+`PHANTOWD_RC0_SEED_ROLLBACK` markers record those checks without exposing the
+seed or its digest.
+Add `--require-seed-rollback` when reviewing this management mode or a campaign
+that includes it. The offline checker requires one marker per boot, between
+authenticated management readiness and the state unmount. It checks all three
+against the same fallback, candidate and fallback inputs as the TLS rehearsal.
+In the local rehearsal the verified `ad8c2db` archive was the fallback and a
+disposable derivative rebuilt with the seed change was the candidate. The
+fallback retained the exact seed and authenticated with the replacement
+certificate on the shared state disk.
+
+The December 2, 2026 rehearsal used candidate `0bb9e2f` and fallback
+`62b7826`. The two manifests authenticated ten payloads each under separate
+test keys. All three guests authenticated with the original administrator.
+The fallback presented the replacement certificate installed by the
+candidate. The independent evidence recheck matched the inventory digest
+`af518c786a44c699b13a3a5f20c119cff5354617fe7f89a7f4bd56a6f7414e82`.
+[Candidate comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46922798922) ·
+[Fallback comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46906518520)
+
+Run `management-interruption` with the same arguments to stop the candidate
+VM after the replacement certificate is serving authenticated HTTPS. The
+runner waits for a successful state filesystem sync and a live supervisor,
+then verifies that QEMU exits from `SIGKILL`. The fallback must report ext4
+journal recovery on the shared state disk and authenticate the original
+administrator with the certificate published by the candidate.
+
+The same archived pair passed this case. The checker verified the order of
+the boot sets, the live interruption and the recovery before the replacement
+certificate was observed again. Its approved evidence inventory SHA-256 is
+`a3d52cb398188b64ca5c58bcaa2103399099371af7d1f245442d826191720605`.
+Use `management-interruption` as the mode when auditing those logs. This
+rehearsal covers interruption after the certificate was published and synced.
+
+Run `management-staged-interruption` to rehearse recovery from a complete
+certificate that has yet to be published. The fixture prepares the
+pre-rename state on the disposable state disk, syncs it, and stops the
+candidate VM. It keeps both expected certificate fingerprints on a separate
+virtual disk. The fallback's packaged management binary must report review
+required, refuse startup and refuse an incorrect fingerprint. It then
+publishes the original staged file using the two confirmed fingerprints.
+The fixture checks the inode across publication and retry, and authenticates
+over HTTPS with the resumed certificate. The archived verifier requires
+ext4 recovery before the review log and the matching certificate after it.
+The same archived pair passed with evidence inventory SHA-256
+`7cda512c01d8c00d0bd1e8d7b346e86c11fdf6e8ae1018bf02a9755915d3038c`.
+
+Use `management-partial-interruption` for the incomplete case. The fixture
+syncs a staged certificate without its private key and records its hash on
+the separate confirmation disk. After the candidate stops, the fallback
+reports an invalid bundle and refuses ordinary startup, publication and
+retention with an incorrect fingerprint. With the original fingerprint
+confirmed, it retains the partial file and verifies that a retry preserves
+its inode, mode and bytes. The original certificate remains in place and
+authenticates the original administrator over HTTPS.
+The same archived pair passed with evidence inventory SHA-256
+`3d241dd8ce9d205e37cd06a86d6bc5988b41e643325f80fe95ffa7545665472b`.
+
+The source-inclusive interruption rehearsal paired candidate ea68402
+with fallback e69be8a. A disposable key had signed each bundle's 12 files.
+The host preview verified both signatures and reread 2,138,507,859 staged
+bytes. A one-byte-short budget refused before reading payloads. QEMU stopped
+the candidate while its replacement HTTPS certificate was active and its
+state filesystem was synced. The fallback replayed the ext4 journal and
+accepted the original administrator using the replacement certificate.
+The retained review verified both complete receipts and the boot-set digests.
+Substituting the fallback's image-only receipt refused the review.
+[Candidate build and source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46943566111) ·
+[Fallback build and source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46932714177)
+
+The candidate at `f4a4e392692cd7eb30c41ca48abf3a451ad73ed0` and fallback at
+`936067bf9b8d78a7367b9a1f176199852a6a677b` passed the three management
+interruption cases using one verified host preview. Separate disposable
+Ed25519 keys authenticated ten image and metadata files for each role. The
+host reread all 245,219,740 staged bytes and left the destinations unassigned.
+After ext4 recovery, the archived fallback authenticated the original
+administrator with the certificate already published by the candidate, or
+resumed the original complete staged file when publication was pending. For
+an incomplete stage it retained the original partial file and served the
+original certificate. An independent check matched each evidence inventory
+and its ordered guest logs to both comparison receipts and that preview.
+Changing the fallback manifest pin refused before QEMU started.
+[Candidate comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46975697005) ·
+[Fallback comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46961931595)
+
+#### Rehearse a return from the native XZ image
+
+Use the native Buildroot candidate's `rootfs.squashfs`, its matching
+`rootfs.ext2`, `zImage` and `versatile-pb.dtb` in the same directory.
+Verify the two clean builds and XZ comparison before using their artifacts.
+Use the `rc0-armv5` directory from the independently verified previous
+image as the fallback. The host needs `debugfs`, `unsquashfs`, QEMU and
+the locked Go toolchain.
+
+```sh
+PHANTOWD_RC0_MANAGEMENT_ROLLBACK_FROM="$FALLBACK_IMAGES" \
+  PHANTOWD_RC0_SEED_FIXTURE=rollback \
+  sh support/qemu-rc0-management.sh "$CANDIDATE_IMAGES" "$HOST_GO" "$LOG_PREFIX" \
+  native-xz-rollback
+
+sh support/qemu-rc0-check-tls-persistence.sh --native-xz-seed-rollback \
+  "$LOG_PREFIX.seed.log" "$LOG_PREFIX.verify.log" "$LOG_PREFIX.rotated.log"
+```
+
+Use the seed option with a fallback from before the managed-seed change.
+For other compatible fallbacks, omit that option and use
+`--native-xz-rollback` for the log check. Keep the runner output and the
+three serial logs together. The runner validates the XZ filesystem against
+its companion ext2, checks the source boot files before and after the
+rehearsal, and records the boot-set digest for each phase. The middle boot
+uses the native XZ root read-only. The first and last boots use the previous
+image's read-only ext2 root with the same disposable state disk.
+
+To exercise an interruption after the candidate has authenticated the
+replacement certificate and synced state, choose a fresh log prefix and
+use `native-xz-interruption` with the seed option omitted. The matching
+`--native-xz-interruption` log check requires the recorded stop, ext4
+journal recovery and a clean fallback boot with the replacement certificate.
+
+For the archive rehearsal, first verify the signed image pair and create its
+release preview as described above. Separately replay the native XZ comparison
+and record its SHA-256. Use that approved digest with one lane's
+`rootfs.squashfs`. The archive runner matches the XZ comparison to the
+verified candidate source record, kernel, device tree and ext2 digest. It
+matches the staged XZ file before and after the boots.
+
+```sh
+PHANTOWD_RC0_SEED_FIXTURE=rollback \
+  sh support/qemu-rc0-archive-rollback.sh \
+  --native-xz "$CANDIDATE_XZ_ROOT" "$XZ_COMPARISON" "$APPROVED_XZ_SHA256" \
+  native-xz-rollback "$HOST_GO" "$EVIDENCE_DIR" \
+  "$CANDIDATE_CHECKOUT" "$CANDIDATE_ARCHIVE" "$CANDIDATE_RECEIPT" \
+  "$FALLBACK_CHECKOUT" "$FALLBACK_ARCHIVE" "$FALLBACK_RECEIPT" \
+  --release-preview "$APPROVED_PREVIEW" \
+  --approved-manifests "$SIGNED_CANDIDATE_MANIFEST" "$SIGNED_FALLBACK_MANIFEST"
+
+python3 -B support/verify-rc0-recovery-evidence.py native-xz-rollback \
+  "$EVIDENCE_DIR" "$CANDIDATE_RECEIPT" "$FALLBACK_RECEIPT" \
+  "$APPROVED_PREVIEW_SHA256" --approved-xz-sha256 "$APPROVED_XZ_SHA256" \
+  --require-seed-rollback \
+  --approved-manifests "$SIGNED_CANDIDATE_MANIFEST" "$SIGNED_FALLBACK_MANIFEST"
+```
+
+Use the seed checks for the older fallback described above. To rehearse the
+interruption, use `native-xz-interruption` in both commands and omit the seed
+options.
+
+Use the signed native receipt and both approved manifests for
+`native-xz-staged-interruption` and `native-xz-partial-interruption`. Run
+each mode in a fresh evidence directory with the seed options omitted. The
+first mode interrupts the candidate after syncing the staged certificate and
+approval. The fallback holds startup until the matching approval is accepted,
+then presents the replacement certificate over HTTPS. The second mode
+interrupts an incomplete publication. The fallback refuses to publish it,
+preserves the staged bytes and serves HTTPS with the original certificate.
+Both checks require an actual read-only SquashFS candidate boot, the same
+writable ext4 state UUID in all three boots, journal recovery on the retained
+state disk and a clean ext2 fallback boot.
+
+To include the XZ image in the signed candidate, use the native release
+receipt exported by CI, or construct it from the independently reproduced
+research release and XZ comparisons.
+
+```sh
+python3 -B support/verify-rc0-release-preview.py --native-release \
+  "$BASE_RELEASE_RECEIPT" "$XZ_COMPARISON" > "$CANDIDATE_NATIVE_RECEIPT"
+```
+
+In the manifest builder, pass this receipt as `--rc0-comparison-receipt`
+and supply the existing payloads plus `rootfs.squashfs` and the comparison
+named `rc0-xz-comparison.txt`. Verify and stage the resulting signed bundle
+with the same receipt. Pass that receipt as `CANDIDATE_RECEIPT` above.
+
+To rehearse the update journal with these signed images, use
+`native-xz-trial-interruption` in both archive commands, omit the seed
+options, and set `TMPDIR` to an executable tmpfs for the runner. Supply the
+two approved manifests and the approved XZ comparison digest. The runner
+requires the schema 3 preview and attaches a separate read-only disk with the
+test fixtures for each image. The candidate runs the journal tests and records
+the trial on read-only SquashFS. After a guest reset the previous ext2 image
+reopens the retained journal, confirms fallback and audits that confirmation
+on a second boot with the journal disk read-only. The evidence checker requires
+both SquashFS mounts, both ext2 mounts and the preparation, reset and recovery
+records in order. With `--require-fallback-approval`, it also requires the
+interrupted publication, recovery from the retained approval on the same
+fallback boot, and refusal to reuse that approval on the next boot.
+The archive runner and offline reviewer require the XZ comparison to
+match the exact receipt included in the signed payload roster. Ext2-only
+fallback and candidate receipts keep their existing independent checks.
+
+For service recovery, use `native-xz-smb-interruption`,
+`native-xz-nfs-interruption` or `native-xz-iscsi-interruption` in both
+archive commands. Omit the seed options and supply the schema 3 preview,
+both approved manifests and the approved XZ comparison digest. For iSCSI,
+set `PHANTOWD_RC0_ISCSI_CLIENT` to the pinned ARMv5 test initiator.
+Use a fresh evidence directory for each service.
+
+Each rehearsal seeds state and data with the ext2 fallback, boots the
+candidate SquashFS read-only with a separate fixture disk, and stops both
+candidate guests after they confirm the service's synced checkpoint. The
+ext2 fallback then checks the retained data and completes another write.
+The reviewer checks the signed boot-set digests in order, the read-only
+root filesystem in both guest logs for each phase, and the service markers.
+Each guest pair communicates over a private QEMU socket.
+
+The two independently built XZ images at `bd793fe` matched. The rehearsal
+paired that native image and its verified source bundle with the previous
+`ad8c2db` ext2 archive. Separate disposable keys signed the two manifests,
+and staging verified the signed payloads. The four journal boots passed
+against the exact approved comparison and manifest digests. A separate
+QEMU rollback checked the original administrator, certificate replacement
+and random seed across the same image pair. In the native interruption case
+the fallback replayed the same ext4 state disk and served the replacement
+certificate after stopping the candidate at its authenticated checkpoint.
+With the same signed pair, each of the three service rehearsals recovered
+the synced writes and completed a new write. The independently checked
+rehearsal inventories have these SHA-256 digests.
+
+| Service | Evidence inventory SHA-256 |
+|---|---|
+| SMB | `ac4680bfdf695ed96ddd7d3813a3c92f6d1459a2dd62a967fdc190b1dcb7719d` |
+| NFS | `dd92b9f5ac2f7d4a8cad744ca284c22d3df0155455006fdcc65dd4727552bea8` |
+| iSCSI | `3ca40e6bf81799870a6cf2cdfde86dda5e87573ec51e60bf6daef8274a5dcb69` |
+
+[Candidate build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47037145621)
+
+#### Rehearse administrator access after a native XZ rollback
+
+Use the signed native XZ candidate and signed ext2 fallback above with
+`native-xz-password-interruption` in both archive commands. Supply the two
+independently verified manifests, the native boot-set preview and the approved
+XZ comparison digest. Omit the seed options and use a new evidence directory.
+The ext2 fallback first provisions the state disk. The native candidate
+changes the administrator password over HTTPS and verifies revocation of a
+second live session. The host stops QEMU at the confirmed rotation. The ext2
+fallback replays the journal, rejects the previous password and accepts the
+replacement with the original TLS certificate and confirmed NAS policy.
+
+The offline verifier checks the three boot-set digests against the approved
+preview and receipts, verifies the read-only root and shared state UUID in
+each phase, and requires the recorded interruption before the fallback result.
+Keep the approved `evidence.sha256` digest separately and use it with
+`--expected-evidence-sha256` when reviewing the archive. This is a QEMU
+rehearsal with disposable state.
+
+The `bd793fe` native candidate and `ad8c2db` ext2 fallback passed with
+independently verified research signatures. The retained evidence inventory
+SHA-256 is `f1d645edbe4ea0c1ac4915c61db3791d245a9ecda5df8c9685ccae4d57721634`.
+[Candidate clean build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47037145621) ·
+[Fallback clean build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47014389161)
+
+### Review the signed native XZ campaign
+
+Retain the nine rehearsal directories under `NATIVE_PAIR_EVIDENCE`, with each
+directory named for the mode passed to the archive runner.
+
+- `native-xz-trial-interruption`
+- `native-xz-rollback`
+- `native-xz-interruption`
+- `native-xz-smb-interruption`
+- `native-xz-nfs-interruption`
+- `native-xz-iscsi-interruption`
+- `native-xz-password-interruption`
+- `native-xz-staged-interruption`
+- `native-xz-partial-interruption`
+
+Keep the nine approved inventory digests in a separate file, using one mode,
+a single space and its digest per line. Verify both detached signatures
+and retain the exact approved manifests, the same schema 3 preview and
+its separately recorded digest, and the independently approved XZ
+comparison digest.
+
+```sh
+python3 -B support/verify-rc0-recovery-evidence.py native-xz-campaign \
+  "$NATIVE_PAIR_EVIDENCE" "$CANDIDATE_NATIVE_RECEIPT" "$FALLBACK_RECEIPT" \
+  "$APPROVED_PREVIEW_SHA256" --approved-xz-sha256 "$APPROVED_XZ_SHA256" \
+  --require-fallback-approval --require-password-interruption \
+  --require-tls-publication-interruptions \
+  --approved-inventories "$APPROVED_RECOVERY_DIGESTS" \
+  --approved-manifests "$SIGNED_CANDIDATE_MANIFEST" "$SIGNED_FALLBACK_MANIFEST"
+```
+
+Use the seven-mode archive without `--require-tls-publication-interruptions`.
+For the earlier six-mode archive, also omit `--require-password-interruption`.
+Use the corresponding pin file and directory for either archive. For journal
+evidence that covers the first-boot deadline only, use
+`--require-first-boot-deadline`. Earlier archives use the default journal
+preparation check.
+Add `--require-seed-rollback` if the management rollback used the older
+fallback and seed check described above. The reviewer always checks the
+journal preparation and the ordered service boot sets. It requires the
+same signed native candidate, ext2 fallback and preview in every mode.
+The password check also requires the recorded boot order, password change
+and separate session revocation before interruption, and recovery of access
+with the replacement password and original TLS certificate. The receipt
+binds both manifest hashes to the approved XZ comparison, preview and every
+evidence inventory. It records `admin_password_interruption=verified` when
+the password mode passes, and `tls_publication_interruptions=verified`
+when both certificate publication modes pass.
+
+The verified `bd793fe` and `ad8c2db` campaign, including the seed check,
+produced receipt SHA-256
+`6b19346ffa4fa1b4972bfe9d6332756e087a592f5b01e22da7aa3f8a6d618bdb`.
+Replaying the same signed pair with a new journal run and the five existing
+management and service records produces the deadline-required receipt
+SHA-256 `0c1b1ce03e097e84df46d967e20a91500d25b4c1811449d826b402fb9084b156`.
+The new run used the current journal fixture on the archived boots. It
+observed the expired deadline after the reset, confirmed the ext2 fallback
+and checked the result on a read-only journal during a second fallback boot.
+The strict replay checks the deadline between the reset and fallback
+confirmation and requires the two SquashFS and two ext2 root mounts in order.
+Re-running the journal on the same signed pair and rechecking the five
+retained management and service records produced the approval-required campaign
+receipt SHA-256 `0bcca4cc48dc4802fdc7a862b240c5043e29870482613996d154b9b729fc7f19`.
+This journal run preserved the replaced confirmation on ext4 and resumed it
+from an independently retained approval with fresh checks on that kernel boot.
+The next kernel boot refused to reuse the approval.
+The seven-mode replay used the approval-required journal and the previously
+recorded password interruption for that same signed pair. It verified all
+seven pinned directories and produced receipt SHA-256
+`a9ca387938344899dbbb24ec5c0cdd215744bbdb11dceec9a658b0236ce41537`.
+The nine-mode replay added both TLS publication interruptions from fresh ARMv5
+boots of the same signed pair and produced receipt SHA-256
+`0b1f07b9d1f23119615847c67c67ef081b4c7598dd2dbf4fae6f9e64e7ba7a21`.
+It checked the original ext4 UUID across each rehearsal and the certificate
+presented by the fallback. The staged-publication inventory is
+`ab193fab1092747284271b6596f4172fe43ec3f80a7e627f7669fdda4ecd5903` and the
+partial-publication inventory is
+`58bf1f70f71353ac5290307b5bfe6f40801569d281d60361b8f1d08ce0aa152f`.
+These receipts cover disposable ARMv5 QEMU guests. The physical recovery
+and installation requirements are recorded in the board matrix.
+[Hardware qualification](HARDWARE-QUALIFICATION.md#physical-capability-matrix)
+
+### Review the interruption results for one image pair
+
+Use the harness checkout recorded with the rehearsal. The required guest log
+markers can change as new checks are added, including the NFS default ACL
+check.
+
+Run the four management modes, the journal interruption and the three
+service interruptions with the same verified release preview and two
+independent comparison receipts. Keep each result in its mode-named
+directory under `PAIR_EVIDENCE`. After reviewing each original run, record
+its `evidence_sha256` from the runner's completion output in
+`APPROVED_RECOVERY_DIGESTS`. Use one mode, a single space and its digest
+per line. Keep that approval outside the archived evidence.
+
+```sh
+python3 -B support/verify-rc0-recovery-evidence.py campaign "$PAIR_EVIDENCE" \
+  "$CANDIDATE_RECEIPT" "$FALLBACK_RECEIPT" "$APPROVED_PREVIEW_SHA256" \
+  --approved-inventories "$APPROVED_RECOVERY_DIGESTS" --require-preparation-boot \
+  --require-service-boot-sets
+```
+
+The current campaign checks the fallback reader preflight and each preparation,
+recovery and read-only review checkpoint with the same verifier as clean RC0 CI.
+Use `--require-preparation-boot` with `trial-interruption` when checking one new
+trial on its own. Before each NFS, SMB and iSCSI phase, the harness records the
+SHA-256 of the selected archive's kernel, device-tree and root filesystem
+checksum list. `--require-service-boot-sets` requires the recorded fallback,
+candidate and fallback digests in that order, each followed by its guest
+outcome. Use the same option when checking one new service interruption on
+its own. For an older approved campaign use its recorded harness and arguments.
+
+Use the preview digest recorded at approval and the separately approved
+comparison receipts. The checker verifies each pinned checksum inventory
+before reading its guest logs, then checks the listed hashes, the image and
+source records, and the ordered results. For a preview with a staging limit, it
+also recomputes both bundle sizes from their verified payload records and
+checks the recorded total and limit. It emits one receipt containing the
+two comparison digests, the preview digest and all eight inventory digests
+only after all modes pass. To check a historical subset, run each available
+mode with its own directory and `--expected-evidence-sha256` pin.
+
+The December 1, 2026 archive rehearsal checked all four results for candidate
+`8f39fd1324e4fdae5192e913a203c951fc8dee43` and fallback
+`597bb595c51340f9b8bcffb6c2d1895f686369d8`. The journal kept the original
+review across a fallback and a subsequent read-only audit. NFS and SMB checked
+both previously recorded file checkpoints, and iSCSI checked the prior blocks
+on both LUNs. Each service also verified its fallback writes. The four results
+used the same two independent receipts and the same signed release preview.
+[Candidate comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46721332680) ·
+[Fallback comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46703826034)
+
+The table gives the recorded checksum inventory digests for that pair.
+
+| Mode | SHA-256 of `evidence.sha256` |
+| --- | --- |
+| `trial-interruption` | `e762a10e7917e0bbe33a2086c2bbd6cc750cbaa54333cf6e89be6bf4d34680ed` |
+| `nfs-interruption` | `783869bbe3e45f7108c8ea43cb7d9d4a9da8f98788a10703288c43712ec3b491` |
+| `smb-interruption` | `8ce5dfde4d24ce1bf8876f643cc8805dd118268f002306b1f2e8cf4858e1d4f6` |
+| `iscsi-interruption` | `bcdaf15ed596a529313b90854ed4b338560417f46e265311b5d099eff20f0c36` |
+
+The December 2, 2026 rehearsal used candidate
+`c7d22ed78e8309819a7d7dbe0e0ac27362963370` and fallback
+`e7cd0629b987d8fc2e7f1463e4272b76af2fb941`. The two independent
+comparison receipts matched the original image archives. The staging
+preview verified ten payloads from each archive and the signatures from
+two disposable Ed25519 keys. The combined 245,219,740-byte payload limit
+passed, and a limit of 245,219,739 bytes refused both payload reads.
+The preview left all write destinations unassigned.
+[Candidate comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46891165866) ·
+[Fallback comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46738265320)
+
+On the same pair, QEMU 10.0.13 ARMv5 guests completed all four interruption
+rehearsals. The journal rejected confirmation from the prior kernel boot
+and retained the original review. After fallback confirmation, another
+read-only boot kept that record and required review for the different boot.
+The fallback reopened the SMB account database and retained ownership and
+both file checkpoints. It also reopened the NFS policy, verified both
+checkpoints and completed a new write. For iSCSI it reopened both LUNs
+with the retained CHAP credentials, verified the previously flushed blocks
+and flushed new blocks. The reviewer independently checked all four log
+inventories against the same staging preview and comparison receipts.
+
+A follow-up used the same archived images and staging preview in all four
+management modes. The previous image served the replacement certificate
+after a clean stop, after an interruption following publication, and after
+the explicit resumption of a complete staged file. When the staged file
+lacked its private key, the previous image retained it and served the
+original certificate. The same administrator authenticated in every mode.
+The eight-mode verifier produced combined receipt SHA-256
+`82727e6426c89450f5811ab424e00bb85770b47a67b284270cf9e4b4b273ce26`.
+
+| Mode | SHA-256 of `evidence.sha256` |
+| --- | --- |
+| `trial-interruption` | `02f4861f76bea168b972654aec8a07e219c6c51b5695e32e2be59f62f1efea79` |
+| `management-rollback` | `276a1e8c88cc1f0c091a3c0d0be7be2adf5885493216adde82c05ba02dca26bb` |
+| `management-interruption` | `527f347fd359df487d154ecae8c19d5571e31fd00dc0ccae8f73e9d3a79eb721` |
+| `management-staged-interruption` | `399b214ab8e86a0e747d05cb1cd152cec9ee67fd91e7d7f37083f8306e4a3528` |
+| `management-partial-interruption` | `ca714a9b364be0bad1db2ed1093e095ffdfa1a40d495a5432079904e34273b31` |
+| `nfs-interruption` | `787c7cdea6b74628f97b2801861290cca1c7b53736a9a25fbf20058dffeca7a9` |
+| `smb-interruption` | `7984f74a2b0d76052e1ba6251407166ba33d75f167d47c3931a0444291dff291` |
+| `iscsi-interruption` | `9f2a7a5efe279a648ed270b307e2e0645e5ddfd896d8007045c740f90e9a7ccc` |
+
+The next campaign paired candidate `e69be8a9ebe2e88b78cf03325a9a7662162b1861`
+with fallback `0bb9e2fea2e1da12eea1b144eafb14be0db0acf5`. The host verified
+both disposable Ed25519 signatures and read back 245,219,740 staged bytes
+across the two ten-payload sets. The ARMv5 campaign passed all eight modes
+and rechecked both original image archives. The combined receipt SHA-256
+is `e073e8f82ba711e64ca67309653aa99fbb48643affe3c7387cc44b1b36a84076`.
+The first iSCSI attempt timed out reading the authenticated runtime status
+while the active session held the drain open. The retry on the same pair
+reached the interruption boundary and verified the previously flushed blocks
+and a new write on both LUNs. The timeout remains an open reliability case.
+[Candidate comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46932714177) ·
+[Fallback comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46922798922)
+
+With the schema 2 host preview, candidate
+`263381221a81f5005f8b55b811ccf0e1b8eab0dd` and fallback
+`f4a4e392692cd7eb30c41ca48abf3a451ad73ed0` passed all eight modes in ARMv5
+QEMU. Two test keys authenticated ten payloads per archive. The journal
+replay used the boot digests in the preview and verified the packaged
+fallback reader before preparing the trial. The four management cases kept
+the original administrator access, and the fallback verified the saved SMB
+and NFS checkpoints and the committed blocks on both iSCSI LUNs. The archives
+passed their original checksum inventories after the campaign. The combined
+receipt SHA-256 is `46597a5ca55bbd6bcc2595e56fa640fd5372a4c816b96ed21fe5d1b37485f05a`.
+[Candidate comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46979878667) ·
+[Fallback comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46975697005) ·
+[Rehearsal source](https://github.com/PhantoNull/phantowd-ex4/commit/de827626da6f1c46c953713fc041ca1eed125b45)
+
+The December 3, 2026 campaign passed all eight ARMv5 QEMU modes on
+candidate `395a399b47b9249a5010ca938f8ad6d4e0604cb3` and fallback
+`1522519017f32dcbc0c5fe054738e2b0159a99b5`. Both manifests used test
+keys and matched the two independent comparison receipts. The fallback's
+packaged reader recognized the journal before preparation and retained the
+confirmation on a subsequent read-only boot. Management recovered the
+original administrator's HTTPS access across the four certificate cases.
+The fallback checked the SMB and NFS checkpoints and the committed blocks
+on both iSCSI LUNs before verifying fresh writes. The iSCSI client used the
+pinned libiscsi 1.20.0 source and the Debian ARMv5 soft-float cross compiler.
+Both original archive inventories passed after the tests. The combined
+receipt SHA-256 is `6ba513d11b16e70d68d6708e922a8dd21f37868d6dc3be34fb7a5cbbec1f868f`.
+[Candidate comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47003848802) ·
+[Fallback comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46992297002) ·
+[Campaign verifier and trial source](https://github.com/PhantoNull/phantowd-ex4/commit/aa14f6b831b7cf888bc564703b7200b2f12f4ad4)
+
+## Rehearse NFS across a return to the previous image
+
+Verify the two different image archives against their independent full
+comparison receipts. Use each verified archive's `rc0-armv5` subdirectory.
+Run the rehearsal on a Linux host with the locked Go SDK, QEMU and e2fsprogs.
+Use a private scratch directory for the image copies and two disposable
+state and data disks.
+[Verify retained images](../../../support/REPRODUCIBILITY.md#recheck-a-retained-rc0-build)
+
+```sh
+TMPDIR="$FIXTURE_SCRATCH" PHANTOWD_RC0_NFS_ROLLBACK_FROM="$FALLBACK_DIR" \
+  sh support/qemu-rc0-management.sh "$CANDIDATE_DIR" "$HOST_GO" "$LOG_PREFIX" nfs-rollback
+```
+
+The fixture boots the previous image, the candidate and then the previous
+image again. Only the first server boot seeds the policy and export. The
+other two must match the original stored policy bytes and find their earlier
+checkpoints with the mapped anonymous ownership. Each isolated NFSv3 client
+reads the earlier files and creates, syncs and reads back a different file.
+It also verifies the restored ACL and the denial for an unlisted peer. Each
+server verifies the new data on the original disposable volume, drains the
+export and unmounts both disks.
+
+The local ARM926 replay used the 112 MiB archived candidate at `82fb07c`
+and the 128 MiB fallback at `d386c2c`. Both peers reported the expected
+root size in each of the three phases. The fallback read both earlier
+checkpoints and completed the third write, and all three server boots
+unmounted cleanly.
+[112 MiB candidate](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46675423255) ·
+[128 MiB fallback](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46661510267)
+
+The runner checks the original boot files after the rehearsal. Use the
+[recorded rehearsal above](#record-a-rollback-rehearsal-with-verified-images)
+to connect those files to their full comparison receipts.
+
+Run the same command with `nfs-interruption` as the final argument to test
+an abrupt stop. The candidate client syncs and reads back its file while
+the NFS mount remains active. The server verifies both files and their
+ownership, syncs its data and state disks and checks that NFS is still
+admitted. The host checks both observations, terminates the two guests with
+SIGKILL and boots the fallback with the same disks. The NFS client must
+read the first two checkpoints and preserve the ACL behavior before it can
+finish with a third synced write and a clean unmount. The dedicated EX4
+campaign covers the physical boot path and recovery.
+
+With the same archived images, the fallback reported ext4 journal recovery
+on both disks. It recovered the original policy and both files with their
+anonymous ownership, enforced the restored ACLs and verified a third synced
+write before both disks were cleanly unmounted.
+
+## Rehearse iSCSI across a return to the previous image
+
+Use the two independently verified RC0 archives and private scratch
+directory described above. Build the ARMv5 fixture initiator with the
+repository's [pinned libiscsi recipe](../../../support/container/build-qemu-iscsi-client.sh).
+Pass the absolute path of that fixture binary as `FIXTURE_INITIATOR`.
+
+```sh
+TMPDIR="$FIXTURE_SCRATCH" PHANTOWD_RC0_ISCSI_ROLLBACK_FROM="$FALLBACK_DIR" \
+  PHANTOWD_RC0_ISCSI_CLIENT="$FIXTURE_INITIATOR" \
+  sh support/qemu-rc0-management.sh "$CANDIDATE_DIR" "$HOST_GO" "$LOG_PREFIX" iscsi-rollback
+```
+
+The three isolated QEMU pairs share the same disposable ext4 state and
+data disks. The first server boot provisions the policy and CHAP
+credentials and restores the original leading blocks. Successive boots
+must use the retained state and present the same two LUNs. On each boot
+the client reads the original leading blocks and the last contents of
+the second block on each LUN. It writes the next distinct data pattern,
+issues SCSI SYNCHRONIZE CACHE for each write, reads the bytes back and
+logs out. Each server drains the target, compares both complete backing
+files and unmounts the disposable disks. The original boot images remain
+the inputs for the post-test checksum verification.
+
+The ARM926 replay used the 112 MiB archived candidate at `82fb07c` and the
+128 MiB fallback at `d386c2c`. Both LUNs retained their leading blocks and
+the second-block write from the preceding boot. The returned fallback
+flushed and read back a third data pattern on both units.
+[112 MiB candidate](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46675423255) ·
+[128 MiB fallback](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46661510267)
+
+Run the same command with `iscsi-interruption` as the final argument.
+The candidate's client completes the cache flush and readback
+while keeping its authenticated session open. The server verifies both
+backing files, syncs the state and data filesystems and confirms the
+transport is still active. The host then terminates both candidate guests
+with SIGKILL and checks their exit status. It boots the fallback with the
+same disks and requires it to read the candidate's last confirmed blocks
+before accepting its own write. This covers a virtual interruption after
+acknowledged writes.
+
+With the same archived images, the fallback reported ext4 journal recovery
+on both the state and data disks. It authenticated again with the retained
+CHAP credentials, read the interrupted candidate's last confirmed block on
+each LUN, then flushed and read back a third pattern.
+
+## Review a NAS configuration backup offline
+
+Keep a fresh export of the current configuration and the backup proposed for
+restore. Use the Linux management binary with private regular files owned by
+the invoking user and mode `0600` or `0400`. Both inputs use the
+`phantowd-nas-policy-backup` envelope from the dashboard.
+
+```bash
+phantowd-api --review-nas-backup 3<"$CURRENT_BACKUP" 4<"$PROPOSED_BACKUP"
+```
+
+A successful review reports both original SHA-256 digests, the current
+export's revision, the rebased revision and the digest of the exact
+candidate policy JSON. It also reports whether the definitions match.
+Keep the original exports with the report. The current revision comes from
+the supplied export. Before a live save, load the current configuration and
+run the dashboard review and explicit save against its revision.
+
+The RC0 QEMU management fixture rehearses the authenticated restore preview,
+explicit save and exact readback over two boots on one disposable state disk.
+It uses an independently prepared confirmation on the second boot.
+
+## Physical installation, rollback and recovery evidence
+
+The [installation design](INSTALLATION-DESIGN.md) and [hardware matrix](HARDWARE-QUALIFICATION.md)
+record the evidence still required for each advertised board revision.
+The dedicated-unit campaign must demonstrate a verified boot path and an
+independent rescue path before relying on a rollback. Record the exact
+artifact digest, candidate and fallback boot outcomes, behavior after an
+interrupted update, and preservation of configuration, device identity
+and user data. Release the physical procedure only after an independent
+operator reproduces installation and recovery on that revision.

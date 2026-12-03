@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -155,6 +156,9 @@ func (o *Owner) Start(ctx context.Context, spec Spec) (Snapshot, error) {
 			return o.failStart(process, ErrProcessExited)
 		}
 		ready, probeErr := spec.Ready(startCtx)
+		if cause := startCtx.Err(); cause != nil {
+			return o.failStart(process, errors.Join(ErrNotReady, cause))
+		}
 		if probeErr != nil {
 			return o.failStart(process, ErrNotReady)
 		}
@@ -169,7 +173,7 @@ func (o *Owner) Start(ctx context.Context, spec Spec) (Snapshot, error) {
 		}
 		select {
 		case <-startCtx.Done():
-			return o.failStart(process, ErrNotReady)
+			return o.failStart(process, errors.Join(ErrNotReady, startCtx.Err()))
 		case <-process.done:
 			return o.failStart(process, ErrProcessExited)
 		case <-ticker.C:
@@ -350,14 +354,18 @@ func startPinnedProcess(spec Spec, executable *os.File) (*managedProcess, error)
 // Only an internal construction adapter can fix additional retained inputs.
 // No Spec/Start option exposes arbitrary descriptors; ordinary launch is nil.
 func startPinnedProcessWithInputs(spec Spec, executable *os.File, inputs []*os.File) (*managedProcess, error) {
+	return startDescriptorProcess(spec, 3, append([]*os.File{executable}, inputs...), 0, nil)
+}
+
+func startDescriptorProcess(spec Spec, executableFD int, inherited []*os.File, parentDeath syscall.Signal, pidFD *int) (*managedProcess, error) {
 	diagnostics := newDiagnosticRing()
-	command := exec.Command("/proc/self/fd/3")
+	command := exec.Command("/proc/self/fd/" + strconv.Itoa(executableFD))
 	command.Args = append([]string{spec.Executable}, spec.Args...)
 	command.Dir = "/"
 	command.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL=C"}
-	command.ExtraFiles = append([]*os.File{executable}, inputs...)
+	command.ExtraFiles = inherited
 	command.Stdout, command.Stderr = diagnostics, diagnostics
-	attributes := &syscall.SysProcAttr{Setpgid: true}
+	attributes := &syscall.SysProcAttr{Setpgid: true, Pdeathsig: parentDeath, PidFD: pidFD}
 	if spec.RunAs != nil {
 		attributes.Credential = &syscall.Credential{
 			Uid: spec.RunAs.UID, Gid: spec.RunAs.GID,

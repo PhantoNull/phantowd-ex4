@@ -269,6 +269,57 @@ func TestAmbiguousDisableRequiresReviewAndNeverReplays(t *testing.T) {
 	}
 }
 
+type modeledOfflineDisable struct {
+	modeledBackend
+	stopped bool
+}
+
+func (*modeledOfflineDisable) CanRevokeSMBSessions() bool { return false }
+
+func (b *modeledOfflineDisable) CanDisableOffline(context.Context) bool { return b.stopped }
+
+func (b *modeledOfflineDisable) DisableOffline(ctx context.Context, account serviceAccount) error {
+	return b.modeledBackend.Disable(ctx, account)
+}
+
+func TestOfflineDisableRequiresItsOwnCapabilityAndKeepsUncertainty(t *testing.T) {
+	ctx := context.Background()
+	b := &modeledOfflineDisable{}
+	s, _ := privateStore(t, b)
+	if err := s.Begin(ctx, 5, testAccount); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Step(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetPasswordDisabled(ctx, 3, []byte("offline-fixture-password")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Enable(ctx, 5); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DisableOffline(ctx, 7); !errors.Is(err, ErrInvalid) || b.disableCalls != 0 {
+		t.Fatal("offline disable ran without stopped proof", err)
+	}
+	b.stopped = true
+	if err := s.Disable(ctx, 7); !errors.Is(err, ErrInvalid) || b.disableCalls != 0 {
+		t.Fatal("the live operation accepted an offline-only backend", err)
+	}
+	if journal, err := s.Load(); err != nil || journal.Phase != Enabled || journal.Revision != 7 {
+		t.Fatal("a refused disable changed the journal", journal, err)
+	}
+	b.disableErr = errors.New("PRIVATE uncertain backend outcome")
+	if err := s.DisableOffline(ctx, 7); !errors.Is(err, ErrReview) || strings.Contains(err.Error(), "PRIVATE") {
+		t.Fatal("uncertain offline mutation was not quarantined", err)
+	}
+	if journal, err := s.Load(); err != nil || journal.Phase != ReviewRequired || journal.Revision != 9 || journal.SID != testSID {
+		t.Fatal("uncertain offline operation lost its review evidence", journal, err)
+	}
+	if err := s.DisableOffline(ctx, 9); !errors.Is(err, ErrReview) || b.disableCalls != 1 {
+		t.Fatal("uncertain offline disable was retried", err, b.disableCalls)
+	}
+}
+
 func TestAmbiguousEnableRequiresReviewAndNeverReplays(t *testing.T) {
 	b := &modeledBackend{enableErr: errors.New("PRIVATE enable result uncertain")}
 	s, directory := privateStore(t, b)

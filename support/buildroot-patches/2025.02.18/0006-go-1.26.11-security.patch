@@ -1,0 +1,37 @@
+From: PhantoWD EX4 contributors
+Subject: [PATCH] go: select the Go 1.26.11 security release
+
+Use the official hashes for the source and all host SDK variants. Retain
+the Buildroot cgo workaround and the existing LICENSE hash.
+Release archives: https://go.dev/dl/?mode=json&include=all
+
+--- a/package/go/go.mk
++++ b/package/go/go.mk
+@@ -7,7 +7,7 @@
+ # When bumping this to 1.27 (or beyond), remove the workaround for
+ # upstream issue https://github.com/golang/go/issues/77436, below
+ # (i.e. revert the commit adding these lines).
+-GO_VERSION = 1.26.8
++GO_VERSION = 1.26.11
+ 
+ HOST_GO_GOPATH = $(HOST_DIR)/share/go-path
+ HOST_GO_HOST_CACHE = $(HOST_DIR)/share/host-go-cache
+--- a/package/go/go.hash
++++ b/package/go/go.hash
+@@ -1,9 +1,9 @@
+ # sha256 checksum from https://go.dev/dl/
+-sha256  4e39b98e42f946fa05ac8bc5b71877df97dbdb7cbb1a777b541667ad7117fd2e  go1.26.8.src.tar.gz
+-sha256  55115677dfcd953fa9d2fe376039125a60ff14fe0e619a2339a364860dda64ef  go1.26.8.linux-386.tar.gz
+-sha256  d0f743b33e8d8945e6b1f432edd15785c70507121d6e2a723b21285eddf8b57b  go1.26.8.linux-amd64.tar.gz
+-sha256  211ffced9dcb9633a55eac6364816ec0ddd951389a740e88fa8b3337971bdda0  go1.26.8.linux-arm64.tar.gz
+-sha256  eab440beabf395870752021fa74cedf04f97b61e43ebbe005ecbb98b94e55697  go1.26.8.linux-armv6l.tar.gz
+-sha256  0ddf3ecab842013e6bd618602823a0b8158a18d3e9362f2540463ea5aa184975  go1.26.8.linux-ppc64le.tar.gz
+-sha256  339d1a09716815f737cb5ddd355e04e339312b449c268cc417118f4b8137ddd1  go1.26.8.linux-s390x.tar.gz
++sha256  d44101b0ff27ed2a4c75ad46c17b9c74359209e2eb2ca7c9df6cb4fdb68e1969  go1.26.11.src.tar.gz
++sha256  e1d145019e9fef787d1e1aaa089bfd0f211fcc75a47b83253b30355c4e30d64b  go1.26.11.linux-386.tar.gz
++sha256  9849f4e04ee35303714e34fbc3ac8ab44ea3e448a95aa182f91e3b9b79c710ec  go1.26.11.linux-amd64.tar.gz
++sha256  6c2f29b458b5add0835f18b776f69c8881a6d88428f1484a6da55755e620757e  go1.26.11.linux-arm64.tar.gz
++sha256  257f2826168ae0eb763eff74d83227dcef0ab9ed16fbf32e21c2678c7e436db5  go1.26.11.linux-armv6l.tar.gz
++sha256  d0e8ef5248235b37c8eeac5af51b6cf114db3640226ed82b44d4af0d6341a490  go1.26.11.linux-ppc64le.tar.gz
++sha256  7d991c350ab49393c4c66e2ddb33c60e5c32bb1446d270afc810efcd275563ac  go1.26.11.linux-s390x.tar.gz
+ sha256  911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad  LICENSE

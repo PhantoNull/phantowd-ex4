@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -107,6 +108,94 @@ func TestInspectExtSuperblockClassifiesAbsentAndUnsupportedMetadata(t *testing.T
 			report, err := InspectExtSuperblock(bytes.NewReader(fixture), int64(len(fixture)), 40, 49)
 			if err != nil || report.Status != test.status {
 				t.Fatalf("ext superblock status=%q want %q: report=%+v err=%v", report.Status, test.status, report, err)
+			}
+		})
+	}
+}
+
+func TestInspectExtSuperblockDistinguishesBigallocFirstBlockGeometry(t *testing.T) {
+	const filesystemBytes = 64 * 1024 * 1024
+	const firstLBA = 2048
+	const lastLBA = firstLBA + filesystemBytes/logicalSectorBytes - 1
+	metadata := make([]byte, extSuperblockBytes)
+	putExtSuperblockFields(metadata, extFixture{
+		blockCount: 65536, freeBlocks: 60256, state: extStateClean,
+		revision: 1, featureIncompat: 0x40, featureROCompat: extROCompatBigalloc | extROCompatMetadataChecksum,
+	})
+	binary.LittleEndian.PutUint32(metadata[0x08:0x0c], 3276)
+	binary.LittleEndian.PutUint32(metadata[0x14:0x18], 0)
+	binary.LittleEndian.PutUint32(metadata[0x1c:0x20], 4)
+	binary.LittleEndian.PutUint32(metadata[0x20:0x24], 131072)
+	binary.LittleEndian.PutUint32(metadata[0x24:0x28], 8192)
+	refreshExtSuperblockChecksum(metadata)
+
+	report, err := InspectExtSuperblock(
+		fixedMetadataReader{offset: firstLBA*logicalSectorBytes + extSuperblockOffset, data: metadata},
+		(lastLBA+1)*logicalSectorBytes, firstLBA, lastLBA,
+	)
+	if err != nil || report.Status != ExtStatusCandidate || report.SuperblockChecksumStatus != "valid" ||
+		report.FeatureReview == nil || !report.FeatureReview.Required || !slices.Contains(report.FeatureReview.Reasons, "ro-compat-bigalloc") ||
+		report.SpaceCounters == nil || report.SpaceCounters.UnreservedFreeBytes != (60256-3276)*1024 ||
+		report.SpaceCounters.MigrationCapacityQualified {
+		t.Fatalf("valid clustered 1 KiB filesystem: report=%+v err=%v", report, err)
+	}
+
+	for _, test := range []struct {
+		name   string
+		offset int
+		value  uint32
+	}{
+		{name: "without bigalloc", offset: 0x64, value: extROCompatMetadataChecksum},
+		{name: "cluster no larger than 1 KiB", offset: 0x1c, value: 0},
+		{name: "cluster smaller than block", offset: 0x18, value: 5},
+		{name: "cluster exponent too large", offset: 0x1c, value: 21},
+		{name: "cluster group exceeds bitmap", offset: 0x24, value: 8193},
+		{name: "inode group exceeds bitmap", offset: 0x28, value: 8193},
+		{name: "blocks and clusters disagree", offset: 0x20, value: 131071},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			changed := slices.Clone(metadata)
+			binary.LittleEndian.PutUint32(changed[test.offset:test.offset+4], test.value)
+			refreshExtSuperblockChecksum(changed)
+			reader := fixedMetadataReader{offset: firstLBA*logicalSectorBytes + extSuperblockOffset, data: changed}
+			report, err := InspectExtSuperblock(reader, (lastLBA+1)*logicalSectorBytes, firstLBA, lastLBA)
+			if err != nil || report.Status != ExtStatusDamaged || report.SpaceCounters != nil {
+				t.Fatalf("invalid clustered geometry: report=%+v err=%v", report, err)
+			}
+		})
+	}
+}
+
+func TestInspectExtSuperblockRejectsGroupCountsBeyondBitmap(t *testing.T) {
+	const firstLBA, lastLBA = 40, 49
+	const allocationBits = 1024 * 8
+	image := syntheticGPTImage()
+	putExtSuperblock(image, firstLBA, extFixture{
+		blockCount: 5, freeBlocks: 2, revision: 1, featureROCompat: extROCompatMetadataChecksum,
+	})
+	offset := firstLBA*logicalSectorBytes + extSuperblockOffset
+	metadata := image[offset : offset+extSuperblockBytes]
+	binary.LittleEndian.PutUint32(metadata[0x20:0x24], allocationBits)
+	binary.LittleEndian.PutUint32(metadata[0x28:0x2c], allocationBits)
+	refreshExtSuperblockChecksum(metadata)
+	if report, err := InspectExtSuperblock(bytes.NewReader(image), int64(len(image)), firstLBA, lastLBA); err != nil || report.Status != ExtStatusCandidate || report.SpaceCounters == nil {
+		t.Fatalf("group counts at bitmap capacity: report=%+v err=%v", report, err)
+	}
+	for _, test := range []struct {
+		name   string
+		offset int
+	}{
+		{name: "blocks", offset: 0x20},
+		{name: "inodes", offset: 0x28},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			changed := slices.Clone(image)
+			superblock := changed[offset : offset+extSuperblockBytes]
+			binary.LittleEndian.PutUint32(superblock[test.offset:test.offset+4], allocationBits+1)
+			refreshExtSuperblockChecksum(superblock)
+			report, err := InspectExtSuperblock(bytes.NewReader(changed), int64(len(changed)), firstLBA, lastLBA)
+			if err != nil || report.Status != ExtStatusDamaged || report.SuperblockChecksumStatus != "valid" || report.SpaceCounters != nil {
+				t.Fatalf("group count exceeds bitmap capacity: report=%+v err=%v", report, err)
 			}
 		})
 	}
@@ -302,7 +391,9 @@ func putExtSuperblockFields(superblock []byte, fixture extFixture) {
 		binary.LittleEndian.PutUint32(superblock[20:24], 1)
 	}
 	binary.LittleEndian.PutUint32(superblock[24:28], fixture.blockSizeLog)
+	binary.LittleEndian.PutUint32(superblock[28:32], fixture.blockSizeLog)
 	binary.LittleEndian.PutUint32(superblock[32:36], fixture.blockCount)
+	binary.LittleEndian.PutUint32(superblock[36:40], fixture.blockCount)
 	binary.LittleEndian.PutUint32(superblock[40:44], 4)
 	binary.LittleEndian.PutUint16(superblock[56:58], 0xef53)
 	binary.LittleEndian.PutUint16(superblock[58:60], fixture.state)

@@ -13,27 +13,71 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 )
 
 const rc0PrebindEnv = "PHANTOWD_RC0_PREBIND"
 
+var errRC0DrainPending = errors.New("RC0 file service drain is pending")
+var errRC0ConsoleUnavailable = errors.New("RC0 administrator input requires a foreground console")
+var errRC0ConsoleInput = errors.New("RC0 administrator details are invalid or the passwords do not match")
+
 func main() {
 	selfTest := flag.Bool("self-test", false, "test the fixed guest-loopback endpoint; QEMU only")
 	storageBroker := flag.Bool("storage-broker", false, "serve the local read-only storage broker")
 	registryCommit := flag.Bool("commit-volume-registry", false, "persist explicit claims using inherited directory 3; no storage adoption")
 	registryExpected := flag.String("expected-registry-revision", "", "explicit expected revision for volume-registry commit")
+	reviewRC0Volumes := flag.Bool("review-rc0-volume-registry", false, "report volume registry publication evidence from stopped RC0 state on FD 3")
+	confirmRC0Volumes := flag.Bool("confirm-rc0-volume-publication", false, "confirm an already published volume registry from stopped RC0 state on FD 3 and approved registry on FD 4")
+	retainRC0VolumeStage := flag.Bool("retain-rc0-volume-stage", false, "preserve an unfinished volume registry stage using stopped RC0 state on FD 3 and the approved current registry on FD 4")
 	provisionNAS := flag.Bool("provision-nas-policy", false, "publish initial NAS policy from stdin under inherited directory 3")
+	reviewRC0NASPublication := flag.Bool("review-rc0-nas-publication", false, "report NAS policy publication evidence from stopped RC0 state on FD 3")
+	confirmRC0NASPublication := flag.Bool("confirm-rc0-nas-publication", false, "confirm an already published NAS policy using the stopped RC0 state on FD 3 and approved policy on FD 4")
 	provisionAdmin := flag.Bool("provision-administrator", false, "initialize administrator from private stdin under inherited directory 3")
+	reviewAdmin := flag.Bool("review-administrator", false, "report read-only administrator evidence from the private account directory on FD 3 as the API user")
+	reviewRC0Admin := flag.Bool("review-rc0-administrator", false, "report read-only administrator evidence from the stopped RC0 state root on FD 3")
+	retainRC0AdminStage := flag.Bool("retain-rc0-administrator-stage", false, "preserve an unpublished administrator stage from the stopped RC0 state root on FD 3")
+	expectedRC0AdminRevision := flag.String("expected-administrator-revision", "", "independently confirmed current administrator revision for offline stage retention")
 	provisionRC0 := flag.Bool("provision-rc0-state", false, "provision RC0 from an inherited parent, initial policy, TLS bundle and private admin input")
+	resumeRC0 := flag.Bool("resume-rc0-state", false, "resume a complete, independently confirmed RC0 state provision")
+	consoleAdmin := flag.Bool("rc0-console-admin", false, "prompt for the administrator on the foreground console during RC0 state provisioning or resumption")
+	reviewRC0 := flag.Bool("review-rc0-state", false, "report initial RC0 state layout from inherited directory 3")
+	retainRC0 := flag.Bool("retain-incomplete-rc0-state", false, "preserve an incomplete initial RC0 stage on inherited directory 3")
 	publishRC0 := flag.Bool("publish-rc0-state", false, "publish the management boot grant from an inherited provisioned-state parent")
 	provisionTLS := flag.Bool("provision-rc0-tls", false, "install the initial RC0 TLS identity from private stdin under inherited directory 3")
+	provisionIdentities := flag.Bool("provision-rc0-service-identities", false, "initialize the service identity allocation range in inherited RC0 state directory 3")
+	provisionSamba := flag.Bool("provision-rc0-samba-state", false, "initialize the Samba state roles in inherited RC0 state directory 3")
+	provisionISCSI := flag.Bool("provision-rc0-iscsi-credentials", false, "initialize CHAP credentials using inherited RC0 state and policy confirmation")
+	rotateISCSI := flag.Bool("rotate-rc0-iscsi-credentials", false, "rotate CHAP credentials with management stopped and the boot grant withdrawn")
+	resumeISCSIRotation := flag.Bool("resume-rc0-iscsi-rotation", false, "confirm an already published CHAP rotation with management stopped and the boot grant withdrawn")
+	expectedISCSIRevision := flag.String("expected-iscsi-credential-revision", "", "confirmed current CHAP vault revision for offline rotation")
+	configureSamba := flag.String("configure-rc0-samba-account", "", "prepare or rotate a Samba account from inherited RC0 state directory 3")
+	sambaIdentityID := flag.String("rc0-samba-identity-id", "", "exact provisioned identity ID for Samba account configuration")
+	expectedSambaRevision := flag.String("expected-samba-revision", "", "confirmed Samba journal revision for an offline rotation change")
+	verifySambaCode := flag.Bool("verify-rc0-samba-code", false, "verify the fixed isolated Samba code in this RC0 image")
+	runSambaChild := flag.Bool("run-rc0-samba-child", false, "start isolated Samba from inherited supervisor descriptors")
+	runSambaStatus := flag.Bool("run-rc0-samba-status", false, "read activity from the inherited isolated Samba root")
+	sambaWorker := flag.String("run-rc0-samba-worker", "", "run a fixed Samba enrollment operation from inherited supervisor descriptors")
+	sambaAccount := flag.String("rc0-samba-account", "", "native account for the inherited Samba enrollment operation")
 	replaceTLS := flag.Bool("replace-rc0-tls", false, "replace the RC0 TLS identity while management is stopped")
-	expectedTLS := flag.String("expected-tls-certificate", "", "SHA-256 fingerprint of the current TLS leaf certificate")
+	reviewTLS := flag.Bool("review-rc0-tls", false, "report read-only evidence for the current and staged RC0 TLS roles")
+	resumeTLS := flag.Bool("resume-rc0-tls", false, "resume a confirmed staged RC0 TLS publication while management is stopped")
+	retainIncompleteTLS := flag.Bool("retain-incomplete-rc0-tls", false, "retain an incomplete RC0 TLS stage offline without changing the current identity")
+	expectedTLS := flag.String("expected-tls-certificate", "", "SHA-256 fingerprint of the current TLS leaf certificate, or absent for recovery of initial provisioning")
+	expectedStagedTLS := flag.String("expected-staged-tls-certificate", "", "SHA-256 fingerprint of the independently approved staged TLS leaf certificate")
+	expectedRC0Storage := flag.String("expected-rc0-storage", "", "SHA-256 of the storage approval supplied for RC0 state publication on FD 5")
 	superviseRC0 := flag.Bool("supervise-rc0", false, "launch RC0 management from inherited state and policy confirmation")
 	superviseRC0Boot := flag.Bool("supervise-rc0-boot", false, "launch RC0 management from the trusted boot handoff")
-	rc0BootService := flag.String("rc0-boot-service", "", "manage startup and shutdown of the RC0 boot service")
+	rc0BootService := flag.String("rc0-boot-service", "", "manage RC0 boot and report service or state media status")
+	reviewUpdateTrial := flag.Bool("review-update-trial", false, "report read-only update trial evidence")
+	reviewTrialFromBoot := flag.Bool("from-rc0-boot", false, "review the trial on the published RC0 management volume")
+	compareCurrentBoot := flag.Bool("compare-current-boot", false, "compare update trial evidence with this running Linux boot")
+	expectedTrialCandidate := flag.String("expected-trial-candidate", "", "independently verified candidate SHA-256 for update trial review")
+	expectedTrialFallback := flag.String("expected-trial-fallback", "", "independently verified fallback SHA-256 for update trial review")
+	reviewNASBackup := flag.Bool("review-nas-backup", false, "review a current NAS backup on FD 3 and a proposed backup on FD 4")
+	verifyLUNAllocation := flag.Bool("verify-lun-allocation", false, "verify RC0-compatible ext4 allocation of a regular file on read-only stdin")
 	nasInstallation := flag.String("nas-installation-id", "", "trusted installation ID for NAS policy provisioning")
 	nfsTest := flag.String("qemu-nfs-test", "", "fixed NFS integration fixture; QEMU only")
 	smbTest := flag.Bool("qemu-smb-test", false, "fixed SMB effective-access fixture; QEMU only")
@@ -53,8 +97,8 @@ func main() {
 	flag.Parse()
 	modes := 0
 	for _, selected := range []bool{
-		*rc0BootService != "",
-		*selfTest, *storageBroker, *registryCommit, *provisionNAS, *provisionAdmin, *provisionRC0, *publishRC0, *provisionTLS, *replaceTLS, *superviseRC0, *superviseRC0Boot, *nfsTest != "", *smbTest, *mountGuardTest,
+		*rc0BootService != "", *reviewUpdateTrial, *reviewNASBackup, *verifyLUNAllocation, *verifySambaCode, *runSambaChild, *runSambaStatus, *sambaWorker != "", *configureSamba != "", *provisionISCSI, *rotateISCSI, *resumeISCSIRotation, *reviewRC0NASPublication, *confirmRC0NASPublication,
+		*selfTest, *storageBroker, *registryCommit, *reviewRC0Volumes, *confirmRC0Volumes, *retainRC0VolumeStage, *provisionNAS, *provisionAdmin, *reviewAdmin, *reviewRC0Admin, *retainRC0AdminStage, *provisionRC0, *resumeRC0, *reviewRC0, *retainRC0, *publishRC0, *provisionTLS, *provisionIdentities, *provisionSamba, *replaceTLS, *reviewTLS, *resumeTLS, *retainIncompleteTLS, *superviseRC0, *superviseRC0Boot, *nfsTest != "", *smbTest, *mountGuardTest,
 		*mdStackTest, *mdV10Fixture, *mdV10BrokerClient, *stateTest != "", *identityClient != "", *nasPolicyClient != "", *identityOwnerService, *nasOwnerService, *writableConsumer, *targetConsumer, *lioCredentialTest, *lioTargetTest,
 	} {
 		if selected {
@@ -67,17 +111,122 @@ func main() {
 	if !*registryCommit && *registryExpected != "" {
 		log.Fatal("registry revision requires commit mode")
 	}
-	if (*replaceTLS || *publishRC0) != (*expectedTLS != "") {
-		log.Fatal("RC0 TLS replacement and state publication require the expected certificate fingerprint")
+	if *retainRC0AdminStage != (*expectedRC0AdminRevision != "") {
+		log.Fatal("administrator stage retention requires the confirmed current revision")
 	}
-	if !*provisionNAS && !*provisionRC0 && !*publishRC0 && !*superviseRC0 && *nasInstallation != "" {
+	if (*rotateISCSI || *resumeISCSIRotation) != (*expectedISCSIRevision != "") {
+		log.Fatal("CHAP rotation requires the confirmed current vault revision")
+	}
+	if *sambaWorker == "" && *sambaAccount != "" {
+		log.Fatal("Samba account requires worker mode")
+	}
+	if (*configureSamba == "") != (*sambaIdentityID == "") {
+		log.Fatal("RC0 Samba account configuration requires the identity ID and operation")
+	}
+	if *configureSamba == "" && *expectedSambaRevision != "" {
+		log.Fatal("Samba journal revision requires RC0 account configuration")
+	}
+	if (*replaceTLS || *publishRC0 || *resumeTLS || *retainIncompleteTLS) != (*expectedTLS != "") {
+		log.Fatal("RC0 TLS replacement, state publication and recovery require an expected current TLS identity")
+	}
+	if *resumeTLS != (*expectedStagedTLS != "") {
+		log.Fatal("RC0 TLS resumption requires the expected staged certificate fingerprint")
+	}
+	if !*publishRC0 && *expectedRC0Storage != "" {
+		log.Fatal("RC0 storage approval fingerprint requires state publication mode")
+	}
+	if !*provisionNAS && !*provisionRC0 && !*resumeRC0 && !*provisionISCSI && !*rotateISCSI && !*resumeISCSIRotation && !*publishRC0 && !*superviseRC0 && !*reviewRC0NASPublication && !*confirmRC0NASPublication && *nasInstallation != "" {
 		log.Fatal("NAS installation ID requires provisioning, publication or supervision mode")
+	}
+	if *consoleAdmin && !*provisionRC0 && !*resumeRC0 {
+		log.Fatal("RC0 console administrator input requires state provisioning or resumption")
+	}
+	if *compareCurrentBoot && !*reviewUpdateTrial {
+		log.Fatal("boot comparison requires update trial review mode")
+	}
+	if *reviewTrialFromBoot && !*reviewUpdateTrial {
+		log.Fatal("RC0 boot source requires update trial review mode")
+	}
+	trialComparisonRequested := false
+	flag.Visit(func(option *flag.Flag) {
+		if option.Name == "expected-trial-candidate" || option.Name == "expected-trial-fallback" {
+			trialComparisonRequested = true
+		}
+	})
+	if trialComparisonRequested {
+		if !*reviewUpdateTrial {
+			log.Fatal("expected trial images require update trial review mode")
+		}
+		if *expectedTrialCandidate == "" || *expectedTrialFallback == "" {
+			log.Fatal("update trial evidence unavailable: both expected image digests are required")
+		}
+	}
+	if *retainRC0 {
+		if err := retainInheritedIncompleteRC0State(); err != nil {
+			log.Fatal("RC0 initial state retention refused or requires review")
+		}
+		return
+	}
+	if *reviewRC0 {
+		if err := writeInheritedRC0StateReview(os.Stdout); err != nil {
+			log.Fatal("RC0 initial state evidence unavailable")
+		}
+		return
+	}
+	if *reviewTLS {
+		if err := writeInheritedRC0TLSReview(os.Stdout, os.Getenv(publicOriginEnv)); err != nil {
+			log.Fatal("RC0 TLS evidence unavailable")
+		}
+		return
+	}
+	if *resumeTLS {
+		if err := resumeInheritedRC0TLS(os.Getenv(publicOriginEnv), *expectedTLS, *expectedStagedTLS); err != nil {
+			log.Fatal("RC0 TLS resumption refused or requires review")
+		}
+		return
+	}
+	if *retainIncompleteTLS {
+		if err := retainInheritedIncompleteRC0TLS(os.Getenv(publicOriginEnv), *expectedTLS); err != nil {
+			log.Fatal("RC0 incomplete TLS stage retention refused or requires review")
+		}
+		return
+	}
+	if *reviewUpdateTrial {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		err := writeUpdateTrialReview(ctx, os.Stdout, *reviewTrialFromBoot, *compareCurrentBoot, *expectedTrialCandidate, *expectedTrialFallback)
+		stop()
+		if err != nil {
+			log.Fatal("update trial evidence unavailable")
+		}
+		return
+	}
+	if *reviewNASBackup {
+		if err := writeInheritedNASBackupReview(os.Stdout); err != nil {
+			log.Fatal("NAS backup review refused or unavailable")
+		}
+		return
+	}
+	if *verifyLUNAllocation {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		err := writeLUNAllocationReview(ctx, os.Stdout)
+		cancel()
+		if err != nil {
+			log.Fatal("RC0 LUN allocation could not be verified")
+		}
+		return
 	}
 	if *rc0BootService != "" {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		err := manageRC0BootService(ctx, *rc0BootService)
 		stop()
+		if errors.Is(err, errRC0DrainPending) {
+			log.Fatal(errRC0DrainPending)
+		}
 		if err != nil {
+			var startup *rc0StartupError
+			if errors.As(err, &startup) {
+				log.Fatalf("RC0 boot service requires review (%s)", startup)
+			}
 			log.Fatal("RC0 boot service requires review")
 		}
 		return
@@ -86,7 +235,7 @@ func main() {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		var err error
 		if *superviseRC0Boot {
-			err = runRC0BootManagement(ctx, nil)
+			err = runRC0BootManagement(ctx, nil, nil)
 		} else {
 			err = runRC0Management(ctx, *nasInstallation, os.Getenv(listenAddressEnv), os.Getenv(publicOriginEnv))
 		}
@@ -102,10 +251,114 @@ func main() {
 		}
 		return
 	}
-	if *provisionRC0 {
+	if *reviewRC0NASPublication {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		err := provisionInheritedRC0State(ctx, os.Stdin, *nasInstallation, os.Getenv(publicOriginEnv))
+		err := writeInheritedRC0NASPublicationReview(ctx, *nasInstallation, os.Stdout)
 		stop()
+		if err != nil {
+			log.Fatal("RC0 NAS policy publication evidence unavailable")
+		}
+		return
+	}
+	if *confirmRC0NASPublication {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		err := confirmInheritedRC0NASPublication(ctx, *nasInstallation)
+		stop()
+		if err != nil {
+			log.Fatal("RC0 NAS policy publication requires review")
+		}
+		return
+	}
+	if *rotateISCSI || *resumeISCSIRotation {
+		revision, err := strconv.ParseUint(*expectedISCSIRevision, 10, 64)
+		if err != nil || revision == 0 {
+			log.Fatal("CHAP rotation requires a valid nonzero vault revision")
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		operation := rotateInheritedRC0ISCSICredentials
+		if *resumeISCSIRotation {
+			operation = resumeInheritedRC0ISCSIRotation
+		}
+		err = operation(ctx, *nasInstallation, revision, os.Stdin)
+		stop()
+		if err != nil {
+			log.Fatal("RC0 iSCSI credential rotation refused or requires review")
+		}
+		return
+	}
+	if *provisionISCSI {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		err := provisionInheritedRC0ISCSICredentials(ctx, *nasInstallation, os.Stdin)
+		stop()
+		if err != nil {
+			log.Fatal("RC0 iSCSI credential provisioning refused or requires review")
+		}
+		return
+	}
+	if *configureSamba != "" {
+		var revision uint64
+		if *expectedSambaRevision != "" {
+			var err error
+			revision, err = strconv.ParseUint(*expectedSambaRevision, 10, 64)
+			if err != nil || revision == 0 || strconv.FormatUint(revision, 10) != *expectedSambaRevision {
+				log.Fatal("Samba rotation requires a valid nonzero journal revision")
+			}
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		err := configureInheritedRC0SambaAccount(ctx, *configureSamba, *sambaIdentityID, revision, os.Stdin, os.Stdout)
+		stop()
+		if err != nil {
+			log.Fatal("RC0 Samba account configuration requires review")
+		}
+		return
+	}
+	if *verifySambaCode {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		err := verifyRC0SambaCode(ctx)
+		stop()
+		if err != nil {
+			log.Fatal("RC0 Samba runtime code requires review")
+		}
+		return
+	}
+	if *runSambaChild {
+		if err := runRC0SambaChild(context.Background()); err != nil {
+			log.Fatal("RC0 Samba child requires review: ", err)
+		}
+		return
+	}
+	if *runSambaStatus {
+		exit, err := runRC0SambaStatus()
+		log.Print("RC0 Samba status requires review: ", err)
+		os.Exit(exit)
+		return
+	}
+	if *sambaWorker != "" {
+		if err := runRC0SambaWorker(context.Background(), *sambaWorker, *sambaAccount); err != nil {
+			log.Fatal("RC0 Samba enrollment worker requires review: ", err)
+		}
+		return
+	}
+	if *provisionSamba {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		err := provisionInheritedRC0SambaState(ctx)
+		stop()
+		if err != nil {
+			log.Fatal("RC0 Samba state requires review")
+		}
+		return
+	}
+	if *provisionRC0 || *resumeRC0 {
+		signals := []os.Signal{os.Interrupt, syscall.SIGTERM}
+		if *consoleAdmin {
+			signals = append(signals, syscall.SIGHUP, syscall.SIGQUIT)
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), signals...)
+		err := provisionInheritedRC0State(ctx, os.Stdin, *nasInstallation, os.Getenv(publicOriginEnv), *resumeRC0, *consoleAdmin)
+		stop()
+		if errors.Is(err, errRC0ConsoleUnavailable) || errors.Is(err, errRC0ConsoleInput) {
+			log.Fatal(err)
+		}
 		if err != nil {
 			log.Fatal("RC0 state provisioning refused or requires review")
 		}
@@ -113,7 +366,7 @@ func main() {
 	}
 	if *publishRC0 {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		err := publishInheritedRC0State(ctx, *nasInstallation, os.Getenv(listenAddressEnv), os.Getenv(publicOriginEnv), *expectedTLS)
+		err := publishInheritedRC0State(ctx, *nasInstallation, os.Getenv(listenAddressEnv), os.Getenv(publicOriginEnv), *expectedTLS, *expectedRC0Storage)
 		stop()
 		if err != nil {
 			log.Fatal("RC0 state publication refused or requires review")
@@ -126,9 +379,41 @@ func main() {
 		}
 		return
 	}
+	if *retainRC0AdminStage {
+		revision, err := strconv.ParseUint(*expectedRC0AdminRevision, 10, 64)
+		if err != nil || revision == 0 || retainInheritedRC0AdministratorStage(revision) != nil {
+			log.Fatal("administrator stage retention refused or requires review")
+		}
+		return
+	}
+	if *reviewRC0Admin || *reviewAdmin {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		review := writeInheritedAdministratorReview
+		if *reviewRC0Admin {
+			review = writeInheritedRC0AdministratorReview
+		}
+		err := review(ctx, os.Stdout)
+		cancel()
+		if err != nil {
+			log.Fatal("administrator evidence unavailable; stop management and review the state")
+		}
+		return
+	}
 	if *provisionTLS || *replaceTLS {
 		if err := provisionInheritedRC0TLS(os.Stdin, os.Getenv(publicOriginEnv), *expectedTLS); err != nil {
+			if errors.Is(err, syscall.ENOSPC) {
+				log.Fatal("RC0 TLS state filesystem is full. Review the TLS roles before retrying.")
+			}
 			log.Fatal(err)
+		}
+		return
+	}
+	if *provisionIdentities {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		err := provisionInheritedRC0ServiceIdentities(ctx, os.Stdin)
+		stop()
+		if err != nil {
+			log.Fatal("RC0 service identity provisioning requires review")
 		}
 		return
 	}
@@ -136,6 +421,28 @@ func main() {
 		if err := commitInheritedVolumeRegistry(*registryExpected); err != nil {
 			fmt.Fprintln(os.Stderr, "PHANTOWD_REGISTRY_COMMIT_ERROR", err)
 			os.Exit(1)
+		}
+		return
+	}
+	if *reviewRC0Volumes {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		err := writeInheritedRC0VolumeReview(ctx, os.Stdout)
+		cancel()
+		if err != nil {
+			log.Fatal("RC0 volume registry evidence unavailable; stop management and review the state")
+		}
+		return
+	}
+	if *confirmRC0Volumes || *retainRC0VolumeStage {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		operation := confirmInheritedRC0VolumePublication
+		if *retainRC0VolumeStage {
+			operation = retainInheritedRC0VolumeStage
+		}
+		err := operation(ctx)
+		stop()
+		if err != nil {
+			log.Fatal("RC0 volume registry publication requires review")
 		}
 		return
 	}
@@ -301,11 +608,16 @@ func main() {
 	}
 	auth := newAuthController(accounts, transport.AllowedOrigin)
 	auth.setupDisabled = !developmentBrowserEnrollment
-	nas, closeNAS, err := openNASPolicyHTTP(auth, nasChannel, shareDirectory != "" || serviceDirectory != "", transport.TLSConfig != nil)
+	nas, networkTrial, closeNAS, err := openNASPolicyHTTP(auth, nasChannel, shareDirectory != "" || serviceDirectory != "", transport.TLSConfig != nil)
 	if err != nil {
 		log.Fatal("NAS policy channel configuration is unavailable")
 	}
 	defer closeNAS()
+	if network := os.Getenv(rc0NetworkTrialEnv); network == "" {
+		networkTrial = nil
+	} else if network != "1" || networkTrial == nil || developmentBrowserEnrollment {
+		log.Fatal("invalid RC0 network confirmation configuration")
+	}
 	readPolicy, closePolicy, err := openSharePolicyReader(shareDirectory)
 	if err != nil {
 		log.Fatal("share configuration storage is unavailable or insecure")
@@ -316,9 +628,7 @@ func main() {
 		log.Fatal("development service configuration storage is unavailable")
 	}
 	defer closeServiceState()
-	server := newConfiguredServer(newHandlerWithNASPolicy(func() (systemSnapshot, error) {
-		return collectSystem(os.DirFS("/proc"), time.Now())
-	}, func() (storageSnapshot, error) {
+	server := newConfiguredServer(newHandlerWithNetworkTrial(collectLiveSystem, func() (storageSnapshot, error) {
 		return collectStorageFromBroker()
 	}, func() mdArraySnapshot {
 		return collectMDArrayInventory(os.DirFS("/proc"), os.DirFS("/sys"), time.Now())
@@ -326,7 +636,7 @@ func main() {
 		return collectMountInventory(os.DirFS("/proc"), time.Now())
 	}, auth, readPolicy, serviceState, func(ctx context.Context) (storageGPTObservationSummary, error) {
 		return observeGPTPartitionIdentityFromBroker(ctx)
-	}, nas), transport)
+	}, nas, networkTrial), transport)
 	shutdownDone := make(chan struct{})
 	go func() {
 		defer close(shutdownDone)

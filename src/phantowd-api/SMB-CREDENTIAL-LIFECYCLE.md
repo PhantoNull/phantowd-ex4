@@ -115,7 +115,12 @@ another explicit `Enable` action. Creation, password assignment, enable and
 disable never happen as implicit side effects.
 
 The journal contains no password, NT/LM hash, command output or derived secret.
-It has no automatic retry, reset or retirement operation. Password assignment
+RC0 also uses this journal for an offline rotation. The stopped-only adapter
+requires the boot lifecycle and original state exclusion and disables passdb
+only after verified service teardown. It keeps the confirmed UID, GID and SID
+through disable, private password replacement and explicit re-enable. The
+adapter cannot perform live session revocation.
+The journal has no automatic retry, reset or retirement operation. Password assignment
 may replace credentials only while the account is confirmed disabled. After
 reopening, a durable create/password/enable/disable intent is committed to
 `review-required` without querying or rerunning Samba. The trusted backend is

@@ -13,8 +13,8 @@ import (
 
 func TestNASPolicyStartupDisabledAndInvalidOptions(t *testing.T) {
 	auth, _ := newTestAuth(t)
-	h, close, err := openNASPolicyHTTP(auth, "", true, false)
-	if err != nil || h != nil || close == nil || close() != nil || close() != nil {
+	h, confirm, close, err := openNASPolicyHTTP(auth, "", true, false)
+	if err != nil || h != nil || confirm != nil || close == nil || close() != nil || close() != nil {
 		t.Fatal("disabled channel changed default startup")
 	}
 	for _, tc := range []struct {
@@ -26,12 +26,12 @@ func TestNASPolicyStartupDisabledAndInvalidOptions(t *testing.T) {
 		{"/run/x/channel", false, false},
 		{"/run/phantowd-no-provider/channel", false, true},
 	} {
-		h, close, err := openNASPolicyHTTP(auth, tc.path, tc.legacy, tc.tls)
-		if err == nil || h != nil || close != nil {
+		h, confirm, close, err := openNASPolicyHTTP(auth, tc.path, tc.legacy, tc.tls)
+		if err == nil || h != nil || confirm != nil || close != nil {
 			t.Fatal("invalid startup supplied authority", tc)
 		}
 	}
-	if h, close, err := openNASPolicyHTTP(nil, "/run/x/channel", false, true); err == nil || h != nil || close != nil {
+	if h, confirm, close, err := openNASPolicyHTTP(nil, "/run/x/channel", false, true); err == nil || h != nil || confirm != nil || close != nil {
 		t.Fatal("missing auth configured channel")
 	}
 }
@@ -47,8 +47,8 @@ func TestNASPolicyStartupDoesNotRepairUntrustedDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, close, err := openNASPolicyHTTP(auth, filepath.Join(dir, "channel"), false, true)
-	if err == nil || h != nil || close != nil {
+	h, confirm, close, err := openNASPolicyHTTP(auth, filepath.Join(dir, "channel"), false, true)
+	if err == nil || h != nil || confirm != nil || close != nil {
 		t.Fatal("untrusted directory admitted")
 	}
 	after, statErr := os.Stat(dir)

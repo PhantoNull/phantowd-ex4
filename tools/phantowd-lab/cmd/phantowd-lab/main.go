@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -121,6 +122,15 @@ func run(args []string, output io.Writer) (int, error) {
 
 	case "inventory-rootfs":
 		return inventoryRootfs(args[1:], output)
+
+	case "stage-samba-code":
+		if len(args) != 3 {
+			return 1, errors.New("usage: phantowd-lab stage-samba-code IMAGE_DIRECTORY NEW_BUNDLE_DIRECTORY")
+		}
+		if err := rootfsinventory.StageSambaCode(args[1], args[2]); err != nil {
+			return 1, err
+		}
+		return 0, nil
 
 	case "inspect-nfs-runtime":
 		if len(args) != 2 {
@@ -319,6 +329,9 @@ func inspectGitHubRelease(args []string, output io.Writer) (int, error) {
 	flags.SetOutput(io.Discard)
 	tag := flags.String("tag", "", "exact versioned GitHub release tag")
 	publicKeyPath := flags.String("public-key", "", "trusted raw Ed25519 public key (32 bytes)")
+	var expectedKeyID string
+	bindExpectedReleaseKeyID(flags, "expected-key-id", &expectedKeyID)
+	buildFlags := bindReleaseBuildFlags(flags)
 	modelID := flags.String("model", "", "exact requested model identifier")
 	revision := flags.String("revision", "", "exact requested hardware revision")
 	channel := flags.String("channel", "", "expected channel: stable, beta, or nightly")
@@ -326,7 +339,7 @@ func inspectGitHubRelease(args []string, output io.Writer) (int, error) {
 	requireUpgrade := flags.Bool("require-upgrade", false, "refuse equal/older signed releases before payload I/O; requires --current-version")
 	installerVersion := flags.String("installer-version", "", "caller-supplied installer version for optional signed-minimum preflight")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *tag == "" || *publicKeyPath == "" || *modelID == "" || *revision == "" || *channel == "" {
-		return 1, errors.New("usage: phantowd-lab inspect-github-release --tag VERSION --public-key FILE --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]")
+		return 1, errors.New("usage: phantowd-lab inspect-github-release --tag VERSION --public-key FILE [--expected-key-id SHA256_ID] [--expected-source-commit COMMIT] [--expected-artifact-checksums FILE] [--rc0-comparison-receipt FILE [--rc0-comparison-receipt-sha256 SHA256]] --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]")
 	}
 	upgradeFrom := ""
 	if *requireUpgrade {
@@ -335,17 +348,13 @@ func inspectGitHubRelease(args []string, output io.Writer) (int, error) {
 		}
 		upgradeFrom = *currentVersion
 	}
-	keyFile, keySize, err := openRegular(*publicKeyPath)
+	publicKey, err := readTrustedReleaseKey(*publicKeyPath, expectedKeyID, "expected-key-id")
 	if err != nil {
 		return 1, err
 	}
-	defer keyFile.Close()
-	if keySize != 32 {
-		return 1, errors.New("trusted Ed25519 public key must be exactly 32 bytes")
-	}
-	publicKey, err := io.ReadAll(io.LimitReader(keyFile, 33))
-	if err != nil || len(publicKey) != 32 {
-		return 1, errors.New("cannot read trusted Ed25519 public key")
+	prerequisites, comparisonSHA256, err := buildFlags.read(*modelID, *revision, *channel)
+	if err != nil {
+		return 1, err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
@@ -353,7 +362,9 @@ func inspectGitHubRelease(args []string, output io.Writer) (int, error) {
 		APIBase: githubrelease.DefaultAPIBase, Owner: githubrelease.ProjectOwner,
 		Repository: githubrelease.ProjectRepository, Tag: *tag, PublicKey: publicKey,
 		ModelID: *modelID, Revision: *revision, Channel: *channel, InstallerVersion: *installerVersion,
-		RequireUpgradeFrom: upgradeFrom,
+		RequireUpgradeFrom: upgradeFrom, ExpectedSourceCommit: prerequisites.ExpectedSourceCommit,
+		ExpectedArtifactChecksums: prerequisites.ExpectedArtifactChecksums,
+		ExpectedComponentVersions: prerequisites.ExpectedComponentVersions,
 	})
 	if err != nil {
 		return 1, err
@@ -361,6 +372,7 @@ func inspectGitHubRelease(args []string, output io.Writer) (int, error) {
 	if *currentVersion != "" && (!*requireUpgrade || result.Verification.ArtifactsChecked) {
 		result.Verification = releaseverify.AssessUpgradeVersion(result.Verification, *currentVersion)
 	}
+	result.Verification.ExpectedRC0ComparisonSHA256 = comparisonSHA256
 	if err := writeJSON(output, result); err != nil {
 		return 1, err
 	}
@@ -384,21 +396,41 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 	manifestPath := flags.String("manifest", "", "signed manifest JSON file")
 	signaturePath := flags.String("signature", "", "detached raw Ed25519 signature file")
 	publicKeyPath := flags.String("public-key", "", "trusted raw Ed25519 public key (32 bytes)")
+	var expectedKeyID string
+	bindExpectedReleaseKeyID(flags, "expected-key-id", &expectedKeyID)
+	buildFlags := bindReleaseBuildFlags(flags)
 	artifactDir := flags.String("artifacts", "", "directory containing the named release payloads")
 	modelID := flags.String("model", "", "exact requested model identifier")
 	revision := flags.String("revision", "", "exact requested hardware revision")
 	channel := flags.String("channel", "", "expected release channel: stable, beta, or nightly")
 	currentVersion := flags.String("current-version", "", "installed vMAJOR.MINOR.PATCH for optional monotonic-upgrade assessment")
 	requireUpgrade := new(bool)
+	rehearseStaging := new(bool)
+	var stagingLimit int64
+	var fallback fallbackFlags
 	if !planMode {
 		requireUpgrade = flags.Bool("require-upgrade", false, "refuse equal/older signed releases before payload I/O; requires --current-version")
+	} else {
+		rehearseStaging = flags.Bool("verify-staging", false, "rehearse verification of a disposable host copy of signed payloads")
+		flags.Func("staging-limit-bytes", "positive limit for the signed payload bytes staged at once", func(value string) error {
+			if stagingLimit != 0 {
+				return errors.New("staging byte limit can only be supplied once")
+			}
+			limit, err := strconv.ParseInt(value, 10, 64)
+			if err != nil || limit <= 0 {
+				return errors.New("staging byte limit must be a positive decimal integer")
+			}
+			stagingLimit = limit
+			return nil
+		})
+		fallback.bind(flags)
 	}
 	installerVersion := flags.String("installer-version", "", "caller-supplied installer version for optional signed-minimum preflight")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *manifestPath == "" || *signaturePath == "" || *publicKeyPath == "" || *artifactDir == "" || *modelID == "" || *revision == "" || *channel == "" {
 		if planMode {
-			return 1, errors.New("usage: phantowd-lab plan-install --manifest FILE --signature FILE --public-key FILE --artifacts DIR --model ID --revision ID --channel stable|beta|nightly --installer-version VERSION [--current-version VERSION]")
+			return 1, errors.New("usage: phantowd-lab plan-install --manifest FILE --signature FILE --public-key FILE [--expected-key-id SHA256_ID] [--expected-source-commit COMMIT] [--expected-artifact-checksums FILE] [--rc0-comparison-receipt FILE [--rc0-comparison-receipt-sha256 SHA256]] --artifacts DIR --model ID --revision ID --channel stable|beta|nightly --installer-version VERSION [--current-version VERSION] [--verify-staging [--staging-limit-bytes BYTES]] [--fallback-bundle DIR --expected-fallback-manifest SHA256 [--fallback-rc0-comparison-receipt FILE [--fallback-rc0-comparison-receipt-sha256 SHA256]] [--fallback-public-key FILE --expected-fallback-key-id SHA256_ID]]")
 		}
-		return 1, errors.New("usage: phantowd-lab inspect-release --manifest FILE --signature FILE --public-key FILE --artifacts DIR --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]")
+		return 1, errors.New("usage: phantowd-lab inspect-release --manifest FILE --signature FILE --public-key FILE [--expected-key-id SHA256_ID] [--expected-source-commit COMMIT] [--expected-artifact-checksums FILE] [--rc0-comparison-receipt FILE [--rc0-comparison-receipt-sha256 SHA256]] --artifacts DIR --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]")
 	}
 	if *requireUpgrade {
 		if _, err := releaseverify.CompareVersions(*currentVersion, *currentVersion); err != nil {
@@ -406,6 +438,9 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 		}
 	}
 	if planMode {
+		if stagingLimit != 0 && !*rehearseStaging {
+			return 1, errors.New("--staging-limit-bytes requires --verify-staging")
+		}
 		if _, err := releaseverify.CompareVersions(*installerVersion, *installerVersion); err != nil {
 			return 1, errors.New("--installer-version is required with strict v-prefixed SemVer syntax")
 		}
@@ -414,6 +449,29 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 				return 1, errors.New("--current-version must use strict v-prefixed SemVer syntax")
 			}
 		}
+		if err := fallback.validate(*currentVersion, *rehearseStaging); err != nil {
+			return 1, err
+		}
+	}
+	publicKey, err := readTrustedReleaseKey(*publicKeyPath, expectedKeyID, "expected-key-id")
+	if err != nil {
+		return 1, err
+	}
+	prerequisites, comparisonSHA256, err := buildFlags.read(*modelID, *revision, *channel)
+	if err != nil {
+		return 1, err
+	}
+	prerequisites.InstallerVersion = *installerVersion
+	var fallbackKey ed25519.PublicKey
+	if fallback.keyPath != "" {
+		fallbackKey, err = readTrustedReleaseKey(fallback.keyPath, fallback.keyID, "expected-fallback-key-id")
+		if err != nil {
+			return 1, err
+		}
+	}
+	fallbackComparison, err := fallback.comparison.read()
+	if err != nil {
+		return 1, err
 	}
 	manifest, _, err := openRegular(*manifestPath)
 	if err != nil {
@@ -428,23 +486,15 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 	if signatureSize != 64 {
 		return 1, errors.New("detached Ed25519 signature must be exactly 64 bytes")
 	}
-	publicKeyFile, publicKeySize, err := openRegular(*publicKeyPath)
-	if err != nil {
-		return 1, err
-	}
-	defer publicKeyFile.Close()
-	if publicKeySize != 32 {
-		return 1, errors.New("trusted Ed25519 public key must be exactly 32 bytes")
-	}
-	publicKey, err := io.ReadAll(io.LimitReader(publicKeyFile, 33))
-	if err != nil || len(publicKey) != 32 {
-		return 1, errors.New("cannot read trusted Ed25519 public key")
-	}
 	if planMode {
-		plan, err := releaseverify.PreviewInstallation(manifest, signature, publicKey, *artifactDir, *modelID, *revision, *channel, *installerVersion, *currentVersion)
+		prerequisites.UpgradeFrom = *currentVersion
+		prerequisites.StagingLimitBytes = stagingLimit
+		plan, err := fallback.preview(manifest, signature, publicKey, fallbackKey, *artifactDir, *modelID, *revision, *channel,
+			prerequisites, fallbackComparison, *rehearseStaging)
 		if err != nil {
 			return 1, err
 		}
+		plan.Verification.ExpectedRC0ComparisonSHA256 = comparisonSHA256
 		if err := writeJSON(output, plan); err != nil {
 			return 1, err
 		}
@@ -453,18 +503,18 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 		}
 		return 3, nil
 	}
-	var report releaseverify.Report
 	if *requireUpgrade {
-		report, err = releaseverify.InspectUpgrade(manifest, signature, publicKey, *artifactDir, *modelID, *revision, *channel, *installerVersion, *currentVersion)
-	} else {
-		report, err = releaseverify.InspectWithInstallerVersion(manifest, signature, publicKey, *artifactDir, *modelID, *revision, *channel, *installerVersion)
+		prerequisites.UpgradeFrom = *currentVersion
 	}
+	report, err := releaseverify.InspectWithPrerequisites(manifest, signature, publicKey,
+		*artifactDir, *modelID, *revision, *channel, prerequisites)
 	if err != nil {
 		return 1, err
 	}
 	if *currentVersion != "" && (!*requireUpgrade || report.ArtifactsChecked) {
 		report = releaseverify.AssessUpgradeVersion(report, *currentVersion)
 	}
+	report.ExpectedRC0ComparisonSHA256 = comparisonSHA256
 	if err := writeJSON(output, report); err != nil {
 		return 1, err
 	}
@@ -475,24 +525,36 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 }
 
 type extImageReport struct {
-	Format          string               `json:"format"`
-	SchemaVersion   int                  `json:"schema_version"`
-	Status          diskimage.ExtStatus  `json:"status"`
-	PartitionNumber int                  `json:"partition_number"`
-	WDCompatibility string               `json:"wd_compatibility"`
-	GPT             diskimage.Report     `json:"gpt"`
-	Filesystem      *diskimage.ExtReport `json:"filesystem,omitempty"`
-	Findings        []string             `json:"findings"`
-	Limitations     []string             `json:"limitations"`
+	Format                      string                `json:"format"`
+	SchemaVersion               int                   `json:"schema_version"`
+	Status                      diskimage.ExtStatus   `json:"status"`
+	PartitionNumber             int                   `json:"partition_number"`
+	WDCompatibility             string                `json:"wd_compatibility"`
+	GPT                         diskimage.Report      `json:"gpt"`
+	Filesystem                  *diskimage.ExtReport  `json:"filesystem,omitempty"`
+	RestoreSpaceEstimate        *restoreSpaceEstimate `json:"restore_space_estimate,omitempty"`
+	RequestedPerFilesystemBytes *uint64               `json:"requested_per_filesystem_bytes,omitempty"`
+	ExtSpaceBudgetReview        *extSpaceBudgetReview `json:"ext_space_budget_review,omitempty"`
+	ExtReviewRequired           *bool                 `json:"ext_review_required,omitempty"`
+	Findings                    []string              `json:"findings"`
+	Limitations                 []string              `json:"limitations"`
 }
 
 func inspectExtPartition(args []string, output io.Writer) (int, error) {
-	if len(args) != 2 {
-		return 1, errors.New("usage: phantowd-lab inspect-ext-partition IMAGE-FILE GPT-PARTITION-NUMBER")
+	flags := flag.NewFlagSet("inspect-ext-partition", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	var requested *filesystemSpaceRequest
+	loadBudget := bindFilesystemByteRequest(flags, &requested)
+	if err := flags.Parse(args); err != nil || len(flags.Args()) != 2 {
+		return 1, errors.New("usage: phantowd-lab inspect-ext-partition [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE [--restore-space-estimate-sha256 SHA256]] [--] IMAGE-FILE GPT-PARTITION-NUMBER")
 	}
+	args = flags.Args()
 	partitionNumber, err := strconv.ParseUint(args[1], 10, 32)
 	if err != nil || partitionNumber == 0 || partitionNumber > 128 {
 		return 1, errors.New("GPT partition number must be between 1 and 128")
+	}
+	if err := loadBudget(); err != nil {
+		return 1, err
 	}
 	file, size, err := openRegular(args[0])
 	if err != nil {
@@ -517,6 +579,13 @@ func inspectExtPartition(args []string, output io.Writer) (int, error) {
 			"the supplied regular file is never mounted, modified, or treated as a block device",
 		},
 	}
+	if requested != nil {
+		result.RestoreSpaceEstimate = requested.estimate
+		result.RequestedPerFilesystemBytes = &requested.bytes
+		result.ExtSpaceBudgetReview = reviewRecordedExtSpace(nil, 0, false, requested)
+		result.Limitations[0] = "only a generic GPT, the selected ext superblock and supported MD metadata locations in the selected partition are inspected"
+		result.Limitations = append(result.Limitations, "recorded counters alone do not qualify allocation or migration capacity")
+	}
 	if gpt.Status != diskimage.StatusValid {
 		if gpt.Status == diskimage.StatusDamaged {
 			result.Status = diskimage.ExtStatusDamaged
@@ -527,14 +596,8 @@ func inspectExtPartition(args []string, output io.Writer) (int, error) {
 		}
 		return 2, nil
 	}
-	var selected *diskimage.Partition
-	for index := range gpt.Partitions {
-		if gpt.Partitions[index].Number == int(partitionNumber) {
-			selected = &gpt.Partitions[index]
-			break
-		}
-	}
-	if selected == nil {
+	selected, found := findGPTPartition(gpt.Partitions, int(partitionNumber))
+	if !found {
 		result.Findings = []string{"requested GPT partition number is not present"}
 		if err := writeJSON(output, result); err != nil {
 			return 1, err
@@ -548,10 +611,29 @@ func inspectExtPartition(args []string, output io.Writer) (int, error) {
 	result.Filesystem = &filesystem
 	result.Status = filesystem.Status
 	result.Findings = filesystem.Findings
+	if requested != nil {
+		review := extEvidenceRequiresReview(filesystem)
+		if filesystem.Status == diskimage.ExtStatusCandidate {
+			observed, err := observeStorageMD(file, size, selected)
+			if err != nil {
+				return 1, err
+			}
+			const linuxRAID = "a19d880f-05fc-4d3b-a006-743f0f84911e"
+			if selected.TypeGUID == linuxRAID || observed.hasMDMetadata() {
+				review = true
+				filesystem.SpaceCounters = nil
+				result.Findings = append(result.Findings, "the selected partition has a RAID type or MD evidence and needs a logical volume review")
+			}
+		}
+		result.ExtReviewRequired = &review
+		result.ExtSpaceBudgetReview = reviewRecordedExtSpace(filesystem.SpaceCounters, filesystem.BlockSizeBytes, filesystem.UsesBigalloc(), requested)
+	}
 	if err := writeJSON(output, result); err != nil {
 		return 1, err
 	}
-	if result.Status != diskimage.ExtStatusCandidate {
+	if result.Status != diskimage.ExtStatusCandidate ||
+		(result.ExtReviewRequired != nil && *result.ExtReviewRequired) ||
+		(result.ExtSpaceBudgetReview != nil && result.ExtSpaceBudgetReview.requiresReview()) {
 		return 2, nil
 	}
 	return 0, nil
@@ -750,9 +832,10 @@ func inspectMDV10Component(args []string, output io.Writer) (int, error) {
 }
 
 type mdV10ComponentSetInput struct {
-	InputIndex int                   `json:"input_index"`
-	Status     diskimage.MDV10Status `json:"status"`
-	Report     diskimage.MDV10Report `json:"report"`
+	InputIndex      int                   `json:"input_index"`
+	PartitionNumber int                   `json:"partition_number,omitempty"`
+	Status          diskimage.MDV10Status `json:"status"`
+	Report          diskimage.MDV10Report `json:"report"`
 }
 
 type mdV10ComponentSetInspection struct {
@@ -762,6 +845,7 @@ type mdV10ComponentSetInspection struct {
 	WDCompatibility    string                        `json:"wd_compatibility"`
 	Components         []mdV10ComponentSetInput      `json:"components"`
 	Comparison         diskimage.MDV10ImageSetReport `json:"comparison"`
+	RAID1Data          *raid1DataComparison          `json:"raid1_data_comparison,omitempty"`
 	BlockDeviceOpened  bool                          `json:"block_device_opened"`
 	MutationsPerformed bool                          `json:"mutations_performed"`
 	AssemblyPerformed  bool                          `json:"assembly_performed"`
@@ -771,8 +855,33 @@ type mdV10ComponentSetInspection struct {
 }
 
 func inspectMDV10ComponentSet(args []string, output io.Writer) (int, error) {
-	if len(args) < 2 || len(args) > maxStorageImageSetInputs {
-		return 1, errors.New("usage: phantowd-lab inspect-md-v1.0-component-set COMPONENT-IMAGE-1 COMPONENT-IMAGE-2 [COMPONENT-IMAGE-3 [COMPONENT-IMAGE-4]]")
+	flags := flag.NewFlagSet("inspect-md-v1.0-component-set", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	compareDataFlag := flags.Bool("compare-raid1-data", false, "")
+	inspectExt := flags.Bool("inspect-ext", false, "")
+	var requested *filesystemSpaceRequest
+	loadBudget := bindFilesystemByteRequest(flags, &requested)
+	var gptPartitions []int
+	bindRAID1GPTPartitions(flags, &gptPartitions)
+	if err := flags.Parse(args); err != nil {
+		return 1, err
+	}
+	compareData := *compareDataFlag
+	paths := flags.Args()
+	if len(paths) < 2 || len(paths) > maxStorageImageSetInputs {
+		return 1, errors.New("usage: phantowd-lab inspect-md-v1.0-component-set [--compare-raid1-data [--inspect-ext [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE [--restore-space-estimate-sha256 SHA256]]] [--gpt-partitions N,N[,N[,N]]]] IMAGE-1 IMAGE-2 [IMAGE-3 [IMAGE-4]]")
+	}
+	if requested != nil && !*inspectExt {
+		return 1, errors.New(requested.flagName() + " requires --inspect-ext")
+	}
+	if *inspectExt && !compareData {
+		return 1, errors.New("--inspect-ext requires --compare-raid1-data")
+	}
+	if gptPartitions != nil && (!compareData || len(gptPartitions) != len(paths)) {
+		return 1, errors.New("--gpt-partitions requires --compare-raid1-data and one partition number per disk image")
+	}
+	if err := loadBudget(); err != nil {
+		return 1, err
 	}
 	result := mdV10ComponentSetInspection{
 		Format: "phantowd-md-v1.0-component-set-inspection", SchemaVersion: 1,
@@ -784,30 +893,72 @@ func inspectMDV10ComponentSet(args []string, output io.Writer) (int, error) {
 			"no block device is opened, no array is assembled, no filesystem is mounted, and no input image is modified",
 		},
 	}
-	components := make([]diskimage.MDV10ImageComponent, 0, len(args))
-	for index, path := range args {
+	var opened []raid1DataInput
+	if compareData {
+		result.Limitations[0] = "each input is a caller-selected regular file containing one generic MD v1.0 component; GPT, WD XML, other metadata versions, and filesystem structures are not interpreted"
+		result.Limitations = append(result.Limitations, "array data comparison requires stable offline copies; matching bytes do not establish disk health, filesystem integrity, or migration safety")
+	}
+	if gptPartitions != nil {
+		result.Limitations[0] = "each input is a caller-selected regular GPT disk image; only its selected partition supplies an MD v1.0 component; WD XML, other metadata versions, and filesystem structures are not interpreted"
+	}
+	if *inspectExt {
+		source := "each input is a caller-selected regular file containing one generic MD v1.0 component"
+		if gptPartitions != nil {
+			source = "each input is a caller-selected regular GPT disk image with one partition selected for MD v1.0 comparison"
+		}
+		result.Limitations[0] = source + ". The filesystem observation covers one ext-family superblock within the matching logical extent"
+	}
+	components := make([]diskimage.MDV10ImageComponent, 0, len(paths))
+	for index, path := range paths {
 		file, size, err := openRegular(path)
 		if err != nil {
 			return 1, err
 		}
-		lastLBA := uint64(0)
+		inputIndex := index + 1
+		partitionNumber := 0
+		firstLBA, lastLBA := uint64(0), uint64(0)
 		if size >= 512 {
 			lastLBA = uint64(size/512) - 1
 		}
-		component, inspectErr := diskimage.InspectMDV10Superblock(file, size, 0, lastLBA)
-		closeErr := file.Close()
+		if compareData {
+			defer file.Close()
+			info, err := file.Stat()
+			if err != nil || info.Size() != size {
+				return 1, errors.New("could not retain stable component image metadata")
+			}
+			input := raid1DataInput{file: file, initial: info, data: file}
+			if gptPartitions != nil {
+				for _, earlier := range opened {
+					if os.SameFile(info, earlier.initial) {
+						return 1, fmt.Errorf("GPT input %d refers to a disk image already supplied", inputIndex)
+					}
+				}
+				partition, err := readRAID1GPTPartition(file, size, gptPartitions[index])
+				if err != nil {
+					return 1, fmt.Errorf("GPT input %d: %w", inputIndex, err)
+				}
+				partitionNumber = partition.Number
+				firstLBA, lastLBA = partition.FirstLBA, partition.LastLBA
+				input.data = io.NewSectionReader(file, int64(firstLBA*512), int64(partition.SizeBytes))
+			}
+			opened = append(opened, input)
+		}
+		component, inspectErr := diskimage.InspectMDV10Superblock(file, size, firstLBA, lastLBA)
+		var closeErr error
+		if !compareData {
+			closeErr = file.Close()
+		}
 		if inspectErr != nil {
 			return 1, inspectErr
 		}
 		if closeErr != nil {
 			return 1, errors.New("could not close component image")
 		}
-		inputIndex := index + 1
 		result.Components = append(result.Components, mdV10ComponentSetInput{
-			InputIndex: inputIndex, Status: component.Status, Report: component,
+			InputIndex: inputIndex, PartitionNumber: partitionNumber, Status: component.Status, Report: component,
 		})
 		components = append(components, diskimage.MDV10ImageComponent{
-			InputIndex: inputIndex, PartitionNumber: 0, Report: component,
+			InputIndex: inputIndex, PartitionNumber: partitionNumber, Report: component,
 		})
 	}
 	comparison, err := diskimage.CompareMDV10ImageSet(components)
@@ -827,6 +978,16 @@ func inspectMDV10ComponentSet(args []string, output io.Writer) (int, error) {
 	default:
 		result.Status = string(diskimage.MDV10ArrayMetadataConsistent)
 		result.Findings = append(result.Findings, "the supplied generic MD v1.0 components agree on selected metadata and cover active roles; WD compatibility and data synchronization remain unqualified")
+	}
+	if compareData {
+		result.RAID1Data, err = compareMDV10RAID1Data(opened, components, result.Comparison, *inspectExt)
+		if err != nil {
+			return 1, err
+		}
+		result.RAID1Data.applyExtSpaceRequest(requested)
+		if result.RAID1Data.requiresReview() {
+			result.Status = "review-required"
+		}
 	}
 	if err := writeJSON(output, result); err != nil {
 		return 1, err
@@ -995,30 +1156,46 @@ func observeStorageImage(file *os.File, size int64) (storageImageReport, error) 
 		if err != nil {
 			return storageImageReport{}, err
 		}
-		mdV12Report, err := diskimage.InspectMDV12Superblock(file, size, partition.FirstLBA, partition.LastLBA)
+		partitionReport, err := observeStorageMD(file, size, partition)
 		if err != nil {
 			return storageImageReport{}, err
 		}
-		mdV10Report, err := diskimage.InspectMDV10Superblock(file, size, partition.FirstLBA, partition.LastLBA)
-		if err != nil {
-			return storageImageReport{}, err
-		}
-		partitionSectors := partition.LastLBA - partition.FirstLBA + 1
-		partitionBytes := partitionSectors * 512
-		component := io.NewSectionReader(file, int64(partition.FirstLBA*512), int64(partitionBytes))
-		mdV090Report, err := diskimage.InspectMDV090Component(component, int64(partitionBytes))
-		if err != nil {
-			return storageImageReport{}, err
-		}
-		result.Partitions = append(result.Partitions, storagePartitionObservation{
-			Number: partition.Number, FirstLBA: partition.FirstLBA, LastLBA: partition.LastLBA,
-			Ext: extReport, MDV12: mdV12Report, MDV10: mdV10Report, MDV090: mdV090Report,
-		})
+		partitionReport.Ext = extReport
+		result.Partitions = append(result.Partitions, partitionReport)
 	}
 	return result, nil
 }
 
+func observeStorageMD(file *os.File, size int64, partition diskimage.Partition) (storagePartitionObservation, error) {
+	mdV12Report, err := diskimage.InspectMDV12Superblock(file, size, partition.FirstLBA, partition.LastLBA)
+	if err != nil {
+		return storagePartitionObservation{}, err
+	}
+	mdV10Report, err := diskimage.InspectMDV10Superblock(file, size, partition.FirstLBA, partition.LastLBA)
+	if err != nil {
+		return storagePartitionObservation{}, err
+	}
+	partitionBytes := partition.SizeBytes
+	component := io.NewSectionReader(file, int64(partition.FirstLBA*512), int64(partitionBytes))
+	mdV090Report, err := diskimage.InspectMDV090Component(component, int64(partitionBytes))
+	if err != nil {
+		return storagePartitionObservation{}, err
+	}
+	return storagePartitionObservation{
+		Number: partition.Number, FirstLBA: partition.FirstLBA, LastLBA: partition.LastLBA,
+		MDV12: mdV12Report, MDV10: mdV10Report, MDV090: mdV090Report,
+	}, nil
+}
+
+func (r storagePartitionObservation) hasMDMetadata() bool {
+	return (r.MDV12.ImageMetadataRead && r.MDV12.Status != diskimage.MDStatusNotFound) ||
+		(r.MDV10.ImageMetadataRead && r.MDV10.Status != diskimage.MDV10StatusNotFound) ||
+		(r.MDV090.ImageMetadataRead && r.MDV090.Status != diskimage.MDV090StatusNotFound)
+}
+
 type storageImageSetPartitionSummary struct {
+	extBlockSizeBytes      uint64
+	extUsesBigalloc        bool
 	Number                 int                    `json:"partition_number"`
 	DeclaredTypeGUID       string                 `json:"declared_type_guid"`
 	ExtStatus              diskimage.ExtStatus    `json:"ext_status"`
@@ -1053,6 +1230,7 @@ type storageImageSetIdentityScan struct {
 }
 
 type storageImageSetAssessment struct {
+	RestoreSpaceEstimate        *restoreSpaceEstimate           `json:"restore_space_estimate,omitempty"`
 	RequestedPerFilesystemBytes *uint64                         `json:"requested_per_filesystem_bytes"`
 	Format                      string                          `json:"format"`
 	SchemaVersion               int                             `json:"schema_version"`
@@ -1141,6 +1319,8 @@ func inspectStorageImageSet(args []string, output io.Writer) (int, error) {
 			candidateStorageLayers := 0
 			partitionSummary := storageImageSetPartitionSummary{
 				Number: partition.Number, ExtStatus: partition.Ext.Status,
+				extBlockSizeBytes:      partition.Ext.BlockSizeBytes,
+				extUsesBigalloc:        partition.Ext.UsesBigalloc(),
 				ExtSpaceCounters:       partition.Ext.SpaceCounters,
 				ExtFeatureReview:       partition.Ext.FeatureReview,
 				ExtFilesystemState:     partition.Ext.FilesystemState,
@@ -1284,7 +1464,7 @@ func inspectStorageImageSet(args []string, output io.Writer) (int, error) {
 	switch {
 	case ambiguous:
 		result.Status = "ambiguous"
-		result.Findings = append(result.Findings, "duplicate identities, conflicting storage-layer signatures, or divergent array metadata require operator review")
+		result.Findings = append(result.Findings, "duplicate identities, conflicting storage-layer signatures, or uncertain array membership or metadata require operator review")
 	case incomplete:
 		result.Status = "incomplete"
 		result.Findings = append(result.Findings, "one or more bounded filesystem or array observations are incomplete, damaged, unsupported, or unidentified")
@@ -1329,6 +1509,7 @@ func duplicateFingerprintGroupCount(fingerprints []string) int {
 
 type storageImageSetInput struct {
 	InputIndex              int              `json:"input_index"`
+	PartitionNumber         int              `json:"partition_number,omitempty"`
 	GPTStatus               diskimage.Status `json:"gpt_status"`
 	MDV12Candidates         int              `json:"md_v1_2_candidates"`
 	MDV12Unqualified        int              `json:"md_v1_2_unqualified_partitions"`
@@ -1341,6 +1522,7 @@ type storageImageSetReport struct {
 	WDCompatibility    string                        `json:"wd_compatibility"`
 	Inputs             []storageImageSetInput        `json:"inputs"`
 	Comparison         diskimage.MDV12ImageSetReport `json:"md_v1_2_comparison"`
+	RAID1Data          *raid1DataComparison          `json:"raid1_data_comparison,omitempty"`
 	BlockDeviceOpened  bool                          `json:"block_device_opened"`
 	MutationsPerformed bool                          `json:"mutations_performed"`
 	AssemblyPerformed  bool                          `json:"assembly_performed"`
@@ -1349,6 +1531,9 @@ type storageImageSetReport struct {
 }
 
 func inspectMDV12ImageSet(args []string, output io.Writer) (int, error) {
+	if len(args) > 0 && args[0] == "--compare-raid1-data" {
+		return inspectMDV12RAID1DataSet(args[1:], output)
+	}
 	if len(args) < 2 || len(args) > maxStorageImageSetInputs {
 		return 1, errors.New("usage: phantowd-lab inspect-md-v1.2-image-set DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]")
 	}

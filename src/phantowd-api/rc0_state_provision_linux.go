@@ -24,7 +24,7 @@ const (
 
 // The caller authorizes first provisioning on an already selected local ext
 // parent. The original operator policy copy remains outside this transaction.
-func provisionInheritedRC0State(ctx context.Context, input io.Reader, installation, origin string) (result error) {
+func provisionInheritedRC0State(ctx context.Context, input io.Reader, installation, origin string, resume, console bool) (result error) {
 	if developmentBrowserEnrollment || os.Getuid() != 0 || os.Geteuid() != 0 {
 		return errRC0Review
 	}
@@ -33,7 +33,7 @@ func provisionInheritedRC0State(ctx context.Context, input io.Reader, installati
 		return err
 	}
 	defer func() { result = errors.Join(result, parent.Close()) }()
-	policy, _, err := readRC0PolicyGrant(4)
+	policy, policyProof, err := readRC0PolicyGrant(4)
 	if err != nil || naspolicystore.ValidateInitial(installation, policy) != nil {
 		return errRC0Review
 	}
@@ -41,17 +41,26 @@ func provisionInheritedRC0State(ctx context.Context, input io.Reader, installati
 	if err != nil {
 		return err
 	}
-	bundle, _, err := readPrivateStartupFile(tls, 0, maxTLSIdentityBytes)
+	bundle, tlsProof, err := readPrivateStartupFile(tls, 0, maxTLSIdentityBytes)
 	defer clear(bundle)
 	if errors.Join(err, tls.Close()) != nil || rc0TLSBundleFingerprint(bundle, origin, time.Now()) == "" {
 		return errRC0Review
 	}
-	credentials, err := io.ReadAll(io.LimitReader(input, maxAdministratorProvisionInput+1))
+	var credentials []byte
+	if console {
+		credentials, err = readRC0ConsoleAdministrator(ctx)
+	} else {
+		credentials, err = io.ReadAll(io.LimitReader(input, maxAdministratorProvisionInput+1))
+	}
 	defer clear(credentials)
 	if err != nil {
+		if console {
+			return err
+		}
 		return errRC0Review
 	}
-	if _, err := decodeAdministratorProvisioning(bytes.NewReader(credentials)); err != nil {
+	admin, err := decodeAdministratorProvisioning(bytes.NewReader(credentials))
+	if err != nil {
 		return errRC0Review
 	}
 	uid, gid, err := managementAPIIdentity()
@@ -63,6 +72,15 @@ func provisionInheritedRC0State(ctx context.Context, input io.Reader, installati
 		return err
 	}
 	defer func() { result = errors.Join(result, root.Close()) }()
+	if err := requireRC0KernelEntropy(); err != nil {
+		return rc0StartupFailure(rc0StartupEntropy, err)
+	}
+	if resume {
+		return resumeRC0State(ctx, root, rc0InitialConfirmation{
+			installation: installation, policy: policy, policyProof: policyProof,
+			tls: bundle, tlsProof: tlsProof, admin: admin, uid: uid, gid: gid,
+		})
+	}
 	if ctx.Err() != nil || !rc0AbsentRole(root, rc0StateName) || !rc0AbsentRole(root, rc0StateStage) {
 		return errRC0Review
 	}
@@ -92,6 +110,11 @@ func provisionInheritedRC0State(ctx context.Context, input io.Reader, installati
 	if err := errors.Join(err, stage.Close(), ctx.Err()); err != nil {
 		return err
 	}
+	return publishStagedRC0State(root)
+}
+
+func publishStagedRC0State(root *os.File) error {
+	fd := int(root.Fd())
 	if unix.Renameat2(fd, rc0StateStage, fd, rc0StateName, unix.RENAME_NOREPLACE) != nil || unix.Fsync(fd) != nil {
 		return errRC0Review
 	}

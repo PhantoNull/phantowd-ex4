@@ -12,6 +12,9 @@ The [legacy hardware comparison](LEGACY-HARDWARE-COMPATIBILITY.md) maps
 SATA, networking, fan, LEDs and display against the research tag, with remaining
 compatibility work and static evidence anchors.
 
+The [hardware qualification matrix](HARDWARE-QUALIFICATION.md) tracks physical
+revision and capability evidence for release.
+
 Known discovery baseline:
 
 - vendor firmware 2.13.108;
@@ -154,11 +157,17 @@ disks.
 
 ## Stage B3 combined network and sensor observation
 
-Stage B3 is a separate, compile-only RAM research target that groups three
-checks into one short run: it checks whether Linux receives two distinct,
-non-placeholder MACs from temporary U-Boot variables; both interfaces are
-raised together and sampled at two-second intervals; and the SoC's internal
-thermal zone is read over serial. It keeps IP autoconfiguration, IPv6, packet
+The compiled device-tree audit for Stage B2 and B3 checks that `/chosen`
+contains only the serial console selection and that one root memory node
+describes 512 MiB starting at address zero with one cell each for address and
+size. The check covers the packaged tree. Bootloader changes to the live tree
+remain part of hardware qualification.
+
+Stage B3 is a separate, compile-only RAM research target. It reports whether
+the two runtime MAC addresses are distinct and whether they match the live
+device tree. Both interfaces are raised together and sampled at two-second
+intervals. The SoC's internal thermal zone is read over serial. The probe
+keeps IP autoconfiguration, IPv6, packet
 sockets, network services, storage, MTD, NAND, SATA and the fan controller
 unavailable. The thermal sensor is tripless and observational; it is not a
 thermal safety system.
@@ -175,7 +184,24 @@ This single trial is complete; a repeat requires fresh review and explicit
 authorization. It does not qualify MAC handoff, cooling, stable networking,
 storage, recovery or installation.
 
+The probe reports the bound device-tree port, the first usable MAC property,
+whether it matches the runtime address, and Linux's address assignment class.
+It prints classifications for both ports and halts if an address changes
+during the observation. The actual MAC values are omitted from probe output.
+A device-tree match identifies an observed relationship. The driver can read
+the controller's registers when no usable property is available, so factory
+identity still requires an independent comparison for both ports on the
+dedicated unit. [Pinned driver](https://raw.githubusercontent.com/gregkh/linux/v6.18.55/drivers/net/ethernet/marvell/mv643xx_eth.c) · [Device-tree property lookup](https://raw.githubusercontent.com/gregkh/linux/v6.18.55/net/core/of_net.c) · [Linux address assignment ABI](https://raw.githubusercontent.com/gregkh/linux/v6.18.55/Documentation/ABI/testing/sysfs-class-net)
+
+The [thermal assessment](../../../src/phantowd-api/internal/thermalpolicy/README.md)
+uses generated readings with simulated calibration to test startup and operating
+decisions. A product profile still needs independently measured temperature
+calibration, fan speed and failure behavior on exact hardware.
+
 Build and audit with `.\support\build-ex4-stage-b3.ps1` on Windows/Docker.
+The B2 and B3 builds check the compiled device tree before wrapping it. The
+check covers the board identity, console, Ethernet aliases and PHY bindings,
+the sensor setting, and explicit disables for storage and control peripherals.
 The output remains explicitly non-flashable and research-only. The single
 bounded RAM trial is complete; it does not authorize another boot or
 installation.
@@ -190,9 +216,11 @@ DTS compiles to the same bytes as the 6.18.54 control, with existing warnings;
 the generic board research patch dry-run accepts with zero fuzz. A separate
 kernel-only QEMU/VersatilePB smoke passes against the previous userspace; a later
 complete local Buildroot/ARMv5 QEMU image and exact source/metadata audit also
-pass with all original campaigns. None qualifies a resolved EX4 configuration,
-EX4 image or physical boot. The 6.18.55 Stage B3 build and all hardware gates
-remain open.
+pass with all original campaigns. The 6.18.55 Stage B3 profile with the signed
+temperature correction passed the hosted compile and resolved configuration
+audit. All eight exported files matched their recorded SHA-256 values. The
+physical gates still require dedicated-unit evidence.
+[Hosted Stage B3 build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46246686060)
 
 Hosted CI compiles Stage B3 as the single automatic Stage B-family firmware
 build. Stage B and B2 remain available through manual workflow dispatch for

@@ -6,18 +6,27 @@ package main
 import (
 	"context"
 	"errors"
+	"log"
 	"net"
 	"os"
 	"os/exec"
 	"os/user"
 	"runtime"
 	"strconv"
+	"sync/atomic"
 	"syscall"
 	"time"
 
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/identityowner"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/backingpin"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicy"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicyrpc"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicystore"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/networkpolicy"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/runtimebundle"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/servicestatus"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/smbexec"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/updatetrial"
 	"golang.org/x/sys/unix"
 )
 
@@ -50,7 +59,7 @@ func runRC0Management(ctx context.Context, installation, address, origin string)
 	if err != nil {
 		return err
 	}
-	return superviseRC0State(ctx, plan, state, known, proofInfo, nil)
+	return superviseRC0State(ctx, plan, state, known, proofInfo, nil, nil, nil)
 }
 
 func readRC0PolicyGrant(descriptor int) ([]byte, unix.Stat_t, error) {
@@ -62,7 +71,7 @@ func readRC0PolicyGrant(descriptor int) ([]byte, unix.Stat_t, error) {
 	return known, proofInfo, errors.Join(readErr, proof.Close())
 }
 
-func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, known []byte, proofInfo unix.Stat_t, started func() error) (result error) {
+func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, known []byte, proofInfo unix.Stat_t, approval *rc0StorageApproval, control *rc0BootStopAuthority, started func() error) (result error) {
 	uid, gid, err := managementAPIIdentity()
 	if err != nil {
 		return err
@@ -75,6 +84,11 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 	if plan.StateMountID != 0 && !plan.matchesState(stateRoot) {
 		return errRC0Review
 	}
+	accounts, err := checkRC0ProvisionedAdministrator(stateRoot, uid, gid)
+	if err != nil {
+		return rc0StartupFailure(rc0StartupAccounts, err)
+	}
+	defer func() { result = errors.Join(result, accounts.Close()) }()
 	policy, err := openRC0Role(stateRoot, "nas-policy", unix.O_PATH|unix.O_DIRECTORY)
 	if err != nil {
 		return err
@@ -87,15 +101,23 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 	if err != nil {
 		return err
 	}
-	server, err := naspolicyrpc.NewServer(owner, uid)
-	if err != nil {
-		return err
+	var runtimeOwners atomic.Pointer[rc0ServiceOwners]
+	approval, initialStatus := rc0StartupStorage(approval, rc0KernelVersatileResearchMachine())
+	var cooling *rc0RuntimeCooling
+	if approval != nil {
+		cooling = &rc0RuntimeCooling{observe: rc0KernelVersatileResearchMachine}
 	}
-	accounts, err := openRC0Role(stateRoot, "accounts", unix.O_PATH|unix.O_DIRECTORY)
-	if err != nil {
-		return err
+	serviceView := func() servicestatus.Snapshot {
+		status := initialStatus
+		if services := runtimeOwners.Load(); services != nil {
+			status = services.status()
+			status.CoolingGate = initialStatus.CoolingGate
+		}
+		if cooling != nil && cooling.lost.Load() {
+			status.CoolingGate = servicestatus.CoolingVerificationRequired
+		}
+		return status
 	}
-	defer func() { result = errors.Join(result, accounts.Close()) }()
 	identity, err := openRC0TLSIdentity(stateRoot)
 	if err != nil {
 		return err
@@ -103,6 +125,51 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 	defer func() { result = errors.Join(result, identity.Close()) }()
 	if plan.TLSLeafSHA256 != "" && !plan.matchesTLS(identity) {
 		return errRC0Review
+	}
+	if plan.StateMountID != 0 {
+		if err := prepareRC0Entropy(ctx, stateRoot); err != nil {
+			return rc0StartupFailure(rc0StartupEntropy, err)
+		}
+	}
+	chap, err := openRC0ISCSICredentials(ctx, stateRoot)
+	if err != nil {
+		return err
+	}
+	if chap != nil {
+		defer func() {
+			result = errors.Join(result, chap.check(context.WithoutCancel(ctx), stateRoot), chap.close())
+		}()
+	}
+	samba, err := openRC0SambaState(stateRoot)
+	if samba != nil {
+		defer func() { result = errors.Join(result, samba.check(stateRoot, rc0SambaStateRole), samba.Close()) }()
+	}
+	if err != nil {
+		return err
+	}
+	var identities *identityowner.Owner
+	var enrollment *runtimebundle.SambaConfiguration
+	var smbBackend *smbexec.EnrollmentBackend
+	if approval != nil && approval.SMB != nil {
+		identities, enrollment, smbBackend, err = openRC0SambaIdentities(ctx, stateRoot, samba, nil)
+	} else {
+		identities, err = openRC0ServiceIdentities(stateRoot)
+	}
+	if enrollment != nil {
+		defer func() { result = errors.Join(result, enrollment.Close()) }()
+	}
+	if identities != nil {
+		defer func() { result = errors.Join(result, identities.Close()) }()
+	}
+	if err != nil {
+		return err
+	}
+	storage, err := admitRC0BootStorage(ctx, stateRoot, approval, cooling)
+	if storage != nil {
+		defer func() { result = errors.Join(result, storage.Close(context.WithoutCancel(ctx))) }()
+	}
+	if err != nil {
+		return err
 	}
 	listener, err := openRC0PolicyListener(gid)
 	if err != nil {
@@ -112,20 +179,116 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-
+	networkOwner, networkErr := openRC0IPv4Trial(stateRoot, plan)
+	var trials naspolicyrpc.NetworkTrials
+	if networkOwner != nil {
+		defer func() { result = errors.Join(result, networkOwner.journal.Close()) }()
+		networkErr = networkOwner.journal.RecoverIPv4Alias(ctx, networkOwner.port)
+		if networkErr == nil {
+			trials.Confirm = networkOwner.confirm
+			if plan.NetworkTrialProposalSHA256 != "" {
+				trials.Offer, trials.Start = networkOwner.offer, networkOwner.start
+			}
+		}
+	}
+	if networkErr != nil {
+		log.Print("RC0 IPv4 trial recovery requires review. Management listener startup continues.")
+		trials.Offer = func(context.Context) (networkpolicy.IPv4TrialOffer, error) {
+			return networkpolicy.IPv4TrialOffer{}, networkpolicy.ErrIPv4TrialReconciliation
+		}
+	}
+	server, err := naspolicyrpc.NewServerWithObservations(owner, uid, serviceView, trials,
+		func(ctx context.Context) updatetrial.RuntimeStatus {
+			return observeRC0UpdateTrialStatus(ctx, stateRoot)
+		}, func(ctx context.Context) naspolicyrpc.StateMedia {
+			return observeRC0StateMedia(ctx, stateRoot)
+		})
+	if err != nil {
+		return err
+	}
 	cmd := exec.Command("/proc/self/exe")
 	cmd.Dir = "/"
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL=C",
 		"PHANTOWD_STATE_FD=3", tlsIdentityFDEnv + "=4",
 		listenAddressEnv + "=" + plan.Address, publicOriginEnv + "=" + plan.Origin,
 		"PHANTOWD_NAS_POLICY_SOCKET=" + rc0PolicyChannel}
+	if trials.Confirm != nil || trials.Offer != nil {
+		cmd.Env = append(cmd.Env, rc0NetworkTrialEnv+"=1")
+	}
 	if started != nil {
 		cmd.Env = append(cmd.Env, rc0PrebindEnv+"=1")
 	}
 	cmd.ExtraFiles = []*os.File{accounts, identity}
 	cmd.Stderr = os.Stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uid, Gid: gid, Groups: []uint32{}}, Pdeathsig: syscall.SIGKILL}
-	return superviseRC0API(ctx, cmd, listener, server, uid, gid, started)
+	ready := started
+	if approval != nil && (approval.NFS != nil || approval.SMB != nil || approval.ISCSI != nil) {
+		if started == nil || control == nil {
+			return errRC0Review
+		}
+		var nfs *registeredNFS
+		var stopNFSWatch func()
+		var smb *registeredSamba
+		var iscsi *backingpin.NetworkTarget
+		ready = func() error {
+			var err error
+			if approval.SMB != nil {
+				smb, err = prepareRegisteredSamba(ctx, registeredSambaGrants{
+					policy: owner, identity: identities, backend: smbBackend, storage: storage, state: samba,
+					verifyState: func() error { return samba.check(stateRoot, rc0SambaStateRole) },
+					endpoint:    *approval.SMB, authorize: control.authorizeSamba,
+				})
+				if err != nil {
+					return rc0StartupFailure(rc0StartupSMBConfig, err)
+				}
+				if err := smb.Start(ctx); err != nil {
+					return rc0StartupFailure(rc0StartupSMB, err)
+				}
+				control.stopSamba = smb.Stop
+			}
+			nfs, err = startRC0NFS(ctx, control, approval, owner, identities, storage)
+			if err != nil {
+				return err
+			}
+			if nfs != nil {
+				control.checkNFS = nfs.checkManagedStorage
+				stopNFSWatch = nfs.watchStorage(ctx)
+			}
+			iscsi, err = startRC0ISCSI(ctx, approval.ISCSI, owner, chap, stateRoot, storage)
+			if err != nil {
+				return rc0StartupFailure(rc0StartupISCSI, err)
+			}
+			if iscsi != nil {
+				control.stopISCSI = iscsi.Stop
+			}
+			runtimeOwners.Store(&rc0ServiceOwners{smb: smb, nfs: nfs, iscsi: iscsi})
+			return started()
+		}
+		// The policy worker has joined before teardown. Close the NFS
+		// lifetime before touching its original storage and identity claims.
+		defer func() {
+			if iscsi != nil {
+				finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				defer cancel()
+				result = errors.Join(result, iscsi.Finish(finish))
+			}
+			if stopNFSWatch != nil {
+				stopNFSWatch()
+			}
+			if nfs != nil {
+				result = errors.Join(result, nfs.Close(context.WithoutCancel(ctx)))
+			}
+			if smb != nil {
+				result = errors.Join(result, smb.Close())
+			}
+		}()
+	}
+	// The API takes its own lock on the original inherited account directory
+	// and repeats the pending-stage check before it can serve credentials.
+	if err := unix.Flock(int(accounts.Fd()), unix.LOCK_UN); err != nil {
+		return rc0StartupFailure(rc0StartupAccounts, err)
+	}
+	return superviseRC0API(ctx, cmd, listener, server, uid, gid, ready)
 }
 
 func managementAPIIdentity() (uint32, uint32, error) {
@@ -176,6 +339,12 @@ func openRC0PrivateFile(root *os.File, name string, limit int64) (*os.File, erro
 }
 
 func openRC0OwnedFile(root *os.File, name string, owner uint32, limit int64) (*os.File, error) {
+	return openRC0ValidatedFile(root, name, func(st unix.Stat_t) bool {
+		return privateStartupFileSafe(st, owner, limit)
+	})
+}
+
+func openRC0ValidatedFile(root *os.File, name string, valid func(unix.Stat_t) bool) (*os.File, error) {
 	pinned, err := openRC0Role(root, name, unix.O_PATH)
 	if err != nil {
 		return nil, err
@@ -183,7 +352,7 @@ func openRC0OwnedFile(root *os.File, name string, owner uint32, limit int64) (*o
 	defer pinned.Close()
 	var before, after unix.Stat_t
 	var proc unix.Statfs_t
-	if unix.Fstat(int(pinned.Fd()), &before) != nil || !privateStartupFileSafe(before, owner, limit) ||
+	if unix.Fstat(int(pinned.Fd()), &before) != nil || !valid(before) ||
 		unix.Statfs("/proc/self/fd", &proc) != nil || proc.Type != unix.PROC_SUPER_MAGIC {
 		return nil, errRC0Review
 	}
@@ -265,13 +434,13 @@ func superviseRC0API(ctx context.Context, cmd *exec.Cmd, listener *net.UnixListe
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	if err := cmd.Start(); err != nil {
-		return err
+		return rc0StartupFailure(rc0StartupAPI, err)
 	}
 	pidFD, pidErr := unix.PidfdOpen(cmd.Process.Pid, 0)
 	childDone := make(chan error, 1)
 	go func() { childDone <- cmd.Wait() }()
 	if pidErr != nil {
-		return errors.Join(errRC0Review, stopRC0API(cmd.Process, childDone))
+		return errors.Join(errRC0Review, rc0StartupFailure(rc0StartupAPI, pidErr), stopRC0API(cmd.Process, childDone))
 	}
 	defer unix.Close(pidFD)
 	rpcCtx, cancelRPC := context.WithCancel(context.Background())
@@ -300,19 +469,19 @@ func superviseRC0API(ctx context.Context, cmd *exec.Cmd, listener *net.UnixListe
 
 func serveRC0Policy(ctx context.Context, listener *net.UnixListener, server *naspolicyrpc.Server, pid, pidFD int, uid, gid uint32, started func() error) error {
 	if err := listener.SetDeadline(time.Now().Add(6 * time.Second)); err != nil {
-		return err
+		return rc0StartupFailure(rc0StartupPolicy, err)
 	}
 	stop := context.AfterFunc(ctx, func() { _ = listener.SetDeadline(time.Now()) })
 	defer stop()
 	conn, err := listener.AcceptUnix()
 	if err != nil {
-		return err
+		return rc0StartupFailure(rc0StartupPolicy, err)
 	}
 	if !managementAPIPeer(conn, pid, uid, gid) {
-		return errors.Join(errRC0Review, conn.Close())
+		return errors.Join(rc0StartupFailure(rc0StartupPolicy, errRC0Review), conn.Close())
 	}
 	if n, err := unix.Poll([]unix.PollFd{{Fd: int32(pidFD), Events: unix.POLLIN}}, 0); err != nil || n != 0 {
-		return errors.Join(errRC0Review, conn.Close())
+		return errors.Join(rc0StartupFailure(rc0StartupPolicy, errors.Join(errRC0Review, err)), conn.Close())
 	}
 	if started != nil {
 		if err := started(); err != nil {

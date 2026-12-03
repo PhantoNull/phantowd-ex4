@@ -55,13 +55,99 @@ SMB and NFS desired policy in one strictly coherent revision. It shares the
 tested transaction engine with the original store but has a distinct format
 and filenames, no implicit migration, and no service activation.
 
+## Local network observation
+
+**Check network counts** requests one observation from the administrator
+dashboard. The API projects the existing private kernel inventory into
+interface, address, route, rule and next-hop object counts. It also reports
+how many route, rule and next-hop entries have unresolved semantics.
+The response scope is `local-kernel-network`.
+
+The endpoint accepts an authenticated, same-origin GET with empty input and
+allows one active collection. The collector has a five-second budget and
+requires matching complete observations. Incomplete evidence returns an
+unavailable result. Session changes clear any displayed counts and retire
+requests in flight. Hardware identity, link reachability and applying
+network policy are separate from this observation.
+
+## RC0 service runtime status
+
+The authenticated dashboard can check the boot supervisor's retained state for
+SMB, NFSv3 and iSCSI. The same read is available at
+`GET /api/v1/nas-services/runtime-status`. The result contains schema version
+1, scope `supervisor-lifecycle`, and the three service states under `services`.
+The supervised RC0 response also reports an enumerated `update_trial` status.
+The supervisor checks the retained `update-trial` directory, when available
+under its trusted state root, using the read-only journal observer. A confirmed
+candidate or fallback requires the same running kernel boot. A retained
+publication intent reports `publication_interrupted`. A retained interruption
+with a recorded preparation boot and no candidate observation reports
+`candidate_boot_unrecorded`. The overdue first observation on a later boot
+uses the same label. An observed candidate whose confirmation deadline passed
+reports `candidate_confirmation_expired`. A retained fallback confirmation for a
+different kernel boot reports `fallback_confirmation_historical`. The dashboard
+and sanitized support report show these as review conditions. A missing journal
+or an unavailable observation reports `unavailable`. The dashboard displays these labels without paths,
+image or boot identifiers, or a recovery action.
+The `state_media` label comes from the supervisor's retained management
+state filesystem. It reports available allocation, no blocks outside the
+filesystem reserve, no free inodes, a read-only mount, or an unavailable
+observation. Available allocation describes the kernel counters at the
+time of the check. Individual operations still check their own admission.
+The dashboard displays this in the requested supervisor status.
+The `state-media` QEMU management fixture verifies inode exhaustion and a
+read-only ext4 remount through the normal authenticated endpoint. It also
+requires the original policy and writable media status after cleanup.
+The `cooling_gate` label reflects the supervisor's current admission basis.
+`verification_required` means cooling evidence is unavailable or has been
+lost during operation. It is visible even with all three services inactive.
+The exact Versatile PB research profile reports `qemu_research` while its
+board evidence remains available.
+The status message announces which service, firmware update, management
+state or cooling gate requires review and shows when the browser received
+the observation.
+The fixed states are `inactive`, `starting`, `admitted`, `transitioning`,
+`review_required` and `stopped`.
+When the supervisor enters review because an approved storage source could
+no longer be verified, the optional `review_reasons` object records
+`storage_unverified` for that service. The dashboard displays that reason
+alongside the service state.
+
+When there is no qualified cooling provider, RC0 withholds data storage and
+service startup. An authenticated administrator can still check management
+and see `cooling_unverified` beside each requested service. The exact
+Versatile PB research profile continues to support the isolated QEMU
+rehearsals. The cooling hold leaves saved policy and the boot grant intact.
+During a rehearsal, the SMB, NFS and iSCSI owners recheck the same admission
+basis. Loss latches `cooling_unverified` for the lifetime and the owners
+quarantine their original ingress. HTTPS remains available for review.
+Restoring the board observation leaves that quarantine in place. The
+root-console cooling command still prints the current kernel observation.
+
+Admitted means the boot supervisor still holds that service claim. Direct
+client reachability can change during a drain. The check uses the original
+root peer over the retained local channel, exposes only enumerated states and
+reasons, and performs no storage or network probes. A provider failure returns an
+unavailable result. The dashboard clears previous values on a fresh check
+and on session teardown. The check button retains keyboard focus during the
+request. If the supervisor rejects authentication, the dashboard clears the
+previous diagnostics and policy data before rechecking the session. A valid
+session then receives a fresh snapshot through the standard refresh flow.
+
 ## Sanitized browser diagnostic report
 
 After an authenticated dashboard snapshot load, explicitly download
 `phantowd-sanitized-support-v1.json`. This browser-created report contains a
-versioned, at-most4 KiB allowlist: runtime/memory values and aggregate sysfs,
-MD-health and visible-mount counts. Unknown fields, names, paths, raw identifiers,
-addresses, configuration, logs and credentials are not copied. Kernel build
+versioned, at-most 4 KiB allowlist of runtime/memory values and aggregate sysfs,
+MD-health and visible-mount counts. After an explicit supervisor check in the
+same snapshot cycle, `observations.service_runtime` records the enumerated SMB,
+NFSv3 and iSCSI states and any storage or cooling review reasons. The firmware
+trial, management state filesystem and cooling startup labels appear in
+`observations.update_trial`, `observations.state_media` and
+`observations.cooling_gate` when reported by the supervisor. These observations share the supervisor reply's browser
+receipt time. An absent, failed or retired supervisor check omits them. The
+report omits unknown fields, names, paths, raw identifiers, addresses,
+configuration, logs and credentials. Kernel build
 labels are stripped; filesystem types outside the fixed list become `other`.
 Absent, invalid, partial and unsupported sections stay explicit without stale
 fallback values. Browser receipt/export times and age are included; a regressed
@@ -75,10 +161,13 @@ retired session's report. Download anchors and Blob URLs are disposed. Source
 objects are not retained or serialized. The report is not trusted device
 attestation, an atomic inventory, a health/migration decision, an operation audit,
 SMART history, a configuration backup or a substitute for data backups.
-The static asset is included in host HTTP and ARM HTTP/HTTPS asset checks;
-dependency-free projection/DOM checks cover privacy, bounds, clocks, lifecycle
-and unavailable domains. Real-browser/accessibility and product deployment
-qualification remain separate.
+The host HTTP and ARM HTTP/HTTPS checks cover the static asset. Projection and
+DOM checks cover privacy, bounds, clocks, lifecycle and unavailable domains.
+The Chromium fixture in `support/test-dashboard-browser.mjs` also downloads
+the browser-generated file after signing in through the ordinary HTTPS API.
+It checks the accessible button name, keyboard focus, the current report, and
+an unavailable report after a disconnected refresh. Other browsers,
+assistive-technology output and product deployment still need qualification.
 
 ## M9.1b existing backing metadata prerequisite
 
@@ -202,8 +291,9 @@ and desired policy; raw snapshots/reviews reject JSON serialization.
 The normal Linux binary exposes explicit registration through
 `--commit-volume-registry --expected-registry-revision=N`, bounded stdin JSON
 and a pre-provisioned trusted directory inherited at FD3. Existing ID/UUID
-pairs cannot be removed or rebound. Product state placement, registration HTTP,
-import/mount, planner/Owner construction and service activation remain open.
+pairs cannot be removed or rebound. An interrupted registration leaves
+pending or intent evidence and holds subsequent writes and RC0 storage
+admission for review. Registration HTTP and physical import remain open.
 Registration is not adoption. The UUID-only schema does not prove global
 uniqueness or legacy
 compatibility. Windows preflight, whole pinned Linux tagged vet/race, native
@@ -263,8 +353,9 @@ capture that focus and transfer it to the newly visible heading with
 `preventScroll`. Do not autofocus on initial status or move focus during an
 unchanged view, a retired response or when the focused control remains visible.
 Shared keyboard outlines and system-color overrides cover the existing
-interactive elements. No request, retry, authentication semantics, endpoint,
-privilege or activation is added.
+interactive elements. Pending authentication and snapshot buttons remain
+focusable and expose `aria-disabled` and `aria-busy`. The handlers check
+their in-flight state before accepting another activation.
 
 Actual-source DOM tests model containment/focus retirement and reproduce the
 missing destination on the frozen prior JavaScript. Three regression groups
@@ -275,6 +366,9 @@ the pinned Go 1.26.8 Linux host verifies embedded dashboard assets and the QEMU
 self-test markers. These are DOM/source/host-asset proofs, not actual browser
 keyboard navigation, CSS rendering, screen-reader announcements, WCAG
 conformance, current ARMv5 execution or new complete image qualification.
+The [Chromium HTTPS fixture](../../support/test-dashboard-browser.mjs) also
+checks focus during a pending refresh, after success or a failed connection,
+and across sign-in, sign-out, session recheck and password change.
 
 ## M5.5c secondary text palette guard
 
@@ -735,7 +829,9 @@ and refuses non-Versatile PB machines. See the
   The API reads from offset zero, checks for file changes, closes its copy of
   the descriptor and uses the same certificate validity and hostname checks
   as path mode. Each API start needs a fresh descriptor from the supervisor.
-  Certificate issuance and client trust remain operator responsibilities.
+  Certificate issuance and client trust remain operator responsibilities. Use
+  an ECDSA P-256 leaf for Chromium management clients. A Chromium 156 fixture
+  rejected an Ed25519 leaf during TLS negotiation.
 - Before RC0 management starts, a trusted root launcher can run
   `--provision-rc0-tls` with the private state root on FD 3 and one bounded
   PEM certificate chain and private key on private stdin. Set
@@ -758,6 +854,60 @@ and refuses non-Versatile PB machines. See the
   Restoring a still-valid identity uses the same replacement command with the
   current fingerprint. If the command reports an unconfirmed result, review the
   published identity and any staged file before proceeding.
+  An explicit full-filesystem message reports that the kernel returned
+  `ENOSPC` while publishing the TLS identity. Restore free space on the
+  admitted state filesystem and use the read-only review command. Use the
+  current and staged roles in that report to select the recovery action.
+- With management stopped, `--review-rc0-tls` reads the current and staged
+  roles under the existing exclusive state-root lock. Supply the root on FD 3
+  and set `PHANTOWD_PUBLIC_ORIGIN` to the intended HTTPS origin. The JSON
+  result contains fixed role states and the SHA-256 of any readable, parsed
+  leaf from a matching key pair. `not-valid-for-origin` includes expiry and
+  hostname mismatch. An unreadable or unsafe role remains unavailable. The
+  report contains no PEM material, certificate names, paths or private keys.
+  A successful exit confirms that the report was read. Check its `status`
+  and both role results before selecting an action.
+- To resume a complete stage after interruption, compare the review with the
+  previous certificate record and the independently approved new certificate.
+  The new certificate must be valid at the current clock for the same HTTPS
+  origin. Keep the previous identity in protected external storage if it is
+  needed for rollback. With the same FD 3 and origin, run this command as the
+  trusted local launcher. Use `absent` only for confirmed first provisioning.
+
+  ```sh
+  phantowd-api --resume-rc0-tls \
+    --expected-tls-certificate "$PREVIOUS_LEAF_SHA256" \
+    --expected-staged-tls-certificate "$APPROVED_NEW_LEAF_SHA256" \
+    3<"$RC0_STATE_ROOT"
+  ```
+
+  Resumption syncs the verified stage, publishes it and reopens the final
+  identity under the same lock. If the earlier rename already completed, the
+  same command recognizes the valid published new identity and syncs the
+  directory without replacing it. The command leaves incomplete, unsafe and
+  mismatched stages in place. Establish client trust independently before
+  using the endpoint.
+- After an interrupted first TLS provisioning or replacement, the review may
+  report `empty` or `invalid-bundle` for a private incomplete stage. With
+  management stopped, confirm the prior certificate fingerprint from an
+  independent record. Use `absent` only for confirmed first TLS provisioning.
+  Set `PHANTOWD_PUBLIC_ORIGIN` and pass the same root on FD 3.
+
+  ```sh
+  phantowd-api --retain-incomplete-rc0-tls \
+    --expected-tls-certificate "$PREVIOUS_LEAF_SHA256" \
+    3<"$RC0_STATE_ROOT"
+  ```
+
+  The command keeps the original file under `.management-tls.retained` and
+  leaves the current certificate unchanged. The review reports that the
+  retention slot exists without reading its contents. A retry recognizes an
+  incomplete retained file when the staging name is already free. A second
+  incomplete stage with the retention slot occupied requires separate review,
+  as do complete and unsafe stages. Keep the retained file in protected storage
+  because it may contain private key material. Once the staging name is free,
+  a still-valid previous certificate can serve HTTPS. Use the existing first
+  provisioning or replacement command if an approved certificate is needed.
 - Runs as the dedicated `phantowd` user; serving as root is rejected.
 - `CGO_ENABLED=0`, ARMv5 `GOARM=5`. The isolated `passwordhash` package uses
   pinned, vendored `golang.org/x/crypto/argon2`; its BSD-3-Clause license ships
@@ -795,7 +945,9 @@ and refuses non-Versatile PB machines. See the
   directory as inherited non-CLOEXEC FD3 and set `PHANTOWD_STATE_FD=3`, with
   `PHANTOWD_STATE_DIR` unset. Ambiguous/noncanonical sources refuse, with no path
   fallback. The API consumes the grant and owns a confined, independently locked
-  descriptor; the usual schema/permissions/sync rules remain. The current S50
+  descriptor. In managed operation it preserves an unpublished credential stage
+  for offline review and refuses authentication or password replacement while
+  that stage is present. The usual schema, permissions and sync rules remain. The current S50
   path launcher does not implement this descriptor handoff. A trusted parent
   must separately qualify provisioning/admission; this is not complete boot recovery.
 - The ordinary Linux root command `--provision-rc0-state` prepares the
@@ -809,6 +961,77 @@ and refuses non-Versatile PB machines. See the
   `.rc0-state.provisioning`, then publishes `rc0-state` after syncing all
   roles. A repeat or interrupted stage requires review. Retain the independent
   policy and certificate confirmation for the boot handoff.
+- From a trusted foreground root console, add `--rc0-console-admin` to
+  `--provision-rc0-state` or `--resume-rc0-state`. Keep the same installation
+  ID, HTTPS origin and grants on FD 3, 4 and 5. The prompts read the
+  administrator name and the password twice from the controlling terminal
+  with echo disabled. Invalid input or a mismatch stops the command before
+  publishing state. An ordinary interruption restores the terminal settings.
+  Scripted provisioning continues to accept the bounded JSON input on stdin.
+  The console option uses the existing provisioning transaction and the
+  platform's independent admission of the state medium and console.
+- The local Linux root command `--review-rc0-state` checks the same private
+  parent on FD 3 and refuses a busy provisioning lock. Its JSON describes the
+  fixed published and staged directory names. A staged layout reports missing
+  initial roles. Unexpected entries, unsafe metadata or simultaneous staged
+  and published state require review. The inspector reads only directory names
+  and object metadata. Confirm the original policy, TLS bundle and administrator
+  independently when resuming. Keep the report with the recovery record.
+- After stopping management, a trusted local root operator can run
+  `phantowd-api --review-rc0-administrator 3<"$RC0_STATE_ROOT"` with the
+  admitted, published `rc0-state` directory on FD 3. Use the same state
+  root that would be supplied to offline TLS review. Both the state root and
+  the private credential store must be available under their existing locks.
+  The console reports `current-record` and its revision when the credential
+  document validates. It distinguishes `missing-directory`, `empty-directory`,
+  `pending-evidence`, `invalid-record` and `unrecognized-entries` for recovery
+  review. Busy, unsafe or changed evidence causes a nonzero exit. The report
+  contains only status and a validated revision. The original files stay in
+  place. Reset and enrollment require their own authorization. The current
+  ARMv5 management rehearsal enables the check with
+  `PHANTOWD_RC0_ADMIN_REVIEW_FIXTURE=1`.
+- If the stopped state reports `pending-evidence` after a password change,
+  a trusted local root operator can preserve the unpublished file before
+  republishing the boot grant. Confirm the current revision independently
+  from the previously validated record, then use the admitted state root.
+
+  ```sh
+  phantowd-api --retain-rc0-administrator-stage \
+    --expected-administrator-revision "$CONFIRMED_ADMIN_REVISION" 3<"$RC0_STATE_ROOT"
+  ```
+
+  The command keeps the original private inode as `.accounts.retained`
+  under the protected state root and syncs both directories. It validates
+  the confirmed current revision and leaves the published verifier in
+  place. A repeat can confirm and sync the retained object. A second pending
+  stage beside occupied retention, unsafe metadata, a different revision or
+  a busy lock requires review. Keep the retained file private. Recheck
+  `--review-rc0-administrator` and use the normal boot publication and HTTPS
+  login checks. The `admin-stage-recovery` QEMU mode rehearses this sequence
+  with disposable ext4 state. Both grant publication commands require a
+  valid administrator record and refuse pending evidence. A previously
+  published grant also requires a fresh check when the supervisor starts.
+- After an interrupted first provisioning, `--resume-rc0-state` accepts the
+  same descriptor layout, installation ID, origin and private administrator
+  input. Supply the original independently approved policy and TLS bundle.
+  The command holds the state locks, checks that all three initial roles are
+  complete and verifies the administrator against the stored revision-1
+  verifier. It syncs the original roles before publishing the original
+  directory. A matching pristine final directory can be confirmed after a
+  lost reply. Missing roles, additional entries, changed inputs and existing
+  work in both directories require offline review. The boot grant remains a
+  separate operation.
+- To preserve a structurally incomplete first attempt, run
+  `--retain-incomplete-rc0-state` with the same private parent on FD 3 and
+  management stopped. Recognized temporary policy, TLS and administrator
+  files remain inside the original directory. The command syncs the objects
+  and renames the entire directory to `.rc0-state.retained` on the same
+  filesystem. With no published or active stage, repeating the command
+  confirms and syncs the retained evidence. Complete staging, unknown objects,
+  published state and a second stage beside the occupied slot require review.
+  Fresh provisioning can proceed beside the retained copy using the original
+  independently verified inputs. The read-only review reports when the
+  retention slot exists.
 - A trusted Linux root launcher can use `--publish-rc0-state` with the same
   admitted parent on FD 3 and a private read-only copy of the independently
   confirmed policy on FD 4. Supply `--nas-installation-id`,
@@ -818,8 +1041,11 @@ and refuses non-Versatile PB machines. See the
   following links or crossing mounts, checks the retained policy Owner, the
   initialized credential store and the matching TLS identity, then publishes
   the boot grant for the init hook. Provisioning stages and stale policy
-  confirmation require review. The launcher selects and admits the physical
-  parent separately.
+  confirmation require review.
+  When the launch includes registered storage, supply the independently approved
+  bytes on FD 5 and their SHA-256 with `--expected-rc0-storage`. The target
+  directories must be unbound before publication. The launcher selects and
+  admits the physical parent separately.
 - The ordinary Linux binary has an explicit `--supervise-rc0` management mode.
   A trusted root launcher supplies the installation ID as `--nas-installation-id`,
   an open private root-owned local ext directory on FD 3, and a separate
@@ -836,6 +1062,24 @@ and refuses non-Versatile PB machines. See the
   changed. The mode relies on the launcher for state-medium admission and
   first-use authorization. Management reads and desired configuration are available while SMB,
   NFS and iSCSI activation remains outside this supervisor's authority.
+- To review a stopped NAS policy publication, withdraw the boot grant and
+  run `--review-rc0-nas-publication --nas-installation-id ID` as root using
+  the admitted state directory on FD 3. The report gives the observed policy
+  revision when readable, the publication state, and the presence of the base
+  and pending roles. It omits policy bytes, installation IDs and operation IDs.
+  A surviving stage remains in review and the command preserves it for offline
+  recovery. `unconfirmed-publication` identifies the already published case
+  where the recovery below may be used with separate approval.
+- If an interrupted NAS policy save already replaced `nas-services.json`
+  and left its base and intent but no receipt, a trusted root operator can run
+  `--confirm-rc0-nas-publication --nas-installation-id ID` with management
+  stopped and the boot grant withdrawn. Supply the original admitted state
+  directory on FD 3 and a separate read-only copy of the exact approved
+  policy on FD 4. Use the approved candidate kept from the save attempt.
+  Recovery checks the original base, intent and current file together,
+  synchronizes the evidence, and creates only the local receipt. A pending
+  file, stale approval or conflicting receipt stays in review. Publish a
+  new boot grant separately to resume ordinary startup.
 - An early Linux launcher can use `--supervise-rc0-boot` to hand off the
   same admitted state directory on FD 3, a private read-only boot record
   on FD 4 and the independent confirmed policy bytes on FD 5. FD 4 must
@@ -849,6 +1093,58 @@ and refuses non-Versatile PB machines. See the
   confirmed digests. The supervisor checks the retained ext state directory,
   the policy bytes and the TLS identity before starting the child. Listener
   settings come from the record.
+- A launcher with an independently qualified IPv4 link may supply
+  `network_trial_slot` and `network_trial_mac` together with an explicitly
+  configured wildcard IPv4 listener. The slot is `lan-1` or `lan-2` and the
+  MAC is a canonical unicast Ethernet address. The launcher must keep the
+  original IPv4 address available and retain exclusive control and LAN
+  allocation of any confirmed alias. Before starting the child, the
+  supervisor opens the private `network-ipv4-trial` directory in the admitted
+  state root and resolves the MAC to a unique live interface index. The
+  network owner replays only the confirmed alias recorded with that MAC.
+  On an ambiguous link or journal, the supervisor reports that review is
+  required and continues management listener startup. With the trial owner
+  admitted, the child can forward authenticated confirmation through its
+  existing private channel to the supervisor. The child obtains the
+  destination from the accepted TLS connection and forwards the policy
+  digest. The supervisor retains the journal and applies the decision.
+  A launcher can also include `network_trial_proposal_sha256`, the lowercase
+  SHA-256 of a root-owned mode-0400 or mode-0600
+  `network-ipv4-proposal.json` file in the admitted state root. This grant
+  contains `format` set to `phantowd-ipv4-trial-proposal-v1`, complete
+  `previous` and `candidate` network policies, and `window_seconds` from
+  15 through 300. The candidate must be the next revision and add one IPv4
+  address on the original subnet. It keeps the original address and all
+  other settings. The launcher retains independent LAN allocation authority.
+  An administrator can review the offer with `GET /api/v1/network/trial` and
+  start it using the IPv4 address trial panel. The start request requires
+  the digest, an authenticated HTTPS session and a CSRF token, and must reach
+  the original address. Confirm through the same trusted HTTPS management
+  name on a connection to the candidate address. The dedicated journal
+  records one trial for each admitted proposal. Across a restart the proposal
+  must match the journal's previous and candidate policies, duration and port
+  before recovery can reconcile the trial. The network owner probes
+  the proposed address before creating the alias or starting its trial
+  clock, and again before restoring an absent confirmed alias. The probe
+  uses the platform's Linux packet socket on the selected Ethernet link.
+  The panel reports a detected conflict while the original address remains
+  selected.
+  At expiry or on a later boot, recovery records the previous policy only
+  after observing the original address on its approved port and confirming
+  that the trial address is absent. The status request makes the same check
+  without writing the journal. If the previous address cannot be verified,
+  the trial remains available for review and management can still start.
+  If startup cannot reconcile an admitted trial, authenticated GET returns
+  503 `network_trial_reconciliation_required`. The supervisor preserves the
+  journal and refuses trial start and confirmation until a later successful
+  startup reconciliation. Login and NAS policy readback remain available at
+  the original address.
+  The `confirmed` phase from GET describes the durable journal decision.
+  If the live address change cannot be verified after writing that decision,
+  the confirmation request returns 503 `network_trial_reconciliation_required`.
+  The panel keeps the original and candidate addresses visible and directs
+  the administrator to reconnect using the original address. Check that the
+  candidate address is reachable before relying on it.
 - The RC0 BusyBox init hook `/etc/init.d/S51phantowd-management` starts and
   stops the same supervisor. Before starting, a trusted platform launcher
   stages `/run/phantowd-boot` as a root-owned mode-0700 directory. Its fixed
@@ -859,11 +1155,75 @@ and refuses non-Versatile PB machines. See the
   With the grant directory absent, init reports that management is waiting.
   An incomplete or inconsistent handoff requires review. Start returns
   after the original API child binds its HTTPS address and the supervisor
-  admits that child to its policy channel.
+  admits that child to its policy channel and starts any approved storage
+  services. The readiness acknowledgement is bounded to 20 seconds for
+  management with optional NFS, and 60 seconds for management with one SMB
+  or iSCSI service. The supervisor starts the admitted owners in sequence.
+  When they share a boot, the launcher allows 80 seconds for NFS with
+  either SMB or iSCSI, 100 for SMB plus iSCSI, or 120 for all three. Physical
+  EX4 boot timing requires its own measurements.
   Stop waits for verified supervisor teardown through a private control
   socket. An admitted supervisor that exits without a verified stop leaves
   its protected control directory in `/run`. Init refuses stop and restart,
   and the publisher refuses to withdraw the grant for the rest of that boot.
+  If the control directory disappears while the runtime directory remains,
+  init reports review and refuses stop, start and grant publication or
+  withdrawal. The state commands can still inspect the admitted mount.
+  Run `/etc/init.d/S51phantowd-management status` as root to inspect boot
+  progress from the console. It prints one line and exits zero after a
+  successful observation:
+
+  | Output | Observed boot state |
+  | --- | --- |
+  | `state=waiting-for-grant` | No published or staged boot handoff is visible. |
+  | `state=stopped` | The published grant, policy confirmation and administrator record pass review, and the supervisor control directory is absent. |
+  | `state=ready` | The published grant and policy confirmation match, and a ready root supervisor replies over its private Unix socket. |
+  | `state=review-required` | Boot staging, unreadable grant data or an unconfirmed control channel needs review. |
+
+  When review is required, the console writes one of these fixed diagnostics
+  to stderr. Scripts reading just stdout still receive one state line.
+
+  | Review reason | Observation |
+  | --- | --- |
+  | `boot-staging-unconfirmed` | The init hook could not confirm that boot staging was absent. |
+  | `boot-withdrawal-unconfirmed` | A boot grant withdrawal or removal of its detached runtime files needs review. |
+  | `boot-grant-unconfirmed` | The init hook could not open the published grant, or the control directory remained after the grant disappeared. |
+  | `policy-confirmation-unavailable` | The policy bytes could not be matched to the digest in the boot record. |
+  | `control-directory-unconfirmed` | The control directory is unverified, or it is absent while the management runtime directory remains. |
+  | `supervisor-unconfirmed` | The expected root supervisor did not acknowledge readiness over its private socket. |
+  | `administrator-state-unconfirmed` | A stopped grant could not confirm a valid administrator record without pending evidence. Review the admitted state before starting management. |
+
+  A locked or unsafe lifecycle namespace causes a nonzero exit. Status
+  leaves the handoff and running services intact. Readiness is the
+  supervisor's startup acknowledgement. Use the authenticated dashboard
+  for current service and storage health.
+  Start checks the policy digest before spawning the supervisor. The
+  supervisor checks it again before using the grant.
+  Run `/etc/init.d/S51phantowd-management state-media` from the root console
+  to check the published management volume even when HTTPS is unavailable.
+  The command matches the mount ID and directory inode recorded in the
+  current boot grant and prints one `state_media=` label. The labels are
+  `space_available`, `no_available_blocks`, `no_free_inodes`, `read_only`
+  and `unavailable`. The observation requires the protected boot record, a
+  matching ext state mount and no unfinished boot staging. It reads allocation
+  counts from that mount and leaves its contents intact. Query `status` for
+  the startup state.
+  Run `/etc/init.d/S51phantowd-management cooling-status` from the root console
+  for cooling and SoC diagnostics before the state mount or HTTPS is available.
+  The report shows `cooling=qemu-research` for the exact Versatile PB profile
+  or `cooling=unverified` elsewhere. It rereads kernel evidence on each call.
+  Only an observed EX4 SoC value includes the millidegree field. See the
+  [cooling qualification](../../board/wd/ex4/THERMAL-QUALIFICATION.md#rc0-console-observation)
+  for the evidence required to qualify the board and fan.
+  Run `/etc/init.d/S51phantowd-management update-trial` to review the update
+  journal on that volume from the root console, including while management
+  is stopped. The report compares the recorded boot with the running kernel
+  and preserves interrupted publication evidence. Both console observations
+  can use the confirmed state mount when the boot policy or storage approval
+  file is unavailable. Pass the independently verified candidate and fallback
+  digests after `update-trial`, in that order, to check their roles. A report
+  requests review if the supplied pair cannot be matched to a stable record.
+  [Update trial review](internal/updatetrial/README.md#inspect-evidence-before-recovery)
   The physical EX4 launcher that admits and mounts the medium needs separate
   qualification.
 - A trusted root launcher can publish those roles using
@@ -874,10 +1234,159 @@ and refuses non-Versatile PB machines. See the
   tmpfs staging area with `nosuid,nodev,noexec`, records the clone's mount ID
   and atomically publishes the directory. The policy Owner still checks
   complete state admission when management starts.
+  If publication stops after completing the stage, repeat the same publish
+  command with the independently confirmed inputs. RC0 verifies the held clone
+  against the original state mount and compares every staged role before
+  publishing that same directory. It preserves incomplete or mismatched
+  stages for review. Legacy staging may represent an interrupted withdrawal
+  and also requires review.
   After verified stop, `--rc0-boot-service=withdraw` detaches the identified
   clone and removes the fixed runtime roles. The platform keeps its original
-  mount. An interrupted publication or withdrawal retains staging for review
-  and inhibits the next start. A new boot clears the volatile publication.
+  mount. Publication and withdrawal each retain their own review state and
+  inhibit a new start. After confirming that management and its service mounts
+  are stopped, run `withdraw` again to continue an interrupted withdrawal.
+  It rechecks an attached clone against the boot record before detaching it.
+  After detachment it clears only verified runtime roles. Ambiguous publication
+  staging, competing grants and unexpected retirement entries require review.
+  A new boot clears the volatile publication.
+- The boot record can also carry `storage_sha256` for a separate root-private
+  tmpfs document on FD 6. Publication stores these exact bytes as
+  `storage.json` in the runtime grant. Its format is
+  `phantowd-rc0-storage-v1`, with a confirmed `registry_revision` and a
+  `volumes` array. Each volume records its ID, filesystem UUID, current
+  mount ID, root inode, device numbers, read-only flag and independently
+  approved disk and MD identities. The platform prepares the original
+  mounts under `/run/phantowd-data-sources/<id>` and empty targets under
+  `/srv/phantowd/volumes/<id>`. Publication holds the complete registry
+  while checking the approval's revision and every ID/UUID pair. Startup
+  then reconciles the registry against the actual mounted sources and binds
+  only its approved roster. It releases those binds
+  before confirming stop, and withdrawal refuses a target that remains
+  mounted.
+  Stop RC0 and withdraw its boot grant before reviewing an interrupted
+  registration. Run `--review-rc0-volume-registry` with the admitted RC0
+  state root on FD 3. The read-only JSON report gives the observed current
+  revision and whether a stage or intent is present. `stage-present` means
+  the private pending file remains. `intent-present` means an intent remains
+  without a pending file. The report keeps the stage opaque and excludes
+  volume identifiers. Use independent evidence to establish whether a
+  registration reached publication and which revision was approved.
+  If a registration already replaced `volumes.json` and left its intent
+  marker, run
+  `--confirm-rc0-volume-publication` with the admitted RC0 state root on FD 3
+  and a distinct read-only file of the approved canonical registry JSON
+  on FD 4. Confirmation syncs the original registry file before retiring the
+  marker. If the registration instead left `.volumes.pending`, use
+  `--retain-rc0-volume-stage` with the same FD 3 and a distinct, approved
+  copy of the current committed registry on FD 4. This preserves the staged
+  inode and any accompanying intent in the state root as
+  `.volume-registry-retained-REVISION` and
+  `.volume-registry-retained-intent-REVISION`. It keeps the committed
+  registry unchanged. Repeating the operation can complete synchronization
+  after an interrupted move. Existing retained evidence blocks an attempt
+  to move a new stage over it. Publish a new storage approval using the
+  complete confirmed registry to resume normal startup.
+- The same digest-bound storage document can include an `nfs` object with
+  `address` (one unicast IPv4 address) and `ingress_index` (the current
+  interface index). The trusted platform configures that interface and mounts
+  the stopped NFSD filesystem at `/proc/fs/nfsd` before normal init startup.
+  The supervisor verifies the actual interface, admits a nonempty confirmed
+  NFSv3 policy and starts it with the image's helpers and packet filter after
+  authenticating the management child. The default profile leaves NFS dormant.
+  Keep the source mounts in place while NFS owns them. After ensuring all
+  clients have flushed their writes and unmounted, root can run
+  `/etc/init.d/S51phantowd-management stop-nfs-drained`. The running supervisor
+  checks the other active services before teardown. A pending drain keeps
+  HTTPS and the admitted storage available. After the remaining clients
+  disconnect, retry the same action and wait for confirmation before
+  withdrawing the boot grant. An active NFS export requires that confirmation.
+  An interrupted active lifetime retains the boot grant for review.
+- With RC0 stopped, a trusted root installer can run
+  --provision-rc0-samba-state with the admitted state directory on FD 3.
+  It publishes the root-private samba-state directory and the private
+  and state roles used for persistent Samba databases. A second initialization
+  or an interrupted stage requires review. RC0 holds the committed directory
+  and its two roles until shutdown.
+  RC0 carries a separate code-only Samba root and its build-generated
+  manifest. On a kernel read-only image, the root-only verifier
+  --verify-rc0-samba-code checks the complete roster through its image
+  directory descriptors. The boot test also runs the packaged smbd version
+  command from that isolated root.
+  With RC0 stopped, a trusted root launcher can configure a previously
+  confirmed Unix identity using `--configure-rc0-samba-account` and
+  `--rc0-samba-identity-id` for its exact registry ID. Pass the admitted
+  state directory on FD 3 for each operation. Use `create-disabled` to
+  create the disabled passdb record, `set-password` to assign its initial
+  password from private stdin, and `enable` to enable the credential and
+  its desired identity. Provide a UTF-8 password of 12 to 256 bytes without
+  control characters. The input may end with one newline. The initial
+  password operation refuses a replacement. An active supervisor holds the
+  state lock and prevents offline configuration.
+  To rotate an enrolled account, drain and stop management and withdraw the
+  boot grant. With the same FD 3 and identity ID, use `review-rotation` to
+  read the confirmed journal phase and revision. Use `disable-for-rotation`,
+  `replace-password` with private stdin, and `reenable` as separate commands.
+  For each change, obtain the current revision again and pass it with
+  `--expected-samba-revision`. The rotation preserves the Unix identity,
+  desired account and shares. If maintenance ends after disable, a separate
+  `reenable` can restore the retained credential. A confirmed replacement
+  stays disabled until explicit re-enable. When an interrupted journal
+  requires review, keep the state and use `review-journal` with the same
+  FD 3 and identity ID. The stopped console reports the observed phase,
+  revision and whether a stage exists. It checks the registry and Unix
+  journal bindings and leaves the interrupted bytes in place. The result
+  describes the journal only. Resolve the operation before publishing a
+  new boot grant. Publish the grant and start normally once rotation is
+  complete.
+- With RC0 stopped, a trusted root launcher can initialize the CHAP
+  credential role using `--provision-rc0-iscsi-credentials` and
+  `--nas-installation-id`. Pass the admitted state directory on FD 3 and an
+  independent read-only copy of the exact confirmed NAS policy on FD 4.
+  Supply a private JSON document on stdin with format
+  `phantowd-chap-credentials`, schema version and revision both 1, and an
+  `entries` array containing `ref` and `secret` for each CHAP reference.
+  Supply distinct randomly generated printable ASCII secrets of 16 to 128
+  bytes. The provisioner checks coverage for all targets and directions.
+  It publishes the root-private `iscsi-credentials` role after syncing its
+  contents. An active supervisor holds the state lock and prevents
+  provisioning. An interrupted stage or repeat publication requires review.
+- For offline CHAP rotation, drain and stop the target and withdraw the
+  boot grant. Run `--rotate-rc0-iscsi-credentials` with
+  `--nas-installation-id` and `--expected-iscsi-credential-revision` set to
+  the independently confirmed current vault revision. Use the same state
+  and policy descriptors and supply the complete private JSON document on
+  stdin with the next revision. The reference set must match the confirmed
+  policy. A repeat with the same committed values can confirm a lost reply.
+  Pending credentials or publication intent stop rotation for review.
+  For the next start, publish a new confirmed storage approval with the
+  new `credential_revision`, then use the normal launcher. On disposable
+  QEMU disks the paired initiator must receive a CHAP refusal for the
+  previous value and read the earlier checkpoints on the original LUNs
+  with the replacement.
+  If the replacement already reached the current vault file and publication
+  intent remains, use `--resume-rc0-iscsi-rotation` with the same stopped state,
+  withdrawn grant, prior revision, policy descriptors and independently
+  approved replacement input. The command confirms the current file byte
+  for byte against the decoded replacement document and syncs it before
+  retiring the empty intent. A pending file, a different revision or
+  different values require review. Republish the storage approval for the
+  recovered revision before starting the target.
+- The digest-bound storage document can include an `smb` object with an
+  IPv4 `address` and `ingress_index`. The platform configures the approved
+  interface before init starts. The supervisor requires a nonempty confirmed
+  share policy, admitted Samba state and matching enabled accounts in the
+  persistent identity registry and passdb. It launches the isolated daemon
+  on TCP/445 with the original configuration, database and share references.
+  Leaving out the `smb` object leaves Samba dormant.
+  A stop request fences new SMB connections and checks current sessions,
+  share connections, open files and TCP activity while HTTPS stays available.
+  After clients have disconnected, root can retry a pending stop. A complete
+  idle report is required to release the service and its storage. When NFS
+  is also active, each attempt requires `stop-nfs-drained` after confirming
+  the NFS clients have flushed and unmounted.
+  If the original Samba leader exits unexpectedly, the supervisor blocks
+  all incoming SMB traffic on the original verified table and keeps HTTPS
+  and the boot grant available for review. A later stop reports review.
 - Account checks reload validated state. Login rechecks its snapshot after KDF
   work; issuance performs a final account check under the adapter lock.
   Missing previously configured state, corruption, unsafe storage or uncertain
@@ -1028,7 +1537,8 @@ and refuses non-Versatile PB machines. See the
 | `PUT /api/v1/file-services/configuration` | Development-only, Origin/CSRF-protected full revision commit; never activation |
 | `GET /api/v1/file-services/backup` | Authenticated download of initialized desired SMB/NFS policy; private configuration, not credentials or data |
 | `POST /api/v1/file-services/restore-preview` | Origin/CSRF-protected strict backup validation against an explicit expected revision; returns an unsaved replacement candidate |
-| `GET /api/v1/system` | Authenticated versioned JSON: observation time, kernel, architecture/GOARM, uptime, total/available memory, effective UID, development safety flags |
+| `GET /api/v1/system` | Authenticated versioned JSON with observation time, kernel, architecture/GOARM, uptime, total/available memory, effective UID, kernel clock synchronization, optional EX4 SoC temperature and development safety flags |
+| `GET /api/v1/network/observation` | Authenticated manual observation of aggregate local kernel network counts |
 | `GET /api/v1/storage` | Authenticated, sorted, bounded kernel block-node observations, schema v2: name, major/minor, 512-byte-sector capacity, read-only/removable flags, partition number, transient parent name/major/minor for partitions, and `serial_status` / `wwn_status` for non-partition block nodes |
 | Incomplete or inconsistent storage inventory | `503 storage_unavailable`; no partial observations, raw identifiers or sysfs paths |
 | `GET /api/v1/arrays` | Authenticated, bounded Linux MD observations from `/proc/mdstat` and `/sys/class/block`: level, state, degraded/active counts, sync action/progress, and transient member names; partial sources never become an empty/healthy claim |
@@ -1040,7 +1550,33 @@ and refuses non-Versatile PB machines. See the
 
 Only `sys/kernel/osrelease`, `uptime`, and `meminfo` beneath `/proc` are read,
 with a 64 KiB limit per file. `MemAvailable` is required; no invented fallback
-is returned. The storage endpoint reads bounded attributes for at most 32 names
+is returned. The live system snapshot also queries Linux with
+`adjtimex` in zero mode. It reports `kernel-synchronized`,
+`kernel-unsynchronized`, `leap-adjustment` or `unavailable`. Query failure
+keeps the rest of the system snapshot usable. Clock-source trust and RTC
+accuracy require separate evidence. [Linux clock query](https://man7.org/linux/man-pages/man2/adjtimex.2.html)
+
+`soc_temperature_millicelsius` is a kernel reading. The API includes it when
+the kernel device tree identifies the EX4 with a Kirkwood 88F6282 and a bounded
+sysfs census identifies one readable `kirkwood_thermal` zone. It reads type
+and temperature from the same pinned zone directory. Before reporting a
+value, it repeats the bounded census, rereads the board compatibility
+property and rechecks the inspected zone directory identities. A change
+observed by these checks makes the reading unavailable. The temperature
+must be one signed decimal line with a terminating newline, as emitted by
+the [pinned thermal sysfs implementation](https://raw.githubusercontent.com/gregkh/linux/v6.18.55/drivers/thermal/thermal_sysfs.c).
+The live snapshot reports
+`soc_temperature_status` with `observed`, `not-applicable`, `unavailable`,
+`invalid-reading` or `ambiguous-zone`. The dashboard clears the numeric value
+when a sensor becomes unavailable, returns invalid data or matches several
+zones. The sanitized support report retains the same status and includes
+millidegrees only for a valid observation. A value from an older response
+without a sensor status is labeled `legacy-observation` in the report.
+The temperature disappears from the dashboard and the report when the system snapshot fails.
+Calibration, fan control and thermal protection require the dedicated
+hardware campaign. [EX4 hardware qualification](../../board/wd/ex4/HARDWARE-QUALIFICATION.md#physical-capability-matrix)
+
+The storage endpoint reads bounded attributes for at most 32 names
 enumerated under `/sys/class/block`, and reads relation directories only under
 their validated canonical `/sys/devices` targets. For non-partition block nodes
 it also reads the kernel's read-only VPD page 0x80/0x83 sysfs files, bounded to
@@ -1160,6 +1696,28 @@ storage requires inspection/recovery, not another setup or forced reset.
 DOM, host refusal/concurrency/error tests, real ARMv5 HTTPS and independent
 two-boot handler tests cover this flow. Visual/accessibility qualification,
 ownership/bootstrap, certificate lifecycle and recovery are still release gates.
+
+Run the supervised RC0 password interruption rehearsal on a current ARMv5
+research image using the pinned host Go toolchain.
+
+```sh
+sh support/qemu-rc0-management.sh "$RC0_IMAGES" "$HOST_GO" "$LOG_PREFIX" \
+  admin-password-interruption
+```
+
+On disposable ext4 state the fixture rotates the password over authenticated
+HTTPS and checks that another live session is revoked. QEMU is stopped at the
+confirmed commit while supervision is still running. On the next boot ext4
+replays the state journal and the original TLS identity and NAS policy survive.
+The old password is refused,
+the new password authenticates and the offline reviewer reports revision 2.
+Keep the three guest logs and the runner summary. This exercise covers the
+supervised QEMU path after a committed rotation. Physical power-loss tests
+remain part of dedicated EX4 qualification.
+
+The [signed image rollback rehearsal](../../board/wd/ex4/HOST-REHEARSAL.md#rehearse-administrator-access-after-a-native-xz-rollback)
+also verifies that the preceding image accepts the confirmed replacement
+password after interruption and ext4 journal recovery.
 
 Firmware source and test builds are developed and checked locally/QEMU and by
 GitHub Actions. Intended user-facing distribution is through versioned GitHub
@@ -1695,6 +2253,16 @@ previews include `backing_capacities`: decimal strings keyed by backing ID, only
 for exact presentation/comparison. Canonical policy and backup formats are unchanged.
 Uncertain saves block further UI writes until explicit comparison of the complete
 current definitions; this never retries a PUT or acknowledges its earlier reply.
+Using the keyboard, activate **Review complete backup**, then tab to the
+change table before **Save reviewed NAS configuration**. A pending review
+keeps focus on Review. Save moves focus to the status message. If the reply
+is uncertain, **Reconcile saved configuration** receives focus when the status
+still has focus. Completing the comparison returns focus to the backup picker.
+The Chromium test exercises this flow at 390 pixels with real HTTPS sign-in
+and synthetic restore replies. It passed with both the host API and the
+ARMv5 API under QEMU user-mode emulation. The test checks the exact 64-bit
+capacity in the review, unchanged candidate bytes and one explicit PUT after
+a lost reply.
 Closing the transport waits for its active RPC, prevents later RPCs and disposes
 the lookup descriptor once; it does not close the root Owner or stop its service.
 Filesystem operations remain cooperatively bounded. This is desired state only:

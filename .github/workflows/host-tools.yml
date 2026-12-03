@@ -7,6 +7,28 @@ on:
       - 'versions.env'
       - 'support/docker/**'
       - 'support/tests/test-sdk-apt-budgets.py'
+      - 'support/compare-build-artifacts.sh'
+      - 'support/rc0-reproducibility-receipt.sh'
+      - 'support/container/rc0-license-coverage.py'
+      - 'support/tests/test-rc0-source-evidence.py'
+      - 'support/tests/verify-rc0-update-trial-log.awk'
+      - 'support/qemu-rc0-check-initial-recovery.sh'
+      - 'support/qemu-rc0-check-volume-registry.sh'
+      - 'support/qemu-rc0-check-tls-persistence.sh'
+      - 'support/qemu-rc0-check-nas-restore.sh'
+      - 'support/qemu-rc0-archive-rollback.sh'
+      - 'support/verify-rc0-recovery-evidence.py'
+      - 'support/test-compare-build-artifacts.sh'
+      - 'support/tests/test-migration-restore.py'
+      - 'support/share_restore_evidence.py'
+      - 'support/share_identity_review.py'
+      - 'support/lun_restore_evidence.py'
+      - 'support/verify-ex4-nand-capture.py'
+      - 'support/ex4_hamming_ecc.py'
+      - 'support/tests/test-ex4-nand-capture.py'
+      - 'support/compare-ex4-partition-maps.py'
+      - 'support/ex4_partition_maps.py'
+      - 'support/tests/test-ex4-partition-maps.py'
       - 'support/container/build-qemu-lio-kernel.sh'
       - 'support/container/build-qemu-iscsi-client.sh'
       - 'support/container/qemu_lio_inputs.py'
@@ -37,6 +59,9 @@ on:
       - 'support/tests/smart-replay-arm-init.sh'
       - 'support/tests/smart-replay-corpus.py'
       - 'tools/phantowd-lab/**'
+      - 'src/phantowd-api/cmd/ex4-cooling-replay/**'
+      - 'src/phantowd-api/internal/configjson/**'
+      - 'src/phantowd-api/internal/thermalpolicy/**'
       - 'src/phantowd-api/fileservice/**'
       - 'src/phantowd-api/nfsconfig/**'
       - 'src/phantowd-api/shareconfig/**'
@@ -92,6 +117,9 @@ on:
       - 'support/container/test-lab-tools.sh'
       - 'support/test-firmware-workflow-paths.sh'
       - 'support/tests/test-qemu-build-feedback.py'
+      - 'support/qemu-artifact-evidence.py'
+      - 'support/tests/test-qemu-artifact-evidence.py'
+      - 'support/qemu-rc0-pair.py'
       - 'support/tests/test-qemu-kernel-inputs.py'
       - 'support/container/qemu_kernel_inputs.py'
       - 'support/container/build_jobs.py'
@@ -119,6 +147,28 @@ on:
       - 'versions.env'
       - 'support/docker/**'
       - 'support/tests/test-sdk-apt-budgets.py'
+      - 'support/compare-build-artifacts.sh'
+      - 'support/rc0-reproducibility-receipt.sh'
+      - 'support/container/rc0-license-coverage.py'
+      - 'support/tests/test-rc0-source-evidence.py'
+      - 'support/tests/verify-rc0-update-trial-log.awk'
+      - 'support/qemu-rc0-check-initial-recovery.sh'
+      - 'support/qemu-rc0-check-volume-registry.sh'
+      - 'support/qemu-rc0-check-tls-persistence.sh'
+      - 'support/qemu-rc0-check-nas-restore.sh'
+      - 'support/qemu-rc0-archive-rollback.sh'
+      - 'support/verify-rc0-recovery-evidence.py'
+      - 'support/test-compare-build-artifacts.sh'
+      - 'support/tests/test-migration-restore.py'
+      - 'support/share_restore_evidence.py'
+      - 'support/share_identity_review.py'
+      - 'support/lun_restore_evidence.py'
+      - 'support/verify-ex4-nand-capture.py'
+      - 'support/ex4_hamming_ecc.py'
+      - 'support/tests/test-ex4-nand-capture.py'
+      - 'support/compare-ex4-partition-maps.py'
+      - 'support/ex4_partition_maps.py'
+      - 'support/tests/test-ex4-partition-maps.py'
       - 'support/container/build-qemu-lio-kernel.sh'
       - 'support/container/build-qemu-iscsi-client.sh'
       - 'support/container/qemu_lio_inputs.py'
@@ -149,6 +199,9 @@ on:
       - 'support/tests/smart-replay-arm-init.sh'
       - 'support/tests/smart-replay-corpus.py'
       - 'tools/phantowd-lab/**'
+      - 'src/phantowd-api/cmd/ex4-cooling-replay/**'
+      - 'src/phantowd-api/internal/configjson/**'
+      - 'src/phantowd-api/internal/thermalpolicy/**'
       - 'src/phantowd-api/fileservice/**'
       - 'src/phantowd-api/nfsconfig/**'
       - 'src/phantowd-api/shareconfig/**'
@@ -204,6 +257,9 @@ on:
       - 'support/container/test-lab-tools.sh'
       - 'support/test-firmware-workflow-paths.sh'
       - 'support/tests/test-qemu-build-feedback.py'
+      - 'support/qemu-artifact-evidence.py'
+      - 'support/tests/test-qemu-artifact-evidence.py'
+      - 'support/qemu-rc0-pair.py'
       - 'support/tests/test-qemu-kernel-inputs.py'
       - 'support/container/qemu_kernel_inputs.py'
       - 'support/container/build_jobs.py'
@@ -248,10 +304,32 @@ jobs:
       - name: Verify SDK APT phase refusals
         run: python3 -B support/tests/test-sdk-apt-budgets.py
 
+      - name: Verify independent build comparison and receipt rules
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: sh support/test-compare-build-artifacts.sh
+
+      - name: Verify RC0 source evidence and staged download cache
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: python3 -B support/tests/test-rc0-source-evidence.py
+
       - name: Verify release gate routing and promotion tree refusals
         run: |
           python3 support/tests/test-release-gate-routing.py
           python3 support/tests/test-promotion-tree.py
+
+      - name: Rehearse restoring a synthetic file share and LUN
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: python3 -B support/tests/test-migration-restore.py
+
+      - name: Check synthetic EX4 NAND captures and partition ranges
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          python3 -B support/tests/test-ex4-nand-capture.py
+          python3 -B support/tests/test-ex4-partition-maps.py
 
       - name: Select pinned host Go SDK
         id: host_go
@@ -284,6 +362,14 @@ jobs:
           GOFLAGS: -mod=vendor
         run: go test -race -count=3 ./fileservice ./internal/revisionstore ./fileservicestore ./internal/naspolicystore ./internal/naspolicyevidence
 
+      - name: Replay synthetic EX4 cooling observations
+        working-directory: src/phantowd-api
+        env:
+          GOPROXY: off
+          GOTOOLCHAIN: local
+          GOFLAGS: -mod=vendor
+        run: go test -count=1 ./cmd/ex4-cooling-replay ./internal/thermalpolicy
+
       - name: Verify NAS evidence media fixture contracts
         working-directory: src/phantowd-api
         run: |
@@ -313,6 +399,7 @@ jobs:
       - name: Verify QEMU build feedback contracts
         run: |
           python3 -B support/tests/test-qemu-build-feedback.py
+          python3 -B support/tests/test-qemu-artifact-evidence.py
           python3 -B support/tests/test-build-jobs.py
           python3 -B support/tests/test-repro-runner.py
 

@@ -1,13 +1,22 @@
 #!/usr/bin/env python3
 """Regression contracts for early feedback and failed-guest diagnostics."""
 
-import pathlib
+import contextlib
+import hashlib
+import importlib.util
+import io
+import json
 import os
+import pathlib
 import re
+import runpy
 import shlex
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 LOG_HELPER = ROOT / "support/container/save-qemu-failure-log.sh"
@@ -37,6 +46,813 @@ def make_target_position(script, target):
 
 
 class BuildFeedbackTests(unittest.TestCase):
+    def test_native_xz_artifact_collection_uses_a_runner_owned_directory(self):
+        workflow = "rc0-reproducibility.yml"
+        build = workflow_step("Build RC0 and boot the image in QEMU", workflow)
+        staging = build[build.index('          comparison="$RUNNER_TEMP/phantowd-rc0-comparison"'):]
+        upload = workflow_step("Upload the XZ research image and boot evidence", workflow)
+        self.assertIn("path: ${{ runner.temp }}/phantowd-rc0-xz/", upload)
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            reports = root / "reports"
+            files = reports / "xz"
+            files.mkdir(parents=True)
+            (reports / "comparison" / "rc0-armv5").mkdir(parents=True)
+            (reports / "source.txt").write_text("approved lane source\n")
+            (files / "rootfs.squashfs").write_bytes(b"native image")
+            (files / "network.mixed-server.log").write_text("guest log\n")
+            files.chmod(0o555)
+            try:
+                subprocess.run(
+                    ["sh", "-ec", staging],
+                    env={**os.environ, "RUNNER_TEMP": directory, "reports": str(reports), "commit": "fixture"},
+                    capture_output=True, check=True,
+                )
+                self.assertFalse((files / "source.txt").exists())
+            finally:
+                files.chmod(0o755)
+            artifact = root / "phantowd-rc0-xz"
+            self.assertEqual((artifact / "source.txt").read_text(), "approved lane source\n")
+            self.assertEqual((artifact / "rootfs.squashfs").read_bytes(), b"native image")
+            self.assertEqual((artifact / "network.mixed-server.log").read_text(), "guest log\n")
+
+    def test_management_rollback_binds_boot_roles_and_rotated_certificate(self):
+        verifier = runpy.run_path(str(ROOT / "support/verify-rc0-recovery-evidence.py"))
+        boot = (b"candidate boot checksums\n", b"fallback boot checksums\n")
+        original, replacement = "1" * 64, "2" * 64
+        content, runner = {}, []
+        for phase, role, boot_index in (
+            ("seed", "fallback", 1), ("verify", "candidate", 0), ("rotated", "fallback", 1),
+        ):
+            ready = (
+                f"PHANTOWD_RC0_SUPERVISOR_READY phase={phase} https_login=true tls=local_provisioned "
+                "policy=confirmed same_file=refused wrong_bytes=refused synthetic_state=true clean_stop=true"
+            )
+            fingerprint = replacement if phase == "rotated" else original
+            lines = [f"PHANTOWD_RC0_TLS_CERTIFICATE phase={phase} sha256={fingerprint}"]
+            if phase == "verify":
+                lines.extend((
+                    "PHANTOWD_RC0_TLS_ROTATION live=refused wrong_fingerprint=refused stale=refused replacement=published",
+                    f"PHANTOWD_RC0_TLS_CERTIFICATE phase=replacement sha256={replacement}",
+                ))
+            lines.extend((ready, f"PHANTOWD_RC0_STATE_UNMOUNTED phase={phase}", "reboot: Restarting system"))
+            content[f"rc0-management.{phase}.log"] = ("\r\n".join(lines) + "\r\n").encode()
+            checksum = hashlib.sha256(boot[boot_index]).hexdigest()
+            runner.extend((f"PHANTOWD_RC0_TLS_ARCHIVE_BOOT phase={phase} role={role} boot_set_sha256={checksum}", ready))
+        runner.append("PHANTOWD_RC0_TLS_PERSISTENCE initial=verified replacement=verified")
+        check = verifier["check_management_rollback"]
+        check(content, boot, runner)
+        with self.assertRaisesRegex(ValueError, "fallback, candidate and fallback boot order"):
+            check(content, boot[::-1], runner)
+        rotated = "rc0-management.rotated.log"
+        stale = content.copy()
+        stale[rotated] = content[rotated].replace(replacement.encode(), original.encode())
+        with self.assertRaisesRegex(ValueError, "ordered authenticated TLS persistence"):
+            check(stale, boot, runner)
+
+        with self.assertRaisesRegex(ValueError, "seed rollback evidence"):
+            check(content, boot, runner, require_seed_rollback=True)
+        seeded = content.copy()
+        for phase in ("seed", "verify", "rotated"):
+            name = f"rc0-management.{phase}.log"
+            unmount = f"PHANTOWD_RC0_STATE_UNMOUNTED phase={phase}\r\n".encode()
+            marker = f"PHANTOWD_RC0_SEED_ROLLBACK phase={phase} verified=true\r\n".encode()
+            seeded[name] = content[name].replace(unmount, marker + unmount)
+        check(seeded, boot, runner, require_seed_rollback=True)
+        expected = b"PHANTOWD_RC0_SEED_ROLLBACK phase=rotated verified=true\r\n"
+        for replacement_marker in (b"", expected * 2, expected.replace(b"rotated", b"seed")):
+            broken = seeded.copy()
+            broken[rotated] = seeded[rotated].replace(expected, replacement_marker)
+            with self.assertRaisesRegex(ValueError, "seed rollback evidence"):
+                check(broken, boot, runner, require_seed_rollback=True)
+        out_of_order = seeded.copy()
+        out_of_order[rotated] = b"\r\n".join((expected.rstrip(), content[rotated]))
+        with self.assertRaisesRegex(ValueError, "seed rollback evidence"):
+            check(out_of_order, boot, runner, require_seed_rollback=True)
+
+        candidate = "rc0-management.verify.log"
+        checkpoint = "PHANTOWD_RC0_TLS_INTERRUPT_READY replacement=authenticated synced=true supervisor=live"
+        interrupted = "PHANTOWD_RC0_TLS_GUEST_INTERRUPTED guest=armv5 signal=SIGKILL synced=true"
+        cut = content.copy()
+        cut[candidate] = b"\r\n".join((
+            *content[candidate].splitlines()[:3], checkpoint.encode(), interrupted.encode(), b"",
+        ))
+        recovery = b"EXT4-fs (sdb): recovery complete\r\n"
+        cut[rotated] = recovery + cut[rotated]
+        cut_runner = runner.copy()
+        cut_runner[3] = interrupted
+        cut_runner[-1] += " interruption=verified"
+        cut_mode = "management-interruption"
+        check(cut, boot, cut_runner, cut_mode)
+        with self.assertRaisesRegex(ValueError, "ordered authenticated TLS persistence"):
+            check(content, boot, cut_runner, cut_mode)
+        with self.assertRaisesRegex(ValueError, "ordered authenticated TLS persistence"):
+            check(cut, boot, cut_runner)
+        without_recovery = cut.copy()
+        without_recovery[rotated] = content[rotated]
+        with self.assertRaisesRegex(ValueError, "ordered authenticated TLS persistence"):
+            check(without_recovery, boot, cut_runner, cut_mode)
+
+        pending = cut.copy()
+        staged = f"PHANTOWD_RC0_TLS_CERTIFICATE phase=staged sha256={replacement}".encode()
+        checkpoint = b"PHANTOWD_RC0_TLS_STAGE_READY previous=authenticated approved=separate-volume stage=synced publication=pending"
+        recovery_review = b"PHANTOWD_RC0_TLS_STAGE_RECOVERY startup=refused wrong_approval=refused resume=verified original_inode=retained retry=verified"
+        pending[candidate] = b"\r\n".join((
+            content[candidate].splitlines()[0], staged, checkpoint, interrupted.encode(), b"",
+        ))
+        pending[rotated] = recovery + recovery_review + b"\r\n" + content[rotated]
+        pending_runner = [*cut_runner[:-1], cut_runner[-1] + " publication=reviewed"]
+        pending_mode = "management-staged-interruption"
+        check(pending, boot, pending_runner, pending_mode)
+        with self.assertRaisesRegex(ValueError, "ordered authenticated TLS persistence"):
+            check(cut, boot, pending_runner, pending_mode)
+        pending[rotated] = pending[rotated].replace(recovery_review + b"\r\n", b"")
+        with self.assertRaisesRegex(ValueError, "ordered authenticated TLS persistence"):
+            check(pending, boot, pending_runner, pending_mode)
+
+        partial = cut.copy()
+        partial_ready = b"PHANTOWD_RC0_TLS_PARTIAL_READY previous=authenticated approved=separate-volume stage=synced publication=incomplete"
+        retained = b"PHANTOWD_RC0_TLS_PARTIAL_RECOVERY startup=refused resume=refused wrong_approval=refused retained=verified original_inode=true retry=verified"
+        partial[candidate] = b"\r\n".join((
+            content[candidate].splitlines()[0], partial_ready, interrupted.encode(), b"",
+        ))
+        partial[rotated] = recovery + retained + b"\r\n" + stale[rotated]
+        partial_runner = [*cut_runner[:-1], verifier["TLS_INCOMPLETE"]]
+        partial_mode = "management-partial-interruption"
+        check(partial, boot, partial_runner, partial_mode)
+        switched = partial.copy()
+        switched[rotated] = partial[rotated].replace(original.encode(), replacement.encode())
+        with self.assertRaisesRegex(ValueError, "ordered authenticated TLS persistence"):
+            check(switched, boot, partial_runner, partial_mode)
+        partial[rotated] = partial[rotated].replace(retained + b"\r\n", b"")
+        with self.assertRaisesRegex(ValueError, "ordered authenticated TLS persistence"):
+            check(partial, boot, partial_runner, partial_mode)
+
+        cut[candidate] = cut[candidate].replace(interrupted.encode(), b"")
+        with self.assertRaisesRegex(ValueError, "ordered authenticated TLS persistence"):
+            check(cut, boot, cut_runner, cut_mode)
+
+    def test_password_rollback_requires_signed_boot_order_and_unchanged_tls(self):
+        verifier = runpy.run_path(str(ROOT / "support/verify-rc0-recovery-evidence.py"))
+        pair = runpy.run_path(str(ROOT / "support/qemu-rc0-pair.py"))
+        boot = (b"signed native boot set\n", b"signed fallback boot set\n")
+        seed, candidate, fallback = (f"rc0-management.{phase}.log" for phase in ("seed", "verify", "rotated"))
+        fingerprint = "a" * 64
+        cert = "PHANTOWD_RC0_TLS_CERTIFICATE phase="
+        unmount = "PHANTOWD_RC0_STATE_UNMOUNTED phase="
+        reboot = "reboot: Restarting system"
+        recovery = "EXT4-fs (sdb): recovery complete"
+        disk_uuid = "513d803b-fb6b-4a58-b723-08bc7a510939"
+        state_mount = f"EXT4-fs (sdb): mounted filesystem {disk_uuid} r/w with ordered data mode."
+        outcome = "PHANTOWD_RC0_ADMIN_PASSWORD_FALLBACK old=refused new=authenticated policy=observed"
+        root, native = pair["EXT2_ROOT"], pair["SQUASHFS_ROOT"]
+
+        def lines(*rows):
+            return ("\r\n".join(rows) + "\r\n").encode()
+
+        content = {
+            seed: lines(root, state_mount, cert + f"seed sha256={fingerprint}", unmount + "seed", reboot),
+            candidate: lines(native, state_mount, verifier["PASSWORD_READY"], verifier["PASSWORD_CUT"]),
+            fallback: lines(root, recovery, state_mount, cert + f"admin-password-reopen sha256={fingerprint}",
+                            outcome, unmount + "rotated", reboot),
+        }
+        runner = []
+        for phase, role, index in (("seed", "fallback", 1), ("verify", "candidate", 0), ("rotated", "fallback", 1)):
+            checksum = hashlib.sha256(boot[index]).hexdigest()
+            runner.append(f"PHANTOWD_RC0_ADMIN_PASSWORD_ARCHIVE_BOOT phase={phase} role={role} boot_set_sha256={checksum}")
+            if phase == "verify":
+                runner.append(verifier["PASSWORD_CUT"])
+        runner.append("PHANTOWD_RC0_ADMIN_PASSWORD_RECOVERY cut=verified rollback=verified tls=retained scope=qemu-armv5")
+        content["runner.log"] = lines(*runner)
+        mode = verifier["NATIVE_PASSWORD_MODE"]
+        check = verifier["check_runner"]
+        check(mode, content, boot, pair)
+        with self.assertRaisesRegex(ValueError, "wrong fallback, candidate and fallback boot order"):
+            check(mode, content, boot[::-1], pair)
+        for name, old, new in ((candidate, native, root), (fallback, recovery, ""),
+                               (fallback, disk_uuid, "613d803b-fb6b-4a58-b723-08bc7a510939"),
+                               (fallback, fingerprint, "b" * 64), (fallback, outcome, outcome + "\n" + outcome),
+                               (fallback, "old=refused", "old=authenticated")):
+            broken = {**content, name: content[name].replace(old.encode(), new.encode())}
+            with self.subTest(name=name, old=old), self.assertRaises(ValueError):
+                check(mode, broken, boot, pair)
+
+    def test_service_recovery_binds_each_phase_to_the_expected_boot_set(self):
+        verifier = runpy.run_path(str(ROOT / "support/verify-rc0-recovery-evidence.py"))
+        check = verifier["check_runner"]
+        real_pair = runpy.run_path(str(ROOT / "support/qemu-rc0-pair.py"))
+        pair = {
+            **real_pair,
+            "has_clean_guest_markers": lambda *_, **__: True,
+        }
+        candidate, fallback = b"candidate boot checksums\n", b"fallback boot checksums\n"
+        boot = (candidate, fallback)
+        for mode, phases in verifier["PHASES"].items():
+            seed, interrupted, restored = phases
+            ready = "guests=2 normal_init=true nftables=true host_network=none"
+            results = (
+                f"PHANTOWD_RC0_{seed.replace('-', '_').upper()}_READY {ready}",
+                f"PHANTOWD_RC0_{pair['INTERRUPTIONS'][interrupted]}_INTERRUPTED "
+                "signal=SIGKILL guests=2 synced=true clean_shutdown=false",
+                f"PHANTOWD_RC0_{restored.replace('-', '_').upper()}_READY {ready}",
+            )
+            logs = {f"rc0-management.{phase}-{role}.log": b""
+                    for phase in phases for role in ("server", "client")}
+            for role in ("server", "client"):
+                name = verifier["guest_log_name"](interrupted, role)
+                logs[name] = ("\n".join(pair["PAIRS"][interrupted][role]) + "\n").encode()
+
+            def run(lines, strict=False, selected=boot, selected_mode=mode, guest_logs=logs):
+                evidence = {**guest_logs, "runner.log": ("\n".join(lines) + "\n").encode()}
+                check(selected_mode, evidence, selected, pair, require_service_boot_sets=strict)
+
+            stamps = [
+                f"PHANTOWD_RC0_SERVICE_ARCHIVE_BOOT phase={phase} role={role} "
+                f"boot_set_sha256={hashlib.sha256(checksums).hexdigest()}"
+                for phase, role, checksums in zip(
+                    phases, ("fallback", "candidate", "fallback"), (fallback, candidate, fallback), strict=True,
+                )
+            ]
+            ordered = [line for pair_lines in zip(stamps, results, strict=True) for line in pair_lines]
+            with self.subTest(mode=mode):
+                run(results)
+                run(ordered, strict=True)
+                for changed, strict, selected in (
+                    (results, True, boot),
+                    (ordered[:2] + ordered[3:], False, boot),
+                    ([ordered[1], ordered[0], *ordered[2:]], True, boot),
+                    (ordered, True, boot[::-1]),
+                ):
+                    with self.assertRaisesRegex(ValueError, "ordered service boot sets"):
+                        run(changed, strict=strict, selected=selected)
+
+            native_mode = f"native-xz-{mode}"
+            ext2_mount = (pair["EXT2_ROOT"] + "\n").encode()
+            xz_mount = (pair["SQUASHFS_ROOT"] + "\n").encode()
+            native_logs = {
+                verifier["guest_log_name"](phase, role):
+                    (xz_mount if phase == interrupted else ext2_mount)
+                    + logs[verifier["guest_log_name"](phase, role)]
+                for phase in phases for role in ("server", "client")
+            }
+            with self.subTest(mode=native_mode):
+                run(ordered, selected_mode=native_mode, guest_logs=native_logs)
+                with self.assertRaisesRegex(ValueError, "ordered service boot sets"):
+                    run(results, selected_mode=native_mode, guest_logs=native_logs)
+                name = verifier["guest_log_name"](interrupted, "client")
+                without_native_boot = {**native_logs, name: ext2_mount + logs[name]}
+                with self.assertRaisesRegex(ValueError, "interruption checkpoint"):
+                    run(ordered, selected_mode=native_mode, guest_logs=without_native_boot)
+                name = verifier["guest_log_name"](restored, "server")
+                without_ext2_boot = {**native_logs, name: xz_mount}
+                with self.assertRaisesRegex(ValueError, "read-only ext2 fallback mount"):
+                    run(ordered, selected_mode=native_mode, guest_logs=without_ext2_boot)
+
+    def test_native_trial_requires_the_deadline_between_reset_and_fallback(self):
+        verifier = runpy.run_path(str(ROOT / "support/verify-rc0-recovery-evidence.py"))
+        pair = runpy.run_path(str(ROOT / "support/qemu-rc0-pair.py"))
+        check = verifier["check_runner"]
+        boot = (b"candidate boot checksums\n", b"fallback boot checksums\n")
+        candidate, fallback = (hashlib.sha256(checksums).hexdigest() for checksums in boot)
+        ext4, seed, reset, reopen, audit, complete = verifier["TRIAL_MARKERS"]
+        prefix = "    journal_reboot_qemu_linux_test.go:225: Unobserved candidate: "
+        deadline = prefix + "the later kernel recorded deadline review without a candidate boot."
+        before = [f"RC0 trial boot sets candidate_sha256={candidate} fallback_sha256={fallback}",
+                  pair["SQUASHFS_ROOT"], ext4, pair["SQUASHFS_ROOT"],
+                  prefix + "fallback reader verified the preparation format before trial staging.",
+                  prefix + "review distinguished the running preparation boot from an unrecorded candidate.",
+                  seed, reset, pair["EXT2_ROOT"]]
+        after = [prefix + "fallback confirmed on a distinct boot after rejecting stale health.",
+                 reopen, pair["EXT2_ROOT"],
+                 prefix + "read-only reboot preserved the fallback confirmation and required review.", audit, complete]
+
+        def replay(lines, strict=False, approval=False):
+            content = {"runner.log": ("\r\n".join(lines) + "\r\n").encode()}
+            check(verifier["NATIVE_TRIAL_MODE"], content, boot, pair, require_first_boot_deadline=strict,
+                  require_fallback_approval=approval)
+
+        replay([*before, *after], False)
+        replay([*before, deadline, *after], True)
+        for rows in ([*before, *after], [*before, deadline, deadline, *after],
+                     [*before, after[0], deadline, *after[1:]],
+                     [*before[:-1], pair["SQUASHFS_ROOT"], deadline, *after]):
+            with self.assertRaisesRegex(ValueError, "ordered first-boot deadline proof"):
+                replay(rows, True)
+        test = "    journal_reboot_qemu_linux_test.go:250: "
+        interrupted = test + "Fallback publication interrupted after rename retained its intent and withheld confirmation."
+        recovered = test + "Fallback publication recovered from an independent receipt and fresh readiness on the same boot."
+        retained = test + "Read-only reboot retained the interrupted fallback publication and still refused confirmation."
+        refused = test + "A new boot could not reuse the previous fallback publication receipt."
+        complete_rows = [*before, interrupted, recovered, deadline, *after[:3], retained, refused, *after[3:]]
+        replay(complete_rows, approval=True)
+        for rows in ([*before, deadline, *after],
+                     [line for line in complete_rows if line != refused],
+                     [*before, recovered, interrupted, deadline, *after[:3], retained, refused, *after[3:]],
+                     [*before, interrupted, recovered, deadline, *after[:3], retained, refused, refused, *after[3:]]):
+            with self.assertRaisesRegex(ValueError, "ordered fallback approval recovery and reboot proof"):
+                replay(rows, approval=True)
+
+    def test_recovery_evidence_checks_the_independent_pin_before_logs(self):
+        script = ROOT / "support/verify-rc0-recovery-evidence.py"
+        mode = "trial-interruption"
+        names = runpy.run_path(str(script))["expected_files"](mode)
+        with tempfile.TemporaryDirectory() as temporary:
+            evidence = pathlib.Path(temporary)
+            for name in (names - {"runner.log"}) | {"rehearsal.txt"}:
+                (evidence / name).touch()
+            (evidence / "runner.log").mkdir()
+            replacement = b"replacement checksum inventory\n"
+            (evidence / "evidence.sha256").write_bytes(replacement)
+            args = [sys.executable, "-B", str(script), mode, evidence, evidence / "candidate",
+                    evidence / "fallback", "a" * 64, "--expected-evidence-sha256"]
+
+            rejected = subprocess.run([*args, "b" * 64], capture_output=True, text=True)
+            self.assertEqual(rejected.returncode, 1, rejected.stderr)
+            self.assertIn("differs from the independently pinned inventory", rejected.stderr)
+            matched = subprocess.run([*args, hashlib.sha256(replacement).hexdigest()], capture_output=True, text=True)
+            self.assertEqual(matched.returncode, 1, matched.stderr)
+            self.assertIn("a regular runner.log is required", matched.stderr)
+
+    def test_recovery_campaign_requires_an_exact_set_of_independent_pins(self):
+        script = ROOT / "support/verify-rc0-recovery-evidence.py"
+        modes = ("trial-interruption", "management-rollback", "management-interruption",
+                 "management-staged-interruption", "management-partial-interruption",
+                 "nfs-interruption", "smb-interruption", "iscsi-interruption")
+        rows = [f"{mode} {'a' * 64}\n" for mode in modes]
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            approvals = root / "approved.txt"
+            args = [sys.executable, "-B", str(script), "campaign", root / "absent",
+                    root / "candidate", root / "fallback", "b" * 64, "--approved-inventories", approvals]
+            cases = (
+                (rows[:-1], "campaign inventory approvals are incomplete"),
+                ([*rows, rows[0]], "unknown or duplicate campaign inventory approval"),
+                ([*rows, f"extra-mode {'a' * 64}\n"], "unknown or duplicate campaign inventory approval"),
+                ([*rows[:-1], rows[-1].removesuffix("\n")], "invalid campaign inventory approval row"),
+                (rows, "a recovery campaign evidence directory is required"),
+            )
+            for content, diagnostic in cases:
+                with self.subTest(diagnostic=diagnostic):
+                    approvals.write_text("".join(content))
+                    result = subprocess.run(args, capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertEqual(result.stdout, "")
+                    self.assertIn(diagnostic, result.stderr)
+
+    def test_native_recovery_campaign_requires_bound_inputs_and_exact_roster(self):
+        script = ROOT / "support/verify-rc0-recovery-evidence.py"
+        modes = ("native-xz-trial-interruption", "native-xz-rollback", "native-xz-interruption",
+                 "native-xz-nfs-interruption", "native-xz-smb-interruption", "native-xz-iscsi-interruption")
+        rows = [f"{mode} {'a' * 64}\n" for mode in modes]
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            approvals = root / "approved.txt"
+            evidence = root / "evidence"
+            evidence.mkdir()
+            approvals.write_text("".join(rows))
+            command = [sys.executable, "-B", str(script)]
+            inputs = [evidence, root / "candidate", root / "fallback", "b" * 64, "--approved-inventories", approvals]
+            args = [*command, "native-xz-campaign", *inputs]
+            xz = [*args, "--approved-xz-sha256", "d" * 64]
+            candidate_manifest, fallback_manifest = root / "candidate.json", root / "fallback.json"
+            candidate_manifest.write_text("{}\n")
+            fallback_manifest.write_text("{}\n")
+            complete = [*xz, "--approved-manifests", candidate_manifest, fallback_manifest]
+
+            def refuse(command, code, message):
+                result = subprocess.run(command, capture_output=True, text=True, check=False)
+                self.assertEqual(result.returncode, code, result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertIn(message, result.stderr)
+
+            refuse(args, 2, "--approved-xz-sha256 is required")
+            refuse(xz, 2, "--approved-manifests is required")
+            approvals.write_text("".join(rows[:-1]))
+            refuse(complete, 1, "campaign inventory approvals are incomplete")
+            approvals.write_text("".join([*rows[:-1], f"iscsi-interruption {'a' * 64}\n"]))
+            refuse(complete, 1, "unknown or duplicate campaign inventory approval")
+            approvals.write_text("".join(rows))
+            for mode in modes:
+                (evidence / mode).mkdir()
+            password_mode = "native-xz-password-interruption"
+            password_row = f"{password_mode} {'c' * 64}\n"
+            strict = [*complete, "--require-password-interruption"]
+            refuse(strict, 1, "campaign inventory approvals are incomplete")
+            approvals.write_text("".join([*rows, password_row]))
+            refuse(complete, 1, "unknown or duplicate campaign inventory approval")
+            refuse(strict, 1, "unexpected recovery campaign evidence roster")
+            (evidence / password_mode).mkdir()
+            refuse(strict, 1, "a regular candidate is required")
+            approvals.write_text("".join(rows))
+            refuse(complete, 1, "unexpected recovery campaign evidence roster")
+            refuse([*command, "campaign", *inputs, "--require-password-interruption"], 2,
+                   "--require-password-interruption applies only to the native XZ campaign")
+
+    def test_initial_recovery_console_evidence_requires_the_ordered_actions(self):
+        script = ROOT / "support/qemu-rc0-check-initial-recovery.sh"
+        console = "PHANTOWD_RC0_CONSOLE_ENROLLMENT action="
+        provision = f"{console}provision-rc0-state echo_restored=true"
+        resume = f"{console}resume-rc0-state echo_restored=true"
+        staged = "PHANTOWD_RC0_INITIAL_RECOVERY_STAGE roles=complete synced=true shutdown=awaited"
+        interrupted = "PHANTOWD_RC0_INITIAL_RECOVERY_INTERRUPTED guest=armv5 signal=SIGKILL synced=true"
+        replay = "EXT4-fs (sdb): recovery complete"
+        retained = ("PHANTOWD_RC0_INITIAL_RETENTION_READY original_inode=retained partial_bytes=unchanged "
+                    "no_replace=verified retry=verified renewed_provisioning=verified published_state=protected")
+        reviewed = ("PHANTOWD_RC0_INITIAL_REVIEW_READY busy=refused empty=verified incomplete=verified fifo=refused "
+                    "conflict=flagged unknown=flagged published=verified")
+        recovered = ("PHANTOWD_RC0_INITIAL_RECOVERY_READY mismatch=refused aliases=refused unknown=retained "
+                     "roles=unchanged retry=verified https_admin=verified unmounted=true")
+        reboot = "reboot: Restarting system"
+        stage_rows = (provision, staged, interrupted)
+        recovery_rows = (replay, resume, resume, retained, reviewed, recovered, reboot)
+        with tempfile.TemporaryDirectory() as temporary:
+            stage_log = pathlib.Path(temporary) / "stage.log"
+            recovery_log = pathlib.Path(temporary) / "recover.log"
+
+            def check(stage, recovery, expected, strict=True):
+                stage_log.write_text("\n".join(stage) + "\n")
+                recovery_log.write_text("\n".join(recovery) + "\n")
+                arguments = ["--require-console"] if strict else []
+                result = subprocess.run(["sh", script, *arguments, stage_log, recovery_log],
+                                        check=False, capture_output=True, text=True)
+                self.assertEqual(result.returncode, expected, result.stderr)
+
+            check(stage_rows, recovery_rows, 0)
+            check(stage_rows[1:], (replay, retained, reviewed, recovered, reboot), 0, strict=False)
+            check(stage_rows[1:], recovery_rows, 1)
+            check((staged, provision, interrupted), recovery_rows, 1)
+            check(stage_rows, (replay, resume, retained, reviewed, recovered, reboot), 1)
+            check(stage_rows, (resume, replay, resume, retained, reviewed, recovered, reboot), 1)
+            check(stage_rows, (replay, resume, resume, resume, retained, reviewed, recovered, reboot), 1)
+
+    def test_archive_rehearsal_checks_preview_before_opening_images(self):
+        script = ROOT / "support/qemu-rc0-archive-rollback.sh"
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            metadata = root / "metadata"
+            metadata.write_text("{}\n")
+            output = root / "uncreated-evidence"
+            for approval in ([], ["--approved-manifests", metadata, metadata]):
+                with self.subTest(approval=bool(approval)):
+                    result = subprocess.run(
+                        ["sh", script, "management-rollback", "/bin/true", output,
+                         root / "unopened-candidate-checkout", root / "unopened-candidate-image", metadata,
+                         root / "unopened-fallback-checkout", root / "unopened-fallback-image", metadata,
+                         "--release-preview", metadata, *approval],
+                        env=dict(os.environ, TMPDIR=temporary), capture_output=True, text=True, timeout=10,
+                    )
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn("The paired host release preview does not match", result.stderr)
+                    self.assertEqual(result.stdout, "")
+                    self.assertFalse(output.exists())
+
+    def test_archive_rehearsal_checks_the_boot_copies_and_records_evidence(self):
+        names = ("zImage", "versatile-pb.dtb", "rootfs.ext2", "buildroot.config", "linux.config",
+                 "buildroot-show-info.json", "sbom.cdx.json", "license-manifest.csv",
+                 "host-license-manifest.csv", "legal-files.sha256")
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            scripts = root / "scripts"
+            scripts.mkdir()
+            for name in ("qemu-rc0-archive-rollback.sh", "rc0-reproducibility-receipt.sh", "compare-build-artifacts.sh",
+                         "verify-rc0-release-preview.py"):
+                shutil.copyfile(ROOT / "support" / name, scripts / name)
+            (scripts / "qemu-rc0-management.sh").write_text(
+                'set -eu\n'
+                'test "$(cat "$1/rootfs.ext2")" = "candidate rootfs.ext2"\n'
+                'case "$4" in\n'
+                '    management-rollback|management-interruption|management-staged-interruption|management-partial-interruption) fallback=$PHANTOWD_RC0_MANAGEMENT_ROLLBACK_FROM ;;\n'
+                '    nfs-interruption) fallback=$PHANTOWD_RC0_NFS_ROLLBACK_FROM ;;\n'
+                '    smb-interruption) fallback=$PHANTOWD_RC0_SMB_UPGRADE_FROM; test "$PHANTOWD_RC0_SMB_ARCHIVE_ROLLBACK" = 1 ;;\n'
+                '    iscsi-interruption) fallback=$PHANTOWD_RC0_ISCSI_ROLLBACK_FROM; test "$(cat "$PHANTOWD_RC0_ISCSI_CLIENT")" = "test initiator" ;;\n'
+                '    *) exit 2 ;;\n'
+                'esac\n'
+                'test "$(cat "$fallback/rootfs.ext2")" = "fallback rootfs.ext2"\n'
+                'printf "fixture log\\n" > "$3.example.log"\n'
+                'if [ "$FIXTURE_TEST_CHANGE" = yes ]; then printf "changed\\n" > "$1/rootfs.ext2"; fi\n'
+            )
+            trial = scripts / "tests" / "test-revisionstore-media-qemu.sh"
+            trial.parent.mkdir()
+            checker = "verify-rc0-update-trial-log.awk"
+            shutil.copyfile(ROOT / "support/tests" / checker, trial.parent / checker)
+            trial.write_text(
+                'set -eu\n'
+                'test "$4" = trial\n'
+                'test "$(cat "$1/rootfs.ext2")" = "candidate rootfs.ext2"\n'
+                'test "$(cat "$5/rootfs.ext2")" = "fallback rootfs.ext2"\n'
+                'test "$(cat "$PHANTOWD_UPDATE_TRIAL_REVIEW_API")" = "packaged fallback API"\n'
+                '(cd "$1" && sha256sum --strict -c SHA256SUMS)\n'
+                '(cd "$5" && sha256sum --strict -c SHA256SUMS)\n'
+                'candidate=$(sha256sum < "$1/SHA256SUMS")\n'
+                'fallback=$(sha256sum < "$5/SHA256SUMS")\n'
+                'if [ "$FIXTURE_TEST_CHANGE" = swap-binding ]; then candidate=$fallback; fi\n'
+                'printf "RC0 trial boot sets candidate_sha256=%s fallback_sha256=%s\\n" "${candidate%% *}" "${fallback%% *}"\n'
+                'echo "PHANTOWD_UPDATE_TRIAL_EXT4 status=verified short_write=verified enospc=verified intent=verified diagnostic=verified normal_unmount=true"\n'
+                'if [ "$FIXTURE_TEST_CHANGE" != missing-preflight ]; then\n'
+                '    echo "    journal_reboot_qemu_linux_test.go:92: Unobserved candidate: fallback reader verified the preparation format before trial staging."\n'
+                'fi\n'
+                'cat <<\'LOG\'\n'
+                '    journal_reboot_qemu_linux_test.go:136: Unobserved candidate: review distinguished the running preparation boot from an unrecorded candidate.\n'
+                'PHANTOWD_UPDATE_TRIAL_BOOT_SEED persisted=boot-observed reset=awaited\n'
+                'PHANTOWD_UPDATE_TRIAL_GUEST_RESET kill=SIGKILL same_ext4=true\n'
+                'LOG\n'
+                '    echo "    journal_reboot_qemu_linux_test.go:208: Fallback publication interrupted after rename retained its intent and withheld confirmation."\n'
+                'if [ "$FIXTURE_TEST_CHANGE" != missing-approval ]; then\n'
+                '    echo "    journal_reboot_qemu_linux_test.go:209: Fallback publication recovered from an independent receipt and fresh readiness on the same boot."\n'
+                'fi\n'
+                'if [ "$FIXTURE_TEST_CHANGE" != missing-deadline ]; then\n'
+                '    echo "    journal_reboot_qemu_linux_test.go:225: Unobserved candidate: the later kernel recorded deadline review without a candidate boot."\n'
+                'fi\n'
+                'cat <<\'LOG\'\n'
+                '    journal_reboot_qemu_linux_test.go:217: Unobserved candidate: fallback confirmed on a distinct boot after rejecting stale health.\n'
+                'PHANTOWD_UPDATE_TRIAL_BOOT_REOPEN original_boot=retained replay=refused review=boot-mismatch fallback=confirmed normal_unmount=true\n'
+                '    journal_reboot_qemu_linux_test.go:263: Read-only reboot retained the interrupted fallback publication and still refused confirmation.\n'
+                '    journal_reboot_qemu_linux_test.go:281: A new boot could not reuse the previous fallback publication receipt.\n'
+                '    journal_reboot_qemu_linux_test.go:255: Unobserved candidate: read-only reboot preserved the fallback confirmation and required review.\n'
+                'PHANTOWD_UPDATE_TRIAL_BOOT_AUDIT fallback=retained current_boot=different review=required normal_unmount=true\n'
+                'PHANTOWD_REVISIONSTORE_MEDIA_COMPLETE base_unchanged=true authority=false scope=qemu-only\n'
+                'LOG\n'
+            )
+            host = root / "build-output" / "host"
+            host_go = host / "bin" / "go"
+            host_go.parent.mkdir(parents=True)
+            host_go.symlink_to("/bin/true")
+            standalone_go = root / "standalone-go"
+            standalone_go.write_text('#!/bin/sh\ntest "$*" = "env GOVERSION" && echo go1.26.11\n')
+            standalone_go.chmod(0o755)
+            sbin = host / "sbin"
+            sbin.mkdir()
+            for name in ("resize2fs", "mke2fs"):
+                tool = sbin / name
+                tool.write_text(f'#!/bin/sh\ntest "$1" = -V && echo "{name} 1.47.2"\n')
+                tool.chmod(0o755)
+            debugfs = sbin / "debugfs"
+            debugfs.write_text(
+                '#!/bin/sh\nset -eu\n'
+                'if [ "$1" = -V ]; then echo "debugfs 1.47.2"; exit 0; fi\n'
+                'test "$1" = -R\n'
+                'test "${2% *}" = "dump /usr/bin/phantowd-api"\n'
+                'test "$(cat "$3")" = "fallback rootfs.ext2"\n'
+                'printf "packaged fallback API\\n" > "${2##* }"\n'
+            )
+            debugfs.chmod(0o755)
+            inputs = []
+            for role, run in (("candidate", 10), ("fallback", 20)):
+                checkout = root / f"{role}-checkout"
+                subprocess.run(["git", "init", "-q", "--initial-branch=fixture", checkout], check=True)
+                (checkout / "versions.env").write_text("GO_VERSION=1.26.11\n")
+                subprocess.run(["git", "add", "versions.env"], cwd=checkout, check=True)
+                subprocess.run(
+                    ["git", "-c", "user.name=PhantoWD fixture", "-c", "user.email=fixture@example.invalid",
+                     "-c", "core.hooksPath=/dev/null", "commit", "-q", "--allow-empty", "--no-gpg-sign",
+                     "-m", f"RC0 {role} fixture"],
+                    cwd=checkout, check=True,
+                )
+                commit, tree = subprocess.check_output(
+                    ["git", "rev-parse", "HEAD", "HEAD^{tree}"], cwd=checkout, text=True,
+                ).splitlines()
+                archive = root / role
+                images = archive / "rc0-armv5"
+                images.mkdir(parents=True)
+                identity = f"commit={commit}\ntree={tree}\nrun_id={run}\nrun_attempt=1\n"
+                boundary = "flashable=no\ninstallable=no\n"
+                (archive / "source-commit.txt").write_text(commit + "\n")
+                (archive / "source.txt").write_text(
+                    "format=phantowd-rc0-research-source-v2\n" + identity + "lane=one\n" + boundary,
+                )
+                for name in names:
+                    (images / name).write_text(f"{role} {name}\n")
+                (images / "host-license-manifest.csv").write_text('"e2fsprogs","1.47.2"\n')
+                checksums = subprocess.check_output(["sha256sum", *names], cwd=images, text=True)
+                (images / "SHA256SUMS").write_text(checksums)
+                receipt = root / f"{role}-receipt"
+                receipt.write_text("format=phantowd-rc0-reproducibility-v2\n" + identity + "lanes=one,two\n" +
+                                   boundary + "comparison=byte-for-byte\nsha256sums=\n" + checksums)
+                inputs.extend([checkout, archive, receipt])
+
+            initiator = root / "fixture-client"
+            initiator.write_text("test initiator\n")
+
+            def rehearse(output, change="no", receipts=inputs, mode="nfs-interruption", go=host_go, e2fs=""):
+                return subprocess.run(
+                    ["sh", scripts / "qemu-rc0-archive-rollback.sh", mode, go, output, *receipts],
+                    env=dict(os.environ, TMPDIR=temporary, FIXTURE_TEST_CHANGE=change,
+                             PHANTOWD_RC0_ISCSI_CLIENT=str(initiator),
+                             PHANTOWD_RC0_TRIAL_E2FS_DIR=str(e2fs)), capture_output=True, text=True,
+                )
+
+            standalone_trial = root / "standalone-trial"
+            result = rehearse(standalone_trial, mode="trial-interruption", go=standalone_go, e2fs=sbin)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue((standalone_trial / "runner.log").read_text().startswith(
+                "trial_host_tools=standalone go=1.26.11 e2fsprogs=1.47.2\n",
+            ))
+            subprocess.run(["sha256sum", "--quiet", "-c", "evidence.sha256"], cwd=standalone_trial, check=True)
+            for go, e2fs, diagnostic in (
+                (host_go, sbin, "must match the candidate Go and e2fsprogs versions"),
+                (standalone_go, root / "missing-e2fs", "debugfs must match candidate e2fsprogs"),
+            ):
+                with self.subTest(diagnostic=diagnostic):
+                    refused_trial = root / "refused-trial"
+                    result = rehearse(refused_trial, mode="trial-interruption", go=go, e2fs=e2fs)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(diagnostic, result.stderr)
+                    self.assertFalse(refused_trial.exists())
+
+            refused = root / "refused"
+            result = rehearse(refused, receipts=[*inputs[:-1], inputs[2]])
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("does not match the full comparison receipt", result.stderr)
+            self.assertFalse(refused.exists())
+            altered = root / "altered"
+            result = rehearse(altered, "yes")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("rootfs.ext2: FAILED", result.stdout)
+            self.assertTrue((altered / "rc0-management.example.log").is_file())
+            self.assertFalse((altered / "rehearsal.txt").exists())
+            for change in ("swap-binding", "missing-preflight", "missing-deadline", "missing-approval"):
+                with self.subTest(change=change):
+                    changed_trial = root / change
+                    result = rehearse(changed_trial, change=change, mode="trial-interruption")
+                    self.assertNotEqual(result.returncode, 0, result.stderr)
+                    self.assertIn("lacks verified boot sets or ordered deadline and fallback approval evidence", result.stderr)
+                    self.assertFalse((changed_trial / "rehearsal.txt").exists())
+            for mode in ("management-rollback", "management-interruption", "management-staged-interruption",
+                         "management-partial-interruption", "nfs-interruption", "smb-interruption",
+                         "iscsi-interruption", "trial-interruption"):
+                with self.subTest(mode=mode):
+                    verified = root / mode
+                    result = rehearse(verified, mode=mode)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    manifest = verified / "evidence.sha256"
+                    subprocess.run(["sha256sum", "--quiet", "-c", manifest], cwd=verified, check=True)
+                    if mode == "trial-interruption":
+                        self.assertIn("fallback-review-api.sha256", manifest.read_text())
+                    self.assertIn("evidence_sha256=" + hashlib.sha256(manifest.read_bytes()).hexdigest(),
+                                  (verified / "rehearsal.txt").read_text())
+                    self.assertEqual((verified / "fallback-comparison.txt").read_bytes(), inputs[-1].read_bytes())
+                    if mode == "iscsi-interruption":
+                        self.assertEqual((verified / "initiator.sha256").read_text(),
+                                         f"{hashlib.sha256(initiator.read_bytes()).hexdigest()}  iscsi-initiator\n")
+
+    def test_interruption_requires_complete_live_session_evidence(self):
+        path = ROOT / "support/qemu-rc0-pair.py"
+        spec = importlib.util.spec_from_file_location("rc0_pair", path)
+        pair = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pair)
+        with tempfile.TemporaryDirectory() as temporary:
+            log = pathlib.Path(temporary) / "serial"
+            for protocol in pair.INTERRUPTIONS:
+                for role, markers in pair.PAIRS[protocol].items():
+                    with self.subTest(protocol=protocol, role=role):
+                        proof = "\r\n".join(markers)
+                        log.write_bytes(proof.encode())
+                        self.assertFalse(pair.interruption_ready(protocol, role, log))
+                        log.write_bytes((proof + "\r\n").encode())
+                        self.assertTrue(pair.interruption_ready(protocol, role, log))
+                        for after in (markers[-1], "reboot: Restarting system",
+                                      "PHANTOWD_RC0_NFS_CLIENT transport=nfs3-tcp",
+                                      "PHANTOWD_LIO_NETWORK_CLIENT unlisted=dropped",
+                                      "PHANTOWD_RC0_STATE_UNMOUNTED phase=unexpected"):
+                            log.write_bytes((proof + "\r\n" + after + "\r\n").encode())
+                            with self.assertRaises(RuntimeError):
+                                pair.interruption_ready(protocol, role, log)
+
+    def test_mixed_resource_receipt_requires_complete_guest_evidence(self):
+        path = ROOT / "support/qemu-rc0-pair.py"
+        spec = importlib.util.spec_from_file_location("rc0_pair", path)
+        pair = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pair)
+        observation = (
+            "PHANTOWD_RC0_MIXED_OBSERVATION scope=qemu-armv5 init_us=31903751 "
+            "transfer_window_us=1353447 system_request_us=42740 "
+            "memory_total_bytes=257101824 memory_before_bytes=206204928 "
+            "memory_round1_bytes=206233600 memory_round2_bytes=206258176 "
+            "cpu_active_ticks=104 cpu_total_ticks=136"
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            server, client, source, roster = (
+                root / name for name in ("server", "client", "source", "SHA256SUMS")
+            )
+            server_markers = pair.PAIRS["mixed"]["server"]
+            client_markers = pair.PAIRS["mixed"]["client"]
+            reboot = "reboot: Restarting system"
+            original_source = (
+                "format=phantowd-rc0-research-source-v2\ncommit=" + "a" * 40
+                + "\ntree=" + "b" * 40 + "\nrun_id=1234\nrun_attempt=2\nlane=one\n"
+                "flashable=no\ninstallable=no\n"
+            )
+            source.write_text(original_source)
+            manifest = ("c" * 64 + "  zImage\n").encode()
+            roster.write_bytes(manifest)
+            command = [sys.executable, "-B", str(path), "--mixed-evidence",
+                       server, client, source, roster]
+            for label, rows, client_rows in (
+                    ("valid", (observation,), (*client_markers, reboot)),
+                    ("duplicate", (observation, observation), (*client_markers, reboot)),
+                    ("CPU", (observation.replace("104 cpu", "400 cpu"),), (*client_markers, reboot)),
+                    ("memory", (observation.replace("206258176", "999999999"),), (*client_markers, reboot)),
+                    ("missing client", (observation,), (reboot,)),
+                    ("panic", (observation,), (*client_markers, reboot, "Kernel panic"))):
+                with self.subTest(label=label):
+                    server.write_bytes(
+                        ("\r\n".join((*server_markers, *rows, reboot)) + "\r\n").encode()
+                    )
+                    client.write_text("\n".join(client_rows) + "\n")
+                    result = subprocess.run(command, capture_output=True, timeout=5)
+                    if label != "valid":
+                        self.assertEqual(result.returncode, 1, result.stderr)
+                        self.assertEqual(result.stdout, b"")
+                        continue
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    report = json.loads(result.stdout)
+                    self.assertEqual(report["scope"], "qemu-armv5")
+                    self.assertEqual(report["observations"]["cpu_active_ticks"], 104)
+                    self.assertEqual(report["source"]["lane"], "one")
+                    self.assertEqual(report["source"]["run_attempt"], "2")
+                    self.assertEqual(report["image_checksums_sha256"],
+                                     hashlib.sha256(manifest).hexdigest())
+                    self.assertFalse(report["installable"])
+                    with self.assertRaisesRegex(RuntimeError, "lacks the guest memory pressure result"):
+                        pair.check_guest("mixed", "server", 0, server, require_memory_pressure=True)
+                    pressure = pair.MIXED_PRESSURE_PREFIX + (
+                        "allocated_bytes=134217728 before_bytes=205000000 released_bytes=204000000"
+                    )
+                    under_pressure = observation.replace("memory_round2_bytes=206258176",
+                                                         "memory_round2_bytes=71000000")
+                    pressure_rows = (*server_markers, under_pressure, pressure, reboot)
+                    server.write_text("\n".join(pressure_rows) + "\n")
+                    measured = pair.check_guest("mixed", "server", 0, server, require_memory_pressure=True)
+                    self.assertEqual(measured["memory_pressure"]["allocated_bytes"], 128 << 20)
+                    for bad in (
+                            (*pressure_rows, pressure),
+                            tuple(row.replace("204000000", "71000000") for row in pressure_rows),
+                            tuple(row.replace("71000000", "171000000") for row in pressure_rows)):
+                        self.assertIsNone(pair.mixed_observation(bad))
+                    with self.assertRaisesRegex(RuntimeError, "lacks the full data volume result"):
+                        pair.check_guest("mixed", "client", 0, client, require_full_volume=True)
+                    full_volume = pair.MIXED_FULL_VOLUME["client"]
+                    client.write_text("\n".join((*client_rows, full_volume)) + "\n")
+                    pair.check_guest("mixed", "client", 0, client, require_full_volume=True)
+                    with client.open("a") as log:
+                        log.write(full_volume + "\n")
+                    with self.assertRaisesRegex(RuntimeError, "lacks the full data volume result"):
+                        pair.check_guest("mixed", "client", 0, client, require_full_volume=True)
+                    with self.assertRaisesRegex(RuntimeError, "read-only SquashFS root"):
+                        pair.check_guest("mixed", "client", 0, client, squashfs=True)
+                    client.write_text("\n".join((pair.SQUASHFS_ROOT, *client_rows)) + "\n")
+                    pair.check_guest("mixed", "client", 0, client, squashfs=True)
+                    result = subprocess.run(command, capture_output=True, timeout=5)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn(b"ext2 mixed fixture", result.stderr)
+                    self.assertEqual(result.stdout, b"")
+            client.write_text("\n".join((*client_markers, reboot)) + "\n")
+            source.write_text(original_source.replace("lane=one", "lane=three"))
+            invalid = subprocess.run(command, capture_output=True, timeout=5)
+            self.assertEqual(invalid.returncode, 1, invalid.stderr)
+            self.assertEqual(invalid.stdout, b"")
+
+    def test_client_waits_for_one_complete_live_listener_marker(self):
+        path = ROOT / "support/qemu-rc0-pair.py"
+        spec = importlib.util.spec_from_file_location("rc0_pair", path)
+        pair = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pair)
+        for protocol, readiness in {"mixed": pair.MIXED_LISTENING, "mixed-cooling-loss": pair.MIXED_LISTENING,
+                                    "smb": pair.SMB_LISTENING}.items():
+            with self.subTest(protocol=protocol):
+                self.check_peer_listener(pair, protocol, readiness.encode())
+
+    def check_peer_listener(self, pair, protocol, marker):
+        cases = [
+            (marker + b"\n", True),
+            (marker + b"\r\n", True),
+            (marker, False),
+            (marker + b" extra\n", False),
+            (b"unrelated " + marker + b"\n", False),
+            (marker + b"\r\n" + marker + b"\n", False),
+        ]
+        with tempfile.TemporaryDirectory() as temporary:
+            log = pathlib.Path(temporary) / "server.log"
+            for contents, accepted in cases:
+                with self.subTest(contents=contents):
+                    log.write_bytes(contents)
+                    worker = mock.Mock()
+                    worker.poll.return_value = None
+                    with mock.patch.object(pair.time, "monotonic", side_effect=[0, 2]), \
+                            mock.patch.object(pair.time, "sleep"):
+                        if accepted:
+                            pair.wait_for_peer_listener(worker, log, 1, protocol)
+                        else:
+                            with self.assertRaisesRegex(RuntimeError, "listener deadline expired"):
+                                pair.wait_for_peer_listener(worker, log, 1, protocol)
+            log.write_bytes(marker + b"\n")
+            worker.poll.return_value = 1
+            with mock.patch.object(pair.time, "monotonic", return_value=0), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaisesRegex(RuntimeError, f"{protocol} server fixture failed"):
+                    pair.wait_for_peer_listener(worker, log, 1, protocol)
+
     def test_nfs_reboot_gate_accepts_crlf_and_requires_one_exact_row(self):
         script = (ROOT / "support/qemu-state-reboot.sh").read_text()
         gate = script[script.index("nfs_reboot="):]
@@ -893,6 +1709,24 @@ class BuildFeedbackTests(unittest.TestCase):
         self.assertLess(reset, full_build)
         self.assertLess(full_build, checkpoint)
         self.assertLess(checkpoint, smoke)
+
+    def test_sbom_tool_lint_and_unit_checks_precede_source_fetch(self):
+        script = (ROOT / "support/container/build-qemu.sh").read_text()
+        container = '"$external_dir/support/container/'
+        augment = container + 'augment-cyclonedx.py"'
+        lint = script.index(
+            "python3 -B -m flake8 \\\n    " + augment
+        )
+        unit = script.index(
+            "python3 -B " + container + 'test_augment_cyclonedx.py"'
+        )
+        fetch = script.index('sh "$source_fetch" "$buildroot_url.sign"')
+        generate = script.index("python3 " + augment)
+        self.assertLess(lint, unit)
+        self.assertLess(unit, fetch)
+        self.assertLess(fetch, generate)
+        command = script[generate:script.index('rm -f "$raw_sbom"', generate)]
+        self.assertIn('--expected-go-version "$GO_VERSION"', command)
 
     def test_source_only_preparation_preserves_compile_checkpoint(self):
         script = (ROOT / "support/container/build-qemu.sh").read_text()

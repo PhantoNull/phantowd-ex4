@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicyrpc"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/servicestatus"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/updatetrial"
+)
+
+type runtimeStatusTestAuthority struct {
+	nasStateAuthority
+	read func() (naspolicyrpc.RuntimeObservation, error)
+}
+
+func (s runtimeStatusTestAuthority) RuntimeStatus(context.Context) (naspolicyrpc.RuntimeObservation, error) {
+	return s.read()
+}
+
+func TestNASRuntimeStatusAuthAndRedaction(t *testing.T) {
+	auth, cookie := newTestAuth(t)
+	calls := 0
+	observation := servicestatus.Snapshot{SMB: servicestatus.ReviewRequired, NFS: servicestatus.Admitted, ISCSI: servicestatus.Inactive}
+	trial := updatetrial.StatusPublicationInterrupted
+	var media naspolicyrpc.StateMedia
+	var readErr error
+	state := runtimeStatusTestAuthority{read: func() (naspolicyrpc.RuntimeObservation, error) {
+		calls++
+		return naspolicyrpc.RuntimeObservation{Services: observation, UpdateTrial: trial, StateMedia: media}, readErr
+	}}
+	h := newHandlerWithNASPolicy(nil, nil, nil, nil, auth, nil, nil, nil, newNASStateHandler(auth, state))
+	for _, tc := range []struct {
+		change func(*http.Request)
+		want   int
+	}{
+		{func(r *http.Request) { r.Header.Del("Cookie") }, 401},
+		{func(r *http.Request) { r.Method = http.MethodPost }, 405},
+		{func(r *http.Request) { r.URL.RawQuery = "device=anything" }, 400},
+		{func(r *http.Request) { r.Header.Set("Origin", "https://other.invalid") }, 403},
+	} {
+		r := shareReadRequest(cookie)
+		r.URL.Path = nasRuntimeStatusPath
+		tc.change(r)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != tc.want || calls != 0 || strings.Contains(w.Body.String(), "review_required") {
+			t.Fatal(w.Code, w.Body.String(), calls)
+		}
+	}
+	read := func() *httptest.ResponseRecorder {
+		r := shareReadRequest(cookie)
+		r.URL.Path = nasRuntimeStatusPath
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	w := read()
+	var actual map[string]any
+	want := map[string]any{"schema_version": float64(1), "scope": "supervisor-lifecycle",
+		"services":     map[string]any{"smb": "review_required", "nfs": "admitted", "iscsi": "inactive"},
+		"update_trial": "publication_interrupted"}
+	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" ||
+		json.Unmarshal(w.Body.Bytes(), &actual) != nil || !reflect.DeepEqual(actual, want) {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	trial = updatetrial.StatusUnavailable
+	media = naspolicyrpc.StateMediaNoAvailableBlocks
+	observation.Reasons.SMB = servicestatus.StorageUnverified
+	w = read()
+	want["review_reasons"] = map[string]any{"smb": "storage_unverified"}
+	want["update_trial"] = "unavailable"
+	want["state_media"] = "no_available_blocks"
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &actual) != nil || !reflect.DeepEqual(actual, want) {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	observation = servicestatus.Snapshot{SMB: servicestatus.Inactive, NFS: servicestatus.Inactive,
+		ISCSI: servicestatus.Inactive, CoolingGate: servicestatus.CoolingVerificationRequired}
+	w = read()
+	var idle map[string]any
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &idle) != nil ||
+		idle["cooling_gate"] != "verification_required" ||
+		!reflect.DeepEqual(idle["services"], map[string]any{"smb": "inactive", "nfs": "inactive", "iscsi": "inactive"}) {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	observation.Reasons.NFS = servicestatus.StorageUnverified
+	w = read()
+	if w.Code != 503 || strings.TrimSpace(w.Body.String()) != `{"error":"service_status_unavailable"}` {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	observation.Reasons = servicestatus.ReviewReasons{}
+	readErr = errors.New("private mount path and credentials omitted")
+	w = read()
+	if w.Code != 503 || strings.TrimSpace(w.Body.String()) != `{"error":"service_status_unavailable"}` {
+		t.Fatal(w.Code, w.Body.String())
+	}
+}

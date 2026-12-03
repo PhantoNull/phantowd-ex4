@@ -1,0 +1,220 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
+
+package updatetrial
+
+import (
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/bootidentity"
+)
+
+func TestJournalRefusesReplayedHealthFromDifferentKernelBoot(t *testing.T) {
+	_, directory := testDirectory(t)
+	journal, err := OpenJournal(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	initial, boot, health := newFixture(t)
+	id, err := bootidentity.Read()
+	if err != nil || strings.ReplaceAll(id, "-", "") == boot.BootID {
+		t.Fatal("fixture must represent a separate boot", err)
+	}
+	observed, err := initial.ObserveBoot(boot)
+	if err != nil {
+		t.Fatal("could not seed prior observation", err)
+	}
+	if err := journal.Begin(initial); err != nil {
+		t.Fatal(err)
+	}
+	// Set up an on-disk observation from a prior boot. Only the fixture
+	// accesses the backing store directly.
+	if err := journal.store.Commit(initial.Revision(), observed); err != nil {
+		t.Fatal(err)
+	}
+	got, err := journal.ConfirmHealth(observed.Revision(), boot.TrialID, boot.ImageSHA256, health, time.Second)
+	want := observed.review(BootMismatch)
+	if err != nil || got != want {
+		t.Fatalf("journal failed to retain prior boot in review: %+v, %v", got, err)
+	}
+	stored, err := journal.Load()
+	if err != nil || stored != want {
+		t.Fatalf("prior-boot review was not preserved: %+v, %v", stored, err)
+	}
+}
+
+func TestJournalRequiresCurrentKernelEvidence(t *testing.T) {
+	for _, name := range []string{"current kernel", "clock unavailable"} {
+		t.Run(name, func(t *testing.T) {
+			_, directory := testDirectory(t)
+			journal, err := OpenJournal(directory)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer journal.Close()
+			initial, boot, _ := newFixture(t)
+			if err := journal.Begin(initial); err != nil {
+				t.Fatal(err)
+			}
+			observed, err := journal.ObserveBoot(initial.Revision(), boot.TrialID, boot.ImageSHA256)
+			if err != nil || observed.Phase() != BootObserved {
+				t.Fatalf("actual running kernel was not recorded: %+v, %v", observed, err)
+			}
+			id, elapsed, err := bootidentity.ReadWithElapsed()
+			if err != nil || strings.ReplaceAll(id, "-", "") != observed.data.BootID || elapsed < observed.data.ObservedAt {
+				t.Fatalf("journal did not record the current kernel clock: %v", err)
+			}
+			health := readyHealth(strings.ReplaceAll(id, "-", ""), elapsed)
+			if name == "clock unavailable" {
+				journal.readBoot = func() (string, time.Duration, error) {
+					return "", 0, errors.New("synthetic clock read failure")
+				}
+				_, err := journal.ConfirmHealth(observed.Revision(), boot.TrialID, boot.ImageSHA256, health, time.Minute)
+				if !errors.Is(err, ErrBootEvidenceUnavailable) {
+					t.Fatalf("health accepted without kernel clock: %v", err)
+				}
+				if got, err := journal.Load(); err != nil || got != observed {
+					t.Fatalf("missing clock changed the journal: %+v, %v", got, err)
+				}
+				if got, err := journal.MarkInterrupted(observed.Revision()); err != nil || got != observed.review(Interrupted) {
+					t.Fatalf("missing clock blocked interruption review: %+v, %v", got, err)
+				}
+				return
+			}
+			mixed := health
+			mixed.Storage.BootID = boot.BootID
+			if _, err := journal.ConfirmHealth(observed.Revision(), boot.TrialID, boot.ImageSHA256, mixed, time.Minute); !errors.Is(err, ErrHealthPending) {
+				t.Fatalf("storage evidence from a different boot was accepted: %v", err)
+			}
+			if got, err := journal.Load(); err != nil || got != observed {
+				t.Fatalf("mixed health changed the journal: %+v, %v", got, err)
+			}
+			confirmed, err := journal.ConfirmHealth(observed.Revision(), boot.TrialID, boot.ImageSHA256, health, time.Minute)
+			if err != nil || confirmed.Phase() != HealthConfirmed {
+				t.Fatalf("fresh health from the current kernel was refused: %+v, %v", confirmed, err)
+			}
+		})
+	}
+}
+
+func TestJournalRecoversWhenCandidateWasNeverObserved(t *testing.T) {
+	_, directory := testDirectory(t)
+	journal, err := OpenJournal(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+
+	legacy, _, _ := newFixture(t)
+	binding := legacy.data.Binding
+	initialID := strings.Repeat("a", 32)
+	fallbackID := strings.Repeat("b", 32)
+	liveID := initialID
+	journal.readBoot = func() (string, time.Duration, error) {
+		return liveID, 2 * time.Second, nil
+	}
+	prepared, err := newPending(binding, initialBootSchema, 10*time.Second, fallbackID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Begin(prepared); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("caller supplied the initial boot for a new journal: %v", err)
+	}
+	initial, err := journal.BeginFromRunningBoot(binding, 10*time.Second)
+	if err != nil || initial.Phase() != BootPending || initial.data.InitialBootID != initialID {
+		t.Fatalf("cannot retain the initial boot: %+v, %v", initial, err)
+	}
+	if _, err := journal.ObserveBoot(initial.Revision(), binding.TrialID, binding.CandidateSHA256); !errors.Is(err, ErrTransition) {
+		t.Fatalf("preparation boot counted as the candidate: %v", err)
+	}
+	review, err := journal.MarkInterrupted(initial.Revision())
+	if err != nil || review.Reason() != Interrupted || review.data.BootID != "" {
+		t.Fatalf("review fabricated a candidate boot: %+v, %v", review, err)
+	}
+	confirm := func(image string, health Health) (Record, error) {
+		return journal.ConfirmFallback(review.Revision(), binding.TrialID, image, health, time.Second)
+	}
+	originalHealth := readyHealth(initialID, 2*time.Second)
+	if _, err := confirm(binding.FallbackSHA256, originalHealth); !errors.Is(err, ErrTransition) {
+		t.Fatalf("preparation boot was accepted as the returned fallback: %v", err)
+	}
+	liveID = fallbackID
+	if _, err := confirm(binding.FallbackSHA256, originalHealth); !errors.Is(err, ErrHealthPending) {
+		t.Fatalf("original boot health was accepted on fallback: %v", err)
+	}
+	fallbackHealth := readyHealth(fallbackID, 2*time.Second)
+	if _, err := confirm(binding.CandidateSHA256, fallbackHealth); !errors.Is(err, ErrTransition) {
+		t.Fatalf("wrong image was accepted on fallback: %v", err)
+	}
+	failed := fallbackHealth
+	failed.Cooling.Status = Failed
+	if _, err := confirm(binding.FallbackSHA256, failed); !errors.Is(err, ErrFallbackUnhealthy) {
+		t.Fatalf("failed cooling was accepted on fallback: %v", err)
+	}
+	if retained, err := journal.Load(); err != nil || retained != review {
+		t.Fatalf("refused confirmation rewrote candidate review: %+v, %v", retained, err)
+	}
+	confirmed, err := confirm(binding.FallbackSHA256, fallbackHealth)
+	if err != nil || confirmed.Phase() != FallbackConfirmed || confirmed.reviewedCandidate() != review ||
+		confirmed.data.FallbackBootID != fallbackID || confirmed.data.InitialBootID != initialID {
+		t.Fatalf("fallback confirmation lost the original review: %+v, %v", confirmed, err)
+	}
+	if retained, err := journal.Load(); err != nil || retained != confirmed {
+		t.Fatalf("fallback was not persisted: %+v, %v", retained, err)
+	}
+}
+
+func TestJournalRecordsMissedFirstObservationAfterDeadline(t *testing.T) {
+	_, directory := testDirectory(t)
+	journal, err := OpenJournal(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	legacy, _, _ := newFixture(t)
+	initialID := strings.Repeat("a", 32)
+	laterID := strings.Repeat("b", 32)
+	deadline := 10 * time.Second
+	readID, elapsed := initialID, deadline+time.Second
+	journal.readBoot = func() (string, time.Duration, error) { return readID, elapsed, nil }
+	pending, err := journal.BeginFromRunningBoot(legacy.data.Binding, deadline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, check := range []struct {
+		name string
+		id   string
+		at   time.Duration
+		want error
+	}{
+		{"preparation still running", initialID, deadline + time.Second, ErrTransition},
+		{"later boot before deadline", laterID, deadline - time.Nanosecond, ErrHealthPending},
+		{"running boot missing", "", deadline, ErrBootEvidenceUnavailable},
+		{"elapsed clock missing", laterID, -1, ErrBootEvidenceUnavailable},
+	} {
+		t.Run(check.name, func(t *testing.T) {
+			readID, elapsed = check.id, check.at
+			if got, err := journal.MarkUnobservedAfterDeadline(pending.Revision()); !errors.Is(err, check.want) || got != (Record{}) {
+				t.Fatalf("missed-observation review got %+v, %v, want %v", got, err, check.want)
+			}
+			if got, err := journal.Load(); err != nil || got != pending {
+				t.Fatalf("deadline refusal changed the pending record: %+v, %v", got, err)
+			}
+		})
+	}
+	readID, elapsed = laterID, deadline
+	want := pending.review(Interrupted)
+	if got, err := journal.MarkUnobservedAfterDeadline(pending.Revision()); err != nil || got != want {
+		t.Fatalf("deadline did not retain the unobserved interruption: %+v, %v", got, err)
+	}
+	if got, err := journal.Load(); err != nil || got != want || got.data.BootID != "" {
+		t.Fatalf("deadline fabricated a boot observation: %+v, %v", got, err)
+	}
+	if _, err := journal.MarkUnobservedAfterDeadline(want.Revision()); !errors.Is(err, ErrTransition) {
+		t.Fatalf("terminal review advanced again: %v", err)
+	}
+}

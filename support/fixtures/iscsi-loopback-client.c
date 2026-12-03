@@ -1,10 +1,13 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors */
 /* Test-only glue around upstream libiscsi, never a product initiator. */
+#define _DEFAULT_SOURCE
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/random.h>
+#include <sys/socket.h>
 #include <unistd.h>
 #include <iscsi.h>
 #include <scsi-lowlevel.h>
@@ -45,6 +48,75 @@ static int read_exact(struct iscsi_context *ctx, unsigned long long lba,
     if (task != NULL)
         scsi_free_scsi_task(task);
     return valid;
+}
+
+struct pending_login {
+    int done;
+    int status;
+};
+
+static void pending_login_done(struct iscsi_context *ctx, int status,
+                               void *data, void *opaque)
+{
+    struct pending_login *login = opaque;
+    (void)ctx;
+    (void)data;
+    login->done = 1;
+    login->status = status;
+}
+
+static int socket_cookie(int fd, uint64_t *cookie)
+{
+    socklen_t size = sizeof(*cookie);
+    return getsockopt(fd, SOL_SOCKET, SO_COOKIE, cookie, &size) == 0 &&
+           size == sizeof(*cookie) && *cookie != 0;
+}
+
+static const char *login_across_idle_refusal(struct iscsi_context *ctx,
+                                             struct pending_login *login)
+{
+    unsigned char header[48];
+    int fd = iscsi_get_fd(ctx), attempt;
+    uint64_t original, resumed;
+    struct pollfd socket = {.fd = fd, .events = POLLOUT};
+    FILE *ready;
+
+    if (!socket_cookie(fd, &original) || iscsi_login_async(ctx, pending_login_done, login) != 0 ||
+        poll(&socket, 1, 1000) != 1 || socket.revents != POLLOUT || iscsi_service(ctx, POLLOUT) != 0)
+        return "pending-login-send";
+
+    /* Observe the target's security-stage reply without consuming it or
+       sending the next authentication message. The target has selected the
+       normal TPG and holds its negotiation semaphore at this point. */
+    for (attempt = 0; attempt < 30; attempt++) {
+        if (recv(fd, header, sizeof(header), MSG_PEEK | MSG_DONTWAIT) == sizeof(header))
+            break;
+        poll(NULL, 0, 100);
+    }
+    if (attempt == 30 || header[0] != 0x23 || (header[1] & 0x8c) != 0 || header[36] != 0 || header[37] != 0)
+        return "pending-login-response";
+    ready = fopen("/run/phantowd-lio/pending-login-ready", "wx");
+    if (ready == NULL || fclose(ready) != 0)
+        return "pending-login-ready";
+    for (attempt = 0; attempt < 50; attempt++) {
+        if (access("/run/phantowd-lio/pending-login-resume", F_OK) == 0)
+            break;
+        poll(NULL, 0, 100);
+    }
+    if (attempt == 50)
+        return "pending-login-resume";
+
+    for (attempt = 0; attempt < 50 && !login->done; attempt++) {
+        int events;
+        socket.events = iscsi_which_events(ctx);
+        events = poll(&socket, 1, 100);
+        if (events < 0 || iscsi_service(ctx, events ? socket.revents : 0) != 0)
+            return "pending-login-service";
+    }
+    if (!login->done || login->status != SCSI_STATUS_GOOD || !iscsi_is_logged_in(ctx) ||
+        !socket_cookie(iscsi_get_fd(ctx), &resumed) || resumed != original)
+        return "pending-original-login";
+    return NULL;
 }
 
 static int refused_status(const char *error, const char *mode)
@@ -193,14 +265,21 @@ static const char *multiple_luns(struct iscsi_context *ctx, const char *mode)
     return NULL;
 }
 
-static const char *owned_target(struct iscsi_context *ctx)
+static int flush_checkpoint(struct iscsi_context *ctx, int lun)
+{
+    struct scsi_task *task = iscsi_synchronizecache10_sync(ctx, lun, 1, 1, 0, 0);
+    int valid = task != NULL && task->status == SCSI_STATUS_GOOD;
+    if (task != NULL)
+        scsi_free_scsi_task(task);
+    return valid;
+}
+
+static const char *owned_target(struct iscsi_context *ctx, int restored, int archive_stage)
 {
     struct scsi_task *task;
     struct scsi_reportluns_list *list;
     unsigned char first[BLOCK], second[SECOND_BLOCK];
     int valid = 0;
-    memset(first, 'X', sizeof(first));
-    memset(second, 'Y', sizeof(second));
     if (!multiple_ready(ctx, 0) || !multiple_ready(ctx, 7))
         return "owned-ready";
     task = iscsi_reportluns_sync(ctx, 0, 256);
@@ -212,6 +291,16 @@ static const char *owned_target(struct iscsi_context *ctx)
         scsi_free_scsi_task(task);
     if (!valid || !multiple_capacity(ctx, 0, BLOCK, 7) || !multiple_capacity(ctx, 7, SECOND_BLOCK, 1))
         return "owned-roster-capacity";
+    if (restored) {
+        memset(first, 'R', sizeof(first));
+        memset(second, 'S', sizeof(second));
+        if (!multiple_read(ctx, 0, 0, first, BLOCK) || !multiple_read(ctx, 7, 0, second, SECOND_BLOCK))
+            return "restored-lun-checkpoint";
+    }
+    if (archive_stage)
+        return NULL;
+    memset(first, 'X', sizeof(first));
+    memset(second, 'Y', sizeof(second));
     if (!multiple_write(ctx, 0, first, BLOCK, 0) || !multiple_write(ctx, 7, second, SECOND_BLOCK, 0) ||
         !multiple_read(ctx, 0, 1, first, BLOCK) || !multiple_read(ctx, 7, 1, second, SECOND_BLOCK))
         return "owned-data";
@@ -250,25 +339,68 @@ static const char *owned_readonly_peer(struct iscsi_context *ctx)
     return valid ? NULL : "owned-peer-ungranted";
 }
 
-/* One live context, no reconnect. The parent controls only fixed test commands. */
-static const char *owned_session(struct iscsi_context *ctx)
+static const char *cooling_read(struct iscsi_context *ctx, uint64_t original_cookie)
 {
+    uint64_t cookie;
+    struct scsi_task *task;
+    int blocked;
+
+    if (!socket_cookie(iscsi_get_fd(ctx), &cookie) || cookie != original_cookie ||
+        iscsi_set_timeout(ctx, 2) != 0)
+        return "cooling-read-session";
+    task = iscsi_read16_sync(ctx, 0, 1, BLOCK, BLOCK, 0, 0, 0, 0, 0);
+    /* A waitqueue timeout covers a submitted PDU; an outqueue timeout does not. */
+    blocked = task != NULL && task->status == SCSI_STATUS_TIMEOUT &&
+              !strcmp(iscsi_get_error(ctx), "command timed out from waitqueue");
+    if (task != NULL)
+        scsi_free_scsi_task(task);
+    if (!blocked || !socket_cookie(iscsi_get_fd(ctx), &cookie) || cookie != original_cookie)
+        return "cooling-read-not-blocked";
+    if (puts("PHANTOWD_LIO_HELD_READ_BLOCKED") == EOF || fflush(stdout) != 0)
+        return "cooling-read-report";
+    return NULL;
+}
+
+/* One live context, no reconnect. The parent controls only fixed test commands. */
+static const char *owned_session(struct iscsi_context *ctx, int repeated, int archive_stage, int cooling)
+{
+    static const unsigned char written[][2] = {{'Z', 'W'}, {'Q', 'R'}};
+    static const unsigned char archive[][2] = {{0, 0}, {'Z', 'W'}, {'U', 'V'}, {'Q', 'R'}};
     char command[4];
     unsigned char first[BLOCK], second[SECOND_BLOCK];
-    memset(first, 'X', sizeof(first));
-    memset(second, 'Y', sizeof(second));
-    if (puts("PHANTOWD_LIO_HELD_READY") == EOF || fflush(stdout) != 0 ||
-        fgets(command, sizeof(command), stdin) == NULL || strcmp(command, "C\n"))
-        return "owned-session-command";
-    if (!multiple_read(ctx, 0, 1, first, BLOCK) || !multiple_read(ctx, 7, 1, second, SECOND_BLOCK))
-        return "owned-session-same-read";
-    memset(first, 'Z', sizeof(first));
-    memset(second, 'W', sizeof(second));
-    if (!multiple_write(ctx, 0, first, BLOCK, 0) || !multiple_write(ctx, 7, second, SECOND_BLOCK, 0) ||
-        !multiple_read(ctx, 0, 1, first, BLOCK) || !multiple_read(ctx, 7, 1, second, SECOND_BLOCK))
-        return "owned-session-same-write";
-    if (puts("PHANTOWD_LIO_HELD_IO_READY") == EOF || fflush(stdout) != 0 ||
-        fgets(command, sizeof(command), stdin) == NULL || strcmp(command, "L\n"))
+    int round, rounds = repeated && !cooling ? 2 : 1;
+    uint64_t original_cookie = 0;
+    if (cooling && !socket_cookie(iscsi_get_fd(ctx), &original_cookie))
+        return "cooling-read-original-session";
+    memset(first, archive_stage ? archive[archive_stage - 1][0] : 'X', sizeof(first));
+    memset(second, archive_stage ? archive[archive_stage - 1][1] : 'Y', sizeof(second));
+    if (puts("PHANTOWD_LIO_HELD_READY") == EOF || fflush(stdout) != 0)
+        return "owned-session-ready";
+    for (round = 0; round < rounds; ++round) {
+        if (fgets(command, sizeof(command), stdin) == NULL || strcmp(command, "C\n"))
+            return "owned-session-command";
+        if (!multiple_read(ctx, 0, 1, first, BLOCK) || !multiple_read(ctx, 7, 1, second, SECOND_BLOCK))
+            return "owned-session-same-read";
+        memset(first, archive_stage ? archive[archive_stage][0] : written[round][0], sizeof(first));
+        memset(second, archive_stage ? archive[archive_stage][1] : written[round][1], sizeof(second));
+        if (!multiple_write(ctx, 0, first, BLOCK, 0) || !multiple_write(ctx, 7, second, SECOND_BLOCK, 0))
+            return "owned-session-same-write";
+        if (archive_stage && (!flush_checkpoint(ctx, 0) || !flush_checkpoint(ctx, 7)))
+            return "archive-checkpoint-flush";
+        if (!multiple_read(ctx, 0, 1, first, BLOCK) || !multiple_read(ctx, 7, 1, second, SECOND_BLOCK))
+            return "owned-session-same-write";
+        if (puts("PHANTOWD_LIO_HELD_IO_READY") == EOF || fflush(stdout) != 0)
+            return "owned-session-report";
+    }
+    if (cooling) {
+        const char *stage;
+        if (fgets(command, sizeof(command), stdin) == NULL || strcmp(command, "B\n"))
+            return "cooling-read-command";
+        stage = cooling_read(ctx, original_cookie);
+        if (stage != NULL)
+            return stage;
+    }
+    if (fgets(command, sizeof(command), stdin) == NULL || strcmp(command, "L\n"))
         return "owned-session-logout-command";
     return NULL;
 }
@@ -281,15 +413,28 @@ int main(int argc, char **argv)
     struct scsi_readcapacity16 *capacity;
     unsigned char seed[BLOCK] = {0}, written[BLOCK], denied[BLOCK];
     int refusal, login, write_ok;
-    int peer, mutual, rotated, held;
+    int peer, mutual, rotated, held, restored, network, network_rotated, archive_stage = 0;
+    int cooling;
+    struct pending_login pending = {0};
     unsigned char entropy[32];
     if (argc != 2)
         return failed(NULL, "arguments");
     mode = argv[1];
+    if (!strcmp(mode, "network-archive-seed"))
+        archive_stage = 1;
+    else if (!strcmp(mode, "network-archive-candidate"))
+        archive_stage = 2;
+    else if (!strcmp(mode, "network-archive-fallback"))
+        archive_stage = 3;
+    restored = archive_stage || !strcmp(mode, "network-restored-owned-hold");
+    network_rotated = !strcmp(mode, "network-rotation-new");
+    cooling = !strcmp(mode, "network-owned-cooling-hold");
+    network = restored || cooling || !strcmp(mode, "network-owned-hold") ||
+              network_rotated || !strcmp(mode, "network-rotation-old");
     if (strcmp(mode, "rw") && strcmp(mode, "ro") && strcmp(mode, "check") &&
         strcmp(mode, "wrong") && strcmp(mode, "none") && strcmp(mode, "foreign") &&
         strcmp(mode, "hold") && strcmp(mode, "disabled") && strcmp(mode, "reenabled") &&
-        strcmp(mode, "idle-disabled") && strcmp(mode, "idle-reenabled") &&
+        strcmp(mode, "idle-disabled") && strcmp(mode, "idle-reenabled") && strcmp(mode, "idle-pending") &&
         strcmp(mode, "mutual") && strcmp(mode, "mutual-target-wrong") &&
         strcmp(mode, "mutual-user-wrong") && strcmp(mode, "mutual-inbound-wrong") &&
         strcmp(mode, "mutual-oneway") && strcmp(mode, "mutual-oneway-refused") && strcmp(mode, "rotated") &&
@@ -298,7 +443,8 @@ int main(int argc, char **argv)
         strcmp(mode, "multi-primary") && strcmp(mode, "multi-peer") &&
         strcmp(mode, "multi-primary-check") && strcmp(mode, "credential-chap") &&
         strcmp(mode, "credential-mutual") && strcmp(mode, "owned-target") &&
-        strcmp(mode, "owned-peer-ro") && strcmp(mode, "owned-peer-cross") && strcmp(mode, "owned-hold"))
+        strcmp(mode, "owned-peer-ro") && strcmp(mode, "owned-peer-cross") && strcmp(mode, "owned-hold") &&
+        !network)
         return failed(NULL, "mode");
     /* No fixed seed or pre-initialization urandom use in authentication tests. */
     if (getrandom(entropy, sizeof(entropy), GRND_NONBLOCK) != sizeof(entropy))
@@ -307,7 +453,8 @@ int main(int argc, char **argv)
               !strcmp(mode, "foreign") || !strcmp(mode, "disabled") || !strcmp(mode, "idle-disabled") ||
               !strcmp(mode, "mutual-target-wrong") || !strcmp(mode, "mutual-user-wrong") ||
               !strcmp(mode, "mutual-inbound-wrong") || !strcmp(mode, "rotated-old") ||
-              !strcmp(mode, "peer-cross") || !strcmp(mode, "owned-peer-cross") || !strcmp(mode, "mutual-oneway-refused");
+              !strcmp(mode, "peer-cross") || !strcmp(mode, "owned-peer-cross") ||
+              !strcmp(mode, "mutual-oneway-refused") || !strcmp(mode, "network-rotation-old");
     peer = !strcmp(mode, "peer-ro-hold") || !strcmp(mode, "peer-cross") || !strcmp(mode, "multi-peer") ||
            !strcmp(mode, "owned-peer-ro") || !strcmp(mode, "owned-peer-cross");
     rotated = !strcmp(mode, "rotated") || !strcmp(mode, "primary-hold") ||
@@ -322,23 +469,30 @@ int main(int argc, char **argv)
     iscsi_set_noautoreconnect(ctx, 1);
     iscsi_set_reconnect_max_retries(ctx, 0);
     iscsi_set_tcp_user_timeout(ctx, 5000);
-    if (iscsi_set_timeout(ctx, 5) != 0 ||
+    if (iscsi_set_timeout(ctx, !strcmp(mode, "idle-pending") ? 15 : 5) != 0 ||
         iscsi_set_targetname(ctx, TARGET) != 0 ||
         iscsi_set_session_type(ctx, ISCSI_SESSION_NORMAL) != 0)
         return failed(ctx, "setup");
     if (strcmp(mode, "none") &&
         iscsi_set_initiator_username_pwd(ctx, peer && strcmp(mode, "peer-cross") && strcmp(mode, "owned-peer-cross") ? PEER_USER : USER,
             (!strcmp(mode, "wrong") || !strcmp(mode, "mutual-inbound-wrong")) ? "deliberately-wrong" :
-            (rotated || !strcmp(mode, "peer-cross")) ? ROTATED : !strcmp(mode, "owned-peer-cross") ? SECRET : peer ? PEER_SECRET : SECRET) != 0)
+            (rotated || network_rotated || !strcmp(mode, "peer-cross")) ? ROTATED : !strcmp(mode, "owned-peer-cross") ? SECRET : peer ? PEER_SECRET : SECRET) != 0)
         return failed(ctx, "auth-setup");
     if (mutual && iscsi_set_target_username_pwd(ctx,
             !strcmp(mode, "mutual-user-wrong") ? "wrong-target-user" : TARGET_USER,
             !strcmp(mode, "mutual-target-wrong") ? "deliberately-wrong" : TARGET_SECRET) != 0)
         return failed(ctx, "target-auth-setup");
     /* A network failure must not be accepted as authentication refusal. */
-    if (iscsi_connect_sync(ctx, PORTAL) != 0)
+    if (iscsi_connect_sync(ctx, network ? "192.0.2.1:3260" : PORTAL) != 0)
         return failed(ctx, "tcp-connect");
-    login = iscsi_login_sync(ctx);
+    if (!strcmp(mode, "idle-pending")) {
+        const char *stage = login_across_idle_refusal(ctx, &pending);
+        if (stage != NULL)
+            return failed(ctx, stage);
+        login = 0;
+    } else {
+        login = iscsi_login_sync(ctx);
+    }
     if (refusal) {
         const char *error = iscsi_get_error(ctx);
         if (login == 0 || iscsi_is_logged_in(ctx) || !refused_status(error, mode))
@@ -351,11 +505,22 @@ int main(int argc, char **argv)
     if (login != 0 || !iscsi_is_logged_in(ctx)) {
         return failed(ctx, "login");
     }
-    if (!strcmp(mode, "owned-target") || !strcmp(mode, "owned-hold")) {
-        const char *stage = owned_target(ctx);
+    if (network_rotated) {
+        unsigned char first[BLOCK], second[SECOND_BLOCK];
+        const char *stage = owned_target(ctx, 1, 1);
         if (stage != NULL)
             return failed(ctx, stage);
-        if (!strcmp(mode, "owned-hold") && (stage = owned_session(ctx)) != NULL)
+        memset(first, 'Z', sizeof(first));
+        memset(second, 'W', sizeof(second));
+        if (!multiple_read(ctx, 0, 1, first, BLOCK) || !multiple_read(ctx, 7, 1, second, SECOND_BLOCK))
+            return failed(ctx, "rotated-lun-checkpoint");
+        goto logout;
+    }
+    if (!strcmp(mode, "owned-target") || !strcmp(mode, "owned-hold") || network) {
+        const char *stage = owned_target(ctx, restored, archive_stage);
+        if (stage != NULL)
+            return failed(ctx, stage);
+        if (strcmp(mode, "owned-target") && (stage = owned_session(ctx, network && !restored, archive_stage, cooling)) != NULL)
             return failed(ctx, stage);
         goto logout;
     }

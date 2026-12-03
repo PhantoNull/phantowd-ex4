@@ -11,10 +11,14 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"net"
+	"net/netip"
 	"sync"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicy"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicystore"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/networkpolicy"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/servicestatus"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/updatetrial"
 )
 
 // Client owns one connection. It never dials/reconnects or changes authority.
@@ -43,12 +47,146 @@ func newClient(conn net.Conn) *Client {
 }
 
 func (c *Client) Snapshot(ctx context.Context) (naspolicy.Config, error) {
-	return c.call(ctx, 1, 0, naspolicy.Config{})
+	var result naspolicy.Config
+	err := c.call(ctx, policySnapshot, 0, nil, func(revision uint64, payload []byte) bool {
+		got, err := naspolicy.Decode(bytes.NewReader(payload))
+		if err != nil || got.Revision != revision {
+			return false
+		}
+		result = got
+		return true
+	})
+	return result, err
 }
 
 func (c *Client) Commit(ctx context.Context, expected uint64, next naspolicy.Config) error {
-	_, err := c.call(ctx, 2, expected, next)
-	return err
+	if expected == 0 || expected == ^uint64(0) || next.Revision != expected+1 || next.Validate() != nil {
+		return naspolicystore.ErrInvalid
+	}
+	payload, err := json.Marshal(next)
+	if err != nil || len(payload) > naspolicy.MaxInputBytes {
+		return naspolicystore.ErrInvalid
+	}
+	return c.call(ctx, policyCommit, expected, payload, func(revision uint64, payload []byte) bool {
+		return revision == next.Revision && len(payload) == 0
+	})
+}
+
+func (c *Client) RuntimeStatus(ctx context.Context) (RuntimeObservation, error) {
+	var result RuntimeObservation
+	err := c.call(ctx, runtimeStatus, 0, nil, func(revision uint64, payload []byte) bool {
+		if revision != 0 || len(payload) < 6 || len(payload) > 9 {
+			return false
+		}
+		got := servicestatus.Snapshot{
+			SMB: servicestatus.State(payload[0]), NFS: servicestatus.State(payload[1]), ISCSI: servicestatus.State(payload[2]),
+			Reasons: servicestatus.ReviewReasons{SMB: servicestatus.Reason(payload[3]),
+				NFS: servicestatus.Reason(payload[4]), ISCSI: servicestatus.Reason(payload[5])},
+		}
+		if !got.Valid() {
+			return false
+		}
+		observed := RuntimeObservation{Services: got}
+		if len(payload) >= 7 {
+			observed.UpdateTrial = updatetrial.RuntimeStatus(payload[6])
+			// A zero slot is reserved when a later observation is present.
+			if observed.UpdateTrial.Label() == "" && (len(payload) == 7 || observed.UpdateTrial != 0) {
+				return false
+			}
+		}
+		if len(payload) >= 8 {
+			observed.StateMedia = StateMedia(payload[7])
+			if observed.StateMedia.Label() == "" && (len(payload) == 8 || observed.StateMedia != 0) {
+				return false
+			}
+		}
+		if len(payload) == 9 {
+			observed.Services.CoolingGate = servicestatus.CoolingGate(payload[8])
+			if observed.Services.CoolingGate.Label() == "" {
+				return false
+			}
+		}
+		result = observed
+		return true
+	})
+	return result, err
+}
+
+func (c *Client) ConfirmIPv4Trial(ctx context.Context, local netip.Addr, digest [32]byte) (bool, error) {
+	if !local.Is4() || !local.IsGlobalUnicast() {
+		return false, networkpolicy.ErrTrial
+	}
+	var outcome byte
+	err := c.call(ctx, networkConfirm, 0, networkTrialEvidence(local, digest), func(revision uint64, result []byte) bool {
+		if revision != 0 || len(result) != 1 || result[0] < networkApplied || result[0] > networkUnavailable {
+			return false
+		}
+		outcome = result[0]
+		return true
+	})
+	if err != nil {
+		return false, err
+	}
+	switch outcome {
+	case networkApplied:
+		return true, nil
+	case networkReconcile:
+		return true, naspolicystore.ErrReview
+	case networkRefused:
+		return false, networkpolicy.ErrTrial
+	default:
+		return false, naspolicystore.ErrBusy
+	}
+}
+
+func (c *Client) IPv4TrialOffer(ctx context.Context) (networkpolicy.IPv4TrialOffer, error) {
+	return c.networkTrialOffer(ctx, networkOffer, nil)
+}
+
+func (c *Client) StartIPv4Trial(ctx context.Context, local netip.Addr, digest [32]byte) (networkpolicy.IPv4TrialOffer, error) {
+	if !local.Is4() || !local.IsGlobalUnicast() {
+		return networkpolicy.IPv4TrialOffer{}, networkpolicy.ErrTrial
+	}
+	return c.networkTrialOffer(ctx, networkStart, networkTrialEvidence(local, digest))
+}
+
+func networkTrialEvidence(local netip.Addr, digest [32]byte) []byte {
+	address := local.As4()
+	return append(address[:], digest[:]...)
+}
+
+func (c *Client) networkTrialOffer(ctx context.Context, action byte, evidence []byte) (networkpolicy.IPv4TrialOffer, error) {
+	var offer networkpolicy.IPv4TrialOffer
+	var outcome byte
+	err := c.call(ctx, action, 0, evidence, func(revision uint64, reply []byte) bool {
+		if revision != 0 || len(reply) == 0 {
+			return false
+		}
+		outcome = reply[0]
+		switch outcome {
+		case networkApplied:
+			return json.Unmarshal(reply[1:], &offer) == nil && offer.Valid()
+		case networkRefused, networkUnavailable, networkAddressConflict, networkReconcile:
+			return len(reply) == 1
+		default:
+			return false
+		}
+	})
+	if err != nil {
+		return networkpolicy.IPv4TrialOffer{}, err
+	}
+	switch outcome {
+	case networkApplied:
+		return offer, nil
+	case networkRefused:
+		return networkpolicy.IPv4TrialOffer{}, networkpolicy.ErrTrial
+	case networkAddressConflict:
+		return networkpolicy.IPv4TrialOffer{}, networkpolicy.ErrIPv4AddressConflict
+	case networkReconcile:
+		return networkpolicy.IPv4TrialOffer{}, networkpolicy.ErrIPv4TrialReconciliation
+	default:
+		return networkpolicy.IPv4TrialOffer{}, naspolicystore.ErrBusy
+	}
 }
 
 func (c *Client) Close() error {
@@ -64,45 +202,38 @@ func (c *Client) Close() error {
 	return c.conn.Close()
 }
 
-func (c *Client) call(ctx context.Context, action byte, expected uint64, next naspolicy.Config) (naspolicy.Config, error) {
-	var zero naspolicy.Config
+func (c *Client) call(ctx context.Context, action byte, expected uint64, payload []byte,
+	decode func(uint64, []byte) bool) error {
 	if c == nil || c.self != c || ctx == nil {
-		return zero, naspolicystore.ErrInvalid
+		return naspolicystore.ErrInvalid
 	}
 	if !c.mu.TryLock() {
-		return zero, naspolicystore.ErrBusy
+		return naspolicystore.ErrBusy
 	}
 	defer c.mu.Unlock()
 	if c.closed {
-		return zero, naspolicystore.ErrClosed
+		return naspolicystore.ErrClosed
 	}
 	if c.review {
-		return zero, naspolicystore.ErrReview
+		return naspolicystore.ErrReview
 	}
 	if err := ctx.Err(); err != nil {
-		return zero, err
+		return err
 	}
-	var payload []byte
-	if action == 2 {
-		if expected == 0 || expected == ^uint64(0) || next.Revision != expected+1 || next.Validate() != nil {
-			return zero, naspolicystore.ErrInvalid
-		}
-		var err error
-		payload, err = json.Marshal(next)
-		if err != nil || len(payload) > naspolicy.MaxInputBytes {
-			return zero, naspolicystore.ErrInvalid
-		}
+	callBudget := budget
+	if action == networkStart {
+		callBudget = networkStartBudget
 	}
-	op, cancel := context.WithTimeout(ctx, budget)
+	op, cancel := context.WithTimeout(ctx, callBudget)
 	defer cancel()
 	deadline, _ := op.Deadline()
 	if c.conn.SetDeadline(deadline) != nil {
 		c.review = true
-		return zero, naspolicystore.ErrReview
+		return naspolicystore.ErrReview
 	}
 	joined := interrupt(op, c.conn)
 	defer joined()
-	fail := func() (naspolicy.Config, error) { c.review = true; return zero, naspolicystore.ErrReview }
+	fail := func() error { c.review = true; return naspolicystore.ErrReview }
 	if writeFrame(c.conn, message(action, expected, payload)) != nil {
 		return fail()
 	}
@@ -118,17 +249,10 @@ func (c *Client) call(ctx context.Context, action byte, expected uint64, next na
 		if reply[1] >= 4 {
 			c.review = true
 		}
-		return zero, statuses[reply[1]]
+		return statuses[reply[1]]
 	}
-	if action == 2 {
-		if r != next.Revision || len(reply) != 10 {
-			return fail()
-		}
-		return zero, nil
-	}
-	got, err := naspolicy.Decode(bytes.NewReader(reply[10:]))
-	if err != nil || got.Revision != r {
+	if !decode(r, reply[10:]) {
 		return fail()
 	}
-	return got, nil
+	return nil
 }

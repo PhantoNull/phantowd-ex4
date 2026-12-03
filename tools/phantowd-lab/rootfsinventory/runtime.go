@@ -41,6 +41,13 @@ type RuntimeClosure struct {
 	TotalBytes                 int64           `json:"total_bytes"`
 	Objects                    []RuntimeObject `json:"objects,omitempty"`
 	Limitations                []string        `json:"limitations"`
+	missing                    *runtimeDependencyFailure
+}
+
+type runtimeDependencyFailure struct {
+	object, needed string
+	searched       []string
+	installed      []string
 }
 
 // RuntimeClosure resolves only inventoried text, never host symlink targets or
@@ -243,6 +250,19 @@ func (r Report) RuntimeClosure(entry string) (RuntimeClosure, error) {
 				}
 			}
 			if selected == "" {
+				missing := &runtimeDependencyFailure{object: queue[position], needed: name, searched: dirs}
+				for installed := range files {
+					if path.Base(installed) == name {
+						missing.installed = append(missing.installed, installed)
+					}
+				}
+				for installed := range links {
+					if path.Base(installed) == name {
+						missing.installed = append(missing.installed, installed)
+					}
+				}
+				slices.Sort(missing.installed)
+				out.missing = missing
 				return fail("unresolved-dependency")
 			}
 			if previous, exists := globalNames[name]; exists && previous != selectedCanonical {

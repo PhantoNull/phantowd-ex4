@@ -128,6 +128,11 @@ refuse busy. One complete scan runs immediately; subsequent scans start after
 a fixed one-second idle interval, not a ticker/catch-up queue. No scan overlaps,
 and supervision never starts or restarts a consumer.
 
+The RC0 network target waits one second before its first periodic check and
+one second after each completed check. A slow check still leaves time for
+stop requests and runtime observations before the next scan. The runtime
+view shows `transitioning` while the check holds the target lock.
+
 Accepted cancellation requests stop using a fresh five-second operation context;
 confirmed stop/reap and successful reference closure precede policy release.
 Drift, exit, timeout or stop/close uncertainty retains terminal review without

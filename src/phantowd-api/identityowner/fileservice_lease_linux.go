@@ -21,11 +21,12 @@ type FileServiceLease struct {
 }
 
 type fileServiceLeaseState struct {
-	owner       *Owner
-	fingerprint [32]byte
-	smbBackend  smbprovision.Backend
-	released    bool
-	review      bool
+	owner             *Owner
+	fingerprint       [32]byte
+	nativeFingerprint [32]byte
+	smbBackend        smbprovision.Backend
+	released          bool
+	review            bool
 }
 
 // RetainFileServiceSnapshot re-observes complete evidence under the Owner lock
@@ -79,7 +80,7 @@ func (o *Owner) retainFileServiceSnapshot(ctx context.Context, expected [32]byte
 	if ctx.Err() != nil {
 		return nil, ErrUnavailable
 	}
-	state := &fileServiceLeaseState{owner: o, fingerprint: expected, smbBackend: backend}
+	state := &fileServiceLeaseState{owner: o, fingerprint: expected, nativeFingerprint: evidence.nativeFingerprint, smbBackend: backend}
 	if o.fileServiceLeases == nil {
 		o.fileServiceLeases = make(map[*fileServiceLeaseState]struct{})
 	}
@@ -89,6 +90,32 @@ func (o *Owner) retainFileServiceSnapshot(ctx context.Context, expected [32]byte
 
 func (l *FileServiceLease) Verify(ctx context.Context) error {
 	return l.WithFileServiceSnapshot(ctx, func(FileServiceSnapshot) error { return nil })
+}
+
+// VerifyNativeForNFS rechecks the Unix census and durable identity journals
+// bound during complete admission. Only the NFS runtime uses this observation.
+// SMB leases require their full backend observation for every verification.
+func (l *FileServiceLease) VerifyNativeForNFS(ctx context.Context) error {
+	if l == nil || l.state == nil || l.state.owner == nil {
+		return ErrUnavailable
+	}
+	o := l.state.owner
+	if err := o.enter(ctx); err != nil {
+		return err
+	}
+	defer o.mu.Unlock()
+	if l.state.smbBackend != nil || l.state.nativeFingerprint == ([32]byte{}) {
+		return ErrConflict
+	}
+	if err := l.state.verifyRetainedLocked(); err != nil {
+		return err
+	}
+	evidence, err := o.nativeLookupSnapshotLocked(ctx)
+	if err != nil || ctx.Err() != nil || evidence.Fingerprint != l.state.nativeFingerprint {
+		l.state.review = true
+		return ErrReview
+	}
+	return nil
 }
 
 // WithFileServiceSnapshot derives bounded in-memory data from ONE freshly
@@ -106,15 +133,8 @@ func (l *FileServiceLease) WithFileServiceSnapshot(ctx context.Context, inspect 
 		return err
 	}
 	defer o.mu.Unlock()
-	if l.state.released {
-		return ErrUnavailable
-	}
-	if l.state.review {
-		return ErrReview
-	}
-	if _, retained := o.fileServiceLeases[l.state]; !retained {
-		l.state.review = true
-		return ErrReview
+	if err := l.state.verifyRetainedLocked(); err != nil {
+		return err
 	}
 	if l.state.smbBackend != nil && !sameSMBBackend(o.smbBackend, l.state.smbBackend) {
 		l.state.review = true
@@ -131,6 +151,20 @@ func (l *FileServiceLease) WithFileServiceSnapshot(ctx context.Context, inspect 
 		return ErrReview
 	}
 	return err
+}
+
+func (s *fileServiceLeaseState) verifyRetainedLocked() error {
+	if s.released {
+		return ErrUnavailable
+	}
+	if s.review {
+		return ErrReview
+	}
+	if _, retained := s.owner.fileServiceLeases[s]; !retained {
+		s.review = true
+		return ErrReview
+	}
+	return nil
 }
 
 // Release only drops the cooperative consumer reference. It closes no input

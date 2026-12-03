@@ -18,7 +18,8 @@ import (
 
 const (
 	initialPolicyName = "nas-policy"
-	initialStageName  = ".nas-policy.provisioning"
+	// InitialStageName is the private directory of an interrupted first policy publication.
+	InitialStageName = ".nas-policy.provisioning"
 )
 
 // ValidateInitial checks exactly the policy bytes and installation identity
@@ -65,16 +66,16 @@ func ProvisionInitial(parent *os.File, installation string, confirmed []byte) (r
 		}
 		return ErrUnsafe
 	}
-	if err := unix.Fstatat(dir, initialStageName, &info, unix.AT_SYMLINK_NOFOLLOW|unix.AT_NO_AUTOMOUNT); !errors.Is(err, unix.ENOENT) {
+	if err := unix.Fstatat(dir, InitialStageName, &info, unix.AT_SYMLINK_NOFOLLOW|unix.AT_NO_AUTOMOUNT); !errors.Is(err, unix.ENOENT) {
 		return ErrReview
 	}
 	if err := unix.Fstatat(dir, initialPolicyName, &info, unix.AT_SYMLINK_NOFOLLOW|unix.AT_NO_AUTOMOUNT); !errors.Is(err, unix.ENOENT) {
 		return ErrConflict
 	}
-	if err := unix.Mkdirat(dir, initialStageName, 0700); err != nil {
+	if err := unix.Mkdirat(dir, InitialStageName, 0700); err != nil {
 		return ErrReview
 	}
-	stage, err := unix.Openat2(dir, initialStageName, openDirectory)
+	stage, err := unix.Openat2(dir, InitialStageName, openDirectory)
 	if err != nil {
 		return ErrReview
 	}
@@ -92,7 +93,7 @@ func ProvisionInitial(parent *os.File, installation string, confirmed []byte) (r
 	if closeErr := unix.Close(stage); err != nil || closeErr != nil {
 		return ErrReview
 	}
-	if unix.Renameat2(dir, initialStageName, dir, initialPolicyName, unix.RENAME_NOREPLACE) != nil ||
+	if unix.Renameat2(dir, InitialStageName, dir, initialPolicyName, unix.RENAME_NOREPLACE) != nil ||
 		unix.Fsync(dir) != nil {
 		return ErrReview
 	}

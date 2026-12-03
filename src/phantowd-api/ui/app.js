@@ -11,6 +11,17 @@ function setText(id, value) {
   byId(id).textContent = String(value);
 }
 
+// Pending actions keep keyboard focus. Their handlers guard repeated activation.
+function setButtonBusy(button, busy) {
+  if (busy) {
+    button.setAttribute("aria-disabled", "true");
+    button.setAttribute("aria-busy", "true");
+  } else {
+    button.removeAttribute("aria-disabled");
+    button.removeAttribute("aria-busy");
+  }
+}
+
 function formatUptime(seconds) {
   if (!Number.isFinite(seconds) || seconds < 0) return "Uptime unavailable";
   const total = Math.floor(seconds);
@@ -71,6 +82,8 @@ function renderSystem(system) {
   }
   setText("kernel-value", `Linux ${system.kernel}`);
   setText("runtime-value", `${system.architecture}${system.goarm ? ` · GOARM ${system.goarm}` : ""} · ${formatUptime(system.uptime_seconds)}`);
+  setText("clock-sync-value", clockSynchronizationLabel(system.clock_synchronization));
+  setSoCTemperature(system.soc_temperature_millicelsius, system.soc_temperature_status);
   setText("target-value", system.target || "Target unspecified");
   const total = Number(system.memory?.total_bytes) || 0;
   const available = Number(system.memory?.available_bytes) || 0;
@@ -98,6 +111,32 @@ function renderSystem(system) {
   observedAt.textContent = formattedTime ? `Last observed ${formattedTime}` : "Observation time unavailable";
   if (formattedTime) observedAt.dateTime = new Date(system.observed_at).toISOString();
   else observedAt.removeAttribute("datetime");
+}
+
+function clockSynchronizationLabel(status) {
+  switch (status) {
+    case "kernel-synchronized": return "Kernel clock reports synchronization";
+    case "kernel-unsynchronized": return "Kernel clock is unsynchronized";
+    case "leap-adjustment": return "Kernel clock reports a leap adjustment";
+    default: return "Clock synchronization unavailable";
+  }
+}
+
+function setSoCTemperature(millidegrees, status) {
+  const row = byId("soc-temperature-value");
+  const observation = PhantoWDSupportBundle.socTemperature(millidegrees, status);
+  let text = "";
+  switch (observation?.status) {
+    case "observed":
+    case "legacy-observation":
+      text = `SoC ${(observation.millicelsius / 1000).toFixed(1)} °C`;
+      break;
+    case "unavailable": text = "SoC temperature unavailable"; break;
+    case "invalid-reading": text = "SoC temperature reading invalid"; break;
+    case "ambiguous-zone": text = "SoC temperature sensor ambiguous"; break;
+  }
+  row.textContent = text;
+  row.hidden = text === "";
 }
 
 function makeIdentityChip(label, status) {
@@ -302,6 +341,8 @@ function renderMounts(inventory) {
 function clearSystemObservation() {
   setText("kernel-value", "Unavailable");
   setText("runtime-value", "No current system observation");
+  setText("clock-sync-value", "Clock synchronization unavailable");
+  setSoCTemperature();
   setText("target-value", "Target unavailable");
   setText("memory-value", "Unavailable");
   setText("memory-detail", "No current memory sample");
@@ -443,6 +484,8 @@ const diagnosticBodyLimits = Object.freeze({
   "/api/v1/nas-services/configuration": 2 * 1024 * 1024,
   "/api/v1/nas-services/backup": 1024 * 1024,
   "/api/v1/nas-services/summary": 4096,
+  "/api/v1/nas-services/runtime-status": 1024,
+  "/api/v1/network/observation": 1024,
   "/api/v1/auth/status": 16 * 1024,
   "/api/v1/system": 16 * 1024,
   "/api/v1/storage": 64 * 1024,
@@ -566,6 +609,191 @@ async function fetchJSON(path, options) {
   return (await fetchDocument(path, options)).value;
 }
 
+const networkCountFields = [
+  ["interfaces", "Interfaces", 64], ["addresses", "Addresses", 256],
+  ["routes", "Routes", 512], ["unresolved_routes", "Unresolved routes", 512],
+  ["rules", "Routing rules", 256], ["unresolved_rules", "Unresolved rules", 256],
+  ["next_hop_objects", "Next hop objects", 128], ["unresolved_next_hop_objects", "Unresolved next hops", 128],
+];
+let networkObservationController = null;
+
+function clearNetworkObservation() {
+  networkObservationController?.abort();
+  networkObservationController = null;
+  byId("network-observe").disabled = false;
+  byId("network-observation-counts").replaceChildren();
+  byId("network-observation-counts").hidden = true;
+  setText("network-observation-message", "Network counts have not been checked.");
+}
+
+async function observeNetwork() {
+  if (networkObservationController || logoutBusy || passwordBusy || byId("dashboard-content").hidden) return;
+  clearNetworkObservation();
+  const controller = new AbortController();
+  networkObservationController = controller;
+  const current = () => networkObservationController === controller;
+  const timeout = setTimeout(() => controller.abort(), 10000);
+  byId("network-observe").disabled = true;
+  setText("network-observation-message", "Checking the local kernel network counts…");
+  try {
+    const value = await fetchJSON("/api/v1/network/observation", { signal: controller.signal });
+    if (!current()) return;
+    const counts = value?.counts;
+    if (value?.schema_version !== 1 || value.scope !== "local-kernel-network" ||
+        Object.keys(value).length !== 3 || !counts || typeof counts !== "object" || Array.isArray(counts) ||
+        Object.keys(counts).length !== networkCountFields.length ||
+        networkCountFields.some(([name, , maximum]) => !Number.isSafeInteger(counts[name]) || counts[name] < 0 || counts[name] > maximum) ||
+        counts.unresolved_routes > counts.routes || counts.unresolved_rules > counts.rules ||
+        counts.unresolved_next_hop_objects > counts.next_hop_objects) {
+      throw new Error("invalid network observation");
+    }
+    const rows = networkCountFields.map(([name, label]) => {
+      const row = document.createElement("li");
+      row.textContent = `${label}: ${counts[name]}`;
+      return row;
+    });
+    const list = byId("network-observation-counts");
+    list.replaceChildren(...rows);
+    list.hidden = false;
+    setText("network-observation-message", "Local kernel network counts observed.");
+  } catch (failure) {
+    if (!current()) return;
+    if (failure?.status === 401) {
+      clearNetworkObservation();
+      byId("dashboard-content").hidden = true;
+      try { await updateAuthView({ refresh: false, notice: "Session expired. Sign in again to check network counts." }); }
+      catch { showAuthUnavailable(); }
+    } else {
+      setText("network-observation-message", "Network observation unavailable.");
+    }
+  } finally {
+    clearTimeout(timeout);
+    if (current()) {
+      networkObservationController = null;
+      byId("network-observe").disabled = false;
+    }
+  }
+}
+
+let networkTrial = null;
+let networkTrialController = null;
+const networkTrialPath = "/api/v1/network/trial";
+const networkTrialConfirmationPath = `${networkTrialPath}/confirmation`;
+
+function validNetworkTrial(offer) {
+  const prefix = /^(?:[0-9]{1,3}\.){3}[0-9]{1,3}\/[0-9]{1,2}$/;
+  return offer && typeof offer.slot === "string" && ["lan-1", "lan-2"].includes(offer.slot) &&
+    typeof offer.previous === "string" && prefix.test(offer.previous) &&
+    typeof offer.candidate === "string" && prefix.test(offer.candidate) && offer.previous !== offer.candidate &&
+    typeof offer.candidate_sha256 === "string" && /^[a-f0-9]{64}$/.test(offer.candidate_sha256) &&
+    Number.isInteger(offer.window_seconds) && offer.window_seconds >= 15 && offer.window_seconds <= 300 &&
+    ["available", "pending", "candidate-observed", "confirmed", "restore-previous"].includes(offer.phase);
+}
+
+function showNetworkTrial(offer, message) {
+  networkTrial = offer;
+  const addresses = byId("network-trial-addresses");
+  addresses.hidden = !offer;
+  addresses.textContent = offer ? `${offer.slot} · Original ${offer.previous} · Candidate ${offer.candidate}` : "";
+  byId("network-trial-start").hidden = offer?.phase !== "available";
+  byId("network-trial-confirm").hidden = offer?.phase !== "candidate-observed";
+  const statuses = {
+    available: `Start a ${offer?.window_seconds}-second trial. The original address stays available.`,
+    pending: "Trial setup is incomplete. Check again before continuing.",
+    "candidate-observed": "Use the configured HTTPS management name through the candidate address to confirm. An unconfirmed address expires.",
+    confirmed: "Confirmation is recorded. Check that the candidate address is reachable before relying on it.",
+    "restore-previous": "The trial ended. The original address remains selected.",
+  };
+  setText("network-trial-message", message ?? statuses[offer?.phase] ?? "");
+}
+
+function clearNetworkTrial() {
+  networkTrialController?.abort();
+  networkTrialController = null;
+  showNetworkTrial(null);
+  setButtonBusy(byId("network-trial-load"), false);
+}
+
+async function manageNetworkTrial(action) {
+  if (networkTrialController || logoutBusy || passwordBusy || byId("dashboard-content").hidden) return;
+  const reviewed = networkTrial;
+  const mutating = action !== "load";
+  if (action === "start" && reviewed?.phase !== "available" ||
+      action === "confirm" && reviewed?.phase !== "candidate-observed") return;
+  const controller = new AbortController();
+  networkTrialController = controller;
+  const current = () => networkTrialController === controller;
+  const timeout = setTimeout(() => controller.abort(), action === "start" ? 20000 : 10000);
+  const loadButton = byId("network-trial-load");
+  const focused = document.activeElement;
+  if (focused === byId("network-trial-start") || focused === byId("network-trial-confirm")) {
+    loadButton.focus({ preventScroll: true });
+  }
+  showNetworkTrial(null, "Checking the network trial…");
+  setButtonBusy(loadButton, true);
+  const request = async (path, options = {}) => {
+    const response = await fetch(path, { headers: { Accept: "application/json" },
+      credentials: "same-origin", cache: "no-store", signal: controller.signal, ...options });
+    if (!response.ok) {
+      const failure = new Error("network trial request refused");
+      failure.status = response.status;
+      if ((path === networkTrialPath && action === "start" && response.status === 409) ||
+          ([networkTrialPath, networkTrialConfirmationPath].includes(path) && response.status === 503)) {
+        try { failure.code = (await readDiagnosticJSON(response, 2048, controller.signal))?.error; }
+        catch { /* retain status */ }
+      } else {
+        try { Promise.resolve(response.body?.cancel()).catch(() => {}); } catch { /* retain status */ }
+      }
+      throw failure;
+    }
+    return readDiagnosticJSON(response, 2048, controller.signal);
+  };
+  try {
+    let offer;
+    if (!mutating) {
+      offer = await request(networkTrialPath);
+    } else {
+      const session = await request("/api/v1/auth/session");
+      if (!current() || controller.signal.aborted) return;
+      if (typeof session.csrf_token !== "string" || session.csrf_token.length !== 43) throw new Error("session unavailable");
+      const path = action === "confirm" ? networkTrialConfirmationPath : networkTrialPath;
+      const result = await request(path, { method: "POST",
+        headers: { Accept: "application/json", "Content-Type": "application/json", "X-PhantoWD-CSRF": session.csrf_token },
+        body: JSON.stringify({ candidate_sha256: reviewed.candidate_sha256 }) });
+      offer = action === "confirm" && result?.confirmed === true ? { ...reviewed, phase: "confirmed" } : result;
+      if (offer?.candidate_sha256 !== reviewed.candidate_sha256 ||
+          offer.phase !== (action === "start" ? "candidate-observed" : "confirmed")) throw new Error("unexpected trial result");
+    }
+    if (!current() || controller.signal.aborted) return;
+    if (!validNetworkTrial(offer)) throw new Error("invalid network trial");
+    showNetworkTrial(offer);
+  } catch (failure) {
+    if (!current()) return;
+    if (failure?.status === 401) {
+      clearNetworkTrial();
+      byId("dashboard-content").hidden = true;
+      try { await updateAuthView({ refresh: false, notice: "Session expired. Sign in again to review the network trial." }); }
+      catch { showAuthUnavailable(); }
+    } else if (action === "start" && failure?.code === "network_trial_address_in_use") {
+      showNetworkTrial(null, "The candidate address is already in use on this link. The original address is still selected.");
+    } else if (action === "confirm" && failure?.code === "network_trial_reconciliation_required") {
+      showNetworkTrial({ ...reviewed, phase: "confirmed" },
+        "Confirmation is recorded. The live address change could not be verified. Reconnect using the original address.");
+    } else if (failure?.code === "network_trial_reconciliation_required") {
+      showNetworkTrial(null, "The network trial needs review. Reconnect using the original address and check the trial again.");
+    } else {
+      showNetworkTrial(null, mutating ? "Trial outcome unavailable. Check the current trial before trying again." :
+        "An approved address trial is unavailable.");
+    }
+  } finally {
+    clearTimeout(timeout);
+    if (current()) {
+      networkTrialController = null;
+      setButtonBusy(loadButton, false);
+    }
+  }
+}
+
 let snapshotGeneration = 0;
 let snapshotController = null;
 let supportSnapshot = null;
@@ -595,7 +823,7 @@ function exportSupportSnapshot() {
   button.disabled = true;
   let anchor, url;
   try {
-    const text = supportSnapshot.serialize(Date.now());
+    const text = supportSnapshot.serialize(Date.now(), runtimeStatusState.observation);
     url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
     anchor = document.createElement("a");
     anchor.href = url;
@@ -617,12 +845,14 @@ function clearSnapshot(message) {
   snapshotController?.abort();
   snapshotController = null;
   clearSupportSnapshot();
+  clearServiceRuntimeStatus();
   clearSystemObservation();
   clearStorageObservation();
   clearArrayObservation();
   clearMountObservation();
-  byId("refresh").disabled = false;
-  byId("refresh").removeAttribute("aria-busy");
+  clearNetworkObservation();
+  clearNetworkTrial();
+  setButtonBusy(byId("refresh"), false);
   setText("refresh-label", "Refresh snapshot");
   setText("snapshot-status", message);
   byId("error-banner").hidden = true;
@@ -634,14 +864,14 @@ async function refreshSnapshot() {
   const controller = new AbortController();
   snapshotController = controller;
   clearSupportSnapshot();
+  clearServiceRuntimeStatus();
   const current = () => generation === snapshotGeneration;
   const timeout = setTimeout(() => controller.abort(), 10000);
   const button = byId("refresh");
   const error = byId("error-banner");
   const status = byId("snapshot-status");
   const label = byId("refresh-label");
-  button.disabled = true;
-  button.setAttribute("aria-busy", "true");
+  setButtonBusy(button, true);
   label.textContent = "Refreshing…";
   status.textContent = "Refreshing the read-only snapshot…";
   error.hidden = true;
@@ -737,8 +967,7 @@ async function refreshSnapshot() {
     clearTimeout(timeout);
     if (current()) {
       snapshotController = null;
-      button.disabled = false;
-      button.removeAttribute("aria-busy");
+      setButtonBusy(button, false);
       label.textContent = "Refresh snapshot";
     }
   }
@@ -750,7 +979,8 @@ function setAuthError(message) {
   error.hidden = false;
 }
 
-function showAuthUnavailable() {
+function showAuthUnavailable(peerSessionChanged = false) {
+  const peer = peerSessionChanged === true;
   const moveFocus = ["dashboard-content", "logout", "auth-form"].some((id) => byId(id).contains(document.activeElement));
   clearSnapshot("Administrator session unavailable. No current diagnostic snapshot is shown.");
   clearGPTObservation("Administrator session unavailable. No GPT observation is shown.");
@@ -765,16 +995,43 @@ function showAuthUnavailable() {
   byId("auth-form").hidden = true;
   byId("auth-retry").hidden = false;
   byId("auth-password").value = "";
-  setText("auth-title", "Local API unavailable.");
-  setText("auth-description", "Sign-in status cannot be checked right now, so diagnostic data is hidden. Retry after the local service is available.");
-  setAuthError("The local API could not be reached. No current system or storage data is shown.");
-  setConnectionState("API unavailable", "unavailable");
+  setText("auth-title", peer ? "Session changed in another tab." : "Local API unavailable.");
+  setText("auth-description", peer ? "Check the current sign-in status to continue." :
+    "Sign-in status cannot be checked right now, so diagnostic data is hidden. Retry after the local service is available.");
+  setText("auth-retry", peer ? "Check sign-in status" : "Retry connection");
+  if (peer) byId("auth-error").hidden = true;
+  else setAuthError("The local API could not be reached. No current system or storage data is shown.");
+  setConnectionState(peer ? "Check sign-in status" : "API unavailable", "unavailable");
   if (moveFocus) byId("auth-title").focus({ preventScroll: true });
 }
 
+let authViewGeneration = 0;
+let panelSessionChannel;
+try {
+  if (typeof BroadcastChannel === "function") panelSessionChannel = new BroadcastChannel("phantowd-panel-session");
+} catch {
+  // Sign-in status remains available through the existing first-party API.
+}
+panelSessionChannel?.addEventListener("message", (event) => {
+  if (event.data !== "session-changed") return;
+  authViewGeneration++;
+  if (!byId("dashboard-content").hidden || byId("auth-panel").hidden) showAuthUnavailable(true);
+});
+
+function announcePanelSessionChange() {
+  panelSessionChannel?.postMessage("session-changed");
+}
+
 async function updateAuthView({ refresh = true, notice = "", current = () => true, signal } = {}) {
-  const status = await fetchJSON("/api/v1/auth/status", { signal });
-  if (!current()) return;
+  const generation = authViewGeneration;
+  let status;
+  try {
+    status = await fetchJSON("/api/v1/auth/status", { signal });
+  } catch (failure) {
+    if (generation === authViewGeneration && current()) throw failure;
+    return;
+  }
+  if (generation !== authViewGeneration || !current()) return;
   const authPanel = byId("auth-panel");
   const dashboard = byId("dashboard-content");
   const logout = byId("logout");
@@ -825,14 +1082,15 @@ async function updateAuthView({ refresh = true, notice = "", current = () => tru
 
 byId("auth-retry").addEventListener("click", async () => {
   const retry = byId("auth-retry");
-  retry.disabled = true;
+  if (retry.getAttribute("aria-disabled") === "true") return;
+  setButtonBusy(retry, true);
   setConnectionState("Checking local API…", "loading");
   try {
     await updateAuthView();
   } catch {
     showAuthUnavailable();
   } finally {
-    retry.disabled = false;
+    setButtonBusy(retry, false);
   }
 });
 
@@ -840,6 +1098,7 @@ byId("auth-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const form = byId("auth-form");
   const submit = byId("auth-submit");
+  if (submit.getAttribute("aria-disabled") === "true") return;
   const error = byId("auth-error");
   const username = byId("auth-username").value;
   const password = byId("auth-password").value;
@@ -852,7 +1111,7 @@ byId("auth-form").addEventListener("submit", async (event) => {
     setAuthError("The password is longer than the 1024-byte limit.");
     return;
   }
-  submit.disabled = true;
+  setButtonBusy(submit, true);
   error.hidden = true;
   try {
     const response = await fetch(route, {
@@ -875,7 +1134,7 @@ byId("auth-form").addEventListener("submit", async (event) => {
   } catch (failure) {
     setAuthError(failure instanceof Error ? failure.message : "Authentication request failed.");
   } finally {
-    submit.disabled = false;
+    setButtonBusy(submit, false);
   }
 });
 
@@ -890,15 +1149,17 @@ async function signOut(all = false) {
   clearISCSIPreview();
   clearPasswordFields();
   const logout = byId("logout");
-  logout.disabled = true;
-  byId("logout-all").disabled = true;
+  setButtonBusy(logout, true);
+  setButtonBusy(byId("logout-all"), true);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 10000);
+  let sessionMayHaveChanged = false;
   try {
     const sessionResponse = await fetch("/api/v1/auth/session", { credentials: "same-origin", cache: "no-store", signal: controller.signal });
     if (!sessionResponse.ok) throw new Error("Session unavailable");
     const session = await sessionResponse.json();
     if (typeof session.csrf_token !== "string" || session.csrf_token.length !== 43) throw new Error("Session unavailable");
+    sessionMayHaveChanged = true;
     const response = await fetch(all ? "/api/v1/auth/logout-all" : "/api/v1/auth/logout", {
       method: "POST",
       headers: { Accept: "application/json", "X-PhantoWD-CSRF": session.csrf_token },
@@ -907,14 +1168,17 @@ async function signOut(all = false) {
       signal: controller.signal,
     });
     if (!response.ok) throw new Error("Could not safely end the session.");
+    sessionMayHaveChanged = false;
+    announcePanelSessionChange();
     await updateAuthView();
   } catch {
+    if (sessionMayHaveChanged) announcePanelSessionChange();
     showAuthUnavailable();
     setAuthError("Sign-out outcome could not be confirmed. Check connection status before signing in again; the request was not retried.");
   } finally {
     clearTimeout(timeout);
-    logout.disabled = false;
-    byId("logout-all").disabled = false;
+    setButtonBusy(logout, false);
+    setButtonBusy(byId("logout-all"), false);
     logoutBusy = false;
   }
 }
@@ -944,15 +1208,17 @@ byId("password-form").addEventListener("submit", async (event) => {
   clearSavedPolicy();
   clearPolicyDraft();
   clearISCSIPreview();
-  for (const id of ["password-submit", "logout", "logout-all"]) byId(id).disabled = true;
+  for (const id of ["password-submit", "logout", "logout-all"]) setButtonBusy(byId(id), true);
   setText("password-status", "Verifying and saving the new password…");
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 10000);
+  let sessionMayHaveChanged = false;
   try {
     const sessionResponse = await fetch("/api/v1/auth/session", { credentials: "same-origin", cache: "no-store", signal: controller.signal });
     if (!sessionResponse.ok) throw new Error("Session unavailable");
     const session = await sessionResponse.json();
     if (typeof session.csrf_token !== "string" || session.csrf_token.length !== 43) throw new Error("Session unavailable");
+    sessionMayHaveChanged = true;
     const response = await fetch("/api/v1/auth/password", {
       method: "POST", headers: { Accept: "application/json", "Content-Type": "application/json", "X-PhantoWD-CSRF": session.csrf_token },
       credentials: "same-origin", cache: "no-store", signal: controller.signal,
@@ -963,20 +1229,27 @@ byId("password-form").addEventListener("submit", async (event) => {
       const message = response.status === 401 && result.error === "current_password_invalid" ? "Current password is not correct. No password was changed." :
         response.status === 422 && result.error === "new_password_invalid" ? "The new password does not meet the requirements. No password was changed." :
           response.status === 429 && result.error === "password_change_rate_limited" ? "Too many attempts. Wait one minute before trying again." : "";
-      if (message) { setText("password-status", message); return; }
+      if (message) {
+        sessionMayHaveChanged = false;
+        setText("password-status", message);
+        return;
+      }
       throw new Error("Unconfirmed password change");
     }
     if (result.password_changed !== true || result.reauthentication_required !== true || result.all_panel_sessions_revoked !== true) {
       throw new Error("Invalid confirmation");
     }
+    sessionMayHaveChanged = false;
+    announcePanelSessionChange();
     await updateAuthView({ refresh: false, notice: "Password changed. All panel sessions ended. Sign in with the new password." });
   } catch {
+    if (sessionMayHaveChanged) announcePanelSessionChange();
     showAuthUnavailable();
     setAuthError("Password-change outcome could not be confirmed. Do not repeat it automatically: reconnect and check sign-in with the new password first. If account storage is unavailable, stop and reconcile it. The request was not retried.");
   } finally {
     clearTimeout(timeout);
     clearPasswordFields();
-    for (const id of ["password-submit", "logout", "logout-all"]) byId(id).disabled = false;
+    for (const id of ["password-submit", "logout", "logout-all"]) setButtonBusy(byId(id), false);
     passwordBusy = false;
   }
 });
@@ -1267,11 +1540,23 @@ byId("policy-clear").addEventListener("click", clearPolicyDraft);
 byId("refresh").addEventListener("click", refreshSnapshot);
 byId("nas-restore-preview").addEventListener("click", previewNASRestore);
 byId("nas-restore-save").addEventListener("click", saveNASRestore);
-byId("nas-restore-file").addEventListener("change", () => { policyGeneration++; invalidateServiceDraft(); });
+byId("nas-restore-file").addEventListener("change", () => {
+  policyGeneration++;
+  invalidateServiceDraft();
+  if (nasRestoreState.attempted === null) {
+    setText("nas-restore-status", byId("nas-restore-file").files?.length === 1 ?
+      "Backup selected. Review its changes before saving." : "Choose a complete NAS backup to review.");
+  }
+});
 byId("nas-load").addEventListener("click", loadNASPolicySummary);
+byId("runtime-status-load").addEventListener("click", loadServiceRuntimeStatus);
 byId("nas-backup").addEventListener("click", exportNASPolicyBackup);
 byId("support-download").addEventListener("click", exportSupportSnapshot);
 byId("gpt-observe").addEventListener("click", observeGPTMetadata);
+byId("network-observe").addEventListener("click", observeNetwork);
+byId("network-trial-load").addEventListener("click", () => manageNetworkTrial("load"));
+byId("network-trial-start").addEventListener("click", () => manageNetworkTrial("start"));
+byId("network-trial-confirm").addEventListener("click", () => manageNetworkTrial("confirm"));
 updateAuthView().catch(showAuthUnavailable);
 
 byId("iscsi-load").addEventListener("click", loadISCSIPolicy);

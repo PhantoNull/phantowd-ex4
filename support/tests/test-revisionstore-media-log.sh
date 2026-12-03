@@ -89,3 +89,109 @@ refused "$stage"$'\n'"$proof"
 refused "$done"$'\n'"$proof"
 refused "$proof"$'\nPHANTOWD_FOREIGN_READY'
 printf 'PHANTOWD_REVISIONSTORE_MEDIA_LOG_CONTROLS_DONE positive=2 negative=%s scope=host-parser-only guest=false\n' "$negative"
+
+trial_stage='PHANTOWD_UPDATE_TRIAL_EXT4_PREPARED synthetic_ext4=true snapshot=true'
+trial_done='PHANTOWD_UPDATE_TRIAL_EXT4 status=verified short_write=verified enospc=verified intent=verified diagnostic=verified normal_unmount=true'
+trial_proof="$trial_stage"
+trial_proof+=$'\n--- PASS: TestFullTrialMediaPreservesReview (0.01s)\n--- PASS: TestTrialDeadlineSurvivesReopeningOnExt4 (4.01s)\n--- PASS: TestInspectReviewClassifiesWithoutChangingEvidence (0.01s)'
+for result in empty terminal_record partial_stage intent_only intent_and_stage lone_intent invalid_record unfamiliar_evidence; do
+    trial_proof+=$'\n'"    --- PASS: TestInspectReviewClassifiesWithoutChangingEvidence/$result (0.01s)"
+done
+for result in TestInspectReviewRefusesBusyAndUnsafeDirectory TestTrialRecordAfterProcessExit \
+    TestTrialRecordAfterProcessExit/same_boot_requires_new_confirmation \
+    TestTrialRecordAfterProcessExit/different_boot_enters_review \
+    TestInterruptedStageRequiresReview TestRetainedPublicationIntentRequiresTrialReview \
+    TestJournalRequiresPristineStateAndExclusiveLock TestUnrecognizedEvidenceBlocksTrialAdvance; do
+    trial_proof+=$'\n'"--- PASS: $result (0.01s)"
+done
+trial_proof+=$'\nPASS\n'"$trial_done"
+verify_trial() { awk -v profile=trial -f "$source/support/tests/verify-revisionstore-media-log.awk"; }
+printf '%s\n' "$trial_proof" | verify_trial
+printf '%s\r\n' "${trial_proof//$'\n'/$'\r\n'}" | verify_trial
+for value in "$proof" "$trial_done" "${trial_proof/enospc=verified/enospc=unknown}" \
+    "${trial_proof/ intent=verified/}" "${trial_proof/ diagnostic=verified/}" \
+    "${trial_proof/--- PASS:/--- SKIP:}" "${trial_proof/TestInterruptedStageRequiresReview/ForeignTest}" \
+    "$trial_proof"$'\nPHANTOWD_UPDATE_TRIAL_EXT4_FAILED'; do
+    if printf '%s\n' "$value" | verify_trial; then
+        echo 'Media verifier accepted incomplete update trial proof' >&2
+        exit 1
+    fi
+done
+while IFS= read -r line; do
+    case "$line" in *'--- PASS: '*) ;;
+        *) continue ;; esac
+    if printf '%s\n' "${trial_proof/"$line"/}" | verify_trial; then
+        echo 'Media verifier accepted a missing update trial receipt' >&2
+        exit 1
+    fi
+done <<<"$trial_proof"
+printf '%s\n' 'PHANTOWD_UPDATE_TRIAL_LOG_CONTROLS_DONE intent=verified diagnostic=verified scope=host-parser-only guest=false'
+
+reboot_line='reboot: Restarting system'
+for phase in seed reopen audit; do
+    case "$phase" in
+        seed)
+            stage='PHANTOWD_UPDATE_TRIAL_BOOT_SEED_PREPARED synthetic_ext4=true'
+            done='PHANTOWD_UPDATE_TRIAL_BOOT_SEED persisted=boot-observed reset=awaited'
+            expected=TestPersistTrialBeforeGuestReset
+            ;;
+        reopen)
+            stage='PHANTOWD_UPDATE_TRIAL_BOOT_REOPEN_PREPARED synthetic_ext4=true'
+            done='PHANTOWD_UPDATE_TRIAL_BOOT_REOPEN original_boot=retained replay=refused review=boot-mismatch fallback=confirmed normal_unmount=true'
+            expected=TestTrialAfterGuestResetRetainsOriginalBoot
+            ;;
+        audit)
+            stage='PHANTOWD_UPDATE_TRIAL_BOOT_AUDIT_PREPARED synthetic_ext4=true readonly=true'
+            done='PHANTOWD_UPDATE_TRIAL_BOOT_AUDIT fallback=retained current_boot=different review=required normal_unmount=true'
+            expected=TestRetainedFallbackAfterAnotherBootRequiresReview
+            ;;
+    esac
+    proof="$stage"$'\n'"--- PASS: $expected (0.01s)"$'\nPASS\n'"$done"
+    invalid_reboot="$proof"$'\n'"$reboot_line"
+    if [ "$phase" != seed ]; then
+        proof="$invalid_reboot"
+        invalid_reboot="$stage"$'\n'"--- PASS: $expected (0.01s)"$'\nPASS\n'"$done"
+    fi
+    verify_boot() { awk -v profile="trial-boot-$phase" -f "$source/support/tests/verify-revisionstore-media-log.awk"; }
+    printf '%s\n' "$proof" | verify_boot
+    printf '%s\r\n' "${proof//$'\n'/$'\r\n'}" | verify_boot
+    for value in "$invalid_reboot" "${proof/--- PASS:/--- SKIP:}" "${proof/"$done"/}" "$proof"$'\n'"$done"; do
+        if printf '%s\n' "$value" | verify_boot; then
+            echo 'Media verifier accepted incomplete reset or reboot evidence' >&2
+            exit 1
+        fi
+    done
+done
+printf '%s\n' 'PHANTOWD_UPDATE_TRIAL_REBOOT_LOG_CONTROLS_DONE seed_requires_no_reboot=true reopen_requires_reboot=true audit_requires_reboot=true'
+
+for phase in prepare recover; do
+    case "$phase" in
+        prepare) evidence=previous_pending,interrupted_confirmation ;;
+        recover) evidence=previous_selected,replay_withheld ;;
+    esac
+    stage="PHANTOWD_NETWORK_TRIAL_MEDIA_PREPARED phase=$phase synthetic_ext4=true"
+    done="PHANTOWD_NETWORK_TRIAL_MEDIA_DONE phase=$phase evidence=$evidence normal_unmount=true"
+    replay=
+    if [ "$phase" = recover ]; then
+        replay='PHANTOWD_NETWORK_TRIAL_KERNEL_REPLAY port=reindexed original=retained unconfirmed=absent confirmed=permanent'
+        replay+=$'\n'
+    fi
+    proof="$stage"$'\n'"$replay"$'--- PASS: TestNetworkTrialAcrossGuestBoots (0.01s)\nPASS\n'"$done"$'\n'"$reboot_line"
+    verify_network() { awk -v profile="network-$phase" -f "$source/support/tests/verify-revisionstore-media-log.awk"; }
+    printf '%s\n' "$proof" | verify_network
+    for value in "${proof/"$reboot_line"/}" "${proof/--- PASS:/--- SKIP:}" "${proof/evidence=$evidence/evidence=unavailable}"; do
+        if printf '%s\n' "$value" | verify_network; then
+            echo 'Media verifier accepted incomplete network trial evidence' >&2
+            exit 1
+        fi
+    done
+    if [ -n "$replay" ]; then
+        for value in "${proof/"$replay"/}" "${proof/"$replay"/"$replay$replay"}"; do
+            if printf '%s\n' "$value" | verify_network; then
+                echo 'Media verifier accepted missing or repeated kernel replay evidence' >&2
+                exit 1
+            fi
+        done
+    fi
+done
+printf '%s\n' 'PHANTOWD_NETWORK_TRIAL_LOG_CONTROLS_DONE prepare_and_recover=verified scope=host-parser-only'

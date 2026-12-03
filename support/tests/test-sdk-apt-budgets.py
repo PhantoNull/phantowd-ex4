@@ -92,6 +92,7 @@ class SDKAptBudgets(unittest.TestCase):
             helper.chmod(0o700)
             events = folder / 'events'
             env = dict(os.environ, PATH=str(tools) + ':' + os.environ['PATH'],
+                       TMPDIR=str(folder),
                        SDK_FIXTURE_EVENTS=str(events), SDK_PLAN=PLAN)
             env.update({key: str(value) for key, value in overrides.items()})
             result = subprocess.run(['/bin/sh', '-c', command], env=env,
@@ -137,6 +138,12 @@ class SDKAptBudgets(unittest.TestCase):
         self.assertEqual(rows[5]['frontend'], 'noninteractive')
         self.assertIn('--no-download', rows[5]['args'])
         self.assertIn('Acquire::ForceHash=SHA256', rows[3]['args'])
+        self.assertEqual(rows[4]['args'], [
+            '-o', 'Acquire::Retries=1', '-o', 'Acquire::http::Timeout=20',
+            '-o', 'Acquire::https::Timeout=20', '-o',
+            'Acquire::https::CAInfo=/usr/share/phantowd-sdk-bootstrap-ca.crt',
+            'download-file', 'https://deb.debian.org/debian/pool/main/b/bc/bc_1_amd64.deb',
+            '/var/cache/apt/archives/bc_1_amd64.deb', 'SHA256:' + 'a' * 64])
         self.assertNotIn('PHANTOWD_SDK_APT_FAILURE', result.stderr)
 
     def test_invalid_prefetch_records_never_download_or_install(self):

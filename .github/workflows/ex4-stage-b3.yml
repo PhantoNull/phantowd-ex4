@@ -267,8 +267,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Verify pinned Linux versions across firmware profiles
-        run: sh support/test-firmware-version-locks.sh
+      - name: Verify firmware version pins and Stage B3 audit tests
+        run: |
+          sh support/test-firmware-version-locks.sh
+          sh support/tests/test-ex4-stage-b-kernel-config-audit.sh
+          python3 -B support/tests/test-ex4-stage-b3-artifact.py
 
       - name: Build pinned environment
         run: docker build --file support/docker/Dockerfile --tag phantowd/buildroot:ci .
@@ -286,11 +289,20 @@ jobs:
             phantowd/buildroot:ci \
             /bin/sh -c 'PHANTOWD_PREPARE_ONLY=1 /external/support/container/build-qemu.sh && /external/support/container/build-ex4-stage-b3.sh'
 
+      - name: Record exact source and payload inventory for the compile-only archive
+        run: |
+          test "$(git rev-parse --verify HEAD)" = "$GITHUB_SHA"
+          archive="$RUNNER_TEMP/ex4-stage-b3-compile-only"
+          cp -r -- artifacts/ex4-stage-b3-compile-only "$archive"
+          sh support/container/audit-ex4-stage-b-kernel-config.sh b3 "$archive/linux.config"
+          python3 -B support/verify-ex4-stage-b3-artifact.py "$archive" \
+            --verify-initramfs --verify-kernel-config --record-source "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+
       - name: Upload compile-only EX4 Stage B3 artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: phantowd-ex4-stage-b3-compile-only
-          path: artifacts/ex4-stage-b3-compile-only/
+          path: ${{ runner.temp }}/ex4-stage-b3-compile-only/
           if-no-files-found: error
           retention-days: 7
 

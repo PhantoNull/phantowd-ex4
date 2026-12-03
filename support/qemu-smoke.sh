@@ -6,6 +6,11 @@ log_file="${2:-$images_dir/qemu-smoke.log}"
 expected_kernel="${3:-}"
 qemu_binary="${QEMU_SYSTEM_ARM:-qemu-system-arm}"
 script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+legacy_nfs_base=${PHANTOWD_QEMU_NFS_LEGACY_BASE:-0}
+case "$legacy_nfs_base" in
+    0|1) ;;
+    *) echo 'PHANTOWD_QEMU_NFS_LEGACY_BASE must be 0 or 1' >&2; exit 1 ;;
+esac
 smoke_timeout=${PHANTOWD_QEMU_SMOKE_TIMEOUT_SECONDS:-240}
 case "$smoke_timeout" in
     ''|*[!0-9]*|0*)
@@ -164,6 +169,10 @@ while [ "$attempt" -lt "$smoke_timeout" ]; do
         fi
         if ! grep -F 'PHANTOWD_FILE_SERVICE_PLAN_READY snapshot=complete-mounted-owner-set-nonempty roster_lease=all_member_owned descriptor_revoked=true owner_scope=fixture_complete volume_count=1 revisions=bound fresh_check=passed parser=testparm isolated_candidate=true declared_root=bound json=false activation=false compatibility=synthetic-ext2 scope=disposable-qemu-only' "$log_file" >/dev/null; then
             echo "Missing internal file-service plan assertion" >&2
+            exit 1
+        fi
+        if ! sed 's/\r$//' "$log_file" | grep -Fx 'PHANTOWD_SAMBA_SHARE_HANDOFF_READY policy=declared original=true stale=refused foreign=refused close_order=verified' >/dev/null; then
+            echo 'Missing retained Samba share handoff assertion' >&2
             exit 1
         fi
         if ! test "$(sed 's/\r$//' "$log_file" | grep -Fxc 'PHANTOWD_M24_NATIVE_ENROLLMENT_LOOKUP_READY accounts=2 before_enrollment=true private_groups=true files_only=true foreign_omitted=true journals_unchanged=true json_refused=true installed=false activation=false scope=disposable-qemu-only')" -eq 1; then
@@ -554,6 +563,30 @@ while [ "$attempt" -lt "$smoke_timeout" ]; do
             echo 'Linux NFSD retained kernel admission assertion missing' >&2
             exit 1
         fi
+        if ! awk '{ sub(/\r$/, "") } $0=="PHANTOWD_NFS_MANAGED_RPC_READY code=retained order=verified live_close=refused helpers=reaped lifetimes=2 scope=qemu-loopback-only" { n++ } END { exit(n!=1) }' "$log_file"; then
+            echo 'Managed NFS RPC helper assertion missing' >&2
+            exit 1
+        fi
+        if ! awk '{ sub(/\r$/, "") } $0=="PHANTOWD_NFS_RPC_LOCAL_READY peer=owned inode=retained foreign=refused shutdown=absent lifetimes=2 scope=qemu-loopback-only" { n++ } END { exit(n!=1) }' "$log_file"; then
+            echo 'Managed NFS local RPC ownership assertion missing' >&2
+            exit 1
+        fi
+        if ! awk '{ sub(/\r$/, "") } $0=="PHANTOWD_NFS_MOUNT_TRANSPORT_READY profile=tcp port=20048 listener=owned occupied_udp=refused teardown=verified lifetimes=2 scope=qemu-loopback-only" { n++ } END { exit(n!=1) }' "$log_file"; then
+            echo 'Managed NFS mount transport assertion missing' >&2
+            exit 1
+        fi
+        if ! awk '{ sub(/\r$/, "") } $0=="PHANTOWD_NFS_MANAGED_EXPORTS_READY candidate=retained readback=exact live_close=refused withdrawal=verified lifetimes=2 scope=qemu-loopback-only" { n++ } END { exit(n!=1) }' "$log_file"; then
+            echo 'Managed NFS export and withdrawal assertion missing' >&2
+            exit 1
+        fi
+        if ! awk '{ sub(/\r$/, "") } $0=="PHANTOWD_NFS_MANAGED_RUNTIME_READY grants=retained rollback=verified lifetimes=2 teardown=verified scope=qemu-loopback-only" { n++ } END { exit(n!=1) }' "$log_file"; then
+            echo 'Managed NFS runtime construction and teardown assertion missing' >&2
+            exit 1
+        fi
+        if ! awk '{ sub(/\r$/, "") } $0=="PHANTOWD_NFS_PRIVATE_STATE_READY etab=private rmtab=private defaults=unchanged stale=refused lifetimes=2 cleanup=verified scope=qemu-loopback-only" { n++ } END { exit(n!=1) }' "$log_file"; then
+            echo 'Managed NFS private state assertion missing' >&2
+            exit 1
+        fi
         if ! awk '{ sub(/\r$/, "") } $0=="PHANTOWD_NFS_POLICY_ACTIVATION_READY original_policy=true revision=1 update_while_running=busy active_bytes_unchanged=true update_after_close=committed released_after_stop=true kernel_backend=true activation=true scope=qemu-loopback-only" { n++ } END { exit(n!=1) }' "$log_file"; then
             echo 'Original NAS-policy NFS activation assertion missing' >&2
             exit 1
@@ -654,7 +687,13 @@ while [ "$attempt" -lt "$smoke_timeout" ]; do
         kill "$qemu_pid"
         wait "$qemu_pid" 2>/dev/null || true
         qemu_pid=
-        python3 "$script_dir/qemu-nfs-peer.py" "$images_dir" "$log_file.peer" || {
+        (
+            set --
+            if [ "$legacy_nfs_base" -eq 1 ]; then
+                set -- --legacy-base
+            fi
+            exec python3 "$script_dir/qemu-nfs-peer.py" "$@" "$images_dir" "$log_file.peer"
+        ) || {
             cat "$log_file.peer.server" "$log_file.peer.client" >> "$log_file"
             tail -n 80 "$log_file" >&2
             exit 1

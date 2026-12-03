@@ -1,7 +1,8 @@
 #!/bin/sh
 set -eu
 
-comparator=${1:-"$(dirname "$0")/compare-build-artifacts.sh"}
+script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+comparator=${1:-"$script_dir/compare-build-artifacts.sh"}
 temporary=$(mktemp -d)
 trap 'rm -rf "$temporary"' EXIT HUP INT TERM
 
@@ -68,7 +69,8 @@ rc0_a="$temporary/rc0-a"
 rc0_b="$temporary/rc0-b"
 rc0_manifest() {
     (cd "$1/rc0-armv5" && sha256sum zImage versatile-pb.dtb rootfs.ext2 buildroot.config linux.config \
-        buildroot-show-info.json sbom.cdx.json license-manifest.csv host-license-manifest.csv > SHA256SUMS)
+        buildroot-show-info.json sbom.cdx.json license-manifest.csv host-license-manifest.csv \
+        legal-files.sha256 > SHA256SUMS)
 }
 
 mkdir -p "$rc0_a/rc0-armv5"
@@ -79,22 +81,803 @@ done
 printf 'synthetic Buildroot configuration\n' > "$rc0_a/rc0-armv5/buildroot.config"
 printf 'synthetic Linux configuration\n' > "$rc0_a/rc0-armv5/linux.config"
 printf 'synthetic host licenses\n' > "$rc0_a/rc0-armv5/host-license-manifest.csv"
+printf 'synthetic legal source file receipt\n' > "$rc0_a/rc0-armv5/legal-files.sha256"
 rc0_manifest "$rc0_a"
 cp -a "$rc0_a" "$rc0_b"
 sh "$comparator" --rc0 "$rc0_a" "$rc0_b" >/dev/null
+receipt="$script_dir/rc0-reproducibility-receipt.sh"
+# The build container invokes this test from its separate /workspace mount.
+# Create the checkout used by the receipt fixture entirely inside scratch.
+receipt_checkout="$temporary/receipt-checkout"
+fixture_git() {
+    GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git "$@"
+}
+fixture_git init -q --template= --initial-branch=fixture "$receipt_checkout"
+fixture_git -C "$receipt_checkout" -c user.name='Receipt Fixture' -c user.email=fixture@invalid \
+    -c commit.gpgsign=false commit -q --allow-empty -m 'Synthetic comparison source'
+commit=$(fixture_git -C "$receipt_checkout" rev-parse --verify HEAD)
+tree=$(fixture_git -C "$receipt_checkout" rev-parse --verify "$commit^{tree}")
+printf '%s\n' "$commit" > "$rc0_a/source-commit.txt"
+printf '%s\n' "$commit" > "$rc0_b/source-commit.txt"
+
+run_receipt() (
+    cd "$receipt_checkout"
+    sh "$receipt" "$@"
+)
+
+expect_no_receipt() {
+    if run_receipt "$@" > "$temporary/receipt" 2> "$temporary/receipt-error"; then
+        echo "receipt unexpectedly accepted invalid comparison inputs" >&2
+        exit 1
+    fi
+    test ! -s "$temporary/receipt"
+}
+
+expect_no_receipt "$rc0_a" "$rc0_b" 123456789 2
+expect_no_receipt --lane-source 123456789 2 extra
+expect_no_receipt --lane-source 123456789 02 one
+run_receipt --lane-source 123456789 2 one > "$rc0_a/source.txt"
+run_receipt --lane-source 123456789 2 two > "$rc0_b/source.txt"
+printf '%s\n' format=phantowd-rc0-research-source-v2 "commit=$commit" "tree=$tree" \
+    run_id=123456789 run_attempt=2 lane=one flashable=no installable=no > "$temporary/expected-source"
+cmp "$temporary/expected-source" "$rc0_a/source.txt"
+cp "$rc0_b/source.txt" "$temporary/source-two"
+run_receipt "$rc0_a" "$rc0_b" 123456789 2 > "$temporary/receipt"
+{
+    printf '%s\n' 'format=phantowd-rc0-reproducibility-v2' \
+        "commit=$commit" "tree=$tree" run_id=123456789 run_attempt=2 lanes=one,two \
+        flashable=no installable=no comparison=byte-for-byte sha256sums=
+    cat "$rc0_a/rc0-armv5/SHA256SUMS"
+} > "$temporary/expected-receipt"
+cmp "$temporary/expected-receipt" "$temporary/receipt"
+full_receipt="$temporary/full-receipt"
+cp "$temporary/receipt" "$full_receipt"
+trial="$temporary/trial"
+mkdir "$trial"
+cp "$rc0_a/source.txt" "$rc0_a/rc0-armv5/SHA256SUMS" "$trial/"
+cat > "$trial/rc0-update-trial.log" <<'LOG'
+PHANTOWD_UPDATE_TRIAL_EXT4 status=verified short_write=verified enospc=verified intent=verified diagnostic=verified normal_unmount=true
+PHANTOWD_UPDATE_TRIAL_BOOT_SEED persisted=boot-observed reset=awaited
+PHANTOWD_UPDATE_TRIAL_GUEST_RESET kill=SIGKILL same_ext4=true
+PHANTOWD_UPDATE_TRIAL_BOOT_REOPEN original_boot=retained replay=refused review=boot-mismatch fallback=confirmed normal_unmount=true
+PHANTOWD_REVISIONSTORE_MEDIA_COMPLETE base_unchanged=true authority=false scope=qemu-only
+LOG
+write_trial_checksums() (
+    cd "$trial"
+    sha256sum rc0-update-trial.log source.txt SHA256SUMS > evidence.sha256
+)
+write_trial_checksums
+run_receipt --verify-trial "$trial" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 update-trial evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+expect_no_receipt --verify-trial "$trial" "$full_receipt" 123456789 2 two
+expect_no_receipt --verify-trial "$trial" "$full_receipt" 123456789 3 one
+sed 's/^run_id=123456789$/run_id=123456790/' "$full_receipt" > "$temporary/other-run"
+expect_no_receipt --verify-trial "$trial" "$temporary/other-run" 123456789 2 one
+printf '\n' >> "$trial/SHA256SUMS"
+write_trial_checksums
+expect_no_receipt --verify-trial "$trial" "$full_receipt" 123456789 2 one
+cp "$rc0_a/rc0-armv5/SHA256SUMS" "$trial/SHA256SUMS"
+cp "$trial/rc0-update-trial.log" "$temporary/trial-log"
+printf 'changed log\n' >> "$trial/rc0-update-trial.log"
+expect_no_receipt --verify-trial "$trial" "$full_receipt" 123456789 2 one
+grep -F 'update-trial evidence checksums differ' "$temporary/receipt-error" >/dev/null
+sed '/^PHANTOWD_UPDATE_TRIAL_GUEST_RESET /d' "$temporary/trial-log" > "$trial/rc0-update-trial.log"
+write_trial_checksums
+expect_no_receipt --verify-trial "$trial" "$full_receipt" 123456789 2 one
+grep -F 'update-trial evidence lacks ordered completion markers' "$temporary/receipt-error" >/dev/null
+{
+    printf '%s\n' '--- FAIL: TestTrialAfterGuestResetRetainsOriginalBoot (0.01s)'
+    cat "$temporary/trial-log"
+} > "$trial/rc0-update-trial.log"
+write_trial_checksums
+expect_no_receipt --verify-trial "$trial" "$full_receipt" 123456789 2 one
+cp "$temporary/trial-log" "$trial/rc0-update-trial.log"
+write_trial_checksums
+run_receipt --verify-trial "$trial" "$full_receipt" 123456789 2 one >/dev/null
+expect_no_receipt --verify-trial-post-reboot "$trial" "$full_receipt" 123456789 2 one
+audit='PHANTOWD_UPDATE_TRIAL_BOOT_AUDIT fallback=retained current_boot=different review=required normal_unmount=true'
+awk -v audit="$audit" '/^PHANTOWD_REVISIONSTORE_MEDIA_COMPLETE / { print audit } { print }' \
+    "$temporary/trial-log" > "$temporary/audited-trial-log"
+cp "$temporary/audited-trial-log" "$trial/rc0-update-trial.log"
+write_trial_checksums
+run_receipt --verify-trial-post-reboot "$trial" "$full_receipt" 123456789 2 one >/dev/null
+sed 's/current_boot=different/current_boot=same/' "$temporary/audited-trial-log" > "$trial/rc0-update-trial.log"
+write_trial_checksums
+expect_no_receipt --verify-trial-post-reboot "$trial" "$full_receipt" 123456789 2 one
+{
+    printf '%s\n' "$audit"
+    cat "$temporary/audited-trial-log"
+} > "$trial/rc0-update-trial.log"
+write_trial_checksums
+expect_no_receipt --verify-trial-post-reboot "$trial" "$full_receipt" 123456789 2 one
+reader='    journal_reboot_qemu_linux_test.go:97: Unobserved candidate: fallback reader verified the preparation format before trial staging.'
+preparation='    journal_reboot_qemu_linux_test.go:135: Unobserved candidate: review distinguished the running preparation boot from an unrecorded candidate.'
+fallback='    journal_reboot_qemu_linux_test.go:216: Unobserved candidate: fallback confirmed on a distinct boot after rejecting stale health.'
+readonly='    journal_reboot_qemu_linux_test.go:254: Unobserved candidate: read-only reboot preserved the fallback confirmation and required review.'
+awk -v reader="$reader" -v preparation="$preparation" -v fallback="$fallback" -v readonly="$readonly" '
+    /^PHANTOWD_UPDATE_TRIAL_BOOT_SEED / { print reader; print preparation }
+    /^PHANTOWD_UPDATE_TRIAL_BOOT_REOPEN / { print fallback }
+    /^PHANTOWD_UPDATE_TRIAL_BOOT_AUDIT / { print readonly }
+    { print }
+' "$temporary/audited-trial-log" > "$temporary/preparation-trial-log"
+sed 's/$/\r/' "$temporary/preparation-trial-log" > "$trial/rc0-update-trial.log"
+write_trial_checksums
+run_receipt --verify-trial-preparation-boot "$trial" "$full_receipt" 123456789 2 one >/dev/null
+for marker in 'fallback reader verified' 'review distinguished' 'fallback confirmed on' 'read-only reboot'; do
+    awk -v marker="$marker" 'index($0, marker) == 0' "$temporary/preparation-trial-log" > "$trial/rc0-update-trial.log"
+    write_trial_checksums
+    expect_no_receipt --verify-trial-preparation-boot "$trial" "$full_receipt" 123456789 2 one
+done
+for marker in "$reader" "$preparation" "$fallback" "$readonly"; do
+    {
+        printf '%s\n' "$marker"
+        cat "$temporary/preparation-trial-log"
+    } > "$trial/rc0-update-trial.log"
+    write_trial_checksums
+    expect_no_receipt --verify-trial-preparation-boot "$trial" "$full_receipt" 123456789 2 one
+done
+deadline='    journal_reboot_qemu_linux_test.go:225: Unobserved candidate: the later kernel recorded deadline review without a candidate boot.'
+awk -v deadline="$deadline" '/Unobserved candidate: fallback confirmed on/ { print deadline } { print }' \
+    "$temporary/preparation-trial-log" > "$temporary/deadline-trial-log"
+cp "$temporary/deadline-trial-log" "$trial/rc0-update-trial.log"
+write_trial_checksums
+run_receipt --verify-trial-first-boot-deadline "$trial" "$full_receipt" 123456789 2 one >/dev/null
+for input in "$temporary/preparation-trial-log" "$temporary/deadline-trial-log"; do
+    {
+        printf '%s\n' "$deadline"
+        cat "$input"
+    } > "$trial/rc0-update-trial.log"
+    write_trial_checksums
+    expect_no_receipt --verify-trial-first-boot-deadline "$trial" "$full_receipt" 123456789 2 one
+done
+cp "$temporary/preparation-trial-log" "$trial/rc0-update-trial.log"
+write_trial_checksums
+expect_no_receipt --verify-trial-first-boot-deadline "$trial" "$full_receipt" 123456789 2 one
+cp "$temporary/deadline-trial-log" "$trial/rc0-update-trial.log"
+write_trial_checksums
+expect_no_receipt --verify-trial-fallback-approval "$trial" "$full_receipt" 123456789 2 one
+awk '
+    /Unobserved candidate: the later kernel/ {
+        print "    journal_reboot_qemu_linux_test.go:208: Fallback publication interrupted after rename retained its intent and withheld confirmation."
+        print "    journal_reboot_qemu_linux_test.go:209: Fallback publication recovered from an independent receipt and fresh readiness on the same boot."
+    }
+    /Unobserved candidate: read-only reboot/ {
+        print "    journal_reboot_qemu_linux_test.go:263: Read-only reboot retained the interrupted fallback publication and still refused confirmation."
+        print "    journal_reboot_qemu_linux_test.go:281: A new boot could not reuse the previous fallback publication receipt."
+    }
+    { print }
+' "$temporary/deadline-trial-log" > "$temporary/approved-trial-log"
+cp "$temporary/approved-trial-log" "$trial/rc0-update-trial.log"
+write_trial_checksums
+run_receipt --verify-trial-fallback-approval "$trial" "$full_receipt" 123456789 2 one >/dev/null
+for marker in 'interrupted after rename' 'from an independent receipt' 'retained the interrupted fallback' 'could not reuse'; do
+    awk -v marker="$marker" 'index($0, marker) == 0' "$temporary/approved-trial-log" > "$trial/rc0-update-trial.log"
+    write_trial_checksums
+    expect_no_receipt --verify-trial-fallback-approval "$trial" "$full_receipt" 123456789 2 one
+    grep -F 'update-trial evidence lacks ordered completion markers' "$temporary/receipt-error" >/dev/null
+done
+cp "$temporary/trial-log" "$trial/rc0-update-trial.log"
+write_trial_checksums
+network="$temporary/network-trial"
+mkdir "$network"
+cp "$trial/source.txt" "$trial/SHA256SUMS" "$network/"
+cat > "$temporary/network-trial.log" <<'LOG'
+PHANTOWD_NETWORK_TRIAL_MEDIA_PREPARED phase=prepare synthetic_ext4=true
+--- PASS: TestNetworkTrialAcrossGuestBoots (0.01s)
+PASS
+PHANTOWD_NETWORK_TRIAL_MEDIA_DONE phase=prepare evidence=previous_pending,interrupted_confirmation normal_unmount=true
+reboot: Restarting system
+PHANTOWD_NETWORK_TRIAL_MEDIA_PREPARED phase=recover synthetic_ext4=true
+--- PASS: TestNetworkTrialAcrossGuestBoots (0.01s)
+PASS
+PHANTOWD_NETWORK_TRIAL_MEDIA_DONE phase=recover evidence=previous_selected,replay_withheld normal_unmount=true
+reboot: Restarting system
+PHANTOWD_REVISIONSTORE_MEDIA_COMPLETE base_unchanged=true authority=false scope=qemu-only
+LOG
+write_network_checksums() (
+    cd "$network"
+    sha256sum rc0-network-trial.log source.txt SHA256SUMS > evidence.sha256
+)
+sed 's/$/\r/' "$temporary/network-trial.log" > "$network/rc0-network-trial.log"
+write_network_checksums
+run_receipt --verify-network-trial "$network" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 network-trial evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+expect_no_receipt --verify-network-trial "$network" "$full_receipt" 123456789 2 two
+expect_no_receipt --verify-network-trial "$network" "$temporary/other-run" 123456789 2 one
+cp "$temporary/network-trial.log" "$network/rc0-network-trial.log"
+expect_no_receipt --verify-network-trial "$network" "$full_receipt" 123456789 2 one
+for edit in '5d' '10d' '11d' '7s/PASS/SKIP/' '9s/replay_withheld/replay_applied/' '11s/base_unchanged=true/base_unchanged=false/'; do
+    sed "$edit" "$temporary/network-trial.log" > "$network/rc0-network-trial.log"
+    write_network_checksums
+    expect_no_receipt --verify-network-trial "$network" "$full_receipt" 123456789 2 one
+    grep -F 'network-trial evidence lacks ordered preparation, recovery, unmount and reboot markers' \
+        "$temporary/receipt-error" >/dev/null
+done
+mixed="$temporary/mixed"
+mkdir "$mixed"
+cp "$trial/source.txt" "$trial/SHA256SUMS" "$mixed/"
+cat > "$mixed/rc0-management.mixed-server.log" <<'LOG'
+PHANTOWD_RC0_MIXED_LISTENING scope=qemu-armv5
+PHANTOWD_RC0_MIXED_DRAIN nfs=unmounted smb=disconnected iscsi=busy stop=pending https=preserved logout=verified retry=stopped
+PHANTOWD_RC0_MIXED_OBSERVATION scope=qemu-armv5 init_us=100 transfer_window_us=200 system_request_us=50 memory_total_bytes=1000 memory_before_bytes=900 memory_round1_bytes=800 memory_round2_bytes=850 cpu_active_ticks=80 cpu_total_ticks=100
+PHANTOWD_RC0_MIXED_ROUNDS count=2 management_each_round=true original_backings=verified
+PHANTOWD_RC0_MIXED_SERVER boot=normal https=authenticated admitted=smb,nfs,iscsi writes=verified stop_without_drain=refused release=verified
+PHANTOWD_RC0_STATE_UNMOUNTED phase=mixed-server
+reboot: Restarting system
+LOG
+cat > "$mixed/rc0-management.mixed-client.log" <<'LOG'
+PHANTOWD_RC0_MIXED_CLIENT sessions=concurrent nfs=fsynced smb=readback iscsi=readback disconnect=verified
+reboot: Restarting system
+LOG
+write_mixed_observation() {
+    python3 -B "$script_dir/qemu-rc0-pair.py" --mixed-evidence \
+        "$mixed/rc0-management.mixed-server.log" "$mixed/rc0-management.mixed-client.log" \
+        "$mixed/source.txt" "$mixed/SHA256SUMS" > "$mixed/rc0-mixed-resource.json"
+}
+write_mixed_observation
+run_receipt --verify-mixed "$mixed" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 mixed-load evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+mixed_server="$mixed/rc0-management.mixed-server.log"
+cp "$mixed_server" "$temporary/mixed-server-complete.log"
+sed '/^PHANTOWD_RC0_MIXED_DRAIN /d' "$temporary/mixed-server-complete.log" > "$mixed_server"
+if write_mixed_observation 2> "$temporary/mixed-error"; then
+    echo 'Mixed evidence must include the verified drain' >&2
+    exit 1
+fi
+grep -Fx 'RC0 mixed server fixture failed' "$temporary/mixed-error" >/dev/null
+cp "$temporary/mixed-server-complete.log" "$mixed_server"
+write_mixed_observation
+expect_no_receipt --verify-mixed "$mixed" "$full_receipt" 123456789 2 two
+expect_no_receipt --verify-mixed "$mixed" "$full_receipt" 123456789 3 one
+expect_no_receipt --verify-mixed "$mixed" "$temporary/other-run" 123456789 2 one
+sed 's/bytes": 900/bytes": 901/' "$mixed/rc0-mixed-resource.json" > "$temporary/modified-resource.json"
+mv "$temporary/modified-resource.json" "$mixed/rc0-mixed-resource.json"
+expect_no_receipt --verify-mixed "$mixed" "$full_receipt" 123456789 2 one
+write_mixed_observation
+mv "$mixed/rc0-management.mixed-client.log" "$temporary/mixed-client.log"
+ln -s "$temporary/mixed-client.log" "$mixed/rc0-management.mixed-client.log"
+expect_no_receipt --verify-mixed "$mixed" "$full_receipt" 123456789 2 one
+rm "$mixed/rc0-management.mixed-client.log"
+printf '%s\n' 'reboot: Restarting system' > "$mixed/rc0-management.mixed-client.log"
+expect_no_receipt --verify-mixed "$mixed" "$full_receipt" 123456789 2 one
+mv "$temporary/mixed-client.log" "$mixed/rc0-management.mixed-client.log"
+sed '1s/^[0-9a-f]/z/' "$rc0_a/rc0-armv5/SHA256SUMS" > "$mixed/SHA256SUMS"
+write_mixed_observation
+expect_no_receipt --verify-mixed "$mixed" "$full_receipt" 123456789 2 one
+cp "$rc0_a/rc0-armv5/SHA256SUMS" "$mixed/SHA256SUMS"
+write_mixed_observation
+run_receipt --verify-mixed "$mixed" "$full_receipt" 123456789 2 one >/dev/null
+cooling="$temporary/cooling"
+mkdir "$cooling"
+cp "$trial/source.txt" "$trial/SHA256SUMS" "$cooling/"
+{
+    printf '%s\r\n' \
+        'PHANTOWD_RC0_UPDATE_TRIAL_STATUS absent=unavailable empty=no_trial retained_intent=review_required https=authenticated' \
+        'PHANTOWD_RC0_UNRECORDED_CANDIDATE https=authenticated state=review_required journal=unchanged' \
+        'PHANTOWD_RC0_COOLING_HOLD smb=held nfs=held iscsi=held storage=unbound https=authenticated policy=unchanged' \
+        'PHANTOWD_RC0_COOLING_LISTENERS before=none tcp4=https-loopback-only tcp6=none udp4=none udp6=none after=none' \
+        'PHANTOWD_RC0_STATE_UNMOUNTED phase=cooling-hold' \
+        '[   12.000000] reboot: Restarting system'
+} > "$temporary/cooling-log"
+cooling_log="$cooling/rc0-management.cooling-hold.log"
+cp "$temporary/cooling-log" "$cooling_log"
+write_cooling_checksums() (
+    cd "$cooling"
+    sha256sum rc0-management.cooling-hold.log source.txt SHA256SUMS > evidence.sha256
+)
+write_cooling_checksums
+run_receipt --verify-cooling-hold "$cooling" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 cooling-hold evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+expect_no_receipt --verify-cooling-hold "$cooling" "$full_receipt" 123456789 2 two
+expect_no_receipt --verify-cooling-hold "$cooling" "$temporary/other-run" 123456789 2 one
+printf 'changed log\n' >> "$cooling_log"
+expect_no_receipt --verify-cooling-hold "$cooling" "$full_receipt" 123456789 2 one
+for bad_log in missing unrecorded reordered failed; do
+    case "$bad_log" in
+        unrecorded)
+            sed '/^PHANTOWD_RC0_UNRECORDED_CANDIDATE /d' "$temporary/cooling-log" > "$cooling_log" ;;
+        missing)
+            sed '/^PHANTOWD_RC0_STATE_UNMOUNTED /d' "$temporary/cooling-log" > "$cooling_log" ;;
+        reordered)
+            { tail -n 1 "$temporary/cooling-log"; sed '$d' "$temporary/cooling-log"; } > "$cooling_log" ;;
+        failed)
+            cat "$temporary/cooling-log" > "$cooling_log"
+            printf 'PHANTOWD_RC0_SUPERVISOR_FAILED\n' >> "$cooling_log" ;;
+    esac
+    write_cooling_checksums
+    expect_no_receipt --verify-cooling-hold "$cooling" "$full_receipt" 123456789 2 one
+    grep -F 'cooling-hold evidence lacks ordered' "$temporary/receipt-error" >/dev/null
+done
+cp "$temporary/cooling-log" "$cooling_log"
+write_cooling_checksums
+expect_no_receipt --verify-cooling-console "$cooling" "$full_receipt" 123456789 2 one
+console='PHANTOWD_RC0_COOLING_CONSOLE qemu=observed unverified=observed sensor=not-applicable unprivileged=refused'
+awk -v marker="$console" '/^PHANTOWD_RC0_COOLING_HOLD / { print marker "\r" } { print }' \
+    "$temporary/cooling-log" > "$cooling_log"
+write_cooling_checksums
+run_receipt --verify-cooling-console "$cooling" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 cooling-console evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+expect_no_receipt --verify-cooling-trial-history "$cooling" "$full_receipt" 123456789 2 one
+cp "$cooling_log" "$temporary/cooling-console.log"
+history='PHANTOWD_RC0_TRIAL_CONFIRMATION_HISTORY candidate=deadline_expired fallback_current=confirmed fallback_previous=review https=authenticated journal=unchanged'
+awk -v marker="$history" '/^PHANTOWD_RC0_COOLING_CONSOLE / { print marker "\r" } { print }' \
+    "$temporary/cooling-console.log" > "$temporary/cooling-trial-history.log"
+cp "$temporary/cooling-trial-history.log" "$cooling_log"
+write_cooling_checksums
+run_receipt --verify-cooling-trial-history "$cooling" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 cooling-trial-history evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+for edit in '3p' '3{h;d;};4G' '3s/fallback_previous=review/fallback_previous=confirmed/'; do
+    sed "$edit" "$temporary/cooling-trial-history.log" > "$cooling_log"
+    write_cooling_checksums
+    expect_no_receipt --verify-cooling-trial-history "$cooling" "$full_receipt" 123456789 2 one
+done
+cp "$temporary/cooling-console.log" "$cooling_log"
+printf '%s\r\n' "$console" >> "$cooling_log"
+write_cooling_checksums
+expect_no_receipt --verify-cooling-console "$cooling" "$full_receipt" 123456789 2 one
+grep -F 'cooling-console evidence lacks ordered' "$temporary/receipt-error" >/dev/null
+runtime="$temporary/cooling-runtime"
+mkdir "$runtime"
+cp "$trial/source.txt" "$trial/SHA256SUMS" "$runtime/"
+runtime_server=rc0-management.mixed-cooling-loss-server.log
+runtime_client=rc0-management.mixed-cooling-loss-client.log
+ext2='VFS: Mounted root (ext2 filesystem) readonly on device 8:0.'
+printf '%s\r\n' "$ext2" \
+    'PHANTOWD_RC0_MIXED_LISTENING scope=qemu-armv5' \
+    'PHANTOWD_RC0_MIXED_COOLING_SERVER admitted=smb,nfs,iscsi runtime_loss=latched model_restored=verified ingress=quarantined data=preserved https=authenticated' \
+    'reboot: Restarting system' > "$temporary/cooling-server.log"
+printf '%s\n' "$ext2" \
+    'PHANTOWD_RC0_MIXED_COOLING_CLIENT sessions=held original_writes=verified smb_new=dropped nfs_new=dropped nfs_mounted_io=blocked iscsi_new=dropped' \
+    '[   12.000000] reboot: Restarting system' > "$temporary/cooling-client.log"
+write_runtime_checksums() (
+    cd "$runtime"
+    sha256sum "$runtime_server" "$runtime_client" source.txt SHA256SUMS > evidence.sha256
+)
+cp "$temporary/cooling-server.log" "$runtime/$runtime_server"
+cp "$temporary/cooling-client.log" "$runtime/$runtime_client"
+write_runtime_checksums
+run_receipt --verify-cooling-runtime "$runtime" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 cooling-runtime evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+expect_no_receipt --verify-cooling-runtime-iscsi "$runtime" "$full_receipt" 123456789 2 one
+cooling_read='PHANTOWD_RC0_MIXED_COOLING_ISCSI_READ session=original request=sent result=timeout reconnect=disabled'
+awk -v marker="$cooling_read" 'NR == 2 { print marker } 1' "$temporary/cooling-client.log" > "$runtime/$runtime_client"
+write_runtime_checksums
+run_receipt --verify-cooling-runtime-iscsi "$runtime" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 cooling-runtime-iscsi evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+for edit in '2p' '2{h;d;};3G' '2s/result=timeout/result=success/'; do
+    awk -v marker="$cooling_read" 'NR == 2 { print marker } 1' "$temporary/cooling-client.log" |
+        sed "$edit" > "$runtime/$runtime_client"
+    write_runtime_checksums
+    expect_no_receipt --verify-cooling-runtime-iscsi "$runtime" "$full_receipt" 123456789 2 one
+done
+cp "$temporary/cooling-client.log" "$runtime/$runtime_client"
+write_runtime_checksums
+expect_no_receipt --verify-cooling-runtime "$runtime" "$full_receipt" 123456789 2 two
+expect_no_receipt --verify-cooling-runtime "$runtime" "$full_receipt" 123456789 3 one
+expect_no_receipt --verify-cooling-runtime "$runtime" "$temporary/other-run" 123456789 2 one
+printf 'changed log\n' >> "$runtime/$runtime_client"
+expect_no_receipt --verify-cooling-runtime "$runtime" "$full_receipt" 123456789 2 one
+cp "$temporary/cooling-client.log" "$runtime/$runtime_client"
+for edit in '1d' '3d' '3p' '2{h;d;};3G' '1s/ext2/squashfs/' '4a\PHANTOWD_RC0_SUPERVISOR_FAILED'; do
+    sed "$edit" "$temporary/cooling-server.log" > "$runtime/$runtime_server"
+    write_runtime_checksums
+    expect_no_receipt --verify-cooling-runtime "$runtime" "$full_receipt" 123456789 2 one
+done
+cp "$temporary/cooling-server.log" "$runtime/$runtime_server"
+cp "$temporary/cooling-server.log" "$runtime/$runtime_client"
+write_runtime_checksums
+expect_no_receipt --verify-cooling-runtime "$runtime" "$full_receipt" 123456789 2 one
+mv "$runtime/$runtime_client" "$temporary/wrong-role.log"
+ln -s "$temporary/cooling-client.log" "$runtime/$runtime_client"
+write_runtime_checksums
+expect_no_receipt --verify-cooling-runtime "$runtime" "$full_receipt" 123456789 2 one
+rm "$runtime/$runtime_client"
+cp "$temporary/cooling-client.log" "$runtime/$runtime_client"
+sed '1s/^[0-9a-f]/z/' "$trial/SHA256SUMS" > "$runtime/SHA256SUMS"
+write_runtime_checksums
+expect_no_receipt --verify-cooling-runtime "$runtime" "$full_receipt" 123456789 2 one
+cp "$trial/SHA256SUMS" "$runtime/SHA256SUMS"
+run_receipt --lane-source 123456789 2 two > "$runtime/source.txt"
+write_runtime_checksums
+run_receipt --verify-cooling-runtime "$runtime" "$full_receipt" 123456789 2 two >/dev/null
+registry="$temporary/volume-registry"
+mkdir "$registry"
+cp "$trial/source.txt" "$trial/SHA256SUMS" "$registry/"
+registry_seed=rc0-management.registry-seed.log
+registry_reopen=rc0-management.registry-reopen.log
+registry_uuid=11111111-2222-3333-4444-555555555555
+registry_build_log() {
+    printf '%s\r\n' \
+        'VFS: Mounted root (ext2 filesystem) readonly on device 8:0.' \
+        "EXT4-fs (sdb): mounted filesystem $registry_uuid r/w with ordered data mode. Quota mode: disabled." \
+        "$2" "EXT4-fs (sdb): unmounting filesystem $registry_uuid." \
+        "PHANTOWD_RC0_STATE_UNMOUNTED phase=$1" 'reboot: Restarting system'
+}
+registry_build_log registry-seed \
+    'PHANTOWD_RC0_REGISTRY_SEED original=bound second=unclaimed live_commit=refused live_review=refused stage_review=verified pending=retained stage_and_intent=preserved base_boot=verified append=published intent=retained revision=2' \
+    > "$temporary/registry-seed.log"
+registry_build_log registry-reopen \
+    'PHANTOWD_RC0_REGISTRY_REOPEN retained_evidence=verified intent_review=verified interrupted_boot=refused same_file=refused stale_grant=refused incomplete_grant=refused wrong_uuid=refused publication=confirmed inode=retained original=bound second=bound data=verified https=verified revision=2' \
+    > "$temporary/registry-reopen.log"
+cp "$temporary/registry-seed.log" "$registry/$registry_seed"
+cp "$temporary/registry-reopen.log" "$registry/$registry_reopen"
+seal_registry() (
+    cd "$registry"
+    sha256sum "$registry_seed" "$registry_reopen" source.txt SHA256SUMS > evidence.sha256
+)
+seal_registry
+run_receipt --verify-volume-registry "$registry" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 volume-registry evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+expect_no_receipt --verify-volume-registry "$registry" "$full_receipt" 123456789 2 two
+expect_no_receipt --verify-volume-registry "$registry" "$temporary/other-run" 123456789 2 one
+sed 's/https=verified/https=skipped/' "$temporary/registry-reopen.log" > "$registry/$registry_reopen"
+expect_no_receipt --verify-volume-registry "$registry" "$full_receipt" 123456789 2 one
+grep -F 'volume-registry evidence checksums differ' "$temporary/receipt-error" >/dev/null
+awk '/^EXT4-fs \(sdb\): unmounting/ { kernel = $0; next }
+    /^PHANTOWD_RC0_STATE_UNMOUNTED / { print; print kernel; next }
+    1' "$temporary/registry-reopen.log" > "$registry/$registry_reopen"
+seal_registry
+run_receipt --verify-volume-registry "$registry" "$full_receipt" 123456789 2 one >/dev/null
+for edit in "s/$registry_uuid/22222222-3333-4444-5555-666666666666/g" 's/r\/w/ro/' \
+    '/^EXT4-fs (sdb): unmounting/d' '/^PHANTOWD_RC0_STATE_UNMOUNTED /d' \
+    '/^EXT4-fs (sdb): unmounting/p' '/^PHANTOWD_RC0_STATE_UNMOUNTED /p' \
+    's/intent_review=verified/intent_review=unknown/'
+do
+    sed "$edit" "$temporary/registry-reopen.log" > "$registry/$registry_reopen"
+    seal_registry
+    expect_no_receipt --verify-volume-registry "$registry" "$full_receipt" 123456789 2 one
+    grep -F 'volume-registry evidence lacks ordered recovery on the same state disk' "$temporary/receipt-error" >/dev/null
+done
+awk '/^EXT4-fs \(sdb\): unmounting/ { kernel = $0; next } 1
+    END { print kernel }' "$temporary/registry-reopen.log" > "$registry/$registry_reopen"
+seal_registry
+expect_no_receipt --verify-volume-registry "$registry" "$full_receipt" 123456789 2 one
+grep -F 'volume-registry evidence lacks ordered recovery on the same state disk' "$temporary/receipt-error" >/dev/null
+malformed_uuid=1111111-2222-3333-4444-5555555555555
+sed "s/$registry_uuid/$malformed_uuid/g" "$temporary/registry-seed.log" > "$registry/$registry_seed"
+sed "s/$registry_uuid/$malformed_uuid/g" "$temporary/registry-reopen.log" > "$registry/$registry_reopen"
+seal_registry
+expect_no_receipt --verify-volume-registry "$registry" "$full_receipt" 123456789 2 one
+grep -F 'volume-registry evidence lacks ordered recovery on the same state disk' "$temporary/receipt-error" >/dev/null
+cp "$temporary/registry-seed.log" "$registry/$registry_seed"
+cp "$temporary/registry-reopen.log" "$registry/$registry_reopen"
+run_receipt --lane-source 123456789 2 two > "$registry/source.txt"
+seal_registry
+run_receipt --verify-volume-registry "$registry" "$full_receipt" 123456789 2 two >/dev/null
+
+initial="$temporary/initial-recovery"
+mkdir "$initial"
+cp "$trial/source.txt" "$trial/SHA256SUMS" "$initial/"
+stage=rc0-management.initial-recovery-stage.log
+resume=rc0-management.initial-recovery-resume.log
+printf '%s\r\n' \
+    'PHANTOWD_RC0_INITIAL_RECOVERY_STAGE roles=complete synced=true shutdown=awaited' \
+    'PHANTOWD_RC0_INITIAL_RECOVERY_INTERRUPTED guest=armv5 signal=SIGKILL synced=true' > "$initial/$stage"
+printf '%s\r\n' \
+    '[   4.000000] EXT4-fs (sdb): recovery complete' \
+    'PHANTOWD_RC0_INITIAL_RETENTION_READY original_inode=retained partial_bytes=unchanged no_replace=verified retry=verified renewed_provisioning=verified published_state=protected' \
+    'PHANTOWD_RC0_INITIAL_REVIEW_READY busy=refused empty=verified incomplete=verified fifo=refused conflict=flagged unknown=flagged published=verified' \
+    'PHANTOWD_RC0_INITIAL_RECOVERY_READY mismatch=refused aliases=refused unknown=retained roles=unchanged retry=verified https_admin=verified unmounted=true' \
+    '[  10.000000] reboot: Restarting system' > "$temporary/initial-resume.log"
+cp "$temporary/initial-resume.log" "$initial/$resume"
+write_initial_checksums() (
+    cd "$initial"
+    sha256sum "$stage" "$resume" source.txt SHA256SUMS > evidence.sha256
+)
+write_initial_checksums
+run_receipt --verify-initial-recovery "$initial" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 initial-recovery evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+expect_no_receipt --verify-initial-recovery "$initial" "$full_receipt" 123456789 2 two
+expect_no_receipt --verify-initial-recovery "$initial" "$temporary/other-run" 123456789 2 one
+printf 'changed log\n' >> "$initial/$resume"
+expect_no_receipt --verify-initial-recovery "$initial" "$full_receipt" 123456789 2 one
+sed '1d' "$temporary/initial-resume.log" > "$initial/$resume"
+write_initial_checksums
+expect_no_receipt --verify-initial-recovery "$initial" "$full_receipt" 123456789 2 one
+grep -F 'initial-recovery evidence lacks ordered' "$temporary/receipt-error" >/dev/null
+cp "$temporary/initial-resume.log" "$initial/$resume"
+sed '$d' "$initial/$stage" > "$temporary/initial-without-interruption.log"
+mv "$temporary/initial-without-interruption.log" "$initial/$stage"
+write_initial_checksums
+expect_no_receipt --verify-initial-recovery "$initial" "$full_receipt" 123456789 2 one
+grep -F 'initial-recovery evidence lacks ordered' "$temporary/receipt-error" >/dev/null
+tls="$temporary/tls-persistence"
+mkdir "$tls"
+cp "$trial/source.txt" "$trial/SHA256SUMS" "$tls/"
+original_certificate=$(printf '%064d' 1)
+replacement_certificate=$(printf '%064d' 2)
+for phase in seed verify rotated; do
+    case "$phase" in
+        rotated) certificate=$replacement_certificate ;;
+        *) certificate=$original_certificate ;;
+    esac
+    {
+        printf 'PHANTOWD_RC0_TLS_CERTIFICATE phase=%s sha256=%s\r\n' "$phase" "$certificate"
+        if [ "$phase" = verify ]; then
+            printf '%s\r\n' 'PHANTOWD_RC0_TLS_ROTATION live=refused wrong_fingerprint=refused stale=refused replacement=published'
+            printf 'PHANTOWD_RC0_TLS_CERTIFICATE phase=replacement sha256=%s\r\n' "$replacement_certificate"
+        fi
+        printf 'PHANTOWD_RC0_SUPERVISOR_READY phase=%s https_login=true tls=local_provisioned policy=confirmed same_file=refused wrong_bytes=refused synthetic_state=true clean_stop=true\r\n' "$phase"
+        printf 'PHANTOWD_RC0_STATE_UNMOUNTED phase=%s\r\n' "$phase"
+        printf '%s\r\n' '[   12.000000] reboot: Restarting system'
+    } > "$temporary/rc0-management.$phase.log"
+    cp "$temporary/rc0-management.$phase.log" "$tls/"
+done
+write_tls_checksums() (
+    cd "$tls"
+    sha256sum rc0-management.seed.log rc0-management.verify.log rc0-management.rotated.log source.txt SHA256SUMS > evidence.sha256
+)
+write_tls_checksums
+run_receipt --verify-tls-persistence "$tls" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 tls-persistence evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+expect_no_receipt --verify-tls-persistence "$tls" "$full_receipt" 123456789 2 two
+expect_no_receipt --verify-tls-persistence "$tls" "$temporary/other-run" 123456789 2 one
+sed "1s/$replacement_certificate/$original_certificate/" "$temporary/rc0-management.rotated.log" > "$tls/rc0-management.rotated.log"
+expect_no_receipt --verify-tls-persistence "$tls" "$full_receipt" 123456789 2 one
+write_tls_checksums
+expect_no_receipt --verify-tls-persistence "$tls" "$full_receipt" 123456789 2 one
+grep -F 'TLS persistence evidence lacks ordered' "$temporary/receipt-error" >/dev/null
+cp "$temporary/rc0-management.rotated.log" "$tls/"
+sed '/^PHANTOWD_RC0_SUPERVISOR_READY /d' "$temporary/rc0-management.seed.log" > "$tls/rc0-management.seed.log"
+write_tls_checksums
+expect_no_receipt --verify-tls-persistence "$tls" "$full_receipt" 123456789 2 one
+grep -F 'TLS persistence evidence lacks ordered' "$temporary/receipt-error" >/dev/null
+cp "$temporary/rc0-management.seed.log" "$tls/"
+awk 'NR == 2 { rotation = $0; next } { print } NR == 3 { print rotation }' \
+    "$temporary/rc0-management.verify.log" > "$tls/rc0-management.verify.log"
+write_tls_checksums
+expect_no_receipt --verify-tls-persistence "$tls" "$full_receipt" 123456789 2 one
+grep -F 'TLS persistence evidence lacks ordered' "$temporary/receipt-error" >/dev/null
+awk -v original="$original_certificate" '
+    { print }
+    NR == 1 {
+        printf "PHANTOWD_RC0_TLS_CERTIFICATE phase=full-media-recovery sha256=%s\r\n", original
+        print "PHANTOWD_RC0_TLS_FULL_MEDIA replace=refused reason=enospc original=unchanged stage=retained https=restored\r"
+    }
+' "$temporary/rc0-management.verify.log" > "$temporary/tls-full-media.log"
+cp "$temporary/tls-full-media.log" "$tls/rc0-management.verify.log"
+write_tls_checksums
+run_receipt --verify-tls-persistence "$tls" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 tls-persistence evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+sed '/^PHANTOWD_RC0_TLS_FULL_MEDIA /d' "$temporary/tls-full-media.log" > "$tls/rc0-management.verify.log"
+write_tls_checksums
+expect_no_receipt --verify-tls-persistence "$tls" "$full_receipt" 123456789 2 one
+sed "/phase=full-media-recovery /s/$original_certificate/$replacement_certificate/" \
+    "$temporary/tls-full-media.log" > "$tls/rc0-management.verify.log"
+write_tls_checksums
+expect_no_receipt --verify-tls-persistence "$tls" "$full_receipt" 123456789 2 one
+cp "$temporary/tls-full-media.log" "$tls/rc0-management.verify.log"
+rotated="$tls/rc0-management.rotated.log"
+publication='PHANTOWD_RC0_PUBLICATION_RESUME incomplete=refused changed=retained complete=resumed clone=original startup=held withdrawal=verified'
+withdrawal='PHANTOWD_RC0_WITHDRAWAL_RESUME busy=reviewed attached=resumed detached=resumed partial_cleanup=resumed unknown=preserved original_state=unchanged'
+expect_no_boot_resumption() {
+    write_tls_checksums
+    expect_no_receipt --verify-tls-and-boot-resumption "$tls" "$full_receipt" 123456789 2 one
+    grep -F 'TLS and boot resumption evidence lacks ordered completion markers' "$temporary/receipt-error" >/dev/null
+}
+expect_no_boot_resumption
+for fault in missing reordered duplicate changed; do
+    {
+        case "$fault" in
+            missing) printf '%s\r\n' "$withdrawal" ;;
+            reordered) printf '%s\r\n' "$withdrawal" "$publication" ;;
+            duplicate) printf '%s\r\n' "$publication" "$publication" "$withdrawal" ;;
+            changed) printf '%s\r\n' "${publication%withdrawal=verified}withdrawal=unknown" "$withdrawal" ;;
+        esac
+        cat "$temporary/rc0-management.rotated.log"
+    } > "$rotated"
+    expect_no_boot_resumption
+done
+{
+    printf '%s\r\n' "$publication" "$withdrawal"
+    cat "$temporary/rc0-management.rotated.log"
+} > "$rotated"
+{
+    printf '%s\r\n' "$publication"
+    cat "$temporary/tls-full-media.log"
+} > "$tls/rc0-management.verify.log"
+expect_no_boot_resumption
+cp "$temporary/rc0-management.verify.log" "$tls/rc0-management.verify.log"
+expect_no_boot_resumption
+cp "$temporary/tls-full-media.log" "$tls/rc0-management.verify.log"
+write_tls_checksums
+run_receipt --verify-tls-and-boot-resumption "$tls" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 tls-and-boot-resumption evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+restore="$temporary/nas-restore"
+mkdir "$restore"
+cp "$trial/source.txt" "$trial/SHA256SUMS" "$restore/"
+for phase in restore-seed restore-reopen; do
+    case "$phase" in
+        restore-seed) marker='PHANTOWD_RC0_NAS_RESTORE_SAVED https=verified preview=unchanged explicit_put=verified stale=refused revision=2' ;;
+        restore-reopen) marker='PHANTOWD_RC0_NAS_RESTORE_REOPENED https=verified stale_confirmation=refused exact_bytes=verified revision=2' ;;
+    esac
+    printf '%s\r\n' "$marker" "PHANTOWD_RC0_STATE_UNMOUNTED phase=$phase" \
+        '[   12.000000] reboot: Restarting system' > "$temporary/rc0-management.$phase.log"
+    cp "$temporary/rc0-management.$phase.log" "$restore/"
+done
+write_restore_checksums() (
+    cd "$restore"
+    sha256sum rc0-management.restore-seed.log rc0-management.restore-reopen.log source.txt SHA256SUMS > evidence.sha256
+)
+write_restore_checksums
+run_receipt --verify-nas-restore "$restore" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 nas-restore evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+expect_no_receipt --verify-nas-restore "$restore" "$full_receipt" 123456789 2 two
+expect_no_receipt --verify-nas-restore "$restore" "$temporary/other-run" 123456789 2 one
+sed 's/exact_bytes=verified/exact_bytes=changed/' \
+    "$temporary/rc0-management.restore-reopen.log" > "$restore/rc0-management.restore-reopen.log"
+expect_no_receipt --verify-nas-restore "$restore" "$full_receipt" 123456789 2 one
+write_restore_checksums
+expect_no_receipt --verify-nas-restore "$restore" "$full_receipt" 123456789 2 one
+grep -F 'NAS restore evidence lacks ordered' "$temporary/receipt-error" >/dev/null
+cp "$temporary/rc0-management.restore-reopen.log" "$restore/"
+awk 'NR == 1 { saved = $0; next } { print } NR == 2 { print saved }' \
+    "$temporary/rc0-management.restore-seed.log" > "$restore/rc0-management.restore-seed.log"
+write_restore_checksums
+expect_no_receipt --verify-nas-restore "$restore" "$full_receipt" 123456789 2 one
+grep -F 'NAS restore evidence lacks ordered' "$temporary/receipt-error" >/dev/null
+cp "$temporary/rc0-management.restore-seed.log" "$restore/"
+expect_no_receipt --verify-nas-restore-recovery "$restore" "$full_receipt" 123456789 2 one
+recovery_log="$restore/rc0-management.restore-recovery.log"
+recovery_marker='PHANTOWD_RC0_NAS_RESTORE_RECOVERED stale=refused pending=retained same_file=refused incomplete_boot=refused live_recovery=refused receipt=verified inode=retained https=verified revision=2'
+write_restore_recovery_checksums() (
+    cd "$restore"
+    sha256sum rc0-management.restore-seed.log rc0-management.restore-reopen.log rc0-management.restore-recovery.log source.txt SHA256SUMS > evidence.sha256
+)
+printf '%s\r\n' "$recovery_marker" 'PHANTOWD_RC0_STATE_UNMOUNTED phase=restore-recovery' \
+    '[   12.000000] reboot: Restarting system' > "$recovery_log"
+write_restore_recovery_checksums
+run_receipt --verify-nas-restore-recovery "$restore" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 nas-restore-recovery evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+sed 's/receipt=verified/receipt=missing/' "$recovery_log" > "$temporary/recovery-wrong"
+mv "$temporary/recovery-wrong" "$recovery_log"
+write_restore_recovery_checksums
+expect_no_receipt --verify-nas-restore-recovery "$restore" "$full_receipt" 123456789 2 one
+grep -F 'NAS restore evidence lacks ordered' "$temporary/receipt-error" >/dev/null
+aliased_build="$temporary/aliased-build"
+cp -a "$rc0_b" "$aliased_build"
+unlink "$aliased_build/rc0-armv5/zImage"
+ln "$rc0_a/rc0-armv5/zImage" "$aliased_build/rc0-armv5/zImage"
+expect_rejection "a shared file inode in separate RC0 directories" --rc0-with-lane-evidence "$rc0_a" "$aliased_build"
+grep -F 'build-artifact sets share file objects' "$temporary/rejection.log" >/dev/null
+expect_no_receipt "$rc0_a" "$aliased_build" 123456789 2
+mv "$rc0_b" "$temporary/unavailable-peer"
+run_receipt --verify-candidate "$rc0_a" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+printf '%s\n' format=phantowd-rc0-candidate-check-v1 "commit=$commit" "tree=$tree" \
+    run_id=123456789 run_attempt=2 lane=one flashable=no installable=no \
+    matches_comparison_receipt=yes > "$temporary/expected-candidate-check"
+cmp "$temporary/expected-candidate-check" "$temporary/receipt"
+mv "$temporary/unavailable-peer" "$rc0_b"
+run_receipt --verify-candidate "$rc0_b" "$full_receipt" 123456789 2 two > "$temporary/receipt"
+grep -Fx 'lane=two' "$temporary/receipt" >/dev/null
+expect_no_receipt --verify-candidate "$rc0_a" "$full_receipt" 123456789 2 two
+expect_no_receipt --verify-candidate "$rc0_a" "$full_receipt" 123456789 3 one
+expect_no_receipt --verify-candidate "$rc0_a" "$full_receipt" 123456790 2 one
+expect_no_receipt --verify-candidate "$rc0_a" "$full_receipt" 123456789 2 three
+ln -s "$full_receipt" "$temporary/receipt-alias"
+expect_no_receipt --verify-candidate "$rc0_a" "$temporary/receipt-alias" 123456789 2 one
+mkfifo "$temporary/receipt-fifo"
+expect_no_receipt --verify-candidate "$rc0_a" "$temporary/receipt-fifo" 123456789 2 one
+cp "$full_receipt" "$temporary/candidate-drift"
+printf '\n' >> "$temporary/candidate-drift"
+expect_no_receipt --verify-candidate "$rc0_a" "$temporary/candidate-drift" 123456789 2 one
+printf '\n' >> "$rc0_a/rc0-armv5/SHA256SUMS"
+expect_no_receipt --verify-candidate "$rc0_a" "$full_receipt" 123456789 2 one
+rc0_manifest "$rc0_a"
+printf 'changed candidate SBOM\n' >> "$rc0_a/rc0-armv5/sbom.cdx.json"
+rc0_manifest "$rc0_a"
+expect_no_receipt --verify-candidate "$rc0_a" "$full_receipt" 123456789 2 one
+grep -F 'candidate does not match the full comparison receipt' "$temporary/receipt-error" >/dev/null
+cp "$rc0_b/rc0-armv5/sbom.cdx.json" "$rc0_b/rc0-armv5/SHA256SUMS" "$rc0_a/rc0-armv5/"
+expect_no_receipt "$rc0_a" "$rc0_a/." 123456789 2
+grep -F 'comparison requires two distinct build directories' "$temporary/receipt-error" >/dev/null
+expect_no_receipt "$rc0_a" "$rc0_b" invalid 2
+expect_no_receipt "$rc0_a" "$rc0_b" 123456789 02
+grep -F 'run ID and attempt must be positive decimal integers' "$temporary/receipt-error" >/dev/null
+expect_no_receipt "$rc0_a" "$rc0_b" 123456789 3
+expect_no_receipt "$rc0_a" "$rc0_b" 123456790 2
+expect_no_receipt "$rc0_b" "$rc0_a" 123456789 2
+cp "$rc0_a/source.txt" "$rc0_b/source.txt"
+expect_no_receipt "$rc0_a" "$rc0_b" 123456789 2
+grep -F 'build evidence for lane two has a mismatched identity' "$temporary/receipt-error" >/dev/null
+sed 's/^tree=.*/tree=wrong/' "$temporary/source-two" > "$rc0_b/source.txt"
+expect_no_receipt "$rc0_a" "$rc0_b" 123456789 2
+rm "$rc0_b/source.txt"
+ln -s "$temporary/source-two" "$rc0_b/source.txt"
+expect_no_receipt "$rc0_a" "$rc0_b" 123456789 2
+rm "$rc0_b/source.txt"
+mkfifo "$rc0_b/source.txt"
+expect_no_receipt "$rc0_a" "$rc0_b" 123456789 2
+rm "$rc0_b/source.txt"
+cp "$temporary/source-two" "$rc0_b/source.txt"
+printf '%s' "$commit" > "$rc0_b/source-commit.txt"
+expect_no_receipt "$rc0_a" "$rc0_b" 123456789 2
+grep -F 'build source commit does not match the checkout' "$temporary/receipt-error" >/dev/null
+rm "$rc0_b/source-commit.txt"
+mkfifo "$rc0_b/source-commit.txt"
+expect_no_receipt "$rc0_a" "$rc0_b" 123456789 2
+grep -F 'build source commit does not match the checkout' "$temporary/receipt-error" >/dev/null
+rm "$rc0_b/source-commit.txt"
+printf '%s\n' "$commit" > "$rc0_b/source-commit.txt"
 expect_rejection "the RC0 comparison set in the legacy profile" "$rc0_a" "$rc0_b"
 
 printf 'malformed\n' >> "$rc0_b/rc0-armv5/SHA256SUMS"
-expect_rejection "a damaged RC0 manifest" --rc0 "$rc0_a" "$rc0_b"
+expect_rejection "a damaged RC0 manifest" --rc0-with-lane-evidence "$rc0_a" "$rc0_b"
+expect_no_receipt "$rc0_a" "$rc0_b" 123456789 2
 printf 'changed SBOM\n' >> "$rc0_b/rc0-armv5/sbom.cdx.json"
 rc0_manifest "$rc0_b"
-expect_rejection "RC0 metadata that matches its manifest but differs" --rc0 "$rc0_a" "$rc0_b"
+expect_rejection "RC0 metadata that matches its manifest but differs" --rc0-with-lane-evidence "$rc0_a" "$rc0_b"
+expect_no_receipt "$rc0_a" "$rc0_b" 123456789 2
+grep -F 'artifact differs: rc0-armv5/SHA256SUMS ' "$temporary/rejection.log" >/dev/null
+grep -F 'artifact differs: rc0-armv5/sbom.cdx.json ' "$temporary/rejection.log" >/dev/null
 
 cp "$rc0_a/rc0-armv5/sbom.cdx.json" "$rc0_a/rc0-armv5/SHA256SUMS" "$rc0_b/rc0-armv5/"
+printf 'changed legal source receipt\n' >> "$rc0_b/rc0-armv5/legal-files.sha256"
+rc0_manifest "$rc0_b"
+expect_rejection "different legal source inventories" --rc0-with-lane-evidence "$rc0_a" "$rc0_b"
+grep -F 'artifact differs: rc0-armv5/legal-files.sha256 ' "$temporary/rejection.log" >/dev/null
+cp "$rc0_a/rc0-armv5/legal-files.sha256" "$rc0_a/rc0-armv5/SHA256SUMS" "$rc0_b/rc0-armv5/"
 rm "$rc0_b/rc0-armv5/linux.config"
-expect_rejection "a missing RC0 configuration" --rc0 "$rc0_a" "$rc0_b"
+expect_rejection "a missing RC0 configuration" --rc0-with-lane-evidence "$rc0_a" "$rc0_b"
 cp "$rc0_a/rc0-armv5/linux.config" "$rc0_b/rc0-armv5/"
 printf 'out-of-scope\n' > "$rc0_b/rc0-armv5/unlisted"
-expect_rejection "extra files beside RC0 images" --rc0 "$rc0_a" "$rc0_b"
+expect_rejection "extra files beside RC0 images" --rc0-with-lane-evidence "$rc0_a" "$rc0_b"
+
+compiled_a="$temporary/compiled-a"
+compiled_b="$temporary/compiled-b"
+mkdir "$compiled_a" "$compiled_b"
+cp "$rc0_a/source.txt" "$compiled_a/source.txt"
+cp "$rc0_b/source.txt" "$compiled_b/source.txt"
+for lane in "$compiled_a" "$compiled_b"; do
+    head -n 3 "$rc0_a/rc0-armv5/SHA256SUMS" > "$lane/rc0-compiled-images.sha256"
+done
+run_receipt --compiled "$compiled_a" "$compiled_b" 123456789 2 > "$temporary/receipt"
+{
+    printf '%s\n' format=phantowd-rc0-compiled-image-comparison-v2 "commit=$commit" "tree=$tree" \
+        run_id=123456789 run_attempt=2 lanes=one,two flashable=no installable=no qemu_qualified=no \
+        comparison=sha256-manifests sha256sums=
+    cat "$compiled_a/rc0-compiled-images.sha256"
+} > "$temporary/expected-receipt"
+cmp "$temporary/expected-receipt" "$temporary/receipt"
+cp "$temporary/receipt" "$temporary/compiled-comparison"
+compiled_alias="$temporary/compiled-alias"
+mkdir "$compiled_alias"
+cp "$compiled_b/source.txt" "$compiled_alias/source.txt"
+ln "$compiled_a/rc0-compiled-images.sha256" "$compiled_alias/rc0-compiled-images.sha256"
+expect_no_receipt --compiled "$compiled_a" "$compiled_alias" 123456789 2
+grep -F 'compiled hash manifests share one file object' "$temporary/receipt-error" >/dev/null
+expect_no_receipt --verify-candidate "$rc0_a" "$temporary/compiled-comparison" 123456789 2 one
+expect_no_receipt --verify-trial "$trial" "$temporary/compiled-comparison" 123456789 2 one
+expect_no_receipt --verify-mixed "$mixed" "$temporary/compiled-comparison" 123456789 2 one
+expect_no_receipt "$compiled_a" "$compiled_b" 123456789 2
+expect_no_receipt --compiled "$compiled_a" "$compiled_b" 123456789 1
+expect_no_receipt --compiled "$compiled_a" "$compiled_b" 123456788 2
+expect_no_receipt --compiled "$compiled_a" "$compiled_a/." 123456789 2
+cp "$compiled_a/source.txt" "$compiled_b/source.txt"
+expect_no_receipt --compiled "$compiled_a" "$compiled_b" 123456789 2
+cp "$rc0_b/source.txt" "$compiled_b/source.txt"
+left_manifest="$compiled_a/rc0-compiled-images.sha256"
+right_manifest="$compiled_b/rc0-compiled-images.sha256"
+{
+    printf '%064d  zImage\n' 0
+    tail -n 2 "$left_manifest"
+} > "$right_manifest"
+expect_no_receipt --compiled "$compiled_a" "$compiled_b" 123456789 2
+grep -F 'hashes differ' "$temporary/receipt-error" >/dev/null
+sed 's/rootfs\.ext2/..\/rootfs.ext2/' "$left_manifest" > "$right_manifest"
+expect_no_receipt --compiled "$compiled_a" "$compiled_b" 123456789 2
+grep -F 'missing or malformed' "$temporary/receipt-error" >/dev/null
+tac "$left_manifest" > "$right_manifest"
+expect_no_receipt --compiled "$compiled_a" "$compiled_b" 123456789 2
+cp "$left_manifest" "$right_manifest"
+truncate -s -1 "$right_manifest"
+expect_no_receipt --compiled "$compiled_a" "$compiled_b" 123456789 2
+cat "$left_manifest" "$left_manifest" > "$right_manifest"
+expect_no_receipt --compiled "$compiled_a" "$compiled_b" 123456789 2
+rm "$right_manifest"
+ln -s "$left_manifest" "$right_manifest"
+expect_no_receipt --compiled "$compiled_a" "$compiled_b" 123456789 2
+rm "$right_manifest"
+expect_no_receipt --compiled "$compiled_a" "$compiled_b" 123456789 2
 
 echo "Reproducible artifact comparator tests passed."

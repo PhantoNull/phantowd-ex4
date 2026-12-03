@@ -3,6 +3,189 @@
 
 # Dependency review and update qualification
 
+## RC0 Go security maintenance (2026-11-29)
+
+The matched RC0 archive from [run 46213492716](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46213492716)
+contains a Go 1.26.8 ARMv5 API. A comparison of the same production API
+source at `1fbb1770558dd3574f5d161fea9f943cb5f4fca9` used the vendored
+dependencies, Linux/ARM, GOARM=5, CGO disabled and govulncheck v1.1.4. Both
+scans used the same [Go vulnerability database](https://go.dev/doc/security/vuln/database)
+snapshot, modified 2026-11-24 at 15:56 UTC.
+
+On Go 1.26.8 the source checker reported symbol paths for nine standard
+library advisories. The reported IDs were GO-2026-6603, 6607, 6608,
+6611, 6612, 6613, 6617, 6809 and 6859. Go 1.26.11 clears those nine in
+the same ARMv5 source scan. This provides a reason to select the
+[Go 1.26.11 security release](https://go.dev/doc/devel/release#go1.26.minor).
+Symbol paths identify code to review. Deployment preconditions require
+their own evidence.
+
+Both source scans retain the module-level
+[GO-2026-5932](https://pkg.go.dev/vuln/GO-2026-5932) record for x/crypto.
+The production ARMv5 dependency graph includes Argon2 and has no
+OpenPGP package. The stripped archived binary confirms its toolchain
+and module identities and supplies a separate version-level check.
+
+The Buildroot change pins the official source archive and six host SDK
+variants in the existing recipe and checks the installed SDK before
+RC0 boots. A verified pristine recipe and the exact cached Go 1.26.8
+recipe both converge to the same Go 1.26.11 inputs. Unknown and mixed
+recipe files are refused without writes. The two clean builds of
+`ba79adf` matched byte for byte. The retained ARMv5 root filesystem's
+management executable records Go 1.26.11, GOARM=5, and the expected
+x/crypto v0.57.0 and x/sys v0.48.0 modules. Review of the other target and
+build dependencies remains a release gate.
+[Clean ARMv5 build comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46239076232)
+
+## Samba 4.25.1 source preflight (2026-11-29)
+
+The candidate and the pinned 4.22.11 control both passed the Samba
+release signature check against
+`81F5E2832BD2545A1897B713AA99442FB680B620`. The 4.22.11 archive also
+matched the Buildroot hash. The compressed 4.25.1 archive has SHA-256
+`7f367545bca69aa96897628f82f0f04d4b66b3bcb36cb978b9bb952c4b4c428d`.
+[Samba 4.25.1 release](https://www.samba.org/samba/history/samba-4.25.1.html) ·
+[Distribution key fingerprint](https://lists.samba.org/archive/samba-announce/2021/000553.html).
+
+All three Buildroot source patches and five PhantoWD source patches
+apply to the signed 4.22.11 control with zero fuzz. Five also apply
+to the signed 4.25.1 candidate. The Buildroot Heimdal build-tool patch,
+the Buildroot LDAP test include patch and the PhantoWD per-user session
+logoff patch need source review. A successful context check leaves
+compilation, session revocation and persistent-state compatibility to
+the corresponding qualification tests.
+
+The RC0 recipe now uses 4.25.1 in a disposable Buildroot tree. It uses
+the upstream Heimdal patch, drops the LDAP include patch already in Samba
+and refreshes the context of PhantoWD's per-user logoff patch. All seven
+remaining patches apply with zero fuzz. Buildroot validated the signed
+archive's pinned hash, the license file and the selected package metadata.
+The independent 4.22.11 QEMU fixtures remain version-bound for their ABI
+and VFS probes. [Buildroot maintenance change](https://github.com/buildroot/buildroot/commit/66f318bff6b691f468d762177907b63be1b2b1b7).
+
+An isolated x86 QEMU guest built from the patched Samba source produced
+the complete JSON census and authenticated two SMB clients. The per-user
+logoff removed one account's session, preserved the other session and
+allowed a subsequent read over it. The API admits the two exact census
+versions and still requires the completeness marker before a clean stop.
+The RC0 ARMv5 image and persistent-state compatibility need separate
+qualification.
+
+Both clean ARMv5 builds compiled Samba and failed while assembling the
+isolated code for `smbd`. The install log places the required
+`libsamba-util`, `libsamba-passdb` and `libsamba-errors` in `/usr/lib64`.
+The RC0 recipe now selects `/usr/lib` explicitly. A native staged install
+preserves the three library aliases and resolves the 94-object Samba
+dependency graph before and after the pinned Buildroot RPATH sanitizer.
+The clean ARMv5 build must verify this layout and boot the packaged image.
+An unresolved edge now reports its needing ELF, library and searched paths.
+[ARMv5 build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46221886576/job/141218204351)
+
+Both clean ARMv5 builds of `ba79adf` subsequently booted with Samba
+4.25.1 recorded in the Buildroot package graph and CycloneDX inventory.
+Both serial logs verify concurrent SMB, NFS and iSCSI with HTTPS, as well
+as allowed and denied SMB reads through restored POSIX ACLs. The comparison
+job matched the artifacts byte for byte.
+[Clean ARMv5 build comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46239076232)
+
+### Rehearse preserved Samba state in ARMv5 QEMU
+
+Use the retained RC0 image archives for
+[Samba 4.22.11](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46213492716)
+and [Samba 4.25.1](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46239076232).
+Verify each image archive against its independent build receipt. Set
+`OLD_IMAGES` and `NEW_IMAGES` to the archives' `rc0-armv5` directories.
+Use the pinned host Go SDK and a new directory for the serial logs.
+
+```sh
+PHANTOWD_RC0_SMB_UPGRADE_FROM="$OLD_IMAGES" \
+  sh support/qemu-rc0-management.sh "$NEW_IMAGES" "$HOST_GO" "$LOG_DIR/samba-upgrade" smb-upgrade
+```
+
+The first pair boots the older package and provisions one fixture account.
+An authenticated SMB client writes a file. After a normal drain and
+unmount, the second pair boots the newer package with the same disposable
+state and data disks. It reuses the existing account; the SMB client reads
+the original file and writes a separate file. The second server checks the
+original file and passdb inode identities before startup and after shutdown.
+Both pairs require authenticated management, an active-session drain
+refusal, successful drain and clean unmount. The controller checks the
+archived image hashes before and after the run.
+
+The ARMv5 rehearsal passed for old image commit `1de0974` and new image
+commit `ba79adf`. It covered one RC0 account and one share across a clean
+upgrade.
+
+Use `smb-rollback` in place of `smb-upgrade` to add a third boot. The
+server returns to the older package with the same disposable disks and
+reopens the original account database. The client must read files with
+distinct content from both earlier boots before it can verify a new write.
+The fixture checks the earlier files' inode identities and numeric
+ownership before startup and after shutdown, and verifies the new write's
+ownership. Vendor-format migration and physical recovery require separate
+campaigns.
+
+The three-boot rehearsal passed for the same two host-retained images.
+Returning to 4.22.11 preserved the existing account and both distinct files.
+The client read both files and verified a new write through the restored
+server. All three runs used normal RC0 startup, authenticated management,
+service drain and clean filesystem unmounts.
+
+To rehearse a switch between two distinct current RC0 archives that both
+contain Samba 4.25.1, verify the full receipt for each archive first. Use the
+same three-boot file and account checks with the archive rollback flag.
+
+```sh
+PHANTOWD_RC0_SMB_ARCHIVE_ROLLBACK=1 PHANTOWD_RC0_SMB_UPGRADE_FROM="$OLD_IMAGES" \
+  sh support/qemu-rc0-management.sh "$NEW_IMAGES" "$HOST_GO" "$LOG_DIR/archive-rollback" smb-rollback
+```
+
+This mode requires different archived root bytes, checks the installed Samba
+version in each server boot and reuses the same disposable disks across the
+three boots. It tests recovery across complete RC0 builds with one Samba
+version. The image artifacts retain their own source receipts and checksums.
+
+In the archived-build rehearsal, the earlier RC0 build created the account
+and first file. The candidate reused the account and wrote a different file.
+After returning to the earlier build, an authenticated client read both files
+and verified a third write. The server verified retained ownership, the
+existing account database and a normal unmount in each phase.
+[Candidate archive](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46661510267) ·
+[Fallback archive](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46648892766)
+
+Use `smb-interruption` in either rehearsal for an abrupt stop during the
+candidate boot. Keep the archive rollback flag when both builds use Samba
+4.25.1. The authenticated client reads the old and new files while its SMB
+session remains open. The server checks management readiness and syncs the
+disposable ext4 state and data filesystems. The QEMU controller requires
+evidence from both guests and terminates them before service drain or
+unmount. The fixture selects the fallback image, which reopens the same disks
+and verifies both files, their numeric ownership and a fresh authenticated
+write. This exercises one synced boundary with host-backed storage.
+
+With the same two verified RC0 archives, the test terminated both ARMv5
+guests while the authenticated SMB session remained open. The fallback boot
+replayed both ext4 journals, retained the account and ownership, and read
+both writes. The client verified a new authenticated write before normal
+service drain and unmount.
+
+A repeat used the verified 112 MiB candidate at `82fb07c` and the 128 MiB
+fallback at `d386c2c`. The guest kernels reported those distinct root sizes.
+The fallback replayed both ext4 journals after the synced stop of the
+candidate, kept the account and ownership, and verified both existing files
+and a new authenticated write. Both original build archives matched their
+full comparison receipts again after the rehearsal.
+[112 MiB candidate](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46675423255) ·
+[128 MiB fallback](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46661510267)
+
+The later Samba advisory CVE-2026-109411 covers the Ceph RGW VFS module
+introduced in the 4.25 series. The reproduced RC0 archive from
+[run 46213492716](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46213492716)
+contains Samba 4.22.11 and its 39 installed VFS libraries exclude
+`ceph_rgw.so`. The 4.25.1 recipe disables CephFS and RGW and the RC0
+build checks that no Ceph VFS module was installed.
+[Samba advisory](https://www.samba.org/samba/security/CVE-2026-109411.html).
+
 ## Samba update follow-up (2026-10-14)
 
 The rebuilt target remains4.22.11. Upstream lists stable4.25.0 (September24) and

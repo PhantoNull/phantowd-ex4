@@ -2,8 +2,14 @@
 
 `reproducibility.yml` builds the exact selected commit twice, without a compiler
 cache or shared workspace. Outputs remain research / compile-only / flashable=no.
-The existing allowlist and byte comparator are unchanged. Matching outputs do
-not qualify installation, recovery, hardware or licensing completeness.
+The comparator checks artifact equality byte for byte against a fixed allowlist.
+Installation, recovery, hardware and licensing completeness have separate gates.
+
+Each lane must provide separate file objects. The comparison rejects an inode
+present in both validated artifact sets, even if the paths and lane metadata
+differ. The pre-boot RC0 hash comparison also requires separate manifest files.
+Keep the two downloaded archives in their own directories for a local replay.
+The build workflow records the provenance of each independent compilation.
 
 The diagnostic lane uses five sequential steps in each unique build volume:
 
@@ -65,3 +71,890 @@ successful hosted download/comparison durations before claiming that whole-job
 budget qualified. Failure logs are retained separately for one day, not compared
 as image outputs. No rescue inputs, proprietary binaries or physical devices
 are used by this diagnostic flow.
+
+## SDK package downloads
+
+The build container verifies the pinned Debian snapshot metadata before
+fetching packages. The package transfer helper can retry a transient download
+once within the existing 480-second install deadline. APT checks each transfer
+against the SHA-256 from the signed metadata. Package installation starts only
+after all transfers pass and runs with downloads disabled. Metadata verification
+keeps its 120-second deadline. QEMU, boot and artifact comparison deadlines are
+unchanged.
+
+The [Stage B3 first attempt](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46636170563/attempts/1)
+stopped fetching the pinned `make` package before compilation. A loopback
+test in the pinned Debian base reproduced the interrupted transfer using its
+APT 2.6.1. With one retry, a complete second transfer passed, a second
+interruption failed, and a complete response with the wrong SHA-256 failed.
+
+
+## Recheck a retained QEMU baseline
+
+For runs that publish `phantowd-qemu-artifact-evidence`, retain that archive,
+`phantowd-qemu-research-source`, `phantowd-qemu-armv5` and
+`phantowd-ex4-dtb-research` from the same successful run attempt. Use the exact
+Git checkout recorded in `phantowd-qemu-research-source/source.txt`. For a
+pull request this is usually the merge commit tested by the workflow.
+From that checkout, with `QEMU_RUN_ARTIFACTS` pointing to the extracted
+directories under their original artifact names, run the following.
+
+```sh
+set -e
+python3 -B support/qemu-artifact-evidence.py "$PWD" \
+  "$QEMU_RUN_ARTIFACTS/phantowd-qemu-armv5" \
+  "$QEMU_RUN_ARTIFACTS/phantowd-ex4-dtb-research" \
+  "$QEMU_RUN_ARTIFACTS/phantowd-qemu-research-source" "$RUN_ID" "$RUN_ATTEMPT" \
+  > "$RECONSTRUCTED_RECEIPT"
+cmp "$RECONSTRUCTED_RECEIPT" \
+  "$QEMU_RUN_ARTIFACTS/phantowd-qemu-artifact-evidence/qemu-artifact-evidence.txt"
+```
+
+The command recomputes the two payload inventories, the source receipt, the
+EX4 non-flashable label and the hashes of the five retained guest logs. Those
+logs cover the normal smoke boot, state and NFS reboot, MD v1.0, pending client
+inputs and Samba persistence. Record the matched receipt with the run ID and
+attempt. The evidence covers the generic ARMv5 boot and separately compiled
+EX4 device tree. Physical qualification still follows the
+[EX4 hardware matrix](../board/wd/ex4/HARDWARE-QUALIFICATION.md).
+
+For PR #337 at head `a5b6cf1`, the first attempt tested merge `ad8c2db` and
+tree `9126af7`. A local replay checked all four archive digests and reproduced
+the hosted receipt byte for byte. It verified the seven QEMU payload files,
+one EX4 device tree and five guest logs. The state-reboot log reached the NFS
+reboot marker and the persistent-state reboot marker.
+[ARMv5 baseline](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47014389055)
+
+For PR #337 at head `1cd2c85`, run `47025291840` tested merge `2ac951d`
+and tree `9095dd2`. The offline replay verified all four artifact digests
+and reproduced the hosted receipt byte for byte. The state log records
+two clean NFSv3 boots with verified writes and teardown, and two boots with
+the committed policy retained and stale writes refused.
+[ARMv5 baseline](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47025291840)
+
+## Recheck a retained RC0 build
+
+To recheck both lanes and their guest records together, download and
+extract the two `phantowd-rc0-images` artifacts, the full comparison and the
+small guest artifacts from one successful workflow attempt. Runs that record
+[cooling loss during active sessions](#check-rc0-cooling-loss-during-active-sessions)
+have eight guest records per lane, including `phantowd-rc0-cooling-runtime`.
+Earlier runs have seven per lane.
+Keep the original artifact names as subdirectories of `RC0_RUN_ARTIFACTS`.
+Supply a trusted checkout at the exact commit named by the full receipt.
+
+For runs with the native XZ comparison, also retain
+`phantowd-rc0-xz-ATTEMPT-one`, `phantowd-rc0-xz-ATTEMPT-two` and
+`phantowd-rc0-xz-comparison-ATTEMPT`. The same verifier reconstructs the
+comparison for the exact checkout. It checks both XZ files byte for byte
+and binds each read-only QEMU boot to that lane's ext2 source, kernel, DTB
+and serial log. The offline check uses `debugfs` and `unsquashfs` on
+`PATH` to independently compare the filesystem contents, inode metadata,
+links and reported path count against ext2. The XZ files are retained in
+their own artifacts alongside the signed research bundle's image inventory.
+
+On runs with a version 2 or later XZ comparison, each lane also retains the three
+management boot logs. QEMU boots the Buildroot image read-only and uses a
+separate test disk for the guest runner. The three boots share a disposable
+state disk and check initial TLS identity, certificate replacement, boot-state
+resumption and persistent random seed handling. The normal serial login is
+checked in a separate boot.
+
+Version 3 also retains the mixed service logs from both guests per lane.
+Both guests boot the Buildroot XZ image read-only and use a private QEMU link.
+The verifier checks authenticated management, concurrent SMB, NFS and iSCSI
+transfers, the resource observation, and service drain and unmount.
+
+Runs that publish `phantowd-rc0-xz-retained-ATTEMPT` retain the small native XZ
+reports and guest logs beyond the image archive expiry. Use the same attempt's
+base RC0 comparison receipt and XZ comparison. Supply the approved XZ digest
+recorded when the full image and evidence comparison was checked.
+
+```sh
+python3 -B support/compare-rc0-xz.py --verify-retained-evidence \
+  "$RC0_COMPARISON" "$XZ_COMPARISON" "$XZ_RETAINED/one" "$XZ_RETAINED/two" \
+  "$APPROVED_XZ_SHA256"
+```
+
+This rechecks the source records, boot reports and guest logs against the
+approved comparison, including the management and mixed-service evidence
+required by its format. To recheck the image bytes and filesystem contents,
+use the full lane archives with `verify-rc0-run.sh`.
+
+Run `47030067319` reached the post-build artifact staging step after the
+native XZ boot, guest tests and legal inventory. The hosted runner could
+read the container-owned report directory and received a permission error
+when it tried to add the source record there. Artifact collection now copies
+the files into a runner-owned directory and adds the source record there.
+[Hosted XZ build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47030067319)
+
+Both clean lanes of run `47037145621` completed with that fix at
+`bd793fe85d649934f9d4acecacee61dc4b0acc7e`. The two independent Buildroot
+SquashFS/XZ images matched byte for byte at 19,070,976 bytes, alongside
+the 117,440,512-byte ext2 images. The comparison recorded XZ image
+SHA-256 `0cfb35f3ab38c9f7851518dce724acac3040bc0abb44a8538471d44341672c59`.
+A local replay rechecked 1,137 filesystem paths and reproduced the hosted
+XZ comparison with SHA-256
+`5099bf0e5a9de7b3ac08d855c5d13d48cba9235e5c5d6bb9d52c9847477702bd`.
+The replay checked both cold boots, six management boots, the four mixed
+service guests and all fourteen reports for the companion ext2 builds.
+Both packaged ARMv5 APIs matched the Go dependency records in their SBOMs.
+The source bundle recheck matched the exact Git tree, the pinned SPDX schema
+and 398 legal inventory files. The locally reproduced source-inclusive
+receipt had SHA-256
+`b5d6f200793d7bb1f4118cb02684587d9f6041373d4f491f8bffdcc8a015bdc1`.
+[Independent native XZ builds](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47037145621)
+
+Run `47042750656`, attempt 1, passed both clean lanes and the hosted
+comparison at `7dc6c1a93da8d98dc8bf2b94d55dbbfa37379d4d`, tree
+`8e9e7c95dffd24924340031f7e326d2108bafdbd`. The local replay verified the
+downloaded archive digests, then independently compared both 19,075,072-byte
+SquashFS/XZ files and 1,137 filesystem paths against the companion ext2
+images. The native image SHA-256 was
+`360ef8a758ffa66ab37aeab645aa2398b8757c6baf781a06c54c1681133bacee`.
+All fourteen ext2 guest reports passed. The two network trial guests retained
+the previous IPv4 policy and withheld an interrupted confirmation after
+reboot. The packaged ARMv5 API matched the Go SBOM records in both lanes.
+The source-inclusive replay verified 398 legal inventory files and reproduced
+the hosted comparison receipt, XZ comparison and native release receipt with
+SHA-256 digests `5c049e39bf753f53ef92655fc04fac7342e0aca955b9124b132d20d71455c628`,
+`174f860566606094baf22e52dac724ca215e4e71a574658fbb5be5ac6b5f0b98`
+and `b701b7614b0aa61d4e5ce90eeb0c332dd64406e1a0a8e7d7ba90dcc63fa7af75`,
+respectively. This run records research images for ARMv5 QEMU.
+[Independent build and source replay](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47042750656)
+
+```sh
+sh support/verify-rc0-run.sh "$RC0_RUN_ARTIFACTS" "$RC0_CHECKOUT" "$RUN_ID" "$RUN_ATTEMPT"
+```
+
+The command reproduces the hosted comparison byte for byte and invokes the
+checkout's own guest verifiers, including the management boot comparison
+specified by that checkout's workflow. It prints a run record after both
+lanes and all guest records pass. Use the binary check below to verify the
+API recorded in the image SBOM.
+
+For a successful source export, also keep the original
+`phantowd-rc0-source-evidence`, `phantowd-rc0-research-release` and
+`phantowd-rc0-research-release-checksums` artifacts from the same attempt.
+For runs that publish a native release receipt, also keep
+`phantowd-rc0-native-release-ATTEMPT`.
+
+```sh
+sh support/verify-rc0-run.sh --with-source \
+  "$RC0_RUN_ARTIFACTS" "$RC0_CHECKOUT" "$RUN_ID" "$RUN_ATTEMPT"
+```
+
+This mode independently verifies the source bundle, the SPDX schema and the
+collected license inventory against the compared images. It reconstructs the
+hosted research release receipt and its checksum list byte for byte and adds
+the release receipt digest to the run record. On new runs it also reproduces
+the native release receipt linking the same source export to the XZ image.
+Keep the two image archives and the source archive stable throughout the check.
+
+After the RC0 comparison job succeeds, keep its full version 2 receipt
+and one extracted lane archive from the same workflow attempt. Obtain
+the receipt and archive from that exact GitHub run while they are still
+available. Check out the Git commit identified by the receipt. For a pull
+request build this is usually the workflow's merge commit.
+
+```sh
+sh support/rc0-reproducibility-receipt.sh --verify-candidate \
+  "$RC0_ARCHIVE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$BUILD_LANE"
+```
+
+Set `BUILD_LANE` to `one` or `two` as recorded on the retained archive.
+Success produces a small record with the verified source and lane. The
+tool rechecks the archive inventory, Git identity, kernel and root
+filesystem digests, SBOM, build configuration and license records. It
+requires exact agreement with the full receipt. It refuses receipts
+from the pre-boot hash fallback. Use a trusted copy of the full receipt
+and keep the archive stable while checking it. The receipt does not
+carry a release signature. The result retains `flashable=no` and
+`installable=no`.
+
+After the archive matches the full receipt, compare the Go portion of its
+CycloneDX SBOM with the API binary inside that archive. Use the Go SDK from
+`versions.env`, a trusted host `debugfs`, and `GO_VERSION` from the exact
+source checkout.
+
+```sh
+python3 -B support/container/augment-cyclonedx.py "$HOST_GO" "$DEBUGFS" \
+  "$RC0_ARCHIVE/rc0-armv5/rootfs.ext2" --verify-archived \
+  --expected-go-version "$GO_VERSION" < "$RC0_ARCHIVE/rc0-armv5/sbom.cdx.json"
+```
+
+The host tools extract the packaged API and read its build metadata without
+executing it. Both QEMU profiles require the locked Go compiler version and
+Linux ARMv5 target with CGO disabled before exporting a CycloneDX SBOM.
+The archived check applies the same build settings and compares the compiled
+Go modules with their recorded dependency edges.
+It refuses a second component with the API's BOM reference or with a linked
+module's package URL. Each other component must declare its Buildroot role as
+host or target. Go package references and dependency records must belong to
+the compiled modules, with Go dependencies coming only from the API or those
+modules. The same check applies before the build augments Buildroot's output.
+[CycloneDX 1.6 reference](https://cyclonedx.org/docs/1.6/json/)
+
+Run `46906518520`, attempt 1, compared merge commit
+`62b7826c25f792dd47e357cb8c00add037528dd0` and tree
+`fd9001732242bd9515dad9c203d30dcbc605dafc`. A local replay matched all 12
+allowlisted paths and reproduced the hosted receipt with SHA-256
+`935cd2e285d152eb2851f5b429bf065acfabd7dd0cc5044c72b71139ef29792f`.
+Both image archives matched that receipt. The replay verified each lane's
+network and update trials, mixed service transfers and cooling hold. The
+archived API matched the Go module entries in both SBOMs. Each legal index
+contained the 71 source and 125 license entries required by the package
+graph. This checkpoint covers the compared research images.
+[RC0 build comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46906518520)
+
+For PR #337 at head `1cd2c85`, run `47025291813` tested merge `2ac951d`
+and tree `9095dd2`. Both build lanes passed. An offline replay verified
+the 17 archive digests and all 14 guest reports, and reproduced the hosted
+comparison byte for byte. The packaged ARMv5 API matched both SBOMs and
+the legal inventory in each archive recorded 71 source and 125 license
+entries. [RC0 build comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47025291813)
+
+## Check the retained source bundle with the build receipt
+
+The workflow runs this check when source export is enabled. To repeat it,
+keep the source artifact, its lane-one image archive and the full comparison
+receipt from the same attempt. Check out the commit named by the receipt and
+run the verifier from a trusted copy of the tools. Set `BUILDROOT_VERSION`
+to the value in that checkout's `versions.env`.
+
+```sh
+python3 -B support/container/rc0-source-evidence.py --verify-bundle \
+  "$SOURCE_ARTIFACT" "$RC0_ARCHIVE" "$RECEIPT_CHECKOUT" \
+  --comparison-receipt "$RC0_RECEIPT" --run-id "$RUN_ID" \
+  --run-attempt "$RUN_ATTEMPT" --lane one \
+  --require-spdx-schema --require-local-sources &&
+python3 -B support/container/rc0-license-coverage.py \
+  "$RC0_ARCHIVE/rc0-armv5" "$BUILDROOT_VERSION" \
+  "$SOURCE_ARTIFACT/spdx.schema.json" --check-collected
+```
+
+The verifier first rechecks the complete image archive against the retained
+comparison receipt. It then verifies the source archive, Git tree, Buildroot
+and Linux configuration and legal files. It computes the compressed archive's
+SHA-256 while reading the same stream to check its members.
+`--require-local-sources` also checks
+that the nested local API and code-hash archives carry every tracked source
+file from their exact Git trees. It compares file contents, executable bits
+and symlink targets without unpacking the archives. New exports include the
+SPDX schema as a separate file beside the archive. The verifier checks the schema against
+the pinned hash from the same Git commit, so the license metadata check uses
+the exact Buildroot and CycloneDX evidence without a network download. The
+success marker records the source archive, schema and full comparison receipt
+SHA-256 values and retains `flashable=no` and `installable=no`. Keep both
+archives stable for the check.
+Source distribution and hardware qualification remain separate release steps.
+
+A local replay of [run 46698480870](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46698480870)
+matched 1,373 API files and two code-hash files to commit `7c8dc8d`. The
+combined research receipt matched the original workflow receipt byte for byte.
+
+With `--release-checksums`, the same verifier requires the full comparison
+receipt and the pinned SPDX schema. It writes one `sha256sum` inventory for
+the ten image and metadata artifacts, `rc0-source.tar.gz` and
+`spdx.schema.json`. It writes the human-readable verification result to
+stderr. A source-export workflow retains the verified list as
+`phantowd-rc0-research-release-checksums-ATTEMPT` for 30 days.
+
+The exported source from [run 46657294496](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46657294496)
+passed hosted and independent local verification. Both image lanes matched
+across the 12 allowlisted paths, and the same-attempt comparison receipt and
+the local replay yielded SHA-256
+`cf5b13feb897d7bd12059a67dab9224bfd422b4175f93fd2fd851ba814acd31e`.
+The verified source archive contained 376 legal inventory files and had
+SHA-256 `e63c97201185dec52d717406ca12126166b28e7994d48b146bd888835055e6d9`.
+Buildroot's warning about its missing source remains in the upstream report.
+The verifier checked the original Buildroot archive in the supplemental
+directory against the source checkout's pin. For this older export, run the
+first command without `--require-spdx-schema` to verify its two-file artifact.
+
+A local re-export used the verified legal tree from that run and its exact
+Git checkout. The compressed source archive matched the hosted bytes. The
+re-export also included the pinned schema, and the offline metadata check
+verified 30 target packages, 39 host packages, 71 sources and 125 license
+files against the retained image lane.
+
+Run `46932714177`, attempt 1, compared checkout
+`e69be8a9ebe2e88b78cf03325a9a7662162b1861` and tree
+`3c8737da480ca2f8178e80745377213c02855a10`. The two independent clean
+builds matched on all 12 allowlisted paths. The local replay verified both
+archived API binaries against their SBOMs and checked the same seven guest
+records in each lane. The source verifier matched 1,396 API entries and
+two code-hash entries to that checkout and checked 376 legal inventory files.
+The locally regenerated full comparison receipt had SHA-256
+`846ff3c1164847406e0e4c0862cc543887b4d83d0ce8c010109dbe99a7d3d091`.
+The combined release receipt had SHA-256
+`bfa13cd14f2cd785fd993b41644c007b7120d9e6a7666c1d39b3ef9b2bf8a0bb`.
+Both and the release checksum list matched GitHub byte for byte.
+[Independent RC0 build and source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46932714177)
+
+A disposable Ed25519 key authenticated all 12 research payloads named by
+that combined receipt, including the source archive and SPDX schema.
+The host preview copied, verified and removed the 1,069,236,282-byte set
+using that exact staging limit. It refused installation and left every
+destination unassigned. A physical model request and a same-version
+upgrade request both stopped before payload reads.
+
+Run `46943566111`, attempt 1, repeated the independent build and source
+export at `ea684022c425470ae1a2daf24d717200f88f710c` (tree
+`55af0e683cce41e0693e2101d79eaca909e2fd60`). The offline comparison matched
+all 12 paths and all seven guest records per lane. Both archived API binaries
+and the collected license inventories matched the SBOM and source evidence.
+The source bundle verification checked 1,401 API entries, two code-hash
+entries and 376 legal inventory files. The locally reproduced image comparison,
+combined release receipt and checksum list all matched GitHub byte for byte.
+The image comparison receipt had SHA-256
+`b54a990830928fad10af236e6922df7f8aa6ab70e9de77352a5426a0756eaf50`.
+The combined release receipt had SHA-256
+`6b3990b758f0c8c9599364e433b90798f9f0f13e4e6b1c17579a6d4af26ad970`.
+A disposable Ed25519 test key authenticated all 12 payloads. The host preview
+staged and reread 1,069,271,577 bytes, removed its temporary copies and
+refused installation. Physical-model and same-version requests were refused
+before payload verification.
+[Repeated clean RC0 build and source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46943566111)
+
+The pull-request check for that source used merge commit
+`8e3d944adbf9ccb7f7ee95fffb825d79d83ba71c` with the same tree. A second local
+comparison verified all 12 allowed paths and seven guest records per lane.
+The comparison receipt matched the hosted copy and the ten payload digests
+matched the manual run. The merge receipt has SHA-256
+`ff04b6e19920272b7d7947e34315e267f7c0d5081d81e74e2ec1b3649eb134df`.
+[PR 337 RC0 build pair for ea68402](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46947714832)
+
+Run `46975697005`, attempt 1, verified the source export at
+`f4a4e392692cd7eb30c41ca48abf3a451ad73ed0` (tree
+`b4c726b28a78dbb9144b0ae0d23620ca2f9f8ddc`). The independent host replay
+matched all 12 compared paths, checked all 14 guest reports and verified the
+packaged API against both SBOMs. Each update-trial report retained the
+fallback reader, preparation boot, separate fallback boot and read-only
+reboot observations. The source verifier matched 1,403 API files, two
+code-hash files and 376 legal inventory files. The locally reproduced
+image comparison, source-inclusive receipt and checksum list matched
+the hosted bytes.
+[Clean RC0 comparison and source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46975697005)
+
+The image comparison receipt had SHA-256
+`98de1622bf35df5167b6bbde0988da3cca55f799bfea3255b13c3671cf81dd15`.
+The source-inclusive receipt had SHA-256
+`4e58b691b384fbcfcc3f31677d8cb5854fb3d64af85e22a69112e12428ef1976`.
+A disposable Ed25519 test key authenticated all 12 research payloads. The
+host preview staged and verified 1,069,299,627 bytes, removed its temporary
+copies and reported installation refused with every destination unassigned.
+Requests for the physical model and for a same-version upgrade were
+refused before payload inspection.
+
+Run `46991216548`, attempt 1, verified the source export at
+`b91b0f7d32d4796a37a2164df27151c5dd2f90e5` (tree
+`55a07e960c7669d7609129ca6900a7d6022f3352`). The offline replay matched
+20 GitHub ZIP checksums, compared 12 paths across both builds, verified
+14 guest reports and checked both ARMv5 API binaries against their SBOMs.
+The source bundle matched 1,403 API files, two code-hash files and 376 legal
+inventory files. The locally reproduced comparison receipt had SHA-256
+`05dab77bbeb62f5ca9bce7325cebe043100828eef6a2f067c88077fa2d708877`.
+The source-inclusive receipt had SHA-256
+`2626abdc29ae2227d29caf2babe922c7929a9b9f83eb8389a7dd06a42badb963`.
+A disposable Ed25519 key authenticated all 12 payloads. The host preview
+staged and reread 1,069,300,503 bytes with that exact limit. A limit one byte
+smaller refused before payload access. Both previews refused installation.
+[Clean RC0 comparison and source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46991216548)
+
+## Replay the Buildroot download cache without network access
+
+Start with the exact source checkout, a [verified source bundle](#check-the-retained-source-bundle-with-the-build-receipt)
+and its matched image lane. Generate a cache plan from those records. The plan
+maps Buildroot download paths to regular members of the source archive and
+their SHA-256 values. Host and target packages can share a cache path when
+their retained copies have the same digest.
+
+```sh
+python3 -B support/container/rc0-license-coverage.py \
+  "$IMAGE_LANE/rc0-armv5" "$BUILDROOT_VERSION" "$SOURCE_ARTIFACT/spdx.schema.json" \
+  --emit-download-plan > "$SCRATCH/download-plan.json"
+```
+
+Use a fresh private staging directory and cache. Extract only the selected
+members from the verified archive, check each digest, and copy it to the
+matching cache path. The following commands use GNU tar, jq, and coreutils.
+
+```sh
+set -eu
+mkdir "$SCRATCH/selected" "$SCRATCH/cache"
+jq -r '.cache[] | .member // empty' "$SCRATCH/download-plan.json" > "$SCRATCH/members"
+tar -xzf "$SOURCE_ARTIFACT/rc0-source.tar.gz" -C "$SCRATCH/selected" -T "$SCRATCH/members"
+jq -r '.cache | to_entries[] | select(.value.member != null) |
+       [.key, .value.member, .value.sha256] | @tsv' \
+  "$SCRATCH/download-plan.json" > "$SCRATCH/cache-inputs"
+while IFS="$(printf '\t')" read -r destination member digest; do
+  printf '%s  %s\n' "$digest" "$SCRATCH/selected/$member" | sha256sum -c || exit 1
+  install -D -m 0644 "$SCRATCH/selected/$member" "$SCRATCH/cache/$destination" || exit 1
+done < "$SCRATCH/cache-inputs"
+```
+
+A `null` member identifies a separately supplied input. For RC0 on the amd64
+SDK, authenticate the Go binary SDK with the checksum in the selected
+Buildroot `package/go/go.hash` after applying the RC0 maintenance patches.
+Place the checked SDK at the reported cache path. The full `make source`
+target also requires the Go source archive, which the plan restores from the
+source bundle. Buildroot uses the project checkout directly for the local API
+and code-hash packages.
+
+After preparing Buildroot from the verified archive and exact checkout,
+check the staged cache before the first Buildroot invocation.
+
+```sh
+python3 -B support/container/rc0-license-coverage.py \
+  "$IMAGE_LANE/rc0-armv5" "$BUILDROOT_VERSION" "$SOURCE_ARTIFACT/spdx.schema.json" \
+  --verify-download-cache "$SCRATCH/cache" \
+  --go-sdk-hash-file "$PREPARED_BUILDROOT/package/go/go.hash"
+```
+
+The checker reconstructs the plan from the retained image metadata. It
+requires every planned file, refuses extra entries and symlinks, and hashes
+the cache files in sorted path order. The Go source pin in the prepared
+recipe must match the retained source archive digest before the checker
+accepts the separate binary SDK pin. Keep the emitted inventory digest
+with the offline build record. Check a fresh cache, since Buildroot can
+add bookkeeping entries during its run.
+
+Use the retained Buildroot archive and the patch order from the RC0 build
+recipe, including the Linux license hash and OpenSSL changes applied by the
+QEMU preparation step. Resolve `phantowd_rc0_armv5_defconfig` with the same
+host tools as CI, then compare `show-info` with the retained package graph
+after normalizing the checkout path. The available host `tar` and CMake can
+change the package graph. Use the same checkout and output path shape as the
+clean CI build. It mounts the checkout at `/external` and uses an output
+directory under `/workspace/rc0-build.XXXXXX/output`, where the scratch suffix
+has six characters. In a native XZ replay, a 17-byte shorter output path left
+shorter ELF runpath padding in the packaged binaries. The kernel and device
+tree matched, while the filesystem digests differed despite identical listed
+paths, modes and sizes. Record the path shape with the comparison evidence.
+Run the following in a fresh network namespace
+on a Linux host that supports unprivileged user namespaces. A build
+container with networking disabled can provide the same network isolation.
+
+```sh
+unshare -Un --map-current-user make -C "$PREPARED_BUILDROOT" O="$OUTPUT" \
+  BR2_EXTERNAL="$CHECKOUT" BR2_DL_DIR="$SCRATCH/cache" source
+```
+
+For [run 46698480870, attempt 1, lane one](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46698480870),
+the 87-entry package graph matched when using the pinned Debian SDK's
+`tar` 1.34 and CMake 3.25.1. The source bundle supplied 54 cache entries.
+The Go package source target refused the missing binary SDK. With the
+hash-verified SDK in place, the full `make source` completed with network
+access disabled and all 55 cache entries retained their expected hashes.
+[Buildroot manual](https://buildroot.org/downloads/manual/manual.html#offline-builds)
+
+Run `46975697005` also supplied all 54 planned archive members. An independent
+cache assembly verified those bytes and the separately pinned Go 1.26.11 SDK.
+The host checker reproduced the retained source receipt and verified all 55
+cache files with inventory SHA-256
+`aa71bd7fe0fa014660ee20d0bec4f901b13dcdb3b1a351e8128147d9020ae895`.
+It rejected a replaced SDK and reproduced the same digest after restoration.
+This replay covers cache materialization.
+[RC0 source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46975697005)
+
+An independent clean replay of `7c8dc8d6138bb4c6b9eb3ddcaeb3d67074dbdca7`
+used those cached inputs and the authenticated Debian SDK. Buildroot `make all`
+completed in a network namespace with only loopback as an unprivileged user.
+The Buildroot config, Linux config and resolved package graph matched the hosted
+evidence byte for byte. The generated `zImage`, `versatile-pb.dtb` and
+`rootfs.ext2` also matched that run's full comparison. The read-only QEMU profile
+boot reached the normal login. A post-build audit compared the bytes, link
+targets and roster of all 2,065 project archive entries with the exact Git tree.
+This replay covers the compiled research images and baseline boot. The outer
+wrapper's signing and optional fixture inputs and the corresponding-source
+distribution review remain separate.
+[Hosted comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46698480870)
+
+A clean offline replay of `7dc6c1a93da8d98dc8bf2b94d55dbbfa37379d4d`
+used the source export from run `47042750656`, its 60 verified download
+inputs and the pinned Debian SDK. Buildroot ran as an unprivileged user in
+a network namespace with only loopback. The shorter output path described
+above reproduced the kernel and DTB but changed ELF runpath padding in the
+filesystem. A fresh build at `/workspace/rc0-build.000000/output` matched the
+hosted kernel, DTB, ext2 root and native SquashFS/XZ root byte for byte. It
+also matched both resolved configurations, the package graph and the native
+packing report. Both roots reached the ordinary read-only ARMv5 QEMU boot
+and waited for admitted management state.
+[Native XZ source export and comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47042750656)
+
+## Replay the package patch inventory
+
+A replay used run [46648892766](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46648892766),
+attempt 1, lane one. The complete comparison receipt identified checkout
+`bd63a9efdbbb1e067f3815317db0c888ed09803e` and tree
+`9861836bb9b82b7c17e5a49ef31075a9d26b2793`. All lane checksums passed.
+The augmented legal inventory has SHA-256
+`42126f86352603645816abdd6999315795e44e28c9ef9756e4b0fba5de280966`.
+
+The replay started with the pinned Buildroot 2025.02.18 archive. It applied
+the project changes selected by the RC0 recipe, including those inherited from
+QEMU's prepare-only path, and resolved the RC0 defconfig. Buildroot supplied
+the package versions and patch directories. The replay followed directory and
+series order, including the GCC and local Linux patch hooks, then computed a
+digest for each selected patch and each reconstructed series.
+
+For the 68 packages with downloaded sources, all 137 patch entries and
+38 series entries agreed with the retained inventory. The 175 matching lines
+in their original inventory order have SHA-256
+`f95f848561abab8a481a55372b8279989132f07dbf8bccb8fc9b0b684c36e15e`.
+This establishes that the package patch inventory can be reconstructed from
+the recorded inputs. The clean-build check separately reads each lane's
+actual Buildroot application records. Whole-profile patch application evidence
+with that check requires a complete new build.
+
+## Check the RC0 update-trial evidence
+
+Each hosted RC0 lane runs the update-trial fixture after creating its image
+checksum file. It uses that lane's kernel, DTB and root filesystem and copies
+the root into its own tmpfs before adding the test binary. The original image
+is checked before and after the fixture. The test reopens the journal on
+synthetic ext4, resets the first QEMU guest with the journal disk mounted,
+and confirms the simulated fallback using fresh evidence from a distinct
+kernel boot. Before uploading the full comparison receipt, CI requires
+the retained records from both lanes to match that receipt. The ordinary
+one-day log archive includes the trial log and lane source record after a
+failure, when available.
+[Trial test scope](../src/phantowd-api/internal/updatetrial/README.md#reproduce-the-tests)
+
+The small `phantowd-rc0-update-trial-ATTEMPT-LANE` archive keeps the successful
+log, `source.txt`, and the lane's `SHA256SUMS` for 30 days. Download them and
+the full comparison receipt from the same workflow attempt. With that exact
+Git checkout and the trusted receipt, check the archived files, lane identity,
+image checksums and ordered trial completion markers.
+
+```sh
+sh support/rc0-reproducibility-receipt.sh --verify-trial-fallback-approval \
+  "$TRIAL_ARTIFACT" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE"
+```
+
+The current check requires the fallback reader's format preflight, the
+preparation boot, deadline review after a distinct boot, fallback confirmation,
+and the final read-only reboot for the trial without a candidate observation.
+It also checks the interrupted fallback publication, exact approval recovery
+on the original fallback boot, and refusal to reuse that approval after reboot.
+Use the exact source checkout and the check named in its workflow for earlier
+archives. `--verify-trial-first-boot-deadline` covers deadline runs recorded
+before approval recovery. `--verify-trial-preparation-boot` covers preparation and recovery in
+earlier three-boot artifacts. `--verify-trial-post-reboot` requires the third
+boot to preserve the fallback confirmation as historical evidence and request
+review of the running boot. `--verify-trial` also accepts older two-boot
+artifacts.
+
+The retained checksums identify the test inputs after the image archive
+expires. Rechecking the actual image bytes requires the image archive.
+
+## Check the RC0 network trial across two boots
+
+Each clean lane retains `phantowd-rc0-network-trial-ATTEMPT-LANE` for 30 days.
+It includes the serial log, lane source record, compared image checksum list
+and evidence inventory. From the exact workflow checkout, verify the record
+against the full comparison receipt for that attempt.
+
+```sh
+sh support/rc0-reproducibility-receipt.sh --verify-network-trial \
+  "$NETWORK_TRIAL_EVIDENCE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$BUILD_LANE"
+```
+
+The checker verifies both guest test results, both controlled reboots, the
+retained interrupted confirmation, selection of the previous policy and the
+refusal to replay the change. It also checks the final runner record that
+the base images stayed unchanged. This test exercises the RC0 journal on
+synthetic ext4 in ARMv5 QEMU. The current prepare guest also checks the
+live address lifetime across trial and confirmation on a guest-only
+Ethernet hub. The recovery guest enumerates the approved MAC at a different
+kernel interface index. It must keep the original address, leave the
+unconfirmed alias absent and restore the confirmed alias with permanent
+lifetime and the approved route flags. The live rehearsal requires a
+`PHANTOWD_NETWORK_TRIAL_KERNEL_REPLAY` record before the recovery result.
+Physical port and network change behavior still requires the dedicated
+EX4 campaign.
+
+## Verify recovery of interrupted initial provisioning
+
+Each clean RC0 build retains separate staging and recovery guest logs with
+its source record and image checksums. The staging log includes the synced
+state marker and the host's confirmed interruption. The recovery log must
+show ext4 journal replay before preserving the incomplete attempt, then review,
+authenticated HTTPS and an unmounted reboot. The comparison job checks both
+archives before keeping the full receipt. Recheck one archived lane from the
+exact source checkout named by the receipt.
+
+```sh
+sh support/rc0-reproducibility-receipt.sh --verify-initial-recovery-console \
+  "$INITIAL_RECOVERY_ARCHIVE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$BUILD_LANE"
+```
+
+Use the artifact `phantowd-rc0-initial-recovery-ATTEMPT-LANE` for that run.
+The result covers the two QEMU boots on disposable state media.
+The first boot must provision the administrator through the guest's private
+terminal before syncing state. The second boot
+must resume and retry through the same terminal interface. Each action
+checks the terminal settings before supplying credentials and after the
+command exits. The checker requires both console confirmations before the
+original-state and HTTPS recovery markers. Use `--verify-initial-recovery`
+for earlier runs whose recorded workflow used that option.
+
+## Verify the management certificate across boots
+
+Each clean RC0 build retains three management boot logs with its source
+record and image checksums. The verifier checks the fingerprint of the
+original certificate after a reboot, the explicit offline replacement, and
+the replacement certificate served on the next boot. Each boot must report
+authenticated HTTPS, a clean unmount and a reboot. The comparison job checks
+both archives before keeping the full receipt.
+The current guest suite also exhausts the disposable state volume before
+replacement. The middle log records the refused replacement, explicitly
+retained empty stage and authenticated HTTPS with the original certificate
+before the successful rotation. The verifier checks the recovered
+fingerprint against the first boot.
+The comparison also requires exactly one completed publication recovery
+followed by one completed withdrawal recovery in the third boot, before
+the replacement certificate is reported.
+
+```sh
+sh support/rc0-reproducibility-receipt.sh --verify-tls-and-boot-resumption \
+  "$TLS_PERSISTENCE_ARCHIVE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$BUILD_LANE"
+```
+
+Use the artifact `phantowd-rc0-tls-persistence-ATTEMPT-LANE` for that run.
+For an older archive, use the verification mode named in its workflow.
+The result covers the local certificate and management boot lifecycle in
+the three QEMU boots.
+
+## Verify NAS configuration restore across a reboot
+
+Each clean RC0 build retains its NAS restore guest logs with the source
+record and image checksums. The first boot must report an unchanged preview,
+an explicit save over authenticated HTTPS and refusal of a stale write. The
+second boot must report refusal of stale confirmation and exact readback at
+the saved revision. The third boot reproduces the missing receipt after policy
+publication on the disposable state disk. It requires refusal before exact
+offline confirmation, then reads the same saved revision over authenticated
+HTTPS after ordinary startup. Each boot must unmount the state and reboot.
+The comparison job checks both archives before keeping the full receipt.
+
+```sh
+sh support/rc0-reproducibility-receipt.sh --verify-nas-restore-recovery \
+  "$NAS_RESTORE_ARCHIVE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$BUILD_LANE"
+```
+
+Use the artifact `phantowd-rc0-nas-restore-ATTEMPT-LANE` for that run.
+Use `--verify-nas-restore` for older attempts that retained only two boots.
+The result covers the saved configuration on disposable QEMU state media.
+
+## Check volume registry recovery across two boots
+
+Each clean build retains its two registry logs for 30 days under
+`phantowd-rc0-volume-registry-ATTEMPT-LANE`. Keep both archives with the
+same-attempt comparison receipt and use the exact checkout named there.
+Run the check for `one` and `two` with the corresponding archive directory.
+
+```sh
+sh support/rc0-reproducibility-receipt.sh --verify-volume-registry \
+  "$REGISTRY_EVIDENCE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE"
+```
+
+The logs must report the same writable ext4 state disk on both boots, each
+with an ordered read-only ext2 root, registry result, state unmount and
+reboot. The kernel unmount message and the init completion marker must both
+appear once between the registry result and the reboot. They can arrive in
+either order because kernel console delivery can follow the init message.
+The first boot checks the interrupted stage and resumes the original
+volume. The second reviews the remaining publication intent, confirms the
+approved registry and verifies HTTPS and the data on both volumes. The
+comparison binds both logs to the workflow run, attempt, source, image
+checksums and build lane. The complete offline replay requires these
+archives when the recorded workflow checks them.
+
+In run `47109387958`, attempt 1, lane two recorded the same state UUID and
+completed both registry boots. The reopen boot printed the two unmount
+messages in the opposite order and the older checker rejected the lane. The
+updated checker accepts those archived guest logs. The failed run still has
+no successful image-comparison receipt for that lane.
+
+Run `47082586445`, attempt 1, tested commit `6db013f` with the earlier
+registry markers. A local replay verified 22 artifact digests, reproduced
+the independent ext2 and XZ comparisons, and checked the 14 required guest
+reports. Both packaged APIs matched their Go SBOM records. The additional
+registry serial logs from both lanes confirmed the same writable state UUID
+across their two boots and recorded the reopened volume data and HTTPS.
+[Independent build comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47082586445)
+
+## Keep the mixed-load measurements
+
+The RC0 workflow keeps one small `phantowd-rc0-mixed-resources-ATTEMPT-LANE`
+archive per successful lane for 30 days. It contains the reported measurements,
+the mixed server and client serial logs, `source.txt` and the lane's
+`SHA256SUMS`. The comparison job checks both archives before uploading the full
+reproducibility receipt.
+
+With the exact Git checkout and trusted full receipt for the same attempt, check
+the lane identity and image inventory and reconstruct the report byte for byte
+from the two guests' logs.
+
+```sh
+sh support/rc0-reproducibility-receipt.sh --verify-mixed \
+  "$MIXED_ARTIFACT" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE"
+```
+
+The times, available memory and CPU ticks describe the fixed two-round QEMU
+workload. Current runs exhaust the 16 MiB ext4 data disk between rounds and
+require a full-volume marker from each guest. The client observes NFS `ENOSPC`
+on a new write and reads the first-round SMB and NFS files. The server verifies
+authenticated HTTPS and the retained LUN blocks while the disk is full. Both
+guests complete the second round on their original sessions after removing
+the filler. During that round the server holds 128 MiB of resident anonymous
+memory. The report's `memory_pressure` samples record the allocation and the
+available bytes before allocation and after release. The second-round sample
+must be at least 96 MiB below both. The measured transfer window includes the
+disk and memory checks. Rechecking the actual image bytes requires the
+separate image archive.
+The physical resource limits require the dedicated EX4 campaign.
+
+## Check the RC0 cooling startup hold
+
+The independent builds retain a serial log under
+`phantowd-rc0-cooling-hold-ATTEMPT-LANE` for 30 days. Keep it with the
+same-attempt comparison receipt and use the exact checkout named there.
+
+```sh
+sh support/rc0-reproducibility-receipt.sh --verify-cooling-trial-history \
+  "$COOLING_EVIDENCE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE"
+```
+
+The verifier matches the lane identity, log checksum and image inventory
+to the receipt. The guest log records authenticated HTTPS, the cooling hold,
+the root console observations, the listener census, state unmount and a clean
+reboot from the isolated Versatile PB test. The verifier also requires the authenticated
+`candidate_boot_unrecorded` status, the distinction between an expired
+candidate and current or historical fallback confirmation, and the fixture's
+unchanged-journal evidence. Recheck earlier archives with the
+checkout recorded in their receipt so the required markers match that test.
+Physical fan and temperature qualification remains in
+the [dedicated EX4 cooling procedure](../board/wd/ex4/THERMAL-QUALIFICATION.md).
+
+## Check RC0 cooling loss during active sessions
+
+Each build lane retains the server and client serial logs for 30 days under
+`phantowd-rc0-cooling-runtime-ATTEMPT-LANE`. Keep both archives with the
+same-attempt comparison receipt and use the exact checkout named there.
+Run the check for `one` and `two` with the corresponding archive directory.
+
+```sh
+sh support/rc0-reproducibility-receipt.sh --verify-cooling-runtime-iscsi \
+  "$COOLING_RUNTIME_EVIDENCE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE"
+```
+
+Both logs must have an ext2 boot, role-specific completion and a clean
+reboot, in order. The server must also record readiness before completion.
+The pair records retained ingress quarantine after restoring the emulated
+board observation, refused connections, a blocked lookup on the original
+NFS mount, preserved backing data and authenticated HTTPS. The original
+iSCSI connection also submits a READ after quarantine. The fixture checks
+that the request reached TCP and timed out awaiting a response, with the
+same socket identity and reconnection disabled. The verifier requires that
+result before the client completion marker. Use `--verify-cooling-runtime`
+for earlier archives that cover the original NFS lookup and new connections.
+The verifier matches the log checksums, source commit, run, attempt, lane and image
+inventory to the workflow evidence. The test exercises the generic ARMv5
+research profile. Physical qualification follows the EX4 cooling procedure above.
+
+Run `47085183429` lane two, run `47087589362` lane one and both lanes of run
+`47088815441` and lane one of `47097434861` completed the cooling checks
+before failing during cleanup. Each client log recorded the
+client's quarantine result followed by `owned-session-command`. Closing the
+idle iSCSI helper's input first let it interpret EOF as a missing second
+write command. The fixture now terminates the helper while holding its input
+open and waits for exit before the pipe closes. Before printing the cooling
+completion marker, the current client requires the expected signal exit
+status from the original held helper. The log verifier still rejects the
+original failed records. The runs retain provisional matching
+boot hashes. The independent clean comparison remains required.
+[First run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47085183429) ·
+[Second run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47087589362) ·
+[Third run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47088815441) ·
+[Fourth run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47097434861)
+
+## Start the SMB rotation peer after server admission
+
+Lane two of `47098606554` and lane one of `47100664431` both completed the
+original SMB write, the restored ACL checks and the first service stop. The
+client's control read expired during the subsequent account rotation and
+restart. The normal SMB fixture now starts the client guest after the server
+has provisioned state, admitted Samba and recorded the live listener. A local
+run with this ordering reached the second managed startup as the original
+180-second fixture budget expired. The normal SMB test now uses at most
+240 seconds per guest and 270 seconds for the pair. The firmware deadlines
+are unchanged. The fixture checks stale rotation refusal, the new credential,
+the saved data and ACLs, and teardown of the restarted service.
+[First run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47098606554) ·
+[Second run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47100664431)
+
+## Match signed metadata to the retained build
+
+To prepare a research bundle containing both image and source assets, gather
+the 12 explicitly listed files in a private directory. With the opt-in source
+export, the comparison job retains `phantowd-rc0-research-release-ATTEMPT`
+for 30 days. Its `rc0-research-release.txt` embeds the full image comparison
+with its digest and adds the verified source archive and pinned SPDX schema
+checksums. It records the Buildroot and kernel versions after matching the
+compared configurations with the Git checkout's source locks. Supply that single file to
+`build-release-manifest --rc0-comparison-receipt FILE` and to inspection after
+signing. The builder derives the commit and those two versions from the
+receipt and checks all 12 measured hashes before emitting unsigned metadata.
+Inspection checks the signed versions before opening, staging or downloading
+payloads. Use the same RC0 research model, revision and channel shown below.
+
+`rc0-source-evidence.py --verify-bundle --release-receipt` can regenerate
+the receipt from the original source bundle, verified lane and comparison.
+Use the full checkout and matching run, attempt and lane arguments shown
+above. Obtain the receipt from the verified workflow attempt or reproduce
+it independently. Its embedded digest checks that the image comparison
+was carried over intact. Record the SHA-256 of the entire accepted receipt
+in the independent build evidence. Supply it with
+`--rc0-comparison-receipt-sha256` when preparing unsigned metadata or
+checking a signed bundle. This checks the recorded workflow attempt even
+when another receipt would match the same payloads.
+
+For a research bundle containing the ten compared files, pass the full receipt
+to `phantowd-lab build-release-manifest --rc0-comparison-receipt FILE` with an
+explicit payload list. The builder uses the receipt's source commit and checks
+the measured payload hashes before producing unsigned metadata. Use the same
+verified lane and trusted copy of the receipt when preparing the signature.
+[Manifest builder](../tools/phantowd-lab/README.md)
+
+Pass the same full image or combined release receipt and separately trusted
+signing key to inspection.
+
+```sh
+phantowd-lab inspect-release \
+  --manifest "$SIGNED_BUNDLE/manifest.json" \
+  --signature "$SIGNED_BUNDLE/manifest.sig" \
+  --public-key "$TRUSTED_RESEARCH_KEY" --expected-key-id "$EXPECTED_RESEARCH_KEY_ID" \
+  --rc0-comparison-receipt "$RC0_RECEIPT" \
+  --rc0-comparison-receipt-sha256 "$RC0_RECEIPT_SHA256" \
+  --artifacts "$SIGNED_BUNDLE" \
+  --model phantowd-ex4-research --revision qemu-armv5-only --channel nightly
+```
+
+The verifier requires exact agreement on names and SHA-256 values before
+opening payloads. For a native XZ release receipt, use that receipt with the
+14 explicit payloads, including `rootfs.squashfs` and `rc0-xz-comparison.txt`.
+The builder checks their sizes from filesystem metadata before hashing the
+bundle. Local and GitHub inspection check the authenticated manifest sizes
+against the image length and the exact embedded comparison length before
+opening or requesting payloads. The offline preview recheck uses the same
+lengths from the approved receipt. Keep the report with the checked receipt.
+The report records the signed manifest digest, the required checksum roster digest and the
+complete expected receipt digest. If published assets are repacked, obtain an
+independently verified checksum list for the final asset set.
+
+For an immutable GitHub tag, pass the same receipt to
+`inspect-github-release`. That command verifies the signed roster before
+requesting any payload and records the result under `verification`.

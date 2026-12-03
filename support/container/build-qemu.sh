@@ -35,7 +35,8 @@ buildroot_url="https://buildroot.org/downloads/$buildroot_archive"
 buildroot_signature="$buildroot_archive.sign"
 buildroot_source="$workspace_dir/buildroot-$BUILDROOT_VERSION"
 download_dir="$workspace_dir/dl"
-key_file="$workspace_dir/buildroot-release-key.asc"
+key_file="$external_dir/support/container/keys/buildroot-release.asc"
+source_fetch="$external_dir/support/container/fetch-firmware-source.sh"
 
 mkdir -p "$workspace_dir" "$download_dir/linux" "$download_dir/cyclonedx"
 
@@ -44,9 +45,14 @@ mkdir -p "$workspace_dir" "$download_dir/linux" "$download_dir/cyclonedx"
 sh "$external_dir/support/test-firmware-workflow-paths.sh"
 
 shellcheck -s sh "$external_dir/support/container/build-qemu.sh" \
-    "$external_dir/support/container/run-repro-phase.sh"
+    "$external_dir/support/container/run-repro-phase.sh" "$source_fetch"
+python3 -B "$external_dir/support/tests/test-firmware-source-fetch.py"
 python3 -B "$external_dir/support/tests/test-repro-phases.py"
 python3 -B -m flake8 "$external_dir/support/tests/test-repro-phases.py"
+python3 -B -m flake8 \
+    "$external_dir/support/container/augment-cyclonedx.py" \
+    "$external_dir/support/container/test_augment_cyclonedx.py"
+python3 -B "$external_dir/support/container/test_augment_cyclonedx.py"
 
 shellcheck -s sh \
 	"$external_dir/support/compare-build-artifacts.sh" \
@@ -111,33 +117,9 @@ python3 -B -m flake8 "$external_dir/support/tests/test-perl-configure-date.py"
 sh "$external_dir/support/test-compare-build-artifacts.sh"
 python3 "$external_dir/support/test-volume-probe-build.py"
 
-download_verified() {
-    url="$1"
-    destination="$2"
-    expected_sha256="$3"
-
-    if [ ! -f "$destination" ]; then
-        temporary="$destination.part"
-        curl --fail --location --proto '=https' --tlsv1.2 \
-            --output "$temporary" "$url"
-        mv "$temporary" "$destination"
-    fi
-
-    printf '%s  %s\n' "$expected_sha256" "$destination" | sha256sum --check --status
-}
-
-download_verified \
-    "$BUILDROOT_SIGNING_KEY_URL" \
-    "$key_file" \
-    "$BUILDROOT_SIGNING_KEY_SHA256"
-
-if [ ! -f "$workspace_dir/$buildroot_signature" ]; then
-    curl --fail --location --proto '=https' --tlsv1.2 \
-        --output "$workspace_dir/$buildroot_signature.part" \
-        "$buildroot_url.sign"
-    mv "$workspace_dir/$buildroot_signature.part" \
-        "$workspace_dir/$buildroot_signature"
-fi
+[ -f "$key_file" ] && [ ! -L "$key_file" ]
+printf '%s  %s\n' "$BUILDROOT_SIGNING_KEY_SHA256" "$key_file" | sha256sum --check --status
+sh "$source_fetch" "$buildroot_url.sign" "$workspace_dir/$buildroot_signature"
 
 gnupg_dir="$(mktemp -d /tmp/phantowd-build-gnupg.XXXXXX)"
 trap 'rm -rf -- "$gnupg_dir"' EXIT
@@ -151,24 +133,19 @@ grep -F \
     "SHA256: $BUILDROOT_ARCHIVE_SHA256  $buildroot_archive" \
     "$workspace_dir/$buildroot_signature" >/dev/null
 
-download_verified \
+sh "$source_fetch" \
     "$buildroot_url" \
     "$workspace_dir/$buildroot_archive" \
     "$BUILDROOT_ARCHIVE_SHA256"
 
 linux_archive="linux-$LINUX_VERSION.tar.xz"
-download_verified \
+sh "$source_fetch" \
     "https://cdn.kernel.org/pub/linux/kernel/v6.x/$linux_archive" \
     "$download_dir/linux/$linux_archive" \
     "$LINUX_ARCHIVE_SHA256"
 
 linux_signature="$download_dir/linux/linux-$LINUX_VERSION.tar.sign"
-if [ ! -f "$linux_signature" ]; then
-    curl --fail --location --proto '=https' --tlsv1.2 \
-        --output "$linux_signature.part" \
-        "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$LINUX_VERSION.tar.sign"
-    mv "$linux_signature.part" "$linux_signature"
-fi
+sh "$source_fetch" "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$LINUX_VERSION.tar.sign" "$linux_signature"
 
 # Kernel.org signs the uncompressed tar stream. Pin and verify the stable
 # release signing key in addition to the compressed archive's SHA-256.
@@ -264,7 +241,7 @@ TMPDIR=/phantowd-qemu-fixture-tmp sh \
 
 # Update all common Go recipe inputs together, after exact-state tmpfs tests.
 # Never silently use an inherited SDK version from the cached host install.
-[ "$GO_VERSION" = 1.26.8 ] || {
+[ "$GO_VERSION" = 1.26.11 ] || {
     echo 'Selected Go pin does not match the versioned maintenance patch' >&2
     exit 1
 }
@@ -274,7 +251,8 @@ TMPDIR=/phantowd-qemu-fixture-tmp sh \
     "$external_dir/support/tests/test-buildroot-go-sdk.sh"
 sh "$external_dir/support/container/apply-buildroot-go-maintenance.sh" \
     "$buildroot_source" \
-    "$external_dir/support/buildroot-patches/$BUILDROOT_VERSION/0004-go-1.26.8-maintenance.patch"
+    "$external_dir/support/buildroot-patches/$BUILDROOT_VERSION/0004-go-1.26.8-maintenance.patch" \
+    "$external_dir/support/buildroot-patches/$BUILDROOT_VERSION/0006-go-1.26.11-security.patch"
 grep -Fx "GO_VERSION = $GO_VERSION" "$buildroot_source/package/go/go.mk" >/dev/null
 
 # Add structured Samba server IDs without enabling the much larger AD-DC role.
@@ -297,7 +275,7 @@ grep -Fx 'PERL_VERSION_MAJOR = 40' "$buildroot_source/package/perl/perl.mk" >/de
 grep -Fx 'PERL_VERSION = 5.$(PERL_VERSION_MAJOR).5' "$buildroot_source/package/perl/perl.mk" >/dev/null
 perl_archive="$download_dir/perl/perl-5.40.5.tar.xz"
 mkdir -p "$download_dir/perl"
-download_verified "https://www.cpan.org/src/5.0/perl-5.40.5.tar.xz" \
+sh "$source_fetch" "https://www.cpan.org/src/5.0/perl-5.40.5.tar.xz" \
     "$perl_archive" 1fe6f825b487d26c35aa51a35f52fe494d4cfc77b8051f8b1ee3391bf0289bc6
 TMPDIR=/phantowd-qemu-fixture-tmp python3 -B \
     "$external_dir/support/tests/test-perl-configure-date.py" \
@@ -318,7 +296,7 @@ cyclonedx_generator="$buildroot_source/utils/generate-cyclonedx"
 grep -F "CYCLONEDX_VERSION = \"$CYCLONEDX_SPEC_VERSION\"" \
     "$cyclonedx_generator" >/dev/null
 cyclonedx_schema="$download_dir/cyclonedx/spdx-$CYCLONEDX_SPEC_VERSION.schema.json"
-download_verified \
+sh "$source_fetch" \
     "https://raw.githubusercontent.com/CycloneDX/specification/$CYCLONEDX_SPEC_VERSION/schema/spdx.schema.json" \
     "$cyclonedx_schema" \
     "$CYCLONEDX_SPDX_SCHEMA_SHA256"
@@ -327,7 +305,7 @@ download_verified \
 [ "$SMART_REPLAY_VERSION" = 7.5 ]
 mkdir -p "$download_dir/smartmontools"
 smart_replay_archive="$download_dir/smartmontools/smartmontools-$SMART_REPLAY_VERSION.tar.gz"
-download_verified \
+sh "$source_fetch" \
     "https://sources.buildroot.net/smartmontools/smartmontools-$SMART_REPLAY_VERSION.tar.gz" \
     "$smart_replay_archive" "$SMART_REPLAY_ARCHIVE_SHA256"
 
@@ -393,6 +371,7 @@ make -C "$buildroot_source" \
 	phantowd_qemu_armv5_defconfig
 
 grep -Fx 'BR2_PACKAGE_SAMBA4=y' "$output_dir/.config" >/dev/null
+grep -Fx 'BR2_PACKAGE_NFTABLES=y' "$output_dir/.config" >/dev/null
 grep -Fx 'BR2_PACKAGE_JANSSON=y' "$output_dir/.config" >/dev/null
 grep -Fx 'BR2_TOOLCHAIN_BUILDROOT_CXX=y' "$output_dir/.config" >/dev/null
 if grep -Fx 'BR2_PACKAGE_SAMBA4_AD_DC=y' "$output_dir/.config" >/dev/null; then
@@ -441,6 +420,13 @@ if [ "$samba_package_rebuild" = 1 ]; then
 		O="$output_dir" \
 		PARALLEL_JOBS="$build_jobs" \
 		samba4-dirclean
+fi
+
+rpcbind_source="$output_dir/build/rpcbind-1.2.7"
+if [ -f "$rpcbind_source/.stamp_patched" ] &&
+    ! grep -F 'current.st_ino == lock.st_ino' "$rpcbind_source/src/rpcbind.c" >/dev/null; then
+    make -C "$buildroot_source" BR2_EXTERNAL="$external_dir" BR2_DL_DIR="$download_dir" \
+        O="$output_dir" PARALLEL_JOBS="$build_jobs" rpcbind-dirclean
 fi
 
 if [ "$perl_package_rebuild" = 1 ]; then
@@ -511,6 +497,7 @@ make -C "$buildroot_source" \
     BR2_DL_DIR="$download_dir" \
     O="$output_dir" \
     PARALLEL_JOBS="$build_jobs" -j"$build_jobs"
+grep -F 'current.st_ino == lock.st_ino' "$rpcbind_source/src/rpcbind.c" >/dev/null
 
 sh "$external_dir/support/container/check-buildroot-openssl-tool.sh" \
     "$output_dir/host" "$OPENSSL_VERSION"
@@ -587,6 +574,7 @@ save_qemu_failure_log() {
         "$artifact_dir/$1" "$2"
 }
 
+export PHANTOWD_QEMU_NFS_LEGACY_BASE=0
 if ! "$external_dir/support/qemu-smoke.sh" \
     "$output_dir/images" "$output_dir/qemu-smoke.log" "$LINUX_VERSION"; then
     save_qemu_failure_log qemu-smoke-failure.log "$output_dir/qemu-smoke.log"
@@ -627,13 +615,12 @@ raw_sbom="$artifact_dir/buildroot-sbom.cdx.json"
         > "$raw_sbom"
 )
 python3 "$external_dir/support/container/augment-cyclonedx.py" \
+    "$output_dir/host/bin/go" "$output_dir/host/sbin/debugfs" \
+    "$output_dir/images/rootfs.ext2" "$output_dir/target/usr/bin/phantowd-api" \
+    --expected-go-version "$GO_VERSION" \
     < "$raw_sbom" > "$artifact_dir/sbom.cdx.json"
 rm -f "$raw_sbom"
 python3 -m json.tool "$artifact_dir/sbom.cdx.json" >/dev/null
-python3 -B -m flake8 \
-    "$external_dir/support/container/augment-cyclonedx.py" \
-    "$external_dir/support/container/test_augment_cyclonedx.py"
-python3 -B "$external_dir/support/container/test_augment_cyclonedx.py"
 grep -F '"bomFormat": "CycloneDX"' "$artifact_dir/sbom.cdx.json" >/dev/null
 grep -F "\"specVersion\": \"$CYCLONEDX_SPEC_VERSION\"" \
     "$artifact_dir/sbom.cdx.json" >/dev/null

@@ -8,6 +8,13 @@ repo_root="$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"
 # shellcheck disable=SC1091
 . "$repo_root/versions.env"
 
+key="$repo_root/support/container/keys/buildroot-release.asc"
+if [ ! -f "$key" ] || [ -L "$key" ] ||
+    ! printf '%s  %s\n' "$BUILDROOT_SIGNING_KEY_SHA256" "$key" | sha256sum --check --status; then
+    echo 'Buildroot public release key does not match versions.env' >&2
+    exit 1
+fi
+
 check_version_lock() {
     config_file="$1"
     release_file="$2"

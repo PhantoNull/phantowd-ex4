@@ -24,19 +24,41 @@ type memoryInfo struct {
 	AvailableBytes uint64 `json:"available_bytes"`
 }
 
+type clockSynchronizationStatus string
+
+const (
+	clockSynchronized   clockSynchronizationStatus = "kernel-synchronized"
+	clockUnsynchronized clockSynchronizationStatus = "kernel-unsynchronized"
+	clockLeapAdjustment clockSynchronizationStatus = "leap-adjustment"
+	clockUnavailable    clockSynchronizationStatus = "unavailable"
+)
+
 type systemSnapshot struct {
-	SchemaVersion     int        `json:"schema_version"`
-	Target            string     `json:"target"`
-	Mode              string     `json:"mode"`
-	Flashable         bool       `json:"flashable"`
-	HardwareValidated bool       `json:"hardware_validated"`
-	ObservedAt        time.Time  `json:"observed_at"`
-	Architecture      string     `json:"architecture"`
-	GOARM             string     `json:"goarm"`
-	Kernel            string     `json:"kernel"`
-	UptimeSeconds     float64    `json:"uptime_seconds"`
-	Memory            memoryInfo `json:"memory"`
-	EffectiveUID      int        `json:"effective_uid"`
+	SchemaVersion        int                        `json:"schema_version"`
+	Target               string                     `json:"target"`
+	Mode                 string                     `json:"mode"`
+	Flashable            bool                       `json:"flashable"`
+	HardwareValidated    bool                       `json:"hardware_validated"`
+	ObservedAt           time.Time                  `json:"observed_at"`
+	Architecture         string                     `json:"architecture"`
+	GOARM                string                     `json:"goarm"`
+	Kernel               string                     `json:"kernel"`
+	UptimeSeconds        float64                    `json:"uptime_seconds"`
+	Memory               memoryInfo                 `json:"memory"`
+	EffectiveUID         int                        `json:"effective_uid"`
+	ClockSynchronization clockSynchronizationStatus `json:"clock_synchronization,omitempty"`
+	SoCTemperatureStatus socTemperatureStatus       `json:"soc_temperature_status,omitempty"`
+	SoCTemperatureMilliC *int32                     `json:"soc_temperature_millicelsius,omitempty"`
+}
+
+func collectLiveSystem() (systemSnapshot, error) {
+	snapshot, err := collectSystem(os.DirFS("/proc"), time.Now())
+	if err == nil {
+		snapshot.ClockSynchronization = observeKernelClock()
+		temperature := observeKernelSoCTemperature()
+		snapshot.SoCTemperatureStatus, snapshot.SoCTemperatureMilliC = temperature.status, temperature.milliC
+	}
+	return snapshot, err
 }
 
 // Only these fixed proc paths are ever opened. No request controls a file path.

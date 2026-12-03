@@ -14,6 +14,7 @@ import (
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/fileservice"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicy"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicyrpc"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicystore"
 )
 
@@ -28,15 +29,19 @@ type nasStateResponse struct {
 	ActivationAvailable bool              `json:"activation_available"`
 }
 
-// Only snapshot/commit authority is captured at construction. The handler never
-// opens/provisions state, reconnects, releases claims, closes its authority or
-// applies services. Product bootstrap/default router do not configure it yet.
+// The handler borrows the configured policy and optional supervisor status
+// authority. Service lifecycle and channel ownership stay with the caller.
 type nasStateAuthority interface {
 	Snapshot(context.Context) (naspolicy.Config, error)
 	Commit(context.Context, uint64, naspolicy.Config) error
 }
 
+type nasRuntimeStatusAuthority interface {
+	RuntimeStatus(context.Context) (naspolicyrpc.RuntimeObservation, error)
+}
+
 func newNASStateHandler(auth *authController, state nasStateAuthority) http.HandlerFunc {
+	status, _ := state.(nasRuntimeStatusAuthority)
 	active := make(chan struct{}, 1)
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -45,11 +50,12 @@ func newNASStateHandler(auth *authController, state nasStateAuthority) http.Hand
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
 		summary := r.URL.Path == nasSummaryPath
+		runtimeStatus := r.URL.Path == nasRuntimeStatusPath
 		backup := r.URL.Path == nasBackupPath
 		nasRestore := r.URL.Path == nasRestorePreviewPath
 		restore := r.URL.Path == serviceRestorePreviewPath
 		fileServices := r.URL.Path == serviceStatePath || r.URL.Path == serviceBackupPath || restore
-		readOnly := summary || backup || r.URL.Path == serviceBackupPath
+		readOnly := summary || runtimeStatus || backup || r.URL.Path == serviceBackupPath
 		if r.URL.Path != nasStatePath && !readOnly && !fileServices && !nasRestore {
 			writeJSON(w, 404, map[string]string{"error": "not_found"})
 			return
@@ -112,6 +118,10 @@ func newNASStateHandler(auth *authController, state nasStateAuthority) http.Hand
 		default:
 			w.Header().Set("Retry-After", "1")
 			writeJSON(w, 503, map[string]string{"error": "nas_configuration_busy"})
+			return
+		}
+		if runtimeStatus {
+			serveNASRuntimeStatus(w, r, auth, status)
 			return
 		}
 		if nasRestore {
@@ -188,6 +198,39 @@ func newNASStateHandler(auth *authController, state nasStateAuthority) http.Hand
 		}
 		writeJSON(w, 200, reply)
 	}
+}
+
+func serveNASRuntimeStatus(w http.ResponseWriter, r *http.Request, auth *authController, status nasRuntimeStatusAuthority) {
+	unavailable := map[string]string{"error": "service_status_unavailable"}
+	if status == nil {
+		writeJSON(w, http.StatusServiceUnavailable, unavailable)
+		return
+	}
+	observed, err := status.RuntimeStatus(r.Context())
+	if err != nil || !observed.Services.Valid() {
+		writeJSON(w, http.StatusServiceUnavailable, unavailable)
+		return
+	}
+	if !auth.authorize(r) {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication_required"})
+		return
+	}
+	reply := map[string]any{
+		"schema_version": 1, "scope": "supervisor-lifecycle", "services": observed.Services.Labels(),
+	}
+	if reasons := observed.Services.ReviewLabels(); len(reasons) != 0 {
+		reply["review_reasons"] = reasons
+	}
+	if label := observed.UpdateTrial.Label(); label != "" {
+		reply["update_trial"] = label
+	}
+	if label := observed.StateMedia.Label(); label != "" {
+		reply["state_media"] = label
+	}
+	if label := observed.Services.CoolingGate.Label(); label != "" {
+		reply["cooling_gate"] = label
+	}
+	writeJSON(w, http.StatusOK, reply)
 }
 
 func nasStateError(w http.ResponseWriter, err error) {

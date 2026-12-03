@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicyevidence"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicystore"
+	"golang.org/x/sys/unix"
+)
+
+func confirmInheritedRC0NASPublication(ctx context.Context, installation string) error {
+	if installation == "" {
+		return errRC0Review
+	}
+	return withWithdrawnRC0Boot(ctx, func() (result error) {
+		state, err := takeStartupFile(3, unix.S_IFDIR)
+		if err != nil {
+			return err
+		}
+		defer func() { result = errors.Join(result, state.Close()) }()
+		approved, proofInfo, err := readRC0PolicyGrant(4)
+		if err != nil {
+			return err
+		}
+		root, err := lockRC0StateRoot(state)
+		if err != nil {
+			return err
+		}
+		defer func() { result = errors.Join(result, root.Close()) }()
+		if _, err := observeRC0PrivateStateDirectory(root); err != nil {
+			return err
+		}
+		const role = "nas-policy"
+		policy, err := openRC0Role(root, role, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOATIME)
+		if err != nil {
+			return err
+		}
+		defer func() { result = errors.Join(result, policy.Close()) }()
+		original, err := observeRC0PrivateStateDirectory(policy)
+		if err != nil || !sameRC0PrivateStateRole(root, role, original) || !independentRC0PolicyProof(policy, proofInfo) {
+			return errRC0Review
+		}
+		if err := naspolicystore.ConfirmPublished(ctx, policy, installation, approved); err != nil {
+			return err
+		}
+		if !sameRC0PrivateStateRole(root, role, original) {
+			return errRC0Review
+		}
+		return nil
+	})
+}
+
+type rc0NASPublicationReview struct {
+	SchemaVersion   int    `json:"schema_version"`
+	State           string `json:"state"`
+	CurrentRevision uint64 `json:"current_revision,omitempty"`
+	BasePresent     bool   `json:"base_present"`
+	StagePresent    bool   `json:"stage_present"`
+}
+
+func writeInheritedRC0NASPublicationReview(ctx context.Context, installation string, output io.Writer) error {
+	report := rc0NASPublicationReview{SchemaVersion: 1}
+	if installation == "" {
+		return errRC0Review
+	}
+	if err := withWithdrawnRC0Boot(ctx, func() (result error) {
+		root, err := lockInheritedRC0StateRoot()
+		if err != nil {
+			return err
+		}
+		defer func() { result = errors.Join(result, root.Close()) }()
+		if _, err := observeRC0PrivateStateDirectory(root); err != nil {
+			return err
+		}
+		const role = "nas-policy"
+		policy, err := openRC0Role(root, role, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOATIME)
+		if err != nil {
+			return err
+		}
+		defer func() { result = errors.Join(result, policy.Close()) }()
+		original, err := observeRC0PrivateStateDirectory(policy)
+		if err != nil || !sameRC0PrivateStateRole(root, role, original) {
+			return errRC0Review
+		}
+		observed, err := naspolicystore.ReviewPublication(ctx, policy, installation)
+		if err != nil || !sameRC0PrivateStateRole(root, role, original) {
+			return errRC0Review
+		}
+		report.CurrentRevision = observed.CurrentRevision
+		report.BasePresent = observed.BasePresent
+		report.StagePresent = observed.Pending
+		switch observed.Kind {
+		case naspolicyevidence.InvalidPolicy:
+			report.State = "invalid-policy"
+		case naspolicyevidence.NoRecordedOperation:
+			report.State = "no-recorded-operation"
+		case naspolicyevidence.UnconfirmedBase:
+			report.State = "unconfirmed-base"
+		case naspolicyevidence.UnconfirmedPublication:
+			report.State = "unconfirmed-publication"
+		case naspolicyevidence.MatchingLocalRecords:
+			report.State = "matching-local-records"
+		case naspolicyevidence.Inconsistent:
+			report.State = "inconsistent"
+		default:
+			return errRC0Review
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	return json.NewEncoder(output).Encode(report)
+}

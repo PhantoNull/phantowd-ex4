@@ -10,13 +10,91 @@ trusted runtime. The Owner checks inputs independently of the runtime and
 requires verified stop and runtime closure before releasing storage. While
 attached, the original handle refuses external checks, closure and transfers.
 The caller keeps its borrowed policy and identity claims through closure.
-Both real guest lifetimes use these Linux paths. The kernel and RPC runtime
-remains restricted to the guarded QEMU adapter.
+The Linux registered NFS supervisor now acquires those claims from the
+confirmed policy and identity owners. Its runtime checks the original protected
+registry as well as the retained mounts during startup, health and closure.
+Verified shutdown releases the service claims before the shared storage owner
+can retire the roster. An empty export policy releases its claim without
+opening a kernel or network runtime.
+RC0 checks the complete combined plan and live Samba passdb at admission.
+The same identity lease binds the Unix census and durable identity journals
+from that observation. Later RC0 NFSv3/AUTH_SYS checks verify that native
+fingerprint, the original policy lease, the mounted roster and each export
+root. SMB verification continues to check the live passdb. This keeps repeated
+Samba worker startup and code scans outside the NFS preflight, publication and
+shutdown checks.
+The Linux RPC component holds executable references for `rpcbind`, `mountd`
+and `rpcinfo`. It starts `rpcbind` before NFSD and `mountd` after confirming
+that NFSD is running. It checks both original processes and program readiness,
+then reaps the process groups in reverse order before releasing the grants.
+The managed binder requires an unused local socket and lock pathname on the
+admitted runtime tmpfs. The shipped rpcbind creates a root-only Unix socket
+and removes only its bound socket and lock inodes. The owner pins both and verifies the
+connected peer PID and root credentials before NFSD starts and on health
+checks. Closure requires the socket and lock to be absent. The disconnected
+legacy QEMU constructor accepts the older mode for baseline overlays only.
+`mountd` uses TCP on port 20048. Before publishing exports the runtime
+matches the kernel listener inodes to the retained process and refuses UDP,
+unexpected owned ports and foreign listeners on the mount port. The same
+port must be free before startup and after shutdown. The appliance adapter
+opens the fixed image executables and the NFSD mount in the local namespaces.
+It ties the platform-selected address to one active Ethernet interface and
+rechecks index, name and MAC during the service lifetime. The boot supervisor
+supplies the endpoint selection, NFSD mount and client-quiescence authority.
+The runtime builds its own nftables input table from the retained
+IPv4 export client prefixes. It installs the table before opening ports and
+checks all three ports for conflicts before and after table installation. It
+checks the table, chain and ordered rules before publication and on health
+checks. It permits TCP to the selected address from the selected interface
+and sources, plus the local self-probes. It drops other TCP and all UDP on
+ports 111, 2049 and 20048. The table stays until verified service shutdown.
+The RC0 profile includes nftables and its JSON dependency. The disconnected
+QEMU API fixtures have an explicit QEMU-only constructor for existing base
+images without nftables. To test actual packet enforcement with a Linux
+kernel, run `sh support/test-nfs-firewall.sh /usr/sbin/nft` on a host with
+user namespaces enabled.
+The full ARMv5 peer runner opens the shipped nft binary and calls
+`NewManagedLinux` with the real test interface. It requires the denied
+peer to time out on all three TCP ports, the admitted peer to connect,
+and a UDP packet to be dropped before the admitted NFS mount and write.
+The legacy-base peer mode reports its export-policy scope separately.
+The ordinary Linux constructor `NewManagedLinux` composes the controller, RPC
+helpers and export manager. It retains the explicit NFSD, namespace and
+executable grants before startup, then sequences rpcbind, NFSD, mountd and
+publication. It verifies readiness through all three components and verifies
+client quiescence, an empty export table and stopped helpers before release.
+RC0 reports preparation failures separately from startup failures. Startup
+errors name the failed operation, such as starting mountd, verifying RPC
+readiness or rechecking retained inputs. The serial diagnostic includes the
+fixed operation and failure class. Startup budgets and review behavior stay
+the same. A helper whose readiness probe outlives its budget reports a
+deadline and goes through the ordinary startup cleanup.
+The platform supplies namespace isolation, RPC socket isolation, network
+exposure and the client quiescence check. The managed runtime creates fresh
+root-only state on the appliance's original `/run` tmpfs. The shipped
+`nfs.conf` directs nfs-utils 2.8.6 to that state for both exports and client
+records. The runtime requires that exact configuration and refuses vendor
+configuration or drop-ins that could redirect the helpers. Closure removes
+only recognized state files after verified stop and refuses stale state on
+subsequent construction. The guarded guest uses this constructor for both
+lifetimes, checks the actual private tables and confirms the default tables
+are untouched. It also proves that rejected partial admission unwinds before
+a fresh admission with the same original inputs.
+The Linux export component pins `exportfs` and takes the original candidate
+from the attached input handle. It starts from an empty table and checks the
+exact nfs-utils display of each generated client rule. After verified NFSD
+stop, it removes only observed rules from its own candidate and verifies an
+empty table before releasing the executable. Unexpected entries require
+review and inhibit withdrawal.
 
 Construction captures one typed candidate and fixed trusted backend without I/O.
 Close serializes input/stopped checks before release; uncertainty retains review
 without retry. Copied/absent handles refuse. Observe is historical, not health.
-The five-second deadline is cooperative: a backend must honor its context.
+Startup has separate five-second windows for preflight, service start and
+final readiness. The caller's deadline still bounds all three. All windows
+are cooperative, and a backend must honor the context. The separate windows
+keep both original identity checks in the startup path when the same
+identity authority is backed by Samba.
 Host tests cover closure/refusals/cancellation/exclusion; ARM checks memory-only
 closure. A memory-only Start/Stop/Close lifecycle additionally verifies disabled
 policy, partial-start settlement, cancellation and stop-before-release. Accepted
@@ -42,9 +120,7 @@ remove synthetic data and close its authorities. This is never an automatic
 restart after a failed or uncertain lifetime.
 Guest failure reports preserve the nested lifetime's phase and distinguish
 deadline, cancellation and parent-context completion without printing private
-cause text. Start phases distinguish RPC helpers, the kernel controller and
-export setup. These labels do not identify the root cause by themselves or
-change the existing deadlines, settlement, retention or refusal rules.
+cause text.
 The policy is synthetic guest state: this does not qualify product boot
 provisioning or this composition across reboots.
 Bracketed owner observations do not establish atomic three-owner admission.

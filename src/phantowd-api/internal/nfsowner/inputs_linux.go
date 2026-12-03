@@ -31,6 +31,7 @@ type RetainedInputs struct {
 	roots                    *ExportRoots
 	candidate                fileserviceplan.NFSv3Candidate
 	activeRevision           uint64
+	recheckNative            bool
 	review, closed, attached bool
 }
 
@@ -47,7 +48,18 @@ func (*inputsConstructionReview) Is(target error) bool { return target == ErrRev
 // PrepareInputs prepares an enabled NFS candidate from original, admitted
 // in-process authorities. The caller retains policy and identity through
 // Close and keeps any original error from uncertain construction rollback.
-func PrepareInputs(ctx context.Context, policy *naspolicystore.Lease, identity *identityowner.FileServiceLease, storage *mountowner.MountedVolumeSet, activeRevision uint64) (_ *RetainedInputs, _ fileserviceplan.NFSv3Candidate, result error) {
+func PrepareInputs(ctx context.Context, policy *naspolicystore.Lease, identity *identityowner.FileServiceLease, storage *mountowner.MountedVolumeSet, activeRevision uint64) (*RetainedInputs, fileserviceplan.NFSv3Candidate, error) {
+	return prepareInputs(ctx, policy, identity, storage, activeRevision, false)
+}
+
+// PrepareRC0Inputs uses complete combined admission to construct the exact
+// NFS request. Subsequent checks verify the original policy, Unix identities,
+// identity journals and mounted roots needed by this NFSv3/AUTH_SYS lifetime.
+func PrepareRC0Inputs(ctx context.Context, policy *naspolicystore.Lease, identity *identityowner.FileServiceLease, storage *mountowner.MountedVolumeSet, activeRevision uint64) (*RetainedInputs, fileserviceplan.NFSv3Candidate, error) {
+	return prepareInputs(ctx, policy, identity, storage, activeRevision, true)
+}
+
+func prepareInputs(ctx context.Context, policy *naspolicystore.Lease, identity *identityowner.FileServiceLease, storage *mountowner.MountedVolumeSet, activeRevision uint64, recheckNative bool) (_ *RetainedInputs, _ fileserviceplan.NFSv3Candidate, result error) {
 	if ctx == nil || policy == nil || identity == nil || storage == nil {
 		return nil, fileserviceplan.NFSv3Candidate{}, ErrInvalid
 	}
@@ -57,6 +69,7 @@ func PrepareInputs(ctx context.Context, policy *naspolicystore.Lease, identity *
 	}
 	inputs := &RetainedInputs{
 		gate: make(chan struct{}, 1), policy: policy, identity: identity, storage: storage, lease: lease, activeRevision: activeRevision,
+		recheckNative: recheckNative,
 	}
 	inputs.original = inputs
 	defer func() {
@@ -83,7 +96,11 @@ func PrepareInputs(ctx context.Context, policy *naspolicystore.Lease, identity *
 	if err != nil {
 		return nil, fileserviceplan.NFSv3Candidate{}, err
 	}
-	if err := errors.Join(policy.Verify(ctx), identity.Verify(ctx)); err != nil {
+	verifyIdentity := identity.Verify
+	if recheckNative {
+		verifyIdentity = identity.VerifyNativeForNFS
+	}
+	if err := errors.Join(policy.Verify(ctx), verifyIdentity(ctx)); err != nil {
 		return nil, fileserviceplan.NFSv3Candidate{}, err
 	}
 	return inputs, candidate, nil
@@ -115,6 +132,13 @@ func (i *RetainedInputs) check(ctx context.Context, candidate fileserviceplan.NF
 	if !i.candidate.SameAs(candidate) {
 		return ErrInvalid
 	}
+	if i.recheckNative {
+		if err := checked(ctx, i.policy.Verify, i.verifyNativeOnOriginalRoster, i.roots.Check, i.policy.Verify); err != nil {
+			i.review = true
+			return errors.Join(ErrReviewRequired, err)
+		}
+		return nil
+	}
 	plan, err := fileserviceplan.BuildFromLeasedNASOwners(ctx, i.policy, i.activeRevision, i.identity, i.storage)
 	if err != nil {
 		i.review = true
@@ -130,6 +154,16 @@ func (i *RetainedInputs) check(ctx context.Context, candidate fileserviceplan.NF
 		return errors.Join(ErrReviewRequired, err)
 	}
 	return nil
+}
+
+func (i *RetainedInputs) verifyNativeOnOriginalRoster(ctx context.Context) error {
+	return i.storage.WithEvidence(func(evidence mountowner.MountedVolumeSetEvidence) error {
+		storage, err := fileserviceplan.StorageFromMountedOwnerSet(evidence)
+		if err != nil || !i.candidate.FreshAgainstStorage(storage) {
+			return ErrReviewRequired
+		}
+		return i.identity.VerifyNativeForNFS(ctx)
+	})
 }
 
 // Close releases storage before any transfer to a service Owner. After

@@ -96,7 +96,7 @@ func TestProvisionInitialRefusesInvalidInputAndInterruptedStage(t *testing.T) {
 		t.Fatal("invalid input caused filesystem effects", err)
 	}
 	parent, base := initialFixture(t, 1)
-	stage := filepath.Join(parent.Name(), initialStageName)
+	stage := filepath.Join(parent.Name(), InitialStageName)
 	if err := os.Mkdir(stage, 0700); err != nil {
 		t.Fatal(err)
 	}

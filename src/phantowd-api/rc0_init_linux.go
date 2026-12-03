@@ -14,17 +14,60 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/constructionreview"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicy"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicyrpc"
 	"golang.org/x/sys/unix"
 )
 
 const (
-	rc0BootGrantName      = "phantowd-boot"
-	rc0BootStagingName    = ".phantowd-boot.staging"
-	rc0BootControlDir     = "/run/phantowd-boot-control"
-	rc0BootControlSocket  = rc0BootControlDir + "/stop"
-	rc0BootServiceTimeout = 12 * time.Second
+	rc0BootGrantName                = "phantowd-boot"
+	rc0BootStagingName              = ".phantowd-boot.staging"
+	rc0BootPublishingName           = ".phantowd-boot.publishing"
+	rc0BootWithdrawingName          = ".phantowd-boot.withdrawing"
+	rc0BootRetiredName              = ".phantowd-boot.retired"
+	rc0BootControlDir               = "/run/phantowd-boot-control"
+	rc0BootControlSocket            = rc0BootControlDir + "/stop"
+	rc0BootStartTimeout             = 20 * time.Second
+	rc0BootExtendedServiceAllowance = 40 * time.Second
+	rc0BootStopTimeout              = 45 * time.Second
+	rc0BootStatusTimeout            = time.Second
+	rc0BootStatusRequest            = 'Q'
+	rc0BootReadyReply               = 'A'
+	rc0StopRequest                  = 'S'
+	rc0DrainedStopRequest           = 'D'
 )
+
+var errRC0BootStaging = errors.New("RC0 boot staging is unconfirmed")
+var errRC0BootWithdrawal = errors.New("RC0 boot withdrawal is unconfirmed")
+
+type rc0BootGrants struct {
+	directory                    *os.File
+	state, plan, policy, storage *os.File
+	record                       rc0BootPlan
+	timeout                      time.Duration
+}
+
+func (grants *rc0BootGrants) close() error {
+	var err error
+	for _, file := range []*os.File{grants.directory, grants.state, grants.plan, grants.policy, grants.storage} {
+		if file != nil {
+			err = errors.Join(err, file.Close())
+		}
+	}
+	return err
+}
+
+func (grants *rc0BootGrants) verifyPolicy() error {
+	data, _, err := readPrivateStartupFile(grants.policy, 0, naspolicy.MaxInputBytes)
+	if err != nil {
+		return err
+	}
+	if !grants.record.matchesPolicy(data) {
+		return errRC0Review
+	}
+	return nil
+}
 
 func manageRC0BootService(ctx context.Context, action string) error {
 	if developmentBrowserEnrollment || os.Getuid() != 0 || os.Geteuid() != 0 {
@@ -32,6 +75,14 @@ func manageRC0BootService(ctx context.Context, action string) error {
 	}
 	if action == "run" {
 		return runRC0BootService(ctx)
+	}
+	if action == "cooling-status" {
+		sys, ok := openThermalSysFS()
+		if !ok {
+			return writeRC0CoolingStatus(os.Stdout, nil)
+		}
+		defer sys.Close()
+		return writeRC0CoolingStatus(os.Stdout, sys)
 	}
 	if !safeRC0RunDirectory() {
 		return errRC0Review
@@ -44,8 +95,20 @@ func manageRC0BootService(ctx context.Context, action string) error {
 	switch action {
 	case "start":
 		return startRC0BootService(ctx)
+	case "status":
+		state, reason := rc0BootServiceStatus(ctx)
+		if reason != "" {
+			fmt.Fprintln(os.Stderr, "RC0 boot review: reason="+reason)
+		}
+		_, err := fmt.Println("state=" + state)
+		return err
+	case "state-media":
+		_, err := fmt.Println("state_media=" + rc0BootStateMedia(ctx).Label())
+		return err
 	case "stop":
-		return stopRC0BootService(ctx)
+		return stopRC0BootService(ctx, rc0StopRequest)
+	case "stop-nfs-drained":
+		return stopRC0BootService(ctx, rc0DrainedStopRequest)
 	case "publish":
 		return publishRC0BootGrant(ctx)
 	case "withdraw":
@@ -53,6 +116,98 @@ func manageRC0BootService(ctx context.Context, action string) error {
 	default:
 		return errRC0Review
 	}
+}
+
+func rc0BootServiceStatus(ctx context.Context) (state, reason string) {
+	grants, err := openRC0BootGrants()
+	if errors.Is(err, errRC0BootStaging) {
+		return "review-required", "boot-staging-unconfirmed"
+	}
+	if errors.Is(err, errRC0BootWithdrawal) {
+		return "review-required", "boot-withdrawal-unconfirmed"
+	}
+	if err != nil {
+		return "review-required", "boot-grant-unconfirmed"
+	}
+	if grants != nil {
+		defer grants.close()
+		if grants.verifyPolicy() != nil {
+			return "review-required", "policy-confirmation-unavailable"
+		}
+	}
+	var control unix.Stat_t
+	err = unix.Lstat(rc0BootControlDir, &control)
+	if errors.Is(err, unix.ENOENT) {
+		if !rc0RuntimeAbsent() {
+			return "review-required", "control-directory-unconfirmed"
+		}
+		if grants == nil {
+			return "waiting-for-grant", ""
+		}
+		if !stoppedRC0AdministratorReady(grants.state) {
+			return "review-required", "administrator-state-unconfirmed"
+		}
+		return "stopped", ""
+	}
+	if err != nil || control.Mode != unix.S_IFDIR|0700 || control.Uid != 0 {
+		return "review-required", "control-directory-unconfirmed"
+	}
+	if grants == nil {
+		return "review-required", "boot-grant-unconfirmed"
+	}
+	if !probeRC0BootReadiness(ctx) {
+		return "review-required", "supervisor-unconfirmed"
+	}
+	return "ready", ""
+}
+
+func stoppedRC0AdministratorReady(state *os.File) bool {
+	root, err := lockRC0StateRoot(state)
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	uid, gid, err := managementAPIIdentity()
+	if err != nil {
+		return false
+	}
+	accounts, err := checkRC0ProvisionedAdministrator(root, uid, gid)
+	return err == nil && accounts.Close() == nil
+}
+
+func rc0RuntimeAbsent() bool {
+	_, err := os.Lstat(rc0RuntimeDirectory)
+	return errors.Is(err, os.ErrNotExist)
+}
+
+func rc0BootStateMedia(ctx context.Context) naspolicyrpc.StateMedia {
+	grants, err := openRC0BootStateGrant()
+	if err != nil || grants == nil {
+		return naspolicyrpc.StateMediaUnavailable
+	}
+	defer grants.close()
+	return observeRC0StateMedia(ctx, grants.state)
+}
+
+func probeRC0BootReadiness(ctx context.Context) bool {
+	ctx, cancel := context.WithTimeout(ctx, rc0BootStatusTimeout)
+	defer cancel()
+	dialer := net.Dialer{}
+	conn, err := dialer.DialContext(ctx, "unix", rc0BootControlSocket)
+	if err != nil {
+		return false
+	}
+	defer conn.Close()
+	deadline, _ := ctx.Deadline()
+	if !rootRC0BootPeer(conn) || conn.SetDeadline(deadline) != nil {
+		return false
+	}
+	if _, err := conn.Write([]byte{rc0BootStatusRequest}); err != nil {
+		return false
+	}
+	var reply [1]byte
+	_, err = io.ReadFull(conn, reply[:])
+	return err == nil && reply[0] == rc0BootReadyReply
 }
 
 func lockRC0BootLifecycle() (*os.File, error) {
@@ -70,14 +225,79 @@ func lockRC0BootLifecycle() (*os.File, error) {
 	return lock, nil
 }
 
-func openRC0BootGrants() ([]*os.File, error) {
+func withWithdrawnRC0Boot(ctx context.Context, operation func() error) (result error) {
+	if developmentBrowserEnrollment || ctx == nil || ctx.Err() != nil ||
+		os.Getuid() != 0 || os.Geteuid() != 0 || !safeRC0RunDirectory() {
+		return errRC0Review
+	}
+	boot, err := lockRC0BootLifecycle()
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, boot.Close()) }()
+	if !rc0BootServiceAbsent() {
+		return errRC0Review
+	}
+	run, err := os.Open("/run")
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, run.Close()) }()
+	for _, name := range []string{rc0BootGrantName, rc0BootStagingName, rc0BootPublishingName, rc0BootWithdrawingName, rc0BootRetiredName} {
+		if !rc0AbsentRole(run, name) {
+			return errRC0Review
+		}
+	}
+	return operation()
+}
+
+func openRC0BootGrants() (_ *rc0BootGrants, result error) {
+	grants, err := openRC0BootStateGrant()
+	if err != nil || grants == nil {
+		return nil, err
+	}
+	defer func() {
+		if result != nil {
+			result = errors.Join(result, grants.close())
+		}
+	}()
+	grants.policy, err = openRC0PrivateFile(grants.directory, "policy.json", naspolicy.MaxInputBytes)
+	if err != nil {
+		return nil, err
+	}
+	hasStorage := grants.record.StorageSHA256 != ""
+	if !fixedRC0BootInventory(grants.directory, hasStorage) {
+		return nil, errRC0Review
+	}
+	grants.timeout = rc0BootStartTimeout
+	if hasStorage {
+		grants.storage, err = openRC0PrivateFile(grants.directory, rc0StorageRole, rc0StorageApprovalLimit)
+		if err != nil {
+			return nil, err
+		}
+		data, _, err := readPrivateStartupFile(grants.storage, 0, rc0StorageApprovalLimit)
+		approval, decodeErr := decodeRC0StorageApproval(data, grants.record.StorageSHA256)
+		if err := errors.Join(err, decodeErr); err != nil {
+			return nil, err
+		}
+		grants.timeout = rc0BootReadinessTimeout(approval)
+	}
+	return grants, nil
+}
+
+// Console state readers need the same protected mount and boot record as
+// startup, even when the policy or protocol approval cannot be opened.
+func openRC0BootStateGrant() (_ *rc0BootGrants, result error) {
 	run, err := os.Open("/run")
 	if err != nil {
 		return nil, err
 	}
 	defer run.Close()
-	if !rc0AbsentRole(run, rc0BootStagingName) {
-		return nil, errRC0Review
+	if !rc0AbsentRole(run, rc0BootStagingName) || !rc0AbsentRole(run, rc0BootPublishingName) {
+		return nil, errors.Join(errRC0Review, errRC0BootStaging)
+	}
+	if !rc0AbsentRole(run, rc0BootWithdrawingName) || !rc0AbsentRole(run, rc0BootRetiredName) {
+		return nil, errors.Join(errRC0Review, errRC0BootWithdrawal)
 	}
 	grantDir, err := openRC0BootDirectory(run, rc0BootGrantName)
 	if errors.Is(err, unix.ENOENT) {
@@ -86,20 +306,47 @@ func openRC0BootGrants() ([]*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer grantDir.Close()
-	state, err := openRC0BootState(grantDir)
+	grants := &rc0BootGrants{directory: grantDir}
+	defer func() {
+		if result != nil {
+			result = errors.Join(result, grants.close())
+		}
+	}()
+	grants.state, err = openRC0BootState(grantDir)
 	if err != nil {
 		return nil, err
 	}
-	plan, err := openRC0PrivateFile(grantDir, "boot.json", rc0BootMaxBytes)
+	grants.plan, err = openRC0PrivateFile(grantDir, "boot.json", rc0BootMaxBytes)
 	if err != nil {
-		return nil, errors.Join(err, state.Close())
+		return nil, err
 	}
-	policy, err := openRC0PrivateFile(grantDir, "policy.json", naspolicy.MaxInputBytes)
+	data, _, err := readPrivateStartupFile(grants.plan, 0, rc0BootMaxBytes)
 	if err != nil {
-		return nil, errors.Join(err, state.Close(), plan.Close())
+		return nil, err
 	}
-	return []*os.File{state, plan, policy}, nil
+	grants.record, err = decodeRC0BootPlan(data)
+	if err != nil || !grants.record.matchesState(grants.state) {
+		return nil, errRC0Review
+	}
+	return grants, nil
+}
+
+// The service supervisor admits the selected protocols sequentially before
+// publishing readiness. Each extended service contributes the additional
+// time already available to its single-protocol boot. NFS contributes its
+// ordinary boot window when it also needs to run after or before that work.
+func rc0BootReadinessTimeout(approval rc0StorageApproval) time.Duration {
+	wait := rc0BootStartTimeout
+	if approval.SMB != nil {
+		wait += rc0BootExtendedServiceAllowance
+	}
+	if approval.ISCSI != nil {
+		wait += rc0BootExtendedServiceAllowance
+	}
+	if wait > rc0BootStartTimeout && approval.NFS != nil {
+		wait += rc0BootStartTimeout
+	}
+	return wait
 }
 
 func openRC0BootDirectory(run *os.File, name string) (*os.File, error) {
@@ -132,17 +379,16 @@ func startRC0BootService(ctx context.Context) error {
 	}
 	grants, err := openRC0BootGrants()
 	if err != nil {
-		return err
+		return rc0StartupFailure(rc0StartupGrant, err)
 	}
 	if grants == nil {
 		fmt.Println("PhantoWD management waiting for admitted boot state")
 		return nil
 	}
-	defer func() {
-		for _, grant := range grants {
-			grant.Close()
-		}
-	}()
+	defer grants.close()
+	if err := grants.verifyPolicy(); err != nil {
+		return rc0StartupFailure(rc0StartupGrant, err)
+	}
 	ack, childAck, err := os.Pipe()
 	if err != nil {
 		return err
@@ -150,28 +396,36 @@ func startRC0BootService(ctx context.Context) error {
 	defer ack.Close()
 	defer childAck.Close()
 	cmd := exec.Command("/proc/self/exe", "--rc0-boot-service=run")
-	cmd.ExtraFiles = append(grants, childAck)
+	cmd.ExtraFiles = []*os.File{grants.state, grants.plan, grants.policy, childAck}
+	if grants.storage != nil {
+		cmd.ExtraFiles = append(cmd.ExtraFiles, grants.storage)
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := ack.SetReadDeadline(time.Now().Add(rc0BootServiceTimeout)); err != nil {
-		return err
+	if err := ack.SetReadDeadline(time.Now().Add(grants.timeout)); err != nil {
+		return rc0StartupFailure(rc0StartupReadiness, err)
 	}
 	if err := cmd.Start(); err != nil {
-		return err
+		return rc0StartupFailure(rc0StartupSpawn, err)
 	}
 	childAck.Close()
 	stop := context.AfterFunc(ctx, func() { _ = ack.SetReadDeadline(time.Now()) })
 	defer stop()
 	var reply [1]byte
-	if _, err := io.ReadFull(ack, reply[:]); err == nil && reply[0] == 'R' && ctx.Err() == nil {
+	_, readyErr := io.ReadFull(ack, reply[:])
+	if readyErr == nil && reply[0] == 'R' && ctx.Err() == nil {
 		return cmd.Process.Release()
+	}
+	readyErr = errors.Join(readyErr, ctx.Err())
+	if readyErr == nil {
+		readyErr = errRC0Review
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
-	return errors.Join(errRC0Review, stopRC0API(cmd.Process, done))
+	return errors.Join(errRC0Review, rc0StartupFailure(rc0StartupReadiness, readyErr), stopRC0API(cmd.Process, done))
 }
 
 func runRC0BootService(ctx context.Context) error {
@@ -193,14 +447,17 @@ func runRC0BootService(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stop := make(chan *net.UnixConn, 1)
-	go receiveRC0Stop(listener, cancel, stop)
+	control := &rc0BootStopAuthority{}
+	go receiveRC0BootRequests(ctx, listener, control, cancel, stop)
 
 	admitted := false
-	err = runRC0BootManagement(ctx, func() error {
+	err = runRC0BootManagement(ctx, control, func() error {
 		admitted = true
+		control.ready.Store(true)
 		_, writeErr := ack.Write([]byte{'R'})
 		return errors.Join(writeErr, ack.Close())
 	})
+	cancel()
 	err = errors.Join(err, listener.Close())
 	conn := <-stop
 	if conn != nil {
@@ -210,7 +467,7 @@ func runRC0BootService(ctx context.Context) error {
 	// it admitted the API, preserve the already-reserved control directory
 	// unless an explicit stop completed successfully. A killed supervisor
 	// also leaves the directory behind.
-	if admitted && (err != nil || conn == nil) {
+	if constructionreview.Contains(err) || (admitted || control.nfs.Load() || control.stopSamba != nil || control.stopISCSI != nil) && (err != nil || conn == nil) {
 		return errors.Join(errRC0Review, err)
 	}
 	if err := errors.Join(err, os.Remove(rc0BootControlDir)); err != nil || conn == nil {
@@ -223,16 +480,37 @@ func runRC0BootService(ctx context.Context) error {
 	return err
 }
 
-func receiveRC0Stop(listener *net.UnixListener, cancel context.CancelFunc, stop chan<- *net.UnixConn) {
+func receiveRC0BootRequests(ctx context.Context, listener *net.UnixListener, control *rc0BootStopAuthority, cancel context.CancelFunc, stop chan<- *net.UnixConn) {
 	for {
 		conn, err := listener.AcceptUnix()
 		if err != nil {
 			stop <- nil
 			return
 		}
-		conn.SetReadDeadline(time.Now().Add(time.Second))
-		var request [1]byte
-		if _, err := io.ReadFull(conn, request[:]); err == nil && request[0] == 'S' {
+		request, ok := readRC0BootRequest(conn)
+		if ok && request == rc0BootStatusRequest {
+			if ctx.Err() == nil && control.ready.Load() &&
+				conn.SetWriteDeadline(time.Now().Add(rc0BootStatusTimeout)) == nil {
+				_, _ = conn.Write([]byte{rc0BootReadyReply})
+			}
+			conn.Close()
+			continue
+		}
+		if ok && control.accept(request) {
+			drainCtx, done := context.WithTimeout(ctx, rc0BootStopTimeout-time.Second)
+			err := control.drainServices(drainCtx)
+			done()
+			if err != nil {
+				if conn.SetWriteDeadline(time.Now().Add(time.Second)) == nil {
+					reply := byte('B')
+					if constructionreview.Contains(err) {
+						reply = 'R'
+					}
+					_, _ = conn.Write([]byte{reply})
+				}
+				conn.Close()
+				continue
+			}
 			stop <- conn
 			cancel()
 			return
@@ -241,16 +519,45 @@ func receiveRC0Stop(listener *net.UnixListener, cancel context.CancelFunc, stop 
 	}
 }
 
-func stopRC0BootService(ctx context.Context) error {
+func readRC0BootRequest(conn *net.UnixConn) (byte, bool) {
+	if !rootRC0BootPeer(conn) || conn.SetReadDeadline(time.Now().Add(time.Second)) != nil {
+		return 0, false
+	}
+	var request [1]byte
+	_, err := io.ReadFull(conn, request[:])
+	return request[0], err == nil
+}
+
+func rootRC0BootPeer(conn net.Conn) bool {
+	socket, ok := conn.(*net.UnixConn)
+	if !ok {
+		return false
+	}
+	raw, err := socket.SyscallConn()
+	if err != nil {
+		return false
+	}
+	root := false
+	err = raw.Control(func(fd uintptr) {
+		peer, err := unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
+		root = err == nil && peer.Uid == 0 && peer.Pid > 0
+	})
+	return err == nil && root
+}
+
+func stopRC0BootService(ctx context.Context, request byte) error {
 	var st unix.Stat_t
 	err := unix.Lstat(rc0BootControlDir, &st)
 	if errors.Is(err, unix.ENOENT) {
-		return nil
+		if request == rc0StopRequest && rc0RuntimeAbsent() {
+			return nil
+		}
+		return errRC0Review
 	}
 	if err != nil || !safeRC0RunDirectory() || st.Mode != unix.S_IFDIR|0700 || st.Uid != 0 {
 		return errRC0Review
 	}
-	ctx, cancel := context.WithTimeout(ctx, rc0BootServiceTimeout)
+	ctx, cancel := context.WithTimeout(ctx, rc0BootStopTimeout)
 	defer cancel()
 	dialer := net.Dialer{}
 	conn, err := dialer.DialContext(ctx, "unix", rc0BootControlSocket)
@@ -262,11 +569,17 @@ func stopRC0BootService(ctx context.Context) error {
 	if err := conn.SetDeadline(deadline); err != nil {
 		return err
 	}
-	if _, err := conn.Write([]byte{'S'}); err != nil {
+	if _, err := conn.Write([]byte{request}); err != nil {
 		return err
 	}
 	var reply [1]byte
-	if _, err := io.ReadFull(conn, reply[:]); err != nil || reply[0] != 'S' {
+	if _, err := io.ReadFull(conn, reply[:]); err != nil {
+		return errRC0Review
+	}
+	if reply[0] == 'B' {
+		return errRC0DrainPending
+	}
+	if reply[0] != 'S' {
 		return errRC0Review
 	}
 	return nil

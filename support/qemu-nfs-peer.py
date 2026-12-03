@@ -2,22 +2,23 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
 """Real NFS client/server guests, isolated by inherited Unix socketpair FDs."""
+import argparse
 import hashlib
 import os
 from pathlib import Path
 import shutil
 import socket
 import subprocess
-import sys
 import tempfile
 import time
 
 
-def run(images, log):
+def run(images, log, legacy_base):
     files = [images / n for n in ("rootfs.ext2", "zImage", "versatile-pb.dtb")]
     if any(not p.is_file() or p.is_symlink() for p in files):
         raise RuntimeError("peer fixture requires regular image files")
     original = hashlib.sha256(files[0].read_bytes()).digest()
+    filter_mode = "export-policy" if legacy_base else "nftables"
     processes, outputs = [], []
     with tempfile.TemporaryDirectory(prefix="phantowd-nfs-peer-") as scratch:
         root = Path(scratch) / "rootfs.ext2"
@@ -27,6 +28,13 @@ def run(images, log):
                         "set_inode_field /nfs-peer-init mode 0100755"):
             subprocess.run(["debugfs", "-w", "-R", request, str(root)],
                            check=True, timeout=10, capture_output=True)
+        data = Path(scratch) / "data.ext2"
+        with data.open("xb") as disk:
+            disk.truncate(16 * 1024 * 1024)
+        subprocess.run(["mkfs.ext2", "-q", "-F", "-U",
+                        "11111111-2222-3333-4444-555555555555",
+                        "-L", "PHANTOWD-TEST", str(data)],
+                       check=True, timeout=10, capture_output=True)
         endpoints = socket.socketpair()
         try:
             for index, role in enumerate(("server", "client")):
@@ -38,16 +46,27 @@ def run(images, log):
                         "-kernel", str(files[1]), "-dtb", str(files[2]),
                         "-drive", f"file={root},if=none,id=root,format=raw",
                         "-device", "lsi53c895a,id=scsi0", "-device",
-                        "scsi-hd,bus=scsi0.0,drive=root", "-snapshot",
+                        "scsi-hd,bus=scsi0.0,drive=root,"
+                        "serial=PHANTOWD-QEMU-SERIAL-01,wwn=0x500f000000000001,"
+                        "device_id=PHANTOWD-ROOT",
+                        "-snapshot",
                         "-object", "rng-random,id=rng,filename=/dev/urandom",
                         "-device", "virtio-rng-pci,rng=rng",
                         "-append", "rootwait root=/dev/sda rw console=ttyAMA0 "
-                        f"init=/nfs-peer-init phantowd_nfs_peer={role}",
+                        f"init=/nfs-peer-init phantowd_nfs_peer={role} "
+                        f"phantowd_nfs_peer_filter={filter_mode}",
                         "-display", "none", "-serial", "stdio", "-monitor",
                         "none", "-no-reboot", "-nic", "none", "-netdev",
                         f"socket,id=peer,fd={fd}", "-device",
                         "rtl8139,netdev=peer,"
                         f"mac=52:54:00:12:34:0{index+1},romfile="]
+                if role == "server":
+                    args.extend([
+                        "-drive", f"file={data},if=none,id=data,format=raw",
+                        "-device", "scsi-hd,bus=scsi0.0,drive=data,"
+                        "serial=PHANTOWD-QEMU-DATA-01,wwn=0x500f000000000002,"
+                        "device_id=PHANTOWD-DATA",
+                    ])
                 processes.append(subprocess.Popen(
                     args, stdin=subprocess.DEVNULL, stdout=output,
                     stderr=subprocess.STDOUT, pass_fds=(fd,)))
@@ -60,21 +79,26 @@ def run(images, log):
                 text = Path(f"{log}.{role}").read_text(errors="replace")
                 marker = (
                     "PHANTOWD_NFS_PEER_SERVER_READY kernel_backend=true "
-                    "activation=true remote_bytes=true teardown=clean "
-                    "scope=isolated-two-guest-only" if role == "server" else
+                    "activation=true managed=true remote_bytes=true "
+                    f"mapped_identity=true tables=private filter={filter_mode} teardown=clean "
+                    "storage=registered supervisor=true platform_grants=true "
+                    "identities=provisioned scope=isolated-two-guest-only"
+                    if role == "server" else
                     "PHANTOWD_NFS_PEER_CLIENT_READY protocol=nfs3 "
-                    "transport=tcp "
+                    f"transport=tcp denied_source=true filter={filter_mode} "
                     "read=true write=true fsync=true unmount=clean "
                     "scope=isolated-two-guest-only")
-                if text.count(marker) != 1 or any(word in text for word in (
+                if text.splitlines().count(marker) != 1 or any(word in text for word in (
                         "PHANTOWD_NFS_PEER_ERROR", "Kernel panic")):
                     raise RuntimeError(
                         f"NFS peer {role} proof missing or failed")
             if hashlib.sha256(files[0].read_bytes()).digest() != original:
                 raise RuntimeError("NFS peer fixture changed base root")
             print("PHANTOWD_NFS_PEER_READY guests=2 kernel_backend=true "
-                  "activation=true protocol=nfs3 transport=tcp read=true "
-                  "write=true fsync=true teardown=clean host_network=none "
+                  "activation=true managed=true protocol=nfs3 transport=tcp "
+                  f"denied_source=true filter={filter_mode} read=true "
+                  "write=true fsync=true teardown=clean host_network=none storage=registered "
+                  "supervisor=true platform_grants=true identities=provisioned "
                   "scope=isolated-two-guest-only")
         finally:
             for endpoint in endpoints:
@@ -88,4 +112,10 @@ def run(images, log):
 
 
 if __name__ == "__main__":
-    run(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("images", type=Path)
+    parser.add_argument("log", type=Path)
+    parser.add_argument("--legacy-base", action="store_true",
+                        help="run export-policy coverage on an older kernel/rootfs")
+    args = parser.parse_args()
+    run(args.images.resolve(), args.log.resolve(), args.legacy_base)

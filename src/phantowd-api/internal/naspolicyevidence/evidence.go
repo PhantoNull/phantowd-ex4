@@ -85,22 +85,28 @@ func canonicalHex(s string, size int, nonzero bool) bool {
 // not unreadable. The trusted caller asserts completeness, not file provenance.
 // Do not mutate input concurrently. No IDs, digests or input bytes are returned.
 func Inspect(installationID string, current, intent, receipt []byte, complete bool) Kind {
+	kind, _ := InspectPublication(installationID, current, intent, receipt, complete)
+	return kind
+}
+
+// InspectPublication includes the current revision when its policy validates.
+func InspectPublication(installationID string, current, intent, receipt []byte, complete bool) (Kind, uint64) {
 	if !complete || current == nil || !canonicalHex(installationID, 32, true) {
-		return Unavailable
+		return Unavailable, 0
 	}
 	policy, err := naspolicy.Decode(bytes.NewReader(current))
 	if err != nil {
-		return InvalidPolicy
+		return InvalidPolicy, 0
 	}
 	if intent == nil {
 		if receipt == nil {
-			return NoRecordedOperation
+			return NoRecordedOperation, policy.Revision
 		}
-		return Inconsistent
+		return Inconsistent, policy.Revision
 	}
 	i, err := decode(intent, false)
 	if err != nil || i.InstallationID != installationID {
-		return Inconsistent
+		return Inconsistent, policy.Revision
 	}
 	digest := sha256.Sum256(current)
 	hash := hex.EncodeToString(digest[:])
@@ -108,20 +114,20 @@ func Inspect(installationID string, current, intent, receipt []byte, complete bo
 	next := policy.Revision == i.NextRevision && hash == i.NextSHA256
 	if receipt == nil {
 		if base {
-			return UnconfirmedBase
+			return UnconfirmedBase, policy.Revision
 		}
 		if next {
-			return UnconfirmedPublication
+			return UnconfirmedPublication, policy.Revision
 		}
-		return Inconsistent
+		return Inconsistent, policy.Revision
 	}
 	r, err := decode(receipt, true)
 	if err != nil {
-		return Inconsistent
+		return Inconsistent, policy.Revision
 	}
 	r.Format, r.Phase = i.Format, ""
 	if r == i && next {
-		return MatchingLocalRecords
+		return MatchingLocalRecords, policy.Revision
 	}
-	return Inconsistent
+	return Inconsistent, policy.Revision
 }

@@ -20,6 +20,44 @@ class RoutingTests(unittest.TestCase):
         self.assertIn('timeout-minutes: 150', text)
         self.assertIn('PHANTOWD_REPRO_COMPARE_FAILED', text)
 
+    def test_rc0_pr_and_develop_builds_share_the_firmware_input_paths(self):
+        text = (ROOT / ".github/workflows/rc0-reproducibility.yml").read_text()
+        _, events = text.split("\non:\n", 1)
+        push, pull = events.split("  pull_request:\n", 1)
+        pull, _ = pull.split("  workflow_dispatch:\n", 1)
+        self.assertIn("    branches: [develop]\n", push)
+        self.assertIn("    paths: *rc0_build_paths\n", pull)
+        paths = push.split("    paths: &rc0_build_paths\n", 1)[1]
+        entries = re.findall(r"^      - '([^']+)'$", paths, re.M)
+        self.assertEqual(len(entries), len(set(entries)))
+        self.assertEqual([path for path in entries if path.startswith("!")], ["!**/*.md"])
+        self.assertEqual(entries[-1], "!**/*.md")
+        for path in (
+            ".github/workflows/rc0-reproducibility.yml", "versions.env", "Config.in", "external.*", "LICENSE",
+            "configs/phantowd_rc0_armv5_defconfig", "board/rc0/**", "board/qemu/armv5/linux-qemu-rng.fragment",
+            "package/phantowd-api/**", "package/phantowd-code-hash/**",
+            "src/phantowd-api/**", "src/phantowd-code-hash/**", "support/buildroot-patches/**",
+            "support/container/**", "support/docker/**", "support/qemu-rc0-pair.py", "support/qemu-rc0-*.sh",
+            "support/tests/test-revisionstore-media-qemu.sh", "support/tests/revisionstore-media-init.sh",
+            "support/tests/verify-revisionstore-media-log.awk", "support/tests/test-revisionstore-media-log.sh",
+        ):
+            self.assertIn(path, entries)
+
+    def test_rc0_comparison_carries_lane_identity_in_both_paths(self):
+        text = (ROOT / ".github/workflows/rc0-reproducibility.yml").read_text()
+        build, compare = text.split("  compare-compiled:\n", 1)
+        self.assertIn("instance: [one, two]", build)
+        self.assertIn("RC0_LANE: ${{ matrix.instance }}", build)
+        self.assertIn("--lane-source", build)
+        self.assertIn('"$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$RC0_LANE" > "$reports/source.txt"', build)
+        self.assertIn('cp "$reports/source.txt" "$comparison/source.txt"', build)
+        self.assertIn("${{ runner.temp }}/phantowd-rc0/source.txt", build)
+        self.assertIn('phantowd-rc0-logs-${{ github.run_attempt }}-*', compare)
+        self.assertIn('phantowd-rc0-images-${{ github.run_attempt }}-one', compare)
+        self.assertIn('phantowd-rc0-images-${{ github.run_attempt }}-two', compare)
+        self.assertIn('--compiled "$logs-one" "$logs-two"', compare)
+        self.assertIn('"$RUNNER_TEMP/rc0-one" "$RUNNER_TEMP/rc0-two"', compare)
+
     def test_light_promotion_check_covers_pr_and_main_push(self):
         text = (ROOT / '.github/workflows/promotion-tree.yml').read_text()
         self.assertIn('  pull_request:\n    branches: [main]', text)

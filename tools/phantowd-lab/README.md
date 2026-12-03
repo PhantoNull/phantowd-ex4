@@ -9,9 +9,8 @@ the internal front-controller protocol.
 
 It intentionally provides **no** extraction, image construction, flash access,
 serial-port access, command transmission, firmware installation, or device
-discovery. The GitHub command performs anonymous HTTPS GETs and temporarily
-stages only the release payloads it is checking; it deletes that temporary
-directory before returning. Other artifact inspectors accept regular files only; symlinks,
+discovery. The GitHub command performs anonymous HTTPS GETs and reads the
+signed payloads without storing them on disk. Other artifact inspectors accept regular files only; symlinks,
 block/character devices and pipes are rejected. Rootfs inventory accepts an
 already extracted directory, never follows its symlinks and opens only regular
 children. Captures larger than 16 MiB are rejected where applicable.
@@ -25,24 +24,26 @@ boundary, not a qualified controller driver or permission to transmit commands.
 ## Commands
 
 ```text
-phantowd-lab build-release-manifest --artifacts DIR --public-key FILE --release-version VERSION --channel stable|beta|nightly --model ID --revision ID --source-commit SHA --buildroot-version VERSION --kernel-version VERSION --minimum-installer VERSION --artifact NAME:ROLE [--revision ID ...] [--artifact NAME:ROLE ...]
+phantowd-lab build-release-manifest --artifacts DIR --public-key FILE --release-version VERSION --channel stable|beta|nightly --model ID --revision ID [--source-commit SHA] [--rc0-comparison-receipt FILE [--rc0-comparison-receipt-sha256 SHA256] | --expected-artifact-checksums FILE] [--buildroot-version VERSION] [--kernel-version VERSION] --minimum-installer VERSION --artifact NAME:ROLE [--revision ID ...] [--artifact NAME:ROLE ...]
 phantowd-lab inspect-github-release --tag VERSION --public-key FILE --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]
 phantowd-lab inspect-release --manifest FILE --signature FILE --public-key FILE --artifacts DIR --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]
-phantowd-lab plan-install --manifest FILE --signature FILE --public-key FILE --artifacts DIR --model ID --revision ID --channel stable|beta|nightly --installer-version VERSION [--current-version VERSION]
+phantowd-lab plan-install --manifest FILE --signature FILE --public-key FILE --artifacts DIR --model ID --revision ID --channel stable|beta|nightly --installer-version VERSION [--current-version VERSION] [--verify-staging] [--fallback-bundle DIR --expected-fallback-manifest SHA256 [--fallback-public-key FILE --expected-fallback-key-id SHA256_ID]]
 phantowd-lab inspect-update FILE
 phantowd-lab inspect-mtd3 FILE
 phantowd-lab inspect-rescue FILE
 phantowd-lab inspect-gpt-image FILE
 phantowd-lab inspect-dos-primary-image FILE
 phantowd-lab inspect-storage-image DISK-IMAGE-FILE
-phantowd-lab inspect-storage-image-set DISK-IMAGE-1 [DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]]
+phantowd-lab inspect-storage-image-set [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE [--restore-space-estimate-sha256 SHA256]] DISK-IMAGE-1 [DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]]
 phantowd-lab inspect-md-v1.2-image-set DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]
+phantowd-lab inspect-md-v1.2-image-set --compare-raid1-data [--inspect-ext [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE [--restore-space-estimate-sha256 SHA256]]] --gpt-partitions N,N[,N[,N]] DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]
 phantowd-lab inspect-md-v0.90-image-set DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]
-phantowd-lab inspect-ext-partition IMAGE-FILE GPT-PARTITION-NUMBER
+phantowd-lab inspect-ext-partition [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE [--restore-space-estimate-sha256 SHA256]] [--] IMAGE-FILE GPT-PARTITION-NUMBER
 phantowd-lab inspect-md-v1.2-partition IMAGE-FILE GPT-PARTITION-NUMBER
 phantowd-lab inspect-md-v1.0-partition IMAGE-FILE GPT-PARTITION-NUMBER
 phantowd-lab inspect-md-v1.0-component COMPONENT-IMAGE-FILE
-phantowd-lab inspect-md-v1.0-component-set COMPONENT-IMAGE-1 COMPONENT-IMAGE-2 [COMPONENT-IMAGE-3 [COMPONENT-IMAGE-4]]
+phantowd-lab inspect-md-v1.0-component-set [--compare-raid1-data [--inspect-ext [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE [--restore-space-estimate-sha256 SHA256]]]] COMPONENT-IMAGE-1 COMPONENT-IMAGE-2 [COMPONENT-IMAGE-3 [COMPONENT-IMAGE-4]]
+phantowd-lab inspect-md-v1.0-component-set --compare-raid1-data [--inspect-ext [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE [--restore-space-estimate-sha256 SHA256]]] --gpt-partitions N,N[,N[,N]] DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]
 phantowd-lab inspect-md-v0.90-component COMPONENT-IMAGE-FILE
 phantowd-lab inspect-md-v0.90-partition DISK-IMAGE-FILE GPT-PARTITION-NUMBER
 phantowd-lab inventory-rootfs [--summary] DIRECTORY
@@ -55,6 +56,13 @@ phantowd-lab catalog-mcu
 phantowd-lab decode-mcu "fa 23 00 00 00 00 fb"
 phantowd-lab replay-mcu [--format raw|hex] FILE
 ```
+
+`inspect-update` checks the legacy container against the EX4 tag and five-byte
+selector observed in WD's final LT4A package. An unfamiliar selector yields
+`valid: false` and an explanatory finding even when the legacy checksums pass.
+Exit 0 records an offline structural match. Verify the complete stock package
+hash separately when keeping a reference for recovery review.
+[EX4 and EX2 stock package evidence](../../board/wd/ex4/HARDWARE-QUALIFICATION.md#identify-the-product-and-stock-package)
 
 `inspect-dos-primary-image` reads one 512-byte sector from a regular whole-disk
 image and reports only the four primary entries, preserving slot numbers. The
@@ -70,8 +78,13 @@ Layout reference: [Linux primary-entry declarations](https://github.com/torvalds
 `build-release-manifest` emits **unsigned** schema1 JSON on stdout. It accepts
 only a raw 32-byte public key, not a private key. Repeat `--artifact NAME:ROLE`
 and `--revision ID` for explicit lists (at most16 each); payload filenames must
-be flat, unique and safe. Revisions/names are sorted for reproducible bytes;
-the public-key fingerprint, payload sizes and SHA-256 values are measured.
+be flat and unique when compared without case. The manifest, signature and
+Windows device names are reserved, and payload names cannot end in a period.
+Signed manifests and independently obtained checksum lists apply the same
+rules. Verification still matches the exact spelling of each signed name.
+Revisions and names are sorted for reproducible bytes. The public-key
+fingerprint, payload sizes and SHA-256 values are measured.
+[Windows filename rules](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file#naming-conventions)
 The existing manifest validators and size+1 bounded reader are reused. The
 whole set's 1 GiB/member and 2 GiB/combined limits, plus the 64 KiB encoded
 manifest limit, are checked before hashing. Source/target/version declarations
@@ -79,6 +92,31 @@ remain caller input, not provenance or hardware qualification. Payloads are
 point-in-time observations, not retained immutable staging. A future approved
 signing process must independently qualify provenance/staging and sign the exact
 bytes. Private release keys must never enter ordinary PR jobs.
+
+For the nightly `phantowd-ex4-research` target with revision `qemu-armv5-only`,
+`--rc0-comparison-receipt` binds preparation to the full image comparison,
+the source-inclusive research release receipt, or the native XZ release
+receipt. Obtain the receipt from the verified build or reproduce it
+independently. Pass the independently recorded digest of that complete file
+with `--rc0-comparison-receipt-sha256` to check the exact receipt before
+reading payloads.
+The builder takes the source commit from the receipt, checks any explicit
+`--source-commit` for agreement, and requires the exact roster and measured
+hashes. The combined receipt adds the source archive and pinned SPDX schema
+to the ten compared image files. The current combined receipt also supplies
+Buildroot and kernel versions. Omit those two flags or pass the exact versions
+in the receipt. With older receipts or separate checksum expectations, supply
+both versions explicitly. An incomplete receipt, a different declared payload
+roster or a changed digest prevents manifest output. Release version and role
+labels come from the caller. The resulting manifest is unsigned research metadata.
+The native receipt also requires `rootfs.squashfs` and
+`rc0-xz-comparison.txt`, tied to both source lanes and the existing
+kernel, device tree and ext2 bytes.
+[Combined research assets](../../support/REPRODUCIBILITY.md#match-signed-metadata-to-the-retained-build)
+
+`--expected-artifact-checksums` checks the same exact names and measured
+hashes against a trusted `sha256sum` file. With this flag the source commit
+is a separate caller input.
 
 Exit `0` means an unsigned candidate was prepared, **not** a verified release or
 permission to install. Invalid inputs/source observations return `1` without
@@ -200,6 +238,22 @@ and the result never authorizes installation. A same-version release or
 downgrade is reported as not monotonic but does not change the release-integrity
 exit status.
 
+For the nightly QEMU research target, `inspect-release`, `plan-install` and
+`inspect-github-release` can take `--rc0-comparison-receipt FILE` as the single
+independent build expectation. The trusted full image or combined research
+receipt supplies the source commit and exact checksum roster. Use it alone or
+supply the source and checksum expectations as separate flags. A signed commit or roster mismatch
+precedes payload access. Reports include `expected_rc0_comparison_sha256` for
+the complete receipt alongside the individual match results.
+The optional `--rc0-comparison-receipt-sha256` flag checks the exact receipt
+before opening a local manifest or fetching a GitHub release. When rehearsing
+a pair, `--fallback-rc0-comparison-receipt-sha256` independently checks the
+fallback receipt before opening either manifest. A digest mismatch returns
+exit `1` without a verification report or staging.
+When the receipt carries component versions, the report also records their
+match or mismatch and compares them before payload access.
+[Recheck a retained RC0 build](../../support/REPRODUCIBILITY.md#recheck-a-retained-rc0-build)
+
 Add `--require-upgrade` to require a strictly newer signed release **before**
 payload reads/downloads or temporary payload staging. This opt-in mode requires
 a valid `--current-version`; missing/malformed syntax returns exit `1` before
@@ -223,6 +277,24 @@ reader). Omitting the option keeps the existing integrity-only behavior and
 does not emit an installer assessment. Compatibility of this prerequisite
 does not imply payload validity, installation permission or device readiness.
 
+`inspect-release`, `plan-install` and `inspect-github-release` accept an
+optional `--expected-source-commit` with a full lowercase 40- or 64-digit
+Git object ID from the independent build record. A mismatch in the signed
+manifest returns exit `2` before payload inspection, staging or download.
+The report includes `source_commit` after signature, manifest, target and
+channel validation. A supplied expectation adds `expected_source_commit`
+and reports `source_commit_status` as `matched` or `mismatch` after the
+comparison. The signed commit is the publisher's declaration. Keep the
+independent evidence that ties the actual build inputs to it.
+
+`inspect-release`, `plan-install` and `inspect-github-release` also accept
+`--expected-artifact-checksums FILE`. Supply the independently verified
+`sha256sum` list for the exact candidate set, with one flat filename per line.
+The verifier compares all names and hashes from the signed manifest before
+opening, staging or downloading payloads. A mismatch returns exit `2`. The report records
+`artifact_checksums_status` and `expected_artifact_checksums_sha256`.
+[RC0 build verification](../../support/REPRODUCIBILITY.md#match-signed-metadata-to-the-retained-build)
+
 `inspect-github-release` is a host-side bridge for the planned public GitHub
 distribution path. It requests one exact version tag from the PhantoWD EX4
 repository (it does not follow a mutable `latest` pointer), requires the API to
@@ -235,10 +307,10 @@ observations cannot acquire published-release status. Additional GitHub fields
 remain supported; they are not treated as signed application metadata. It fetches
 `manifest.json` and `manifest.sig` first. The exact-byte signature, schema,
 model, board revision, channel and signed version-to-tag match must pass before
-the tool downloads any firmware payload. It then downloads exactly the assets
-listed in the signed manifest, rejects missing/unlisted release assets and
-size mismatches, hashes the downloaded bytes locally, and removes the private
-temporary staging directory. GitHub API metadata and transport hashes are not
+the tool requests any firmware payload. It streams exactly the assets listed
+in the signed manifest and checks their sizes and SHA-256 digests as it reads.
+Each response is bounded to the signed size plus one detection byte. Missing
+or unlisted assets and size mismatches are refused. GitHub API metadata and transport hashes are not
 used as a substitute for the detached Ed25519 signature or local SHA-256
 checks. GitHub anonymous API access is currently limited to 60 requests per
 hour per source IP, so this manual command does not poll or retry a `latest`
@@ -252,8 +324,8 @@ refused. The existing redirect limit and caller redirect policy still apply.
 Transport errors do not echo signed URLs or query credentials. Their underlying
 causes remain available for `errors.Is`/`errors.As`, not public logging.
 Local HTTP/TLS fixtures exercise complete signature/hash verification through
-redirects, authentication-before-payload, tampering refusal and failed-download
-staging cleanup. This does not qualify a real PhantoWD release or an installer.
+redirects, authentication-before-payload, tampering refusal and verification
+without scratch space.
 
 The public release is the distribution location, not the trust anchor. The
 caller still supplies a raw public key, so this host command cannot prove that
@@ -272,9 +344,47 @@ sets `installation_authorized` and `hardware_qualified` to false. The optional
 version comparison does not establish persistent anti-rollback enforcement.
 The tool does not establish key provisioning/rotation, release expiry, HIL
 qualification, NAND layout, a safe slot, or an installation/recovery path.
-The signature protects the exact manifest bytes; artifacts are bound by the
-signed size and SHA-256 entries. No files are extracted, modified, installed,
-or sent to a device.
+The signature protects the exact manifest bytes. Artifact verification checks
+each file against its signed size and SHA-256 digest.
+
+Add `--verify-staging` to `plan-install` to rehearse the signed payload
+handoff on the host. Signature, target, channel and version checks run
+before temporary files are created. The rehearsal copies only the signed
+payloads to a disposable directory, syncs and closes the files, and checks
+the copied sizes and SHA-256 digests in a second read. The rehearsal cleans up
+the temporary directory before returning and reports any cleanup failure.
+Its space usage is bounded by the existing signed bundle limit plus a
+detection byte.
+
+The optional `staging_verified` field reports the outcome of this rehearsal.
+A true value still produces the verify-only G8 refusal and an empty
+`write_operations` list. A failed rehearsal yields
+`verification-failed` with an empty logical payload list. Physical
+placement, retention across restart and install-time verification remain
+separate qualification requirements.
+
+For an upgrade rehearsal, add `--fallback-bundle DIR` and
+`--expected-fallback-manifest SHA256` with both `--current-version` and
+`--verify-staging`. The fallback directory contains `manifest.json`,
+`manifest.sig` and its signed payload files. Use the exact manifest digest
+recorded when the fallback was independently approved. By default both
+manifests authenticate under the supplied key. A fallback signed with a
+different approved key also requires `--fallback-public-key FILE` and
+`--expected-fallback-key-id sha256:<lowercase hex>`. The fingerprint is
+checked before opening either manifest. Both bundles target the requested
+model, hardware revision and channel and support the supplied installer
+version. The signed fallback version must exactly match the supplied current
+version. The candidate must be strictly newer.
+
+The command checks both manifests before accessing payloads. It stages and
+checks the fallback first, retains it while staging and checking the
+candidate, then reads the fallback back again. Allow temporary space for
+both sets of signed payloads on the same filesystem. The
+`fallback.verification` report identifies the checked fallback. An initial
+fallback failure prevents candidate payload access. Both temporary copies
+are removed before the command returns. Successful pair staging exits 3
+with unassigned destinations and no write operations. Installed image
+identity and physical rollback still require separate qualification.
 
 The signed JSON object uses these fields:
 
@@ -366,7 +476,11 @@ MD v1.0, and MD 0.90 image-set comparisons. If any GPT is invalid or
 unsupported, it withholds all cross-image identity and array comparisons instead of presenting
 a partial set as complete. Mixed ext/MD signatures, duplicated identities,
 conflicting/divergent arrays, or incomplete/unsupported probes require manual
-review. `metadata-observed` means only that the supplied generic observations
+review. MD 1.0, 1.2 and 0.90 comparisons mark an array as `ambiguous` when one
+supplied disk image contains multiple assigned RAID members of that array.
+The report keeps the observed roles and lists their partition locations.
+The caller must establish whether separate files came from separate physical disks.
+`metadata-observed` means only that the supplied generic observations
 passed these limited checks; `wd_compatibility` remains `unqualified` and
 `migration_authorized` is always false. The tool cannot prove all four bays
 were supplied, determine health or filesystem integrity, or authorize
@@ -395,6 +509,22 @@ Shortfall/unobserved results return exit `2` and `space-review-required`, preser
 any existing damaged/unsupported/incomplete/ambiguous status. No counters are added
 across inputs or partitions. This does not calculate actual migration needs or
 qualify allocator availability, quotas, ownership/ACLs, iSCSI objects or staging.
+Use `--restore-space-estimate FILE` to read the saved
+[share restore estimate](../../STORAGE-COMPATIBILITY.md#estimate-space-from-a-pinned-share-manifest)
+instead of entering a byte count. The comparison records the estimate and
+source manifest SHA-256 values. Pass `--restore-space-estimate-sha256 SHA256`
+with the digest recorded at generation to check the exact estimate before
+any image is opened. A mismatch returns exit `1` without a comparison, and
+a successful pin check adds `report_pin_verified` to the estimate record.
+The same flag applies to standalone ext and both MD RAID1 inspectors.
+A different observed block size reports
+`destination-block-size-mismatch`. An ext filesystem using bigalloc reports
+`allocation-profile-unsupported`. Both require review and withhold the
+byte comparison. When the estimate includes `required_per_filesystem_inodes`,
+`inode_review` compares the same filesystem's recorded free inode count.
+Known zero, an exact fit, a shortfall and unavailable counts remain distinct.
+An inode shortfall or unavailable counter requires review regardless of the
+byte result.
 Inputs are not locked or snapshotted, so callers must use
 stable offline copies and prevent concurrent modification during inspection.
 
@@ -411,6 +541,42 @@ from the report and inputs are identified by ordinal only. MD 0.90 candidates
 are counted but not compared by this command. No block device is opened, no
 array is assembled, no filesystem is mounted, and no image is changed. This
 tool does not authorize an import or migration.
+
+For a data comparison, use `--compare-raid1-data --gpt-partitions` with one
+partition number per image in input order. This mode reports the selected
+partitions and requires one metadata-consistent RAID1 group, with distinct
+identified members covering every active role, layout zero, a zero feature
+map and enough declared data space on every member. The comparator reads
+the array's declared length starting at each member's own data offset.
+It excludes the superblocks, reserved space and unused tails. A matching
+result returns exit `0`; a byte difference or an unavailable comparison
+returns `2`. Invalid inputs and read errors return `1`. Use stable offline
+copies because the tool cannot lock or snapshot them. Time depends on the
+declared extent, and memory is bounded by the streaming buffers.
+
+For MD 1.0 and 1.2 RAID1, add `--inspect-ext` to assess the ext-family
+superblock at the start of the logical mirror. After every supplied member
+matches, the tool uses the bytes captured during that comparison. The JSON
+contains `raid1_data_comparison.ext_superblock` with the recorded geometry,
+feature and recovery flags, space counters, and the redacted filesystem
+fingerprint. In this block, LBA 0 means the start of the declared RAID1 data
+extent. An absent, damaged or unsupported superblock, a filesystem state
+requiring recovery, or a feature requiring review sets `ext_review_required`
+and returns exit `2` even when the mirror matches. A divergent or unavailable
+mirror leaves the filesystem observation absent. Filesystem integrity, mount
+safety and migration capacity require independent checks.
+
+With `--inspect-ext`, supply `--required-per-filesystem-bytes` to compare a
+prospective restore's byte requirement with the recorded unreserved free
+bytes of the single logical filesystem. The comparison reports the request,
+the recorded counter and any shortfall under `raid1_data_comparison`. It
+counts the filesystem once across all members. A recorded shortfall or an
+unobserved counter returns exit `2`. An equal counter has zero recorded
+shortfall, and any separate mirror or filesystem review still applies.
+`migration_capacity_qualified` remains false because the values are recorded
+superblock counters. Live allocation, staging overhead and quotas need their
+own checks. The saved `--restore-space-estimate FILE` also works here and
+checks the ext allocation geometry of the matched mirror before comparison.
 
 `inspect-md-v1.0-partition` first requires a structurally valid GPT and then
 reads one generic Linux MD metadata 1.0 component superblock at its standard
@@ -439,14 +605,40 @@ comparison still says only `wd_compatibility=unqualified` and does not establish
 data synchronization, health, import safety or recovery. The command never
 opens block devices, assembles arrays, mounts, or writes input images.
 
+Pass `--compare-raid1-data` before the component image paths to compare
+every byte in the declared MD 1.0 RAID1 array extent. Use stable offline
+copies. The command requires one metadata-consistent RAID1 with zero
+feature map, layout and component data offset, one distinct identified
+member per active slot, and sufficient space on each component. The report
+adds `raid1_data_comparison` with `identical`, `different`, or `unavailable`.
+The last two outcomes return exit `2`. Before returning a comparison, the
+command checks that each path still identifies the original regular file with
+the same size, mode and modification time. A read error or a detected change
+returns exit `1`. The command reads the whole extent in bounded chunks and
+can take hours for large images. Superblocks and unused component tails
+fall outside the comparison. Matching bytes are evidence about the
+supplied copies. Filesystem integrity, health and WD compatibility
+still require independent checks.
+
+When the offline copies are whole GPT disk images, add `--gpt-partitions`
+with one partition number per image in input order. For example, `--gpt-partitions
+1,2` selects partition 1 from the first disk image and partition 2 from the
+second. The command validates both GPT copies on each disk, checks the selected
+MD superblocks and compares the array extent directly within those partitions.
+It creates no extracted partition files. The report retains the partition
+numbers. A missing partition, invalid GPT or repeated disk file returns exit
+`1`. Use the separate storage image-set assessment to inspect the other
+partitions.
+
 `support/test-qemu-md-v10.ps1` exercises the firmware's internal bounded MD
 v1.0 reader and the offline GPT-partition/whole-disk/component-set comparators
 against ARMv5 mdadm-authored metadata. The QEMU guest writes only to partition
 1 of two 32 MiB disk images held in tmpfs; after stopping the array, the
 firmware parser reads each member through a generation-bound O_RDONLY block
 descriptor. The host independently verifies both GPT-disk reports, extracts
-the exact partition ranges into temporary regular files, and checks the
-standalone component-set report plus unchanged hashes. This does not qualify
+the exact partition ranges into temporary regular files, and matches the
+standalone component-set report to the direct GPT comparison. It rechecks
+that all four files retain their original hashes. This does not qualify
 any WD/EX4 layout; the firmware parser is not connected to the storage broker
 or a product endpoint.
 
@@ -482,9 +674,9 @@ grouped. Paths and raw IDs are omitted; inputs are identified by ordinal. The
 command uses regular files only and does not open block devices, assemble
 arrays, mount filesystems, or modify images.
 
-`inspect-ext-partition` first requires a structurally valid GPT, then reads
-only the standard 1024-byte ext-family superblock at byte offset 1024 within
-the selected GPT partition. It reports bounded geometry, feature masks,
+`inspect-ext-partition` first requires a structurally valid GPT. Its default
+mode reads the standard 1024-byte ext-family superblock at byte offset 1024
+within the selected GPT partition. It reports bounded geometry, feature masks,
 clean-unmount/journal/orphan-recovery flags and a redacted filesystem-UUID fingerprint
 when present. Its `ext-superblock-candidate` status only means that selected
 fields are structurally plausible; it does not distinguish ext2/3/4, validate
@@ -496,6 +688,21 @@ checksum as not advertised or unknown. Exit status is `0`
 for a plausible superblock, `2` for absent/damaged/unsupported metadata and
 `1` for usage, I/O or file-open errors. Like the GPT command, it never opens a
 block device, mounts, or writes the input image.
+
+Supply `--restore-space-estimate FILE` to compare byte and optional inode
+requirements for one standalone ext partition, or
+`--required-per-filesystem-bytes UINT64` for a manual byte comparison. The
+budget mode also checks the supported MD metadata locations within the
+selected partition and withholds capacity when RAID is declared or observed.
+A missing counter, shortfall or required filesystem review returns exit `2`.
+The report stays scoped to the partition selected by the caller.
+
+Each group's block and inode counts must fit their allocation bitmaps. For
+ext4 `bigalloc`, the data bitmap counts clusters, and the declared blocks
+per group must agree with the cluster size and count. The inspector
+recognizes first data block zero for 1 KiB blocks with larger allocation
+clusters. The image-set report still requires review for `bigalloc`.
+[Block and cluster checks](https://github.com/torvalds/linux/blob/v6.18/fs/ext4/super.c#L4167-L4186) · [Inode check](https://github.com/torvalds/linux/blob/v6.18/fs/ext4/super.c#L4912-L4925)
 
 Ext report schema **4** retains the raw clean bit independently from errors,
 unknown state flags and recovery indicators. `needs_orphan_recovery` observes

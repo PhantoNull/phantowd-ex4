@@ -4,6 +4,7 @@
 package admincredentials
 
 import (
+	"context"
 	"math"
 	"os"
 	"sync"
@@ -24,8 +25,23 @@ type Store struct {
 
 // OpenDirectory borrows a trusted startup directory; the Store owns a confined
 // clone and its independent lifetime lock. It is not bootstrap reconciliation.
+// PendingName is the private file used until the account document is published.
+const PendingName = ".accounts.pending"
+
 func OpenDirectory(directory *os.File) (*Store, error) {
-	engine, err := revisionstore.OpenDirectoryWithCodec(directory, credentialCodec())
+	return openDirectory(directory, credentialCodec())
+}
+
+// OpenManagedDirectory preserves unpublished evidence for offline review.
+// The managed API cannot serve or replace credentials while a stage is present.
+func OpenManagedDirectory(directory *os.File) (*Store, error) {
+	codec := credentialCodec()
+	codec.RefusePending = true
+	return openDirectory(directory, codec)
+}
+
+func openDirectory(directory *os.File, codec revisionstore.Codec[Document]) (*Store, error) {
+	engine, err := revisionstore.OpenDirectoryWithCodec(directory, codec)
 	if err != nil {
 		return nil, err
 	}
@@ -42,10 +58,41 @@ func Open(directory string) (*Store, error) {
 
 func credentialCodec() revisionstore.Codec[Document] {
 	return revisionstore.Codec[Document]{
-		CurrentName: "accounts.json", PendingName: ".accounts.pending",
+		CurrentName: "accounts.json", PendingName: PendingName,
 		MaxBytes: MaxBytes, Decode: Decode, Validate: Document.Validate,
 		Revision: func(d Document) uint64 { return d.Revision },
 	}
+}
+
+// Review is a point-in-time credential store observation. It carries no
+// account identity, verifier, or authority to initialize or change a store.
+type Review struct {
+	SchemaVersion int    `json:"schema_version"`
+	State         string `json:"state"`
+	Revision      uint64 `json:"revision,omitempty"`
+}
+
+func ReviewDirectory(ctx context.Context, directory *os.File) (Review, error) {
+	observed, err := revisionstore.ObserveBootstrapDirectoryWithCodec(ctx, directory, credentialCodec())
+	if err != nil {
+		return Review{}, err
+	}
+	report := Review{SchemaVersion: 1}
+	switch observed.Kind {
+	case revisionstore.BootstrapEmptyDirectory:
+		report.State = "empty-directory"
+	case revisionstore.BootstrapPendingEvidence:
+		report.State = "pending-evidence"
+	case revisionstore.BootstrapValidCurrentPolicy:
+		report.State, report.Revision = "current-record", observed.Revision
+	case revisionstore.BootstrapInvalidPolicy:
+		report.State = "invalid-record"
+	case revisionstore.BootstrapUnrecognizedEntries:
+		report.State = "unrecognized-entries"
+	default:
+		return Review{}, revisionstore.ErrReview
+	}
+	return report, nil
 }
 
 // Load never serves a cached verifier. An uncertain publication poisons all

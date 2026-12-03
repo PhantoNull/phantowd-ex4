@@ -12,7 +12,6 @@ import (
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicy"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicyevidence"
-	"golang.org/x/sys/unix"
 )
 
 // NASOwnerBootstrap is a separate owner-capable trusted-parent lifetime.
@@ -35,11 +34,7 @@ func OpenNASOwnerBootstrap(ctx context.Context, directory, installation string) 
 // directory. The bootstrap holds its own description, lock and watch. The caller
 // still supplies independent confirmation and consumer exclusion.
 func OpenNASOwnerBootstrapFromDirectory(ctx context.Context, directory *os.File, installation string) (*NASOwnerBootstrap, error) {
-	return newNASOwnerBootstrap(openNASEvidenceAuthority(installation, func() (*BootstrapAuthority[naspolicy.Config], error) {
-		return openBootstrapAuthority(ctx, nasEvidenceCodec(), func() (int, error) {
-			return borrowDirectoryDescription(directory, unix.O_NOATIME)
-		})
-	}))
+	return newNASOwnerBootstrap(openNASEvidenceAuthorityFromDirectory(ctx, directory, installation))
 }
 
 func newNASOwnerBootstrap(a *NASEvidenceAuthority, err error) (*NASOwnerBootstrap, error) {

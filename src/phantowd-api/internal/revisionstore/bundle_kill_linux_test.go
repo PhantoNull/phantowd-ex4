@@ -35,6 +35,13 @@ func killCodec() Codec[fileservice.Config] {
 		Revision: func(c fileservice.Config) uint64 { return c.Revision }}
 }
 
+func intentKillCodec() Codec[fileservice.Config] {
+	codec := killCodec()
+	codec.RefusePending = true
+	codec.IntentName = ".publication-intent"
+	return codec
+}
+
 // Each revision changes both protocol policies, not only their counters.
 func killPolicy(revision uint64) fileservice.Config {
 	access, path := "ro", "old-books"
@@ -61,14 +68,16 @@ func TestBundleKillWriterHelper(t *testing.T) {
 	if dir == "" {
 		return
 	}
-	if os.Getenv(killProfileEnv) == "nas" {
+	switch os.Getenv(killProfileEnv) {
+	case "nas":
 		killWriter(t, dir, nasKillCodec(), nasKillPolicy(2))
-		return
-	}
-	if os.Getenv(killProfileEnv) != "file-services" {
+	case "file-services":
+		killWriter(t, dir, killCodec(), killPolicy(2))
+	case "publication-intent":
+		killWriter(t, dir, intentKillCodec(), killPolicy(2))
+	default:
 		t.Fatal("unknown interruption profile")
 	}
-	killWriter(t, dir, killCodec(), killPolicy(2))
 }
 
 func killWriter[T any](t *testing.T, dir string, codec Codec[T], next T) {
@@ -152,9 +161,16 @@ func TestNASBundleSIGKILLRecovery(t *testing.T) {
 	testBundleSIGKILLRecovery(t, nasKillCodec(), nasKillPolicy, "nas")
 }
 
-func testBundleSIGKILLRecovery[T any](t *testing.T, codec Codec[T], policy func(uint64) T, profile string) {
+func TestPublicationIntentSurvivesSIGKILLAfterRename(t *testing.T) {
+	testBundleSIGKILLRecovery(t, intentKillCodec(), killPolicy, "publication-intent", "after-rename")
+}
+
+func testBundleSIGKILLRecovery[T any](t *testing.T, codec Codec[T], policy func(uint64) T, profile string, stages ...string) {
 	t.Helper()
-	for _, stage := range []string{"partial-write", "full-write", "file-sync", "file-close", "before-rename", "after-rename", "directory-sync"} {
+	if len(stages) == 0 {
+		stages = []string{"partial-write", "full-write", "file-sync", "file-close", "before-rename", "after-rename", "directory-sync"}
+	}
+	for _, stage := range stages {
 		t.Run(stage, func(t *testing.T) {
 			dir := t.TempDir()
 			if err := os.Chmod(dir, 0700); err != nil {
@@ -207,6 +223,16 @@ func testBundleSIGKILLRecovery[T any](t *testing.T, codec Codec[T], policy func(
 				}
 				t.Fatalf("live child lost lock: %v", err)
 			}
+			if codec.IntentName != "" {
+				directory, err := os.Open(dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				resumeErr := ReconcilePublishedIntent(ctx, directory, codec, policy(2))
+				if err := directory.Close(); err != nil || !errors.Is(resumeErr, ErrBusy) {
+					t.Fatalf("recovery accepted a live publication: %v %v", resumeErr, err)
+				}
+			}
 			if err := cmd.Process.Kill(); err != nil {
 				t.Fatal(err)
 			}
@@ -245,6 +271,51 @@ func testBundleSIGKILLRecovery[T any](t *testing.T, codec Codec[T], policy func(
 				}
 			}
 			s, err = OpenWithCodec(dir, codec)
+			if codec.IntentName != "" {
+				if s != nil || !errors.Is(err, ErrReview) {
+					t.Fatalf("renamed record admitted without confirmed publication: %v", err)
+				}
+				state, err := os.ReadFile(filepath.Join(dir, codec.CurrentName))
+				if err != nil || !bytes.Equal(state, nextBytes) {
+					t.Fatalf("review changed the exact renamed record: %v", err)
+				}
+				intent, err := os.Lstat(filepath.Join(dir, codec.IntentName))
+				if err != nil || !intent.Mode().IsRegular() || intent.Mode().Perm() != 0600 || intent.Size() != 0 {
+					t.Fatalf("missing publication intent after writer death: %v", err)
+				}
+				directory, err := os.Open(dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer directory.Close()
+				if err := ReconcilePublishedIntent(ctx, directory, codec, policy(1)); !errors.Is(err, ErrReview) {
+					t.Fatal("recovery accepted different approved content", err)
+				}
+				if err := os.WriteFile(pendingPath, []byte("unpublished evidence"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := ReconcilePublishedIntent(ctx, directory, codec, policy(2)); !errors.Is(err, ErrReview) {
+					t.Fatal("recovery accepted a second pending record", err)
+				}
+				if err := os.Remove(pendingPath); err != nil {
+					t.Fatal(err)
+				}
+				if err := ReconcilePublishedIntent(ctx, directory, codec, policy(2)); err != nil {
+					t.Fatal("exact post-rename recovery failed", err)
+				}
+				if err := ReconcilePublishedIntent(ctx, directory, codec, policy(2)); err != nil {
+					t.Fatal("post-rename recovery retry failed", err)
+				}
+				clean, err := OpenWithCodec(dir, codec)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer clean.Close()
+				if got, err := clean.Load(); err != nil || !reflect.DeepEqual(got, policy(2)) {
+					t.Fatal("recovery did not admit the original renamed record", err)
+				}
+				return
+			}
 			if err != nil {
 				t.Fatal("kernel did not release child lock", err)
 			}

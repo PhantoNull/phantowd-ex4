@@ -13,7 +13,34 @@ const PhantoWDSupportBundle = (() => {
   const clock = (value) => Number.isSafeInteger(value) && value >= 0 && value <= 8640000000000000;
   const healthStates = ["healthy", "degraded", "syncing", "paused", "inactive", "unknown"];
   const identityStates = ["unavailable", "present", "invalid", "ambiguous", "unreadable"];
+  const serviceNames = ["smb", "nfs", "iscsi"];
+  const serviceStates = ["inactive", "starting", "admitted", "transitioning", "review_required", "stopped"];
+  const serviceReviewReasons = ["storage_unverified", "cooling_unverified"];
+  const updateTrialStates = ["unavailable", "no_trial", "awaiting_confirmation", "candidate_confirmed",
+    "fallback_confirmed", "review_required", "publication_interrupted", "candidate_boot_unrecorded",
+    "candidate_confirmation_expired", "fallback_confirmation_historical"];
+  const stateMediaStates = ["unavailable", "space_available", "no_available_blocks", "no_free_inodes", "read_only"];
+  const coolingGateStates = ["verification_required", "qemu_research"];
   const histogram = (keys) => Object.fromEntries(keys.map((key) => [key, 0]));
+
+  function socTemperature(millicelsius, status) {
+    const validValue = Number.isInteger(millicelsius) &&
+      millicelsius >= -2147483648 && millicelsius <= 2147483647;
+    switch (status) {
+      case "observed":
+        if (validValue) return { status, millicelsius };
+        return { status: millicelsius == null ? "unavailable" : "invalid-reading" };
+      case "not-applicable":
+      case "unavailable":
+      case "invalid-reading":
+      case "ambiguous-zone":
+        return { status };
+      case undefined:
+        return validValue ? { status: "legacy-observation", millicelsius } : null;
+      default:
+        return null;
+    }
+  }
 
   function system(value) {
     if (!record(value) || value.schema_version !== 1 || !record(value.memory) ||
@@ -24,6 +51,7 @@ const PhantoWDSupportBundle = (() => {
     // A numeric base only: local build labels can contain private names.
     const kernel = typeof value.kernel === "string" && value.kernel.length <= 128 ?
       value.kernel.match(/^([0-9]{1,2}\.[0-9]{1,3}(?:\.[0-9]{1,3})?)(?:[-+_][A-Za-z0-9._+-]{1,110})?$/)?.[1] : null;
+    const temperature = socTemperature(value.soc_temperature_millicelsius, value.soc_temperature_status);
     return {
       status: "available", target: pick(value.target, ["qemu-armv5", "ui-preview-fixture"]),
       architecture: pick(value.architecture, ["arm", "arm64", "amd64", "386"]),
@@ -31,6 +59,7 @@ const PhantoWDSupportBundle = (() => {
       kernel_base: kernel || "unknown", flashable: value.flashable,
       hardware_validated: value.hardware_validated, uptime_seconds: Math.floor(value.uptime_seconds),
       memory: { total_bytes: value.memory.total_bytes, available_bytes: value.memory.available_bytes },
+      ...(temperature ? { soc_temperature: temperature } : {}),
     };
   }
 
@@ -84,20 +113,56 @@ const PhantoWDSupportBundle = (() => {
     return summary;
   }
 
+  function runtimeObservation(value, receivedAt) {
+    if (!record(value) || !clock(receivedAt) || value.schema_version !== 1 || value.scope !== "supervisor-lifecycle") return null;
+    const hasReasons = Object.hasOwn(value, "review_reasons");
+    const hasTrial = Object.hasOwn(value, "update_trial");
+    const hasMedia = Object.hasOwn(value, "state_media");
+    const hasCooling = Object.hasOwn(value, "cooling_gate");
+    const services = value.services;
+    const reasons = hasReasons ? value.review_reasons : {};
+    if (Object.keys(value).length !== 3 + Number(hasReasons) + Number(hasTrial) + Number(hasMedia) + Number(hasCooling) ||
+        !record(services) || Object.keys(services).length !== serviceNames.length ||
+        serviceNames.some((name) => !Object.hasOwn(services, name) || !serviceStates.includes(services[name])) ||
+        !record(reasons) || Object.entries(reasons).some(([name, reason]) =>
+          !serviceNames.includes(name) || services[name] !== "review_required" || !serviceReviewReasons.includes(reason)) ||
+        (hasTrial && !updateTrialStates.includes(value.update_trial)) ||
+        (hasMedia && !stateMediaStates.includes(value.state_media)) ||
+        (hasCooling && !coolingGateStates.includes(value.cooling_gate))) return null;
+    return Object.freeze({ receivedAt, value: Object.freeze({
+      schema_version: 1, scope: "supervisor-lifecycle",
+      services: Object.freeze(Object.fromEntries(serviceNames.map((name) => [name, services[name]]))),
+      ...(hasReasons ? { review_reasons: Object.freeze({ ...reasons }) } : {}),
+      ...(hasTrial ? { update_trial: value.update_trial } : {}),
+      ...(hasMedia ? { state_media: value.state_media } : {}),
+      ...(hasCooling ? { cooling_gate: value.cooling_gate } : {}),
+    }) });
+  }
+
   function create(loaded, receivedAt) {
     if (!record(loaded) || !clock(receivedAt)) throw new Error("invalid support snapshot");
     // Only these new primitive-valued projections survive in the closure.
     const observations = { system: system(loaded.system), storage: storage(loaded.storage), arrays: arrays(loaded.arrays), mounts: mounts(loaded.mounts) };
     loaded = null;
-    return Object.freeze({ serialize(now) {
+    return Object.freeze({ serialize(now, supervisor) {
       if (!clock(now)) throw new Error("invalid support export clock");
+      const reportObservations = { ...observations };
+      const runtime = record(supervisor) ? runtimeObservation(supervisor.value, supervisor.receivedAt) : null;
+      if (runtime) {
+        const { services, review_reasons, update_trial, state_media, cooling_gate } = runtime.value;
+        const received_at = new Date(runtime.receivedAt).toISOString();
+        reportObservations.service_runtime = { services, ...(review_reasons ? { review_reasons } : {}), received_at };
+        if (update_trial !== undefined) reportObservations.update_trial = { status: update_trial, received_at };
+        if (state_media !== undefined) reportObservations.state_media = { status: state_media, received_at };
+        if (cooling_gate !== undefined) reportObservations.cooling_gate = { status: cooling_gate, received_at };
+      }
       const text = JSON.stringify({
         format: "phantowd-sanitized-support", schema_version: 1,
         scope: "browser-loaded-read-only-snapshot", atomic_snapshot: false,
         received_at: new Date(receivedAt).toISOString(), exported_at: new Date(now).toISOString(),
         age_status: now < receivedAt ? "clock-regressed" : "elapsed-browser-clock",
         snapshot_age_seconds: now < receivedAt ? null : Math.floor((now - receivedAt) / 1000),
-        observations,
+        observations: reportObservations,
         limitations: ["browser-created report, not trusted device attestation", "sections are separate observations, not an atomic snapshot",
           "no SMART, filesystem integrity, backup, effective-access or migration qualification", "export performs no new API request or device operation"],
       }, null, 2) + "\n";
@@ -106,5 +171,5 @@ const PhantoWDSupportBundle = (() => {
     } });
   }
 
-  return Object.freeze({ create });
+  return Object.freeze({ create, socTemperature, runtimeObservation });
 })();

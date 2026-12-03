@@ -15,8 +15,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -28,8 +26,8 @@ const (
 	DefaultAPIBase    = "https://api.github.com"
 	ProjectOwner      = "PhantoNull"
 	ProjectRepository = "phantowd-ex4"
-	ManifestName      = "manifest.json"
-	SignatureName     = "manifest.sig"
+	ManifestName      = releaseverify.ManifestFilename
+	SignatureName     = releaseverify.SignatureFilename
 	maxReleaseJSON    = 1 << 20
 	maxReleaseAssets  = 18
 )
@@ -54,7 +52,10 @@ type Options struct {
 	InstallerVersion string
 	// Optional strict-upgrade prerequisite before payload download/staging.
 	// Empty preserves existing behavior; the supplied version is not attested.
-	RequireUpgradeFrom string
+	RequireUpgradeFrom        string
+	ExpectedSourceCommit      string
+	ExpectedArtifactChecksums *releaseverify.ArtifactChecksums
+	ExpectedComponentVersions *releaseverify.ComponentVersions
 }
 
 // Result contains verification evidence, never an install authorization.
@@ -92,9 +93,26 @@ type redactedRequestError struct{ cause error }
 func (e *redactedRequestError) Error() string { return "GitHub HTTP request failed" }
 func (e *redactedRequestError) Unwrap() error { return e.cause }
 
+type redactedPayloadBody struct{ io.ReadCloser }
+
+func (body redactedPayloadBody) Read(buffer []byte) (int, error) {
+	count, err := body.ReadCloser.Read(buffer)
+	if err != nil && err != io.EOF {
+		err = &redactedRequestError{cause: err}
+	}
+	return count, err
+}
+
+func (body redactedPayloadBody) Close() error {
+	if err := body.ReadCloser.Close(); err != nil {
+		return &redactedRequestError{cause: err}
+	}
+	return nil
+}
+
 // Inspect downloads one exact release's signed manifest, then only the payloads
-// named by that verified manifest. Payloads are written to a private temporary
-// directory, hashed there, and removed before returning. No device is accessed.
+// named by that verified manifest. Payloads are hashed while streaming and
+// are never written to disk. No device is accessed.
 func Inspect(ctx context.Context, options Options) (Result, error) {
 	result := Result{Tag: options.Tag}
 	if err := validateOptions(options); err != nil {
@@ -159,7 +177,8 @@ func Inspect(ctx context.Context, options Options) (Result, error) {
 	if err != nil {
 		return result, fmt.Errorf("download detached release signature: %w", err)
 	}
-	verified, report, err := releaseverify.InspectManifest(bytes.NewReader(manifestBytes), bytes.NewReader(signatureBytes), options.PublicKey, options.ModelID, options.Revision, options.Channel)
+	verified, report, err := releaseverify.InspectManifestForSource(bytes.NewReader(manifestBytes), bytes.NewReader(signatureBytes),
+		options.PublicKey, options.ModelID, options.Revision, options.Channel, options.ExpectedSourceCommit)
 	result.Verification = report
 	if err != nil {
 		return result, err
@@ -173,6 +192,14 @@ func Inspect(ctx context.Context, options Options) (Result, error) {
 	}
 	if verified.Channel() != options.Channel {
 		result.Verification.Findings = append(result.Verification.Findings, "signed channel does not match the requested channel")
+		return result, nil
+	}
+	verified, result.Verification = verified.RequireArtifactChecksums(options.ExpectedArtifactChecksums)
+	if verified == nil {
+		return result, nil
+	}
+	verified, result.Verification = verified.RequireComponentVersions(options.ExpectedComponentVersions)
+	if verified == nil {
 		return result, nil
 	}
 	var installerPolicy *releaseverify.InstallerPolicy
@@ -200,10 +227,6 @@ func Inspect(ctx context.Context, options Options) (Result, error) {
 		return result, nil
 	}
 	for _, specification := range specifications {
-		if specification.Name == ManifestName || specification.Name == SignatureName {
-			result.Verification.Findings = append(result.Verification.Findings, "signed payload name collides with a reserved release metadata asset")
-			return result, nil
-		}
 		asset, ok := assets[specification.Name]
 		if !ok || asset.Size != specification.SizeBytes {
 			result.Verification.Findings = append(result.Verification.Findings, "GitHub asset is missing or its advertised size differs from the signed manifest: "+specification.Name)
@@ -214,24 +237,24 @@ func Inspect(ctx context.Context, options Options) (Result, error) {
 		}
 	}
 
-	stage, err := os.MkdirTemp("", "phantowd-release-check-")
+	report, err = verified.VerifyArtifactStreams(func(specification releaseverify.Artifact) (io.ReadCloser, error) {
+		return openPayload(ctx, client, assets[specification.Name].URL, specification.SizeBytes)
+	})
 	if err != nil {
-		return result, fmt.Errorf("create temporary release-check directory: %w", err)
+		return result, err
 	}
-	defer os.RemoveAll(stage)
-	for _, specification := range specifications {
-		asset := assets[specification.Name]
-		if err := downloadAsset(ctx, client, asset.URL, filepath.Join(stage, specification.Name), specification.SizeBytes); err != nil {
-			return result, fmt.Errorf("download release payload %s: %w", specification.Name, err)
-		}
-	}
-	result.Verification = verified.VerifyArtifacts(stage)
+	result.Verification = report
 	result.Verification.InstallerPolicy = installerPolicy
 	result.Verification.UpgradePrerequisite = upgrade
 	return result, nil
 }
 
 func validateOptions(options Options) error {
+	if options.ExpectedSourceCommit != "" {
+		if err := releaseverify.ValidateSourceCommit(options.ExpectedSourceCommit); err != nil {
+			return err
+		}
+	}
 	if options.RequireUpgradeFrom != "" {
 		if _, err := releaseverify.CompareVersions(options.RequireUpgradeFrom, options.RequireUpgradeFrom); err != nil {
 			return errors.New("current version must use strict v-prefixed SemVer syntax")
@@ -345,42 +368,24 @@ func getAssetBounded(ctx context.Context, client *http.Client, target string, ex
 	return data, nil
 }
 
-func downloadAsset(ctx context.Context, client *http.Client, target, destination string, expected int64) error {
+func openPayload(ctx context.Context, client *http.Client, target string, expected int64) (io.ReadCloser, error) {
 	request, err := newRequest(ctx, target, "application/octet-stream")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	response, err := client.Do(request)
 	if err != nil {
-		return &redactedRequestError{cause: err}
+		return nil, &redactedRequestError{cause: err}
 	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return fmt.Errorf("unexpected HTTP status %d", response.StatusCode)
+	switch {
+	case response.StatusCode != http.StatusOK:
+		response.Body.Close()
+		return nil, fmt.Errorf("unexpected HTTP status %d", response.StatusCode)
+	case response.ContentLength >= 0 && response.ContentLength != expected:
+		response.Body.Close()
+		return nil, errors.New("HTTP content length differs from signed artifact size")
 	}
-	if response.ContentLength >= 0 && response.ContentLength != expected {
-		return errors.New("HTTP content length differs from signed artifact size")
-	}
-	file, err := os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	count, copyErr := io.Copy(file, io.LimitReader(response.Body, expected+1))
-	syncErr := file.Sync()
-	closeErr := file.Close()
-	if copyErr != nil {
-		return &redactedRequestError{cause: copyErr}
-	}
-	if syncErr != nil {
-		return syncErr
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	if count != expected {
-		return errors.New("downloaded payload size differs from signed artifact size")
-	}
-	return nil
+	return redactedPayloadBody{response.Body}, nil
 }
 
 func newRequest(ctx context.Context, target, accept string) (*http.Request, error) {
