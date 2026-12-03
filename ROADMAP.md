@@ -1496,7 +1496,13 @@ are missing. **Depends on:** M1; M7 for hardware.
   exact revision and complete ID/UUID roster before staging. A separate
   stopped-state confirmation can retire the intent of an already published
   registry from independently approved bytes while retaining any pending
-  evidence for review. The two-boot ARMv5 fixture registers a second synthetic
+  evidence for review. If the registry is still at its approved previous
+  revision, a separate stopped operation can preserve the pending inode and
+  its intent in revision-specific state-root roles. Entries already retained
+  there are preserved, and a repeat can finish an interrupted move. The
+  ARMv5 fixture restarts the previous one-volume roster before a separate
+  explicit append, then verifies that the preserved evidence survives the
+  next kernel boot. The two-boot fixture registers a second synthetic
   volume, reproduces the interrupted intent layout on the state disk and
   checks refusal of stale, incomplete and wrong-UUID approvals. The final
   normal init boot binds both original sources, verifies their distinct files

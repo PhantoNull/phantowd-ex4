@@ -1244,8 +1244,16 @@ and refuses non-Versatile PB machines. See the
   `--confirm-rc0-volume-publication` with the admitted RC0 state root on FD 3
   and a distinct read-only file of the approved canonical registry JSON
   on FD 4. Confirmation syncs the original registry file before retiring the
-  marker. A surviving pending file stays in review. Publish a new storage
-  approval using the complete confirmed registry to resume normal startup.
+  marker. If the registration instead left `.volumes.pending`, use
+  `--retain-rc0-volume-stage` with the same FD 3 and a distinct, approved
+  copy of the current committed registry on FD 4. This preserves the staged
+  inode and any accompanying intent in the state root as
+  `.volume-registry-retained-REVISION` and
+  `.volume-registry-retained-intent-REVISION`. It keeps the committed
+  registry unchanged. Repeating the operation can complete synchronization
+  after an interrupted move. Existing retained evidence blocks an attempt
+  to move a new stage over it. Publish a new storage approval using the
+  complete confirmed registry to resume normal startup.
 - The same digest-bound storage document can include an `nfs` object with
   `address` (one unicast IPv4 address) and `ingress_index` (the current
   interface index). The trusted platform configures that interface and mounts

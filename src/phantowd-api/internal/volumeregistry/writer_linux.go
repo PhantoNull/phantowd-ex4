@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"strconv"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/revisionstore"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/shareconfig"
@@ -36,15 +37,35 @@ func registryCodec() revisionstore.Codec[Document] {
 // present as the registry and completes its durable publication. A pending
 // file is evidence and cannot be promoted or removed by this operation.
 func ConfirmPublished(ctx context.Context, directory *os.File, approved []byte) error {
+	document, err := decodeApprovedRegistry(approved)
+	if err != nil {
+		return err
+	}
+	return revisionstore.ReconcilePublishedIntent(ctx, directory, registryCodec(), document)
+}
+
+// RetainStage uses the verified current revision to keep interrupted evidence
+// in the original protected state root without adopting the staged claims.
+func RetainStage(ctx context.Context, directory, parent *os.File, approved []byte) error {
+	document, err := decodeApprovedRegistry(approved)
+	if err != nil {
+		return err
+	}
+	revision := strconv.FormatUint(document.Revision, 10)
+	return revisionstore.RetainUnpublishedStage(ctx, directory, parent, registryCodec(), document,
+		".volume-registry-retained-"+revision, ".volume-registry-retained-intent-"+revision)
+}
+
+func decodeApprovedRegistry(approved []byte) (Document, error) {
 	document, err := Decode(bytes.NewReader(approved))
 	if err != nil {
-		return ErrObservation
+		return Document{}, ErrObservation
 	}
 	canonical, err := json.Marshal(document)
 	if err != nil || !bytes.Equal(canonical, approved) {
-		return ErrObservation
+		return Document{}, ErrObservation
 	}
-	return revisionstore.ReconcilePublishedIntent(ctx, directory, registryCodec(), document)
+	return document, nil
 }
 
 // Both documents have already passed the shared strict validator. Evaluate

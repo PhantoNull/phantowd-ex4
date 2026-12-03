@@ -6,12 +6,25 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/volumeregistry"
 	"golang.org/x/sys/unix"
 )
 
 func confirmInheritedRC0VolumePublication(ctx context.Context) error {
+	return withInheritedRC0VolumePublication(ctx, func(role, _ *os.File, approved []byte) error {
+		return volumeregistry.ConfirmPublished(ctx, role, approved)
+	})
+}
+
+func retainInheritedRC0VolumeStage(ctx context.Context) error {
+	return withInheritedRC0VolumePublication(ctx, func(role, root *os.File, approved []byte) error {
+		return volumeregistry.RetainStage(ctx, role, root, approved)
+	})
+}
+
+func withInheritedRC0VolumePublication(ctx context.Context, operation func(role, root *os.File, approved []byte) error) error {
 	return withWithdrawnRC0Boot(ctx, func() (result error) {
 		state, err := takeStartupFile(3, unix.S_IFDIR)
 		if err != nil {
@@ -44,7 +57,7 @@ func confirmInheritedRC0VolumePublication(ctx context.Context) error {
 			(current.Dev == proofInfo.Dev && current.Ino == proofInfo.Ino) {
 			return errRC0Review
 		}
-		if err := volumeregistry.ConfirmPublished(ctx, role, approved); err != nil {
+		if err := operation(role, root, approved); err != nil {
 			return err
 		}
 		if !sameRC0PrivateStateRole(root, rc0VolumeRegistryRole, identity) {

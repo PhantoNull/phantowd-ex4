@@ -22,12 +22,15 @@ import (
 )
 
 const (
-	fixtureRegistryRole     = root + "/volume-registry"
-	fixtureRegistryCurrent  = fixtureRegistryRole + "/volumes.json"
-	fixtureRegistryPending  = fixtureRegistryRole + "/.volumes.pending"
-	fixtureRegistryIntent   = fixtureRegistryRole + "/.volumes.intent"
-	fixtureRegistryApproval = "/run/rc0-fixture-registry-confirmation.json"
-	storageSecondUUID       = "22222222-3333-4444-5555-666666666666"
+	fixtureRegistryRole           = root + "/volume-registry"
+	fixtureRegistryCurrent        = fixtureRegistryRole + "/volumes.json"
+	fixtureRegistryPending        = fixtureRegistryRole + "/.volumes.pending"
+	fixtureRegistryIntent         = fixtureRegistryRole + "/.volumes.intent"
+	fixtureRegistryApproval       = "/run/rc0-fixture-registry-confirmation.json"
+	fixtureRegistryRetained       = root + "/.volume-registry-retained-1"
+	fixtureRegistryRetainedIntent = root + "/.volume-registry-retained-intent-1"
+	fixtureRegistryStageBytes     = "{interrupted stage with incomplete data"
+	storageSecondUUID             = "22222222-3333-4444-5555-666666666666"
 )
 
 var fixtureRegistryVolumes = [2]struct {
@@ -100,7 +103,7 @@ func commitFixtureRegistry(ctx context.Context, expected int, candidate []byte) 
 	return provision(ctx, cmd, fixtureRegistryRole, candidate)
 }
 
-func confirmFixtureRegistry(ctx context.Context, path string) (result error) {
+func runFixtureRegistryRecovery(ctx context.Context, mode, path string) (result error) {
 	state, err := os.Open(root)
 	if err != nil {
 		return err
@@ -111,10 +114,70 @@ func confirmFixtureRegistry(ctx context.Context, path string) (result error) {
 		return err
 	}
 	defer func() { result = errors.Join(result, proof.Close()) }()
-	cmd := exec.CommandContext(ctx, api, "--confirm-rc0-volume-publication")
+	cmd := exec.CommandContext(ctx, api, mode)
 	cmd.ExtraFiles = []*os.File{state, proof}
 	cmd.Stderr = os.Stderr
 	return cmd.Run()
+}
+
+func verifyFixtureRetainedRegistry() error {
+	stage, err := os.ReadFile(fixtureRegistryRetained)
+	if err != nil || string(stage) != fixtureRegistryStageBytes {
+		return errors.New("retained registry stage changed")
+	}
+	intent, err := os.Stat(fixtureRegistryRetainedIntent)
+	if err != nil || intent.Mode() != 0600 || intent.Size() != 0 {
+		return errors.New("retained registry intent changed")
+	}
+	return nil
+}
+
+func retainFixtureRegistryStage(ctx context.Context, next []byte) error {
+	const command = "--retain-rc0-volume-stage"
+	current, err := os.Stat(fixtureRegistryCurrent)
+	if err != nil {
+		return err
+	}
+	stage, err := os.Stat(fixtureRegistryPending)
+	if err != nil {
+		return err
+	}
+	intent, err := os.Stat(fixtureRegistryIntent)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(fixtureRegistryApproval, next, 0600); err != nil {
+		return err
+	}
+	if !registryFixtureRefused(ctx, runFixtureRegistryRecovery(ctx, command, fixtureRegistryApproval)) ||
+		!registryFixtureRefused(ctx, runFixtureRegistryRecovery(ctx, command, fixtureRegistryCurrent)) {
+		return errors.New("registry stage retention accepted staged data or same-file approval")
+	}
+	approved, err := fixtureRegistryCandidate(1)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(fixtureRegistryApproval, approved, 0600); err != nil {
+		return err
+	}
+	if err := runFixtureRegistryRecovery(ctx, command, fixtureRegistryApproval); err != nil {
+		return err
+	}
+	if err := runFixtureRegistryRecovery(ctx, command, fixtureRegistryApproval); err != nil {
+		return fmt.Errorf("repeat stage retention: %w", err)
+	}
+	for path, previous := range map[string]os.FileInfo{
+		fixtureRegistryCurrent: current, fixtureRegistryRetained: stage, fixtureRegistryRetainedIntent: intent,
+	} {
+		observed, err := os.Stat(path)
+		if err != nil || !os.SameFile(previous, observed) {
+			return errors.New("stage retention replaced an original inode")
+		}
+	}
+	if got, err := os.ReadFile(fixtureRegistryCurrent); err != nil || !bytes.Equal(got, approved) {
+		return errors.New("retention changed the approved registry")
+	}
+	return verifyFixtureRetainedRegistry()
 }
 
 func registryFixtureRefused(ctx context.Context, err error) bool {
@@ -177,16 +240,28 @@ func rehearseFixtureRegistryPublication(ctx context.Context, credentials []byte,
 		if err := stop(); err != nil {
 			return err
 		}
-		if err := os.WriteFile(fixtureRegistryPending, next, 0600); err != nil {
+		if err := os.WriteFile(fixtureRegistryPending, []byte(fixtureRegistryStageBytes), 0600); err != nil {
+			return err
+		}
+		if err := os.WriteFile(fixtureRegistryIntent, nil, 0600); err != nil {
 			return err
 		}
 		if !registryFixtureRefused(ctx, publish(1, 1)) || !registryFixtureRefused(ctx, commitFixtureRegistry(ctx, 1, next)) {
 			return errors.New("boot or writer ignored a staged registry transaction")
 		}
-		if staged, err := os.ReadFile(fixtureRegistryPending); err != nil || !bytes.Equal(staged, next) {
+		if staged, err := os.ReadFile(fixtureRegistryPending); err != nil || string(staged) != fixtureRegistryStageBytes {
 			return errors.New("pending registry evidence changed after refusal")
 		}
-		if err := os.Remove(fixtureRegistryPending); err != nil {
+		if err := retainFixtureRegistryStage(ctx, next); err != nil {
+			return err
+		}
+		if err := publish(1, 1); err != nil {
+			return err
+		}
+		if err := start(1); err != nil {
+			return err
+		}
+		if err := stop(); err != nil {
 			return err
 		}
 		if err := commitFixtureRegistry(ctx, 1, next); err != nil {
@@ -200,8 +275,11 @@ func rehearseFixtureRegistryPublication(ctx context.Context, credentials []byte,
 		if err := syncFixtureFilesystems(root); err != nil {
 			return err
 		}
-		fmt.Println("PHANTOWD_RC0_REGISTRY_SEED original=bound second=unclaimed live_commit=refused pending=retained append=published intent=retained revision=2")
+		fmt.Println("PHANTOWD_RC0_REGISTRY_SEED original=bound second=unclaimed live_commit=refused pending=retained stage_and_intent=preserved base_boot=verified append=published intent=retained revision=2")
 		return nil
+	}
+	if err := verifyFixtureRetainedRegistry(); err != nil {
+		return err
 	}
 	original, err := os.Stat(fixtureRegistryCurrent)
 	if err != nil {
@@ -211,10 +289,11 @@ func rehearseFixtureRegistryPublication(ctx context.Context, credentials []byte,
 		return err
 	}
 	if !registryFixtureRefused(ctx, publish(2, 2)) ||
-		!registryFixtureRefused(ctx, confirmFixtureRegistry(ctx, fixtureRegistryCurrent)) {
+		!registryFixtureRefused(ctx, runFixtureRegistryRecovery(ctx, "--confirm-rc0-volume-publication", fixtureRegistryCurrent)) ||
+		!registryFixtureRefused(ctx, runFixtureRegistryRecovery(ctx, "--retain-rc0-volume-stage", fixtureRegistryApproval)) {
 		return errors.New("boot or same-file proof bypassed registry publication review")
 	}
-	if err := confirmFixtureRegistry(ctx, fixtureRegistryApproval); err != nil {
+	if err := runFixtureRegistryRecovery(ctx, "--confirm-rc0-volume-publication", fixtureRegistryApproval); err != nil {
 		return err
 	}
 	after, err := os.Stat(fixtureRegistryCurrent)
@@ -249,6 +328,6 @@ func rehearseFixtureRegistryPublication(ctx context.Context, credentials []byte,
 	if err := stop(); err != nil {
 		return err
 	}
-	fmt.Println("PHANTOWD_RC0_REGISTRY_REOPEN interrupted_boot=refused same_file=refused stale_grant=refused incomplete_grant=refused wrong_uuid=refused publication=confirmed inode=retained original=bound second=bound data=verified https=verified revision=2")
+	fmt.Println("PHANTOWD_RC0_REGISTRY_REOPEN retained_evidence=verified interrupted_boot=refused same_file=refused stale_grant=refused incomplete_grant=refused wrong_uuid=refused publication=confirmed inode=retained original=bound second=bound data=verified https=verified revision=2")
 	return nil
 }

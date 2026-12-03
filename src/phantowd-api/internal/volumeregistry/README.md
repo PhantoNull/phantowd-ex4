@@ -44,8 +44,12 @@ writer and protected reader require review. The RC0 boot publisher also
 requires exact agreement on revision and all ID/UUID pairs before staging a
 storage grant. With the grant withdrawn, explicit confirmation can retire an
 intent for an already published registry using an independently approved
-copy of its exact bytes. It preserves any pending file and never updates
-claims. See [RC0 state and boot publication](../../README.md).
+copy of its exact bytes. If a pending file survives, the stopped-state
+retention operation requires the original confirmed current bytes, moves
+the opaque stage and any intent to revision-specific state-root roles, and
+keeps the existing registry. It synchronizes the evidence file and both
+directories. Evidence collisions and stale confirmation require review.
+See [RC0 state and boot publication](../../README.md).
 Registration is not adoption. Disposable guest tests use this same CLI before
 protected reads and across two independent kernels, preserving existing IDs
 and refusing stale revisions. Physical/power-loss durability remains unqualified.
