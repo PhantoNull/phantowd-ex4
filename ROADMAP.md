@@ -4497,6 +4497,14 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   and boot-set receipts for this record as for the journal, TLS and service
   rehearsals.
   [Password rollback rehearsal](board/wd/ex4/HOST-REHEARSAL.md#rehearse-administrator-access-after-a-native-xz-rollback)
+  Two further signed native rehearsals interrupt TLS publication before the
+  replacement becomes active. Both verify the same ext4 state UUID across a
+  clean ext2 seed, an interrupted read-only SquashFS candidate and a clean ext2
+  fallback. The fallback resumes the complete stage after matching the
+  approval, and retains the original HTTPS certificate when the replacement
+  is incomplete. Both inventories were replayed with the seven prior records
+  as one signed-pair campaign.
+  [Native campaign replay](board/wd/ex4/HOST-REHEARSAL.md#review-the-signed-native-xz-campaign)
 - **M10.6 — User instructions.** Exact compatibility, backup, installation,
   verification, upgrade, rollback and unbrick steps; explicit unsupported cases.
   Do not publish plausible-looking flash commands before they are demonstrated.

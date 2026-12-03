@@ -552,6 +552,18 @@ Use the seed checks for the older fallback described above. To rehearse the
 interruption, use `native-xz-interruption` in both commands and omit the seed
 options.
 
+Use the signed native receipt and both approved manifests for
+`native-xz-staged-interruption` and `native-xz-partial-interruption`. Run
+each mode in a fresh evidence directory with the seed options omitted. The
+first mode interrupts the candidate after syncing the staged certificate and
+approval. The fallback holds startup until the matching approval is accepted,
+then presents the replacement certificate over HTTPS. The second mode
+interrupts an incomplete publication. The fallback refuses to publish it,
+preserves the staged bytes and serves HTTPS with the original certificate.
+Both checks require an actual read-only SquashFS candidate boot, the same
+writable ext4 state UUID in all three boots, journal recovery on the retained
+state disk and a clean ext2 fallback boot.
+
 To include the XZ image in the signed candidate, use the native release
 receipt exported by CI, or construct it from the independently reproduced
 research release and XZ comparisons.
@@ -646,7 +658,7 @@ SHA-256 is `f1d645edbe4ea0c1ac4915c61db3791d245a9ecda5df8c9685ccae4d57721634`.
 
 ### Review the signed native XZ campaign
 
-Retain the seven rehearsal directories under `NATIVE_PAIR_EVIDENCE`, with each
+Retain the nine rehearsal directories under `NATIVE_PAIR_EVIDENCE`, with each
 directory named for the mode passed to the archive runner.
 
 - `native-xz-trial-interruption`
@@ -656,8 +668,10 @@ directory named for the mode passed to the archive runner.
 - `native-xz-nfs-interruption`
 - `native-xz-iscsi-interruption`
 - `native-xz-password-interruption`
+- `native-xz-staged-interruption`
+- `native-xz-partial-interruption`
 
-Keep the seven approved inventory digests in a separate file, using one mode,
+Keep the nine approved inventory digests in a separate file, using one mode,
 a single space and its digest per line. Verify both detached signatures
 and retain the exact approved manifests, the same schema 3 preview and
 its separately recorded digest, and the independently approved XZ
@@ -668,13 +682,15 @@ python3 -B support/verify-rc0-recovery-evidence.py native-xz-campaign \
   "$NATIVE_PAIR_EVIDENCE" "$CANDIDATE_NATIVE_RECEIPT" "$FALLBACK_RECEIPT" \
   "$APPROVED_PREVIEW_SHA256" --approved-xz-sha256 "$APPROVED_XZ_SHA256" \
   --require-fallback-approval --require-password-interruption \
+  --require-tls-publication-interruptions \
   --approved-inventories "$APPROVED_RECOVERY_DIGESTS" \
   --approved-manifests "$SIGNED_CANDIDATE_MANIFEST" "$SIGNED_FALLBACK_MANIFEST"
 ```
 
-For the earlier six-mode archive, use its six directories and pin file without
-`--require-password-interruption`. For archived journal evidence that covers
-the first-boot deadline only, use
+Use the seven-mode archive without `--require-tls-publication-interruptions`.
+For the earlier six-mode archive, also omit `--require-password-interruption`.
+Use the corresponding pin file and directory for either archive. For journal
+evidence that covers the first-boot deadline only, use
 `--require-first-boot-deadline`. Earlier archives use the default journal
 preparation check.
 Add `--require-seed-rollback` if the management rollback used the older
@@ -686,7 +702,8 @@ and separate session revocation before interruption, and recovery of access
 with the replacement password and original TLS certificate. The receipt
 binds both manifest hashes to the approved XZ comparison, preview and every
 evidence inventory. It records `admin_password_interruption=verified` when
-the seventh mode passes.
+the password mode passes, and `tls_publication_interruptions=verified`
+when both certificate publication modes pass.
 
 The verified `bd793fe` and `ad8c2db` campaign, including the seed check,
 produced receipt SHA-256
@@ -709,6 +726,14 @@ The seven-mode replay used the approval-required journal and the previously
 recorded password interruption for that same signed pair. It verified all
 seven pinned directories and produced receipt SHA-256
 `a9ca387938344899dbbb24ec5c0cdd215744bbdb11dceec9a658b0236ce41537`.
+The nine-mode replay added both TLS publication interruptions from fresh ARMv5
+boots of the same signed pair and produced receipt SHA-256
+`0b1f07b9d1f23119615847c67c67ef081b4c7598dd2dbf4fae6f9e64e7ba7a21`.
+It checked the original ext4 UUID across each rehearsal and the certificate
+presented by the fallback. The staged-publication inventory is
+`ab193fab1092747284271b6596f4172fe43ec3f80a7e627f7669fdda4ecd5903` and the
+partial-publication inventory is
+`58bf1f70f71353ac5290307b5bfe6f40801569d281d60361b8f1d08ce0aa152f`.
 These receipts cover disposable ARMv5 QEMU guests. The physical recovery
 and installation requirements are recorded in the board matrix.
 [Hardware qualification](HARDWARE-QUALIFICATION.md#physical-capability-matrix)

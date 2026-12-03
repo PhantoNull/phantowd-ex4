@@ -25,10 +25,11 @@ MANAGEMENT_BOOTS = (("seed", "fallback"), ("verify", "candidate"), ("rotated", "
 MANAGEMENT_MODES = ("management-rollback", "management-interruption", "management-staged-interruption",
                     "management-partial-interruption")
 NATIVE_MANAGEMENT_MODES = ("native-xz-rollback", "native-xz-interruption")
+NATIVE_TLS_PUBLICATION_MODES = ("native-xz-staged-interruption", "native-xz-partial-interruption")
 NATIVE_TRIAL_MODE = "native-xz-trial-interruption"
 NATIVE_PASSWORD_MODE = "native-xz-password-interruption"
 NATIVE_SERVICE_MODES = tuple(f"native-xz-{mode}" for mode in PHASES)
-SIGNED_NATIVE_MODES = (NATIVE_TRIAL_MODE, NATIVE_PASSWORD_MODE, *NATIVE_SERVICE_MODES)
+SIGNED_NATIVE_MODES = (NATIVE_TRIAL_MODE, NATIVE_PASSWORD_MODE, *NATIVE_TLS_PUBLICATION_MODES, *NATIVE_SERVICE_MODES)
 NATIVE_MODES = (*NATIVE_MANAGEMENT_MODES, *SIGNED_NATIVE_MODES)
 TRIAL_MODES = ("trial-interruption", NATIVE_TRIAL_MODE)
 NATIVE_XZ_COMPARISON = "candidate-xz-comparison.txt"
@@ -82,7 +83,7 @@ def expected_files(mode):
     names.update(("release-preview.json", "runner.log"))
     if mode in TRIAL_MODES:
         names.add("fallback-review-api.sha256")
-    elif mode in (*MANAGEMENT_MODES, *NATIVE_MANAGEMENT_MODES, NATIVE_PASSWORD_MODE):
+    elif mode in (*MANAGEMENT_MODES, *NATIVE_MANAGEMENT_MODES, *NATIVE_TLS_PUBLICATION_MODES, NATIVE_PASSWORD_MODE):
         names.update(f"rc0-management.{phase}.log" for phase, _ in MANAGEMENT_BOOTS)
     else:
         names.update(guest_log_name(phase, role) for phase in PHASES[service_mode] for role in ("server", "client"))
@@ -189,11 +190,13 @@ def check_management_rollback(content, boot, lines, mode="management-rollback", 
     interrupted = mode not in ("management-rollback", "native-xz-rollback")
     if require_seed_rollback and interrupted:
         raise ValueError("seed rollback evidence requires a clean management rollback")
-    pending = mode == "management-staged-interruption"
-    incomplete = mode == "management-partial-interruption"
+    pending = mode in ("management-staged-interruption", "native-xz-staged-interruption")
+    incomplete = mode in ("management-partial-interruption", "native-xz-partial-interruption")
     with tempfile.TemporaryDirectory(prefix="phantowd-tls-evidence-") as directory:
         command = ["sh", SUPPORT / "qemu-rc0-check-tls-persistence.sh"]
-        if incomplete:
+        if mode in NATIVE_TLS_PUBLICATION_MODES:
+            command.append(f"--{mode}")
+        elif incomplete:
             command.append("--incomplete-publication")
         elif pending:
             command.append("--pending-publication")
@@ -284,7 +287,7 @@ def check_runner(mode, content, boot, pair, require_preparation_boot=False, requ
         if [line for line in lines if line.startswith("PHANTOWD_RC0_")] != [*expected, summary]:
             raise ValueError("the password rehearsal runner has the wrong fallback, candidate and fallback boot order")
         return
-    if mode in (*MANAGEMENT_MODES, *NATIVE_MANAGEMENT_MODES):
+    if mode in (*MANAGEMENT_MODES, *NATIVE_MANAGEMENT_MODES, *NATIVE_TLS_PUBLICATION_MODES):
         return check_management_rollback(content, boot, lines, mode,
                                          require_seed_rollback and mode in ("management-rollback", "native-xz-rollback"))
     if mode in TRIAL_MODES:
@@ -428,13 +431,17 @@ def read_campaign_pins(path, modes):
 def verify_campaign(campaign, directory, candidate, fallback, preview_digest, approvals, require_preparation_boot=False,
                     require_service_boot_sets=False, approved_manifests=None, require_seed_rollback=False,
                     approved_xz_sha256=None, *, require_first_boot_deadline=False, require_fallback_approval=False,
-                    require_password_interruption=False):
+                    require_password_interruption=False, require_tls_publication_interruptions=False):
     modes = CAMPAIGNS[campaign]
     native = campaign == NATIVE_CAMPAIGN
     if require_password_interruption:
         if not native:
             raise ValueError("password interruption applies only to the native XZ campaign")
         modes = (*modes, NATIVE_PASSWORD_MODE)
+    if require_tls_publication_interruptions:
+        if not native:
+            raise ValueError("TLS publication interruptions apply only to the native XZ campaign")
+        modes = (*modes, *NATIVE_TLS_PUBLICATION_MODES)
     approved = read_campaign_pins(approvals, modes)
     if directory.is_symlink() or not directory.is_dir():
         raise ValueError("a recovery campaign evidence directory is required")
@@ -466,6 +473,7 @@ def verify_campaign(campaign, directory, candidate, fallback, preview_digest, ap
     deadline = ("trial_first_boot_deadline=verified",) if require_first_boot_deadline or require_fallback_approval else ()
     approval = ("trial_fallback_approval=verified",) if require_fallback_approval else ()
     password_interruption = ("admin_password_interruption=verified",) if require_password_interruption else ()
+    tls_publication = ("tls_publication_interruptions=verified",) if require_tls_publication_interruptions else ()
     service_boot_sets = ("service_boot_sets=verified",) if require_service_boot_sets else ()
     seed_rollback = ("seed_rollback=verified",) if require_seed_rollback else ()
     manifest_check = ("approved_manifests=matched",) if approved_manifests is not None else ()
@@ -482,6 +490,7 @@ def verify_campaign(campaign, directory, candidate, fallback, preview_digest, ap
         *deadline,
         *approval,
         *password_interruption,
+        *tls_publication,
         *service_boot_sets,
         *seed_rollback,
         *manifest_check,
@@ -525,6 +534,8 @@ def main():
                         help="require the first-boot deadline, exact fallback approval recovery and refusal after reboot")
     parser.add_argument("--require-password-interruption", action="store_true",
                         help="require a separately pinned administrator password interruption in the native XZ campaign")
+    parser.add_argument("--require-tls-publication-interruptions", action="store_true",
+                        help="require separately pinned staged and partial TLS publication interruptions in the native XZ campaign")
     parser.add_argument("--require-service-boot-sets", action="store_true",
                         help="require the recorded boot set for each phase of a service interruption")
     parser.add_argument("--require-seed-rollback", action="store_true",
@@ -551,6 +562,8 @@ def main():
         parser.error("--require-fallback-approval applies to journal trial and campaign modes")
     if args.require_password_interruption and args.mode != NATIVE_CAMPAIGN:
         parser.error("--require-password-interruption applies only to the native XZ campaign")
+    if args.require_tls_publication_interruptions and args.mode != NATIVE_CAMPAIGN:
+        parser.error("--require-tls-publication-interruptions applies only to the native XZ campaign")
     if args.require_service_boot_sets and args.mode not in (*PHASES, *NATIVE_SERVICE_MODES, *CAMPAIGNS):
         parser.error("--require-service-boot-sets applies to service interruption and campaign modes")
     if args.require_seed_rollback and args.mode not in ("management-rollback", "native-xz-rollback", *CAMPAIGNS):
@@ -561,7 +574,7 @@ def main():
     elif args.approved_xz_sha256 is not None:
         parser.error("--approved-xz-sha256 applies only to native XZ recovery")
     if args.mode in (*SIGNED_NATIVE_MODES, NATIVE_CAMPAIGN) and args.approved_manifests is None:
-        parser.error("--approved-manifests is required for the native XZ campaign, journal trial, password and service interruptions")
+        parser.error("--approved-manifests is required for the native XZ campaign and signed native interruption modes")
     requirements = {
         "require_preparation_boot": args.require_preparation_boot,
         "require_first_boot_deadline": args.require_first_boot_deadline,
@@ -577,7 +590,9 @@ def main():
         if args.mode in CAMPAIGNS:
             report = verify_campaign(args.mode, args.evidence, args.candidate_receipt, args.fallback_receipt,
                                      args.approved_preview_sha256, args.approved_inventories,
-                                     require_password_interruption=args.require_password_interruption, **requirements)
+                                     require_password_interruption=args.require_password_interruption,
+                                     require_tls_publication_interruptions=args.require_tls_publication_interruptions,
+                                     **requirements)
             print("\n".join(report))
             return
         manifest_digest = verify(args.mode, args.evidence, args.candidate_receipt, args.fallback_receipt,

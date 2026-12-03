@@ -38,7 +38,7 @@ native_trial=0
 native_signed=0
 [ "$mode" != native-xz-trial-interruption ] || native_trial=1
 case "$mode" in
-    native-xz-trial-interruption|native-xz-password-interruption|native-xz-nfs-interruption|native-xz-smb-interruption|native-xz-iscsi-interruption)
+    native-xz-trial-interruption|native-xz-staged-interruption|native-xz-partial-interruption|native-xz-password-interruption|native-xz-nfs-interruption|native-xz-smb-interruption|native-xz-iscsi-interruption)
         native_signed=1 ;;
 esac
 case "$mode" in
@@ -49,7 +49,7 @@ case "$mode" in
         fi ;;
 esac
 case "$mode" in
-    native-xz-rollback|native-xz-interruption|native-xz-trial-interruption|native-xz-password-interruption|native-xz-nfs-interruption|native-xz-iscsi-interruption) ;;
+    native-xz-rollback|native-xz-interruption|native-xz-trial-interruption|native-xz-staged-interruption|native-xz-partial-interruption|native-xz-password-interruption|native-xz-nfs-interruption|native-xz-iscsi-interruption) ;;
     management-rollback|management-interruption|management-staged-interruption|management-partial-interruption|nfs-rollback|nfs-interruption|iscsi-rollback|iscsi-interruption|trial-interruption) ;;
     smb-rollback|smb-interruption|native-xz-smb-interruption) smb_archive=1 ;;
     *) echo 'Choose an RC0 rollback or interruption mode' >&2; exit 2 ;;

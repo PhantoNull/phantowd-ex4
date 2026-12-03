@@ -20,6 +20,8 @@ case "${1:-}" in
     --native-xz-rollback) native_xz=1; shift ;;
     --native-xz-seed-rollback) native_xz=1; seed_rollback=1; shift ;;
     --native-xz-interruption) native_xz=1; interrupted=1; shift ;;
+    --native-xz-staged-interruption) native_xz=1; interrupted=1; pending=1; shift ;;
+    --native-xz-partial-interruption) native_xz=1; interrupted=1; incomplete=1; shift ;;
 esac
 if [ "$#" -ne 3 ]; then
     echo 'Regular seed, verify and rotated guest logs are required' >&2
@@ -62,6 +64,12 @@ awk -v interrupted="$interrupted" -v pending="$pending" -v incomplete="$incomple
             remaining["verify"] = "verify partial_checkpoint interrupted "
             remaining["rotated"] = "journal retention rotated ready unmount reboot "
         }
+        check_state = native_xz && (pending || incomplete)
+        if (check_state) {
+            remaining["seed"] = "state " remaining["seed"]
+            remaining["verify"] = "state " remaining["verify"]
+            sub(/^journal /, "journal state ", remaining["rotated"])
+        }
         if (native_xz) {
             for (phase in remaining) remaining[phase] = "root " remaining[phase]
         }
@@ -74,6 +82,14 @@ awk -v interrupted="$interrupted" -v pending="$pending" -v incomplete="$incomple
         filesystem = phase == "verify" ? "squashfs" : "ext2"
         if ($0 != "VFS: Mounted root (" filesystem " filesystem) readonly on device 8:0.") failed = 1
         observe("root")
+    }
+    check_state && /^EXT4-fs \(sdb\): mounted filesystem / {
+        if (split($5, uuid, "-") != 5 || $5 !~ /^[0-9a-f-]+$/ || $6 != "r/w" ||
+            length(uuid[1]) != 8 || length(uuid[2]) != 4 || length(uuid[3]) != 4 ||
+            length(uuid[4]) != 4 || length(uuid[5]) != 12) failed = 1
+        if (phase == "seed") state_disk = $5
+        else if (state_disk != $5) failed = 1
+        observe("state")
     }
     /^PHANTOWD_RC0_TLS_CERTIFICATE / {
         identity = phase
