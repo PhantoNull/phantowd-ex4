@@ -4,10 +4,10 @@
 set -eu
 
 case "$#:${4:-}" in
-    4:squashfs-persistence|4:native-xz-persistence|4:native-xz-mixed|4:native-xz-rollback|4:native-xz-interruption|4:native-xz-nfs-interruption|4:native-xz-smb-interruption|4:native-xz-iscsi-interruption) ;;
+    4:squashfs-persistence|4:native-xz-persistence|4:native-xz-mixed|4:native-xz-rollback|4:native-xz-interruption|4:native-xz-password-interruption|4:native-xz-nfs-interruption|4:native-xz-smb-interruption|4:native-xz-iscsi-interruption) ;;
     3:|4:cooling-hold|4:initial-recovery|4:restore|4:admin-password-interruption|4:management-rollback|4:management-interruption|4:management-staged-interruption|4:management-partial-interruption|4:nfs|4:nfs-rollback|4:nfs-interruption|4:nfs-storage-loss|4:smb|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:smb-upgrade|4:smb-rollback|4:smb-interruption|4:iscsi|4:iscsi-rollback|4:iscsi-interruption|4:iscsi-loss|4:iscsi-storage-loss|4:mixed) ;;
     *)
-        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [cooling-hold|initial-recovery|restore|admin-password-interruption|squashfs-persistence|native-xz-persistence|native-xz-mixed|native-xz-rollback|native-xz-interruption|native-xz-nfs-interruption|native-xz-smb-interruption|native-xz-iscsi-interruption|management-rollback|management-interruption|management-staged-interruption|management-partial-interruption|nfs|nfs-rollback|nfs-interruption|nfs-storage-loss|smb|smb-legacy|smb-loss|smb-storage-loss|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-rollback|iscsi-interruption|iscsi-loss|iscsi-storage-loss|mixed]' >&2
+        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [cooling-hold|initial-recovery|restore|admin-password-interruption|squashfs-persistence|native-xz-persistence|native-xz-mixed|native-xz-rollback|native-xz-interruption|native-xz-password-interruption|native-xz-nfs-interruption|native-xz-smb-interruption|native-xz-iscsi-interruption|management-rollback|management-interruption|management-staged-interruption|management-partial-interruption|nfs|nfs-rollback|nfs-interruption|nfs-storage-loss|smb|smb-legacy|smb-loss|smb-storage-loss|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-rollback|iscsi-interruption|iscsi-loss|iscsi-storage-loss|mixed]' >&2
         exit 2 ;;
 esac
 images=$1
@@ -41,7 +41,7 @@ case "$mode:$persistence_kernel" in
         exit 2 ;;
 esac
 case "$mode" in
-    admin-password-interruption|squashfs-persistence|native-xz-persistence|native-xz-rollback|native-xz-interruption)
+    admin-password-interruption|squashfs-persistence|native-xz-persistence|native-xz-rollback|native-xz-interruption|native-xz-password-interruption)
         for phase in seed verify rotated; do
             if [ -e "$log_prefix.$phase.log" ] || [ -L "$log_prefix.$phase.log" ]; then
                 echo 'Choose a new log prefix for the SquashFS management fixture' >&2
@@ -70,7 +70,7 @@ case "$archive_rollback:$mode" in
 esac
 initiator=${PHANTOWD_RC0_ISCSI_CLIENT:-}
 case "$mode:$initiator" in
-    native-xz-persistence:?*|native-xz-rollback:?*|native-xz-interruption:?*) exit 2 ;;
+    native-xz-persistence:?*|native-xz-rollback:?*|native-xz-interruption:?*|native-xz-password-interruption:?*) exit 2 ;;
     iscsi:*|iscsi-*:*|native-xz-iscsi-interruption:*|mixed:*|native-xz-mixed:*|*:?*)
         [ -f "$initiator" ] && [ ! -L "$initiator" ] || exit 1 ;;
 esac
@@ -85,7 +85,7 @@ verify_original_images() {
 verify_original_images "$images"
 archive_service=
 case "$mode" in
-    management-rollback|management-interruption|management-staged-interruption|management-partial-interruption|native-xz-rollback|native-xz-interruption)
+    management-rollback|management-interruption|management-staged-interruption|management-partial-interruption|native-xz-rollback|native-xz-interruption|native-xz-password-interruption)
         archive_service=management
         archive_fallback=${PHANTOWD_RC0_MANAGEMENT_ROLLBACK_FROM:?set the directory of the retained management fallback image} ;;
     nfs-rollback|nfs-interruption|native-xz-nfs-interruption)
@@ -208,6 +208,9 @@ case " $(cat /proc/cmdline) " in
     *' phantowd.admin-password-interruption=1 '*)
         case "$phase" in verify|rotated) ;; *) exit 1 ;; esac
         export PHANTOWD_RC0_ADMIN_PASSWORD_INTERRUPTION=1 ;;
+    *' phantowd.admin-password-interruption=rollback '*)
+        [ "$phase" = rotated ]
+        export PHANTOWD_RC0_ADMIN_PASSWORD_INTERRUPTION=rollback ;;
 esac
 case " $(cat /proc/cmdline) " in
     *' phantowd.admin-review=1 '*)
@@ -455,7 +458,7 @@ run_boot() {
         squashfs-persistence:*)
             boot_kernel=$persistence_kernel
             root_arguments=' rootfstype=squashfs' ;;
-        native-xz-persistence:*|native-xz-rollback:verify|native-xz-interruption:verify)
+        native-xz-persistence:*|native-xz-rollback:verify|native-xz-interruption:verify|native-xz-password-interruption:verify)
             native_boot=true
             root_arguments=' rootfstype=squashfs'
             init_arguments='init=/bin/sh' ;;
@@ -478,10 +481,11 @@ run_boot() {
             fixture_arguments=' phantowd.tls-incomplete=1'
             cut_option=--tls-incomplete-replacement ;;
         management-partial-interruption:rotated) fixture_arguments=' phantowd.tls-incomplete=1' ;;
-        admin-password-interruption:verify)
+        admin-password-interruption:verify|native-xz-password-interruption:verify)
             fixture_arguments=' phantowd.admin-password-interruption=1'
             cut_option=--admin-password ;;
         admin-password-interruption:rotated) fixture_arguments=' phantowd.admin-password-interruption=1' ;;
+        native-xz-password-interruption:rotated) fixture_arguments=' phantowd.admin-password-interruption=rollback' ;;
     esac
     case "$seed_fixture:$boot_phase" in
         1:seed|1:verify|1:rotated|rollback:seed|rollback:verify|rollback:rotated)
@@ -564,39 +568,26 @@ run_cooling_hold() {
 }
 
 run_admin_password_interruption() {
-    run_boot seed "$data" "$volume"
-    run_boot verify "$data" "$volume"
-    run_boot rotated "$data" "$volume"
-    ready='PHANTOWD_RC0_ADMIN_PASSWORD_CUT_READY https=verified rotation=committed other_session=revoked supervisor=live'
-    cut='PHANTOWD_RC0_ADMIN_PASSWORD_INTERRUPTED guest=armv5 signal=SIGKILL committed=true'
-    reopen='PHANTOWD_RC0_ADMIN_PASSWORD_REOPEN old=refused new=authenticated revision=2 policy=observed'
+    password_candidate=$image
+    password_fallback_root=${1:-}
+    password_scope=ext2
     for phase in seed verify rotated; do
-        if grep -Eq 'PHANTOWD_RC0_SUPERVISOR_FAILED|Kernel panic' "$log_prefix.$phase.log"; then
-            echo "The $phase password rehearsal boot reported a failure" >&2
-            return 1
+        image=$password_candidate
+        phase_source=$images
+        if [ -n "$password_fallback_root" ]; then
+            password_scope=native-xz
+            if [ "$phase" = verify ]; then
+                record_archive_boot ADMIN_PASSWORD "$phase" candidate "$images" rootfs.squashfs
+            else
+                record_archive_boot ADMIN_PASSWORD "$phase" fallback "$archive_fallback" rootfs.ext2
+                phase_source=$archive_fallback
+                image=$password_fallback_root
+            fi
         fi
+        run_boot "$phase" "$data" "$volume" "$phase_source"
     done
-    tr -d '\r' < "$log_prefix.seed.log" | grep -Fxq 'PHANTOWD_RC0_STATE_UNMOUNTED phase=seed'
-    awk -v ready="$ready" -v cut="$cut" '
-        { sub(/\r$/, "") }
-        $0 == ready { first++; if (last) wrong = 1 }
-        $0 == cut { last++; if (first != 1) wrong = 1 }
-        END { exit !(first == 1 && last == 1 && !wrong) }
-    ' "$log_prefix.verify.log"
-    awk -v reopen="$reopen" '
-        { sub(/\r$/, "") }
-        /EXT4-fs \(sdb\): recovery complete$/ { recovery++; if (first || last) wrong = 1 }
-        $0 == reopen { first++; if (recovery != 1 || last) wrong = 1 }
-        $0 == "PHANTOWD_RC0_STATE_UNMOUNTED phase=rotated" { last++; if (first != 1) wrong = 1 }
-        END { exit !(recovery == 1 && first == 1 && last == 1 && !wrong) }
-    ' "$log_prefix.rotated.log"
-    original=$(tr -d '\r' < "$log_prefix.seed.log" | sed -n 's/^PHANTOWD_RC0_TLS_CERTIFICATE phase=seed sha256=//p')
-    retained=$(tr -d '\r' < "$log_prefix.rotated.log" | sed -n 's/^PHANTOWD_RC0_TLS_CERTIFICATE phase=admin-password-reopen sha256=//p')
-    if [ -z "$original" ] || [ "$original" != "$retained" ]; then
-        echo 'The password recovery boot did not retain the original TLS certificate' >&2
-        return 1
-    fi
-    echo 'PHANTOWD_RC0_ADMIN_PASSWORD_RECOVERY cut=verified revision=2 tls=retained scope=qemu-armv5'
+    python3 -B "$support/verify-rc0-recovery-evidence.py" --admin-password-logs "$password_scope" \
+        "$log_prefix.seed.log" "$log_prefix.verify.log" "$log_prefix.rotated.log"
 }
 
 run_restore() {
@@ -775,7 +766,10 @@ run_management_rollback() {
     image=$fallback_root
     prepare_image "$archive_fallback/rootfs.ext2"
     image=$candidate_root
-    run_tls_boots "$archive_fallback" "$fallback_root"
+    case "$mode" in
+        native-xz-password-interruption) run_admin_password_interruption "$fallback_root" ;;
+        *) run_tls_boots "$archive_fallback" "$fallback_root" ;;
+    esac
 }
 
 run_squashfs_persistence() {
@@ -821,7 +815,7 @@ prepare_native_fixture() {
 }
 
 case "$mode" in
-    native-xz-rollback|native-xz-interruption|native-xz-nfs-interruption|native-xz-smb-interruption|native-xz-iscsi-interruption)
+    native-xz-rollback|native-xz-interruption|native-xz-password-interruption|native-xz-nfs-interruption|native-xz-smb-interruption|native-xz-iscsi-interruption)
         python3 -B "$support/build-rc0-squashfs.py" --check-native "$images/rootfs.ext2" "$images/rootfs.squashfs"
         prepare_native_fixture
         case "$mode" in

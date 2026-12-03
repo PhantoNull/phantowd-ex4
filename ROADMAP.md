@@ -4348,6 +4348,13 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   native replay requires this sequence and binds it to the five retained
   management and service records for the same pair.
   [Native campaign replay](board/wd/ex4/HOST-REHEARSAL.md#review-the-signed-native-xz-campaign)
+  A separate password interruption mode binds the same read-only boot order
+  to the signed archives. It requires a confirmed HTTPS password change and
+  revocation of a separate live session on the XZ candidate. After the
+  interruption, the ext2 fallback must replay the state journal, reject the
+  previous password and authenticate the new one using the original TLS
+  certificate and NAS policy.
+  [Password rollback rehearsal](board/wd/ex4/HOST-REHEARSAL.md#rehearse-administrator-access-after-a-native-xz-rollback)
 - **M10.6 — User instructions.** Exact compatibility, backup, installation,
   verification, upgrade, rollback and unbrick steps; explicit unsupported cases.
   Do not publish plausible-looking flash commands before they are demonstrated.

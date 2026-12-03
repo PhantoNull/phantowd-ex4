@@ -235,8 +235,8 @@ func check() error {
 			err = renewCertificate(ctx, credentials)
 		}
 	case "rotated":
-		if os.Getenv("PHANTOWD_RC0_ADMIN_PASSWORD_INTERRUPTION") == "1" {
-			err = reopenAfterAdministratorPasswordChange(ctx, credentials, strings.TrimSpace(string(secret)))
+		if passwordMode := os.Getenv("PHANTOWD_RC0_ADMIN_PASSWORD_INTERRUPTION"); passwordMode != "" {
+			err = reopenAfterAdministratorPasswordChange(ctx, credentials, strings.TrimSpace(string(secret)), passwordMode == "rollback")
 			break
 		}
 		if os.Getenv("PHANTOWD_RC0_TLS_PENDING") == "1" {

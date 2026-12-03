@@ -192,6 +192,51 @@ class BuildFeedbackTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "ordered authenticated TLS persistence"):
             check(cut, boot, cut_runner, cut_mode)
 
+    def test_password_rollback_requires_signed_boot_order_and_unchanged_tls(self):
+        verifier = runpy.run_path(str(ROOT / "support/verify-rc0-recovery-evidence.py"))
+        pair = runpy.run_path(str(ROOT / "support/qemu-rc0-pair.py"))
+        boot = (b"signed native boot set\n", b"signed fallback boot set\n")
+        seed, candidate, fallback = (f"rc0-management.{phase}.log" for phase in ("seed", "verify", "rotated"))
+        fingerprint = "a" * 64
+        cert = "PHANTOWD_RC0_TLS_CERTIFICATE phase="
+        unmount = "PHANTOWD_RC0_STATE_UNMOUNTED phase="
+        reboot = "reboot: Restarting system"
+        recovery = "EXT4-fs (sdb): recovery complete"
+        disk_uuid = "513d803b-fb6b-4a58-b723-08bc7a510939"
+        state_mount = f"EXT4-fs (sdb): mounted filesystem {disk_uuid} r/w with ordered data mode."
+        outcome = "PHANTOWD_RC0_ADMIN_PASSWORD_FALLBACK old=refused new=authenticated policy=observed"
+        root, native = pair["EXT2_ROOT"], pair["SQUASHFS_ROOT"]
+
+        def lines(*rows):
+            return ("\r\n".join(rows) + "\r\n").encode()
+
+        content = {
+            seed: lines(root, state_mount, cert + f"seed sha256={fingerprint}", unmount + "seed", reboot),
+            candidate: lines(native, state_mount, verifier["PASSWORD_READY"], verifier["PASSWORD_CUT"]),
+            fallback: lines(root, recovery, state_mount, cert + f"admin-password-reopen sha256={fingerprint}",
+                            outcome, unmount + "rotated", reboot),
+        }
+        runner = []
+        for phase, role, index in (("seed", "fallback", 1), ("verify", "candidate", 0), ("rotated", "fallback", 1)):
+            checksum = hashlib.sha256(boot[index]).hexdigest()
+            runner.append(f"PHANTOWD_RC0_ADMIN_PASSWORD_ARCHIVE_BOOT phase={phase} role={role} boot_set_sha256={checksum}")
+            if phase == "verify":
+                runner.append(verifier["PASSWORD_CUT"])
+        runner.append("PHANTOWD_RC0_ADMIN_PASSWORD_RECOVERY cut=verified rollback=verified tls=retained scope=qemu-armv5")
+        content["runner.log"] = lines(*runner)
+        mode = verifier["NATIVE_PASSWORD_MODE"]
+        check = verifier["check_runner"]
+        check(mode, content, boot, pair)
+        with self.assertRaisesRegex(ValueError, "wrong fallback, candidate and fallback boot order"):
+            check(mode, content, boot[::-1], pair)
+        for name, old, new in ((candidate, native, root), (fallback, recovery, ""),
+                               (fallback, disk_uuid, "613d803b-fb6b-4a58-b723-08bc7a510939"),
+                               (fallback, fingerprint, "b" * 64), (fallback, outcome, outcome + "\n" + outcome),
+                               (fallback, "old=refused", "old=authenticated")):
+            broken = {**content, name: content[name].replace(old.encode(), new.encode())}
+            with self.subTest(name=name, old=old), self.assertRaises(ValueError):
+                check(mode, broken, boot, pair)
+
     def test_service_recovery_binds_each_phase_to_the_expected_boot_set(self):
         verifier = runpy.run_path(str(ROOT / "support/verify-rc0-recovery-evidence.py"))
         check = verifier["check_runner"]

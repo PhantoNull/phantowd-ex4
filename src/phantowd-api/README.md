@@ -1594,6 +1594,10 @@ Keep the three guest logs and the runner summary. This exercise covers the
 supervised QEMU path after a committed rotation. Physical power-loss tests
 remain part of dedicated EX4 qualification.
 
+The [signed image rollback rehearsal](../../board/wd/ex4/HOST-REHEARSAL.md#rehearse-administrator-access-after-a-native-xz-rollback)
+also verifies that the preceding image accepts the confirmed replacement
+password after interruption and ext4 journal recovery.
+
 Firmware source and test builds are developed and checked locally/QEMU and by
 GitHub Actions. Intended user-facing distribution is through versioned GitHub
 Releases; users are not expected to compile the source locally. Actions runs

@@ -611,6 +611,31 @@ rehearsal inventories have these SHA-256 digests.
 
 [Candidate build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47037145621)
 
+#### Rehearse administrator access after a native XZ rollback
+
+Use the signed native XZ candidate and signed ext2 fallback above with
+`native-xz-password-interruption` in both archive commands. Supply the two
+independently verified manifests, the native boot-set preview and the approved
+XZ comparison digest. Omit the seed options and use a new evidence directory.
+The ext2 fallback first provisions the state disk. The native candidate
+changes the administrator password over HTTPS and verifies revocation of a
+second live session. The host stops QEMU at the confirmed rotation. The ext2
+fallback replays the journal, rejects the previous password and accepts the
+replacement with the original TLS certificate and confirmed NAS policy.
+
+The offline verifier checks the three boot-set digests against the approved
+preview and receipts, verifies the read-only root and shared state UUID in
+each phase, and requires the recorded interruption before the fallback result.
+Keep the approved `evidence.sha256` digest separately and use it with
+`--expected-evidence-sha256` when reviewing the archive. This is a QEMU
+rehearsal with disposable state.
+
+The `bd793fe` native candidate and `ad8c2db` ext2 fallback passed with
+independently verified research signatures. The retained evidence inventory
+SHA-256 is `f1d645edbe4ea0c1ac4915c61db3791d245a9ecda5df8c9685ccae4d57721634`.
+[Candidate clean build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47037145621) ·
+[Fallback clean build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47014389161)
+
 ### Review the signed native XZ campaign
 
 Retain the six rehearsal directories under `NATIVE_PAIR_EVIDENCE`, with each

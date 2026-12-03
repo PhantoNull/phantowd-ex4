@@ -67,7 +67,7 @@ func interruptAfterAdministratorPasswordChange(ctx context.Context, credentials 
 	})
 }
 
-func reopenAfterAdministratorPasswordChange(ctx context.Context, credentials []byte, original string) error {
+func reopenAfterAdministratorPasswordChange(ctx context.Context, credentials []byte, original string, rollback bool) error {
 	replacement := fmt.Appendf(nil, `{"username":"rc0-admin","password":%q}`, replacementFixturePassword(original))
 	defer clear(replacement)
 	if err := serve(ctx, "admin-password-reopen", replacement, func(string) error {
@@ -79,6 +79,10 @@ func reopenAfterAdministratorPasswordChange(ctx context.Context, credentials []b
 		return err
 	}); err != nil {
 		return err
+	}
+	if rollback {
+		fmt.Println("PHANTOWD_RC0_ADMIN_PASSWORD_FALLBACK old=refused new=authenticated policy=observed")
+		return nil
 	}
 	const expected = "{\"schema_version\":1,\"state\":\"current-record\",\"revision\":2}\n"
 	if raw, err := reviewRC0Administrator(ctx); err != nil || string(raw) != expected {

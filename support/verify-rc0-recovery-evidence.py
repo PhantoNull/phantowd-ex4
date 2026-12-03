@@ -26,8 +26,9 @@ MANAGEMENT_MODES = ("management-rollback", "management-interruption", "managemen
                     "management-partial-interruption")
 NATIVE_MANAGEMENT_MODES = ("native-xz-rollback", "native-xz-interruption")
 NATIVE_TRIAL_MODE = "native-xz-trial-interruption"
+NATIVE_PASSWORD_MODE = "native-xz-password-interruption"
 NATIVE_SERVICE_MODES = tuple(f"native-xz-{mode}" for mode in PHASES)
-SIGNED_NATIVE_MODES = (NATIVE_TRIAL_MODE, *NATIVE_SERVICE_MODES)
+SIGNED_NATIVE_MODES = (NATIVE_TRIAL_MODE, NATIVE_PASSWORD_MODE, *NATIVE_SERVICE_MODES)
 NATIVE_MODES = (*NATIVE_MANAGEMENT_MODES, *SIGNED_NATIVE_MODES)
 TRIAL_MODES = ("trial-interruption", NATIVE_TRIAL_MODE)
 NATIVE_XZ_COMPARISON = "candidate-xz-comparison.txt"
@@ -41,6 +42,11 @@ CAMPAIGNS = {
 CAMPAIGN_PIN = re.compile(rb"([a-z-]+) ([0-9a-f]{64})\r?\n")
 TLS_PERSISTENCE = "PHANTOWD_RC0_TLS_PERSISTENCE initial=verified replacement=verified"
 TLS_INCOMPLETE = "PHANTOWD_RC0_TLS_PERSISTENCE initial=verified replacement=unpublished interruption=verified incomplete=retained"
+PASSWORD_READY = "PHANTOWD_RC0_ADMIN_PASSWORD_CUT_READY https=verified rotation=committed other_session=revoked supervisor=live"
+PASSWORD_CUT = "PHANTOWD_RC0_ADMIN_PASSWORD_INTERRUPTED guest=armv5 signal=SIGKILL committed=true"
+PASSWORD_STATE_MOUNT = re.compile(
+    r"EXT4-fs \(sdb\): mounted filesystem ([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}) r/w .+"
+)
 SHA256 = re.compile(r"[0-9a-f]{64}")
 BOOT_FILES = ("zImage", "versatile-pb.dtb", "rootfs.ext2")
 SERVICE_BOOT = "PHANTOWD_RC0_SERVICE_ARCHIVE_BOOT"
@@ -76,7 +82,7 @@ def expected_files(mode):
     names.update(("release-preview.json", "runner.log"))
     if mode in TRIAL_MODES:
         names.add("fallback-review-api.sha256")
-    elif mode in (*MANAGEMENT_MODES, *NATIVE_MANAGEMENT_MODES):
+    elif mode in (*MANAGEMENT_MODES, *NATIVE_MANAGEMENT_MODES, NATIVE_PASSWORD_MODE):
         names.update(f"rc0-management.{phase}.log" for phase, _ in MANAGEMENT_BOOTS)
     else:
         names.update(guest_log_name(phase, role) for phase in PHASES[service_mode] for role in ("server", "client"))
@@ -227,9 +233,57 @@ def check_management_rollback(content, boot, lines, mode="management-rollback", 
         raise ValueError("the management log differs from the verified fallback, candidate and fallback boot order")
 
 
+def check_password_logs(logs, pair, native):
+    seed, candidate, fallback = (data.decode("utf-8", errors="replace").splitlines() for data in logs)
+    roots = (pair["EXT2_ROOT"], pair["SQUASHFS_ROOT"] if native else pair["EXT2_ROOT"], pair["EXT2_ROOT"])
+    certificate = "PHANTOWD_RC0_TLS_CERTIFICATE phase="
+    seed_certificates = [line for line in seed if line.startswith(certificate)]
+    original = re.fullmatch(certificate + r"seed sha256=([0-9a-f]{64})", seed_certificates[0]) if len(seed_certificates) == 1 else None
+    if original is None:
+        raise ValueError("the password rehearsal lacks a unique seed certificate")
+    retained = certificate + "admin-password-reopen sha256=" + original[1]
+    outcome = ("PHANTOWD_RC0_ADMIN_PASSWORD_FALLBACK old=refused new=authenticated policy=observed" if native else
+               "PHANTOWD_RC0_ADMIN_PASSWORD_REOPEN old=refused new=authenticated revision=2 policy=observed")
+    unmount = "PHANTOWD_RC0_STATE_UNMOUNTED phase="
+    reboot = "reboot: Restarting system"
+    recovery = "EXT4-fs (sdb): recovery complete"
+    terminal_events = ("PHANTOWD_RC0_ADMIN_PASSWORD_", certificate, unmount, reboot)
+    state_disks = []
+    for log, root in zip((seed, candidate, fallback), roots, strict=True):
+        mounts = [line for line in log if line.startswith("VFS: Mounted root ")]
+        if mounts != [root] or any("Kernel panic" in line or "PHANTOWD_RC0_SUPERVISOR_FAILED" in line for line in log):
+            raise ValueError("the password rehearsal lacks the recorded read-only root or contains a guest failure")
+        state_mounts = [(index, match[1]) for index, line in enumerate(log)
+                        if (match := PASSWORD_STATE_MOUNT.fullmatch(line))]
+        first_event = next((index for index, line in enumerate(log) if line.startswith(terminal_events)), -1)
+        if len(state_mounts) != 1 or not log.index(root) < state_mounts[0][0] < first_event:
+            raise ValueError("the password rehearsal lacks an ordered writable ext4 state mount")
+        state_disks.append(state_mounts[0][1])
+    if len(set(state_disks)) != 1:
+        raise ValueError("the password rehearsal did not reopen the original ext4 state disk")
+    if ([line for line in seed if line.startswith(terminal_events)] != [original[0], unmount + "seed", reboot]
+            or [line for line in candidate if line.startswith(terminal_events)] != [PASSWORD_READY, PASSWORD_CUT]
+            or [line for line in fallback if line.startswith(terminal_events) or line.endswith(recovery)]
+            != [recovery, retained, outcome, unmount + "rotated", reboot]):
+        raise ValueError("the password rehearsal lacks ordered rotation, interruption, recovery or unchanged TLS evidence")
+    result = "rollback=verified" if native else "revision=2"
+    return f"PHANTOWD_RC0_ADMIN_PASSWORD_RECOVERY cut=verified {result} tls=retained scope=qemu-armv5"
+
+
 def check_runner(mode, content, boot, pair, require_preparation_boot=False, require_service_boot_sets=False,
                  require_seed_rollback=False, *, require_first_boot_deadline=False):
     lines = content["runner.log"].decode("utf-8", errors="replace").splitlines()
+    if mode == NATIVE_PASSWORD_MODE:
+        summary = check_password_logs((content[f"rc0-management.{phase}.log"] for phase, _ in MANAGEMENT_BOOTS), pair, True)
+        expected = []
+        for phase, role in MANAGEMENT_BOOTS:
+            boot_set = digest(boot[ROLES.index(role)])
+            expected.append(f"PHANTOWD_RC0_ADMIN_PASSWORD_ARCHIVE_BOOT phase={phase} role={role} boot_set_sha256={boot_set}")
+            if phase == "verify":
+                expected.append(PASSWORD_CUT)
+        if [line for line in lines if line.startswith("PHANTOWD_RC0_")] != [*expected, summary]:
+            raise ValueError("the password rehearsal runner has the wrong fallback, candidate and fallback boot order")
+        return
     if mode in (*MANAGEMENT_MODES, *NATIVE_MANAGEMENT_MODES):
         return check_management_rollback(content, boot, lines, mode,
                                          require_seed_rollback and mode in ("management-rollback", "native-xz-rollback"))
@@ -421,6 +475,16 @@ def verify_campaign(campaign, directory, candidate, fallback, preview_digest, ap
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    if sys.argv[1:2] == ["--admin-password-logs"]:
+        parser.add_argument("scope", choices=("ext2", "native-xz"))
+        parser.add_argument("logs", nargs=3, type=Path)
+        args = parser.parse_args(sys.argv[2:])
+        try:
+            pair = runpy.run_path(str(SUPPORT / "qemu-rc0-pair.py"))
+            print(check_password_logs((read(path, 2 * 1024 * 1024) for path in args.logs), pair, args.scope == "native-xz"))
+        except (OSError, ValueError) as error:
+            parser.exit(1, f"RC0 administrator password check failed: {error}\n")
+        return
     if sys.argv[1:2] == ["--native-xz-input"]:
         for name in ("comparison", "approved_sha256", "source", "boot"):
             parser.add_argument(name, type=str if name == "approved_sha256" else Path)
@@ -471,7 +535,7 @@ def main():
     elif args.approved_xz_sha256 is not None:
         parser.error("--approved-xz-sha256 applies only to native XZ recovery")
     if args.mode in (*SIGNED_NATIVE_MODES, NATIVE_CAMPAIGN) and args.approved_manifests is None:
-        parser.error("--approved-manifests is required for the native XZ campaign, journal trial and service interruptions")
+        parser.error("--approved-manifests is required for the native XZ campaign, journal trial, password and service interruptions")
     requirements = {
         "require_preparation_boot": args.require_preparation_boot,
         "require_first_boot_deadline": args.require_first_boot_deadline,
