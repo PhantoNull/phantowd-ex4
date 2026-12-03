@@ -79,7 +79,7 @@ func persistUnobservedTrial(t *testing.T, binding Binding, boot BootObservation)
 	defer directory.Close()
 	defer journal.Close()
 	binding = unobservedTrialBinding(binding)
-	pending, err := journal.BeginFromRunningBoot(binding, boot.At+30*time.Second)
+	pending, err := journal.BeginFromRunningBoot(binding, time.Nanosecond)
 	if err != nil || pending.data.InitialBootID != boot.BootID || pending.data.BootID != "" || pending.Phase() != BootPending {
 		t.Fatalf("could not persist the preparation boot: %+v, %v", pending, err)
 	}
@@ -113,10 +113,31 @@ func confirmUnobservedFallback(t *testing.T, binding Binding) {
 		pending.data.InitialBootID == running.BootID || pending.data.BootID != "" {
 		t.Fatalf("reset lost the pending trial or the preparation boot: %+v, %v", pending, err)
 	}
-	review, err := journal.MarkInterrupted(pending.Revision())
+	if err := journal.Close(); err != nil {
+		t.Fatal(err)
+	}
+	report, err := InspectReviewWithOptions(t.Context(), directory, ReviewOptions{
+		CompareCurrentBoot: true, ExpectedCandidateSHA256: binding.CandidateSHA256,
+		ExpectedFallbackSHA256: binding.FallbackSHA256,
+	})
+	if err != nil || report.Phase != BootPending || report.Reason != "" || report.HealthDeadlineStatus != "expired" ||
+		report.PreparationBoot != "different-boot" || report.RunningBoot != "not-recorded" ||
+		report.ExpectedImageBinding != "matched" || report.RuntimeStatus() != StatusCandidateBootUnrecorded {
+		t.Fatalf("second kernel did not show the overdue unobserved trial: %+v, %v", report, err)
+	}
+	journal, err = OpenJournal(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	if retained, err := journal.Load(); err != nil || retained != pending {
+		t.Fatalf("deadline inspection changed the pending trial: %+v, %v", retained, err)
+	}
+	review, err := journal.MarkUnobservedAfterDeadline(pending.Revision())
 	if err != nil || review.Reason() != Interrupted || review.data.BootID != "" {
 		t.Fatalf("interruption did not retain the unobserved candidate: %+v, %v", review, err)
 	}
+	t.Log("Unobserved candidate: the later kernel recorded deadline review without a candidate boot.")
 	stale := readyHealth(pending.data.InitialBootID, running.At)
 	if _, err := journal.ConfirmFallback(review.Revision(), binding.TrialID, running.ImageSHA256, stale, time.Second); !errors.Is(err, ErrHealthPending) {
 		t.Fatalf("fallback accepted health from the preparation boot: %v", err)

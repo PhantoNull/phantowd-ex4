@@ -44,8 +44,10 @@ func (r ReviewReport) RuntimeStatus() RuntimeStatus {
 		return StatusPublicationInterrupted
 	}
 	if r.ReviewRequired {
-		if r.State == "current-record" && r.Phase == ReviewRequired && r.Reason == Interrupted &&
-			r.CandidateBootObservation == "not-recorded" && r.ExpectedImageBinding != "mismatched" {
+		unobserved := r.Phase == ReviewRequired && r.Reason == Interrupted ||
+			r.Phase == BootPending && r.HealthDeadlineStatus == "expired"
+		if r.State == "current-record" && unobserved && r.CandidateBootObservation == "not-recorded" &&
+			r.ExpectedImageBinding != "mismatched" {
 			return StatusCandidateBootUnrecorded
 		}
 		return StatusReviewRequired
@@ -170,6 +172,10 @@ func inspectReview(ctx context.Context, directory *os.File, readBoot func() (str
 					report.HealthDeadlineStatus = "open"
 				}
 				report.ReviewRequired = report.HealthDeadlineStatus != "open"
+			}
+			if deadline := decoded.unobservedDeadline(runningBoot, elapsed); deadline != "" {
+				report.HealthDeadlineStatus = deadline
+				report.ReviewRequired = deadline != "open"
 			}
 		}
 		if compareImages {

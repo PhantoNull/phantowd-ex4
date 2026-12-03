@@ -167,3 +167,54 @@ func TestJournalRecoversWhenCandidateWasNeverObserved(t *testing.T) {
 		t.Fatalf("fallback was not persisted: %+v, %v", retained, err)
 	}
 }
+
+func TestJournalRecordsMissedFirstObservationAfterDeadline(t *testing.T) {
+	_, directory := testDirectory(t)
+	journal, err := OpenJournal(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	legacy, _, _ := newFixture(t)
+	initialID := strings.Repeat("a", 32)
+	laterID := strings.Repeat("b", 32)
+	deadline := 10 * time.Second
+	readID, elapsed := initialID, deadline+time.Second
+	journal.readBoot = func() (string, time.Duration, error) { return readID, elapsed, nil }
+	pending, err := journal.BeginFromRunningBoot(legacy.data.Binding, deadline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, check := range []struct {
+		name string
+		id   string
+		at   time.Duration
+		want error
+	}{
+		{"preparation still running", initialID, deadline + time.Second, ErrTransition},
+		{"later boot before deadline", laterID, deadline - time.Nanosecond, ErrHealthPending},
+		{"running boot missing", "", deadline, ErrBootEvidenceUnavailable},
+		{"elapsed clock missing", laterID, -1, ErrBootEvidenceUnavailable},
+	} {
+		t.Run(check.name, func(t *testing.T) {
+			readID, elapsed = check.id, check.at
+			if got, err := journal.MarkUnobservedAfterDeadline(pending.Revision()); !errors.Is(err, check.want) || got != (Record{}) {
+				t.Fatalf("missed-observation review got %+v, %v, want %v", got, err, check.want)
+			}
+			if got, err := journal.Load(); err != nil || got != pending {
+				t.Fatalf("deadline refusal changed the pending record: %+v, %v", got, err)
+			}
+		})
+	}
+	readID, elapsed = laterID, deadline
+	want := pending.review(Interrupted)
+	if got, err := journal.MarkUnobservedAfterDeadline(pending.Revision()); err != nil || got != want {
+		t.Fatalf("deadline did not retain the unobserved interruption: %+v, %v", got, err)
+	}
+	if got, err := journal.Load(); err != nil || got != want || got.data.BootID != "" {
+		t.Fatalf("deadline fabricated a boot observation: %+v, %v", got, err)
+	}
+	if _, err := journal.MarkUnobservedAfterDeadline(want.Revision()); !errors.Is(err, ErrTransition) {
+		t.Fatalf("terminal review advanced again: %v", err)
+	}
+}

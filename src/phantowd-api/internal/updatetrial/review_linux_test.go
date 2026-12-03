@@ -396,3 +396,54 @@ func TestInspectReviewReportsUnrecordedCandidateWithoutChangingState(t *testing.
 		t.Fatal("trial review changed mismatch metadata")
 	}
 }
+
+func TestInspectReviewOfAnOverdueFirstBootObservation(t *testing.T) {
+	legacy, boot, _ := newFixture(t)
+	initialID := strings.Repeat("a", 32)
+	deadline := 10 * time.Second
+	pending, err := newPending(legacy.data.Binding, initialBootSchema, deadline, initialID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(pending)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, directory := testDirectory(t)
+	recordPath := filepath.Join(path, currentName)
+	if err := os.WriteFile(recordPath, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	before := reviewStat(t, recordPath)
+	for _, check := range []struct {
+		name, boot, deadlineStatus string
+		elapsed                    time.Duration
+		status                     RuntimeStatus
+	}{
+		{"original boot", initialID, "", deadline + time.Second, StatusAwaitingConfirmation},
+		{"new boot", boot.BootID, "open", deadline - time.Nanosecond, StatusAwaitingConfirmation},
+		{"new boot at deadline", boot.BootID, "expired", deadline, StatusCandidateBootUnrecorded},
+		{"missing clock", boot.BootID, "unavailable", -1, StatusReviewRequired},
+		{"missing running boot", "", "unavailable", -1, StatusReviewRequired},
+	} {
+		t.Run(check.name, func(t *testing.T) {
+			report, err := inspectReview(t.Context(), directory,
+				func() (string, time.Duration) { return check.boot, check.elapsed }, ReviewOptions{})
+			if err != nil || report.Phase != BootPending || report.Reason != "" || report.RunningBoot != "not-recorded" ||
+				report.Revision != pending.Revision() || report.HealthDeadlineStatus != check.deadlineStatus ||
+				report.RuntimeStatus() != check.status {
+				t.Fatalf("unexpected unobserved deadline review: %+v, %v", report, err)
+			}
+		})
+	}
+	mismatched, err := inspectReview(t.Context(), directory,
+		func() (string, time.Duration) { return boot.BootID, deadline },
+		ReviewOptions{ExpectedCandidateSHA256: legacy.data.FallbackSHA256, ExpectedFallbackSHA256: legacy.data.CandidateSHA256})
+	if err != nil || mismatched.ExpectedImageBinding != "mismatched" || mismatched.RuntimeStatus() != StatusReviewRequired {
+		t.Fatalf("deadline hid the independent image mismatch: %+v, %v", mismatched, err)
+	}
+	offline, err := InspectReview(t.Context(), directory)
+	if err != nil || offline.HealthDeadlineStatus != "" || offline.ReviewRequired || reviewStat(t, recordPath) != before {
+		t.Fatalf("inspection changed the pending record: %+v, %v", offline, err)
+	}
+}

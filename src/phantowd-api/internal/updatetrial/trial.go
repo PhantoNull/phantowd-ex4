@@ -247,6 +247,21 @@ func (r Record) deadlineReached(at time.Duration) bool {
 	return r.data.HealthDeadline > 0 && at >= r.data.HealthDeadline
 }
 
+// A preparation boot can stay up while awaiting a reboot. Only the clock
+// of a subsequent boot is relevant before the first candidate observation.
+func (r Record) unobservedDeadline(runningBoot string, elapsed time.Duration) string {
+	if r.Phase() != BootPending || r.data.InitialBootID == "" || r.data.InitialBootID == runningBoot {
+		return ""
+	}
+	if !nonzeroHex(runningBoot, 32) || elapsed < 0 {
+		return "unavailable"
+	}
+	if r.deadlineReached(elapsed) {
+		return "expired"
+	}
+	return "open"
+}
+
 func (b BootObservation) valid() bool {
 	return nonzeroHex(b.TrialID, 32) && nonzeroHex(b.ImageSHA256, 64) && nonzeroHex(b.BootID, 32) && b.At >= 0
 }

@@ -4214,7 +4214,11 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   candidate stops before recording its boot, the recovery owner can retain
   interruption review and confirm the exact fallback from a distinct boot
   with fresh readiness checks. The record preserves the absence of a candidate
-  observation. The boot path still needs its own fallback selection and
+  observation. On a later kernel boot, the diagnostic reports the missed
+  first-observation deadline while preserving the pending journal. The
+  recovery owner can then record an interruption using the running clock
+  and confirm the independently verified fallback.
+  The boot path still needs its own fallback selection and
   dedicated-unit qualification.
   The authenticated dashboard and sanitized support report distinguish that
   review from interrupted journal publication. The root console exposes the

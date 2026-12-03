@@ -84,9 +84,14 @@ the durable pending record. The preparation boot cannot be recorded as the
 candidate. The original boot identity, image digests and deadline persist
 through review and confirmation.
 
-If the candidate never reports its boot, the recovery owner records the
-interruption and supplies the same independently verified fallback digest and
-fresh readiness checks. Confirmation requires a new live boot distinct from
+If the candidate never reports its boot, the recovery owner can call
+`MarkUnobservedAfterDeadline`. It checks that a kernel boot distinct from
+the preparation boot has reached the deadline, then records an interruption
+without recording a candidate boot. The preparation boot's uptime never
+expires this trial. The owner can still record a separately observed
+interruption with `MarkInterrupted`. For fallback confirmation, supply the
+same independently verified fallback digest and fresh readiness checks.
+Confirmation requires a new live boot distinct from
 the preparation boot and any recorded candidate boot. The record retains the
 original interruption reason and the absence of a candidate observation.
 The same schema supports normal candidate observation and health confirmation.
@@ -140,9 +145,12 @@ confirmation or fallback confirmation needs review when this check finds a
 different kernel boot or cannot read a usable boot identifier. The report
 preserves the stored phase and reason as historical evidence. A matching ID
 establishes the boot relation. An observed trial with a deadline also reports
-`health_deadline_status` as `open`, `expired` or `unavailable`. Expired or
-unavailable deadline evidence requests review while preserving the recorded
-phase. A `fallback-confirmed` result compares the running boot with the
+`health_deadline_status` as `open`, `expired` or `unavailable`. This also
+applies to a pending schema 4 trial on a later boot with no candidate
+observation. Expired or unavailable deadline evidence requests review
+while preserving the recorded phase. An expired first observation projects
+as `candidate_boot_unrecorded` in the supervisor status.
+A `fallback-confirmed` result compares the running boot with the
 recorded fallback and retains the candidate's review reason. The command
 cannot confirm a trial or change its journal. For an offline copy on another
 machine, use the default review without the comparison.

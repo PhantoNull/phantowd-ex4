@@ -82,7 +82,8 @@ under its trusted state root, using the read-only journal observer. A confirmed
 candidate or fallback requires the same running kernel boot. A retained
 publication intent reports `publication_interrupted`. A retained interruption
 with a recorded preparation boot and no candidate observation reports
-`candidate_boot_unrecorded`. The dashboard and sanitized support report show
+`candidate_boot_unrecorded`. The overdue first observation on a later boot
+uses the same label. The dashboard and sanitized support report show
 this as a review condition. A missing journal or an unavailable observation
 reports `unavailable`. The dashboard displays these labels without paths,
 image or boot identifiers, or a recovery action.

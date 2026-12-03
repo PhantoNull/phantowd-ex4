@@ -133,6 +133,31 @@ func (j *Journal) MarkInterrupted(expected uint64) (Record, error) {
 	return j.advance(expected, Record.MarkInterrupted)
 }
 
+// MarkUnobservedAfterDeadline records an interruption after a distinct
+// running boot has reached the deadline without recording the candidate.
+// The running boot identity alone establishes neither image identity.
+func (j *Journal) MarkUnobservedAfterDeadline(expected uint64) (Record, error) {
+	return j.advance(expected, func(current Record) (Record, error) {
+		if current.Phase() != BootPending || current.data.InitialBootID == "" {
+			return Record{}, ErrTransition
+		}
+		id, elapsed, err := j.readBoot()
+		if err != nil {
+			return Record{}, ErrBootEvidenceUnavailable
+		}
+		switch current.unobservedDeadline(strings.ReplaceAll(id, "-", ""), elapsed) {
+		case "expired":
+			return current.MarkInterrupted()
+		case "open":
+			return Record{}, ErrHealthPending
+		case "unavailable":
+			return Record{}, ErrBootEvidenceUnavailable
+		default:
+			return Record{}, ErrTransition
+		}
+	})
+}
+
 func (j *Journal) observeRunningBoot(trialID, imageSHA256 string) (BootObservation, error) {
 	id, elapsed, err := j.readBoot()
 	if err != nil {
