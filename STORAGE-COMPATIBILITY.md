@@ -318,9 +318,12 @@ means the roster covers those identities and the check found no additional
 system, security, trusted or Samba ACL attributes requiring review. The
 report counts these attributes by manifest entry. Exit 2
 means that an ID or one of those attributes needs review. Invalid or
-changed inputs, including malformed POSIX ACLs, return exit 1 without a
-report. Keep the roster and report private. Effective SMB and NFS access
-and storage admission require their own checks.
+changed inputs return exit 1 without a report. An access ACL must agree with
+the recorded owner, group and other permission bits. For the group bits,
+use the ACL mask when present and the owning-group entry otherwise.
+A directory's default ACL governs inheritance. Keep the roster and report
+private. Effective SMB and NFS access and storage admission require their
+own checks.
 [Linux POSIX ACL format](https://github.com/torvalds/linux/blob/v6.18/include/uapi/linux/posix_acl_xattr.h)
 and [Linux ACL validation](https://raw.githubusercontent.com/torvalds/linux/v6.18/fs/posix_acl.c)
 

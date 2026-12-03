@@ -414,6 +414,18 @@ def check_share_identity_review(root, source, expected):
     check({**approved, "uids": [*approved["uids"], NAMED_UID]}, 1)
     check(approved, 1, manifest_pin="0" * 64)
     check(approved, 1, roster_pin="0" * 64)
+    for mismatched_permission in (stat.S_IWUSR, stat.S_IWGRP, stat.S_IROTH):
+        manifest_data = json.loads(source.read_text(encoding="utf-8"))
+        for path in ("data/document", "data/alias"):
+            manifest_data["entries"][path]["mode"] ^= mismatched_permission
+        changed.write_text(json.dumps(manifest_data), encoding="utf-8")
+        check(approved, 1, manifest_path=changed, manifest_pin=digest(changed))
+
+    manifest_data = json.loads(source.read_text(encoding="utf-8"))
+    manifest_data["entries"]["data"]["mode"] ^= stat.S_IWGRP
+    changed.write_text(json.dumps(manifest_data), encoding="utf-8")
+    check(approved, 0, manifest_path=changed, manifest_pin=digest(changed))
+
     manifest_data = json.loads(source.read_text(encoding="utf-8"))
     manifest_data["entries"]["."]["attributes"]["security.NTACL"] = "00"
     changed.write_text(json.dumps(manifest_data), encoding="utf-8")
@@ -425,7 +437,7 @@ def check_share_identity_review(root, source, expected):
     check(approved, 1, manifest_path=changed, manifest_pin=digest(changed))
     require(digest(source) == source_pin, "identity review changed the source evidence")
     print("PHANTOWD_SHARE_IDENTITY_REVIEW ownership=verified named_acl_uids=verified named_acl_gids=verified "
-          "unmapped=reported non_posix=review malformed=refused pins=verified")
+          "unmapped=reported non_posix=review malformed=refused mode_conflict=refused pins=verified")
 
 
 def check_remapped_share_restore(root, archive, source):
@@ -507,6 +519,14 @@ def check_remapped_share_restore(root, archive, source):
     check({**approved_map, "gids": [*approved_map["gids"], approved_map["gids"][0]]}, 1)
     check({**approved_map, "uids": [[users[extra_uid], extra_uid + 100000], *approved_map["uids"][1:]]}, 1)
     check(approved_map, 1, map_pin="0" * 64)
+    inconsistent = root / "mapped-inconsistent-acl.json"
+    for path in ("data/document", "data/alias"):
+        target_rows["entries"][path]["mode"] ^= stat.S_IWGRP
+    inconsistent.write_text(json.dumps(target_rows), encoding="utf-8")
+    check(approved_map, 1, manifest_path=inconsistent)
+    for path in ("data/document", "data/alias"):
+        target_rows["entries"][path]["mode"] ^= stat.S_IWGRP
+
     target_rows["entries"]["."]["attributes"]["security.NTACL"] = "00"
     opaque = root / "mapped-opaque-source.json"
     opaque.write_text(json.dumps(target_rows), encoding="utf-8")

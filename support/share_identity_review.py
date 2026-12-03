@@ -109,6 +109,14 @@ def acl_entries(encoded):
     return entries
 
 
+def access_acl_mode(entries):
+    """Project the ACL's owner, group class and other permission bits."""
+    permissions = {tag: value for tag, value, _ in entries
+                   if tag in (ACL_USER_OBJ, ACL_GROUP_OBJ, ACL_MASK, ACL_OTHER)}
+    group = permissions.get(ACL_MASK, permissions[ACL_GROUP_OBJ])
+    return (permissions[ACL_USER_OBJ] << 6) | (group << 3) | permissions[ACL_OTHER]
+
+
 def review_entries(entries, approved):
     owners, owning_groups, named_users, named_groups = set(), set(), set(), set()
     other_attributes = 0
@@ -124,6 +132,8 @@ def review_entries(entries, approved):
                 ):
                     raise ValueError("POSIX ACL is incompatible with the captured entry type")
                 acl = acl_entries(value)
+                if name == "system.posix_acl_access" and access_acl_mode(acl) != (row["mode"] & 0o777):
+                    raise ValueError("POSIX access ACL disagrees with the captured permission bits")
                 named_users.update(principal for tag, _, principal in acl if tag == ACL_USER)
                 named_groups.update(principal for tag, _, principal in acl if tag == ACL_GROUP)
             elif name.startswith(("security.", "system.", "trusted.")) or name.casefold() in (
