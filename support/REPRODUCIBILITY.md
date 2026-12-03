@@ -56,8 +56,9 @@ still reached the same unset `rpcbind_source` failure just after creating the
 root filesystem. Both clean builds and the independent comparison passed on the
 original PR #345 head `212bc2f`. The local replay verified both downloaded
 archive digests and matched all 11 allowlisted paths, including the generic
-ARMv5 filesystem and the EX4 research device tree. The later PR head
-`229432a` has its own independent build run.
+ARMv5 filesystem and the EX4 research device tree. Both clean builds of
+the later `229432a` head and their comparison also passed. Local replay
+checked both archive digests and matched all 11 paths.
 [Original PR head](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47189893699) ·
 [Updated PR head](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47208876850)
 
@@ -1093,6 +1094,17 @@ both ext2 and native SquashFS/XZ builds, verified 20 ext2 guest reports and
 checked both packaged API SBOMs and license inventories. The reproduced
 image comparison receipt has SHA-256
 `e53459cb6725ce67b83d0a50d04cc7a2ecd6290ad079efd91c8be2ad707113d5`.
+
+The PR checkout `6e89a9e` passed both independent lanes and the comparison.
+The replay checked the 29 archive digests, reproduced the ext2 and native
+XZ receipts and checked 20 ext2 guest reports, the retained native guest
+logs, both packaged SBOMs and both license inventories. Both ordinary Samba
+pairs also passed the independent rotation check. The promoted `bd83f7a`
+commit has the same tree. The verified image comparison receipt for the PR
+checkout has SHA-256
+`2b5b9edc0555f4b58f3a952e41e067ba571079a42ab7ebeb131848f246a06dc5`.
+[PR comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47208774571) ·
+[Promoted commit](https://github.com/PhantoNull/phantowd-ex4/commit/bd83f7a18698f62dc20508e1a411002b179d20ce)
 
 Initial account setup now records a separate interval. The offline console
 checks the stable journal for requests to set an initial password or enable
