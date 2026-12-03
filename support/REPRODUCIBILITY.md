@@ -397,9 +397,11 @@ python3 -B support/container/rc0-license-coverage.py \
 ```
 
 The verifier first rechecks the complete image archive against the retained
-comparison receipt. It then verifies the source archive, Git tree, Buildroot
-and Linux configuration and legal files. It computes the compressed archive's
-SHA-256 while reading the same stream to check its members.
+comparison receipt. It then checks the exact configuration and license
+metadata bytes used for source verification against that same receipt.
+The source check matches the Git tree, Buildroot and Linux configurations
+and legal files. It computes the compressed archive's SHA-256 while reading
+the same stream to check its members.
 `--require-local-sources` also checks
 that the nested local API and code-hash archives carry every tracked source
 file from their exact Git trees. It compares file contents, executable bits
