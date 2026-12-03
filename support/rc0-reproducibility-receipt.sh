@@ -15,7 +15,7 @@ case "${1:-}" in
         run_attempt=$3
         lane=$4
         ;;
-    --verify-candidate|--verify-trial|--verify-trial-post-reboot|--verify-trial-preparation-boot|--verify-trial-first-boot-deadline|--verify-trial-fallback-approval|--verify-mixed|--verify-cooling-hold|--verify-cooling-console|--verify-cooling-trial-history|--verify-cooling-runtime|--verify-network-trial|--verify-initial-recovery|--verify-initial-recovery-console|--verify-tls-persistence|--verify-tls-and-boot-resumption|--verify-nas-restore|--verify-nas-restore-recovery)
+    --verify-candidate|--verify-trial|--verify-trial-post-reboot|--verify-trial-preparation-boot|--verify-trial-first-boot-deadline|--verify-trial-fallback-approval|--verify-mixed|--verify-cooling-hold|--verify-cooling-console|--verify-cooling-trial-history|--verify-cooling-runtime|--verify-network-trial|--verify-initial-recovery|--verify-initial-recovery-console|--verify-tls-persistence|--verify-tls-and-boot-resumption|--verify-nas-restore|--verify-nas-restore-recovery|--verify-volume-registry)
         if [ "$#" -ne 6 ]; then
             echo "usage: $0 $1 EVIDENCE-DIRECTORY RECEIPT RUN-ID RUN-ATTEMPT {one|two}" >&2
             exit 2
@@ -187,7 +187,7 @@ if [ "$mode" = verify-mixed ]; then
 fi
 
 case "$mode" in
-verify-cooling-hold|verify-cooling-console|verify-cooling-trial-history|verify-cooling-runtime|verify-network-trial|verify-initial-recovery|verify-initial-recovery-console|verify-tls-persistence|verify-tls-and-boot-resumption|verify-nas-restore|verify-nas-restore-recovery)
+verify-cooling-hold|verify-cooling-console|verify-cooling-trial-history|verify-cooling-runtime|verify-network-trial|verify-initial-recovery|verify-initial-recovery-console|verify-tls-persistence|verify-tls-and-boot-resumption|verify-nas-restore|verify-nas-restore-recovery|verify-volume-registry)
     evidence_mode=${mode#verify-}
     case "$evidence_mode" in
         cooling-hold|cooling-console|cooling-trial-history) set -- rc0-management.cooling-hold.log ;;
@@ -195,6 +195,7 @@ verify-cooling-hold|verify-cooling-console|verify-cooling-trial-history|verify-c
         network-trial) set -- rc0-network-trial.log ;;
         initial-recovery|initial-recovery-console) set -- rc0-management.initial-recovery-stage.log rc0-management.initial-recovery-resume.log ;;
         tls-persistence|tls-and-boot-resumption) set -- rc0-management.seed.log rc0-management.verify.log rc0-management.rotated.log ;;
+        volume-registry) set -- rc0-management.registry-seed.log rc0-management.registry-reopen.log ;;
         nas-restore|nas-restore-recovery)
             set -- rc0-management.restore-seed.log rc0-management.restore-reopen.log
             if [ "$evidence_mode" = nas-restore-recovery ]; then
@@ -234,6 +235,12 @@ verify-cooling-hold|verify-cooling-console|verify-cooling-trial-history|verify-c
             esac
             if ! sh "$script_dir/qemu-rc0-check-cooling-hold.sh" "$@" >&2; then
                 echo "$evidence_mode evidence lacks ordered trial, cooling, listener, unmount and reboot markers" >&2
+                exit 1
+            fi
+            ;;
+        volume-registry)
+            if ! sh "$script_dir/qemu-rc0-check-volume-registry.sh" "$left/$1" "$left/$2" >&2; then
+                echo 'volume-registry evidence lacks ordered recovery on the same state disk' >&2
                 exit 1
             fi
             ;;

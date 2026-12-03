@@ -729,6 +729,27 @@ Use the artifact `phantowd-rc0-nas-restore-ATTEMPT-LANE` for that run.
 Use `--verify-nas-restore` for older attempts that retained only two boots.
 The result covers the saved configuration on disposable QEMU state media.
 
+## Check volume registry recovery across two boots
+
+Each clean build retains its two registry logs for 30 days under
+`phantowd-rc0-volume-registry-ATTEMPT-LANE`. Keep both archives with the
+same-attempt comparison receipt and use the exact checkout named there.
+Run the check for `one` and `two` with the corresponding archive directory.
+
+```sh
+sh support/rc0-reproducibility-receipt.sh --verify-volume-registry \
+  "$REGISTRY_EVIDENCE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE"
+```
+
+The logs must report the same writable ext4 state disk on both boots, each
+with an ordered read-only ext2 root, registry result, state unmount and
+reboot. The first boot checks the interrupted stage and resumes the original
+volume. The second reviews the remaining publication intent, confirms the
+approved registry and verifies HTTPS and the data on both volumes. The
+comparison binds both logs to the workflow run, attempt, source, image
+checksums and build lane. The complete offline replay requires these
+archives when the recorded workflow checks them.
+
 ## Keep the mixed-load measurements
 
 The RC0 workflow keeps one small `phantowd-rc0-mixed-resources-ATTEMPT-LANE`
@@ -803,16 +824,18 @@ matches the log checksums, source commit, run, attempt, lane and image
 inventory to the workflow evidence. The test exercises the generic ARMv5
 research profile. Physical qualification follows the EX4 cooling procedure above.
 
-Run `47085183429` lane two and run `47087589362` lane one each completed the
-cooling checks but failed during test cleanup. Both serial logs recorded the
+Run `47085183429` lane two, run `47087589362` lane one and both lanes of run
+`47088815441` completed the cooling checks before failing during cleanup.
+Each client log recorded the
 client's quarantine result followed by `owned-session-command`. Closing the
 idle iSCSI helper's input first let it interpret EOF as a missing second
 write command. The fixture now terminates the helper while holding its input
 open and waits for exit before the pipe closes. The log verifier continues
-to reject both original records. The failed runs retain provisional matching
+to reject the original failed records. The runs retain provisional matching
 boot hashes. The independent clean comparison remains required.
 [First run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47085183429) ·
-[Second run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47087589362)
+[Second run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47087589362) ·
+[Third run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47088815441)
 
 ## Match signed metadata to the retained build
 

@@ -466,6 +466,51 @@ cp "$trial/SHA256SUMS" "$runtime/SHA256SUMS"
 run_receipt --lane-source 123456789 2 two > "$runtime/source.txt"
 write_runtime_checksums
 run_receipt --verify-cooling-runtime "$runtime" "$full_receipt" 123456789 2 two >/dev/null
+registry="$temporary/volume-registry"
+mkdir "$registry"
+cp "$trial/source.txt" "$trial/SHA256SUMS" "$registry/"
+registry_seed=rc0-management.registry-seed.log
+registry_reopen=rc0-management.registry-reopen.log
+registry_uuid=11111111-2222-3333-4444-555555555555
+registry_build_log() {
+    printf '%s\r\n' \
+        'VFS: Mounted root (ext2 filesystem) readonly on device 8:0.' \
+        "EXT4-fs (sdb): mounted filesystem $registry_uuid r/w with ordered data mode. Quota mode: disabled." \
+        "$2" "EXT4-fs (sdb): unmounting filesystem $registry_uuid." \
+        "PHANTOWD_RC0_STATE_UNMOUNTED phase=$1" 'reboot: Restarting system'
+}
+registry_build_log registry-seed \
+    'PHANTOWD_RC0_REGISTRY_SEED original=bound second=unclaimed live_commit=refused live_review=refused stage_review=verified pending=retained stage_and_intent=preserved base_boot=verified append=published intent=retained revision=2' \
+    > "$registry/$registry_seed"
+registry_build_log registry-reopen \
+    'PHANTOWD_RC0_REGISTRY_REOPEN retained_evidence=verified intent_review=verified interrupted_boot=refused same_file=refused stale_grant=refused incomplete_grant=refused wrong_uuid=refused publication=confirmed inode=retained original=bound second=bound data=verified https=verified revision=2' \
+    > "$temporary/registry-reopen.log"
+cp "$temporary/registry-reopen.log" "$registry/$registry_reopen"
+seal_registry() (
+    cd "$registry"
+    sha256sum "$registry_seed" "$registry_reopen" source.txt SHA256SUMS > evidence.sha256
+)
+seal_registry
+run_receipt --verify-volume-registry "$registry" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 volume-registry evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+expect_no_receipt --verify-volume-registry "$registry" "$full_receipt" 123456789 2 two
+expect_no_receipt --verify-volume-registry "$registry" "$temporary/other-run" 123456789 2 one
+sed 's/https=verified/https=skipped/' "$temporary/registry-reopen.log" > "$registry/$registry_reopen"
+expect_no_receipt --verify-volume-registry "$registry" "$full_receipt" 123456789 2 one
+grep -F 'volume-registry evidence checksums differ' "$temporary/receipt-error" >/dev/null
+for edit in "s/$registry_uuid/22222222-3333-4444-5555-666666666666/g" 's/r\/w/ro/' \
+    '/^EXT4-fs (sdb): unmounting/d' 's/intent_review=verified/intent_review=unknown/'
+do
+    sed "$edit" "$temporary/registry-reopen.log" > "$registry/$registry_reopen"
+    seal_registry
+    expect_no_receipt --verify-volume-registry "$registry" "$full_receipt" 123456789 2 one
+    grep -F 'volume-registry evidence lacks ordered recovery on the same state disk' "$temporary/receipt-error" >/dev/null
+done
+cp "$temporary/registry-reopen.log" "$registry/$registry_reopen"
+run_receipt --lane-source 123456789 2 two > "$registry/source.txt"
+seal_registry
+run_receipt --verify-volume-registry "$registry" "$full_receipt" 123456789 2 two >/dev/null
+
 initial="$temporary/initial-recovery"
 mkdir "$initial"
 cp "$trial/source.txt" "$trial/SHA256SUMS" "$initial/"

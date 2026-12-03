@@ -639,26 +639,7 @@ run_registry_publication() {
         run_boot "$phase" "$registry_state" "$registry_primary"
     done
     set -- "$log_prefix.registry-seed.log" "$log_prefix.registry-reopen.log"
-    if ! awk '
-        BEGIN {
-            phase[ARGV[1]] = "registry-seed"
-            phase[ARGV[2]] = "registry-reopen"
-            marker[ARGV[1]] = "PHANTOWD_RC0_REGISTRY_SEED original=bound second=unclaimed live_commit=refused live_review=refused stage_review=verified pending=retained stage_and_intent=preserved base_boot=verified append=published intent=retained revision=2"
-            marker[ARGV[2]] = "PHANTOWD_RC0_REGISTRY_REOPEN retained_evidence=verified intent_review=verified interrupted_boot=refused same_file=refused stale_grant=refused incomplete_grant=refused wrong_uuid=refused publication=confirmed inode=retained original=bound second=bound data=verified https=verified revision=2"
-        }
-        { sub(/\r$/, "") }
-        /^PHANTOWD_RC0_REGISTRY_/ { if (++seen[FILENAME] != 1 || $0 != marker[FILENAME]) failed = 1 }
-        /^PHANTOWD_RC0_STATE_UNMOUNTED / {
-            if (++seen[FILENAME] != 2 || $0 != "PHANTOWD_RC0_STATE_UNMOUNTED phase=" phase[FILENAME]) failed = 1
-        }
-        /reboot: Restarting system/ { if (++seen[FILENAME] != 3) failed = 1 }
-        /PHANTOWD_RC0_SUPERVISOR_FAILED|Kernel panic/ { failed = 1 }
-        END {
-            if (failed || seen[ARGV[1]] != 3 || seen[ARGV[2]] != 3) exit 1
-            print marker[ARGV[1]]
-            print marker[ARGV[2]]
-        }
-    ' "$@"; then
+    if ! sh "$support/qemu-rc0-check-volume-registry.sh" "$@"; then
         tail -n 30 "$@" >&2
         exit 1
     fi

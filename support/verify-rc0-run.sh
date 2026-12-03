@@ -106,6 +106,9 @@ set -- mixed:mixed-resources "$trial_check:update-trial" network-trial:network-t
 case "$workflow" in
     *'--verify-cooling-runtime '*) set -- "$@" cooling-runtime:cooling-runtime ;;
 esac
+case "$workflow" in
+    *'--verify-volume-registry '*) set -- "$@" volume-registry:volume-registry ;;
+esac
 for lane in one two; do
     for evidence do
         sh "$checker" "--verify-${evidence%%:*}" \

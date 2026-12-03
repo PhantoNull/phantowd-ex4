@@ -1498,6 +1498,10 @@ are missing. **Depends on:** M1; M7 for hardware.
   from an intent without a pending file. It reports the observed revision
   and leaves every recorded file in place. Recovery still requires
   independent approval of the applicable registry bytes.
+  Each clean build retains both guest logs for the registry rehearsal.
+  The [comparison check](support/REPRODUCIBILITY.md#check-volume-registry-recovery-across-two-boots)
+  requires both lanes to record recovery on the same state disk across
+  their two boots and binds the logs to the corresponding build inputs.
   A separate stopped-state confirmation can retire the intent of an already published
   registry from independently approved bytes while retaining any pending
   evidence for review. If the registry is still at its approved previous
