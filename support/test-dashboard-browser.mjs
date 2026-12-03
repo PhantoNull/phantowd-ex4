@@ -383,7 +383,9 @@ try {
         }
         trace.writes.push({ body: options.body, csrf: Boolean(options.headers["X-PhantoWD-CSRF"]) });
         trace.committed = true;
-        return new Promise((resolve, reject) => { trace.loseReply = () => reject(new TypeError("Response lost")); });
+        trace.saveSignal = options.signal;
+        const reply = Response.json({ ...flags, scope: savedScope, revision: 5, saved: true });
+        return new Promise(resolve => { trace.finishSaveReply = () => resolve(reply); });
       }
       if (input === "/api/v1/nas-services/restore-preview") {
         trace.previews.push({ body: options.body, expected: options.headers["X-PhantoWD-Expected-Revision"] });
@@ -418,13 +420,16 @@ try {
   await pressTab();
   assert.equal(await evaluate("document.activeElement.id"), "nas-restore-save");
   await pressEnter();
-  await until("no explicit reviewed PUT was sent", () => evaluate('typeof fixtureRestore.loseReply === "function"'));
+  await until("no explicit reviewed PUT was sent", () => evaluate('typeof fixtureRestore.finishSaveReply === "function"'));
   assert.equal(await evaluate("document.activeElement.id"), "nas-restore-status", "saving lost its status focus");
   await pressEnter();
   assert.deepEqual(await evaluate("fixtureRestore.writes"), [{ body: restoreWire(5, capacity), csrf: true }]);
-  await evaluate("fixtureRestore.loseReply();");
-  await until("the lost reply did not offer reconciliation", () => evaluate(
+  await until("the stalled reply did not offer reconciliation after the deadline", () => evaluate(
     'document.querySelector("#nas-restore-status").textContent.includes("may have committed") && !document.querySelector("#nas-restore-preview").disabled'));
+  assert.equal(await evaluate("fixtureRestore.saveSignal.aborted"), true);
+  await evaluate("fixtureRestore.finishSaveReply();");
+  assert.match(await evaluate('document.querySelector("#nas-restore-status").textContent'), /may have committed/,
+    "a late reply cannot confirm a timed-out save");
   assert.equal(await evaluate("document.activeElement.id"), "nas-restore-preview", "the next recovery action did not receive focus");
   await evaluate("fixtureRestore.recovery = true;");
   await pressEnter();

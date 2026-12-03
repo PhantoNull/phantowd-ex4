@@ -621,14 +621,19 @@ async function serviceOperation(action, nasRestore = false, errorTarget = "servi
   const timeout = setTimeout(() => controller.abort(), 10000);
   syncServiceControls();
   const current = () => generation === serviceState.generation;
-  const request = async (path, options = {}) => {
+  const live = () => {
+    if (!current()) return false;
+    if (controller.signal.aborted) { const failure = new Error("Request timed out."); failure.name = "AbortError"; throw failure; }
+    return true;
+  };
+  const request = (path, options = {}) => untilRequestCanceled(controller.signal, async () => {
     let response;
     try { response = await fetch(path, { credentials: "same-origin", cache: "no-store", ...options, signal: controller.signal }); }
     catch (failure) {
       if (failure?.name === "AbortError") throw failure;
       throw new Error("Configuration service could not be reached.");
     }
-    if (!current()) throw new Error("superseded");
+    if (!live()) throw new Error("superseded");
     if (!response.ok) {
       const failure = new Error(response.status === 401 ? "Session expired. Sign in again." : response.status === 409 ?
         "The saved revision changed. Reload and review before another save." : response.status === 422 ?
@@ -643,19 +648,17 @@ async function serviceOperation(action, nasRestore = false, errorTarget = "servi
     let body;
     try { body = path.startsWith("/api/v1/nas-services/") ?
       (await readBoundedJSON(response, 2 * 1024 * 1024, controller.signal, 65536)).value : await response.json(); }
-    catch { throw new Error("Configuration service returned an unreadable response."); }
-    if (!current()) throw new Error("superseded");
+    catch (failure) {
+      if (failure?.name === "AbortError") throw failure;
+      throw new Error("Configuration service returned an unreadable response.");
+    }
+    if (!live()) throw new Error("superseded");
     return body;
-  };
+  });
   const session = async () => {
     const s = await request("/api/v1/auth/session", { method: "GET", headers: { Accept: "application/json" } });
     if (typeof s.csrf_token !== "string" || !s.csrf_token) throw new Error("Session token unavailable.");
     return { Accept: "application/json", "Content-Type": "application/json", "X-PhantoWD-CSRF": s.csrf_token };
-  };
-  const live = () => {
-    if (!current()) return false;
-    if (controller.signal.aborted) { const failure = new Error("Request timed out."); failure.name = "AbortError"; throw failure; }
-    return true;
   };
   try { await action(request, session, live, controller.signal); }
   catch (failure) {

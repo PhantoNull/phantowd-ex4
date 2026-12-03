@@ -609,32 +609,13 @@ async function nasPolicyProblemResponse(path, response, signal) {
   }
 }
 
-async function fetchDocument(path, { signal } = {}) {
-  const limit = diagnosticBodyLimits[path];
-  if (!Number.isSafeInteger(limit)) throw new Error("diagnostic path unavailable");
-  if (!signal) {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 10000);
-    try { return await fetchDocument(path, { signal: controller.signal }); }
-    finally { clearTimeout(timeout); }
-  }
-  const read = async () => {
-    const response = await fetch(path, { method: "GET", headers: { Accept: "application/json" }, cache: "no-store", credentials: "same-origin", signal });
-    if (!response.ok) {
-      const failure = new Error("diagnostics unavailable");
-      failure.status = response.status;
-      failure.policyRecovery = await nasPolicyProblemResponse(path, response, signal) === "nas_configuration_reconciliation_required";
-      try { Promise.resolve(response.body?.cancel()).catch(() => {}); } catch { /* keep original HTTP refusal */ }
-      throw failure;
-    }
-    return readBoundedJSON(response, limit, signal, ["/api/v1/nas-services/backup", "/api/v1/nas-services/configuration"].includes(path) ? 65536 : 1024);
-  };
-  // Race the entire read, including body decoding. Late completion stays
-  // handled even if a transport/body promise does not honor cancellation.
+// Settle the dashboard request even if the transport or response body keeps
+// waiting after cancellation. A late result remains handled by the read.
+function untilRequestCanceled(signal, read) {
   return new Promise((resolve, reject) => {
     const canceled = () => {
       signal.removeEventListener("abort", canceled);
-      const failure = new Error("diagnostic read canceled");
+      const failure = new Error("Request canceled.");
       failure.name = "AbortError";
       reject(failure);
     };
@@ -648,6 +629,28 @@ async function fetchDocument(path, { signal } = {}) {
       signal.removeEventListener("abort", canceled);
       reject(failure);
     });
+  });
+}
+
+async function fetchDocument(path, { signal } = {}) {
+  const limit = diagnosticBodyLimits[path];
+  if (!Number.isSafeInteger(limit)) throw new Error("diagnostic path unavailable");
+  if (!signal) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10000);
+    try { return await fetchDocument(path, { signal: controller.signal }); }
+    finally { clearTimeout(timeout); }
+  }
+  return untilRequestCanceled(signal, async () => {
+    const response = await fetch(path, { method: "GET", headers: { Accept: "application/json" }, cache: "no-store", credentials: "same-origin", signal });
+    if (!response.ok) {
+      const failure = new Error("diagnostics unavailable");
+      failure.status = response.status;
+      failure.policyRecovery = await nasPolicyProblemResponse(path, response, signal) === "nas_configuration_reconciliation_required";
+      try { Promise.resolve(response.body?.cancel()).catch(() => {}); } catch { /* keep original HTTP refusal */ }
+      throw failure;
+    }
+    return readBoundedJSON(response, limit, signal, ["/api/v1/nas-services/backup", "/api/v1/nas-services/configuration"].includes(path) ? 65536 : 1024);
   });
 }
 

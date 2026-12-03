@@ -2957,7 +2957,7 @@ async function testNASBackupRejectsInvalidAndSupportsBoundedDensity() {
 }
 await testNASBackupRejectsInvalidAndSupportsBoundedDensity();
 
-async function nasRestoreHarness(oldCapacity = "512", capacity = "9223372036854775296") {
+async function nasRestoreHarness(oldCapacity = "512", capacity = "9223372036854775296", timing) {
   const original = nasBackupFixture().configuration;
   original.iscsi.backings[0].capacity_bytes = Number(oldCapacity);
   const raw = (revision) => {
@@ -2992,11 +2992,12 @@ async function nasRestoreHarness(oldCapacity = "512", capacity = "92233720368547
         return jsonResponse(state.recoveryReply, 503);
       }
       state.committed = true;
+      if (state.holdSaveReply) return state.holdSaveReply();
       return state.saveReply === "lost" ? new Error("lost reply") : state.saveReply === "invalid" ? jsonResponse({}) : jsonResponse({ schema_version: 1,
         scope: "stored-desired-nas-policy-only", revision: 5, saved: true, applied: false, activation_available: false });
     }
     return snapshotResponse(path);
-  });
+  }, timing);
   const upload = '{"format":"phantowd-nas-policy-backup","schema_version":1,"configuration":' + raw(4) + '}';
   h.elements["nas-restore-file"].files = [backupFile(upload)];
   return { ...h, state, raw, upload };
@@ -3033,6 +3034,59 @@ async function testNASRestoreUncertainSaveRequiresExplicitReconciliation() {
   }
 }
 await testNASRestoreUncertainSaveRequiresExplicitReconciliation();
+
+async function testServiceHTTPDeadlineReleasesAStalledRead() {
+  let expire, finish, reads = 0;
+  const h = await createHarness((path) => {
+    if (path === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
+    if (path === "/api/v1/file-services/configuration") {
+      if (++reads === 1) return { ok: true, status: 200, json: () => new Promise((resolve) => { finish = resolve; }) };
+      return jsonResponse(serviceReply(null));
+    }
+    return snapshotResponse(path);
+  }, { setTimeout: (callback) => { expire = callback; return 1; }, clearTimeout() {} });
+  const operation = h.context.loadServicePolicy();
+  await settleUI();
+  assert.equal(typeof finish, "function");
+  expire();
+  assert.equal(await Promise.race([operation.then(() => true), settleUI().then(() => false)]), true,
+    "deadline must release the configuration read even when the response body stalls");
+  assert.equal(h.elements["service-load"].disabled, false);
+  assert.match(h.elements["service-status"].textContent, /timed out.*No save/);
+  await h.context.loadServicePolicy();
+  const status = h.elements["service-status"].textContent;
+  finish(serviceReply(savedFixture().configuration));
+  await settleUI();
+  assert.equal(h.elements["service-status"].textContent, status, "late reads must leave newer saved state alone");
+}
+await testServiceHTTPDeadlineReleasesAStalledRead();
+
+async function testNASRestoreDeadlineKeepsAStalledSaveUnconfirmed() {
+  let expire, finish;
+  const h = await nasRestoreHarness(undefined, undefined,
+    { setTimeout: (callback) => { expire = callback; return 1; }, clearTimeout() {} });
+  h.state.holdSaveReply = () => new Promise((resolve) => { finish = resolve; });
+  await h.context.previewNASRestore();
+  const operation = h.context.saveNASRestore();
+  await settleUI();
+  assert.equal(typeof finish, "function");
+  expire();
+  assert.equal(await Promise.race([operation.then(() => true), settleUI().then(() => false)]), true,
+    "deadline must release the configuration write even when the connection stalls");
+  const status = h.elements["nas-restore-status"];
+  assert.match(status.textContent, /not confirmed.*no automatic retry/i);
+  assert.equal(h.elements["nas-restore-preview"].disabled, false);
+  assert.equal(h.elements["nas-restore-save"].disabled, true);
+  finish(jsonResponse({ schema_version: 1, scope: "stored-desired-nas-policy-only", revision: 5,
+    saved: true, applied: false, activation_available: false }));
+  await settleUI();
+  assert.match(status.textContent, /not confirmed.*no automatic retry/i);
+  await h.context.saveNASRestore();
+  await h.context.previewNASRestore();
+  assert.match(status.textContent, /definitions match.*does not confirm receipt.*Nothing was retried/);
+  assert.equal(h.requests.filter((r) => r.options.method === "PUT").length, 1);
+}
+await testNASRestoreDeadlineKeepsAStalledSaveUnconfirmed();
 
 async function testNASRestoreNamesConsoleRecoveryAndKeepsTheAttempt() {
   const h = await nasRestoreHarness();

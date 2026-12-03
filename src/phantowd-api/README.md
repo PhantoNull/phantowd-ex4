@@ -2400,8 +2400,11 @@ The dashboard reviews complete replacements, including iSCSI access and declarat
 order, then explicitly submits the original candidate string. Saved reads and
 previews include `backing_capacities`: decimal strings keyed by backing ID, only
 for exact presentation/comparison. Canonical policy and backup formats are unchanged.
-Uncertain saves block further UI writes until explicit comparison of the complete
-current definitions; this never retries a PUT or acknowledges its earlier reply.
+The dashboard ends configuration requests at the client deadline even when
+the connection or response body stays pending. A timed-out save stays
+unconfirmed and blocks further writes until an explicit comparison of the
+complete current definitions. A late reply cannot confirm it. The comparison
+sends no replacement PUT.
 When the NAS policy endpoints report that reconciliation is required, the
 dashboard directs the operator to check management status at the root console.
 It keeps an attempted save pending until an explicit comparison succeeds.
@@ -2413,9 +2416,10 @@ still has focus. Completing the comparison returns focus to the backup picker.
 The Chromium test exercises this flow at 390 pixels with real HTTPS sign-in
 and synthetic restore replies. It passed with both the host API and the
 ARMv5 API under QEMU user-mode emulation. The test checks the exact 64-bit
-capacity in the review, unchanged candidate bytes and one explicit PUT. After
-a lost reply, it checks that a blocked comparison shows the console recovery
-message and that a later successful comparison returns focus to the backup picker.
+capacity in the review, unchanged candidate bytes and one explicit PUT. It
+holds the save reply through the deadline and delivers it afterward. The
+blocked comparison shows the console recovery message and a later successful
+comparison returns focus to the backup picker.
 Closing the transport waits for its active RPC, prevents later RPCs and disposes
 the lookup descriptor once; it does not close the root Owner or stop its service.
 Filesystem operations remain cooperatively bounded. This is desired state only:
