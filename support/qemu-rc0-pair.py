@@ -232,6 +232,7 @@ for index, stage in enumerate(("seed", "candidate", "fallback")):
     }
 
 MIXED_OBSERVATION_PREFIX = "PHANTOWD_RC0_MIXED_OBSERVATION "
+MIXED_PRESSURE_PREFIX = "PHANTOWD_RC0_MIXED_MEMORY_PRESSURE "
 MIXED_FULL_VOLUME = {
     "server": "PHANTOWD_RC0_MIXED_FULL_VOLUME ext4=exhausted https=authenticated "
               "retained_backings=verified resumed_writes=verified",
@@ -249,6 +250,11 @@ MIXED_OBSERVATION = re.compile(
     r" memory_round2_bytes=(?P<memory_round2_bytes>[0-9]{1,20})"
     r" cpu_active_ticks=(?P<cpu_active_ticks>[0-9]{1,20})"
     r" cpu_total_ticks=(?P<cpu_total_ticks>[0-9]{1,20})"
+)
+MIXED_PRESSURE = re.compile(
+    MIXED_PRESSURE_PREFIX + r"allocated_bytes=(?P<allocated_bytes>[0-9]{1,20})"
+    r" before_bytes=(?P<before_bytes>[0-9]{1,20})"
+    r" released_bytes=(?P<released_bytes>[0-9]{1,20})"
 )
 RC0_LANE = re.compile(
     rb"format=phantowd-rc0-research-source-v2\ncommit=(?P<commit>[0-9a-f]{40})"
@@ -271,6 +277,18 @@ def mixed_observation(lines):
             or not 0 < request <= transfer or memory == 0
             or max(before, first, second) > memory or ticks == 0 or active > ticks):
         return None
+    pressure = [line for line in lines if line.startswith(MIXED_PRESSURE_PREFIX)]
+    if pressure:
+        match = MIXED_PRESSURE.fullmatch(pressure[0])
+        if len(pressure) != 1 or match is None:
+            return None
+        samples = {name: int(value) for name, value in match.groupdict().items()}
+        allocated, baseline, released = samples.values()
+        if (allocated != 128 << 20 or baseline < allocated + (48 << 20)
+                or min(baseline, released) < second + (96 << 20)
+                or max(baseline, released) > memory):
+            return None
+        fields["memory_pressure"] = samples
     return fields
 
 
@@ -285,7 +303,7 @@ def has_clean_guest_markers(protocol, role, lines, archive_rollback=False):
 
 
 def check_guest(protocol, role, code, log, archive_rollback=False, squashfs=False,
-                *, require_full_volume=False):
+                *, require_full_volume=False, require_memory_pressure=False):
     lines = log.read_text(errors="replace").splitlines()
     if code or not has_clean_guest_markers(protocol, role, lines, archive_rollback):
         print("\n".join(lines[-32:]), file=sys.stderr)
@@ -298,6 +316,8 @@ def check_guest(protocol, role, code, log, archive_rollback=False, squashfs=Fals
         observation = mixed_observation(lines)
         if observation is None:
             raise RuntimeError("RC0 mixed server resource observation is missing or invalid")
+        if require_memory_pressure and "memory_pressure" not in observation:
+            raise RuntimeError("RC0 mixed server lacks the guest memory pressure result")
         return observation
     return None
 
@@ -456,7 +476,7 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
                 code = worker.poll()
                 if code is not None:
                     check_guest(protocol, role, code, log, archive_rollback, squashfs=squashfs,
-                                require_full_volume=protocol == "mixed")
+                                require_full_volume=protocol == "mixed", require_memory_pressure=protocol == "mixed")
                     pending.remove(role)
             if pending:
                 if time.monotonic() >= deadline:

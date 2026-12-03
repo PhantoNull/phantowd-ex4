@@ -697,6 +697,22 @@ class BuildFeedbackTests(unittest.TestCase):
                     self.assertEqual(report["image_checksums_sha256"],
                                      hashlib.sha256(manifest).hexdigest())
                     self.assertFalse(report["installable"])
+                    with self.assertRaisesRegex(RuntimeError, "lacks the guest memory pressure result"):
+                        pair.check_guest("mixed", "server", 0, server, require_memory_pressure=True)
+                    pressure = pair.MIXED_PRESSURE_PREFIX + (
+                        "allocated_bytes=134217728 before_bytes=205000000 released_bytes=204000000"
+                    )
+                    under_pressure = observation.replace("memory_round2_bytes=206258176",
+                                                         "memory_round2_bytes=71000000")
+                    pressure_rows = (*server_markers, under_pressure, pressure, reboot)
+                    server.write_text("\n".join(pressure_rows) + "\n")
+                    measured = pair.check_guest("mixed", "server", 0, server, require_memory_pressure=True)
+                    self.assertEqual(measured["memory_pressure"]["allocated_bytes"], 128 << 20)
+                    for bad in (
+                            (*pressure_rows, pressure),
+                            tuple(row.replace("204000000", "71000000") for row in pressure_rows),
+                            tuple(row.replace("71000000", "171000000") for row in pressure_rows)):
+                        self.assertIsNone(pair.mixed_observation(bad))
                     with self.assertRaisesRegex(RuntimeError, "lacks the full data volume result"):
                         pair.check_guest("mixed", "client", 0, client, require_full_volume=True)
                     full_volume = pair.MIXED_FULL_VOLUME["client"]

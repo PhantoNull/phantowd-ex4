@@ -13,7 +13,33 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"golang.org/x/sys/unix"
 )
+
+const (
+	mixedPressureBytes   = 128 << 20
+	mixedPressureReserve = 48 << 20
+	mixedPressureDelta   = 96 << 20
+)
+
+func allocateMixedMemory(available uint64) ([]byte, error) {
+	if available < mixedPressureBytes+mixedPressureReserve {
+		return nil, errors.New("mixed guest lacks the available memory required for the pressure fixture")
+	}
+	mapping, err := unix.Mmap(-1, 0, mixedPressureBytes, unix.PROT_READ|unix.PROT_WRITE,
+		unix.MAP_PRIVATE|unix.MAP_ANONYMOUS)
+	if err != nil {
+		return nil, err
+	}
+	// Fault in one writable page at a time so the guest really uses the
+	// memory. Reserving address space alone would not exercise the services.
+	pageSize := unix.Getpagesize()
+	for offset := 0; offset < len(mapping); offset += pageSize {
+		mapping[offset] = 1
+	}
+	return mapping, nil
+}
 
 type guestCPUCounters [8]uint64
 

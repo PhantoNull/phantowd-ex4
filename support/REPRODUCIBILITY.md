@@ -715,8 +715,12 @@ require a full-volume marker from each guest. The client observes NFS `ENOSPC`
 on a new write and reads the first-round SMB and NFS files. The server verifies
 authenticated HTTPS and the retained LUN blocks while the disk is full. Both
 guests complete the second round on their original sessions after removing
-the filler. The measured transfer window includes this check. Rechecking the
-actual image bytes requires the separate image archive.
+the filler. During that round the server holds 128 MiB of resident anonymous
+memory. The report's `memory_pressure` samples record the allocation and the
+available bytes before allocation and after release. The second-round sample
+must be at least 96 MiB below both. The measured transfer window includes the
+disk and memory checks. Rechecking the actual image bytes requires the
+separate image archive.
 The physical resource limits require the dedicated EX4 campaign.
 
 ## Check the RC0 cooling startup hold

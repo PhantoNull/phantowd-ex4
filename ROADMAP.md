@@ -4395,7 +4395,11 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   client must receive `ENOSPC` on a new write. The original SMB and NFS files
   stay readable, the original LUN blocks still match, and HTTPS stays
   authenticated. The same three sessions must write again after releasing
-  space. The reported transfer window now includes this pressure check.
+  disk space while the server guest holds 128 MiB of resident anonymous
+  memory. The authenticated system view must show at least 96 MiB less
+  available memory during those writes and at least 96 MiB recovered after
+  releasing the pages. The QEMU runner verifies the recorded samples and the
+  same backing data through both rounds.
   The disposable campaign covers concurrent service behavior with small transfers. Sustained
   workload, resource limits and thermal acceptance remain physical tests.
   The peer guest starts after the normal-init server opens the fixture's
@@ -4418,7 +4422,7 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   incomplete response fails immediately. A mismatch reports the three
   lifecycle labels for diagnosis.
   The mixed server serial log also records the normal init hook duration,
-  the window from the first write signal to verification of the last round,
+  the window from the first write signal to the post-transfer memory sample,
   the slower of the two authenticated system requests, and available guest
   memory before the first signal and for each round. Aggregate guest CPU
   samples from before and after the transfer record active and total ticks.

@@ -114,6 +114,7 @@ func mixedServer(ctx context.Context, credentials, secret []byte) error {
 	}
 	var before fixtureSystemObservation
 	var roundMemory [len(mixedLUNWrites)]uint64
+	var memoryBeforePressure, memoryAfterPressure uint64
 	var cpuActive, cpuTotal uint64
 	var managementElapsed, transferElapsed time.Duration
 	_, err = observeHTTPSWithProbe(ctx, credentials, func(client *http.Client) error {
@@ -126,8 +127,25 @@ func mixedServer(ctx context.Context, credentials, secret []byte) error {
 		if err != nil {
 			return fmt.Errorf("initial CPU sample: %w", err)
 		}
+		var pressure []byte
+		defer func() {
+			if pressure != nil {
+				_ = unix.Munmap(pressure)
+			}
+		}()
 		transferStart := time.Now()
 		for round, blocks := range mixedLUNWrites {
+			if round == 1 {
+				baseline, err := readFixtureSystemObservation(ctx, client)
+				if err != nil {
+					return err
+				}
+				memoryBeforePressure = *baseline.Memory.AvailableBytes
+				pressure, err = allocateMixedMemory(memoryBeforePressure)
+				if err != nil {
+					return fmt.Errorf("mixed memory pressure: %w", err)
+				}
+			}
 			if _, err := io.WriteString(peer, "write\n"); err != nil {
 				return err
 			}
@@ -153,6 +171,9 @@ func mixedServer(ctx context.Context, credentials, secret []byte) error {
 				return errors.New("mixed system memory total changed between observations")
 			}
 			roundMemory[round] = *active.Memory.AvailableBytes
+			if round == 1 && roundMemory[round]+mixedPressureDelta > memoryBeforePressure {
+				return errors.New("mixed guest memory did not fall during the pressure round")
+			}
 			name, payload := mixedRoundFile(round)
 			if err := verifyMixedServerRound(ctx, peer, smbDir+"/"+name, payload); err != nil {
 				return fmt.Errorf("mixed SMB round %d: %w", round+1, err)
@@ -177,6 +198,18 @@ func mixedServer(ctx context.Context, credentials, secret []byte) error {
 					return fmt.Errorf("mixed full data volume: %w", err)
 				}
 			}
+		}
+		if err := unix.Munmap(pressure); err != nil {
+			return fmt.Errorf("release mixed memory pressure: %w", err)
+		}
+		pressure = nil
+		released, err := readFixtureSystemObservation(ctx, client)
+		if err != nil {
+			return err
+		}
+		memoryAfterPressure = *released.Memory.AvailableBytes
+		if memoryAfterPressure < roundMemory[1]+mixedPressureDelta {
+			return errors.New("mixed guest memory did not recover after the pressure round")
 		}
 		transferElapsed = time.Since(transferStart)
 		cpuEnd, err := readGuestCPUCounters()
@@ -211,6 +244,8 @@ func mixedServer(ctx context.Context, credentials, secret []byte) error {
 		before.Memory.TotalBytes, *before.Memory.AvailableBytes, roundMemory[0], roundMemory[1], cpuActive, cpuTotal)
 	fmt.Printf("PHANTOWD_RC0_MIXED_ROUNDS count=%d management_each_round=true original_backings=verified\n", len(mixedLUNWrites))
 	fmt.Println("PHANTOWD_RC0_MIXED_FULL_VOLUME ext4=exhausted https=authenticated retained_backings=verified resumed_writes=verified")
+	fmt.Printf("PHANTOWD_RC0_MIXED_MEMORY_PRESSURE allocated_bytes=%d before_bytes=%d released_bytes=%d\n",
+		mixedPressureBytes, memoryBeforePressure, memoryAfterPressure)
 	fmt.Println("PHANTOWD_RC0_MIXED_SERVER boot=normal https=authenticated admitted=smb,nfs,iscsi writes=verified stop_without_drain=refused release=verified")
 	return nil
 }
