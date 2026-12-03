@@ -135,6 +135,10 @@ For a bounded host rehearsal, add `--staging-limit-bytes "$STAGING_LIMIT_BYTES"`
 to the command. The tool checks both signatures and compares the total payload
 length from the manifests to that limit before copying either bundle. Set the
 limit from the scratch budget after reserving filesystem and operating space.
+On Linux and Windows the rehearsal also checks the scratch filesystem itself
+before opening either payload set. When its reported free bytes cannot hold
+both sets, it returns exit 2 with `staging_space_unavailable`. The report leaves
+both payload sets unchecked.
 
 ```bash
 status=0

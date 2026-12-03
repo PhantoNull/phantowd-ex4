@@ -9,6 +9,8 @@ import (
 )
 
 const stagingLimitFinding = "signed payload lengths exceed the temporary staging byte limit"
+const stagingSpaceFinding = "signed payload lengths exceed the available space on the temporary staging filesystem"
+const stagingSpaceUnknownFinding = "available space on the temporary staging filesystem could not be measured"
 
 func stagingBudget(limit int64, candidate, fallback *VerifiedManifest) *StagingBudget {
 	if limit == 0 {
@@ -47,6 +49,10 @@ func (v *VerifiedManifest) verifyTemporaryStage(source string) (report Report) {
 		return report
 	}
 	defer removeTemporaryStage(stage, &report)
+	if finding := checkStagingSpace(stage, signedPayloadBytes(v)); finding != "" {
+		report.Findings = append(report.Findings, finding)
+		return report
+	}
 	return v.verifyStage(source, stage)
 }
 
@@ -58,7 +64,23 @@ func verifyPairedTemporaryStage(candidate, fallback *VerifiedManifest, candidate
 		return candidate.report, fallbackReport
 	}
 	defer removeTemporaryStage(stage, &report, &fallbackReport)
+	if finding := checkStagingSpace(stage, signedPayloadBytes(candidate)+signedPayloadBytes(fallback)); finding != "" {
+		report = candidate.report
+		report.Findings = append(report.Findings, finding)
+		return report, fallback.report
+	}
 	return verifyPairedStage(candidate, fallback, candidateSource, fallbackSource, stage)
+}
+
+func checkStagingSpace(stage string, requiredBytes int64) string {
+	fits, err := stagingFilesystemCanFit(stage, uint64(requiredBytes))
+	if err != nil {
+		return stagingSpaceUnknownFinding
+	}
+	if !fits {
+		return stagingSpaceFinding
+	}
+	return ""
 }
 
 func verifyPairedStage(candidate, fallback *VerifiedManifest, candidateSource, fallbackSource, stage string) (Report, Report) {

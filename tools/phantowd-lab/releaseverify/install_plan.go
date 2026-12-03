@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"io"
+	"slices"
 )
 
 // InstallationPreview is informational, never an executable transaction or
@@ -233,6 +234,8 @@ func installationPreview(report Report, currentVersion string, stage bool, fallb
 		blocker := "bundle_verification_failed"
 		if budget != nil && !budget.Fits {
 			blocker = "staging_byte_limit_exceeded"
+		} else if slices.Contains(report.Findings, stagingSpaceFinding) || slices.Contains(report.Findings, stagingSpaceUnknownFinding) {
+			blocker = "staging_space_unavailable"
 		} else if fallback != nil && fallback.Verification != nil && !fallback.Verification.Valid {
 			blocker = "fallback_verification_failed"
 		}
