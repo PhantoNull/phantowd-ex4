@@ -212,6 +212,20 @@ func TestRetainNASReceiptStagePreservesInterruptedWrite(t *testing.T) {
 			if _, err := os.Stat(active); !errors.Is(err, os.ErrNotExist) {
 				t.Fatal("retention published a receipt", err)
 			}
+			second := receipt[:1]
+			write(pending, second)
+			secondStage, err := os.Stat(pending)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := ConfirmNASPublication(ctx, dir, evidenceInstallation, next); !errors.Is(err, ErrReview) {
+				t.Fatal("confirmation accepted the second pending receipt", err)
+			}
+			for range 2 {
+				if err := retain(); err != nil {
+					t.Fatal("second interrupted receipt could not be retained", err)
+				}
+			}
 			if err := ConfirmNASPublication(ctx, dir, evidenceInstallation, next); err != nil {
 				t.Fatal(err)
 			}
@@ -222,7 +236,12 @@ func TestRetainNASReceiptStagePreservesInterruptedWrite(t *testing.T) {
 			if err != nil || !os.SameFile(stage, preserved) {
 				t.Fatal("retention replaced the staged inode", err)
 			}
-			for name, want := range map[string][]byte{saved: receipt[:length], active: receipt} {
+			secondSaved := saved + "-2"
+			preserved, err = os.Stat(secondSaved)
+			if err != nil || !os.SameFile(secondStage, preserved) || os.SameFile(stage, preserved) {
+				t.Fatal("retention did not preserve the separate second staged inode", err)
+			}
+			for name, want := range map[string][]byte{saved: receipt[:length], secondSaved: second, active: receipt} {
 				got, err := os.ReadFile(name)
 				if err != nil || !bytes.Equal(got, want) {
 					t.Fatalf("file %s differs: %v", name, err)

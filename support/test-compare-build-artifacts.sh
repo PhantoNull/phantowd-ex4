@@ -889,6 +889,20 @@ expect_no_receipt --verify-nas-restore-old-receipt "$restore" "$full_receipt" 12
 write_restore_recovery_checksums
 run_receipt --verify-nas-restore-old-receipt "$restore" "$full_receipt" 123456789 2 one > "$temporary/receipt"
 grep -Fx 'Verified RC0 nas-restore-old-receipt evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+expect_no_receipt --verify-nas-restore-repeated-receipt "$restore" "$full_receipt" 123456789 2 one
+repeated_receipt='PHANTOWD_RC0_NAS_RECEIPT_CONFIRM_RETRIED full_media=verified stages=2 original_inodes=retained boot_before_confirmation=refused receipt=verified revision=2'
+cp "$recovery_log" "$temporary/recovery-without-repeated-receipt"
+{
+    printf '%s\r\n' "$repeated_receipt"
+    cat "$temporary/recovery-without-repeated-receipt"
+} > "$recovery_log"
+write_restore_recovery_checksums
+run_receipt --verify-nas-restore-repeated-receipt "$restore" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 nas-restore-repeated-receipt evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+awk -v report="$repeated_receipt" '1; /^PHANTOWD_RC0_NAS_OLD_RECEIPT_RETAINED / { print report }' \
+    "$temporary/recovery-without-repeated-receipt" > "$recovery_log"
+write_restore_recovery_checksums
+expect_no_receipt --verify-nas-restore-repeated-receipt "$restore" "$full_receipt" 123456789 2 one
 aliased_build="$temporary/aliased-build"
 cp -a "$rc0_b" "$aliased_build"
 unlink "$aliased_build/rc0-armv5/zImage"

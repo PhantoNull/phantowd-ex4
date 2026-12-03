@@ -1097,8 +1097,10 @@ and refuses non-Versatile PB machines. See the
   expected receipt. The retained file is named
   `.nas-policy-retained-receipt-stage-REVISION` in the state root. Rerun
   `--confirm-rc0-nas-publication` with the same proof to publish the receipt.
-  An unrelated stage or a second stage beside the occupied retention role
-  requires separate review.
+  If another confirmation is interrupted at that revision, retain its stage
+  under the same name with an additional numbered suffix from `-2` through
+  `-32`. Earlier stages stay in place. A gap, mismatched stage or exhausted
+  list of retention names requires console review.
 - If a save stopped before replacing `nas-services.json`, the stopped root
   console can run `--retain-rc0-nas-stage --nas-installation-id ID` after
   withdrawing the boot grant. Supply the original admitted state directory

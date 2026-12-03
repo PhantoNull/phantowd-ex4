@@ -669,7 +669,7 @@ jobs:
       - name: Verify both NAS restore records against the comparison receipt
         run: |
           for lane in one two; do
-            sh support/rc0-reproducibility-receipt.sh --verify-nas-restore-old-receipt \
+            sh support/rc0-reproducibility-receipt.sh --verify-nas-restore-repeated-receipt \
               "$RUNNER_TEMP/rc0-nas-restore/phantowd-rc0-nas-restore-$GITHUB_RUN_ATTEMPT-$lane" \
               "$RUNNER_TEMP/rc0-reproducibility.txt" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$lane"
           done

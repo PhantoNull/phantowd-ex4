@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicy"
+	"golang.org/x/sys/unix"
 )
 
 const configurationPath = "/api/v1/nas-services/configuration"
@@ -265,6 +266,33 @@ func recoverFixtureNASPublication(ctx context.Context, tryBoot func() error) err
 	if !nasRestoreRefused(ctx, tryBoot()) {
 		return errors.New("receipt stage retention alone allowed boot before confirmation")
 	}
+	if err := withFullFixtureSpace(initialStateParent, 32<<20, func() error {
+		var fs unix.Statfs_t
+		if err := unix.Statfs(initialStateParent, &fs); err != nil || fs.Bavail != 0 || fs.Ffree == 0 {
+			return errors.New("receipt confirmation requires exhausted blocks and free inodes")
+		}
+		if !nasRestoreRefused(ctx, confirmFixtureNASPublication(ctx, proof)) {
+			return errors.New("receipt confirmation unexpectedly succeeded on full state media")
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	secondStage, err := os.Lstat(pending)
+	if err != nil || secondStage.Mode() != 0600 || secondStage.Size() != 0 || os.SameFile(secondStage, beforeStage) {
+		return errors.New("failed confirmation did not leave a distinct empty receipt stage")
+	}
+	if !nasRestoreRefused(ctx, tryBoot()) {
+		return errors.New("a second interrupted receipt confirmation allowed boot")
+	}
+	for range 2 {
+		if err := runFixtureNASPublicationAction(ctx, retainNASReceiptStage, proof); err != nil {
+			return err
+		}
+	}
+	if !nasRestoreRefused(ctx, tryBoot()) {
+		return errors.New("retaining the second receipt stage allowed boot before confirmation")
+	}
 	if err := confirmFixtureNASPublication(ctx, proof); err != nil {
 		return err
 	}
@@ -285,11 +313,16 @@ func recoverFixtureNASPublication(ctx context.Context, tryBoot func() error) err
 	if got, err := os.ReadFile(retained); err != nil || !bytes.Equal(got, staged) {
 		return errors.New("retained partial receipt differs")
 	}
+	another, err := os.Lstat(retained + "-2")
+	if err != nil || !os.SameFile(another, secondStage) || another.Mode() != secondStage.Mode() || another.Size() != 0 {
+		return errors.New("recovery changed the second retained receipt stage")
+	}
 	after, err := os.Stat(restoreCurrentPolicy)
 	if err != nil || !os.SameFile(original, after) {
 		return errors.New("policy recovery replaced the original file")
 	}
 	fmt.Println("PHANTOWD_RC0_NAS_RECEIPT_STAGE_RETAINED unrelated=refused approval=independent prefix=retained retry=verified boot_before_confirmation=refused receipt=verified inode=retained")
+	fmt.Println("PHANTOWD_RC0_NAS_RECEIPT_CONFIRM_RETRIED full_media=verified stages=2 original_inodes=retained boot_before_confirmation=refused receipt=verified revision=2")
 	return nil
 }
 
