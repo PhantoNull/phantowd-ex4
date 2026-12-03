@@ -4729,6 +4729,11 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   the recipe's Go source pin to the retained source evidence. The
   corresponding-source distribution review and full
   product qualification remain open.
+  A clean offline replay of `7dc6c1a` verified 60 download inputs and
+  reproduced the kernel, DTB, ext2 and native SquashFS/XZ images from the
+  hosted comparison. Both read-only QEMU profile boots passed. The replay
+  used the hosted output path shape to match the ELF runpath padding.
+  [Offline build replay](support/REPRODUCIBILITY.md#replay-the-buildroot-download-cache-without-network-access)
 - **M11.5 — Staged publication.** Contributor builds → qualified limited beta →
   stable release after issue triage and recovery drills. Drafting a GitHub Release
   or passing CI does not advance a gate. Installation documentation must match

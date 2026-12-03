@@ -571,6 +571,18 @@ wrapper's signing and optional fixture inputs and the corresponding-source
 distribution review remain separate.
 [Hosted comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46698480870)
 
+A clean offline replay of `7dc6c1a93da8d98dc8bf2b94d55dbbfa37379d4d`
+used the source export from run `47042750656`, its 60 verified download
+inputs and the pinned Debian SDK. Buildroot ran as an unprivileged user in
+a network namespace with only loopback. The shorter output path described
+above reproduced the kernel and DTB but changed ELF runpath padding in the
+filesystem. A fresh build at `/workspace/rc0-build.000000/output` matched the
+hosted kernel, DTB, ext2 root and native SquashFS/XZ root byte for byte. It
+also matched both resolved configurations, the package graph and the native
+packing report. Both roots reached the ordinary read-only ARMv5 QEMU boot
+and waited for admitted management state.
+[Native XZ source export and comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47042750656)
+
 ## Replay the package patch inventory
 
 A replay used run [46648892766](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46648892766),
