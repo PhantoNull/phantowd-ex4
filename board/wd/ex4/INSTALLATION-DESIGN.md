@@ -245,6 +245,47 @@ original ext2 inodes and the SquashFS listings and extraction. These are
 host size measurements. The kernel from this RC0 run has SquashFS disabled.
 [Verified RC0 build pair](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46943566111)
 
+#### Rebuild a compressed evaluation image
+
+Use a retained RC0 lane, its full comparison receipt and the exact Git
+checkout recorded in that receipt. The host command needs Linux, Python 3.11
+or later, `debugfs` and both SquashFS tools on `PATH`. The following example
+uses the `xz` codec. Supply a new output file on a filesystem that supports
+hard links and keep the JSON report outside the source archive.
+
+```sh
+python3 -B support/build-rc0-squashfs.py \
+  "$RC0_CHECKOUT" "$RC0_LANE" "$RC0_RECEIPT" "$SQUASHFS_IMAGE" \
+  --run "$RUN_ID" --attempt "$RUN_ATTEMPT" --lane "$BUILD_LANE" --codec xz \
+  > "$PACKING_REPORT"
+```
+
+The host command checks the full build receipt before reading a private copy
+of the root image. It uses the Git commit time for the SquashFS superblock
+and preserves the source's whole-second inode modification times. It reads
+back the complete path inventory, modes, numeric owners, symlinks, hard-link
+groups and regular file hashes before publishing the output file. Special
+files and extended attributes require a different packing path. The report
+ties the original and compressed filesystem hashes to the compared source.
+Run the disposable metadata checks with
+`python3 -B support/tests/test-build-rc0-squashfs.py`.
+
+With `debugfs` 1.47.2 and SquashFS tools 4.6.1, the 112 MiB archived RC0 root
+from commit `395a399` produced two identical packs per codec and passed
+readback of all 1,138 paths. The `xz` image from the other independent build
+lane also matched byte for byte.
+
+| Compression | Stored image bytes including padding | SHA-256 |
+| --- | ---: | --- |
+| gzip | 25,153,536 | `186344f8294e9767456abdee400d7c467f1e7dea8c45b116f751c2914e70033b` |
+| xz | 19,070,976 | `e69599961209893563b3b3b8f8ffce9f40d69564c79e5fb01f1db3e4b6f5bacf` |
+| zstd | 22,425,600 | `a39dc38cd96e79e159976a0fd7a97a77d4ae408285816ba07188fa79f4e7ff4d` |
+
+These are host size and readback results. A boot requires an evaluation
+kernel with the chosen decoder. The JSON retains `flashable=false` and
+`installable=false`.
+[Verified RC0 build pair](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47003848802)
+
 Physical admission still depends on the boot path, image container overhead,
 usable storage and separately qualified state and recovery. Measure working
 memory, startup and sustained I/O on the dedicated EX4 before choosing the
