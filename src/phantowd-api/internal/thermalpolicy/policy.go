@@ -87,6 +87,7 @@ const (
 	ObservationsSeparated
 	SupervisionInterrupted
 	CoolingRecoveryExpired
+	ObservationDeadlineExpired
 )
 
 type Decision struct {
@@ -170,7 +171,7 @@ func (p Profile) valid() bool {
 }
 
 func decide(phase Phase, issues Issue) Decision {
-	const shutdownEvidence = CriticalTemperature | ControllerFault | FanTooSlow | CoolingRecoveryExpired
+	const shutdownEvidence = CriticalTemperature | ControllerFault | FanTooSlow | CoolingRecoveryExpired | ObservationDeadlineExpired
 	const missingEvidence = InvalidInput | TemperatureUnavailable | ControllerUnavailable | FanUnavailable | ObservationsSeparated
 	var action Action
 	switch {

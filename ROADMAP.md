@@ -3002,7 +3002,10 @@ stop conditions and suitable equipment/media; not ordinary software work.
   shutdown and the restart guard retains the reason. The supported interval
   and assessment schedule require dedicated-board evidence. The Linux restart
   guard records that supervision is armed before
-  admitting work. A same-boot restart requires shutdown even if the previous
+  admitting work. The thermal owner can schedule the earliest freshness or
+  warning deadline independently of the reader. A missed assessment latches a
+  shutdown decision at that deadline, and the restart guard retains its reason.
+  A same-boot restart requires shutdown even if the previous
   process died before recording the cause. The first fault flags can be saved
   after dispatching protection. RC0 startup withholds approved data mounts and
   SMB, NFS and iSCSI when cooling remains unqualified. Management can report

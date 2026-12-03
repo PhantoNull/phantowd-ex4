@@ -150,6 +150,7 @@ var issues = []struct {
 	{thermalpolicy.ObservationsSeparated, "observations_separated"},
 	{thermalpolicy.SupervisionInterrupted, "supervision_interrupted"},
 	{thermalpolicy.CoolingRecoveryExpired, "cooling_recovery_expired"},
+	{thermalpolicy.ObservationDeadlineExpired, "observation_deadline_expired"},
 }
 
 func describe(decision thermalpolicy.Decision) (outcome, error) {
@@ -212,8 +213,17 @@ func replay(input io.Reader, output io.Writer) (bool, error) {
 			decision = supervisor.Observe(*step.AtNS, snapshot)
 		case "admit":
 			decision = supervisor.Admit(*step.AtNS, snapshot)
+		case "expire":
+			if len(snapshot.Temperatures) != 0 || snapshot.Fan != nil || snapshot.Controller != nil {
+				return false, fmt.Errorf("step %d cannot supply observations during a deadline check", i+1)
+			}
+			var expired bool
+			decision, expired = supervisor.CheckAssessmentDeadline(*step.AtNS)
+			if !expired {
+				return false, fmt.Errorf("step %d does not reach an operating shutdown decision", i+1)
+			}
 		default:
-			return false, fmt.Errorf("step %d requires observe or admit", i+1)
+			return false, fmt.Errorf("step %d requires observe, admit or expire", i+1)
 		}
 		got, err := describe(decision)
 		if err != nil {

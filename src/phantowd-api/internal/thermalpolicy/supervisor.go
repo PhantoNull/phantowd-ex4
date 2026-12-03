@@ -6,6 +6,7 @@ package thermalpolicy
 import (
 	"errors"
 	"maps"
+	"math"
 	"sync"
 	"time"
 )
@@ -14,13 +15,14 @@ import (
 // supervision lifetime. It must not be copied after first use. Callers must
 // supply observations and elapsed time from the same boot.
 type Supervisor struct {
-	mu             sync.Mutex
-	profile        Profile
-	phase          Phase
-	lastAssessment time.Duration
-	warningSince   time.Duration
-	warningActive  bool
-	shutdownIssues Issue
+	mu                  sync.Mutex
+	profile             Profile
+	phase               Phase
+	lastCheck           time.Duration
+	observationDeadline time.Duration
+	warningSince        time.Duration
+	warningActive       bool
+	shutdownIssues      Issue
 }
 
 func NewSupervisor(profile Profile) (*Supervisor, error) {
@@ -43,6 +45,54 @@ func (s *Supervisor) Admit(now time.Duration, snapshot Snapshot) Decision {
 	return s.evaluate(now, snapshot, true)
 }
 
+// AssessmentDeadline returns the latest time to supply fresh evidence or
+// check for expiry. A runtime can schedule this independently of its reader.
+func (s *Supervisor) AssessmentDeadline() (time.Duration, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.phase != Operating || s.shutdownIssues != 0 {
+		return 0, false
+	}
+	deadline := s.observationDeadline
+	if s.warningActive {
+		deadline = min(deadline, deadlineAfter(s.warningSince, s.profile.MaximumWarningDuration))
+	}
+	return deadline, true
+}
+
+// CheckAssessmentDeadline latches a shutdown when new evidence has not
+// arrived by the operating deadline. Submit an available assessment before
+// checking its deadline. A false result grants no workload admission.
+func (s *Supervisor) CheckAssessmentDeadline(now time.Duration) (Decision, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.shutdownIssues != 0 {
+		return Decision{ShutdownRequired, s.shutdownIssues}, true
+	}
+	if s.phase != Operating {
+		return Decision{}, false
+	}
+	if now < s.lastCheck {
+		s.shutdownIssues = InvalidInput
+	} else {
+		s.lastCheck = now
+		if now >= s.observationDeadline {
+			s.shutdownIssues |= ObservationDeadlineExpired
+		}
+		if s.warningActive && now >= deadlineAfter(s.warningSince, s.profile.MaximumWarningDuration) {
+			s.shutdownIssues |= CoolingRecoveryExpired
+		}
+	}
+	if s.shutdownIssues == 0 {
+		return Decision{}, false
+	}
+	return Decision{ShutdownRequired, s.shutdownIssues}, true
+}
+
+func deadlineAfter(start, duration time.Duration) time.Duration {
+	return start + min(duration, time.Duration(math.MaxInt64)-start)
+}
+
 func (s *Supervisor) evaluate(now time.Duration, snapshot Snapshot, admit bool) Decision {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -52,10 +102,10 @@ func (s *Supervisor) evaluate(now time.Duration, snapshot Snapshot, admit bool) 
 
 	var decision Decision
 	var oldest time.Duration
-	if now < s.lastAssessment {
+	if now < s.lastCheck {
 		decision = decide(s.phase, InvalidInput)
 	} else {
-		s.lastAssessment = now
+		s.lastCheck = now
 		decision, oldest = assessSnapshot(s.profile, s.phase, now, snapshot)
 	}
 	if s.phase == Operating && decision.Action != ShutdownRequired {
@@ -79,6 +129,9 @@ func (s *Supervisor) evaluate(now time.Duration, snapshot Snapshot, admit bool) 
 		s.shutdownIssues = decision.Issues
 	case admit && decision.Action == Ready:
 		s.phase = Operating
+	}
+	if s.phase == Operating && (decision.Action == Ready || decision.Action == CoolingRequired) {
+		s.observationDeadline = deadlineAfter(oldest, s.profile.MaximumAge)
 	}
 	return decision
 }

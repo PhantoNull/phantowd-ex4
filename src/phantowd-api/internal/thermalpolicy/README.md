@@ -37,8 +37,18 @@ recovery duration. A complete normal assessment at or before the deadline
 clears the warning if all its acquisition windows start after the warning.
 A warning that persists at the deadline or a first
 assessment after the deadline requires shutdown with `CoolingRecoveryExpired`.
-The runtime owner must arrange an assessment by that deadline. During startup,
-a warning withholds admission until fresh evidence shows normal conditions.
+During startup, a warning withholds admission until fresh evidence shows
+normal conditions.
+
+After admission, `AssessmentDeadline` returns the earlier of the oldest
+accepted reading's freshness limit and the active warning's recovery
+deadline. Schedule that check independently of the sensor reader. If an
+assessment is available at the deadline, submit it first and then check the
+deadline. Without a replacement, `CheckAssessmentDeadline` latches the
+shutdown reason when either limit is reached, even if the reader is still
+blocked. `ObservationDeadlineExpired` identifies an expired freshness limit.
+Neither method admits a workload. The runtime owns timer delivery and
+dispatch of the resulting protection.
 
 On Linux, `StartRestartGuard` commits an armed record for the running kernel
 boot in a dedicated directory before admission. The startup owner supplies
@@ -48,7 +58,10 @@ owner died before it could record the cause. A complete fault record retains
 the first decision's issue flags. Incomplete publication, invalid records,
 missing evidence and a different boot all require shutdown and review.
 
-Dispatch protection from the assessment result before calling
+The guard exposes the same deadline checks and can retain a timer-triggered
+shutdown as the first fault. A new sensor result that arrives after the
+deadline also latches shutdown, even if the timer callback has yet to run.
+Dispatch protection from the result before calling
 `RecordShutdown`. The write retains the reason for review and has no automatic
 retry. The armed record covers interruption before this write. A restart
 cannot initialize a second guard over existing evidence. The startup owner

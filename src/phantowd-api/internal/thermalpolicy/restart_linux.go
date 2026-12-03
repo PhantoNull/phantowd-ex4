@@ -36,7 +36,8 @@ type restartRecord struct {
 
 func (r restartRecord) validate() error {
 	const assessedIssues = InvalidInput | TemperatureUnavailable | ControllerUnavailable | FanUnavailable |
-		TemperatureWarning | CriticalTemperature | ControllerFault | FanTooSlow | ObservationsSeparated | CoolingRecoveryExpired
+		TemperatureWarning | CriticalTemperature | ControllerFault | FanTooSlow | ObservationsSeparated |
+		CoolingRecoveryExpired | ObservationDeadlineExpired
 	if bootidentity.Valid(r.BootID) {
 		if r.Revision == 1 && r.Issues == 0 {
 			return nil
@@ -147,11 +148,40 @@ func (g *RestartGuard) Admit(now time.Duration, snapshot Snapshot) Decision {
 	return g.evaluate(now, snapshot, true)
 }
 
+// AssessmentDeadline reports the supervisor's next operating deadline.
+func (g *RestartGuard) AssessmentDeadline() (time.Duration, bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.closed {
+		return 0, false
+	}
+	return g.supervisor.AssessmentDeadline()
+}
+
+// CheckAssessmentDeadline records the first shutdown decision in memory.
+// The runtime dispatches protection before persisting it with RecordShutdown.
+func (g *RestartGuard) CheckAssessmentDeadline(now time.Duration) (Decision, bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.closed {
+		return Decision{ShutdownRequired, SupervisionInterrupted}, true
+	}
+	decision, expired := g.supervisor.CheckAssessmentDeadline(now)
+	if expired {
+		g.shutdown = decision
+	}
+	return decision, expired
+}
+
 func (g *RestartGuard) evaluate(now time.Duration, snapshot Snapshot, admit bool) Decision {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.closed {
 		return Decision{ShutdownRequired, SupervisionInterrupted}
+	}
+	if deadline, armed := g.supervisor.AssessmentDeadline(); armed && now > deadline {
+		g.shutdown, _ = g.supervisor.CheckAssessmentDeadline(now)
+		return g.shutdown
 	}
 	decision := g.supervisor.evaluate(now, snapshot, admit)
 	if decision.Action == ShutdownRequired {

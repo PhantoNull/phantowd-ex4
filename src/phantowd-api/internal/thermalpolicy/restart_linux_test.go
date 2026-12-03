@@ -188,6 +188,7 @@ func TestThermalRestartRetainsReviewAfterPublicationFailure(t *testing.T) {
 func TestThermalRestartRetainsExpiredCoolingDecision(t *testing.T) {
 	directory := openTestRestartDirectory(t, testRestartPath(t))
 	profile, _ := fixture()
+	profile.MaximumAge = 2 * profile.MaximumWarningDuration
 	guard := startTestRestartGuard(t, directory, profile)
 	warm := profile.Temperatures[SoC].WarningMilliC
 	requireDecision(t, guard.Admit(0, coolingSampleAt(0, warm-1)), Decision{Action: Ready})
@@ -203,6 +204,51 @@ func TestThermalRestartRetainsExpiredCoolingDecision(t *testing.T) {
 	}
 	if got, err := RecoverRestartDecision(directory); err != nil || got != want {
 		t.Fatalf("restart got %+v, %v, want %+v", got, err, want)
+	}
+}
+
+func TestThermalRestartRetainsTimerDecision(t *testing.T) {
+	directory := openTestRestartDirectory(t, testRestartPath(t))
+	profile, _ := fixture()
+	profile.MaximumWarningDuration = profile.MaximumAge
+	guard := startTestRestartGuard(t, directory, profile)
+	warm := profile.Temperatures[SoC].WarningMilliC
+	requireDecision(t, guard.Admit(0, coolingSampleAt(0, warm-1)), Decision{Action: Ready})
+	requireDecision(t, guard.Observe(0, coolingSampleAt(0, warm)), Decision{CoolingRequired, TemperatureWarning})
+	deadline, scheduled := guard.AssessmentDeadline()
+	if !scheduled || deadline != profile.MaximumAge {
+		t.Fatalf("guard deadline %s, scheduled %v", deadline, scheduled)
+	}
+	got, expired := guard.CheckAssessmentDeadline(deadline)
+	if !expired {
+		t.Fatal("guard did not stop on the operating deadline")
+	}
+	want := Decision{ShutdownRequired, CoolingRecoveryExpired | ObservationDeadlineExpired}
+	requireDecision(t, got, want)
+	if err := guard.RecordShutdown(); err != nil {
+		t.Fatal(err)
+	}
+	if err := guard.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if retained, err := RecoverRestartDecision(directory); err != nil || retained != want {
+		t.Fatalf("restart got %+v, %v, want %+v", retained, err, want)
+	}
+}
+
+func TestThermalRestartLateReadingCannotExtendExpiredAdmission(t *testing.T) {
+	directory := openTestRestartDirectory(t, testRestartPath(t))
+	profile, _ := fixture()
+	guard := startTestRestartGuard(t, directory, profile)
+	normal := profile.Temperatures[SoC].WarningMilliC - 1
+	requireDecision(t, guard.Admit(0, coolingSampleAt(0, normal)), Decision{Action: Ready})
+	deadline := profile.MaximumAge
+	requireDecision(t, guard.Observe(deadline, coolingSampleAt(deadline, normal)), Decision{Action: Ready})
+	late := 2*deadline + time.Nanosecond
+	want := Decision{ShutdownRequired, ObservationDeadlineExpired}
+	requireDecision(t, guard.Observe(late, coolingSampleAt(late, normal)), want)
+	if got, expired := guard.CheckAssessmentDeadline(late); !expired || got != want {
+		t.Fatalf("timer got %+v, expired %v, want %+v", got, expired, want)
 	}
 }
 

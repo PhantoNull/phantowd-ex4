@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func syntheticTrace(t *testing.T) []byte {
@@ -72,4 +73,51 @@ func TestReplaySeparatesMismatchesFromInvalidRecords(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestReplayCanCheckAnOperatingDeadlineWithoutNewReadings(t *testing.T) {
+	var trace struct {
+		Format  string            `json:"format"`
+		Profile json.RawMessage   `json:"profile"`
+		Steps   []json.RawMessage `json:"steps"`
+	}
+	if err := json.Unmarshal(syntheticTrace(t), &trace); err != nil {
+		t.Fatal(err)
+	}
+	deadline := 11500 * time.Millisecond
+	expected := outcome{Action: "shutdown_required", Issues: []string{"observation_deadline_expired"}}
+	expiry := map[string]any{"at_ns": deadline, "operation": "expire", "expected": expected}
+	var fresh map[string]any
+	if err := json.Unmarshal(trace.Steps[2], &fresh); err != nil {
+		t.Fatal(err)
+	}
+	fresh["expected"] = expected
+	rawFresh, err := json.Marshal(fresh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trace.Steps = append(trace.Steps[:2], nil, rawFresh)
+	check := func(wantError bool) {
+		t.Helper()
+		rawExpiry, err := json.Marshal(expiry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		trace.Steps[2] = rawExpiry
+		data, err := json.Marshal(trace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var output bytes.Buffer
+		ok, err := replay(bytes.NewReader(data), &output)
+		if ok == wantError || (err != nil) != wantError {
+			t.Fatalf("unexpected deadline replay outcome: %v, %v, %s", ok, err, output.Bytes())
+		}
+	}
+	check(false)
+	expiry["at_ns"] = deadline - time.Nanosecond
+	check(true)
+	expiry["at_ns"] = deadline
+	expiry["fan"] = fresh["fan"]
+	check(true)
 }

@@ -167,3 +167,72 @@ func TestThermalSupervisorRequiresAQualifiedWarningDuration(t *testing.T) {
 		}
 	}
 }
+
+func TestThermalSupervisorExpiresWhenAssessmentReaderStalls(t *testing.T) {
+	profile, _ := fixture()
+	normal := profile.Temperatures[SoC].WarningMilliC - 1
+	supervisor := createSupervisor(t, profile)
+	if _, scheduled := supervisor.AssessmentDeadline(); scheduled {
+		t.Fatal("startup has no admitted workload deadline")
+	}
+	if _, expired := supervisor.CheckAssessmentDeadline(current); expired {
+		t.Fatal("startup timer check reported an operating shutdown")
+	}
+	snapshot := coolingSampleAt(current, normal)
+	snapshot.Fan.Window = &AcquisitionWindow{Earliest: current - time.Second, Latest: current}
+	requireDecision(t, supervisor.Admit(current, snapshot), Decision{Action: Ready})
+	deadline := current + time.Second
+	if got, scheduled := supervisor.AssessmentDeadline(); !scheduled || got != deadline {
+		t.Fatalf("deadline %s, scheduled %v, want earliest-sample limit %s", got, scheduled, deadline)
+	}
+	if _, expired := supervisor.CheckAssessmentDeadline(deadline - time.Nanosecond); expired {
+		t.Fatal("the current evidence expired early")
+	}
+	want := Decision{ShutdownRequired, ObservationDeadlineExpired}
+	got, expired := supervisor.CheckAssessmentDeadline(deadline)
+	if !expired {
+		t.Fatal("the reader stalled through the expiry without a shutdown decision")
+	}
+	requireDecision(t, got, want)
+	requireDecision(t, supervisor.Observe(deadline+1, coolingSampleAt(deadline+1, normal)), want)
+	if _, scheduled := supervisor.AssessmentDeadline(); scheduled {
+		t.Fatal("terminal shutdown left a deadline scheduled")
+	}
+}
+
+func TestThermalSupervisorTimerKeepsOriginalWarningDeadline(t *testing.T) {
+	profile, _ := fixture()
+	profile.MaximumWarningDuration = time.Second
+	supervisor := createSupervisor(t, profile)
+	warm := profile.Temperatures[SoC].WarningMilliC
+	requireDecision(t, supervisor.Admit(0, coolingSampleAt(0, warm-1)), Decision{Action: Ready})
+	requireDecision(t, supervisor.Observe(0, coolingSampleAt(0, warm)), Decision{CoolingRequired, TemperatureWarning})
+	later := profile.MaximumWarningDuration / 2
+	requireDecision(t, supervisor.Observe(later, coolingSampleAt(later, warm)), Decision{CoolingRequired, TemperatureWarning})
+	got, scheduled := supervisor.AssessmentDeadline()
+	if !scheduled || got != profile.MaximumWarningDuration {
+		t.Fatalf("fresh warning extended its deadline to %s", got)
+	}
+	stop, expired := supervisor.CheckAssessmentDeadline(got)
+	if !expired {
+		t.Fatal("the timer did not report expired cooling recovery")
+	}
+	requireDecision(t, stop, Decision{ShutdownRequired, CoolingRecoveryExpired})
+}
+
+func TestThermalSupervisorTimerRefreshAndClockRegression(t *testing.T) {
+	profile, _ := fixture()
+	normal := profile.Temperatures[SoC].WarningMilliC - 1
+	supervisor := createSupervisor(t, profile)
+	requireDecision(t, supervisor.Admit(0, coolingSampleAt(0, normal)), Decision{Action: Ready})
+	deadline := profile.MaximumAge
+	requireDecision(t, supervisor.Observe(deadline, coolingSampleAt(deadline, normal)), Decision{Action: Ready})
+	if _, expired := supervisor.CheckAssessmentDeadline(deadline); expired {
+		t.Fatal("the timer rejected the fresh assessment at the old deadline")
+	}
+	got, expired := supervisor.CheckAssessmentDeadline(deadline - 1)
+	if !expired {
+		t.Fatal("the timer accepted a regressed elapsed clock")
+	}
+	requireDecision(t, got, Decision{ShutdownRequired, InvalidInput})
+}

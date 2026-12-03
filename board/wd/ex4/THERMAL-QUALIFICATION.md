@@ -67,6 +67,12 @@ reason with the capture. Use an `admit` step for an explicit workload admission
 attempt and `observe` for other assessments. Record the expected action and
 issue names for each step based on the trial plan.
 
+Use an `expire` step without observations to replay a missed operating
+assessment. Enter the timer's actual dispatch time as `at_ns`. A timer
+check before the operating deadline needs no shutdown report. At or after
+the deadline the result names the expired freshness limit, expired cooling
+recovery limit or both. Preserve the observed protection time separately.
+
 The tool runs the shared thermal supervisor. It returns 0 when all decisions
 match, 1 when a decision differs and 2 when the trace cannot be read or
 validated. Keep the report and its input SHA-256 with the private capture. The
