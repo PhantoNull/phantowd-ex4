@@ -83,6 +83,15 @@ func TestNASRuntimeStatusAuthAndRedaction(t *testing.T) {
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &actual) != nil || !reflect.DeepEqual(actual, want) {
 		t.Fatal(w.Code, w.Body.String())
 	}
+	observation = servicestatus.Snapshot{SMB: servicestatus.Inactive, NFS: servicestatus.Inactive,
+		ISCSI: servicestatus.Inactive, CoolingGate: servicestatus.CoolingVerificationRequired}
+	w = read()
+	var idle map[string]any
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &idle) != nil ||
+		idle["cooling_gate"] != "verification_required" ||
+		!reflect.DeepEqual(idle["services"], map[string]any{"smb": "inactive", "nfs": "inactive", "iscsi": "inactive"}) {
+		t.Fatal(w.Code, w.Body.String())
+	}
 	observation.Reasons.NFS = servicestatus.StorageUnverified
 	w = read()
 	if w.Code != 503 || strings.TrimSpace(w.Body.String()) != `{"error":"service_status_unavailable"}` {

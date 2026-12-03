@@ -75,7 +75,7 @@ func (c *Client) Commit(ctx context.Context, expected uint64, next naspolicy.Con
 func (c *Client) RuntimeStatus(ctx context.Context) (RuntimeObservation, error) {
 	var result RuntimeObservation
 	err := c.call(ctx, runtimeStatus, 0, nil, func(revision uint64, payload []byte) bool {
-		if revision != 0 || len(payload) < 6 || len(payload) > 8 {
+		if revision != 0 || len(payload) < 6 || len(payload) > 9 {
 			return false
 		}
 		got := servicestatus.Snapshot{
@@ -89,14 +89,20 @@ func (c *Client) RuntimeStatus(ctx context.Context) (RuntimeObservation, error) 
 		observed := RuntimeObservation{Services: got}
 		if len(payload) >= 7 {
 			observed.UpdateTrial = updatetrial.RuntimeStatus(payload[6])
-			// A zero slot is reserved for a media observation without trial evidence.
+			// A zero slot is reserved when a later observation is present.
 			if observed.UpdateTrial.Label() == "" && (len(payload) == 7 || observed.UpdateTrial != 0) {
 				return false
 			}
 		}
-		if len(payload) == 8 {
+		if len(payload) >= 8 {
 			observed.StateMedia = StateMedia(payload[7])
-			if observed.StateMedia.Label() == "" {
+			if observed.StateMedia.Label() == "" && (len(payload) == 8 || observed.StateMedia != 0) {
+				return false
+			}
+		}
+		if len(payload) == 9 {
+			observed.Services.CoolingGate = servicestatus.CoolingGate(payload[8])
+			if observed.Services.CoolingGate.Label() == "" {
 				return false
 			}
 		}

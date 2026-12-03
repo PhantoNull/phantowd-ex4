@@ -40,6 +40,11 @@ const stateMediaLabels = new Map([
   ["read_only", "Read-only filesystem"],
 ]);
 
+const coolingGateLabels = new Map([
+  ["verification_required", "Verification required"],
+  ["qemu_research", "QEMU research"],
+]);
+
 function clearServiceRuntimeStatus() {
   runtimeStatusState.controller?.abort();
   runtimeStatusState.controller = null;
@@ -65,7 +70,7 @@ async function loadServiceRuntimeStatus() {
     if (!current()) return;
     const observation = PhantoWDSupportBundle.runtimeObservation(value, Date.now());
     if (!observation) throw new Error("invalid runtime status");
-    const { services, review_reasons: reasons = {}, update_trial: trial, state_media: media } = observation.value;
+    const { services, review_reasons: reasons = {}, update_trial: trial, state_media: media, cooling_gate: cooling } = observation.value;
     const review = [];
     const rows = runtimeStatusServices.map(([id, label]) => {
       if (services[id] === "review_required") review.push(label);
@@ -84,6 +89,12 @@ async function loadServiceRuntimeStatus() {
       if (["no_available_blocks", "no_free_inodes", "read_only"].includes(media)) review.push("management state");
       const row = document.createElement("li");
       row.textContent = `Management state: ${stateMediaLabels.get(media)}`;
+      rows.push(row);
+    }
+    if (cooling !== undefined) {
+      if (cooling === "verification_required") review.push("cooling");
+      const row = document.createElement("li");
+      row.textContent = `Cooling startup: ${coolingGateLabels.get(cooling)}`;
       rows.push(row);
     }
     byId("runtime-status-services").replaceChildren(...rows);

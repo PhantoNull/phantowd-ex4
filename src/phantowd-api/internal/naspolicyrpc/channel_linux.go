@@ -212,7 +212,7 @@ func dispatch(ctx context.Context, owner *naspolicystore.Owner, actions channelA
 							status = updatetrial.StatusUnavailable
 						}
 						payload = append(payload, byte(status))
-					} else if actions.stateMedia != nil {
+					} else if actions.stateMedia != nil || observed.CoolingGate != 0 {
 						payload = append(payload, 0)
 					}
 					if actions.stateMedia != nil {
@@ -221,6 +221,11 @@ func dispatch(ctx context.Context, owner *naspolicystore.Owner, actions channelA
 							state = StateMediaUnavailable
 						}
 						payload = append(payload, byte(state))
+					} else if observed.CoolingGate != 0 {
+						payload = append(payload, 0)
+					}
+					if observed.CoolingGate != 0 {
+						payload = append(payload, byte(observed.CoolingGate))
 					}
 					return message(0, 0, payload)
 				}

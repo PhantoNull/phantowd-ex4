@@ -40,6 +40,26 @@ func (s State) label() string {
 type Snapshot struct {
 	SMB, NFS, ISCSI State
 	Reasons         ReviewReasons
+	CoolingGate     CoolingGate
+}
+
+// CoolingGate reports the startup decision held by the supervisor for this boot.
+type CoolingGate byte
+
+const (
+	CoolingVerificationRequired CoolingGate = iota + 1
+	CoolingQEMUResearch
+)
+
+func (g CoolingGate) Label() string {
+	switch g {
+	case CoolingVerificationRequired:
+		return "verification_required"
+	case CoolingQEMUResearch:
+		return "qemu_research"
+	default:
+		return ""
+	}
 }
 
 type Reason byte
@@ -79,7 +99,8 @@ func (r Reason) label() string {
 
 func (s Snapshot) Valid() bool {
 	return s.SMB.label() != "" && s.NFS.label() != "" && s.ISCSI.label() != "" &&
-		s.Reasons.SMB.validFor(s.SMB) && s.Reasons.NFS.validFor(s.NFS) && s.Reasons.ISCSI.validFor(s.ISCSI)
+		s.Reasons.SMB.validFor(s.SMB) && s.Reasons.NFS.validFor(s.NFS) && s.Reasons.ISCSI.validFor(s.ISCSI) &&
+		(s.CoolingGate == 0 || s.CoolingGate.Label() != "")
 }
 
 func (s Snapshot) Labels() map[string]string {

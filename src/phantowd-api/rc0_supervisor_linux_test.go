@@ -75,8 +75,14 @@ func TestRC0ConsoleCoolingStatusDoesNotReuseTemperature(t *testing.T) {
 }
 
 func TestRC0CoolingGateWithholdsDataBeforeTheStartupOwners(t *testing.T) {
+	if got, status := rc0StartupStorage(nil, false); got != nil || !status.Valid() ||
+		status.CoolingGate != servicestatus.CoolingVerificationRequired ||
+		status.SMB != servicestatus.Inactive || status.NFS != servicestatus.Inactive || status.ISCSI != servicestatus.Inactive {
+		t.Fatalf("idle board should still report the cooling decision: %+v", status)
+	}
 	approval := &rc0StorageApproval{SMB: &rc0ServiceEndpoint{}, NFS: &rc0NFSApproval{}, ISCSI: &rc0ISCSIApproval{}}
 	if got, status := rc0StartupStorage(approval, true); got != approval || !status.Valid() ||
+		status.CoolingGate != servicestatus.CoolingQEMUResearch ||
 		status.SMB != servicestatus.Starting || status.NFS != servicestatus.Starting || status.ISCSI != servicestatus.Starting {
 		t.Fatalf("research approval changed: %+v", status)
 	}

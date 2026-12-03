@@ -373,6 +373,17 @@ async function testServiceRuntimeStatusClearsStaleValues() {
   response = () => jsonResponse({ ...valid, services: { ...valid.services, smb: "admitted" }, state_media: "space_available" });
   await h.context.loadServiceRuntimeStatus();
   assert.match(message.textContent, /^Supervisor status checked at .+\.$/);
+  const idle = { ...valid, services: { smb: "inactive", nfs: "inactive", iscsi: "inactive" } };
+  response = () => jsonResponse({ ...idle, cooling_gate: "verification_required" });
+  await h.context.loadServiceRuntimeStatus();
+  assert.equal(rows.children[3]?.textContent, "Cooling startup: Verification required");
+  assert.match(message.textContent, /^Review required for cooling\./);
+  response = () => jsonResponse({ ...idle, cooling_gate: "qemu_research" });
+  await h.context.loadServiceRuntimeStatus();
+  assert.equal(rows.children[3]?.textContent, "Cooling startup: QEMU research");
+  response = () => jsonResponse({ ...idle, cooling_gate: { status: "verification_required", path: "private" } });
+  await h.context.loadServiceRuntimeStatus();
+  assert.equal(rows.hidden, true);
   response = () => jsonResponse({ ...valid, state_media: { status: "read_only", path: "private" } });
   await h.context.loadServiceRuntimeStatus();
   assert.equal(rows.hidden, true);
@@ -2281,7 +2292,7 @@ async function testSupportSupervisorReviewRetiresWithItsObservation() {
   const path = "/api/v1/nas-services/runtime-status";
   const status = { schema_version: 1, scope: "supervisor-lifecycle",
     services: { smb: "review_required", nfs: "review_required", iscsi: "inactive" },
-    review_reasons: { smb: "cooling_unverified", nfs: "storage_unverified" } };
+    review_reasons: { smb: "cooling_unverified", nfs: "storage_unverified" }, cooling_gate: "verification_required" };
   let reply = () => jsonResponse({ ...status, update_trial: "publication_interrupted" });
   const h = await createHarness(async (request) => {
     if (request === path) return reply();
@@ -2302,14 +2313,16 @@ async function testSupportSupervisorReviewRetiresWithItsObservation() {
     const observations = await exportedObservations();
     assert.equal(observations.service_runtime, undefined);
     assert.equal(observations.update_trial, undefined);
+    assert.equal(observations.cooling_gate, undefined);
   }
   await settleUI();
   await expectNoSupervisorObservation();
   await h.context.loadServiceRuntimeStatus();
-  const { update_trial: trial, service_runtime: services } = await exportedObservations();
+  const { update_trial: trial, service_runtime: services, cooling_gate: cooling } = await exportedObservations();
   assert.deepEqual(Object.keys(trial), ["status", "received_at"]);
   assert.equal(trial.status, "publication_interrupted");
   assert.ok(Number.isFinite(Date.parse(trial.received_at)));
+  assert.deepEqual(cooling, { status: "verification_required", received_at: trial.received_at });
   assert.deepEqual(services, { services: status.services, review_reasons: status.review_reasons, received_at: trial.received_at });
   reply = () => jsonResponse({ ...status, update_trial: "candidate_boot_unrecorded" });
   await h.context.loadServiceRuntimeStatus();

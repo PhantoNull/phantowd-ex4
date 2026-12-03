@@ -77,6 +77,14 @@ func proveCoolingHold(ctx context.Context, credentials []byte) (result error) {
 		if err := awaitFixtureRuntimeStatus(budget, client, want, reasons); err != nil {
 			return err
 		}
+		status, err := readFixtureRuntimeStatus(budget, client)
+		if err != nil {
+			return err
+		}
+		if status.CoolingGate != "verification_required" {
+			return errors.New("supervisor cooling gate is unavailable during the hold")
+		}
+		fmt.Println("PHANTOWD_RC0_COOLING_RUNTIME gate=verification_required https=authenticated")
 		return proveUpdateTrialObservation(budget, client)
 	})
 	if err := errors.Join(statusErr, checkBootStorage(false), checkCoolingListeners(true),

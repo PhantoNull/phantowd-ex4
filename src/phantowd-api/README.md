@@ -92,8 +92,13 @@ filesystem reserve, no free inodes, a read-only mount, or an unavailable
 observation. Available allocation describes the kernel counters at the
 time of the check. Individual operations still check their own admission.
 The dashboard displays this in the requested supervisor status.
-The status message announces which service, firmware update or management
-state requires review and shows when the browser received the observation.
+The `cooling_gate` label records the supervisor's startup decision for the
+current boot. `verification_required` means the data startup gate is held
+pending qualified cooling. It is visible even with all three services
+inactive. The exact Versatile PB research profile reports `qemu_research`.
+The status message announces which service, firmware update, management
+state or cooling gate requires review and shows when the browser received
+the observation.
 The fixed states are `inactive`, `starting`, `admitted`, `transitioning`,
 `review_required` and `stopped`.
 When the supervisor enters review because an approved storage source could
@@ -125,9 +130,9 @@ versioned, at-most 4 KiB allowlist of runtime/memory values and aggregate sysfs,
 MD-health and visible-mount counts. After an explicit supervisor check in the
 same snapshot cycle, `observations.service_runtime` records the enumerated SMB,
 NFSv3 and iSCSI states and any storage or cooling review reasons. The firmware
-trial and management state filesystem labels appear in
-`observations.update_trial` and `observations.state_media` when reported
-by the supervisor. These observations share the supervisor reply's browser
+trial, management state filesystem and cooling startup labels appear in
+`observations.update_trial`, `observations.state_media` and
+`observations.cooling_gate` when reported by the supervisor. These observations share the supervisor reply's browser
 receipt time. An absent, failed or retired supervisor check omits them. The
 report omits unknown fields, names, paths, raw identifiers, addresses,
 configuration, logs and credentials. Kernel build

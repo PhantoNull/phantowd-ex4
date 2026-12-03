@@ -4364,6 +4364,11 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   Only authenticated HTTPS on IPv4 loopback may listen during the hold.
   The surrounding snapshots require zero TCP listeners and zero bound UDP sockets.
   This evidence covers the isolated cooling-hold boot grant and its shutdown.
+  The same authenticated status reports the supervisor's cooling startup
+  decision separately from the service states. The dashboard can show the
+  hold with no configured data services. The cooling-hold fixture checks
+  the reported gate over HTTPS through the normal unprivileged management
+  process. Physical cooling qualification remains part of M7.3.
   **Build-only hardening increment:** existing QEMU and EX4 B2/B3 resolved-config
   auditors refuse unused `CONFIG_CRYPTO_USER_API*` builtin/module interfaces.
   Internal kernel crypto remains available; no AF_ALG hash backend or kernel

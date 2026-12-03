@@ -64,6 +64,10 @@ func writeRC0CoolingStatus(output io.Writer, sys thermalSource) error {
 func rc0StartupStorage(approval *rc0StorageApproval, researchMachine bool) (*rc0StorageApproval, servicestatus.Snapshot) {
 	result := servicestatus.Snapshot{
 		SMB: servicestatus.Inactive, NFS: servicestatus.Inactive, ISCSI: servicestatus.Inactive,
+		CoolingGate: servicestatus.CoolingVerificationRequired,
+	}
+	if researchMachine {
+		result.CoolingGate = servicestatus.CoolingQEMUResearch
 	}
 	if approval == nil {
 		return nil, result

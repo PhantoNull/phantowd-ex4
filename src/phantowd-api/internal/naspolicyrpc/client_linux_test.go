@@ -324,15 +324,19 @@ func TestRuntimeStatusWireSocket(t *testing.T) {
 	want := servicestatus.Snapshot{SMB: servicestatus.ReviewRequired, NFS: servicestatus.Admitted, ISCSI: servicestatus.Inactive,
 		Reasons: servicestatus.ReviewReasons{SMB: servicestatus.StorageUnverified}}
 	for _, test := range []struct {
-		name  string
-		trial updatetrial.RuntimeStatus
-		media StateMedia
+		name    string
+		trial   updatetrial.RuntimeStatus
+		media   StateMedia
+		cooling servicestatus.CoolingGate
 	}{
-		{"services", 0, 0},
-		{"trial-without-media", updatetrial.StatusPublicationInterrupted, 0},
-		{"unrecorded-candidate", updatetrial.StatusCandidateBootUnrecorded, StateMediaReadOnly},
-		{"media-without-trial", 0, StateMediaReadOnly},
-		{"trial-and-media", updatetrial.StatusPublicationInterrupted, StateMediaNoFreeInodes},
+		{"services", 0, 0, 0},
+		{"trial-without-media", updatetrial.StatusPublicationInterrupted, 0, 0},
+		{"unrecorded-candidate", updatetrial.StatusCandidateBootUnrecorded, StateMediaReadOnly, 0},
+		{"media-without-trial", 0, StateMediaReadOnly, 0},
+		{"trial-and-media", updatetrial.StatusPublicationInterrupted, StateMediaNoFreeInodes, 0},
+		{"cooling-only", 0, 0, servicestatus.CoolingVerificationRequired},
+		{"cooling-without-trial", 0, StateMediaReadOnly, servicestatus.CoolingVerificationRequired},
+		{"all-observations", updatetrial.StatusPublicationInterrupted, StateMediaNoFreeInodes, servicestatus.CoolingQEMUResearch},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			a, b := net.Pipe()
@@ -340,7 +344,9 @@ func TestRuntimeStatusWireSocket(t *testing.T) {
 			defer cancel()
 			c := newClient(a)
 			defer c.Close()
-			actions := channelActions{status: func() servicestatus.Snapshot { return want }}
+			services := want
+			services.CoolingGate = test.cooling
+			actions := channelActions{status: func() servicestatus.Snapshot { return services }}
 			if test.trial != 0 {
 				actions.updateTrial = func(context.Context) updatetrial.RuntimeStatus { return test.trial }
 			}
@@ -349,7 +355,7 @@ func TestRuntimeStatusWireSocket(t *testing.T) {
 			}
 			done := make(chan error, 1)
 			go func() { done <- serve(ctx, b, nil, actions) }()
-			expected := RuntimeObservation{Services: want, UpdateTrial: test.trial, StateMedia: test.media}
+			expected := RuntimeObservation{Services: services, UpdateTrial: test.trial, StateMedia: test.media}
 			if got, err := c.RuntimeStatus(ctx); err != nil || got != expected {
 				t.Fatal(got, err)
 			}
@@ -361,14 +367,17 @@ func TestRuntimeStatusWireSocket(t *testing.T) {
 
 func TestMalformedRuntimeStatusCannotLeaveStreamUsable(t *testing.T) {
 	for name, payload := range map[string][]byte{
-		"wrong-size":          {1, 2, 1},
-		"unknown-state":       {1, 2, 255, 0, 0, 0},
-		"unknown-reason":      {5, 2, 1, 255, 0, 0},
-		"reason-on-live":      {3, 2, 1, 1, 0, 0},
-		"unknown-trial-state": {1, 2, 1, 0, 0, 0, 255},
-		"zero-trial-state":    {1, 2, 1, 0, 0, 0, 0},
-		"unknown-media":       {1, 2, 1, 0, 0, 0, 0, 255},
-		"zero-media":          {1, 2, 1, 0, 0, 0, 0, 0},
+		"wrong-size":                 {1, 2, 1},
+		"unknown-state":              {1, 2, 255, 0, 0, 0},
+		"unknown-reason":             {5, 2, 1, 255, 0, 0},
+		"reason-on-live":             {3, 2, 1, 1, 0, 0},
+		"unknown-trial-state":        {1, 2, 1, 0, 0, 0, 255},
+		"zero-trial-state":           {1, 2, 1, 0, 0, 0, 0},
+		"unknown-media":              {1, 2, 1, 0, 0, 0, 0, 255},
+		"zero-media":                 {1, 2, 1, 0, 0, 0, 0, 0},
+		"unknown-cooling":            {1, 2, 1, 0, 0, 0, 0, 0, 255},
+		"zero-cooling":               {1, 2, 1, 0, 0, 0, 0, 0, 0},
+		"unknown-media-with-cooling": {1, 2, 1, 0, 0, 0, 0, 255, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			a, b := net.Pipe()

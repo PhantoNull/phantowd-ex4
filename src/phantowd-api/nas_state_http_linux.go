@@ -227,6 +227,9 @@ func serveNASRuntimeStatus(w http.ResponseWriter, r *http.Request, auth *authCon
 	if label := observed.StateMedia.Label(); label != "" {
 		reply["state_media"] = label
 	}
+	if label := observed.Services.CoolingGate.Label(); label != "" {
+		reply["cooling_gate"] = label
+	}
 	writeJSON(w, http.StatusOK, reply)
 }
 
