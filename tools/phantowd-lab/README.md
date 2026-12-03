@@ -508,7 +508,11 @@ instead of entering a byte count. The comparison records the estimate and
 source manifest SHA-256 values. A different observed block size reports
 `destination-block-size-mismatch`. An ext filesystem using bigalloc reports
 `allocation-profile-unsupported`. Both require review and withhold the
-counter comparison.
+byte comparison. When the estimate includes `required_per_filesystem_inodes`,
+`inode_review` compares the same filesystem's recorded free inode count.
+Known zero, an exact fit, a shortfall and unavailable counts remain distinct.
+An inode shortfall or unavailable counter requires review regardless of the
+byte result.
 Inputs are not locked or snapshotted, so callers must use
 stable offline copies and prevent concurrent modification during inspection.
 

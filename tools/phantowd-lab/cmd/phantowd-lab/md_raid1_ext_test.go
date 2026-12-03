@@ -41,6 +41,7 @@ func TestInspectExtFromComparedRAID1Extent(t *testing.T) {
 			}{
 				{"observed", "identical", diskimage.ExtStatusCandidate, false, 0, "", "", 0},
 				{"estimate-matched", "identical", diskimage.ExtStatusCandidate, false, 0, "1024", "recorded-at-least-requested", 0},
+				{"estimate-inode-short", "identical", diskimage.ExtStatusCandidate, false, 2, "1024", "recorded-at-least-requested", 0},
 				{"estimate-mismatched", "identical", diskimage.ExtStatusCandidate, false, 2, "4096", "destination-block-size-mismatch", 0},
 				{"explicit-zero", "identical", diskimage.ExtStatusCandidate, false, 0, "0", "recorded-at-least-requested", 0},
 				{"exact-fit", "identical", diskimage.ExtStatusCandidate, false, 0, "1024", "recorded-at-least-requested", 0},
@@ -66,6 +67,8 @@ func TestInspectExtFromComparedRAID1Extent(t *testing.T) {
 						ext := image[start+1024 : start+2048]
 						copy(ext, template[3*sector+1024:3*sector+2048])
 						switch tc.name {
+						case "estimate-inode-short":
+							binary.LittleEndian.PutUint32(ext[16:], 2)
 						case "needs-journal":
 							ext[96] |= 4
 						case "beyond-array":
@@ -89,7 +92,11 @@ func TestInspectExtFromComparedRAID1Extent(t *testing.T) {
 							t.Fatal(err)
 						}
 						path := filepath.Join(t.TempDir(), "estimate.json")
-						if err := os.WriteFile(path, []byte(restoreEstimateJSON(block)), 0600); err != nil {
+						estimate := restoreEstimateJSON(block)
+						if tc.name == "estimate-inode-short" {
+							estimate = restoreEstimateWithInodes(block, 1, 1, 0, 3)
+						}
+						if err := os.WriteFile(path, []byte(estimate), 0600); err != nil {
 							t.Fatal(err)
 						}
 						args = append(args, "--restore-space-estimate", path)
@@ -125,6 +132,13 @@ func TestInspectExtFromComparedRAID1Extent(t *testing.T) {
 						} else if budget.RecordedShortfallBytes == nil || *budget.RecordedShortfallBytes != tc.shortfall ||
 							budget.RecordedUnreservedFreeBytes == nil || *budget.RecordedUnreservedFreeBytes != 1024 {
 							t.Fatalf("incorrect shortfall or budget added across mirrors: %s", output.String())
+						}
+					}
+					if tc.name == "estimate-inode-short" {
+						inode := budget.InodeReview
+						if inode == nil || inode.Relation != "recorded-shortfall" || inode.RecordedFreeInodes == nil || *inode.RecordedFreeInodes != 2 ||
+							inode.RecordedShortfallInodes == nil || *inode.RecordedShortfallInodes != 1 {
+							t.Fatalf("inode count or shortfall differed across matched mirrors: %s", output.String())
 						}
 					}
 					if tc.ext == "" {

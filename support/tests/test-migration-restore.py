@@ -247,9 +247,21 @@ def check_restore_space_budget(source, source_sha256, entries):
             4 * 4096 <= report["allocated_bytes_if_sparse_preserved"] < dense and
             report["additional_bytes"] == allowance and report["required_per_filesystem_bytes"] == dense + allowance,
             "the restore budget must round file data and count a hard-linked inode once")
+    inode_result = subprocess.run([*command, "--source-sha256", source_sha256, "--additional-bytes", str(allowance),
+                                   "--additional-inodes", "3"], capture_output=True, timeout=20)
+    require(inode_result.returncode == 0 and not inode_result.stderr and b"data/" not in inode_result.stdout,
+            "inode budget must validate the pinned manifest without paths")
+    inode_report = json.loads(inode_result.stdout)
+    require(inode_report["format"] == "phantowd-share-restore-space-v2" and
+            inode_report["directory_inodes"] == 1 and inode_report["symlink_inodes"] == 3 and
+            inode_report["additional_inodes"] == 3 and inode_report["required_per_filesystem_inodes"] == 11 and
+            inode_report["required_per_filesystem_bytes"] == report["required_per_filesystem_bytes"],
+            "inode budget must omit the existing root and count both regular and symbolic hard links once")
     for options in (
         ["--source-sha256", "0" * 64],
         ["--source-sha256", source_sha256, "--additional-bytes", str((1 << 64) - 1)],
+        ["--source-sha256", source_sha256, "--additional-inodes", str((1 << 64) - 1)],
+        ["--source-sha256", source_sha256, "--additional-inodes", "-1"],
     ):
         refused = subprocess.run([*command, *options], capture_output=True, timeout=20)
         require(refused.returncode == 1 and not refused.stdout and str(source).encode() not in refused.stderr,

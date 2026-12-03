@@ -14,11 +14,18 @@ import (
 
 // This comparison concerns recorded counters, never actual allocator capacity.
 type extSpaceBudgetReview struct {
-	Relation                    string  `json:"relation"`
-	ObservedBlockSizeBytes      uint64  `json:"observed_block_size_bytes,omitempty"`
-	RecordedUnreservedFreeBytes *uint64 `json:"recorded_unreserved_free_bytes"`
-	RecordedShortfallBytes      *uint64 `json:"recorded_shortfall_bytes"`
-	MigrationCapacityQualified  bool    `json:"migration_capacity_qualified"`
+	Relation                    string                `json:"relation"`
+	ObservedBlockSizeBytes      uint64                `json:"observed_block_size_bytes,omitempty"`
+	RecordedUnreservedFreeBytes *uint64               `json:"recorded_unreserved_free_bytes"`
+	RecordedShortfallBytes      *uint64               `json:"recorded_shortfall_bytes"`
+	MigrationCapacityQualified  bool                  `json:"migration_capacity_qualified"`
+	InodeReview                 *extInodeBudgetReview `json:"inode_review,omitempty"`
+}
+
+type extInodeBudgetReview struct {
+	Relation                string  `json:"relation"`
+	RecordedFreeInodes      *uint64 `json:"recorded_free_inodes"`
+	RecordedShortfallInodes *uint64 `json:"recorded_shortfall_inodes"`
 }
 
 type filesystemSpaceRequest struct {
@@ -68,6 +75,9 @@ func parseStorageSpaceArgs(args []string) ([]string, *filesystemSpaceRequest, er
 
 func reviewRecordedExtSpace(counters *diskimage.ExtSpaceCounters, blockSize uint64, usesBigalloc bool, requested *filesystemSpaceRequest) *extSpaceBudgetReview {
 	review := &extSpaceBudgetReview{Relation: "unobserved"}
+	if requested.estimate != nil && requested.estimate.RequiredPerFilesystemInodes != nil {
+		review.InodeReview = reviewRecordedExtInodes(counters, *requested.estimate.RequiredPerFilesystemInodes)
+	}
 	if counters == nil {
 		return review
 	}
@@ -93,8 +103,22 @@ func reviewRecordedExtSpace(counters *diskimage.ExtSpaceCounters, blockSize uint
 	return review
 }
 
+func reviewRecordedExtInodes(counters *diskimage.ExtSpaceCounters, requested uint64) *extInodeBudgetReview {
+	if counters == nil || counters.InodeCounters == nil {
+		return &extInodeBudgetReview{Relation: "unobserved"}
+	}
+	recorded, shortfall := uint64(counters.InodeCounters.FreeInodeCount), uint64(0)
+	relation := "recorded-at-least-requested"
+	if recorded < requested {
+		shortfall = requested - recorded
+		relation = "recorded-shortfall"
+	}
+	return &extInodeBudgetReview{Relation: relation, RecordedFreeInodes: &recorded, RecordedShortfallInodes: &shortfall}
+}
+
 func (r extSpaceBudgetReview) requiresReview() bool {
-	return r.Relation != "recorded-at-least-requested"
+	return r.Relation != "recorded-at-least-requested" ||
+		(r.InodeReview != nil && r.InodeReview.Relation != "recorded-at-least-requested")
 }
 
 // Called after conflicting-layer counters have been withheld. Reports remain

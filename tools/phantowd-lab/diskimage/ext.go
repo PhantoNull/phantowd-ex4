@@ -82,12 +82,19 @@ func (r ExtReport) UsesBigalloc() bool {
 // UnreservedFreeBytes subtracts the recorded reservation, clamped at zero.
 // Quotas, metadata, recovery, image freshness and migration needs are unqualified.
 type ExtSpaceCounters struct {
-	FreeBlockCount             uint64 `json:"free_block_count"`
-	ReservedBlockCount         uint64 `json:"reserved_block_count"`
-	FreeBytes                  uint64 `json:"free_bytes"`
-	ReservedBytes              uint64 `json:"reserved_bytes"`
-	UnreservedFreeBytes        uint64 `json:"unreserved_free_bytes"`
-	MigrationCapacityQualified bool   `json:"migration_capacity_qualified"`
+	FreeBlockCount             uint64            `json:"free_block_count"`
+	ReservedBlockCount         uint64            `json:"reserved_block_count"`
+	FreeBytes                  uint64            `json:"free_bytes"`
+	ReservedBytes              uint64            `json:"reserved_bytes"`
+	UnreservedFreeBytes        uint64            `json:"unreserved_free_bytes"`
+	InodeCounters              *ExtInodeCounters `json:"inode_counters,omitempty"`
+	MigrationCapacityQualified bool              `json:"migration_capacity_qualified"`
+}
+
+// ExtInodeCounters records the bounded inode counts from the same superblock.
+type ExtInodeCounters struct {
+	InodeCount     uint32 `json:"inode_count"`
+	FreeInodeCount uint32 `json:"free_inode_count"`
 }
 
 // InspectExtSuperblock reads the ext-family superblock at the standard
@@ -259,6 +266,12 @@ func InspectExtSuperblock(image io.ReaderAt, imageSize int64, firstLBA, lastLBA 
 		FreeBlockCount: freeBlockCount, ReservedBlockCount: reservedBlocks,
 		FreeBytes: freeBlockCount * blockSize, ReservedBytes: reservedBlocks * blockSize,
 		UnreservedFreeBytes: unreservedBlocks * blockSize,
+	}
+	inodeCount := binary.LittleEndian.Uint32(superblock[0x00:0x04])
+	freeInodes := binary.LittleEndian.Uint32(superblock[0x10:0x14])
+	blockGroups := 1 + (blockCount-uint64(firstDataBlock)-1)/uint64(blocksPerGroup)
+	if inodeCount > 0 && freeInodes <= inodeCount && 1+uint64(inodeCount-1)/uint64(inodesPerGroup) <= blockGroups {
+		report.SpaceCounters.InodeCounters = &ExtInodeCounters{InodeCount: inodeCount, FreeInodeCount: freeInodes}
 	}
 	report.Findings = []string{"ext-family superblock fields are structurally plausible; filesystem integrity, WD compatibility and mount safety are unqualified"}
 	return report, nil

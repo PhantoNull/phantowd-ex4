@@ -26,7 +26,7 @@ ACL_NAMES = {"system.posix_acl_access", "system.posix_acl_default"}
 DIGEST = re.compile(r"[0-9a-f]{64}")
 HEX_BYTES = re.compile(r"(?:[0-9a-f]{2})*")
 EXT_BLOCK_BYTES = tuple(1 << exponent for exponent in range(10, 17))
-MAX_FILESYSTEM_BYTES = (1 << 64) - 1
+MAX_UINT64 = (1 << 64) - 1
 
 
 
@@ -428,15 +428,25 @@ def sparse_data_blocks(size, holes, block_bytes):
     return blocks
 
 
-def estimate_restore_space(source, source_sha256, block_bytes, additional_bytes):
+def estimate_restore_space(source, source_sha256, block_bytes, additional_bytes, additional_inodes=None):
     if not DIGEST.fullmatch(source_sha256):
         raise ValueError("source manifest SHA-256 must be lowercase hexadecimal")
-    if block_bytes not in EXT_BLOCK_BYTES or not 0 <= additional_bytes <= MAX_FILESYSTEM_BYTES:
+    if block_bytes not in EXT_BLOCK_BYTES or not 0 <= additional_bytes <= MAX_UINT64:
         raise ValueError("invalid destination block size or additional byte allowance")
+    if additional_inodes is not None and not 0 <= additional_inodes <= MAX_UINT64:
+        raise ValueError("invalid additional inode allowance")
     entries = load_entries(source, source_sha256)
-    inodes = logical_bytes = dense_bytes = sparse_bytes = 0
+    inodes = directory_inodes = symlink_inodes = logical_bytes = dense_bytes = sparse_bytes = 0
     for path, entry in entries.items():
-        if not stat.S_ISREG(entry["mode"]) or path != entry["hardlink_anchor"]:
+        mode = entry["mode"]
+        anchor = entry["hardlink_anchor"]
+        if stat.S_ISDIR(mode):
+            directory_inodes += path != "."  # The destination root already exists.
+            continue
+        if stat.S_ISLNK(mode):
+            symlink_inodes += anchor is None or path == anchor
+            continue
+        if path != anchor:
             continue
         size = entry["size_bytes"]
         inodes += 1
@@ -444,9 +454,9 @@ def estimate_restore_space(source, source_sha256, block_bytes, additional_bytes)
         dense_bytes += ((size + block_bytes - 1) // block_bytes) * block_bytes
         sparse_bytes += sparse_data_blocks(size, entry["sparse_holes"], block_bytes) * block_bytes
     required = dense_bytes + additional_bytes
-    if required > MAX_FILESYSTEM_BYTES:
+    if required > MAX_UINT64:
         raise ValueError("restore byte estimate exceeds the inspectable filesystem byte range")
-    return {
+    report = {
         "format": "phantowd-share-restore-space-v1",
         "source_manifest_sha256": source_sha256,
         "destination_block_bytes": block_bytes,
@@ -457,6 +467,14 @@ def estimate_restore_space(source, source_sha256, block_bytes, additional_bytes)
         "additional_bytes": additional_bytes,
         "required_per_filesystem_bytes": required,
     }
+    if additional_inodes is not None:
+        required_inodes = inodes + directory_inodes + symlink_inodes + additional_inodes
+        if required_inodes > MAX_UINT64:
+            raise ValueError("restore inode estimate exceeds the inspectable count range")
+        report.update(format="phantowd-share-restore-space-v2", directory_inodes=directory_inodes,
+                      symlink_inodes=symlink_inodes, additional_inodes=additional_inodes,
+                      required_per_filesystem_inodes=required_inodes)
+    return report
 
 
 def main():
@@ -467,10 +485,12 @@ def main():
     parser.add_argument("--verify-restored", nargs=2, metavar=("SOURCE_MANIFEST", "RESTORED_ROOT"),
                         help="compare an independently pinned source manifest with a fresh restored-tree observation")
     parser.add_argument("--estimate-restore-space", metavar="SOURCE_MANIFEST",
-                        help="estimate regular-file restore bytes from an independently pinned source manifest")
+                        help="estimate restore bytes and optional inode requirements from a pinned source manifest")
     parser.add_argument("--destination-block-bytes", type=int, choices=EXT_BLOCK_BYTES,
                         help="allocation block size of the intended non-bigalloc ext filesystem")
     parser.add_argument("--additional-bytes", type=int, help="extra bytes to add to the dense estimate")
+    parser.add_argument("--additional-inodes", type=int,
+                        help="enable inode budgeting and add this many destination inodes")
     parser.add_argument("--source-sha256", help="independently recorded SHA-256 of the source manifest")
     args = parser.parse_args()
     modes = (args.root, args.compare, args.verify_restored, args.estimate_restore_space)
@@ -481,14 +501,16 @@ def main():
             args.source_sha256 is not None and not DIGEST.fullmatch(args.source_sha256)):
         parser.error("--verify-restored and --estimate-restore-space require --source-sha256 with 64 lowercase hexadecimal digits")
     if args.estimate_restore_space is None and (
-            args.destination_block_bytes is not None or args.additional_bytes is not None):
-        parser.error("destination block size and additional bytes require --estimate-restore-space")
+            args.destination_block_bytes is not None or args.additional_bytes is not None or
+            args.additional_inodes is not None):
+        parser.error("destination block size and byte/inode allowances require --estimate-restore-space")
     if args.estimate_restore_space is not None:
         if args.destination_block_bytes is None:
             parser.error("--estimate-restore-space requires --destination-block-bytes")
         try:
             report = estimate_restore_space(args.estimate_restore_space, args.source_sha256,
-                                            args.destination_block_bytes, args.additional_bytes or 0)
+                                            args.destination_block_bytes, args.additional_bytes or 0,
+                                            args.additional_inodes)
         except (OSError, ValueError, RuntimeError, OverflowError):
             print("Share restore space estimate input is invalid, changed or unavailable", file=sys.stderr)
             return 1

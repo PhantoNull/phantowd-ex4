@@ -91,3 +91,71 @@ func TestInspectStorageImageSetRestoreSpaceEstimate(t *testing.T) {
 		})
 	}
 }
+
+func restoreEstimateWithInodes(block, directory, symlink, extra, total uint64) string {
+	v1 := strings.Replace(restoreEstimateJSON(block), "restore-space-v1", "restore-space-v2", 1)
+	return strings.TrimSuffix(v1, "}") + fmt.Sprintf(`,"directory_inodes":%d,"symlink_inodes":%d,"additional_inodes":%d,"required_per_filesystem_inodes":%d}`, directory, symlink, extra, total)
+}
+
+func TestRestoreSpaceEstimateRejectsInvalidInodeExtension(t *testing.T) {
+	valid := restoreEstimateWithInodes(1024, 2, 1, 1, 5)
+	for _, input := range []string{
+		strings.Replace(valid, "restore-space-v2", "restore-space-v1", 1),
+		strings.Replace(valid, `"additional_inodes":1,`, "", 1),
+		strings.Replace(valid, `"directory_inodes":2`, `"directory_inodes":2,"directory_inodes":2`, 1),
+		restoreEstimateWithInodes(1024, 2, 1, 1, 4),
+		restoreEstimateWithInodes(1024, 2, 1, 1, 6),
+		restoreEstimateWithInodes(1024, 2, 1, ^uint64(0), 3),
+	} {
+		if estimate, _, err := parseRestoreSpaceEstimate([]byte(input)); estimate != nil || err == nil {
+			t.Fatalf("accepted inconsistent inode counts %q", input)
+		}
+	}
+}
+
+func TestInspectStorageImageSetRestoreInodeRequirement(t *testing.T) {
+	for _, tc := range []struct {
+		name, relation string
+		free           uint32
+		shortfall      uint64
+		exit           int
+	}{
+		{"exact", "recorded-at-least-requested", 5, 0, 0},
+		{"short", "recorded-shortfall", 4, 1, 2},
+		{"empty", "recorded-shortfall", 0, 5, 2},
+		{"invalid", "unobserved", 33, 0, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			image := imageSetSpaceFixture()
+			binary.LittleEndian.PutUint32(image[64*512+1024+16:], tc.free)
+			dir := t.TempDir()
+			path, estimatePath := filepath.Join(dir, "disk.img"), filepath.Join(dir, "estimate.json")
+			if err := os.WriteFile(path, image, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(estimatePath, []byte(restoreEstimateWithInodes(1024, 2, 1, 1, 5)), 0600); err != nil {
+				t.Fatal(err)
+			}
+			var output bytes.Buffer
+			code, err := run([]string{"inspect-storage-image-set", "--restore-space-estimate", estimatePath, path}, &output)
+			var report storageImageSetAssessment
+			if err != nil || code != tc.exit || json.Unmarshal(output.Bytes(), &report) != nil || report.MigrationAuthorized ||
+				report.RestoreSpaceEstimate == nil || report.RestoreSpaceEstimate.RequiredPerFilesystemInodes == nil || *report.RestoreSpaceEstimate.RequiredPerFilesystemInodes != 5 {
+				t.Fatalf("code=%d error=%v report=%s", code, err, output.String())
+			}
+			budget := report.Inputs[0].PartitionObservations[0].ExtSpaceBudgetReview
+			if budget == nil || budget.Relation != "recorded-at-least-requested" || budget.InodeReview == nil || budget.InodeReview.Relation != tc.relation {
+				t.Fatalf("unexpected result: %s", output.String())
+			}
+			inode := budget.InodeReview
+			if tc.relation == "unobserved" {
+				if inode.RecordedFreeInodes != nil || inode.RecordedShortfallInodes != nil {
+					t.Fatalf("unobserved inode counts were reported as numbers: %s", output.String())
+				}
+			} else if inode.RecordedFreeInodes == nil || *inode.RecordedFreeInodes != uint64(tc.free) ||
+				inode.RecordedShortfallInodes == nil || *inode.RecordedShortfallInodes != tc.shortfall {
+				t.Fatalf("unexpected inode count or shortfall: %s", output.String())
+			}
+		})
+	}
+}

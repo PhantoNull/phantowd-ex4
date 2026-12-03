@@ -18,9 +18,10 @@ import (
 const restoreSpaceEstimateLimit = 4096
 
 type restoreSpaceEstimate struct {
-	ReportSHA256          string `json:"report_sha256"`
-	SourceManifestSHA256  string `json:"source_manifest_sha256"`
-	DestinationBlockBytes uint64 `json:"destination_block_bytes"`
+	ReportSHA256                string  `json:"report_sha256"`
+	SourceManifestSHA256        string  `json:"source_manifest_sha256"`
+	DestinationBlockBytes       uint64  `json:"destination_block_bytes"`
+	RequiredPerFilesystemInodes *uint64 `json:"required_per_filesystem_inodes,omitempty"`
 }
 
 func (r *filesystemSpaceRequest) load() error {
@@ -47,6 +48,7 @@ func parseRestoreSpaceEstimate(data []byte) (*restoreSpaceEstimate, uint64, erro
 	invalid := errors.New("invalid share restore-space estimate")
 	var format string
 	var inodes, logical, sparse, dense, additional, required uint64
+	var directories, symlinks, extraInodes, requiredInodes uint64
 	var estimate restoreSpaceEstimate
 	fields := map[string]any{
 		"format":                              &format,
@@ -59,6 +61,13 @@ func parseRestoreSpaceEstimate(data []byte) (*restoreSpaceEstimate, uint64, erro
 		"additional_bytes":                    &additional,
 		"required_per_filesystem_bytes":       &required,
 	}
+
+	inodeFields := map[string]any{
+		"directory_inodes":               &directories,
+		"symlink_inodes":                 &symlinks,
+		"additional_inodes":              &extraInodes,
+		"required_per_filesystem_inodes": &requiredInodes,
+	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
 		return nil, 0, invalid
@@ -67,6 +76,9 @@ func parseRestoreSpaceEstimate(data []byte) (*restoreSpaceEstimate, uint64, erro
 		token, err := decoder.Token()
 		key, ok := token.(string)
 		field, expected := fields[key]
+		if !expected {
+			field, expected = inodeFields[key]
+		}
 		if err != nil || !ok || !expected {
 			return nil, 0, invalid
 		}
@@ -75,6 +87,7 @@ func parseRestoreSpaceEstimate(data []byte) (*restoreSpaceEstimate, uint64, erro
 			return nil, 0, invalid
 		}
 		delete(fields, key)
+		delete(inodeFields, key)
 	}
 	if token, err := decoder.Token(); err != nil || token != json.Delim('}') || len(fields) != 0 {
 		return nil, 0, invalid
@@ -90,9 +103,32 @@ func parseRestoreSpaceEstimate(data []byte) (*restoreSpaceEstimate, uint64, erro
 	if _, err := hex.DecodeString(digest); err != nil {
 		return nil, 0, invalid
 	}
-	if format != "phantowd-share-restore-space-v1" || block < 1024 || block > 65536 || block&(block-1) != 0 ||
+	if block < 1024 || block > 65536 || block&(block-1) != 0 ||
 		(inodes == 0 && logical != 0) || (logical == 0 && dense != 0) || logical > dense || sparse > dense || dense%block != 0 || sparse%block != 0 ||
 		dense > math.MaxUint64-additional || required != dense+additional {
+		return nil, 0, invalid
+	}
+	switch format {
+	case "phantowd-share-restore-space-v1":
+		if len(inodeFields) != 4 {
+			return nil, 0, invalid
+		}
+	case "phantowd-share-restore-space-v2":
+		if len(inodeFields) != 0 {
+			return nil, 0, invalid
+		}
+		remaining := requiredInodes
+		for _, count := range []uint64{inodes, directories, symlinks, extraInodes} {
+			if count > remaining {
+				return nil, 0, invalid
+			}
+			remaining -= count
+		}
+		if remaining != 0 {
+			return nil, 0, invalid
+		}
+		estimate.RequiredPerFilesystemInodes = &requiredInodes
+	default:
 		return nil, 0, invalid
 	}
 	estimate.ReportSHA256 = fmt.Sprintf("%x", sha256.Sum256(data))

@@ -212,7 +212,8 @@ python3 -B support/share_restore_evidence.py \
   --estimate-restore-space "$SOURCE_MANIFEST" \
   --source-sha256 "$SOURCE_MANIFEST_SHA256" \
   --destination-block-bytes "$DESTINATION_BLOCK_BYTES" \
-  --additional-bytes "$ADDITIONAL_BYTES" > "$EVIDENCE_DIR/share-restore-space.json"
+  --additional-bytes "$ADDITIONAL_BYTES" \
+  --additional-inodes "$ADDITIONAL_INODES" > "$EVIDENCE_DIR/share-restore-space.json"
 ```
 
 The report counts each regular-file inode once and rounds its data to the
@@ -225,7 +226,14 @@ The `required_per_filesystem_bytes` field sums the dense estimate and the
 explicit additional allowance, which defaults to zero. Set the allowance
 using the destination's metadata, directory, symlink, attribute and
 operating-space needs. Record other payloads that must share the same volume.
-Pass the saved estimate when inspecting the intended offline filesystem.
+
+`--additional-inodes` includes inode budgeting in the saved estimate. Use
+zero when the tree covers all expected additions and the restore root already
+exists. The estimate counts each regular file and symbolic link inode once
+across hard links, plus each subdirectory. Add any planned staging files or
+new destination roots to the allowance. Existing byte-only reports still
+support a byte comparison. Pass the saved estimate when inspecting the
+intended offline filesystem.
 
 ```bash
 phantowd-lab inspect-storage-image-set \
@@ -235,11 +243,14 @@ phantowd-lab inspect-storage-image-set \
 
 For MD v1.0 and v1.2 RAID1, use the same option with `--compare-raid1-data`
 and `--inspect-ext` on the copies of all active members. The inspection
-records the estimate and source manifest digests, and compares counters only
+records the estimate and source manifest digests. It compares available bytes
 when the observed ext block size matches the estimate and the filesystem uses
-ordinary blocks. A different block size or bigalloc requires review.
+ordinary blocks. A different block size or bigalloc requires review. When
+the estimate includes inode budgeting, the report also compares recorded
+free inodes separately. A shortfall or unavailable inode counter requires
+review even when the recorded byte count is sufficient.
 
-A sufficient recorded counter still requires the filesystem, recovery and
+Sufficient recorded counters still require the filesystem, recovery and
 restore checks described here.
 The report contains counts and the source digest. It omits paths and file
 contents, and refuses an altered manifest or a byte count outside the
