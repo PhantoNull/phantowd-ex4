@@ -278,7 +278,7 @@ jobs:
           reports="$RUNNER_TEMP/phantowd-rc0"
           comparison="$RUNNER_TEMP/phantowd-rc0-comparison/rc0-armv5"
           evidence="$RUNNER_TEMP/rc0-state-recovery"
-          recovery_logs=$(sh support/qemu-rc0-check-state-recovery.sh --files complete)
+          recovery_logs=$(sh support/qemu-rc0-check-state-recovery.sh --files read-only-save)
           set -- $recovery_logs
           mkdir "$evidence"
           for name do cp "$reports/$name" "$evidence/"; done
@@ -643,7 +643,7 @@ jobs:
           for lane in one two; do
             sh support/rc0-reproducibility-receipt.sh --verify-state-recovery \
               "$RUNNER_TEMP/rc0-state-recovery/phantowd-rc0-state-recovery-$GITHUB_RUN_ATTEMPT-$lane" \
-              "$RUNNER_TEMP/rc0-reproducibility.txt" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$lane" complete
+              "$RUNNER_TEMP/rc0-reproducibility.txt" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$lane" read-only-save
           done
 
       - name: Download the two TLS persistence records
@@ -669,7 +669,7 @@ jobs:
       - name: Verify both NAS restore records against the comparison receipt
         run: |
           for lane in one two; do
-            sh support/rc0-reproducibility-receipt.sh --verify-nas-restore-repeated-receipt \
+            sh support/rc0-reproducibility-receipt.sh --verify-nas-restore-repeated-unpublished \
               "$RUNNER_TEMP/rc0-nas-restore/phantowd-rc0-nas-restore-$GITHUB_RUN_ATTEMPT-$lane" \
               "$RUNNER_TEMP/rc0-reproducibility.txt" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$lane"
           done

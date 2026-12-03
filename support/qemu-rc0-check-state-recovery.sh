@@ -5,10 +5,14 @@ set -eu
 
 if [ "${1:-}" = --files ] && [ "$#" -eq 2 ]; then
     layout=$2
-    set -- state-media network-boot-review
+    set -- state-media
+    if [ "$layout" = read-only-save ]; then
+        set -- "$@" state-media-read-only
+    fi
+    set -- "$@" network-boot-review
     case "$layout" in
         legacy|boot-publication) ;;
-        network-publication|admin-console|complete) set -- "$@" network-publication-recovery ;;
+        network-publication|admin-console|complete|read-only-save) set -- "$@" network-publication-recovery ;;
         *) echo 'Unknown state recovery evidence layout' >&2; exit 2 ;;
     esac
     set -- "$@" chap-rotation-review
@@ -16,11 +20,11 @@ if [ "${1:-}" = --files ] && [ "$#" -eq 2 ]; then
         set -- "$@" boot-publication-recovery
     fi
     case "$layout" in
-        admin-console|complete) set -- "$@" admin-console-recovery admin-console-reopen ;;
+        admin-console|complete|read-only-save) set -- "$@" admin-console-recovery admin-console-reopen ;;
     esac
-    if [ "$layout" = complete ]; then
-        set -- "$@" maintenance-stop
-    fi
+    case "$layout" in
+        complete|read-only-save) set -- "$@" maintenance-stop ;;
+    esac
     printf 'rc0-management.%s.log\n' "$@"
     exit 0
 fi

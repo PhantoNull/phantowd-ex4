@@ -675,6 +675,28 @@ seal_recovery_layout "$@"
 mv "$state_recovery/$network_publication_log" "$temporary/network-publication-recovery.log"
 expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one complete
 grep -F 'state-recovery evidence requires a regular rc0-management.network-publication-recovery.log' "$temporary/receipt-error" >/dev/null
+cp "$temporary/network-publication-recovery.log" "$state_recovery/$network_publication_log"
+read_only_log=rc0-management.state-media-read-only.log
+expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one read-only-save
+grep -F "state-recovery evidence requires a regular $read_only_log" "$temporary/receipt-error" >/dev/null
+state_boot_log state-media-read-only "EXT4-fs (sdb): re-mounted $registry_uuid ro." \
+    "EXT4-fs (sdb): re-mounted $registry_uuid r/w." \
+    'PHANTOWD_RC0_NAS_READ_ONLY_SAVE save=refused reason=read_only https=authenticated policy=original stage=absent explicit_retry=verified revision=2' \
+    > "$temporary/state-read-only.log"
+cp "$temporary/state-read-only.log" "$state_recovery/$read_only_log"
+# The archive inserts read-only immediately after state-media.
+shift
+set -- "$media_log" "$read_only_log" "$@"
+seal_recovery_layout "$@"
+expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one read-only-save
+grep -F "state-recovery evidence lacks an ordered result and shutdown in $media_log" "$temporary/receipt-error" >/dev/null
+cp "$temporary/state-repeated-full-media.log" "$state_recovery/$media_log"
+seal_recovery_layout "$@"
+run_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one read-only-save >/dev/null
+sed 's/explicit_retry=verified/explicit_retry=skipped/' "$temporary/state-read-only.log" > "$state_recovery/$read_only_log"
+seal_recovery_layout "$@"
+expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one read-only-save
+grep -F "state-recovery evidence lacks an ordered result and shutdown in $read_only_log" "$temporary/receipt-error" >/dev/null
 
 initial="$temporary/initial-recovery"
 mkdir "$initial"
@@ -899,23 +921,18 @@ cp "$recovery_log" "$temporary/recovery-without-repeated-receipt"
 write_restore_recovery_checksums
 run_receipt --verify-nas-restore-repeated-receipt "$restore" "$full_receipt" 123456789 2 one > "$temporary/receipt"
 grep -Fx 'Verified RC0 nas-restore-repeated-receipt evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
-check_repeated_unpublished() {
-    sh "$script_dir/qemu-rc0-check-nas-restore.sh" --require-repeated-unpublished-recovery \
-        "$restore/rc0-management.restore-seed.log" "$restore/rc0-management.restore-reopen.log" "$recovery_log" >/dev/null
-}
-if check_repeated_unpublished; then
-    echo 'Repeated unpublished NAS recovery accepted a missing receipt' >&2
-    exit 1
-fi
+expect_no_receipt --verify-nas-restore-repeated-unpublished "$restore" "$full_receipt" 123456789 2 one
+grep -F 'NAS restore evidence lacks ordered' "$temporary/receipt-error" >/dev/null
 repeated_unpublished='PHANTOWD_RC0_NAS_UNPUBLISHED_REPEATED attempts=2 originals=retained interrupted_move=resumed default_collision=refused revision=2'
 awk -v report="$repeated_unpublished" '1; NR == 1 { print report }' "$recovery_log" > "$temporary/recovery-with-unpublished"
 cp "$temporary/recovery-with-unpublished" "$recovery_log"
-check_repeated_unpublished
+write_restore_recovery_checksums
+run_receipt --verify-nas-restore-repeated-unpublished "$restore" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 nas-restore-repeated-unpublished evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
 printf '%s\r\n' "$repeated_unpublished" >> "$recovery_log"
-if check_repeated_unpublished; then
-    echo 'Repeated unpublished NAS recovery accepted a duplicate receipt' >&2
-    exit 1
-fi
+write_restore_recovery_checksums
+expect_no_receipt --verify-nas-restore-repeated-unpublished "$restore" "$full_receipt" 123456789 2 one
+grep -F 'NAS restore evidence lacks ordered' "$temporary/receipt-error" >/dev/null
 awk -v report="$repeated_receipt" '1; /^PHANTOWD_RC0_NAS_OLD_RECEIPT_RETAINED / { print report }' \
     "$temporary/recovery-without-repeated-receipt" > "$recovery_log"
 write_restore_recovery_checksums

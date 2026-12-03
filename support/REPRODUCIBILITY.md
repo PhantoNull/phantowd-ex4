@@ -257,6 +257,14 @@ checkout's own guest verifiers, including the management boot comparison
 specified by that checkout's workflow. It prints a run record after both
 lanes and all guest records pass.
 
+For workflows that collect the read-only save log, each lane's state
+recovery archive must prove a save refusal on a read-only filesystem,
+an explicit save after writes are restored and both out-of-space recoveries.
+Workflows with the repeated interrupted save check also require the NAS
+restore archive to show that both operations at the same revision were
+retained independently. The offline replay selects each check from the
+recorded checkout's workflow.
+
 Add `--with-sbom` to include both packaged API and package-license checks
 in the same replay. Supply the pinned host Go SDK and the SPDX schema whose
 SHA-256 is recorded in the exact checkout's `versions.env`. Include

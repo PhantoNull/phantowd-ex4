@@ -58,6 +58,16 @@ class RoutingTests(unittest.TestCase):
         self.assertIn('--compiled "$logs-one" "$logs-two"', compare)
         self.assertIn('"$RUNNER_TEMP/rc0-one" "$RUNNER_TEMP/rc0-two"', compare)
 
+    def test_rc0_recovery_archive_checks_match_the_collected_evidence(self):
+        workflow = (ROOT / ".github/workflows/rc0-reproducibility.yml").read_text()
+        build, compare = workflow.split("  compare-compiled:\n", 1)
+        self.assertIn("--files read-only-save)", build)
+        self.assertIn('"$GITHUB_RUN_ATTEMPT" "$lane" read-only-save', compare)
+        self.assertIn("--verify-nas-restore-repeated-unpublished ", compare)
+        replay = (ROOT / "support/verify-rc0-run.sh").read_text()
+        self.assertIn("--files read-only-save)", replay)
+        self.assertIn("--verify-nas-restore-repeated-unpublished ", replay)
+
     def test_light_promotion_check_covers_pr_and_main_push(self):
         text = (ROOT / '.github/workflows/promotion-tree.yml').read_text()
         self.assertIn('  pull_request:\n    branches: [main]', text)
