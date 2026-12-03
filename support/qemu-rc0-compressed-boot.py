@@ -22,11 +22,27 @@ REQUIRED = (
 FAILED = (b"Kernel panic", b"PHANTOWD_QEMU_ERROR", b"PHANTOWD_API_READY")
 MAX_LOG_BYTES = 2 * 1024**2
 BOOT_SECONDS = 120
+SQUASHFS_SUPERBLOCK_BYTES = 96
+CODEC_IDS = {"gzip": 1, "xz": 4, "zstd": 6}
 
 
 def sha256(path):
     with path.open("rb") as source:
         return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def check_superblock(image, report):
+    with image.open("rb") as source:
+        header = source.read(SQUASHFS_SUPERBLOCK_BYTES)
+    # SquashFS stores its version, compression and extent in little-endian order.
+    if len(header) != SQUASHFS_SUPERBLOCK_BYTES or header[:4] != b"hsqs" or header[28:32] != b"\x04\x00\x00\x00":
+        raise ValueError("the compressed image must have a SquashFS 4.0 superblock")
+    block_size = int.from_bytes(header[12:16], "little")
+    compression = int.from_bytes(header[20:22], "little")
+    bytes_used = int.from_bytes(header[40:48], "little")
+    if (compression != CODEC_IDS[report["codec"]] or block_size != report.get("block_bytes")
+            or not SQUASHFS_SUPERBLOCK_BYTES < bytes_used <= report["squashfs_bytes"]):
+        raise ValueError("the SquashFS superblock differs from the packing report")
 
 
 def check_inputs(args):
@@ -40,12 +56,13 @@ def check_inputs(args):
     report = json.loads(data)
     if (not isinstance(report, dict) or report.get("format") != "phantowd-rc0-squashfs-evaluation-v1"
             or report.get("flashable") is not False or report.get("installable") is not False
-            or report.get("codec") not in ("gzip", "xz", "zstd")
+            or not isinstance(report.get("codec"), str) or report["codec"] not in CODEC_IDS
             or report.get("squashfs_bytes") != args.image.stat().st_size):
         raise ValueError("a matching SquashFS evaluation report is required")
     hashes = {name: sha256(getattr(args, name)) for name in ("image", "kernel", "dtb")}
     if report.get("squashfs_sha256") != hashes["image"]:
         raise ValueError("the compressed image differs from the packing report")
+    check_superblock(args.image, report)
     return report["codec"], hashlib.sha256(data).hexdigest(), hashes
 
 

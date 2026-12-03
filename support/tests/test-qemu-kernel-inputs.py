@@ -150,7 +150,7 @@ class KernelInputs(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         inputs.audit(config)
 
-    def test_rc0_requires_acl_and_unambiguous_packet_config(self):
+    def test_rc0_requires_acl_and_unambiguous_packet_and_xz_config(self):
         with tempfile.TemporaryDirectory() as temp:
             config = Path(temp) / "config"
             good = "\n".join(inputs.REQUIRED + inputs.RC0_REQUIRED) + "\n"
@@ -160,7 +160,11 @@ class KernelInputs(unittest.TestCase):
                     ("CONFIG_EXT4_FS_POSIX_ACL", good.replace(
                         "CONFIG_EXT4_FS_POSIX_ACL=y",
                         "# CONFIG_EXT4_FS_POSIX_ACL is not set")),
-                    ("CONFIG_PACKET", good + "# CONFIG_PACKET is not set\n")):
+                    ("CONFIG_PACKET", good + "# CONFIG_PACKET is not set\n"),
+                    ("CONFIG_SQUASHFS", good.replace("CONFIG_SQUASHFS=y", "CONFIG_SQUASHFS=m")),
+                    ("CONFIG_SQUASHFS_XZ", good.replace("CONFIG_SQUASHFS_XZ=y", "")),
+                    ("CONFIG_XZ_DEC", good.replace("CONFIG_XZ_DEC=y", "CONFIG_XZ_DEC=m")),
+                    ("CONFIG_SQUASHFS_ZLIB", good + "CONFIG_SQUASHFS_ZLIB=y\n")):
                 with self.subTest(key=key):
                     config.write_text(text)
                     with self.assertRaisesRegex(ValueError, key):

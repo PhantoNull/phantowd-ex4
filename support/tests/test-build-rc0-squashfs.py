@@ -106,11 +106,17 @@ class CompressedBootTests(unittest.TestCase):
         self.image = self.scratch / "rootfs.squashfs"
         self.kernel = self.scratch / "kernel"
         self.dtb = self.scratch / "board.dtb"
-        for path in (self.image, self.kernel, self.dtb):
+        for path in (self.kernel, self.dtb):
             path.write_bytes(path.name.encode("ascii"))
+        root = self.scratch / "root"
+        root.mkdir()
+        (root / "payload").write_text("RC0 boot fixture content\n")
+        subprocess.run(["mksquashfs", root, self.image, "-noappend", "-comp", "xz", "-b", "131072",
+                        "-processors", "1", "-no-progress"], capture_output=True, check=True)
         self.report = self.scratch / "packing.json"
         self.report.write_text(json.dumps({
             "format": "phantowd-rc0-squashfs-evaluation-v1", "codec": "xz",
+            "block_bytes": 131072,
             "flashable": False, "installable": False, "squashfs_bytes": self.image.stat().st_size,
             "squashfs_sha256": hashlib.sha256(self.image.read_bytes()).hexdigest(),
         }))
@@ -153,12 +159,24 @@ class CompressedBootTests(unittest.TestCase):
         self.assertEqual(result.stdout, b"")
 
     def test_changed_image_refuses_before_creating_a_log(self):
-        self.image.write_bytes(b"_ootfs.squashfs")
+        with self.image.open("r+b") as image:
+            image.write(b"_")
         result = self.boot("normal")
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn(b"differs from the packing report", result.stderr)
         self.assertEqual(result.stdout, b"")
         self.assertFalse(self.log.exists())
+
+    def test_report_must_match_the_actual_squashfs_superblock(self):
+        valid = json.loads(self.report.read_text())
+        for edit in ({"codec": "gzip"}, {"block_bytes": 65536}):
+            with self.subTest(edit=edit):
+                self.report.write_text(json.dumps({**valid, **edit}))
+                result = self.boot("normal")
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(b"superblock differs from the packing report", result.stderr)
+                self.assertEqual(result.stdout, b"")
+                self.assertFalse(self.log.exists())
 
 
 if __name__ == "__main__":

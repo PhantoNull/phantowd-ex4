@@ -288,8 +288,13 @@ kernel with the chosen decoder. The JSON retains `flashable=false` and
 
 #### Check a normal read-only QEMU boot
 
-Build an ARMv5 evaluation kernel from the pinned Linux source and the
-archived `linux.config`. Apply the checkout's tracked
+The RC0 ARMv5 Buildroot profile includes the built-in SquashFS XZ decoder.
+The clean build checks the resolved kernel configuration before publishing its
+image checksums. The current research build continues to archive an ext2 root.
+Use a packed XZ image for this separate QEMU boot check.
+
+For an older archive, build an ARMv5 evaluation kernel from the pinned Linux
+source and the archived `linux.config`. Apply the checkout's tracked
 `support/fixtures/patches/linux-lio-idle-disable.patch`. Enable built-in
 `CONFIG_SQUASHFS` and `CONFIG_SQUASHFS_XZ` for XZ. Resolve the configuration
 with `olddefconfig`, then build `zImage` with an ARMv5 soft-float toolchain.
@@ -302,8 +307,9 @@ python3 -B support/qemu-rc0-compressed-boot.py \
   "$SERIAL_LOG" > "$BOOT_REPORT"
 ```
 
-The checker matches the packed image to the report and starts an ARM926
-Versatile PB guest with a read-only root disk. It requires the kernel's
+The checker matches the packed image's digest, codec and block size to the
+report and starts an ARM926 Versatile PB guest with a read-only root disk.
+It requires the kernel's
 read-only SquashFS mount, the normal RC0 login and management waiting for
 admitted state. It records the image, kernel, DTB and serial log hashes.
 Networking is disabled and the guest has no state or data disk.
@@ -314,6 +320,16 @@ read-only and waited for admitted state. The original archived kernel lacked
 SquashFS and the negative control reached a root-mount failure without a boot
 report. The archived inputs retained their original hashes.
 [RC0 source comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47003848802)
+
+With the RC0 decoder fragment applied to the verified `ad8c2db` kernel
+configuration, a local Linux 6.18.55 rebuild reached normal login in QEMU
+with both the XZ root and the original ext2 root mounted read-only. The
+test used Debian GCC 14.2.0 and the archive's DTB. It records a local kernel
+rebuild and filesystem compatibility on the Versatile PB profile.
+A disposable derivative of the archive with the current management binary
+also passed the three XZ management boots on the same rebuilt kernel.
+HTTPS, writable state, certificate rotation and the seed checks all passed.
+[RC0 source comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47014389161)
 
 #### Rehearse mixed services with the XZ root
 
