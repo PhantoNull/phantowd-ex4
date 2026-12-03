@@ -807,6 +807,15 @@ Use the artifact `phantowd-rc0-nas-restore-ATTEMPT-LANE` for that run.
 Use `--verify-nas-restore` for older attempts that retained only two boots.
 The result covers the saved configuration on disposable QEMU state media.
 
+Both clean lanes of [run 47195233358](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47195233358)
+passed at `79421a9`. The local replay verified all 29 downloaded archive
+digests, both ext2 and native SquashFS/XZ comparisons, 20 ext2 guest reports
+and both API SBOMs and license inventories. The image comparison receipt
+has SHA-256 `8615fe306dd53532ace54f015232e08f53fa7269bc45a41b7802b78db0ba9073`.
+The newer `--verify-nas-restore-repeated-unpublished` check accepts both
+archived lanes. Each left the two original attempts on disk, resumed an
+interrupted move and retained authenticated HTTPS at the saved revision.
+
 ## Check volume registry recovery across two boots
 
 Each clean build retains its two registry logs for 30 days under
