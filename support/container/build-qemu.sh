@@ -22,6 +22,21 @@ fi
 # shellcheck disable=SC1091
 . "$external_dir/versions.env"
 
+# Every phase starts in a fresh shell. Derive the same workspace paths from
+# the tracked inputs before choosing either the preparation or resumed path.
+buildroot_archive="buildroot-$BUILDROOT_VERSION.tar.xz"
+buildroot_source="$workspace_dir/buildroot-$BUILDROOT_VERSION"
+download_dir="$workspace_dir/dl"
+config_file="$external_dir/configs/phantowd_qemu_armv5_defconfig"
+config_hash="$(sha256sum "$config_file" | cut -c1-16)"
+output_dir="$workspace_dir/output/$BUILDROOT_VERSION-$config_hash"
+perl_patch="$external_dir/board/qemu/armv5/patches/perl/5.40.5/0001-Configure-date-stderr.patch"
+perl_patch_digest=$(sha256sum "$perl_patch" | cut -d ' ' -f 1)
+perl_inputs_stamp="$output_dir/.phantowd-host-perl-inputs.sha256"
+rpcbind_source="$output_dir/build/rpcbind-1.2.7"
+cyclonedx_generator="$buildroot_source/utils/generate-cyclonedx"
+smart_replay_archive="$download_dir/smartmontools/smartmontools-$SMART_REPLAY_VERSION.tar.gz"
+
 # getconf reports host CPUs even under a Docker CPU quota. Bound both make's
 # jobserver and Buildroot's package budget (including Samba's WAF workers).
 build_jobs=$(python3 -B "$external_dir/support/container/build_jobs.py")
@@ -30,11 +45,8 @@ printf 'PhantoWD build CPU budget: %s jobs\n' "$build_jobs"
 # The ordinary integration lane remains one unchanged invocation. Independent
 # builds alone use sequential, separately bounded steps in one isolated volume.
 if [ "$repro_phase" = all ] || [ "$repro_phase" = toolchain ]; then
-buildroot_archive="buildroot-$BUILDROOT_VERSION.tar.xz"
 buildroot_url="https://buildroot.org/downloads/$buildroot_archive"
 buildroot_signature="$buildroot_archive.sign"
-buildroot_source="$workspace_dir/buildroot-$BUILDROOT_VERSION"
-download_dir="$workspace_dir/dl"
 key_file="$external_dir/support/container/keys/buildroot-release.asc"
 source_fetch="$external_dir/support/container/fetch-firmware-source.sh"
 
@@ -292,7 +304,6 @@ BR2_CCACHE_DIR="$ccache_dir"
 CCACHE_UMASK=0022
 export BR2_CCACHE_DIR CCACHE_UMASK
 
-cyclonedx_generator="$buildroot_source/utils/generate-cyclonedx"
 grep -F "CYCLONEDX_VERSION = \"$CYCLONEDX_SPEC_VERSION\"" \
     "$cyclonedx_generator" >/dev/null
 cyclonedx_schema="$download_dir/cyclonedx/spdx-$CYCLONEDX_SPEC_VERSION.schema.json"
@@ -304,21 +315,14 @@ sh "$source_fetch" \
 # A standalone, generic-only SMART producer oracle, never a target package.
 [ "$SMART_REPLAY_VERSION" = 7.5 ]
 mkdir -p "$download_dir/smartmontools"
-smart_replay_archive="$download_dir/smartmontools/smartmontools-$SMART_REPLAY_VERSION.tar.gz"
 sh "$source_fetch" \
     "https://sources.buildroot.net/smartmontools/smartmontools-$SMART_REPLAY_VERSION.tar.gz" \
     "$smart_replay_archive" "$SMART_REPLAY_ARCHIVE_SHA256"
 
-config_file="$external_dir/configs/phantowd_qemu_armv5_defconfig"
 release_file="$external_dir/board/qemu/armv5/rootfs-overlay/etc/phantowd-release"
 grep -F "BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE=\"$LINUX_VERSION\"" \
     "$config_file" >/dev/null
 grep -F "PHANTOWD_KERNEL_VERSION=$LINUX_VERSION" "$release_file" >/dev/null
-config_hash="$(sha256sum "$config_file" | cut -c1-16)"
-output_dir="$workspace_dir/output/$BUILDROOT_VERSION-$config_hash"
-perl_patch="$external_dir/board/qemu/armv5/patches/perl/5.40.5/0001-Configure-date-stderr.patch"
-perl_patch_digest=$(sha256sum "$perl_patch" | cut -d ' ' -f 1)
-perl_inputs_stamp="$output_dir/.phantowd-host-perl-inputs.sha256"
 perl_inputs_previous=
 if [ -f "$perl_inputs_stamp" ]; then
     perl_inputs_previous=$(cat "$perl_inputs_stamp")
@@ -422,7 +426,6 @@ if [ "$samba_package_rebuild" = 1 ]; then
 		samba4-dirclean
 fi
 
-rpcbind_source="$output_dir/build/rpcbind-1.2.7"
 if [ -f "$rpcbind_source/.stamp_patched" ] &&
     ! grep -F 'current.st_ino == lock.st_ino' "$rpcbind_source/src/rpcbind.c" >/dev/null; then
     make -C "$buildroot_source" BR2_EXTERNAL="$external_dir" BR2_DL_DIR="$download_dir" \
@@ -442,18 +445,7 @@ if [ "$repro_phase" = toolchain ]; then
     exit 0
 fi
 else
-    # Re-derive fixed context, never source a generated shell-state file.
-    buildroot_archive="buildroot-$BUILDROOT_VERSION.tar.xz"
-    buildroot_source="$workspace_dir/buildroot-$BUILDROOT_VERSION"
-    download_dir="$workspace_dir/dl"
-    config_hash=$(sha256sum "$external_dir/configs/phantowd_qemu_armv5_defconfig" | cut -c1-16)
-    output_dir="$workspace_dir/output/$BUILDROOT_VERSION-$config_hash"
     [ -f "$output_dir/.config" ] || { echo 'Missing prepared configuration' >&2; exit 1; }
-    perl_patch="$external_dir/board/qemu/armv5/patches/perl/5.40.5/0001-Configure-date-stderr.patch"
-    perl_patch_digest=$(sha256sum "$perl_patch" | cut -d ' ' -f 1)
-    perl_inputs_stamp="$output_dir/.phantowd-host-perl-inputs.sha256"
-    cyclonedx_generator="$buildroot_source/utils/generate-cyclonedx"
-    smart_replay_archive="$download_dir/smartmontools/smartmontools-$SMART_REPLAY_VERSION.tar.gz"
 fi
 
 # Clean only the generated local-package directory: rsync alone can retain

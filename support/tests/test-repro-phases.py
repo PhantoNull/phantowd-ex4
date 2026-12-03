@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Host-only named independent-build diagnostics; no actual build runs."""
 
+import hashlib
 import os
 import pathlib
 import re
@@ -85,6 +86,74 @@ class ReproPhases(unittest.TestCase):
         result, args = self.invoke("all")
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(args, "")
+
+    def test_rootfs_invocation_reopens_and_audits_prepared_rpcbind(self):
+        # Execute the real driver in a fresh shell. Stub out the expensive
+        # build boundaries, but leave the phase's artifact audits in place.
+        builder = ROOT / "support/container/build-qemu.sh"
+        with tempfile.TemporaryDirectory() as temporary:
+            path = pathlib.Path(temporary)
+            external, workspace = path / "external", path / "workspace"
+            commands = path / "bin"
+            commands.mkdir()
+
+            def write(file, contents, executable=False):
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(contents)
+                if executable:
+                    file.chmod(0o700)
+
+            defconfig = "BR2_arm=y\n"
+            digest = hashlib.sha256(defconfig.encode()).hexdigest()[:16]
+            output = workspace / "output" / f"2025.02.18-{digest}"
+            write(external / "versions.env", "BUILDROOT_VERSION=2025.02.18\n"
+                  "LINUX_VERSION=6.18.55\nSMART_REPLAY_VERSION=7.5\n"
+                  "OPENSSL_VERSION=3.5.7\nBUILDROOT_ARCHIVE_SHA256=fixture\n")
+            write(external / "configs/phantowd_qemu_armv5_defconfig",
+                  defconfig)
+            write(external / "board/qemu/armv5/patches/perl/5.40.5/"
+                  "0001-Configure-date-stderr.patch", "fixture patch\n")
+            helpers = external / "support/container"
+            write(helpers / "build_jobs.py", 'print("2")\n')
+            write(helpers / "qemu_kernel_inputs.py",
+                  'print("kernel-fixture")\n')
+            for helper in ("check-buildroot-openssl-tool.sh",
+                           "collect-buildroot-source.sh",
+                           "test-volume-probe.sh"):
+                write(helpers / helper, "#!/bin/sh\nexit 0\n")
+            write(commands / "make", '#!/bin/sh\nprintf "%s\\n" "$*"\n', True)
+            write(output / ".config", "prepared workspace\n")
+            write(output / "build/host-perl-5.40.5/Configure",
+                  'cf_time=`LC_ALL=C; LANGUAGE=C; export LC_ALL; '
+                  'export LANGUAGE; $date`\n')
+            write(output / "target/etc/mdev.conf",
+                  "^sd[a-g]$ root:phantowd-storage-read 0440\n")
+            rpcbind = output / "build/rpcbind-1.2.7/src/rpcbind.c"
+            checkpoint = (external / "artifacts/qemu-build-checkpoints"
+                          / "compile-complete")
+            environment = {
+                **os.environ,
+                "PATH": f"{commands}:{os.environ['PATH']}",
+                "PHANTOWD_REPRO_PHASE": "rootfs",
+                "PHANTOWD_EXTERNAL_DIR": str(external),
+                "PHANTOWD_WORKSPACE_DIR": str(workspace),
+            }
+
+            def rootfs():
+                return subprocess.run(["sh", str(builder)], env=environment,
+                                      capture_output=True, text=True,
+                                      timeout=5)
+
+            write(rpcbind, "unpatched fixture\n")
+            refused = rootfs()
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertFalse(checkpoint.exists())
+            write(rpcbind, "current.st_ino == lock.st_ino\n")
+            passed = rootfs()
+            self.assertEqual(passed.returncode, 0, passed.stderr)
+            self.assertIn(f"O={output}", passed.stdout)
+            self.assertIn("legal-info", passed.stdout)
+            self.assertEqual(checkpoint.read_text(), "complete\n")
 
     def test_workflow_preserves_qualified_budget_and_full_original_boot(self):
         workflow = (ROOT / ".github/workflows/reproducibility.yml").read_text()
