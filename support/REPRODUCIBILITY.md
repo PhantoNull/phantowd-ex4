@@ -53,9 +53,13 @@ allowlisted outputs, including the generic ARMv5 image and EX4 research DTB.
 On the earlier `develop` checkout `e906d397`, both lanes of
 [47177065611](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47177065611)
 still reached the same unset `rpcbind_source` failure just after creating the
-root filesystem. The correction is on the integration branch for PR #345.
-[47189893699](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47189893699)
-checks both clean phases on that branch's exact merge tree.
+root filesystem. Both clean builds and the independent comparison passed on the
+original PR #345 head `212bc2f`. The local replay verified both downloaded
+archive digests and matched all 11 allowlisted paths, including the generic
+ARMv5 filesystem and the EX4 research device tree. The later PR head
+`229432a` has its own independent build run.
+[Original PR head](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47189893699) ·
+[Updated PR head](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47208876850)
 
 
 ## Toolchain ceiling evidence
@@ -889,6 +893,15 @@ logs, `boot-publication` when it added boot grant recovery,
 `admin-console` when it added both administrator console boots and
 excluded maintenance stop. List an exact layout with
 `sh support/qemu-rc0-check-state-recovery.sh --files LAYOUT`.
+
+Both clean lanes of [run 47196173615](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47196173615)
+passed at `e025188`. Each lane refused a save on read-only state, kept the
+original NAS policy readable over authenticated HTTPS and accepted an
+explicit retry after write access returned. Both verified the two retained
+unpublished attempts as well. The local replay checked all 29 ZIP digests,
+20 guest reports, both packaged API SBOMs and both license inventories. The
+reproduced image comparison receipt has SHA-256
+`de2963b43193d0bb57a2f3ec4ac95ba765b40c0f40e4b2ce98472eaca636b59a`.
 
 ## Keep the mixed-load measurements
 

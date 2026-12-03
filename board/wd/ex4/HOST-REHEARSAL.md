@@ -824,6 +824,16 @@ HTTPS with the replacement certificate after the candidate was interrupted.
 | Update journal interruption | `3294093f113d040f98418758fb0d1f8497e451e513c28d6f217afadeb7d9eba1` |
 | Management interruption | `96b6a4a57f83b2344627c27c9fe60757da7be807632b0c705c6af799affc2a0f` |
 
+The same signed pair passed the complete nine-mode campaign. The fallback
+kept the saved SMB and NFS files and verified the restored NFS ACLs. The
+iSCSI fallback retained CHAP and policy, read the previous blocks and
+flushed a new write. The administrator and TLS publication cases recovered
+HTTPS with the expected credential and certificate for each interruption.
+The offline replay
+matched both detached signatures and all nine inventories. The campaign
+receipt SHA-256 is
+`9b21242b01ba2af16f8630464a199a99c110f59120c6e8726233a9ff4dba2539`.
+
 These receipts cover disposable ARMv5 QEMU guests. The physical recovery
 and installation requirements are recorded in the board matrix.
 [Hardware qualification](HARDWARE-QUALIFICATION.md#physical-capability-matrix)
