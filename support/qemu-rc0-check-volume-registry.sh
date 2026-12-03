@@ -15,6 +15,12 @@ for log do
 done
 
 awk '
+    function valid_uuid(uuid, groups) {
+        return uuid !~ /[^0-9a-f-]/ && split(uuid, groups, "-") == 5 &&
+            length(groups[1]) == 8 && length(groups[2]) == 4 && length(groups[3]) == 4 &&
+            length(groups[4]) == 4 && length(groups[5]) == 12 &&
+            uuid != "00000000-0000-0000-0000-000000000000"
+    }
     BEGIN {
         phases[ARGV[1]] = "registry-seed"
         phases[ARGV[2]] = "registry-reopen"
@@ -26,9 +32,7 @@ awk '
         if (++seen[phase] != 1 || $0 != "VFS: Mounted root (ext2 filesystem) readonly on device 8:0.") failed = 1
     }
     /^EXT4-fs \(sdb\): mounted filesystem / {
-        if (++seen[phase] != 2 || $6 != "r/w" ||
-            $5 !~ /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/ ||
-            $5 == "00000000-0000-0000-0000-000000000000") failed = 1
+        if (++seen[phase] != 2 || $6 != "r/w" || !valid_uuid($5)) failed = 1
         state_disk[phase] = $5
     }
     /^PHANTOWD_RC0_REGISTRY_/ {

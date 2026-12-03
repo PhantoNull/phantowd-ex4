@@ -481,10 +481,11 @@ registry_build_log() {
 }
 registry_build_log registry-seed \
     'PHANTOWD_RC0_REGISTRY_SEED original=bound second=unclaimed live_commit=refused live_review=refused stage_review=verified pending=retained stage_and_intent=preserved base_boot=verified append=published intent=retained revision=2' \
-    > "$registry/$registry_seed"
+    > "$temporary/registry-seed.log"
 registry_build_log registry-reopen \
     'PHANTOWD_RC0_REGISTRY_REOPEN retained_evidence=verified intent_review=verified interrupted_boot=refused same_file=refused stale_grant=refused incomplete_grant=refused wrong_uuid=refused publication=confirmed inode=retained original=bound second=bound data=verified https=verified revision=2' \
     > "$temporary/registry-reopen.log"
+cp "$temporary/registry-seed.log" "$registry/$registry_seed"
 cp "$temporary/registry-reopen.log" "$registry/$registry_reopen"
 seal_registry() (
     cd "$registry"
@@ -506,6 +507,13 @@ do
     expect_no_receipt --verify-volume-registry "$registry" "$full_receipt" 123456789 2 one
     grep -F 'volume-registry evidence lacks ordered recovery on the same state disk' "$temporary/receipt-error" >/dev/null
 done
+malformed_uuid=1111111-2222-3333-4444-5555555555555
+sed "s/$registry_uuid/$malformed_uuid/g" "$temporary/registry-seed.log" > "$registry/$registry_seed"
+sed "s/$registry_uuid/$malformed_uuid/g" "$temporary/registry-reopen.log" > "$registry/$registry_reopen"
+seal_registry
+expect_no_receipt --verify-volume-registry "$registry" "$full_receipt" 123456789 2 one
+grep -F 'volume-registry evidence lacks ordered recovery on the same state disk' "$temporary/receipt-error" >/dev/null
+cp "$temporary/registry-seed.log" "$registry/$registry_seed"
 cp "$temporary/registry-reopen.log" "$registry/$registry_reopen"
 run_receipt --lane-source 123456789 2 two > "$registry/source.txt"
 seal_registry

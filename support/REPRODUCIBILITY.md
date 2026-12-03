@@ -750,6 +750,14 @@ comparison binds both logs to the workflow run, attempt, source, image
 checksums and build lane. The complete offline replay requires these
 archives when the recorded workflow checks them.
 
+Run `47082586445`, attempt 1, tested commit `6db013f` with the earlier
+registry markers. A local replay verified 22 artifact digests, reproduced
+the independent ext2 and XZ comparisons, and checked the 14 required guest
+reports. Both packaged APIs matched their Go SBOM records. The additional
+registry serial logs from both lanes confirmed the same writable state UUID
+across their two boots and recorded the reopened volume data and HTTPS.
+[Independent build comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47082586445)
+
 ## Keep the mixed-load measurements
 
 The RC0 workflow keeps one small `phantowd-rc0-mixed-resources-ATTEMPT-LANE`
