@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/processowner"
@@ -362,7 +363,7 @@ func mixedClient(ctx context.Context, coolingLoss bool) error {
 			return err
 		}
 		if coolingLoss {
-			return verifyMixedCoolingClient(ctx, peer)
+			return verifyMixedCoolingClient(ctx, peer, iscsi)
 		}
 		if round == 0 {
 			if err := checkMixedClientFullVolume(ctx, peer, smbInput, name, payload); err != nil {
@@ -485,6 +486,25 @@ func writeAndReadMixedSMB(ctx context.Context, peer net.Conn, input io.Writer, n
 	transfer, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	return waitSMBContents(transfer, readback, payload)
+}
+
+func stopHeldMixedISCSI(ctx context.Context, cmd *exec.Cmd) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := cmd.Process.Kill(); err != nil {
+		return err
+	}
+	// Wait closes the still-open command pipe once the helper has exited.
+	// An ordinary exit here cannot prove that the held session was terminated.
+	var exit *exec.ExitError
+	if err := cmd.Wait(); !errors.As(err, &exit) {
+		return fmt.Errorf("held iSCSI client did not report signal termination: %v", err)
+	}
+	if status, ok := exit.Sys().(syscall.WaitStatus); !ok || !status.Signaled() || status.Signal() != syscall.SIGKILL {
+		return errors.New("held iSCSI client did not exit from the requested stop")
+	}
+	return ctx.Err()
 }
 
 func reapMixedClient(cmd *exec.Cmd) {

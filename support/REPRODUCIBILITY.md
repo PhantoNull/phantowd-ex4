@@ -833,17 +833,20 @@ inventory to the workflow evidence. The test exercises the generic ARMv5
 research profile. Physical qualification follows the EX4 cooling procedure above.
 
 Run `47085183429` lane two, run `47087589362` lane one and both lanes of run
-`47088815441` completed the cooling checks before failing during cleanup.
-Each client log recorded the
+`47088815441` and lane one of `47097434861` completed the cooling checks
+before failing during cleanup. Each client log recorded the
 client's quarantine result followed by `owned-session-command`. Closing the
 idle iSCSI helper's input first let it interpret EOF as a missing second
 write command. The fixture now terminates the helper while holding its input
-open and waits for exit before the pipe closes. The log verifier continues
-to reject the original failed records. The runs retain provisional matching
+open and waits for exit before the pipe closes. Before printing the cooling
+completion marker, the current client requires the expected signal exit
+status from the original held helper. The log verifier still rejects the
+original failed records. The runs retain provisional matching
 boot hashes. The independent clean comparison remains required.
 [First run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47085183429) ·
 [Second run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47087589362) ·
-[Third run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47088815441)
+[Third run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47088815441) ·
+[Fourth run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47097434861)
 
 ## Match signed metadata to the retained build
 

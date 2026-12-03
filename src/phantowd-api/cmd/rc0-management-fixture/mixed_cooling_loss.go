@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -117,7 +118,7 @@ func withUnverifiedCoolingModel(run func() error) (result error) {
 	return run()
 }
 
-func verifyMixedCoolingClient(ctx context.Context, peer net.Conn) error {
+func verifyMixedCoolingClient(ctx context.Context, peer net.Conn, initiator *exec.Cmd) error {
 	if err := readNFSTestMessage(peer, "cooling-quarantined\n"); err != nil {
 		return err
 	}
@@ -141,6 +142,9 @@ func verifyMixedCoolingClient(ctx context.Context, peer net.Conn) error {
 	}
 	if err := readNFSTestMessage(peer, "verified\n"); err != nil {
 		return err
+	}
+	if err := stopHeldMixedISCSI(ctx, initiator); err != nil {
+		return fmt.Errorf("stop held iSCSI client after cooling quarantine: %w", err)
 	}
 	fmt.Println("PHANTOWD_RC0_MIXED_COOLING_CLIENT sessions=held original_writes=verified smb_new=dropped nfs_new=dropped nfs_mounted_io=blocked iscsi_new=dropped")
 	return nil
