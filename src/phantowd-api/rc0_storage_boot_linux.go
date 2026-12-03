@@ -201,7 +201,7 @@ func pinRC0StorageApproval(ctx context.Context, state *os.File, approval *rc0Sto
 
 // The trusted platform has already mounted the sources beforehand. Boot opens
 // only the fixed source roots and binds only the approved registered set.
-func admitRC0BootStorage(ctx context.Context, state *os.File, approval *rc0StorageApproval) (_ *registeredStorage, result error) {
+func admitRC0BootStorage(ctx context.Context, state *os.File, approval *rc0StorageApproval, cooling *rc0RuntimeCooling) (_ *registeredStorage, result error) {
 	if approval == nil {
 		return nil, nil
 	}
@@ -243,7 +243,14 @@ func admitRC0BootStorage(ctx context.Context, state *os.File, approval *rc0Stora
 			grants = append(grants, g)
 		}
 	}
-	return admitRegisteredStorage(ctx, registry, approval.RegistryRevision, grants)
+	if err := cooling.verify(ctx); err != nil {
+		return nil, err
+	}
+	storage, err := admitRegisteredStorage(ctx, registry, approval.RegistryRevision, grants)
+	if storage != nil {
+		storage.cooling = cooling
+	}
+	return storage, err
 }
 
 // Withdrawal cannot discard the approval while any of its service mount

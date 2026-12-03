@@ -33,7 +33,7 @@ func mixedRoundFile(round int) (name, payload string) {
 	return name, "RC0 concurrent transfer " + name + "\n"
 }
 
-func mixedServer(ctx context.Context, credentials, secret []byte) error {
+func mixedServer(ctx context.Context, credentials, secret []byte, coolingLoss bool) error {
 	nic, err := nfsInterface("52:54:00:12:34:01")
 	if err != nil {
 		return err
@@ -105,6 +105,9 @@ func mixedServer(ctx context.Context, credentials, secret []byte) error {
 	defer peer.Close()
 	if err := readNFSTestMessage(peer, "ready\n"); err != nil {
 		return err
+	}
+	if coolingLoss {
+		return proveMixedCoolingLoss(ctx, credentials, peer, smbDir, nfsDir, backing, uid, gid)
 	}
 
 	// An ordinary management-only stop has no NFS drain confirmation.
@@ -295,7 +298,7 @@ func drainMixedServices(ctx context.Context, peer net.Conn, credentials []byte) 
 	return nil
 }
 
-func mixedClient(ctx context.Context) error {
+func mixedClient(ctx context.Context, coolingLoss bool) error {
 	nic, err := nfsInterface("52:54:00:12:34:02")
 	if err != nil {
 		return err
@@ -357,6 +360,9 @@ func mixedClient(ctx context.Context) error {
 		}
 		if _, err := io.WriteString(peer, "written\n"); err != nil {
 			return err
+		}
+		if coolingLoss {
+			return verifyMixedCoolingClient(ctx, peer)
 		}
 		if round == 0 {
 			if err := checkMixedClientFullVolume(ctx, peer, smbInput, name, payload); err != nil {

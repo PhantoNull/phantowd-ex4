@@ -93,10 +93,11 @@ filesystem reserve, no free inodes, a read-only mount, or an unavailable
 observation. Available allocation describes the kernel counters at the
 time of the check. Individual operations still check their own admission.
 The dashboard displays this in the requested supervisor status.
-The `cooling_gate` label records the supervisor's startup decision for the
-current boot. `verification_required` means the data startup gate is held
-pending qualified cooling. It is visible even with all three services
-inactive. The exact Versatile PB research profile reports `qemu_research`.
+The `cooling_gate` label reflects the supervisor's current admission basis.
+`verification_required` means cooling evidence is unavailable or has been
+lost during operation. It is visible even with all three services inactive.
+The exact Versatile PB research profile reports `qemu_research` while its
+board evidence remains available.
 The status message announces which service, firmware update, management
 state or cooling gate requires review and shows when the browser received
 the observation.
@@ -112,6 +113,11 @@ service startup. An authenticated administrator can still check management
 and see `cooling_unverified` beside each requested service. The exact
 Versatile PB research profile continues to support the isolated QEMU
 rehearsals. The cooling hold leaves saved policy and the boot grant intact.
+During a rehearsal, the SMB, NFS and iSCSI owners recheck the same admission
+basis. Loss latches `cooling_unverified` for the lifetime and the owners
+quarantine their original ingress. HTTPS remains available for review.
+Restoring the board observation leaves that quarantine in place. The
+root-console cooling command still prints the current kernel observation.
 
 Admitted means the boot supervisor still holds that service claim. Direct
 client reachability can change during a drain. The check uses the original

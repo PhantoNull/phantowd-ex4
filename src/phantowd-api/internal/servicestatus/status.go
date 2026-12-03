@@ -43,7 +43,7 @@ type Snapshot struct {
 	CoolingGate     CoolingGate
 }
 
-// CoolingGate reports the startup decision held by the supervisor for this boot.
+// CoolingGate reports the supervisor's current admission basis for this boot.
 type CoolingGate byte
 
 const (
@@ -70,12 +70,16 @@ const (
 )
 
 var ErrStorageUnverified = errors.New("approved storage could not be verified")
+var ErrCoolingUnverified = errors.New("approved cooling basis could not be verified")
 
 type ReviewReasons struct {
 	SMB, NFS, ISCSI Reason
 }
 
 func ReasonForReview(err error) Reason {
+	if errors.Is(err, ErrCoolingUnverified) {
+		return CoolingUnverified
+	}
 	if errors.Is(err, ErrStorageUnverified) {
 		return StorageUnverified
 	}

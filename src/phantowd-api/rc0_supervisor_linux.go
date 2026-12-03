@@ -102,13 +102,20 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 	}
 	var runtimeOwners atomic.Pointer[rc0ServiceOwners]
 	approval, initialStatus := rc0StartupStorage(approval, rc0KernelVersatileResearchMachine())
+	var cooling *rc0RuntimeCooling
+	if approval != nil {
+		cooling = &rc0RuntimeCooling{observe: rc0KernelVersatileResearchMachine}
+	}
 	serviceView := func() servicestatus.Snapshot {
+		status := initialStatus
 		if services := runtimeOwners.Load(); services != nil {
-			status := services.status()
+			status = services.status()
 			status.CoolingGate = initialStatus.CoolingGate
-			return status
 		}
-		return initialStatus
+		if cooling != nil && cooling.lost.Load() {
+			status.CoolingGate = servicestatus.CoolingVerificationRequired
+		}
+		return status
 	}
 	identity, err := openRC0TLSIdentity(stateRoot)
 	if err != nil {
@@ -156,7 +163,7 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 	if err != nil {
 		return err
 	}
-	storage, err := admitRC0BootStorage(ctx, stateRoot, approval)
+	storage, err := admitRC0BootStorage(ctx, stateRoot, approval, cooling)
 	if storage != nil {
 		defer func() { result = errors.Join(result, storage.Close(context.WithoutCancel(ctx))) }()
 	}

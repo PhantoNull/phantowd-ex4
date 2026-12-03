@@ -15,7 +15,6 @@ import (
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/mountowner"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicystore"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/nfsowner"
-	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/servicestatus"
 )
 
 // registeredNFS retains the claims for one NFS lifetime. The supervisor owns
@@ -102,14 +101,7 @@ func prepareRegisteredNFSWith(ctx context.Context, grants registeredNFSGrants,
 		return nil, err
 	}
 	grants.runtime.VerifyStorage = func(ctx context.Context) error {
-		current, err := s.storage.Volumes(ctx)
-		if err != nil {
-			return errors.Join(servicestatus.ErrStorageUnverified, err)
-		}
-		if current != set {
-			return errors.Join(servicestatus.ErrStorageUnverified, mountowner.ErrReview)
-		}
-		return nil
+		return s.storage.verifyServiceVolumes(ctx, set)
 	}
 	s.owner, err = construct(ctx, s.inputs, grants.runtime)
 	if err != nil {

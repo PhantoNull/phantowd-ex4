@@ -196,6 +196,17 @@ PAIRS = {
             "disconnect=verified",
         ),
     },
+    "mixed-cooling-loss": {
+        "server": (
+            MIXED_LISTENING,
+            "PHANTOWD_RC0_MIXED_COOLING_SERVER admitted=smb,nfs,iscsi runtime_loss=latched "
+            "model_restored=verified ingress=quarantined data=preserved https=authenticated",
+        ),
+        "client": (
+            "PHANTOWD_RC0_MIXED_COOLING_CLIENT sessions=held original_writes=verified smb_new=dropped "
+            "nfs_new=dropped nfs_mounted_io=blocked iscsi_new=dropped",
+        ),
+    },
     "lio": {
         "server": (
             "PHANTOWD_LIO_PLATFORM_READY occupied=preserved foreign=preserved mounted=owned roles=released anchor=restored",
@@ -354,12 +365,12 @@ def report_mixed_observation(server, client, lane_source, checksums):
     }
 
 
-def wait_for_mixed_listener(worker, log, deadline):
+def wait_for_mixed_listener(worker, log, deadline, protocol="mixed"):
     marker = MIXED_LISTENING.encode("ascii")
     while time.monotonic() < deadline:
         code = worker.poll()
         if code is not None:
-            check_guest("mixed", "server", code, log)
+            check_guest(protocol, "server", code, log)
             raise RuntimeError("RC0 mixed server exited before the client started")
         lines = log.read_bytes().splitlines(keepends=True)
         if lines.count(marker + b"\n") + lines.count(marker + b"\r\n") == 1:
@@ -423,8 +434,8 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
                 # A mixed server completes provisioning and admission on its
                 # own. Keep the peer socket open and defer the second guest
                 # until the fixture's rendezvous listener is accepting peers.
-                if protocol == "mixed" and role == "client":
-                    wait_for_mixed_listener(*workers["server"], deadline)
+                if protocol in ("mixed", "mixed-cooling-loss") and role == "client":
+                    wait_for_mixed_listener(*workers["server"], deadline, protocol)
                 fd = endpoint.fileno()
                 log = Path(f"{output}.{protocol}-{role}.log")
                 capture = stack.enter_context(log.open("wb"))

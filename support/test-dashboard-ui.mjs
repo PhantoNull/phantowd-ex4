@@ -376,11 +376,11 @@ async function testServiceRuntimeStatusClearsStaleValues() {
   const idle = { ...valid, services: { smb: "inactive", nfs: "inactive", iscsi: "inactive" } };
   response = () => jsonResponse({ ...idle, cooling_gate: "verification_required" });
   await h.context.loadServiceRuntimeStatus();
-  assert.equal(rows.children[3]?.textContent, "Cooling startup: Verification required");
+  assert.equal(rows.children[3]?.textContent, "Cooling: Verification required");
   assert.match(message.textContent, /^Review required for cooling\./);
   response = () => jsonResponse({ ...idle, cooling_gate: "qemu_research" });
   await h.context.loadServiceRuntimeStatus();
-  assert.equal(rows.children[3]?.textContent, "Cooling startup: QEMU research");
+  assert.equal(rows.children[3]?.textContent, "Cooling: QEMU research");
   response = () => jsonResponse({ ...idle, cooling_gate: { status: "verification_required", path: "private" } });
   await h.context.loadServiceRuntimeStatus();
   assert.equal(rows.hidden, true);

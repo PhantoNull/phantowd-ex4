@@ -269,11 +269,7 @@ func (s *registeredSamba) check(ctx context.Context) error {
 }
 
 func (s *registeredSamba) checkStorage(ctx context.Context) error {
-	volumes, err := s.storage.Volumes(ctx)
-	if err != nil || volumes != s.volumes {
-		return errors.Join(errRC0Review, servicestatus.ErrStorageUnverified, err)
-	}
-	return nil
+	return s.storage.verifyServiceVolumes(ctx, s.volumes)
 }
 
 func (s *registeredSamba) Start(ctx context.Context) error {

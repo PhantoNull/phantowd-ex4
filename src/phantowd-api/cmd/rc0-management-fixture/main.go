@@ -105,13 +105,13 @@ func check() error {
 	case "nfs-client", "nfs-storage-loss-client",
 		"nfs-archive-seed-client", "nfs-archive-candidate-client", "nfs-archive-interrupt-client", "nfs-archive-fallback-client":
 		return nfsClient(ctx, phase)
-	case "mixed-client":
-		return mixedClient(ctx)
+	case "mixed-client", "mixed-cooling-loss-client":
+		return mixedClient(ctx, phase == "mixed-cooling-loss-client")
 	case "iscsi-client", "iscsi-loss-client", "iscsi-storage-loss-client",
 		"iscsi-archive-seed-client", "iscsi-archive-candidate-client", "iscsi-archive-fallback-client", "iscsi-archive-interrupt-client":
 		return iscsiClient(phase)
 	case "seed", "verify", "rotated", "cooling-hold", "initial-recovery-stage", "initial-recovery-resume", "restore-seed", "restore-reopen", "restore-recovery", "registry-seed", "registry-reopen", "nfs-server", "smb-server", "smb-legacy-server", "smb-loss-server",
-		"nfs-storage-loss-server", "smb-storage-loss-server", "iscsi-server", "iscsi-loss-server", "iscsi-storage-loss-server", "mixed-server",
+		"nfs-storage-loss-server", "smb-storage-loss-server", "iscsi-server", "iscsi-loss-server", "iscsi-storage-loss-server", "mixed-server", "mixed-cooling-loss-server",
 		"smb-upgrade-seed-server", "smb-upgrade-reopen-server", "smb-upgrade-rollback-server", "smb-upgrade-interrupt-server",
 		"nfs-archive-seed-server", "nfs-archive-candidate-server", "nfs-archive-interrupt-server", "nfs-archive-fallback-server",
 		"iscsi-archive-seed-server", "iscsi-archive-candidate-server", "iscsi-archive-fallback-server", "iscsi-archive-interrupt-server":
@@ -139,8 +139,8 @@ func check() error {
 	if strings.HasPrefix(phase, "nfs-") {
 		return nfsServer(ctx, credentials, phase)
 	}
-	if phase == "mixed-server" {
-		return mixedServer(ctx, credentials, bytes.TrimSpace(secret))
+	if phase == "mixed-server" || phase == "mixed-cooling-loss-server" {
+		return mixedServer(ctx, credentials, bytes.TrimSpace(secret), phase == "mixed-cooling-loss-server")
 	}
 	if strings.HasPrefix(phase, "restore-") {
 		return rehearseNASRestore(ctx, credentials, phase)

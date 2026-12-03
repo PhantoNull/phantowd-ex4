@@ -12,6 +12,7 @@ import (
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/constructionreview"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/mountowner"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/servicestatus"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/volumeregistry"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/mountguard"
 )
@@ -36,12 +37,24 @@ type registeredMDProof struct {
 // mounted-roster lifetime. A validated empty registry has a dormant lifetime.
 type registeredStorage struct {
 	mu       sync.Mutex
+	cooling  *rc0RuntimeCooling
 	reader   *volumeregistry.Reader
 	snapshot volumeregistry.Snapshot
 	roster   *mountowner.LinuxMountedRoster
 	sources  []registeredStorageSource
 	closed   bool
 	review   error
+}
+
+func (s *registeredStorage) verifyServiceVolumes(ctx context.Context, expected *mountowner.MountedVolumeSet) error {
+	if err := s.cooling.verify(ctx); err != nil {
+		return err
+	}
+	volumes, err := s.Volumes(ctx)
+	if err != nil || volumes != expected {
+		return errors.Join(servicestatus.ErrStorageUnverified, mountowner.ErrReview, err)
+	}
+	return s.cooling.verify(ctx)
 }
 
 type registeredStorageSource struct {

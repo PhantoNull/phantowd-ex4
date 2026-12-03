@@ -23,8 +23,8 @@ import (
 
 func proveCoolingHold(ctx context.Context, credentials []byte) (result error) {
 	observeCooling := func(want string) error {
-		output, err := exec.CommandContext(ctx, initHook, "cooling-status").Output()
-		if err != nil || string(output) != want+"\n" {
+		output, err := runFixtureCoolingConsole(ctx)
+		if err != nil || output != want+"\n" {
 			return fmt.Errorf("console cooling status got %q, want %q (%v)", output, want, err)
 		}
 		return nil
@@ -98,6 +98,11 @@ func proveCoolingHold(ctx context.Context, credentials []byte) (result error) {
 	fmt.Println("PHANTOWD_RC0_COOLING_HOLD smb=held nfs=held iscsi=held storage=unbound https=authenticated policy=unchanged")
 	fmt.Println("PHANTOWD_RC0_COOLING_LISTENERS before=none tcp4=https-loopback-only tcp6=none udp4=none udp6=none after=none")
 	return nil
+}
+
+func runFixtureCoolingConsole(ctx context.Context) (string, error) {
+	output, err := exec.CommandContext(ctx, initHook, "cooling-status").Output()
+	return string(output), err
 }
 
 func proveUpdateTrialObservation(ctx context.Context, client *http.Client) (result error) {

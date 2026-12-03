@@ -94,7 +94,7 @@ async function loadServiceRuntimeStatus() {
     if (cooling !== undefined) {
       if (cooling === "verification_required") review.push("cooling");
       const row = document.createElement("li");
-      row.textContent = `Cooling startup: ${coolingGateLabels.get(cooling)}`;
+      row.textContent = `Cooling: ${coolingGateLabels.get(cooling)}`;
       rows.push(row);
     }
     byId("runtime-status-services").replaceChildren(...rows);

@@ -3072,6 +3072,13 @@ stop conditions and suitable equipment/media; not ordinary software work.
   `cooling_unverified` over authenticated HTTPS. The exact Versatile PB research
   profile still runs the isolated software rehearsals. A guest fixture with
   inaccessible board evidence verifies the hold with all three services requested.
+  Active QEMU service owners now share a rechecked admission basis with
+  sticky loss. The two-guest mixed fixture completes writes over SMB, NFS and
+  iSCSI, then covers the board evidence while the sessions remain open. The
+  owners quarantine their original ingress and report cooling review over
+  authenticated HTTPS. Restoring the model observation leaves quarantine in
+  place. The fixture verifies the saved backing bytes, refused new connections
+  on all three protocols and blocked lookup from the existing NFS mount.
   Integrating a qualified provider, confirmed actuation and dedicated-board
   qualification remain open.
   RC0 management distinguishes another board from missing, invalid or
