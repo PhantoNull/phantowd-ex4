@@ -740,6 +740,85 @@ def rehearse_lun_filesystem_check(root, restored, expected_sha256):
                 == "filesystem-check-unavailable", "a missing native tool must refuse verification")
 
 
+def rehearse_lun_set(root, restored, expected_sha256):
+    directory = root / "lun-set"
+    directory.mkdir()
+    first, second = directory / "private-first.raw", directory / "private-second.raw"
+    copy_lun(restored, first)
+    copy_lun(restored, second)
+    manifest_path = root / "recorded-lun-set.json"
+    entries = [
+        {"file": first.name, "capacity_bytes": LUN_CAPACITY, "sha256": expected_sha256, "ext4_uuid": LUN_FS_UUID},
+        {"file": second.name, "capacity_bytes": LUN_CAPACITY, "sha256": expected_sha256},
+    ]
+    manifest_path.write_text(json.dumps({"format": "phantowd-lun-restore-manifest-v1", "luns": entries}))
+    pin = digest(manifest_path)
+
+    def command(expected_pin=pin, *options):
+        return subprocess.run([sys.executable, "-B", str(SUPPORT / "lun_restore_evidence.py"),
+                               "--verify-set", manifest_path, directory, "--manifest-sha256", expected_pin, *options],
+                              capture_output=True, timeout=30)
+
+    verified = command()
+    require(verified.returncode == 0 and json.loads(verified.stdout) == {
+        "format": "phantowd-lun-set-restore-check-v1", "verified": True, "manifest_sha256": pin,
+        "luns_verified": 2, "ext4_filesystems_checked": 1, "allocation_check": "seek-hole",
+    }, "the set command must verify both distinct LUNs and the independently approved ext4 UUID")
+    if api := os.environ.get("PHANTOWD_RC0_ALLOCATION_API"):
+        checked = command(pin, "--rc0-api", api)
+        require(checked.returncode == 0 and json.loads(checked.stdout) == (
+            json.loads(verified.stdout) | {"allocation_check": "rc0-ext4-extents"}),
+            "both restored files must pass the RC0 extent check together")
+    require(command("0" * 64).returncode == 1, "a different source manifest pin must be refused")
+
+    original_manifest = manifest_path.read_bytes()
+    manifest_path.write_bytes(original_manifest.replace(first.name.encode(), b"../" + first.name.encode()))
+    invalid = command(digest(manifest_path))
+    require(invalid.returncode == 1 and json.loads(invalid.stdout)["reason"] == "manifest",
+            "an independently pinned manifest cannot select a file outside the restored directory")
+    manifest_path.write_bytes(original_manifest)
+
+    second.unlink()
+    absent = command()
+    require(absent.returncode == 1 and json.loads(absent.stdout) == {
+        "format": "phantowd-lun-set-restore-check-v1", "verified": False, "reason": "missing", "lun": 2,
+    }, "a missing second backing file must be reported without disclosing its name")
+    os.link(first, second)
+    require(check_lun_image(first, expected_sha256) is None and check_lun_image(second, expected_sha256) is None,
+            "both aliases must independently match the old single-image check")
+    aliased = command()
+    require(aliased.returncode == 1 and json.loads(aliased.stdout)["reason"] == "aliased-image" and
+            first.name.encode() not in aliased.stdout and second.name.encode() not in aliased.stdout,
+            "the set verifier must refuse aliased backing files without disclosing their names")
+    second.unlink()
+    copy_lun(restored, second)
+    real_hash = lun_restore_evidence.hash_exact_image
+    hashes = count(1)
+
+    def replace_first_after_second_hash(descriptor, capacity):
+        observed = real_hash(descriptor, capacity)
+        if next(hashes) == 2:
+            replacement = root / "lun-set-replacement.raw"
+            copy_lun(restored, replacement)
+            replacement.replace(first)
+        return observed
+
+    with mock.patch.object(lun_restore_evidence, "hash_exact_image", side_effect=replace_first_after_second_hash):
+        report = lun_restore_evidence.verify_set(directory, manifest_path, pin)
+    require(report["verified"] is False and report["reason"] == "changed",
+            "a replaced earlier LUN with identical bytes must invalidate the set")
+    require(command().returncode == 0 and digest(restored) == expected_sha256,
+            "a new quiesced verification must succeed with the separate restored objects and intact source")
+    with second.open("r+b") as image:
+        byte = image.read(1)
+        image.seek(0)
+        image.write(bytes((byte[0] ^ 1,)))
+    mismatch = command()
+    require(mismatch.returncode == 1 and json.loads(mismatch.stdout) == {
+        "format": "phantowd-lun-set-restore-check-v1", "verified": False, "reason": "digest", "lun": 2,
+    }, "a verified first LUN must not hide a changed second LUN")
+
+
 def rehearse_lun_restore(root):
     filesystem = root / "lun-data"
     filesystem.mkdir(mode=0o700)
@@ -769,6 +848,7 @@ def rehearse_lun_restore(root):
     require(ext_tool("debugfs", "-R", "cat /checkpoint", restored) == LUN_CONTENT,
             "the restored application checkpoint must be readable")
     rehearse_lun_filesystem_check(root, restored, expected_sha256)
+    rehearse_lun_set(root, restored, expected_sha256)
 
     sparse = root / "lun-sparse.raw"
     subprocess.run(["cp", "--reflink=never", "--sparse=always", restored, sparse], check=True, timeout=20)
@@ -957,6 +1037,7 @@ def main():
           "sparse_copy=refused changed_bytes=refused truncated_copy=refused")
     print("PHANTOWD_LUN_EXT4_RESTORE read_only=verified identity=verified "
           "inconsistent=refused external_journal=refused recovery_required=refused missing_tool=refused")
+    print("PHANTOWD_LUN_SET_RESTORE distinct=verified pin=verified alias=refused late_replacement=refused")
 
 
 if __name__ == "__main__":

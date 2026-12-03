@@ -402,6 +402,32 @@ restored copy. RC0 still performs its own storage admission at startup.
 The ARMv5 iSCSI restore fixture runs the extent check before offering the
 restored LUNs to the initiator.
 
+For several LUNs, record a private JSON manifest at backup time and keep its
+SHA-256 with the independent backup evidence. Set `format` to
+`phantowd-lun-restore-manifest-v1` and give `luns` one entry per backing file,
+with `file`, `capacity_bytes` and `sha256`. Include `ext4_uuid` for any LUN
+whose ext4 filesystem starts at byte zero and has an independently recorded
+UUID. Use the exact restored filenames as distinct single path components.
+Verify up to 64 backing files together in one quiesced Linux directory.
+
+```bash
+python3 -B support/lun_restore_evidence.py \
+  --verify-set "$SOURCE_LUN_MANIFEST" "$RESTORED_LUN_DIRECTORY" \
+  --manifest-sha256 "$SOURCE_LUN_MANIFEST_SHA256" \
+  --rc0-api "$HOST_PHANTOWD_API" \
+  > "$EVIDENCE_DIR/lun-set-restore.json"
+```
+
+The set check pins the directory and all backing inodes through the complete
+verification. It checks logical bytes and allocation for every file, and runs
+the requested read-only ext4 checks before rechecking every pathname. A hard
+link, nested mount, replacement or mismatched file prevents verification of
+the set. Without `--rc0-api`, allocation is checked with `SEEK_HOLE`. The
+report records the manifest digest and counts on success. A file-specific
+refusal identifies the entry by its one-based manifest position. Keep the
+private manifest with the report. Application recovery and physical admission
+remain separate checks.
+
 Restore to empty, healthy disposable media and compare the recovered data
 and metadata with the source manifest. Verify the intended identities and
 permissions with clients over the supported protocols. Log interrupted or
