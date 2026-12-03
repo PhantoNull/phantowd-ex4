@@ -596,12 +596,14 @@ async function readDiagnosticJSON(response, limit, signal) {
 
 async function nasPolicyProblemResponse(path, response, signal) {
   if (response.status !== 503 || !["/api/v1/nas-services/configuration", "/api/v1/nas-services/summary",
-    "/api/v1/nas-services/backup", "/api/v1/nas-services/restore-preview"].includes(path)) return "";
+    "/api/v1/nas-services/backup", "/api/v1/nas-services/restore-preview", "/api/v1/file-services/configuration",
+    "/api/v1/file-services/backup", "/api/v1/file-services/restore-preview"].includes(path)) return "";
   try {
     const problem = await readDiagnosticJSON(response, 1024, signal);
     if (Object.keys(problem).length !== 1) return "";
     if (problem.error === "nas_configuration_reconciliation_required" ||
-        (path === "/api/v1/nas-services/configuration" && problem.error === "nas_configuration_read_only")) return problem.error;
+        (problem.error === "nas_configuration_read_only" &&
+         ["/api/v1/nas-services/configuration", "/api/v1/file-services/configuration"].includes(path))) return problem.error;
     return "";
   } catch (failure) {
     if (failure?.name === "AbortError") throw failure;

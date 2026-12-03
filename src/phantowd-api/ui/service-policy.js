@@ -670,7 +670,8 @@ async function serviceOperation(action, nasRestore = false, errorTarget = "servi
       catch { showAuthUnavailable(); }
     } else if (failure?.policyRecovery) {
       clearNASPolicySummary();
-      const save = nasRestoreState.attempted !== null ? "Save outcome is unconfirmed. " : "";
+      const attempted = nasRestore ? nasRestoreState.attempted : serviceState.attempted;
+      const save = attempted !== null ? "Save outcome is unconfirmed. " : "";
       setText(nasRestore ? "nas-restore-status" : errorTarget, save + nasPolicyRecoveryMessage);
     } else if (failure?.policyReadOnly) {
       setText(nasRestore ? "nas-restore-status" : errorTarget,

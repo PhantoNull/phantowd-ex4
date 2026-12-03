@@ -31,7 +31,15 @@ fi
 
 require_full_media_save=0
 require_repeated_save=0
+require_file_service_save=0
 case "${1:-}" in
+    --require-file-service-read-only-save)
+        require_file_service_save=1
+        shift
+        if [ "${1:-}" != state-media-read-only ]; then
+            echo 'A file-service read-only save record applies only to the state-media-read-only phase' >&2
+            exit 2
+        fi ;;
     --require-full-media-save|--require-repeated-full-media-save)
         require_full_media_save=1
         [ "$1" != --require-repeated-full-media-save ] || require_repeated_save=1
@@ -70,7 +78,8 @@ case "$phase" in
     *) echo 'Unknown state recovery phase' >&2; exit 1 ;;
 esac
 
-awk -v phase="$phase" -v summary="$summary" -v require_full_media_save="$require_full_media_save" -v require_repeated_save="$require_repeated_save" '
+awk -v phase="$phase" -v summary="$summary" -v require_full_media_save="$require_full_media_save" \
+    -v require_repeated_save="$require_repeated_save" -v require_file_service_save="$require_file_service_save" '
     function valid_uuid(uuid, groups) {
         return uuid !~ /[^0-9a-f-]/ && split(uuid, groups, "-") == 5 &&
             length(groups[1]) == 8 && length(groups[2]) == 4 && length(groups[3]) == 4 &&
@@ -102,6 +111,10 @@ awk -v phase="$phase" -v summary="$summary" -v require_full_media_save="$require
         if (++repeated != 1 || phase != "state-media" || step != 2 || full_media != 1 ||
             $0 != "PHANTOWD_RC0_NAS_REPEATED_FULL_MEDIA saves=2 enospc=verified originals=retained policy=original tls=original https=restored") failed = 1
     }
+    /^PHANTOWD_RC0_FILE_SERVICES_READ_ONLY_SAVE( |$)/ {
+        if (++file_service_save != 1 || phase != "state-media-read-only" || step != 2 || remounts != 2 ||
+            $0 != "PHANTOWD_RC0_FILE_SERVICES_READ_ONLY_SAVE save=refused reason=read_only https=authenticated policy=original") failed = 1
+    }
     /^PHANTOWD_RC0_(STATE_MEDIA_ALLOCATIONS|NAS_READ_ONLY_SAVE|NETWORK_BOOT_REVIEW|NETWORK_PUBLICATION_RECOVERY|CHAP_ROTATION_REVIEW|MAINTENANCE_STOP|BOOT_PUBLICATION_RECOVERY|ADMIN_CONSOLE_RECOVERY|ADMIN_CONSOLE_REOPEN)( |$)/ {
         if (++step != 3 || $0 != summary) failed = 1
     }
@@ -118,7 +131,8 @@ awk -v phase="$phase" -v summary="$summary" -v require_full_media_save="$require
     /PHANTOWD_RC0_SUPERVISOR_FAILED|Kernel panic/ { failed = 1 }
     END {
         if (failed || step != 6 || ((phase == "state-media" || phase == "state-media-read-only") && remounts != 2) ||
-            (require_full_media_save && full_media != 1) || (require_repeated_save && repeated != 1)) exit 1
+            (require_full_media_save && full_media != 1) || (require_repeated_save && repeated != 1) ||
+            (require_file_service_save && file_service_save != 1)) exit 1
         print summary
     }
 ' "$2"

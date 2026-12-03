@@ -3061,6 +3061,39 @@ async function testServiceHTTPDeadlineReleasesAStalledRead() {
 }
 await testServiceHTTPDeadlineReleasesAStalledRead();
 
+async function testFileServicesShowsTheRC0StateRefusal() {
+  for (const reason of ["read_only", "reconciliation_required"]) {
+    let recoverable = false;
+    const h = await serviceHarness(({ method }) => {
+      if (method === "PUT") return jsonResponse({ error: `nas_configuration_${reason}` }, 503);
+      if (recoverable && reason === "reconciliation_required") {
+        return jsonResponse({ error: "nas_configuration_reconciliation_required" }, 503);
+      }
+      return jsonResponse(serviceReply(null));
+    });
+    fillPolicy(h.elements);
+    await h.context.loadServicePolicy();
+    await h.context.prepareServiceAddition();
+    await h.context.saveServiceChange();
+    const status = h.elements["service-status"];
+    assert.match(status.textContent, reason === "read_only" ? /Save refused.*read-only.*root console/i :
+      /Save outcome is unconfirmed.*requires recovery.*root console/i);
+    assert.equal(h.elements["service-save"].disabled, true);
+    await h.context.saveServiceChange();
+    recoverable = true;
+    await h.context.loadServicePolicy();
+    if (reason === "reconciliation_required") {
+      assert.match(status.textContent, /Save outcome is unconfirmed.*requires recovery/i);
+      assert.equal(h.elements["service-current"].hidden, true);
+      recoverable = false;
+      await h.context.loadServicePolicy();
+    }
+    assert.match(status.textContent, /saved state differs.*not retried/i);
+    assert.equal(h.requests.filter(({ options }) => options.method === "PUT").length, 1);
+  }
+}
+await testFileServicesShowsTheRC0StateRefusal();
+
 async function testNetworkTrialDeadlineRequiresAnExplicitStatusCheck() {
   const path = "/api/v1/network/trial";
   const offer = { slot: "lan-1", previous: "192.0.2.10/24", candidate: "192.0.2.11/24",

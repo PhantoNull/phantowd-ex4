@@ -215,6 +215,10 @@ func proveReadOnlyStateMedia(ctx context.Context, credentials []byte) error {
 	if err != nil {
 		return err
 	}
+	fileServicesJSON, err := json.Marshal(approved.FileServices)
+	if err != nil {
+		return err
+	}
 	_, probeErr := observeHTTPSWithProbe(ctx, credentials, func(client *http.Client) error {
 		session, err := fixtureManagementRequest(ctx, client, http.MethodGet, "/api/v1/auth/session", nil, "", http.StatusOK)
 		var auth struct {
@@ -227,9 +231,14 @@ func proveReadOnlyStateMedia(ctx context.Context, credentials []byte) error {
 			if err := expectHTTPSStateMedia(ctx, client, "read_only"); err != nil {
 				return err
 			}
-			reply, err := fixtureManagementRequest(ctx, client, http.MethodPut, configurationPath, []byte(candidate), auth.CSRF, http.StatusServiceUnavailable)
-			if err != nil || !bytes.Equal(bytes.TrimSpace(reply), []byte(`{"error":"nas_configuration_read_only"}`)) {
-				return fmt.Errorf("read-only NAS save returned %q: %v", reply, err)
+			for _, save := range []struct {
+				path string
+				body []byte
+			}{{configurationPath, []byte(candidate)}, {"/api/v1/file-services/configuration", fileServicesJSON}} {
+				reply, err := fixtureManagementRequest(ctx, client, http.MethodPut, save.path, save.body, auth.CSRF, http.StatusServiceUnavailable)
+				if err != nil || !bytes.Equal(bytes.TrimSpace(reply), []byte(`{"error":"nas_configuration_read_only"}`)) {
+					return fmt.Errorf("read-only save at %s returned %q: %v", save.path, reply, err)
+				}
 			}
 			return checkFixtureRestoreReadback(ctx, client, originalJSON, 1)
 		}); err != nil {
@@ -252,6 +261,7 @@ func proveReadOnlyStateMedia(ctx context.Context, credentials []byte) error {
 	if err := errors.Join(probeErr, runInitHook(ctx, "stop"), runtimeAbsent(), withdrawInitGrant(ctx)); err != nil {
 		return err
 	}
+	fmt.Println("PHANTOWD_RC0_FILE_SERVICES_READ_ONLY_SAVE save=refused reason=read_only https=authenticated policy=original")
 	fmt.Println("PHANTOWD_RC0_NAS_READ_ONLY_SAVE save=refused reason=read_only https=authenticated policy=original stage=absent explicit_retry=verified revision=2")
 	return nil
 }

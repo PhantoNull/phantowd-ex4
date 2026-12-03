@@ -2405,9 +2405,12 @@ the connection or response body stays pending. A timed-out save stays
 unconfirmed and blocks further writes until an explicit comparison of the
 complete current definitions. A late reply cannot confirm it. The comparison
 sends no replacement PUT.
-When the NAS policy endpoints report that reconciliation is required, the
-dashboard directs the operator to check management status at the root console.
-It keeps an attempted save pending until an explicit comparison succeeds.
+The complete NAS and SMB/NFS configuration views report the same retained
+policy authority. When it requires reconciliation, the dashboard directs the
+operator to check management status at the root console and keeps any uncertain
+save pending until an explicit comparison succeeds. A write refused because
+the state filesystem is read-only reports that refusal and asks the operator
+to reload saved configuration before trying again.
 Using the keyboard, activate **Review complete backup**, then tab to the
 change table before **Save reviewed NAS configuration**. A pending review
 keeps focus on Review. Save moves focus to the status message. If the reply
