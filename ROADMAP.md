@@ -3149,6 +3149,11 @@ not host/QEMU progress.
   used the [archived generic ARMv5 guest](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46891165439)
   from `c7d22ed`. Physical provenance and WD import qualification still
   require the exact-model corpus.
+  The offline share identity review checks numeric file owners, owning groups
+  and named access and default ACL entries against an independently pinned
+  destination roster. It reports unresolved numeric IDs and additional system
+  or access metadata that needs review before a restore.
+  [Identity review](STORAGE-COMPATIBILITY.md#review-ownership-and-acl-identities)
 - **M8.3 — Import identity and settings.** Preserve qualified volume/array identity,
   ownership and access policy across bay moves. Refuse collisions. Incompatible
   credentials need explicit reset/re-enrollment, never silent permissive access.

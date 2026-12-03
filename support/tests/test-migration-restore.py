@@ -7,6 +7,7 @@
 from dataclasses import replace
 import errno
 import hashlib
+from itertools import count
 import json
 import os
 import shutil
@@ -28,6 +29,9 @@ from share_restore_evidence import manifest
 ACCESS_ACL = "system.posix_acl_access"
 DEFAULT_ACL = "system.posix_acl_default"
 USER_ATTRIBUTE = "user.phantowd.fixture"
+NAMED_UID = 12345 if os.getuid() != 12345 else 12346
+FIXTURE_GROUPS = {*os.getgroups(), os.getgid()}
+NAMED_GID = next(gid for gid in count(23456) if gid not in FIXTURE_GROUPS)
 LUN_CAPACITY = 16 * 1024 * 1024
 LUN_FS_UUID = "7ef3f7be-1f38-481c-a37d-2a1c35ddbb4a"
 LUN_CONTENT = b"synthetic application checkpoint\n"
@@ -43,13 +47,14 @@ def digest(path):
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
-def acl(named_uid):
+def acl(named_uid, named_gid=None):
     # Linux POSIX ACL xattr version 2. The named user differs from the owner.
     undefined_id = 0xFFFFFFFF
-    owner, user, group, mask, other = 1, 2, 4, 16, 32
-    entries = ((owner, 7, undefined_id), (user, 4, named_uid),
-               (group, 0, undefined_id), (mask, 5, undefined_id),
-               (other, 0, undefined_id))
+    owner, user, group, named_group, mask, other = 1, 2, 4, 8, 16, 32
+    entries = [(owner, 7, undefined_id), (user, 4, named_uid), (group, 0, undefined_id)]
+    if named_gid is not None:
+        entries.append((named_group, 4, named_gid))
+    entries.extend(((mask, 5, undefined_id), (other, 0, undefined_id)))
     return struct.pack("<I", 2) + b"".join(struct.pack("<HHI", *entry) for entry in entries)
 
 
@@ -77,10 +82,8 @@ def make_share(source, alternate_gid):
         sparse.write(b"head")
         sparse.seek(8 * 1024 * 1024)
         sparse.write(b"tail")
-    named_uid = 12345 if os.getuid() != 12345 else 12346
-    named_acl = acl(named_uid)
-    os.setxattr(document, ACCESS_ACL, named_acl)
-    os.setxattr(data, DEFAULT_ACL, named_acl)
+    os.setxattr(document, ACCESS_ACL, acl(NAMED_UID))
+    os.setxattr(data, DEFAULT_ACL, acl(NAMED_UID, NAMED_GID))
 
 
 def tar(*args):
@@ -249,6 +252,66 @@ def check_invalid_saved_manifests(root, source):
         )
         require(result.returncode == 1 and not result.stdout and str(path).encode() not in result.stderr,
                 "comparison must refuse a special manifest input without opening it")
+
+
+def check_share_identity_review(root, source, expected):
+    roster = root / "approved-identities.json"
+    changed = root / "review-source.json"
+    source_pin = digest(source)
+    owner_ids = {row.uid for row in expected.values()}
+    owning_group_ids = {row.gid for row in expected.values()}
+    require(NAMED_UID not in owner_ids and NAMED_GID not in owning_group_ids,
+            "fixture ACL identities must differ from inode ownership")
+    approved = {
+        "format": "phantowd-share-identity-roster-v1",
+        "uids": sorted(owner_ids | {NAMED_UID}),
+        "gids": sorted(owning_group_ids | {NAMED_GID}),
+    }
+
+    def check(document, code, *, manifest_path=source, manifest_pin=source_pin, roster_pin=None):
+        roster.write_text(json.dumps(document), encoding="utf-8")
+        result = subprocess.run(
+            [sys.executable, "-B", str(SUPPORT / "share_identity_review.py"), str(manifest_path), str(roster),
+             "--source-sha256", manifest_pin, "--roster-sha256", roster_pin or digest(roster)],
+            capture_output=True, check=False, timeout=20,
+        )
+        require(result.returncode == code, f"unexpected identity review exit: {result.returncode} {result.stderr!r}")
+        if code == 1:
+            require(not result.stdout and str(manifest_path).encode() not in result.stderr and
+                    str(roster).encode() not in result.stderr, "identity refusal exposed input details")
+            return None
+        require(not result.stderr and b"data/" not in result.stdout, "identity report exposed share paths")
+        report = json.loads(result.stdout)
+        require(report["verified"] == (code == 0) and report["source_manifest_sha256"] == manifest_pin and
+                report["identity_roster_sha256"] == digest(roster), "identity report was not bound to both inputs")
+        return report
+
+    matched = check(approved, 0)
+    require(matched["named_acl_uid_count"] == matched["named_acl_gid_count"] == 1 and
+            matched["owner_uid_count"] == len(owner_ids) and matched["owning_gid_count"] == len(owning_group_ids),
+            "identity review lost or conflated named ACL and inode principals")
+    missing = check({**approved, "uids": sorted(owner_ids), "gids": sorted(owning_group_ids)}, 2)
+    require(missing["missing_uids"] == [NAMED_UID] and missing["missing_gids"] == [NAMED_GID],
+            "identity review missed principals referenced only by access or default ACLs")
+    unapproved_owners = check({**approved, "uids": [NAMED_UID], "gids": [NAMED_GID]}, 2)
+    require(unapproved_owners["missing_uids"] == sorted(owner_ids) and
+            unapproved_owners["missing_gids"] == sorted(owning_group_ids),
+            "identity review missed inode ownership")
+    check({**approved, "uids": [*approved["uids"], NAMED_UID]}, 1)
+    check(approved, 1, manifest_pin="0" * 64)
+    check(approved, 1, roster_pin="0" * 64)
+    manifest_data = json.loads(source.read_text(encoding="utf-8"))
+    manifest_data["entries"]["."]["attributes"]["security.NTACL"] = "00"
+    changed.write_text(json.dumps(manifest_data), encoding="utf-8")
+    review = check(approved, 2, manifest_path=changed, manifest_pin=digest(changed))
+    require(review["other_attributes_requiring_review"] == 1 and not review["missing_uids"] and
+            not review["missing_gids"], "non-POSIX access metadata was accepted")
+    manifest_data["entries"]["data"]["attributes"][DEFAULT_ACL] = acl(NAMED_UID, NAMED_GID).hex()[:-2]
+    changed.write_text(json.dumps(manifest_data), encoding="utf-8")
+    check(approved, 1, manifest_path=changed, manifest_pin=digest(changed))
+    require(digest(source) == source_pin, "identity review changed the source evidence")
+    print("PHANTOWD_SHARE_IDENTITY_REVIEW ownership=verified named_acl_uids=verified named_acl_gids=verified "
+          "unmapped=reported non_posix=review malformed=refused pins=verified")
 
 
 def require_closed_hardlink_groups(root, outside):
@@ -606,6 +669,7 @@ def main():
         require(verified["restored_manifest_sha256"] == hashlib.sha256(restored_report.stdout).hexdigest() and
                 not verified["differences"], "fresh verification differs from the independently captured restore")
         verify_restored_report(pinned_source, restored, "0" * 64, 1)
+        check_share_identity_review(root, pinned_source, expected)
         with mock.patch.object(share_restore_evidence, "manifest", side_effect=AssertionError("unexpected tree walk")):
             pinned_source.write_bytes(source_report.stdout + b"\n")
             try:

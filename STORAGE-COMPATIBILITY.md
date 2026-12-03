@@ -186,6 +186,39 @@ pathname, metadata and group membership. The content read stops at the
 observed file length plus one byte to detect growth. A shorter or longer read
 requires a new capture of the quiesced tree.
 
+### Review ownership and ACL identities
+
+Prepare a private JSON roster of numeric destination IDs that have been
+independently confirmed to represent the same users and groups as at the
+source. Use the same numeric namespace as the backup manifest. Record the
+roster's SHA-256 separately from the roster and the source manifest. Use
+a regular roster file of at most 1 MiB.
+
+```json
+{"format":"phantowd-share-identity-roster-v1","uids":[1000,12345],"gids":[1000,23456]}
+```
+
+```bash
+python3 -B support/share_identity_review.py "$SOURCE_MANIFEST" "$DESTINATION_ROSTER" \
+  --source-sha256 "$SOURCE_MANIFEST_SHA256" --roster-sha256 "$DESTINATION_ROSTER_SHA256" \
+  > "$EVIDENCE_DIR/share-identity-review.json"
+```
+
+The check compares file owners, owning groups and named users and groups
+in Linux POSIX access and default ACLs. The report binds both input digests
+and lists missing numeric IDs without share paths or account names. Exit 0
+means the roster covers those identities and the check found no additional
+system, security, trusted or Samba ACL attributes requiring review. The
+report counts these attributes by manifest entry. Exit 2
+means that an ID or one of those attributes needs review. Invalid or
+changed inputs, including malformed POSIX ACLs, return exit 1 without a
+report. Keep the roster and report private. Effective SMB and NFS access,
+account remapping and storage admission require their own checks.
+[Linux POSIX ACL format](https://github.com/torvalds/linux/blob/v6.18/include/uapi/linux/posix_acl_xattr.h)
+and [Linux ACL validation](https://raw.githubusercontent.com/torvalds/linux/v6.18/fs/posix_acl.c)
+
+### Verify LUN data and configuration
+
 Record share definitions, export policy and account mappings separately.
 Identify which credentials require re-enrollment and keep any confidential
 configuration material private. For every iSCSI LUN, record its logical
@@ -252,6 +285,8 @@ comparison if their original hard-link relationship was lost. An external
 regular-file or symlink alias blocks either source or restored-tree evidence.
 The comparison detects a fully allocated copy with the original sparse file's
 bytes, length and timestamp.
+The identity review independently detects named ACL users and groups missing
+from the destination roster even when every owning UID and GID is approved.
 
 The RC0 QEMU SMB test restores a small synthetic GNU tar archive, compares
 its source and restored manifests, and places the restored tree on a
