@@ -1003,6 +1003,16 @@ refuses stale revisions and password replacements in the wrong phase
 from an already checked stable journal, before loading the credential
 backend. The original guest and pair deadlines still apply.
 
+The second lane of PR #345's [run 47181005549](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47181005549)
+also completed the first SMB transfer, ACL checks and drain. Its second
+HTTPS startup appeared at guest time 3:58, followed by a killed server
+process and EOF on the client control stream before the second SMB
+admission was verified. The first lane passed. A separate local replay
+matched the two compiled image manifests and reproduced the hosted
+kernel, DTB and ext2 checksum comparison. The full comparison job was
+skipped. The offline rotation preflight in `229432a` passed the normal
+two-guest fixture locally with the existing deadlines.
+
 ## Match signed metadata to the retained build
 
 To prepare a research bundle containing both image and source assets, gather

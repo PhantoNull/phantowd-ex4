@@ -788,6 +788,22 @@ size and SHA-256. The XZ comparison receipt carries the new build and guest
 evidence hashes. The historical signature remains bound to `01091c4`.
 [Exact develop build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47177066262)
 
+A fresh disposable Ed25519 key signed the native candidate from the exact
+`e906d397` build and its independently verified comparison receipts. The
+signed manifest declares `v0.1.1-e906d39.research`. The rehearsal verified
+and staged 12 payloads per side with the previously signed `a9b4071`
+fallback. The metadata verifier refused both attempts to pair a manifest
+with the other candidate's comparison. Both candidate builds used the same
+source tree.
+
+The exact signed pair passed all nine QEMU recovery cases. The journal test
+confirmed fallback with the retained approval and refused its reuse on the
+next boot. The TLS and administrator cases restored authenticated access.
+The SMB, NFS and iSCSI fallback checks retained the verified data and proved
+fresh writes. The offline replay matched both signatures and all nine
+evidence inventories. Its receipt SHA-256 is
+`19c93fc6c16cbb99f6b238901f7fb72e37b4b0aae41dd794c80dcc5aadf5e8a8`.
+
 These receipts cover disposable ARMv5 QEMU guests. The physical recovery
 and installation requirements are recorded in the board matrix.
 [Hardware qualification](HARDWARE-QUALIFICATION.md#physical-capability-matrix)
