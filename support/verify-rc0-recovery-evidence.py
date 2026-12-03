@@ -53,6 +53,8 @@ SHA256 = re.compile(r"[0-9a-f]{64}")
 KEY_ID = re.compile(r"sha256:[0-9a-f]{64}")
 BOOT_FILES = ("zImage", "versatile-pb.dtb", "rootfs.ext2")
 SERVICE_BOOT = "PHANTOWD_RC0_SERVICE_ARCHIVE_BOOT"
+SHARE_REMAP = "PHANTOWD_RC0_SHARE_REMAP"
+SHARE_MODES = ("nfs-interruption", "smb-interruption")
 APPROVED_MANIFESTS_RECORD = "approved-manifests.sha256"
 TRIAL_MARKERS = (
     "PHANTOWD_UPDATE_TRIAL_EXT4 status=verified short_write=verified enospc=verified intent=verified diagnostic=verified normal_unmount=true",
@@ -276,7 +278,8 @@ def check_password_logs(logs, pair, native):
 
 
 def check_runner(mode, content, boot, pair, require_preparation_boot=False, require_service_boot_sets=False,
-                 require_seed_rollback=False, *, require_first_boot_deadline=False, require_fallback_approval=False):
+                 require_seed_rollback=False, *, require_first_boot_deadline=False, require_fallback_approval=False,
+                 require_share_remap=False):
     lines = content["runner.log"].decode("utf-8", errors="replace").splitlines()
     if mode == NATIVE_PASSWORD_MODE:
         summary = check_password_logs((content[f"rc0-management.{phase}.log"] for phase, _ in MANAGEMENT_BOOTS), pair, True)
@@ -329,6 +332,14 @@ def check_runner(mode, content, boot, pair, require_preparation_boot=False, requ
         f"PHANTOWD_RC0_{fallback.replace('-', '_').upper()}_READY {ready}",
     ]
     seen = [line for line in lines if line.startswith("PHANTOWD_RC0_")]
+    remap_records = [line for line in seen if line.startswith(SHARE_REMAP)]
+    if require_share_remap or remap_records:
+        protocol = service_mode.removesuffix("-interruption")
+        expected_remap = (f"{SHARE_REMAP} protocol={protocol} "
+                          "identity_map=verified tree=verified archive=verified")
+        if service_mode not in SHARE_MODES or remap_records != [expected_remap] or seen[:1] != remap_records:
+            raise ValueError("the share remap record must match the service and precede the archive boots")
+        seen = seen[1:]
     if native or require_service_boot_sets or any(line.startswith(SERVICE_BOOT) for line in seen):
         ordered = []
         for phase, role, outcome in zip(
@@ -365,7 +376,7 @@ def load_mode_evidence(mode, directory, expected_evidence_digest):
 def verify_mode_records(mode, content, receipts, preview_digest, require_preparation_boot=False,
                         require_service_boot_sets=False, approved_manifests=None, require_seed_rollback=False,
                         approved_xz_sha256=None, *, require_signed_native=False, require_first_boot_deadline=False,
-                        require_fallback_approval=False):
+                        require_fallback_approval=False, require_share_remap=False):
     pair = runpy.run_path(str(SUPPORT / "qemu-rc0-pair.py"))
     preview = runpy.run_path(str(SUPPORT / "verify-rc0-release-preview.py"))
     boot = [verify_records(content, role, receipt, preview["parse_receipt"](receipt)[0], pair["RC0_LANE"])
@@ -400,20 +411,20 @@ def verify_mode_records(mode, content, receipts, preview_digest, require_prepara
             raise ValueError("the native rehearsal differs from the signed candidate and fallback boot sets")
     check_runner(mode, content, boot, pair, require_preparation_boot, require_service_boot_sets,
                  require_seed_rollback, require_first_boot_deadline=require_first_boot_deadline,
-                 require_fallback_approval=require_fallback_approval)
+                 require_fallback_approval=require_fallback_approval, require_share_remap=require_share_remap)
 
 
 def verify(mode, directory, candidate, fallback, preview_digest, expected_evidence_digest=None,
            require_preparation_boot=False, require_service_boot_sets=False, approved_manifests=None,
            require_seed_rollback=False, approved_xz_sha256=None, *, require_first_boot_deadline=False,
-           require_fallback_approval=False, signature_check=None):
+           require_fallback_approval=False, signature_check=None, require_share_remap=False):
     content, manifest_digest = load_mode_evidence(mode, directory, expected_evidence_digest)
     receipts = read(candidate), read(fallback)
     signatures = signature_check(receipts) if signature_check is not None else ()
     verify_mode_records(mode, content, receipts, preview_digest,
                         require_preparation_boot, require_service_boot_sets, approved_manifests, require_seed_rollback,
                         approved_xz_sha256, require_first_boot_deadline=require_first_boot_deadline,
-                        require_fallback_approval=require_fallback_approval)
+                        require_fallback_approval=require_fallback_approval, require_share_remap=require_share_remap)
     return manifest_digest, signatures
 
 
@@ -574,6 +585,8 @@ def main():
                         help="require separately pinned staged and partial TLS publication interruptions in the native XZ campaign")
     parser.add_argument("--require-service-boot-sets", action="store_true",
                         help="require the recorded boot set for each phase of a service interruption")
+    parser.add_argument("--require-share-remap", action="store_true",
+                        help="require the verified share restore and identity mapping before the SMB or NFS boots")
     parser.add_argument("--require-seed-rollback", action="store_true",
                         help="require seed persistence evidence in all three management rollback boots")
     parser.add_argument("--approved-manifests", nargs=2, type=Path, metavar=("CANDIDATE", "FALLBACK"),
@@ -607,6 +620,8 @@ def main():
         parser.error("--require-tls-publication-interruptions applies only to the native XZ campaign")
     if args.require_service_boot_sets and args.mode not in (*PHASES, *NATIVE_SERVICE_MODES, *CAMPAIGNS):
         parser.error("--require-service-boot-sets applies to service interruption and campaign modes")
+    if args.require_share_remap and args.mode.removeprefix("native-xz-") not in SHARE_MODES:
+        parser.error("--require-share-remap applies to individual SMB and NFS interruption modes")
     if args.require_seed_rollback and args.mode not in ("management-rollback", "native-xz-rollback", *CAMPAIGNS):
         parser.error("--require-seed-rollback applies to management rollback and campaign modes")
     if args.mode in (*NATIVE_MODES, NATIVE_CAMPAIGN):
@@ -650,7 +665,8 @@ def main():
             return
         manifest_digest, signature_report = verify(
             args.mode, args.evidence, args.candidate_receipt, args.fallback_receipt,
-            args.approved_preview_sha256, args.expected_evidence_sha256, **requirements,
+            args.approved_preview_sha256, args.expected_evidence_sha256, require_share_remap=args.require_share_remap,
+            **requirements,
         )
     except (OSError, ValueError, RuntimeError, KeyError, TypeError, RecursionError,
             subprocess.TimeoutExpired) as error:
@@ -666,6 +682,8 @@ def main():
         print("trial_fallback_approval=verified")
     if args.require_service_boot_sets:
         print("service_boot_sets=verified")
+    if args.require_share_remap:
+        print("share_remap=verified")
     if args.require_seed_rollback:
         print("seed_rollback=verified")
     if args.approved_xz_sha256 is not None:

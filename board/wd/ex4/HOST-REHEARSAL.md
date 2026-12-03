@@ -787,6 +787,13 @@ candidate and fallback digests in that order, each followed by its guest
 outcome. Use the same option when checking one new service interruption on
 its own. For an older approved campaign use its recorded harness and arguments.
 
+Current SMB and NFS rehearsals record a single share-remap result before
+the first boot checkpoint. The verifier checks the protocol and requires the
+identity map, restored tree and archive checks to have passed whenever this
+record is present. For a new individual SMB or NFS rehearsal, add
+`--require-share-remap` to require the record. Older approved evidence can
+still be checked using its recorded arguments.
+
 Use the preview digest recorded at approval and the separately approved
 comparison receipts. The checker verifies each pinned checksum inventory
 before reading its guest logs, then checks the listed hashes, the image and

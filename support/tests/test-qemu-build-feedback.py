@@ -262,9 +262,10 @@ class BuildFeedbackTests(unittest.TestCase):
                 name = verifier["guest_log_name"](interrupted, role)
                 logs[name] = ("\n".join(pair["PAIRS"][interrupted][role]) + "\n").encode()
 
-            def run(lines, strict=False, selected=boot, selected_mode=mode, guest_logs=logs):
+            def run(lines, strict=False, selected=boot, selected_mode=mode, guest_logs=logs, require_remap=False):
                 evidence = {**guest_logs, "runner.log": ("\n".join(lines) + "\n").encode()}
-                check(selected_mode, evidence, selected, pair, require_service_boot_sets=strict)
+                check(selected_mode, evidence, selected, pair, require_service_boot_sets=strict,
+                      require_share_remap=require_remap)
 
             stamps = [
                 f"PHANTOWD_RC0_SERVICE_ARCHIVE_BOOT phase={phase} role={role} "
@@ -307,6 +308,21 @@ class BuildFeedbackTests(unittest.TestCase):
                 without_ext2_boot = {**native_logs, name: xz_mount}
                 with self.assertRaisesRegex(ValueError, "read-only ext2 fallback mount"):
                     run(ordered, selected_mode=native_mode, guest_logs=without_ext2_boot)
+                if mode in ("smb-interruption", "nfs-interruption"):
+                    protocol = mode.removesuffix("-interruption")
+                    remap = (f"PHANTOWD_RC0_SHARE_REMAP protocol={protocol} "
+                             "identity_map=verified tree=verified archive=verified")
+                    run([remap, *ordered], selected_mode=native_mode, guest_logs=native_logs, require_remap=True)
+                    run([remap, *ordered], selected_mode=native_mode, guest_logs=native_logs)
+                    for changed in (ordered, [*ordered, remap], [remap, remap, *ordered],
+                                    [remap.replace(f"protocol={protocol}", "protocol=iscsi"), *ordered],
+                                    [remap.replace("tree=verified", "tree=unchecked"), *ordered]):
+                        with self.assertRaisesRegex(ValueError, "share remap"):
+                            run(changed, selected_mode=native_mode, guest_logs=native_logs, require_remap=True)
+                else:
+                    remap = "PHANTOWD_RC0_SHARE_REMAP protocol=iscsi identity_map=verified tree=verified archive=verified"
+                    with self.assertRaisesRegex(ValueError, "share remap"):
+                        run([remap, *ordered], selected_mode=native_mode, guest_logs=native_logs)
 
     def test_native_trial_requires_the_deadline_between_reset_and_fallback(self):
         verifier = runpy.run_path(str(ROOT / "support/verify-rc0-recovery-evidence.py"))
