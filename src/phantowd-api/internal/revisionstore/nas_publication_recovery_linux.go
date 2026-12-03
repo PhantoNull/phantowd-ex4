@@ -88,7 +88,26 @@ func ConfirmNASPublication(ctx context.Context, directory *os.File, installation
 // approved policy is already current. The caller excludes consumers and locks
 // the trusted parent. A subsequent confirmation publishes the receipt.
 func RetainNASReceiptStage(ctx context.Context, directory, parent *os.File, installation string,
-	approved []byte, proof unix.Stat_t) (result error) {
+	approved []byte, proof unix.Stat_t) error {
+	return retainNASWriteStage(ctx, directory, parent, installation, approved, proof, nasReceiptStage)
+}
+
+// RetainNASBaseStage preserves the interrupted first write of a new
+// transaction while the previous policy and its evidence remain complete.
+func RetainNASBaseStage(ctx context.Context, directory, parent *os.File, installation string,
+	approved []byte, proof unix.Stat_t) error {
+	return retainNASWriteStage(ctx, directory, parent, installation, approved, proof, nasBaseStage)
+}
+
+type nasWriteStage string
+
+const (
+	nasBaseStage    nasWriteStage = "base"
+	nasReceiptStage nasWriteStage = "receipt"
+)
+
+func retainNASWriteStage(ctx context.Context, directory, parent *os.File, installation string,
+	approved []byte, proof unix.Stat_t, step nasWriteStage) (result error) {
 	if ctx == nil || naspolicyevidence.Inspect(installation, approved, nil, nil, true) != naspolicyevidence.NoRecordedOperation {
 		return ErrInvalid
 	}
@@ -116,16 +135,13 @@ func RetainNASReceiptStage(ctx context.Context, directory, parent *os.File, inst
 		}
 	}
 	kind, revision := nasEvidenceKind(installation, set.files)
-	if kind != naspolicyevidence.UnconfirmedPublication && kind != naspolicyevidence.MatchingLocalRecords {
-		return ErrReview
-	}
-	receipt, err := approvedNASReceipt(installation, approved, set.files)
-	if err != nil || (kind == naspolicyevidence.MatchingLocalRecords && !bytes.Equal(receipt, set.files[".nas-services.receipt"].data)) {
+	expected, err := expectedNASWriteStage(step, kind, installation, approved, set)
+	if err != nil {
 		return ErrReview
 	}
 	codec := nasEvidenceCodec()
-	retained := ".nas-policy-retained-receipt-stage-" + strconv.FormatUint(revision, 10)
-	stage, err := openPublicationEvidence(fd, parentFD, codec.PendingName, retained, stamp, len(receipt))
+	retained := ".nas-policy-retained-" + string(step) + "-stage-" + strconv.FormatUint(revision, 10)
+	stage, err := openPublicationEvidence(fd, parentFD, codec.PendingName, retained, stamp, len(expected))
 	if err != nil {
 		return err
 	}
@@ -134,11 +150,11 @@ func RetainNASReceiptStage(ctx context.Context, directory, parent *os.File, inst
 	}
 	defer func() { result = errors.Join(result, stage.file.Close()) }()
 	if sameNASProofFile(stage.stamp, proof) || stage.inSource != set.observation.Pending ||
-		(stage.inSource && (kind != naspolicyevidence.UnconfirmedPublication || stage.stamp != set.files[codec.PendingName].stat)) {
+		(stage.inSource && stage.stamp != set.files[codec.PendingName].stat) {
 		return ErrReview
 	}
-	staged, err := readRetainedNASPublicationRole(ctx, fd, parentFD, stage, len(receipt))
-	if err != nil || !bytes.HasPrefix(receipt, staged) {
+	staged, err := readRetainedNASPublicationRole(ctx, fd, parentFD, stage, len(expected))
+	if err != nil || !bytes.HasPrefix(expected, staged) {
 		return ErrReview
 	}
 	delete(set.files, codec.PendingName)
@@ -157,6 +173,38 @@ func RetainNASReceiptStage(ctx context.Context, directory, parent *os.File, inst
 	}
 	store := Store[naspolicy.Config]{dir: fd, noAtime: true, codec: codec}
 	return store.checkDirectoryEntries(roles...)
+}
+
+func expectedNASWriteStage(step nasWriteStage, kind naspolicyevidence.Kind, installation string,
+	approved []byte, set nasEvidenceSet) ([]byte, error) {
+	if kind == naspolicyevidence.NoRecordedOperation && step == nasBaseStage {
+		// First commit, before even publishing the base. Admit only the
+		// two provisioned roles and an optional shared stage.
+		if _, strayBase := set.files[".nas-services.base"]; strayBase {
+			return nil, ErrReview
+		}
+		return approved, nil
+	}
+	if kind != naspolicyevidence.MatchingLocalRecords &&
+		(kind != naspolicyevidence.UnconfirmedPublication || step != nasReceiptStage) {
+		return nil, ErrReview
+	}
+	receipt, err := approvedNASReceipt(installation, approved, set.files)
+	if err != nil {
+		return nil, err
+	}
+	if kind == naspolicyevidence.MatchingLocalRecords {
+		if !bytes.Equal(receipt, set.files[".nas-services.receipt"].data) {
+			return nil, ErrReview
+		}
+		if step == nasBaseStage {
+			return approved, nil // The previous operation is complete.
+		}
+		if set.observation.Pending {
+			return nil, ErrReview // Only resync a retained receipt in this state.
+		}
+	}
+	return receipt, nil
 }
 
 func approvedNASReceipt(installation string, approved []byte, files map[string]nasEvidenceFile) ([]byte, error) {

@@ -25,6 +25,7 @@ const configurationPath = "/api/v1/nas-services/configuration"
 
 const restoreCurrentPolicy = root + "/nas-policy/nas-services.json"
 const retainNASReceiptStage = "--retain-rc0-nas-receipt-stage"
+const retainNASBaseStage = "--retain-rc0-nas-base-stage"
 
 func rehearseNASRestore(ctx context.Context, credentials []byte, phase string) error {
 	firstBoot := phase == "restore-seed"
@@ -82,6 +83,15 @@ func rehearseNASRestore(ctx context.Context, credentials []byte, phase string) e
 			return err
 		}
 	}
+	if firstBoot || recovery {
+		approved := []byte(policy)
+		if recovery {
+			approved = expected
+		}
+		if err := retainFixtureNASBase(ctx, approved, revision, publish); err != nil {
+			return err
+		}
+	}
 	if err := publish(); err != nil {
 		return fmt.Errorf("publish NAS restore boot grant: %w", err)
 	}
@@ -95,6 +105,7 @@ func rehearseNASRestore(ctx context.Context, credentials []byte, phase string) e
 		if recovery && (!nasRestoreRefused(ctx, confirmFixtureNASPublication(ctx, proof)) ||
 			!nasRestoreRefused(ctx, runFixtureNASPublicationAction(ctx, "--retain-rc0-nas-stage", proof)) ||
 			!nasRestoreRefused(ctx, runFixtureNASPublicationAction(ctx, retainNASReceiptStage, proof)) ||
+			!nasRestoreRefused(ctx, runFixtureNASPublicationAction(ctx, retainNASBaseStage, proof)) ||
 			!nasRestoreRefused(ctx, checkFixtureNASPublicationReview(ctx, "matching-local-records", true, false))) {
 			return errors.New("policy publication review or recovery accepted a live boot grant")
 		}

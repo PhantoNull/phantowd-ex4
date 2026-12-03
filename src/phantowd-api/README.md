@@ -1101,6 +1101,14 @@ and refuses non-Versatile PB machines. See the
   an interrupted move using the same approval. An absent or inconsistent
   base or intent, a receipt or a conflicting retained role requires review.
   Publish a new boot grant for the verified previous policy to restart.
+- If a save stopped during its first write, before the new transaction's
+  base was published, use `--retain-rc0-nas-base-stage --nas-installation-id ID`
+  with the same stopped state and independently approved current policy on
+  FD 3 and FD 4. The command accepts the original two roles from provisioning
+  or a previously completed transaction with a matching receipt. It preserves
+  a pending file that is an exact prefix of the current policy under
+  `.nas-policy-retained-base-stage-REVISION` in the state root. The current
+  policy and its complete receipt stay available for the next boot and save.
 - An early Linux launcher can use `--supervise-rc0-boot` to hand off the
   same admitted state directory on FD 3, a private read-only boot record
   on FD 4 and the independent confirmed policy bytes on FD 5. FD 4 must
