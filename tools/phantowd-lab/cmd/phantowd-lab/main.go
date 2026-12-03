@@ -462,7 +462,7 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 	if err != nil {
 		return 1, err
 	}
-	prerequisites, comparisonSHA256, err := buildFlags.read(*modelID, *revision, *channel)
+	prerequisites, _, err := buildFlags.read(*modelID, *revision, *channel)
 	if err != nil {
 		return 1, err
 	}
@@ -499,7 +499,6 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 		if err != nil {
 			return 1, err
 		}
-		plan.Verification.ExpectedRC0ComparisonSHA256 = comparisonSHA256
 		if err := writeJSON(output, plan); err != nil {
 			return 1, err
 		}
@@ -517,7 +516,6 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 		if err != nil {
 			return 1, err
 		}
-		report.ExpectedRC0ComparisonSHA256 = comparisonSHA256
 		result := struct {
 			releaseverify.Report
 			MetadataOnly  bool `json:"metadata_only"`
@@ -539,7 +537,6 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 	if *currentVersion != "" && (!*requireUpgrade || report.ArtifactsChecked) {
 		report = releaseverify.AssessUpgradeVersion(report, *currentVersion)
 	}
-	report.ExpectedRC0ComparisonSHA256 = comparisonSHA256
 	if err := writeJSON(output, report); err != nil {
 		return 1, err
 	}
