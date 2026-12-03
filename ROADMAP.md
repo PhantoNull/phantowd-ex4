@@ -3439,6 +3439,11 @@ not host/QEMU progress.
   observed during collection. A second metadata walk catches changes to files
   already read before a later directory was inspected. The restore fixture
   reproduces that write against a disposable tree and requires refusal.
+  The offline backup preflight verifies the separately recorded archive and
+  source manifest digests before restoration. Exact and remapped restore
+  reports can retain the archive digest and byte count with the manifest
+  comparison. They refuse a changed or replaced archive during verification.
+  [Backup verification procedure](STORAGE-COMPATIBILITY.md#verify-the-recorded-backup-before-restoring)
   The collector reads each regular file inode once across all hard links
   and stops hashing at the observed length plus an EOF probe. The Linux
   restore test checks reuse across three links and refuses concurrent growth.

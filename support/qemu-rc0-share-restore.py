@@ -52,6 +52,7 @@ def prepare(scratch, protocol, reader_uid):
     subprocess.run(["tar", "--create", "--format=pax", *options,
                     "--directory", original.parent, original.name],
                    check=True, env=environment, timeout=20)
+    archive_pin = hashlib.sha256(archive.read_bytes()).hexdigest()
     subprocess.run(["tar", "--extract", "--same-owner", "--same-permissions", *options,
                     "--directory", volume],
                    check=True, env=environment, timeout=20)
@@ -76,9 +77,10 @@ def prepare(scratch, protocol, reader_uid):
         "gids": [[gid, gid] for gid in owning_groups],
     }), encoding="utf-8")
     pins = [hashlib.sha256(path.read_bytes()).hexdigest() for path in (source, roster, mapping)]
-    if not verify_remapped(source, roster, restored, mapping, *pins)["verified"]:
+    report = verify_remapped(source, roster, restored, mapping, *pins, backup_archive=(archive, archive_pin))
+    if not report["verified"] or report["backup_archive_sha256"] != archive_pin:
         raise RuntimeError("the restored ACLs differ from the approved synthetic identity mapping")
-    print(f"PHANTOWD_RC0_SHARE_REMAP protocol={protocol} identity_map=verified tree=verified")
+    print(f"PHANTOWD_RC0_SHARE_REMAP protocol={protocol} identity_map=verified tree=verified archive=verified")
 
 
 if __name__ == "__main__":

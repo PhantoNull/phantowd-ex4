@@ -180,6 +180,26 @@ no private paths or values. Malformed, incomplete or unavailable manifest
 inputs return exit 1 without a comparison report. Keep the two original
 manifests and their independent checksums with the summary.
 
+### Verify the recorded backup before restoring
+
+Record independent SHA-256 digests for the archive and source manifest
+when the backup is made. Before opening the archive with the backup tool,
+verify both pins and the source manifest structure.
+
+```bash
+python3 -B support/share_restore_evidence.py \
+  --verify-backup "$SOURCE_MANIFEST" --source-sha256 "$SOURCE_MANIFEST_SHA256" \
+  --backup-archive "$BACKUP_ARCHIVE" --backup-sha256 "$BACKUP_ARCHIVE_SHA256" \
+  > "$EVIDENCE_DIR/share-backup-verification.json"
+```
+
+The report contains the two verified digests and the archive byte count.
+The verifier reads a pinned regular file without interpreting the archive
+format. It refuses a mismatched digest, path replacement or observed changes.
+Keep the archive quiesced and use the recorded backup tool to restore onto
+disposable media. Then verify the restored data and metadata against the
+source manifest.
+
 To verify a restored tree directly, supply the source manifest and the SHA-256
 recorded when the backup was made. Keep that pin with the independently
 verified archive. Run the check against the quiesced restored directory.
@@ -195,6 +215,9 @@ The checker verifies the exact source file before walking the restored tree.
 Its path-free report includes the source manifest digest, the digest of the
 freshly collected restored manifest and the same mismatch counts. On a
 quiesced tree, a separately saved restored manifest has that same digest.
+Supply both `--backup-archive` and `--backup-sha256` to include archive evidence
+in the same result. The checker verifies the archive before walking the tree
+and rechecks its identity and metadata before emitting the report.
 
 The collector reads the contents, attributes and sparse ranges of each regular
 inode once and reuses them for its hard links. It still checks each link's
@@ -327,6 +350,8 @@ differences. The report binds the three approved inputs and the restored
 manifest hash. It contains aggregate counts. Establish identity equivalence
 independently and check effective access using the intended SMB or NFS
 accounts before accepting a restore.
+The same `--backup-archive` and `--backup-sha256` options include the approved
+archive digest and byte count in the remapped restore report.
 
 ### Verify LUN data and configuration
 

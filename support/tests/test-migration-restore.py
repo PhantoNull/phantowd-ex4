@@ -208,10 +208,10 @@ def compare_reports(root, source, restored, expected_code):
     return report
 
 
-def verify_restored_report(source, restored, source_sha256, expected_code):
+def verify_restored_report(source, restored, source_sha256, expected_code, *options):
     result = subprocess.run(
         [sys.executable, "-B", str(SUPPORT / "share_restore_evidence.py"), "--verify-restored",
-         source, restored, "--source-sha256", source_sha256],
+         source, restored, "--source-sha256", source_sha256, *options],
         capture_output=True, timeout=20,
     )
     require(result.returncode == expected_code, f"unexpected direct verification exit: {result.returncode} {result.stderr!r}")
@@ -226,6 +226,66 @@ def verify_restored_report(source, restored, source_sha256, expected_code):
             report["source_manifest_sha256"] == source_sha256 and report["verified"] == (expected_code == 0),
             "unexpected direct restore verdict or source identity")
     return report
+
+
+def check_pinned_backup(root, source, restored, source_pin, archive, archive_pin):
+    command = [sys.executable, "-B", str(SUPPORT / "share_restore_evidence.py"),
+               "--verify-backup", source, "--source-sha256", source_pin]
+    archive_options = ("--backup-archive", archive, "--backup-sha256", archive_pin)
+    expected = {"backup_archive_bytes": archive.stat().st_size, "backup_archive_sha256": archive_pin}
+    result = subprocess.run([*command, *archive_options], capture_output=True, timeout=20)
+    require(result.returncode == 0 and not result.stderr and json.loads(result.stdout) == {
+        "format": "phantowd-share-backup-verification-v1", "verified": True,
+        "source_manifest_sha256": source_pin, **expected,
+    }, "backup preflight did not verify both pinned inputs")
+    verified = verify_restored_report(source, restored, source_pin, 0, *archive_options)
+    require(all(verified.get(key) == value for key, value in expected.items()),
+            "restore verification omitted the approved archive evidence")
+
+    swapped = root / "backup-swap.tar"
+    shutil.copyfile(archive, swapped)
+    changed = root / "backup-changed.tar"
+    shutil.copyfile(archive, changed)
+    with changed.open("r+b") as output:
+        output.write(b"changed")
+    alias = root / "backup-alias.tar"
+    alias.symlink_to(archive)
+    pipe = root / "backup-pipe.tar"
+    os.mkfifo(pipe, 0o600)
+    for rejected in (changed, alias, pipe):
+        result = subprocess.run([*command, "--backup-archive", rejected, "--backup-sha256", archive_pin],
+                                capture_output=True, timeout=5)
+        require(result.returncode == 1 and not result.stdout and str(rejected).encode() not in result.stderr,
+                "backup preflight accepted or exposed invalid archive evidence")
+    with mock.patch.object(share_restore_evidence, "collect_entries", side_effect=AssertionError("unexpected tree walk")):
+        try:
+            share_restore_evidence.verify_restored_tree(source, restored, source_pin,
+                                                        backup_archive=(changed, archive_pin))
+        except ValueError:
+            pass
+        else:
+            raise RuntimeError("restore accepted a changed archive before collection")
+
+    replacement = root / "backup-replacement.tar"
+    shutil.copyfile(archive, replacement)
+    collect = share_restore_evidence.collect_entries
+
+    def replace_archive_then_collect(tree):
+        replacement.replace(swapped)
+        return collect(tree)
+
+    with mock.patch.object(share_restore_evidence, "collect_entries", side_effect=replace_archive_then_collect):
+        try:
+            share_restore_evidence.verify_restored_tree(source, restored, source_pin,
+                                                        backup_archive=(swapped, archive_pin))
+        except ValueError:
+            pass
+        else:
+            raise RuntimeError("restore accepted a replaced archive during collection")
+    result = subprocess.run([*command, "--backup-archive", archive], capture_output=True, timeout=5)
+    require(result.returncode == 2 and not result.stdout, "backup preflight accepted an unpinned archive")
+    print("PHANTOWD_SHARE_BACKUP manifest=verified archive=verified restore=matched "
+          "changed=refused replaced=refused symlink=refused fifo=refused")
 
 
 def check_restore_space_budget(source, source_sha256, entries):
@@ -407,14 +467,14 @@ def check_remapped_share_restore(root, archive, source):
     original_pin = digest(legacy)
     roster_pin = digest(roster)
 
-    def check(document, code, *, map_pin=None, manifest_path=legacy):
+    def check(document, code, *, map_pin=None, manifest_path=legacy, archive_options=()):
         mapping.write_text(json.dumps(document), encoding="utf-8")
         mapped_pin = digest(mapping)
         result = subprocess.run(
             [sys.executable, "-B", str(SUPPORT / "share_identity_review.py"), str(manifest_path), str(roster),
              "--source-sha256", digest(manifest_path), "--roster-sha256", roster_pin,
              "--verify-remapped", str(restored), "--identity-map", str(mapping),
-             "--identity-map-sha256", map_pin or mapped_pin],
+             "--identity-map-sha256", map_pin or mapped_pin, *archive_options],
             capture_output=True, check=False, timeout=20,
         )
         require(result.returncode == code, f"unexpected mapped verification exit: {result.returncode} {result.stderr!r}")
@@ -430,6 +490,14 @@ def check_remapped_share_restore(root, archive, source):
         return report
 
     matched = check(approved_map, 0)
+    approved_archive_pin = digest(archive)
+    pinned = check(approved_map, 0, archive_options=(
+        "--backup-archive", archive, "--backup-sha256", approved_archive_pin,
+    ))
+    require(pinned == {**matched, "backup_archive_sha256": approved_archive_pin,
+                       "backup_archive_bytes": archive.stat().st_size},
+            "mapped verification did not preserve the result with a pinned archive")
+    check(approved_map, 1, archive_options=("--backup-archive", archive, "--backup-sha256", "0" * 64))
     observed = manifest_command(restored)
     require(observed.returncode == 0 and not matched["differences"] and
             matched["restored_manifest_sha256"] == hashlib.sha256(observed.stdout).hexdigest(),
@@ -806,6 +874,7 @@ def main():
         require(verified["restored_manifest_sha256"] == hashlib.sha256(restored_report.stdout).hexdigest() and
                 not verified["differences"], "fresh verification differs from the independently captured restore")
         verify_restored_report(pinned_source, restored, "0" * 64, 1)
+        check_pinned_backup(root, pinned_source, restored, source_pin, archive, archive_hash)
         check_restore_space_budget(pinned_source, source_pin, expected)
         check_share_identity_review(root, pinned_source, expected)
         check_remapped_share_restore(root, archive, pinned_source)
