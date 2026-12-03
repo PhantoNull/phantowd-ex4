@@ -74,7 +74,12 @@ Before releasing the publication intent for an IPv4 confirmation, the owner
 checks the boot identity and elapsed time again, after syncing the replacement.
 If the deadline has passed or the boot identity changed, the journal durably
 selects the previous policy and the confirmation is refused. An unavailable or
-regressed clock preserves the publication intent for review.
+regressed clock preserves the publication intent for review. The stopped
+console treats a named confirmation with an active intent as incomplete.
+With a separate exact copy of the named record, it durably selects the
+original policy. An interrupted recovery stage can be retained while the
+active intent still fences the confirmation. The normal owner reconciles the
+selected address at its next startup.
 
 A new kernel boot before confirmation or an elapsed deadline selects the previous
 policy. Only a durable confirmation selects the candidate on future boots.

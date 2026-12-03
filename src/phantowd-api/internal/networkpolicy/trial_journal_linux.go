@@ -51,12 +51,18 @@ func ReviewTrialPublication(ctx context.Context, directory *os.File) (revisionst
 	return revisionstore.ReviewPublication(ctx, directory, trialCodec())
 }
 
-// ConfirmTrialPublication completes durability of an already named current
-// record. It leaves network application to the normal bound startup owner.
+// ConfirmTrialPublication reconciles an already named current record.
+// A confirmed record under an active intent lacks a completed deadline
+// check. Keep its original policy and leave network application to startup.
 func ConfirmTrialPublication(ctx context.Context, directory *os.File, approved []byte) error {
 	trial, err := decodeApprovedTrial(approved)
 	if err != nil {
 		return err
+	}
+	if trial.Phase() == TrialConfirmed {
+		original := trial
+		original.doc.Phase = TrialUsePrevious
+		return revisionstore.RecoverPublishedIntent(ctx, directory, trialCodec(), trial, original)
 	}
 	return revisionstore.ReconcilePublishedIntent(ctx, directory, trialCodec(), trial)
 }
@@ -69,8 +75,12 @@ func RetainTrialStage(ctx context.Context, directory, parent *os.File, approved 
 		return err
 	}
 	revision := strconv.FormatUint(trial.Revision(), 10)
-	return revisionstore.RetainUnpublishedStage(ctx, directory, parent, trialCodec(), trial,
-		".network-trial-retained-"+revision, ".network-trial-retained-intent-"+revision)
+	stage := ".network-trial-retained-" + revision
+	if trial.Phase() == TrialConfirmed {
+		return revisionstore.RetainStageForPublicationReview(ctx, directory, parent, trialCodec(), trial, stage)
+	}
+	return revisionstore.RetainUnpublishedStage(ctx, directory, parent, trialCodec(), trial, stage,
+		".network-trial-retained-intent-"+revision)
 }
 
 func decodeApprovedTrial(approved []byte) (Trial, error) {

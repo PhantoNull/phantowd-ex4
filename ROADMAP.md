@@ -3036,9 +3036,11 @@ board network observations limited.
   an already named approved record. Both recovery actions require a
   separate exact copy of the approved current trial. The ARMv5 fixture
   preserves a would-be confirmation without selecting it, clears a separate
-  post-publication marker while keeping the current record, and verifies
-  over authenticated HTTPS that startup returns to the original address
-  after the finite candidate lease expires.
+  post-publication marker while keeping the approved applied record. A
+  named confirmation with an active intent now recovers the original policy.
+  The console preserves a partial recovery stage while the intent still
+  fences the confirmation. The fixture verifies over authenticated HTTPS
+  that startup selects the original address after the finite lease expires.
   The ARMv5 prepare guest verifies the same kernel lifetime distinction on
   an isolated virtual Ethernet hub and replays the confirmed lease.
   Status and startup replay check that the alias is secondary, has global

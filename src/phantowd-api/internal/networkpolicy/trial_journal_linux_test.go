@@ -195,6 +195,124 @@ func TestTrialConfirmationChecksElapsedTimeAfterSyncedReplacement(t *testing.T) 
 	}
 }
 
+func TestInterruptedIPv4ConfirmationRecoversOriginalPolicy(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		partial   bool
+		replaced  bool
+		completed bool
+	}{
+		{name: "after confirmation rename"},
+		{name: "after interrupted recovery write", partial: true},
+		{name: "after recovery rename", replaced: true},
+		{name: "already confirmed without an intent", completed: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			parentPath := t.TempDir()
+			if err := os.Chmod(parentPath, 0700); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(parentPath, "trial")
+			if err := os.Mkdir(path, 0700); err != nil {
+				t.Fatal(err)
+			}
+			parent, err := os.Open(parentPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer parent.Close()
+			directory, err := os.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer directory.Close()
+
+			now := TrialClock{BootID: "9db5149b-0ea4-493b-a659-756f3b0711a6", Elapsed: time.Second}
+			previous, candidate := linkTrialPolicies()
+			pending, err := NewTrial(previous, candidate, now, time.Minute)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pending.doc.PortMAC = "52:54:00:12:34:01"
+			_, digest, err := pending.Candidate()
+			if err != nil {
+				t.Fatal(err)
+			}
+			applied, err := pending.ObserveApplied(now, digest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			confirmed, err := applied.Confirm(now, digest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			approved, err := json.Marshal(confirmed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			onDisk := approved
+			if test.replaced {
+				original := confirmed
+				original.doc.Phase = TrialUsePrevious
+				onDisk, err = json.Marshal(original)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(path, TrialCurrentName), onDisk, 0600); err != nil {
+				t.Fatal(err)
+			}
+			intent := filepath.Join(path, "network-trial.intent")
+			if !test.completed {
+				if err := os.WriteFile(intent, nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			const partial = "interrupted fallback stage"
+			if test.partial {
+				pendingPath := filepath.Join(path, "network-trial.pending")
+				if err := os.WriteFile(pendingPath, []byte(partial), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := ConfirmTrialPublication(t.Context(), directory, approved); !errors.Is(err, revisionstore.ErrReview) {
+					t.Fatalf("recovery skipped a partial stage: %v", err)
+				}
+				for range 2 {
+					if err := RetainTrialStage(t.Context(), directory, parent, approved); err != nil {
+						t.Fatal(err)
+					}
+				}
+				saved, err := os.ReadFile(filepath.Join(parentPath, ".network-trial-retained-3"))
+				if err != nil || string(saved) != partial {
+					t.Fatalf("interrupted stage was lost: %q, %v", saved, err)
+				}
+				if _, err := os.Stat(intent); err != nil {
+					t.Fatalf("retaining the stage retired the protection on the named confirmation: %v", err)
+				}
+			}
+			for range 2 {
+				if err := ConfirmTrialPublication(t.Context(), directory, approved); err != nil {
+					t.Fatal(err)
+				}
+			}
+			journal := openTrialJournalAt(t, path)
+			retained, err := journal.Load()
+			wantPhase, wantRevision := TrialUsePrevious, previous.Revision
+			if test.completed {
+				wantPhase, wantRevision = TrialConfirmed, candidate.Revision
+			}
+			if err != nil || retained.Phase() != wantPhase || retained.Revision() != confirmed.Revision() {
+				t.Fatalf("recovered journal phase %q revision %d, %v; want %q at revision %d",
+					retained.Phase(), retained.Revision(), err, wantPhase, confirmed.Revision())
+			}
+			policy, err := retained.BootPolicy()
+			if err != nil || policy.Revision != wantRevision {
+				t.Fatalf("recovered policy revision %d, %v; want %d", policy.Revision, err, wantRevision)
+			}
+		})
+	}
+}
+
 func TestNetworkTrialJournalRetainsTheLastConfirmedPolicy(t *testing.T) {
 	path := t.TempDir()
 	if err := os.Chmod(path, 0700); err != nil {
