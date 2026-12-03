@@ -186,13 +186,20 @@ run_guest() {
     if [ "$native_xz" = 1 ]; then
         set -- "$@" -drive "$fixture"
     fi
-    if [ "$phase" = phantowd_network_trial_phase=prepare ]; then
+    case "$phase" in
+    phantowd_network_trial_phase=prepare)
         # Both Ethernet ports terminate in a guest-only QEMU hub.
         set -- "$@" -netdev hubport,id=trial,hubid=0 \
             -device rtl8139,netdev=trial,mac=52:54:00:12:34:01,romfile= \
             -netdev hubport,id=trial-peer,hubid=0 \
-            -device rtl8139,netdev=trial-peer,mac=52:54:00:12:34:02,romfile=
-    fi
+            -device rtl8139,netdev=trial-peer,mac=52:54:00:12:34:02,romfile= ;;
+    phantowd_network_trial_phase=recover)
+        # Enumerate the peer first so the approved MAC gets another ifindex.
+        set -- "$@" -netdev hubport,id=trial-peer,hubid=0 \
+            -device rtl8139,netdev=trial-peer,mac=52:54:00:12:34:02,romfile= \
+            -netdev hubport,id=trial,hubid=0 \
+            -device rtl8139,netdev=trial,mac=52:54:00:12:34:01,romfile= ;;
+    esac
     exec "$@"
 }
 verify_log="$source/support/tests/verify-revisionstore-media-log.awk"

@@ -2950,6 +2950,11 @@ board network observations limited.
   confirmed alias with a plain address. Replay requires review and leaves
   both addresses present, then restores the confirmed alias after the
   fixture removes the unexpected address.
+  The two-boot fixture carries a confirmed address and a live, unconfirmed
+  trial on disposable ext4 across a guest reboot. The second kernel enumerates
+  the approved MAC at a different interface index. Recovery retains the
+  original IPv4 address, leaves the unconfirmed alias absent and reinstalls
+  the confirmed alias permanently with the expected route flags.
   Both clean ARMv5 lanes at `ec56271` passed the two-boot network trial.
   A local replay matched both retained network records to the same attempt
   and independent image comparison.

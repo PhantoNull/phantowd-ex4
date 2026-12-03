@@ -27,7 +27,12 @@ case "$command_line" in
                 [ "$(cat /sys/class/net/eth1/address)" = 52:54:00:12:34:02 ]
                 ip link set dev eth0 up
                 ip addr add 192.0.2.10/24 dev eth0 ;;
-            *' phantowd_network_trial_phase=recover '*) phase=recover; evidence=previous_selected,replay_withheld ;;
+            *' phantowd_network_trial_phase=recover '*)
+                phase=recover; evidence=previous_selected,replay_withheld
+                [ "$(cat /sys/class/net/eth0/address)" = 52:54:00:12:34:02 ]
+                [ "$(cat /sys/class/net/eth1/address)" = 52:54:00:12:34:01 ]
+                ip link set dev eth1 up
+                ip addr add 192.0.2.10/24 dev eth1 ;;
             *) echo PHANTOWD_NETWORK_TRIAL_MEDIA_FAILED; exec reboot -f ;;
         esac
         echo "PHANTOWD_NETWORK_TRIAL_MEDIA_PREPARED phase=$phase synthetic_ext4=true"

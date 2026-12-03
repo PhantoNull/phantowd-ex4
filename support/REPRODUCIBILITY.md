@@ -620,8 +620,13 @@ refusal to replay the change. It also checks the final runner record that
 the base images stayed unchanged. This test exercises the RC0 journal on
 synthetic ext4 in ARMv5 QEMU. The current prepare guest also checks the
 live address lifetime across trial and confirmation on a guest-only
-Ethernet hub. Physical port and network change behavior still
-requires the dedicated EX4 campaign.
+Ethernet hub. The recovery guest enumerates the approved MAC at a different
+kernel interface index. It must keep the original address, leave the
+unconfirmed alias absent and restore the confirmed alias with permanent
+lifetime and the approved route flags. The live rehearsal requires a
+`PHANTOWD_NETWORK_TRIAL_KERNEL_REPLAY` record before the recovery result.
+Physical port and network change behavior still requires the dedicated
+EX4 campaign.
 
 ## Verify recovery of interrupted initial provisioning
 

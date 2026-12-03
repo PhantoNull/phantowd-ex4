@@ -10,11 +10,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"syscall"
 	"testing"
 	"time"
@@ -94,10 +96,23 @@ func TestNetworkTrialAcrossGuestBoots(t *testing.T) {
 	requireNetworkTrialMedia(t)
 	path := filepath.Join(networkTrialMedia, "network-trial")
 	interrupted := filepath.Join(networkTrialMedia, "interrupted-confirmation")
+	confirmed := filepath.Join(networkTrialMedia, "confirmed-address")
+	linkIndex := filepath.Join(networkTrialMedia, "approved-link-index")
 	switch phase {
 	case "prepare":
-		exerciseNetworkTrialLease(t)
-		seedNetworkTrialFixture(t, path)
+		port := networkGuestTrialPort(t, "eth0")
+		if err := os.WriteFile(linkIndex, []byte(strconv.FormatUint(uint64(port.IfIndex), 10)), 0600); err != nil {
+			t.Fatal(err)
+		}
+		alias := exerciseNetworkTrialLease(t, confirmed, port)
+		if output, err := exec.CommandContext(t.Context(), "ip", "addr", "del", alias.Added.String(), "dev", "eth0").CombinedOutput(); err != nil {
+			t.Fatalf("release the confirmed fixture address before the next trial: %v: %s", err, output)
+		}
+		pending, _ := startNetworkGuestTrial(t, path, port)
+		applied, err := pending.Load()
+		if err != nil || applied.Phase() != TrialApplied || applied.observeIPv4Lease(port, alias) != nil {
+			t.Fatal("expected a live finite address before reboot", err)
+		}
 		writer := seedNetworkTrialFixture(t, interrupted)
 		if err := writer.Close(); err != nil {
 			t.Fatal(err)
@@ -105,6 +120,15 @@ func TestNetworkTrialAcrossGuestBoots(t *testing.T) {
 		killNetworkTrialConfirmation(t)
 		verifyInterruptedNetworkConfirmation(t, interrupted)
 	case "recover":
+		port := networkGuestTrialPort(t, "eth1")
+		originalIndex, err := os.ReadFile(linkIndex)
+		if err != nil {
+			t.Fatal(err)
+		}
+		priorIndex, err := strconv.ParseUint(string(originalIndex), 10, 32)
+		if err != nil || priorIndex == 0 || uint32(priorIndex) == port.IfIndex {
+			t.Fatal("expected the approved MAC at a different kernel interface index", err)
+		}
 		journal := openNetworkTrialFixture(t, path)
 		now, err := ReadTrialClock()
 		if err != nil {
@@ -121,33 +145,41 @@ func TestNetworkTrialAcrossGuestBoots(t *testing.T) {
 		if _, err := trial.Confirm(now, digest); err == nil {
 			t.Fatal("new boot confirmed the old candidate")
 		}
-		fallback, err := trial.CheckRecovery(now)
-		selected, selectionErr := fallback.BootPolicy()
-		if err != nil || selectionErr != nil || fallback.Phase() != TrialUsePrevious || selected.Revision != 1 {
-			t.Fatalf("restart failed to select the prior policy: %v %v", err, selectionErr)
+		alias, err := trial.boundIPv4Alias(port)
+		if err != nil || observePreviousIPv4State(port, alias) != nil {
+			t.Fatal("the new kernel started without the original address or inherited a trial alias", err)
 		}
-		if err := journal.Advance(trial.Revision(), fallback); err != nil {
+		if err := journal.RecoverIPv4Alias(t.Context(), port); err != nil {
 			t.Fatal(err)
 		}
 		retained, err := journal.Load()
-		if err != nil || retained.Phase() != TrialUsePrevious || retained.Revision() != fallback.Revision() {
-			t.Fatal("previous selection was not retained", err)
+		if err != nil || retained.Phase() != TrialUsePrevious || retained.Revision() != trial.Revision()+1 {
+			t.Fatal("recovery did not durably select the original policy", err)
 		}
+		selected, err := retained.BootPolicy()
+		if err != nil || selected.Revision != 1 || observePreviousIPv4State(port, alias) != nil {
+			t.Fatal("unconfirmed replay changed the original address", err)
+		}
+		replayConfirmedGuestAddress(t, confirmed, port, now)
 		verifyInterruptedNetworkConfirmation(t, interrupted)
+		fmt.Println("PHANTOWD_NETWORK_TRIAL_KERNEL_REPLAY port=reindexed original=retained unconfirmed=absent confirmed=permanent")
 	default:
 		t.Fatal("unknown two-boot fixture phase")
 	}
 }
 
-func exerciseNetworkTrialLease(t *testing.T) {
+func networkGuestTrialPort(t *testing.T, name string) IPv4TrialPort {
 	t.Helper()
-	link, err := net.InterfaceByName("eth0")
+	link, err := net.InterfaceByName(name)
 	expectedMAC := [6]byte{0x52, 0x54, 0, 0x12, 0x34, 1}
 	if err != nil || !portMACMatches(*link, expectedMAC) {
 		t.Fatal("expected the isolated Versatile PB trial interface", err)
 	}
-	port := IPv4TrialPort{Slot: "lan-1", IfIndex: uint32(link.Index), MAC: expectedMAC}
-	path := filepath.Join(t.TempDir(), "live-lease")
+	return IPv4TrialPort{Slot: "lan-1", IfIndex: uint32(link.Index), MAC: expectedMAC}
+}
+
+func startNetworkGuestTrial(t *testing.T, path string, port IPv4TrialPort) (*TrialJournal, IPv4TrialProposal) {
+	t.Helper()
 	if err := os.Mkdir(path, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -174,6 +206,13 @@ func exerciseNetworkTrialLease(t *testing.T) {
 	if _, err := journal.StartProposal(t.Context(), proposal, port, proposal.offer.Previous.Addr(), proposal.digest); err != nil {
 		t.Fatal("could not start the finite guest lease", err)
 	}
+	return journal, proposal
+}
+
+func exerciseNetworkTrialLease(t *testing.T, path string, port IPv4TrialPort) IPv4Alias {
+	t.Helper()
+	journal, proposal := startNetworkGuestTrial(t, path, port)
+	previous, candidate := linkTrialPolicies()
 	applied, err := journal.Load()
 	if err != nil || applied.Phase() != TrialApplied {
 		t.Fatal("missing observed lease", err)
@@ -191,7 +230,7 @@ func exerciseNetworkTrialLease(t *testing.T) {
 		}
 	}
 	assertPhase(TrialApplied)
-	clock, err = ReadTrialClock()
+	clock, err := ReadTrialClock()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +264,7 @@ func exerciseNetworkTrialLease(t *testing.T) {
 	assertPhase(TrialConfirmed)
 	changeAlias := func(action string) {
 		t.Helper()
-		if output, err := exec.CommandContext(t.Context(), "ip", "addr", action, prefix.String(), "dev", link.Name).CombinedOutput(); err != nil {
+		if output, err := exec.CommandContext(t.Context(), "ip", "addr", action, prefix.String(), "dev", "eth0").CombinedOutput(); err != nil {
 			t.Fatalf("change the disposable guest address: %v: %s", err, output)
 		}
 	}
@@ -250,6 +289,30 @@ func exerciseNetworkTrialLease(t *testing.T) {
 	assertPhase(TrialConfirmed)
 	t.Log("ARMv5 IPv4 lease verified: finite trial, permanent confirmation, drift refusal and replay")
 	t.Log("ARMv5 IPv4 route flags verified: drift preserved, original address retained, absent alias restored")
+	return alias
+}
+
+func replayConfirmedGuestAddress(t *testing.T, path string, port IPv4TrialPort, now TrialClock) {
+	t.Helper()
+	journal := openNetworkTrialFixture(t, path)
+	confirmed, err := journal.Load()
+	if err != nil || confirmed.Phase() != TrialConfirmed || confirmed.doc.BootID == now.BootID {
+		t.Fatal("expected a committed address from the previous kernel", err)
+	}
+	alias, err := confirmed.boundIPv4Alias(port)
+	if err != nil || observePreviousIPv4State(port, alias) != nil {
+		t.Fatal("confirmed replay did not begin with only the original address", err)
+	}
+	if err := journal.RecoverIPv4Alias(t.Context(), port); err != nil {
+		t.Fatal("replay did not restore the confirmed address on the reindexed port", err)
+	}
+	if err := confirmed.observeIPv4Lease(port, alias); err != nil {
+		t.Fatal("replay did not retain the original address and restore the permanent route-neutral alias", err)
+	}
+	saved, err := journal.Load()
+	if err != nil || saved.Phase() != TrialConfirmed || saved.Revision() != confirmed.Revision() {
+		t.Fatal("live replay changed the already confirmed journal", err)
+	}
 }
 
 func killNetworkTrialConfirmation(t *testing.T) {

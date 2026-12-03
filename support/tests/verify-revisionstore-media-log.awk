@@ -61,6 +61,7 @@ function network(phase, evidence) {
     done = "PHANTOWD_NETWORK_TRIAL_MEDIA_DONE phase=" phase " evidence=" evidence " normal_unmount=true"
     required = 1
     expected[1] = "TestNetworkTrialAcrossGuestBoots"
+    kernel_replay = (phase == "recover") ? "PHANTOWD_NETWORK_TRIAL_KERNEL_REPLAY port=reindexed original=retained unconfirmed=absent confirmed=permanent" : ""
 }
 BEGIN {
     if (profile == "trial-boot-seed") {
@@ -117,6 +118,7 @@ NF { last = $0 }
 }
 /PHANTOWD_/ {
     if (state == 0 && $0 == stage) { state = 1; next }
+    if (state == 1 && passed == 0 && $0 == kernel_replay && !replayed) { replayed = 1; next }
     if (state == 2 && $0 == done) { state = 3; next }
     if (profile == "network-pair" && state == 3 && rebooted == 2 && $0 == completion && !completed) {
         completed = 1
@@ -137,6 +139,7 @@ NF { last = $0 }
 }
 END {
     if (state != 3 || passed != required || refused ||
+        (profile == "network-recover" && !replayed) ||
         (profile == "trial-boot-seed" && rebooted != 0) ||
         ((profile == "trial-boot-reopen" || profile == "trial-boot-audit") && rebooted != 1) ||
         (expected_reboots && rebooted != expected_reboots) ||
