@@ -86,10 +86,10 @@ PAIRS = {
             "PHANTOWD_RC0_STATE_UNMOUNTED phase=smb-server",
         ),
         "client": (
-            SMB_CLIENT,
             "PHANTOWD_RC0_SMB_RESTORED_ACL read=verified denied=verified",
             "PHANTOWD_RC0_SMB_RESTORED_DEFAULT_ACL new_file=verified read=verified denied=verified",
             "PHANTOWD_RC0_SMB_ROTATION_CLIENT old_password=refused new_password=authenticated prior_file=verified acl=retained",
+            SMB_CLIENT,
         ),
     },
     "smb-upgrade-seed": {
@@ -396,6 +396,25 @@ def check_guest(protocol, role, code, log, archive_rollback=False, squashfs=Fals
     return None
 
 
+def verify_smb_evidence(server, client):
+    for role, log in (("server", server), ("client", client)):
+        lines = log.read_text(errors="replace").splitlines()
+        markers = PAIRS["smb"][role]
+        if role == "server":
+            enrollment, *after_listening = markers
+            markers = (SAMBA_STATE_RECOVERY, enrollment, SMB_LISTENING, *after_listening)
+        expected = [EXT2_ROOT, *markers, REBOOT]
+        recognized = set(expected) | {SQUASHFS_ROOT}
+        sequence = []
+        for line in lines:
+            if GUEST_REBOOT.fullmatch(line):
+                sequence.append(REBOOT)
+            elif line in recognized:
+                sequence.append(line)
+        if sequence != expected or not has_clean_guest_markers("smb", role, lines):
+            raise RuntimeError(f"RC0 smb {role} lacks the ordered ext2 boot, rotation and reboot evidence")
+
+
 def report_mixed_observation(server, client, lane_source, checksums):
     observation = check_guest("mixed", "server", 0, server)
     check_guest("mixed", "client", 0, client)
@@ -635,6 +654,10 @@ if __name__ == "__main__":
                          "SERVER_LOG CLIENT_LOG SOURCE_RECORD IMAGE_CHECKSUMS")
             print(json.dumps(report_mixed_observation(*map(Path, sys.argv[2:])),
                              sort_keys=True))
+        elif sys.argv[1:2] == ["--smb-evidence"]:
+            if len(sys.argv) != 4:
+                sys.exit("Usage: qemu-rc0-pair.py --smb-evidence SERVER_LOG CLIENT_LOG")
+            verify_smb_evidence(*map(Path, sys.argv[2:]))
         elif sys.argv[1:2] == ["--mixed-cooling-loss-evidence"]:
             operands = sys.argv[2:]
             require_read = operands[:1] == ["--require-held-iscsi-read"]

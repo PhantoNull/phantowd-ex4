@@ -968,6 +968,25 @@ disk and memory checks. Rechecking the actual image bytes requires the
 separate image archive.
 The physical resource limits require the dedicated EX4 campaign.
 
+## Recheck the Samba credential rotation
+
+Keep each `phantowd-rc0-smb-ATTEMPT-LANE` archive with the full comparison
+receipt from the same workflow attempt. The archive retains both ext2 guest
+serial logs, the lane identity, the image checksums and their evidence
+inventory for 30 days. Its server log records Samba state recovery,
+enrollment, first startup, drain, credential rotation and shutdown. Its
+client log confirms restored ACLs, rejection of the old credentials and
+authenticated readback after the second startup.
+
+```sh
+sh support/rc0-reproducibility-receipt.sh --verify-smb \
+  "$SMB_ARTIFACT" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE"
+```
+
+The comparison job requires both records before publishing its full receipt.
+The offline run verifier also requires them when replaying a workflow that
+collected them.
+
 ## Check the RC0 cooling startup hold
 
 The independent builds retain a serial log under

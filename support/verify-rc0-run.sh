@@ -143,6 +143,9 @@ esac
 case "$workflow" in
     *'--verify-state-recovery '*) set -- "$@" state-recovery:state-recovery ;;
 esac
+case "$workflow" in
+    *'--verify-smb '*) set -- "$@" smb:smb ;;
+esac
 state_recovery_layout=complete
 case "$workflow" in
     *'--files file-services-read-only-save)'*) state_recovery_layout=file-services-read-only-save ;;

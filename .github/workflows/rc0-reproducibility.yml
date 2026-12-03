@@ -162,6 +162,25 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Record the successful Samba credential rotation
+        run: |
+          reports="$RUNNER_TEMP/phantowd-rc0"
+          comparison="$RUNNER_TEMP/phantowd-rc0-comparison/rc0-armv5"
+          evidence="$RUNNER_TEMP/rc0-smb"
+          mkdir "$evidence"
+          cp "$reports/rc0-management.smb-server.log" "$reports/rc0-management.smb-client.log" \
+            "$reports/source.txt" "$comparison/SHA256SUMS" "$evidence/"
+          (cd "$evidence" && sha256sum rc0-management.smb-server.log rc0-management.smb-client.log \
+            source.txt SHA256SUMS > evidence.sha256)
+
+      - name: Keep the small Samba credential rotation evidence
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: phantowd-rc0-smb-${{ github.run_attempt }}-${{ matrix.instance }}
+          path: ${{ runner.temp }}/rc0-smb/
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Record the successful update trial
         run: |
           reports="$RUNNER_TEMP/phantowd-rc0"
@@ -671,6 +690,20 @@ jobs:
           for lane in one two; do
             sh support/rc0-reproducibility-receipt.sh --verify-nas-restore-repeated-unpublished \
               "$RUNNER_TEMP/rc0-nas-restore/phantowd-rc0-nas-restore-$GITHUB_RUN_ATTEMPT-$lane" \
+              "$RUNNER_TEMP/rc0-reproducibility.txt" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$lane"
+          done
+
+      - name: Download the two Samba credential rotation records
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: phantowd-rc0-smb-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/rc0-smb
+
+      - name: Verify both Samba credential rotation records against the comparison receipt
+        run: |
+          for lane in one two; do
+            sh support/rc0-reproducibility-receipt.sh --verify-smb \
+              "$RUNNER_TEMP/rc0-smb/phantowd-rc0-smb-$GITHUB_RUN_ATTEMPT-$lane" \
               "$RUNNER_TEMP/rc0-reproducibility.txt" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$lane"
           done
 

@@ -132,6 +132,53 @@ run_receipt "$rc0_a" "$rc0_b" 123456789 2 > "$temporary/receipt"
 cmp "$temporary/expected-receipt" "$temporary/receipt"
 full_receipt="$temporary/full-receipt"
 cp "$temporary/receipt" "$full_receipt"
+
+smb="$temporary/smb"
+mkdir "$smb"
+cp "$rc0_a/source.txt" "$rc0_a/rc0-armv5/SHA256SUMS" "$smb/"
+cat > "$smb/rc0-management.smb-server.log" <<'EOF'
+VFS: Mounted root (ext2 filesystem) readonly on device 8:0.
+PHANTOWD_RC0_SAMBA_STATE_RECOVERY ordinary=refused absent=refused unknown=retained nonempty=retained unsafe=refused published=original replay=refused
+PHANTOWD_RC0_SMB_ENROLLMENT cli=verified early_enable=refused replacement=refused live_state=refused
+PHANTOWD_RC0_SMB_LISTENING scope=qemu-armv5
+PHANTOWD_RC0_SMB_SERVER boot=init storage=approved busy_stop=refused https=preserved drain=verified release=verified
+PHANTOWD_RC0_SMB_ROTATION_SERVER live=refused stale=refused disabled=verified replacement_while_disabled=verified explicitly_enabled=verified boot=init https=preserved
+PHANTOWD_RC0_STATE_UNMOUNTED phase=smb-server
+reboot: Restarting system
+EOF
+cat > "$smb/rc0-management.smb-client.log" <<'EOF'
+VFS: Mounted root (ext2 filesystem) readonly on device 8:0.
+PHANTOWD_RC0_SMB_RESTORED_ACL read=verified denied=verified
+PHANTOWD_RC0_SMB_RESTORED_DEFAULT_ACL new_file=verified read=verified denied=verified
+PHANTOWD_RC0_SMB_ROTATION_CLIENT old_password=refused new_password=authenticated prior_file=verified acl=retained
+PHANTOWD_RC0_SMB_CLIENT read=verified write=verified authenticated=verified new_connection=dropped fenced_read=verified
+reboot: Restarting system
+EOF
+hash_smb() (
+    cd "$smb"
+    sha256sum rc0-management.smb-server.log rc0-management.smb-client.log source.txt SHA256SUMS > evidence.sha256
+)
+hash_smb
+run_receipt --verify-smb "$smb" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 smb evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+expect_no_receipt --verify-smb "$smb" "$full_receipt" 123456789 2 two
+expect_no_receipt --verify-smb "$smb" "$full_receipt" 123456789 3 one
+smb_client="$smb/rc0-management.smb-client.log"
+cp "$smb_client" "$temporary/smb-client-good"
+sed '/^PHANTOWD_RC0_SMB_ROTATION_CLIENT /d' "$temporary/smb-client-good" > "$smb_client"
+expect_no_receipt --verify-smb "$smb" "$full_receipt" 123456789 2 one
+hash_smb
+expect_no_receipt --verify-smb "$smb" "$full_receipt" 123456789 2 one
+awk '
+    /^PHANTOWD_RC0_SMB_ROTATION_CLIENT / { rotation=$0; next }
+    { print }
+    /^PHANTOWD_RC0_SMB_CLIENT / { print rotation }
+' "$temporary/smb-client-good" > "$smb_client"
+hash_smb
+expect_no_receipt --verify-smb "$smb" "$full_receipt" 123456789 2 one
+sed 's/(ext2 filesystem)/(squashfs filesystem)/' "$temporary/smb-client-good" > "$smb_client"
+hash_smb
+expect_no_receipt --verify-smb "$smb" "$full_receipt" 123456789 2 one
 trial="$temporary/trial"
 mkdir "$trial"
 cp "$rc0_a/source.txt" "$rc0_a/rc0-armv5/SHA256SUMS" "$trial/"
