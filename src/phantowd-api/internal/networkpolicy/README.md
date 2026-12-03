@@ -158,8 +158,11 @@ pristine journal before adding the leased alias. The panel can inspect the
 outcome after a transport interruption. The status check expects both the
 original and candidate addresses on the approved link. The candidate must
 have a kernel lifetime bounded by the trial deadline and a permanent lifetime
-after confirmation. A mismatch requests review while preserving the journal
-and original HTTPS address. On boot the owner validates the approved proposal
+after confirmation. The address must be secondary, have global scope and
+carry the no-prefix-route flag. A mismatch requests review while preserving
+the journal and original HTTPS address. Startup replay also checks these
+properties before promoting an existing lease. A permanent matching lease
+needs only verification. On boot the owner validates the approved proposal
 before restoring a previously confirmed address. The kernel lease supplies
 automatic fallback for an unconfirmed trial.
 
@@ -172,8 +175,12 @@ retained publication intent. The first boot also checks the candidate's live
 IPv4 lifetime with the real ARMv5 kernel on a guest-only Ethernet hub. It
 confirms a finite trial, rejects a premature permanent address and a
 confirmed address that still has a finite lease, and restores the permanent
-lease from the verified journal. The recovery boot checks the interrupted
-journal on the retained ext4 disk.
+lease from the verified journal. It replaces that lease with a plain address
+in the disposable guest and verifies that status and startup replay require
+review and leave both addresses present. Once the fixture removes the
+unexpected alias, replay restores the confirmed address with the required
+flags. The recovery boot checks the interrupted journal on the retained
+ext4 disk.
 
 From the checkout, compile the Linux network-policy test binary and ordinary
 management binary with the pinned Go SDK. Pass their paths in that order to

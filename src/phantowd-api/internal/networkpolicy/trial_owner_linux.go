@@ -283,7 +283,15 @@ func (j *TrialJournal) RecoverIPv4Alias(ctx context.Context, port IPv4TrialPort)
 		if err != nil {
 			return err
 		}
-		if !present {
+		if present {
+			lifetime, err := ipv4AliasLifetime(port.IfIndex, alias.Added)
+			if err != nil || lifetime == 0 {
+				return ErrIPv4TrialReconciliation
+			}
+			if lifetime == permanentIPv4Lifetime {
+				return ctx.Err()
+			}
+		} else {
 			if err := probeTrialAddress(ctx, port, alias.Added.Addr()); err != nil {
 				return err
 			}
@@ -410,7 +418,7 @@ func (t Trial) observeIPv4Lease(port IPv4TrialPort, alias IPv4Alias) error {
 
 func ipv4AliasLifetime(index uint32, prefix netip.Prefix) (uint32, error) {
 	// Use a read-only address dump for the same prefix observed by net.Interface.
-	// Its ordinary address list omits the preferred and valid lifetimes.
+	// Its ordinary address list omits the lease and route-creation flags.
 	data, err := syscall.NetlinkRIB(unix.RTM_GETADDR, unix.AF_INET)
 	if err != nil {
 		return 0, err
@@ -439,7 +447,7 @@ func ipv4AliasLifetime(index uint32, prefix netip.Prefix) (uint32, error) {
 		if err != nil {
 			return 0, err
 		}
-		var local, cache []byte
+		var local, endpoint, cache, flags []byte
 		for _, attr := range attrs {
 			switch attr.Attr.Type {
 			case unix.IFA_LOCAL:
@@ -447,6 +455,16 @@ func ipv4AliasLifetime(index uint32, prefix netip.Prefix) (uint32, error) {
 					return 0, ErrTrial
 				}
 				local = attr.Value
+			case unix.IFA_ADDRESS:
+				if endpoint != nil || len(attr.Value) != 4 {
+					return 0, ErrTrial
+				}
+				endpoint = attr.Value
+			case unix.IFA_FLAGS:
+				if flags != nil || len(attr.Value) != 4 {
+					return 0, ErrTrial
+				}
+				flags = attr.Value
 			case unix.IFA_CACHEINFO:
 				if cache != nil || len(attr.Value) != 16 {
 					return 0, ErrTrial
@@ -458,7 +476,10 @@ func ipv4AliasLifetime(index uint32, prefix netip.Prefix) (uint32, error) {
 		if !ok || address != prefix.Addr() {
 			continue
 		}
-		if found || cache == nil {
+		const aliasFlags = unix.IFA_F_SECONDARY | unix.IFA_F_NOPREFIXROUTE
+		peer, _ := netip.AddrFromSlice(endpoint)
+		if found || cache == nil || flags == nil || peer != address || addr[3] != unix.RT_SCOPE_UNIVERSE ||
+			binary.NativeEndian.Uint32(flags)&aliasFlags != aliasFlags {
 			return 0, ErrTrial
 		}
 		lifetime = binary.NativeEndian.Uint32(cache[4:8])

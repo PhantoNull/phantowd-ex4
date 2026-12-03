@@ -2912,6 +2912,11 @@ board network observations limited.
   restores the approved address while preserving the original HTTPS endpoint.
   The ARMv5 prepare guest verifies the same kernel lifetime distinction on
   an isolated virtual Ethernet hub and replays the confirmed lease.
+  Status and startup replay check that the alias is secondary, has global
+  scope and carries the no-prefix-route flag. The guest replaces the
+  confirmed alias with a plain address. Replay requires review and leaves
+  both addresses present, then restores the confirmed alias after the
+  fixture removes the unexpected address.
   Factory port identity, LAN address allocation, ongoing conflict handling,
   broader changes and physical testing remain open.
 - **M6.3 — Port modes.** Validate independent interfaces before choosing failover

@@ -223,7 +223,33 @@ func exerciseNetworkTrialLease(t *testing.T) {
 		t.Fatal("replay did not restore the permanent lifetime", err)
 	}
 	assertPhase(TrialConfirmed)
+	changeAlias := func(action string) {
+		t.Helper()
+		if output, err := exec.CommandContext(t.Context(), "ip", "addr", action, prefix.String(), "dev", link.Name).CombinedOutput(); err != nil {
+			t.Fatalf("change the disposable guest address: %v: %s", err, output)
+		}
+	}
+	changeAlias("del")
+	changeAlias("add")
+	assertReview()
+	if err := journal.RecoverIPv4Alias(t.Context(), port); !errors.Is(err, ErrIPv4TrialReconciliation) {
+		t.Fatal("replay accepted an existing address with unapproved route flags", err)
+	}
+	alias, err := applied.boundIPv4Alias(port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := observeIPv4Alias(port, alias, true); err != nil {
+		t.Fatal("review changed the original or the existing address", err)
+	}
+	assertReview()
+	changeAlias("del")
+	if err := journal.RecoverIPv4Alias(t.Context(), port); err != nil {
+		t.Fatal("replay did not restore the confirmed address after the mismatch was cleared", err)
+	}
+	assertPhase(TrialConfirmed)
 	t.Log("ARMv5 IPv4 lease verified: finite trial, permanent confirmation, drift refusal and replay")
+	t.Log("ARMv5 IPv4 route flags verified: drift preserved, original address retained, absent alias restored")
 }
 
 func killNetworkTrialConfirmation(t *testing.T) {
