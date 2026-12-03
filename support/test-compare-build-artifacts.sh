@@ -406,7 +406,7 @@ expect_no_receipt --verify-cooling-runtime "$runtime" "$temporary/other-run" 123
 printf 'changed log\n' >> "$runtime/$runtime_client"
 expect_no_receipt --verify-cooling-runtime "$runtime" "$full_receipt" 123456789 2 one
 cp "$temporary/cooling-client.log" "$runtime/$runtime_client"
-for edit in '1d' '3d' '3p' '2{h;d;};3G' '1s/ext2/squashfs/' '$a\PHANTOWD_RC0_SUPERVISOR_FAILED'; do
+for edit in '1d' '3d' '3p' '2{h;d;};3G' '1s/ext2/squashfs/' '4a\PHANTOWD_RC0_SUPERVISOR_FAILED'; do
     sed "$edit" "$temporary/cooling-server.log" > "$runtime/$runtime_server"
     write_runtime_checksums
     expect_no_receipt --verify-cooling-runtime "$runtime" "$full_receipt" 123456789 2 one
