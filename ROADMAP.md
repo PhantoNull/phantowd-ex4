@@ -2910,6 +2910,8 @@ board network observations limited.
   past the trial deadline, or a finite lease after confirmation requires review.
   A private-link HTTPS test checks these cases and confirms that startup
   restores the approved address while preserving the original HTTPS endpoint.
+  The ARMv5 prepare guest verifies the same kernel lifetime distinction on
+  an isolated virtual Ethernet hub and replays the confirmed lease.
   Factory port identity, LAN address allocation, ongoing conflict handling,
   broader changes and physical testing remain open.
 - **M6.3 — Port modes.** Validate independent interfaces before choosing failover

@@ -21,7 +21,12 @@ export TMPDIR=/run/phantowd-revisionstore-media
 case "$command_line" in
     *' phantowd_network_trial_media=1 '*)
         case "$command_line" in
-            *' phantowd_network_trial_phase=prepare '*) phase=prepare; evidence=previous_pending,interrupted_confirmation ;;
+            *' phantowd_network_trial_phase=prepare '*)
+                phase=prepare; evidence=previous_pending,interrupted_confirmation
+                [ "$(cat /sys/class/net/eth0/address)" = 52:54:00:12:34:01 ]
+                [ "$(cat /sys/class/net/eth1/address)" = 52:54:00:12:34:02 ]
+                ip link set dev eth0 up
+                ip addr add 192.0.2.10/24 dev eth0 ;;
             *' phantowd_network_trial_phase=recover '*) phase=recover; evidence=previous_selected,replay_withheld ;;
             *) echo PHANTOWD_NETWORK_TRIAL_MEDIA_FAILED; exec reboot -f ;;
         esac

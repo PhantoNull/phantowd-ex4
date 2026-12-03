@@ -6,8 +6,11 @@
 package networkpolicy
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -93,6 +96,7 @@ func TestNetworkTrialAcrossGuestBoots(t *testing.T) {
 	interrupted := filepath.Join(networkTrialMedia, "interrupted-confirmation")
 	switch phase {
 	case "prepare":
+		exerciseNetworkTrialLease(t)
 		seedNetworkTrialFixture(t, path)
 		writer := seedNetworkTrialFixture(t, interrupted)
 		if err := writer.Close(); err != nil {
@@ -133,6 +137,93 @@ func TestNetworkTrialAcrossGuestBoots(t *testing.T) {
 	default:
 		t.Fatal("unknown two-boot fixture phase")
 	}
+}
+
+func exerciseNetworkTrialLease(t *testing.T) {
+	t.Helper()
+	link, err := net.InterfaceByName("eth0")
+	expectedMAC := [6]byte{0x52, 0x54, 0, 0x12, 0x34, 1}
+	if err != nil || !portMACMatches(*link, expectedMAC) {
+		t.Fatal("expected the isolated Versatile PB trial interface", err)
+	}
+	port := IPv4TrialPort{Slot: "lan-1", IfIndex: uint32(link.Index), MAC: expectedMAC}
+	path := filepath.Join(t.TempDir(), "live-lease")
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	journal := openNetworkTrialFixture(t, path)
+	previous, candidate := linkTrialPolicies()
+	const window = 30 * time.Second
+	input, err := json.Marshal(struct {
+		Format        string `json:"format"`
+		Previous      Policy `json:"previous"`
+		Candidate     Policy `json:"candidate"`
+		WindowSeconds uint16 `json:"window_seconds"`
+	}{ipv4TrialProposalFormat, previous, candidate, uint16(window / time.Second)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock, err := ReadTrialClock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	proposal, err := DecodeIPv4TrialProposal(bytes.NewReader(input), clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := journal.StartProposal(t.Context(), proposal, port, proposal.offer.Previous.Addr(), proposal.digest); err != nil {
+		t.Fatal("could not start the finite guest lease", err)
+	}
+	applied, err := journal.Load()
+	if err != nil || applied.Phase() != TrialApplied {
+		t.Fatal("missing observed lease", err)
+	}
+	assertPhase := func(phase TrialPhase) {
+		t.Helper()
+		if got, err := journal.ProposalStatus(proposal, port); err != nil || got.Phase != phase {
+			t.Fatalf("live address status %q, want %q: %v", got.Phase, phase, err)
+		}
+	}
+	assertReview := func() {
+		t.Helper()
+		if got, err := journal.ProposalStatus(proposal, port); !errors.Is(err, ErrIPv4TrialReconciliation) || got.Valid() {
+			t.Fatal("inconsistent guest lease was accepted", err)
+		}
+	}
+	assertPhase(TrialApplied)
+	clock, err = ReadTrialClock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	finite, err := NewTrial(previous, candidate, clock, 10*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	permanent, err := applied.Confirm(clock, proposal.digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix := proposal.offer.Candidate
+	replaceLease := func(trial Trial) {
+		t.Helper()
+		if err := updateIPv4Alias(trial, port.IfIndex, prefix, false); err != nil {
+			t.Fatal("could not change the test lease", err)
+		}
+	}
+	replaceLease(permanent)
+	assertReview()
+	replaceLease(finite)
+	if _, err := journal.ConfirmIPv4Alias(port, prefix.Addr(), proposal.digest); err != nil {
+		t.Fatal("expected promotion after restoring the bounded lease", err)
+	}
+	assertPhase(TrialConfirmed)
+	replaceLease(finite)
+	assertReview()
+	if err := journal.RecoverIPv4Alias(t.Context(), port); err != nil {
+		t.Fatal("replay did not restore the permanent lifetime", err)
+	}
+	assertPhase(TrialConfirmed)
+	t.Log("ARMv5 IPv4 lease verified: finite trial, permanent confirmation, drift refusal and replay")
 }
 
 func killNetworkTrialConfirmation(t *testing.T) {

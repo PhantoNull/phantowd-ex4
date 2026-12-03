@@ -581,7 +581,9 @@ The checker verifies both guest test results, both controlled reboots, the
 retained interrupted confirmation, selection of the previous policy and the
 refusal to replay the change. It also checks the final runner record that
 the base images stayed unchanged. This test exercises the RC0 journal on
-synthetic ext4 in ARMv5 QEMU. Physical port and network change behavior still
+synthetic ext4 in ARMv5 QEMU. The current prepare guest also checks the
+live address lifetime across trial and confirmation on a guest-only
+Ethernet hub. Physical port and network change behavior still
 requires the dedicated EX4 campaign.
 
 ## Verify recovery of interrupted initial provisioning

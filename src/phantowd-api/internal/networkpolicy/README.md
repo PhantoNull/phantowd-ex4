@@ -168,7 +168,12 @@ The first boot leaves one unconfirmed policy and interrupts a separate
 confirmation writer just after rename. The next boot selects the previous
 policy for the unconfirmed trial and requires review of the interrupted one,
 even though its replacement record is present. Both phases check the
-retained publication intent. The fixture uses no network device.
+retained publication intent. The first boot also checks the candidate's live
+IPv4 lifetime with the real ARMv5 kernel on a guest-only Ethernet hub. It
+confirms a finite trial, rejects a premature permanent address and a
+confirmed address that still has a finite lease, and restores the permanent
+lease from the verified journal. The recovery boot checks the interrupted
+journal on the retained ext4 disk.
 
 From the checkout, compile the Linux network-policy test binary and ordinary
 management binary with the pinned Go SDK. Pass their paths in that order to
