@@ -42,6 +42,9 @@ func proveCHAPRotationReview(ctx context.Context, credentials, secret []byte) er
 	if err := provisionFixtureISCSICredentials(ctx, secret); err != nil {
 		return err
 	}
+	if err := proveInitialCHAPRecovery(ctx, secret); err != nil {
+		return err
+	}
 	if err := expectCHAPReview(ctx, "current-observed", 1, false, false); err != nil {
 		return err
 	}

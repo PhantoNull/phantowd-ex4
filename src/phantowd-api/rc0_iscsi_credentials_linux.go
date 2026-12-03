@@ -65,6 +65,12 @@ func provisionInheritedRC0ISCSICredentials(ctx context.Context, installation str
 	})
 }
 
+func resumeInheritedRC0ISCSIProvisioning(ctx context.Context, installation string, input io.Reader) error {
+	return withStoppedRC0ISCSICredentialState(ctx, installation, func(root *os.File, claim *naspolicystore.Lease) error {
+		return iscsicredentials.ResumeInitial(ctx, root, claim, input)
+	})
+}
+
 func rotateInheritedRC0ISCSICredentials(ctx context.Context, installation string, expected uint64, input io.Reader) error {
 	return withStoppedRC0ISCSICredentialState(ctx, installation, func(root *os.File, claim *naspolicystore.Lease) (result error) {
 		vault, err := openRC0ISCSICredentials(ctx, root)

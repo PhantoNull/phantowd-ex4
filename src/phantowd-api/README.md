@@ -1360,6 +1360,14 @@ and refuses non-Versatile PB machines. See the
   It publishes the root-private `iscsi-credentials` role after syncing its
   contents. An active supervisor holds the state lock and prevents
   provisioning. An interrupted stage or repeat publication requires review.
+  To finish a complete interrupted first publication, withdraw the boot grant
+  and run `--resume-rc0-iscsi-provisioning`. Use the same state and policy
+  descriptors and provide the independently approved revision-1 credential
+  document on private stdin. The command matches the staged current file to
+  the approved document, syncs it and publishes the original private directory.
+  A repeat can confirm the same published revision after an uncertain reply.
+  An incomplete stage, a pending file or an outstanding intent in the already
+  published vault requires review.
 - For offline CHAP rotation, drain and stop the target and withdraw the
   boot grant. Run `--rotate-rc0-iscsi-credentials` with
   `--nas-installation-id` and `--expected-iscsi-credential-revision` set to

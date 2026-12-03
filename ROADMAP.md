@@ -3974,6 +3974,11 @@ support per tested combination; refuse untested combinations without mutation.
   confirmed NAS policy descriptors. The launcher verifies the complete
   credential reference set and publishes the root-private role atomically.
   Normal management retains the role if present and rechecks it at shutdown.
+  A stopped operator can complete an interrupted initial publication using
+  the exact approved revision-1 credential input and independently confirmed
+  policy. Recovery publishes the original staged inode and permits a retry
+  after a lost reply. The ARMv5 test verifies retained incomplete evidence,
+  refusal of different values and refusal while a boot grant is published.
   Offline rotation uses the same policy confirmation and a matching vault
   revision after verified service stop and grant withdrawal. The ARMv5 test
   refuses a live client, an outstanding grant, a stale revision and retained
