@@ -1363,6 +1363,11 @@ and refuses non-Versatile PB machines. See the
   QEMU disks the paired initiator must receive a CHAP refusal for the
   previous value and read the earlier checkpoints on the original LUNs
   with the replacement.
+  With the boot grant withdrawn, run `--review-rc0-iscsi-rotation` with
+  the admitted state directory on FD 3. It reports whether the initial
+  role is absent or staged, or returns the current revision when available
+  with flags for a pending file and publication intent. The report omits
+  credential references and values. The command leaves the vault unchanged.
   If the replacement already reached the current vault file and publication
   intent remains, use `--resume-rc0-iscsi-rotation` with the same stopped state,
   withdrawn grant, prior revision, policy descriptors and independently

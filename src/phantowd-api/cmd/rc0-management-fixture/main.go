@@ -92,7 +92,7 @@ func check() error {
 	}
 	phase := os.Args[1]
 	budget := 45 * time.Second
-	if phase == "seed" || phase == "state-media" || strings.HasPrefix(phase, "initial-recovery-") {
+	if phase == "seed" || phase == "state-media" || phase == "chap-rotation-review" || strings.HasPrefix(phase, "initial-recovery-") {
 		budget = 60 * time.Second
 	}
 	if strings.HasPrefix(phase, "smb-") || strings.HasPrefix(phase, "iscsi-") || strings.HasPrefix(phase, "nfs-storage-loss-") || strings.HasPrefix(phase, "mixed-") {
@@ -117,7 +117,7 @@ func check() error {
 	case "iscsi-client", "iscsi-loss-client", "iscsi-storage-loss-client",
 		"iscsi-archive-seed-client", "iscsi-archive-candidate-client", "iscsi-archive-fallback-client", "iscsi-archive-interrupt-client":
 		return iscsiClient(phase)
-	case "seed", "verify", "rotated", "cooling-hold", "state-media", "network-boot-review", "initial-recovery-stage", "initial-recovery-resume", "restore-seed", "restore-reopen", "restore-recovery", "registry-seed", "registry-reopen", "nfs-server", "smb-server", "smb-legacy-server", "smb-loss-server",
+	case "seed", "verify", "rotated", "cooling-hold", "state-media", "network-boot-review", "chap-rotation-review", "initial-recovery-stage", "initial-recovery-resume", "restore-seed", "restore-reopen", "restore-recovery", "registry-seed", "registry-reopen", "nfs-server", "smb-server", "smb-legacy-server", "smb-loss-server",
 		"nfs-storage-loss-server", "smb-storage-loss-server", "iscsi-server", "iscsi-loss-server", "iscsi-storage-loss-server", "mixed-server", "mixed-cooling-loss-server",
 		"smb-upgrade-seed-server", "smb-upgrade-reopen-server", "smb-upgrade-rollback-server", "smb-upgrade-interrupt-server",
 		"nfs-archive-seed-server", "nfs-archive-candidate-server", "nfs-archive-interrupt-server", "nfs-archive-fallback-server",
@@ -140,6 +140,8 @@ func check() error {
 		return proveStateMediaAllocation(ctx, credentials)
 	case "network-boot-review":
 		return proveNetworkBootReview(ctx, credentials)
+	case "chap-rotation-review":
+		return proveCHAPRotationReview(ctx, credentials, secret)
 	case "initial-recovery-stage":
 		return prepareInitialRecovery(ctx, credentials)
 	case "initial-recovery-resume":

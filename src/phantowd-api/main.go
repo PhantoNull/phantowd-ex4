@@ -51,6 +51,7 @@ func main() {
 	provisionSamba := flag.Bool("provision-rc0-samba-state", false, "initialize the Samba state roles in inherited RC0 state directory 3")
 	provisionISCSI := flag.Bool("provision-rc0-iscsi-credentials", false, "initialize CHAP credentials using inherited RC0 state and policy confirmation")
 	rotateISCSI := flag.Bool("rotate-rc0-iscsi-credentials", false, "rotate CHAP credentials with management stopped and the boot grant withdrawn")
+	reviewISCSIRotation := flag.Bool("review-rc0-iscsi-rotation", false, "report stopped CHAP publication evidence from inherited RC0 state directory 3")
 	resumeISCSIRotation := flag.Bool("resume-rc0-iscsi-rotation", false, "confirm an already published CHAP rotation with management stopped and the boot grant withdrawn")
 	expectedISCSIRevision := flag.String("expected-iscsi-credential-revision", "", "confirmed current CHAP vault revision for offline rotation")
 	configureSamba := flag.String("configure-rc0-samba-account", "", "prepare or rotate a Samba account from inherited RC0 state directory 3")
@@ -97,7 +98,7 @@ func main() {
 	flag.Parse()
 	modes := 0
 	for _, selected := range []bool{
-		*rc0BootService != "", *reviewUpdateTrial, *reviewNASBackup, *verifyLUNAllocation, *verifySambaCode, *runSambaChild, *runSambaStatus, *sambaWorker != "", *configureSamba != "", *provisionISCSI, *rotateISCSI, *resumeISCSIRotation, *reviewRC0NASPublication, *confirmRC0NASPublication,
+		*rc0BootService != "", *reviewUpdateTrial, *reviewNASBackup, *verifyLUNAllocation, *verifySambaCode, *runSambaChild, *runSambaStatus, *sambaWorker != "", *configureSamba != "", *provisionISCSI, *rotateISCSI, *reviewISCSIRotation, *resumeISCSIRotation, *reviewRC0NASPublication, *confirmRC0NASPublication,
 		*selfTest, *storageBroker, *registryCommit, *reviewRC0Volumes, *confirmRC0Volumes, *retainRC0VolumeStage, *provisionNAS, *provisionAdmin, *reviewAdmin, *reviewRC0Admin, *retainRC0AdminStage, *provisionRC0, *resumeRC0, *reviewRC0, *retainRC0, *publishRC0, *provisionTLS, *provisionIdentities, *provisionSamba, *replaceTLS, *reviewTLS, *resumeTLS, *retainIncompleteTLS, *superviseRC0, *superviseRC0Boot, *nfsTest != "", *smbTest, *mountGuardTest,
 		*mdStackTest, *mdV10Fixture, *mdV10BrokerClient, *stateTest != "", *identityClient != "", *nasPolicyClient != "", *identityOwnerService, *nasOwnerService, *writableConsumer, *targetConsumer, *lioCredentialTest, *lioTargetTest,
 	} {
@@ -266,6 +267,15 @@ func main() {
 		stop()
 		if err != nil {
 			log.Fatal("RC0 NAS policy publication requires review")
+		}
+		return
+	}
+	if *reviewISCSIRotation {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		err := writeInheritedRC0ISCSIRotationReview(ctx, os.Stdout)
+		stop()
+		if err != nil {
+			log.Fatal("RC0 iSCSI credential publication evidence unavailable")
 		}
 		return
 	}

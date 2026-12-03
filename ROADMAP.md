@@ -3971,6 +3971,12 @@ support per tested combination; refuse untested combinations without mutation.
   empty intent. The transaction test kills the writer after rename. The ARMv5
   pair verifies recovery of that role layout before authenticating to the
   original LUNs with the replacement.
+  The stopped RC0 console can review the current revision and distinguish a
+  retained replacement stage from an intent awaiting completion. The report
+  omits CHAP references and values and requires the boot grant to be withdrawn.
+  The local ARMv5 rehearsal verifies refusal before rename, completion after
+  rename while retaining the same credential inode, authenticated HTTPS on
+  the next start and review refusal while the grant is active.
   **Desired preview:** authenticated caller-only projection, exact decimals and advisory path overlaps; no state access or target activation.
   Manual dashboard review preserves original input bytes and retires stale results.
   A guided disabled-target/LUN0 draft preserves existing definitions and validates

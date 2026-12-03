@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -13,6 +14,50 @@ import (
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicystore"
 	"golang.org/x/sys/unix"
 )
+
+func writeInheritedRC0ISCSIRotationReview(ctx context.Context, output io.Writer) error {
+	report := rc0PublicationReview{SchemaVersion: 1}
+	if err := withWithdrawnRC0Boot(ctx, func() (result error) {
+		root, err := lockInheritedRC0StateRoot()
+		if err != nil {
+			return err
+		}
+		defer func() { result = errors.Join(result, root.Close()) }()
+		stage, status := openRC0ReviewDirectory(root, iscsicredentials.InitialStage, 0)
+		if status != "absent" {
+			if stage == nil {
+				return errRC0Review
+			}
+			defer func() { result = errors.Join(result, stage.Close()) }()
+			if !rc0AbsentRole(root, iscsicredentials.InitialRole) {
+				return errRC0Review
+			}
+			report.State = "initial-stage-present"
+			return nil
+		}
+		dir, err := openRC0Role(root, iscsicredentials.InitialRole, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOATIME)
+		if errors.Is(err, unix.ENOENT) {
+			report.State = "missing-directory"
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		defer func() { result = errors.Join(result, dir.Close()) }()
+		if err := checkRC0ISCSICredentialDirectory(root, dir); err != nil {
+			return err
+		}
+		observed, err := iscsicredentials.ReviewOfflineRotation(ctx, dir)
+		if err != nil {
+			return err
+		}
+		report.observe(observed)
+		return checkRC0ISCSICredentialDirectory(root, dir)
+	}); err != nil {
+		return err
+	}
+	return json.NewEncoder(output).Encode(report)
+}
 
 func provisionInheritedRC0ISCSICredentials(ctx context.Context, installation string, input io.Reader) error {
 	return withInheritedRC0ISCSICredentialState(ctx, installation, func(root *os.File, claim *naspolicystore.Lease) error {
