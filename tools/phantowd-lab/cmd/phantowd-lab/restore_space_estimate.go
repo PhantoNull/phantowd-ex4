@@ -19,13 +19,17 @@ const restoreSpaceEstimateLimit = 4096
 
 type restoreSpaceEstimate struct {
 	ReportSHA256                string  `json:"report_sha256"`
+	ReportPinVerified           bool    `json:"report_pin_verified,omitempty"`
 	SourceManifestSHA256        string  `json:"source_manifest_sha256"`
 	DestinationBlockBytes       uint64  `json:"destination_block_bytes"`
 	RequiredPerFilesystemInodes *uint64 `json:"required_per_filesystem_inodes,omitempty"`
 }
 
-func (r *filesystemSpaceRequest) load() error {
+func (r *filesystemSpaceRequest) load(pin string) error {
 	if r == nil || r.estimatePath == "" {
+		if pin != "" {
+			return errors.New("--restore-space-estimate-sha256 requires --restore-space-estimate")
+		}
 		return nil
 	}
 	file, size, err := openRegular(r.estimatePath)
@@ -40,8 +44,26 @@ func (r *filesystemSpaceRequest) load() error {
 	if err != nil || int64(len(data)) != size {
 		return errors.New("could not read the recorded restore-space estimate size")
 	}
-	r.estimate, r.bytes, err = parseRestoreSpaceEstimate(data)
-	return err
+	digest := fmt.Sprintf("%x", sha256.Sum256(data))
+	if pin != "" && digest != pin {
+		return errors.New("restore-space estimate SHA-256 differs from the independently recorded digest")
+	}
+	estimate, required, err := parseRestoreSpaceEstimate(data)
+	if err != nil {
+		return err
+	}
+	estimate.ReportSHA256 = digest
+	estimate.ReportPinVerified = pin != ""
+	r.estimate, r.bytes = estimate, required
+	return nil
+}
+
+func validRestoreSHA256(digest string) bool {
+	if len(digest) != sha256.Size*2 || digest != strings.ToLower(digest) {
+		return false
+	}
+	_, err := hex.DecodeString(digest)
+	return err == nil
 }
 
 func parseRestoreSpaceEstimate(data []byte) (*restoreSpaceEstimate, uint64, error) {
@@ -96,11 +118,7 @@ func parseRestoreSpaceEstimate(data []byte) (*restoreSpaceEstimate, uint64, erro
 		return nil, 0, invalid
 	}
 	block := estimate.DestinationBlockBytes
-	digest := estimate.SourceManifestSHA256
-	if len(digest) != sha256.Size*2 || digest != strings.ToLower(digest) {
-		return nil, 0, invalid
-	}
-	if _, err := hex.DecodeString(digest); err != nil {
+	if !validRestoreSHA256(estimate.SourceManifestSHA256) {
 		return nil, 0, invalid
 	}
 	if block < 1024 || block > 65536 || block&(block-1) != 0 ||
@@ -131,6 +149,5 @@ func parseRestoreSpaceEstimate(data []byte) (*restoreSpaceEstimate, uint64, erro
 	default:
 		return nil, 0, invalid
 	}
-	estimate.ReportSHA256 = fmt.Sprintf("%x", sha256.Sum256(data))
 	return &estimate, required, nil
 }

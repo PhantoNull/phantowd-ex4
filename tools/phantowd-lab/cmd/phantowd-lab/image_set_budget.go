@@ -41,7 +41,7 @@ func (r *filesystemSpaceRequest) flagName() string {
 	return "--required-per-filesystem-bytes"
 }
 
-func bindFilesystemByteRequest(flags *flag.FlagSet, requested **filesystemSpaceRequest) {
+func bindFilesystemByteRequest(flags *flag.FlagSet, requested **filesystemSpaceRequest) func() error {
 	flags.Func("required-per-filesystem-bytes", "compare each filesystem's recorded ext counters with this byte request", func(text string) error {
 		n, err := strconv.ParseUint(text, 10, 64)
 		if err != nil || strconv.FormatUint(n, 10) != text || *requested != nil {
@@ -57,17 +57,26 @@ func bindFilesystemByteRequest(flags *flag.FlagSet, requested **filesystemSpaceR
 		*requested = &filesystemSpaceRequest{estimatePath: path}
 		return nil
 	})
+	var pin string
+	flags.Func("restore-space-estimate-sha256", "independently recorded SHA-256 of the exact estimate file", func(digest string) error {
+		if pin != "" || !validRestoreSHA256(digest) {
+			return errors.New("invalid or repeated restore-space estimate SHA-256")
+		}
+		pin = digest
+		return nil
+	})
+	return func() error { return (*requested).load(pin) }
 }
 
 func parseStorageSpaceArgs(args []string) ([]string, *filesystemSpaceRequest, error) {
 	f := flag.NewFlagSet("inspect-storage-image-set", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
 	var requested *filesystemSpaceRequest
-	bindFilesystemByteRequest(f, &requested)
+	loadBudget := bindFilesystemByteRequest(f, &requested)
 	if err := f.Parse(args); err != nil || len(f.Args()) < 1 || len(f.Args()) > maxStorageImageSetInputs {
-		return nil, nil, errors.New("usage: phantowd-lab inspect-storage-image-set [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE] [--] DISK-IMAGE-1 [DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]]")
+		return nil, nil, errors.New("usage: phantowd-lab inspect-storage-image-set [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE [--restore-space-estimate-sha256 SHA256]] [--] DISK-IMAGE-1 [DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]]")
 	}
-	if err := requested.load(); err != nil {
+	if err := loadBudget(); err != nil {
 		return nil, nil, err
 	}
 	return f.Args(), requested, nil

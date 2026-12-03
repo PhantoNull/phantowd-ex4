@@ -78,7 +78,7 @@ func TestInspectStorageImageSetRestoreSpaceEstimate(t *testing.T) {
 				t.Fatalf("code=%d error=%v report=%s", code, err, output.String())
 			}
 			receipt := report.RestoreSpaceEstimate
-			if receipt == nil || receipt.ReportSHA256 != fmt.Sprintf("%x", sha256.Sum256(estimate)) ||
+			if receipt == nil || receipt.ReportSHA256 != fmt.Sprintf("%x", sha256.Sum256(estimate)) || receipt.ReportPinVerified ||
 				receipt.SourceManifestSHA256 != sourceRestoreDigest || receipt.DestinationBlockBytes != tc.block ||
 				report.RequestedPerFilesystemBytes == nil || *report.RequestedPerFilesystemBytes != tc.block || report.MigrationAuthorized {
 				t.Fatalf("missing estimate binding: %s", output.String())
@@ -87,6 +87,51 @@ func TestInspectStorageImageSetRestoreSpaceEstimate(t *testing.T) {
 			if budget == nil || budget.Relation != tc.relation || budget.ObservedBlockSizeBytes != 1024 || budget.MigrationCapacityQualified ||
 				(budget.RecordedShortfallBytes != nil) != (tc.wantCode == 0) || (budget.RecordedUnreservedFreeBytes != nil) != (tc.wantCode == 0) {
 				t.Fatalf("unexpected estimate comparison: %s", output.String())
+			}
+		})
+	}
+}
+
+func TestRestoreSpaceEstimatePinBeforeImageOpen(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "estimate.json")
+	original := restoreEstimateWithInodes(1024, 2, 1, 1, 5)
+	pin := fmt.Sprintf("%x", sha256.Sum256([]byte(original)))
+	modified := restoreEstimateWithInodes(1024, 2, 1, 0, 4)
+	if _, _, err := parseRestoreSpaceEstimate([]byte(modified)); err != nil {
+		t.Fatal("modified fixture must still be a valid estimate", err)
+	}
+	if err := os.WriteFile(path, []byte(modified), 0600); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(dir, "unavailable-image")
+	for _, command := range []struct {
+		name  string
+		args  []string
+		paths []string
+	}{
+		{"inspect-ext-partition", nil, []string{missing, "1"}},
+		{"inspect-storage-image-set", nil, []string{missing}},
+		{"inspect-md-v1.0-component-set", []string{"--compare-raid1-data", "--inspect-ext"}, []string{missing, missing}},
+		{"inspect-md-v1.2-image-set", []string{"--compare-raid1-data", "--inspect-ext", "--gpt-partitions", "1,1"}, []string{missing, missing}},
+	} {
+		t.Run(command.name, func(t *testing.T) {
+			for _, options := range []struct {
+				flags []string
+				want  string
+			}{
+				{[]string{"--restore-space-estimate-sha256", pin, "--restore-space-estimate", path}, "differs from the independently recorded digest"},
+				{[]string{"--restore-space-estimate-sha256", pin}, "requires --restore-space-estimate"},
+				{[]string{"--required-per-filesystem-bytes", "1", "--restore-space-estimate-sha256", pin}, "requires --restore-space-estimate"},
+			} {
+				args := append([]string{command.name}, command.args...)
+				args = append(args, options.flags...)
+				args = append(args, command.paths...)
+				var output bytes.Buffer
+				code, err := run(args, &output)
+				if code != 1 || err == nil || !strings.Contains(err.Error(), options.want) || output.Len() != 0 {
+					t.Fatalf("estimate was not refused before image inspection: code=%d error=%v report=%s", code, err, output.String())
+				}
 			}
 		})
 	}

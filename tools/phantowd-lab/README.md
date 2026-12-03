@@ -34,16 +34,16 @@ phantowd-lab inspect-rescue FILE
 phantowd-lab inspect-gpt-image FILE
 phantowd-lab inspect-dos-primary-image FILE
 phantowd-lab inspect-storage-image DISK-IMAGE-FILE
-phantowd-lab inspect-storage-image-set [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE] DISK-IMAGE-1 [DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]]
+phantowd-lab inspect-storage-image-set [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE [--restore-space-estimate-sha256 SHA256]] DISK-IMAGE-1 [DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]]
 phantowd-lab inspect-md-v1.2-image-set DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]
-phantowd-lab inspect-md-v1.2-image-set --compare-raid1-data [--inspect-ext [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE]] --gpt-partitions N,N[,N[,N]] DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]
+phantowd-lab inspect-md-v1.2-image-set --compare-raid1-data [--inspect-ext [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE [--restore-space-estimate-sha256 SHA256]]] --gpt-partitions N,N[,N[,N]] DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]
 phantowd-lab inspect-md-v0.90-image-set DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]
-phantowd-lab inspect-ext-partition [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE] [--] IMAGE-FILE GPT-PARTITION-NUMBER
+phantowd-lab inspect-ext-partition [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE [--restore-space-estimate-sha256 SHA256]] [--] IMAGE-FILE GPT-PARTITION-NUMBER
 phantowd-lab inspect-md-v1.2-partition IMAGE-FILE GPT-PARTITION-NUMBER
 phantowd-lab inspect-md-v1.0-partition IMAGE-FILE GPT-PARTITION-NUMBER
 phantowd-lab inspect-md-v1.0-component COMPONENT-IMAGE-FILE
-phantowd-lab inspect-md-v1.0-component-set [--compare-raid1-data [--inspect-ext [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE]]] COMPONENT-IMAGE-1 COMPONENT-IMAGE-2 [COMPONENT-IMAGE-3 [COMPONENT-IMAGE-4]]
-phantowd-lab inspect-md-v1.0-component-set --compare-raid1-data [--inspect-ext [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE]] --gpt-partitions N,N[,N[,N]] DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]
+phantowd-lab inspect-md-v1.0-component-set [--compare-raid1-data [--inspect-ext [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE [--restore-space-estimate-sha256 SHA256]]]] COMPONENT-IMAGE-1 COMPONENT-IMAGE-2 [COMPONENT-IMAGE-3 [COMPONENT-IMAGE-4]]
+phantowd-lab inspect-md-v1.0-component-set --compare-raid1-data [--inspect-ext [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE [--restore-space-estimate-sha256 SHA256]]] --gpt-partitions N,N[,N[,N]] DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]
 phantowd-lab inspect-md-v0.90-component COMPONENT-IMAGE-FILE
 phantowd-lab inspect-md-v0.90-partition DISK-IMAGE-FILE GPT-PARTITION-NUMBER
 phantowd-lab inventory-rootfs [--summary] DIRECTORY
@@ -505,7 +505,12 @@ qualify allocator availability, quotas, ownership/ACLs, iSCSI objects or staging
 Use `--restore-space-estimate FILE` to read the saved
 [share restore estimate](../../STORAGE-COMPATIBILITY.md#estimate-space-from-a-pinned-share-manifest)
 instead of entering a byte count. The comparison records the estimate and
-source manifest SHA-256 values. A different observed block size reports
+source manifest SHA-256 values. Pass `--restore-space-estimate-sha256 SHA256`
+with the digest recorded at generation to check the exact estimate before
+any image is opened. A mismatch returns exit `1` without a comparison, and
+a successful pin check adds `report_pin_verified` to the estimate record.
+The same flag applies to standalone ext and both MD RAID1 inspectors.
+A different observed block size reports
 `destination-block-size-mismatch`. An ext filesystem using bigalloc reports
 `allocation-profile-unsupported`. Both require review and withhold the
 byte comparison. When the estimate includes `required_per_filesystem_inodes`,

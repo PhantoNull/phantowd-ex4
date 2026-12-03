@@ -5,8 +5,10 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"hash/crc32"
 	"os"
 	"path/filepath"
@@ -53,14 +55,17 @@ func TestInspectExtPartitionRestoreBudget(t *testing.T) {
 			if err := os.WriteFile(path, image, 0600); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(estimatePath, []byte(restoreEstimateWithInodes(1024, 2, 1, 1, 5)), 0600); err != nil {
+			estimate := []byte(restoreEstimateWithInodes(1024, 2, 1, 1, 5))
+			if err := os.WriteFile(estimatePath, estimate, 0600); err != nil {
 				t.Fatal(err)
 			}
+			pin := fmt.Sprintf("%x", sha256.Sum256(estimate))
 			var output bytes.Buffer
-			code, err := run([]string{"inspect-ext-partition", "--restore-space-estimate", estimatePath, path, tc.partition}, &output)
+			code, err := run([]string{"inspect-ext-partition", "--restore-space-estimate", estimatePath, "--restore-space-estimate-sha256", pin, path, tc.partition}, &output)
 			var report extImageReport
 			if err != nil || code != tc.exit || json.Unmarshal(output.Bytes(), &report) != nil ||
-				report.RestoreSpaceEstimate == nil || report.RequestedPerFilesystemBytes == nil || *report.RequestedPerFilesystemBytes != 1024 {
+				report.RestoreSpaceEstimate == nil || !report.RestoreSpaceEstimate.ReportPinVerified || report.RestoreSpaceEstimate.ReportSHA256 != pin ||
+				report.RequestedPerFilesystemBytes == nil || *report.RequestedPerFilesystemBytes != 1024 {
 				t.Fatalf("code=%d error=%v report=%s", code, err, output.String())
 			}
 			budget := report.ExtSpaceBudgetReview

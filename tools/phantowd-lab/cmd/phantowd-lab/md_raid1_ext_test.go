@@ -5,8 +5,10 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -99,7 +101,8 @@ func TestInspectExtFromComparedRAID1Extent(t *testing.T) {
 						if err := os.WriteFile(path, []byte(estimate), 0600); err != nil {
 							t.Fatal(err)
 						}
-						args = append(args, "--restore-space-estimate", path)
+						pin := fmt.Sprintf("%x", sha256.Sum256([]byte(estimate)))
+						args = append(args, "--restore-space-estimate", path, "--restore-space-estimate-sha256", pin)
 					} else if tc.request != "" {
 						args = append(args, "--required-per-filesystem-bytes", tc.request)
 					}
@@ -121,7 +124,8 @@ func TestInspectExtFromComparedRAID1Extent(t *testing.T) {
 							t.Fatalf("unexpected byte comparison: %s", output.String())
 						}
 						if strings.HasPrefix(tc.name, "estimate-") {
-							if report.Data.RestoreSpaceEstimate == nil || report.Data.RestoreSpaceEstimate.SourceManifestSHA256 != sourceRestoreDigest || budget.ObservedBlockSizeBytes != 1024 {
+							estimate := report.Data.RestoreSpaceEstimate
+							if estimate == nil || !estimate.ReportPinVerified || estimate.SourceManifestSHA256 != sourceRestoreDigest || budget.ObservedBlockSizeBytes != 1024 {
 								t.Fatalf("missing geometry or estimate binding: %s", output.String())
 							}
 						}

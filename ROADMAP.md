@@ -3439,6 +3439,12 @@ not host/QEMU progress.
   It reports dense and sparse-preserving copies rounded to destination
   blocks. The dense estimate and an explicit allowance can feed the
   existing offline ext space-counter review.
+  The standalone ext, image-set and RAID1 inspectors can verify the exact
+  estimate against its independently retained SHA-256 before opening an
+  image. A revised estimate that reduces a valid inode budget is refused
+  when the caller provides the original digest. Synthetic GPT/ext4 evidence
+  verifies the digest and both counters, while the filesystem review remains
+  required for an unsupported feature.
   The Linux host LUN verifier compares a quiesced regular file against the
   independently recorded size and SHA-256 and checks for filesystem-reported
   holes. It refuses changes to the opened file and its pathname during the

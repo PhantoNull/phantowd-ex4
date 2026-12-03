@@ -232,13 +232,16 @@ zero when the tree covers all expected additions and the restore root already
 exists. The estimate counts each regular file and symbolic link inode once
 across hard links, plus each subdirectory. Add any planned staging files or
 new destination roots to the allowance. Existing byte-only reports still
-support a byte comparison. Pass the saved estimate when inspecting the
-intended offline filesystem. Select its GPT partition explicitly on a disk
-with a standalone ext destination.
+support a byte comparison. Record the estimate's SHA-256 at generation and
+retain it with the independently verified backup evidence. Pass the saved
+estimate and recorded digest when inspecting the intended offline
+filesystem. Select its GPT partition explicitly on a disk with a standalone
+ext destination.
 
 ```bash
 phantowd-lab inspect-ext-partition \
   --restore-space-estimate "$EVIDENCE_DIR/share-restore-space.json" \
+  --restore-space-estimate-sha256 "$RESTORE_SPACE_ESTIMATE_SHA256" \
   "$DESTINATION_IMAGE" "$DESTINATION_PARTITION_NUMBER"
 ```
 
@@ -247,14 +250,16 @@ recognized MD metadata withholds the standalone counters. The broader
 `inspect-storage-image-set` inspection compares all observed partitions and
 is useful when reviewing the full disk inventory.
 
-For MD v1.0 and v1.2 RAID1, use the same option with `--compare-raid1-data`
+For MD v1.0 and v1.2 RAID1, use the same options with `--compare-raid1-data`
 and `--inspect-ext` on the copies of all active members. The inspection
-records the estimate and source manifest digests. It compares available bytes
-when the observed ext block size matches the estimate and the filesystem uses
-ordinary blocks. A different block size or bigalloc requires review. When
-the estimate includes inode budgeting, the report also compares recorded
-free inodes separately. A shortfall or unavailable inode counter requires
-review even when the recorded byte count is sufficient.
+records the estimate and source manifest digests. With an independently
+recorded digest supplied, the tool checks the exact estimate bytes before
+opening disk images and reports `report_pin_verified: true`. It compares
+available bytes when the observed ext block size matches the estimate and
+the filesystem uses ordinary blocks. A different block size or bigalloc
+requires review. When the estimate includes inode budgeting, the report
+also compares recorded free inodes separately. A shortfall or unavailable
+inode counter requires review even when the recorded byte count is sufficient.
 
 Sufficient recorded counters still require the filesystem, recovery and
 restore checks described here.

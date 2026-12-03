@@ -544,16 +544,16 @@ func inspectExtPartition(args []string, output io.Writer) (int, error) {
 	flags := flag.NewFlagSet("inspect-ext-partition", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	var requested *filesystemSpaceRequest
-	bindFilesystemByteRequest(flags, &requested)
+	loadBudget := bindFilesystemByteRequest(flags, &requested)
 	if err := flags.Parse(args); err != nil || len(flags.Args()) != 2 {
-		return 1, errors.New("usage: phantowd-lab inspect-ext-partition [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE] [--] IMAGE-FILE GPT-PARTITION-NUMBER")
+		return 1, errors.New("usage: phantowd-lab inspect-ext-partition [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE [--restore-space-estimate-sha256 SHA256]] [--] IMAGE-FILE GPT-PARTITION-NUMBER")
 	}
 	args = flags.Args()
 	partitionNumber, err := strconv.ParseUint(args[1], 10, 32)
 	if err != nil || partitionNumber == 0 || partitionNumber > 128 {
 		return 1, errors.New("GPT partition number must be between 1 and 128")
 	}
-	if err := requested.load(); err != nil {
+	if err := loadBudget(); err != nil {
 		return 1, err
 	}
 	file, size, err := openRegular(args[0])
@@ -860,7 +860,7 @@ func inspectMDV10ComponentSet(args []string, output io.Writer) (int, error) {
 	compareDataFlag := flags.Bool("compare-raid1-data", false, "")
 	inspectExt := flags.Bool("inspect-ext", false, "")
 	var requested *filesystemSpaceRequest
-	bindFilesystemByteRequest(flags, &requested)
+	loadBudget := bindFilesystemByteRequest(flags, &requested)
 	var gptPartitions []int
 	bindRAID1GPTPartitions(flags, &gptPartitions)
 	if err := flags.Parse(args); err != nil {
@@ -869,7 +869,7 @@ func inspectMDV10ComponentSet(args []string, output io.Writer) (int, error) {
 	compareData := *compareDataFlag
 	paths := flags.Args()
 	if len(paths) < 2 || len(paths) > maxStorageImageSetInputs {
-		return 1, errors.New("usage: phantowd-lab inspect-md-v1.0-component-set [--compare-raid1-data [--inspect-ext [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE]] [--gpt-partitions N,N[,N[,N]]]] IMAGE-1 IMAGE-2 [IMAGE-3 [IMAGE-4]]")
+		return 1, errors.New("usage: phantowd-lab inspect-md-v1.0-component-set [--compare-raid1-data [--inspect-ext [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE [--restore-space-estimate-sha256 SHA256]]] [--gpt-partitions N,N[,N[,N]]]] IMAGE-1 IMAGE-2 [IMAGE-3 [IMAGE-4]]")
 	}
 	if requested != nil && !*inspectExt {
 		return 1, errors.New(requested.flagName() + " requires --inspect-ext")
@@ -880,7 +880,7 @@ func inspectMDV10ComponentSet(args []string, output io.Writer) (int, error) {
 	if gptPartitions != nil && (!compareData || len(gptPartitions) != len(paths)) {
 		return 1, errors.New("--gpt-partitions requires --compare-raid1-data and one partition number per disk image")
 	}
-	if err := requested.load(); err != nil {
+	if err := loadBudget(); err != nil {
 		return 1, err
 	}
 	result := mdV10ComponentSetInspection{
