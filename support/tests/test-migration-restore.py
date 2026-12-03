@@ -758,6 +758,7 @@ def rehearse_lun_filesystem_check(root, restored, expected_sha256):
             "format": "phantowd-lun-restore-check-v1", "verified": True,
             "capacity_bytes": LUN_CAPACITY, "sha256": expected_sha256,
             "allocation_check": "rc0-ext4-extents", "filesystem_check": "ext4-read-only",
+            "allocation_verifier_sha256": digest(Path(api)),
         }, "the same LUN must pass both RC0 allocation and ext4 consistency checks")
 
     wrong = lun_command(restored, expected_sha256, "--ext4-uuid", "11111111-2222-3333-4444-555555555555")
@@ -817,8 +818,29 @@ def rehearse_lun_set(root, restored, expected_sha256):
     if api := os.environ.get("PHANTOWD_RC0_ALLOCATION_API"):
         checked = command(pin, "--rc0-api", api)
         require(checked.returncode == 0 and json.loads(checked.stdout) == (
-            json.loads(verified.stdout) | {"allocation_check": "rc0-ext4-extents"}),
+            json.loads(verified.stdout) | {"allocation_check": "rc0-ext4-extents",
+                                          "allocation_verifier_sha256": digest(Path(api))}),
             "both restored files must pass the RC0 extent check together")
+        verifier, replacement = root / "rc0-allocation-api", root / "rc0-replacement-api"
+        shutil.copy2(api, verifier)
+        shutil.copy2(api, replacement)
+        initial_inode = verifier.stat().st_ino
+        run = subprocess.run
+
+        def replace_verifier_after_check(argv, *args, **kwargs):
+            result = run(argv, *args, **kwargs)
+            if argv[1] == "--verify-lun-allocation" and replacement.exists():
+                replacement.replace(verifier)
+            return result
+
+        with mock.patch.object(lun_restore_evidence.subprocess, "run", side_effect=replace_verifier_after_check):
+            report = lun_restore_evidence.verify_set(directory, manifest_path, pin, rc0_api=verifier)
+        require(verifier.stat().st_ino != initial_inode and digest(verifier) == digest(Path(api)),
+                "the allocation verifier replacement must have identical bytes on another inode")
+        require(report == {"format": "phantowd-lun-set-restore-check-v1", "verified": False,
+                           "reason": "allocation-unavailable"},
+                "a replaced allocation verifier must invalidate the set")
+        print("PHANTOWD_LUN_ALLOCATION_VERIFIER digest=verified replaced=refused")
     require(command("0" * 64).returncode == 1, "a different source manifest pin must be refused")
 
     original_manifest = manifest_path.read_bytes()
@@ -976,7 +998,7 @@ def rehearse_rc0_extent_check(root, api):
     require(result.returncode == 0 and json.loads(result.stdout) == {
         "format": "phantowd-lun-restore-check-v1", "verified": True,
         "capacity_bytes": LUN_CAPACITY, "sha256": zeros,
-        "allocation_check": "rc0-ext4-extents",
+        "allocation_check": "rc0-ext4-extents", "allocation_verifier_sha256": digest(Path(api)),
     }, "the RC0 predicate must accept allocated unwritten ext4 blocks")
     result = lun_command(sparse, zeros, "--rc0-api", api)
     require(result.returncode == 1 and json.loads(result.stdout)["reason"] == "allocation",

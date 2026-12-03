@@ -11,13 +11,14 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
 from uuid import UUID
 
 from share_restore_evidence import hash_exact_file as hash_exact_image
-from share_restore_evidence import mount_id, opened, stable_metadata, unique_object
+from share_restore_evidence import mount_id, opened, retained_input_file, stable_metadata, unique_object
 
 
 EXT4_UUID = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
@@ -35,10 +36,41 @@ class ExpectedLUN:
     ext4_uuid: str | None
 
 
-def check_rc0_allocation(descriptor, api):
+@dataclass(frozen=True)
+class AllocationVerifier:
+    descriptor: int
+    sha256: str
+
+
+class AllocationVerifierUnavailable(RuntimeError):
+    pass
+
+
+@contextmanager
+def retained_allocation_verifier(api):
+    if api is None:
+        yield None
+        return
+    path = shutil.which(os.fspath(api))
+    if path is None:
+        raise AllocationVerifierUnavailable
+    try:
+        with retained_input_file(os.path.realpath(path), "RC0 allocation verifier") as (pin, size, recheck):
+            with opened(f"/proc/self/fd/{pin}", os.O_RDONLY) as binary:
+                checksum = hash_exact_image(binary, size)
+                if checksum is None:
+                    raise ValueError("could not hash the allocation verifier")
+                recheck()
+                yield AllocationVerifier(binary, checksum)
+    except (OSError, ValueError, RuntimeError) as error:
+        raise AllocationVerifierUnavailable from error
+
+
+def check_rc0_allocation(descriptor, verifier):
     try:
         result = subprocess.run(
-            [api, "--verify-lun-allocation"], stdin=descriptor,
+            [f"/proc/self/fd/{verifier.descriptor}", "--verify-lun-allocation"], stdin=descriptor,
+            pass_fds=(verifier.descriptor,),
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=15,
         )
     except (OSError, subprocess.TimeoutExpired):
@@ -99,14 +131,14 @@ def validate_expectations(capacity, expected_sha256, ext4_uuid):
         raise ValueError("the source ext4 UUID must be nonzero and in lowercase canonical form")
 
 
-def verify_descriptor(descriptor, capacity, expected_sha256, require_allocation, rc0_api, ext4_uuid):
+def verify_descriptor(descriptor, capacity, expected_sha256, require_allocation, verifier, ext4_uuid):
     observed = hash_exact_image(descriptor, capacity)
     if observed is None:
         return "capacity"
     if observed != expected_sha256:
         return "digest"
-    if rc0_api is not None:
-        failure = check_rc0_allocation(descriptor, rc0_api)
+    if verifier is not None:
+        failure = check_rc0_allocation(descriptor, verifier)
         if failure is not None:
             return failure
     elif require_allocation:
@@ -123,7 +155,21 @@ def verify_descriptor(descriptor, capacity, expected_sha256, require_allocation,
 def verify_image(path, capacity, expected_sha256, *, require_allocation=True,
                  rc0_api=None, ext4_uuid=None):
     """Check regular-file bytes and, by default, full LUN allocation."""
+    failure, _ = inspect_image(path, capacity, expected_sha256, require_allocation, rc0_api, ext4_uuid)
+    return failure
+
+
+def inspect_image(path, capacity, expected_sha256, require_allocation, rc0_api, ext4_uuid):
     validate_expectations(capacity, expected_sha256, ext4_uuid)
+    try:
+        with retained_allocation_verifier(rc0_api) as verifier:
+            failure = check_image_file(path, capacity, expected_sha256, require_allocation, verifier, ext4_uuid)
+            return failure, verifier.sha256 if verifier is not None else None
+    except AllocationVerifierUnavailable:
+        return "allocation-unavailable", None
+
+
+def check_image_file(path, capacity, expected_sha256, require_allocation, verifier, ext4_uuid):
     try:
         with opened(path, os.O_PATH | os.O_NOFOLLOW) as pinned:
             original = os.fstat(pinned)
@@ -134,7 +180,7 @@ def verify_image(path, capacity, expected_sha256, *, require_allocation=True,
             expected_metadata = stable_metadata(original)
             # Reopen the pinned object only after rejecting special files.
             with opened(f"/proc/self/fd/{pinned}", os.O_RDONLY) as descriptor:
-                failure = verify_descriptor(descriptor, capacity, expected_sha256, require_allocation, rc0_api, ext4_uuid)
+                failure = verify_descriptor(descriptor, capacity, expected_sha256, require_allocation, verifier, ext4_uuid)
                 if stable_metadata(os.fstat(descriptor)) != expected_metadata:
                     return "changed"
             if stable_metadata(os.stat(path, follow_symlinks=False)) != expected_metadata:
@@ -148,25 +194,13 @@ def verify_image(path, capacity, expected_sha256, *, require_allocation=True,
 def verified_lun_set_manifest(path, expected_sha256):
     if not SHA256.fullmatch(expected_sha256):
         raise ValueError("LUN set requires an independent lowercase SHA-256")
-    with opened(path, os.O_PATH | os.O_NOFOLLOW) as pinned:
-        before = os.fstat(pinned)
-        if not stat.S_ISREG(before.st_mode) or not 0 < before.st_size <= MAX_MANIFEST_BYTES:
-            raise ValueError("invalid LUN set manifest file")
-        metadata, expected_mount = stable_metadata(before), mount_id(pinned)
-
-        def recheck_manifest():
-            with opened(path, os.O_PATH | os.O_NOFOLLOW) as observed:
-                if (stable_metadata(os.fstat(pinned)) != metadata or
-                        stable_metadata(os.fstat(observed)) != metadata or mount_id(observed) != expected_mount):
-                    raise ValueError("manifest changed during verification")
-
+    with retained_input_file(path, "LUN set manifest", max_bytes=MAX_MANIFEST_BYTES) as (pinned, size, recheck):
         with open(f"/proc/self/fd/{pinned}", "rb") as file:
-            payload = file.read(before.st_size + 1)
-        if len(payload) != before.st_size or hashlib.sha256(payload).hexdigest() != expected_sha256:
+            payload = file.read(size + 1)
+        if len(payload) != size or hashlib.sha256(payload).hexdigest() != expected_sha256:
             raise ValueError("manifest differs from its pin")
-        recheck_manifest()
+        recheck()
         yield parse_lun_set(payload)
-        recheck_manifest()
 
 
 def parse_lun_set(payload):
@@ -194,7 +228,7 @@ def parse_lun_set(payload):
     return expected
 
 
-def check_lun_set_members(directory, expected, rc0_api):
+def check_lun_set_members(directory, expected, verifier):
     directory = os.fsdecode(directory)
     if not directory:
         return "unavailable", None
@@ -225,7 +259,7 @@ def check_lun_set_members(directory, expected, rc0_api):
             with opened(f"/proc/self/fd/{pin}", os.O_RDONLY) as descriptor:
                 if stable_metadata(os.fstat(descriptor)) != metadata:
                     return "changed", index
-                failure = verify_descriptor(descriptor, lun.capacity, lun.sha256, True, rc0_api, lun.ext4_uuid)
+                failure = verify_descriptor(descriptor, lun.capacity, lun.sha256, True, verifier, lun.ext4_uuid)
                 if failure is not None:
                     return failure, index
         for index, (lun, pin, metadata) in enumerate(members, 1):
@@ -246,10 +280,13 @@ def verify_set(directory, manifest_path, manifest_sha256, *, rc0_api=None):
     report = {"format": "phantowd-lun-set-restore-check-v1", "verified": False}
     try:
         with verified_lun_set_manifest(manifest_path, manifest_sha256) as expected:
-            try:
-                failure, entry = check_lun_set_members(directory, expected, rc0_api)
-            except (OSError, RuntimeError):
-                return report | {"reason": "unavailable"}
+            with retained_allocation_verifier(rc0_api) as verifier:
+                try:
+                    failure, entry = check_lun_set_members(directory, expected, verifier)
+                except (OSError, RuntimeError):
+                    return report | {"reason": "unavailable"}
+    except AllocationVerifierUnavailable:
+        return report | {"reason": "allocation-unavailable"}
     except (ValueError, OSError, RuntimeError):
         return report | {"reason": "manifest"}
     if failure is not None:
@@ -257,9 +294,11 @@ def verify_set(directory, manifest_path, manifest_sha256, *, rc0_api=None):
         if entry is not None:
             report["lun"] = entry
         return report
-    return report | {"verified": True, "manifest_sha256": manifest_sha256, "luns_verified": len(expected),
-                     "ext4_filesystems_checked": sum(lun.ext4_uuid is not None for lun in expected),
-                     "allocation_check": "seek-hole" if rc0_api is None else "rc0-ext4-extents"}
+    report.update(verified=True, manifest_sha256=manifest_sha256, luns_verified=len(expected),
+                  ext4_filesystems_checked=sum(lun.ext4_uuid is not None for lun in expected))
+    if verifier is None:
+        return report | {"allocation_check": "seek-hole"}
+    return report | {"allocation_check": "rc0-ext4-extents", "allocation_verifier_sha256": verifier.sha256}
 
 
 def main():
@@ -285,8 +324,8 @@ def main():
     if args.image is None or args.capacity_bytes is None or args.sha256 is None or args.manifest_sha256 is not None:
         parser.error("single-image verification requires an image, --capacity-bytes and --sha256")
     try:
-        failure = verify_image(args.image, args.capacity_bytes, args.sha256,
-                               rc0_api=args.rc0_api, ext4_uuid=args.ext4_uuid)
+        failure, verifier_sha256 = inspect_image(args.image, args.capacity_bytes, args.sha256,
+                                                 True, args.rc0_api, args.ext4_uuid)
     except ValueError as error:
         parser.error(str(error))
 
@@ -296,7 +335,7 @@ def main():
         if args.rc0_api is None:
             report["filesystem_reports_holes"] = False
         else:
-            report["allocation_check"] = "rc0-ext4-extents"
+            report.update(allocation_check="rc0-ext4-extents", allocation_verifier_sha256=verifier_sha256)
         if args.ext4_uuid is not None:
             report["filesystem_check"] = "ext4-read-only"
     else:
