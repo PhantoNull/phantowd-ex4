@@ -77,7 +77,8 @@ case "$workflow" in
     *'support/compare-rc0-xz.py '*)
         hosted_xz=$(artifact_file phantowd-rc0-xz-comparison rc0-xz-comparison.txt)
         xz="$artifacts/phantowd-rc0-xz-$attempt"
-        reproduced_xz=$(python3 -B support/compare-rc0-xz.py "$images-one" "$xz-one" "$images-two" "$xz-two")
+        reproduced_xz=$(python3 -B support/compare-rc0-xz.py --verify-filesystem \
+            "$images-one" "$xz-one" "$images-two" "$xz-two")
         if ! printf '%s\n' "$reproduced_xz" | cmp -s -- "$hosted_xz" -; then
             echo 'The locally reconstructed XZ comparison differs from the hosted receipt' >&2
             exit 1

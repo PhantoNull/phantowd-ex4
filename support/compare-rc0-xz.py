@@ -83,6 +83,8 @@ def check_lane(archive, directory, boot_checks):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--verify-filesystem", action="store_true",
+                        help="independently compare the packed contents and metadata with ext2")
     for name in ("archive_one", "xz_one", "archive_two", "xz_two"):
         parser.add_argument(name, type=Path)
     args = parser.parse_args()
@@ -95,6 +97,11 @@ def main():
                 or any(left_boot[name] != right_boot[name] for name in boot_fields)
                 or subprocess.run(["cmp", "-s", "--", left, right], check=False).returncode):
             raise ValueError("the independent XZ results differ or share a file")
+        if args.verify_filesystem:
+            packer = runpy.run_path(str(Path(__file__).with_name("build-rc0-squashfs.py")))
+            # The two ext2 digests and both XZ files have already been compared.
+            if packer["check_native"](args.archive_one / "rc0-armv5/rootfs.ext2", left) != left_report:
+                raise ValueError("the independently verified filesystem differs from the packing reports")
     except (OSError, ValueError) as error:
         parser.exit(1, f"RC0 XZ comparison: {error}\n")
     print("format=phantowd-rc0-native-xz-comparison-v1")

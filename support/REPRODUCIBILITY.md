@@ -138,8 +138,10 @@ For runs with the native XZ comparison, also retain
 `phantowd-rc0-xz-comparison-ATTEMPT`. The same verifier reconstructs the
 comparison for the exact checkout. It checks both XZ files byte for byte
 and binds each read-only QEMU boot to that lane's ext2 source, kernel, DTB
-and serial log. The XZ result stays outside the signed research bundle's
-existing image inventory.
+and serial log. The offline check uses `debugfs` and `unsquashfs` on
+`PATH` to independently compare the filesystem contents, inode metadata,
+links and reported path count against ext2. The XZ files are retained in
+their own artifacts alongside the signed research bundle's image inventory.
 
 ```sh
 sh support/verify-rc0-run.sh "$RC0_RUN_ARTIFACTS" "$RC0_CHECKOUT" "$RUN_ID" "$RUN_ATTEMPT"
