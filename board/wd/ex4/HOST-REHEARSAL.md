@@ -752,6 +752,21 @@ partial-publication inventory is
 The same nine recorded rehearsals passed the offline recheck with both
 detached signatures, yielding receipt SHA-256
 `94b9e84b173e43f7f4668ad884db7d44e8730c897582d34f082b33c8ef4459d5`.
+
+A separate nine-mode campaign passed for native candidate `a9b4071` and
+ext2 fallback `98ce344`. The offline replay verified both test signatures,
+the recorded approval for the fallback, the interrupted password change,
+both TLS publication cases and all three services' boot order. The iSCSI
+fallback kept the saved CHAP credentials, read the last confirmed blocks
+on both LUNs and flushed another write on each. Its test-only static
+initiator used the pinned libiscsi 1.20.0 source and the Debian ARM EABI
+cross-toolchain with ARMv5TE and soft-float. The fallback already refreshes
+the seed on admitted state, so this run used the regular management rollback
+case. The verified campaign receipt SHA-256 is
+`3a48cf492e234393f0b9fd01ec95590b05875a2e215d90d5677c1181b670facb`.
+[Candidate build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47148479375) ·
+[Fallback build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47123934288)
+
 These receipts cover disposable ARMv5 QEMU guests. The physical recovery
 and installation requirements are recorded in the board matrix.
 [Hardware qualification](HARDWARE-QUALIFICATION.md#physical-capability-matrix)
