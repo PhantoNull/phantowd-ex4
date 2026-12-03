@@ -222,15 +222,26 @@ def matches_trial_images(plan, candidate_checksums, fallback_checksums):
     schema = plan["schema_version"]
     if type(schema) is not int:
         return False
+    has_native = "rc0_native_trial_images" in plan
     if schema == 1:
-        return "rc0_trial_images" not in plan
-    if schema != 2:
+        return "rc0_trial_images" not in plan and not has_native
+    if schema not in (2, 3) or has_native != (schema == 3):
         return False
     candidate = candidate_checksums.splitlines(keepends=True)[:3]
     fallback = fallback_checksums.splitlines(keepends=True)[:3]
-    return candidate[2] != fallback[2] and plan.get("rc0_trial_images") == {
+    legacy = {
         "candidate_sha256": hashlib.sha256(b"".join(candidate)).hexdigest(),
         "fallback_sha256": hashlib.sha256(b"".join(fallback)).hexdigest(),
+    }
+    if candidate[2] == fallback[2] or plan.get("rc0_trial_images") != legacy:
+        return False
+    if not has_native:
+        return True
+    native = next((row for row in candidate_checksums.splitlines(keepends=True)
+                   if row.endswith(b"  rootfs.squashfs\n")), None)
+    return native is not None and plan["rc0_native_trial_images"] == {
+        "candidate_sha256": hashlib.sha256(b"".join(candidate[:2]) + native).hexdigest(),
+        "fallback_sha256": legacy["fallback_sha256"],
     }
 
 
@@ -338,6 +349,8 @@ def main(args):
         parser.add_argument(name, type=Path)
     parser.add_argument("--approved-manifests", nargs=2, type=Path, metavar=("CANDIDATE", "FALLBACK"),
                         help="exact bytes of the two independently signature-verified manifests")
+    parser.add_argument("--native-trial", action="store_true",
+                        help="require the signed native XZ candidate and ext2 fallback boot sets")
     options = parser.parse_args(args)
     try:
         # The host tool emits UTF-8. Refuse ambiguous duplicate field names.
@@ -346,6 +359,8 @@ def main(args):
                      if options.approved_manifests is not None else None)
         matched = matches_preview(plan, read_bounded(options.candidate_receipt, 8192),
                                   read_bounded(options.fallback_receipt, 8192), manifests)
+        if options.native_trial:
+            matched = matched and plan["schema_version"] == 3
     except (OSError, ValueError, IndexError, KeyError, TypeError, RecursionError):
         matched = False
     if not matched:

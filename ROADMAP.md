@@ -4275,6 +4275,11 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   combined QEMU receipt after all eight pinned inventories and their log
   contracts pass.
   [Review the campaign](board/wd/ex4/HOST-REHEARSAL.md#review-the-interruption-results-for-one-image-pair)
+  The signed native XZ rehearsal binds the candidate SquashFS and previous
+  ext2 boot sets in the preview. It records a trial on read-only SquashFS,
+  resets QEMU after journal persistence and checks fallback confirmation
+  on two ext2 boots, with read-only audit media on the last boot.
+  [Native archive rehearsal](board/wd/ex4/HOST-REHEARSAL.md#record-a-rollback-rehearsal-with-verified-images)
 - **M10.6 — User instructions.** Exact compatibility, backup, installation,
   verification, upgrade, rollback and unbrick steps; explicit unsupported cases.
   Do not publish plausible-looking flash commands before they are demonstrated.

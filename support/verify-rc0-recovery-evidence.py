@@ -25,6 +25,9 @@ MANAGEMENT_BOOTS = (("seed", "fallback"), ("verify", "candidate"), ("rotated", "
 MANAGEMENT_MODES = ("management-rollback", "management-interruption", "management-staged-interruption",
                     "management-partial-interruption")
 NATIVE_MANAGEMENT_MODES = ("native-xz-rollback", "native-xz-interruption")
+NATIVE_TRIAL_MODE = "native-xz-trial-interruption"
+NATIVE_MODES = (*NATIVE_MANAGEMENT_MODES, NATIVE_TRIAL_MODE)
+TRIAL_MODES = ("trial-interruption", NATIVE_TRIAL_MODE)
 NATIVE_XZ_COMPARISON = "candidate-xz-comparison.txt"
 NATIVE_XZ_BOOT = "candidate-xz-boot.sha256"
 CAMPAIGN_MODES = ("trial-interruption", *MANAGEMENT_MODES, *PHASES)
@@ -63,7 +66,7 @@ def expected_files(mode):
     names = {f"{role}-{suffix}" for role in ROLES for suffix in
              ("source.txt", "comparison.txt", "check.txt", "boot.sha256")}
     names.update(("release-preview.json", "runner.log"))
-    if mode == "trial-interruption":
+    if mode in TRIAL_MODES:
         names.add("fallback-review-api.sha256")
     elif mode in (*MANAGEMENT_MODES, *NATIVE_MANAGEMENT_MODES):
         names.update(f"rc0-management.{phase}.log" for phase, _ in MANAGEMENT_BOOTS)
@@ -71,7 +74,7 @@ def expected_files(mode):
         names.update(guest_log_name(phase, role) for phase in PHASES[mode] for role in ("server", "client"))
     if mode == "iscsi-interruption":
         names.add("initiator.sha256")
-    if mode in NATIVE_MANAGEMENT_MODES:
+    if mode in NATIVE_MODES:
         names.update((NATIVE_XZ_COMPARISON, NATIVE_XZ_BOOT))
     return names
 
@@ -154,7 +157,7 @@ def verify_manifest(directory, mode, names, expected_digest):
             raise ValueError("rehearsal checksum or file roster differs")
         expected_names.remove(name)
     preboot_check = "preboot_approved_manifests=matched\n" if APPROVED_MANIFESTS_RECORD in content else ""
-    native_check = "native_xz_comparison=matched\n" if mode in NATIVE_MANAGEMENT_MODES else ""
+    native_check = "native_xz_comparison=matched\n" if mode in NATIVE_MODES else ""
     summary = (f"format=phantowd-rc0-archive-rehearsal-v1\nmode={mode}\nscope=qemu-armv5\n"
                "checkout_records=verified\nboot_files_before_and_after=verified\nflashable=no\ninstallable=no\n"
                f"release_preview=matched\n{preboot_check}{native_check}evidence_sha256={manifest_digest}\n").encode("ascii")
@@ -222,7 +225,7 @@ def check_runner(mode, content, boot, pair, require_preparation_boot=False, requ
     if mode in (*MANAGEMENT_MODES, *NATIVE_MANAGEMENT_MODES):
         return check_management_rollback(content, boot, lines, mode,
                                          require_seed_rollback and mode in ("management-rollback", "native-xz-rollback"))
-    if mode == "trial-interruption":
+    if mode in TRIAL_MODES:
         sets = f"RC0 trial boot sets candidate_sha256={digest(boot[0])} fallback_sha256={digest(boot[1])}"
         markers = (sets, *TRIAL_MARKERS)
         prefix = ("RC0 trial boot sets ", "PHANTOWD_UPDATE_TRIAL_", "PHANTOWD_REVISIONSTORE_MEDIA_COMPLETE ")
@@ -230,9 +233,11 @@ def check_runner(mode, content, boot, pair, require_preparation_boot=False, requ
         if seen != list(markers) or lines[-1:] != [TRIAL_MARKERS[-1]] or any(
                 line.startswith(("--- FAIL:", "--- SKIP:", "FAIL")) or "Kernel panic" in line for line in lines):
             raise ValueError("the trial log lacks the ordered interruption and fallback evidence")
-        if require_preparation_boot:
+        if require_preparation_boot or mode == NATIVE_TRIAL_MODE:
+            log_mode = ("verify-native-trial-preparation-boot" if mode == NATIVE_TRIAL_MODE
+                        else "verify-trial-preparation-boot")
             checked = subprocess.run(
-                ["awk", "-v", "mode=verify-trial-preparation-boot", "-f",
+                ["awk", "-v", f"mode={log_mode}", "-f",
                  str(SUPPORT / "tests/verify-rc0-update-trial-log.awk")],
                 input=content["runner.log"], timeout=15, check=False,
             )
@@ -299,7 +304,7 @@ def verify_mode_records(mode, content, receipts, preview_digest, require_prepara
         expected = f"{candidate}  candidate-manifest.json\n{fallback}  fallback-manifest.json\n".encode("ascii")
         if content[APPROVED_MANIFESTS_RECORD] != expected:
             raise ValueError("the preboot manifest digests differ from the verified preview")
-    if mode in NATIVE_MANAGEMENT_MODES:
+    if mode in NATIVE_MODES:
         _, embedded = preview["split_native_release"](receipts[0])
         if embedded and embedded != content[NATIVE_XZ_COMPARISON]:
             raise ValueError("the XZ comparison differs from the signed candidate payload roster")
@@ -308,6 +313,11 @@ def verify_mode_records(mode, content, receipts, preview_digest, require_prepara
         if content[NATIVE_XZ_BOOT] != native_boot:
             raise ValueError("the native XZ boot record differs from the approved comparison")
         boot[0] = native_boot
+        if mode == NATIVE_TRIAL_MODE and (not embedded or approved_manifests is None
+                or APPROVED_MANIFESTS_RECORD not in content or plan.get("rc0_native_trial_images") != {
+                    "candidate_sha256": digest(boot[0]), "fallback_sha256": digest(boot[1]),
+                }):
+            raise ValueError("the native journal trial differs from the signed candidate and fallback boot sets")
     check_runner(mode, content, boot, pair, require_preparation_boot, require_service_boot_sets,
                  require_seed_rollback)
 
@@ -384,7 +394,7 @@ def main():
         except (OSError, ValueError) as error:
             parser.exit(1, f"RC0 native XZ input check failed: {error}\n")
         return
-    parser.add_argument("mode", choices=(*CAMPAIGN_MODES, *NATIVE_MANAGEMENT_MODES, "campaign"))
+    parser.add_argument("mode", choices=(*CAMPAIGN_MODES, *NATIVE_MODES, "campaign"))
     for name in ("evidence", "candidate_receipt", "fallback_receipt"):
         parser.add_argument(name, type=Path)
     parser.add_argument("approved_preview_sha256", help="SHA-256 recorded separately when approving the paired preview")
@@ -408,17 +418,19 @@ def main():
         parser.error("--expected-evidence-sha256 must be 64 lowercase hex digits")
     if (args.mode == "campaign") != (args.approved_inventories is not None):
         parser.error("--approved-inventories is required for campaign mode and applies only to that mode")
-    if args.require_preparation_boot and args.mode not in ("trial-interruption", "campaign"):
-        parser.error("--require-preparation-boot applies to trial-interruption and campaign modes")
+    if args.require_preparation_boot and args.mode not in (*TRIAL_MODES, "campaign"):
+        parser.error("--require-preparation-boot applies to journal trial and campaign modes")
     if args.require_service_boot_sets and args.mode not in (*PHASES, "campaign"):
         parser.error("--require-service-boot-sets applies to service interruption and campaign modes")
     if args.require_seed_rollback and args.mode not in ("management-rollback", "native-xz-rollback", "campaign"):
         parser.error("--require-seed-rollback applies to management-rollback, native-xz-rollback and campaign modes")
-    if args.mode in NATIVE_MANAGEMENT_MODES:
+    if args.mode in NATIVE_MODES:
         if not SHA256.fullmatch(args.approved_xz_sha256 or ""):
             parser.error("--approved-xz-sha256 is required for native XZ recovery")
     elif args.approved_xz_sha256 is not None:
         parser.error("--approved-xz-sha256 applies only to native XZ recovery")
+    if args.mode == NATIVE_TRIAL_MODE and args.approved_manifests is None:
+        parser.error("--approved-manifests is required for the native XZ journal trial")
     requirements = {
         "require_preparation_boot": args.require_preparation_boot,
         "require_service_boot_sets": args.require_service_boot_sets,
@@ -440,7 +452,7 @@ def main():
             subprocess.TimeoutExpired) as error:
         parser.exit(1, f"RC0 recovery evidence check failed: {error}\n")
     print(f"Verified RC0 {args.mode} records and guest logs against both comparison receipts (QEMU only).")
-    if args.require_preparation_boot:
+    if args.require_preparation_boot or args.mode == NATIVE_TRIAL_MODE:
         print("trial_preparation_evidence=verified")
     if args.require_service_boot_sets:
         print("service_boot_sets=verified")

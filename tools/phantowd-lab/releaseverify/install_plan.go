@@ -21,6 +21,7 @@ type InstallationPreview struct {
 	StagingBudget          *StagingBudget     `json:"staging_budget,omitempty"`
 	Fallback               *FallbackRehearsal `json:"fallback,omitempty"`
 	RC0TrialImages         *RC0TrialImages    `json:"rc0_trial_images,omitempty"`
+	RC0NativeTrialImages   *RC0TrialImages    `json:"rc0_native_trial_images,omitempty"`
 	InstallationAuthorized bool               `json:"installation_authorized"`
 	WriteOperations        []string           `json:"write_operations"`
 	LogicalPayloads        []LogicalPayload   `json:"logical_payloads"`
@@ -203,6 +204,13 @@ func PreviewUpgradeWithFallback(manifestReader, signatureReader io.Reader, publi
 	if trialImages != nil {
 		plan.SchemaVersion = 2
 		plan.RC0TrialImages = trialImages
+		if candidateReceipt.nativeBootSetSHA256 != "" {
+			plan.SchemaVersion = 3
+			plan.RC0NativeTrialImages = &RC0TrialImages{
+				CandidateSHA256: candidateReceipt.nativeBootSetSHA256,
+				FallbackSHA256:  trialImages.FallbackSHA256,
+			}
+		}
 	}
 	return plan, nil
 }

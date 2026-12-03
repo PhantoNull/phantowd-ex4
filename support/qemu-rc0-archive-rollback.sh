@@ -34,8 +34,10 @@ if [ "$#" -ge 11 ] && { [ ! -f "$release_preview" ] || [ -L "$release_preview" ]
 fi
 mode=$1
 smb_archive=0
+native_trial=0
+[ "$mode" != native-xz-trial-interruption ] || native_trial=1
 case "$mode" in
-    native-xz-rollback|native-xz-interruption)
+    native-xz-rollback|native-xz-interruption|native-xz-trial-interruption)
         if [ -z "$native_image" ] || [ -z "$release_preview" ]; then
             echo 'Native XZ recovery requires an approved XZ comparison and a paired release preview' >&2
             exit 2
@@ -44,6 +46,10 @@ case "$mode" in
     smb-rollback|smb-interruption) smb_archive=1 ;;
     *) echo 'Choose an RC0 rollback or interruption mode' >&2; exit 2 ;;
 esac
+if [ "$native_trial" = 1 ] && ! "$with_manifests"; then
+    echo 'The native XZ journal trial requires both approved manifests' >&2
+    exit 2
+fi
 case "$mode:$native_image" in
     native-xz-*:*|*:) ;;
     *) echo '--native-xz requires a native XZ recovery mode' >&2; exit 2 ;;
@@ -106,6 +112,9 @@ if [ "$#" -ge 11 ]; then
         else
             set --
         fi
+        if [ "$native_trial" = 1 ]; then
+            set -- "$@" --native-trial
+        fi
         python3 -B "$support/verify-rc0-release-preview.py" "$scratch/release-preview.json" \
             "$scratch/candidate-comparison.txt" "$scratch/fallback-comparison.txt" "$@"
         if "$with_manifests"; then
@@ -146,7 +155,7 @@ case "$mode" in
         cp -- "$supplied" "$initiator"
         (cd "$scratch" && sha256sum iscsi-initiator) > "$scratch/initiator.sha256"
         ;;
-    trial-interruption)
+    trial-interruption|native-xz-trial-interruption)
         host_bin=${host_go%/go}
         trial_output=${host_bin%/host/bin}
         if [ -n "${PHANTOWD_RC0_TRIAL_E2FS_DIR:-}" ]; then
@@ -186,6 +195,9 @@ case "$mode" in
         for role in candidate fallback; do
             cp -- "$scratch/$role-boot.sha256" "$scratch/$role/SHA256SUMS"
         done
+        if [ "$native_trial" = 1 ]; then
+            tail -n 1 "$scratch/candidate-xz-boot.sha256" >> "$scratch/candidate/SHA256SUMS"
+        fi
         trial_api="$scratch/fallback-review-api"
         "$trial_output/host/sbin/debugfs" -R "dump /usr/bin/phantowd-api $trial_api" \
             "$scratch/fallback/rootfs.ext2" >/dev/null
@@ -221,12 +233,19 @@ if [ -n "$trial_api" ]; then
     if [ -n "$trial_host_tools" ]; then
         printf '%s\n' "$trial_host_tools" > "$evidence/runner.log"
     fi
-    PHANTOWD_UPDATE_TRIAL_REVIEW_API="$trial_api" bash "$support/tests/test-revisionstore-media-qemu.sh" \
+    PHANTOWD_RC0_TRIAL_NATIVE_XZ="$native_trial" PHANTOWD_UPDATE_TRIAL_REVIEW_API="$trial_api" \
+        bash "$support/tests/test-revisionstore-media-qemu.sh" \
         "$scratch/candidate" "$trial_output" "$support/.." trial "$scratch/fallback" >> "$evidence/runner.log" 2>&1
-    candidate_set=$(sha256sum < "$scratch/candidate-boot.sha256")
+    trial_log_mode=verify-trial-preparation-boot
+    candidate_boot_file="$scratch/candidate-boot.sha256"
+    if [ "$native_trial" = 1 ]; then
+        trial_log_mode=verify-native-trial-preparation-boot
+        candidate_boot_file="$scratch/candidate-xz-boot.sha256"
+    fi
+    candidate_set=$(sha256sum < "$candidate_boot_file")
     fallback_set=$(sha256sum < "$scratch/fallback-boot.sha256")
     if ! grep -Fxq "RC0 trial boot sets candidate_sha256=${candidate_set%% *} fallback_sha256=${fallback_set%% *}" "$evidence/runner.log" ||
-        ! awk -v mode=verify-trial-preparation-boot -f "$support/tests/verify-rc0-update-trial-log.awk" "$evidence/runner.log"; then
+        ! awk -v mode="$trial_log_mode" -f "$support/tests/verify-rc0-update-trial-log.awk" "$evidence/runner.log"; then
         echo 'The journal rehearsal lacks verified boot sets or ordered preparation and fallback evidence' >&2
         exit 1
     fi

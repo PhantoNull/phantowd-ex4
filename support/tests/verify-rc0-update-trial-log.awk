@@ -2,7 +2,8 @@
 # SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
 
 BEGIN {
-    strict = mode == "verify-trial-preparation-boot"
+    native = mode == "verify-native-trial-preparation-boot"
+    strict = mode == "verify-trial-preparation-boot" || native
     expected[1] = "PHANTOWD_UPDATE_TRIAL_EXT4 status=verified short_write=verified enospc=verified intent=verified diagnostic=verified normal_unmount=true"
     expected[2] = "PHANTOWD_UPDATE_TRIAL_BOOT_SEED persisted=boot-observed reset=awaited"
     expected[3] = "PHANTOWD_UPDATE_TRIAL_GUEST_RESET kill=SIGKILL same_ext4=true"
@@ -19,6 +20,11 @@ BEGIN {
     phase[4] = 4
 }
 { sub(/\r$/, "") }
+native && /^VFS: Mounted root / {
+    filesystem = ++roots <= 2 ? "squashfs" : "ext2"
+    if ($0 != "VFS: Mounted root (" filesystem " filesystem) readonly on device 8:0." ||
+        roots > 4 || seen != (roots <= 2 ? roots - 1 : roots == 3 ? 3 : 4)) refused = 1
+}
 strict && /^[[:space:]]*journal_reboot_qemu_linux_test[.]go:[0-9]+: Unobserved candidate: (fallback reader|review distinguished|fallback confirmed on|read-only reboot)/ {
     line = $0
     sub(/^[[:space:]]*journal_reboot_qemu_linux_test[.]go:[0-9]+: /, "", line)
@@ -31,6 +37,6 @@ strict && /^[[:space:]]*journal_reboot_qemu_linux_test[.]go:[0-9]+: Unobserved c
 /--- (FAIL|SKIP):|^FAIL$|Kernel panic|WARNING: DATA RACE/ { refused = 1 }
 NF { last = $0 }
 END {
-    if ((mode != "verify-trial" && !audited) || (strict && proved != 4)) refused = 1
+    if ((mode != "verify-trial" && !audited) || (strict && proved != 4) || (native && roots != 4)) refused = 1
     exit !(seen == 5 && !refused && last == expected[5])
 }

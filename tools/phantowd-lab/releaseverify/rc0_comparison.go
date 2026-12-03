@@ -14,11 +14,12 @@ import (
 // full image comparison, optionally accompanied by source or native XZ assets.
 // Parsing does not establish its origin.
 type RC0ComparisonReceipt struct {
-	commit        string
-	checksums     *ArtifactChecksums
-	versions      *ComponentVersions
-	sha256        string
-	bootSetSHA256 string
+	commit              string
+	checksums           *ArtifactChecksums
+	versions            *ComponentVersions
+	sha256              string
+	bootSetSHA256       string
+	nativeBootSetSHA256 string
 }
 
 // ComponentVersions are the Buildroot and kernel releases in the build evidence.
@@ -119,11 +120,14 @@ func ReadRC0ComparisonReceipt(reader io.Reader) (*RC0ComparisonReceipt, error) {
 	// The RC0 trial hashes the first three complete checksum rows in this order.
 	bootRows := strings.SplitN(lines[10], "\n", 4)
 	var nativeRows string
+	var nativeBootSetSHA256 string
 	if nativeComparison != "" {
 		nativeRows, err = rc0NativeChecksumRows(nativeComparison, strings.Join(lines[1:5], "\n"), bootRows[:3])
 		if err != nil {
 			return nil, err
 		}
+		rootRow, _, _ := strings.Cut(nativeRows, "\n")
+		nativeBootSetSHA256 = digest([]byte(strings.Join(bootRows[:2], "\n") + "\n" + rootRow + "\n"))
 	}
 	checksums, err := ReadArtifactChecksums(strings.NewReader(lines[10] + sourceRows + nativeRows))
 	if err != nil {
@@ -131,7 +135,8 @@ func ReadRC0ComparisonReceipt(reader io.Reader) (*RC0ComparisonReceipt, error) {
 	}
 	return &RC0ComparisonReceipt{
 		commit: commit, checksums: checksums, versions: versions, sha256: digest(data),
-		bootSetSHA256: digest([]byte(strings.Join(bootRows[:3], "\n") + "\n")),
+		bootSetSHA256:       digest([]byte(strings.Join(bootRows[:3], "\n") + "\n")),
+		nativeBootSetSHA256: nativeBootSetSHA256,
 	}, nil
 }
 

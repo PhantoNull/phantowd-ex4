@@ -173,6 +173,11 @@ filesystem, in that order. The preview refuses a pair with the same root
 filesystem before staging. Keep the two values with the approved receipts for
 [journal review](../../../src/phantowd-api/internal/updatetrial/README.md#inspect-evidence-before-recovery).
 The archive runner recomputes both values from the receipts before starting QEMU.
+When the signed candidate includes the native XZ root, schema 3 also provides
+`rc0_native_trial_images`. Its candidate digest identifies the kernel,
+DTB and `rootfs.squashfs`. Its fallback digest identifies the previous
+kernel, DTB and `rootfs.ext2`. The `rc0_trial_images` field still identifies
+the ext2 trial pair.
 
 The host rehearsal paired the older archived build with the newer one. Each
 had ten payloads and a separately generated test signing key. Both signatures,
@@ -550,6 +555,18 @@ In the manifest builder, pass this receipt as `--rc0-comparison-receipt`
 and supply the existing payloads plus `rootfs.squashfs` and the comparison
 named `rc0-xz-comparison.txt`. Verify and stage the resulting signed bundle
 with the same receipt. Pass that receipt as `CANDIDATE_RECEIPT` above.
+
+To rehearse the update journal with these signed images, use
+`native-xz-trial-interruption` in both archive commands, omit the seed
+options, and set `TMPDIR` to an executable tmpfs for the runner. Supply the
+two approved manifests and the approved XZ comparison digest. The runner
+requires the schema 3 preview and attaches a separate read-only disk with the
+test fixtures for each image. The candidate runs the journal tests and records
+the trial on read-only SquashFS. After a guest reset the previous ext2 image
+reopens the retained journal, confirms fallback and audits that confirmation
+on a second boot with the journal disk read-only. The evidence checker requires
+both SquashFS mounts, both ext2 mounts and the preparation, reset and recovery
+records in order.
 The archive runner and offline reviewer require the XZ comparison to
 match the exact receipt included in the signed payload roster. Ext2-only
 fallback and candidate receipts keep their existing independent checks.

@@ -8,11 +8,16 @@ source=${3:?repository required}
 profile=${4:-policy}
 fallback=${5:-}
 review_api=${PHANTOWD_UPDATE_TRIAL_REVIEW_API:-}
+native_xz=${PHANTOWD_RC0_TRIAL_NATIVE_XZ:-0}
 [ "$#" -le 5 ] || exit 1
 if [ "$#" -eq 5 ] && { [ "$profile" != trial ] || [ -z "$fallback" ]; }; then
     echo 'A separate fallback archive requires the trial profile' >&2
     exit 1
 fi
+case "$native_xz:$profile:$fallback" in
+    0:*|1:trial:?*) ;;
+    *) echo 'The native XZ trial requires a separate fallback archive' >&2; exit 1 ;;
+esac
 compile_timeout=30
 case "$profile" in
     policy) package=revisionstore; marker=phantowd_revisionstore_media_fixture; image_size=128M ;;
@@ -36,8 +41,9 @@ case "$base:$output:$source:$tmpdir" in /*:/*:/*:/*) ;; *) exit 1 ;; esac
 awk -v target="$tmpdir" '$3 == "tmpfs" && (target == $2 || index(target, $2 "/") == 1) { found = 1 } END { exit !found }' /proc/mounts
 verify_base() {
     local archive=$1 name
+    shift
     [ -f "$archive/SHA256SUMS" ] && [ ! -L "$archive/SHA256SUMS" ] || return 1
-    for name in zImage versatile-pb.dtb rootfs.ext2; do
+    for name in zImage versatile-pb.dtb rootfs.ext2 "$@"; do
         [ -f "$archive/$name" ] && [ -s "$archive/$name" ] && [ ! -L "$archive/$name" ] || return 1
         awk -v input="$name" '$2 == input { count++ } END { exit count != 1 }' "$archive/SHA256SUMS" || return 1
     done
@@ -45,10 +51,19 @@ verify_base() {
 }
 boot_set_digest() {
     local checksums
-    checksums=$(cd "$1" && sha256sum zImage versatile-pb.dtb rootfs.ext2) || return 1
+    checksums=$(cd "$1" && sha256sum zImage versatile-pb.dtb "${2:-rootfs.ext2}") || return 1
     printf '%s\n' "$checksums" | sha256sum | cut -d ' ' -f 1
 }
-verify_base "$base"
+verify_candidate() {
+    if [ "$native_xz" = 1 ]; then
+        verify_base "$base" rootfs.squashfs
+    else
+        verify_base "$base"
+    fi
+}
+candidate_root_name=rootfs.ext2
+[ "$native_xz" = 0 ] || candidate_root_name=rootfs.squashfs
+verify_candidate
 base_hash=$(sha256sum "$base/rootfs.ext2" | cut -d ' ' -f 1)
 image_binding=
 base_boot_set=
@@ -62,7 +77,7 @@ if [ -n "$fallback" ]; then
         echo 'A separate fallback archive must have a different root filesystem' >&2
         exit 1
     fi
-    base_boot_set=$(boot_set_digest "$base")
+    base_boot_set=$(boot_set_digest "$base" "$candidate_root_name")
     fallback_boot_set=$(boot_set_digest "$fallback")
     image_binding="phantowd_update_trial_images=$base_boot_set:$fallback_boot_set"
     printf 'RC0 trial boot sets candidate_sha256=%s fallback_sha256=%s\n' "$base_boot_set" "$fallback_boot_set"
@@ -98,43 +113,80 @@ insert_fixture_file() {
     printf '%s\n' "$metadata" | grep -Eq '^User: +0 +Group: +0 +'
     rm "$scratch/readback"
 }
+prepare_fixture_files() {
+    local root=$1 directory=$2 digest=$3
+    insert_fixture_file "$scratch/tests" "$directory/phantowd-revisionstore-media-tests" "$root"
+    insert_fixture_file "$source/support/tests/revisionstore-media-init.sh" "$directory/phantowd-revisionstore-media-init" "$root"
+    if [ -n "$review_api" ]; then
+        insert_fixture_file "$review_api" "$directory/phantowd-revisionstore-media-api" "$root"
+    fi
+    if [ -n "$image_binding" ]; then
+        printf '%s\n' "$digest" > "$scratch/source-boot-set-sha256"
+        insert_fixture_file "$scratch/source-boot-set-sha256" "$directory/phantowd-revisionstore-media-boot-set-sha256" "$root"
+    fi
+}
 prepare_fixture_root() {
     local archive=$1 root=$2 digest=$3
     cp --sparse=always "$archive/rootfs.ext2" "$root"
     [ "$(wc -c < "$root")" -le 134217728 ] || return 1
     truncate -s "$image_size" "$root"
     "$output/host/sbin/resize2fs" -f "$root" >/dev/null 2>&1
-    insert_fixture_file "$scratch/tests" /usr/sbin/phantowd-revisionstore-media-tests "$root"
-    insert_fixture_file "$source/support/tests/revisionstore-media-init.sh" /usr/sbin/phantowd-revisionstore-media-init "$root"
-    if [ -n "$review_api" ]; then
-        insert_fixture_file "$review_api" /usr/sbin/phantowd-revisionstore-media-api "$root"
-    fi
-    if [ -n "$image_binding" ]; then
-        printf '%s\n' "$digest" > "$scratch/source-boot-set-sha256"
-        insert_fixture_file "$scratch/source-boot-set-sha256" /usr/sbin/phantowd-revisionstore-media-boot-set-sha256 "$root"
-    fi
+    prepare_fixture_files "$root" /usr/sbin "$digest"
 }
-candidate_root="$scratch/rootfs.ext2"
-prepare_fixture_root "$base" "$candidate_root" "$base_boot_set"
-fallback_base=$base
-fallback_root=$candidate_root
-if [ -n "$fallback" ]; then
+prepare_fixture_disk() {
+    local disk=$1 digest=$2
+    truncate -s 48M "$disk"
+    "$output/host/sbin/mke2fs" -q -F -t ext2 -m 0 "$disk"
+    prepare_fixture_files "$disk" "" "$digest"
+}
+if [ "$native_xz" = 1 ]; then
+    candidate_root="$base/$candidate_root_name"
     fallback_base=$fallback
-    fallback_root="$scratch/fallback.ext2"
-    prepare_fixture_root "$fallback" "$fallback_root" "$fallback_boot_set"
+    fallback_root="$fallback/rootfs.ext2"
+    prepare_fixture_disk "$scratch/candidate-fixture.ext2" "$base_boot_set"
+    prepare_fixture_disk "$scratch/fallback-fixture.ext2" "$fallback_boot_set"
+else
+    candidate_root="$scratch/rootfs.ext2"
+    prepare_fixture_root "$base" "$candidate_root" "$base_boot_set"
+    fallback_base=$base
+    fallback_root=$candidate_root
+    if [ -n "$fallback" ]; then
+        fallback_base=$fallback
+        fallback_root="$scratch/fallback.ext2"
+        prepare_fixture_root "$fallback" "$fallback_root" "$fallback_boot_set"
+    fi
 fi
 truncate -s 32M "$scratch/media.ext4"
 "$output/host/sbin/mke2fs" -q -F -t ext4 -m 0 -E lazy_itable_init=0,lazy_journal_init=0 "$scratch/media.ext4"
 export TMPDIR="$scratch"
 run_guest() {
     local media=$1 phase=$2 archive=$3 root=$4
+    local args drive fixture fstype role
     shift 4
-    exec "$@" qemu-system-arm -M versatilepb -cpu arm926 -m 256M \
+    args="console=ttyAMA0 root=/dev/sda rootwait ro panic=-1 $marker=1 $phase $image_binding $review_mode"
+    drive="file=$root,format=raw,if=scsi,snapshot=on"
+    if [ "$native_xz" = 1 ]; then
+        fstype=ext2
+        role=fallback
+        if [ "$root" = "$candidate_root" ]; then
+            fstype=squashfs
+            role=candidate
+        fi
+        drive="file=$root,format=raw,if=scsi,readonly=on"
+        fixture="file=$scratch/$role-fixture.ext2,format=raw,if=scsi,readonly=on"
+        args="$args rootfstype=$fstype init=/bin/sh -- -c \"mount -t ext2 -o ro,nosuid,nodev /dev/sdc /media && exec /media/phantowd-revisionstore-media-init\""
+    else
+        args="$args init=/usr/sbin/phantowd-revisionstore-media-init"
+    fi
+    set -- "$@" qemu-system-arm -M versatilepb -cpu arm926 -m 256M \
         -object rng-random,id=media-rng,filename=/dev/urandom -device virtio-rng-pci,rng=media-rng \
         -kernel "$archive/zImage" -dtb "$archive/versatile-pb.dtb" \
-        -append "console=ttyAMA0 root=/dev/sda rootwait ro panic=-1 $marker=1 $phase $image_binding $review_mode init=/usr/sbin/phantowd-revisionstore-media-init" \
-        -drive "file=$root,format=raw,if=scsi,snapshot=on" \
+        -append "$args" -drive "$drive" \
         -drive "$media" -display none -serial stdio -monitor none -nic none -no-reboot
+    if [ "$native_xz" = 1 ]; then
+        set -- "$@" -drive "$fixture"
+    fi
+    exec "$@"
 }
 verify_log="$source/support/tests/verify-revisionstore-media-log.awk"
 status=0
@@ -206,9 +258,9 @@ fi
 
 [ "$(sha256sum "$base/rootfs.ext2" | cut -d ' ' -f 1)" = "$base_hash" ]
 if [ -n "$fallback" ]; then
-    [ "$(boot_set_digest "$base")" = "$base_boot_set" ]
+    [ "$(boot_set_digest "$base" "$candidate_root_name")" = "$base_boot_set" ]
     [ "$(boot_set_digest "$fallback")" = "$fallback_boot_set" ]
-    verify_base "$base"
+    verify_candidate
     verify_base "$fallback"
 fi
 echo 'PHANTOWD_REVISIONSTORE_MEDIA_COMPLETE base_unchanged=true authority=false scope=qemu-only'

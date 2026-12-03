@@ -67,13 +67,15 @@ class ReleasePreviewTests(unittest.TestCase):
         )
         return receipt, report
 
-    def check_preview(self, payload, expected, receipts=None, approved_manifests=None):
+    def check_preview(self, payload, expected, receipts=None, approved_manifests=None, native_trial=False):
         self.preview.write_bytes(payload)
         if receipts is None:
             receipts = (self.candidate, self.fallback)
         command = [sys.executable, "-B", str(CHECKER), str(self.preview), *map(str, receipts)]
         if approved_manifests is not None:
             command.extend(("--approved-manifests", *map(str, approved_manifests)))
+        if native_trial:
+            command.append("--native-trial")
         result = subprocess.run(command, capture_output=True, check=False)
         self.assertEqual(result.returncode, expected, result.stderr)
         self.assertEqual(result.stdout, b"")
@@ -153,6 +155,29 @@ class ReleasePreviewTests(unittest.TestCase):
         self.assertEqual(names[-2:], ("rootfs.squashfs", "rc0-xz-comparison.txt"))
         self.assertTrue(checksums.endswith(hashlib.sha256(compare.read_bytes()).hexdigest().encode()
                                            + b"  rc0-xz-comparison.txt\n"))
+        signed = self.candidate.with_name("native-release.txt")
+        signed.write_bytes(result.stdout)
+        candidate = self.plan["verification"]
+        candidate["expected_rc0_comparison_sha256"] = hashlib.sha256(result.stdout).hexdigest()
+        candidate["expected_artifact_checksums_sha256"] = hashlib.sha256(checksums).hexdigest()
+        for name in names[-2:]:
+            candidate["artifacts"].append(dict(candidate["artifacts"][0], name=name))
+            self.plan["logical_payloads"].append(dict(self.plan["logical_payloads"][0], name=name))
+        pair = (signed, self.fallback)
+        self.bind_trial_images(self.plan, image, self.fallback.read_bytes())
+        self.check_preview(json.dumps(self.plan).encode(), 0, pair)
+        self.check_preview(json.dumps(self.plan).encode(), 1, pair, native_trial=True)
+        self.plan["schema_version"] = 3
+        self.check_preview(json.dumps(self.plan).encode(), 1, pair, native_trial=True)
+        native_rows = [checksums.splitlines(keepends=True)[i] for i in (0, 1, -2)]
+        native_trial = dict(self.plan["rc0_trial_images"],
+                            candidate_sha256=hashlib.sha256(b"".join(native_rows)).hexdigest())
+        self.plan["rc0_native_trial_images"] = native_trial
+        self.check_preview(json.dumps(self.plan).encode(), 0, pair, native_trial=True)
+        self.plan["rc0_native_trial_images"] = self.plan["rc0_trial_images"]
+        self.check_preview(json.dumps(self.plan).encode(), 1, pair, native_trial=True)
+        self.plan["rc0_native_trial_images"] = dict(native_trial, fallback_sha256="0" * 64)
+        self.check_preview(json.dumps(self.plan).encode(), 1, pair, native_trial=True)
         with self.assertRaisesRegex(ValueError, "embedded native XZ release digest"):
             parse(result.stdout.replace(b"squashfs_bytes=1", b"squashfs_bytes=2"))
         compare.write_bytes(compare.read_bytes().replace(b"lane_two_source_", b"wrong_lane_source_"))

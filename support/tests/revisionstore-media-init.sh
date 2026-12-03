@@ -4,6 +4,8 @@
 # Dedicated synthetic storage only; no service/API/NAS or physical disks.
 set -eu
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PHANTOWD_REVISIONSTORE_FIXTURE_DIR=${0%/*}
+tests="$PHANTOWD_REVISIONSTORE_FIXTURE_DIR/phantowd-revisionstore-media-tests"
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 awk '$2 == "/dev" && $3 == "devtmpfs" { found = 1 } END { exit !found }' /proc/mounts
@@ -25,7 +27,7 @@ case "$command_line" in
         esac
         echo "PHANTOWD_NETWORK_TRIAL_MEDIA_PREPARED phase=$phase synthetic_ext4=true"
         export PHANTOWD_NETWORK_TRIAL_GUEST="$phase"
-        if /usr/sbin/phantowd-revisionstore-media-tests -test.run '^TestNetworkTrialAcrossGuestBoots$' -test.timeout 45s -test.count 1 -test.v &&
+        if "$tests" -test.run '^TestNetworkTrialAcrossGuestBoots$' -test.timeout 45s -test.count 1 -test.v &&
             umount "$TMPDIR"; then
             echo "PHANTOWD_NETWORK_TRIAL_MEDIA_DONE phase=$phase evidence=$evidence normal_unmount=true"
         else
@@ -37,7 +39,7 @@ case "$command_line" in
         case "$command_line" in
             *' phantowd_update_trial_reboot=seed '*)
                 echo 'PHANTOWD_UPDATE_TRIAL_BOOT_SEED_PREPARED synthetic_ext4=true'
-                if /usr/sbin/phantowd-revisionstore-media-tests -test.run '^TestPersistTrialBeforeGuestReset$' -test.timeout 45s -test.count 1 -test.v; then
+                if "$tests" -test.run '^TestPersistTrialBeforeGuestReset$' -test.timeout 45s -test.count 1 -test.v; then
                     echo 'PHANTOWD_UPDATE_TRIAL_BOOT_SEED persisted=boot-observed reset=awaited'
                     # Keep the journal filesystem mounted until the VM is killed.
                     while :; do sleep 60; done
@@ -47,7 +49,7 @@ case "$command_line" in
                 ;;
             *' phantowd_update_trial_reboot=reopen '*)
                 echo 'PHANTOWD_UPDATE_TRIAL_BOOT_REOPEN_PREPARED synthetic_ext4=true'
-                if /usr/sbin/phantowd-revisionstore-media-tests -test.run '^TestTrialAfterGuestResetRetainsOriginalBoot$' -test.timeout 45s -test.count 1 -test.v &&
+                if "$tests" -test.run '^TestTrialAfterGuestResetRetainsOriginalBoot$' -test.timeout 45s -test.count 1 -test.v &&
                     umount "$TMPDIR"; then
                     echo 'PHANTOWD_UPDATE_TRIAL_BOOT_REOPEN original_boot=retained replay=refused review=boot-mismatch fallback=confirmed normal_unmount=true'
                 else
@@ -58,7 +60,7 @@ case "$command_line" in
                 ;;
             *' phantowd_update_trial_reboot=audit '*)
                 echo 'PHANTOWD_UPDATE_TRIAL_BOOT_AUDIT_PREPARED synthetic_ext4=true readonly=true'
-                if /usr/sbin/phantowd-revisionstore-media-tests -test.run '^TestRetainedFallbackAfterAnotherBootRequiresReview$' -test.timeout 45s -test.count 1 -test.v &&
+                if "$tests" -test.run '^TestRetainedFallbackAfterAnotherBootRequiresReview$' -test.timeout 45s -test.count 1 -test.v &&
                     umount "$TMPDIR"; then
                     echo 'PHANTOWD_UPDATE_TRIAL_BOOT_AUDIT fallback=retained current_boot=different review=required normal_unmount=true'
                 else
@@ -68,7 +70,7 @@ case "$command_line" in
                 ;;
         esac
         echo 'PHANTOWD_UPDATE_TRIAL_EXT4_PREPARED synthetic_ext4=true snapshot=true'
-        if /usr/sbin/phantowd-revisionstore-media-tests -test.run '^(TestFullTrialMediaPreservesReview|TestTrialDeadlineSurvivesReopeningOnExt4|TestInspectReviewClassifiesWithoutChangingEvidence|TestInspectReviewRefusesBusyAndUnsafeDirectory|TestTrialRecordAfterProcessExit|TestInterruptedStageRequiresReview|TestRetainedPublicationIntentRequiresTrialReview|TestJournalRequiresPristineStateAndExclusiveLock|TestUnrecognizedEvidenceBlocksTrialAdvance)$' -test.timeout 45s -test.count 1 -test.v; then
+        if "$tests" -test.run '^(TestFullTrialMediaPreservesReview|TestTrialDeadlineSurvivesReopeningOnExt4|TestInspectReviewClassifiesWithoutChangingEvidence|TestInspectReviewRefusesBusyAndUnsafeDirectory|TestTrialRecordAfterProcessExit|TestInterruptedStageRequiresReview|TestRetainedPublicationIntentRequiresTrialReview|TestJournalRequiresPristineStateAndExclusiveLock|TestUnrecognizedEvidenceBlocksTrialAdvance)$' -test.timeout 45s -test.count 1 -test.v; then
             umount "$TMPDIR"
             echo 'PHANTOWD_UPDATE_TRIAL_EXT4 status=verified short_write=verified enospc=verified intent=verified diagnostic=verified normal_unmount=true'
         else
@@ -79,7 +81,7 @@ case "$command_line" in
         ;;
 esac
 echo 'PHANTOWD_REVISIONSTORE_MEDIA_PREPARED synthetic_ext4=true snapshot=true profiles=2 stages=7 scope=qemu-only'
-if /usr/sbin/phantowd-revisionstore-media-tests -test.run '^(TestBootstrap.*|TestNASBootstrapAdapterNeverImportsLegacyState|TestBundleSIGKILLRecovery|TestNASBundleSIGKILLRecovery|TestRevisionStoreMediaReadOnlyRetainsConfirmedPolicyAndReview|TestRevisionStoreMediaFullFilesystemRetainsConfirmedPolicyAndReview|TestNASEvidenceMedia.*)$' -test.timeout 45s -test.count 1 -test.v; then
+if "$tests" -test.run '^(TestBootstrap.*|TestNASBootstrapAdapterNeverImportsLegacyState|TestBundleSIGKILLRecovery|TestNASBundleSIGKILLRecovery|TestRevisionStoreMediaReadOnlyRetainsConfirmedPolicyAndReview|TestRevisionStoreMediaFullFilesystemRetainsConfirmedPolicyAndReview|TestNASEvidenceMedia.*)$' -test.timeout 45s -test.count 1 -test.v; then
     umount /run/phantowd-revisionstore-media
     echo 'PHANTOWD_REVISIONSTORE_MEDIA_DONE sigkill=14 readonly=true enospc=true bootstrap=true normal_unmount=true scope=qemu-only'
 else

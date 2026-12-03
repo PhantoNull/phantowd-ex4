@@ -11,6 +11,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -49,9 +50,16 @@ func syntheticRunningBoot(t *testing.T, phase string) (Record, BootObservation) 
 	return record, boot
 }
 
+func revisionStoreFixturePath(name string) string {
+	directory := os.Getenv("PHANTOWD_REVISIONSTORE_FIXTURE_DIR")
+	if directory == "" {
+		directory = "/usr/sbin"
+	}
+	return filepath.Join(directory, "phantowd-revisionstore-media-"+name)
+}
+
 func bindTrialFixtureImages(t *testing.T, commandLine, phase string, record Record) Record {
 	t.Helper()
-	const identityPath = "/usr/sbin/phantowd-revisionstore-media-boot-set-sha256"
 	const prefix = "phantowd_update_trial_images="
 	var bindings []string
 	for _, field := range strings.Fields(commandLine) {
@@ -59,7 +67,7 @@ func bindTrialFixtureImages(t *testing.T, commandLine, phase string, record Reco
 			bindings = append(bindings, value)
 		}
 	}
-	identity, err := os.ReadFile(identityPath)
+	identity, err := os.ReadFile(revisionStoreFixturePath("boot-set-sha256"))
 	if len(bindings) == 0 && errors.Is(err, os.ErrNotExist) {
 		return record
 	}
@@ -265,7 +273,7 @@ func fixtureReviewCLIEnabled(t *testing.T) bool {
 }
 
 func runFixtureReviewCLI(ctx context.Context, directory *os.File, candidate, fallback string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "/usr/sbin/phantowd-revisionstore-media-api",
+	cmd := exec.CommandContext(ctx, revisionStoreFixturePath("api"),
 		"--review-update-trial", "--compare-current-boot",
 		"--expected-trial-candidate", candidate, "--expected-trial-fallback", fallback)
 	cmd.ExtraFiles = []*os.File{directory}
