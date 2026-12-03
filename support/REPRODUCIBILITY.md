@@ -1061,6 +1061,15 @@ enrollment interval went from 27.30 to 18.81 seconds. Each run used a
 separately compiled API in a private copy of that filesystem. The same guest
 and pair deadlines apply. The local timing is a sample from emulation.
 
+Both clean lanes of `eb79395` completed the revised initial enrollment,
+offline rotation and second startup. The independent replay matched all 29
+archive digests, the ext2 and native XZ comparisons, 20 guest reports and
+both packaged SBOMs and license inventories. Both Samba server and client
+records passed the ordinary lifecycle verifier, including retained account
+state before enrollment. The comparison receipt has SHA-256
+`37713fb176ee444c9273c9475f591a293317d7b637068d708ba38c1b30e09405`.
+[Independent builds](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47207151759)
+
 ## Match signed metadata to the retained build
 
 To prepare a research bundle containing both image and source assets, gather
