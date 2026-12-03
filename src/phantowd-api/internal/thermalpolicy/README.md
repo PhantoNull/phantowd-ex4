@@ -29,8 +29,11 @@ An unknown or invalid window makes that reading unavailable.
 Readiness represents one snapshot. `Supervisor` owns a copy of the qualified
 profile and serializes decisions. `Observe` evaluates the current phase.
 `Admit` makes a new assessment and enters operating only when the result is
-ready. Once shutdown is required, the supervisor retains the first shutdown
-decision and its issue flags for its lifetime, even if later readings recover.
+ready and every required reading stays fresh beyond the admission instant.
+If the earliest reading expires at that instant, admission stays on hold
+with `ObservationDeadlineExpired`. Once shutdown is required, the supervisor
+retains the first shutdown decision and its issue flags for its lifetime, even
+if later readings recover.
 A regressed elapsed time holds startup or requests shutdown in operation.
 During operation, the first warning starts the profile's required cooling
 recovery duration. A complete normal assessment at or before the deadline
@@ -47,10 +50,11 @@ assessment is available at the deadline, submit it first and then check the
 deadline. Without a replacement, `CheckAssessmentDeadline` latches the
 shutdown reason when either limit is reached, even if the reader is still
 blocked. `ObservationDeadlineExpired` identifies an expired freshness limit.
-`Observe` and `Admit` also latch the expired deadline if a new assessment
-arrives after it. This keeps runtime and offline replay decisions consistent
-when timer delivery is late or absent. The runtime owns timer delivery and
-dispatch of the resulting protection.
+`Observe` and `Admit` require every reading in a replacement assessment to
+remain fresh beyond the instant of evaluation. An assessment that misses
+the operating deadline also latches shutdown. This keeps runtime and offline
+replay decisions consistent when timer delivery is late or absent. The runtime
+owns timer delivery and dispatch of the resulting protection.
 
 On Linux, `StartRestartGuard` commits an armed record for the running kernel
 boot in a dedicated directory before admission. The startup owner supplies

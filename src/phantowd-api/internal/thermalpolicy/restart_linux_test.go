@@ -51,6 +51,32 @@ func startTestRestartGuard(t *testing.T, directory *os.File, profile Profile) *R
 	return guard
 }
 
+func TestThermalRestartRetainsExpiryAfterPartialRefresh(t *testing.T) {
+	profile, _ := fixture()
+	deadline := profile.MaximumAge
+	profile.MaximumSkew = deadline
+	directory := openTestRestartDirectory(t, testRestartPath(t))
+	guard := startTestRestartGuard(t, directory, profile)
+	normal := profile.Temperatures[SoC].WarningMilliC - 1
+	initial := coolingSampleAt(0, normal)
+	requireDecision(t, guard.Admit(0, initial), Decision{Action: Ready})
+	partial := coolingSampleAt(deadline, normal)
+	partial.Fan = initial.Fan
+	want := Decision{ShutdownRequired, ObservationDeadlineExpired}
+	requireDecision(t, guard.Observe(deadline, partial), want)
+	if err := guard.RecordShutdown(); err != nil {
+		t.Fatal(err)
+	}
+	if err := guard.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := RecoverRestartDecision(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireDecision(t, got, want)
+}
+
 // TestThermalRestartWriter is executed in a separate process by the SIGKILL
 // rehearsal. The lock and the guard stay live until the process is killed.
 func TestThermalRestartWriter(t *testing.T) {
@@ -59,7 +85,8 @@ func TestThermalRestartWriter(t *testing.T) {
 		return
 	}
 	directory := openTestRestartDirectory(t, path)
-	profile, ready := fixture()
+	profile, _ := fixture()
+	ready := coolingSampleAt(current, profile.Temperatures[SoC].WarningMilliC-1)
 	guard := startTestRestartGuard(t, directory, profile)
 	if err := guard.RecordShutdown(); !errors.Is(err, ErrShutdownNotRequired) {
 		t.Fatalf("recorded a shutdown without a decision: %v", err)

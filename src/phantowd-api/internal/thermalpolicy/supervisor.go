@@ -109,7 +109,7 @@ func (s *Supervisor) evaluate(now time.Duration, snapshot Snapshot, admit bool) 
 		return Decision{Action: ShutdownRequired, Issues: s.shutdownIssues}
 	}
 	// A later sample cannot cover the unobserved part of an operating
-	// interval. At the deadline itself a fresh sample can still take priority.
+	// interval. At the deadline itself a fresh assessment may renew admission.
 	if s.phase == Operating && now > s.nextDeadline() {
 		decision, _ := s.checkAssessmentDeadline(now)
 		return decision
@@ -123,14 +123,25 @@ func (s *Supervisor) evaluate(now time.Duration, snapshot Snapshot, admit bool) 
 		s.lastCheck = now
 		decision, oldest = assessSnapshot(s.profile, s.phase, now, snapshot)
 	}
+	observationDeadline := deadlineAfter(oldest, s.profile.MaximumAge)
+	observationExpired := observationDeadline <= now
+	if admit && s.phase == Startup && decision.Action == Ready && observationExpired {
+		return Decision{Action: Hold, Issues: ObservationDeadlineExpired}
+	}
 	if s.phase == Operating && decision.Action != ShutdownRequired {
 		if s.warningActive && decision.Action == Ready && oldest <= s.warningSince {
 			// An acceptable snapshot taken before the warning cannot establish recovery.
 			decision = decide(Operating, TemperatureWarning)
 		}
+		if observationExpired {
+			decision.Issues |= ObservationDeadlineExpired
+		}
+		if s.warningActive && now == deadlineAfter(s.warningSince, s.profile.MaximumWarningDuration) &&
+			(observationExpired || decision.Action != Ready) {
+			decision.Issues |= CoolingRecoveryExpired
+		}
+		decision = decide(Operating, decision.Issues)
 		switch {
-		case s.warningActive && now == deadlineAfter(s.warningSince, s.profile.MaximumWarningDuration) && decision.Action != Ready:
-			decision = decide(Operating, decision.Issues|CoolingRecoveryExpired)
 		case decision.Action == CoolingRequired && !s.warningActive:
 			s.warningSince, s.warningActive = now, true
 		case decision.Action == Ready:
@@ -144,7 +155,7 @@ func (s *Supervisor) evaluate(now time.Duration, snapshot Snapshot, admit bool) 
 		s.phase = Operating
 	}
 	if s.phase == Operating && (decision.Action == Ready || decision.Action == CoolingRequired) {
-		s.observationDeadline = deadlineAfter(oldest, s.profile.MaximumAge)
+		s.observationDeadline = observationDeadline
 	}
 	return decision
 }
