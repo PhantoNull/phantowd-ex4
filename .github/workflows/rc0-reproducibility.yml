@@ -48,6 +48,7 @@ on:
       - 'support/verify-rc0-release-preview.py'
       - 'support/tests/test-rc0-release-preview.py'
       - 'support/qemu-rc0-share-restore.py'
+      - 'support/share_identity_review.py'
       - 'support/share_restore_evidence.py'
       - 'tools/phantowd-lab/**'
       - '!**/*.md'

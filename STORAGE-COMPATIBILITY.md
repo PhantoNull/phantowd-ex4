@@ -212,10 +212,40 @@ system, security, trusted or Samba ACL attributes requiring review. The
 report counts these attributes by manifest entry. Exit 2
 means that an ID or one of those attributes needs review. Invalid or
 changed inputs, including malformed POSIX ACLs, return exit 1 without a
-report. Keep the roster and report private. Effective SMB and NFS access,
-account remapping and storage admission require their own checks.
+report. Keep the roster and report private. Effective SMB and NFS access
+and storage admission require their own checks.
 [Linux POSIX ACL format](https://github.com/torvalds/linux/blob/v6.18/include/uapi/linux/posix_acl_xattr.h)
 and [Linux ACL validation](https://raw.githubusercontent.com/torvalds/linux/v6.18/fs/posix_acl.c)
+
+### Verify a restored share with remapped identities
+
+When numeric IDs differ, approve an explicit one-to-one mapping between
+the source accounts and their confirmed destination accounts. Each pair is
+`[source, destination]`. Include unchanged IDs and IDs that appear only in
+named access or default ACLs. The destination roster lists the approved
+target IDs for this check.
+
+```json
+{"format":"phantowd-share-identity-mapping-v1","uids":[[1000,2200],[12345,2230]],"gids":[[1000,2200],[23456,2240]]}
+```
+
+```bash
+python3 -B support/share_identity_review.py "$SOURCE_MANIFEST" "$DESTINATION_ROSTER" \
+  --source-sha256 "$SOURCE_MANIFEST_SHA256" --roster-sha256 "$DESTINATION_ROSTER_SHA256" \
+  --verify-remapped "$RESTORED_ROOT" --identity-map "$IDENTITY_MAP" \
+  --identity-map-sha256 "$IDENTITY_MAP_SHA256" > "$EVIDENCE_DIR/share-remap-verification.json"
+```
+
+The verifier changes the expected numeric metadata in memory and observes
+the restored tree read-only. It requires the mapped owner, owning group,
+and named ACL principals while preserving ACL permissions and masks, file
+contents, timestamps, links, sparse ranges and other comparable metadata.
+Invalid pins, missing mappings, colliding IDs and opaque access metadata
+refuse before collection. Exit 2 reports a valid comparison with
+differences. The report binds the three approved inputs and the restored
+manifest hash. It contains aggregate counts. Establish identity equivalence
+independently and check effective access using the intended SMB or NFS
+accounts before accepting a restore.
 
 ### Verify LUN data and configuration
 
@@ -287,10 +317,15 @@ The comparison detects a fully allocated copy with the original sparse file's
 bytes, length and timestamp.
 The identity review independently detects named ACL users and groups missing
 from the destination roster even when every owning UID and GID is approved.
+The remap check also compares a restored Linux tree against a synthetic
+manifest with different owners, groups and ACL principals. It catches
+collisions, a missing ACL-only ID and a permission swap between named users.
 
 The RC0 QEMU SMB test restores a small synthetic GNU tar archive, compares
 its source and restored manifests, and places the restored tree on a
-disposable ext4 volume. The test requires an authenticated SMB client to
+disposable ext4 volume. In each current SMB and NFS fixture, the host
+verifies an explicit named ACL remap to the expected guest reader before
+populating the disposable volume. The test requires an authenticated SMB client to
 read exact bytes through one restored named ACL and receive an access denial
 for a second file with the same owner and mode. Both independent clean ARMv5
 builds of `ba79adf` passed those checks with ACL support enabled. The current

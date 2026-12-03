@@ -47,11 +47,15 @@ def digest(path):
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
-def acl(named_uid, named_gid=None):
+def acl(named_uid, named_gid=None, *, extra_uid=None):
     # Linux POSIX ACL xattr version 2. The named user differs from the owner.
     undefined_id = 0xFFFFFFFF
     owner, user, group, named_group, mask, other = 1, 2, 4, 8, 16, 32
-    entries = [(owner, 7, undefined_id), (user, 4, named_uid), (group, 0, undefined_id)]
+    named_users = [(user, 4, named_uid)]
+    if extra_uid is not None:
+        named_users.append((user, 1, extra_uid))
+        named_users.sort(key=lambda entry: entry[2])
+    entries = [(owner, 7, undefined_id), *named_users, (group, 0, undefined_id)]
     if named_gid is not None:
         entries.append((named_group, 4, named_gid))
     entries.extend(((mask, 5, undefined_id), (other, 0, undefined_id)))
@@ -312,6 +316,89 @@ def check_share_identity_review(root, source, expected):
     require(digest(source) == source_pin, "identity review changed the source evidence")
     print("PHANTOWD_SHARE_IDENTITY_REVIEW ownership=verified named_acl_uids=verified named_acl_gids=verified "
           "unmapped=reported non_posix=review malformed=refused pins=verified")
+
+
+def check_remapped_share_restore(root, archive, source):
+    restored = root / "mapped-restore"
+    restore(archive, restored)
+    target_rows = json.loads(source.read_text(encoding="utf-8"))
+    owners = {row["uid"] for row in target_rows["entries"].values()}
+    groups = {row["gid"] for row in target_rows["entries"].values()}
+    extra_uid = next(uid for uid in count(NAMED_UID + 1) if uid not in owners)
+    target_uids = owners | {NAMED_UID, extra_uid}
+    target_gids = groups | {NAMED_GID}
+    old_uids = (uid for uid in count(26000) if uid not in target_uids)
+    old_gids = (gid for gid in count(27000) if gid not in target_gids)
+    users = dict(zip([extra_uid, NAMED_UID, *sorted(owners)], old_uids))
+    groups = dict(zip(sorted(target_gids), old_gids))
+    for row in target_rows["entries"].values():
+        row["uid"] = users[row["uid"]]
+        row["gid"] = groups[row["gid"]]
+    for relative, attribute, group in (("data/document", ACCESS_ACL, None),
+                                       ("data", DEFAULT_ACL, NAMED_GID)):
+        os.setxattr(restored / relative, attribute, acl(extra_uid, group, extra_uid=NAMED_UID))
+        source_acl = acl(users[extra_uid], groups[group] if group is not None else None, extra_uid=users[NAMED_UID])
+        target_rows["entries"][relative]["attributes"][attribute] = source_acl.hex()
+        if attribute == ACCESS_ACL:
+            target_rows["entries"]["data/alias"]["attributes"][attribute] = source_acl.hex()
+    legacy = root / "mapped-source.json"
+    legacy.write_text(json.dumps(target_rows), encoding="utf-8")
+    roster = root / "mapped-roster.json"
+    roster.write_text(json.dumps({
+        "format": "phantowd-share-identity-roster-v1",
+        "uids": sorted(target_uids), "gids": sorted(target_gids),
+    }), encoding="utf-8")
+    mapping = root / "identity-map.json"
+    approved_map = {
+        "format": "phantowd-share-identity-mapping-v1",
+        "uids": [[old, new] for new, old in users.items()],
+        "gids": [[old, new] for new, old in groups.items()],
+    }
+    original_pin = digest(legacy)
+    roster_pin = digest(roster)
+
+    def check(document, code, *, map_pin=None, manifest_path=legacy):
+        mapping.write_text(json.dumps(document), encoding="utf-8")
+        mapped_pin = digest(mapping)
+        result = subprocess.run(
+            [sys.executable, "-B", str(SUPPORT / "share_identity_review.py"), str(manifest_path), str(roster),
+             "--source-sha256", digest(manifest_path), "--roster-sha256", roster_pin,
+             "--verify-remapped", str(restored), "--identity-map", str(mapping),
+             "--identity-map-sha256", map_pin or mapped_pin],
+            capture_output=True, check=False, timeout=20,
+        )
+        require(result.returncode == code, f"unexpected mapped verification exit: {result.returncode} {result.stderr!r}")
+        if code == 1:
+            require(not result.stdout and str(root).encode() not in result.stderr,
+                    "invalid mapping disclosed private input details")
+            return None
+        require(not result.stderr and b"data/" not in result.stdout, "mapped verification exposed share paths")
+        report = json.loads(result.stdout)
+        require(report["verified"] == (code == 0) and report["source_manifest_sha256"] == digest(manifest_path) and
+                report["identity_roster_sha256"] == roster_pin and report["identity_mapping_sha256"] == mapped_pin,
+                "mapped verification did not bind all approved inputs")
+        return report
+
+    matched = check(approved_map, 0)
+    observed = manifest_command(restored)
+    require(observed.returncode == 0 and not matched["differences"] and
+            matched["restored_manifest_sha256"] == hashlib.sha256(observed.stdout).hexdigest(),
+            "mapped verification did not bind the exact restored tree")
+    check({**approved_map, "uids": approved_map["uids"][1:]}, 1)
+    check({**approved_map, "uids": [[users[extra_uid], NAMED_UID], *approved_map["uids"][1:]]}, 1)
+    check({**approved_map, "gids": [*approved_map["gids"], approved_map["gids"][0]]}, 1)
+    check({**approved_map, "uids": [[users[extra_uid], extra_uid + 100000], *approved_map["uids"][1:]]}, 1)
+    check(approved_map, 1, map_pin="0" * 64)
+    target_rows["entries"]["."]["attributes"]["security.NTACL"] = "00"
+    opaque = root / "mapped-opaque-source.json"
+    opaque.write_text(json.dumps(target_rows), encoding="utf-8")
+    check(approved_map, 1, manifest_path=opaque)
+    os.setxattr(restored / "data", DEFAULT_ACL, acl(NAMED_UID, NAMED_GID, extra_uid=extra_uid))
+    mismatch = check(approved_map, 2)
+    require(mismatch["differences"] == {"posix_acl": 1} and digest(legacy) == original_pin,
+            "mapped verification failed to isolate swapped ACL permissions or changed the source evidence")
+    print("PHANTOWD_SHARE_REMAPPED_RESTORE owner_ids=verified access_and_default_acl=verified "
+          "identity_collisions=refused missing_ids=refused opaque_acl=refused permissions_swap=detected")
 
 
 def require_closed_hardlink_groups(root, outside):
@@ -670,6 +757,7 @@ def main():
                 not verified["differences"], "fresh verification differs from the independently captured restore")
         verify_restored_report(pinned_source, restored, "0" * 64, 1)
         check_share_identity_review(root, pinned_source, expected)
+        check_remapped_share_restore(root, archive, pinned_source)
         with mock.patch.object(share_restore_evidence, "manifest", side_effect=AssertionError("unexpected tree walk")):
             pinned_source.write_bytes(source_report.stdout + b"\n")
             try:

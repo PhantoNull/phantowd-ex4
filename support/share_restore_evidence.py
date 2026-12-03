@@ -390,19 +390,24 @@ def manifest_chunks(entries):
     yield "\n"
 
 
-def verify_restored_tree(source, restored, source_sha256):
-    if not DIGEST.fullmatch(source_sha256):
-        raise ValueError("source manifest SHA-256 must be lowercase hexadecimal")
-    before = load_entries(source, source_sha256)
-    after = collect_entries(restored)
+def compare_restored_entries(before, after):
     restored_sha256 = hashlib.sha256()
     for chunk in manifest_chunks(after):
         restored_sha256.update(chunk.encode("ascii"))
     return {
-        "format": "phantowd-share-restore-verification-v1",
-        "source_manifest_sha256": source_sha256,
         "restored_manifest_sha256": restored_sha256.hexdigest(),
         **compare_entries(before, after),
+    }
+
+
+def verify_restored_tree(source, restored, source_sha256):
+    if not DIGEST.fullmatch(source_sha256):
+        raise ValueError("source manifest SHA-256 must be lowercase hexadecimal")
+    before = load_entries(source, source_sha256)
+    return {
+        "format": "phantowd-share-restore-verification-v1",
+        "source_manifest_sha256": source_sha256,
+        **compare_restored_entries(before, collect_entries(restored)),
     }
 
 

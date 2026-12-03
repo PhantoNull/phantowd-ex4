@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
 
-"""Check numeric ownership and named Linux POSIX ACL IDs before restoring a share."""
+"""Review destination identities or verify a restored share with an approved numeric mapping."""
 
 import argparse
 import hashlib
@@ -12,11 +12,14 @@ import stat
 import struct
 import sys
 
-from share_restore_evidence import ACL_NAMES, DIGEST, load_entries, opened, stable_metadata, unique_object
+from share_restore_evidence import (
+    ACL_NAMES, DIGEST, collect_entries, compare_restored_entries, load_entries, opened, stable_metadata, unique_object,
+)
 
 
 ROSTER_FORMAT = "phantowd-share-identity-roster-v1"
-MAX_ROSTER_BYTES = 1 << 20
+MAPPING_FORMAT = "phantowd-share-identity-mapping-v1"
+MAX_IDENTITY_BYTES = 1 << 20
 MAX_ACL_BYTES = 1 << 16
 # Linux userspace POSIX ACL xattr ABI, version 2.
 ACL_VERSION = b"\x02\x00\x00\x00"
@@ -31,21 +34,29 @@ def valid_id(value):
     return type(value) is int and 0 <= value < UNDEFINED_ID
 
 
-def load_roster(path, expected_sha256):
+def load_approved_identities(path, expected_sha256, expected_format):
+    if not DIGEST.fullmatch(expected_sha256):
+        raise ValueError("the identity input requires a lowercase SHA-256 digest")
     with opened(path, os.O_PATH | os.O_NOFOLLOW) as pinned:
         before = os.fstat(pinned)
-        if not stat.S_ISREG(before.st_mode) or not 0 < before.st_size <= MAX_ROSTER_BYTES:
-            raise ValueError("the identity roster must be a bounded regular file")
+        if not stat.S_ISREG(before.st_mode) or not 0 < before.st_size <= MAX_IDENTITY_BYTES:
+            raise ValueError("the identity input must be a bounded regular file")
         with open(f"/proc/self/fd/{pinned}", "rb") as stream:
             payload = stream.read(before.st_size + 1)
         expected = stable_metadata(before)
         if (len(payload) != before.st_size or stable_metadata(os.fstat(pinned)) != expected or
                 stable_metadata(os.stat(path, follow_symlinks=False)) != expected or
                 hashlib.sha256(payload).hexdigest() != expected_sha256):
-            raise ValueError("the identity roster changed or has the wrong digest")
-    roster = json.loads(payload.decode("utf-8"), object_pairs_hook=unique_object)
-    if not isinstance(roster, dict) or set(roster) != {"format", "uids", "gids"} or roster["format"] != ROSTER_FORMAT:
-        raise ValueError("invalid identity roster format")
+            raise ValueError("the identity input changed or has the wrong digest")
+    document = json.loads(payload.decode("utf-8"), object_pairs_hook=unique_object)
+    if (not isinstance(document, dict) or set(document) != {"format", "uids", "gids"}
+            or document["format"] != expected_format):
+        raise ValueError("invalid identity input format")
+    return document
+
+
+def load_roster(path, expected_sha256):
+    roster = load_approved_identities(path, expected_sha256, ROSTER_FORMAT)
     approved = {}
     for kind in ("uids", "gids"):
         ids = roster[kind]
@@ -55,7 +66,23 @@ def load_roster(path, expected_sha256):
     return approved
 
 
-def acl_identities(encoded):
+def load_mapping(path, expected_sha256, roster):
+    document = load_approved_identities(path, expected_sha256, MAPPING_FORMAT)
+    mapping = {}
+    for kind in ("uids", "gids"):
+        pairs = document[kind]
+        if not isinstance(pairs, list) or not all(isinstance(pair, list) and len(pair) == 2
+                and all(valid_id(value) for value in pair) for pair in pairs):
+            raise ValueError("invalid identity mapping pair")
+        mapped = dict(pairs)
+        destinations = set(mapped.values())
+        if len(mapped) != len(pairs) or len(destinations) != len(pairs) or destinations - roster[kind]:
+            raise ValueError("identity mapping must be one-to-one and approved for the destination")
+        mapping[kind] = mapped
+    return mapping
+
+
+def acl_entries(encoded):
     if len(encoded) > 2 * MAX_ACL_BYTES:
         raise ValueError("POSIX ACL exceeds the Linux xattr limit")
     data = bytes.fromhex(encoded)
@@ -63,7 +90,8 @@ def acl_identities(encoded):
         raise ValueError("invalid Linux POSIX ACL layout")
     users, groups, tags = set(), set(), set()
     previous_tag = 0
-    for tag, permissions, principal in ACL_ENTRY.iter_unpack(memoryview(data)[len(ACL_VERSION):]):
+    entries = list(ACL_ENTRY.iter_unpack(memoryview(data)[len(ACL_VERSION):]))
+    for tag, permissions, principal in entries:
         if tag not in ACL_TAGS or tag < previous_tag or permissions > 7:
             raise ValueError("invalid POSIX ACL entry")
         if tag in (ACL_USER, ACL_GROUP):
@@ -77,14 +105,10 @@ def acl_identities(encoded):
         previous_tag = tag
     if not ACL_REQUIRED <= tags or ((users or groups) and ACL_MASK not in tags):
         raise ValueError("incomplete POSIX ACL")
-    return users, groups
+    return entries
 
 
-def review(source, roster, source_sha256, roster_sha256):
-    if not DIGEST.fullmatch(source_sha256) or not DIGEST.fullmatch(roster_sha256):
-        raise ValueError("both pins must be lowercase SHA-256 digests")
-    approved = load_roster(roster, roster_sha256)
-    entries = load_entries(source, source_sha256)
+def review_entries(entries, approved):
     owners, owning_groups, named_users, named_groups = set(), set(), set(), set()
     other_attributes = 0
     for row in entries.values():
@@ -98,9 +122,9 @@ def review(source, roster, source_sha256, roster_sha256):
                     name == "system.posix_acl_default" or not stat.S_ISREG(row["mode"])
                 ):
                     raise ValueError("POSIX ACL is incompatible with the captured entry type")
-                users, groups = acl_identities(value)
-                named_users.update(users)
-                named_groups.update(groups)
+                acl = acl_entries(value)
+                named_users.update(principal for tag, _, principal in acl if tag == ACL_USER)
+                named_groups.update(principal for tag, _, principal in acl if tag == ACL_GROUP)
             elif name.startswith(("security.", "system.", "trusted.")) or name.casefold() in (
                 "user.ntacl", "user.samba_pai",
             ):
@@ -108,9 +132,6 @@ def review(source, roster, source_sha256, roster_sha256):
     missing_uids = sorted((owners | named_users) - approved["uids"])
     missing_gids = sorted((owning_groups | named_groups) - approved["gids"])
     return {
-        "format": "phantowd-share-identity-review-v1",
-        "source_manifest_sha256": source_sha256,
-        "identity_roster_sha256": roster_sha256,
         "owner_uid_count": len(owners),
         "owning_gid_count": len(owning_groups),
         "named_acl_uid_count": len(named_users),
@@ -122,15 +143,69 @@ def review(source, roster, source_sha256, roster_sha256):
     }
 
 
+def review(source, roster, source_sha256, roster_sha256):
+    if not DIGEST.fullmatch(source_sha256):
+        raise ValueError("the source manifest requires a lowercase SHA-256 digest")
+    approved = load_roster(roster, roster_sha256)
+    return {
+        "format": "phantowd-share-identity-review-v1",
+        "source_manifest_sha256": source_sha256,
+        "identity_roster_sha256": roster_sha256,
+        **review_entries(load_entries(source, source_sha256), approved),
+    }
+
+
+def remap_acl(encoded, users, groups):
+    by_tag = {ACL_USER: users, ACL_GROUP: groups}
+    entries = [(tag, permissions, by_tag[tag][principal] if tag in by_tag else principal)
+               for tag, permissions, principal in acl_entries(encoded)]
+    # Linux stores named principals in numeric order within each tag.
+    entries.sort(key=lambda entry: (entry[0], entry[2]))
+    return (ACL_VERSION + b"".join(ACL_ENTRY.pack(*entry) for entry in entries)).hex()
+
+
+def verify_remapped(source, roster, restored, mapping, source_sha256, roster_sha256, mapping_sha256):
+    if not DIGEST.fullmatch(source_sha256):
+        raise ValueError("the source manifest requires a lowercase SHA-256 digest")
+    approved = load_roster(roster, roster_sha256)
+    maps = load_mapping(mapping, mapping_sha256, approved)
+    entries = load_entries(source, source_sha256)
+    if not review_entries(entries, {kind: set(pairs) for kind, pairs in maps.items()})["verified"]:
+        raise ValueError("source identities are unmapped or contain access metadata requiring review")
+    users, groups = maps["uids"], maps["gids"]
+    expected = {}
+    for path, row in entries.items():
+        attributes = {name: remap_acl(value, users, groups) if name in ACL_NAMES else value
+                      for name, value in row["attributes"].items()}
+        expected[path] = {**row, "uid": users[row["uid"]], "gid": groups[row["gid"]], "attributes": attributes}
+    return {
+        "format": "phantowd-share-remapped-restore-verification-v1",
+        "source_manifest_sha256": source_sha256,
+        "identity_roster_sha256": roster_sha256,
+        "identity_mapping_sha256": mapping_sha256,
+        **compare_restored_entries(expected, collect_entries(restored)),
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source_manifest", help="complete version 2 manifest captured before migration")
     parser.add_argument("identity_roster", help="independently approved numeric destination IDs")
     parser.add_argument("--source-sha256", required=True, help="independently recorded manifest digest")
     parser.add_argument("--roster-sha256", required=True, help="independently recorded identity roster digest")
+    parser.add_argument("--verify-remapped", metavar="RESTORED_ROOT", help="verify a quiesced restored share")
+    parser.add_argument("--identity-map", help="approved source-to-destination UID and GID pairs")
+    parser.add_argument("--identity-map-sha256", help="independently recorded identity map digest")
     args = parser.parse_args()
+    remap_options = [value is not None for value in (args.verify_remapped, args.identity_map, args.identity_map_sha256)]
+    if any(remap_options) and not all(remap_options):
+        parser.error("--verify-remapped requires --identity-map and --identity-map-sha256")
     try:
-        report = review(args.source_manifest, args.identity_roster, args.source_sha256, args.roster_sha256)
+        if args.verify_remapped is None:
+            report = review(args.source_manifest, args.identity_roster, args.source_sha256, args.roster_sha256)
+        else:
+            report = verify_remapped(args.source_manifest, args.identity_roster, args.verify_remapped,
+                                     args.identity_map, args.source_sha256, args.roster_sha256, args.identity_map_sha256)
     except (OSError, ValueError, RecursionError):
         print("Share identity review input is invalid, changed or unavailable", file=sys.stderr)
         return 1

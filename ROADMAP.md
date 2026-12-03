@@ -3180,6 +3180,12 @@ not host/QEMU progress.
   ownership and access policy across bay moves. Refuse collisions. Incompatible
   credentials need explicit reset/re-enrollment, never silent permissive access.
   Define how stock export paths/names map to stable product references.
+  The offline share restore check verifies explicit one-to-one UID and GID
+  mappings across ownership and named access and default ACLs. In the SMB
+  and NFS guest fixtures, the approved remapped reader has effective access
+  on the allowed files and is denied on the controls. WD stock account and
+  filesystem migration remain a separate qualification.
+  [Remapped share verification](STORAGE-COMPATIBILITY.md#verify-a-restored-share-with-remapped-identities)
   Static WD 2.13.108 analysis distinguishes connector-based MD member mapping
   (connector/partition pairs resolved to the current `/dev/sdX`) from the
   logical `/DataVolume` mount. The live `DVC_MDS` mapping and bay-move behavior
