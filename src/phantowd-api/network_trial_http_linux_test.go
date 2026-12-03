@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -78,13 +79,18 @@ func TestIPv4TrialConfirmationHTTPS(t *testing.T) {
 			}, Routes: []networkpolicy.Route{}, DNS: networkpolicy.DNS{Mode: "manual", Servers: []string{"192.0.2.53"}, SearchDomains: []string{}}}
 	}
 	const window = 15 * time.Second
-	proposalJSON, err := json.Marshal(map[string]any{
-		"format": "phantowd-ipv4-trial-proposal-v1", "window_seconds": int(window / time.Second),
-		"previous": policy(1, oldIP+"/24"), "candidate": policy(2, oldIP+"/24", newIP+"/24"),
-	})
-	if err != nil {
-		t.Fatal(err)
+	encodeProposal := func(duration time.Duration) []byte {
+		t.Helper()
+		data, err := json.Marshal(map[string]any{
+			"format": "phantowd-ipv4-trial-proposal-v1", "window_seconds": int(duration / time.Second),
+			"previous": policy(1, oldIP+"/24"), "candidate": policy(2, oldIP+"/24", newIP+"/24"),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
 	}
+	proposalJSON := encodeProposal(window)
 	now, err := networkpolicy.ReadTrialClock()
 	if err != nil {
 		t.Fatal(err)
@@ -277,6 +283,34 @@ func TestIPv4TrialConfirmationHTTPS(t *testing.T) {
 		}
 		return errors.Join(owner.journal.RecoverIPv4Alias(t.Context(), owner.port), owner.journal.Close())
 	}
+	rootRecovery := os.Geteuid() == 0
+	if rootRecovery {
+		pinProposal := func(data []byte) rc0BootPlan {
+			t.Helper()
+			if err := os.WriteFile(filepath.Join(statePath, rc0NetworkTrialProposalRole), data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			digest := sha256.Sum256(data)
+			bound := plan
+			bound.NetworkTrialProposalSHA256 = hex.EncodeToString(digest[:])
+			return bound
+		}
+		if err := recoverTrial(pinProposal(encodeProposal(window + time.Second))); !errors.Is(err, networkpolicy.ErrTrial) {
+			t.Fatal("startup accepted a changed window for the confirmed trial", err)
+		}
+		addresses, err := link.Addrs()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, address := range addresses {
+			if address.String() == newIP+"/24" {
+				t.Fatal("refused proposal changed the live link")
+			}
+		}
+		oldClient.CloseIdleConnections()
+		request(oldClient, http.MethodGet, authSessionPath, auth.allowedOrigin, "", "", http.StatusOK)
+		plan = pinProposal(proposalJSON)
+	}
 	wrongPlan := plan
 	wrongPlan.NetworkTrialSlot = "lan-2"
 	if err := recoverTrial(wrongPlan); err == nil {
@@ -303,5 +337,8 @@ func TestIPv4TrialConfirmationHTTPS(t *testing.T) {
 	request(newClient, http.MethodGet, authSessionPath, auth.allowedOrigin, "", "", http.StatusOK)
 	if !bytes.Equal(routes(), originalRoutes) {
 		t.Fatal("startup replay changed the original main routes")
+	}
+	if rootRecovery {
+		t.Log("IPV4_TRIAL_PROPOSAL_WINDOW changed=refused original=replayed https=preserved routes=preserved")
 	}
 }

@@ -1040,7 +1040,9 @@ and refuses non-Versatile PB machines. See the
   the digest, an authenticated HTTPS session and a CSRF token, and must reach
   the original address. Confirm through the same trusted HTTPS management
   name on a connection to the candidate address. The dedicated journal
-  records one trial for each admitted proposal. The network owner probes
+  records one trial for each admitted proposal. Across a restart the proposal
+  must match the journal's previous and candidate policies, duration and port
+  before recovery can reconcile the trial. The network owner probes
   the proposed address before creating the alias or starting its trial
   clock, and again before restoring an absent confirmed alias. The probe
   uses the platform's Linux packet socket on the selected Ethernet link.

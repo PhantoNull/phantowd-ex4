@@ -45,8 +45,14 @@ func (j *TrialJournal) ProposalStatus(p IPv4TrialProposal, port IPv4TrialPort) (
 	if err != nil {
 		return IPv4TrialOffer{}, err
 	}
-	if !reflect.DeepEqual(trial.doc.Previous, p.previous) || !reflect.DeepEqual(trial.doc.Candidate, p.candidate) {
+	window := time.Duration(offer.WindowSeconds) * time.Second
+	if trial.doc.Deadline-trial.doc.Started != window ||
+		!reflect.DeepEqual(trial.doc.Previous, p.previous) || !reflect.DeepEqual(trial.doc.Candidate, p.candidate) {
 		return IPv4TrialOffer{}, ErrTrial
+	}
+	alias, err := trial.boundIPv4Alias(port)
+	if err != nil {
+		return IPv4TrialOffer{}, err
 	}
 	if trial.Phase() == TrialPending || trial.Phase() == TrialApplied {
 		now, err := ReadTrialClock()
@@ -59,10 +65,6 @@ func (j *TrialJournal) ProposalStatus(p IPv4TrialProposal, port IPv4TrialPort) (
 		}
 	}
 	if trial.Phase() == TrialUsePrevious {
-		alias, err := trial.boundIPv4Alias(port)
-		if err != nil {
-			return IPv4TrialOffer{}, err
-		}
 		if err := observePreviousIPv4State(port, alias); err != nil {
 			return IPv4TrialOffer{}, err
 		}

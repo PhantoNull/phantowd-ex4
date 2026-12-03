@@ -73,11 +73,13 @@ precede the deadline. Linux uses elapsed boot time, which includes suspension.
 A new kernel boot before confirmation or an elapsed deadline selects the previous
 policy. Only a durable confirmation selects the candidate on future boots.
 A retained partial stage or publication intent requires review of the
-journal. The boot supervisor can reconcile the selected policy when the
-launcher supplies an independently qualified binding. To record or report
-the previous configuration as restored, the owner observes its address on
-the selected link and confirms that the candidate address is absent. If
-the addresses do not match, recovery preserves the journal for review.
+journal. A retained record must match the admitted proposal's duration,
+both policies and the approved port. The boot supervisor can reconcile the
+selected policy when the launcher supplies an independently qualified binding.
+To record or report the previous configuration as restored, the owner observes
+its address on the selected link and confirms that the candidate address
+is absent. If the addresses do not match, recovery preserves the journal
+for review.
 Status leaves the journal unchanged. Hardware identity and the physical
 two-port campaign remain release requirements.
 [M6](../../../../ROADMAP.md#m6-network-and-system-services)
@@ -167,5 +169,8 @@ From the checkout, compile the Linux network-policy test binary and ordinary
 management binary with the pinned Go SDK. Pass their paths in that order to
 `support/tests/test-network-trial-link.sh`. Optionally pass a third argument,
 the compiled management package test binary, to run the HTTPS confirmation
-case. The fixture uses `unshare`,
-`nsenter`, `setpriv`, `ip` and `curl` inside its private pair.
+case. With all three paths, add `--root-recovery` to exercise the root-owned
+proposal and confirmed journal in a disposable user and network namespace.
+This case refuses a replacement duration and tests replay of the original
+proposal while keeping the original HTTPS address reachable. The fixture
+uses `unshare`, `nsenter`, `setpriv`, `ip` and `curl` inside its private pair.

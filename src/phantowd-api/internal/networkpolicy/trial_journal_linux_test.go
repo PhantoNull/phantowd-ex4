@@ -5,6 +5,7 @@ package networkpolicy
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -13,6 +14,69 @@ import (
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/revisionstore"
 )
+
+func TestProposalStatusBindsRetainedWindowAndPort(t *testing.T) {
+	path := t.TempDir()
+	if err := os.Chmod(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	journal := openTrialJournalAt(t, path)
+	clock, err := ReadTrialClock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous, candidate := linkTrialPolicies()
+	const window = 60 * time.Second
+	trial, err := NewTrial(previous, candidate, clock, window)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trial.doc.PortMAC = "02:00:00:00:00:01"
+	if err := journal.Begin(trial); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened := openTrialJournalAt(t, path)
+	port := IPv4TrialPort{Slot: "lan-1", IfIndex: 1, MAC: [6]byte{0x02, 0, 0, 0, 0, 1}}
+	decode := func(duration time.Duration) IPv4TrialProposal {
+		t.Helper()
+		data, err := json.Marshal(map[string]any{
+			"format": ipv4TrialProposalFormat, "window_seconds": int(duration / time.Second),
+			"previous": previous, "candidate": candidate,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		proposal, err := DecodeIPv4TrialProposal(bytes.NewReader(data), clock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return proposal
+	}
+	approved := decode(window)
+	if got, err := reopened.ProposalStatus(approved, port); err != nil || got.Phase != TrialPending || !got.Valid() {
+		t.Fatalf("the original proposal did not match its journal: %+v %v", got, err)
+	}
+	for _, changed := range []time.Duration{window - time.Second, window + time.Second} {
+		proposal := decode(changed)
+		if proposal.Offer().CandidateSHA256 != approved.Offer().CandidateSHA256 {
+			t.Fatal("test duration change unexpectedly changed the candidate policy")
+		}
+		if got, err := reopened.ProposalStatus(proposal, port); !errors.Is(err, ErrTrial) || got.Valid() {
+			t.Fatalf("the changed window read as the original trial: %+v %v", got, err)
+		}
+	}
+	port.MAC[5] = 2
+	if got, err := reopened.ProposalStatus(approved, port); !errors.Is(err, ErrTrial) || got.Valid() {
+		t.Fatalf("the changed port read as the original trial: %+v %v", got, err)
+	}
+	if retained, err := reopened.Load(); err != nil || retained.Phase() != TrialPending || retained.Revision() != trial.Revision() ||
+		retained.doc.Deadline != trial.doc.Deadline || retained.doc.PortMAC != trial.doc.PortMAC {
+		t.Fatalf("a proposal observation changed the retained trial: %+v %v", retained, err)
+	}
+}
 
 func TestNetworkTrialJournalRetainsTheLastConfirmedPolicy(t *testing.T) {
 	path := t.TempDir()
