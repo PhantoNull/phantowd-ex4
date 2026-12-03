@@ -392,6 +392,13 @@ run_restore() {
     fi
 }
 
+record_archive_boot() {
+    boot_hashes=$(cd "$4" && sha256sum -- zImage versatile-pb.dtb rootfs.ext2)
+    boot_set=$(printf '%s\n' "$boot_hashes" | sha256sum)
+    printf 'PHANTOWD_RC0_%s_ARCHIVE_BOOT phase=%s role=%s boot_set_sha256=%s\n' \
+        "$1" "$2" "$3" "${boot_set%% *}"
+}
+
 run_smb_upgrade() {
     old_images=${PHANTOWD_RC0_SMB_UPGRADE_FROM:?set the directory of the retained fallback image}
     verify_original_images "$old_images"
@@ -415,9 +422,12 @@ run_smb_upgrade() {
     for phase do
         (umask 022; : > "$log_prefix.$phase-server.log"; : > "$log_prefix.$phase-client.log")
         case "$phase" in
-            smb-upgrade-reopen|smb-upgrade-interrupt) boot_images=$images; image=$new_image ;;
-            *) boot_images=$old_images; image=$old_image ;;
+            smb-upgrade-reopen|smb-upgrade-interrupt) role=candidate; boot_images=$images; image=$new_image ;;
+            *) role=fallback; boot_images=$old_images; image=$old_image ;;
         esac
+        if [ "$archive_rollback" = 1 ]; then
+            record_archive_boot SERVICE "$phase" "$role" "$boot_images"
+        fi
         python3 -B "$support/qemu-rc0-pair.py" "$qemu" "$boot_images" "$image" "$data" "$volume" "$log_prefix" "$phase"
     done
 }
@@ -438,9 +448,10 @@ run_archive_rollback() {
         phase="$archive_service-archive-$stage"
         (umask 022; : > "$log_prefix.$phase-server.log"; : > "$log_prefix.$phase-client.log")
         case "$stage" in
-            candidate|interrupt) boot_images=$images; image=$new_image ;;
-            *) boot_images=$archive_fallback; image=$old_image ;;
+            candidate|interrupt) role=candidate; boot_images=$images; image=$new_image ;;
+            *) role=fallback; boot_images=$archive_fallback; image=$old_image ;;
         esac
+        record_archive_boot SERVICE "$phase" "$role" "$boot_images"
         python3 -B "$support/qemu-rc0-pair.py" "$qemu" "$boot_images" "$image" "$data" "$volume" "$log_prefix" "$phase"
     done
 }
@@ -459,10 +470,7 @@ run_tls_boots() {
             image=$fallback_fixture
         fi
         if [ -n "$fallback_source" ]; then
-            boot_hashes=$(cd "$phase_source" && sha256sum -- zImage versatile-pb.dtb rootfs.ext2)
-            boot_set=$(printf '%s\n' "$boot_hashes" | sha256sum)
-            printf 'PHANTOWD_RC0_TLS_ARCHIVE_BOOT phase=%s role=%s boot_set_sha256=%s\n' \
-                "$phase" "$role" "${boot_set%% *}"
+            record_archive_boot TLS "$phase" "$role" "$phase_source"
         fi
         run_boot "$phase" "$data" "$volume" "$phase_source"
         case "$mode:$phase" in

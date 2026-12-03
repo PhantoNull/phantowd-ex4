@@ -4268,8 +4268,11 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   The campaign checker binds the four management TLS modes, the update
   journal interruption and the three service interruptions to one approved
   release preview and the same pair of independently compared images.
-  It emits a combined QEMU receipt after all eight pinned inventories and
-  their log contracts pass.
+  The service rehearsals record the exact original boot set before launching
+  each pair of guests. The strict replay checks the fallback, candidate and
+  fallback digests in order against the two verified archives. It emits a
+  combined QEMU receipt after all eight pinned inventories and their log
+  contracts pass.
   [Review the campaign](board/wd/ex4/HOST-REHEARSAL.md#review-the-interruption-results-for-one-image-pair)
 - **M10.6 — User instructions.** Exact compatibility, backup, installation,
   verification, upgrade, rollback and unbrick steps; explicit unsupported cases.

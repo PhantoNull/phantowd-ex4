@@ -142,6 +142,53 @@ class BuildFeedbackTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "ordered authenticated TLS persistence"):
             check(cut, boot, cut_runner, cut_mode)
 
+    def test_service_recovery_binds_each_phase_to_the_expected_boot_set(self):
+        verifier = runpy.run_path(str(ROOT / "support/verify-rc0-recovery-evidence.py"))
+        check = verifier["check_runner"]
+        real_pair = runpy.run_path(str(ROOT / "support/qemu-rc0-pair.py"))
+        pair = {
+            "INTERRUPTIONS": real_pair["INTERRUPTIONS"],
+            "has_interruption_checkpoint": lambda *_: True,
+            "has_clean_guest_markers": lambda *_, **__: True,
+        }
+        candidate, fallback = b"candidate boot checksums\n", b"fallback boot checksums\n"
+        boot = (candidate, fallback)
+        for mode, phases in verifier["PHASES"].items():
+            seed, interrupted, restored = phases
+            ready = "guests=2 normal_init=true nftables=true host_network=none"
+            results = (
+                f"PHANTOWD_RC0_{seed.replace('-', '_').upper()}_READY {ready}",
+                f"PHANTOWD_RC0_{pair['INTERRUPTIONS'][interrupted]}_INTERRUPTED "
+                "signal=SIGKILL guests=2 synced=true clean_shutdown=false",
+                f"PHANTOWD_RC0_{restored.replace('-', '_').upper()}_READY {ready}",
+            )
+            logs = {f"rc0-management.{phase}-{role}.log": b""
+                    for phase in phases for role in ("server", "client")}
+
+            def run(lines, strict=False, selected=boot):
+                evidence = {**logs, "runner.log": ("\n".join(lines) + "\n").encode()}
+                check(mode, evidence, selected, pair, require_service_boot_sets=strict)
+
+            stamps = [
+                f"PHANTOWD_RC0_SERVICE_ARCHIVE_BOOT phase={phase} role={role} "
+                f"boot_set_sha256={hashlib.sha256(checksums).hexdigest()}"
+                for phase, role, checksums in zip(
+                    phases, ("fallback", "candidate", "fallback"), (fallback, candidate, fallback), strict=True,
+                )
+            ]
+            ordered = [line for pair_lines in zip(stamps, results, strict=True) for line in pair_lines]
+            with self.subTest(mode=mode):
+                run(results)
+                run(ordered, strict=True)
+                for changed, strict, selected in (
+                    (results, True, boot),
+                    (ordered[:2] + ordered[3:], False, boot),
+                    ([ordered[1], ordered[0], *ordered[2:]], True, boot),
+                    (ordered, True, boot[::-1]),
+                ):
+                    with self.assertRaisesRegex(ValueError, "ordered service boot sets"):
+                        run(changed, strict=strict, selected=selected)
+
     def test_recovery_evidence_checks_the_independent_pin_before_logs(self):
         script = ROOT / "support/verify-rc0-recovery-evidence.py"
         mode = "trial-interruption"

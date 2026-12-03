@@ -29,6 +29,7 @@ TLS_PERSISTENCE = "PHANTOWD_RC0_TLS_PERSISTENCE initial=verified replacement=ver
 TLS_INCOMPLETE = "PHANTOWD_RC0_TLS_PERSISTENCE initial=verified replacement=unpublished interruption=verified incomplete=retained"
 SHA256 = re.compile(r"[0-9a-f]{64}")
 BOOT_FILES = ("zImage", "versatile-pb.dtb", "rootfs.ext2")
+SERVICE_BOOT = "PHANTOWD_RC0_SERVICE_ARCHIVE_BOOT"
 TRIAL_MARKERS = (
     "PHANTOWD_UPDATE_TRIAL_EXT4 status=verified short_write=verified enospc=verified intent=verified diagnostic=verified normal_unmount=true",
     "PHANTOWD_UPDATE_TRIAL_BOOT_SEED persisted=boot-observed reset=awaited",
@@ -162,7 +163,7 @@ def check_management_rollback(content, boot, lines, mode="management-rollback"):
         raise ValueError("the management log differs from the verified fallback, candidate and fallback boot order")
 
 
-def check_runner(mode, content, boot, pair, require_preparation_boot=False):
+def check_runner(mode, content, boot, pair, require_preparation_boot=False, require_service_boot_sets=False):
     lines = content["runner.log"].decode("utf-8", errors="replace").splitlines()
     if mode in MANAGEMENT_MODES:
         return check_management_rollback(content, boot, lines, mode)
@@ -192,7 +193,16 @@ def check_runner(mode, content, boot, pair, require_preparation_boot=False):
         f"PHANTOWD_RC0_{prefix}_INTERRUPTED signal=SIGKILL guests=2 synced=true clean_shutdown=false",
         f"PHANTOWD_RC0_{fallback.replace('-', '_').upper()}_READY {ready}",
     ]
-    if [line for line in lines if line.startswith("PHANTOWD_RC0_")] != expected:
+    seen = [line for line in lines if line.startswith("PHANTOWD_RC0_")]
+    if require_service_boot_sets or any(line.startswith(SERVICE_BOOT) for line in seen):
+        ordered = []
+        for phase, role, outcome in zip(
+                (seed, interrupt, fallback), ("fallback", "candidate", "fallback"), expected, strict=True):
+            boot_set = digest(boot[ROLES.index(role)])
+            ordered.extend((f"{SERVICE_BOOT} phase={phase} role={role} boot_set_sha256={boot_set}", outcome))
+        if seen != ordered:
+            raise ValueError("the runner log lacks the ordered service boot sets and outcomes")
+    elif seen != expected:
         raise ValueError("the service log lacks the ordered seed, interruption and fallback evidence")
     for role in ("server", "client"):
         if not pair["has_interruption_checkpoint"](interrupt, role, guest_log(content, interrupt, role)):
@@ -210,7 +220,8 @@ def load_mode_evidence(mode, directory, expected_evidence_digest):
     return verify_manifest(directory, mode, names, expected_evidence_digest)
 
 
-def verify_mode_records(mode, content, receipts, preview_digest, require_preparation_boot=False):
+def verify_mode_records(mode, content, receipts, preview_digest, require_preparation_boot=False,
+                        require_service_boot_sets=False):
     pair = runpy.run_path(str(SUPPORT / "qemu-rc0-pair.py"))
     preview = runpy.run_path(str(SUPPORT / "verify-rc0-release-preview.py"))
     boot = [verify_records(content, role, receipt, preview["parse_receipt"](receipt)[0], pair["RC0_LANE"])
@@ -222,13 +233,14 @@ def verify_mode_records(mode, content, receipts, preview_digest, require_prepara
     plan = json.loads(content["release-preview.json"].decode("utf-8"), object_pairs_hook=preview["unique_object"])
     if not preview["matches_preview"](plan, content["candidate-comparison.txt"], content["fallback-comparison.txt"]):
         raise ValueError("the retained release preview differs from the verified receipts")
-    check_runner(mode, content, boot, pair, require_preparation_boot)
+    check_runner(mode, content, boot, pair, require_preparation_boot, require_service_boot_sets)
 
 
 def verify(mode, directory, candidate, fallback, preview_digest, expected_evidence_digest=None,
-           require_preparation_boot=False):
+           require_preparation_boot=False, require_service_boot_sets=False):
     content, manifest_digest = load_mode_evidence(mode, directory, expected_evidence_digest)
-    verify_mode_records(mode, content, (read(candidate), read(fallback)), preview_digest, require_preparation_boot)
+    verify_mode_records(mode, content, (read(candidate), read(fallback)), preview_digest,
+                        require_preparation_boot, require_service_boot_sets)
     return manifest_digest
 
 
@@ -247,7 +259,8 @@ def read_campaign_pins(path):
     return approved
 
 
-def verify_campaign(directory, candidate, fallback, preview_digest, approvals, require_preparation_boot=False):
+def verify_campaign(directory, candidate, fallback, preview_digest, approvals, require_preparation_boot=False,
+                    require_service_boot_sets=False):
     approved = read_campaign_pins(approvals)
     if directory.is_symlink() or not directory.is_dir():
         raise ValueError("a recovery campaign evidence directory is required")
@@ -255,10 +268,12 @@ def verify_campaign(directory, candidate, fallback, preview_digest, approvals, r
     for mode in CAMPAIGN_MODES:
         try:
             content, _ = load_mode_evidence(mode, directory / mode, approved[mode])
-            verify_mode_records(mode, content, receipts, preview_digest, require_preparation_boot)
+            verify_mode_records(mode, content, receipts, preview_digest,
+                                require_preparation_boot, require_service_boot_sets)
         except (OSError, ValueError) as error:
             raise ValueError(f"{mode}: {error}") from error
     preparation = ("trial_preparation_evidence=verified",) if require_preparation_boot else ()
+    service_boot_sets = ("service_boot_sets=verified",) if require_service_boot_sets else ()
     return (
         "format=phantowd-rc0-recovery-campaign-v1",
         "scope=qemu-armv5",
@@ -267,6 +282,7 @@ def verify_campaign(directory, candidate, fallback, preview_digest, approvals, r
         f"release_preview_sha256={preview_digest}",
         *(f"{mode} {approved[mode]}" for mode in CAMPAIGN_MODES),
         *preparation,
+        *service_boot_sets,
         "independent_pins=matched",
         "flashable=no",
         "installable=no",
@@ -281,6 +297,8 @@ def main():
     parser.add_argument("approved_preview_sha256", help="SHA-256 recorded separately when approving the paired preview")
     parser.add_argument("--require-preparation-boot", action="store_true",
                         help="require the fallback reader preflight and preparation evidence in the trial log")
+    parser.add_argument("--require-service-boot-sets", action="store_true",
+                        help="require the recorded boot set for each phase of a service interruption")
     pins = parser.add_mutually_exclusive_group()
     pins.add_argument("--expected-evidence-sha256", help="SHA-256 of evidence.sha256 recorded separately after the rehearsal")
     pins.add_argument("--approved-inventories", type=Path, help="file of independently approved MODE SHA256 rows for the campaign")
@@ -293,20 +311,28 @@ def main():
         parser.error("--approved-inventories is required for campaign mode and applies only to that mode")
     if args.require_preparation_boot and args.mode not in ("trial-interruption", "campaign"):
         parser.error("--require-preparation-boot applies to trial-interruption and campaign modes")
+    if args.require_service_boot_sets and args.mode not in (*PHASES, "campaign"):
+        parser.error("--require-service-boot-sets applies to service interruption and campaign modes")
+    requirements = {
+        "require_preparation_boot": args.require_preparation_boot,
+        "require_service_boot_sets": args.require_service_boot_sets,
+    }
     try:
         if args.mode == "campaign":
             report = verify_campaign(args.evidence, args.candidate_receipt, args.fallback_receipt,
-                                     args.approved_preview_sha256, args.approved_inventories, args.require_preparation_boot)
+                                     args.approved_preview_sha256, args.approved_inventories, **requirements)
             print("\n".join(report))
             return
         manifest_digest = verify(args.mode, args.evidence, args.candidate_receipt, args.fallback_receipt,
-                                 args.approved_preview_sha256, args.expected_evidence_sha256, args.require_preparation_boot)
+                                 args.approved_preview_sha256, args.expected_evidence_sha256, **requirements)
     except (OSError, ValueError, RuntimeError, KeyError, TypeError, RecursionError,
             subprocess.TimeoutExpired) as error:
         parser.exit(1, f"RC0 recovery evidence check failed: {error}\n")
     print(f"Verified RC0 {args.mode} records and guest logs against both comparison receipts (QEMU only).")
     if args.require_preparation_boot:
         print("trial_preparation_evidence=verified")
+    if args.require_service_boot_sets:
+        print("service_boot_sets=verified")
     pin = "matched" if args.expected_evidence_sha256 is not None else "unprovided"
     print(f"evidence_sha256={manifest_digest} independent_pin={pin}")
 

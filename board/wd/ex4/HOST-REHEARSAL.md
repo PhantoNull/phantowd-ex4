@@ -450,14 +450,19 @@ per line. Keep that approval outside the archived evidence.
 ```sh
 python3 -B support/verify-rc0-recovery-evidence.py campaign "$PAIR_EVIDENCE" \
   "$CANDIDATE_RECEIPT" "$FALLBACK_RECEIPT" "$APPROVED_PREVIEW_SHA256" \
-  --approved-inventories "$APPROVED_RECOVERY_DIGESTS" --require-preparation-boot
+  --approved-inventories "$APPROVED_RECOVERY_DIGESTS" --require-preparation-boot \
+  --require-service-boot-sets
 ```
 
 The current campaign checks the fallback reader preflight and each preparation,
 recovery and read-only review checkpoint with the same verifier as clean RC0 CI.
 Use `--require-preparation-boot` with `trial-interruption` when checking one new
-trial on its own. For an older approved campaign use its recorded harness and
-arguments.
+trial on its own. Before each NFS, SMB and iSCSI phase, the harness records the
+SHA-256 of the selected archive's kernel, device-tree and root filesystem
+checksum list. `--require-service-boot-sets` requires the recorded fallback,
+candidate and fallback digests in that order, each followed by its guest
+outcome. Use the same option when checking one new service interruption on
+its own. For an older approved campaign use its recorded harness and arguments.
 
 Use the preview digest recorded at approval and the separately approved
 comparison receipts. The checker verifies each pinned checksum inventory
