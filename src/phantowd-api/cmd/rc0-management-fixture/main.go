@@ -223,6 +223,9 @@ func check() error {
 	switch phase {
 	case "verify":
 		if err = runtimeAbsent(); err == nil {
+			if os.Getenv("PHANTOWD_RC0_ADMIN_PASSWORD_INTERRUPTION") == "1" {
+				return interruptAfterAdministratorPasswordChange(ctx, credentials, strings.TrimSpace(string(secret)))
+			}
 			if os.Getenv("PHANTOWD_RC0_TLS_PENDING") == "1" {
 				return stageTLSFixture(ctx, credentials, false)
 			}
@@ -232,6 +235,10 @@ func check() error {
 			err = renewCertificate(ctx, credentials)
 		}
 	case "rotated":
+		if os.Getenv("PHANTOWD_RC0_ADMIN_PASSWORD_INTERRUPTION") == "1" {
+			err = reopenAfterAdministratorPasswordChange(ctx, credentials, strings.TrimSpace(string(secret)))
+			break
+		}
 		if os.Getenv("PHANTOWD_RC0_TLS_PENDING") == "1" {
 			if err := resumeTLSFixture(ctx); err != nil {
 				return err

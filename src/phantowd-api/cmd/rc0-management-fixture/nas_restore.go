@@ -107,7 +107,7 @@ func rehearseNASRestore(ctx context.Context, credentials []byte, firstBoot bool)
 
 func saveFixtureRestore(ctx context.Context, client *http.Client, proposed, expected []byte) error {
 	get := func(path string) ([]byte, error) {
-		return fixtureRestoreRequest(ctx, client, http.MethodGet, path, nil, "", 200)
+		return fixtureManagementRequest(ctx, client, http.MethodGet, path, nil, "", 200)
 	}
 	session, err := get("/api/v1/auth/session")
 	var auth struct {
@@ -122,7 +122,7 @@ func saveFixtureRestore(ctx context.Context, client *http.Client, proposed, expe
 		return errors.New("fixture restore baseline backup unavailable")
 	}
 	archived := fmt.Appendf(nil, `{"format":%q,"schema_version":1,"configuration":%s}`, naspolicy.BackupFormat, proposed)
-	preview, err := fixtureRestoreRequest(ctx, client, http.MethodPost, "/api/v1/nas-services/restore-preview", archived, auth.CSRF, 200)
+	preview, err := fixtureManagementRequest(ctx, client, http.MethodPost, "/api/v1/nas-services/restore-preview", archived, auth.CSRF, 200)
 	var candidate struct {
 		Candidate string `json:"candidate_json"`
 		Saved     bool   `json:"saved"`
@@ -136,7 +136,7 @@ func saveFixtureRestore(ctx context.Context, client *http.Client, proposed, expe
 	if err != nil || !bytes.Equal(afterPreview, backup) {
 		return errors.New("preview changed the original backup")
 	}
-	ack, err := fixtureRestoreRequest(ctx, client, http.MethodPut, configurationPath, []byte(candidate.Candidate), auth.CSRF, 200)
+	ack, err := fixtureManagementRequest(ctx, client, http.MethodPut, configurationPath, []byte(candidate.Candidate), auth.CSRF, 200)
 	var save struct {
 		Revision uint64 `json:"revision"`
 		Saved    bool   `json:"saved"`
@@ -145,14 +145,14 @@ func saveFixtureRestore(ctx context.Context, client *http.Client, proposed, expe
 	if err != nil || json.Unmarshal(ack, &save) != nil || save.Revision != 2 || !save.Saved || save.Applied {
 		return errors.New("fixture restore save acknowledgement differs")
 	}
-	if _, err := fixtureRestoreRequest(ctx, client, http.MethodPut, configurationPath, []byte(candidate.Candidate), auth.CSRF, 409); err != nil {
+	if _, err := fixtureManagementRequest(ctx, client, http.MethodPut, configurationPath, []byte(candidate.Candidate), auth.CSRF, 409); err != nil {
 		return err
 	}
 	return checkFixtureRestoreReadback(ctx, client, expected)
 }
 
 func checkFixtureRestoreReadback(ctx context.Context, client *http.Client, expected []byte) error {
-	body, err := fixtureRestoreRequest(ctx, client, http.MethodGet, configurationPath, nil, "", 200)
+	body, err := fixtureManagementRequest(ctx, client, http.MethodGet, configurationPath, nil, "", 200)
 	var result struct {
 		Revision      uint64          `json:"revision"`
 		Configuration json.RawMessage `json:"configuration"`
@@ -165,7 +165,7 @@ func checkFixtureRestoreReadback(ctx context.Context, client *http.Client, expec
 	return nil
 }
 
-func fixtureRestoreRequest(ctx context.Context, client *http.Client, method, path string, data []byte, csrf string, status int) ([]byte, error) {
+func fixtureManagementRequest(ctx context.Context, client *http.Client, method, path string, data []byte, csrf string, status int) ([]byte, error) {
 	request, err := http.NewRequestWithContext(ctx, method, origin+path, bytes.NewReader(data))
 	if err != nil {
 		return nil, err
@@ -173,9 +173,11 @@ func fixtureRestoreRequest(ctx context.Context, client *http.Client, method, pat
 	if method != http.MethodGet {
 		request.Header.Set("Origin", origin)
 		request.Header.Set("Content-Type", "application/json")
-		request.Header.Set("X-PhantoWD-CSRF", csrf)
+		if csrf != "" {
+			request.Header.Set("X-PhantoWD-CSRF", csrf)
+		}
 	}
-	if method == http.MethodPost {
+	if path == "/api/v1/nas-services/restore-preview" {
 		request.Header.Set("X-PhantoWD-Expected-Revision", "1")
 	}
 	response, err := client.Do(request)
@@ -186,7 +188,7 @@ func fixtureRestoreRequest(ctx context.Context, client *http.Client, method, pat
 	const limit = 2 * naspolicy.MaxBackupBytes
 	body, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
 	if err != nil || len(body) > limit || response.StatusCode != status {
-		return nil, fmt.Errorf("fixture restore %s %s returned %d, want %d", method, path, response.StatusCode, status)
+		return nil, fmt.Errorf("management fixture %s %s returned %d, want %d", method, path, response.StatusCode, status)
 	}
 	return body, nil
 }

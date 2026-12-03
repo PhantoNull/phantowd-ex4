@@ -2552,6 +2552,11 @@ milestone before enabling its controls; M1/M6 for deployment.
   entries without disclosing credentials or changing the files. The RC0
   management fixture checks live refusal, the original revision and retained
   pending evidence before continuing authenticated HTTPS recovery.
+  The password interruption rehearsal uses the live HTTPS change endpoint on
+  disposable ext4, checks revocation of a separate session, and stops QEMU at
+  the confirmed commit. The next boot rejects the old password, authenticates
+  the replacement and reports revision 2 with the same TLS identity and NAS
+  policy. [Password interruption rehearsal](src/phantowd-api/README.md#administrator-password-change)
   Platform admission of the console and state
   medium, persistent first-use authority and reset recovery remain open.
 - **M5.2 — HTTPS lifecycle.** Specify initial certificate trust, device naming,

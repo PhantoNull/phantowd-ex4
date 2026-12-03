@@ -1576,6 +1576,24 @@ DOM, host refusal/concurrency/error tests, real ARMv5 HTTPS and independent
 two-boot handler tests cover this flow. Visual/accessibility qualification,
 ownership/bootstrap, certificate lifecycle and recovery are still release gates.
 
+Run the supervised RC0 password interruption rehearsal on a current ARMv5
+research image using the pinned host Go toolchain.
+
+```sh
+sh support/qemu-rc0-management.sh "$RC0_IMAGES" "$HOST_GO" "$LOG_PREFIX" \
+  admin-password-interruption
+```
+
+On disposable ext4 state the fixture rotates the password over authenticated
+HTTPS and checks that another live session is revoked. QEMU is stopped at the
+confirmed commit while supervision is still running. On the next boot ext4
+replays the state journal and the original TLS identity and NAS policy survive.
+The old password is refused,
+the new password authenticates and the offline reviewer reports revision 2.
+Keep the three guest logs and the runner summary. This exercise covers the
+supervised QEMU path after a committed rotation. Physical power-loss tests
+remain part of dedicated EX4 qualification.
+
 Firmware source and test builds are developed and checked locally/QEMU and by
 GitHub Actions. Intended user-facing distribution is through versioned GitHub
 Releases; users are not expected to compile the source locally. Actions runs

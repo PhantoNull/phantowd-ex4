@@ -13,6 +13,8 @@ TLS_READY = b"PHANTOWD_RC0_TLS_INTERRUPT_READY replacement=authenticated synced=
 TLS_INTERRUPTED = "PHANTOWD_RC0_TLS_GUEST_INTERRUPTED guest=armv5 signal=SIGKILL synced=true"
 TLS_STAGE_READY = b"PHANTOWD_RC0_TLS_STAGE_READY previous=authenticated approved=separate-volume stage=synced publication=pending"
 TLS_PARTIAL_READY = b"PHANTOWD_RC0_TLS_PARTIAL_READY previous=authenticated approved=separate-volume stage=synced publication=incomplete"
+ADMIN_READY = b"PHANTOWD_RC0_ADMIN_PASSWORD_CUT_READY https=verified rotation=committed other_session=revoked supervisor=live"
+ADMIN_INTERRUPTED = "PHANTOWD_RC0_ADMIN_PASSWORD_INTERRUPTED guest=armv5 signal=SIGKILL committed=true"
 
 
 def interrupt_guest(log, command, ready=STAGED):
@@ -43,15 +45,16 @@ def interrupt_guest(log, command, ready=STAGED):
 def main():
     arguments = sys.argv[1:]
     ready, interrupted = STAGED, INTERRUPTED
-    tls_checkpoints = {
-        "--tls-replacement": TLS_READY,
-        "--tls-staged-replacement": TLS_STAGE_READY,
-        "--tls-incomplete-replacement": TLS_PARTIAL_READY,
+    checkpoints = {
+        "--tls-replacement": (TLS_READY, TLS_INTERRUPTED),
+        "--tls-staged-replacement": (TLS_STAGE_READY, TLS_INTERRUPTED),
+        "--tls-incomplete-replacement": (TLS_PARTIAL_READY, TLS_INTERRUPTED),
+        "--admin-password": (ADMIN_READY, ADMIN_INTERRUPTED),
     }
-    if arguments and arguments[0] in tls_checkpoints:
-        ready, interrupted = tls_checkpoints[arguments.pop(0)], TLS_INTERRUPTED
+    if arguments and arguments[0] in checkpoints:
+        ready, interrupted = checkpoints[arguments.pop(0)]
     if len(arguments) < 2:
-        sys.exit("usage: qemu-rc0-initial-interrupt.py [TLS-CHECKPOINT] LOG COMMAND [ARGUMENT ...]")
+        sys.exit("usage: qemu-rc0-initial-interrupt.py [CHECKPOINT] LOG COMMAND [ARGUMENT ...]")
     log = Path(arguments[0])
     try:
         interrupt_guest(log, arguments[1:], ready)
