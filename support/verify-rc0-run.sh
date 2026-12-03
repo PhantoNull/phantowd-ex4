@@ -138,6 +138,9 @@ case "$workflow" in
     *'--verify-cooling-runtime '*) set -- "$@" cooling-runtime:cooling-runtime ;;
 esac
 case "$workflow" in
+    *'--verify-storage-read-only '*) set -- "$@" storage-read-only:storage-read-only ;;
+esac
+case "$workflow" in
     *'--verify-volume-registry '*) set -- "$@" volume-registry:volume-registry ;;
 esac
 case "$workflow" in

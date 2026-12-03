@@ -15,7 +15,7 @@ case "${1:-}" in
         run_attempt=$3
         lane=$4
         ;;
-    --verify-candidate|--verify-trial|--verify-trial-post-reboot|--verify-trial-preparation-boot|--verify-trial-first-boot-deadline|--verify-trial-fallback-approval|--verify-mixed|--verify-cooling-hold|--verify-cooling-console|--verify-cooling-trial-history|--verify-cooling-runtime|--verify-cooling-runtime-iscsi|--verify-network-trial|--verify-initial-recovery|--verify-initial-recovery-console|--verify-tls-persistence|--verify-tls-and-boot-resumption|--verify-nas-restore|--verify-nas-restore-recovery|--verify-nas-restore-old-receipt|--verify-nas-restore-repeated-receipt|--verify-nas-restore-repeated-unpublished|--verify-volume-registry|--verify-state-recovery|--verify-smb|--verify-smb-with-read-only)
+    --verify-candidate|--verify-trial|--verify-trial-post-reboot|--verify-trial-preparation-boot|--verify-trial-first-boot-deadline|--verify-trial-fallback-approval|--verify-mixed|--verify-cooling-hold|--verify-cooling-console|--verify-cooling-trial-history|--verify-cooling-runtime|--verify-cooling-runtime-iscsi|--verify-network-trial|--verify-initial-recovery|--verify-initial-recovery-console|--verify-tls-persistence|--verify-tls-and-boot-resumption|--verify-nas-restore|--verify-nas-restore-recovery|--verify-nas-restore-old-receipt|--verify-nas-restore-repeated-receipt|--verify-nas-restore-repeated-unpublished|--verify-volume-registry|--verify-state-recovery|--verify-smb|--verify-smb-with-read-only|--verify-storage-read-only)
         if [ "$#" -ne 6 ] && { [ "$1" != --verify-state-recovery ] || [ "$#" -ne 7 ]; }; then
             echo "usage: $0 $1 EVIDENCE-DIRECTORY RECEIPT RUN-ID RUN-ATTEMPT {one|two} [STATE-RECOVERY-LAYOUT]" >&2
             exit 2
@@ -188,11 +188,12 @@ if [ "$mode" = verify-mixed ]; then
 fi
 
 case "$mode" in
-verify-cooling-hold|verify-cooling-console|verify-cooling-trial-history|verify-cooling-runtime|verify-cooling-runtime-iscsi|verify-network-trial|verify-initial-recovery|verify-initial-recovery-console|verify-tls-persistence|verify-tls-and-boot-resumption|verify-nas-restore|verify-nas-restore-recovery|verify-nas-restore-old-receipt|verify-nas-restore-repeated-receipt|verify-nas-restore-repeated-unpublished|verify-volume-registry|verify-state-recovery|verify-smb|verify-smb-with-read-only)
+verify-cooling-hold|verify-cooling-console|verify-cooling-trial-history|verify-cooling-runtime|verify-cooling-runtime-iscsi|verify-network-trial|verify-initial-recovery|verify-initial-recovery-console|verify-tls-persistence|verify-tls-and-boot-resumption|verify-nas-restore|verify-nas-restore-recovery|verify-nas-restore-old-receipt|verify-nas-restore-repeated-receipt|verify-nas-restore-repeated-unpublished|verify-volume-registry|verify-state-recovery|verify-smb|verify-smb-with-read-only|verify-storage-read-only)
     evidence_mode=${mode#verify-}
     case "$evidence_mode" in
         cooling-hold|cooling-console|cooling-trial-history) set -- rc0-management.cooling-hold.log ;;
         cooling-runtime|cooling-runtime-iscsi) set -- rc0-management.mixed-cooling-loss-server.log rc0-management.mixed-cooling-loss-client.log ;;
+        storage-read-only) set -- rc0-management.mixed-storage-read-only-server.log rc0-management.mixed-storage-read-only-client.log ;;
         network-trial) set -- rc0-network-trial.log ;;
         initial-recovery|initial-recovery-console) set -- rc0-management.initial-recovery-stage.log rc0-management.initial-recovery-resume.log ;;
         tls-persistence|tls-and-boot-resumption) set -- rc0-management.seed.log rc0-management.verify.log rc0-management.rotated.log ;;
@@ -293,6 +294,9 @@ verify-cooling-hold|verify-cooling-console|verify-cooling-trial-history|verify-c
                 set -- --require-held-iscsi-read "$@"
             fi
             python3 -B "$script_dir/qemu-rc0-pair.py" --mixed-cooling-loss-evidence "$@"
+            ;;
+        storage-read-only)
+            python3 -B "$script_dir/qemu-rc0-pair.py" --mixed-storage-read-only-evidence "$left/$1" "$left/$2"
             ;;
         network-trial)
             if ! awk -v profile=network-pair -f "$script_dir/tests/verify-revisionstore-media-log.awk" "$left/$1"; then

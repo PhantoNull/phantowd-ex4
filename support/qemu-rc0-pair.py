@@ -52,6 +52,7 @@ DEFERRED_CLIENT_MARKERS = {
     "smb": SMB_LISTENING,
     "mixed": MIXED_LISTENING,
     "mixed-cooling-loss": MIXED_LISTENING,
+    "mixed-storage-read-only": MIXED_LISTENING,
 }
 SQUASHFS_ROOT = "VFS: Mounted root (squashfs filesystem) readonly on device 8:0."
 EXT2_ROOT = "VFS: Mounted root (ext2 filesystem) readonly on device 8:0."
@@ -225,6 +226,17 @@ PAIRS = {
             "nfs_new=dropped nfs_mounted_io=blocked iscsi_new=dropped",
         ),
     },
+    "mixed-storage-read-only": {
+        "server": (
+            MIXED_LISTENING,
+            "PHANTOWD_RC0_MIXED_STORAGE_SERVER admitted=smb,nfs,iscsi source=read-only same_mount=verified "
+            "original_bind=writable source_restored=review cooling=verified ingress=quarantined data=preserved https=authenticated",
+        ),
+        "client": (
+            "PHANTOWD_RC0_MIXED_STORAGE_CLIENT sessions=held original_writes=verified smb_new=dropped "
+            "nfs_new=dropped nfs_mounted_io=blocked iscsi_new=dropped",
+        ),
+    },
     "lio": {
         "server": (
             "PHANTOWD_LIO_PLATFORM_READY occupied=preserved foreign=preserved mounted=owned roles=released anchor=restored",
@@ -358,6 +370,9 @@ def check_mixed_oom(lines, terminal, *, required):
 COOLING_ISCSI_READ = (
     "PHANTOWD_RC0_MIXED_COOLING_ISCSI_READ session=original request=sent result=timeout reconnect=disabled"
 )
+STORAGE_ISCSI_READ = (
+    "PHANTOWD_RC0_MIXED_STORAGE_ISCSI_READ session=original request=sent result=timeout reconnect=disabled"
+)
 SAMBA_STATE_RECOVERY = (
     "PHANTOWD_RC0_SAMBA_STATE_RECOVERY ordinary=refused absent=refused "
     "unknown=retained nonempty=retained unsafe=refused published=original replay=refused"
@@ -376,18 +391,21 @@ def check_guest(protocol, role, code, log, archive_rollback=False, squashfs=Fals
     if protocol == "smb" and role == "server" and require_samba_state_recovery:
         if lines.count(SAMBA_STATE_RECOVERY) != 1 or lines.index(SAMBA_STATE_RECOVERY) > lines.index(SMB_ENROLLMENT):
             raise RuntimeError("RC0 Samba state recovery did not precede account enrollment")
-    if protocol == "mixed-cooling-loss":
+    if protocol in ("mixed-cooling-loss", "mixed-storage-read-only"):
+        read_only_source = protocol == "mixed-storage-read-only"
+        prefix = "PHANTOWD_RC0_MIXED_STORAGE_" if read_only_source else "PHANTOWD_RC0_MIXED_COOLING_"
+        read_marker = STORAGE_ISCSI_READ if read_only_source else COOLING_ISCSI_READ
         sequence = []
         for line in lines:
-            if line in (EXT2_ROOT, SQUASHFS_ROOT, MIXED_LISTENING) or line.startswith("PHANTOWD_RC0_MIXED_COOLING_"):
+            if line in (EXT2_ROOT, SQUASHFS_ROOT, MIXED_LISTENING) or line.startswith(prefix):
                 sequence.append(line)
             elif GUEST_REBOOT.fullmatch(line):
                 sequence.append(REBOOT)
         expected = [EXT2_ROOT, *PAIRS[protocol][role], REBOOT]
-        if role == "client" and (require_cooling_iscsi_read or COOLING_ISCSI_READ in lines):
-            expected.insert(1, COOLING_ISCSI_READ)
+        if role == "client" and (read_only_source or require_cooling_iscsi_read or read_marker in lines):
+            expected.insert(1, read_marker)
         if sequence != expected:
-            raise RuntimeError(f"RC0 {protocol} {role} lacks the ordered ext2 boot, cooling and reboot markers")
+            raise RuntimeError(f"RC0 {protocol} {role} lacks the ordered ext2 boot, quarantine and reboot markers")
     if protocol == "mixed" and require_full_volume and lines.count(MIXED_FULL_VOLUME[role]) != 1:
         raise RuntimeError(f"RC0 mixed {role} lacks the full data volume result")
     if protocol == "mixed":
@@ -669,6 +687,12 @@ if __name__ == "__main__":
                 sys.exit(f"Usage: qemu-rc0-pair.py {sys.argv[1]} SERVER_LOG CLIENT_LOG")
             protocol = "smb" if sys.argv[1] == "--smb-evidence" else "smb-storage-read-only"
             verify_smb_evidence(*map(Path, sys.argv[2:]), protocol)
+        elif sys.argv[1:2] == ["--mixed-storage-read-only-evidence"]:
+            if len(sys.argv) != 4:
+                sys.exit("Usage: qemu-rc0-pair.py --mixed-storage-read-only-evidence SERVER_LOG CLIENT_LOG")
+            server, client = map(Path, sys.argv[2:])
+            check_guest("mixed-storage-read-only", "server", 0, server)
+            check_guest("mixed-storage-read-only", "client", 0, client)
         elif sys.argv[1:2] == ["--mixed-cooling-loss-evidence"]:
             operands = sys.argv[2:]
             require_read = operands[:1] == ["--require-held-iscsi-read"]

@@ -21,7 +21,19 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func proveMixedCoolingLoss(ctx context.Context, credentials []byte, peer net.Conn, smbDir, nfsDir, backing string, uid, gid int) error {
+type mixedLoss int
+
+const (
+	mixedNoLoss mixedLoss = iota
+	mixedCoolingLoss
+	mixedStorageReadOnly
+)
+
+func proveMixedQuarantine(ctx context.Context, credentials []byte, peer net.Conn, smbDir, nfsDir, backing string, uid, gid int, loss mixedLoss) error {
+	change, reason, gate := withUnverifiedCoolingModel, "cooling_unverified", "admission_lost"
+	if loss == mixedStorageReadOnly {
+		change, reason, gate = withReadOnlyFixtureSource, storageReviewReason, "qemu_research"
+	}
 	name, payload := mixedRoundFile(0)
 	verifyData := func() error {
 		return errors.Join(waitSMBContents(ctx, smbDir+"/"+name, payload),
@@ -33,7 +45,7 @@ func proveMixedCoolingLoss(ctx context.Context, credentials []byte, peer net.Con
 			return err
 		}
 		admitted := map[string]string{"smb": "admitted", "nfs": "admitted", "iscsi": "admitted"}
-		if err := expectMixedCoolingStatus(ctx, client, admitted, nil, "qemu_research"); err != nil {
+		if err := awaitMixedQuarantineStatus(ctx, client, admitted, nil, "qemu_research"); err != nil {
 			return err
 		}
 		if err := verifyMixedServerRound(ctx, peer, smbDir+"/"+name, payload); err != nil {
@@ -46,26 +58,26 @@ func proveMixedCoolingLoss(ctx context.Context, credentials []byte, peer net.Con
 			return err
 		}
 		review := map[string]string{"smb": "review_required", "nfs": "review_required", "iscsi": "review_required"}
-		reasons := map[string]string{"smb": "cooling_unverified", "nfs": "cooling_unverified", "iscsi": "cooling_unverified"}
-		if err := withUnverifiedCoolingModel(func() error {
-			return errors.Join(expectMixedCoolingStatus(ctx, client, review, reasons, "admission_lost"),
+		reasons := map[string]string{"smb": reason, "nfs": reason, "iscsi": reason}
+		if err := change(func() error {
+			return errors.Join(awaitMixedQuarantineStatus(ctx, client, review, reasons, gate),
 				waitForSMBQuarantine(ctx), waitForNFSQuarantine(ctx), waitForISCSIQuarantine(ctx))
 		}); err != nil {
 			return err
 		}
-		// The platform check reads the original model again. The retained
-		// supervisor must keep all quarantines while that evidence is visible.
-		status, err := runFixtureCoolingConsole(ctx)
-		if err != nil || status != "cooling=qemu-research soc_temperature_status=not-applicable\n" {
-			return errors.New("fixture did not restore the original model observation")
+		if loss == mixedCoolingLoss {
+			status, err := runFixtureCoolingConsole(ctx)
+			if err != nil || status != "cooling=qemu-research soc_temperature_status=not-applicable\n" {
+				return errors.New("fixture did not restore the original model observation")
+			}
 		}
-		if _, err := io.WriteString(peer, "cooling-quarantined\n"); err != nil {
+		if _, err := io.WriteString(peer, "quarantined\n"); err != nil {
 			return err
 		}
-		if err := readNFSTestMessage(peer, "cooling-blocked\n"); err != nil {
+		if err := readNFSTestMessage(peer, "blocked\n"); err != nil {
 			return err
 		}
-		if err := expectMixedCoolingStatus(ctx, client, review, reasons, "admission_lost"); err != nil {
+		if err := awaitMixedQuarantineStatus(ctx, client, review, reasons, gate); err != nil {
 			return err
 		}
 		return errors.Join(verifyData(), checkBootStorage(true), waitForSMBQuarantine(ctx),
@@ -77,11 +89,15 @@ func proveMixedCoolingLoss(ctx context.Context, credentials []byte, peer net.Con
 	if _, err := io.WriteString(peer, "verified\n"); err != nil {
 		return err
 	}
-	fmt.Println("PHANTOWD_RC0_MIXED_COOLING_SERVER admitted=smb,nfs,iscsi runtime_loss=latched model_restored=verified ingress=quarantined data=preserved https=authenticated")
+	if loss == mixedStorageReadOnly {
+		fmt.Println("PHANTOWD_RC0_MIXED_STORAGE_SERVER admitted=smb,nfs,iscsi source=read-only same_mount=verified original_bind=writable source_restored=review cooling=verified ingress=quarantined data=preserved https=authenticated")
+	} else {
+		fmt.Println("PHANTOWD_RC0_MIXED_COOLING_SERVER admitted=smb,nfs,iscsi runtime_loss=latched model_restored=verified ingress=quarantined data=preserved https=authenticated")
+	}
 	return nil
 }
 
-func expectMixedCoolingStatus(ctx context.Context, client *http.Client, want, reasons map[string]string, gate string) error {
+func awaitMixedQuarantineStatus(ctx context.Context, client *http.Client, want, reasons map[string]string, gate string) error {
 	budget, cancel := context.WithTimeout(ctx, fixtureRuntimeStatusTimeout)
 	defer cancel()
 	ticker := time.NewTicker(100 * time.Millisecond)
@@ -94,11 +110,10 @@ func expectMixedCoolingStatus(ctx context.Context, client *http.Client, want, re
 		if observed.CoolingGate == gate && maps.Equal(observed.Services, want) && maps.Equal(observed.ReviewReasons, reasons) {
 			return nil
 		}
-		// Owners observe cooling loss on separate watchdog ticks. Read a full
-		// matching snapshot only after all three have completed quarantine.
+		// Each service observes the change on its own watchdog tick.
 		select {
 		case <-budget.Done():
-			return fmt.Errorf("cooling status did not settle to %q: gate=%q, services=%v, reasons=%v: %w",
+			return fmt.Errorf("mixed status did not settle with cooling %q: gate=%q, services=%v, reasons=%v: %w",
 				gate, observed.CoolingGate, observed.Services, observed.ReviewReasons, budget.Err())
 		case <-ticker.C:
 		}
@@ -119,8 +134,8 @@ func withUnverifiedCoolingModel(run func() error) (result error) {
 	return run()
 }
 
-func verifyMixedCoolingClient(ctx context.Context, peer net.Conn, initiator *exec.Cmd, input io.Writer, output *bufio.Scanner) error {
-	if err := readNFSTestMessage(peer, "cooling-quarantined\n"); err != nil {
+func verifyMixedQuarantineClient(ctx context.Context, peer net.Conn, initiator *exec.Cmd, input io.Writer, output *bufio.Scanner, loss mixedLoss) error {
+	if err := readNFSTestMessage(peer, "quarantined\n"); err != nil {
 		return err
 	}
 	dialer := net.Dialer{Timeout: 800 * time.Millisecond}
@@ -128,11 +143,11 @@ func verifyMixedCoolingClient(ctx context.Context, peer net.Conn, initiator *exe
 		conn, err := dialer.DialContext(ctx, "tcp4", net.JoinHostPort(rc0NFSServer, port))
 		if err == nil {
 			conn.Close()
-			return fmt.Errorf("loss of cooling approval left TCP port %s reachable", port)
+			return fmt.Errorf("mixed quarantine left TCP port %s reachable", port)
 		}
 		var timeout net.Error
 		if !errors.As(err, &timeout) || !timeout.Timeout() || ctx.Err() != nil {
-			return fmt.Errorf("cooling quarantine did not drop TCP port %s: %w", port, err)
+			return fmt.Errorf("mixed quarantine did not drop TCP port %s: %w", port, err)
 		}
 	}
 	if _, err := os.ReadFile(rc0NFSClientDir + "/" + retainedNFSFile); !errors.Is(err, unix.EIO) && !errors.Is(err, unix.ETIMEDOUT) {
@@ -144,16 +159,20 @@ func verifyMixedCoolingClient(ctx context.Context, peer net.Conn, initiator *exe
 	if !output.Scan() || output.Text() != "PHANTOWD_LIO_HELD_READ_BLOCKED" {
 		return errors.Join(errors.New("original iSCSI session did not prove a blocked read"), output.Err())
 	}
-	fmt.Println("PHANTOWD_RC0_MIXED_COOLING_ISCSI_READ session=original request=sent result=timeout reconnect=disabled")
-	if _, err := io.WriteString(peer, "cooling-blocked\n"); err != nil {
+	proof := "PHANTOWD_RC0_MIXED_COOLING"
+	if loss == mixedStorageReadOnly {
+		proof = "PHANTOWD_RC0_MIXED_STORAGE"
+	}
+	fmt.Printf("%s_ISCSI_READ session=original request=sent result=timeout reconnect=disabled\n", proof)
+	if _, err := io.WriteString(peer, "blocked\n"); err != nil {
 		return err
 	}
 	if err := readNFSTestMessage(peer, "verified\n"); err != nil {
 		return err
 	}
 	if err := stopHeldMixedISCSI(ctx, initiator); err != nil {
-		return fmt.Errorf("stop held iSCSI client after cooling quarantine: %w", err)
+		return fmt.Errorf("stop held iSCSI client after quarantine: %w", err)
 	}
-	fmt.Println("PHANTOWD_RC0_MIXED_COOLING_CLIENT sessions=held original_writes=verified smb_new=dropped nfs_new=dropped nfs_mounted_io=blocked iscsi_new=dropped")
+	fmt.Printf("%s_CLIENT sessions=held original_writes=verified smb_new=dropped nfs_new=dropped nfs_mounted_io=blocked iscsi_new=dropped\n", proof)
 	return nil
 }

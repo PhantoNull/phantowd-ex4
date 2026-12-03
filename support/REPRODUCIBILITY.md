@@ -1069,6 +1069,28 @@ boot hashes. The independent clean comparison remains required.
 [Third run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47088815441) ·
 [Fourth run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47097434861)
 
+## Check RC0 storage changing to read-only during active sessions
+
+Each build lane keeps its server and client serial logs for 30 days under
+`phantowd-rc0-storage-read-only-ATTEMPT-LANE`. Replay both lanes with the
+exact checkout and the same-attempt comparison receipt.
+
+```sh
+sh support/rc0-reproducibility-receipt.sh --verify-storage-read-only \
+  "$STORAGE_READ_ONLY_EVIDENCE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE"
+```
+
+The ARMv5 server remounts the approved source read-only with the same mount ID
+and a separate writable service bind. It checks that SMB, NFS and iSCSI
+quarantine ingress together while the board observation stays healthy. The
+client checks blocked new connections, an uncached lookup on the original NFS
+mount and a timed-out READ on the original iSCSI socket with reconnection
+disabled. The server verifies the original writes, retained review after the
+source returns to writable and authenticated HTTPS. The verifier binds the
+ordered logs to the lane, run, attempt and image inventory. The fixture uses
+disposable ext4 media under QEMU. Selective per-volume recovery and physical
+storage behavior still require their own qualification.
+
 ## Start the SMB rotation peer after server admission
 
 Lane two of `47098606554` and lane one of `47100664431` both completed the

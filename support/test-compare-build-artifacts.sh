@@ -556,6 +556,33 @@ cp "$trial/SHA256SUMS" "$runtime/SHA256SUMS"
 run_receipt --lane-source 123456789 2 two > "$runtime/source.txt"
 write_runtime_checksums
 run_receipt --verify-cooling-runtime "$runtime" "$full_receipt" 123456789 2 two >/dev/null
+storage="$temporary/storage-read-only"
+mkdir "$storage"
+cp "$trial/source.txt" "$trial/SHA256SUMS" "$storage/"
+storage_server=rc0-management.mixed-storage-read-only-server.log
+storage_client=rc0-management.mixed-storage-read-only-client.log
+printf '%s\r\n' "$ext2" \
+    'PHANTOWD_RC0_MIXED_LISTENING scope=qemu-armv5' \
+    'PHANTOWD_RC0_MIXED_STORAGE_SERVER admitted=smb,nfs,iscsi source=read-only same_mount=verified original_bind=writable source_restored=review cooling=verified ingress=quarantined data=preserved https=authenticated' \
+    'reboot: Restarting system' > "$storage/$storage_server"
+printf '%s\n' "$ext2" \
+    'PHANTOWD_RC0_MIXED_STORAGE_ISCSI_READ session=original request=sent result=timeout reconnect=disabled' \
+    'PHANTOWD_RC0_MIXED_STORAGE_CLIENT sessions=held original_writes=verified smb_new=dropped nfs_new=dropped nfs_mounted_io=blocked iscsi_new=dropped' \
+    'reboot: Restarting system' > "$temporary/storage-client.log"
+write_storage_checksums() (
+    cd "$storage"
+    sha256sum "$storage_server" "$storage_client" source.txt SHA256SUMS > evidence.sha256
+)
+cp "$temporary/storage-client.log" "$storage/$storage_client"
+write_storage_checksums
+run_receipt --verify-storage-read-only "$storage" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 storage-read-only evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+expect_no_receipt --verify-storage-read-only "$storage" "$full_receipt" 123456789 2 two
+for edit in '2d' '2{h;d;};3G' '2s/result=timeout/result=success/'; do
+    sed "$edit" "$temporary/storage-client.log" > "$storage/$storage_client"
+    write_storage_checksums
+    expect_no_receipt --verify-storage-read-only "$storage" "$full_receipt" 123456789 2 one
+done
 registry="$temporary/volume-registry"
 mkdir "$registry"
 cp "$trial/source.txt" "$trial/SHA256SUMS" "$registry/"

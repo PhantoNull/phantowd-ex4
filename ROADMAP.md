@@ -1606,8 +1606,18 @@ are missing. **Depends on:** M1; M7 for hardware.
   lets the original packet filter quarantine the target even when a check
   exhausts its deadline. The paired ARMv5 source replacement test verifies
   preserved writes on both LUNs, blocked new and existing traffic and
-  retained review after the mount returns. Per-volume isolation and
-  hardware loss and recovery remain open.
+  retained review after the mount returns. A mixed ARMv5 guest pair now
+  runs SMB, NFSv3 and iSCSI from the same ext4 source and remounts it
+  read-only with the original mount ID and writable service bind intact.
+  It verifies that new connections to all three services are blocked,
+  an uncached lookup on the original NFS mount fails and a READ on the
+  original iSCSI socket times out without reconnecting. After the source
+  returns to writable, review stays latched, the original writes remain
+  intact, and authenticated HTTPS responds. Cooling reports healthy
+  throughout the storage fault. The check passed locally in QEMU using
+  the archived RC0 kernel and current API. Both clean CI lanes now require
+  these serial proofs before publishing a comparison receipt.
+  Per-volume isolation and hardware loss and recovery remain open.
   The group lease is not a production volume monitor or a per-service routing
   mechanism: dependent services are not yet owned, selectively withdrawn, or
   recovered by volume identity. M3.5 remains incomplete until production

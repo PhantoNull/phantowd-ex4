@@ -34,7 +34,7 @@ func mixedRoundFile(round int) (name, payload string) {
 	return name, "RC0 concurrent transfer " + name + "\n"
 }
 
-func mixedServer(ctx context.Context, credentials, secret []byte, coolingLoss bool) error {
+func mixedServer(ctx context.Context, credentials, secret []byte, loss mixedLoss) error {
 	nic, err := nfsInterface("52:54:00:12:34:01")
 	if err != nil {
 		return err
@@ -107,8 +107,8 @@ func mixedServer(ctx context.Context, credentials, secret []byte, coolingLoss bo
 	if err := readNFSTestMessage(peer, "ready\n"); err != nil {
 		return err
 	}
-	if coolingLoss {
-		return proveMixedCoolingLoss(ctx, credentials, peer, smbDir, nfsDir, backing, uid, gid)
+	if loss != mixedNoLoss {
+		return proveMixedQuarantine(ctx, credentials, peer, smbDir, nfsDir, backing, uid, gid, loss)
 	}
 
 	// An ordinary management-only stop has no NFS drain confirmation.
@@ -307,7 +307,7 @@ func drainMixedServices(ctx context.Context, peer net.Conn, credentials []byte) 
 	return nil
 }
 
-func mixedClient(ctx context.Context, coolingLoss bool) error {
+func mixedClient(ctx context.Context, loss mixedLoss) error {
 	nic, err := nfsInterface("52:54:00:12:34:02")
 	if err != nil {
 		return err
@@ -339,7 +339,7 @@ func mixedClient(ctx context.Context, coolingLoss bool) error {
 	}
 
 	iscsiMode := "network-owned-hold"
-	if coolingLoss {
+	if loss != mixedNoLoss {
 		iscsiMode = "network-owned-cooling-hold"
 	}
 	iscsi := exec.CommandContext(ctx, fixtureFile("initiator"), iscsiMode)
@@ -374,8 +374,8 @@ func mixedClient(ctx context.Context, coolingLoss bool) error {
 		if _, err := io.WriteString(peer, "written\n"); err != nil {
 			return err
 		}
-		if coolingLoss {
-			return verifyMixedCoolingClient(ctx, peer, iscsi, iscsiInput, reader)
+		if loss != mixedNoLoss {
+			return verifyMixedQuarantineClient(ctx, peer, iscsi, iscsiInput, reader, loss)
 		}
 		if round == 0 {
 			if err := checkMixedClientFullVolume(ctx, peer, smbInput, iscsiInput, reader, name, payload); err != nil {
