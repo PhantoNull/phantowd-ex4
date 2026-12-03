@@ -112,7 +112,8 @@ func decode(r io.Reader) (document, error) {
 	return d, nil
 }
 func codec() revisionstore.Codec[document] {
-	return revisionstore.Codec[document]{CurrentName: CurrentFile, PendingName: ".chap-secrets.pending", MaxBytes: maxBytes,
+	return revisionstore.Codec[document]{CurrentName: CurrentFile, PendingName: ".chap-secrets.pending",
+		IntentName: ".chap-secrets.intent", RefusePending: true, RefuseExtraEntries: true, MaxBytes: maxBytes,
 		Decode: decode, Validate: validate, Revision: func(d document) uint64 { return d.Revision }}
 }
 
@@ -125,7 +126,8 @@ type Owner struct {
 // Open requires stable effective UID 0 and a pre-provisioned local root-owned
 // 0700 directory under trusted parents, with a root-owned 0600 single-link file.
 // The shared transaction engine performs its reopen fsync boundary, but this
-// wrapper cannot create, initialize, commit, recover or rotate a document.
+// opener cannot create or initialize a document. Rotation requires a
+// separately held policy lease and the offline launcher authority.
 func Open(directory string) (*Owner, error) {
 	if os.Geteuid() != 0 {
 		return nil, ErrUnavailable

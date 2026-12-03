@@ -398,6 +398,10 @@ func prepareNetworkStorageApproval(protocol string, ingressIndex int) error {
 }
 
 func prepareStorageApprovalWithEndpoints(ingressIndex int, protocols ...string) error {
+	return prepareStorageApprovalAtRevision(ingressIndex, 1, protocols...)
+}
+
+func prepareStorageApprovalAtRevision(ingressIndex int, chapRevision uint64, protocols ...string) error {
 	observed, err := storageMount(storageSource)
 	if err != nil || observed.Attributes&unix.STATX_ATTR_MOUNT_ROOT == 0 {
 		return errors.Join(errors.New("fixture storage source is not mounted"), err)
@@ -409,8 +413,8 @@ func prepareStorageApprovalWithEndpoints(ingressIndex int, protocols ...string) 
 	if ingressIndex > 0 {
 		for _, protocol := range protocols {
 			if protocol == "iscsi" {
-				data = fmt.Appendf(data, `,"iscsi":{"address":%q,"ingress_index":%d,"target_id":%q,"credential_revision":1,"initiator_addresses":[%q]}`,
-					rc0NFSServer, ingressIndex, fixtureTarget, rc0NFSAllowed)
+				data = fmt.Appendf(data, `,"iscsi":{"address":%q,"ingress_index":%d,"target_id":%q,"credential_revision":%d,"initiator_addresses":[%q]}`,
+					rc0NFSServer, ingressIndex, fixtureTarget, chapRevision, rc0NFSAllowed)
 			} else {
 				data = fmt.Appendf(data, `,%q:{"address":%q,"ingress_index":%d}`, protocol, rc0NFSServer, ingressIndex)
 			}

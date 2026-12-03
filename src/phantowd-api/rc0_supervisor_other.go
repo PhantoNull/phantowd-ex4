@@ -89,6 +89,10 @@ func provisionInheritedRC0ISCSICredentials(context.Context, string, io.Reader) e
 	return errors.New("RC0 iSCSI credential provisioning requires Linux")
 }
 
+func rotateInheritedRC0ISCSICredentials(context.Context, string, uint64, io.Reader) error {
+	return errors.New("RC0 iSCSI credential rotation requires Linux")
+}
+
 func configureInheritedRC0SambaAccount(context.Context, string, string, io.Reader) error {
 	return errors.New("RC0 Samba account configuration requires Linux")
 }

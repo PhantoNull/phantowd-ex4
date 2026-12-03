@@ -302,6 +302,23 @@ func runQEMULIONetworkPeer(initiator, mode string, loss, interrupt bool) error {
 	if _, err := control.Write([]byte{'D'}); err != nil {
 		return err
 	}
+	if mode == "network-restored-owned-hold" {
+		if !readLIOFixtureSignal(control, 'R') {
+			return ErrReview
+		}
+		for _, test := range []string{"network-rotation-old", "network-rotation-new"} {
+			probe := exec.CommandContext(ctx, initiator, test)
+			probe.Env, probe.Dir = []string{"PATH=/usr/bin:/bin"}, "/run/phantowd-lio"
+			proof, err := probe.CombinedOutput()
+			if err != nil || string(proof) != "PHANTOWD_LIO_CLIENT_READY case="+test+"\n" {
+				return errors.New("rotated network fixture did not verify " + test)
+			}
+		}
+		if _, err := control.Write([]byte{'V'}); err != nil {
+			return err
+		}
+		fmt.Println("PHANTOWD_RC0_ISCSI_ROTATION_CLIENT old_chap=refused new_chap=authenticated prior_blocks=verified logout=verified")
+	}
 	fmt.Println("PHANTOWD_LIO_NETWORK_CLIENT unlisted=dropped chap=verified new_fenced=dropped original_io=verified logout=verified")
 	return nil
 }

@@ -3854,7 +3854,12 @@ support per tested combination; refuse untested combinations without mutation.
   confirmed NAS policy descriptors. The launcher verifies the complete
   credential reference set and publishes the root-private role atomically.
   Normal management retains the role if present and rechecks it at shutdown.
-  Rotation and qualified iSCSI activation remain separate work.
+  Offline rotation uses the same policy confirmation and a matching vault
+  revision after verified service stop and grant withdrawal. The ARMv5 test
+  refuses a live client, an outstanding grant, a stale revision and retained
+  publication intent. It then uses a new approval for revision 2 and checks
+  actual CHAP rejection of the old secret and readback of both original LUNs
+  with the replacement. Physical qualification remains open.
   **Desired preview:** authenticated caller-only projection, exact decimals and advisory path overlaps; no state access or target activation.
   Manual dashboard review preserves original input bytes and retires stale results.
   A guided disabled-target/LUN0 draft preserves existing definitions and validates

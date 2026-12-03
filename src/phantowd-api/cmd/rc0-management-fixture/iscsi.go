@@ -141,6 +141,12 @@ func iscsiServer(ctx context.Context, credentials []byte, phase string) error {
 	if err := readISCSISignal(peer, 'A'); err != nil {
 		return err
 	}
+	if phase == "iscsi-server" {
+		var exit *exec.ExitError
+		if err := runFixtureCHAPRotate(ctx, 1); !errors.As(err, &exit) || ctx.Err() != nil {
+			return errors.New("offline CHAP rotation was accepted while a client was connected")
+		}
+	}
 	switch phase {
 	case "iscsi-loss-server":
 		return iscsiLossServer(ctx, peer, backing)
@@ -197,6 +203,12 @@ func iscsiServer(ctx context.Context, credentials []byte, phase string) error {
 	} else if err := checkRestoredFixtureISCSILUNs(backing, true); err != nil {
 		return err
 	}
+	if phase == "iscsi-server" {
+		var exit *exec.ExitError
+		if err := runFixtureCHAPRotate(ctx, 1); !errors.As(err, &exit) || ctx.Err() != nil {
+			return errors.New("offline CHAP rotation was accepted with the old storage grant still published")
+		}
+	}
 	if err := withdrawInitGrant(ctx); err != nil {
 		return err
 	}
@@ -206,6 +218,68 @@ func iscsiServer(ctx context.Context, credentials []byte, phase string) error {
 	} else {
 		fmt.Println("PHANTOWD_RC0_ISCSI_RESTORE_SERVER backup=unchanged restored_checkpoints=retained protocol_writes=verified extents=verified")
 	}
+	if phase == "iscsi-server" {
+		return reopenFixtureWithRotatedCHAP(ctx, peer, nic.Index, confirmed, backing)
+	}
+	return nil
+}
+
+func reopenFixtureWithRotatedCHAP(ctx context.Context, peer net.Conn, index int, policy, backing string) error {
+	var exit *exec.ExitError
+	if err := runFixtureCHAPRotate(ctx, 2); !errors.As(err, &exit) || ctx.Err() != nil {
+		return errors.New("offline CHAP rotation accepted a stale vault revision")
+	}
+	intent := chapRole + "/.chap-secrets.intent"
+	if err := os.WriteFile(intent, nil, 0600); err != nil {
+		return err
+	}
+	var before, after unix.Stat_t
+	if err := unix.Stat(intent, &before); err != nil {
+		return err
+	}
+	if err := runFixtureCHAPRotate(ctx, 1); !errors.As(err, &exit) || ctx.Err() != nil {
+		return errors.New("offline CHAP rotation accepted an interrupted credential publication")
+	}
+	if err := unix.Stat(intent, &after); err != nil || after != before {
+		return errors.Join(errors.New("offline CHAP rotation changed retained intent"), err)
+	}
+	if err := os.Remove(intent); err != nil {
+		return err
+	}
+	if err := runFixtureCHAPRotate(ctx, 1); err != nil {
+		return fmt.Errorf("offline CHAP rotation: %w", err)
+	}
+	if err := runFixtureCHAPRotate(ctx, 1); err != nil {
+		return fmt.Errorf("reconcile committed CHAP rotation: %w", err)
+	}
+	if err := prepareStorageApprovalAtRevision(index, 2, "iscsi"); err != nil {
+		return err
+	}
+	if err := publishInitGrant(ctx, proof, func(plan *bootPlan) {
+		plan.PolicySHA256 = fmt.Sprintf("%x", sha256.Sum256([]byte(policy)))
+	}); err != nil {
+		return err
+	}
+	if err := runInitHook(ctx, "start"); err != nil {
+		return fmt.Errorf("iSCSI startup with confirmed CHAP revision: %w", err)
+	}
+	if _, err := peer.Write([]byte{'R'}); err != nil {
+		return err
+	}
+	if err := readISCSISignal(peer, 'V'); err != nil {
+		return err
+	}
+	if err := runInitHook(ctx, "stop"); err != nil {
+		return err
+	}
+	if err := errors.Join(checkISCSIRelease(ctx), checkBootStorage(false), checkBootRoleLock(chapRole, false),
+		checkRestoredFixtureISCSILUNs(backing, true), checkISCSIBackings(backing, [2]byte{'Z', 'W'})); err != nil {
+		return err
+	}
+	if err := withdrawInitGrant(ctx); err != nil {
+		return err
+	}
+	fmt.Println("PHANTOWD_RC0_ISCSI_ROTATION live=refused old_grant=refused stale=refused intent=retained retry=verified revision=2 original_luns=verified")
 	return nil
 }
 

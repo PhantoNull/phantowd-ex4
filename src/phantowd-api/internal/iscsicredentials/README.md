@@ -22,6 +22,14 @@ role, syncs the document and publishes the role by rename. Interrupted stages
 remain for review. Management retains the committed role through shutdown and
 checks its original location and store epoch before releasing it.
 
+The offline launcher rotates the vault only after normal target teardown
+and withdrawal of the boot grant. It retains the policy lease and checks
+the current and replacement reference sets against that same policy.
+The credential transaction requires the expected prior revision, preserves
+pending or interrupted publication for review, and can confirm an exact
+retry after successful commit. A new boot approval must bind the replacement
+revision before LIO can admit the credentials.
+
 The private document is versioned separately from desired NAS policy; policy
 contains only `SecretRef`. The wrapper never exposes the disk document or a
 generic snapshot/commit API. A claim resolves all policy references before

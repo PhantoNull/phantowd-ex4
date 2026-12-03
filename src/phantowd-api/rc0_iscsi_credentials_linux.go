@@ -10,10 +10,53 @@ import (
 	"os"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/iscsicredentials"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicystore"
 	"golang.org/x/sys/unix"
 )
 
-func provisionInheritedRC0ISCSICredentials(ctx context.Context, installation string, input io.Reader) (result error) {
+func provisionInheritedRC0ISCSICredentials(ctx context.Context, installation string, input io.Reader) error {
+	return withInheritedRC0ISCSICredentialState(ctx, installation, func(root *os.File, claim *naspolicystore.Lease) error {
+		return iscsicredentials.ProvisionInitial(ctx, root, claim, input)
+	})
+}
+
+func rotateInheritedRC0ISCSICredentials(ctx context.Context, installation string, expected uint64, input io.Reader) (result error) {
+	if developmentBrowserEnrollment || os.Getuid() != 0 || os.Geteuid() != 0 || !safeRC0RunDirectory() {
+		return errRC0Review
+	}
+	boot, err := lockRC0BootLifecycle()
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, boot.Close()) }()
+	if !rc0BootServiceAbsent() {
+		return errRC0Review
+	}
+	run, err := os.Open("/run")
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, run.Close()) }()
+	for _, name := range []string{rc0BootGrantName, rc0BootStagingName, rc0BootPublishingName, rc0BootWithdrawingName, rc0BootRetiredName} {
+		if !rc0AbsentRole(run, name) {
+			return errRC0Review
+		}
+	}
+	return withInheritedRC0ISCSICredentialState(ctx, installation, func(root *os.File, claim *naspolicystore.Lease) (result error) {
+		vault, err := openRC0ISCSICredentials(ctx, root)
+		if err != nil || vault == nil {
+			return errors.Join(errRC0Review, err)
+		}
+		defer func() { result = errors.Join(result, vault.close()) }()
+		if err := vault.owner.RotateOffline(ctx, claim, expected, input); err != nil {
+			return err
+		}
+		return vault.check(ctx, root)
+	})
+}
+
+func withInheritedRC0ISCSICredentialState(ctx context.Context, installation string,
+	operation func(*os.File, *naspolicystore.Lease) error) (result error) {
 	if developmentBrowserEnrollment || ctx == nil || ctx.Err() != nil || installation == "" ||
 		os.Getuid() != 0 || os.Geteuid() != 0 {
 		return errRC0Review
@@ -56,7 +99,7 @@ func provisionInheritedRC0ISCSICredentials(ctx context.Context, installation str
 		return err
 	}
 	defer func() { result = errors.Join(result, claim.Release()) }()
-	return iscsicredentials.ProvisionInitial(ctx, root, claim, input)
+	return operation(root, claim)
 }
 
 type rc0ISCSICredentials struct {

@@ -153,10 +153,14 @@ PAIRS = {
             "busy_stop=refused https=preserved write=verified release=verified",
             "PHANTOWD_RC0_ISCSI_RESTORE_SERVER backup=unchanged restored_checkpoints=retained "
             "protocol_writes=verified extents=verified",
+            "PHANTOWD_RC0_ISCSI_ROTATION live=refused old_grant=refused stale=refused intent=retained retry=verified "
+            "revision=2 original_luns=verified",
             "PHANTOWD_RC0_STATE_UNMOUNTED phase=iscsi-server",
         ),
         "client": ("PHANTOWD_LIO_NETWORK_CLIENT unlisted=dropped chap=verified "
                    "new_fenced=dropped original_io=verified logout=verified",
+                   "PHANTOWD_RC0_ISCSI_ROTATION_CLIENT old_chap=refused new_chap=authenticated "
+                   "prior_blocks=verified logout=verified",
                    "PHANTOWD_RC0_ISCSI_RESTORE_CLIENT lun_0=read lun_7=read before_write=true"),
     },
     "iscsi-loss": {

@@ -380,7 +380,7 @@ int main(int argc, char **argv)
     struct scsi_readcapacity16 *capacity;
     unsigned char seed[BLOCK] = {0}, written[BLOCK], denied[BLOCK];
     int refusal, login, write_ok;
-    int peer, mutual, rotated, held, restored, network, archive_stage = 0;
+    int peer, mutual, rotated, held, restored, network, network_rotated, archive_stage = 0;
     struct pending_login pending = {0};
     unsigned char entropy[32];
     if (argc != 2)
@@ -393,7 +393,9 @@ int main(int argc, char **argv)
     else if (!strcmp(mode, "network-archive-fallback"))
         archive_stage = 3;
     restored = archive_stage || !strcmp(mode, "network-restored-owned-hold");
-    network = restored || !strcmp(mode, "network-owned-hold");
+    network_rotated = !strcmp(mode, "network-rotation-new");
+    network = restored || !strcmp(mode, "network-owned-hold") ||
+              network_rotated || !strcmp(mode, "network-rotation-old");
     if (strcmp(mode, "rw") && strcmp(mode, "ro") && strcmp(mode, "check") &&
         strcmp(mode, "wrong") && strcmp(mode, "none") && strcmp(mode, "foreign") &&
         strcmp(mode, "hold") && strcmp(mode, "disabled") && strcmp(mode, "reenabled") &&
@@ -416,7 +418,8 @@ int main(int argc, char **argv)
               !strcmp(mode, "foreign") || !strcmp(mode, "disabled") || !strcmp(mode, "idle-disabled") ||
               !strcmp(mode, "mutual-target-wrong") || !strcmp(mode, "mutual-user-wrong") ||
               !strcmp(mode, "mutual-inbound-wrong") || !strcmp(mode, "rotated-old") ||
-              !strcmp(mode, "peer-cross") || !strcmp(mode, "owned-peer-cross") || !strcmp(mode, "mutual-oneway-refused");
+              !strcmp(mode, "peer-cross") || !strcmp(mode, "owned-peer-cross") ||
+              !strcmp(mode, "mutual-oneway-refused") || !strcmp(mode, "network-rotation-old");
     peer = !strcmp(mode, "peer-ro-hold") || !strcmp(mode, "peer-cross") || !strcmp(mode, "multi-peer") ||
            !strcmp(mode, "owned-peer-ro") || !strcmp(mode, "owned-peer-cross");
     rotated = !strcmp(mode, "rotated") || !strcmp(mode, "primary-hold") ||
@@ -438,7 +441,7 @@ int main(int argc, char **argv)
     if (strcmp(mode, "none") &&
         iscsi_set_initiator_username_pwd(ctx, peer && strcmp(mode, "peer-cross") && strcmp(mode, "owned-peer-cross") ? PEER_USER : USER,
             (!strcmp(mode, "wrong") || !strcmp(mode, "mutual-inbound-wrong")) ? "deliberately-wrong" :
-            (rotated || !strcmp(mode, "peer-cross")) ? ROTATED : !strcmp(mode, "owned-peer-cross") ? SECRET : peer ? PEER_SECRET : SECRET) != 0)
+            (rotated || network_rotated || !strcmp(mode, "peer-cross")) ? ROTATED : !strcmp(mode, "owned-peer-cross") ? SECRET : peer ? PEER_SECRET : SECRET) != 0)
         return failed(ctx, "auth-setup");
     if (mutual && iscsi_set_target_username_pwd(ctx,
             !strcmp(mode, "mutual-user-wrong") ? "wrong-target-user" : TARGET_USER,
@@ -466,6 +469,17 @@ int main(int argc, char **argv)
     }
     if (login != 0 || !iscsi_is_logged_in(ctx)) {
         return failed(ctx, "login");
+    }
+    if (network_rotated) {
+        unsigned char first[BLOCK], second[SECOND_BLOCK];
+        const char *stage = owned_target(ctx, 1, 1);
+        if (stage != NULL)
+            return failed(ctx, stage);
+        memset(first, 'Z', sizeof(first));
+        memset(second, 'W', sizeof(second));
+        if (!multiple_read(ctx, 0, 1, first, BLOCK) || !multiple_read(ctx, 7, 1, second, SECOND_BLOCK))
+            return failed(ctx, "rotated-lun-checkpoint");
+        goto logout;
     }
     if (!strcmp(mode, "owned-target") || !strcmp(mode, "owned-hold") || network) {
         const char *stage = owned_target(ctx, restored, archive_stage);

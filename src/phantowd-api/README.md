@@ -1274,6 +1274,19 @@ and refuses non-Versatile PB machines. See the
   It publishes the root-private `iscsi-credentials` role after syncing its
   contents. An active supervisor holds the state lock and prevents
   provisioning. An interrupted stage or repeat publication requires review.
+- For offline CHAP rotation, drain and stop the target and withdraw the
+  boot grant. Run `--rotate-rc0-iscsi-credentials` with
+  `--nas-installation-id` and `--expected-iscsi-credential-revision` set to
+  the independently confirmed current vault revision. Use the same state
+  and policy descriptors and supply the complete private JSON document on
+  stdin with the next revision. The reference set must match the confirmed
+  policy. A repeat with the same committed values can confirm a lost reply.
+  Pending credentials or publication intent stop rotation for review.
+  For the next start, publish a new confirmed storage approval with the
+  new `credential_revision`, then use the normal launcher. On disposable
+  QEMU disks the paired initiator must receive a CHAP refusal for the
+  previous value and read the earlier checkpoints on the original LUNs
+  with the replacement.
 - The digest-bound storage document can include an `smb` object with an
   IPv4 `address` and `ingress_index`. The platform configures the approved
   interface before init starts. The supervisor requires a nonempty confirmed

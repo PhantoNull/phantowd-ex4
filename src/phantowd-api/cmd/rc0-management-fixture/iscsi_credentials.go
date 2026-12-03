@@ -49,8 +49,21 @@ func fixtureCHAPValues(seed []byte) (incoming, outgoing string) {
 }
 
 func runFixtureCHAPProvision(ctx context.Context, confirmation string, contents []byte, private ...string) (result error) {
+	return runFixtureCHAPCommand(exec.CommandContext(ctx, api, "--provision-rc0-iscsi-credentials", "--nas-installation-id", install),
+		confirmation, contents, private...)
+}
+
+func runFixtureCHAPRotate(ctx context.Context, expected uint64) error {
+	const old = "synthetic-chap-only-2026"
+	const next = "synthetic-rotated-only-2026"
+	contents := fmt.Appendf(nil, `{"format":"phantowd-chap-credentials","schema_version":1,"revision":%d,"entries":[{"ref":"incoming","secret":%q}]}`, expected+1, next)
+	return runFixtureCHAPCommand(exec.CommandContext(ctx, api, "--rotate-rc0-iscsi-credentials",
+		"--nas-installation-id", install, "--expected-iscsi-credential-revision", fmt.Sprint(expected)),
+		proof, contents, old, next)
+}
+
+func runFixtureCHAPCommand(cmd *exec.Cmd, confirmation string, contents []byte, private ...string) (result error) {
 	defer clear(contents)
-	cmd := exec.CommandContext(ctx, api, "--provision-rc0-iscsi-credentials", "--nas-installation-id", install)
 	cmd.Stdin = bytes.NewReader(contents)
 	for _, path := range []string{root, confirmation} {
 		file, err := os.Open(path)
@@ -63,7 +76,7 @@ func runFixtureCHAPProvision(ctx context.Context, confirmation string, contents 
 	out, err := cmd.CombinedOutput()
 	for _, value := range private {
 		if bytes.Contains(out, []byte(value)) {
-			return errors.New("credential provisioning emitted private material")
+			return errors.New("credential command emitted private material")
 		}
 	}
 	return err

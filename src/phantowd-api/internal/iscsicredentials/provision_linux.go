@@ -30,12 +30,7 @@ func ProvisionInitial(ctx context.Context, parent *os.File, policy *naspolicysto
 		os.Getuid() != 0 || os.Geteuid() != 0 {
 		return ErrInvalid
 	}
-	raw, err := io.ReadAll(io.LimitReader(input, maxBytes+1))
-	defer clear(raw)
-	if err != nil || len(raw) > maxBytes {
-		return ErrInvalid
-	}
-	doc, err := decode(bytes.NewReader(raw))
+	doc, err := readCredentialInput(input)
 	if err != nil || doc.Revision != 1 || len(doc.Entries) == 0 {
 		return ErrInvalid
 	}
@@ -95,4 +90,13 @@ func ProvisionInitial(ctx context.Context, parent *os.File, policy *naspolicysto
 		return ErrReview
 	}
 	return nil
+}
+
+func readCredentialInput(input io.Reader) (document, error) {
+	raw, err := io.ReadAll(io.LimitReader(input, maxBytes+1))
+	defer clear(raw)
+	if err != nil || len(raw) > maxBytes {
+		return document{}, ErrInvalid
+	}
+	return decode(bytes.NewReader(raw))
 }
