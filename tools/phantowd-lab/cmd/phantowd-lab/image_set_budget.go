@@ -59,7 +59,7 @@ func bindFilesystemByteRequest(flags *flag.FlagSet, requested **filesystemSpaceR
 	})
 	var pin string
 	flags.Func("restore-space-estimate-sha256", "independently recorded SHA-256 of the exact estimate file", func(digest string) error {
-		if pin != "" || !validRestoreSHA256(digest) {
+		if pin != "" || !validSHA256(digest) {
 			return errors.New("invalid or repeated restore-space estimate SHA-256")
 		}
 		pin = digest

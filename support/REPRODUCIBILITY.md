@@ -916,7 +916,11 @@ the receipt from the original source bundle, verified lane and comparison.
 Use the full checkout and matching run, attempt and lane arguments shown
 above. Obtain the receipt from the verified workflow attempt or reproduce
 it independently. Its embedded digest checks that the image comparison
-was carried over intact.
+was carried over intact. Record the SHA-256 of the entire accepted receipt
+in the independent build evidence. Supply it with
+`--rc0-comparison-receipt-sha256` when preparing unsigned metadata or
+checking a signed bundle. This checks the recorded workflow attempt even
+when another receipt would match the same payloads.
 
 For a research bundle containing the ten compared files, pass the full receipt
 to `phantowd-lab build-release-manifest --rc0-comparison-receipt FILE` with an
@@ -934,6 +938,7 @@ phantowd-lab inspect-release \
   --signature "$SIGNED_BUNDLE/manifest.sig" \
   --public-key "$TRUSTED_RESEARCH_KEY" --expected-key-id "$EXPECTED_RESEARCH_KEY_ID" \
   --rc0-comparison-receipt "$RC0_RECEIPT" \
+  --rc0-comparison-receipt-sha256 "$RC0_RECEIPT_SHA256" \
   --artifacts "$SIGNED_BUNDLE" \
   --model phantowd-ex4-research --revision qemu-armv5-only --channel nightly
 ```

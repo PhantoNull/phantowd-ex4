@@ -265,6 +265,32 @@ func TestBuildReleaseManifestWithRC0Comparison(t *testing.T) {
 	refused(append(append([]string(nil), args...), "--source-commit", strings.Repeat("a", 40)), "declared source differs")
 	refused(append(append([]string(nil), args...), "--channel", "stable"), "nightly QEMU")
 	refused(append(append([]string(nil), args...), "--rc0-comparison-receipt", recordPath), "usage:")
+	const receiptPinFlag = "--rc0-comparison-receipt-sha256"
+	pinnedBuild := append(append([]string(nil), args...), receiptPinFlag, recordSHA256)
+	pinnedInspection := append(append([]string(nil), inspection...), receiptPinFlag, recordSHA256)
+	output.Reset()
+	if code, err := run(pinnedBuild, &output); code != 0 || err != nil || !bytes.Equal(output.Bytes(), signed) {
+		t.Fatal("an independently pinned receipt changed the manifest bytes", code, err)
+	}
+	if report := readInspection(0, pinnedInspection...); !report.Valid || report.ExpectedRC0ComparisonSHA256 != recordSHA256 {
+		t.Fatal("the signed inspection lost the receipt binding", report)
+	}
+	putReceipt(strings.Replace(record, "run_attempt=1", "run_attempt=2", 1))
+	if report := readInspection(0, inspection...); !report.Valid {
+		t.Fatal("the alternate attempt should still match signed payloads", report)
+	}
+	const mismatch = "--rc0-comparison-receipt differs from the independently recorded SHA-256"
+	refused(pinnedBuild, mismatch)
+	refused(pinnedInspection, mismatch)
+	refused(append(append([]string(nil), planArgs...), receiptPinFlag, recordSHA256), mismatch)
+	refused([]string{"inspect-github-release", "--tag", "v0.1.0-alpha.1", "--public-key", keyPath,
+		"--model", "phantowd-ex4-research", "--revision", "qemu-armv5-only", "--channel", "nightly",
+		"--rc0-comparison-receipt", recordPath, receiptPinFlag, recordSHA256}, mismatch)
+	refused(append(pinnedBuild, receiptPinFlag, recordSHA256), "usage:")
+	refused(append(append([]string(nil), args...), receiptPinFlag, strings.Repeat("A", 64)), "usage:")
+	refused([]string{"inspect-github-release", "--tag", "v0.1.0-alpha.1", "--public-key", keyPath,
+		"--model", "phantowd-ex4-research", "--revision", "qemu-armv5-only", "--channel", "nightly",
+		receiptPinFlag, recordSHA256}, "requires --rc0-comparison-receipt")
 	for _, invalid := range []struct{ edit, replacement, message string }{
 		{"comparison=byte-for-byte", "comparison=compiled-only", "full RC0 comparison receipt"},
 		{"installable=no", "installable=yes", "full RC0 comparison receipt"},

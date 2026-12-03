@@ -6,6 +6,7 @@ package main
 import (
 	"errors"
 	"flag"
+	"fmt"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-lab/releaseverify"
 )
@@ -49,58 +50,79 @@ func readExpectedArtifactChecksums(path string) (*releaseverify.ArtifactChecksum
 	return releaseverify.ReadArtifactChecksums(file)
 }
 
-func rc0ComparisonReceiptFlag(flags *flag.FlagSet) *string {
-	path := new(string)
-	bindRC0ComparisonReceiptFlag(flags, "rc0-comparison-receipt", path)
-	return path
+type rc0ReceiptInput struct {
+	flag, path, pin string
 }
 
-func bindRC0ComparisonReceiptFlag(flags *flag.FlagSet, name string, path *string) {
+func bindRC0ComparisonReceiptFlags(flags *flag.FlagSet, name string) *rc0ReceiptInput {
+	input := &rc0ReceiptInput{flag: "--" + name}
 	flags.Func(name, "trusted full RC0 image comparison or research release receipt", func(value string) error {
-		if *path != "" || value == "" {
-			return errors.New("--" + name + " requires one file")
+		if input.path != "" || value == "" {
+			return fmt.Errorf("%s requires one file", input.flag)
 		}
-		*path = value
+		input.path = value
 		return nil
 	})
+	flags.Func(name+"-sha256", "independently recorded SHA-256 of the full RC0 receipt", func(pin string) error {
+		if input.pin != "" || !validSHA256(pin) {
+			return fmt.Errorf("invalid or repeated %s-sha256", input.flag)
+		}
+		input.pin = pin
+		return nil
+	})
+	return input
 }
 
-func readRC0ComparisonReceipt(path string) (*releaseverify.RC0ComparisonReceipt, error) {
-	if path == "" {
+func (input *rc0ReceiptInput) read() (*releaseverify.RC0ComparisonReceipt, error) {
+	if input == nil {
 		return nil, nil
 	}
-	file, _, err := openRegular(path)
+	if input.path == "" {
+		if input.pin != "" {
+			return nil, fmt.Errorf("%s-sha256 requires %s", input.flag, input.flag)
+		}
+		return nil, nil
+	}
+	file, _, err := openRegular(input.path)
 	if err != nil {
 		return nil, err
 	}
 	defer file.Close()
-	return releaseverify.ReadRC0ComparisonReceipt(file)
+	receipt, err := releaseverify.ReadRC0ComparisonReceipt(file)
+	if err != nil {
+		return nil, err
+	}
+	if input.pin != "" && receipt.SHA256() != input.pin {
+		return nil, fmt.Errorf("%s differs from the independently recorded SHA-256", input.flag)
+	}
+	return receipt, nil
 }
 
 type releaseBuildFlags struct {
-	source, checksums, comparison *string
+	source, checksums *string
+	comparison        *rc0ReceiptInput
 }
 
 func bindReleaseBuildFlags(flags *flag.FlagSet) releaseBuildFlags {
 	return releaseBuildFlags{
 		source: expectedReleaseSourceFlag(flags), checksums: expectedArtifactChecksumsFlag(flags),
-		comparison: rc0ComparisonReceiptFlag(flags),
+		comparison: bindRC0ComparisonReceiptFlags(flags, "rc0-comparison-receipt"),
 	}
 }
 
 func (flags releaseBuildFlags) read(model, revision, channel string) (releaseverify.InspectionPrerequisites, string, error) {
-	if *flags.comparison == "" {
+	if flags.comparison.path != "" && (*flags.source != "" || *flags.checksums != "") {
+		return releaseverify.InspectionPrerequisites{}, "", errors.New("use either --rc0-comparison-receipt or separate source and checksum expectations")
+	}
+	receipt, err := flags.comparison.read()
+	if err != nil {
+		return releaseverify.InspectionPrerequisites{}, "", err
+	}
+	if receipt == nil {
 		checksums, err := readExpectedArtifactChecksums(*flags.checksums)
 		return releaseverify.InspectionPrerequisites{
 			ExpectedSourceCommit: *flags.source, ExpectedArtifactChecksums: checksums,
 		}, "", err
-	}
-	if *flags.source != "" || *flags.checksums != "" {
-		return releaseverify.InspectionPrerequisites{}, "", errors.New("use either --rc0-comparison-receipt or separate source and checksum expectations")
-	}
-	receipt, err := readRC0ComparisonReceipt(*flags.comparison)
-	if err != nil {
-		return releaseverify.InspectionPrerequisites{}, "", err
 	}
 	prerequisites, err := receipt.InspectionPrerequisites(model, revision, channel)
 	return prerequisites, receipt.SHA256(), err

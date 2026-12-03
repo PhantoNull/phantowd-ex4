@@ -339,7 +339,7 @@ func inspectGitHubRelease(args []string, output io.Writer) (int, error) {
 	requireUpgrade := flags.Bool("require-upgrade", false, "refuse equal/older signed releases before payload I/O; requires --current-version")
 	installerVersion := flags.String("installer-version", "", "caller-supplied installer version for optional signed-minimum preflight")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *tag == "" || *publicKeyPath == "" || *modelID == "" || *revision == "" || *channel == "" {
-		return 1, errors.New("usage: phantowd-lab inspect-github-release --tag VERSION --public-key FILE [--expected-key-id SHA256_ID] [--expected-source-commit COMMIT] [--expected-artifact-checksums FILE] [--rc0-comparison-receipt FILE] --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]")
+		return 1, errors.New("usage: phantowd-lab inspect-github-release --tag VERSION --public-key FILE [--expected-key-id SHA256_ID] [--expected-source-commit COMMIT] [--expected-artifact-checksums FILE] [--rc0-comparison-receipt FILE [--rc0-comparison-receipt-sha256 SHA256]] --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]")
 	}
 	upgradeFrom := ""
 	if *requireUpgrade {
@@ -428,9 +428,9 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 	installerVersion := flags.String("installer-version", "", "caller-supplied installer version for optional signed-minimum preflight")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *manifestPath == "" || *signaturePath == "" || *publicKeyPath == "" || *artifactDir == "" || *modelID == "" || *revision == "" || *channel == "" {
 		if planMode {
-			return 1, errors.New("usage: phantowd-lab plan-install --manifest FILE --signature FILE --public-key FILE [--expected-key-id SHA256_ID] [--expected-source-commit COMMIT] [--expected-artifact-checksums FILE] [--rc0-comparison-receipt FILE] --artifacts DIR --model ID --revision ID --channel stable|beta|nightly --installer-version VERSION [--current-version VERSION] [--verify-staging [--staging-limit-bytes BYTES]] [--fallback-bundle DIR --expected-fallback-manifest SHA256 [--fallback-rc0-comparison-receipt FILE] [--fallback-public-key FILE --expected-fallback-key-id SHA256_ID]]")
+			return 1, errors.New("usage: phantowd-lab plan-install --manifest FILE --signature FILE --public-key FILE [--expected-key-id SHA256_ID] [--expected-source-commit COMMIT] [--expected-artifact-checksums FILE] [--rc0-comparison-receipt FILE [--rc0-comparison-receipt-sha256 SHA256]] --artifacts DIR --model ID --revision ID --channel stable|beta|nightly --installer-version VERSION [--current-version VERSION] [--verify-staging [--staging-limit-bytes BYTES]] [--fallback-bundle DIR --expected-fallback-manifest SHA256 [--fallback-rc0-comparison-receipt FILE [--fallback-rc0-comparison-receipt-sha256 SHA256]] [--fallback-public-key FILE --expected-fallback-key-id SHA256_ID]]")
 		}
-		return 1, errors.New("usage: phantowd-lab inspect-release --manifest FILE --signature FILE --public-key FILE [--expected-key-id SHA256_ID] [--expected-source-commit COMMIT] [--expected-artifact-checksums FILE] [--rc0-comparison-receipt FILE] --artifacts DIR --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]")
+		return 1, errors.New("usage: phantowd-lab inspect-release --manifest FILE --signature FILE --public-key FILE [--expected-key-id SHA256_ID] [--expected-source-commit COMMIT] [--expected-artifact-checksums FILE] [--rc0-comparison-receipt FILE [--rc0-comparison-receipt-sha256 SHA256]] --artifacts DIR --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]")
 	}
 	if *requireUpgrade {
 		if _, err := releaseverify.CompareVersions(*currentVersion, *currentVersion); err != nil {
@@ -469,7 +469,7 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 			return 1, err
 		}
 	}
-	fallbackComparison, err := readRC0ComparisonReceipt(fallback.comparison)
+	fallbackComparison, err := fallback.comparison.read()
 	if err != nil {
 		return 1, err
 	}

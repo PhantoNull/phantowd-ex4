@@ -20,15 +20,20 @@ func bindExpectedReleaseKeyID(flags *flag.FlagSet, name string, expected *string
 			return fmt.Errorf("--%s may be supplied once", name)
 		}
 		raw, ok := strings.CutPrefix(id, "sha256:")
-		if !ok || len(raw) != 2*sha256.Size || strings.ToLower(raw) != raw {
-			return fmt.Errorf("invalid --%s fingerprint", name)
-		}
-		if _, err := hex.DecodeString(raw); err != nil {
+		if !ok || !validSHA256(raw) {
 			return fmt.Errorf("invalid --%s fingerprint", name)
 		}
 		*expected = id
 		return nil
 	})
+}
+
+func validSHA256(digest string) bool {
+	if len(digest) != sha256.Size*2 || digest != strings.ToLower(digest) {
+		return false
+	}
+	_, err := hex.DecodeString(digest)
+	return err == nil
 }
 
 func readTrustedReleaseKey(path, expectedID, expectedIDFlag string) (ed25519.PublicKey, error) {

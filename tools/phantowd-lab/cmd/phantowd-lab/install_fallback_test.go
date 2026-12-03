@@ -273,6 +273,10 @@ func TestPlanInstallFallbackRC0Comparison(t *testing.T) {
 			}
 			args := append(slices.Clone(common), "--fallback-bundle", trial.fallback.dir,
 				"--expected-fallback-manifest", fallbackManifestPin(t, trial.fallback))
+			if trial.name == "matching" {
+				args = append(args, "--rc0-comparison-receipt-sha256", fmt.Sprintf("%x", sha256.Sum256([]byte(candidateRecord))),
+					"--fallback-rc0-comparison-receipt-sha256", fmt.Sprintf("%x", sha256.Sum256([]byte(fallbackRecord))))
+			}
 			var output bytes.Buffer
 			code, err := run(args, &output)
 			var plan releaseverify.InstallationPreview
@@ -299,6 +303,20 @@ func TestPlanInstallFallbackRC0Comparison(t *testing.T) {
 			}
 			if trial.name == "same root" && !slices.Contains(retained.Findings, "RC0 candidate and fallback must have different root filesystems") {
 				t.Fatalf("same root did not report its staging refusal: %s", &output)
+			}
+			if trial.name == "matching" {
+				altered := strings.Replace(fallbackRecord, "run_attempt=1", "run_attempt=2", 1)
+				if altered == fallbackRecord {
+					t.Fatal("fallback fixture is missing its original attempt")
+				}
+				if err := os.WriteFile(recordPath, []byte(altered), 0600); err != nil {
+					t.Fatal(err)
+				}
+				output.Reset()
+				code, err := run(args, &output)
+				if code != 1 || err == nil || !strings.Contains(err.Error(), "--fallback-rc0-comparison-receipt differs") || output.Len() != 0 {
+					t.Fatalf("expected the changed fallback receipt to be refused before staging: %d %v %s", code, err, &output)
+				}
 			}
 		})
 	}

@@ -14,7 +14,8 @@ import (
 )
 
 type fallbackFlags struct {
-	directory, pin, keyPath, keyID, comparison string
+	directory, pin, keyPath, keyID string
+	comparison                     *rc0ReceiptInput
 }
 
 func (f *fallbackFlags) bind(flags *flag.FlagSet) {
@@ -43,14 +44,15 @@ func (f *fallbackFlags) bind(flags *flag.FlagSet) {
 		return nil
 	})
 	bindExpectedReleaseKeyID(flags, "expected-fallback-key-id", &f.keyID)
-	bindRC0ComparisonReceiptFlag(flags, "fallback-rc0-comparison-receipt", &f.comparison)
+	f.comparison = bindRC0ComparisonReceiptFlags(flags, "fallback-rc0-comparison-receipt")
 }
 
 func (f fallbackFlags) validate(currentVersion string, stage bool) error {
 	if (f.keyPath == "") != (f.keyID == "") {
 		return errors.New("--fallback-public-key and --expected-fallback-key-id must be supplied together")
 	}
-	if f.directory == "" && f.pin == "" && f.keyPath == "" && f.comparison == "" {
+	if f.directory == "" && f.pin == "" && f.keyPath == "" &&
+		(f.comparison == nil || f.comparison.path == "" && f.comparison.pin == "") {
 		return nil
 	}
 	if f.directory == "" || f.pin == "" || currentVersion == "" || !stage {

@@ -24,7 +24,7 @@ boundary, not a qualified controller driver or permission to transmit commands.
 ## Commands
 
 ```text
-phantowd-lab build-release-manifest --artifacts DIR --public-key FILE --release-version VERSION --channel stable|beta|nightly --model ID --revision ID [--source-commit SHA] [--rc0-comparison-receipt FILE | --expected-artifact-checksums FILE] [--buildroot-version VERSION] [--kernel-version VERSION] --minimum-installer VERSION --artifact NAME:ROLE [--revision ID ...] [--artifact NAME:ROLE ...]
+phantowd-lab build-release-manifest --artifacts DIR --public-key FILE --release-version VERSION --channel stable|beta|nightly --model ID --revision ID [--source-commit SHA] [--rc0-comparison-receipt FILE [--rc0-comparison-receipt-sha256 SHA256] | --expected-artifact-checksums FILE] [--buildroot-version VERSION] [--kernel-version VERSION] --minimum-installer VERSION --artifact NAME:ROLE [--revision ID ...] [--artifact NAME:ROLE ...]
 phantowd-lab inspect-github-release --tag VERSION --public-key FILE --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]
 phantowd-lab inspect-release --manifest FILE --signature FILE --public-key FILE --artifacts DIR --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]
 phantowd-lab plan-install --manifest FILE --signature FILE --public-key FILE --artifacts DIR --model ID --revision ID --channel stable|beta|nightly --installer-version VERSION [--current-version VERSION] [--verify-staging] [--fallback-bundle DIR --expected-fallback-manifest SHA256 [--fallback-public-key FILE --expected-fallback-key-id SHA256_ID]]
@@ -96,8 +96,10 @@ bytes. Private release keys must never enter ordinary PR jobs.
 For the nightly `phantowd-ex4-research` target with revision `qemu-armv5-only`,
 `--rc0-comparison-receipt` binds preparation to the full image comparison,
 the source-inclusive research release receipt, or the native XZ release
-receipt. Obtain the receipt from
-the verified build or reproduce it independently.
+receipt. Obtain the receipt from the verified build or reproduce it
+independently. Pass the independently recorded digest of that complete file
+with `--rc0-comparison-receipt-sha256` to check the exact receipt before
+reading payloads.
 The builder takes the source commit from the receipt, checks any explicit
 `--source-commit` for agreement, and requires the exact roster and measured
 hashes. The combined receipt adds the source archive and pinned SPDX schema
@@ -243,6 +245,11 @@ receipt supplies the source commit and exact checksum roster. Use it alone or
 supply the source and checksum expectations as separate flags. A signed commit or roster mismatch
 precedes payload access. Reports include `expected_rc0_comparison_sha256` for
 the complete receipt alongside the individual match results.
+The optional `--rc0-comparison-receipt-sha256` flag checks the exact receipt
+before opening a local manifest or fetching a GitHub release. When rehearsing
+a pair, `--fallback-rc0-comparison-receipt-sha256` independently checks the
+fallback receipt before opening either manifest. A digest mismatch returns
+exit `1` without a verification report or staging.
 When the receipt carries component versions, the report also records their
 match or mismatch and compares them before payload access.
 [Recheck a retained RC0 build](../../support/REPRODUCIBILITY.md#recheck-a-retained-rc0-build)

@@ -162,7 +162,11 @@ an untrusted signature and corrupted payloads.
 For two archived RC0 research builds, add `--rc0-comparison-receipt` with
 the candidate receipt and `--fallback-rc0-comparison-receipt` with the
 independently verified fallback receipt. Keep the exact fallback manifest
-pin. Each receipt supplies the expected source commit and the full roster of
+pin. To bind the rehearsal to the exact approved receipts, also supply
+`--rc0-comparison-receipt-sha256` and
+`--fallback-rc0-comparison-receipt-sha256` with the independently recorded
+digests. A different receipt is refused before either manifest is opened.
+Each receipt supplies the expected source commit and the full roster of
 payload names and hashes for that bundle. The verifier checks both bundles'
 signed metadata before staging either set. Compare
 `verification.expected_rc0_comparison_sha256` and

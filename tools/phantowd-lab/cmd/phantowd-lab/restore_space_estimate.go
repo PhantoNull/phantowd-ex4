@@ -6,13 +6,11 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"math"
-	"strings"
 )
 
 const restoreSpaceEstimateLimit = 4096
@@ -56,14 +54,6 @@ func (r *filesystemSpaceRequest) load(pin string) error {
 	estimate.ReportPinVerified = pin != ""
 	r.estimate, r.bytes = estimate, required
 	return nil
-}
-
-func validRestoreSHA256(digest string) bool {
-	if len(digest) != sha256.Size*2 || digest != strings.ToLower(digest) {
-		return false
-	}
-	_, err := hex.DecodeString(digest)
-	return err == nil
 }
 
 func parseRestoreSpaceEstimate(data []byte) (*restoreSpaceEstimate, uint64, error) {
@@ -118,7 +108,7 @@ func parseRestoreSpaceEstimate(data []byte) (*restoreSpaceEstimate, uint64, erro
 		return nil, 0, invalid
 	}
 	block := estimate.DestinationBlockBytes
-	if !validRestoreSHA256(estimate.SourceManifestSHA256) {
+	if !validSHA256(estimate.SourceManifestSHA256) {
 		return nil, 0, invalid
 	}
 	if block < 1024 || block > 65536 || block&(block-1) != 0 ||
