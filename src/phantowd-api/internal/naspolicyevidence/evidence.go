@@ -33,6 +33,7 @@ const (
 	UnconfirmedPublication
 	MatchingLocalRecords
 	Inconsistent
+	UnconfirmedBaseWithPreviousReceipt
 )
 
 type record struct {
@@ -128,6 +129,10 @@ func InspectPublication(installationID string, current, intent, receipt []byte, 
 	r.Format, r.Phase = i.Format, ""
 	if r == i && next {
 		return MatchingLocalRecords, policy.Revision
+	}
+	if base && r.InstallationID == installationID && r.OperationID != i.OperationID &&
+		r.NextRevision == i.BaseRevision && r.NextSHA256 == i.BaseSHA256 {
+		return UnconfirmedBaseWithPreviousReceipt, policy.Revision
 	}
 	return Inconsistent, policy.Revision
 }

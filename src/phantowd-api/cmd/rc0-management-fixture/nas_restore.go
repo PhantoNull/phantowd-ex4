@@ -92,7 +92,7 @@ func rehearseNASRestore(ctx context.Context, credentials []byte, phase string) e
 			return err
 		}
 		if firstBoot {
-			if err := retainFixtureNASIntentGap(ctx, approved, revision, publish); err != nil {
+			if err := retainFixtureNASIntentGap(ctx, approved, nil, revision, publish); err != nil {
 				return err
 			}
 		}
@@ -111,10 +111,10 @@ func rehearseNASRestore(ctx context.Context, credentials []byte, phase string) e
 			!nasRestoreRefused(ctx, runFixtureNASPublicationAction(ctx, "--retain-rc0-nas-stage", proof)) ||
 			!nasRestoreRefused(ctx, runFixtureNASPublicationAction(ctx, retainNASReceiptStage, proof)) ||
 			!nasRestoreRefused(ctx, runFixtureNASPublicationAction(ctx, retainNASBaseStage, proof)) ||
-			!nasRestoreRefused(ctx, checkFixtureNASPublicationReview(ctx, "matching-local-records", true, false))) {
+			!nasRestoreRefused(ctx, checkFixtureNASPublicationReview(ctx, "matching-local-records", 2, true, false))) {
 			return errors.New("policy publication review or recovery accepted a live boot grant")
 		}
-		return checkFixtureRestoreReadback(ctx, client, expected)
+		return checkFixtureRestoreReadback(ctx, client, expected, 2)
 	})
 	stopErr := runInitHook(ctx, "stop")
 	if err := errors.Join(err, stopErr); err != nil {
@@ -170,7 +170,7 @@ func runFixtureNASPublicationAction(ctx context.Context, action, approval string
 	return cmd.Run()
 }
 
-func checkFixtureNASPublicationReview(ctx context.Context, wantState string, wantBase, wantStage bool) (result error) {
+func checkFixtureNASPublicationReview(ctx context.Context, wantState string, wantRevision uint64, wantBase, wantStage bool) (result error) {
 	state, err := os.Open(root)
 	if err != nil {
 		return err
@@ -183,7 +183,7 @@ func checkFixtureNASPublicationReview(ctx context.Context, wantState string, wan
 	if err != nil {
 		return err
 	}
-	expected := fmt.Sprintf("{\"schema_version\":1,\"state\":%q,\"current_revision\":2,\"base_present\":%t,\"stage_present\":%t}\n", wantState, wantBase, wantStage)
+	expected := fmt.Sprintf("{\"schema_version\":1,\"state\":%q,\"current_revision\":%d,\"base_present\":%t,\"stage_present\":%t}\n", wantState, wantRevision, wantBase, wantStage)
 	if string(data) != expected {
 		return errors.New("unexpected NAS policy publication observation")
 	}
@@ -216,7 +216,7 @@ func recoverFixtureNASPublication(ctx context.Context, tryBoot func() error) err
 		!nasRestoreRefused(ctx, confirmFixtureNASPublication(ctx, restoreCurrentPolicy)) {
 		return errors.New("incomplete policy boot, prior revision or same-file confirmation was accepted")
 	}
-	if err := checkFixtureNASPublicationReview(ctx, "unconfirmed-publication", true, false); err != nil {
+	if err := checkFixtureNASPublicationReview(ctx, "unconfirmed-publication", 2, true, false); err != nil {
 		return err
 	}
 	staged := expected[:len(expected)/2]
@@ -238,7 +238,7 @@ func recoverFixtureNASPublication(ctx context.Context, tryBoot func() error) err
 	if err != nil {
 		return err
 	}
-	if err := checkFixtureNASPublicationReview(ctx, "inconsistent", true, true); err != nil {
+	if err := checkFixtureNASPublicationReview(ctx, "inconsistent", 2, true, true); err != nil {
 		return err
 	}
 	stage, err := os.Stat(pending)
@@ -271,7 +271,7 @@ func recoverFixtureNASPublication(ctx context.Context, tryBoot func() error) err
 	if err := runFixtureNASPublicationAction(ctx, retainNASReceiptStage, proof); err != nil {
 		return err
 	}
-	if err := checkFixtureNASPublicationReview(ctx, "matching-local-records", true, false); err != nil {
+	if err := checkFixtureNASPublicationReview(ctx, "matching-local-records", 2, true, false); err != nil {
 		return err
 	}
 	got, err = os.ReadFile(receipt)
@@ -336,17 +336,17 @@ func saveFixtureRestore(ctx context.Context, client *http.Client, proposed, expe
 	if _, err := fixtureManagementRequest(ctx, client, http.MethodPut, configurationPath, []byte(candidate.Candidate), auth.CSRF, 409); err != nil {
 		return err
 	}
-	return checkFixtureRestoreReadback(ctx, client, expected)
+	return checkFixtureRestoreReadback(ctx, client, expected, 2)
 }
 
-func checkFixtureRestoreReadback(ctx context.Context, client *http.Client, expected []byte) error {
+func checkFixtureRestoreReadback(ctx context.Context, client *http.Client, expected []byte, revision uint64) error {
 	body, err := fixtureManagementRequest(ctx, client, http.MethodGet, configurationPath, nil, "", 200)
 	var result struct {
 		Revision      uint64          `json:"revision"`
 		Configuration json.RawMessage `json:"configuration"`
 		Applied       bool            `json:"applied"`
 	}
-	if err != nil || json.Unmarshal(body, &result) != nil || result.Revision != 2 ||
+	if err != nil || json.Unmarshal(body, &result) != nil || result.Revision != revision ||
 		result.Applied || !bytes.Equal(result.Configuration, expected) {
 		return errors.New("restored NAS configuration readback differs")
 	}

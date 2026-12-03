@@ -1107,6 +1107,10 @@ and refuses non-Versatile PB machines. See the
   base, or an interruption before the new intent was published. In the latter
   case there may be no recorded operation, or the previous matching intent and
   receipt may remain. The command verifies that pair against the approved policy.
+  If the new intent is already recorded and the previous receipt remains, the
+  console review reports `unconfirmed-base-with-previous-receipt`. Recovery
+  requires both records to name the approved policy at their shared revision,
+  with distinct operation IDs and the pending filename absent from the journal.
   It keeps the current policy and moves the journal evidence and any pending
   file to `.nas-policy-retained-*` roles in the state root, suffixed with the
   current revision. A repeat can finish an interrupted move using the same

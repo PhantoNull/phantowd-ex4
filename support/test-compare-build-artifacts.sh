@@ -851,6 +851,30 @@ mv "$temporary/recovery-wrong" "$recovery_log"
 write_restore_recovery_checksums
 expect_no_receipt --verify-nas-restore-recovery "$restore" "$full_receipt" 123456789 2 one
 grep -F 'NAS restore evidence lacks ordered' "$temporary/receipt-error" >/dev/null
+intent_gap_prefix='PHANTOWD_RC0_NAS_INTENT_GAP_RETAINED'
+intent_gap_result='boot_before_recovery=refused original=retained retry=verified'
+old_receipt_marker='PHANTOWD_RC0_NAS_OLD_RECEIPT_RETAINED review=observed boot_before_recovery=refused original=retained retry=verified https=verified revision=4'
+{
+    printf '%s\r\n' "$intent_gap_prefix prior_receipt=false $intent_gap_result revision=1"
+    cat "$temporary/rc0-management.restore-seed.log"
+} > "$restore/rc0-management.restore-seed.log"
+{
+    printf '%s\r\n' "$intent_gap_prefix prior_receipt=true $intent_gap_result revision=3" \
+        'PHANTOWD_RC0_NAS_PUBLICATION_REVIEW missing_receipt=observed pending=observed confirmed=observed live=refused original=retained revision=2'
+    printf '%s\r\n' "$recovery_marker" 'PHANTOWD_RC0_STATE_UNMOUNTED phase=restore-recovery' \
+        '[   12.000000] reboot: Restarting system'
+} > "$temporary/recovery-without-old-receipt"
+cp "$temporary/recovery-without-old-receipt" "$recovery_log"
+write_restore_recovery_checksums
+expect_no_receipt --verify-nas-restore-old-receipt "$restore" "$full_receipt" 123456789 2 one
+{
+    sed -n '1p' "$temporary/recovery-without-old-receipt"
+    printf '%s\r\n' "$old_receipt_marker"
+    sed '1d' "$temporary/recovery-without-old-receipt"
+} > "$recovery_log"
+write_restore_recovery_checksums
+run_receipt --verify-nas-restore-old-receipt "$restore" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 nas-restore-old-receipt evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
 aliased_build="$temporary/aliased-build"
 cp -a "$rc0_b" "$aliased_build"
 unlink "$aliased_build/rc0-armv5/zImage"

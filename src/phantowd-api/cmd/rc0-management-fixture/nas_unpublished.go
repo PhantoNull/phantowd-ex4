@@ -81,7 +81,7 @@ func retainFixtureNASUnpublished(ctx context.Context, expected []byte, publish f
 			return fmt.Errorf("NAS evidence changed bytes at %s", check.retained)
 		}
 	}
-	if err := checkFixtureNASPublicationReview(ctx, "no-recorded-operation", false, false); err != nil {
+	if err := checkFixtureNASPublicationReview(ctx, "no-recorded-operation", 2, false, false); err != nil {
 		return err
 	}
 	if err := publish(); err != nil {
@@ -93,26 +93,10 @@ func retainFixtureNASUnpublished(ctx context.Context, expected []byte, publish f
 	saved := []byte(strings.NewReplacer(`"revision":1`, `"revision":3`,
 		`"volume_revision":1`, `"volume_revision":3`).Replace(policy))
 	_, err = observeHTTPSAtRevision(ctx, credentials, 2, func(client *http.Client) error {
-		if err := checkFixtureRestoreReadback(ctx, client, expected); err != nil {
+		if err := checkFixtureRestoreReadback(ctx, client, expected, 2); err != nil {
 			return err
 		}
-		session, err := fixtureManagementRequest(ctx, client, http.MethodGet, "/api/v1/auth/session", nil, "", http.StatusOK)
-		var auth struct {
-			CSRF string `json:"csrf_token"`
-		}
-		if err != nil || json.Unmarshal(session, &auth) != nil || len(auth.CSRF) != 43 {
-			return errors.New("session unavailable for the save after recovery")
-		}
-		reply, err := fixtureManagementRequest(ctx, client, http.MethodPut, configurationPath, saved, auth.CSRF, http.StatusOK)
-		var confirmed struct {
-			Revision uint64 `json:"revision"`
-			Saved    bool   `json:"saved"`
-			Applied  bool   `json:"applied"`
-		}
-		if err != nil || json.Unmarshal(reply, &confirmed) != nil || confirmed.Revision != 3 || !confirmed.Saved || confirmed.Applied {
-			return fmt.Errorf("save after recovery did not commit the next desired policy: %v", err)
-		}
-		return nil
+		return saveFixturePolicyAfterRecovery(ctx, client, saved, 3)
 	})
 	if err := errors.Join(err, runInitHook(ctx, "stop"), runtimeAbsent(), checkBootStorage(false), withdrawInitGrant(ctx)); err != nil {
 		return err
@@ -124,7 +108,7 @@ func retainFixtureNASUnpublished(ctx context.Context, expected []byte, publish f
 	if err := os.WriteFile(proof, saved, 0600); err != nil {
 		return err
 	}
-	if err := retainFixtureNASIntentGap(ctx, saved, 3, publish); err != nil {
+	if err := retainFixtureNASIntentGap(ctx, saved, nil, 3, publish); err != nil {
 		return err
 	}
 	if err := publish(); err != nil {
@@ -133,20 +117,61 @@ func retainFixtureNASUnpublished(ctx context.Context, expected []byte, publish f
 	if err := runInitHook(ctx, "start"); err != nil {
 		return err
 	}
+	fourth := []byte(strings.NewReplacer(`"revision":2`, `"revision":4`,
+		`"volume_revision":2`, `"volume_revision":4`).Replace(string(expected)))
 	_, err = observeHTTPSAtRevision(ctx, credentials, 3, func(client *http.Client) error {
-		data, err := fixtureManagementRequest(ctx, client, http.MethodGet, configurationPath, nil, "", http.StatusOK)
-		var observed struct {
-			Configuration json.RawMessage `json:"configuration"`
-			Applied       bool            `json:"applied"`
+		if err := checkFixtureRestoreReadback(ctx, client, saved, 3); err != nil {
+			return err
 		}
-		if err != nil || json.Unmarshal(data, &observed) != nil || observed.Applied || !bytes.Equal(observed.Configuration, saved) {
-			return fmt.Errorf("saved configuration differed after restarting management: %v", err)
-		}
-		return nil
+		return saveFixturePolicyAfterRecovery(ctx, client, fourth, 4)
 	})
 	if err := errors.Join(err, runInitHook(ctx, "stop"), runtimeAbsent(), checkBootStorage(false), withdrawInitGrant(ctx)); err != nil {
 		return err
 	}
 	fmt.Println("PHANTOWD_RC0_NAS_SAVE_AFTER_RECOVERY https=verified saved=verified stale_approval=refused reopened=verified revision=3")
+	if !nasRestoreRefused(ctx, publish()) {
+		return errors.New("boot after saving revision 4 accepted the revision 3 approval")
+	}
+	if err := os.WriteFile(proof, fourth, 0600); err != nil {
+		return err
+	}
+	fifth := []byte(strings.NewReplacer(`"revision":1`, `"revision":5`,
+		`"volume_revision":1`, `"volume_revision":5`).Replace(policy))
+	if err := retainFixtureNASIntentGap(ctx, fourth, fifth, 4, publish); err != nil {
+		return err
+	}
+	if err := publish(); err != nil {
+		return err
+	}
+	if err := runInitHook(ctx, "start"); err != nil {
+		return err
+	}
+	_, err = observeHTTPSAtRevision(ctx, credentials, 4, func(client *http.Client) error {
+		return checkFixtureRestoreReadback(ctx, client, fourth, 4)
+	})
+	if err := errors.Join(err, runInitHook(ctx, "stop"), runtimeAbsent(), checkBootStorage(false), withdrawInitGrant(ctx)); err != nil {
+		return err
+	}
+	fmt.Println("PHANTOWD_RC0_NAS_OLD_RECEIPT_RETAINED review=observed boot_before_recovery=refused original=retained retry=verified https=verified revision=4")
+	return nil
+}
+
+func saveFixturePolicyAfterRecovery(ctx context.Context, client *http.Client, data []byte, revision uint64) error {
+	session, err := fixtureManagementRequest(ctx, client, http.MethodGet, "/api/v1/auth/session", nil, "", http.StatusOK)
+	var auth struct {
+		CSRF string `json:"csrf_token"`
+	}
+	if err != nil || json.Unmarshal(session, &auth) != nil || len(auth.CSRF) != 43 {
+		return errors.New("session unavailable for the save after recovery")
+	}
+	reply, err := fixtureManagementRequest(ctx, client, http.MethodPut, configurationPath, data, auth.CSRF, http.StatusOK)
+	var confirmed struct {
+		Revision uint64 `json:"revision"`
+		Saved    bool   `json:"saved"`
+		Applied  bool   `json:"applied"`
+	}
+	if err != nil || json.Unmarshal(reply, &confirmed) != nil || confirmed.Revision != revision || !confirmed.Saved || confirmed.Applied {
+		return fmt.Errorf("save after recovery did not commit desired policy revision %d: %v", revision, err)
+	}
 	return nil
 }

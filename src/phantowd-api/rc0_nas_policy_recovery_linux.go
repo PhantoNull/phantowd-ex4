@@ -129,6 +129,8 @@ func writeInheritedRC0NASPublicationReview(ctx context.Context, installation str
 			report.State = "no-recorded-operation"
 		case naspolicyevidence.UnconfirmedBase:
 			report.State = "unconfirmed-base"
+		case naspolicyevidence.UnconfirmedBaseWithPreviousReceipt:
+			report.State = "unconfirmed-base-with-previous-receipt"
 		case naspolicyevidence.UnconfirmedPublication:
 			report.State = "unconfirmed-publication"
 		case naspolicyevidence.MatchingLocalRecords:

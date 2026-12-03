@@ -79,7 +79,10 @@ esac
 initial_check=initial-recovery
 case "$workflow" in *'--verify-initial-recovery-console '*) initial_check=initial-recovery-console ;; esac
 restore_check=nas-restore
-case "$workflow" in *'--verify-nas-restore-recovery '*) restore_check=nas-restore-recovery ;; esac
+case "$workflow" in
+    *'--verify-nas-restore-old-receipt '*) restore_check=nas-restore-old-receipt ;;
+    *'--verify-nas-restore-recovery '*) restore_check=nas-restore-recovery ;;
+esac
 case "$workflow" in
     *'--verify-tls-and-boot-resumption '*) management_check=tls-and-boot-resumption ;;
     *'--verify-tls-persistence '*) management_check=tls-persistence ;;

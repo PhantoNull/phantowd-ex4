@@ -18,7 +18,7 @@ import (
 // RetainUnpublishedNASPolicy preserves a before-rename transaction beside
 // the journal. The caller excludes consumers and locks the trusted parent.
 // The current policy and the transaction's base must match an independent
-// approval. The intent may still be absent or belong to a prior receipt.
+// approval. A prior receipt can outlive publication of the new intent.
 func RetainUnpublishedNASPolicy(ctx context.Context, directory, parent *os.File, installation string,
 	approved []byte, proof unix.Stat_t) (result error) {
 	if ctx == nil || naspolicyevidence.Inspect(installation, approved, nil, nil, true) != naspolicyevidence.NoRecordedOperation {
@@ -120,7 +120,10 @@ func RetainUnpublishedNASPolicy(ctx context.Context, directory, parent *os.File,
 			}
 			want = naspolicyevidence.MatchingLocalRecords
 		}
-		if naspolicyevidence.Inspect(installation, approved, intentBytes, receiptBytes, true) != want {
+		kind := naspolicyevidence.Inspect(installation, approved, intentBytes, receiptBytes, true)
+		// The writer retires the previous receipt before staging the new
+		// policy. A pending file is foreign to that publication boundary.
+		if kind != want && !(kind == naspolicyevidence.UnconfirmedBaseWithPreviousReceipt && stage == nil) {
 			return ErrReview
 		}
 	}

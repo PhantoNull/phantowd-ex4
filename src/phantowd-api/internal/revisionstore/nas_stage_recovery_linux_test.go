@@ -23,7 +23,7 @@ func TestRetainUnpublishedNASPolicy(t *testing.T) {
 				t.Fatal(err)
 			}
 			base := nasWriterPolicy(t, 2)
-			intent, _, err := naspolicyevidence.EncodeOperation(evidenceInstallation, "faa00000000000000000000000000000", base, nasWriterPolicy(t, 3))
+			intent, futureReceipt, err := naspolicyevidence.EncodeOperation(evidenceInstallation, "faa00000000000000000000000000000", base, nasWriterPolicy(t, 3))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -39,6 +39,8 @@ func TestRetainUnpublishedNASPolicy(t *testing.T) {
 			intentPath := filepath.Join(dir, ".nas-services.intent")
 			write(basePath, base)
 			write(intentPath, intent)
+			receiptPath := filepath.Join(dir, ".nas-services.receipt")
+			write(receiptPath, futureReceipt)
 			stage := []byte("partial policy")
 			if state != "before-stage" {
 				write(stagePath, stage)
@@ -71,9 +73,9 @@ func TestRetainUnpublishedNASPolicy(t *testing.T) {
 				return RetainUnpublishedNASPolicy(t.Context(), source, parent, evidenceInstallation, base, proof)
 			}
 			if err := retain(stat(approvalPath)); !errors.Is(err, ErrReview) {
-				t.Fatal("an outstanding receipt was accepted", err)
+				t.Fatal("a receipt for the unpublished policy was accepted", err)
 			}
-			if err := os.Remove(filepath.Join(dir, ".nas-services.receipt")); err != nil {
+			if err := os.Remove(receiptPath); err != nil {
 				t.Fatal(err)
 			}
 			if err := retain(stat(basePath)); !errors.Is(err, ErrReview) {
@@ -113,14 +115,16 @@ func TestRetainUnpublishedNASPolicy(t *testing.T) {
 	}
 }
 
-func TestRetainNASPolicyAfterBaseBeforeNewIntent(t *testing.T) {
+func TestRetainNASPolicyDuringIntentPublication(t *testing.T) {
 	for _, fixture := range []struct {
-		name                   string
-		prior, interruptedMove bool
+		name                              string
+		prior, newIntent, interruptedMove bool
 	}{
 		{name: "first transaction"},
 		{name: "prior confirmed operation", prior: true},
 		{name: "prior receipt still in journal", prior: true, interruptedMove: true},
+		{name: "new intent with prior receipt", prior: true, newIntent: true},
+		{name: "restart after retaining the new intent", prior: true, newIntent: true, interruptedMove: true},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
 			dir, parentPath := nasEvidenceFixture(t), t.TempDir()
@@ -153,10 +157,19 @@ func TestRetainNASPolicyAfterBaseBeforeNewIntent(t *testing.T) {
 			}
 			base := filepath.Join(dir, ".nas-services.base")
 			write(base, approved)
-			stage := filepath.Join(dir, ".nas-services.pending")
-			write(stage, []byte(`{"format":"phantowd-nas-policy-intent"`))
-			roles := []string{"stage", "base"}
-			sources := []string{stage, base}
+			roles := []string{"base"}
+			sources := []string{base}
+			if fixture.newIntent {
+				intent, _, err := naspolicyevidence.EncodeOperation(evidenceInstallation, "faa00000000000000000000000000000", approved, nasWriterPolicy(t, 3))
+				if err != nil {
+					t.Fatal(err)
+				}
+				write(filepath.Join(dir, ".nas-services.intent"), intent)
+			} else {
+				stage := filepath.Join(dir, ".nas-services.pending")
+				write(stage, []byte(`{"format":"phantowd-nas-policy-intent"`))
+				roles, sources = []string{"stage", "base"}, []string{stage, base}
+			}
 			for _, name := range []string{"intent", "receipt"} {
 				path := filepath.Join(dir, ".nas-services."+name)
 				if fixture.prior {
@@ -176,6 +189,16 @@ func TestRetainNASPolicyAfterBaseBeforeNewIntent(t *testing.T) {
 			if err := retain(stat(base)); !errors.Is(err, ErrReview) {
 				t.Fatal("base file accepted as independent approval", err)
 			}
+			if fixture.newIntent {
+				unexpectedStage := filepath.Join(dir, ".nas-services.pending")
+				write(unexpectedStage, []byte("unexpected stage"))
+				if err := retain(stat(approvalPath)); !errors.Is(err, ErrReview) {
+					t.Fatal("unexpected stage accepted alongside the previous receipt", err)
+				}
+				if err := os.Remove(unexpectedStage); err != nil {
+					t.Fatal(err)
+				}
+			}
 			var stamps []unix.Stat_t
 			for i, source := range sources {
 				stamps = append(stamps, stat(source))
@@ -194,7 +217,7 @@ func TestRetainNASPolicyAfterBaseBeforeNewIntent(t *testing.T) {
 			}
 			for range 2 {
 				if err := retain(stat(approvalPath)); err != nil {
-					t.Fatal("approved prior policy could not be retained after the base write", err)
+					t.Fatal("approved prior policy could not be retained during intent publication", err)
 				}
 			}
 			if stat(currentPath).Ino != original.Ino {

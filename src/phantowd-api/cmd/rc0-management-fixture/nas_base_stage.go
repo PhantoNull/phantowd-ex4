@@ -11,6 +11,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicyevidence"
 )
 
 func retainFixtureNASBase(ctx context.Context, approved []byte, revision uint64, publish func() error) error {
@@ -79,7 +81,7 @@ func retainFixtureNASBase(ctx context.Context, approved []byte, revision uint64,
 	return nil
 }
 
-func retainFixtureNASIntentGap(ctx context.Context, approved []byte, revision uint64, publish func() error) error {
+func retainFixtureNASIntentGap(ctx context.Context, approved, candidate []byte, revision uint64, publish func() error) error {
 	const journal = root + "/nas-policy/"
 	const pending = journal + ".nas-services.pending"
 	const retain = "--retain-rc0-nas-stage"
@@ -93,14 +95,29 @@ func retainFixtureNASIntentGap(ctx context.Context, approved []byte, revision ui
 	if err := os.Rename(pending, journal+".nas-services.base"); err != nil {
 		return err
 	}
-	if err := os.WriteFile(pending, []byte(`{"format":"phantowd-nas-policy-intent"`), 0600); err != nil {
-		return err
+	roles := []string{"base"}
+	if candidate == nil {
+		if err := os.WriteFile(pending, []byte(`{"format":"phantowd-nas-policy-intent"`), 0600); err != nil {
+			return err
+		}
+		roles = append(roles, "pending")
+	} else {
+		intent, _, err := naspolicyevidence.EncodeOperation(install, "fe000000000000000000000000000000", approved, candidate)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(pending, intent, 0600); err != nil {
+			return err
+		}
+		if err := os.Rename(pending, journal+".nas-services.intent"); err != nil {
+			return err
+		}
+		if err := checkFixtureNASPublicationReview(ctx, "unconfirmed-base-with-previous-receipt", revision, true, false); err != nil {
+			return err
+		}
 	}
-	roles := []string{"pending", "base"}
-	retainedRoles := []string{"stage", "base"}
 	if revision > 1 {
 		roles = append(roles, "intent", "receipt")
-		retainedRoles = append(retainedRoles, "intent", "receipt")
 	}
 	type evidence struct {
 		name string
@@ -108,14 +125,17 @@ func retainFixtureNASIntentGap(ctx context.Context, approved []byte, revision ui
 		data []byte
 	}
 	retained := make([]evidence, 0, len(roles))
-	for i, role := range roles {
+	for _, role := range roles {
 		name := journal + ".nas-services." + role
 		info, statErr := os.Stat(name)
 		data, readErr := os.ReadFile(name)
 		if err := errors.Join(statErr, readErr); err != nil {
 			return err
 		}
-		retained = append(retained, evidence{fmt.Sprintf("%s/.nas-policy-retained-%s-%d", root, retainedRoles[i], revision), info, data})
+		if role == "pending" {
+			role = "stage"
+		}
+		retained = append(retained, evidence{fmt.Sprintf("%s/.nas-policy-retained-%s-%d", root, role, revision), info, data})
 	}
 	if !nasRestoreRefused(ctx, publish()) || !nasRestoreRefused(ctx, runFixtureNASPublicationAction(ctx, retain, restoreCurrentPolicy)) {
 		return errors.New("the interrupted base write admitted boot or accepted self-approval")
@@ -137,6 +157,8 @@ func retainFixtureNASIntentGap(ctx context.Context, approved []byte, revision ui
 	if statErr != nil || readErr != nil || !os.SameFile(info, current) || !bytes.Equal(data, approved) {
 		return errors.New("recovery changed the approved NAS policy")
 	}
-	fmt.Printf("PHANTOWD_RC0_NAS_INTENT_GAP_RETAINED prior_receipt=%t boot_before_recovery=refused original=retained retry=verified revision=%d\n", revision > 1, revision)
+	if candidate == nil {
+		fmt.Printf("PHANTOWD_RC0_NAS_INTENT_GAP_RETAINED prior_receipt=%t boot_before_recovery=refused original=retained retry=verified revision=%d\n", revision > 1, revision)
+	}
 	return nil
 }

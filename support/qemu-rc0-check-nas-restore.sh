@@ -5,10 +5,12 @@ set -eu
 
 require_review=0
 require_intent_gap=0
+require_old_receipt=0
 case "${1:-}" in
-    --require-publication-review|--require-intent-gap-recovery)
+    --require-publication-review|--require-intent-gap-recovery|--require-old-receipt-recovery)
         require_review=1
-        [ "$1" != --require-intent-gap-recovery ] || require_intent_gap=1
+        [ "$1" = --require-publication-review ] || require_intent_gap=1
+        [ "$1" != --require-old-receipt-recovery ] || require_old_receipt=1
         shift
         [ "$#" = 3 ] || exit 1 ;;
 esac
@@ -23,7 +25,7 @@ for log do
     fi
 done
 
-awk -v require_review="$require_review" -v require_intent_gap="$require_intent_gap" '
+awk -v require_review="$require_review" -v require_intent_gap="$require_intent_gap" -v require_old_receipt="$require_old_receipt" '
     BEGIN {
         phases[ARGV[1]] = "restore-seed"
         phases[ARGV[2]] = "restore-reopen"
@@ -44,6 +46,10 @@ awk -v require_review="$require_review" -v require_intent_gap="$require_intent_g
     /^PHANTOWD_RC0_NAS_INTENT_GAP_RETAINED/ {
         if (++intent_seen[phase] != 1 || seen[phase] || $0 != intent_gap[phase]) failed = 1
     }
+    /^PHANTOWD_RC0_NAS_OLD_RECEIPT_RETAINED/ {
+        if (++old_receipt_seen != 1 || phase != "restore-recovery" || seen[phase] || intent_seen[phase] != 1 ||
+            $0 != "PHANTOWD_RC0_NAS_OLD_RECEIPT_RETAINED review=observed boot_before_recovery=refused original=retained retry=verified https=verified revision=4") failed = 1
+    }
     /^PHANTOWD_RC0_NAS_RESTORE_/ {
         if (++seen[phase] != 1 || $0 != expected[phase]) failed = 1
     }
@@ -53,7 +59,7 @@ awk -v require_review="$require_review" -v require_intent_gap="$require_intent_g
     /reboot: Restarting system/ { if (++seen[phase] != 3) failed = 1 }
     /PHANTOWD_RC0_SUPERVISOR_FAILED|Kernel panic/ { failed = 1 }
     END {
-        if (failed || (require_review && review != 1) ||
+        if (failed || (require_review && review != 1) || (require_old_receipt && old_receipt_seen != 1) ||
             (require_intent_gap && (intent_seen["restore-seed"] != 1 || intent_seen["restore-recovery"] != 1))) exit 1
         for (i = 1; i < ARGC; i++) {
             if (seen[phases[ARGV[i]]] != 3) exit 1
