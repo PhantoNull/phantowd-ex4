@@ -976,6 +976,25 @@ and refuses non-Versatile PB machines. See the
   place. Reset and enrollment require their own authorization. The current
   ARMv5 management rehearsal enables the check with
   `PHANTOWD_RC0_ADMIN_REVIEW_FIXTURE=1`.
+- If the stopped state reports `pending-evidence` after a password change,
+  a trusted local root operator can preserve the unpublished file before
+  republishing the boot grant. Confirm the current revision independently
+  from the previously validated record, then use the admitted state root.
+
+  ```sh
+  phantowd-api --retain-rc0-administrator-stage \
+    --expected-administrator-revision "$CONFIRMED_ADMIN_REVISION" 3<"$RC0_STATE_ROOT"
+  ```
+
+  The command keeps the original private inode as `.accounts.retained`
+  under the protected state root and syncs both directories. It validates
+  the confirmed current revision and leaves the published verifier in
+  place. A repeat can confirm and sync the retained object. A second pending
+  stage beside occupied retention, unsafe metadata, a different revision or
+  a busy lock requires review. Keep the retained file private. Recheck
+  `--review-rc0-administrator` and use the normal boot publication and HTTPS
+  login checks. The `admin-stage-recovery` QEMU mode rehearses this sequence
+  with disposable ext4 state.
 - After an interrupted first provisioning, `--resume-rc0-state` accepts the
   same descriptor layout, installation ID, origin and private administrator
   input. Supply the original independently approved policy and TLS bundle.

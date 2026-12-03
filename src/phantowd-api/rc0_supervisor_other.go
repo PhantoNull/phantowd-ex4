@@ -53,6 +53,10 @@ func writeInheritedAdministratorReview(context.Context, io.Writer) error {
 	return errors.New("administrator review requires Linux")
 }
 
+func retainInheritedRC0AdministratorStage(uint64) error {
+	return errors.New("RC0 administrator stage retention requires Linux")
+}
+
 func resumeInheritedRC0TLS(string, string, string) error {
 	return errors.New("RC0 TLS resumption requires Linux")
 }

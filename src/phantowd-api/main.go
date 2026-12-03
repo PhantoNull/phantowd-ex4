@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 )
@@ -32,6 +33,8 @@ func main() {
 	provisionAdmin := flag.Bool("provision-administrator", false, "initialize administrator from private stdin under inherited directory 3")
 	reviewAdmin := flag.Bool("review-administrator", false, "report read-only administrator evidence from the private account directory on FD 3 as the API user")
 	reviewRC0Admin := flag.Bool("review-rc0-administrator", false, "report read-only administrator evidence from the stopped RC0 state root on FD 3")
+	retainRC0AdminStage := flag.Bool("retain-rc0-administrator-stage", false, "preserve an unpublished administrator stage from the stopped RC0 state root on FD 3")
+	expectedRC0AdminRevision := flag.String("expected-administrator-revision", "", "independently confirmed current administrator revision for offline stage retention")
 	provisionRC0 := flag.Bool("provision-rc0-state", false, "provision RC0 from an inherited parent, initial policy, TLS bundle and private admin input")
 	resumeRC0 := flag.Bool("resume-rc0-state", false, "resume a complete, independently confirmed RC0 state provision")
 	consoleAdmin := flag.Bool("rc0-console-admin", false, "prompt for the administrator on the foreground console during RC0 state provisioning or resumption")
@@ -86,7 +89,7 @@ func main() {
 	modes := 0
 	for _, selected := range []bool{
 		*rc0BootService != "", *reviewUpdateTrial, *reviewNASBackup, *verifyLUNAllocation, *verifySambaCode, *runSambaChild, *runSambaStatus, *sambaWorker != "", *configureSamba != "", *provisionISCSI,
-		*selfTest, *storageBroker, *registryCommit, *provisionNAS, *provisionAdmin, *reviewAdmin, *reviewRC0Admin, *provisionRC0, *resumeRC0, *reviewRC0, *retainRC0, *publishRC0, *provisionTLS, *provisionIdentities, *provisionSamba, *replaceTLS, *reviewTLS, *resumeTLS, *retainIncompleteTLS, *superviseRC0, *superviseRC0Boot, *nfsTest != "", *smbTest, *mountGuardTest,
+		*selfTest, *storageBroker, *registryCommit, *provisionNAS, *provisionAdmin, *reviewAdmin, *reviewRC0Admin, *retainRC0AdminStage, *provisionRC0, *resumeRC0, *reviewRC0, *retainRC0, *publishRC0, *provisionTLS, *provisionIdentities, *provisionSamba, *replaceTLS, *reviewTLS, *resumeTLS, *retainIncompleteTLS, *superviseRC0, *superviseRC0Boot, *nfsTest != "", *smbTest, *mountGuardTest,
 		*mdStackTest, *mdV10Fixture, *mdV10BrokerClient, *stateTest != "", *identityClient != "", *nasPolicyClient != "", *identityOwnerService, *nasOwnerService, *writableConsumer, *targetConsumer, *lioCredentialTest, *lioTargetTest,
 	} {
 		if selected {
@@ -98,6 +101,9 @@ func main() {
 	}
 	if !*registryCommit && *registryExpected != "" {
 		log.Fatal("registry revision requires commit mode")
+	}
+	if *retainRC0AdminStage != (*expectedRC0AdminRevision != "") {
+		log.Fatal("administrator stage retention requires the confirmed current revision")
 	}
 	if *sambaWorker == "" && *sambaAccount != "" {
 		log.Fatal("Samba account requires worker mode")
@@ -312,6 +318,13 @@ func main() {
 	if *provisionAdmin {
 		if err := provisionInheritedAdministrator(context.Background(), os.Stdin); err != nil {
 			log.Fatal(err)
+		}
+		return
+	}
+	if *retainRC0AdminStage {
+		revision, err := strconv.ParseUint(*expectedRC0AdminRevision, 10, 64)
+		if err != nil || revision == 0 || retainInheritedRC0AdministratorStage(revision) != nil {
+			log.Fatal("administrator stage retention refused or requires review")
 		}
 		return
 	}

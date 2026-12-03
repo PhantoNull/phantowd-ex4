@@ -17,15 +17,7 @@ import (
 )
 
 func writeInheritedRC0AdministratorReview(ctx context.Context, output io.Writer) (result error) {
-	if developmentBrowserEnrollment || os.Getuid() != 0 || os.Geteuid() != 0 {
-		return errRC0Review
-	}
-	state, err := takeStartupFile(3, unix.S_IFDIR)
-	if err != nil {
-		return err
-	}
-	defer func() { result = errors.Join(result, state.Close()) }()
-	root, err := lockRC0StateRoot(state)
+	root, err := lockInheritedRC0StateRoot()
 	if err != nil {
 		return err
 	}

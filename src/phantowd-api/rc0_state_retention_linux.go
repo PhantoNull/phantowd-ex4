@@ -15,7 +15,7 @@ const rc0StateRetained = ".rc0-state.retained"
 // Retention is an explicit offline operation on interrupted first provisioning.
 // A complete stage stays available for independent resumption.
 func retainInheritedIncompleteRC0State() (result error) {
-	root, err := lockInheritedRC0InitialParent()
+	root, err := lockInheritedRC0StateRoot()
 	if err != nil {
 		return err
 	}

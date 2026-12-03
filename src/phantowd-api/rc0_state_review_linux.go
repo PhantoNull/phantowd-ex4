@@ -27,7 +27,7 @@ type rc0StateReview struct {
 	MissingRoles  []string `json:"missing_stage_roles,omitempty"`
 }
 
-func lockInheritedRC0InitialParent() (*os.File, error) {
+func lockInheritedRC0StateRoot() (*os.File, error) {
 	if developmentBrowserEnrollment || os.Getuid() != 0 || os.Geteuid() != 0 {
 		return nil, errRC0Review
 	}
@@ -49,7 +49,7 @@ func lockInheritedRC0InitialParent() (*os.File, error) {
 }
 
 func writeInheritedRC0StateReview(output io.Writer) error {
-	root, err := lockInheritedRC0InitialParent()
+	root, err := lockInheritedRC0StateRoot()
 	if err != nil {
 		return err
 	}

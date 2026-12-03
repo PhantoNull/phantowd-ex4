@@ -2552,6 +2552,11 @@ milestone before enabling its controls; M1/M6 for deployment.
   entries without disclosing credentials or changing the files. The RC0
   management fixture checks live refusal, the original revision and retained
   pending evidence before continuing authenticated HTTPS recovery.
+  An explicit offline recovery command preserves an unpublished administrator
+  stage in the protected state root while validating the independently known
+  current revision. The ext4 fixture checks refusal before publication,
+  retention of the original inode, safe retry, collision refusal, renewed
+  boot grant publication and subsequent authenticated HTTPS.
   The password interruption rehearsal uses the live HTTPS change endpoint on
   disposable ext4, checks revocation of a separate session, and stops QEMU at
   the confirmed commit. The next boot rejects the old password, authenticates

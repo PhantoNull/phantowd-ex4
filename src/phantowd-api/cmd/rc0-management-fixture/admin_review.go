@@ -7,6 +7,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -27,7 +28,12 @@ func reviewRC0Administrator(ctx context.Context) ([]byte, error) {
 	return data, errors.Join(err, state.Close())
 }
 
-func proveRC0AdministratorReview(ctx context.Context) (result error) {
+func retainRC0AdministratorStage(ctx context.Context, revision string) error {
+	cmd := exec.CommandContext(ctx, api, "--retain-rc0-administrator-stage", "--expected-administrator-revision", revision)
+	return provision(ctx, cmd, root, nil)
+}
+
+func proveRC0AdministratorReview(ctx context.Context, credentials []byte, confirmedTLS string) error {
 	const valid = "{\"schema_version\":1,\"state\":\"current-record\",\"revision\":1}\n"
 	const pending = "{\"schema_version\":1,\"state\":\"pending-evidence\"}\n"
 	const contents = "unpublished fixture credential stage\n"
@@ -40,13 +46,15 @@ func proveRC0AdministratorReview(ctx context.Context) (result error) {
 		return errors.Join(errors.New("administrator review did not recognize the original record"), err)
 	}
 	stage := accounts + admincredentials.PendingName
-	f, err := os.OpenFile(stage, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return err
+	writeStage := func(contents string) error {
+		f, err := os.OpenFile(stage, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if err != nil {
+			return err
+		}
+		_, writeErr := f.WriteString(contents)
+		return errors.Join(writeErr, f.Chown(int(current.Uid), int(current.Gid)), f.Close())
 	}
-	defer func() { result = errors.Join(result, os.Remove(stage)) }()
-	_, writeErr := f.WriteString(contents)
-	if err := errors.Join(writeErr, f.Chown(int(current.Uid), int(current.Gid)), f.Close()); err != nil {
+	if err := writeStage(contents); err != nil {
 		return err
 	}
 	var before unix.Stat_t
@@ -60,9 +68,74 @@ func proveRC0AdministratorReview(ctx context.Context) (result error) {
 		unix.Stat(accounts+"accounts.json", &after) != nil || current != after {
 		return errors.New("administrator review altered credential metadata")
 	}
-	if data, err := os.ReadFile(stage); err != nil || string(data) != contents {
-		return errors.Join(errors.New("administrator review altered pending evidence"), err)
+	storage, err := os.ReadFile(storageProof)
+	if err != nil {
+		return err
+	}
+	confirmedStorage := fmt.Sprintf("%x", sha256.Sum256(storage))
+	publish := func() error {
+		return publishProvisionedState(ctx, initialStateParent, proof, confirmedTLS, confirmedStorage)
+	}
+	var exit *exec.ExitError
+	if err := publish(); !errors.As(err, &exit) || ctx.Err() != nil {
+		return errors.Join(errors.New("provisioned-state publication did not refuse a pending administrator stage"), err)
+	}
+	if err := retainRC0AdministratorStage(ctx, "2"); !errors.As(err, &exit) || ctx.Err() != nil {
+		return errors.New("administrator retention accepted an unrelated revision")
+	}
+	if unix.Stat(stage, &after) != nil || before != after {
+		return errors.New("a refused administrator recovery altered the pending stage")
+	}
+	if err := retainRC0AdministratorStage(ctx, "1"); err != nil {
+		return fmt.Errorf("retain administrator stage: %w", err)
+	}
+	retained := root + "/.accounts.retained"
+	if err := unix.Stat(retained, &after); err != nil {
+		return err
+	}
+	after.Ctim = before.Ctim
+	if after != before || unix.Stat(accounts+"accounts.json", &after) != nil || current != after ||
+		unix.Lstat(stage, &after) != unix.ENOENT {
+		return errors.New("administrator recovery replaced the current record or lost the original staged inode")
+	}
+	if err := retainRC0AdministratorStage(ctx, "1"); err != nil {
+		return fmt.Errorf("reconcile retained administrator stage: %w", err)
+	}
+	const second = "separate unpublished fixture credential stage\n"
+	if err := writeStage(second); err != nil {
+		return err
+	}
+	if err := retainRC0AdministratorStage(ctx, "1"); !errors.As(err, &exit) || ctx.Err() != nil {
+		return errors.New("administrator retention accepted an occupied retention slot")
+	}
+	for path, want := range map[string]string{retained: contents, stage: second} {
+		if data, err := os.ReadFile(path); err != nil || string(data) != want {
+			return errors.Join(errors.New("administrator recovery changed private staged bytes"), err)
+		}
+	}
+	if err := os.Remove(stage); err != nil {
+		return err
+	}
+	if data, err := reviewRC0Administrator(ctx); err != nil || string(data) != valid {
+		return errors.Join(errors.New("administrator recovery hid the original valid revision"), err)
+	}
+	if err := publish(); err != nil {
+		return fmt.Errorf("publish with the confirmed administrator after retention: %w", err)
+	}
+	if err := runInitHook(ctx, "start"); err != nil {
+		return fmt.Errorf("start management after retaining the administrator stage: %w", err)
+	}
+	fingerprint, loginErr := observeHTTPS(ctx, credentials)
+	if fingerprint != confirmedTLS {
+		loginErr = errors.Join(loginErr, errors.New("administrator recovery did not retain the trusted HTTPS identity"))
+	}
+	if err := errors.Join(loginErr, runInitHook(ctx, "stop")); err != nil {
+		return err
+	}
+	if err := withdrawInitGrant(ctx); err != nil {
+		return err
 	}
 	fmt.Println("PHANTOWD_RC0_ADMIN_REVIEW active=refused current=verified pending=retained credential_details=omitted")
+	fmt.Println("PHANTOWD_RC0_ADMIN_STAGE_RECOVERY wrong_revision=refused current=unchanged stage_inode=retained retry=verified collision=refused publication=verified https=authenticated")
 	return nil
 }

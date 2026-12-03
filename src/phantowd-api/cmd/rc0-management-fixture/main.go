@@ -612,7 +612,7 @@ func renewCertificate(ctx context.Context, credentials []byte) error {
 		return err
 	}
 	if reviewAdmin {
-		if err := proveRC0AdministratorReview(ctx); err != nil {
+		if err := proveRC0AdministratorReview(ctx, credentials, previous); err != nil {
 			return err
 		}
 	}

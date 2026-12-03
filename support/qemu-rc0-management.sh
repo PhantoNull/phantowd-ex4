@@ -5,9 +5,9 @@ set -eu
 
 case "$#:${4:-}" in
     4:squashfs-persistence|4:native-xz-persistence|4:native-xz-mixed|4:native-xz-rollback|4:native-xz-interruption|4:native-xz-password-interruption|4:native-xz-nfs-interruption|4:native-xz-smb-interruption|4:native-xz-iscsi-interruption) ;;
-    3:|4:cooling-hold|4:initial-recovery|4:restore|4:admin-password-interruption|4:management-rollback|4:management-interruption|4:management-staged-interruption|4:management-partial-interruption|4:nfs|4:nfs-rollback|4:nfs-interruption|4:nfs-storage-loss|4:smb|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:smb-upgrade|4:smb-rollback|4:smb-interruption|4:iscsi|4:iscsi-rollback|4:iscsi-interruption|4:iscsi-loss|4:iscsi-storage-loss|4:mixed) ;;
+    3:|4:cooling-hold|4:initial-recovery|4:restore|4:admin-stage-recovery|4:admin-password-interruption|4:management-rollback|4:management-interruption|4:management-staged-interruption|4:management-partial-interruption|4:nfs|4:nfs-rollback|4:nfs-interruption|4:nfs-storage-loss|4:smb|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:smb-upgrade|4:smb-rollback|4:smb-interruption|4:iscsi|4:iscsi-rollback|4:iscsi-interruption|4:iscsi-loss|4:iscsi-storage-loss|4:mixed) ;;
     *)
-        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [cooling-hold|initial-recovery|restore|admin-password-interruption|squashfs-persistence|native-xz-persistence|native-xz-mixed|native-xz-rollback|native-xz-interruption|native-xz-password-interruption|native-xz-nfs-interruption|native-xz-smb-interruption|native-xz-iscsi-interruption|management-rollback|management-interruption|management-staged-interruption|management-partial-interruption|nfs|nfs-rollback|nfs-interruption|nfs-storage-loss|smb|smb-legacy|smb-loss|smb-storage-loss|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-rollback|iscsi-interruption|iscsi-loss|iscsi-storage-loss|mixed]' >&2
+        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [cooling-hold|initial-recovery|restore|admin-stage-recovery|admin-password-interruption|squashfs-persistence|native-xz-persistence|native-xz-mixed|native-xz-rollback|native-xz-interruption|native-xz-password-interruption|native-xz-nfs-interruption|native-xz-smb-interruption|native-xz-iscsi-interruption|management-rollback|management-interruption|management-staged-interruption|management-partial-interruption|nfs|nfs-rollback|nfs-interruption|nfs-storage-loss|smb|smb-legacy|smb-loss|smb-storage-loss|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-rollback|iscsi-interruption|iscsi-loss|iscsi-storage-loss|mixed]' >&2
         exit 2 ;;
 esac
 images=$1
@@ -25,8 +25,9 @@ case "$console_fixture:$mode" in
     *) echo 'The console fixture requires initial state recovery' >&2; exit 2 ;;
 esac
 admin_review_fixture=${PHANTOWD_RC0_ADMIN_REVIEW_FIXTURE:-0}
+[ "$mode" != admin-stage-recovery ] || admin_review_fixture=1
 case "$admin_review_fixture:$mode" in
-    0:*|1:all|1:native-xz-persistence) ;;
+    0:*|1:all|1:admin-stage-recovery|1:native-xz-persistence) ;;
     *) echo 'The administrator review fixture requires a current management image' >&2; exit 2 ;;
 esac
 persistence_kernel=${PHANTOWD_RC0_PERSISTENCE_SQUASHFS_KERNEL:-}
@@ -41,7 +42,7 @@ case "$mode:$persistence_kernel" in
         exit 2 ;;
 esac
 case "$mode" in
-    admin-password-interruption|squashfs-persistence|native-xz-persistence|native-xz-rollback|native-xz-interruption|native-xz-password-interruption)
+    admin-stage-recovery|admin-password-interruption|squashfs-persistence|native-xz-persistence|native-xz-rollback|native-xz-interruption|native-xz-password-interruption)
         for phase in seed verify rotated; do
             if [ -e "$log_prefix.$phase.log" ] || [ -L "$log_prefix.$phase.log" ]; then
                 echo 'Choose a new log prefix for the SquashFS management fixture' >&2
@@ -702,8 +703,11 @@ run_tls_boots() {
         fi
         run_boot "$phase" "$data" "$volume" "$phase_source"
         if [ "$admin_review_fixture:$phase" = 1:verify ]; then
-            tr -d '\r' < "$log_prefix.verify.log" |
-                grep -Fx 'PHANTOWD_RC0_ADMIN_REVIEW active=refused current=verified pending=retained credential_details=omitted'
+            for record in \
+                'PHANTOWD_RC0_ADMIN_REVIEW active=refused current=verified pending=retained credential_details=omitted' \
+                'PHANTOWD_RC0_ADMIN_STAGE_RECOVERY wrong_revision=refused current=unchanged stage_inode=retained retry=verified collision=refused publication=verified https=authenticated'; do
+                tr -d '\r' < "$log_prefix.verify.log" | grep -Fx "$record"
+            done
         fi
         case "$mode:$phase" in
             management-interruption:verify|management-staged-interruption:verify|management-partial-interruption:verify|native-xz-interruption:verify)
@@ -843,6 +847,7 @@ if [ "$mode" != all ]; then
         cooling-hold) run_cooling_hold ;;
         initial-recovery) run_initial_recovery ;;
         restore) run_restore ;;
+        admin-stage-recovery) run_tls_boots ;;
         admin-password-interruption) run_admin_password_interruption ;;
         management-rollback|management-interruption|management-staged-interruption|management-partial-interruption) run_management_rollback ;;
         nfs-rollback|nfs-interruption|iscsi-rollback|iscsi-interruption) run_archive_rollback ;;
