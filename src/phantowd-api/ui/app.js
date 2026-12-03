@@ -660,17 +660,18 @@ async function fetchJSON(path, options) {
   return (await fetchDocument(path, options)).value;
 }
 
-const networkCountFields = [
-  ["interfaces", "Interfaces", 64], ["addresses", "Addresses", 256],
-  ["routes", "Routes", 512], ["unresolved_routes", "Unresolved routes", 512],
-  ["rules", "Routing rules", 256], ["unresolved_rules", "Unresolved rules", 256],
-  ["next_hop_objects", "Next hop objects", 128], ["unresolved_next_hop_objects", "Unresolved next hops", 128],
-];
+const networkCountLabels = {
+  interfaces: "Interfaces", addresses: "Addresses", routes: "Routes", unresolved_routes: "Unresolved routes",
+  rules: "Routing rules", unresolved_rules: "Unresolved rules",
+  next_hop_objects: "Next hop objects", unresolved_next_hop_objects: "Unresolved next hops",
+};
 let networkObservationController = null;
+let networkObservation = null;
 
 function clearNetworkObservation() {
   networkObservationController?.abort();
   networkObservationController = null;
+  networkObservation = null;
   byId("network-observe").disabled = false;
   byId("network-observation-counts").replaceChildren();
   byId("network-observation-counts").hidden = true;
@@ -689,30 +690,23 @@ async function observeNetwork() {
   try {
     const value = await fetchJSON("/api/v1/network/observation", { signal: controller.signal });
     if (!current()) return;
-    const counts = value?.counts;
-    if (value?.schema_version !== 1 || value.scope !== "local-kernel-network" ||
-        Object.keys(value).length !== 3 || !counts || typeof counts !== "object" || Array.isArray(counts) ||
-        Object.keys(counts).length !== networkCountFields.length ||
-        networkCountFields.some(([name, , maximum]) => !Number.isSafeInteger(counts[name]) || counts[name] < 0 || counts[name] > maximum) ||
-        counts.unresolved_routes > counts.routes || counts.unresolved_rules > counts.rules ||
-        counts.unresolved_next_hop_objects > counts.next_hop_objects) {
-      throw new Error("invalid network observation");
-    }
-    const rows = networkCountFields.map(([name, label]) => {
+    const observation = PhantoWDSupportBundle.networkObservation(value, Date.now());
+    if (!observation) throw new Error("invalid network observation");
+    const rows = Object.entries(observation.value.counts).map(([name, count]) => {
       const row = document.createElement("li");
-      row.textContent = `${label}: ${counts[name]}`;
+      row.textContent = `${networkCountLabels[name]}: ${count}`;
       return row;
     });
     const list = byId("network-observation-counts");
     list.replaceChildren(...rows);
     list.hidden = false;
+    networkObservation = observation;
     setText("network-observation-message", "Local kernel network counts observed.");
   } catch (failure) {
     if (!current()) return;
     if (failure?.status === 401) {
-      clearNetworkObservation();
-      byId("dashboard-content").hidden = true;
-      try { await updateAuthView({ refresh: false, notice: "Session expired. Sign in again to check network counts." }); }
+      showAuthUnavailable();
+      try { await updateAuthView({ notice: "Session expired. Sign in again to check network counts." }); }
       catch { showAuthUnavailable(); }
     } else {
       setText("network-observation-message", "Network observation unavailable.");
@@ -808,6 +802,7 @@ async function manageNetworkTrial(action) {
       if (!current() || controller.signal.aborted) return;
       if (typeof session.csrf_token !== "string" || session.csrf_token.length !== 43) throw new Error("session unavailable");
       const path = action === "confirm" ? networkTrialConfirmationPath : networkTrialPath;
+      clearNetworkObservation();
       const result = await request(path, { method: "POST",
         headers: { Accept: "application/json", "Content-Type": "application/json", "X-PhantoWD-CSRF": session.csrf_token },
         body: JSON.stringify({ candidate_sha256: reviewed.candidate_sha256 }) });
@@ -874,7 +869,7 @@ function exportSupportSnapshot() {
   button.disabled = true;
   let anchor, url;
   try {
-    const text = supportSnapshot.serialize(Date.now(), runtimeStatusState.observation);
+    const text = supportSnapshot.serialize(Date.now(), runtimeStatusState.observation, networkObservation);
     url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
     anchor = document.createElement("a");
     anchor.href = url;
@@ -916,6 +911,7 @@ async function refreshSnapshot() {
   snapshotController = controller;
   clearSupportSnapshot();
   clearServiceRuntimeStatus();
+  clearNetworkObservation();
   const current = () => generation === snapshotGeneration;
   const timeout = setTimeout(() => controller.abort(), 10000);
   const button = byId("refresh");

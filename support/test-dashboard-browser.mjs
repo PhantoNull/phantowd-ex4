@@ -488,6 +488,25 @@ try {
   assert.equal(await evaluate("fixtureRestore.writes.length"), 1);
   await evaluate("window.fetch = window.fixtureOriginalFetch; delete window.fixtureOriginalFetch;");
 
+  const networkCounts = { interfaces: 2, addresses: 3, routes: 4, unresolved_routes: 1,
+    rules: 2, unresolved_rules: 0, next_hop_objects: 0, unresolved_next_hop_objects: 0 };
+  await evaluate(`(() => {
+    const originalFetch = window.fetch;
+    window.networkObservationReads = 0;
+    window.fetch = (input, ...options) => {
+      if (input !== "/api/v1/network/observation") return originalFetch(input, ...options);
+      window.networkObservationReads++;
+      return Promise.resolve(Response.json({ schema_version: 1, scope: "local-kernel-network",
+        counts: ${JSON.stringify(networkCounts)} }));
+    };
+    document.querySelector("#network-observation-panel").open = true;
+    document.querySelector("#network-observe").focus();
+  })()`);
+  assert.equal(await evaluate("window.networkObservationReads"), 0);
+  await pressEnter();
+  await until("network counts did not appear after the manual check", () => evaluate(
+    '!document.querySelector("#network-observation-counts").hidden && document.querySelector("#network-observation-counts").textContent.includes("Addresses: 3")'));
+
   const priorReport = await evaluate("JSON.parse(supportSnapshot.serialize(Date.now()))");
   const apiRequests = `performance.getEntriesByType("resource").filter(entry =>
     new URL(entry.name).pathname.startsWith("/api/v1/")).length`;
@@ -503,7 +522,10 @@ try {
   await pressEnter();
   const downloaded = await readSupportDownload();
   assert.equal(downloaded.received_at, priorReport.received_at);
-  const { update_trial, service_runtime, state_media, cooling_gate, ...snapshotObservations } = downloaded.observations;
+  const { update_trial, service_runtime, state_media, cooling_gate, network, ...snapshotObservations } = downloaded.observations;
+  assert.equal(await evaluate("window.networkObservationReads"), 1, "export used another network request");
+  assert(Number.isFinite(Date.parse(network.received_at)));
+  assert.deepEqual(network, { counts: networkCounts, received_at: network.received_at });
   assert.deepEqual(snapshotObservations, priorReport.observations);
   assert.deepEqual(Object.keys(update_trial), ["status", "received_at"]);
   assert.equal(update_trial.status, "fallback_confirmation_historical");
@@ -539,6 +561,7 @@ try {
   await evaluate("window.releaseSupervisorSessionCheck();");
   await until("the rechecked session did not load a fresh snapshot", currentSnapshot);
   assert.equal(await evaluate("document.activeElement.id"), "page-title");
+  assert(await evaluate('document.querySelector("#network-observation-counts").hidden && networkObservation === null'));
   await evaluate("window.fetch = window.fixtureOriginalFetch; delete window.fixtureOriginalFetch;");
 
   await internet(true);

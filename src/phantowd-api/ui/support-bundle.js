@@ -21,6 +21,10 @@ const PhantoWDSupportBundle = (() => {
     "candidate_confirmation_expired", "fallback_confirmation_historical"];
   const stateMediaStates = ["unavailable", "space_available", "no_available_blocks", "no_free_inodes", "read_only"];
   const coolingGateStates = ["verification_required", "qemu_research", "admission_lost"];
+  const networkCountLimits = {
+    interfaces: 64, addresses: 256, routes: 512, unresolved_routes: 512,
+    rules: 256, unresolved_rules: 256, next_hop_objects: 128, unresolved_next_hop_objects: 128,
+  };
   const histogram = (keys) => Object.fromEntries(keys.map((key) => [key, 0]));
 
   function socTemperature(millicelsius, status) {
@@ -139,12 +143,29 @@ const PhantoWDSupportBundle = (() => {
     }) });
   }
 
+  function networkObservation(value, receivedAt) {
+    if (!record(value) || !clock(receivedAt) || value.schema_version !== 1 ||
+        value.scope !== "local-kernel-network" || Object.keys(value).length !== 3 ||
+        !["schema_version", "scope", "counts"].every((key) => Object.hasOwn(value, key)) ||
+        !record(value.counts)) return null;
+    const counts = value.counts;
+    const fields = Object.entries(networkCountLimits);
+    if (Object.keys(counts).length !== fields.length ||
+        fields.some(([name, maximum]) => !Object.hasOwn(counts, name) || !integer(counts[name]) || counts[name] > maximum) ||
+        counts.unresolved_routes > counts.routes || counts.unresolved_rules > counts.rules ||
+        counts.unresolved_next_hop_objects > counts.next_hop_objects) return null;
+    return Object.freeze({ receivedAt, value: Object.freeze({
+      schema_version: 1, scope: "local-kernel-network",
+      counts: Object.freeze(Object.fromEntries(fields.map(([name]) => [name, counts[name]]))),
+    }) });
+  }
+
   function create(loaded, receivedAt) {
     if (!record(loaded) || !clock(receivedAt)) throw new Error("invalid support snapshot");
     // Only these new primitive-valued projections survive in the closure.
     const observations = { system: system(loaded.system), storage: storage(loaded.storage), arrays: arrays(loaded.arrays), mounts: mounts(loaded.mounts) };
     loaded = null;
-    return Object.freeze({ serialize(now, supervisor) {
+    return Object.freeze({ serialize(now, supervisor, network) {
       if (!clock(now)) throw new Error("invalid support export clock");
       const reportObservations = { ...observations };
       const runtime = record(supervisor) ? runtimeObservation(supervisor.value, supervisor.receivedAt) : null;
@@ -155,6 +176,12 @@ const PhantoWDSupportBundle = (() => {
         if (update_trial !== undefined) reportObservations.update_trial = { status: update_trial, received_at };
         if (state_media !== undefined) reportObservations.state_media = { status: state_media, received_at };
         if (cooling_gate !== undefined) reportObservations.cooling_gate = { status: cooling_gate, received_at };
+      }
+      const localNetwork = record(network) ? networkObservation(network.value, network.receivedAt) : null;
+      if (localNetwork) {
+        reportObservations.network = {
+          counts: localNetwork.value.counts, received_at: new Date(localNetwork.receivedAt).toISOString(),
+        };
       }
       const text = JSON.stringify({
         format: "phantowd-sanitized-support", schema_version: 1,
@@ -171,5 +198,5 @@ const PhantoWDSupportBundle = (() => {
     } });
   }
 
-  return Object.freeze({ create, socTemperature, runtimeObservation });
+  return Object.freeze({ create, socTemperature, runtimeObservation, networkObservation });
 })();

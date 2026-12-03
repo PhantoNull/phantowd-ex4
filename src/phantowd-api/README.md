@@ -162,8 +162,12 @@ NFSv3 and iSCSI states and any storage or cooling review reasons. The firmware
 trial, management state filesystem and cooling startup labels appear in
 `observations.update_trial`, `observations.state_media` and
 `observations.cooling_gate` when reported by the supervisor. These observations share the supervisor reply's browser
-receipt time. An absent, failed or retired supervisor check omits them. The
-report omits unknown fields, names, paths, raw identifiers, addresses,
+receipt time. An absent, failed or retired supervisor check omits them.
+An explicit **Check network counts** adds `observations.network` with the
+eight aggregate kernel counts and that response's browser receipt time.
+A new check, snapshot refresh, session change or submitted IPv4 trial action
+retires the prior network observation.
+The report omits unknown fields, names, paths, raw identifiers, addresses,
 configuration, logs and credentials. Kernel build
 labels are stripped; filesystem types outside the fixed list become `other`.
 Absent, invalid, partial and unsupported sections stay explicit without stale

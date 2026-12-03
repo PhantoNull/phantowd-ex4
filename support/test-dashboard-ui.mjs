@@ -442,14 +442,27 @@ async function testManualNetworkObservation() {
     rules: 2, unresolved_rules: 0, next_hop_objects: 0, unresolved_next_hop_objects: 0,
   } };
   let response = () => jsonResponse(valid);
+  let authResponse = () => jsonResponse({ authenticated: true });
   const h = await createHarness(async (request) => {
     if (request === path) return response();
-    if (request === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
+    if (request === "/api/v1/auth/status") return authResponse();
     return snapshotResponse(request);
   });
   const networkRequests = () => h.requests.filter(({ path: url }) => path === url);
   assert.equal(networkRequests().length, 0, "network observation requires an explicit action");
+  async function exportedNetwork() {
+    const before = h.requests.length;
+    const downloads = h.document.downloads.length;
+    h.context.exportSupportSnapshot();
+    assert.equal(h.requests.length, before, "export cannot trigger a new observation");
+    assert.equal(h.document.downloads.length, downloads + 1);
+    return JSON.parse(await h.document.blobs.at(-1).text()).observations.network;
+  }
+  assert.equal(await exportedNetwork(), undefined);
   await h.elements["network-observe"].listeners.get("click")();
+  const network = await exportedNetwork();
+  assert.ok(network && Number.isFinite(Date.parse(network.received_at)));
+  assert.deepEqual(network, { counts: valid.counts, received_at: network.received_at });
   const rows = h.elements["network-observation-counts"];
   assert.equal(networkRequests().length, 1);
   assert.equal(rows.hidden, false);
@@ -462,16 +475,29 @@ async function testManualNetworkObservation() {
   assert.equal(rows.hidden, true);
   assert.equal(rows.children.length, 0);
   assert.match(h.elements["network-observation-message"].textContent, /unavailable/);
+  assert.equal(await exportedNetwork(), undefined);
   let release;
   response = () => new Promise((resolve) => { release = resolve; });
   const pending = h.context.observeNetwork();
   await new Promise((resolve) => setImmediate(resolve));
-  h.context.clearSnapshot("Session ended");
+  await h.context.refreshSnapshot();
   release(jsonResponse(valid));
   await pending;
   assert.equal(networkRequests().at(-1).options.signal.aborted, true);
   assert.equal(rows.hidden, true);
   assert.equal(rows.children.length, 0);
+  assert.equal(await exportedNetwork(), undefined);
+
+  response = () => jsonResponse(null, 401);
+  authResponse = () => new Promise(resolve => { release = resolve; });
+  const refused = h.context.observeNetwork();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.elements["dashboard-content"].hidden, true);
+  assert.equal(h.elements["support-download"].disabled, true, "authentication refusal retires the previous report immediately");
+  release(jsonResponse({ authenticated: true }));
+  await refused;
+  assert.equal(h.elements["dashboard-content"].hidden, false);
+  assert.equal(await exportedNetwork(), undefined);
 }
 
 await testManualNetworkObservation();

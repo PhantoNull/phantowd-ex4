@@ -2979,6 +2979,9 @@ board network observations limited.
   result over HTTPS. The fixture uses one authenticated session to observe
   a temporary guest loopback address being added and removed. It requires the
   address count to rise by one and all counts to return to their baseline.
+  The sanitized support download can include those same eight counts and
+  their browser receipt time for the current snapshot. Refresh and session
+  retirement clear the observation. Export uses the already loaded data.
   Physical networking and recoverable network changes remain separate
   qualification work.
 - **M6.2 — Recoverable changes.** Apply changes as a trial with explicit confirmation
