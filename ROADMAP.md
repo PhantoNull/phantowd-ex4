@@ -2542,6 +2542,10 @@ milestone before enabling its controls; M1/M6 for deployment.
   policy and TLS grants apply. The clean RC0 comparison requires the
   console provisioning, resumption and retry records from both ARMv5 lanes
   before accepting the authenticated recovery.
+  Both independent lanes at `6fc9885` passed. A local replay matched all
+  twelve allowlisted files and verified the console and HTTPS recovery
+  records against the official same-attempt comparison receipt.
+  [Clean RC0 console provisioning and recovery](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47050695917)
   Platform admission of the console and state
   medium, persistent first-use authority and reset recovery remain open.
 - **M5.2 — HTTPS lifecycle.** Specify initial certificate trust, device naming,
