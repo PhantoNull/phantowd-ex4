@@ -4547,6 +4547,11 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   approval, and retains the original HTTPS certificate when the replacement
   is incomplete. Both inventories were replayed with the seven prior records
   as one signed-pair campaign.
+  The offline replay also rechecks both detached signatures against
+  independently approved keys and the exact comparison receipts for the pair.
+  The nine archived records passed with the original test signatures. A
+  changed fallback signature and a mismatched candidate key fingerprint
+  each refused without producing a campaign receipt.
   [Native campaign replay](board/wd/ex4/HOST-REHEARSAL.md#review-the-signed-native-xz-campaign)
 - **M10.6 — User instructions.** Exact compatibility, backup, installation,
   verification, upgrade, rollback and unbrick steps; explicit unsupported cases.

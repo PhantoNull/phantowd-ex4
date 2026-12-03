@@ -676,10 +676,11 @@ directory named for the mode passed to the archive runner.
 - `native-xz-partial-interruption`
 
 Keep the nine approved inventory digests in a separate file, using one mode,
-a single space and its digest per line. Verify both detached signatures
-and retain the exact approved manifests, the same schema 3 preview and
-its separately recorded digest, and the independently approved XZ
-comparison digest.
+a single space and its digest per line. Retain the exact manifests and
+detached signatures, the schema 3 preview and its separately recorded digest,
+and the independently approved XZ comparison digest. Supply the trusted
+`phantowd-lab` binary, both raw public keys and their independently approved
+`sha256:` fingerprints to recheck the signatures in the same offline replay.
 
 ```sh
 python3 -B support/verify-rc0-recovery-evidence.py native-xz-campaign \
@@ -688,8 +689,18 @@ python3 -B support/verify-rc0-recovery-evidence.py native-xz-campaign \
   --require-fallback-approval --require-password-interruption \
   --require-tls-publication-interruptions \
   --approved-inventories "$APPROVED_RECOVERY_DIGESTS" \
-  --approved-manifests "$SIGNED_CANDIDATE_MANIFEST" "$SIGNED_FALLBACK_MANIFEST"
+  --approved-manifests "$SIGNED_CANDIDATE_MANIFEST" "$SIGNED_FALLBACK_MANIFEST" \
+  --verify-signatures-with "$PHANTOWD_LAB" \
+  --candidate-signature "$CANDIDATE_SIGNATURE" "$CANDIDATE_PUBLIC_KEY" "$CANDIDATE_KEY_ID" \
+  --fallback-signature "$FALLBACK_SIGNATURE" "$FALLBACK_PUBLIC_KEY" "$FALLBACK_KEY_ID"
 ```
+
+The verifier checks both signatures and matches each authenticated manifest to
+the exact comparison receipt used for the guest evidence. The generated
+receipt includes the two verified key IDs and `detached_release_signatures=verified`.
+The signature check uses the retained metadata files and works after the image
+archives expire. The archived receipt bytes can also be reproduced with the
+original replay options, which recorded the earlier separate signature checks.
 
 Use the seven-mode archive without `--require-tls-publication-interruptions`.
 For the earlier six-mode archive, also omit `--require-password-interruption`.
@@ -738,6 +749,9 @@ presented by the fallback. The staged-publication inventory is
 `ab193fab1092747284271b6596f4172fe43ec3f80a7e627f7669fdda4ecd5903` and the
 partial-publication inventory is
 `58bf1f70f71353ac5290307b5bfe6f40801569d281d60361b8f1d08ce0aa152f`.
+The same nine recorded rehearsals passed the offline recheck with both
+detached signatures, yielding receipt SHA-256
+`94b9e84b173e43f7f4668ad884db7d44e8730c897582d34f082b33c8ef4459d5`.
 These receipts cover disposable ARMv5 QEMU guests. The physical recovery
 and installation requirements are recorded in the board matrix.
 [Hardware qualification](HARDWARE-QUALIFICATION.md#physical-capability-matrix)

@@ -71,6 +71,44 @@ func TestInspectReleaseCLIValidatesSignatureTargetAndPayload(t *testing.T) {
 		t.Fatalf("unexpected verifier report: %s", output.String())
 	}
 
+	t.Run("verify detached release metadata", func(t *testing.T) {
+		badSignature := filepath.Join(root, "bad.sig")
+		if err := os.WriteFile(badSignature, make([]byte, ed25519.SignatureSize), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for _, test := range []struct {
+			signature, commit string
+			code              int
+			signed            bool
+		}{
+			{signaturePath, strings.Repeat("b", 40), 0, true},
+			{signaturePath, strings.Repeat("c", 40), 2, true},
+			{badSignature, strings.Repeat("b", 40), 2, false},
+		} {
+			metadataArgs := []string{"inspect-release", "--metadata-only", "--manifest", manifestPath,
+				"--signature", test.signature, "--public-key", publicKeyPath, "--expected-key-id",
+				"sha256:" + hex.EncodeToString(keyHash[:]), "--expected-source-commit", test.commit,
+				"--model", "wd-my-cloud-ex4", "--revision", "board-r1", "--channel", "nightly"}
+			var metadataOutput bytes.Buffer
+			code, err := run(metadataArgs, &metadataOutput)
+			var result struct {
+				releaseverify.Report
+				MetadataOnly  bool `json:"metadata_only"`
+				MetadataValid bool `json:"metadata_valid"`
+			}
+			if err != nil || code != test.code || json.Unmarshal(metadataOutput.Bytes(), &result) != nil ||
+				!result.MetadataOnly || result.MetadataValid != (test.code == 0) || result.SignatureValid != test.signed ||
+				result.Valid || result.ArtifactsChecked || result.ArtifactsValid || result.InstallationAuthorized {
+				t.Fatalf("unexpected metadata report: code=%d err=%v output=%s", code, err, metadataOutput.String())
+			}
+		}
+		metadataOutput := bytes.Buffer{}
+		code, err := run(append(append([]string(nil), args...), "--metadata-only"), &metadataOutput)
+		if code != 1 || err == nil || metadataOutput.Len() != 0 {
+			t.Fatalf("metadata-only accepted a payload directory: code=%d err=%v", code, err)
+		}
+	})
+
 	t.Run("verify-only installation preview", func(t *testing.T) {
 		planArgs := append(append([]string(nil), args...), "--installer-version", "v0.1.0", "--current-version", "v0.0.9")
 		planArgs[0] = "plan-install"

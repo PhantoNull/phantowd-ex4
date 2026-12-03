@@ -405,11 +405,13 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 	channel := flags.String("channel", "", "expected release channel: stable, beta, or nightly")
 	currentVersion := flags.String("current-version", "", "installed vMAJOR.MINOR.PATCH for optional monotonic-upgrade assessment")
 	requireUpgrade := new(bool)
+	metadataOnly := new(bool)
 	rehearseStaging := new(bool)
 	var stagingLimit int64
 	var fallback fallbackFlags
 	if !planMode {
 		requireUpgrade = flags.Bool("require-upgrade", false, "refuse equal/older signed releases before payload I/O; requires --current-version")
+		metadataOnly = flags.Bool("metadata-only", false, "authenticate only the signed manifest and the requested prerequisites")
 	} else {
 		rehearseStaging = flags.Bool("verify-staging", false, "rehearse verification of a disposable host copy of signed payloads")
 		flags.Func("staging-limit-bytes", "positive limit for the signed payload bytes staged at once", func(value string) error {
@@ -426,11 +428,14 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 		fallback.bind(flags)
 	}
 	installerVersion := flags.String("installer-version", "", "caller-supplied installer version for optional signed-minimum preflight")
-	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *manifestPath == "" || *signaturePath == "" || *publicKeyPath == "" || *artifactDir == "" || *modelID == "" || *revision == "" || *channel == "" {
+	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *manifestPath == "" || *signaturePath == "" || *publicKeyPath == "" || (*artifactDir != "") == *metadataOnly || *modelID == "" || *revision == "" || *channel == "" {
 		if planMode {
 			return 1, errors.New("usage: phantowd-lab plan-install --manifest FILE --signature FILE --public-key FILE [--expected-key-id SHA256_ID] [--expected-source-commit COMMIT] [--expected-artifact-checksums FILE] [--rc0-comparison-receipt FILE [--rc0-comparison-receipt-sha256 SHA256]] --artifacts DIR --model ID --revision ID --channel stable|beta|nightly --installer-version VERSION [--current-version VERSION] [--verify-staging [--staging-limit-bytes BYTES]] [--fallback-bundle DIR --expected-fallback-manifest SHA256 [--fallback-rc0-comparison-receipt FILE [--fallback-rc0-comparison-receipt-sha256 SHA256]] [--fallback-public-key FILE --expected-fallback-key-id SHA256_ID]]")
 		}
-		return 1, errors.New("usage: phantowd-lab inspect-release --manifest FILE --signature FILE --public-key FILE [--expected-key-id SHA256_ID] [--expected-source-commit COMMIT] [--expected-artifact-checksums FILE] [--rc0-comparison-receipt FILE [--rc0-comparison-receipt-sha256 SHA256]] --artifacts DIR --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]")
+		return 1, errors.New("usage: phantowd-lab inspect-release --manifest FILE --signature FILE --public-key FILE [--expected-key-id SHA256_ID] [--expected-source-commit COMMIT] [--expected-artifact-checksums FILE] [--rc0-comparison-receipt FILE [--rc0-comparison-receipt-sha256 SHA256]] (--artifacts DIR | --metadata-only) --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]")
+	}
+	if *metadataOnly && *currentVersion != "" && !*requireUpgrade {
+		return 1, errors.New("--current-version in metadata-only mode requires --require-upgrade")
 	}
 	if *requireUpgrade {
 		if _, err := releaseverify.CompareVersions(*currentVersion, *currentVersion); err != nil {
@@ -505,6 +510,26 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 	}
 	if *requireUpgrade {
 		prerequisites.UpgradeFrom = *currentVersion
+	}
+	if *metadataOnly {
+		report, verified, err := releaseverify.InspectReleaseMetadata(manifest, signature, publicKey,
+			*modelID, *revision, *channel, prerequisites)
+		if err != nil {
+			return 1, err
+		}
+		report.ExpectedRC0ComparisonSHA256 = comparisonSHA256
+		result := struct {
+			releaseverify.Report
+			MetadataOnly  bool `json:"metadata_only"`
+			MetadataValid bool `json:"metadata_valid"`
+		}{Report: report, MetadataOnly: true, MetadataValid: verified}
+		if err := writeJSON(output, result); err != nil {
+			return 1, err
+		}
+		if !verified {
+			return 2, nil
+		}
+		return 0, nil
 	}
 	report, err := releaseverify.InspectWithPrerequisites(manifest, signature, publicKey,
 		*artifactDir, *modelID, *revision, *channel, prerequisites)
