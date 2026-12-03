@@ -19,21 +19,21 @@ import (
 type linuxAccountBackend struct{ store *admincredentials.Store }
 
 func openInheritedAccountStore() (*accountStore, error) {
-	store, err := openInheritedAdministratorCredentials()
+	store, err := openInheritedAdministratorCredentials(admincredentials.OpenManagedDirectory)
 	if err != nil {
 		return nil, err
 	}
 	return ownAccountBackend(&linuxAccountBackend{store: store}, nil)
 }
 
-func openInheritedAdministratorCredentials() (*admincredentials.Store, error) {
+func openInheritedAdministratorCredentials(open func(*os.File) (*admincredentials.Store, error)) (*admincredentials.Store, error) {
 	// Only an inherited, non-CLOEXEC directory is consumed. Do not wrap/close a
 	// runtime-created FD when the parent forgot to supply the promised grant.
 	source, err := takeStartupFile(3, unix.S_IFDIR)
 	if err != nil {
 		return nil, errAccountUnavailable
 	}
-	store, err := admincredentials.OpenDirectory(source)
+	store, err := open(source)
 	if closeErr := source.Close(); closeErr != nil {
 		if store != nil {
 			store.Close()
@@ -52,7 +52,7 @@ func provisionInheritedAdministrator(ctx context.Context, input io.Reader) error
 	if os.Getuid() == 0 || os.Geteuid() == 0 {
 		return errAdministratorProvisioning
 	}
-	store, err := openInheritedAdministratorCredentials()
+	store, err := openInheritedAdministratorCredentials(admincredentials.OpenDirectory)
 	if err != nil {
 		return errAdministratorProvisioning
 	}

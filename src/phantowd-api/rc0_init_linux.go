@@ -144,6 +144,9 @@ func rc0BootServiceStatus(ctx context.Context) (state, reason string) {
 		if grants == nil {
 			return "waiting-for-grant", ""
 		}
+		if !stoppedRC0AdministratorReady(grants.state) {
+			return "review-required", "administrator-state-unconfirmed"
+		}
 		return "stopped", ""
 	}
 	if err != nil || control.Mode != unix.S_IFDIR|0700 || control.Uid != 0 {
@@ -156,6 +159,20 @@ func rc0BootServiceStatus(ctx context.Context) (state, reason string) {
 		return "review-required", "supervisor-unconfirmed"
 	}
 	return "ready", ""
+}
+
+func stoppedRC0AdministratorReady(state *os.File) bool {
+	root, err := lockRC0StateRoot(state)
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	uid, gid, err := managementAPIIdentity()
+	if err != nil {
+		return false
+	}
+	accounts, err := checkRC0ProvisionedAdministrator(root, uid, gid)
+	return err == nil && accounts.Close() == nil
 }
 
 func rc0RuntimeAbsent() bool {

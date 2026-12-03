@@ -83,6 +83,11 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 	if plan.StateMountID != 0 && !plan.matchesState(stateRoot) {
 		return errRC0Review
 	}
+	accounts, err := checkRC0ProvisionedAdministrator(stateRoot, uid, gid)
+	if err != nil {
+		return rc0StartupFailure(rc0StartupAccounts, err)
+	}
+	defer func() { result = errors.Join(result, accounts.Close()) }()
 	policy, err := openRC0Role(stateRoot, "nas-policy", unix.O_PATH|unix.O_DIRECTORY)
 	if err != nil {
 		return err
@@ -105,11 +110,6 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 		}
 		return initialStatus
 	}
-	accounts, err := openRC0Role(stateRoot, "accounts", unix.O_PATH|unix.O_DIRECTORY)
-	if err != nil {
-		return err
-	}
-	defer func() { result = errors.Join(result, accounts.Close()) }()
 	identity, err := openRC0TLSIdentity(stateRoot)
 	if err != nil {
 		return err
@@ -271,6 +271,11 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 				result = errors.Join(result, smb.Close())
 			}
 		}()
+	}
+	// The API takes its own lock on the original inherited account directory
+	// and repeats the pending-stage check before it can serve credentials.
+	if err := unix.Flock(int(accounts.Fd()), unix.LOCK_UN); err != nil {
+		return rc0StartupFailure(rc0StartupAccounts, err)
 	}
 	return superviseRC0API(ctx, cmd, listener, server, uid, gid, ready)
 }

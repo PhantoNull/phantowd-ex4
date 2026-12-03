@@ -89,11 +89,6 @@ func publishInheritedRC0State(ctx context.Context, installation, address, origin
 	if err != nil {
 		return err
 	}
-	accounts, err := checkRC0ProvisionedAdministrator(root)
-	if err != nil {
-		return err
-	}
-	defer func() { result = errors.Join(result, accounts.Close()) }()
 	identity, err := openRC0TLSIdentity(root)
 	if err != nil {
 		return err
@@ -111,11 +106,7 @@ func publishInheritedRC0State(ctx context.Context, installation, address, origin
 
 // The read-only check uses the account store's own directory lock and codec.
 // The supervisor opens the account store again as the confined API principal.
-func checkRC0ProvisionedAdministrator(root *os.File) (*os.File, error) {
-	uid, gid, err := managementAPIIdentity()
-	if err != nil {
-		return nil, err
-	}
+func checkRC0ProvisionedAdministrator(root *os.File, uid, gid uint32) (*os.File, error) {
 	accounts, err := lockRC0Administrator(root, uid, gid)
 	if err != nil {
 		return nil, err

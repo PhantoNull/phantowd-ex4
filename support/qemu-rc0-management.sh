@@ -705,6 +705,7 @@ run_tls_boots() {
         if [ "$admin_review_fixture:$phase" = 1:verify ]; then
             for record in \
                 'PHANTOWD_RC0_ADMIN_REVIEW active=refused current=verified pending=retained credential_details=omitted' \
+                'PHANTOWD_RC0_ADMIN_BOOT_GATE staged_after_grant=review start=refused publication=refused direct_publication=refused evidence=preserved' \
                 'PHANTOWD_RC0_ADMIN_STAGE_RECOVERY wrong_revision=refused current=unchanged stage_inode=retained retry=verified collision=refused publication=verified https=authenticated'; do
                 tr -d '\r' < "$log_prefix.verify.log" | grep -Fx "$record"
             done

@@ -773,6 +773,10 @@ func expectInitStatus(ctx context.Context, want, reason string) error {
 	if os.Getenv("PHANTOWD_RC0_INIT_STATUS_FIXTURE") != "1" {
 		return nil
 	}
+	return checkInitStatus(ctx, want, reason)
+}
+
+func checkInitStatus(ctx context.Context, want, reason string) error {
 	cmd := exec.CommandContext(ctx, initHook, "status")
 	var diagnostic bytes.Buffer
 	cmd.Stderr = &diagnostic

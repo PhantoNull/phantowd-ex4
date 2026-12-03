@@ -71,6 +71,15 @@ func stageRC0BootGrant(ctx context.Context, root *os.File, plan rc0BootPlan, pol
 	if !rc0BootServiceAbsent() || ctx.Err() != nil {
 		return errRC0Review
 	}
+	uid, gid, err := managementAPIIdentity()
+	if err != nil {
+		return err
+	}
+	accounts, err := checkRC0ProvisionedAdministrator(root, uid, gid)
+	if err != nil {
+		return rc0StartupFailure(rc0StartupAccounts, err)
+	}
+	defer accounts.Close()
 	run, err := os.Open("/run")
 	if err != nil {
 		return err

@@ -29,7 +29,19 @@ type Store struct {
 const PendingName = ".accounts.pending"
 
 func OpenDirectory(directory *os.File) (*Store, error) {
-	engine, err := revisionstore.OpenDirectoryWithCodec(directory, credentialCodec())
+	return openDirectory(directory, credentialCodec())
+}
+
+// OpenManagedDirectory preserves unpublished evidence for offline review.
+// The managed API cannot serve or replace credentials while a stage is present.
+func OpenManagedDirectory(directory *os.File) (*Store, error) {
+	codec := credentialCodec()
+	codec.RefusePending = true
+	return openDirectory(directory, codec)
+}
+
+func openDirectory(directory *os.File, codec revisionstore.Codec[Document]) (*Store, error) {
+	engine, err := revisionstore.OpenDirectoryWithCodec(directory, codec)
 	if err != nil {
 		return nil, err
 	}

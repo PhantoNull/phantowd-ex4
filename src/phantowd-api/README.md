@@ -933,7 +933,9 @@ and refuses non-Versatile PB machines. See the
   directory as inherited non-CLOEXEC FD3 and set `PHANTOWD_STATE_FD=3`, with
   `PHANTOWD_STATE_DIR` unset. Ambiguous/noncanonical sources refuse, with no path
   fallback. The API consumes the grant and owns a confined, independently locked
-  descriptor; the usual schema/permissions/sync rules remain. The current S50
+  descriptor. In managed operation it preserves an unpublished credential stage
+  for offline review and refuses authentication or password replacement while
+  that stage is present. The usual schema, permissions and sync rules remain. The current S50
   path launcher does not implement this descriptor handoff. A trusted parent
   must separately qualify provisioning/admission; this is not complete boot recovery.
 - The ordinary Linux root command `--provision-rc0-state` prepares the
@@ -994,7 +996,9 @@ and refuses non-Versatile PB machines. See the
   a busy lock requires review. Keep the retained file private. Recheck
   `--review-rc0-administrator` and use the normal boot publication and HTTPS
   login checks. The `admin-stage-recovery` QEMU mode rehearses this sequence
-  with disposable ext4 state.
+  with disposable ext4 state. Both grant publication commands require a
+  valid administrator record and refuse pending evidence. A previously
+  published grant also requires a fresh check when the supervisor starts.
 - After an interrupted first provisioning, `--resume-rc0-state` accepts the
   same descriptor layout, installation ID, origin and private administrator
   input. Supply the original independently approved policy and TLS bundle.
@@ -1137,7 +1141,7 @@ and refuses non-Versatile PB machines. See the
   | Output | Observed boot state |
   | --- | --- |
   | `state=waiting-for-grant` | No published or staged boot handoff is visible. |
-  | `state=stopped` | The published grant and policy confirmation match, and the supervisor control directory is absent. |
+  | `state=stopped` | The published grant, policy confirmation and administrator record pass review, and the supervisor control directory is absent. |
   | `state=ready` | The published grant and policy confirmation match, and a ready root supervisor replies over its private Unix socket. |
   | `state=review-required` | Boot staging, unreadable grant data or an unconfirmed control channel needs review. |
 
@@ -1152,6 +1156,7 @@ and refuses non-Versatile PB machines. See the
   | `policy-confirmation-unavailable` | The policy bytes could not be matched to the digest in the boot record. |
   | `control-directory-unconfirmed` | The control directory is unverified, or it is absent while the management runtime directory remains. |
   | `supervisor-unconfirmed` | The expected root supervisor did not acknowledge readiness over its private socket. |
+  | `administrator-state-unconfirmed` | A stopped grant could not confirm a valid administrator record without pending evidence. Review the admitted state before starting management. |
 
   A locked or unsafe lifecycle namespace causes a nonzero exit. Status
   leaves the handoff and running services intact. Readiness is the

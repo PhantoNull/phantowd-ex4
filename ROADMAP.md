@@ -2557,6 +2557,10 @@ milestone before enabling its controls; M1/M6 for deployment.
   current revision. The ext4 fixture checks refusal before publication,
   retention of the original inode, safe retry, collision refusal, renewed
   boot grant publication and subsequent authenticated HTTPS.
+  Both grant publication commands and the supervisor check the original
+  credential store. A stage appearing after grant publication puts the
+  stopped grant in review and blocks startup until offline recovery. The
+  managed API also refuses pending evidence under its own account lock.
   The password interruption rehearsal uses the live HTTPS change endpoint on
   disposable ext4, checks revocation of a separate session, and stops QEMU at
   the confirmed commit. The next boot rejects the old password, authenticates

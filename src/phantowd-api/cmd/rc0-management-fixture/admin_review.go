@@ -45,6 +45,20 @@ func proveRC0AdministratorReview(ctx context.Context, credentials []byte, confir
 	if data, err := reviewRC0Administrator(ctx); err != nil || string(data) != valid {
 		return errors.Join(errors.New("administrator review did not recognize the original record"), err)
 	}
+	storage, err := os.ReadFile(storageProof)
+	if err != nil {
+		return err
+	}
+	confirmedStorage := fmt.Sprintf("%x", sha256.Sum256(storage))
+	publish := func() error {
+		return publishProvisionedState(ctx, initialStateParent, proof, confirmedTLS, confirmedStorage)
+	}
+	if err := publish(); err != nil {
+		return fmt.Errorf("publish with the original administrator record: %w", err)
+	}
+	if err := checkInitStatus(ctx, "stopped", ""); err != nil {
+		return err
+	}
 	stage := accounts + admincredentials.PendingName
 	writeStage := func(contents string) error {
 		f, err := os.OpenFile(stage, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
@@ -68,17 +82,24 @@ func proveRC0AdministratorReview(ctx context.Context, credentials []byte, confir
 		unix.Stat(accounts+"accounts.json", &after) != nil || current != after {
 		return errors.New("administrator review altered credential metadata")
 	}
-	storage, err := os.ReadFile(storageProof)
-	if err != nil {
+	if err := checkInitStatus(ctx, "review-required", "administrator-state-unconfirmed"); err != nil {
 		return err
 	}
-	confirmedStorage := fmt.Sprintf("%x", sha256.Sum256(storage))
-	publish := func() error {
-		return publishProvisionedState(ctx, initialStateParent, proof, confirmedTLS, confirmedStorage)
-	}
 	var exit *exec.ExitError
+	if err := runInitHook(ctx, "start"); !errors.As(err, &exit) || ctx.Err() != nil {
+		return errors.Join(errors.New("normal init did not refuse a pending administrator stage after grant publication"), err)
+	}
+	if err := errors.Join(runtimeAbsent(), withdrawInitGrant(ctx)); err != nil {
+		return err
+	}
 	if err := publish(); !errors.As(err, &exit) || ctx.Err() != nil {
 		return errors.Join(errors.New("provisioned-state publication did not refuse a pending administrator stage"), err)
+	}
+	if err := publishInitGrant(ctx, proof, nil); !errors.As(err, &exit) || ctx.Err() != nil {
+		return errors.Join(errors.New("direct boot-grant publication did not refuse a pending administrator stage"), err)
+	}
+	if err := checkInitStatus(ctx, "waiting-for-grant", ""); err != nil {
+		return err
 	}
 	if err := retainRC0AdministratorStage(ctx, "2"); !errors.As(err, &exit) || ctx.Err() != nil {
 		return errors.New("administrator retention accepted an unrelated revision")
@@ -136,6 +157,7 @@ func proveRC0AdministratorReview(ctx context.Context, credentials []byte, confir
 		return err
 	}
 	fmt.Println("PHANTOWD_RC0_ADMIN_REVIEW active=refused current=verified pending=retained credential_details=omitted")
+	fmt.Println("PHANTOWD_RC0_ADMIN_BOOT_GATE staged_after_grant=review start=refused publication=refused direct_publication=refused evidence=preserved")
 	fmt.Println("PHANTOWD_RC0_ADMIN_STAGE_RECOVERY wrong_revision=refused current=unchanged stage_inode=retained retry=verified collision=refused publication=verified https=authenticated")
 	return nil
 }

@@ -47,6 +47,57 @@ func assertSnapshot(t *testing.T, s *Store, revision uint64, verifier string) {
 	}
 }
 
+func TestManagedDirectoryPreservesUnpublishedStage(t *testing.T) {
+	dir := privateDirectory(t)
+	setup := openTest(t, dir)
+	if err := setup.Initialize("nas-admin", fixtureVerifier); err != nil {
+		t.Fatal(err)
+	}
+	if err := setup.Close(); err != nil {
+		t.Fatal(err)
+	}
+	grant, err := os.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer grant.Close()
+	stage := filepath.Join(dir, PendingName)
+	pending := []byte("unpublished administrator fixture")
+	if err := os.WriteFile(stage, pending, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if store, err := OpenManagedDirectory(grant); store != nil || !errors.Is(err, revisionstore.ErrReview) {
+		if store != nil {
+			store.Close()
+		}
+		t.Fatal("managed startup accepted pending evidence", err)
+	}
+	if got, err := os.ReadFile(stage); err != nil || !bytes.Equal(got, pending) {
+		t.Fatal("managed startup altered pending evidence", err)
+	}
+	if err := os.Remove(stage); err != nil {
+		t.Fatal(err)
+	}
+	managed, err := OpenManagedDirectory(grant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer managed.Close()
+	if err := managed.Replace(1, replacementVerifier); err != nil {
+		t.Fatal("managed password replacement with clean state failed", err)
+	}
+	assertSnapshot(t, managed, 2, replacementVerifier)
+	if err := os.WriteFile(stage, pending, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := managed.Replace(2, fixtureVerifier); !errors.Is(err, revisionstore.ErrReview) {
+		t.Fatal("managed owner replaced credentials over pending evidence", err)
+	}
+	if got, err := os.ReadFile(stage); err != nil || !bytes.Equal(got, pending) {
+		t.Fatal("managed owner changed pending evidence", err)
+	}
+}
+
 func TestInitializeReplaceAndReopen(t *testing.T) {
 	dir := privateDirectory(t)
 	s := openTest(t, dir)
