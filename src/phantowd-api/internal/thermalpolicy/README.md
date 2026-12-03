@@ -47,7 +47,9 @@ assessment is available at the deadline, submit it first and then check the
 deadline. Without a replacement, `CheckAssessmentDeadline` latches the
 shutdown reason when either limit is reached, even if the reader is still
 blocked. `ObservationDeadlineExpired` identifies an expired freshness limit.
-Neither method admits a workload. The runtime owns timer delivery and
+`Observe` and `Admit` also latch the expired deadline if a new assessment
+arrives after it. This keeps runtime and offline replay decisions consistent
+when timer delivery is late or absent. The runtime owns timer delivery and
 dispatch of the resulting protection.
 
 On Linux, `StartRestartGuard` commits an armed record for the running kernel

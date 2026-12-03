@@ -53,11 +53,16 @@ func (s *Supervisor) AssessmentDeadline() (time.Duration, bool) {
 	if s.phase != Operating || s.shutdownIssues != 0 {
 		return 0, false
 	}
+	return s.nextDeadline(), true
+}
+
+// nextDeadline is called with the mutex held and an operating workload.
+func (s *Supervisor) nextDeadline() time.Duration {
 	deadline := s.observationDeadline
 	if s.warningActive {
 		deadline = min(deadline, deadlineAfter(s.warningSince, s.profile.MaximumWarningDuration))
 	}
-	return deadline, true
+	return deadline
 }
 
 // CheckAssessmentDeadline latches a shutdown when new evidence has not
@@ -66,6 +71,10 @@ func (s *Supervisor) AssessmentDeadline() (time.Duration, bool) {
 func (s *Supervisor) CheckAssessmentDeadline(now time.Duration) (Decision, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.checkAssessmentDeadline(now)
+}
+
+func (s *Supervisor) checkAssessmentDeadline(now time.Duration) (Decision, bool) {
 	if s.shutdownIssues != 0 {
 		return Decision{ShutdownRequired, s.shutdownIssues}, true
 	}
@@ -99,6 +108,12 @@ func (s *Supervisor) evaluate(now time.Duration, snapshot Snapshot, admit bool) 
 	if s.shutdownIssues != 0 {
 		return Decision{Action: ShutdownRequired, Issues: s.shutdownIssues}
 	}
+	// A later sample cannot cover the unobserved part of an operating
+	// interval. At the deadline itself a fresh sample can still take priority.
+	if s.phase == Operating && now > s.nextDeadline() {
+		decision, _ := s.checkAssessmentDeadline(now)
+		return decision
+	}
 
 	var decision Decision
 	var oldest time.Duration
@@ -113,10 +128,8 @@ func (s *Supervisor) evaluate(now time.Duration, snapshot Snapshot, admit bool) 
 			// An acceptable snapshot taken before the warning cannot establish recovery.
 			decision = decide(Operating, TemperatureWarning)
 		}
-		elapsed := now - s.warningSince
-		limit := s.profile.MaximumWarningDuration
 		switch {
-		case s.warningActive && (elapsed > limit || elapsed == limit && decision.Action != Ready):
+		case s.warningActive && now == deadlineAfter(s.warningSince, s.profile.MaximumWarningDuration) && decision.Action != Ready:
 			decision = decide(Operating, decision.Issues|CoolingRecoveryExpired)
 		case decision.Action == CoolingRequired && !s.warningActive:
 			s.warningSince, s.warningActive = now, true

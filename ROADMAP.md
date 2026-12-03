@@ -3057,6 +3057,9 @@ stop conditions and suitable equipment/media; not ordinary software work.
   defines the timing, independent measurements and stop evidence for the
   dedicated unit. Its host replay tool checks reviewed measurement timelines
   against the shared supervisor and records the decisions with a trace digest.
+  The shared supervisor latches a missed operating deadline even when a
+  trace jumps directly to a later fresh sample without a timer step, so the
+  replay cannot certify uninterrupted cooling across a gap in observations.
   The dashboard and sanitized support report now share validation of the
   sensor state and millidegree value. A failed system refresh clears the temperature from both.
   Stage B3 carries a signed arithmetic fix for the pinned Kirkwood kernel

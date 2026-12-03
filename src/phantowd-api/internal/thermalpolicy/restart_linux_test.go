@@ -250,6 +250,15 @@ func TestThermalRestartLateReadingCannotExtendExpiredAdmission(t *testing.T) {
 	if got, expired := guard.CheckAssessmentDeadline(late); !expired || got != want {
 		t.Fatalf("timer got %+v, expired %v, want %+v", got, expired, want)
 	}
+	if err := guard.RecordShutdown(); err != nil {
+		t.Fatal(err)
+	}
+	if err := guard.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if retained, err := RecoverRestartDecision(directory); err != nil || retained != want {
+		t.Fatalf("restart got %+v, %v, want %+v", retained, err, want)
+	}
 }
 
 func TestThermalRestartRejectsDifferentBootAndInvalidRecord(t *testing.T) {

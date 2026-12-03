@@ -179,10 +179,6 @@ func (g *RestartGuard) evaluate(now time.Duration, snapshot Snapshot, admit bool
 	if g.closed {
 		return Decision{ShutdownRequired, SupervisionInterrupted}
 	}
-	if deadline, armed := g.supervisor.AssessmentDeadline(); armed && now > deadline {
-		g.shutdown, _ = g.supervisor.CheckAssessmentDeadline(now)
-		return g.shutdown
-	}
 	decision := g.supervisor.evaluate(now, snapshot, admit)
 	if decision.Action == ShutdownRequired {
 		g.shutdown = decision

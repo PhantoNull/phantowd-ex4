@@ -121,3 +121,32 @@ func TestReplayCanCheckAnOperatingDeadlineWithoutNewReadings(t *testing.T) {
 	expiry["fan"] = fresh["fan"]
 	check(true)
 }
+
+func TestReplayRejectsALateAssessmentWithoutAnExplicitExpiryStep(t *testing.T) {
+	var trace struct {
+		Format  string            `json:"format"`
+		Profile json.RawMessage   `json:"profile"`
+		Steps   []json.RawMessage `json:"steps"`
+	}
+	if err := json.Unmarshal(syntheticTrace(t), &trace); err != nil {
+		t.Fatal(err)
+	}
+	// All these readings are individually current when assessed. They arrive
+	// after the previous admitted snapshot's 11.5 s freshness limit.
+	trace.Steps = append(trace.Steps[:2], json.RawMessage(`{
+		"at_ns": 11500000001,
+		"operation": "observe",
+		"temperatures": {"soc": {"earliest_ns": 11500000001, "latest_ns": 11500000001, "value": 40000}},
+		"fan": {"earliest_ns": 11500000001, "latest_ns": 11500000001, "value": 1500},
+		"controller": {"earliest_ns": 11500000001, "latest_ns": 11500000001, "value": true},
+		"expected": {"action": "shutdown_required", "issues": ["observation_deadline_expired"]}
+	}`))
+	data, err := json.Marshal(trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	if ok, err := replay(bytes.NewReader(data), &output); err != nil || !ok {
+		t.Fatalf("replay did not report the missed deadline: %v, %v, %s", ok, err, output.Bytes())
+	}
+}

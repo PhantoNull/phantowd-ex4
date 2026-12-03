@@ -30,8 +30,7 @@ func TestThermalSupervisorRequiresAnExplicitCurrentAdmission(t *testing.T) {
 	supervisor := createSupervisor(t, profile)
 	missing := ready
 	missing.Fan = nil
-	_, warm := fixture()
-	warm.Temperatures[SoC] = Reading[int32]{Window: windowAt(current), Value: profile.Temperatures[SoC].WarningMilliC}
+	warm := coolingSampleAt(current, profile.Temperatures[SoC].WarningMilliC)
 
 	requireDecision(t, supervisor.Observe(current, ready), Decision{Action: Ready})
 	requireDecision(t, supervisor.Admit(current, warm), Decision{CoolingRequired, TemperatureWarning})
@@ -147,6 +146,9 @@ func TestThermalSupervisorBoundsOperatingCoolingRecovery(t *testing.T) {
 			requireDecision(t, supervisor.Admit(0, coolingSampleAt(0, normal)), Decision{Action: Ready})
 			requireDecision(t, supervisor.Observe(0, coolingSampleAt(0, warm)), warning)
 			before := deadline - time.Nanosecond
+			for at := profile.MaximumAge; at < before; at += profile.MaximumAge {
+				requireDecision(t, supervisor.Observe(at, coolingSampleAt(at, warm)), warning)
+			}
 			requireDecision(t, supervisor.Observe(before, coolingSampleAt(before, warm)), warning)
 			requireDecision(t, supervisor.Observe(test.at, coolingSampleAt(test.at, test.temperature)), test.want)
 			if test.want.Action == Ready {
@@ -235,4 +237,25 @@ func TestThermalSupervisorTimerRefreshAndClockRegression(t *testing.T) {
 		t.Fatal("the timer accepted a regressed elapsed clock")
 	}
 	requireDecision(t, got, Decision{ShutdownRequired, InvalidInput})
+}
+
+func TestThermalSupervisorLateReadingCannotExtendExpiredAdmission(t *testing.T) {
+	profile, _ := fixture()
+	normal := profile.Temperatures[SoC].WarningMilliC - 1
+	late := profile.MaximumAge + time.Nanosecond
+	want := Decision{ShutdownRequired, ObservationDeadlineExpired}
+	for _, step := range []struct {
+		name   string
+		submit func(*Supervisor, time.Duration, Snapshot) Decision
+	}{
+		{"observe", (*Supervisor).Observe},
+		{"admit again", (*Supervisor).Admit},
+	} {
+		t.Run(step.name, func(t *testing.T) {
+			supervisor := createSupervisor(t, profile)
+			requireDecision(t, supervisor.Admit(0, coolingSampleAt(0, normal)), Decision{Action: Ready})
+			requireDecision(t, step.submit(supervisor, late, coolingSampleAt(late, normal)), want)
+			requireDecision(t, supervisor.Observe(late+1, coolingSampleAt(late+1, normal)), want)
+		})
+	}
 }
