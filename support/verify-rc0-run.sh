@@ -81,6 +81,9 @@ case "$workflow" in
         case "$workflow" in
             *'--require-persistence '*) set -- --require-persistence ;;
         esac
+        case "$workflow" in
+            *'--require-mixed '*) set -- "$@" --require-mixed ;;
+        esac
         reproduced_xz=$(python3 -B support/compare-rc0-xz.py --verify-filesystem "$@" \
             "$images-one" "$xz-one" "$images-two" "$xz-two")
         if ! printf '%s\n' "$reproduced_xz" | cmp -s -- "$hosted_xz" -; then

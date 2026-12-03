@@ -4,10 +4,10 @@
 set -eu
 
 case "$#:${4:-}" in
-    4:squashfs-persistence|4:native-xz-persistence) ;;
+    4:squashfs-persistence|4:native-xz-persistence|4:native-xz-mixed) ;;
     3:|4:cooling-hold|4:initial-recovery|4:restore|4:management-rollback|4:management-interruption|4:management-staged-interruption|4:management-partial-interruption|4:nfs|4:nfs-rollback|4:nfs-interruption|4:nfs-storage-loss|4:smb|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:smb-upgrade|4:smb-rollback|4:smb-interruption|4:iscsi|4:iscsi-rollback|4:iscsi-interruption|4:iscsi-loss|4:iscsi-storage-loss|4:mixed) ;;
     *)
-        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [cooling-hold|initial-recovery|restore|squashfs-persistence|native-xz-persistence|management-rollback|management-interruption|management-staged-interruption|management-partial-interruption|nfs|nfs-rollback|nfs-interruption|nfs-storage-loss|smb|smb-legacy|smb-loss|smb-storage-loss|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-rollback|iscsi-interruption|iscsi-loss|iscsi-storage-loss|mixed]' >&2
+        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [cooling-hold|initial-recovery|restore|squashfs-persistence|native-xz-persistence|native-xz-mixed|management-rollback|management-interruption|management-staged-interruption|management-partial-interruption|nfs|nfs-rollback|nfs-interruption|nfs-storage-loss|smb|smb-legacy|smb-loss|smb-storage-loss|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-rollback|iscsi-interruption|iscsi-loss|iscsi-storage-loss|mixed]' >&2
         exit 2 ;;
 esac
 images=$1
@@ -39,14 +39,14 @@ case "$mode" in
             fi
         done ;;
 esac
-if [ "$mode" = native-xz-persistence ]; then
-    if [ ! -f "$images/rootfs.squashfs" ] || [ -L "$images/rootfs.squashfs" ] ||
-        [ ! -s "$images/rootfs.squashfs" ]; then
-        echo 'The native persistence fixture requires a regular Buildroot SquashFS image' >&2
-        exit 2
-    fi
-    [ -z "${PHANTOWD_RC0_ISCSI_CLIENT:-}" ] || exit 2
-fi
+case "$mode" in
+    native-xz-*)
+        if [ ! -f "$images/rootfs.squashfs" ] || [ -L "$images/rootfs.squashfs" ] ||
+            [ ! -s "$images/rootfs.squashfs" ]; then
+            echo 'A regular Buildroot SquashFS image is required' >&2
+            exit 2
+        fi ;;
+esac
 if [ -n "${PHANTOWD_RC0_MIXED_SQUASHFS_KERNEL:-}" ] && [ "$mode" != mixed ]; then
     echo 'The SquashFS evaluation kernel requires the mixed fixture' >&2
     exit 2
@@ -58,7 +58,8 @@ case "$archive_rollback:$mode" in
 esac
 initiator=${PHANTOWD_RC0_ISCSI_CLIENT:-}
 case "$mode:$initiator" in
-    iscsi:*|iscsi-*:*|mixed:*|*:?*)
+    native-xz-persistence:?*) exit 2 ;;
+    iscsi:*|iscsi-*:*|mixed:*|native-xz-mixed:*|*:?*)
         [ -f "$initiator" ] && [ ! -L "$initiator" ] || exit 1 ;;
 esac
 qemu=${QEMU_SYSTEM_ARM:-qemu-system-arm}
@@ -376,9 +377,10 @@ prepare_image() {
     fi
     chmod a-w "$image"
 }
-if [ "$mode" != native-xz-persistence ]; then
-    prepare_image "$images/rootfs.ext2"
-fi
+case "$mode" in
+    native-xz-*) ;;
+    *) prepare_image "$images/rootfs.ext2" ;;
+esac
 
 prepare_nfs_volume() {
     reader_uid=$(debugfs -R 'cat /etc/passwd' "$1" | awk -F: '
@@ -405,7 +407,11 @@ run_pair() {
         *) mkfs.ext2 -F -q -U 11111111-2222-3333-4444-555555555555 "$data" ;;
     esac
     (umask 022; : > "$log_prefix.$protocol-server.log"; : > "$log_prefix.$protocol-client.log")
-    python3 -B "$support/qemu-rc0-pair.py" "$qemu" "$images" "$image" "$state" "$data" "$log_prefix" "$protocol"
+    set -- "$qemu" "$images" "$image" "$state" "$data" "$log_prefix" "$protocol"
+    if [ "$mode" = native-xz-mixed ]; then
+        set -- --native-fixture "$fixture_disk" "$@"
+    fi
+    python3 -B "$support/qemu-rc0-pair.py" "$@"
 }
 
 run_boot() {
@@ -705,20 +711,33 @@ if [ "$mode" = squashfs-persistence ]; then
     exit
 fi
 
-if [ "$mode" = native-xz-persistence ]; then
+prepare_native_fixture() {
     fixture_disk="$scratch/fixture.ext2"
     mkdir -- "$scratch/fixture"
     install -m 0755 "$scratch/init" "$scratch/runner" "$scratch/fixture/"
     install -m 0600 "$scratch/password" "$scratch/fixture/"
+    if [ -n "$initiator" ]; then
+        install -m 0700 "$initiator" "$scratch/fixture/initiator"
+    fi
     truncate -s 16M "$fixture_disk"
     mkfs.ext2 -F -q -d "$scratch/fixture" "$fixture_disk"
     image="$images/rootfs.squashfs"
     sha256sum -- "$image" "$fixture_disk" >> "$scratch/base.sha256"
-    run_tls_boots
-    sha256sum -c "$scratch/base.sha256"
-    echo 'PHANTOWD_RC0_NATIVE_XZ_PERSISTENCE scope=qemu-armv5 roots=readonly boots=3 state=retained host_network=none'
-    exit
-fi
+}
+
+case "$mode" in
+    native-xz-persistence)
+        prepare_native_fixture
+        run_tls_boots
+        sha256sum -c "$scratch/base.sha256"
+        echo 'PHANTOWD_RC0_NATIVE_XZ_PERSISTENCE scope=qemu-armv5 roots=readonly boots=3 state=retained host_network=none'
+        exit ;;
+    native-xz-mixed)
+        prepare_native_fixture
+        run_pair mixed
+        sha256sum -c "$scratch/base.sha256"
+        exit ;;
+esac
 
 if [ "$mode" != all ]; then
     case "$mode" in

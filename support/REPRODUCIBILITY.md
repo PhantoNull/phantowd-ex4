@@ -143,12 +143,17 @@ and serial log. The offline check uses `debugfs` and `unsquashfs` on
 links and reported path count against ext2. The XZ files are retained in
 their own artifacts alongside the signed research bundle's image inventory.
 
-On runs with a version 2 XZ comparison, each lane also retains the three
+On runs with a version 2 or later XZ comparison, each lane also retains the three
 management boot logs. QEMU boots the Buildroot image read-only and uses a
 separate test disk for the guest runner. The three boots share a disposable
 state disk and check initial TLS identity, certificate replacement, boot-state
 resumption and persistent random seed handling. The normal serial login is
 checked in a separate boot.
+
+Version 3 also retains the mixed service logs from both guests per lane.
+Both guests boot the Buildroot XZ image read-only and use a private QEMU link.
+The verifier checks authenticated management, concurrent SMB, NFS and iSCSI
+transfers, the resource observation, and service drain and unmount.
 
 ```sh
 sh support/verify-rc0-run.sh "$RC0_RUN_ARTIFACTS" "$RC0_CHECKOUT" "$RUN_ID" "$RUN_ATTEMPT"
@@ -230,6 +235,13 @@ archived API matched the Go module entries in both SBOMs. Each legal index
 contained the 71 source and 125 license entries required by the package
 graph. This checkpoint covers the compared research images.
 [RC0 build comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46906518520)
+
+For PR #337 at head `1cd2c85`, run `47025291813` tested merge `2ac951d`
+and tree `9095dd2`. Both build lanes passed. An offline replay verified
+the 17 archive digests and all 14 guest reports, and reproduced the hosted
+comparison byte for byte. The packaged ARMv5 API matched both SBOMs and
+the legal inventory in each archive recorded 71 source and 125 license
+entries. [RC0 build comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47025291813)
 
 ## Check the retained source bundle with the build receipt
 

@@ -280,6 +280,7 @@ jobs:
             ${{ runner.temp }}/phantowd-rc0/rc0-profile-serial.log
             ${{ runner.temp }}/phantowd-rc0/xz/serial.log
             ${{ runner.temp }}/phantowd-rc0/xz/persistence.*.log
+            ${{ runner.temp }}/phantowd-rc0/xz/network.mixed-*.log
             ${{ runner.temp }}/phantowd-rc0/rc0-samba-child.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.cooling-hold.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.seed.log
@@ -418,10 +419,10 @@ jobs:
           pattern: phantowd-rc0-xz-${{ github.run_attempt }}-*
           path: ${{ runner.temp }}/rc0-xz
 
-      - name: Compare native XZ images and verify read-only boots and persistence
+      - name: Compare native XZ images and verify boots, persistence and mixed service logs
         run: |
           xz="$RUNNER_TEMP/rc0-xz/phantowd-rc0-xz-$GITHUB_RUN_ATTEMPT"
-          python3 -B support/compare-rc0-xz.py --require-persistence "$RUNNER_TEMP/rc0-one" "$xz-one" \
+          python3 -B support/compare-rc0-xz.py --require-persistence --require-mixed "$RUNNER_TEMP/rc0-one" "$xz-one" \
             "$RUNNER_TEMP/rc0-two" "$xz-two" > "$RUNNER_TEMP/rc0-xz-comparison.txt"
 
       - name: Keep the native XZ comparison

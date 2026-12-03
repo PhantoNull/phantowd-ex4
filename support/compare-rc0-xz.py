@@ -15,6 +15,7 @@ import sys
 
 FILES = {"source.txt", "rootfs.squashfs", "packing.json", "boot.json", "serial.log"}
 PERSISTENCE_PHASES = ("seed", "verify", "rotated")
+MIXED_ROLES = ("server", "client")
 READ_ONLY_ROOT = b"VFS: Mounted root (squashfs filesystem) readonly on device 8:0."
 
 
@@ -57,10 +58,27 @@ def check_persistence(directory, boot_checks):
     return digests
 
 
-def check_lane(archive, directory, boot_checks, require_persistence):
-    expected_files = FILES
+def check_mixed(directory, boot_checks, mixed_checks):
+    digests = {}
+    for role in MIXED_ROLES:
+        log_file = directory / f"network.mixed-{role}.log"
+        log = read(log_file, boot_checks["MAX_LOG_BYTES"])
+        lines = log.decode("utf-8", errors="replace").splitlines()
+        if (lines.count(mixed_checks["SQUASHFS_ROOT"]) != 1
+                or not mixed_checks["has_clean_guest_markers"]("mixed", role, lines)):
+            raise ValueError(f"the mixed {role} lacks read-only boot or completed service evidence")
+        if role == "server" and mixed_checks["mixed_observation"](lines) is None:
+            raise ValueError("the mixed server resource observation is missing or invalid")
+        digests[role] = hashlib.sha256(log).hexdigest()
+    return digests
+
+
+def check_lane(archive, directory, boot_checks, require_persistence, mixed_checks):
+    expected_files = FILES.copy()
     if require_persistence:
-        expected_files = FILES | {f"persistence.{phase}.log" for phase in PERSISTENCE_PHASES}
+        expected_files |= {f"persistence.{phase}.log" for phase in PERSISTENCE_PHASES}
+    if mixed_checks is not None:
+        expected_files |= {f"network.mixed-{role}.log" for role in MIXED_ROLES}
     if (directory.is_symlink() or not directory.is_dir()
             or {entry.name for entry in directory.iterdir()} != expected_files):
         raise ValueError("the native XZ artifact inventory differs")
@@ -105,11 +123,14 @@ def check_lane(archive, directory, boot_checks, require_persistence):
             "root_read_only", "login_reached", "management_waiting_for_state", "flashable", "installable")):
         raise ValueError("the XZ boot report differs from the verified inputs or serial log")
     persistence = check_persistence(directory, boot_checks) if require_persistence else {}
-    return root, expected_packing, expected_boot, hashlib.sha256(source).hexdigest(), persistence
+    mixed = check_mixed(directory, boot_checks, mixed_checks) if mixed_checks is not None else {}
+    return root, expected_packing, expected_boot, hashlib.sha256(source).hexdigest(), persistence, mixed
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--require-mixed", action="store_true",
+                        help="verify the retained mixed SMB, NFS and iSCSI service logs on each lane")
     parser.add_argument("--require-persistence", action="store_true",
                         help="verify the retained three-boot management and seed sequence on each lane")
     parser.add_argument("--verify-filesystem", action="store_true",
@@ -117,17 +138,22 @@ def main():
     for name in ("archive_one", "xz_one", "archive_two", "xz_two"):
         parser.add_argument(name, type=Path)
     args = parser.parse_args()
+    if args.require_mixed and not args.require_persistence:
+        parser.error("--require-mixed requires --require-persistence")
     boot_checks = runpy.run_path(str(Path(__file__).with_name("qemu-rc0-compressed-boot.py")))
+    mixed_checks = runpy.run_path(str(Path(__file__).with_name("qemu-rc0-pair.py"))) if args.require_mixed else None
     try:
-        left, left_report, left_boot, left_source, left_persistence = check_lane(
-            args.archive_one, args.xz_one, boot_checks, args.require_persistence)
-        right, right_report, right_boot, right_source, right_persistence = check_lane(
-            args.archive_two, args.xz_two, boot_checks, args.require_persistence)
+        left, left_report, left_boot, left_source, left_persistence, left_mixed = check_lane(
+            args.archive_one, args.xz_one, boot_checks, args.require_persistence, mixed_checks)
+        right, right_report, right_boot, right_source, right_persistence, right_mixed = check_lane(
+            args.archive_two, args.xz_two, boot_checks, args.require_persistence, mixed_checks)
         boot_fields = ("evaluation_kernel_sha256", "dtb_sha256", "packing_report_sha256")
         if (left.samefile(right) or left_report != right_report
                 or any(left_boot[name] != right_boot[name] for name in boot_fields)
                 or subprocess.run(["cmp", "-s", "--", left, right], check=False).returncode):
             raise ValueError("the independent XZ results differ or share a file")
+        if args.require_mixed and left_mixed["server"] == right_mixed["server"]:
+            raise ValueError("the XZ lanes share a mixed server log")
         if args.verify_filesystem:
             packer = runpy.run_path(str(Path(__file__).with_name("build-rc0-squashfs.py")))
             # The two ext2 digests and both XZ files have already been compared.
@@ -135,7 +161,7 @@ def main():
                 raise ValueError("the independently verified filesystem differs from the packing reports")
     except (OSError, ValueError) as error:
         parser.exit(1, f"RC0 XZ comparison: {error}\n")
-    version = 2 if args.require_persistence else 1
+    version = 1 + args.require_persistence + args.require_mixed
     print(f"format=phantowd-rc0-native-xz-comparison-v{version}")
     print(f"squashfs_sha256={left_report['squashfs_sha256']}")
     print(f"squashfs_bytes={left_report['squashfs_bytes']}")
@@ -144,16 +170,20 @@ def main():
     print(f"dtb_sha256={left_boot['dtb_sha256']}")
     print(f"packing_report_sha256={left_boot['packing_report_sha256']}")
     print(f"verified_paths={left_report['verified_paths']}")
-    lanes = (("one", left_boot, left_source, left_persistence),
-             ("two", right_boot, right_source, right_persistence))
-    for lane, boot, source, persistence in lanes:
+    lanes = (("one", left_boot, left_source, left_persistence, left_mixed),
+             ("two", right_boot, right_source, right_persistence, right_mixed))
+    for lane, boot, source, persistence, mixed in lanes:
         print(f"lane_{lane}_source_sha256={source}")
         print(f"lane_{lane}_serial_sha256={boot['serial_log_sha256']}")
         for phase, digest in persistence.items():
             print(f"lane_{lane}_persistence_{phase}_sha256={digest}")
+        for role, digest in mixed.items():
+            print(f"lane_{lane}_mixed_{role}_sha256={digest}")
     print("comparison=byte-for-byte\nread_only_qemu_boots=2")
     if args.require_persistence:
         print("management_qemu_boots=6")
+    if args.require_mixed:
+        print("mixed_qemu_boots=4")
     print("flashable=no\ninstallable=no")
 
 

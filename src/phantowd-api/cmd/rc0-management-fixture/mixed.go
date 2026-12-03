@@ -274,7 +274,7 @@ func mixedClient(ctx context.Context) error {
 		return err
 	}
 
-	iscsi := exec.CommandContext(ctx, "/rc0-fixture/initiator", "network-owned-hold")
+	iscsi := exec.CommandContext(ctx, fixtureFile("initiator"), "network-owned-hold")
 	iscsi.Stderr = os.Stderr
 	iscsiInput, err := iscsi.StdinPipe()
 	if err != nil {

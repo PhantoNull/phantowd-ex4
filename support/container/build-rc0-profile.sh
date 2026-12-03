@@ -139,6 +139,9 @@ curl --fail --location --max-time 60 --proto '=https' --tlsv1.2 \
     https://codeload.github.com/sahlberg/libiscsi/tar.gz/refs/tags/1.20.0
 sh "$external/support/container/build-qemu-iscsi-client.sh" "$external" \
     "$output/libiscsi-1.20.0.tar.gz" "$output/host" "$iscsi_build"
+PHANTOWD_RC0_ISCSI_CLIENT="$iscsi_build/phantowd-iscsi-fixture-client" \
+    sh "$external/support/qemu-rc0-management.sh" "$output/images" "$output/host/bin/go" \
+    "$evidence/xz/network" native-xz-mixed
 PHANTOWD_RC0_SEED_FIXTURE=1 PHANTOWD_RC0_ISCSI_CLIENT="$iscsi_build/phantowd-iscsi-fixture-client" \
     sh "$external/support/qemu-rc0-management.sh" "$output/images" "$output/host/bin/go" \
     "$evidence/rc0-management"

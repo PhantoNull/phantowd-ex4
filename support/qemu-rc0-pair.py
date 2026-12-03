@@ -369,8 +369,10 @@ def interrupt_rehearsal(protocol, workers, deadline):
     raise RuntimeError(f"RC0 {protocol} readiness deadline expired")
 
 
-def run(qemu, kernel, root, state, data, output, protocol="nfs", archive_rollback=False, evaluation_kernel=None):
+def run(qemu, kernel, root, state, data, output, protocol="nfs",
+        archive_rollback=False, evaluation_kernel=None, native_fixture=None):
     workers = {}
+    squashfs = evaluation_kernel is not None or native_fixture is not None
     deadline = time.monotonic() + (95 if protocol == "nfs" or protocol.startswith("nfs-archive-") else 205)
     try:
         with ExitStack() as stack:
@@ -390,7 +392,7 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs", archive_rollbac
                 if protocol == "lio":
                     init = "init=/usr/libexec/phantowd-lio-fixture-init phantowd.lio_idle=guarded " \
                            f"phantowd.lio_mutual=default phantowd.lio_network={role}"
-                root_type = "rootfstype=squashfs " if evaluation_kernel else ""
+                root_type = "rootfstype=squashfs " if squashfs else ""
                 args = [
                     qemu, "-M", "versatilepb", "-cpu", "arm926", "-m", "256M",
                     "-display", "none", "-serial", "stdio", "-monitor", "none",
@@ -404,7 +406,6 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs", archive_rollbac
                     "-device", "virtio-rng-pci,rng=rng",
                     "-netdev", f"socket,id=peer,fd={fd}",
                     "-device", f"rtl8139,netdev=peer,mac=52:54:00:12:34:0{index},romfile=",
-                    "-append", "console=ttyAMA0 root=/dev/sda rootwait ro panic=-1 " + root_type + init,
                 ]
                 if role == "server":
                     if protocol != "lio":
@@ -417,6 +418,15 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs", archive_rollbac
                         "-device", "scsi-hd,bus=scsi0.0,drive=datadisk,"
                         "serial=PHANTOWD-RC0-FIXTURE-DATA,wwn=0x500f000000000003,device_id=PHANTOWD-RC0-DATA",
                     ])
+                if native_fixture is not None:
+                    args.extend([
+                        "-drive", f"file={native_fixture},if=none,id=fixturedisk,format=raw,readonly=on",
+                        "-device", "scsi-hd,bus=scsi0.0,drive=fixturedisk",
+                    ])
+                    device = "/dev/sdd" if role == "server" else "/dev/sdb"
+                    init = (f'init=/bin/sh phantowd.state={protocol}-{role} -- -c '
+                            f'"mount -t ext2 -o ro,nosuid,nodev {device} /media && exec /media/init"')
+                args.extend(["-append", "console=ttyAMA0 root=/dev/sda rootwait ro panic=-1 " + root_type + init])
                 workers[role] = (
                     subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=capture,
                                      stderr=subprocess.STDOUT, pass_fds=(fd,)),
@@ -431,7 +441,7 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs", archive_rollbac
                 worker, log = workers[role]
                 code = worker.poll()
                 if code is not None:
-                    check_guest(protocol, role, code, log, archive_rollback, squashfs=evaluation_kernel is not None)
+                    check_guest(protocol, role, code, log, archive_rollback, squashfs=squashfs)
                     pending.remove(role)
             if pending:
                 if time.monotonic() >= deadline:
@@ -494,7 +504,16 @@ if __name__ == "__main__":
             print(json.dumps(report_mixed_observation(*map(Path, sys.argv[2:])),
                              sort_keys=True))
         else:
-            _, executable, images, rootfs, state_disk, data_disk, logs, *mode = sys.argv
+            operands = sys.argv[1:]
+            native_fixture = None
+            if operands[:1] == ["--native-fixture"]:
+                if len(operands) != 9:
+                    sys.exit("A native fixture disk and the mixed guest inputs are required")
+                native_fixture = Path(operands[1])
+                if native_fixture.is_symlink() or not native_fixture.is_file() or not native_fixture.stat().st_size:
+                    sys.exit("A regular native fixture disk is required")
+                operands = operands[2:]
+            executable, images, rootfs, state_disk, data_disk, logs, *mode = operands
             protocol = mode[0] if mode else "nfs"
             if len(mode) > 1 or protocol not in PAIRS:
                 sys.exit("Invalid RC0 network fixture")
@@ -504,6 +523,8 @@ if __name__ == "__main__":
             )):
                 sys.exit("Invalid RC0 archive rollback phase")
             evaluation_kernel = os.environ.get("PHANTOWD_RC0_MIXED_SQUASHFS_KERNEL")
+            if native_fixture is not None and (protocol != "mixed" or evaluation_kernel):
+                sys.exit("The native fixture requires the mixed profile and its Buildroot kernel")
             if evaluation_kernel:
                 if protocol != "mixed":
                     sys.exit("The SquashFS evaluation kernel requires the mixed fixture")
@@ -511,6 +532,6 @@ if __name__ == "__main__":
                                      Path(evaluation_kernel))
             else:
                 run(executable, Path(images), rootfs, state_disk, data_disk, logs, protocol,
-                    archive_rollback == "1")
+                    archive_rollback == "1", native_fixture=native_fixture)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         sys.exit(str(error))
