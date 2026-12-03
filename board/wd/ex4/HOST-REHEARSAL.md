@@ -509,6 +509,35 @@ use `native-xz-interruption` with the seed option omitted. The matching
 `--native-xz-interruption` log check requires the recorded stop, ext4
 journal recovery and a clean fallback boot with the replacement certificate.
 
+For the archive rehearsal, first verify the signed image pair and create its
+release preview as described above. Separately replay the native XZ comparison
+and record its SHA-256. Use that approved digest with one lane's
+`rootfs.squashfs`. The archive runner matches the XZ comparison to the
+verified candidate source record, kernel, device tree and ext2 digest. It
+matches the staged XZ file before and after the boots.
+
+```sh
+PHANTOWD_RC0_SEED_FIXTURE=rollback \
+  sh support/qemu-rc0-archive-rollback.sh \
+  --native-xz "$CANDIDATE_XZ_ROOT" "$XZ_COMPARISON" "$APPROVED_XZ_SHA256" \
+  native-xz-rollback "$HOST_GO" "$EVIDENCE_DIR" \
+  "$CANDIDATE_CHECKOUT" "$CANDIDATE_ARCHIVE" "$CANDIDATE_RECEIPT" \
+  "$FALLBACK_CHECKOUT" "$FALLBACK_ARCHIVE" "$FALLBACK_RECEIPT" \
+  --release-preview "$APPROVED_PREVIEW" \
+  --approved-manifests "$SIGNED_CANDIDATE_MANIFEST" "$SIGNED_FALLBACK_MANIFEST"
+
+python3 -B support/verify-rc0-recovery-evidence.py native-xz-rollback \
+  "$EVIDENCE_DIR" "$CANDIDATE_RECEIPT" "$FALLBACK_RECEIPT" \
+  "$APPROVED_PREVIEW_SHA256" --approved-xz-sha256 "$APPROVED_XZ_SHA256" \
+  --require-seed-rollback \
+  --approved-manifests "$SIGNED_CANDIDATE_MANIFEST" "$SIGNED_FALLBACK_MANIFEST"
+```
+
+Use the seed checks for the older fallback described above. To rehearse the
+interruption, use `native-xz-interruption` in both commands and omit the seed
+options. The signed preview covers the original image payloads. The separate
+approved comparison identifies the compressed root used in the QEMU run.
+
 ### Review the interruption results for one image pair
 
 Use the harness checkout recorded with the rehearsal. The required guest log

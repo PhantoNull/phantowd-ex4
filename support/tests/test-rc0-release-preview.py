@@ -11,6 +11,7 @@ import tempfile
 import unittest
 
 CHECKER = Path(__file__).resolve().parents[1] / "verify-rc0-release-preview.py"
+RECOVERY_CHECKER = CHECKER.with_name("verify-rc0-recovery-evidence.py")
 
 
 class ReleasePreviewTests(unittest.TestCase):
@@ -82,6 +83,46 @@ class ReleasePreviewTests(unittest.TestCase):
         self.check_preview(payload, 1, (self.fallback, self.candidate))
         self.fallback.write_bytes(self.fallback.read_bytes() + b"\n")
         self.check_preview(payload, 1)
+
+    def test_native_xz_boot_pin_matches_the_approved_source_and_boot_files(self):
+        source = self.candidate.parent / "source.txt"
+        source.write_text(
+            "format=phantowd-rc0-research-source-v2\n"
+            f"commit={'a' * 40}\ntree={'a' * 40}\nrun_id=1234\nrun_attempt=1\n"
+            "lane=one\nflashable=no\ninstallable=no\n"
+        )
+        boot = self.candidate.parent / "boot.sha256"
+        checksums = self.candidate.read_bytes().split(b"sha256sums=\n", 1)[1]
+        boot.write_bytes(b"".join(checksums.splitlines(keepends=True)[:3]))
+        comparison = self.candidate.parent / "xz-comparison.txt"
+        approved = (
+            "format=phantowd-rc0-native-xz-comparison-v1\n"
+            f"kernel_sha256={'a' * 64}\ndtb_sha256={'a' * 64}\next2_sha256={'a' * 64}\n"
+            f"squashfs_sha256={'b' * 64}\n"
+            f"lane_one_source_sha256={hashlib.sha256(source.read_bytes()).hexdigest()}\n"
+            "comparison=byte-for-byte\nread_only_qemu_boots=2\nflashable=no\ninstallable=no\n"
+        )
+
+        def verify(receipt, pin=None):
+            comparison.write_text(receipt)
+            approved_pin = pin or hashlib.sha256(comparison.read_bytes()).hexdigest()
+            return subprocess.run(
+                [sys.executable, "-B", RECOVERY_CHECKER, "--native-xz-input", comparison,
+                 approved_pin, source, boot], capture_output=True, check=False,
+            )
+
+        result = verify(approved)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        expected = b"".join(boot.read_bytes().splitlines(keepends=True)[:2])
+        self.assertEqual(result.stdout, expected + b"b" * 64 + b"  rootfs.squashfs\n")
+        for result in (
+            verify(approved, pin="0" * 64),
+            verify(approved.replace("lane_one_source_", "lane_two_source_")),
+            verify(approved.replace(f"kernel_sha256={'a' * 64}", f"kernel_sha256={'c' * 64}")),
+            verify(approved + f"squashfs_sha256={'c' * 64}\n"),
+        ):
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(result.stdout, b"")
 
     def bind_trial_images(self, plan, candidate_image, fallback_image):
         def boot_set(image):

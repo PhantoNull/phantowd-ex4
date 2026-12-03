@@ -5,11 +5,26 @@ set -eu
 umask 077
 
 with_manifests=false
+native_image=
+if [ "${1:-}" = --native-xz ]; then
+    if [ "$#" -lt 5 ]; then
+        echo '--native-xz requires an image, comparison and approved SHA-256' >&2
+        exit 2
+    fi
+    native_image=$2
+    native_comparison=$3
+    native_pin=$4
+    if [ ! -f "$native_image" ] || [ -L "$native_image" ] || [ ! -s "$native_image" ]; then
+        echo 'A regular native XZ image is required' >&2
+        exit 2
+    fi
+    shift 4
+fi
 case "$#:${10:-}:${12:-}" in
     9::|11:--release-preview:) ;;
     14:--release-preview:--approved-manifests) with_manifests=true ;;
     *)
-        echo "Usage: $0 MODE HOST_GO NEW_EVIDENCE_DIR CANDIDATE_CHECKOUT CANDIDATE_ARCHIVE CANDIDATE_RECEIPT FALLBACK_CHECKOUT FALLBACK_ARCHIVE FALLBACK_RECEIPT [--release-preview FILE [--approved-manifests CANDIDATE FALLBACK]]" >&2
+        echo "Usage: $0 [--native-xz IMAGE COMPARISON APPROVED_SHA256] MODE HOST_GO NEW_EVIDENCE_DIR CANDIDATE_CHECKOUT CANDIDATE_ARCHIVE CANDIDATE_RECEIPT FALLBACK_CHECKOUT FALLBACK_ARCHIVE FALLBACK_RECEIPT [--release-preview FILE [--approved-manifests CANDIDATE FALLBACK]]" >&2
         exit 2 ;;
 esac
 release_preview=${11:-}
@@ -20,9 +35,18 @@ fi
 mode=$1
 smb_archive=0
 case "$mode" in
+    native-xz-rollback|native-xz-interruption)
+        if [ -z "$native_image" ] || [ -z "$release_preview" ]; then
+            echo 'Native XZ recovery requires an approved XZ comparison and a paired release preview' >&2
+            exit 2
+        fi ;;
     management-rollback|management-interruption|management-staged-interruption|management-partial-interruption|nfs-rollback|nfs-interruption|iscsi-rollback|iscsi-interruption|trial-interruption) ;;
     smb-rollback|smb-interruption) smb_archive=1 ;;
     *) echo 'Choose an RC0 rollback or interruption mode' >&2; exit 2 ;;
+esac
+case "$mode:$native_image" in
+    native-xz-*:*|*:) ;;
+    *) echo '--native-xz requires a native XZ recovery mode' >&2; exit 2 ;;
 esac
 support=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 host_go=$(realpath -s -- "$2")
@@ -94,6 +118,14 @@ stage_archive fallback "$7" "$8"
 if cmp -s -- "$scratch/candidate/rootfs.ext2" "$scratch/fallback/rootfs.ext2"; then
     echo 'The verified candidate and fallback must have different root filesystems' >&2
     exit 1
+fi
+if [ -n "$native_image" ]; then
+    retain_metadata "$native_comparison" "$scratch/candidate-xz-comparison.txt" 8192
+    python3 -B "$support/verify-rc0-recovery-evidence.py" --native-xz-input \
+        "$scratch/candidate-xz-comparison.txt" "$native_pin" \
+        "$scratch/candidate-source.txt" "$scratch/candidate-boot.sha256" > "$scratch/candidate-xz-boot.sha256"
+    cp -- "$native_image" "$scratch/candidate/rootfs.squashfs"
+    (cd "$scratch/candidate" && sha256sum --strict -c "$scratch/candidate-xz-boot.sha256")
 fi
 
 initiator=
@@ -197,6 +229,9 @@ fi
 for role in candidate fallback; do
     (cd "$scratch/$role" && sha256sum --strict -c "$scratch/$role-boot.sha256")
 done
+if [ -n "$native_image" ]; then
+    (cd "$scratch/candidate" && sha256sum --strict -c "$scratch/candidate-xz-boot.sha256")
+fi
 if [ -n "$initiator" ]; then
     (cd "$scratch" && sha256sum --strict -c initiator.sha256)
 fi
@@ -226,6 +261,9 @@ digest=$(sha256sum < evidence.sha256)
     fi
     if "$with_manifests"; then
         printf '%s\n' preboot_approved_manifests=matched
+    fi
+    if [ -n "$native_image" ]; then
+        printf '%s\n' native_xz_comparison=matched
     fi
     printf '%s\n' "evidence_sha256=${digest%% *}"
 } > rehearsal.txt

@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import runpy
 import subprocess
+import sys
 import tempfile
 
 
@@ -23,6 +24,9 @@ ROLES = ("candidate", "fallback")
 MANAGEMENT_BOOTS = (("seed", "fallback"), ("verify", "candidate"), ("rotated", "fallback"))
 MANAGEMENT_MODES = ("management-rollback", "management-interruption", "management-staged-interruption",
                     "management-partial-interruption")
+NATIVE_MANAGEMENT_MODES = ("native-xz-rollback", "native-xz-interruption")
+NATIVE_XZ_COMPARISON = "candidate-xz-comparison.txt"
+NATIVE_XZ_BOOT = "candidate-xz-boot.sha256"
 CAMPAIGN_MODES = ("trial-interruption", *MANAGEMENT_MODES, *PHASES)
 CAMPAIGN_PIN = re.compile(rb"([a-z-]+) ([0-9a-f]{64})\r?\n")
 TLS_PERSISTENCE = "PHANTOWD_RC0_TLS_PERSISTENCE initial=verified replacement=verified"
@@ -61,12 +65,14 @@ def expected_files(mode):
     names.update(("release-preview.json", "runner.log"))
     if mode == "trial-interruption":
         names.add("fallback-review-api.sha256")
-    elif mode in MANAGEMENT_MODES:
+    elif mode in (*MANAGEMENT_MODES, *NATIVE_MANAGEMENT_MODES):
         names.update(f"rc0-management.{phase}.log" for phase, _ in MANAGEMENT_BOOTS)
     else:
         names.update(guest_log_name(phase, role) for phase in PHASES[mode] for role in ("server", "client"))
     if mode == "iscsi-interruption":
         names.add("initiator.sha256")
+    if mode in NATIVE_MANAGEMENT_MODES:
+        names.update((NATIVE_XZ_COMPARISON, NATIVE_XZ_BOOT))
     return names
 
 
@@ -97,6 +103,41 @@ def verify_records(content, role, trusted, image_receipt, lane_record):
     return boot
 
 
+def native_boot_checksums(receipt, pin, source, boot):
+    if not SHA256.fullmatch(pin) or digest(receipt) != pin:
+        raise ValueError("the native XZ comparison differs from its independently approved digest")
+    fields = {}
+    for row in receipt.splitlines(keepends=True):
+        match = re.fullmatch(rb"([a-z0-9_]+)=([a-zA-Z0-9-]+)\n", row)
+        if match is None or match[1] in fields:
+            raise ValueError("invalid or duplicate native XZ comparison field")
+        fields[match[1]] = match[2]
+    if (fields.get(b"format") not in {f"phantowd-rc0-native-xz-comparison-v{version}".encode()
+                                       for version in (1, 2, 3)}
+            or fields.get(b"comparison") != b"byte-for-byte"
+            or fields.get(b"read_only_qemu_boots") != b"2"
+            or fields.get(b"flashable") != b"no" or fields.get(b"installable") != b"no"):
+        raise ValueError("a complete native XZ comparison is required")
+    lane_record = runpy.run_path(str(SUPPORT / "qemu-rc0-pair.py"))["RC0_LANE"].fullmatch(source)
+    if lane_record is None:
+        raise ValueError("a valid RC0 candidate source lane is required")
+    lane = lane_record["lane"]
+    if fields.get(b"lane_" + lane + b"_source_sha256") != digest(source).encode("ascii"):
+        raise ValueError("the native XZ comparison does not match the candidate source lane")
+    rows = boot.splitlines(keepends=True)
+    if len(rows) != len(BOOT_FILES):
+        raise ValueError("the candidate boot checksum roster differs")
+    for row, name, key in zip(rows, BOOT_FILES, (b"kernel_sha256", b"dtb_sha256", b"ext2_sha256"), strict=True):
+        if not re.fullmatch(rb"[0-9a-f]{64}  " + re.escape(name.encode("ascii")) + rb"\n", row):
+            raise ValueError("the candidate boot checksum roster differs")
+        if row[:64] != fields.get(key):
+            raise ValueError("the native XZ comparison differs from the verified candidate boot files")
+    xz_hash = fields.get(b"squashfs_sha256", b"")
+    if re.fullmatch(rb"[0-9a-f]{64}", xz_hash) is None:
+        raise ValueError("the native XZ root checksum is invalid")
+    return b"".join(rows[:2]) + xz_hash + b"  rootfs.squashfs\n"
+
+
 def verify_manifest(directory, mode, names, expected_digest):
     manifest = read(directory / "evidence.sha256")
     manifest_digest = digest(manifest)
@@ -113,9 +154,10 @@ def verify_manifest(directory, mode, names, expected_digest):
             raise ValueError("rehearsal checksum or file roster differs")
         expected_names.remove(name)
     preboot_check = "preboot_approved_manifests=matched\n" if APPROVED_MANIFESTS_RECORD in content else ""
+    native_check = "native_xz_comparison=matched\n" if mode in NATIVE_MANAGEMENT_MODES else ""
     summary = (f"format=phantowd-rc0-archive-rehearsal-v1\nmode={mode}\nscope=qemu-armv5\n"
                "checkout_records=verified\nboot_files_before_and_after=verified\nflashable=no\ninstallable=no\n"
-               f"release_preview=matched\n{preboot_check}evidence_sha256={manifest_digest}\n").encode("ascii")
+               f"release_preview=matched\n{preboot_check}{native_check}evidence_sha256={manifest_digest}\n").encode("ascii")
     if expected_names or read(directory / "rehearsal.txt") != summary:
         raise ValueError("rehearsal completion record or file roster differs")
     for record_name, artifact in (("fallback-review-api.sha256", b"fallback-review-api"),
@@ -127,7 +169,7 @@ def verify_manifest(directory, mode, names, expected_digest):
 
 
 def check_management_rollback(content, boot, lines, mode="management-rollback", require_seed_rollback=False):
-    interrupted = mode != "management-rollback"
+    interrupted = mode not in ("management-rollback", "native-xz-rollback")
     if require_seed_rollback and interrupted:
         raise ValueError("seed rollback evidence requires a clean management rollback")
     pending = mode == "management-staged-interruption"
@@ -138,6 +180,10 @@ def check_management_rollback(content, boot, lines, mode="management-rollback", 
             command.append("--incomplete-publication")
         elif pending:
             command.append("--pending-publication")
+        elif mode == "native-xz-interruption":
+            command.append("--native-xz-interruption")
+        elif mode == "native-xz-rollback":
+            command.append("--native-xz-seed-rollback" if require_seed_rollback else "--native-xz-rollback")
         elif interrupted:
             command.append("--interrupted")
         elif require_seed_rollback:
@@ -173,9 +219,9 @@ def check_management_rollback(content, boot, lines, mode="management-rollback", 
 def check_runner(mode, content, boot, pair, require_preparation_boot=False, require_service_boot_sets=False,
                  require_seed_rollback=False):
     lines = content["runner.log"].decode("utf-8", errors="replace").splitlines()
-    if mode in MANAGEMENT_MODES:
+    if mode in (*MANAGEMENT_MODES, *NATIVE_MANAGEMENT_MODES):
         return check_management_rollback(content, boot, lines, mode,
-                                         require_seed_rollback and mode == "management-rollback")
+                                         require_seed_rollback and mode in ("management-rollback", "native-xz-rollback"))
     if mode == "trial-interruption":
         sets = f"RC0 trial boot sets candidate_sha256={digest(boot[0])} fallback_sha256={digest(boot[1])}"
         markers = (sets, *TRIAL_MARKERS)
@@ -233,7 +279,8 @@ def load_mode_evidence(mode, directory, expected_evidence_digest):
 
 
 def verify_mode_records(mode, content, receipts, preview_digest, require_preparation_boot=False,
-                        require_service_boot_sets=False, approved_manifests=None, require_seed_rollback=False):
+                        require_service_boot_sets=False, approved_manifests=None, require_seed_rollback=False,
+                        approved_xz_sha256=None):
     pair = runpy.run_path(str(SUPPORT / "qemu-rc0-pair.py"))
     preview = runpy.run_path(str(SUPPORT / "verify-rc0-release-preview.py"))
     boot = [verify_records(content, role, receipt, preview["parse_receipt"](receipt)[0], pair["RC0_LANE"])
@@ -252,16 +299,23 @@ def verify_mode_records(mode, content, receipts, preview_digest, require_prepara
         expected = f"{candidate}  candidate-manifest.json\n{fallback}  fallback-manifest.json\n".encode("ascii")
         if content[APPROVED_MANIFESTS_RECORD] != expected:
             raise ValueError("the preboot manifest digests differ from the verified preview")
+    if mode in NATIVE_MANAGEMENT_MODES:
+        native_boot = native_boot_checksums(content[NATIVE_XZ_COMPARISON], approved_xz_sha256 or "",
+                                           content["candidate-source.txt"], boot[0])
+        if content[NATIVE_XZ_BOOT] != native_boot:
+            raise ValueError("the native XZ boot record differs from the approved comparison")
+        boot[0] = native_boot
     check_runner(mode, content, boot, pair, require_preparation_boot, require_service_boot_sets,
                  require_seed_rollback)
 
 
 def verify(mode, directory, candidate, fallback, preview_digest, expected_evidence_digest=None,
            require_preparation_boot=False, require_service_boot_sets=False, approved_manifests=None,
-           require_seed_rollback=False):
+           require_seed_rollback=False, approved_xz_sha256=None):
     content, manifest_digest = load_mode_evidence(mode, directory, expected_evidence_digest)
     verify_mode_records(mode, content, (read(candidate), read(fallback)), preview_digest,
-                        require_preparation_boot, require_service_boot_sets, approved_manifests, require_seed_rollback)
+                        require_preparation_boot, require_service_boot_sets, approved_manifests, require_seed_rollback,
+                        approved_xz_sha256)
     return manifest_digest
 
 
@@ -317,7 +371,17 @@ def verify_campaign(directory, candidate, fallback, preview_digest, approvals, r
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=(*CAMPAIGN_MODES, "campaign"))
+    if sys.argv[1:2] == ["--native-xz-input"]:
+        for name in ("comparison", "approved_sha256", "source", "boot"):
+            parser.add_argument(name, type=str if name == "approved_sha256" else Path)
+        args = parser.parse_args(sys.argv[2:])
+        try:
+            sys.stdout.buffer.write(native_boot_checksums(read(args.comparison), args.approved_sha256,
+                                                           read(args.source), read(args.boot)))
+        except (OSError, ValueError) as error:
+            parser.exit(1, f"RC0 native XZ input check failed: {error}\n")
+        return
+    parser.add_argument("mode", choices=(*CAMPAIGN_MODES, *NATIVE_MANAGEMENT_MODES, "campaign"))
     for name in ("evidence", "candidate_receipt", "fallback_receipt"):
         parser.add_argument(name, type=Path)
     parser.add_argument("approved_preview_sha256", help="SHA-256 recorded separately when approving the paired preview")
@@ -329,6 +393,8 @@ def main():
                         help="require seed persistence evidence in all three management rollback boots")
     parser.add_argument("--approved-manifests", nargs=2, type=Path, metavar=("CANDIDATE", "FALLBACK"),
                         help="exact bytes of the two independently signature-verified manifests")
+    parser.add_argument("--approved-xz-sha256",
+                        help="independently approved comparison digest for native XZ recovery")
     pins = parser.add_mutually_exclusive_group()
     pins.add_argument("--expected-evidence-sha256", help="SHA-256 of evidence.sha256 recorded separately after the rehearsal")
     pins.add_argument("--approved-inventories", type=Path, help="file of independently approved MODE SHA256 rows for the campaign")
@@ -343,14 +409,21 @@ def main():
         parser.error("--require-preparation-boot applies to trial-interruption and campaign modes")
     if args.require_service_boot_sets and args.mode not in (*PHASES, "campaign"):
         parser.error("--require-service-boot-sets applies to service interruption and campaign modes")
-    if args.require_seed_rollback and args.mode not in ("management-rollback", "campaign"):
-        parser.error("--require-seed-rollback applies to management-rollback and campaign modes")
+    if args.require_seed_rollback and args.mode not in ("management-rollback", "native-xz-rollback", "campaign"):
+        parser.error("--require-seed-rollback applies to management-rollback, native-xz-rollback and campaign modes")
+    if args.mode in NATIVE_MANAGEMENT_MODES:
+        if not SHA256.fullmatch(args.approved_xz_sha256 or ""):
+            parser.error("--approved-xz-sha256 is required for native XZ recovery")
+    elif args.approved_xz_sha256 is not None:
+        parser.error("--approved-xz-sha256 applies only to native XZ recovery")
     requirements = {
         "require_preparation_boot": args.require_preparation_boot,
         "require_service_boot_sets": args.require_service_boot_sets,
         "require_seed_rollback": args.require_seed_rollback,
     }
     try:
+        if args.approved_xz_sha256:
+            requirements["approved_xz_sha256"] = args.approved_xz_sha256
         if args.approved_manifests is not None:
             requirements["approved_manifests"] = tuple(read(path, 65536) for path in args.approved_manifests)
         if args.mode == "campaign":
@@ -370,6 +443,8 @@ def main():
         print("service_boot_sets=verified")
     if args.require_seed_rollback:
         print("seed_rollback=verified")
+    if args.approved_xz_sha256 is not None:
+        print("native_xz_comparison=verified")
     if args.approved_manifests is not None:
         print("approved_manifests=matched")
     pin = "matched" if args.expected_evidence_sha256 is not None else "unprovided"
