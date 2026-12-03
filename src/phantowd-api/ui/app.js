@@ -473,12 +473,12 @@ async function observeGPTMetadata() {
             "GPT observation failed. No partial result is shown.";
       const failure = new Error(message); failure.status = response.status; throw failure;
     }
-    renderGPTObservation(await response.json());
+    const observation = await response.json();
+    if (generation === gptObservationGeneration) renderGPTObservation(observation);
   } catch (failure) {
     if (generation !== gptObservationGeneration) return;
     if (failure?.status === 401) {
-      try { await updateAuthView({ refresh: false, notice: "Session expired. Sign in again." }); }
-      catch { showAuthUnavailable(); }
+      await recheckRefusedSession("Session expired. Sign in again.");
     } else {
       status.textContent = failure?.name === "AbortError" ? "GPT observation timed out. No partial result is shown; it was not retried." :
         failure instanceof Error ? failure.message : "GPT observation failed. No partial result is shown.";
@@ -705,9 +705,7 @@ async function observeNetwork() {
   } catch (failure) {
     if (!current()) return;
     if (failure?.status === 401) {
-      showAuthUnavailable();
-      try { await updateAuthView({ notice: "Session expired. Sign in again to check network counts." }); }
-      catch { showAuthUnavailable(); }
+      await recheckRefusedSession("Session expired. Sign in again to check network counts.");
     } else {
       setText("network-observation-message", "Network observation unavailable.");
     }
@@ -816,10 +814,7 @@ async function manageNetworkTrial(action) {
   } catch (failure) {
     if (!current()) return;
     if (failure?.status === 401) {
-      clearNetworkTrial();
-      byId("dashboard-content").hidden = true;
-      try { await updateAuthView({ refresh: false, notice: "Session expired. Sign in again to review the network trial." }); }
-      catch { showAuthUnavailable(); }
+      await recheckRefusedSession("Session expired. Sign in again to review the network trial.");
     } else if (action === "start" && failure?.code === "network_trial_address_in_use") {
       showNetworkTrial(null, "The candidate address is already in use on this link. The original address is still selected.");
     } else if (action === "confirm" && failure?.code === "network_trial_reconciliation_required") {
@@ -904,7 +899,7 @@ function clearSnapshot(message) {
   byId("error-banner").hidden = true;
 }
 
-async function refreshSnapshot() {
+async function refreshSnapshot({ recheckSession = true } = {}) {
   if (snapshotController || logoutBusy || passwordBusy || byId("dashboard-content").hidden) return;
   const generation = ++snapshotGeneration;
   const controller = new AbortController();
@@ -924,23 +919,18 @@ async function refreshSnapshot() {
   error.hidden = true;
   setConnectionState("Refreshing snapshot…", "loading");
   try {
-    const [systemResult, storageResult, arraysResult, mountsResult] = await Promise.allSettled([
-      fetchJSON("/api/v1/system", { signal: controller.signal }),
-      fetchJSON("/api/v1/storage", { signal: controller.signal }),
-      fetchJSON("/api/v1/arrays", { signal: controller.signal }),
-      fetchJSON("/api/v1/mounts", { signal: controller.signal }),
-    ]);
+    let sessionRecovery;
+    const paths = ["/api/v1/system", "/api/v1/storage", "/api/v1/arrays", "/api/v1/mounts"];
+    const results = await Promise.allSettled(paths.map((path) =>
+      fetchJSON(path, { signal: controller.signal }).catch((failure) => {
+        if (failure?.status === 401 && current()) {
+          sessionRecovery = recheckRefusedSession("Your session expired. Sign in again to continue.", recheckSession);
+        }
+        throw failure;
+      })));
+    if (sessionRecovery) await sessionRecovery;
     if (!current()) return;
-    const results = [systemResult, storageResult, arraysResult, mountsResult];
-    if (results.some((result) => result.status === "rejected" && result.reason?.status === 401)) {
-      status.textContent = "Session expired. Sign in again to view a current snapshot.";
-      try {
-        await updateAuthView({ refresh: false, notice: "Your session expired. Sign in again to continue.", current, signal: controller.signal });
-      } catch {
-        if (current()) showAuthUnavailable();
-      }
-      return;
-    }
+    const [systemResult, storageResult, arraysResult, mountsResult] = results;
 
     const systemCurrent = systemResult.status === "fulfilled" && validSystemObservation(systemResult.value);
     const storageCurrent = storageResult.status === "fulfilled" && validStorageObservation(storageResult.value);
@@ -990,18 +980,9 @@ async function refreshSnapshot() {
       "System, storage, RAID, and mount observations are unavailable. No current values are shown." :
       `${currentSummary} ${failureSummary} No previous values are shown for the unavailable section.`;
     error.hidden = false;
-  } catch (failure) {
+  } catch {
     if (!current()) return;
     clearSupportSnapshot();
-    if (failure?.status === 401) {
-      status.textContent = "Session expired. Sign in again to view a current snapshot.";
-      try {
-        await updateAuthView({ refresh: false, notice: "Your session expired. Sign in again to continue.", current, signal: controller.signal });
-      } catch {
-        if (current()) showAuthUnavailable();
-      }
-      return;
-    }
     clearSystemObservation();
     clearStorageObservation();
     clearArrayObservation();
@@ -1126,6 +1107,22 @@ async function updateAuthView({ refresh = true, notice = "", current = () => tru
   setConnectionState("Sign-in required");
   if (notice) setAuthError(notice);
   if (leavingDashboard || leavingRetry) byId("auth-title").focus({ preventScroll: true });
+}
+
+async function recheckRefusedSession(notice, recheck = true) {
+  showAuthUnavailable();
+  if (!recheck) return;
+  const check = updateAuthView({ refresh: false, notice });
+  const generation = authViewGeneration;
+  try {
+    await check;
+  } catch {
+    if (generation === authViewGeneration) showAuthUnavailable();
+    return;
+  }
+  if (generation === authViewGeneration && !byId("dashboard-content").hidden) {
+    await refreshSnapshot({ recheckSession: false });
+  }
 }
 
 byId("auth-retry").addEventListener("click", async () => {
@@ -1431,8 +1428,7 @@ async function submitPolicyProposal(event) {
   } catch (failure) {
     if (generation !== policyGeneration) return;
     if (failure?.status === 401) {
-      try { await updateAuthView({ refresh: false, notice: "Session expired. Sign in again." }); }
-      catch { showAuthUnavailable(); }
+      await recheckRefusedSession("Session expired. Sign in again.");
     } else {
       setText("policy-error", failure?.name === "AbortError" ? "Preview timed out. Retry; nothing was applied." : failure instanceof Error ? failure.message : "Preview unavailable. Nothing was applied.");
       byId("policy-error").hidden = false;
@@ -1541,13 +1537,7 @@ async function loadSavedPolicy() {
     const response = await fetch("/api/v1/shares/configuration", { method: "GET", credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" }, signal: controller.signal });
     if (generation !== savedGeneration) return;
     if (response.status === 401) {
-      clearSavedPolicy();
-      byId("dashboard-content").hidden = true;
-      try {
-        await updateAuthView({ refresh: false, notice: "Session expired. Sign in again." });
-      } catch {
-        showAuthUnavailable();
-      }
+      await recheckRefusedSession("Session expired. Sign in again.");
       return;
     }
     if (!response.ok) {

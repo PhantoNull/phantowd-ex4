@@ -860,6 +860,59 @@ async function testExpiredSessionReturnsToLogin() {
   assert.match(elements["auth-error"].textContent, /session expired/i);
 }
 
+async function testFirstUnauthorizedSnapshotDomainRetiresTheWholeSnapshot() {
+  let phase = "initial";
+  let releaseOldSystem, releaseAuth;
+  const oldSystem = new Promise(resolve => { releaseOldSystem = resolve; });
+  const authStatus = new Promise(resolve => { releaseAuth = resolve; });
+  const h = await createHarness(path => {
+    if (path === "/api/v1/auth/status") {
+      return phase === "refused" ? authStatus : jsonResponse({ authenticated: true });
+    }
+    if (phase === "refused") {
+      if (path === "/api/v1/system") return oldSystem;
+      if (path === "/api/v1/storage") return jsonResponse({}, 401);
+    }
+    return snapshotResponse(path, phase === "fresh" ? "fresh-session-kernel" : "old-session-kernel");
+  });
+
+  assert.equal(h.elements["kernel-value"].textContent, "Linux old-session-kernel");
+  phase = "refused";
+  const refresh = h.context.refreshSnapshot();
+  await settleUI();
+  assert.equal(h.elements["dashboard-content"].hidden, true, "the first 401 must immediately retire the displayed snapshot");
+  assert.equal(h.elements["kernel-value"].textContent, "Unavailable");
+  assert.equal(h.elements["support-download"].disabled, true);
+  assert.equal(h.requests.filter(({ path }) => path === "/api/v1/auth/status").length, 2);
+  assert.equal(h.requests.filter(({ path }) => path === "/api/v1/system").at(-1).options.signal.aborted, true);
+  phase = "fresh";
+  releaseAuth(jsonResponse({ authenticated: true }));
+  await refresh;
+  assert.equal(h.elements["dashboard-content"].hidden, false);
+  assert.equal(h.elements["kernel-value"].textContent, "Linux fresh-session-kernel");
+  assert.equal(h.elements["support-download"].disabled, false);
+  releaseOldSystem(snapshotResponse("/api/v1/system", "late-retired-kernel"));
+  await settleUI();
+  assert.equal(h.elements["kernel-value"].textContent, "Linux fresh-session-kernel");
+}
+
+async function testSnapshotRefusalMakesOneAutomaticSessionRecheck() {
+  let refuse = false;
+  const h = await createHarness(path => {
+    if (path === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
+    if (refuse && path === "/api/v1/storage") return jsonResponse({}, 401);
+    return snapshotResponse(path);
+  });
+  refuse = true;
+  await h.context.refreshSnapshot();
+  assert.equal(h.requests.filter(({ path }) => path === "/api/v1/auth/status").length, 2);
+  assert.equal(h.requests.filter(({ path }) => path === "/api/v1/storage").length, 3,
+    "one replacement snapshot may follow the session check");
+  assert.equal(h.elements["dashboard-content"].hidden, true);
+  assert.equal(h.elements["support-download"].disabled, true);
+  assert.equal(h.elements["auth-retry"].hidden, false);
+}
+
 function snapshotResponse(path, kernel = "retired-session-kernel") {
   if (path === "/api/v1/system") return jsonResponse({ ...systemFixture(), kernel });
   if (path === "/api/v1/storage") return jsonResponse(storageFixture());
@@ -1115,10 +1168,11 @@ async function testGPTObservationRunsOnlyOnExplicitClickAndUsesRedactedCSRFReque
     content_read: false, mount_performed: false, assembly_performed: false, import_performed: false,
     mutations_performed: false, limitations: ["one", "two", "three", "four", "five"],
   };
-  const { elements, requests } = await createHarness(async (path, options) => {
+  let observe = () => jsonResponse(summary);
+  const { context, elements, requests } = await createHarness(async (path, options) => {
     if (path === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
     if (path === "/api/v1/auth/session") return jsonResponse({ csrf_token: "x".repeat(43) });
-    if (path === "/api/v1/storage/gpt-observation") return jsonResponse(summary);
+    if (path === "/api/v1/storage/gpt-observation") return observe();
     if (path === "/api/v1/system") return jsonResponse(systemFixture());
     if (path === "/api/v1/storage") return jsonResponse(storageFixture());
     if (path === "/api/v1/arrays") return jsonResponse(arraysFixture());
@@ -1148,6 +1202,19 @@ async function testGPTObservationRunsOnlyOnExplicitClickAndUsesRedactedCSRFReque
   await elements["gpt-observe"].listeners.get("click")();
   assert.match(elements["gpt-observation-status"].textContent, /6 eligible candidates; 6 GPT disks; 1536 GPT partitions/,
     "the UI must accept the bounded six-device QEMU fixture without weakening validation");
+
+  let release;
+  const lateBody = new Promise(resolve => { release = resolve; });
+  observe = () => deferredJSONResponse(lateBody);
+  const held = context.observeGPTMetadata();
+  await settleUI();
+  context.showAuthUnavailable();
+  const unavailable = elements["gpt-observation-status"].textContent;
+  release(summary);
+  await held;
+  assert.equal(elements["gpt-observation-status"].textContent, unavailable);
+  assert.equal(requests.filter(({ path }) => path === "/api/v1/storage/gpt-observation").length, 3,
+    "retiring a diagnostic read must not resubmit it");
 }
 
 function policyFixture() {
@@ -1594,6 +1661,8 @@ await testPolicyFailuresAndStaleResponses();
 await testReadOnlySnapshotAndSafeRendering();
 await testUnavailableAuthIsVisibleAndRetryable();
 await testExpiredSessionReturnsToLogin();
+await testFirstUnauthorizedSnapshotDomainRetiresTheWholeSnapshot();
+await testSnapshotRefusalMakesOneAutomaticSessionRecheck();
 await testAuthFocusMovesOnlyWhenItsControlIsHidden();
 await testAuthFocusAfterPasswordChangeOrUncertainty();
 await testAuthFocusDoesNotFollowRetiredOrUnrelatedReads();

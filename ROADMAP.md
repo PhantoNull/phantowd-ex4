@@ -2863,7 +2863,10 @@ milestone before enabling its controls; M1/M6 for deployment.
   reason appears alongside the service state. The private channel supplies
   bounded states and reasons without paths or raw errors.
   Active service and failure checks run over verified HTTPS in the ARMv5
-  fixtures. Persistent audit history and operator recovery remain open.
+  fixtures. A refusal from a protected snapshot read clears the displayed
+  data immediately and cancels its siblings. One session recheck can load
+  a fresh snapshot after authentication. Persistent audit history and
+  operator recovery remain open.
 
 **Start in:** `src/phantowd-api/http.go`, authentication handlers, `ui/`,
 component API contracts, `support/test-dashboard-ui.mjs`.

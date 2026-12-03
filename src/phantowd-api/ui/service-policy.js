@@ -111,9 +111,7 @@ async function loadServiceRuntimeStatus() {
   } catch (failure) {
     if (!current()) return;
     if (failure?.status === 401) {
-      showAuthUnavailable();
-      try { await updateAuthView({ notice: "Session expired. Sign in again to check service status." }); }
-      catch { showAuthUnavailable(); }
+      await recheckRefusedSession("Session expired. Sign in again to check service status.");
     } else setText("runtime-status-message", "Supervisor status unavailable.");
   } finally {
     clearTimeout(timeout);
@@ -188,9 +186,7 @@ async function readNASPolicy(backup) {
   } catch (failure) {
     if (!current()) return;
     if (failure?.status === 401) {
-      clearNASPolicySummary(); byId("dashboard-content").hidden = true;
-      try { await updateAuthView({ refresh: false, notice: "Session expired. Sign in again to load NAS configuration." }); }
-      catch { showAuthUnavailable(); }
+      await recheckRefusedSession("Session expired. Sign in again to load NAS configuration.");
     } else setText("nas-status", failure?.policyRecovery ? nasPolicyRecoveryMessage :
       failure?.name === "AbortError" ? "NAS configuration read timed out. No previous values are shown." :
       failure?.status === 404 ? "Unified NAS configuration is not configured. No previous values are shown." :
@@ -668,9 +664,7 @@ async function serviceOperation(action, nasRestore = false, errorTarget = "servi
     if (!current()) return;
     invalidateServiceDraft();
     if (failure?.status === 401) {
-      clearServicePolicy(); byId("dashboard-content").hidden = true;
-      try { await updateAuthView({ refresh: false, notice: "Session expired. Reload saved state after signing in; a pending save may have committed." }); }
-      catch { showAuthUnavailable(); }
+      await recheckRefusedSession("Session expired. Reload saved state after signing in. A pending save may have committed.");
     } else if (failure?.policyRecovery) {
       clearNASPolicySummary();
       const attempted = nasRestore ? nasRestoreState.attempted : serviceState.attempted;

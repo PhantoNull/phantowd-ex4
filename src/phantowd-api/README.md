@@ -150,6 +150,11 @@ and on session teardown. The check button retains keyboard focus during the
 request. If the supervisor rejects authentication, the dashboard clears the
 previous diagnostics and policy data before rechecking the session. A valid
 session then receives a fresh snapshot through the standard refresh flow.
+The first authentication refusal during a refresh retires the whole snapshot
+and cancels its other reads immediately. The same session handling clears
+prior observations and drafts when a protected panel refuses authentication.
+One automatic session recheck can start a fresh read-only snapshot. A
+second refusal leaves the sign-in check available for an explicit retry.
 
 ## Sanitized browser diagnostic report
 

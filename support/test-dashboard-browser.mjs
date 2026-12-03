@@ -564,6 +564,43 @@ try {
   assert(await evaluate('document.querySelector("#network-observation-counts").hidden && networkObservation === null'));
   await evaluate("window.fetch = window.fixtureOriginalFetch; delete window.fixtureOriginalFetch;");
 
+  await evaluate(`(() => {
+    window.fixtureOriginalFetch = window.fetch;
+    let heldSnapshotSystem = false;
+    let refusedStorage = false;
+    let checks = 0;
+    window.fetch = async (input, ...options) => {
+      if (input === "/api/v1/system" && !heldSnapshotSystem) {
+        heldSnapshotSystem = true;
+        const response = window.fixtureOriginalFetch(input, { ...options[0], signal: undefined });
+        window.refusedSnapshotSystemSignal = options[0].signal;
+        await new Promise(resolve => { window.releaseRefusedSnapshotSystem = resolve; });
+        window.refusedSnapshotSystemReturned = true;
+        return response;
+      }
+      if (input === "/api/v1/storage" && !refusedStorage) {
+        refusedStorage = true;
+        return Response.json({ error: "authentication_required" }, { status: 401 });
+      }
+      const response = window.fixtureOriginalFetch(input, ...options);
+      if (input !== "/api/v1/auth/status" || ++checks !== 1) return response;
+      return new Promise(resolve => { window.releaseRefusedSnapshotAuth = () => resolve(response); });
+    };
+    document.querySelector("#refresh").focus();
+  })()`);
+  await pressEnter();
+  await until("the first refused snapshot domain did not retire the dashboard while system was pending", () => evaluate(
+    'typeof window.releaseRefusedSnapshotAuth === "function" && typeof window.releaseRefusedSnapshotSystem === "function"'));
+  assert(await evaluate(`document.querySelector("#dashboard-content").hidden &&
+    !${snapshot}.hasAttribute("datetime") && supportSnapshot === null && window.refusedSnapshotSystemSignal.aborted`));
+  assert.equal(await evaluate("document.activeElement.id"), "auth-title");
+  await evaluate("window.releaseRefusedSnapshotAuth();");
+  const freshAfterRefusal = await until("session recheck did not load a fresh snapshot", currentSnapshot);
+  await evaluate("window.releaseRefusedSnapshotSystem();");
+  await until("the retired system response was not returned", () => evaluate("window.refusedSnapshotSystemReturned"));
+  assert.equal(await currentSnapshot(), freshAfterRefusal, "the retired system reply replaced the fresh snapshot");
+  await evaluate("window.fetch = window.fixtureOriginalFetch; delete window.fixtureOriginalFetch;");
+
   await internet(true);
   await evaluate('document.querySelector("#refresh").focus();');
   await pressEnter();
