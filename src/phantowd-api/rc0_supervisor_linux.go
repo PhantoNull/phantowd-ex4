@@ -118,6 +118,11 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 	if plan.TLSLeafSHA256 != "" && !plan.matchesTLS(identity) {
 		return errRC0Review
 	}
+	if plan.StateMountID != 0 {
+		if err := prepareRC0Entropy(ctx, stateRoot); err != nil {
+			return rc0StartupFailure(rc0StartupEntropy, err)
+		}
+	}
 	chap, err := openRC0ISCSICredentials(ctx, stateRoot)
 	if err != nil {
 		return err

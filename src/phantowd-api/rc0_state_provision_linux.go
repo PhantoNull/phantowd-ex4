@@ -64,6 +64,9 @@ func provisionInheritedRC0State(ctx context.Context, input io.Reader, installati
 		return err
 	}
 	defer func() { result = errors.Join(result, root.Close()) }()
+	if err := requireRC0KernelEntropy(); err != nil {
+		return rc0StartupFailure(rc0StartupEntropy, err)
+	}
 	if resume {
 		return resumeRC0State(ctx, root, rc0InitialConfirmation{
 			installation: installation, policy: policy, policyProof: policyProof,

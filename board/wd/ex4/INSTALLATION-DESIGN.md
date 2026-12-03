@@ -380,9 +380,22 @@ Packing both `ad8c2db` archives independently produced the same
 19,070,976-byte XZ image, with 1,138 filesystem paths verified per lane. The
 unmodified guest init reached the login prompt from that packed root. It also
 logged that `S01seedrng` could not create `/var/lib/seedrng` on the read-only
-image. Before admitting the production layout, qualify a protected seed
-location on admitted writable state and an entropy-readiness check for
-credential generation. Include first boot, reboot and unavailable state.
+image.
+
+RC0 now requires an initialized kernel RNG before provisioning initial
+administrator state or starting management with an admitted boot grant. The
+supervisor then runs the BusyBox seed helper with entropy credit disabled
+under a private directory on the locked state filesystem. Missing free space
+or a read-only state filesystem defers the refresh. A malformed seed role
+requires review and the initialized kernel continues to provide randomness.
+Before selecting the production layout, qualify the EX4 entropy sources and
+cold-start behavior across first boot, reboot and unavailable state.
+
+For the seed change, a disposable derivative of the verified `ad8c2db`
+archive reached the normal login with no state disk and no seed write. The
+three-boot management rehearsal verified a private root-owned seed, a changed
+seed after restart and HTTPS operation when a redirected seed was left
+untouched.
 
 Physical admission still depends on the boot path, image container overhead,
 usable storage and separately qualified state and recovery. Measure working

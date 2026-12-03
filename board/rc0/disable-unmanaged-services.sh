@@ -12,11 +12,12 @@ profile="$target/etc/phantowd/product-profile"
 [ -f "$profile" ] && [ ! -L "$profile" ] && [ "$(cat "$profile")" = rc0 ] || exit 1
 
 # Keep the packaged tools for use by a managed runtime and remove stock
-# launchers and configuration from the default boot profile.
+# launchers and configuration from the default boot profile. The supervisor
+# refreshes the random seed on admitted state after kernel RNG readiness.
 exports="$target/etc/exports"
 samba="$target/etc/samba"
 [ ! -L "$samba" ] && { [ ! -e "$samba" ] || [ -d "$samba" ]; } || exit 1
-for file in "$target/etc/init.d/S30rpcbind" "$target/etc/init.d/S60nfs" \
+for file in "$target/etc/init.d/S01seedrng" "$target/etc/init.d/S30rpcbind" "$target/etc/init.d/S60nfs" \
     "$target/etc/init.d/S91smb" "$exports" "$samba/smb.conf"; do
     [ ! -L "$file" ] && { [ ! -e "$file" ] || [ -f "$file" ]; } || exit 1
 done
@@ -24,5 +25,5 @@ if [ -s "$exports" ]; then
     echo 'RC0 has an unexpected static NFS export configuration' >&2
     exit 1
 fi
-rm -f -- "$target/etc/init.d/S30rpcbind" "$target/etc/init.d/S60nfs" \
+rm -f -- "$target/etc/init.d/S01seedrng" "$target/etc/init.d/S30rpcbind" "$target/etc/init.d/S60nfs" \
     "$target/etc/init.d/S91smb" "$exports" "$samba/smb.conf"

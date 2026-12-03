@@ -18,6 +18,7 @@ const (
 	rc0StartupGrant     rc0StartupStage = "boot-grant"
 	rc0StartupSpawn     rc0StartupStage = "supervisor-spawn"
 	rc0StartupReadiness rc0StartupStage = "readiness"
+	rc0StartupEntropy   rc0StartupStage = "entropy"
 	rc0StartupAPI       rc0StartupStage = "management-api"
 	rc0StartupPolicy    rc0StartupStage = "policy-peer"
 	rc0StartupSMBConfig rc0StartupStage = "smb-prepare"
