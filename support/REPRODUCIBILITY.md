@@ -165,6 +165,8 @@ Version 3 also retains the mixed service logs from both guests per lane.
 Both guests boot the Buildroot XZ image read-only and use a private QEMU link.
 The verifier checks authenticated management, concurrent SMB, NFS and iSCSI
 transfers, the resource observation, and service drain and unmount.
+Each required guest log must have a distinct digest from its counterpart in the
+other lane. The native comparison and release verification both check this.
 
 Runs that publish `phantowd-rc0-xz-retained-ATTEMPT` retain the small native XZ
 reports and guest logs beyond the image archive expiry. Use the same attempt's

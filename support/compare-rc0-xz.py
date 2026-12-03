@@ -221,8 +221,11 @@ def main():
                 or any(left_boot[name] != right_boot[name] for name in boot_fields)
                 or subprocess.run(["cmp", "-s", "--", left, right], check=False).returncode):
             raise ValueError("the independent XZ results differ or share a file")
-        if args.require_mixed and left_mixed["server"] == right_mixed["server"]:
-            raise ValueError("the XZ lanes share a mixed server log")
+        left_logs = {"serial": left_boot["serial_log_sha256"], **left_persistence, **left_mixed}
+        right_logs = {"serial": right_boot["serial_log_sha256"], **right_persistence, **right_mixed}
+        for log, sha256 in left_logs.items():
+            if sha256 == right_logs[log]:
+                raise ValueError(f"the native XZ comparison shares a guest log between lanes ({log})")
         if args.verify_filesystem:
             packer = runpy.run_path(str(Path(__file__).with_name("build-rc0-squashfs.py")))
             # The two ext2 digests and both XZ files have already been compared.

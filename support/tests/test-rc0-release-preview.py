@@ -139,7 +139,7 @@ class ReleasePreviewTests(unittest.TestCase):
             source = b"format=phantowd-rc0-research-source-v2\n" + identity + b"lane=" + lane
             source += b"\nflashable=no\ninstallable=no\n"
             rows.extend((b"lane_" + lane + b"_source_sha256=" + hashlib.sha256(source).hexdigest().encode(),
-                         b"lane_" + lane + b"_serial_sha256=" + b"b" * 64))
+                         b"lane_" + lane + b"_serial_sha256=" + hashlib.sha256(lane).hexdigest().encode()))
             for kind, names in ((b"persistence", (b"seed", b"verify", b"rotated")),
                                 (b"mixed", (b"server", b"client"))):
                 for name in names:
@@ -190,6 +190,17 @@ class ReleasePreviewTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "embedded native XZ release digest"):
             parse(result.stdout.replace(b"squashfs_bytes=1", b"squashfs_bytes=2"))
         good_comparison = compare.read_bytes()
+        fields = dict(row.split(b"=", 1) for row in good_comparison.splitlines())
+        for log in (b"serial", b"persistence_seed", b"persistence_verify", b"persistence_rotated",
+                    b"mixed_server", b"mixed_client"):
+            with self.subTest(shared_log=log):
+                left, right = (b"lane_" + lane + b"_" + log + b"_sha256" for lane in (b"one", b"two"))
+                compare.write_bytes(good_comparison.replace(right + b"=" + fields[right] + b"\n",
+                                                            right + b"=" + fields[left] + b"\n"))
+                result = subprocess.run(command, capture_output=True, check=False)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(result.stdout, b"")
+                self.assertIn(b"shares a guest log between lanes", result.stderr)
         compare.write_bytes(good_comparison.replace(b"squashfs_bytes=1\n", b"squashfs_bytes=1073741825\n"))
         result = subprocess.run(command, capture_output=True)
         self.assertEqual(result.returncode, 1)
@@ -227,7 +238,7 @@ class ReleasePreviewTests(unittest.TestCase):
                       + f"lane={lane}\nflashable=no\ninstallable=no\n".encode())
             serial = (b"VFS: Mounted root (squashfs filesystem) readonly on device 8:0.\n"
                       b"PhantoWD RC0 research image\nPhantoWD management waiting for admitted boot state\n"
-                      b"phantowd-rc0 login:\n")
+                      b"phantowd-rc0 login:\n" + f"fixture lane {lane}\n".encode())
             serial_pin = hashlib.sha256(serial).hexdigest()
             fields[f"lane_{lane}_source_sha256"] = hashlib.sha256(source).hexdigest()
             fields[f"lane_{lane}_serial_sha256"] = serial_pin

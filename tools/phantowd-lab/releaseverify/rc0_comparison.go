@@ -5,6 +5,7 @@ package releaseverify
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"strconv"
 	"strings"
@@ -220,9 +221,17 @@ func readRC0NativeImage(comparison, identity string, boot []string) (rc0NativeIm
 			}
 		}
 	}
-	if version == "phantowd-rc0-native-xz-comparison-v3" &&
-		fields["lane_one_mixed_server_sha256"] == fields["lane_two_mixed_server_sha256"] {
-		return rc0NativeImage{}, errors.New("the native XZ comparison shares a mixed server log")
+	guestLogs := []string{"serial"}
+	if version != "phantowd-rc0-native-xz-comparison-v1" {
+		guestLogs = append(guestLogs, "persistence_seed", "persistence_verify", "persistence_rotated")
+	}
+	if version == "phantowd-rc0-native-xz-comparison-v3" {
+		guestLogs = append(guestLogs, "mixed_server", "mixed_client")
+	}
+	for _, log := range guestLogs {
+		if fields["lane_one_"+log+"_sha256"] == fields["lane_two_"+log+"_sha256"] {
+			return rc0NativeImage{}, fmt.Errorf("the native XZ comparison shares a guest log between lanes (%s)", log)
+		}
 	}
 	image := fields["squashfs_sha256"]
 	sizeText := fields["squashfs_bytes"]
