@@ -712,6 +712,14 @@ artifacts.
 The retained checksums identify the test inputs after the image archive
 expires. Rechecking the actual image bytes requires the image archive.
 
+The fallback health recheck at `5d82092` passed both independent lanes. The
+offline replay matched all 29 ZIP digests, both ext2 and native XZ comparisons,
+20 guest reports, both packaged SBOMs and both license inventories. Both
+trial logs kept the fallback decision as historical evidence after reboot.
+The comparison receipt has SHA-256
+`05a28d778e34f047b44a1d907f333d742c040e82eaf8f22997b3ab82a4ff049a`.
+[Independent builds](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47201567038)
+
 Both independent lanes at `7723503` passed the fallback publication check.
 The local replay verified all 29 ZIP digests, reconstructed the exact ext2 and
 native XZ comparisons, and checked 20 guest reports, both packaged API SBOMs
