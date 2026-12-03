@@ -61,6 +61,14 @@ func retainInheritedRC0AdministratorStage(uint64) error {
 	return errors.New("RC0 administrator stage retention requires Linux")
 }
 
+func recoverInheritedRC0AdministratorPassword(context.Context, uint64) error {
+	return errors.New("RC0 administrator password recovery requires Linux")
+}
+
+func writeInheritedRC0AdministratorRecovery(context.Context, uint64, io.Reader) error {
+	return errors.New("RC0 administrator password recovery requires Linux")
+}
+
 func resumeInheritedRC0TLS(string, string, string) error {
 	return errors.New("RC0 TLS resumption requires Linux")
 }

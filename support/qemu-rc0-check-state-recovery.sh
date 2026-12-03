@@ -22,6 +22,10 @@ case "$phase" in
         summary='PHANTOWD_RC0_MAINTENANCE_STOP nfs_unconfirmed=refused grant=retained https=authenticated drained=verified withdrawn=verified retry=verified stale_restart=withheld' ;;
     boot-publication-recovery)
         summary='PHANTOWD_RC0_BOOT_PUBLICATION_RECOVERY empty=refused ordinary=refused proof=independent unknown=retained partial=retained missing=restored clone=original https=authenticated withdrawal=verified' ;;
+    admin-console-recovery)
+        summary='PHANTOWD_RC0_ADMIN_CONSOLE_RECOVERY console=masked granted=refused stale=refused pending=retained unknown=retained worker=refused identity=retained reused=refused old=refused old_session=refused new=authenticated revision=2 tls=retained policy=retained' ;;
+    admin-console-reopen)
+        summary='PHANTOWD_RC0_ADMIN_CONSOLE_REOPEN boot=distinct revision=2 new=authenticated old=refused tls=retained policy=retained' ;;
     *) echo 'Unknown state recovery phase' >&2; exit 1 ;;
 esac
 
@@ -49,7 +53,7 @@ awk -v phase="$phase" -v summary="$summary" '
         mode = (remounts == 1 ? "ro." : "r/w.")
         if (phase != "state-media" || step < 2 || unmount["kernel"] || $4 != state_disk || $5 != mode) failed = 1
     }
-    /^PHANTOWD_RC0_(STATE_MEDIA_ALLOCATIONS|NETWORK_BOOT_REVIEW|NETWORK_PUBLICATION_RECOVERY|CHAP_ROTATION_REVIEW|MAINTENANCE_STOP|BOOT_PUBLICATION_RECOVERY)( |$)/ {
+    /^PHANTOWD_RC0_(STATE_MEDIA_ALLOCATIONS|NETWORK_BOOT_REVIEW|NETWORK_PUBLICATION_RECOVERY|CHAP_ROTATION_REVIEW|MAINTENANCE_STOP|BOOT_PUBLICATION_RECOVERY|ADMIN_CONSOLE_RECOVERY|ADMIN_CONSOLE_REOPEN)( |$)/ {
         if (++step != 3 || $0 != summary) failed = 1
     }
     /^EXT4-fs \(sdb\): unmounting filesystem / {

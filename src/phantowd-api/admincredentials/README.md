@@ -1,11 +1,9 @@
 # Administrator credential transactions
 
-This package is the running Linux API's administrator persistence backend and
-the persistence layer for authenticated panel password changes. The former setup-only file writer
-has been removed. Do not run older API binaries alongside this backend on the
-same directory: they do not honor its lifetime lock. The API now provides a
-current-password-verified change endpoint and form. No reset, recovery UI,
-default password, Unix/Samba account operation or hardware mutation is added.
+This package is the running Linux API's administrator persistence backend.
+It supports the current-password-verified panel change and the stopped
+RC0 console's revision-checked replacement. Use only binaries that honor
+the credential directory's lifetime lock.
 
 ## Contract
 
@@ -71,9 +69,12 @@ New logins crossing the commit cannot use an obsolete verifier/issuance epoch.
 Failure after revocation leaves sessions revoked and the account process
 quarantined; it does not restore old sessions or automatically retry a write.
 Previously authorized jobs/requests and SMB/NFS sessions are outside this scope.
-Lost responses need explicit reconciliation, not a blind retry with a newer
-revision. Recovery, product state provisioning and downgrade rules remain open;
-the old version-1 reader deliberately rejects version 2.
+Lost responses require explicit reconciliation before a retry. The stopped
+RC0 console can authorize a replacement for the existing administrator
+using an independently confirmed revision and a dedicated store with
+no pending or unrecognized entries. See the [console procedure](../README.md#administrator-password-recovery-from-the-root-console).
+Physical state placement and downgrade rules remain open. The old
+version-1 reader refuses a version-2 store.
 
 Non-Linux binaries refuse persistent administrator state. Host HTTP/TLS tests
 on those platforms explicitly inject a test-only memory backend; they do not

@@ -2626,8 +2626,16 @@ milestone before enabling its controls; M1/M6 for deployment.
   the confirmed commit. The next boot rejects the old password, authenticates
   the replacement and reports revision 2 with the same TLS identity and NAS
   policy. [Password interruption rehearsal](src/phantowd-api/README.md#administrator-password-change)
-  Platform admission of the console and state
-  medium, persistent first-use authority and reset recovery remain open.
+  With the boot grant withdrawn, a foreground root console can replace an
+  existing administrator's password after confirming the account revision.
+  It reads the new password twice with echo suppressed and preserves the
+  account name. The ARMv5 fixture checks grant and pending-stage refusal,
+  then verifies that HTTPS accepts the replacement and refuses the previous
+  password and session. The fixture retains the existing TLS identity and
+  NAS policy, and a distinct guest boot reloads the committed replacement.
+  [Console recovery](src/phantowd-api/README.md#administrator-password-recovery-from-the-root-console)
+  Platform admission of the console and state medium, persistent first-use
+  authority and recovery from missing or corrupt state remain open.
 - **M5.2 — HTTPS lifecycle.** Specify initial certificate trust, device naming,
   replacement/renewal, key permissions, time errors and restart behavior.
   The Linux API accepts one root-owned certificate/key bundle from its

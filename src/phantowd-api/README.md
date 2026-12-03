@@ -1454,7 +1454,9 @@ and refuses non-Versatile PB machines. See the
   The [administrator transaction store](admincredentials/README.md) now backs
   running Linux authentication. The separate password-change endpoint below
   verifies the current password and coordinates replacement/session revocation.
-  Reset, recovery and durable ownership/bootstrap authority remain unimplemented.
+  The stopped root console can recover a configured administrator's password.
+  Durable first-use ownership and recovery from missing or corrupt account
+  state still require qualification.
 - QEMU alone compiles a `qemu`-tagged self-test with a disposable password so
   the guest can test setup, duplicate-setup rejection, login, denied access,
   CSRF-checked logout, and account reload after daemon restart. The self-test
@@ -1744,8 +1746,32 @@ hides authenticated data and is never retried automatically. Explicit sign-in
 reconciliation must establish which password committed; inaccessible credential
 storage requires inspection/recovery, not another setup or forced reset.
 DOM, host refusal/concurrency/error tests, real ARMv5 HTTPS and independent
-two-boot handler tests cover this flow. Visual/accessibility qualification,
-ownership/bootstrap, certificate lifecycle and recovery are still release gates.
+two-boot handler tests cover this flow. Visual and accessibility qualification,
+ownership/bootstrap and certificate lifecycle remain release gates.
+
+### Administrator password recovery from the root console
+
+Stop RC0 for maintenance and withdraw the boot grant. With the admitted
+state root on FD 3, use `--review-rc0-administrator` to obtain the current
+record revision. Run `--recover-rc0-administrator-password` on a foreground
+root terminal with the same FD 3 and `--expected-administrator-revision`
+set to that revision. Enter the existing administrator name and enter the
+new password twice. The console suppresses echo and restores the terminal
+settings before committing.
+
+Recovery replaces only the existing verifier and increments the account
+revision once. It refuses an active or published boot grant, an unexpected
+revision, an existing pending file and reuse of the current password. Unclear
+storage or commit errors require another offline review before deciding how
+to proceed. Then publish a new boot grant, start RC0 normally, and verify
+login using the new password over the existing HTTPS identity.
+
+The `admin-console-recovery` ARMv5 guest fixture checks masked entry,
+refusal of the old session and password, the new authenticated session,
+and preservation of the TLS identity and NAS policy. A second boot on the
+same test disk verifies that the replacement and revision persist.
+
+### Administrator password interruption rehearsal
 
 Run the supervised RC0 password interruption rehearsal on a current ARMv5
 research image using the pinned host Go toolchain.
