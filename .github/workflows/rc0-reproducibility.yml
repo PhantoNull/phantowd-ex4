@@ -327,6 +327,7 @@ jobs:
             ${{ runner.temp }}/phantowd-rc0/xz/network.mixed-*.log
             ${{ runner.temp }}/phantowd-rc0/rc0-samba-child.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.cooling-hold.log
+            ${{ runner.temp }}/phantowd-rc0/rc0-management.state-media.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.seed.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.verify.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.rotated.log

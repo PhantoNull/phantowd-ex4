@@ -5,9 +5,9 @@ set -eu
 
 case "$#:${4:-}" in
     4:squashfs-persistence|4:native-xz-persistence|4:native-xz-mixed|4:native-xz-rollback|4:native-xz-interruption|4:native-xz-password-interruption|4:native-xz-nfs-interruption|4:native-xz-smb-interruption|4:native-xz-iscsi-interruption) ;;
-    3:|4:cooling-hold|4:initial-recovery|4:restore|4:registry-publication|4:admin-stage-recovery|4:admin-password-interruption|4:management-rollback|4:management-interruption|4:management-staged-interruption|4:management-partial-interruption|4:nfs|4:nfs-rollback|4:nfs-interruption|4:nfs-storage-loss|4:smb|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:smb-upgrade|4:smb-rollback|4:smb-interruption|4:iscsi|4:iscsi-rollback|4:iscsi-interruption|4:iscsi-loss|4:iscsi-storage-loss|4:mixed|4:mixed-cooling-loss) ;;
+    3:|4:cooling-hold|4:state-media|4:initial-recovery|4:restore|4:registry-publication|4:admin-stage-recovery|4:admin-password-interruption|4:management-rollback|4:management-interruption|4:management-staged-interruption|4:management-partial-interruption|4:nfs|4:nfs-rollback|4:nfs-interruption|4:nfs-storage-loss|4:smb|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:smb-upgrade|4:smb-rollback|4:smb-interruption|4:iscsi|4:iscsi-rollback|4:iscsi-interruption|4:iscsi-loss|4:iscsi-storage-loss|4:mixed|4:mixed-cooling-loss) ;;
     *)
-        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [cooling-hold|initial-recovery|restore|registry-publication|admin-stage-recovery|admin-password-interruption|squashfs-persistence|native-xz-persistence|native-xz-mixed|native-xz-rollback|native-xz-interruption|native-xz-password-interruption|native-xz-nfs-interruption|native-xz-smb-interruption|native-xz-iscsi-interruption|management-rollback|management-interruption|management-staged-interruption|management-partial-interruption|nfs|nfs-rollback|nfs-interruption|nfs-storage-loss|smb|smb-legacy|smb-loss|smb-storage-loss|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-rollback|iscsi-interruption|iscsi-loss|iscsi-storage-loss|mixed|mixed-cooling-loss]' >&2
+        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [cooling-hold|state-media|initial-recovery|restore|registry-publication|admin-stage-recovery|admin-password-interruption|squashfs-persistence|native-xz-persistence|native-xz-mixed|native-xz-rollback|native-xz-interruption|native-xz-password-interruption|native-xz-nfs-interruption|native-xz-smb-interruption|native-xz-iscsi-interruption|management-rollback|management-interruption|management-staged-interruption|management-partial-interruption|nfs|nfs-rollback|nfs-interruption|nfs-storage-loss|smb|smb-legacy|smb-loss|smb-storage-loss|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-rollback|iscsi-interruption|iscsi-loss|iscsi-storage-loss|mixed|mixed-cooling-loss]' >&2
         exit 2 ;;
 esac
 images=$1
@@ -142,6 +142,7 @@ case " $(cat /proc/cmdline) " in
     *' phantowd.state=verify '*) phase=verify ;;
     *' phantowd.state=rotated '*) phase=rotated ;;
     *' phantowd.state=cooling-hold '*) phase=cooling-hold ;;
+    *' phantowd.state=state-media '*) phase=state-media ;;
     *' phantowd.state=initial-recovery-stage '*) phase=initial-recovery-stage ;;
     *' phantowd.state=initial-recovery-resume '*) phase=initial-recovery-resume ;;
     *' phantowd.state=restore-seed '*) phase=restore-seed ;;
@@ -609,6 +610,30 @@ run_admin_password_interruption() {
         "$log_prefix.seed.log" "$log_prefix.verify.log" "$log_prefix.rotated.log"
 }
 
+run_state_media() {
+    state_disk="$scratch/state-media.ext4"
+    truncate -s 32M "$state_disk"
+    mkfs.ext4 -F -q -N 128 "$state_disk"
+    run_boot state-media "$state_disk" "$volume"
+    log="$log_prefix.state-media.log"
+    if ! awk '
+        { sub(/\r$/, "") }
+        /^PHANTOWD_RC0_STATE_MEDIA_ALLOCATIONS / {
+            if (++step != 1 || $0 != "PHANTOWD_RC0_STATE_MEDIA_ALLOCATIONS inodes=exhausted blocks=available read_only=observed writes=refused restored=available https=authenticated policy=unchanged") failed = 1
+        }
+        /^PHANTOWD_RC0_STATE_UNMOUNTED / {
+            if (++step != 2 || $0 != "PHANTOWD_RC0_STATE_UNMOUNTED phase=state-media") failed = 1
+        }
+        /reboot: Restarting system/ { if (++step != 3) failed = 1 }
+        /PHANTOWD_RC0_SUPERVISOR_FAILED|Kernel panic/ { failed = 1 }
+        END { exit !(step == 3 && !failed) }
+    ' "$log"; then
+        tail -n 25 "$log" >&2
+        exit 1
+    fi
+    tr -d '\r' < "$log" | grep -Fx 'PHANTOWD_RC0_STATE_MEDIA_ALLOCATIONS inodes=exhausted blocks=available read_only=observed writes=refused restored=available https=authenticated policy=unchanged'
+}
+
 run_restore() {
     restore_disk="$scratch/restore-state.ext4"
     restore_volume="$scratch/restore-data.ext2"
@@ -883,6 +908,7 @@ esac
 if [ "$mode" != all ]; then
     case "$mode" in
         cooling-hold) run_cooling_hold ;;
+        state-media) run_state_media ;;
         initial-recovery) run_initial_recovery ;;
         restore) run_restore ;;
         registry-publication) run_registry_publication ;;
@@ -898,6 +924,7 @@ if [ "$mode" != all ]; then
 fi
 
 run_cooling_hold
+run_state_media
 run_tls_boots
 tr -d '\r' < "$log_prefix.verify.log" |
     grep -Fx 'PHANTOWD_RC0_STATE_MEDIA before=space_available full=no_available_blocks restored=space_available https=authenticated' >/dev/null

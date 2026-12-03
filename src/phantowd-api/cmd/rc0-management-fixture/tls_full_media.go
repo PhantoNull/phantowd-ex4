@@ -72,28 +72,29 @@ func proveTLSFullMedia(ctx context.Context, credentials []byte, previous string,
 
 func proveStateMediaHTTPS(ctx context.Context, credentials []byte) error {
 	_, err := observeHTTPSWithProbe(ctx, credentials, func(client *http.Client) error {
-		check := func(want string) error {
-			status, err := readFixtureRuntimeStatus(ctx, client)
-			if err != nil {
-				return err
-			}
-			if status.StateMedia != want {
-				return fmt.Errorf("management media status is %q, want %q", status.StateMedia, want)
-			}
-			return nil
-		}
-		if err := check("space_available"); err != nil {
+		if err := expectHTTPSStateMedia(ctx, client, "space_available"); err != nil {
 			return err
 		}
-		if err := withFullTLSFixtureSpace(func() error { return check("no_available_blocks") }); err != nil {
+		if err := withFullTLSFixtureSpace(func() error { return expectHTTPSStateMedia(ctx, client, "no_available_blocks") }); err != nil {
 			return err
 		}
-		return check("space_available")
+		return expectHTTPSStateMedia(ctx, client, "space_available")
 	})
 	if err != nil {
 		return err
 	}
 	fmt.Println("PHANTOWD_RC0_STATE_MEDIA before=space_available full=no_available_blocks restored=space_available https=authenticated")
+	return nil
+}
+
+func expectHTTPSStateMedia(ctx context.Context, client *http.Client, want string) error {
+	status, err := readFixtureRuntimeStatus(ctx, client)
+	if err != nil {
+		return err
+	}
+	if status.StateMedia != want {
+		return fmt.Errorf("management media status is %q, want %q", status.StateMedia, want)
+	}
 	return nil
 }
 

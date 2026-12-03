@@ -525,7 +525,14 @@ recipe, including the Linux license hash and OpenSSL changes applied by the
 QEMU preparation step. Resolve `phantowd_rc0_armv5_defconfig` with the same
 host tools as CI, then compare `show-info` with the retained package graph
 after normalizing the checkout path. The available host `tar` and CMake can
-change the package graph. Run the following in a fresh network namespace
+change the package graph. Use the same checkout and output path shape as the
+clean CI build. It mounts the checkout at `/external` and uses an output
+directory under `/workspace/rc0-build.XXXXXX/output`, where the scratch suffix
+has six characters. In a native XZ replay, a 17-byte shorter output path left
+shorter ELF runpath padding in the packaged binaries. The kernel and device
+tree matched, while the filesystem digests differed despite identical listed
+paths, modes and sizes. Record the path shape with the comparison evidence.
+Run the following in a fresh network namespace
 on a Linux host that supports unprivileged user namespaces. A build
 container with networking disabled can provide the same network isolation.
 

@@ -95,6 +95,9 @@ filesystem reserve, no free inodes, a read-only mount, or an unavailable
 observation. Available allocation describes the kernel counters at the
 time of the check. Individual operations still check their own admission.
 The dashboard displays this in the requested supervisor status.
+The `state-media` QEMU management fixture verifies inode exhaustion and a
+read-only ext4 remount through the normal authenticated endpoint. It also
+requires the original policy and writable media status after cleanup.
 The `cooling_gate` label reflects the supervisor's current admission basis.
 `verification_required` means cooling evidence is unavailable or has been
 lost during operation. It is visible even with all three services inactive.

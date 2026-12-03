@@ -934,6 +934,11 @@ and recovery do not. **Depends on:** M0 for tests; M7 for physical placement.
   verifies explicit retention and HTTPS with the original administrator
   and certificate before a normal rotation. The three-boot verifier binds
   the certificates to the order of those events.
+  A separate ARMv5 boot uses a disposable ext4 state disk with a small inode
+  count. It verifies authenticated management status during real inode
+  exhaustion with blocks still available, after a read-only remount, and
+  after restoring write access and allocation. It checks the original policy
+  bytes and requires a clean unmount.
 
 **Start in:** [admincredentials](src/phantowd-api/admincredentials/README.md),
 [fileservicestore](src/phantowd-api/fileservicestore/README.md),
