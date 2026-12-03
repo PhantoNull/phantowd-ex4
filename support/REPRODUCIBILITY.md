@@ -32,8 +32,8 @@ The qualified hosted run 39835254944 spans 30 min 12 s from rootfs table
 generation (19:28:54Z) to the final fixture result (19:59:06Z); the boot ceiling
 leaves diagnostic margin rather than treating that single observation as a
 performance guarantee. It is not a change to any individual guest deadline.
-The ordinary QEMU lane still uses the original single invocation. A phased cold
-build must pass before this diagnostic flow can be called qualified.
+The ordinary QEMU lane runs the build in a single invocation. Check the
+separate clean-build workflow on the candidate tree before promotion.
 
 Run [47148479398](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47148479398)
 generated both root filesystems at `a9b4071`. Both separate `rootfs` invocations
@@ -42,6 +42,13 @@ only been defined in the toolchain phase. The driver now derives the shared
 paths from tracked inputs in each shell. The host regression runs the resumed
 phase against prepared fixture files and requires the `rpcbind` source check
 to pass before recording compilation success.
+
+Run [47162531234](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47162531234)
+passed both clean phased builds with the fix at `72aff62`. The two independent
+root filesystem and metadata steps finished in 67 and 53 seconds. Both
+original boot fixture steps completed. The local replay verified both
+archive digests and reproduced the byte-for-byte comparison of the
+allowlisted outputs, including the generic ARMv5 image and EX4 research DTB.
 
 
 ## Toolchain ceiling evidence
@@ -879,9 +886,12 @@ sh support/rc0-reproducibility-receipt.sh --verify-mixed \
 The times, available memory and CPU ticks describe the fixed two-round QEMU
 workload. Current runs exhaust the 16 MiB ext4 data disk between rounds and
 require a full-volume marker from each guest. The client observes NFS `ENOSPC`
-on a new write and reads the first-round SMB and NFS files. The server verifies
-authenticated HTTPS and the retained LUN blocks while the disk is full. Both
-guests complete the second round on their original sessions after removing
+on a new write and reads the first-round SMB and NFS files. The iSCSI
+initiator writes, flushes and rereads both preallocated LUNs on the original
+socket. The server verifies both backing files, authenticated HTTPS and zero
+available data blocks. The report records `full_volume_iscsi_luns=2` when
+both guest logs contain the result. Both guests complete the second round on
+their original sessions after removing
 the filler. During that round the server holds 128 MiB of resident anonymous
 memory. The report's `memory_pressure` samples record the allocation and the
 available bytes before allocation and after release. The second-round sample

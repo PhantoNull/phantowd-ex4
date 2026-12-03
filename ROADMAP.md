@@ -4641,8 +4641,10 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   backing bytes in both rounds and requires explicit drain before shutdown.
   Between rounds the guest now fills the disposable data volume. The NFS
   client must receive `ENOSPC` on a new write. The original SMB and NFS files
-  stay readable, the original LUN blocks still match, and HTTPS stays
-  authenticated. The same three sessions must write again after releasing
+  stay readable, and HTTPS stays authenticated. While ext4 still reports
+  zero available blocks, the original iSCSI session writes, flushes and
+  rereads both preallocated LUNs. The server checks both backing files.
+  The same three sessions must write again after releasing
   disk space while the server guest holds 128 MiB of resident anonymous
   memory. The authenticated system view must show at least 96 MiB less
   available memory during those writes and at least 96 MiB recovered after

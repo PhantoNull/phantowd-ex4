@@ -267,6 +267,10 @@ MIXED_FULL_VOLUME = {
     "client": "PHANTOWD_RC0_MIXED_FULL_CLIENT nfs_write=enospc nfs_read=verified "
               "smb_read=verified resumed_writes=verified",
 }
+MIXED_FULL_ISCSI = {
+    "server": "PHANTOWD_RC0_MIXED_FULL_ISCSI_SERVER preallocated_luns=2 no_available_blocks=verified backing_bytes=verified",
+    "client": "PHANTOWD_RC0_MIXED_FULL_ISCSI_CLIENT same_socket=verified luns=2 writes=flushed readback=verified",
+}
 MIXED_OBSERVATION = re.compile(
     MIXED_OBSERVATION_PREFIX + r"scope=qemu-armv5"
     r" init_us=(?P<init_us>[0-9]{1,20})"
@@ -365,6 +369,10 @@ def check_guest(protocol, role, code, log, archive_rollback=False, squashfs=Fals
             raise RuntimeError(f"RC0 {protocol} {role} lacks the ordered ext2 boot, cooling and reboot markers")
     if protocol == "mixed" and require_full_volume and lines.count(MIXED_FULL_VOLUME[role]) != 1:
         raise RuntimeError(f"RC0 mixed {role} lacks the full data volume result")
+    if protocol == "mixed":
+        iscsi = [line for line in lines if line.startswith("PHANTOWD_RC0_MIXED_FULL_ISCSI_")]
+        if (require_full_volume or iscsi) and iscsi != [MIXED_FULL_ISCSI[role]]:
+            raise RuntimeError(f"RC0 mixed {role} lacks the full-volume iSCSI result")
     if protocol == "mixed" and role == "server":
         observation = mixed_observation(lines)
         if observation is None:
@@ -378,8 +386,13 @@ def check_guest(protocol, role, code, log, archive_rollback=False, squashfs=Fals
 def report_mixed_observation(server, client, lane_source, checksums):
     observation = check_guest("mixed", "server", 0, server)
     check_guest("mixed", "client", 0, client)
-    if any(SQUASHFS_ROOT in log.read_text(errors="replace").splitlines() for log in (server, client)):
+    logs = {"server": server.read_text(errors="replace").splitlines(),
+            "client": client.read_text(errors="replace").splitlines()}
+    if any(SQUASHFS_ROOT in lines for lines in logs.values()):
         raise RuntimeError("The archived build receipt requires its ext2 mixed fixture")
+    full_iscsi = [MIXED_FULL_ISCSI[role] in lines for role, lines in logs.items()]
+    if any(full_iscsi) and not all(full_iscsi):
+        raise RuntimeError("The archived mixed fixture lacks a matching full-volume iSCSI result")
     source = RC0_LANE.fullmatch(lane_source.read_bytes())
     if source is None:
         raise RuntimeError("RC0 mixed resource report requires a valid build lane record")
@@ -387,7 +400,7 @@ def report_mixed_observation(server, client, lane_source, checksums):
     roster = checksums.read_bytes()
     if not roster:
         raise RuntimeError("RC0 mixed resource report requires the image checksums")
-    return {
+    report = {
         "format": "phantowd-rc0-mixed-resource-v1",
         "scope": "qemu-armv5",
         "installable": False,
@@ -396,6 +409,9 @@ def report_mixed_observation(server, client, lane_source, checksums):
         "image_checksums_sha256": hashlib.sha256(roster).hexdigest(),
         "observations": observation,
     }
+    if all(full_iscsi):
+        report["full_volume_iscsi_luns"] = 2
+    return report
 
 
 def wait_for_peer_listener(worker, log, deadline, protocol):

@@ -361,34 +361,63 @@ static const char *cooling_read(struct iscsi_context *ctx, uint64_t original_coo
     return NULL;
 }
 
+static const char *advance_owned_checkpoint(struct iscsi_context *ctx, unsigned char *first,
+                                            unsigned char *second, const unsigned char values[2],
+                                            int flush)
+{
+    if (!multiple_read(ctx, 0, 1, first, BLOCK) || !multiple_read(ctx, 7, 1, second, SECOND_BLOCK))
+        return "owned-session-same-read";
+    memset(first, values[0], BLOCK);
+    memset(second, values[1], SECOND_BLOCK);
+    if (!multiple_write(ctx, 0, first, BLOCK, 0) || !multiple_write(ctx, 7, second, SECOND_BLOCK, 0))
+        return "owned-session-same-write";
+    if (flush && (!flush_checkpoint(ctx, 0) || !flush_checkpoint(ctx, 7)))
+        return "owned-session-checkpoint-flush";
+    if (!multiple_read(ctx, 0, 1, first, BLOCK) || !multiple_read(ctx, 7, 1, second, SECOND_BLOCK))
+        return "owned-session-readback";
+    return NULL;
+}
+
 /* One live context, no reconnect. The parent controls only fixed test commands. */
 static const char *owned_session(struct iscsi_context *ctx, int repeated, int archive_stage, int cooling)
 {
     static const unsigned char written[][2] = {{'Z', 'W'}, {'Q', 'R'}};
     static const unsigned char archive[][2] = {{0, 0}, {'Z', 'W'}, {'U', 'V'}, {'Q', 'R'}};
+    static const unsigned char full_volume[2] = {'D', 'E'};
     char command[4];
     unsigned char first[BLOCK], second[SECOND_BLOCK];
     int round, rounds = repeated && !cooling ? 2 : 1;
     uint64_t original_cookie = 0;
-    if (cooling && !socket_cookie(iscsi_get_fd(ctx), &original_cookie))
-        return "cooling-read-original-session";
+    if ((repeated || cooling) && !socket_cookie(iscsi_get_fd(ctx), &original_cookie))
+        return "owned-session-original-socket";
     memset(first, archive_stage ? archive[archive_stage - 1][0] : 'X', sizeof(first));
     memset(second, archive_stage ? archive[archive_stage - 1][1] : 'Y', sizeof(second));
     if (puts("PHANTOWD_LIO_HELD_READY") == EOF || fflush(stdout) != 0)
         return "owned-session-ready";
     for (round = 0; round < rounds; ++round) {
-        if (fgets(command, sizeof(command), stdin) == NULL || strcmp(command, "C\n"))
+        const char *stage;
+        if (fgets(command, sizeof(command), stdin) == NULL)
             return "owned-session-command";
-        if (!multiple_read(ctx, 0, 1, first, BLOCK) || !multiple_read(ctx, 7, 1, second, SECOND_BLOCK))
-            return "owned-session-same-read";
-        memset(first, archive_stage ? archive[archive_stage][0] : written[round][0], sizeof(first));
-        memset(second, archive_stage ? archive[archive_stage][1] : written[round][1], sizeof(second));
-        if (!multiple_write(ctx, 0, first, BLOCK, 0) || !multiple_write(ctx, 7, second, SECOND_BLOCK, 0))
-            return "owned-session-same-write";
-        if (archive_stage && (!flush_checkpoint(ctx, 0) || !flush_checkpoint(ctx, 7)))
-            return "archive-checkpoint-flush";
-        if (!multiple_read(ctx, 0, 1, first, BLOCK) || !multiple_read(ctx, 7, 1, second, SECOND_BLOCK))
-            return "owned-session-same-write";
+        if (round == 1 && !strcmp(command, "V\n")) {
+            uint64_t cookie;
+            if (!socket_cookie(iscsi_get_fd(ctx), &cookie) || cookie != original_cookie)
+                return "full-volume-original-socket";
+            stage = advance_owned_checkpoint(ctx, first, second, full_volume, 1);
+            if (stage != NULL)
+                return stage;
+            if (!socket_cookie(iscsi_get_fd(ctx), &cookie) || cookie != original_cookie)
+                return "full-volume-replaced-socket";
+            if (puts("PHANTOWD_LIO_HELD_FULL_WRITE_FLUSHED") == EOF || fflush(stdout) != 0)
+                return "full-volume-report";
+            if (fgets(command, sizeof(command), stdin) == NULL)
+                return "owned-session-command";
+        }
+        if (strcmp(command, "C\n"))
+            return "owned-session-command";
+        stage = advance_owned_checkpoint(ctx, first, second, archive_stage ? archive[archive_stage] : written[round],
+                                         archive_stage != 0);
+        if (stage != NULL)
+            return stage;
         if (puts("PHANTOWD_LIO_HELD_IO_READY") == EOF || fflush(stdout) != 0)
             return "owned-session-report";
     }

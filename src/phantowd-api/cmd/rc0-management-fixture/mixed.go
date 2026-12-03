@@ -194,9 +194,13 @@ func mixedServer(ctx context.Context, credentials, secret []byte, coolingLoss bo
 					if err := readNFSTestMessage(peer, "full-checked\n"); err != nil {
 						return err
 					}
+					var fs unix.Statfs_t
+					if err := unix.Statfs(storageSource, &fs); err != nil || fs.Bavail != 0 {
+						return errors.New("mixed iSCSI full-volume write left the volume with available blocks")
+					}
 					_, observed := readFixtureSystemObservation(ctx, client)
 					return errors.Join(observed, verifyNFSWritePayload(nfsDir+"/"+name, payload, uid, gid),
-						checkISCSIBackings(backing, blocks))
+						checkISCSIBackings(backing, [2]byte{'D', 'E'}))
 				})
 				if err != nil {
 					return fmt.Errorf("mixed full data volume: %w", err)
@@ -248,6 +252,7 @@ func mixedServer(ctx context.Context, credentials, secret []byte, coolingLoss bo
 		before.Memory.TotalBytes, *before.Memory.AvailableBytes, roundMemory[0], roundMemory[1], cpuActive, cpuTotal)
 	fmt.Printf("PHANTOWD_RC0_MIXED_ROUNDS count=%d management_each_round=true original_backings=verified\n", len(mixedLUNWrites))
 	fmt.Println("PHANTOWD_RC0_MIXED_FULL_VOLUME ext4=exhausted https=authenticated retained_backings=verified resumed_writes=verified")
+	fmt.Println("PHANTOWD_RC0_MIXED_FULL_ISCSI_SERVER preallocated_luns=2 no_available_blocks=verified backing_bytes=verified")
 	fmt.Printf("PHANTOWD_RC0_MIXED_MEMORY_PRESSURE allocated_bytes=%d before_bytes=%d released_bytes=%d\n",
 		mixedPressureBytes, memoryBeforePressure, memoryAfterPressure)
 	fmt.Println("PHANTOWD_RC0_MIXED_SERVER boot=normal https=authenticated admitted=smb,nfs,iscsi writes=verified stop_without_drain=refused release=verified")
@@ -370,7 +375,7 @@ func mixedClient(ctx context.Context, coolingLoss bool) error {
 			return verifyMixedCoolingClient(ctx, peer, iscsi, iscsiInput, reader)
 		}
 		if round == 0 {
-			if err := checkMixedClientFullVolume(ctx, peer, smbInput, name, payload); err != nil {
+			if err := checkMixedClientFullVolume(ctx, peer, smbInput, iscsiInput, reader, name, payload); err != nil {
 				return err
 			}
 		}
@@ -408,10 +413,12 @@ func mixedClient(ctx context.Context, coolingLoss bool) error {
 	}
 	fmt.Println("PHANTOWD_RC0_MIXED_CLIENT sessions=concurrent nfs=fsynced smb=readback iscsi=readback disconnect=verified")
 	fmt.Println("PHANTOWD_RC0_MIXED_FULL_CLIENT nfs_write=enospc nfs_read=verified smb_read=verified resumed_writes=verified")
+	fmt.Println("PHANTOWD_RC0_MIXED_FULL_ISCSI_CLIENT same_socket=verified luns=2 writes=flushed readback=verified")
 	return nil
 }
 
-func checkMixedClientFullVolume(ctx context.Context, peer net.Conn, smbInput io.Writer, name, payload string) error {
+func checkMixedClientFullVolume(ctx context.Context, peer net.Conn, smbInput, iscsiInput io.Writer,
+	reader *bufio.Scanner, name, payload string) error {
 	if err := readNFSTestMessage(peer, "volume-full\n"); err != nil {
 		return err
 	}
@@ -430,6 +437,9 @@ func checkMixedClientFullVolume(ctx context.Context, peer net.Conn, smbInput io.
 	defer cancel()
 	if err := waitSMBContents(transfer, local, payload); err != nil {
 		return fmt.Errorf("mixed full volume SMB readback: %w", err)
+	}
+	if _, err := io.WriteString(iscsiInput, "V\n"); err != nil || !reader.Scan() || reader.Text() != "PHANTOWD_LIO_HELD_FULL_WRITE_FLUSHED" {
+		return errors.Join(errors.New("mixed full-volume iSCSI write and readback failed"), err, reader.Err())
 	}
 	_, err = io.WriteString(peer, "full-checked\n")
 	return err

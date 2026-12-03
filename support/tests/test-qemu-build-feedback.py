@@ -808,7 +808,17 @@ class BuildFeedbackTests(unittest.TestCase):
                         pair.check_guest("mixed", "client", 0, client, require_full_volume=True)
                     full_volume = pair.MIXED_FULL_VOLUME["client"]
                     client.write_text("\n".join((*client_rows, full_volume)) + "\n")
+                    with self.assertRaisesRegex(RuntimeError, "lacks the full-volume iSCSI result"):
+                        pair.check_guest("mixed", "client", 0, client, require_full_volume=True)
+                    client.write_text("\n".join((*client_rows, full_volume, pair.MIXED_FULL_ISCSI["client"])) + "\n")
                     pair.check_guest("mixed", "client", 0, client, require_full_volume=True)
+                    incomplete = subprocess.run(command, capture_output=True, timeout=5)
+                    self.assertEqual(incomplete.returncode, 1, incomplete.stderr)
+                    self.assertIn(b"lacks a matching full-volume iSCSI result", incomplete.stderr)
+                    server.write_text("\n".join((*pressure_rows, pair.MIXED_FULL_ISCSI["server"])) + "\n")
+                    completed = subprocess.run(command, capture_output=True, timeout=5)
+                    self.assertEqual(completed.returncode, 0, completed.stderr)
+                    self.assertEqual(json.loads(completed.stdout)["full_volume_iscsi_luns"], 2)
                     with client.open("a") as log:
                         log.write(full_volume + "\n")
                     with self.assertRaisesRegex(RuntimeError, "lacks the full data volume result"):
