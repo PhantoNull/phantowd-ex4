@@ -185,6 +185,66 @@ class ReleasePreviewTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn(b"differs from the RC0 source lanes", result.stderr)
 
+    def test_retained_native_evidence_uses_the_approved_receipt_without_images(self):
+        root = self.candidate.parent
+        comparison = root / "xz-comparison.txt"
+        image = self.candidate.read_bytes()
+        identity = b"".join(image.splitlines(keepends=True)[1:5])
+        squashfs_pin = "b" * 64
+        packing = json.dumps({
+            "format": "phantowd-rc0-squashfs-evaluation-v1", "producer": "buildroot",
+            "ext2_sha256": "a" * 64, "ext2_bytes": 200,
+            "squashfs_sha256": squashfs_pin, "squashfs_bytes": 100,
+            "codec": "xz", "block_bytes": 131072, "verified_paths": 1,
+            "flashable": False, "installable": False,
+        }).encode()
+        packing_pin = hashlib.sha256(packing).hexdigest()
+        fields = {
+            "format": "phantowd-rc0-native-xz-comparison-v1", "comparison": "byte-for-byte",
+            "read_only_qemu_boots": 2, "flashable": "no", "installable": "no", "verified_paths": 1,
+            "squashfs_bytes": 100, "squashfs_sha256": squashfs_pin, "packing_report_sha256": packing_pin,
+            "ext2_sha256": "a" * 64, "kernel_sha256": "a" * 64, "dtb_sha256": "a" * 64,
+        }
+        for lane in ("one", "two"):
+            directory = root / lane
+            directory.mkdir()
+            source = (b"format=phantowd-rc0-research-source-v2\n" + identity
+                      + f"lane={lane}\nflashable=no\ninstallable=no\n".encode())
+            serial = (b"VFS: Mounted root (squashfs filesystem) readonly on device 8:0.\n"
+                      b"PhantoWD RC0 research image\nPhantoWD management waiting for admitted boot state\n"
+                      b"phantowd-rc0 login:\n")
+            serial_pin = hashlib.sha256(serial).hexdigest()
+            fields[f"lane_{lane}_source_sha256"] = hashlib.sha256(source).hexdigest()
+            fields[f"lane_{lane}_serial_sha256"] = serial_pin
+            boot = {
+                "format": "phantowd-rc0-compressed-boot-v1", "scope": "qemu-armv5", "codec": "xz",
+                "squashfs_sha256": squashfs_pin, "packing_report_sha256": packing_pin,
+                "evaluation_kernel_sha256": "a" * 64, "dtb_sha256": "a" * 64,
+                "serial_log_sha256": serial_pin, "root_read_only": True, "login_reached": True,
+                "management_waiting_for_state": True, "flashable": False, "installable": False,
+            }
+            (directory / "source.txt").write_bytes(source)
+            (directory / "packing.json").write_bytes(packing)
+            (directory / "boot.json").write_text(json.dumps(boot))
+            (directory / "serial.log").write_bytes(serial)
+        comparison.write_text("".join(f"{key}={value}\n" for key, value in fields.items()))
+        approved_pin = hashlib.sha256(comparison.read_bytes()).hexdigest()
+        command = [sys.executable, "-B", CHECKER.with_name("compare-rc0-xz.py"), "--verify-retained-evidence",
+                   self.candidate, comparison, root / "one", root / "two"]
+        result = subprocess.run([*command, approved_pin], capture_output=True, check=True)
+        self.assertIn(b"image_bytes=recheck-required", result.stdout)
+        result = subprocess.run([*command, "0" * 64], capture_output=True, check=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(b"approved digest", result.stderr)
+        result = subprocess.run([*command[:-2], root / "two", root / "one", approved_pin],
+                                capture_output=True, check=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(b"lane one source record or guest logs", result.stderr)
+        (root / "two" / "packing.json").write_bytes(b"{}\n")
+        result = subprocess.run([*command, approved_pin], capture_output=True, check=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(b"lane two packing report", result.stderr)
+
     def bind_trial_images(self, plan, candidate_image, fallback_image):
         def boot_set(image):
             rows = image.split(b"\nsha256sums=\n", 1)[1].splitlines(keepends=True)

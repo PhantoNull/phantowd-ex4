@@ -66,7 +66,7 @@ def split_native_release(receipt):
     return base, xz
 
 
-def native_checksum_rows(comparison, image, header):
+def native_comparison_fields(comparison, image, header):
     fields = {}
     for row in comparison.splitlines(keepends=True):
         match = re.fullmatch(rb"([a-z0-9_]+)=([a-z0-9-]+)\n", row)
@@ -110,7 +110,13 @@ def native_checksum_rows(comparison, image, header):
     xz_hash = fields.get(b"squashfs_sha256", b"")
     if not SHA256.fullmatch(xz_hash) or not SHA256.fullmatch(fields.get(b"packing_report_sha256", b"")):
         raise ValueError("invalid native XZ image or packing evidence")
-    return xz_hash + b"  rootfs.squashfs\n" + hashlib.sha256(comparison).hexdigest().encode() + b"  rc0-xz-comparison.txt\n"
+    return fields
+
+
+def native_checksum_rows(comparison, image, header):
+    fields = native_comparison_fields(comparison, image, header)
+    return (fields[b"squashfs_sha256"] + b"  rootfs.squashfs\n"
+            + hashlib.sha256(comparison).hexdigest().encode() + b"  rc0-xz-comparison.txt\n")
 
 
 def parse_receipt(receipt):

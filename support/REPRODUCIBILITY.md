@@ -162,6 +162,22 @@ Both guests boot the Buildroot XZ image read-only and use a private QEMU link.
 The verifier checks authenticated management, concurrent SMB, NFS and iSCSI
 transfers, the resource observation, and service drain and unmount.
 
+Runs that publish `phantowd-rc0-xz-retained-ATTEMPT` retain the small native XZ
+reports and guest logs beyond the image archive expiry. Use the same attempt's
+base RC0 comparison receipt and XZ comparison. Supply the approved XZ digest
+recorded when the full image and evidence comparison was checked.
+
+```sh
+python3 -B support/compare-rc0-xz.py --verify-retained-evidence \
+  "$RC0_COMPARISON" "$XZ_COMPARISON" "$XZ_RETAINED/one" "$XZ_RETAINED/two" \
+  "$APPROVED_XZ_SHA256"
+```
+
+This rechecks the source records, boot reports and guest logs against the
+approved comparison, including the management and mixed-service evidence
+required by its format. To recheck the image bytes and filesystem contents,
+use the full lane archives with `verify-rc0-run.sh`.
+
 Run `47030067319` reached the post-build artifact staging step after the
 native XZ boot, guest tests and legal inventory. The hosted runner could
 read the container-owned report directory and received a permission error

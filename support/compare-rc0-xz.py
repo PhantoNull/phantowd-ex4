@@ -73,37 +73,20 @@ def check_mixed(directory, boot_checks, mixed_checks):
     return digests
 
 
-def check_lane(archive, directory, boot_checks, require_persistence, mixed_checks):
+def check_inventory(directory, require_persistence, require_mixed, with_image=True):
     expected_files = FILES.copy()
+    if not with_image:
+        expected_files.remove("rootfs.squashfs")
     if require_persistence:
         expected_files |= {f"persistence.{phase}.log" for phase in PERSISTENCE_PHASES}
-    if mixed_checks is not None:
+    if require_mixed:
         expected_files |= {f"network.mixed-{role}.log" for role in MIXED_ROLES}
     if (directory.is_symlink() or not directory.is_dir()
             or {entry.name for entry in directory.iterdir()} != expected_files):
         raise ValueError("the native XZ artifact inventory differs")
-    source = read(directory / "source.txt")
-    if source != read(archive / "source.txt"):
-        raise ValueError("the XZ source differs from its verified RC0 archive")
-    images = archive / "rc0-armv5"
-    ext = regular(images / "rootfs.ext2")
-    root = regular(directory / "rootfs.squashfs")
-    packing_bytes = read(directory / "packing.json")
-    packing = json.loads(packing_bytes)
-    if not isinstance(packing, dict):
-        raise ValueError("a native XZ packing report is required")
-    count = packing.get("verified_paths")
-    expected_packing = {
-        "format": "phantowd-rc0-squashfs-evaluation-v1", "producer": "buildroot",
-        "ext2_sha256": digest(ext), "ext2_bytes": ext.stat().st_size,
-        "squashfs_sha256": digest(root), "squashfs_bytes": root.stat().st_size,
-        "codec": "xz", "block_bytes": 131072, "verified_paths": count,
-        "flashable": False, "installable": False,
-    }
-    if (type(count) is not int or count < 1 or packing != expected_packing
-            or packing["flashable"] is not False or packing["installable"] is not False):
-        raise ValueError("the native XZ packing report differs from the verified inputs")
-    boot_checks["check_superblock"](root, packing)
+
+
+def check_boot(directory, boot_checks, packing_sha256, squashfs_sha256, kernel_sha256, dtb_sha256):
     serial = read(directory / "serial.log", boot_checks["MAX_LOG_BYTES"])
     if not all(marker in serial for marker in boot_checks["REQUIRED"]) or any(
             marker in serial for marker in boot_checks["FAILED"]):
@@ -111,10 +94,8 @@ def check_lane(archive, directory, boot_checks, require_persistence, mixed_check
     boot = json.loads(read(directory / "boot.json"))
     expected_boot = {
         "format": "phantowd-rc0-compressed-boot-v1", "scope": "qemu-armv5", "codec": "xz",
-        "squashfs_sha256": packing["squashfs_sha256"],
-        "packing_report_sha256": hashlib.sha256(packing_bytes).hexdigest(),
-        "evaluation_kernel_sha256": digest(images / "zImage"),
-        "dtb_sha256": digest(images / "versatile-pb.dtb"),
+        "squashfs_sha256": squashfs_sha256, "packing_report_sha256": packing_sha256,
+        "evaluation_kernel_sha256": kernel_sha256, "dtb_sha256": dtb_sha256,
         "serial_log_sha256": hashlib.sha256(serial).hexdigest(),
         "root_read_only": True, "login_reached": True, "management_waiting_for_state": True,
         "flashable": False, "installable": False,
@@ -122,9 +103,97 @@ def check_lane(archive, directory, boot_checks, require_persistence, mixed_check
     if boot != expected_boot or any(boot[name] is not expected_boot[name] for name in (
             "root_read_only", "login_reached", "management_waiting_for_state", "flashable", "installable")):
         raise ValueError("the XZ boot report differs from the verified inputs or serial log")
+    return expected_boot
+
+
+def check_packing(data, ext2_sha256, squashfs_sha256, squashfs_bytes):
+    packing = json.loads(data)
+    if not isinstance(packing, dict):
+        raise ValueError("a native XZ packing report is required")
+    expected = {
+        "format": "phantowd-rc0-squashfs-evaluation-v1", "producer": "buildroot",
+        "ext2_sha256": ext2_sha256, "ext2_bytes": packing.get("ext2_bytes"),
+        "squashfs_sha256": squashfs_sha256, "squashfs_bytes": squashfs_bytes,
+        "codec": "xz", "block_bytes": 131072, "verified_paths": packing.get("verified_paths"),
+        "flashable": False, "installable": False,
+    }
+    if (packing != expected
+            or any(type(packing[name]) is not int or packing[name] < 1
+                   for name in ("ext2_bytes", "squashfs_bytes", "verified_paths", "block_bytes"))
+            or packing["flashable"] is not False or packing["installable"] is not False):
+        raise ValueError("the native XZ packing report differs from the verified inputs")
+    return expected
+
+
+def check_lane(archive, directory, boot_checks, require_persistence, mixed_checks):
+    check_inventory(directory, require_persistence, mixed_checks is not None)
+    source = read(directory / "source.txt")
+    if source != read(archive / "source.txt"):
+        raise ValueError("the XZ source differs from its verified RC0 archive")
+    images = archive / "rc0-armv5"
+    ext = regular(images / "rootfs.ext2")
+    root = regular(directory / "rootfs.squashfs")
+    packing_bytes = read(directory / "packing.json")
+    packing = check_packing(packing_bytes, digest(ext), digest(root), root.stat().st_size)
+    if packing["ext2_bytes"] != ext.stat().st_size:
+        raise ValueError("the native XZ packing report differs from the verified inputs")
+    boot_checks["check_superblock"](root, packing)
+    boot = check_boot(directory, boot_checks, hashlib.sha256(packing_bytes).hexdigest(),
+                      packing["squashfs_sha256"], digest(images / "zImage"), digest(images / "versatile-pb.dtb"))
     persistence = check_persistence(directory, boot_checks) if require_persistence else {}
     mixed = check_mixed(directory, boot_checks, mixed_checks) if mixed_checks is not None else {}
-    return root, expected_packing, expected_boot, hashlib.sha256(source).hexdigest(), persistence, mixed
+    return root, packing, boot, hashlib.sha256(source).hexdigest(), persistence, mixed
+
+
+def verify_retained_evidence(arguments):
+    parser = argparse.ArgumentParser(description="Recheck the retained XZ reports and guest logs against an approved comparison.")
+    for name in ("rc0_receipt", "xz_comparison", "evidence_one", "evidence_two"):
+        parser.add_argument(name, type=Path)
+    parser.add_argument("approved_xz_sha256")
+    args = parser.parse_args(arguments)
+    try:
+        comparison = read(args.xz_comparison)
+        if hashlib.sha256(comparison).hexdigest() != args.approved_xz_sha256:
+            raise ValueError("the XZ comparison differs from its approved digest")
+        verifier = runpy.run_path(str(Path(__file__).with_name("verify-rc0-release-preview.py")))
+        base = read(args.rc0_receipt)
+        _, embedded = verifier["split_native_release"](base)
+        if embedded and embedded != comparison:
+            raise ValueError("the XZ comparison differs from the native release receipt")
+        image, *_ = verifier["parse_receipt"](base)
+        fields = verifier["native_comparison_fields"](comparison, image, verifier["IMAGE_HEADER"].match(image))
+        comparison_version = fields[b"format"]
+        require_persistence = comparison_version != b"phantowd-rc0-native-xz-comparison-v1"
+        require_mixed = comparison_version == b"phantowd-rc0-native-xz-comparison-v3"
+        boot_checks = runpy.run_path(str(Path(__file__).with_name("qemu-rc0-compressed-boot.py")))
+        mixed_checks = runpy.run_path(str(Path(__file__).with_name("qemu-rc0-pair.py"))) if require_mixed else None
+        for lane, directory in (("one", args.evidence_one), ("two", args.evidence_two)):
+            check_inventory(directory, require_persistence, require_mixed, with_image=False)
+            packing_bytes = read(directory / "packing.json")
+            packing_sha256 = hashlib.sha256(packing_bytes).hexdigest()
+            if packing_sha256.encode() != fields[b"packing_report_sha256"]:
+                raise ValueError(f"lane {lane} packing report differs from the approved comparison")
+            packing = check_packing(packing_bytes, fields[b"ext2_sha256"].decode(),
+                                    fields[b"squashfs_sha256"].decode(), int(fields[b"squashfs_bytes"]))
+            if packing["verified_paths"] != int(fields[b"verified_paths"]):
+                raise ValueError(f"lane {lane} packing path count differs from the approved comparison")
+            boot = check_boot(directory, boot_checks, packing_sha256, fields[b"squashfs_sha256"].decode(),
+                              fields[b"kernel_sha256"].decode(), fields[b"dtb_sha256"].decode())
+            checks = {"source": hashlib.sha256(read(directory / "source.txt")).hexdigest(),
+                      "serial": boot["serial_log_sha256"]}
+            if require_persistence:
+                checks.update({f"persistence_{phase}": sha256
+                               for phase, sha256 in check_persistence(directory, boot_checks).items()})
+            if require_mixed:
+                checks.update({f"mixed_{role}": sha256
+                               for role, sha256 in check_mixed(directory, boot_checks, mixed_checks).items()})
+            if any(sha256.encode() != fields[f"lane_{lane}_{name}_sha256".encode()] for name, sha256 in checks.items()):
+                raise ValueError(f"lane {lane} source record or guest logs differ from the approved comparison")
+    except (OSError, ValueError, KeyError, TypeError, RecursionError, subprocess.SubprocessError) as error:
+        parser.exit(1, f"RC0 XZ retained evidence: {error}\n")
+    print("format=phantowd-rc0-native-xz-retained-evidence-v1")
+    print(f"xz_comparison_sha256={args.approved_xz_sha256}")
+    print("lanes=one,two reports_and_guest_logs=verified image_bytes=recheck-required scope=qemu-armv5")
 
 
 def main():
@@ -188,4 +257,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:2] == ["--verify-retained-evidence"]:
+        verify_retained_evidence(sys.argv[2:])
+    else:
+        main()

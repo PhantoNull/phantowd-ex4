@@ -438,6 +438,30 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Verify the native XZ reports and logs without the image files
+        run: |
+          xz="$RUNNER_TEMP/rc0-xz/phantowd-rc0-xz-$GITHUB_RUN_ATTEMPT"
+          retained="$RUNNER_TEMP/rc0-xz-retained"
+          for lane in one two; do
+            mkdir -p "$retained/$lane"
+            for file in source.txt packing.json boot.json serial.log persistence.seed.log persistence.verify.log \
+                persistence.rotated.log network.mixed-server.log network.mixed-client.log; do
+              cp -- "$xz-$lane/$file" "$retained/$lane/"
+            done
+          done
+          comparison="$RUNNER_TEMP/rc0-xz-comparison.txt"
+          digest=$(sha256sum < "$comparison")
+          python3 -B support/compare-rc0-xz.py --verify-retained-evidence \
+            "$RUNNER_TEMP/rc0-reproducibility.txt" "$comparison" "$retained/one" "$retained/two" "${digest%% *}"
+
+      - name: Keep the verified native XZ reports and logs
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: phantowd-rc0-xz-retained-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rc0-xz-retained/
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Download the two update trial records
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
