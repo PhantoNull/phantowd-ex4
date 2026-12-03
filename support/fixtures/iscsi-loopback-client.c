@@ -267,8 +267,10 @@ static const char *multiple_luns(struct iscsi_context *ctx, const char *mode)
 
 static int flush_checkpoint(struct iscsi_context *ctx, int lun)
 {
-    struct scsi_task *task = iscsi_synchronizecache10_sync(ctx, lun, 1, 1, 0, 0);
-    int valid = task != NULL && task->status == SCSI_STATUS_GOOD;
+    /* A zero LBA and block count flush the whole backing. Wait for completion. */
+    struct scsi_task *task = iscsi_synchronizecache10_sync(ctx, lun, 0, 0, 0, 0);
+    int valid = task != NULL && task->status == SCSI_STATUS_GOOD &&
+                task->residual_status == SCSI_RESIDUAL_NO_RESIDUAL && task->residual == 0;
     if (task != NULL)
         scsi_free_scsi_task(task);
     return valid;

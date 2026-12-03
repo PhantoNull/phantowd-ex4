@@ -4643,7 +4643,9 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   client must receive `ENOSPC` on a new write. The original SMB and NFS files
   stay readable, and HTTPS stays authenticated. While ext4 still reports
   zero available blocks, the original iSCSI session writes, flushes and
-  rereads both preallocated LUNs. The server checks both backing files.
+  rereads both preallocated LUNs. The client waits for whole-LUN cache
+  synchronization with a successful SCSI status and zero transfer residual
+  for each LUN. The server checks both backing files.
   The same three sessions must write again after releasing
   disk space while the server guest holds 128 MiB of resident anonymous
   memory. The authenticated system view must show at least 96 MiB less
