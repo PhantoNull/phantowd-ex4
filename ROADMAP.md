@@ -3977,6 +3977,10 @@ support per tested combination; refuse untested combinations without mutation.
   The local ARMv5 rehearsal verifies refusal before rename, completion after
   rename while retaining the same credential inode, authenticated HTTPS on
   the next start and review refusal while the grant is active.
+  The clean-build comparison requires both lanes to retain and replay this
+  record with the state-media and IPv4 recovery boots. The replay checks the
+  exact results and the ordered root, state mount and shutdown evidence.
+  [State recovery replay](support/REPRODUCIBILITY.md#check-the-state-recovery-records)
   **Desired preview:** authenticated caller-only projection, exact decimals and advisory path overlaps; no state access or target activation.
   Manual dashboard review preserves original input bytes and retires stale results.
   A guided disabled-target/LUN0 draft preserves existing definitions and validates

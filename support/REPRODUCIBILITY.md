@@ -136,10 +136,11 @@ the committed policy retained and stale writes refused.
 
 To recheck both lanes and their guest records together, download and
 extract the two `phantowd-rc0-images` artifacts, the full comparison and the
-small guest artifacts from one successful workflow attempt. Runs that record
+small guest artifacts from one successful workflow attempt. The verifier
+uses the recorded workflow to select the required guest records, including
 [cooling loss during active sessions](#check-rc0-cooling-loss-during-active-sessions)
-have eight guest records per lane, including `phantowd-rc0-cooling-runtime`.
-Earlier runs have seven per lane.
+and [state recovery](#check-the-state-recovery-records) when those checks
+are present.
 Keep the original artifact names as subdirectories of `RC0_RUN_ARTIFACTS`.
 Supply a trusted checkout at the exact commit named by the full receipt.
 
@@ -785,6 +786,29 @@ reports. Both packaged APIs matched their Go SBOM records. The additional
 registry serial logs from both lanes confirmed the same writable state UUID
 across their two boots and recorded the reopened volume data and HTTPS.
 [Independent build comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47082586445)
+
+## Check the state recovery records
+
+Each clean build retains three guest logs for 30 days under
+`phantowd-rc0-state-recovery-ATTEMPT-LANE`. Use both lane archives,
+the same-attempt comparison receipt and the exact checkout it names.
+
+```sh
+sh support/rc0-reproducibility-receipt.sh --verify-state-recovery \
+  "$STATE_RECOVERY_EVIDENCE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE"
+```
+
+The state-media guest must exhaust inodes while blocks remain available,
+observe the read-only state mount, refuse writes and restore the writable
+mount with authenticated management and the original policy. The IPv4
+guest must preserve policy and refuse to advance an interrupted trial.
+The CHAP guest must preserve the staged replacement before publication
+and complete a separately approved replacement after publication.
+Each log must show the read-only ext2 root, the writable state mount, the
+exact result, both unmount markers on the original state filesystem and
+the final reboot. The kernel unmount and init markers may appear in
+either order. The check matches the log checksums, source identity,
+workflow attempt and build lane to the independent image comparison.
 
 ## Keep the mixed-load measurements
 

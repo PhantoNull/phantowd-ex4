@@ -1,0 +1,64 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
+set -eu
+
+if [ "$#" -ne 2 ] || [ ! -f "$2" ] || [ -L "$2" ]; then
+    echo 'A state recovery phase and its regular guest log are required' >&2
+    exit 1
+fi
+
+phase=$1
+case "$phase" in
+    state-media)
+        summary='PHANTOWD_RC0_STATE_MEDIA_ALLOCATIONS inodes=exhausted blocks=available read_only=observed writes=refused restored=available https=authenticated policy=unchanged' ;;
+    network-boot-review)
+        summary='PHANTOWD_RC0_NETWORK_BOOT_REVIEW https=authenticated policy=preserved status=review-required start=refused confirm=refused stage=retained' ;;
+    chap-rotation-review)
+        summary='PHANTOWD_RC0_CHAP_ROTATION_REVIEW missing=observed initial=observed before_rename=refused after_rename=observed stage=retained inode=retained resumed=verified live=refused https=authenticated' ;;
+    *) echo 'Unknown state recovery phase' >&2; exit 1 ;;
+esac
+
+awk -v phase="$phase" -v summary="$summary" '
+    function valid_uuid(uuid, groups) {
+        return uuid !~ /[^0-9a-f-]/ && split(uuid, groups, "-") == 5 &&
+            length(groups[1]) == 8 && length(groups[2]) == 4 && length(groups[3]) == 4 &&
+            length(groups[4]) == 4 && length(groups[5]) == 12 &&
+            uuid != "00000000-0000-0000-0000-000000000000"
+    }
+    function observe_unmount(source, order) {
+        order = ++step
+        if ((order != 4 && order != 5) || ++unmount[source] != 1) failed = 1
+    }
+    { sub(/\r$/, "") }
+    /^VFS: Mounted root / {
+        if (++step != 1 || $0 != "VFS: Mounted root (ext2 filesystem) readonly on device 8:0.") failed = 1
+    }
+    /^EXT4-fs \(sdb\): mounted filesystem / {
+        if (++step != 2 || $6 != "r/w" || !valid_uuid($5)) failed = 1
+        state_disk = $5
+    }
+    /^EXT4-fs \(sdb\): re-mounted / {
+        remounts++
+        mode = (remounts == 1 ? "ro." : "r/w.")
+        if (phase != "state-media" || step < 2 || unmount["kernel"] || $4 != state_disk || $5 != mode) failed = 1
+    }
+    /^PHANTOWD_RC0_(STATE_MEDIA_ALLOCATIONS|NETWORK_BOOT_REVIEW|CHAP_ROTATION_REVIEW)( |$)/ {
+        if (++step != 3 || $0 != summary) failed = 1
+    }
+    /^EXT4-fs \(sdb\): unmounting filesystem / {
+        if ($5 != state_disk ".") failed = 1
+        observe_unmount("kernel")
+    }
+    /^PHANTOWD_RC0_STATE_UNMOUNTED / {
+        if ($0 != "PHANTOWD_RC0_STATE_UNMOUNTED phase=" phase) failed = 1
+        # Kernel console delivery can follow the init message from umount.
+        observe_unmount("init")
+    }
+    /reboot: Restarting system/ { if (++step != 6) failed = 1 }
+    /PHANTOWD_RC0_SUPERVISOR_FAILED|Kernel panic/ { failed = 1 }
+    END {
+        if (failed || step != 6 || (phase == "state-media" && remounts != 2)) exit 1
+        print summary
+    }
+' "$2"

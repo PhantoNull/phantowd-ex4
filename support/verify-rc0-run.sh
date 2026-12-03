@@ -110,6 +110,9 @@ esac
 case "$workflow" in
     *'--verify-volume-registry '*) set -- "$@" volume-registry:volume-registry ;;
 esac
+case "$workflow" in
+    *'--verify-state-recovery '*) set -- "$@" state-recovery:state-recovery ;;
+esac
 for lane in one two; do
     for evidence do
         sh "$checker" "--verify-${evidence%%:*}" \

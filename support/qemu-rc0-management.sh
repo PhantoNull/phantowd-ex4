@@ -615,64 +615,17 @@ run_admin_password_interruption() {
         "$log_prefix.seed.log" "$log_prefix.verify.log" "$log_prefix.rotated.log"
 }
 
-run_state_media() {
-    state_disk="$scratch/state-media.ext4"
+run_state_recovery() {
+    recovery_phase=$1
+    shift
+    state_disk="$scratch/$recovery_phase.ext4"
     truncate -s 32M "$state_disk"
-    mkfs.ext4 -F -q -N 128 "$state_disk"
-    run_boot state-media "$state_disk" "$volume"
-    log="$log_prefix.state-media.log"
-    if ! awk '
-        { sub(/\r$/, "") }
-        /^PHANTOWD_RC0_STATE_MEDIA_ALLOCATIONS / {
-            if (++step != 1 || $0 != "PHANTOWD_RC0_STATE_MEDIA_ALLOCATIONS inodes=exhausted blocks=available read_only=observed writes=refused restored=available https=authenticated policy=unchanged") failed = 1
-        }
-        /^PHANTOWD_RC0_STATE_UNMOUNTED / {
-            if (++step != 2 || $0 != "PHANTOWD_RC0_STATE_UNMOUNTED phase=state-media") failed = 1
-        }
-        /reboot: Restarting system/ { if (++step != 3) failed = 1 }
-        /PHANTOWD_RC0_SUPERVISOR_FAILED|Kernel panic/ { failed = 1 }
-        END { exit !(step == 3 && !failed) }
-    ' "$log"; then
+    mkfs.ext4 -F -q "$@" "$state_disk"
+    run_boot "$recovery_phase" "$state_disk" "$volume"
+    if ! sh "$support/qemu-rc0-check-state-recovery.sh" "$recovery_phase" "$log"; then
         tail -n 25 "$log" >&2
         exit 1
     fi
-    tr -d '\r' < "$log" | grep -Fx 'PHANTOWD_RC0_STATE_MEDIA_ALLOCATIONS inodes=exhausted blocks=available read_only=observed writes=refused restored=available https=authenticated policy=unchanged'
-}
-
-run_boot_review() {
-    review_phase=$1
-    review_summary=$2
-    state_disk="$scratch/$review_phase.ext4"
-    truncate -s 32M "$state_disk"
-    mkfs.ext4 -F -q "$state_disk"
-    run_boot "$review_phase" "$state_disk" "$volume"
-    if ! awk -v phase="$review_phase" -v summary="$review_summary" '
-        BEGIN { split(summary, fields, " "); prefix = fields[1] " " }
-        { sub(/\r$/, "") }
-        index($0, prefix) == 1 {
-            if (++step != 1 || $0 != summary) failed = 1
-        }
-        /^PHANTOWD_RC0_STATE_UNMOUNTED / {
-            if (++step != 2 || $0 != "PHANTOWD_RC0_STATE_UNMOUNTED phase=" phase) failed = 1
-        }
-        /reboot: Restarting system/ { if (++step != 3) failed = 1 }
-        /PHANTOWD_RC0_SUPERVISOR_FAILED|Kernel panic/ { failed = 1 }
-        END { exit !(step == 3 && !failed) }
-    ' "$log"; then
-        tail -n 25 "$log" >&2
-        exit 1
-    fi
-    tr -d '\r' < "$log" | grep -Fx "$review_summary"
-}
-
-run_network_boot_review() {
-    run_boot_review network-boot-review \
-        'PHANTOWD_RC0_NETWORK_BOOT_REVIEW https=authenticated policy=preserved status=review-required start=refused confirm=refused stage=retained'
-}
-
-run_chap_rotation_review() {
-    run_boot_review chap-rotation-review \
-        'PHANTOWD_RC0_CHAP_ROTATION_REVIEW missing=observed initial=observed before_rename=refused after_rename=observed stage=retained inode=retained resumed=verified live=refused https=authenticated'
 }
 
 run_restore() {
@@ -951,9 +904,8 @@ esac
 if [ "$mode" != all ]; then
     case "$mode" in
         cooling-hold) run_cooling_hold ;;
-        state-media) run_state_media ;;
-        network-boot-review) run_network_boot_review ;;
-        chap-rotation-review) run_chap_rotation_review ;;
+        state-media) run_state_recovery state-media -N 128 ;;
+        network-boot-review|chap-rotation-review) run_state_recovery "$mode" ;;
         initial-recovery) run_initial_recovery ;;
         restore) run_restore ;;
         registry-publication) run_registry_publication ;;
@@ -969,9 +921,9 @@ if [ "$mode" != all ]; then
 fi
 
 run_cooling_hold
-run_state_media
-run_network_boot_review
-run_chap_rotation_review
+run_state_recovery state-media -N 128
+run_state_recovery network-boot-review
+run_state_recovery chap-rotation-review
 run_tls_boots
 tr -d '\r' < "$log_prefix.verify.log" |
     grep -Fx 'PHANTOWD_RC0_STATE_MEDIA before=space_available full=no_available_blocks restored=space_available https=authenticated' >/dev/null
