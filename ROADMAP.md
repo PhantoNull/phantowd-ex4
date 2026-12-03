@@ -2546,6 +2546,12 @@ milestone before enabling its controls; M1/M6 for deployment.
   twelve allowlisted files and verified the console and HTTPS recovery
   records against the official same-attempt comparison receipt.
   [Clean RC0 console provisioning and recovery](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47050695917)
+  Offline administrator review classifies the original credential store
+  under the same state and account locks. It reports a validated revision,
+  an absent or empty store, pending publication, invalid data or unfamiliar
+  entries without disclosing credentials or changing the files. The RC0
+  management fixture checks live refusal, the original revision and retained
+  pending evidence before continuing authenticated HTTPS recovery.
   Platform admission of the console and state
   medium, persistent first-use authority and reset recovery remain open.
 - **M5.2 — HTTPS lifecycle.** Specify initial certificate trust, device naming,

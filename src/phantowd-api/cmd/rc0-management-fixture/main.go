@@ -579,6 +579,7 @@ func renewCertificate(ctx context.Context, credentials []byte) error {
 		return err
 	}
 	defer clear(pair)
+	reviewAdmin := os.Getenv("PHANTOWD_RC0_ADMIN_REVIEW_FIXTURE") == "1"
 	replace := func(expected string) error {
 		cmd := exec.CommandContext(ctx, api, "--replace-rc0-tls", "--expected-tls-certificate", expected)
 		cmd.Env = []string{"PHANTOWD_PUBLIC_ORIGIN=" + origin}
@@ -590,6 +591,11 @@ func renewCertificate(ctx context.Context, credentials []byte) error {
 		if err := replace(current); err == nil || ctx.Err() != nil {
 			return errors.New("TLS replacement was not refused while supervision held the state")
 		}
+		if reviewAdmin {
+			if data, err := reviewRC0Administrator(ctx); err == nil || len(data) != 0 || ctx.Err() != nil {
+				return errors.New("administrator review accepted live management")
+			}
+		}
 		if os.Getenv("PHANTOWD_RC0_TLS_FULL") == "1" {
 			return proveStateMediaHTTPS(ctx, credentials)
 		}
@@ -597,6 +603,11 @@ func renewCertificate(ctx context.Context, credentials []byte) error {
 	})
 	if err != nil {
 		return err
+	}
+	if reviewAdmin {
+		if err := proveRC0AdministratorReview(ctx); err != nil {
+			return err
+		}
 	}
 	if err := replace(strings.Repeat("0", 64)); err == nil || ctx.Err() != nil {
 		return errors.New("TLS replacement accepted an unrelated fingerprint or timed out")

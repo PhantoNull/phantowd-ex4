@@ -30,6 +30,8 @@ func main() {
 	registryExpected := flag.String("expected-registry-revision", "", "explicit expected revision for volume-registry commit")
 	provisionNAS := flag.Bool("provision-nas-policy", false, "publish initial NAS policy from stdin under inherited directory 3")
 	provisionAdmin := flag.Bool("provision-administrator", false, "initialize administrator from private stdin under inherited directory 3")
+	reviewAdmin := flag.Bool("review-administrator", false, "report read-only administrator evidence from the private account directory on FD 3 as the API user")
+	reviewRC0Admin := flag.Bool("review-rc0-administrator", false, "report read-only administrator evidence from the stopped RC0 state root on FD 3")
 	provisionRC0 := flag.Bool("provision-rc0-state", false, "provision RC0 from an inherited parent, initial policy, TLS bundle and private admin input")
 	resumeRC0 := flag.Bool("resume-rc0-state", false, "resume a complete, independently confirmed RC0 state provision")
 	consoleAdmin := flag.Bool("rc0-console-admin", false, "prompt for the administrator on the foreground console during RC0 state provisioning or resumption")
@@ -84,7 +86,7 @@ func main() {
 	modes := 0
 	for _, selected := range []bool{
 		*rc0BootService != "", *reviewUpdateTrial, *reviewNASBackup, *verifyLUNAllocation, *verifySambaCode, *runSambaChild, *runSambaStatus, *sambaWorker != "", *configureSamba != "", *provisionISCSI,
-		*selfTest, *storageBroker, *registryCommit, *provisionNAS, *provisionAdmin, *provisionRC0, *resumeRC0, *reviewRC0, *retainRC0, *publishRC0, *provisionTLS, *provisionIdentities, *provisionSamba, *replaceTLS, *reviewTLS, *resumeTLS, *retainIncompleteTLS, *superviseRC0, *superviseRC0Boot, *nfsTest != "", *smbTest, *mountGuardTest,
+		*selfTest, *storageBroker, *registryCommit, *provisionNAS, *provisionAdmin, *reviewAdmin, *reviewRC0Admin, *provisionRC0, *resumeRC0, *reviewRC0, *retainRC0, *publishRC0, *provisionTLS, *provisionIdentities, *provisionSamba, *replaceTLS, *reviewTLS, *resumeTLS, *retainIncompleteTLS, *superviseRC0, *superviseRC0Boot, *nfsTest != "", *smbTest, *mountGuardTest,
 		*mdStackTest, *mdV10Fixture, *mdV10BrokerClient, *stateTest != "", *identityClient != "", *nasPolicyClient != "", *identityOwnerService, *nasOwnerService, *writableConsumer, *targetConsumer, *lioCredentialTest, *lioTargetTest,
 	} {
 		if selected {
@@ -310,6 +312,19 @@ func main() {
 	if *provisionAdmin {
 		if err := provisionInheritedAdministrator(context.Background(), os.Stdin); err != nil {
 			log.Fatal(err)
+		}
+		return
+	}
+	if *reviewRC0Admin || *reviewAdmin {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		review := writeInheritedAdministratorReview
+		if *reviewRC0Admin {
+			review = writeInheritedRC0AdministratorReview
+		}
+		err := review(ctx, os.Stdout)
+		cancel()
+		if err != nil {
+			log.Fatal("administrator evidence unavailable; stop management and review the state")
 		}
 		return
 	}

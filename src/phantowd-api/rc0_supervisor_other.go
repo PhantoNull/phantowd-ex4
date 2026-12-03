@@ -45,6 +45,14 @@ func writeInheritedRC0TLSReview(io.Writer, string) error {
 	return errors.New("RC0 TLS review requires Linux")
 }
 
+func writeInheritedRC0AdministratorReview(context.Context, io.Writer) error {
+	return errors.New("RC0 administrator review requires Linux")
+}
+
+func writeInheritedAdministratorReview(context.Context, io.Writer) error {
+	return errors.New("administrator review requires Linux")
+}
+
 func resumeInheritedRC0TLS(string, string, string) error {
 	return errors.New("RC0 TLS resumption requires Linux")
 }

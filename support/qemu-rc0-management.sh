@@ -24,6 +24,11 @@ case "$console_fixture:$mode" in
     0:*|1:all|1:initial-recovery) ;;
     *) echo 'The console fixture requires initial state recovery' >&2; exit 2 ;;
 esac
+admin_review_fixture=${PHANTOWD_RC0_ADMIN_REVIEW_FIXTURE:-0}
+case "$admin_review_fixture:$mode" in
+    0:*|1:all|1:native-xz-persistence) ;;
+    *) echo 'The administrator review fixture requires a current management image' >&2; exit 2 ;;
+esac
 persistence_kernel=${PHANTOWD_RC0_PERSISTENCE_SQUASHFS_KERNEL:-}
 case "$mode:$persistence_kernel" in
     squashfs-persistence:?*)
@@ -200,6 +205,11 @@ case " $(cat /proc/cmdline) " in
     *' phantowd.tls-incomplete=1 '*)
         case "$phase" in verify|rotated) ;; *) exit 1 ;; esac
         export PHANTOWD_RC0_TLS_INCOMPLETE=1 ;;
+esac
+case " $(cat /proc/cmdline) " in
+    *' phantowd.admin-review=1 '*)
+        [ "$phase" = verify ]
+        export PHANTOWD_RC0_ADMIN_REVIEW_FIXTURE=1 ;;
 esac
 mount -t tmpfs -o mode=0755,size=64m tmpfs /run
 case " $(cat /proc/cmdline) " in
@@ -473,6 +483,9 @@ run_boot() {
     case "$console_fixture:$boot_phase" in
         1:initial-recovery-*) fixture_arguments="$fixture_arguments phantowd.console-enrollment=1" ;;
     esac
+    case "$admin_review_fixture:$boot_phase" in
+        1:verify) fixture_arguments="$fixture_arguments phantowd.admin-review=1" ;;
+    esac
     # The hosted reader has a different UID. Keep the fixture inputs private.
     (umask 022; : > "$log")
     set -- "$qemu" \
@@ -654,6 +667,10 @@ run_tls_boots() {
             record_archive_boot TLS "$phase" "$role" "$phase_source" "$original_root"
         fi
         run_boot "$phase" "$data" "$volume" "$phase_source"
+        if [ "$admin_review_fixture:$phase" = 1:verify ]; then
+            tr -d '\r' < "$log_prefix.verify.log" |
+                grep -Fx 'PHANTOWD_RC0_ADMIN_REVIEW active=refused current=verified pending=retained credential_details=omitted'
+        fi
         case "$mode:$phase" in
             management-interruption:verify|management-staged-interruption:verify|management-partial-interruption:verify|native-xz-interruption:verify)
                 continue ;;

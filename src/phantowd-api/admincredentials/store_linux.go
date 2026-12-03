@@ -4,6 +4,7 @@
 package admincredentials
 
 import (
+	"context"
 	"math"
 	"os"
 	"sync"
@@ -49,6 +50,37 @@ func credentialCodec() revisionstore.Codec[Document] {
 		MaxBytes: MaxBytes, Decode: Decode, Validate: Document.Validate,
 		Revision: func(d Document) uint64 { return d.Revision },
 	}
+}
+
+// Review is a point-in-time credential store observation. It carries no
+// account identity, verifier, or authority to initialize or change a store.
+type Review struct {
+	SchemaVersion int    `json:"schema_version"`
+	State         string `json:"state"`
+	Revision      uint64 `json:"revision,omitempty"`
+}
+
+func ReviewDirectory(ctx context.Context, directory *os.File) (Review, error) {
+	observed, err := revisionstore.ObserveBootstrapDirectoryWithCodec(ctx, directory, credentialCodec())
+	if err != nil {
+		return Review{}, err
+	}
+	report := Review{SchemaVersion: 1}
+	switch observed.Kind {
+	case revisionstore.BootstrapEmptyDirectory:
+		report.State = "empty-directory"
+	case revisionstore.BootstrapPendingEvidence:
+		report.State = "pending-evidence"
+	case revisionstore.BootstrapValidCurrentPolicy:
+		report.State, report.Revision = "current-record", observed.Revision
+	case revisionstore.BootstrapInvalidPolicy:
+		report.State = "invalid-record"
+	case revisionstore.BootstrapUnrecognizedEntries:
+		report.State = "unrecognized-entries"
+	default:
+		return Review{}, revisionstore.ErrReview
+	}
+	return report, nil
 }
 
 // Load never serves a cached verifier. An uncertain publication poisons all

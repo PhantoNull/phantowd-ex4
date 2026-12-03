@@ -963,6 +963,19 @@ and refuses non-Versatile PB machines. See the
   and published state require review. The inspector reads only directory names
   and object metadata. Confirm the original policy, TLS bundle and administrator
   independently when resuming. Keep the report with the recovery record.
+- After stopping management, a trusted local root operator can run
+  `phantowd-api --review-rc0-administrator 3<"$RC0_STATE_ROOT"` with the
+  admitted, published `rc0-state` directory on FD 3. Use the same state
+  root that would be supplied to offline TLS review. Both the state root and
+  the private credential store must be available under their existing locks.
+  The console reports `current-record` and its revision when the credential
+  document validates. It distinguishes `missing-directory`, `empty-directory`,
+  `pending-evidence`, `invalid-record` and `unrecognized-entries` for recovery
+  review. Busy, unsafe or changed evidence causes a nonzero exit. The report
+  contains only status and a validated revision. The original files stay in
+  place. Reset and enrollment require their own authorization. The current
+  ARMv5 management rehearsal enables the check with
+  `PHANTOWD_RC0_ADMIN_REVIEW_FIXTURE=1`.
 - After an interrupted first provisioning, `--resume-rc0-state` accepts the
   same descriptor layout, installation ID, origin and private administrator
   input. Supply the original independently approved policy and TLS bundle.

@@ -5,6 +5,7 @@ package admincredentials
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"math"
@@ -101,6 +102,83 @@ func TestInitializeReplaceAndReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertSnapshot(t, reopened, 3, fixtureVerifier)
+}
+
+func TestReviewDirectoryPreservesCredentialEvidence(t *testing.T) {
+	storeDir := privateDirectory(t)
+	directory, err := os.Open(storeDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer directory.Close()
+	check := func(state string, revision uint64) {
+		t.Helper()
+		want := Review{SchemaVersion: 1, State: state, Revision: revision}
+		if got, err := ReviewDirectory(t.Context(), directory); err != nil || got != want {
+			t.Fatalf("got %+v, %v; want %+v", got, err, want)
+		}
+	}
+	check("empty-directory", 0)
+	owner := openTest(t, storeDir)
+	if err := owner.Initialize("nas-admin", fixtureVerifier); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ReviewDirectory(t.Context(), directory); got != (Review{}) || !errors.Is(err, revisionstore.ErrBusy) {
+		t.Fatalf("live owner review = %+v, %v", got, err)
+	}
+	if err := owner.Close(); err != nil {
+		t.Fatal(err)
+	}
+	current := filepath.Join(storeDir, "accounts.json")
+	var before, after unix.Stat_t
+	if err := unix.Stat(current, &before); err != nil {
+		t.Fatal(err)
+	}
+	check("current-record", 1)
+	if err := unix.Stat(current, &after); err != nil || after != before {
+		t.Fatal("review changed current metadata", err)
+	}
+	staged := filepath.Join(storeDir, PendingName)
+	pending := []byte("partial-unpublished-credential-data")
+	if err := os.WriteFile(staged, pending, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Stat(staged, &before); err != nil {
+		t.Fatal(err)
+	}
+	check("pending-evidence", 0)
+	if err := unix.Stat(staged, &after); err != nil || after != before {
+		t.Fatal("review changed pending metadata", err)
+	}
+	if body, err := os.ReadFile(staged); err != nil || !bytes.Equal(body, pending) {
+		t.Fatal("review changed pending bytes", err)
+	}
+	if err := os.Remove(staged); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(current, []byte("partial-published-data"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check("invalid-record", 0)
+	other := filepath.Join(storeDir, "unknown")
+	if err := os.WriteFile(other, pending, 0600); err != nil {
+		t.Fatal(err)
+	}
+	check("unrecognized-entries", 0)
+	if err := os.Remove(other); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(current, staged); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ReviewDirectory(t.Context(), directory); got != (Review{}) || !errors.Is(err, revisionstore.ErrUnsafe) {
+		t.Fatalf("unsafe evidence review = %+v, %v", got, err)
+	}
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if got, err := ReviewDirectory(cancelled, directory); got != (Review{}) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled review = %+v, %v", got, err)
+	}
 }
 
 func TestLegacyReadDoesNotRewriteOrReset(t *testing.T) {
