@@ -899,6 +899,23 @@ cp "$recovery_log" "$temporary/recovery-without-repeated-receipt"
 write_restore_recovery_checksums
 run_receipt --verify-nas-restore-repeated-receipt "$restore" "$full_receipt" 123456789 2 one > "$temporary/receipt"
 grep -Fx 'Verified RC0 nas-restore-repeated-receipt evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+check_repeated_unpublished() {
+    sh "$script_dir/qemu-rc0-check-nas-restore.sh" --require-repeated-unpublished-recovery \
+        "$restore/rc0-management.restore-seed.log" "$restore/rc0-management.restore-reopen.log" "$recovery_log" >/dev/null
+}
+if check_repeated_unpublished; then
+    echo 'Repeated unpublished NAS recovery accepted a missing receipt' >&2
+    exit 1
+fi
+repeated_unpublished='PHANTOWD_RC0_NAS_UNPUBLISHED_REPEATED attempts=2 originals=retained interrupted_move=resumed default_collision=refused revision=2'
+awk -v report="$repeated_unpublished" '1; NR == 1 { print report }' "$recovery_log" > "$temporary/recovery-with-unpublished"
+cp "$temporary/recovery-with-unpublished" "$recovery_log"
+check_repeated_unpublished
+printf '%s\r\n' "$repeated_unpublished" >> "$recovery_log"
+if check_repeated_unpublished; then
+    echo 'Repeated unpublished NAS recovery accepted a duplicate receipt' >&2
+    exit 1
+fi
 awk -v report="$repeated_receipt" '1; /^PHANTOWD_RC0_NAS_OLD_RECEIPT_RETAINED / { print report }' \
     "$temporary/recovery-without-repeated-receipt" > "$recovery_log"
 write_restore_recovery_checksums

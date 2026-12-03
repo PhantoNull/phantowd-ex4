@@ -22,9 +22,9 @@ func confirmInheritedRC0NASPublication(ctx context.Context, installation string)
 	})
 }
 
-func retainInheritedRC0NASStage(ctx context.Context, installation string) error {
+func retainInheritedRC0NASStage(ctx context.Context, installation string, attempt uint64) error {
 	return withInheritedRC0NASPublication(ctx, installation, func(policy, root *os.File, approved []byte, proof unix.Stat_t) error {
-		return revisionstore.RetainUnpublishedNASPolicy(ctx, policy, root, installation, approved, proof)
+		return revisionstore.RetainUnpublishedNASPolicyAtAttempt(ctx, policy, root, installation, approved, proof, attempt)
 	})
 }
 

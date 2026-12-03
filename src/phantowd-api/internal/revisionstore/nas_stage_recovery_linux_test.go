@@ -238,3 +238,123 @@ func TestRetainNASPolicyDuringIntentPublication(t *testing.T) {
 		})
 	}
 }
+
+func TestRetainTwoUnpublishedOperationsAtTheSameRevision(t *testing.T) {
+	dir, parentPath := nasEvidenceFixture(t), t.TempDir()
+	if err := os.Chmod(parentPath, 0700); err != nil {
+		t.Fatal(err)
+	}
+	openDirectory := func(path string) *os.File {
+		t.Helper()
+		file, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = file.Close() })
+		return file
+	}
+	source, parent := openDirectory(dir), openDirectory(parentPath)
+	approved := nasWriterPolicy(t, 2)
+	approval := filepath.Join(parentPath, "independent-approval.json")
+	if err := os.WriteFile(approval, approved, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var proof unix.Stat_t
+	if err := unix.Stat(approval, &proof); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{".nas-services.intent", ".nas-services.receipt"} {
+		if err := os.Remove(filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	type record struct {
+		path  string
+		info  os.FileInfo
+		bytes []byte
+	}
+	var originals []record
+	current, err := os.Stat(filepath.Join(dir, "nas-services.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, op := range []string{"faa00000000000000000000000000000", "fab00000000000000000000000000000"} {
+		intent, _, err := naspolicyevidence.EncodeOperation(evidenceInstallation, op, approved, nasWriterPolicy(t, 3))
+		if err != nil {
+			t.Fatal(err)
+		}
+		suffix := "-2"
+		if i == 1 {
+			suffix += "-2"
+		}
+		attemptStart := len(originals)
+		for _, role := range []struct {
+			source, retained string
+			data             []byte
+		}{
+			{"pending", "stage", bytes.Repeat([]byte{'{'}, i+1)},
+			{"base", "base", approved},
+			{"intent", "intent", intent},
+		} {
+			// The first operation stopped before recording its intent.
+			// Its retained base must never absorb the second intent.
+			if i == 0 && role.source != "base" {
+				continue
+			}
+			name := filepath.Join(dir, ".nas-services."+role.source)
+			if err := os.WriteFile(name, role.data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			info, err := os.Stat(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			originals = append(originals, record{filepath.Join(parentPath, ".nas-policy-retained-"+role.retained+suffix), info, role.data})
+		}
+		retain := func(attempt uint64) error {
+			return RetainUnpublishedNASPolicyAtAttempt(t.Context(), source, parent, evidenceInstallation, approved, proof, attempt)
+		}
+		for _, invalid := range []uint64{0, uint64(i + 2), 33} {
+			if err := retain(invalid); err == nil {
+				t.Fatalf("attempt %d accepted with missing predecessors or invalid bounds", invalid)
+			}
+		}
+		if i == 1 {
+			if err := retain(1); !errors.Is(err, ErrReview) {
+				t.Fatal("the second operation reused the occupied first attempt", err)
+			}
+			// Resume after moving two original files into the second set.
+			for j, name := range []string{"pending", "base"} {
+				if err := os.Rename(filepath.Join(dir, ".nas-services."+name), originals[attemptStart+j].path); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := retain(1); !errors.Is(err, ErrReview) {
+				t.Fatal("an earlier attempt accepted the second operation after a partial move", err)
+			}
+		}
+		for range 2 {
+			if err := retain(uint64(i + 1)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, original := range originals {
+		info, infoErr := os.Stat(original.path)
+		data, dataErr := os.ReadFile(original.path)
+		if infoErr != nil || dataErr != nil || !os.SameFile(info, original.info) || !bytes.Equal(data, original.bytes) {
+			t.Fatalf("retention changed %s: %v %v", original.path, infoErr, dataErr)
+		}
+	}
+	after, err := os.Stat(filepath.Join(dir, "nas-services.json"))
+	if err != nil || !os.SameFile(after, current) {
+		t.Fatal("retention replaced the current policy", err)
+	}
+	writer, err := openNASWriter(t.Context(), dir, evidenceInstallation, approved, systemNASWriterBackend())
+	if writer != nil {
+		err = errors.Join(err, writer.Close())
+	}
+	if err != nil {
+		t.Fatal("current policy did not reopen after both retentions", err)
+	}
+}

@@ -671,7 +671,7 @@ run_restore() {
         run_boot "$phase" "$restore_disk" "$restore_volume"
     done
     set -- "$log_prefix.restore-seed.log" "$log_prefix.restore-reopen.log" "$log_prefix.restore-recovery.log"
-    if ! sh "$support/qemu-rc0-check-nas-restore.sh" --require-repeated-receipt-recovery "$@"; then
+    if ! sh "$support/qemu-rc0-check-nas-restore.sh" --require-repeated-unpublished-recovery "$@"; then
         tail -n 30 "$@" >&2
         exit 1
     fi

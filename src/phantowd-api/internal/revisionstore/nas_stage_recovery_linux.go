@@ -15,13 +15,23 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+const maxNASRetentionAttempts = 32
+
 // RetainUnpublishedNASPolicy preserves a before-rename transaction beside
 // the journal. The caller excludes consumers and locks the trusted parent.
 // The current policy and the transaction's base must match an independent
 // approval. A prior receipt can outlive publication of the new intent.
 func RetainUnpublishedNASPolicy(ctx context.Context, directory, parent *os.File, installation string,
-	approved []byte, proof unix.Stat_t) (result error) {
-	if ctx == nil || naspolicyevidence.Inspect(installation, approved, nil, nil, true) != naspolicyevidence.NoRecordedOperation {
+	approved []byte, proof unix.Stat_t) error {
+	return RetainUnpublishedNASPolicyAtAttempt(ctx, directory, parent, installation, approved, proof, 1)
+}
+
+// RetainUnpublishedNASPolicyAtAttempt preserves a distinct interruption at
+// the same approved revision. Resume a partial move with the same attempt.
+func RetainUnpublishedNASPolicyAtAttempt(ctx context.Context, directory, parent *os.File, installation string,
+	approved []byte, proof unix.Stat_t, attempt uint64) (result error) {
+	if ctx == nil || attempt < 1 || attempt > maxNASRetentionAttempts ||
+		naspolicyevidence.Inspect(installation, approved, nil, nil, true) != naspolicyevidence.NoRecordedOperation {
 		return ErrInvalid
 	}
 	if err := ctx.Err(); err != nil {
@@ -54,7 +64,24 @@ func RetainUnpublishedNASPolicy(ctx context.Context, directory, parent *os.File,
 	}
 	header := set.files["nas-evidence.json"].stat
 	roles := []string{"nas-services.json", "nas-evidence.json"}
-	suffix := "-" + strconv.FormatUint(set.observation.CurrentRevision, 10)
+	revision := set.observation.CurrentRevision
+	for prior := uint64(1); prior < attempt; prior++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		name := ".nas-policy-retained-base" + nasUnpublishedRetentionSuffix(revision, prior)
+		var saved unix.Stat_t
+		if unix.Fstatat(parentFD, name, &saved, unix.AT_SYMLINK_NOFOLLOW|unix.AT_NO_AUTOMOUNT) != nil ||
+			saved.Mode != unix.S_IFREG|0600 || saved.Dev != stamp.Dev || saved.Uid != stamp.Uid ||
+			saved.Gid != stamp.Gid || saved.Nlink != 1 || sameNASProofFile(saved, proof) {
+			return ErrReview
+		}
+		data, err := readNASEvidenceRole(ctx, parentFD, name, naspolicy.MaxInputBytes, saved)
+		if err != nil || !bytes.Equal(data, approved) {
+			return ErrReview
+		}
+	}
+	suffix := nasUnpublishedRetentionSuffix(revision, attempt)
 	// Retire the final publication barrier last. A retry can reopen a prefix
 	// of the original evidence under the retained names.
 	evidence := make([]*publicationEvidence, 0, 4)
@@ -68,6 +95,15 @@ func RetainUnpublishedNASPolicy(ctx context.Context, directory, parent *os.File,
 		{".nas-services.receipt", "receipt", naspolicyevidence.MaxRecordBytes},
 	} {
 		retained := ".nas-policy-retained-" + spec.label + suffix
+		if attempt < maxNASRetentionAttempts {
+			// A later set can own a prefix of the active transaction.
+			// Reopening an earlier set must never combine the two.
+			next := ".nas-policy-retained-" + spec.label + nasUnpublishedRetentionSuffix(revision, attempt+1)
+			var saved unix.Stat_t
+			if err := unix.Fstatat(parentFD, next, &saved, unix.AT_SYMLINK_NOFOLLOW|unix.AT_NO_AUTOMOUNT); !errors.Is(err, unix.ENOENT) {
+				return ErrReview
+			}
+		}
 		entry, err := openPublicationEvidence(fd, parentFD, spec.name, retained, stamp, spec.limit)
 		if err != nil {
 			return err
@@ -150,6 +186,14 @@ func RetainUnpublishedNASPolicy(ctx context.Context, directory, parent *os.File,
 		}
 	}
 	return nil
+}
+
+func nasUnpublishedRetentionSuffix(revision, attempt uint64) string {
+	suffix := "-" + strconv.FormatUint(revision, 10)
+	if attempt > 1 {
+		suffix += "-" + strconv.FormatUint(attempt, 10)
+	}
+	return suffix
 }
 
 func openNASPublicationRetentionParent(parent *os.File, journal unix.Stat_t) (*os.File, error) {

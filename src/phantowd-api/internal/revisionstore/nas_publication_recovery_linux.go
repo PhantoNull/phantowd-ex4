@@ -185,9 +185,8 @@ func retainNASWriteStage(ctx context.Context, directory, parent *os.File, instal
 // after a possible interruption in the rename or directory sync.
 func selectNASWriteStageRetention(ctx context.Context, parentFD int, name string, root, proof unix.Stat_t,
 	expected []byte, pending bool) (string, error) {
-	const maxAttempts = 32
 	var latest, available string
-	for attempt := 1; attempt <= maxAttempts; attempt++ {
+	for attempt := 1; attempt <= maxNASRetentionAttempts; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}

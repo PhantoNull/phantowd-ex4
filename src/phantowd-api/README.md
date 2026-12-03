@@ -1122,9 +1122,13 @@ and refuses non-Versatile PB machines. See the
   with distinct operation IDs and the pending filename absent from the journal.
   It keeps the current policy and moves the journal evidence and any pending
   file to `.nas-policy-retained-*` roles in the state root, suffixed with the
-  current revision. A repeat can finish an interrupted move using the same
-  approval. An absent or inconsistent base, conflicting records or an occupied
-  retention role with a second copy still in the journal requires review.
+  current revision. If another save is interrupted at the same revision, use
+  `--nas-unpublished-retention-attempt=2` to retain a separate set with the
+  additional suffix `-2`. Subsequent sets use consecutive attempts through
+  32, with the approved base verified in each earlier set. Record the attempt
+  and reuse it with the same approval to finish an interrupted move. An
+  absent or inconsistent base, a gap in attempts or conflicting roles
+  requires review.
   Publish a new boot grant for the verified previous policy to restart.
 - If a save stopped during its first write, before the new transaction's
   base was published, use `--retain-rc0-nas-base-stage --nas-installation-id ID`
