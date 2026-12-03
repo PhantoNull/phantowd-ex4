@@ -77,7 +77,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	if os.Args[1] == "cooling-hold" || os.Args[1] == "maintenance-stop" || strings.HasPrefix(os.Args[1], "nfs-") || strings.HasPrefix(os.Args[1], "smb-") || strings.HasPrefix(os.Args[1], "iscsi-") || strings.HasPrefix(os.Args[1], "mixed-") || strings.HasPrefix(os.Args[1], "restore-") || strings.HasPrefix(os.Args[1], "registry-") || strings.HasPrefix(os.Args[1], "initial-recovery-") {
+	if os.Args[1] == "cooling-hold" || os.Args[1] == "maintenance-stop" || os.Args[1] == "boot-publication-recovery" || strings.HasPrefix(os.Args[1], "nfs-") || strings.HasPrefix(os.Args[1], "smb-") || strings.HasPrefix(os.Args[1], "iscsi-") || strings.HasPrefix(os.Args[1], "mixed-") || strings.HasPrefix(os.Args[1], "restore-") || strings.HasPrefix(os.Args[1], "registry-") || strings.HasPrefix(os.Args[1], "initial-recovery-") {
 		return
 	}
 	fmt.Printf("PHANTOWD_RC0_SUPERVISOR_READY phase=%s https_login=true tls=local_provisioned policy=confirmed same_file=refused wrong_bytes=refused synthetic_state=true clean_stop=true\n", os.Args[1])
@@ -117,7 +117,7 @@ func check() error {
 	case "iscsi-client", "iscsi-loss-client", "iscsi-storage-loss-client",
 		"iscsi-archive-seed-client", "iscsi-archive-candidate-client", "iscsi-archive-fallback-client", "iscsi-archive-interrupt-client":
 		return iscsiClient(phase)
-	case "maintenance-stop", "seed", "verify", "rotated", "cooling-hold", "state-media", "network-boot-review", "chap-rotation-review", "initial-recovery-stage", "initial-recovery-resume", "restore-seed", "restore-reopen", "restore-recovery", "registry-seed", "registry-reopen", "nfs-server", "smb-server", "smb-legacy-server", "smb-loss-server",
+	case "maintenance-stop", "boot-publication-recovery", "seed", "verify", "rotated", "cooling-hold", "state-media", "network-boot-review", "chap-rotation-review", "initial-recovery-stage", "initial-recovery-resume", "restore-seed", "restore-reopen", "restore-recovery", "registry-seed", "registry-reopen", "nfs-server", "smb-server", "smb-legacy-server", "smb-loss-server",
 		"nfs-storage-loss-server", "smb-storage-loss-server", "iscsi-server", "iscsi-loss-server", "iscsi-storage-loss-server", "mixed-server", "mixed-cooling-loss-server",
 		"smb-upgrade-seed-server", "smb-upgrade-reopen-server", "smb-upgrade-rollback-server", "smb-upgrade-interrupt-server",
 		"nfs-archive-seed-server", "nfs-archive-candidate-server", "nfs-archive-interrupt-server", "nfs-archive-fallback-server",
@@ -144,6 +144,8 @@ func check() error {
 		return proveCHAPRotationReview(ctx, credentials, secret)
 	case "maintenance-stop":
 		return proveMaintenanceStop(ctx, credentials)
+	case "boot-publication-recovery":
+		return proveIncompleteBootPublication(ctx, credentials)
 	case "initial-recovery-stage":
 		return prepareInitialRecovery(ctx, credentials)
 	case "initial-recovery-resume":
@@ -1161,7 +1163,11 @@ func waitFixtureProcessExit(ctx context.Context, pidFD int) error {
 }
 
 func publishInitGrant(ctx context.Context, confirmation string, change func(*bootPlan)) error {
-	cmd, err := command(ctx, "--rc0-boot-service=publish", confirmation, change)
+	return runInitPublication(ctx, "publish", confirmation, change)
+}
+
+func runInitPublication(ctx context.Context, action, confirmation string, change func(*bootPlan)) error {
+	cmd, err := command(ctx, "--rc0-boot-service="+action, confirmation, change)
 	if err != nil {
 		return err
 	}

@@ -5,9 +5,9 @@ set -eu
 
 case "$#:${4:-}" in
     4:squashfs-persistence|4:native-xz-persistence|4:native-xz-mixed|4:native-xz-rollback|4:native-xz-interruption|4:native-xz-staged-interruption|4:native-xz-partial-interruption|4:native-xz-password-interruption|4:native-xz-nfs-interruption|4:native-xz-smb-interruption|4:native-xz-iscsi-interruption) ;;
-    3:|4:cooling-hold|4:state-media|4:network-boot-review|4:chap-rotation-review|4:maintenance-stop|4:initial-recovery|4:restore|4:registry-publication|4:admin-stage-recovery|4:admin-password-interruption|4:management-rollback|4:management-interruption|4:management-staged-interruption|4:management-partial-interruption|4:nfs|4:nfs-rollback|4:nfs-interruption|4:nfs-storage-loss|4:smb|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:smb-upgrade|4:smb-rollback|4:smb-interruption|4:iscsi|4:iscsi-rollback|4:iscsi-interruption|4:iscsi-loss|4:iscsi-storage-loss|4:mixed|4:mixed-cooling-loss) ;;
+    3:|4:cooling-hold|4:state-media|4:network-boot-review|4:chap-rotation-review|4:maintenance-stop|4:boot-publication-recovery|4:initial-recovery|4:restore|4:registry-publication|4:admin-stage-recovery|4:admin-password-interruption|4:management-rollback|4:management-interruption|4:management-staged-interruption|4:management-partial-interruption|4:nfs|4:nfs-rollback|4:nfs-interruption|4:nfs-storage-loss|4:smb|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:smb-upgrade|4:smb-rollback|4:smb-interruption|4:iscsi|4:iscsi-rollback|4:iscsi-interruption|4:iscsi-loss|4:iscsi-storage-loss|4:mixed|4:mixed-cooling-loss) ;;
     *)
-        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [cooling-hold|state-media|network-boot-review|chap-rotation-review|maintenance-stop|initial-recovery|restore|registry-publication|admin-stage-recovery|admin-password-interruption|squashfs-persistence|native-xz-persistence|native-xz-mixed|native-xz-rollback|native-xz-interruption|native-xz-staged-interruption|native-xz-partial-interruption|native-xz-password-interruption|native-xz-nfs-interruption|native-xz-smb-interruption|native-xz-iscsi-interruption|management-rollback|management-interruption|management-staged-interruption|management-partial-interruption|nfs|nfs-rollback|nfs-interruption|nfs-storage-loss|smb|smb-legacy|smb-loss|smb-storage-loss|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-rollback|iscsi-interruption|iscsi-loss|iscsi-storage-loss|mixed|mixed-cooling-loss]' >&2
+        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [cooling-hold|state-media|network-boot-review|chap-rotation-review|maintenance-stop|boot-publication-recovery|initial-recovery|restore|registry-publication|admin-stage-recovery|admin-password-interruption|squashfs-persistence|native-xz-persistence|native-xz-mixed|native-xz-rollback|native-xz-interruption|native-xz-staged-interruption|native-xz-partial-interruption|native-xz-password-interruption|native-xz-nfs-interruption|native-xz-smb-interruption|native-xz-iscsi-interruption|management-rollback|management-interruption|management-staged-interruption|management-partial-interruption|nfs|nfs-rollback|nfs-interruption|nfs-storage-loss|smb|smb-legacy|smb-loss|smb-storage-loss|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-rollback|iscsi-interruption|iscsi-loss|iscsi-storage-loss|mixed|mixed-cooling-loss]' >&2
         exit 2 ;;
 esac
 images=$1
@@ -146,6 +146,7 @@ case " $(cat /proc/cmdline) " in
     *' phantowd.state=network-boot-review '*) phase=network-boot-review ;;
     *' phantowd.state=chap-rotation-review '*) phase=chap-rotation-review ;;
     *' phantowd.state=maintenance-stop '*) phase=maintenance-stop ;;
+    *' phantowd.state=boot-publication-recovery '*) phase=boot-publication-recovery ;;
     *' phantowd.state=initial-recovery-stage '*) phase=initial-recovery-stage ;;
     *' phantowd.state=initial-recovery-resume '*) phase=initial-recovery-resume ;;
     *' phantowd.state=restore-seed '*) phase=restore-seed ;;
@@ -906,7 +907,7 @@ if [ "$mode" != all ]; then
     case "$mode" in
         cooling-hold) run_cooling_hold ;;
         state-media) run_state_recovery state-media -N 128 ;;
-        network-boot-review|chap-rotation-review|maintenance-stop) run_state_recovery "$mode" ;;
+        network-boot-review|chap-rotation-review|maintenance-stop|boot-publication-recovery) run_state_recovery "$mode" ;;
         initial-recovery) run_initial_recovery ;;
         restore) run_restore ;;
         registry-publication) run_registry_publication ;;
@@ -926,6 +927,7 @@ run_state_recovery state-media -N 128
 run_state_recovery network-boot-review
 run_state_recovery chap-rotation-review
 run_state_recovery maintenance-stop
+run_state_recovery boot-publication-recovery
 run_tls_boots
 tr -d '\r' < "$log_prefix.verify.log" |
     grep -Fx 'PHANTOWD_RC0_STATE_MEDIA before=space_available full=no_available_blocks restored=space_available https=authenticated' >/dev/null

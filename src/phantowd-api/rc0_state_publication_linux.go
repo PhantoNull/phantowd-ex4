@@ -101,7 +101,7 @@ func publishInheritedRC0State(ctx context.Context, installation, address, origin
 	if err != nil || validateTLSLeaf(&pair, public.Hostname(), time.Now()) != nil {
 		return errRC0Review
 	}
-	return stageRC0BootGrant(ctx, root, plan, policy, storage, approval)
+	return stageRC0BootGrant(ctx, root, plan, policy, storage, approval, false)
 }
 
 // The read-only check uses the account store's own directory lock and codec.

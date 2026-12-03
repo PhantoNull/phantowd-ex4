@@ -778,6 +778,13 @@ and recovery do not. **Depends on:** M0 for tests; M7 for physical placement.
   An explicit offline action can retain an incomplete first stage under a
   fixed private name. Known partial roles are synced and moved as the original
   directory. A complete stage stays available for independent resumption.
+  The root launcher can separately complete a volatile boot publication
+  whose verified state clone survives and whose retained roles match the
+  independent policy, boot record and storage proof. It creates only absent
+  runtime files under the lifecycle and state locks. The ARMv5 recovery
+  fixture checks held startup, proof independence, retention of unexpected
+  entries and partial bytes, exact recovered roles, the original clone,
+  authenticated HTTPS and clean withdrawal.
   Physical power-interruption qualification remains separate.
   **M1.2a/M1.3a — protected policy observation (host/ARM tested, not admission):**
   a bounded read-only observer/fixed NAS adapter distinguishes empty directory,

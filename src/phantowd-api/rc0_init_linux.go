@@ -114,7 +114,9 @@ func manageRC0BootService(ctx context.Context, action string) error {
 	case "maintenance-stop-nfs-drained":
 		return stopRC0BootForMaintenance(ctx, rc0DrainedStopRequest)
 	case "publish":
-		return publishRC0BootGrant(ctx)
+		return publishRC0BootGrant(ctx, false)
+	case "resume-publication":
+		return publishRC0BootGrant(ctx, true)
 	case "withdraw":
 		return withdrawRC0BootGrant(false)
 	default:

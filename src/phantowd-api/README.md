@@ -1237,8 +1237,13 @@ and refuses non-Versatile PB machines. See the
   If publication stops after completing the stage, repeat the same publish
   command with the independently confirmed inputs. RC0 verifies the held clone
   against the original state mount and compares every staged role before
-  publishing that same directory. It preserves incomplete or mismatched
-  stages for review. Legacy staging may represent an interrupted withdrawal
+  publishing that same directory. If expected runtime roles are absent, use
+  `--rc0-boot-service=resume-publication` with the same independently
+  confirmed descriptors. This action requires the original verified state
+  clone in the retained publication directory. It checks every existing
+  role before creating missing files, then publishes that directory.
+  Partial files, different bytes, unexpected entries and a missing clone
+  require review. Legacy staging may represent an interrupted withdrawal
   and also requires review.
   After verified stop, `--rc0-boot-service=withdraw` detaches the identified
   clone and removes the fixed runtime roles. The platform keeps its original

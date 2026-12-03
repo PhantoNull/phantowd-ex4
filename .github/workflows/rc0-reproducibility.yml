@@ -273,12 +273,12 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Record state media, IPv4 and CHAP recovery results
+      - name: Record state recovery results
         run: |
           reports="$RUNNER_TEMP/phantowd-rc0"
           comparison="$RUNNER_TEMP/phantowd-rc0-comparison/rc0-armv5"
           evidence="$RUNNER_TEMP/rc0-state-recovery"
-          set -- rc0-management.state-media.log rc0-management.network-boot-review.log rc0-management.chap-rotation-review.log
+          set -- rc0-management.state-media.log rc0-management.network-boot-review.log rc0-management.chap-rotation-review.log rc0-management.boot-publication-recovery.log
           mkdir "$evidence"
           for name do cp "$reports/$name" "$evidence/"; done
           cp "$reports/source.txt" "$comparison/SHA256SUMS" "$evidence/"
@@ -350,6 +350,7 @@ jobs:
             ${{ runner.temp }}/phantowd-rc0/rc0-management.network-boot-review.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.chap-rotation-review.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.maintenance-stop.log
+            ${{ runner.temp }}/phantowd-rc0/rc0-management.boot-publication-recovery.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.seed.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.verify.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.rotated.log
