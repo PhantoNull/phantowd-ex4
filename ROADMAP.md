@@ -2985,6 +2985,11 @@ board network observations limited.
   past the trial deadline, or a finite lease after confirmation requires review.
   A private-link HTTPS test checks these cases and confirms that startup
   restores the approved address while preserving the original HTTPS endpoint.
+  When startup finds an interrupted trial journal, the ordinary init service
+  retains management access and reports reconciliation through authenticated
+  HTTPS. An ARMv5 guest with a matched virtual Ethernet port verifies that
+  the stage keeps its original bytes and inode, trial mutations are refused
+  and the NAS policy remains readable.
   The ARMv5 prepare guest verifies the same kernel lifetime distinction on
   an isolated virtual Ethernet hub and replays the confirmed lease.
   Status and startup replay check that the alias is secondary, has global

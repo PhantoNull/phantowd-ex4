@@ -135,9 +135,12 @@ The recorded MAC remains part of each transition. On startup the privileged
 supervisor resolves the trusted MAC to a unique current ifindex and reads the
 confined journal. An unfamiliar entry in that dedicated directory requires
 review and preserves both the current record and the additional evidence.
-The existing management listener can still start. The supervisor replays a
-confirmed alias on the original port only after observing the original IPv4
-prefix and checking for local conflicts.
+The existing management listener can still start. When startup recovery
+requires review, the supervisor reports that outcome over its authenticated
+HTTPS status route. It preserves any retained stage and withholds start and
+confirmation until a later successful startup reconciliation. The supervisor
+replays a confirmed alias on the original port only after observing the
+original IPv4 prefix and checking for local conflicts.
 The startup path can restore an absent alias or reconcile an existing
 matching address after an interrupted promotion. A journal from another
 boot with an unconfirmed candidate records the previous selection. Older
@@ -181,6 +184,14 @@ review and leave both addresses present. Once the fixture removes the
 unexpected alias, replay restores the confirmed address with the required
 flags. The recovery boot checks the interrupted journal on the retained
 ext4 disk.
+
+The management fixture's `network-boot-review` mode starts the ordinary init
+service with a matched virtual Ethernet port and an interrupted journal stage
+on ext4. The TLS login and NAS policy readback succeed. The trial status
+requires authentication and reports reconciliation after login. Start and
+confirmation are refused through the admitted private channel. After a clean
+stop, the fixture verifies the stage's bytes and inode and confirms that no
+current record was published.
 
 From the checkout, compile the Linux network-policy test binary and ordinary
 management binary with the pinned Go SDK. Pass their paths in that order to

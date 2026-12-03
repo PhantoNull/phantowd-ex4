@@ -780,7 +780,7 @@ async function manageNetworkTrial(action) {
       showNetworkTrial({ ...reviewed, phase: "confirmed" },
         "Confirmation is recorded. The live address change could not be verified. Reconnect using the original address.");
     } else if (failure?.code === "network_trial_reconciliation_required") {
-      showNetworkTrial(null, "The live address needs review. Reconnect using the original address and check the trial again.");
+      showNetworkTrial(null, "The network trial needs review. Reconnect using the original address and check the trial again.");
     } else {
       showNetworkTrial(null, mutating ? "Trial outcome unavailable. Check the current trial before trying again." :
         "An approved address trial is unavailable.");

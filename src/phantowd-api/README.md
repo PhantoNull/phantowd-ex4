@@ -1134,6 +1134,11 @@ and refuses non-Versatile PB machines. See the
   that the trial address is absent. The status request makes the same check
   without writing the journal. If the previous address cannot be verified,
   the trial remains available for review and management can still start.
+  If startup cannot reconcile an admitted trial, authenticated GET returns
+  503 `network_trial_reconciliation_required`. The supervisor preserves the
+  journal and refuses trial start and confirmation until a later successful
+  startup reconciliation. Login and NAS policy readback remain available at
+  the original address.
   The `confirmed` phase from GET describes the durable journal decision.
   If the live address change cannot be verified after writing that decision,
   the confirmation request returns 503 `network_trial_reconciliation_required`.

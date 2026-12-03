@@ -22,6 +22,7 @@ import (
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicy"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicyrpc"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicystore"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/networkpolicy"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/runtimebundle"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/servicestatus"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/smbexec"
@@ -192,6 +193,9 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 	}
 	if networkErr != nil {
 		log.Print("RC0 IPv4 trial recovery requires review. Management listener startup continues.")
+		trials.Offer = func(context.Context) (networkpolicy.IPv4TrialOffer, error) {
+			return networkpolicy.IPv4TrialOffer{}, networkpolicy.ErrIPv4TrialReconciliation
+		}
 	}
 	server, err := naspolicyrpc.NewServerWithObservations(owner, uid, serviceView, trials,
 		func(ctx context.Context) updatetrial.RuntimeStatus {
@@ -208,7 +212,7 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 		"PHANTOWD_STATE_FD=3", tlsIdentityFDEnv + "=4",
 		listenAddressEnv + "=" + plan.Address, publicOriginEnv + "=" + plan.Origin,
 		"PHANTOWD_NAS_POLICY_SOCKET=" + rc0PolicyChannel}
-	if trials.Confirm != nil {
+	if trials.Confirm != nil || trials.Offer != nil {
 		cmd.Env = append(cmd.Env, rc0NetworkTrialEnv+"=1")
 	}
 	if started != nil {
