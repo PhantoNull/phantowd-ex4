@@ -101,6 +101,10 @@ func confirmInheritedRC0NASPublication(context.Context, string) error {
 	return errors.New("RC0 policy publication recovery requires Linux")
 }
 
+func confirmInheritedRC0VolumePublication(context.Context) error {
+	return errors.New("RC0 registry publication recovery requires Linux")
+}
+
 func configureInheritedRC0SambaAccount(context.Context, string, string, uint64, io.Reader, io.Writer) error {
 	return errors.New("RC0 Samba account configuration requires Linux")
 }

@@ -5,9 +5,9 @@ set -eu
 
 case "$#:${4:-}" in
     4:squashfs-persistence|4:native-xz-persistence|4:native-xz-mixed|4:native-xz-rollback|4:native-xz-interruption|4:native-xz-password-interruption|4:native-xz-nfs-interruption|4:native-xz-smb-interruption|4:native-xz-iscsi-interruption) ;;
-    3:|4:cooling-hold|4:initial-recovery|4:restore|4:admin-stage-recovery|4:admin-password-interruption|4:management-rollback|4:management-interruption|4:management-staged-interruption|4:management-partial-interruption|4:nfs|4:nfs-rollback|4:nfs-interruption|4:nfs-storage-loss|4:smb|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:smb-upgrade|4:smb-rollback|4:smb-interruption|4:iscsi|4:iscsi-rollback|4:iscsi-interruption|4:iscsi-loss|4:iscsi-storage-loss|4:mixed) ;;
+    3:|4:cooling-hold|4:initial-recovery|4:restore|4:registry-publication|4:admin-stage-recovery|4:admin-password-interruption|4:management-rollback|4:management-interruption|4:management-staged-interruption|4:management-partial-interruption|4:nfs|4:nfs-rollback|4:nfs-interruption|4:nfs-storage-loss|4:smb|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:smb-upgrade|4:smb-rollback|4:smb-interruption|4:iscsi|4:iscsi-rollback|4:iscsi-interruption|4:iscsi-loss|4:iscsi-storage-loss|4:mixed) ;;
     *)
-        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [cooling-hold|initial-recovery|restore|admin-stage-recovery|admin-password-interruption|squashfs-persistence|native-xz-persistence|native-xz-mixed|native-xz-rollback|native-xz-interruption|native-xz-password-interruption|native-xz-nfs-interruption|native-xz-smb-interruption|native-xz-iscsi-interruption|management-rollback|management-interruption|management-staged-interruption|management-partial-interruption|nfs|nfs-rollback|nfs-interruption|nfs-storage-loss|smb|smb-legacy|smb-loss|smb-storage-loss|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-rollback|iscsi-interruption|iscsi-loss|iscsi-storage-loss|mixed]' >&2
+        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [cooling-hold|initial-recovery|restore|registry-publication|admin-stage-recovery|admin-password-interruption|squashfs-persistence|native-xz-persistence|native-xz-mixed|native-xz-rollback|native-xz-interruption|native-xz-password-interruption|native-xz-nfs-interruption|native-xz-smb-interruption|native-xz-iscsi-interruption|management-rollback|management-interruption|management-staged-interruption|management-partial-interruption|nfs|nfs-rollback|nfs-interruption|nfs-storage-loss|smb|smb-legacy|smb-loss|smb-storage-loss|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-rollback|iscsi-interruption|iscsi-loss|iscsi-storage-loss|mixed]' >&2
         exit 2 ;;
 esac
 images=$1
@@ -147,6 +147,8 @@ case " $(cat /proc/cmdline) " in
     *' phantowd.state=restore-seed '*) phase=restore-seed ;;
     *' phantowd.state=restore-reopen '*) phase=restore-reopen ;;
     *' phantowd.state=restore-recovery '*) phase=restore-recovery ;;
+    *' phantowd.state=registry-seed '*) phase=registry-seed ;;
+    *' phantowd.state=registry-reopen '*) phase=registry-reopen ;;
     *' phantowd.state=nfs-server '*) phase=nfs-server ;;
     *' phantowd.state=nfs-client '*) phase=nfs-client ;;
     *' phantowd.state=nfs-storage-loss-server '*) phase=nfs-storage-loss-server ;;
@@ -280,6 +282,13 @@ mkdir -m 0700 /run/phantowd-data-sources/boot-data
 mkdir -p /srv/phantowd/volumes/boot-data
 mount -t ext4 /dev/sdc /run/phantowd-data-sources/boot-data
 case "$phase" in
+    registry-*)
+        test "$(cat /sys/class/block/sdd/size)" = 32768
+        mkdir -m 0700 /run/phantowd-data-sources/second-data
+        mkdir /srv/phantowd/volumes/second-data
+        mount -t ext4 /dev/sdd /run/phantowd-data-sources/second-data ;;
+esac
+case "$phase" in
     nfs-server|nfs-storage-loss-server|nfs-archive-*-server|mixed-server)
         mkdir /run/rpcbind
         mount -t nfsd nfsd /proc/fs/nfsd ;;
@@ -381,6 +390,7 @@ case "$phase" in
 esac
 case "$phase" in nfs-server|nfs-archive-*-server|mixed-server) umount /proc/fs/nfsd ;; esac
 umount /srv
+case "$phase" in registry-*) umount /run/phantowd-data-sources/second-data ;; esac
 umount /run/phantowd-data-sources/boot-data
 umount /mnt
 echo "PHANTOWD_RC0_STATE_UNMOUNTED phase=$phase"
@@ -511,6 +521,11 @@ run_boot() {
         -drive "file=$3,if=none,id=datadisk,format=raw,cache=writethrough" \
         -device scsi-hd,bus=scsi0.0,drive=datadisk,serial=PHANTOWD-RC0-FIXTURE-DATA,wwn=0x500f000000000003,device_id=PHANTOWD-RC0-DATA \
         -object rng-random,id=rng0,filename=/dev/urandom -device virtio-rng-pci,rng=rng0
+    case "$boot_phase" in
+        registry-*)
+            set -- "$@" -drive "file=$registry_extra,if=none,id=registryextra,format=raw,cache=writethrough" \
+                -device scsi-hd,bus=scsi0.0,drive=registryextra,serial=PHANTOWD-RC0-FIXTURE-SECOND,wwn=0x500f000000000004,device_id=PHANTOWD-RC0-SECOND ;;
+    esac
     if "$native_boot"; then
         set -- "$@" -drive "file=$fixture_disk,if=none,id=fixturedisk,format=raw,readonly=on" \
             -device scsi-hd,bus=scsi0.0,drive=fixturedisk
@@ -604,6 +619,44 @@ run_restore() {
     done
     set -- "$log_prefix.restore-seed.log" "$log_prefix.restore-reopen.log" "$log_prefix.restore-recovery.log"
     if ! sh "$support/qemu-rc0-check-nas-restore.sh" "$@"; then
+        tail -n 30 "$@" >&2
+        exit 1
+    fi
+}
+
+run_registry_publication() {
+    registry_state="$scratch/registry-state.ext4"
+    registry_primary="$scratch/registry-primary.ext4"
+    registry_extra="$scratch/registry-extra.ext4"
+    truncate -s 32M "$registry_state"
+    mkfs.ext4 -F -q "$registry_state"
+    truncate -s 16M "$registry_primary" "$registry_extra"
+    mkfs.ext4 -F -q -U 11111111-2222-3333-4444-555555555555 "$registry_primary"
+    mkfs.ext4 -F -q -U 22222222-3333-4444-5555-666666666666 "$registry_extra"
+    for phase in registry-seed registry-reopen; do
+        run_boot "$phase" "$registry_state" "$registry_primary"
+    done
+    set -- "$log_prefix.registry-seed.log" "$log_prefix.registry-reopen.log"
+    if ! awk '
+        BEGIN {
+            phase[ARGV[1]] = "registry-seed"
+            phase[ARGV[2]] = "registry-reopen"
+            marker[ARGV[1]] = "PHANTOWD_RC0_REGISTRY_SEED original=bound second=unclaimed live_commit=refused pending=retained append=published intent=retained revision=2"
+            marker[ARGV[2]] = "PHANTOWD_RC0_REGISTRY_REOPEN interrupted_boot=refused same_file=refused stale_grant=refused incomplete_grant=refused wrong_uuid=refused publication=confirmed inode=retained original=bound second=bound data=verified https=verified revision=2"
+        }
+        { sub(/\r$/, "") }
+        /^PHANTOWD_RC0_REGISTRY_/ { if (++seen[FILENAME] != 1 || $0 != marker[FILENAME]) failed = 1 }
+        /^PHANTOWD_RC0_STATE_UNMOUNTED / {
+            if (++seen[FILENAME] != 2 || $0 != "PHANTOWD_RC0_STATE_UNMOUNTED phase=" phase[FILENAME]) failed = 1
+        }
+        /reboot: Restarting system/ { if (++seen[FILENAME] != 3) failed = 1 }
+        /PHANTOWD_RC0_SUPERVISOR_FAILED|Kernel panic/ { failed = 1 }
+        END {
+            if (failed || seen[ARGV[1]] != 3 || seen[ARGV[2]] != 3) exit 1
+            print marker[ARGV[1]]
+            print marker[ARGV[2]]
+        }
+    ' "$@"; then
         tail -n 30 "$@" >&2
         exit 1
     fi
@@ -849,6 +902,7 @@ if [ "$mode" != all ]; then
         cooling-hold) run_cooling_hold ;;
         initial-recovery) run_initial_recovery ;;
         restore) run_restore ;;
+        registry-publication) run_registry_publication ;;
         admin-stage-recovery) run_tls_boots ;;
         admin-password-interruption) run_admin_password_interruption ;;
         management-rollback|management-interruption|management-staged-interruption|management-partial-interruption) run_management_rollback ;;
@@ -923,6 +977,7 @@ tr -d '\r' < "$log_prefix.rotated.log" |
     grep -Fx 'PHANTOWD_RC0_STATE_PUBLICATION absent=refused symlink=refused staging=refused credentials_pending=refused stale_policy=refused independent_tls=verified storage_hash=verified grant=published' >/dev/null
 run_initial_recovery
 run_restore
+run_registry_publication
 run_pair nfs
 run_pair nfs-storage-loss
 run_pair smb

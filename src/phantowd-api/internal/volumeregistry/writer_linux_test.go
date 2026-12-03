@@ -8,13 +8,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/PhantoNull/phantowd-ex4/phantowd-api/shareconfig"
 	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/revisionstore"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/shareconfig"
 )
 
 func TestExplicitRegistryClaimSurvivesWriterCloseAndProtectedRead(t *testing.T) {
@@ -102,22 +102,14 @@ func TestRegistryWriterRefusesRetiredOrReassignedIdentityWithoutChangingEvidence
 			if err := writer.Commit(0, initial); err != nil {
 				t.Fatal(err)
 			}
-			pending := filepath.Join(path, ".volumes.pending")
-			if err := os.WriteFile(pending, []byte("prior pending evidence"), 0600); err != nil {
+			current := filepath.Join(path, currentName)
+			before, err := os.ReadFile(current)
+			if err != nil {
 				t.Fatal(err)
 			}
-			before := map[string][]byte{}
-			stamps := map[string]os.FileInfo{}
-			for _, name := range []string{"volumes.json", ".volumes.pending"} {
-				var err error
-				before[name], err = os.ReadFile(filepath.Join(path, name))
-				if err != nil {
-					t.Fatal(err)
-				}
-				stamps[name], err = os.Stat(filepath.Join(path, name))
-				if err != nil {
-					t.Fatal(err)
-				}
+			stamp, err := os.Stat(current)
+			if err != nil {
+				t.Fatal(err)
 			}
 			next := fixtureDocument()
 			next.Revision = 2
@@ -132,18 +124,113 @@ func TestRegistryWriterRefusesRetiredOrReassignedIdentityWithoutChangingEvidence
 			if err := writer.Commit(1, next); !errors.Is(err, revisionstore.ErrInvalid) {
 				t.Fatal("retained identity changed", err)
 			}
-			for name, want := range before {
-				got, readErr := os.ReadFile(filepath.Join(path, name))
-				stamp, statErr := os.Stat(filepath.Join(path, name))
-				if readErr != nil || statErr != nil || !bytes.Equal(got, want) || !os.SameFile(stamps[name], stamp) {
-					t.Fatal("refusal changed original evidence", name, readErr, statErr)
-				}
+			after, readErr := os.ReadFile(current)
+			afterStamp, statErr := os.Stat(current)
+			if readErr != nil || statErr != nil || !bytes.Equal(after, before) || !os.SameFile(stamp, afterStamp) {
+				t.Fatal("refusal changed original evidence", readErr, statErr)
 			}
 			got, err := writer.Load()
 			if err != nil || !reflect.DeepEqual(got, initial) {
 				t.Fatal("refusal changed claims", got, err)
 			}
 		})
+	}
+}
+
+func TestInterruptedRegistryPublicationFencesReadersAndWrites(t *testing.T) {
+	ctx := context.Background()
+	writer, path := registryWriterFixture(t)
+	initial := fixtureDocument()
+	initial.Revision = 1
+	if err := writer.Commit(0, initial); err != nil {
+		t.Fatal(err)
+	}
+	next := fixtureDocument()
+	next.Revision = 2
+	next.Volumes = append(next.Volumes, shareconfig.Volume{ID: "second-data", FilesystemUUID: "11111111-2222-3333-4444-555555555555"})
+	current := filepath.Join(path, currentName)
+	pending := filepath.Join(path, pendingName)
+	intent := filepath.Join(path, intentName)
+	if err := os.WriteFile(pending, []byte("retained partial registry"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Commit(1, next); !errors.Is(err, revisionstore.ErrReview) {
+		t.Fatal("retry accepted a prior incomplete stage", err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	checkReadRefused := func() {
+		t.Helper()
+		reader, err := Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, readErr := reader.Read(ctx)
+		if err := reader.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if !errors.Is(readErr, ErrObservation) {
+			t.Fatal("read accepted an interrupted registration", readErr)
+		}
+	}
+	checkReadRefused()
+	if got, err := os.ReadFile(pending); err != nil || string(got) != "retained partial registry" {
+		t.Fatal("pending evidence was overwritten", err)
+	}
+	if err := os.Remove(pending); err != nil {
+		t.Fatal(err)
+	}
+	writer, err = OpenWriter(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Commit(1, next); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	previous, _ := json.Marshal(initial)
+	approved, _ := json.Marshal(next)
+	if err := os.WriteFile(intent, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	checkReadRefused()
+	if err := ConfirmPublished(ctx, dir, previous); !errors.Is(err, revisionstore.ErrReview) {
+		t.Fatal("stale approval was accepted", err)
+	}
+	original, err := os.Stat(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ConfirmPublished(ctx, dir, approved); err != nil {
+		t.Fatal(err)
+	}
+	if err := ConfirmPublished(ctx, dir, approved); err != nil {
+		t.Fatal("idempotent confirmation failed", err)
+	}
+	after, err := os.Stat(current)
+	if err != nil || !os.SameFile(original, after) {
+		t.Fatal("confirm publication replaced the original registry file", err)
+	}
+	reader, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	snapshot, err := reader.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims, err := snapshot.Claims()
+	if err != nil || !reflect.DeepEqual(claims, next) {
+		t.Fatal("reader lost the original or the appended claims", err)
 	}
 }
 

@@ -39,7 +39,13 @@ N+1. Success prints only revision/claim counts. The command neither provisions
 the directory nor changes default server privileges. Invalid inputs, concurrent
 readers, stale revisions and retained-binding changes fail without registration;
 uncertain results require manual state inspection before another operation.
-No HTTP, product bootstrap, mount/import or service activation is added.
+If an interruption leaves a pending file or publication intent, both the
+writer and protected reader require review. The RC0 boot publisher also
+requires exact agreement on revision and all ID/UUID pairs before staging a
+storage grant. With the grant withdrawn, explicit confirmation can retire an
+intent for an already published registry using an independently approved
+copy of its exact bytes. It preserves any pending file and never updates
+claims. See [RC0 state and boot publication](../../README.md).
 Registration is not adoption. Disposable guest tests use this same CLI before
 protected reads and across two independent kernels, preserving existing IDs
 and refusing stale revisions. Physical/power-loss durability remains unqualified.

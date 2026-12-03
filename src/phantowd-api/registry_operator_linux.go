@@ -65,6 +65,8 @@ func registryOperatorError(err error) error {
 		return errors.New("registry state busy")
 	case errors.Is(err, revisionstore.ErrInvalid):
 		return errors.New("registry commit refused")
+	case errors.Is(err, revisionstore.ErrReview):
+		return errors.New("registry publication requires operator review")
 	default:
 		return errors.New("registry state unavailable")
 	}

@@ -63,13 +63,22 @@ func publishRC0BootGrant(ctx context.Context) error {
 	if err := tls.Close(); err != nil || !matches {
 		return errRC0Review
 	}
-	return stageRC0BootGrant(ctx, root, plan, policy, storage)
+	return stageRC0BootGrant(ctx, root, plan, policy, storage, approval)
 }
 
 // The caller holds the boot lifecycle and original state-root locks.
-func stageRC0BootGrant(ctx context.Context, root *os.File, plan rc0BootPlan, policy, storage []byte) error {
+func stageRC0BootGrant(ctx context.Context, root *os.File, plan rc0BootPlan, policy, storage []byte, approval *rc0StorageApproval) (result error) {
 	if !rc0BootServiceAbsent() || ctx.Err() != nil {
 		return errRC0Review
+	}
+	var recheckRegistry func() error
+	if approval != nil {
+		reader, snapshot, err := pinRC0StorageApproval(ctx, root, approval)
+		if err != nil {
+			return errors.Join(errRC0Review, err)
+		}
+		defer func() { result = errors.Join(result, reader.Close()) }()
+		recheckRegistry = func() error { return reader.Recheck(ctx, snapshot) }
 	}
 	uid, gid, err := managementAPIIdentity()
 	if err != nil {
@@ -142,6 +151,11 @@ func stageRC0BootGrant(ctx context.Context, root *os.File, plan rc0BootPlan, pol
 	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if recheckRegistry != nil {
+		if err := recheckRegistry(); err != nil {
+			return errors.Join(errRC0Review, err)
+		}
 	}
 	fd := int(run.Fd())
 	return unix.Renameat2(fd, rc0BootPublishingName, fd, rc0BootGrantName, unix.RENAME_NOREPLACE)

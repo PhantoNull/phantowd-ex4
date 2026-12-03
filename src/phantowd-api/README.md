@@ -280,8 +280,9 @@ and desired policy; raw snapshots/reviews reject JSON serialization.
 The normal Linux binary exposes explicit registration through
 `--commit-volume-registry --expected-registry-revision=N`, bounded stdin JSON
 and a pre-provisioned trusted directory inherited at FD3. Existing ID/UUID
-pairs cannot be removed or rebound. Product state placement, registration HTTP,
-import/mount, planner/Owner construction and service activation remain open.
+pairs cannot be removed or rebound. An interrupted registration leaves
+pending or intent evidence and holds subsequent writes and RC0 storage
+admission for review. Registration HTTP and physical import remain open.
 Registration is not adoption. The UUID-only schema does not prove global
 uniqueness or legacy
 compatibility. Windows preflight, whole pinned Linux tagged vet/race, native
@@ -1232,10 +1233,19 @@ and refuses non-Versatile PB machines. See the
   mount ID, root inode, device numbers, read-only flag and independently
   approved disk and MD identities. The platform prepares the original
   mounts under `/run/phantowd-data-sources/<id>` and empty targets under
-  `/srv/phantowd/volumes/<id>`. Startup checks the complete registry in the
-  admitted state and binds only its approved roster. It releases those binds
+  `/srv/phantowd/volumes/<id>`. Publication holds the complete registry
+  while checking the approval's revision and every ID/UUID pair. Startup
+  then reconciles the registry against the actual mounted sources and binds
+  only its approved roster. It releases those binds
   before confirming stop, and withdrawal refuses a target that remains
   mounted.
+  If a registration already replaced `volumes.json` and left its intent
+  marker, stop RC0 and withdraw the boot grant. Run
+  `--confirm-rc0-volume-publication` with the admitted RC0 state root on FD 3
+  and a distinct read-only file of the approved canonical registry JSON
+  on FD 4. Confirmation syncs the original registry file before retiring the
+  marker. A surviving pending file stays in review. Publish a new storage
+  approval using the complete confirmed registry to resume normal startup.
 - The same digest-bound storage document can include an `nfs` object with
   `address` (one unicast IPv4 address) and `ingress_index` (the current
   interface index). The trusted platform configures that interface and mounts

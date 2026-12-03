@@ -163,6 +163,42 @@ func takeRC0StorageApproval(plan rc0BootPlan, descriptor int) (*rc0StorageApprov
 	return &approval, data, nil
 }
 
+// Hold the original registry for the full boot grant publication. The
+// supervisor independently reconciles it with mounted sources at startup.
+func pinRC0StorageApproval(ctx context.Context, state *os.File, approval *rc0StorageApproval) (
+	*volumeregistry.Reader, volumeregistry.Snapshot, error) {
+	var empty volumeregistry.Snapshot
+	registry, err := openRC0Role(state, rc0VolumeRegistryRole, unix.O_PATH|unix.O_DIRECTORY)
+	if err != nil {
+		return nil, empty, err
+	}
+	reader, err := volumeregistry.Open(registry)
+	if err := errors.Join(err, registry.Close()); err != nil {
+		if reader != nil {
+			err = errors.Join(err, reader.Close())
+		}
+		return nil, empty, err
+	}
+	snapshot, err := reader.Read(ctx)
+	if err != nil {
+		return nil, empty, errors.Join(err, reader.Close())
+	}
+	claims, err := snapshot.Claims()
+	if err != nil || claims.Revision != approval.RegistryRevision || len(claims.Volumes) != len(approval.Volumes) {
+		return nil, empty, errors.Join(errRC0Review, reader.Close())
+	}
+	byID := make(map[shareconfig.VolumeID]shareconfig.FilesystemUUID, len(claims.Volumes))
+	for _, claim := range claims.Volumes {
+		byID[claim.ID] = claim.FilesystemUUID
+	}
+	for _, volume := range approval.Volumes {
+		if byID[volume.ID] != volume.FilesystemUUID {
+			return nil, empty, errors.Join(errRC0Review, reader.Close())
+		}
+	}
+	return reader, snapshot, nil
+}
+
 // The trusted platform has already mounted the sources beforehand. Boot opens
 // only the fixed source roots and binds only the approved registered set.
 func admitRC0BootStorage(ctx context.Context, state *os.File, approval *rc0StorageApproval) (_ *registeredStorage, result error) {

@@ -1491,6 +1491,16 @@ are missing. **Depends on:** M1; M7 for hardware.
   the verified service mounts to appear. It retains the registry read lock
   through service shutdown. An explicitly empty committed registry remains
   dormant. The two-guest ARMv5 NFS test uses this path with synthetic media.
+  An interrupted registration now blocks both a new writer and RC0 storage
+  admission. Grant publication retains the registry lock and requires the
+  exact revision and complete ID/UUID roster before staging. A separate
+  stopped-state confirmation can retire the intent of an already published
+  registry from independently approved bytes while retaining any pending
+  evidence for review. The two-boot ARMv5 fixture registers a second synthetic
+  volume, reproduces the interrupted intent layout on the state disk and
+  checks refusal of stale, incomplete and wrong-UUID approvals. The final
+  normal init boot binds both original sources, verifies their distinct files
+  and releases both binds on stop.
   A trusted EX4 storage discovery, compatibility and startup provider is
   still pending. A
   `MountedVolumeSet.Acquire` operation now retains leases for every member
