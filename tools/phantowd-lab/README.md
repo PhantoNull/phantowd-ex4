@@ -38,7 +38,7 @@ phantowd-lab inspect-storage-image-set [--required-per-filesystem-bytes UINT64 |
 phantowd-lab inspect-md-v1.2-image-set DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]
 phantowd-lab inspect-md-v1.2-image-set --compare-raid1-data [--inspect-ext [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE]] --gpt-partitions N,N[,N[,N]] DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]
 phantowd-lab inspect-md-v0.90-image-set DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]
-phantowd-lab inspect-ext-partition IMAGE-FILE GPT-PARTITION-NUMBER
+phantowd-lab inspect-ext-partition [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE] [--] IMAGE-FILE GPT-PARTITION-NUMBER
 phantowd-lab inspect-md-v1.2-partition IMAGE-FILE GPT-PARTITION-NUMBER
 phantowd-lab inspect-md-v1.0-partition IMAGE-FILE GPT-PARTITION-NUMBER
 phantowd-lab inspect-md-v1.0-component COMPONENT-IMAGE-FILE
@@ -662,9 +662,9 @@ grouped. Paths and raw IDs are omitted; inputs are identified by ordinal. The
 command uses regular files only and does not open block devices, assemble
 arrays, mount filesystems, or modify images.
 
-`inspect-ext-partition` first requires a structurally valid GPT, then reads
-only the standard 1024-byte ext-family superblock at byte offset 1024 within
-the selected GPT partition. It reports bounded geometry, feature masks,
+`inspect-ext-partition` first requires a structurally valid GPT. Its default
+mode reads the standard 1024-byte ext-family superblock at byte offset 1024
+within the selected GPT partition. It reports bounded geometry, feature masks,
 clean-unmount/journal/orphan-recovery flags and a redacted filesystem-UUID fingerprint
 when present. Its `ext-superblock-candidate` status only means that selected
 fields are structurally plausible; it does not distinguish ext2/3/4, validate
@@ -676,6 +676,14 @@ checksum as not advertised or unknown. Exit status is `0`
 for a plausible superblock, `2` for absent/damaged/unsupported metadata and
 `1` for usage, I/O or file-open errors. Like the GPT command, it never opens a
 block device, mounts, or writes the input image.
+
+Supply `--restore-space-estimate FILE` to compare byte and optional inode
+requirements for one standalone ext partition, or
+`--required-per-filesystem-bytes UINT64` for a manual byte comparison. The
+budget mode also checks the supported MD metadata locations within the
+selected partition and withholds capacity when RAID is declared or observed.
+A missing counter, shortfall or required filesystem review returns exit `2`.
+The report stays scoped to the partition selected by the caller.
 
 Each group's block and inode counts must fit their allocation bitmaps. For
 ext4 `bigalloc`, the data bitmap counts clusters, and the declared blocks

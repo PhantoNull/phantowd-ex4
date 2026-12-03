@@ -233,13 +233,19 @@ exists. The estimate counts each regular file and symbolic link inode once
 across hard links, plus each subdirectory. Add any planned staging files or
 new destination roots to the allowance. Existing byte-only reports still
 support a byte comparison. Pass the saved estimate when inspecting the
-intended offline filesystem.
+intended offline filesystem. Select its GPT partition explicitly on a disk
+with a standalone ext destination.
 
 ```bash
-phantowd-lab inspect-storage-image-set \
+phantowd-lab inspect-ext-partition \
   --restore-space-estimate "$EVIDENCE_DIR/share-restore-space.json" \
-  "$DESTINATION_IMAGE"
+  "$DESTINATION_IMAGE" "$DESTINATION_PARTITION_NUMBER"
 ```
+
+This comparison stays within the selected partition. A GPT RAID type or
+recognized MD metadata withholds the standalone counters. The broader
+`inspect-storage-image-set` inspection compares all observed partitions and
+is useful when reviewing the full disk inventory.
 
 For MD v1.0 and v1.2 RAID1, use the same option with `--compare-raid1-data`
 and `--inspect-ext` on the copies of all active members. The inspection

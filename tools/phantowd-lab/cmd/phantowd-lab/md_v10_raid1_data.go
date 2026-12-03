@@ -174,8 +174,7 @@ func compareRAID1Extent(inputs []raid1DataInput, extentBytes int64, inspectExt b
 		if err != nil {
 			return nil, err
 		}
-		review := ext.Status != diskimage.ExtStatusCandidate || ext.FilesystemState != "clean-unmount-flag-set" ||
-			ext.NeedsJournalRecovery || ext.NeedsOrphanRecovery || ext.FeatureReview == nil || ext.FeatureReview.Required
+		review := extEvidenceRequiresReview(ext)
 		result.ExtSuperblock = &ext
 		result.ExtReviewRequired = &review
 	}

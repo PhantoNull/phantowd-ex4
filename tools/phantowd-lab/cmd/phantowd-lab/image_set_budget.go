@@ -73,6 +73,11 @@ func parseStorageSpaceArgs(args []string) ([]string, *filesystemSpaceRequest, er
 	return f.Args(), requested, nil
 }
 
+func extEvidenceRequiresReview(filesystem diskimage.ExtReport) bool {
+	return filesystem.Status != diskimage.ExtStatusCandidate || filesystem.FilesystemState != "clean-unmount-flag-set" ||
+		filesystem.NeedsJournalRecovery || filesystem.NeedsOrphanRecovery || filesystem.FeatureReview == nil || filesystem.FeatureReview.Required
+}
+
 func reviewRecordedExtSpace(counters *diskimage.ExtSpaceCounters, blockSize uint64, usesBigalloc bool, requested *filesystemSpaceRequest) *extSpaceBudgetReview {
 	review := &extSpaceBudgetReview{Relation: "unobserved"}
 	if requested.estimate != nil && requested.estimate.RequiredPerFilesystemInodes != nil {

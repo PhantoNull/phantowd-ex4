@@ -525,24 +525,36 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 }
 
 type extImageReport struct {
-	Format          string               `json:"format"`
-	SchemaVersion   int                  `json:"schema_version"`
-	Status          diskimage.ExtStatus  `json:"status"`
-	PartitionNumber int                  `json:"partition_number"`
-	WDCompatibility string               `json:"wd_compatibility"`
-	GPT             diskimage.Report     `json:"gpt"`
-	Filesystem      *diskimage.ExtReport `json:"filesystem,omitempty"`
-	Findings        []string             `json:"findings"`
-	Limitations     []string             `json:"limitations"`
+	Format                      string                `json:"format"`
+	SchemaVersion               int                   `json:"schema_version"`
+	Status                      diskimage.ExtStatus   `json:"status"`
+	PartitionNumber             int                   `json:"partition_number"`
+	WDCompatibility             string                `json:"wd_compatibility"`
+	GPT                         diskimage.Report      `json:"gpt"`
+	Filesystem                  *diskimage.ExtReport  `json:"filesystem,omitempty"`
+	RestoreSpaceEstimate        *restoreSpaceEstimate `json:"restore_space_estimate,omitempty"`
+	RequestedPerFilesystemBytes *uint64               `json:"requested_per_filesystem_bytes,omitempty"`
+	ExtSpaceBudgetReview        *extSpaceBudgetReview `json:"ext_space_budget_review,omitempty"`
+	ExtReviewRequired           *bool                 `json:"ext_review_required,omitempty"`
+	Findings                    []string              `json:"findings"`
+	Limitations                 []string              `json:"limitations"`
 }
 
 func inspectExtPartition(args []string, output io.Writer) (int, error) {
-	if len(args) != 2 {
-		return 1, errors.New("usage: phantowd-lab inspect-ext-partition IMAGE-FILE GPT-PARTITION-NUMBER")
+	flags := flag.NewFlagSet("inspect-ext-partition", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	var requested *filesystemSpaceRequest
+	bindFilesystemByteRequest(flags, &requested)
+	if err := flags.Parse(args); err != nil || len(flags.Args()) != 2 {
+		return 1, errors.New("usage: phantowd-lab inspect-ext-partition [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE] [--] IMAGE-FILE GPT-PARTITION-NUMBER")
 	}
+	args = flags.Args()
 	partitionNumber, err := strconv.ParseUint(args[1], 10, 32)
 	if err != nil || partitionNumber == 0 || partitionNumber > 128 {
 		return 1, errors.New("GPT partition number must be between 1 and 128")
+	}
+	if err := requested.load(); err != nil {
+		return 1, err
 	}
 	file, size, err := openRegular(args[0])
 	if err != nil {
@@ -566,6 +578,13 @@ func inspectExtPartition(args []string, output io.Writer) (int, error) {
 			"a structurally plausible superblock is not proof of filesystem integrity, WD compatibility, or safe mounting",
 			"the supplied regular file is never mounted, modified, or treated as a block device",
 		},
+	}
+	if requested != nil {
+		result.RestoreSpaceEstimate = requested.estimate
+		result.RequestedPerFilesystemBytes = &requested.bytes
+		result.ExtSpaceBudgetReview = reviewRecordedExtSpace(nil, 0, false, requested)
+		result.Limitations[0] = "only a generic GPT, the selected ext superblock and supported MD metadata locations in the selected partition are inspected"
+		result.Limitations = append(result.Limitations, "recorded counters alone do not qualify allocation or migration capacity")
 	}
 	if gpt.Status != diskimage.StatusValid {
 		if gpt.Status == diskimage.StatusDamaged {
@@ -592,10 +611,29 @@ func inspectExtPartition(args []string, output io.Writer) (int, error) {
 	result.Filesystem = &filesystem
 	result.Status = filesystem.Status
 	result.Findings = filesystem.Findings
+	if requested != nil {
+		review := extEvidenceRequiresReview(filesystem)
+		if filesystem.Status == diskimage.ExtStatusCandidate {
+			observed, err := observeStorageMD(file, size, selected)
+			if err != nil {
+				return 1, err
+			}
+			const linuxRAID = "a19d880f-05fc-4d3b-a006-743f0f84911e"
+			if selected.TypeGUID == linuxRAID || observed.hasMDMetadata() {
+				review = true
+				filesystem.SpaceCounters = nil
+				result.Findings = append(result.Findings, "the selected partition has a RAID type or MD evidence and needs a logical volume review")
+			}
+		}
+		result.ExtReviewRequired = &review
+		result.ExtSpaceBudgetReview = reviewRecordedExtSpace(filesystem.SpaceCounters, filesystem.BlockSizeBytes, filesystem.UsesBigalloc(), requested)
+	}
 	if err := writeJSON(output, result); err != nil {
 		return 1, err
 	}
-	if result.Status != diskimage.ExtStatusCandidate {
+	if result.Status != diskimage.ExtStatusCandidate ||
+		(result.ExtReviewRequired != nil && *result.ExtReviewRequired) ||
+		(result.ExtSpaceBudgetReview != nil && result.ExtSpaceBudgetReview.requiresReview()) {
 		return 2, nil
 	}
 	return 0, nil
@@ -1118,27 +1156,41 @@ func observeStorageImage(file *os.File, size int64) (storageImageReport, error) 
 		if err != nil {
 			return storageImageReport{}, err
 		}
-		mdV12Report, err := diskimage.InspectMDV12Superblock(file, size, partition.FirstLBA, partition.LastLBA)
+		partitionReport, err := observeStorageMD(file, size, partition)
 		if err != nil {
 			return storageImageReport{}, err
 		}
-		mdV10Report, err := diskimage.InspectMDV10Superblock(file, size, partition.FirstLBA, partition.LastLBA)
-		if err != nil {
-			return storageImageReport{}, err
-		}
-		partitionSectors := partition.LastLBA - partition.FirstLBA + 1
-		partitionBytes := partitionSectors * 512
-		component := io.NewSectionReader(file, int64(partition.FirstLBA*512), int64(partitionBytes))
-		mdV090Report, err := diskimage.InspectMDV090Component(component, int64(partitionBytes))
-		if err != nil {
-			return storageImageReport{}, err
-		}
-		result.Partitions = append(result.Partitions, storagePartitionObservation{
-			Number: partition.Number, FirstLBA: partition.FirstLBA, LastLBA: partition.LastLBA,
-			Ext: extReport, MDV12: mdV12Report, MDV10: mdV10Report, MDV090: mdV090Report,
-		})
+		partitionReport.Ext = extReport
+		result.Partitions = append(result.Partitions, partitionReport)
 	}
 	return result, nil
+}
+
+func observeStorageMD(file *os.File, size int64, partition diskimage.Partition) (storagePartitionObservation, error) {
+	mdV12Report, err := diskimage.InspectMDV12Superblock(file, size, partition.FirstLBA, partition.LastLBA)
+	if err != nil {
+		return storagePartitionObservation{}, err
+	}
+	mdV10Report, err := diskimage.InspectMDV10Superblock(file, size, partition.FirstLBA, partition.LastLBA)
+	if err != nil {
+		return storagePartitionObservation{}, err
+	}
+	partitionBytes := partition.SizeBytes
+	component := io.NewSectionReader(file, int64(partition.FirstLBA*512), int64(partitionBytes))
+	mdV090Report, err := diskimage.InspectMDV090Component(component, int64(partitionBytes))
+	if err != nil {
+		return storagePartitionObservation{}, err
+	}
+	return storagePartitionObservation{
+		Number: partition.Number, FirstLBA: partition.FirstLBA, LastLBA: partition.LastLBA,
+		MDV12: mdV12Report, MDV10: mdV10Report, MDV090: mdV090Report,
+	}, nil
+}
+
+func (r storagePartitionObservation) hasMDMetadata() bool {
+	return (r.MDV12.ImageMetadataRead && r.MDV12.Status != diskimage.MDStatusNotFound) ||
+		(r.MDV10.ImageMetadataRead && r.MDV10.Status != diskimage.MDV10StatusNotFound) ||
+		(r.MDV090.ImageMetadataRead && r.MDV090.Status != diskimage.MDV090StatusNotFound)
 }
 
 type storageImageSetPartitionSummary struct {
