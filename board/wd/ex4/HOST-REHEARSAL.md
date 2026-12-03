@@ -588,6 +588,22 @@ receipt SHA-256 is `46597a5ca55bbd6bcc2595e56fa640fd5372a4c816b96ed21fe5d1b37485
 [Fallback comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46975697005) ·
 [Rehearsal source](https://github.com/PhantoNull/phantowd-ex4/commit/de827626da6f1c46c953713fc041ca1eed125b45)
 
+The December 3, 2026 campaign passed all eight ARMv5 QEMU modes on
+candidate `395a399b47b9249a5010ca938f8ad6d4e0604cb3` and fallback
+`1522519017f32dcbc0c5fe054738e2b0159a99b5`. Both manifests used test
+keys and matched the two independent comparison receipts. The fallback's
+packaged reader recognized the journal before preparation and retained the
+confirmation on a subsequent read-only boot. Management recovered the
+original administrator's HTTPS access across the four certificate cases.
+The fallback checked the SMB and NFS checkpoints and the committed blocks
+on both iSCSI LUNs before verifying fresh writes. The iSCSI client used the
+pinned libiscsi 1.20.0 source and the Debian ARMv5 soft-float cross compiler.
+Both original archive inventories passed after the tests. The combined
+receipt SHA-256 is `6ba513d11b16e70d68d6708e922a8dd21f37868d6dc3be34fb7a5cbbec1f868f`.
+[Candidate comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47003848802) ·
+[Fallback comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46992297002) ·
+[Campaign verifier and trial source](https://github.com/PhantoNull/phantowd-ex4/commit/aa14f6b831b7cf888bc564703b7200b2f12f4ad4)
+
 ## Rehearse NFS across a return to the previous image
 
 Verify the two different image archives against their independent full
