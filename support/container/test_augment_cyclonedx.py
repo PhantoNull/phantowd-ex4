@@ -4,6 +4,8 @@
 import importlib.util
 from copy import deepcopy
 import pathlib
+import subprocess
+import sys
 import unittest
 
 
@@ -160,6 +162,18 @@ class AugmentCycloneDXTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         check(bom, self.modules)
                     self.assertEqual(bom, original)
+
+    def test_cli_requires_explicit_go_pin_before_opening_images(self):
+        for mode in (["installed-api"], ["--verify-archived"]):
+            with self.subTest(mode=mode):
+                result = subprocess.run(
+                    [sys.executable, "-B", str(SCRIPT), "go", "debugfs",
+                     "unopened-root.ext2", *mode],
+                    capture_output=True, text=True, timeout=5,
+                )
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("required: --expected-go-version", result.stderr)
+                self.assertEqual(result.stdout, "")
 
     def test_requires_the_pinned_linux_armv5_compiler_and_target(self):
         info = dict(self.info, GoVersion="go1.26.11", Settings=[

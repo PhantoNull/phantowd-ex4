@@ -155,8 +155,10 @@ python3 -B support/container/augment-cyclonedx.py "$HOST_GO" "$DEBUGFS" \
 ```
 
 The host tools extract the packaged API and read its build metadata without
-executing it. The check compares the compiler version, Linux ARMv5 settings,
-and the compiled Go modules and their recorded CycloneDX dependency edges.
+executing it. Both QEMU profiles require the locked Go compiler version and
+Linux ARMv5 target with CGO disabled before exporting a CycloneDX SBOM.
+The archived check applies the same build settings and compares the compiled
+Go modules with their recorded dependency edges.
 It refuses a second component with the API's BOM reference or with a linked
 module's package URL. Each other component must declare its Buildroot role as
 host or target. Go package references and dependency records must belong to

@@ -255,25 +255,22 @@ def main():
     parser.add_argument("installed_api", type=Path, nargs="?")
     parser.add_argument("--verify-archived", action="store_true",
                         help="compare the SBOM on stdin with the packaged API")
-    parser.add_argument("--expected-go-version",
-                        help="Go version from the RC0 checkout, no go prefix")
+    parser.add_argument("--expected-go-version", required=True,
+                        help="checkout's locked Go version, no go prefix")
     args = parser.parse_args()
     if args.verify_archived and args.installed_api is not None:
         parser.error("--verify-archived accepts only the root filesystem")
     if not args.verify_archived and args.installed_api is None:
         parser.error("augmentation needs the installed API binary")
-    if args.verify_archived or args.expected_go_version is not None:
-        if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",
-                            args.expected_go_version or ""):
-            parser.error("--expected-go-version needs a major.minor.patch")
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", args.expected_go_version):
+        parser.error("--expected-go-version needs a major.minor.patch")
 
     try:
         info = read_image_build_info(
             args.go, args.debugfs, args.image, args.installed_api
         )
         modules = modules_from_build_info(info)
-        if args.expected_go_version is not None:
-            check_armv5_build(info, args.expected_go_version)
+        check_armv5_build(info, args.expected_go_version)
         document = json.load(sys.stdin)
         if args.verify_archived:
             verify_archived(document, modules)

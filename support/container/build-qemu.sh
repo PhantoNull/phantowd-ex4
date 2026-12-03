@@ -617,6 +617,7 @@ raw_sbom="$artifact_dir/buildroot-sbom.cdx.json"
 python3 "$external_dir/support/container/augment-cyclonedx.py" \
     "$output_dir/host/bin/go" "$output_dir/host/sbin/debugfs" \
     "$output_dir/images/rootfs.ext2" "$output_dir/target/usr/bin/phantowd-api" \
+    --expected-go-version "$GO_VERSION" \
     < "$raw_sbom" > "$artifact_dir/sbom.cdx.json"
 rm -f "$raw_sbom"
 python3 -m json.tool "$artifact_dir/sbom.cdx.json" >/dev/null

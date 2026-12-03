@@ -1378,6 +1378,8 @@ class BuildFeedbackTests(unittest.TestCase):
         self.assertLess(lint, unit)
         self.assertLess(unit, fetch)
         self.assertLess(fetch, generate)
+        command = script[generate:script.index('rm -f "$raw_sbom"', generate)]
+        self.assertIn('--expected-go-version "$GO_VERSION"', command)
 
     def test_source_only_preparation_preserves_compile_checkpoint(self):
         script = (ROOT / "support/container/build-qemu.sh").read_text()
