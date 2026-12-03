@@ -803,6 +803,17 @@ matches the log checksums, source commit, run, attempt, lane and image
 inventory to the workflow evidence. The test exercises the generic ARMv5
 research profile. Physical qualification follows the EX4 cooling procedure above.
 
+Run `47085183429` lane two and run `47087589362` lane one each completed the
+cooling checks but failed during test cleanup. Both serial logs recorded the
+client's quarantine result followed by `owned-session-command`. Closing the
+idle iSCSI helper's input first let it interpret EOF as a missing second
+write command. The fixture now terminates the helper while holding its input
+open and waits for exit before the pipe closes. The log verifier continues
+to reject both original records. The failed runs retain provisional matching
+boot hashes. The independent clean comparison remains required.
+[First run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47085183429) ·
+[Second run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47087589362)
+
 ## Match signed metadata to the retained build
 
 To prepare a research bundle containing both image and source assets, gather

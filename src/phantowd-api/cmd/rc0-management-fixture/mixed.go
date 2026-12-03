@@ -321,7 +321,7 @@ func mixedClient(ctx context.Context, coolingLoss bool) error {
 	if err != nil {
 		return err
 	}
-	defer reapMixedClient(smb, smbInput)
+	defer reapMixedClient(smb)
 	if _, err := io.WriteString(smbInput, "get marker /run/rc0-smb-original\n"); err != nil {
 		return err
 	}
@@ -342,7 +342,7 @@ func mixedClient(ctx context.Context, coolingLoss bool) error {
 	if err := iscsi.Start(); err != nil {
 		return err
 	}
-	defer reapMixedClient(iscsi, iscsiInput)
+	defer reapMixedClient(iscsi)
 	reader := bufio.NewScanner(io.LimitReader(out, 1024))
 	if !reader.Scan() || reader.Text() != "PHANTOWD_LIO_HELD_READY" {
 		return errors.New("mixed iSCSI session did not open")
@@ -487,9 +487,11 @@ func writeAndReadMixedSMB(ctx context.Context, peer net.Conn, input io.Writer, n
 	return waitSMBContents(transfer, readback, payload)
 }
 
-func reapMixedClient(cmd *exec.Cmd, input io.WriteCloser) {
+func reapMixedClient(cmd *exec.Cmd) {
 	if cmd.ProcessState == nil {
-		_ = input.Close()
+		// During cooling quarantine the helper may still wait for a command.
+		// Terminate it before Wait closes the input pipe, which would otherwise
+		// let the helper interpret EOF as a missing command.
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 	}
