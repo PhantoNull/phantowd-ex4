@@ -92,7 +92,8 @@ func rehearseNASRestore(ctx context.Context, credentials []byte, phase string) e
 			return saveFixtureRestore(ctx, client, []byte(proposed), expected)
 		}
 		if recovery && (!nasRestoreRefused(ctx, confirmFixtureNASPublication(ctx, proof)) ||
-			!nasRestoreRefused(ctx, checkFixtureNASPublicationReview(ctx, "matching-local-records", false))) {
+			!nasRestoreRefused(ctx, runFixtureNASPublicationAction(ctx, "--retain-rc0-nas-stage", proof)) ||
+			!nasRestoreRefused(ctx, checkFixtureNASPublicationReview(ctx, "matching-local-records", true, false))) {
 			return errors.New("policy publication review or recovery accepted a live boot grant")
 		}
 		return checkFixtureRestoreReadback(ctx, client, expected)
@@ -107,6 +108,11 @@ func rehearseNASRestore(ctx context.Context, credentials []byte, phase string) e
 	saved, err := os.ReadFile(restoreCurrentPolicy)
 	if err != nil || !bytes.Equal(saved, expected) {
 		return errors.New("saved NAS restore bytes differ after shutdown")
+	}
+	if recovery {
+		if err := retainFixtureNASUnpublished(ctx, expected, publish, credentials); err != nil {
+			return err
+		}
 	}
 	switch phase {
 	case "restore-seed":
@@ -125,7 +131,11 @@ func nasRestoreRefused(ctx context.Context, err error) bool {
 	return errors.As(err, &exit) && exit.ExitCode() == 1 && ctx.Err() == nil
 }
 
-func confirmFixtureNASPublication(ctx context.Context, approval string) (result error) {
+func confirmFixtureNASPublication(ctx context.Context, approval string) error {
+	return runFixtureNASPublicationAction(ctx, "--confirm-rc0-nas-publication", approval)
+}
+
+func runFixtureNASPublicationAction(ctx context.Context, action, approval string) (result error) {
 	state, err := os.Open(root)
 	if err != nil {
 		return err
@@ -136,13 +146,13 @@ func confirmFixtureNASPublication(ctx context.Context, approval string) (result 
 		return err
 	}
 	defer func() { result = errors.Join(result, confirmation.Close()) }()
-	cmd := exec.CommandContext(ctx, api, "--confirm-rc0-nas-publication", "--nas-installation-id", install)
+	cmd := exec.CommandContext(ctx, api, action, "--nas-installation-id", install)
 	cmd.ExtraFiles = []*os.File{state, confirmation}
 	cmd.Stderr = os.Stderr
 	return cmd.Run()
 }
 
-func checkFixtureNASPublicationReview(ctx context.Context, wantState string, wantStage bool) (result error) {
+func checkFixtureNASPublicationReview(ctx context.Context, wantState string, wantBase, wantStage bool) (result error) {
 	state, err := os.Open(root)
 	if err != nil {
 		return err
@@ -155,7 +165,7 @@ func checkFixtureNASPublicationReview(ctx context.Context, wantState string, wan
 	if err != nil {
 		return err
 	}
-	expected := fmt.Sprintf("{\"schema_version\":1,\"state\":%q,\"current_revision\":2,\"base_present\":true,\"stage_present\":%t}\n", wantState, wantStage)
+	expected := fmt.Sprintf("{\"schema_version\":1,\"state\":%q,\"current_revision\":2,\"base_present\":%t,\"stage_present\":%t}\n", wantState, wantBase, wantStage)
 	if string(data) != expected {
 		return errors.New("unexpected NAS policy publication observation")
 	}
@@ -187,7 +197,7 @@ func recoverFixtureNASPublication(ctx context.Context, tryBoot func() error) err
 		!nasRestoreRefused(ctx, confirmFixtureNASPublication(ctx, restoreCurrentPolicy)) {
 		return errors.New("incomplete policy boot, prior revision or same-file confirmation was accepted")
 	}
-	if err := checkFixtureNASPublicationReview(ctx, "unconfirmed-publication", false); err != nil {
+	if err := checkFixtureNASPublicationReview(ctx, "unconfirmed-publication", true, false); err != nil {
 		return err
 	}
 	if err := os.WriteFile(pending, expected, 0600); err != nil {
@@ -197,7 +207,7 @@ func recoverFixtureNASPublication(ctx context.Context, tryBoot func() error) err
 	if err != nil {
 		return err
 	}
-	if err := checkFixtureNASPublicationReview(ctx, "inconsistent", true); err != nil {
+	if err := checkFixtureNASPublicationReview(ctx, "inconsistent", true, true); err != nil {
 		return err
 	}
 	stage, err := os.Stat(pending)
@@ -220,7 +230,7 @@ func recoverFixtureNASPublication(ctx context.Context, tryBoot func() error) err
 	if err := confirmFixtureNASPublication(ctx, proof); err != nil {
 		return err
 	}
-	if err := checkFixtureNASPublicationReview(ctx, "matching-local-records", false); err != nil {
+	if err := checkFixtureNASPublicationReview(ctx, "matching-local-records", true, false); err != nil {
 		return err
 	}
 	got, err = os.ReadFile(receipt)

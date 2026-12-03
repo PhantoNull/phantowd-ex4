@@ -1080,6 +1080,17 @@ and refuses non-Versatile PB machines. See the
   synchronizes the evidence, and creates only the local receipt. A pending
   file, stale approval or conflicting receipt stays in review. Publish a
   new boot grant separately to resume ordinary startup.
+- If a save stopped before replacing `nas-services.json`, the stopped root
+  console can run `--retain-rc0-nas-stage --nas-installation-id ID` after
+  withdrawing the boot grant. Supply the original admitted state directory
+  on FD 3 and a separate read-only copy of the exact approved previous policy
+  on FD 4. The current policy must match both that copy and the transaction's
+  complete base and intent. The command keeps the current policy and moves
+  the base, intent and any pending file to `.nas-policy-retained-*` roles in
+  the state root, suffixed with the current revision. A repeat can finish
+  an interrupted move using the same approval. An absent or inconsistent
+  base or intent, a receipt or a conflicting retained role requires review.
+  Publish a new boot grant for the verified previous policy to restart.
 - An early Linux launcher can use `--supervise-rc0-boot` to hand off the
   same admitted state directory on FD 3, a private read-only boot record
   on FD 4 and the independent confirmed policy bytes on FD 5. FD 4 must
