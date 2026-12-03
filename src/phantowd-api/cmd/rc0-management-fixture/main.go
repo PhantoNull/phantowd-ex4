@@ -24,6 +24,7 @@ import (
 	"net/http/cookiejar"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -63,6 +64,10 @@ type bootPlan struct {
 	PolicySHA256   string `json:"policy_sha256"`
 	TLSLeafSHA256  string `json:"tls_leaf_sha256"`
 	StorageSHA256  string `json:"storage_sha256"`
+}
+
+func fixtureFile(name string) string {
+	return filepath.Join(filepath.Dir(os.Args[0]), name)
 }
 
 func main() {
@@ -113,7 +118,7 @@ func check() error {
 	default:
 		return errors.New("unknown guest phase")
 	}
-	secret, err := os.ReadFile("/rc0-fixture/password")
+	secret, err := os.ReadFile(fixtureFile("password"))
 	if err != nil {
 		return err
 	}

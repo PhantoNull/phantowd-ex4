@@ -548,7 +548,7 @@ func fetchSMBCheckpoint(ctx context.Context, input io.Writer, checkpoint smbChec
 }
 
 func startFixtureSMB(ctx context.Context, contents string) (*exec.Cmd, io.WriteCloser, error) {
-	secret, err := os.ReadFile("/rc0-fixture/password")
+	secret, err := os.ReadFile(fixtureFile("password"))
 	if err != nil {
 		return nil, nil, err
 	}

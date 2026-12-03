@@ -122,6 +122,8 @@ PATH="$output/host/bin:$PATH" python3 -B "$external/support/build-rc0-squashfs.p
 python3 -B "$external/support/qemu-rc0-compressed-boot.py" \
     "$evidence/xz/packing.json" "$images/rootfs.squashfs" "$images/zImage" \
     "$images/versatile-pb.dtb" "$evidence/xz/serial.log" > "$evidence/xz/boot.json"
+PHANTOWD_RC0_SEED_FIXTURE=1 sh "$external/support/qemu-rc0-management.sh" \
+    "$images" "$output/host/bin/go" "$evidence/xz/persistence" native-xz-persistence
 install -m 0644 "$images/rootfs.squashfs" "$evidence/xz/rootfs.squashfs"
 sh "$external/support/qemu-rc0-profile.sh" "$output/images" "$output/host/bin/go" \
     "$evidence/rc0-profile-serial.log"

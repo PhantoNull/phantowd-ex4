@@ -143,6 +143,13 @@ and serial log. The offline check uses `debugfs` and `unsquashfs` on
 links and reported path count against ext2. The XZ files are retained in
 their own artifacts alongside the signed research bundle's image inventory.
 
+On runs with a version 2 XZ comparison, each lane also retains the three
+management boot logs. QEMU boots the Buildroot image read-only and uses a
+separate test disk for the guest runner. The three boots share a disposable
+state disk and check initial TLS identity, certificate replacement, boot-state
+resumption and persistent random seed handling. The normal serial login is
+checked in a separate boot.
+
 ```sh
 sh support/verify-rc0-run.sh "$RC0_RUN_ARTIFACTS" "$RC0_CHECKOUT" "$RUN_ID" "$RUN_ATTEMPT"
 ```

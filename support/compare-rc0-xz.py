@@ -14,6 +14,8 @@ import sys
 
 
 FILES = {"source.txt", "rootfs.squashfs", "packing.json", "boot.json", "serial.log"}
+PERSISTENCE_PHASES = ("seed", "verify", "rotated")
+READ_ONLY_ROOT = b"VFS: Mounted root (squashfs filesystem) readonly on device 8:0."
 
 
 def regular(path):
@@ -35,8 +37,32 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def check_lane(archive, directory, boot_checks):
-    if directory.is_symlink() or not directory.is_dir() or {entry.name for entry in directory.iterdir()} != FILES:
+def check_persistence(directory, boot_checks):
+    log_files = []
+    digests = {}
+    for phase in PERSISTENCE_PHASES:
+        log_file = directory / f"persistence.{phase}.log"
+        log = read(log_file, boot_checks["MAX_LOG_BYTES"])
+        lines = log.splitlines()
+        seed_check = f"PHANTOWD_RC0_SEED_CONTROL phase={phase} verified=true".encode()
+        if lines.count(READ_ONLY_ROOT) != 1 or lines.count(seed_check) != 1:
+            raise ValueError(f"the {phase} log lacks read-only boot or persistent seed evidence")
+        log_files.append(log_file)
+        digests[phase] = hashlib.sha256(log).hexdigest()
+    checker = Path(__file__).with_name("qemu-rc0-check-tls-persistence.sh")
+    result = subprocess.run(["sh", checker, "--full-media-boot-resumption", *log_files],
+                            capture_output=True, check=False)
+    if result.returncode:
+        raise ValueError("the native XZ management logs lack consistent TLS and boot resumption evidence")
+    return digests
+
+
+def check_lane(archive, directory, boot_checks, require_persistence):
+    expected_files = FILES
+    if require_persistence:
+        expected_files = FILES | {f"persistence.{phase}.log" for phase in PERSISTENCE_PHASES}
+    if (directory.is_symlink() or not directory.is_dir()
+            or {entry.name for entry in directory.iterdir()} != expected_files):
         raise ValueError("the native XZ artifact inventory differs")
     source = read(directory / "source.txt")
     if source != read(archive / "source.txt"):
@@ -78,11 +104,14 @@ def check_lane(archive, directory, boot_checks):
     if boot != expected_boot or any(boot[name] is not expected_boot[name] for name in (
             "root_read_only", "login_reached", "management_waiting_for_state", "flashable", "installable")):
         raise ValueError("the XZ boot report differs from the verified inputs or serial log")
-    return root, expected_packing, expected_boot, hashlib.sha256(source).hexdigest()
+    persistence = check_persistence(directory, boot_checks) if require_persistence else {}
+    return root, expected_packing, expected_boot, hashlib.sha256(source).hexdigest(), persistence
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--require-persistence", action="store_true",
+                        help="verify the retained three-boot management and seed sequence on each lane")
     parser.add_argument("--verify-filesystem", action="store_true",
                         help="independently compare the packed contents and metadata with ext2")
     for name in ("archive_one", "xz_one", "archive_two", "xz_two"):
@@ -90,8 +119,10 @@ def main():
     args = parser.parse_args()
     boot_checks = runpy.run_path(str(Path(__file__).with_name("qemu-rc0-compressed-boot.py")))
     try:
-        left, left_report, left_boot, left_source = check_lane(args.archive_one, args.xz_one, boot_checks)
-        right, right_report, right_boot, right_source = check_lane(args.archive_two, args.xz_two, boot_checks)
+        left, left_report, left_boot, left_source, left_persistence = check_lane(
+            args.archive_one, args.xz_one, boot_checks, args.require_persistence)
+        right, right_report, right_boot, right_source, right_persistence = check_lane(
+            args.archive_two, args.xz_two, boot_checks, args.require_persistence)
         boot_fields = ("evaluation_kernel_sha256", "dtb_sha256", "packing_report_sha256")
         if (left.samefile(right) or left_report != right_report
                 or any(left_boot[name] != right_boot[name] for name in boot_fields)
@@ -104,7 +135,8 @@ def main():
                 raise ValueError("the independently verified filesystem differs from the packing reports")
     except (OSError, ValueError) as error:
         parser.exit(1, f"RC0 XZ comparison: {error}\n")
-    print("format=phantowd-rc0-native-xz-comparison-v1")
+    version = 2 if args.require_persistence else 1
+    print(f"format=phantowd-rc0-native-xz-comparison-v{version}")
     print(f"squashfs_sha256={left_report['squashfs_sha256']}")
     print(f"squashfs_bytes={left_report['squashfs_bytes']}")
     print(f"ext2_sha256={left_report['ext2_sha256']}")
@@ -112,10 +144,17 @@ def main():
     print(f"dtb_sha256={left_boot['dtb_sha256']}")
     print(f"packing_report_sha256={left_boot['packing_report_sha256']}")
     print(f"verified_paths={left_report['verified_paths']}")
-    for lane, boot, source in (("one", left_boot, left_source), ("two", right_boot, right_source)):
+    lanes = (("one", left_boot, left_source, left_persistence),
+             ("two", right_boot, right_source, right_persistence))
+    for lane, boot, source, persistence in lanes:
         print(f"lane_{lane}_source_sha256={source}")
         print(f"lane_{lane}_serial_sha256={boot['serial_log_sha256']}")
-    print("comparison=byte-for-byte\nread_only_qemu_boots=2\nflashable=no\ninstallable=no")
+        for phase, digest in persistence.items():
+            print(f"lane_{lane}_persistence_{phase}_sha256={digest}")
+    print("comparison=byte-for-byte\nread_only_qemu_boots=2")
+    if args.require_persistence:
+        print("management_qemu_boots=6")
+    print("flashable=no\ninstallable=no")
 
 
 if __name__ == "__main__":

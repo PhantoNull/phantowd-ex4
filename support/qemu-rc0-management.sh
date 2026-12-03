@@ -4,10 +4,10 @@
 set -eu
 
 case "$#:${4:-}" in
-    4:squashfs-persistence) ;;
+    4:squashfs-persistence|4:native-xz-persistence) ;;
     3:|4:cooling-hold|4:initial-recovery|4:restore|4:management-rollback|4:management-interruption|4:management-staged-interruption|4:management-partial-interruption|4:nfs|4:nfs-rollback|4:nfs-interruption|4:nfs-storage-loss|4:smb|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:smb-upgrade|4:smb-rollback|4:smb-interruption|4:iscsi|4:iscsi-rollback|4:iscsi-interruption|4:iscsi-loss|4:iscsi-storage-loss|4:mixed) ;;
     *)
-        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [cooling-hold|initial-recovery|restore|squashfs-persistence|management-rollback|management-interruption|management-staged-interruption|management-partial-interruption|nfs|nfs-rollback|nfs-interruption|nfs-storage-loss|smb|smb-legacy|smb-loss|smb-storage-loss|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-rollback|iscsi-interruption|iscsi-loss|iscsi-storage-loss|mixed]' >&2
+        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [cooling-hold|initial-recovery|restore|squashfs-persistence|native-xz-persistence|management-rollback|management-interruption|management-staged-interruption|management-partial-interruption|nfs|nfs-rollback|nfs-interruption|nfs-storage-loss|smb|smb-legacy|smb-loss|smb-storage-loss|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-rollback|iscsi-interruption|iscsi-loss|iscsi-storage-loss|mixed]' >&2
         exit 2 ;;
 esac
 images=$1
@@ -16,7 +16,7 @@ log_prefix=$3
 mode=${4:-all}
 seed_fixture=${PHANTOWD_RC0_SEED_FIXTURE:-0}
 case "$seed_fixture:$mode" in
-    0:*|1:all|1:squashfs-persistence|rollback:management-rollback) ;;
+    0:*|1:all|1:squashfs-persistence|1:native-xz-persistence|rollback:management-rollback) ;;
     *) echo 'The seed fixture requires the three-boot management rehearsal' >&2; exit 2 ;;
 esac
 persistence_kernel=${PHANTOWD_RC0_PERSISTENCE_SQUASHFS_KERNEL:-}
@@ -25,17 +25,28 @@ case "$mode:$persistence_kernel" in
         if [ ! -f "$persistence_kernel" ] || [ -L "$persistence_kernel" ] || [ ! -s "$persistence_kernel" ]; then
             echo 'The persistence fixture requires a regular SquashFS evaluation kernel' >&2
             exit 2
-        fi
+        fi ;;
+    squashfs-persistence:|*:?*)
+        echo 'Set PHANTOWD_RC0_PERSISTENCE_SQUASHFS_KERNEL only for squashfs-persistence mode' >&2
+        exit 2 ;;
+esac
+case "$mode" in
+    squashfs-persistence|native-xz-persistence)
         for phase in seed verify rotated; do
             if [ -e "$log_prefix.$phase.log" ] || [ -L "$log_prefix.$phase.log" ]; then
                 echo 'Choose a new log prefix for the SquashFS persistence fixture' >&2
                 exit 2
             fi
         done ;;
-    squashfs-persistence:|*:?*)
-        echo 'Set PHANTOWD_RC0_PERSISTENCE_SQUASHFS_KERNEL only for squashfs-persistence mode' >&2
-        exit 2 ;;
 esac
+if [ "$mode" = native-xz-persistence ]; then
+    if [ ! -f "$images/rootfs.squashfs" ] || [ -L "$images/rootfs.squashfs" ] ||
+        [ ! -s "$images/rootfs.squashfs" ]; then
+        echo 'The native persistence fixture requires a regular Buildroot SquashFS image' >&2
+        exit 2
+    fi
+    [ -z "${PHANTOWD_RC0_ISCSI_CLIENT:-}" ] || exit 2
+fi
 if [ -n "${PHANTOWD_RC0_MIXED_SQUASHFS_KERNEL:-}" ] && [ "$mode" != mixed ]; then
     echo 'The SquashFS evaluation kernel requires the mixed fixture' >&2
     exit 2
@@ -109,6 +120,7 @@ cat > "$scratch/init" <<'SH'
 #!/bin/sh
 set -eu
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+fixture="${0%/*}"
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 case " $(cat /proc/cmdline) " in
@@ -194,7 +206,7 @@ case "$phase" in
 esac
 case "$phase" in
     *-client)
-        /rc0-fixture/runner "$phase" || echo PHANTOWD_RC0_SUPERVISOR_FAILED
+        "$fixture/runner" "$phase" || echo PHANTOWD_RC0_SUPERVISOR_FAILED
         exec reboot -f ;;
 esac
 if [ ! -r /proc/mdstat ]; then
@@ -213,7 +225,7 @@ case "$phase" in
     initial-recovery-*)
         mkdir -m 0700 /run/rc0-recovery-confirmation
         mount -t ext4 /dev/sdc /run/rc0-recovery-confirmation
-        if ! /rc0-fixture/runner "$phase"; then
+        if ! "$fixture/runner" "$phase"; then
             echo PHANTOWD_RC0_SUPERVISOR_FAILED
             exec reboot -f
         fi
@@ -287,7 +299,7 @@ if [ "$seed_fixture" != 0 ]; then
         ln -s /run/rc0-seed-outside-state "$seed_file"
     fi
 fi
-if ! /rc0-fixture/runner "$phase"; then
+if ! "$fixture/runner" "$phase"; then
     echo PHANTOWD_RC0_SUPERVISOR_FAILED
     sync
     exec reboot -f
@@ -364,7 +376,9 @@ prepare_image() {
     fi
     chmod a-w "$image"
 }
-prepare_image "$images/rootfs.ext2"
+if [ "$mode" != native-xz-persistence ]; then
+    prepare_image "$images/rootfs.ext2"
+fi
 
 prepare_nfs_volume() {
     reader_uid=$(debugfs -R 'cat /etc/passwd' "$1" | awk -F: '
@@ -400,17 +414,22 @@ run_boot() {
     log="$log_prefix.$boot_phase.log"
     boot_kernel="$boot_source/zImage"
     root_arguments=
-    if [ "$mode" = squashfs-persistence ]; then
-        boot_kernel=$persistence_kernel
-        root_arguments=' rootfstype=squashfs'
-    fi
+    init_arguments='init=/rc0-fixture/init'
+    case "$mode" in
+        squashfs-persistence)
+            boot_kernel=$persistence_kernel
+            root_arguments=' rootfstype=squashfs' ;;
+        native-xz-persistence)
+            root_arguments=' rootfstype=squashfs'
+            init_arguments='init=/bin/sh' ;;
+    esac
     fixture_arguments=
     cut_option=
     # Older archive fallback images use the original init hook.
     case "$mode:$boot_phase" in
-        all:seed|all:rotated|squashfs-persistence:seed|squashfs-persistence:rotated)
+        all:seed|all:rotated|*-persistence:seed|*-persistence:rotated)
             fixture_arguments=' phantowd.init-status-fixture=1' ;;
-        all:verify|squashfs-persistence:verify) fixture_arguments=' phantowd.tls-full=1' ;;
+        all:verify|*-persistence:verify) fixture_arguments=' phantowd.tls-full=1' ;;
         management-interruption:verify)
             fixture_arguments=' phantowd.tls-interruption=1'
             cut_option=--tls-replacement ;;
@@ -438,8 +457,14 @@ run_boot() {
         -device scsi-hd,bus=scsi0.0,drive=statedisk,serial=RC0-STATE \
         -drive "file=$3,if=none,id=datadisk,format=raw,cache=writethrough" \
         -device scsi-hd,bus=scsi0.0,drive=datadisk,serial=PHANTOWD-RC0-FIXTURE-DATA,wwn=0x500f000000000003,device_id=PHANTOWD-RC0-DATA \
-        -object rng-random,id=rng0,filename=/dev/urandom -device virtio-rng-pci,rng=rng0 \
-        -append "console=ttyAMA0 root=/dev/sda rootwait ro panic=-1 init=/rc0-fixture/init phantowd.state=$boot_phase$fixture_arguments$root_arguments"
+        -object rng-random,id=rng0,filename=/dev/urandom -device virtio-rng-pci,rng=rng0
+    if [ "$mode" = native-xz-persistence ]; then
+        set -- "$@" -drive "file=$fixture_disk,if=none,id=fixturedisk,format=raw,readonly=on" \
+            -device scsi-hd,bus=scsi0.0,drive=fixturedisk
+        # The stock shell starts the test runner from its own disposable disk.
+        root_arguments="$root_arguments -- -c \"mount -t ext2 -o ro,nosuid,nodev /dev/sdd /media && exec /media/init\""
+    fi
+    set -- "$@" -append "console=ttyAMA0 root=/dev/sda rootwait ro panic=-1 $init_arguments phantowd.state=$boot_phase$fixture_arguments$root_arguments"
     if [ "$boot_phase" = initial-recovery-stage ]; then
         python3 -B "$support/qemu-rc0-initial-interrupt.py" "$log" "$@"
         return
@@ -452,14 +477,17 @@ run_boot() {
         tail -n 25 "$log" >&2
         exit 1
     fi
-    if [ "$mode" = squashfs-persistence ] && ! awk '
-        { sub(/\r$/, "") }
-        $0 == "VFS: Mounted root (squashfs filesystem) readonly on device 8:0." { roots++ }
-        END { exit !(roots == 1) }
-    ' "$log"; then
-        echo "The $boot_phase boot did not confirm a read-only SquashFS root" >&2
-        exit 1
-    fi
+    case "$mode" in
+        squashfs-persistence|native-xz-persistence)
+            if ! awk '
+                { sub(/\r$/, "") }
+                $0 == "VFS: Mounted root (squashfs filesystem) readonly on device 8:0." { roots++ }
+                END { exit !(roots == 1) }
+            ' "$log"; then
+                echo "The $boot_phase boot did not confirm a read-only SquashFS root" >&2
+                exit 1
+            fi ;;
+    esac
 }
 
 run_initial_recovery() {
@@ -625,7 +653,7 @@ run_tls_boots() {
     done
     set -- "$log_prefix.seed.log" "$log_prefix.verify.log" "$log_prefix.rotated.log"
     case "$mode" in
-        all|squashfs-persistence) set -- --full-media-boot-resumption "$@" ;;
+        all|squashfs-persistence|native-xz-persistence) set -- --full-media-boot-resumption "$@" ;;
         management-interruption) set -- --interrupted "$@" ;;
         management-staged-interruption) set -- --pending-publication "$@" ;;
         management-partial-interruption) set -- --incomplete-publication "$@" ;;
@@ -674,6 +702,21 @@ PY
 
 if [ "$mode" = squashfs-persistence ]; then
     run_squashfs_persistence
+    exit
+fi
+
+if [ "$mode" = native-xz-persistence ]; then
+    fixture_disk="$scratch/fixture.ext2"
+    mkdir -- "$scratch/fixture"
+    install -m 0755 "$scratch/init" "$scratch/runner" "$scratch/fixture/"
+    install -m 0600 "$scratch/password" "$scratch/fixture/"
+    truncate -s 16M "$fixture_disk"
+    mkfs.ext2 -F -q -d "$scratch/fixture" "$fixture_disk"
+    image="$images/rootfs.squashfs"
+    sha256sum -- "$image" "$fixture_disk" >> "$scratch/base.sha256"
+    run_tls_boots
+    sha256sum -c "$scratch/base.sha256"
+    echo 'PHANTOWD_RC0_NATIVE_XZ_PERSISTENCE scope=qemu-armv5 roots=readonly boots=3 state=retained host_network=none'
     exit
 fi
 
