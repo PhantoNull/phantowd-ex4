@@ -472,6 +472,14 @@ func InspectWithPrerequisites(manifestReader, signatureReader io.Reader, publicK
 	return verified.VerifyArtifacts(artifactDirectory), nil
 }
 
+// InspectReleaseMetadata authenticates the signed manifest and checks the
+// requested prerequisites. The returned verdict applies only to metadata.
+func InspectReleaseMetadata(manifestReader, signatureReader io.Reader, publicKey ed25519.PublicKey, modelID, hardwareRevision, channel string, prerequisites InspectionPrerequisites) (Report, bool, error) {
+	verified, report, err := inspectMetadataWithPrerequisites(manifestReader, signatureReader, publicKey,
+		modelID, hardwareRevision, channel, prerequisites)
+	return report, verified != nil, err
+}
+
 func inspectMetadataWithPrerequisites(manifestReader, signatureReader io.Reader, publicKey ed25519.PublicKey, modelID, hardwareRevision, channel string, prerequisites InspectionPrerequisites) (*VerifiedManifest, Report, error) {
 	installerVersion := prerequisites.InstallerVersion
 	upgradeFrom := prerequisites.UpgradeFrom

@@ -778,6 +778,13 @@ and recovery do not. **Depends on:** M0 for tests; M7 for physical placement.
   An explicit offline action can retain an incomplete first stage under a
   fixed private name. Known partial roles are synced and moved as the original
   directory. A complete stage stays available for independent resumption.
+  The root launcher can separately complete a volatile boot publication
+  whose verified state clone survives and whose retained roles match the
+  independent policy, boot record and storage proof. It creates only absent
+  runtime files under the lifecycle and state locks. The ARMv5 recovery
+  fixture checks held startup, proof independence, retention of unexpected
+  entries and partial bytes, exact recovered roles, the original clone,
+  authenticated HTTPS and clean withdrawal.
   Physical power-interruption qualification remains separate.
   **M1.2a/M1.3a — protected policy observation (host/ARM tested, not admission):**
   a bounded read-only observer/fixed NAS adapter distinguishes empty directory,
@@ -1072,6 +1079,12 @@ The client also checks allowed and denied reads under the retained ACLs.
   unchanged. Linux-host tests cover the phase gate, identity gate, lock,
   redaction and unchanged journal; ARMv5 QEMU-tagged tests cross-compile but
   this new method has not yet run in guest QEMU. No RPC/HTTP path exposes it.
+  RC0 can explicitly resume interrupted first provisioning of its empty,
+  root-private Samba directory while the boot grant is withdrawn. The
+  standard ARMv5 SMB pair requires recovery of the original directory before
+  account enrollment, and verifies authenticated file operations and restored
+  ACL enforcement through the service. This recovery applies before databases
+  exist. Existing database and credential journal evidence remains in place.
   **Still required:** production listener/startup wiring and HTTP-session-to-owner
   authorization binding; a human operator workflow to reconcile or resolve
   review-required state; and production integration/recovery for session
@@ -2613,8 +2626,16 @@ milestone before enabling its controls; M1/M6 for deployment.
   the confirmed commit. The next boot rejects the old password, authenticates
   the replacement and reports revision 2 with the same TLS identity and NAS
   policy. [Password interruption rehearsal](src/phantowd-api/README.md#administrator-password-change)
-  Platform admission of the console and state
-  medium, persistent first-use authority and reset recovery remain open.
+  With the boot grant withdrawn, a foreground root console can replace an
+  existing administrator's password after confirming the account revision.
+  It reads the new password twice with echo suppressed and preserves the
+  account name. The ARMv5 fixture checks grant and pending-stage refusal,
+  then verifies that HTTPS accepts the replacement and refuses the previous
+  password and session. The fixture retains the existing TLS identity and
+  NAS policy, and a distinct guest boot reloads the committed replacement.
+  [Console recovery](src/phantowd-api/README.md#administrator-password-recovery-from-the-root-console)
+  Platform admission of the console and state medium, persistent first-use
+  authority and recovery from missing or corrupt state remain open.
 - **M5.2 — HTTPS lifecycle.** Specify initial certificate trust, device naming,
   replacement/renewal, key permissions, time errors and restart behavior.
   The Linux API accepts one root-owned certificate/key bundle from its
@@ -2635,6 +2656,11 @@ milestone before enabling its controls; M1/M6 for deployment.
   previous identity serve again. A complete stage, unsafe metadata or occupied
   retention slot requires separate review. Physical power-interruption and
   device time recovery remain to be qualified.
+  The authenticated system snapshot reports the active HTTPS leaf's UTC
+  validity interval and its status according to the device clock. The ARMv5
+  maintenance boot compares both dates with the peer certificate. Chromium
+  checks the dashboard expiry against the fixture certificate and the
+  disappearance of the value after a failed refresh.
 - **M5.3 — Typed operation API.** Map privileges and state transitions to endpoints.
   Preserve strict decoding, origin/Host validation, CSRF, bounded requests,
   generic errors and per-operation concurrency limits. Long jobs return durable
@@ -2995,6 +3021,14 @@ board network observations limited.
   HTTPS. An ARMv5 guest with a matched virtual Ethernet port verifies that
   the stage keeps its original bytes and inode, trial mutations are refused
   and the NAS policy remains readable.
+  With the boot grant withdrawn, the root console can review the journal,
+  preserve its unpublished stage and transaction marker, or finish syncing
+  an already named approved record. Both recovery actions require a
+  separate exact copy of the approved current trial. The ARMv5 fixture
+  preserves a would-be confirmation without selecting it, clears a separate
+  post-publication marker while keeping the current record, and verifies
+  over authenticated HTTPS that startup returns to the original address
+  after the finite candidate lease expires.
   The ARMv5 prepare guest verifies the same kernel lifetime distinction on
   an isolated virtual Ethernet hub and replays the confirmed lease.
   Status and startup replay check that the alias is secondary, has global
@@ -3032,6 +3066,12 @@ board network observations limited.
   pending drain while authenticated HTTPS and the storage still work. After
   iSCSI logout, the same console action must release all three services and
   their storage before the boot grant can be withdrawn.
+  The maintenance stop now keeps the lifecycle lock through the service
+  stop and grant withdrawal, so startup requires a new grant. The NFS variant
+  requires the operator's explicit drain confirmation. The ARMv5 rehearsal
+  checks refusal and authenticated HTTPS with an active NFS export, then
+  checks teardown, withdrawal and a repeat request. Physical mount and power
+  control still require the dedicated EX4 qualification.
 
 **Acceptance:** host network-policy tests, isolated QEMU namespaces/clients where
 appropriate, then both EX4 ports under sustained traffic, reconnect, reboot and
@@ -3439,6 +3479,11 @@ not host/QEMU progress.
   observed during collection. A second metadata walk catches changes to files
   already read before a later directory was inspected. The restore fixture
   reproduces that write against a disposable tree and requires refusal.
+  The offline backup preflight verifies the separately recorded archive and
+  source manifest digests before restoration. Exact and remapped restore
+  reports can retain the archive digest and byte count with the manifest
+  comparison. They refuse a changed or replaced archive during verification.
+  [Backup verification procedure](STORAGE-COMPATIBILITY.md#verify-the-recorded-backup-before-restoring)
   The collector reads each regular file inode once across all hard links
   and stops hashing at the observed length plus an EOF probe. The Linux
   restore test checks reuse across three links and refuses concurrent growth.
@@ -3958,6 +4003,11 @@ support per tested combination; refuse untested combinations without mutation.
   confirmed NAS policy descriptors. The launcher verifies the complete
   credential reference set and publishes the root-private role atomically.
   Normal management retains the role if present and rechecks it at shutdown.
+  A stopped operator can complete an interrupted initial publication using
+  the exact approved revision-1 credential input and independently confirmed
+  policy. Recovery publishes the original staged inode and permits a retry
+  after a lost reply. The ARMv5 test verifies retained incomplete evidence,
+  refusal of different values and refusal while a boot grant is published.
   Offline rotation uses the same policy confirmation and a matching vault
   revision after verified service stop and grant withdrawal. The ARMv5 test
   refuses a live client, an outstanding grant, a stale revision and retained
@@ -3971,6 +4021,16 @@ support per tested combination; refuse untested combinations without mutation.
   empty intent. The transaction test kills the writer after rename. The ARMv5
   pair verifies recovery of that role layout before authenticating to the
   original LUNs with the replacement.
+  The stopped RC0 console can review the current revision and distinguish a
+  retained replacement stage from an intent awaiting completion. The report
+  omits CHAP references and values and requires the boot grant to be withdrawn.
+  The local ARMv5 rehearsal verifies refusal before rename, completion after
+  rename while retaining the same credential inode, authenticated HTTPS on
+  the next start and review refusal while the grant is active.
+  The clean-build comparison requires both lanes to retain and replay this
+  record with the state-media and IPv4 recovery boots. The replay checks the
+  exact results and the ordered root, state mount and shutdown evidence.
+  [State recovery replay](support/REPRODUCIBILITY.md#check-the-state-recovery-records)
   **Desired preview:** authenticated caller-only projection, exact decimals and advisory path overlaps; no state access or target activation.
   Manual dashboard review preserves original input bytes and retires stale results.
   A guided disabled-target/LUN0 draft preserves existing definitions and validates
@@ -4526,6 +4586,11 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   approval, and retains the original HTTPS certificate when the replacement
   is incomplete. Both inventories were replayed with the seven prior records
   as one signed-pair campaign.
+  The offline replay also rechecks both detached signatures against
+  independently approved keys and the exact comparison receipts for the pair.
+  The nine archived records passed with the original test signatures. A
+  changed fallback signature and a mismatched candidate key fingerprint
+  each refused without producing a campaign receipt.
   [Native campaign replay](board/wd/ex4/HOST-REHEARSAL.md#review-the-signed-native-xz-campaign)
 - **M10.6 — User instructions.** Exact compatibility, backup, installation,
   verification, upgrade, rollback and unbrick steps; explicit unsupported cases.
@@ -4726,6 +4791,11 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   The RC0 check also compares the exported Buildroot dependency edges with
   the package graph, including provider substitutions for virtual packages
   and the project component's direct dependencies.
+  The offline build replay can check both packaged APIs and both license
+  inventories against the SPDX schema pinned by the exact build checkout.
+  Run `47120013359` at `ce786e6` reproduced both comparison receipts and
+  passed this check for each lane.
+  [Independent build replay](support/REPRODUCIBILITY.md#recheck-a-retained-rc0-build)
   A [download cache replay](support/REPRODUCIBILITY.md#replay-the-buildroot-download-cache-without-network-access)
   reconstructed the RC0 graph from a verified source export. The retained
   bundle yielded 54 cache entries. With the separately pinned Go binary SDK,

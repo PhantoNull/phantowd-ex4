@@ -136,10 +136,11 @@ the committed policy retained and stale writes refused.
 
 To recheck both lanes and their guest records together, download and
 extract the two `phantowd-rc0-images` artifacts, the full comparison and the
-small guest artifacts from one successful workflow attempt. Runs that record
+small guest artifacts from one successful workflow attempt. The verifier
+uses the recorded workflow to select the required guest records, including
 [cooling loss during active sessions](#check-rc0-cooling-loss-during-active-sessions)
-have eight guest records per lane, including `phantowd-rc0-cooling-runtime`.
-Earlier runs have seven per lane.
+and [state recovery](#check-the-state-recovery-records) when those checks
+are present.
 Keep the original artifact names as subdirectories of `RC0_RUN_ARTIFACTS`.
 Supply a trusted checkout at the exact commit named by the full receipt.
 
@@ -230,8 +231,34 @@ sh support/verify-rc0-run.sh "$RC0_RUN_ARTIFACTS" "$RC0_CHECKOUT" "$RUN_ID" "$RU
 The command reproduces the hosted comparison byte for byte and invokes the
 checkout's own guest verifiers, including the management boot comparison
 specified by that checkout's workflow. It prints a run record after both
-lanes and all guest records pass. Use the binary check below to verify the
-API recorded in the image SBOM.
+lanes and all guest records pass.
+
+Add `--with-sbom` to include both packaged API and package-license checks
+in the same replay. Supply the pinned host Go SDK and the SPDX schema whose
+SHA-256 is recorded in the exact checkout's `versions.env`. Include
+`debugfs` on `PATH`.
+
+```sh
+sh support/verify-rc0-run.sh --with-sbom "$HOST_GO" "$SPDX_SCHEMA" \
+  "$RC0_RUN_ARTIFACTS" "$RC0_CHECKOUT" "$RUN_ID" "$RUN_ATTEMPT"
+```
+
+The verifier checks each packaged API's Go module entries against the
+compiled binary, reconstructs the Buildroot license coverage for host and
+target packages, and checks the retained source and license inventory.
+It records both lane names and the schema digest after both lanes pass.
+
+Run `47120013359`, attempt 1, passed both clean lanes at `ce786e6`, tree
+`a713be2a47bb6c1cf62b167caf4700276377f548`. The local replay verified
+all 27 ZIP digests from GitHub, reconstructed the image and native XZ
+comparison receipts byte for byte, and checked 18 ext2 guest reports.
+The two native roots matched at 19,128,320 bytes and the comparison
+verified 1,137 filesystem paths. Both packaged APIs matched the two Go
+module entries, and each Buildroot inventory covered 76 required source
+records and 136 license copies. The additional startup review logs in
+both lanes verified authenticated HTTPS, the retained IPv4 policy and
+the refusal to advance an interrupted trial.
+[Independent RC0 build comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47120013359)
 
 For a successful source export, also keep the original
 `phantowd-rc0-source-evidence`, `phantowd-rc0-research-release` and
@@ -785,6 +812,42 @@ reports. Both packaged APIs matched their Go SBOM records. The additional
 registry serial logs from both lanes confirmed the same writable state UUID
 across their two boots and recorded the reopened volume data and HTTPS.
 [Independent build comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47082586445)
+
+## Check the state recovery records
+
+Each clean build retains its state recovery logs for 30 days under
+`phantowd-rc0-state-recovery-ATTEMPT-LANE`. Use both lane archives,
+the same-attempt comparison receipt and the exact checkout it names.
+The workflow and verifier use the same fixed list of required logs.
+
+```sh
+sh support/rc0-reproducibility-receipt.sh --verify-state-recovery \
+  "$STATE_RECOVERY_EVIDENCE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE" complete
+```
+
+The state-media guest must exhaust inodes while blocks remain available,
+observe the read-only state mount, refuse writes and restore the writable
+mount with authenticated management and the original policy. The IPv4
+guest must preserve policy and refuse to advance an interrupted trial.
+The CHAP guest must preserve the staged replacement before publication
+and complete a separately approved replacement after publication.
+The complete archive also proves retention of an interrupted IPv4
+publication, recovery of the original boot grant, masked administrator
+password recovery and authentication across distinct boots on the same
+state disk, and maintenance stop with an explicit NFS drain.
+Each log must show the read-only ext2 root, the writable state mount, the
+exact result, both unmount markers on the original state filesystem and
+the final reboot. The kernel unmount and init markers may appear in
+either order. The check matches the log checksums, source identity,
+workflow attempt and build lane to the independent image comparison.
+
+When checking a retained older attempt with the current verifier, choose the
+layout from that attempt's workflow. Use `legacy` for the first three
+logs, `boot-publication` when it added boot grant recovery,
+`network-publication` when it also added IPv4 publication recovery, or
+`admin-console` when it added both administrator console boots and
+excluded maintenance stop. List an exact layout with
+`sh support/qemu-rc0-check-state-recovery.sh --files LAYOUT`.
 
 ## Keep the mixed-load measurements
 

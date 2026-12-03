@@ -486,17 +486,19 @@ cp "$trial/source.txt" "$trial/SHA256SUMS" "$registry/"
 registry_seed=rc0-management.registry-seed.log
 registry_reopen=rc0-management.registry-reopen.log
 registry_uuid=11111111-2222-3333-4444-555555555555
-registry_build_log() {
+state_boot_log() (
+    phase=$1
+    shift
     printf '%s\r\n' \
         'VFS: Mounted root (ext2 filesystem) readonly on device 8:0.' \
         "EXT4-fs (sdb): mounted filesystem $registry_uuid r/w with ordered data mode. Quota mode: disabled." \
-        "$2" "EXT4-fs (sdb): unmounting filesystem $registry_uuid." \
-        "PHANTOWD_RC0_STATE_UNMOUNTED phase=$1" 'reboot: Restarting system'
-}
-registry_build_log registry-seed \
+        "$@" "EXT4-fs (sdb): unmounting filesystem $registry_uuid." \
+        "PHANTOWD_RC0_STATE_UNMOUNTED phase=$phase" 'reboot: Restarting system'
+)
+state_boot_log registry-seed \
     'PHANTOWD_RC0_REGISTRY_SEED original=bound second=unclaimed live_commit=refused live_review=refused stage_review=verified pending=retained stage_and_intent=preserved base_boot=verified append=published intent=retained revision=2' \
     > "$temporary/registry-seed.log"
-registry_build_log registry-reopen \
+state_boot_log registry-reopen \
     'PHANTOWD_RC0_REGISTRY_REOPEN retained_evidence=verified intent_review=verified interrupted_boot=refused same_file=refused stale_grant=refused incomplete_grant=refused wrong_uuid=refused publication=confirmed inode=retained original=bound second=bound data=verified https=verified revision=2' \
     > "$temporary/registry-reopen.log"
 cp "$temporary/registry-seed.log" "$registry/$registry_seed"
@@ -544,6 +546,110 @@ cp "$temporary/registry-reopen.log" "$registry/$registry_reopen"
 run_receipt --lane-source 123456789 2 two > "$registry/source.txt"
 seal_registry
 run_receipt --verify-volume-registry "$registry" "$full_receipt" 123456789 2 two >/dev/null
+
+state_recovery="$temporary/state-recovery"
+mkdir "$state_recovery"
+cp "$trial/source.txt" "$trial/SHA256SUMS" "$state_recovery/"
+media_log=rc0-management.state-media.log
+ipv4_log=rc0-management.network-boot-review.log
+chap_log=rc0-management.chap-rotation-review.log
+state_boot_log state-media "EXT4-fs (sdb): re-mounted $registry_uuid ro." \
+    "EXT4-fs (sdb): re-mounted $registry_uuid r/w." \
+    'PHANTOWD_RC0_STATE_MEDIA_ALLOCATIONS inodes=exhausted blocks=available read_only=observed writes=refused restored=available https=authenticated policy=unchanged' \
+    > "$temporary/state-media.log"
+cp "$temporary/state-media.log" "$state_recovery/$media_log"
+state_boot_log network-boot-review \
+    'PHANTOWD_RC0_NETWORK_BOOT_REVIEW https=authenticated policy=preserved status=review-required start=refused confirm=refused stage=retained' \
+    > "$state_recovery/$ipv4_log"
+state_boot_log chap-rotation-review \
+    'PHANTOWD_RC0_CHAP_ROTATION_REVIEW missing=observed initial=observed before_rename=refused after_rename=observed stage=retained inode=retained resumed=verified live=refused https=authenticated' \
+    > "$temporary/state-chap.log"
+cp "$temporary/state-chap.log" "$state_recovery/$chap_log"
+seal_state_recovery() (
+    cd "$state_recovery"
+    sha256sum "$media_log" "$ipv4_log" "$chap_log" source.txt SHA256SUMS > evidence.sha256
+)
+seal_state_recovery
+run_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one legacy > "$temporary/receipt"
+grep -Fx 'Verified RC0 state-recovery evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 two legacy
+sed 's/resumed=verified/resumed=skipped/' "$temporary/state-chap.log" > "$state_recovery/$chap_log"
+expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one legacy
+grep -F 'state-recovery evidence checksums differ' "$temporary/receipt-error" >/dev/null
+for edit in 's/resumed=verified/resumed=skipped/' 's/readonly/readwrite/' \
+    '/^EXT4-fs (sdb): unmounting/d' '/^PHANTOWD_RC0_STATE_UNMOUNTED /p' \
+    '/^EXT4-fs (sdb): unmounting/s/11111111/22222222/'
+do
+    sed "$edit" "$temporary/state-chap.log" > "$state_recovery/$chap_log"
+    seal_state_recovery
+    expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one legacy
+    grep -F 'state-recovery evidence lacks an ordered result and shutdown' "$temporary/receipt-error" >/dev/null
+done
+awk '/^EXT4-fs \(sdb\): unmounting/ { kernel = $0; next }
+    /^PHANTOWD_RC0_STATE_UNMOUNTED / { print; print kernel; next }
+    1' "$temporary/state-chap.log" > "$state_recovery/$chap_log"
+seal_state_recovery
+run_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one legacy >/dev/null
+sed '/^EXT4-fs (sdb): re-mounted .* ro\./d' "$temporary/state-media.log" > "$state_recovery/$media_log"
+seal_state_recovery
+expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one legacy
+grep -F 'state-recovery evidence lacks an ordered result and shutdown' "$temporary/receipt-error" >/dev/null
+
+# Exercise the exact historical inventories and the current combined record.
+network_publication_log=rc0-management.network-publication-recovery.log
+boot_publication_log=rc0-management.boot-publication-recovery.log
+admin_recovery_log=rc0-management.admin-console-recovery.log
+admin_reopen_log=rc0-management.admin-console-reopen.log
+maintenance_log=rc0-management.maintenance-stop.log
+cp "$temporary/state-media.log" "$state_recovery/$media_log"
+cp "$temporary/state-chap.log" "$state_recovery/$chap_log"
+state_boot_log network-publication-recovery \
+    'PHANTOWD_RC0_NETWORK_PUBLICATION_RECOVERY review=observed proof=independent boot_grant=refused stage=retained intent=confirmed current=unchanged prior_address=selected candidate=absent https=authenticated' \
+    > "$state_recovery/$network_publication_log"
+state_boot_log boot-publication-recovery \
+    'PHANTOWD_RC0_BOOT_PUBLICATION_RECOVERY empty=refused ordinary=refused proof=independent unknown=retained partial=retained missing=restored clone=original https=authenticated withdrawal=verified' \
+    > "$state_recovery/$boot_publication_log"
+state_boot_log admin-console-recovery \
+    'PHANTOWD_RC0_ADMIN_CONSOLE_RECOVERY console=masked granted=refused stale=refused pending=retained unknown=retained worker=refused identity=retained reused=refused old=refused old_session=refused new=authenticated revision=2 tls=retained policy=retained' \
+    > "$state_recovery/$admin_recovery_log"
+state_boot_log admin-console-reopen \
+    'PHANTOWD_RC0_ADMIN_CONSOLE_REOPEN boot=distinct revision=2 new=authenticated old=refused tls=retained policy=retained' \
+    > "$state_recovery/$admin_reopen_log"
+state_boot_log maintenance-stop \
+    'PHANTOWD_RC0_MAINTENANCE_STOP nfs_unconfirmed=refused grant=retained https=authenticated drained=verified withdrawn=verified retry=verified stale_restart=withheld' \
+    > "$state_recovery/$maintenance_log"
+
+seal_recovery_layout() (
+    cd "$state_recovery"
+    sha256sum "$@" source.txt SHA256SUMS > evidence.sha256
+)
+seal_recovery_layout "$media_log" "$ipv4_log" "$chap_log" "$boot_publication_log"
+run_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one boot-publication >/dev/null
+set -- "$media_log" "$ipv4_log" "$network_publication_log" "$chap_log" "$boot_publication_log"
+seal_recovery_layout "$@"
+run_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one network-publication >/dev/null
+set -- "$@" "$admin_recovery_log" "$admin_reopen_log"
+seal_recovery_layout "$@"
+run_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one admin-console >/dev/null
+expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one
+grep -F 'state-recovery evidence checksums differ' "$temporary/receipt-error" >/dev/null
+set -- "$@" "$maintenance_log"
+seal_recovery_layout "$@"
+run_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 state-recovery evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one unexpected-layout
+grep -F 'Unknown state recovery evidence layout' "$temporary/receipt-error" >/dev/null
+
+cp "$state_recovery/$admin_reopen_log" "$temporary/state-admin-reopen.log"
+sed "s/$registry_uuid/22222222-3333-4444-5555-666666666666/g" "$temporary/state-admin-reopen.log" > "$state_recovery/$admin_reopen_log"
+seal_recovery_layout "$@"
+expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one complete
+grep -F 'state-recovery evidence lacks both administrator recovery boots on the same state disk' "$temporary/receipt-error" >/dev/null
+cp "$temporary/state-admin-reopen.log" "$state_recovery/$admin_reopen_log"
+seal_recovery_layout "$@"
+mv "$state_recovery/$network_publication_log" "$temporary/network-publication-recovery.log"
+expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one complete
+grep -F 'state-recovery evidence requires a regular rc0-management.network-publication-recovery.log' "$temporary/receipt-error" >/dev/null
 
 initial="$temporary/initial-recovery"
 mkdir "$initial"

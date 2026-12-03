@@ -26,7 +26,7 @@ boundary, not a qualified controller driver or permission to transmit commands.
 ```text
 phantowd-lab build-release-manifest --artifacts DIR --public-key FILE --release-version VERSION --channel stable|beta|nightly --model ID --revision ID [--source-commit SHA] [--rc0-comparison-receipt FILE [--rc0-comparison-receipt-sha256 SHA256] | --expected-artifact-checksums FILE] [--buildroot-version VERSION] [--kernel-version VERSION] --minimum-installer VERSION --artifact NAME:ROLE [--revision ID ...] [--artifact NAME:ROLE ...]
 phantowd-lab inspect-github-release --tag VERSION --public-key FILE --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]
-phantowd-lab inspect-release --manifest FILE --signature FILE --public-key FILE --artifacts DIR --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]
+phantowd-lab inspect-release --manifest FILE --signature FILE --public-key FILE (--artifacts DIR | --metadata-only) --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]
 phantowd-lab plan-install --manifest FILE --signature FILE --public-key FILE --artifacts DIR --model ID --revision ID --channel stable|beta|nightly --installer-version VERSION [--current-version VERSION] [--verify-staging] [--fallback-bundle DIR --expected-fallback-manifest SHA256 [--fallback-public-key FILE --expected-fallback-key-id SHA256_ID]]
 phantowd-lab inspect-update FILE
 phantowd-lab inspect-mtd3 FILE
@@ -205,7 +205,7 @@ compares candidate hashes, aliases and the dependency roster with the actual
 public Buildroot loader, without starting Samba. It is not part of this CLI's
 authority and does not qualify dynamic modules, state or privileges.
 
-`inspect-release` checks a version-1 JSON manifest signed over its exact bytes
+For a full release check, `inspect-release --artifacts` checks a version-1 JSON manifest signed over its exact bytes
 with a detached raw 64-byte Ed25519 signature. The caller supplies a raw
 32-byte public key, the requested model/revision, and a directory containing
 the named payload files. The requested channel is explicit too, so a valid
@@ -228,6 +228,14 @@ when the signature, metadata, target, and every artifact pass; `2` means a parse
 release is invalid for that key/target, a requested prerequisite refuses it,
 or one or more payloads fail; `1` is
 reserved for usage, input, or structural errors.
+
+Use `inspect-release --metadata-only` to recheck a retained manifest, detached
+signature and approved key after payload archives expire. The command also
+checks the requested target, channel and any supplied build receipt or
+installer prerequisite. A successful result exits 0 with
+`metadata_valid: true`, `metadata_only: true` and `artifacts_checked: false`.
+Use `--current-version` with `--require-upgrade` to check a signed upgrade
+prerequisite in this mode. Full payload verification is a separate check.
 
 Both release-inspection commands optionally accept `--current-version` with the
 installed `vMAJOR.MINOR.PATCH` version. When supplied, a verified report adds an

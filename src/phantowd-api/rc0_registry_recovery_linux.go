@@ -10,11 +10,12 @@ import (
 	"io"
 	"os"
 
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/revisionstore"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/volumeregistry"
 	"golang.org/x/sys/unix"
 )
 
-type rc0VolumePublicationReview struct {
+type rc0PublicationReview struct {
 	SchemaVersion   int    `json:"schema_version"`
 	State           string `json:"state"`
 	CurrentRevision uint64 `json:"current_revision,omitempty"`
@@ -22,8 +23,24 @@ type rc0VolumePublicationReview struct {
 	IntentPresent   bool   `json:"intent_present"`
 }
 
+func (r *rc0PublicationReview) observe(observed revisionstore.PublicationReview) {
+	r.CurrentRevision = observed.CurrentRevision
+	r.StagePresent = observed.StagePresent
+	r.IntentPresent = observed.IntentPresent
+	switch {
+	case observed.StagePresent:
+		r.State = "stage-present"
+	case observed.IntentPresent:
+		r.State = "intent-present"
+	case observed.CurrentRevision == 0:
+		r.State = "uninitialized"
+	default:
+		r.State = "current-observed"
+	}
+}
+
 func writeInheritedRC0VolumeReview(ctx context.Context, output io.Writer) error {
-	report := rc0VolumePublicationReview{SchemaVersion: 1}
+	report := rc0PublicationReview{SchemaVersion: 1}
 	if err := withWithdrawnRC0Boot(ctx, func() (result error) {
 		root, err := lockInheritedRC0StateRoot()
 		if err != nil {
@@ -47,19 +64,7 @@ func writeInheritedRC0VolumeReview(ctx context.Context, output io.Writer) error 
 		if err != nil || !sameRC0PrivateStateRole(root, rc0VolumeRegistryRole, identity) {
 			return errRC0Review
 		}
-		report.CurrentRevision = observed.CurrentRevision
-		report.StagePresent = observed.StagePresent
-		report.IntentPresent = observed.IntentPresent
-		switch {
-		case observed.StagePresent:
-			report.State = "stage-present"
-		case observed.IntentPresent:
-			report.State = "intent-present"
-		case observed.CurrentRevision == 0:
-			report.State = "uninitialized"
-		default:
-			report.State = "current-observed"
-		}
+		report.observe(observed)
 		return nil
 	}); err != nil {
 		return err

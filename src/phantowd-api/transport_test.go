@@ -191,6 +191,37 @@ func TestAPITransportLoadsTLSOnlyForMatchingOrigin(t *testing.T) {
 	}
 }
 
+func TestTLSCertificateObservationUsesSnapshotTime(t *testing.T) {
+	first := time.Date(2026, 12, 1, 10, 0, 0, 0, time.FixedZone("fixture", 3600))
+	last := first.Add(24 * time.Hour)
+	transport := apiTransportConfig{TLSConfig: &tls.Config{Certificates: []tls.Certificate{{
+		Leaf: &x509.Certificate{NotBefore: first, NotAfter: last},
+	}}}}
+	for _, test := range []struct {
+		at   time.Time
+		want string
+	}{
+		{first.Add(-time.Second), "not-yet-valid"},
+		{first, "valid"},
+		{last, "valid"},
+		{last.Add(time.Second), "expired"},
+	} {
+		collect := func() (systemSnapshot, error) { return systemSnapshot{ObservedAt: test.at}, nil }
+		tlsSnapshot, err := transport.withTLSCertificateObservation(collect)()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := tlsSnapshot.TLSCertificate
+		if got == nil || got.Status != test.want || got.NotBefore != first.UTC() || got.NotAfter != last.UTC() {
+			t.Fatalf("certificate observation at %s = %+v, want %s and exact UTC limits", test.at, got, test.want)
+		}
+		httpSnapshot, err := (apiTransportConfig{}).withTLSCertificateObservation(collect)()
+		if err != nil || httpSnapshot.TLSCertificate != nil {
+			t.Fatal("plain HTTP included an HTTPS certificate observation")
+		}
+	}
+}
+
 func TestConfiguredTLSServerCompletesHTTPSRequest(t *testing.T) {
 	certPath, keyPath := writeTestTLSFiles(t, "127.0.0.1")
 	values := tlsEnvironment("127.0.0.1:8443", "https://127.0.0.1:8443", certPath, keyPath)

@@ -35,11 +35,14 @@ func main() {
 	provisionNAS := flag.Bool("provision-nas-policy", false, "publish initial NAS policy from stdin under inherited directory 3")
 	reviewRC0NASPublication := flag.Bool("review-rc0-nas-publication", false, "report NAS policy publication evidence from stopped RC0 state on FD 3")
 	confirmRC0NASPublication := flag.Bool("confirm-rc0-nas-publication", false, "confirm an already published NAS policy using the stopped RC0 state on FD 3 and approved policy on FD 4")
+	recoverRC0Network := flag.String("recover-rc0-network-publication", "", "review, retain or confirm the stopped RC0 IPv4 trial journal")
 	provisionAdmin := flag.Bool("provision-administrator", false, "initialize administrator from private stdin under inherited directory 3")
 	reviewAdmin := flag.Bool("review-administrator", false, "report read-only administrator evidence from the private account directory on FD 3 as the API user")
 	reviewRC0Admin := flag.Bool("review-rc0-administrator", false, "report read-only administrator evidence from the stopped RC0 state root on FD 3")
 	retainRC0AdminStage := flag.Bool("retain-rc0-administrator-stage", false, "preserve an unpublished administrator stage from the stopped RC0 state root on FD 3")
-	expectedRC0AdminRevision := flag.String("expected-administrator-revision", "", "independently confirmed current administrator revision for offline stage retention")
+	recoverRC0AdminPassword := flag.Bool("recover-rc0-administrator-password", false, "replace the administrator password from the stopped RC0 root console")
+	writeRC0AdminRecovery := flag.Bool("write-rc0-administrator-recovery", false, "commit administrator recovery using the trusted launcher descriptors")
+	expectedRC0AdminRevision := flag.String("expected-administrator-revision", "", "confirmed current administrator revision for offline retention or password recovery")
 	provisionRC0 := flag.Bool("provision-rc0-state", false, "provision RC0 from an inherited parent, initial policy, TLS bundle and private admin input")
 	resumeRC0 := flag.Bool("resume-rc0-state", false, "resume a complete, independently confirmed RC0 state provision")
 	consoleAdmin := flag.Bool("rc0-console-admin", false, "prompt for the administrator on the foreground console during RC0 state provisioning or resumption")
@@ -49,8 +52,11 @@ func main() {
 	provisionTLS := flag.Bool("provision-rc0-tls", false, "install the initial RC0 TLS identity from private stdin under inherited directory 3")
 	provisionIdentities := flag.Bool("provision-rc0-service-identities", false, "initialize the service identity allocation range in inherited RC0 state directory 3")
 	provisionSamba := flag.Bool("provision-rc0-samba-state", false, "initialize the Samba state roles in inherited RC0 state directory 3")
+	resumeSambaState := flag.Bool("resume-rc0-samba-state", false, "complete interrupted empty Samba state provisioning in inherited RC0 state directory 3")
 	provisionISCSI := flag.Bool("provision-rc0-iscsi-credentials", false, "initialize CHAP credentials using inherited RC0 state and policy confirmation")
+	resumeISCSIProvisioning := flag.Bool("resume-rc0-iscsi-provisioning", false, "complete an approved interrupted first CHAP publication with RC0 stopped")
 	rotateISCSI := flag.Bool("rotate-rc0-iscsi-credentials", false, "rotate CHAP credentials with management stopped and the boot grant withdrawn")
+	reviewISCSIRotation := flag.Bool("review-rc0-iscsi-rotation", false, "report stopped CHAP publication evidence from inherited RC0 state directory 3")
 	resumeISCSIRotation := flag.Bool("resume-rc0-iscsi-rotation", false, "confirm an already published CHAP rotation with management stopped and the boot grant withdrawn")
 	expectedISCSIRevision := flag.String("expected-iscsi-credential-revision", "", "confirmed current CHAP vault revision for offline rotation")
 	configureSamba := flag.String("configure-rc0-samba-account", "", "prepare or rotate a Samba account from inherited RC0 state directory 3")
@@ -97,8 +103,8 @@ func main() {
 	flag.Parse()
 	modes := 0
 	for _, selected := range []bool{
-		*rc0BootService != "", *reviewUpdateTrial, *reviewNASBackup, *verifyLUNAllocation, *verifySambaCode, *runSambaChild, *runSambaStatus, *sambaWorker != "", *configureSamba != "", *provisionISCSI, *rotateISCSI, *resumeISCSIRotation, *reviewRC0NASPublication, *confirmRC0NASPublication,
-		*selfTest, *storageBroker, *registryCommit, *reviewRC0Volumes, *confirmRC0Volumes, *retainRC0VolumeStage, *provisionNAS, *provisionAdmin, *reviewAdmin, *reviewRC0Admin, *retainRC0AdminStage, *provisionRC0, *resumeRC0, *reviewRC0, *retainRC0, *publishRC0, *provisionTLS, *provisionIdentities, *provisionSamba, *replaceTLS, *reviewTLS, *resumeTLS, *retainIncompleteTLS, *superviseRC0, *superviseRC0Boot, *nfsTest != "", *smbTest, *mountGuardTest,
+		*rc0BootService != "", *reviewUpdateTrial, *reviewNASBackup, *verifyLUNAllocation, *verifySambaCode, *runSambaChild, *runSambaStatus, *sambaWorker != "", *configureSamba != "", *provisionISCSI, *resumeISCSIProvisioning, *rotateISCSI, *reviewISCSIRotation, *resumeISCSIRotation, *reviewRC0NASPublication, *confirmRC0NASPublication, *recoverRC0Network != "",
+		*selfTest, *storageBroker, *registryCommit, *reviewRC0Volumes, *confirmRC0Volumes, *retainRC0VolumeStage, *provisionNAS, *provisionAdmin, *reviewAdmin, *reviewRC0Admin, *retainRC0AdminStage, *recoverRC0AdminPassword, *writeRC0AdminRecovery, *provisionRC0, *resumeRC0, *reviewRC0, *retainRC0, *publishRC0, *provisionTLS, *provisionIdentities, *provisionSamba, *resumeSambaState, *replaceTLS, *reviewTLS, *resumeTLS, *retainIncompleteTLS, *superviseRC0, *superviseRC0Boot, *nfsTest != "", *smbTest, *mountGuardTest,
 		*mdStackTest, *mdV10Fixture, *mdV10BrokerClient, *stateTest != "", *identityClient != "", *nasPolicyClient != "", *identityOwnerService, *nasOwnerService, *writableConsumer, *targetConsumer, *lioCredentialTest, *lioTargetTest,
 	} {
 		if selected {
@@ -111,8 +117,8 @@ func main() {
 	if !*registryCommit && *registryExpected != "" {
 		log.Fatal("registry revision requires commit mode")
 	}
-	if *retainRC0AdminStage != (*expectedRC0AdminRevision != "") {
-		log.Fatal("administrator stage retention requires the confirmed current revision")
+	if (*retainRC0AdminStage || *recoverRC0AdminPassword || *writeRC0AdminRecovery) != (*expectedRC0AdminRevision != "") {
+		log.Fatal("administrator stage retention or password recovery requires the confirmed current revision")
 	}
 	if (*rotateISCSI || *resumeISCSIRotation) != (*expectedISCSIRevision != "") {
 		log.Fatal("CHAP rotation requires the confirmed current vault revision")
@@ -135,7 +141,7 @@ func main() {
 	if !*publishRC0 && *expectedRC0Storage != "" {
 		log.Fatal("RC0 storage approval fingerprint requires state publication mode")
 	}
-	if !*provisionNAS && !*provisionRC0 && !*resumeRC0 && !*provisionISCSI && !*rotateISCSI && !*resumeISCSIRotation && !*publishRC0 && !*superviseRC0 && !*reviewRC0NASPublication && !*confirmRC0NASPublication && *nasInstallation != "" {
+	if !*provisionNAS && !*provisionRC0 && !*resumeRC0 && !*provisionISCSI && !*resumeISCSIProvisioning && !*rotateISCSI && !*resumeISCSIRotation && !*publishRC0 && !*superviseRC0 && !*reviewRC0NASPublication && !*confirmRC0NASPublication && *nasInstallation != "" {
 		log.Fatal("NAS installation ID requires provisioning, publication or supervision mode")
 	}
 	if *consoleAdmin && !*provisionRC0 && !*resumeRC0 {
@@ -260,12 +266,30 @@ func main() {
 		}
 		return
 	}
+	if *recoverRC0Network != "" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		err := recoverInheritedRC0NetworkPublication(ctx, *recoverRC0Network, os.Stdout)
+		stop()
+		if err != nil {
+			log.Fatal("RC0 IPv4 trial publication requires review")
+		}
+		return
+	}
 	if *confirmRC0NASPublication {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		err := confirmInheritedRC0NASPublication(ctx, *nasInstallation)
 		stop()
 		if err != nil {
 			log.Fatal("RC0 NAS policy publication requires review")
+		}
+		return
+	}
+	if *reviewISCSIRotation {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		err := writeInheritedRC0ISCSIRotationReview(ctx, os.Stdout)
+		stop()
+		if err != nil {
+			log.Fatal("RC0 iSCSI credential publication evidence unavailable")
 		}
 		return
 	}
@@ -286,9 +310,13 @@ func main() {
 		}
 		return
 	}
-	if *provisionISCSI {
+	if *provisionISCSI || *resumeISCSIProvisioning {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		err := provisionInheritedRC0ISCSICredentials(ctx, *nasInstallation, os.Stdin)
+		operation := provisionInheritedRC0ISCSICredentials
+		if *resumeISCSIProvisioning {
+			operation = resumeInheritedRC0ISCSIProvisioning
+		}
+		err := operation(ctx, *nasInstallation, os.Stdin)
 		stop()
 		if err != nil {
 			log.Fatal("RC0 iSCSI credential provisioning refused or requires review")
@@ -339,9 +367,9 @@ func main() {
 		}
 		return
 	}
-	if *provisionSamba {
+	if *provisionSamba || *resumeSambaState {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		err := provisionInheritedRC0SambaState(ctx)
+		err := provisionInheritedRC0SambaState(ctx, *resumeSambaState)
 		stop()
 		if err != nil {
 			log.Fatal("RC0 Samba state requires review")
@@ -383,6 +411,26 @@ func main() {
 		revision, err := strconv.ParseUint(*expectedRC0AdminRevision, 10, 64)
 		if err != nil || revision == 0 || retainInheritedRC0AdministratorStage(revision) != nil {
 			log.Fatal("administrator stage retention refused or requires review")
+		}
+		return
+	}
+	if *recoverRC0AdminPassword || *writeRC0AdminRecovery {
+		revision, err := strconv.ParseUint(*expectedRC0AdminRevision, 10, 64)
+		if err != nil || revision == 0 || strconv.FormatUint(revision, 10) != *expectedRC0AdminRevision {
+			log.Fatal("administrator password recovery requires a valid nonzero revision")
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		if *recoverRC0AdminPassword {
+			err = recoverInheritedRC0AdministratorPassword(ctx, revision)
+		} else {
+			err = writeInheritedRC0AdministratorRecovery(ctx, revision, os.Stdin)
+		}
+		stop()
+		if errors.Is(err, errRC0ConsoleUnavailable) || errors.Is(err, errRC0ConsoleInput) {
+			log.Fatal(err)
+		}
+		if err != nil {
+			log.Fatal("administrator password recovery refused or requires review")
 		}
 		return
 	}
@@ -628,7 +676,8 @@ func main() {
 		log.Fatal("development service configuration storage is unavailable")
 	}
 	defer closeServiceState()
-	server := newConfiguredServer(newHandlerWithNetworkTrial(collectLiveSystem, func() (storageSnapshot, error) {
+	collectDiagnostics := transport.withTLSCertificateObservation(collectLiveSystem)
+	server := newConfiguredServer(newHandlerWithNetworkTrial(collectDiagnostics, func() (storageSnapshot, error) {
 		return collectStorageFromBroker()
 	}, func() mdArraySnapshot {
 		return collectMDArrayInventory(os.DirFS("/proc"), os.DirFS("/sys"), time.Now())

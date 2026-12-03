@@ -1139,6 +1139,18 @@ and refuses non-Versatile PB machines. See the
   journal and refuses trial start and confirmation until a later successful
   startup reconciliation. Login and NAS policy readback remain available at
   the original address.
+  To recover an interrupted journal publication, stop RC0, withdraw the boot
+  grant, and run `--recover-rc0-network-publication=review` with the admitted
+  state root on FD 3. It reports the current revision and whether a stage
+  or transaction marker exists. Supply an independent private read-only
+  copy of the exact approved current trial record on FD 4 for the following
+  actions. With `retain`, the console preserves an unpublished stage and
+  any marker under revision-specific names in the state root. With `confirm`,
+  it finishes syncing the already published record and clears an empty
+  transaction marker. A stage blocks `confirm`. A missing current record or
+  conflicting evidence requires review. Both actions leave the live addresses
+  alone. Publish a new boot grant with the same approved network binding
+  and start RC0 normally to reconcile the address selected by that record.
   The `confirmed` phase from GET describes the durable journal decision.
   If the live address change cannot be verified after writing that decision,
   the confirmation request returns 503 `network_trial_reconciliation_required`.
@@ -1237,8 +1249,13 @@ and refuses non-Versatile PB machines. See the
   If publication stops after completing the stage, repeat the same publish
   command with the independently confirmed inputs. RC0 verifies the held clone
   against the original state mount and compares every staged role before
-  publishing that same directory. It preserves incomplete or mismatched
-  stages for review. Legacy staging may represent an interrupted withdrawal
+  publishing that same directory. If expected runtime roles are absent, use
+  `--rc0-boot-service=resume-publication` with the same independently
+  confirmed descriptors. This action requires the original verified state
+  clone in the retained publication directory. It checks every existing
+  role before creating missing files, then publishes that directory.
+  Partial files, different bytes, unexpected entries and a missing clone
+  require review. Legacy staging may represent an interrupted withdrawal
   and also requires review.
   After verified stop, `--rc0-boot-service=withdraw` detaches the identified
   clone and removes the fixed runtime roles. The platform keeps its original
@@ -1301,12 +1318,26 @@ and refuses non-Versatile PB machines. See the
   disconnect, retry the same action and wait for confirmation before
   withdrawing the boot grant. An active NFS export requires that confirmation.
   An interrupted active lifetime retains the boot grant for review.
+  To stop for local maintenance and withdraw the boot grant in one action,
+  run `/etc/init.d/S51phantowd-management maintenance-stop`. If NFS is
+  active, first confirm clients have flushed their writes and unmounted,
+  then use `maintenance-stop-nfs-drained`. The console holds the boot
+  lifecycle lock through both the stop and withdrawal. A pending drain
+  leaves management available and retains the grant. If withdrawal needs
+  review after a confirmed stop, retry the same command after resolving
+  the reported condition. Once withdrawal completes, startup requires
+  a newly published grant. The platform remains responsible for source
+  mounts and power control.
 - With RC0 stopped, a trusted root installer can run
   --provision-rc0-samba-state with the admitted state directory on FD 3.
   It publishes the root-private samba-state directory and the private
-  and state roles used for persistent Samba databases. A second initialization
-  or an interrupted stage requires review. RC0 holds the committed directory
-  and its two roles until shutdown.
+  and state roles used for persistent Samba databases. If initial
+  provisioning was interrupted, withdraw the boot grant and run
+  `--resume-rc0-samba-state` with that same admitted directory on FD 3.
+  The command completes an existing private stage with empty known roles
+  and publishes the original directory. Existing data, unfamiliar entries,
+  unsafe bindings and an already published Samba directory require review.
+  RC0 holds the committed directory and its two roles until shutdown.
   RC0 carries a separate code-only Samba root and its build-generated
   manifest. On a kernel read-only image, the root-only verifier
   --verify-rc0-samba-code checks the complete roster through its image
@@ -1350,6 +1381,14 @@ and refuses non-Versatile PB machines. See the
   It publishes the root-private `iscsi-credentials` role after syncing its
   contents. An active supervisor holds the state lock and prevents
   provisioning. An interrupted stage or repeat publication requires review.
+  To finish a complete interrupted first publication, withdraw the boot grant
+  and run `--resume-rc0-iscsi-provisioning`. Use the same state and policy
+  descriptors and provide the independently approved revision-1 credential
+  document on private stdin. The command matches the staged current file to
+  the approved document, syncs it and publishes the original private directory.
+  A repeat can confirm the same published revision after an uncertain reply.
+  An incomplete stage, a pending file or an outstanding intent in the already
+  published vault requires review.
 - For offline CHAP rotation, drain and stop the target and withdraw the
   boot grant. Run `--rotate-rc0-iscsi-credentials` with
   `--nas-installation-id` and `--expected-iscsi-credential-revision` set to
@@ -1363,6 +1402,11 @@ and refuses non-Versatile PB machines. See the
   QEMU disks the paired initiator must receive a CHAP refusal for the
   previous value and read the earlier checkpoints on the original LUNs
   with the replacement.
+  With the boot grant withdrawn, run `--review-rc0-iscsi-rotation` with
+  the admitted state directory on FD 3. It reports whether the initial
+  role is absent or staged, or returns the current revision when available
+  with flags for a pending file and publication intent. The report omits
+  credential references and values. The command leaves the vault unchanged.
   If the replacement already reached the current vault file and publication
   intent remains, use `--resume-rc0-iscsi-rotation` with the same stopped state,
   withdrawn grant, prior revision, policy descriptors and independently
@@ -1410,7 +1454,9 @@ and refuses non-Versatile PB machines. See the
   The [administrator transaction store](admincredentials/README.md) now backs
   running Linux authentication. The separate password-change endpoint below
   verifies the current password and coordinates replacement/session revocation.
-  Reset, recovery and durable ownership/bootstrap authority remain unimplemented.
+  The stopped root console can recover a configured administrator's password.
+  Durable first-use ownership and recovery from missing or corrupt account
+  state still require qualification.
 - QEMU alone compiles a `qemu`-tagged self-test with a disposable password so
   the guest can test setup, duplicate-setup rejection, login, denied access,
   CSRF-checked logout, and account reload after daemon restart. The self-test
@@ -1537,7 +1583,7 @@ and refuses non-Versatile PB machines. See the
 | `PUT /api/v1/file-services/configuration` | Development-only, Origin/CSRF-protected full revision commit; never activation |
 | `GET /api/v1/file-services/backup` | Authenticated download of initialized desired SMB/NFS policy; private configuration, not credentials or data |
 | `POST /api/v1/file-services/restore-preview` | Origin/CSRF-protected strict backup validation against an explicit expected revision; returns an unsaved replacement candidate |
-| `GET /api/v1/system` | Authenticated versioned JSON with observation time, kernel, architecture/GOARM, uptime, total/available memory, effective UID, kernel clock synchronization, optional EX4 SoC temperature and development safety flags |
+| `GET /api/v1/system` | Authenticated versioned JSON with observation time, kernel, architecture/GOARM, uptime, total/available memory, effective UID, kernel clock synchronization, optional HTTPS certificate validity and EX4 SoC temperature, and development safety flags |
 | `GET /api/v1/network/observation` | Authenticated manual observation of aggregate local kernel network counts |
 | `GET /api/v1/storage` | Authenticated, sorted, bounded kernel block-node observations, schema v2: name, major/minor, 512-byte-sector capacity, read-only/removable flags, partition number, transient parent name/major/minor for partitions, and `serial_status` / `wwn_status` for non-partition block nodes |
 | Incomplete or inconsistent storage inventory | `503 storage_unavailable`; no partial observations, raw identifiers or sysfs paths |
@@ -1555,6 +1601,12 @@ is returned. The live system snapshot also queries Linux with
 `kernel-unsynchronized`, `leap-adjustment` or `unavailable`. Query failure
 keeps the rest of the system snapshot usable. Clock-source trust and RTC
 accuracy require separate evidence. [Linux clock query](https://man7.org/linux/man-pages/man2/adjtimex.2.html)
+
+On the HTTPS listener, `tls_certificate` reports the UTC start and end dates
+of the loaded server leaf. Its `status` is `not-yet-valid`, `valid` or `expired`
+relative to the sample's device clock. The dashboard shows the expiry alongside
+the clock synchronization observation. Certificate contents, names and
+fingerprints are omitted. The field is absent on the development HTTP listener.
 
 `soc_temperature_millicelsius` is a kernel reading. The API includes it when
 the kernel device tree identifies the EX4 with a Kirkwood 88F6282 and a bounded
@@ -1694,8 +1746,32 @@ hides authenticated data and is never retried automatically. Explicit sign-in
 reconciliation must establish which password committed; inaccessible credential
 storage requires inspection/recovery, not another setup or forced reset.
 DOM, host refusal/concurrency/error tests, real ARMv5 HTTPS and independent
-two-boot handler tests cover this flow. Visual/accessibility qualification,
-ownership/bootstrap, certificate lifecycle and recovery are still release gates.
+two-boot handler tests cover this flow. Visual and accessibility qualification,
+ownership/bootstrap and certificate lifecycle remain release gates.
+
+### Administrator password recovery from the root console
+
+Stop RC0 for maintenance and withdraw the boot grant. With the admitted
+state root on FD 3, use `--review-rc0-administrator` to obtain the current
+record revision. Run `--recover-rc0-administrator-password` on a foreground
+root terminal with the same FD 3 and `--expected-administrator-revision`
+set to that revision. Enter the existing administrator name and enter the
+new password twice. The console suppresses echo and restores the terminal
+settings before committing.
+
+Recovery replaces only the existing verifier and increments the account
+revision once. It refuses an active or published boot grant, an unexpected
+revision, an existing pending file and reuse of the current password. Unclear
+storage or commit errors require another offline review before deciding how
+to proceed. Then publish a new boot grant, start RC0 normally, and verify
+login using the new password over the existing HTTPS identity.
+
+The `admin-console-recovery` ARMv5 guest fixture checks masked entry,
+refusal of the old session and password, the new authenticated session,
+and preservation of the TLS identity and NAS policy. A second boot on the
+same test disk verifies that the replacement and revision persist.
+
+### Administrator password interruption rehearsal
 
 Run the supervised RC0 password interruption rehearsal on a current ARMv5
 research image using the pinned host Go toolchain.

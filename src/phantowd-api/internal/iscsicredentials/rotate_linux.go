@@ -17,6 +17,13 @@ import (
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/revisionstore"
 )
 
+// ReviewOfflineRotation observes publication evidence without opening a writer
+// or returning credential values. The caller retains the stopped-state fence.
+func ReviewOfflineRotation(ctx context.Context, directory *os.File) (revisionstore.PublicationReview, error) {
+	report, err := revisionstore.ReviewPublication(ctx, directory, codec())
+	return report, mapError(err)
+}
+
 // RotateOffline replaces values for the same complete, confirmed reference
 // set. The launcher must fence new starts and verify teardown of the old
 // target before calling it. The store also excludes concurrent owners,

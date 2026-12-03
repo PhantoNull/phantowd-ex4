@@ -15,9 +15,9 @@ case "${1:-}" in
         run_attempt=$3
         lane=$4
         ;;
-    --verify-candidate|--verify-trial|--verify-trial-post-reboot|--verify-trial-preparation-boot|--verify-trial-first-boot-deadline|--verify-trial-fallback-approval|--verify-mixed|--verify-cooling-hold|--verify-cooling-console|--verify-cooling-trial-history|--verify-cooling-runtime|--verify-cooling-runtime-iscsi|--verify-network-trial|--verify-initial-recovery|--verify-initial-recovery-console|--verify-tls-persistence|--verify-tls-and-boot-resumption|--verify-nas-restore|--verify-nas-restore-recovery|--verify-volume-registry)
-        if [ "$#" -ne 6 ]; then
-            echo "usage: $0 $1 EVIDENCE-DIRECTORY RECEIPT RUN-ID RUN-ATTEMPT {one|two}" >&2
+    --verify-candidate|--verify-trial|--verify-trial-post-reboot|--verify-trial-preparation-boot|--verify-trial-first-boot-deadline|--verify-trial-fallback-approval|--verify-mixed|--verify-cooling-hold|--verify-cooling-console|--verify-cooling-trial-history|--verify-cooling-runtime|--verify-cooling-runtime-iscsi|--verify-network-trial|--verify-initial-recovery|--verify-initial-recovery-console|--verify-tls-persistence|--verify-tls-and-boot-resumption|--verify-nas-restore|--verify-nas-restore-recovery|--verify-volume-registry|--verify-state-recovery)
+        if [ "$#" -ne 6 ] && { [ "$1" != --verify-state-recovery ] || [ "$#" -ne 7 ]; }; then
+            echo "usage: $0 $1 EVIDENCE-DIRECTORY RECEIPT RUN-ID RUN-ATTEMPT {one|two} [STATE-RECOVERY-LAYOUT]" >&2
             exit 2
         fi
         mode=${1#--}
@@ -26,6 +26,7 @@ case "${1:-}" in
         run_id=$4
         run_attempt=$5
         lane=$6
+        state_recovery_layout=${7:-complete}
         ;;
     *)
         mode=full
@@ -187,7 +188,7 @@ if [ "$mode" = verify-mixed ]; then
 fi
 
 case "$mode" in
-verify-cooling-hold|verify-cooling-console|verify-cooling-trial-history|verify-cooling-runtime|verify-cooling-runtime-iscsi|verify-network-trial|verify-initial-recovery|verify-initial-recovery-console|verify-tls-persistence|verify-tls-and-boot-resumption|verify-nas-restore|verify-nas-restore-recovery|verify-volume-registry)
+verify-cooling-hold|verify-cooling-console|verify-cooling-trial-history|verify-cooling-runtime|verify-cooling-runtime-iscsi|verify-network-trial|verify-initial-recovery|verify-initial-recovery-console|verify-tls-persistence|verify-tls-and-boot-resumption|verify-nas-restore|verify-nas-restore-recovery|verify-volume-registry|verify-state-recovery)
     evidence_mode=${mode#verify-}
     case "$evidence_mode" in
         cooling-hold|cooling-console|cooling-trial-history) set -- rc0-management.cooling-hold.log ;;
@@ -196,6 +197,10 @@ verify-cooling-hold|verify-cooling-console|verify-cooling-trial-history|verify-c
         initial-recovery|initial-recovery-console) set -- rc0-management.initial-recovery-stage.log rc0-management.initial-recovery-resume.log ;;
         tls-persistence|tls-and-boot-resumption) set -- rc0-management.seed.log rc0-management.verify.log rc0-management.rotated.log ;;
         volume-registry) set -- rc0-management.registry-seed.log rc0-management.registry-reopen.log ;;
+        state-recovery)
+            files=$(sh "$script_dir/qemu-rc0-check-state-recovery.sh" --files "$state_recovery_layout")
+            # Only the trusted checker supplies the fixed list of filenames.
+            set -- $files ;;
         nas-restore|nas-restore-recovery)
             set -- rc0-management.restore-seed.log rc0-management.restore-reopen.log
             if [ "$evidence_mode" = nas-restore-recovery ]; then
@@ -243,6 +248,25 @@ verify-cooling-hold|verify-cooling-console|verify-cooling-trial-history|verify-c
                 echo 'volume-registry evidence lacks ordered recovery on the same state disk' >&2
                 exit 1
             fi
+            ;;
+        state-recovery)
+            for name do
+                phase=${name#rc0-management.}
+                if ! sh "$script_dir/qemu-rc0-check-state-recovery.sh" "${phase%.log}" "$left/$name" >&2; then
+                    echo "state-recovery evidence lacks an ordered result and shutdown in $name" >&2
+                    exit 1
+                fi
+            done
+            case "$state_recovery_layout" in
+                admin-console|complete)
+                    if ! awk '
+                        /^EXT4-fs \(sdb\): mounted filesystem / { disk[FILENAME] = $5 }
+                        END { exit !(disk[ARGV[1]] != "" && disk[ARGV[1]] == disk[ARGV[2]]) }
+                    ' "$left/rc0-management.admin-console-recovery.log" "$left/rc0-management.admin-console-reopen.log"; then
+                        echo 'state-recovery evidence lacks both administrator recovery boots on the same state disk' >&2
+                        exit 1
+                    fi ;;
+            esac
             ;;
         cooling-runtime|cooling-runtime-iscsi)
             set -- "$left/$1" "$left/$2"

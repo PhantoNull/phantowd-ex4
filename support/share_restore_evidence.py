@@ -403,15 +403,56 @@ def compare_restored_entries(before, after):
     }
 
 
-def verify_restored_tree(source, restored, source_sha256):
+def add_backup_archive_arguments(parser):
+    parser.add_argument("--backup-archive", help="quiesced regular file holding the backup archive")
+    parser.add_argument("--backup-sha256", help="independently recorded SHA-256 of the backup archive")
+
+
+def backup_archive_argument(parser, args, *, enabled, required=False):
+    if args.backup_archive is None and args.backup_sha256 is None and not required:
+        return None
+    if not enabled:
+        parser.error("backup archive options require a backup or restored-tree verification")
+    if not args.backup_archive or not args.backup_sha256 or not DIGEST.fullmatch(args.backup_sha256):
+        parser.error("--backup-archive and --backup-sha256 must be supplied together with a 64-digit lowercase SHA-256")
+    return args.backup_archive, args.backup_sha256
+
+
+@contextmanager
+def verified_backup_archive(archive):
+    if archive is None:
+        yield {}
+        return
+    path, expected_sha256 = archive
+    if not DIGEST.fullmatch(expected_sha256):
+        raise ValueError("backup archive SHA-256 must be lowercase hexadecimal")
+    with opened(path, os.O_PATH | os.O_NOFOLLOW) as pinned:
+        before = os.fstat(pinned)
+        if not stat.S_ISREG(before.st_mode):
+            raise ValueError("backup archive must be a regular file")
+        expected = stable_metadata(before)
+        with opened(f"/proc/self/fd/{pinned}", os.O_RDONLY) as descriptor:
+            if hash_exact_file(descriptor, before.st_size) != expected_sha256:
+                raise ValueError("backup archive SHA-256 differs")
+        if stable_metadata(os.fstat(pinned)) != expected:
+            raise ValueError("backup archive changed while being read")
+        yield {"backup_archive_sha256": expected_sha256, "backup_archive_bytes": before.st_size}
+        if (stable_metadata(os.fstat(pinned)) != expected or
+                stable_metadata(os.stat(path, follow_symlinks=False)) != expected):
+            raise ValueError("backup archive changed during verification")
+
+
+def verify_restored_tree(source, restored, source_sha256, *, backup_archive=None):
     if not DIGEST.fullmatch(source_sha256):
         raise ValueError("source manifest SHA-256 must be lowercase hexadecimal")
     before = load_entries(source, source_sha256)
-    return {
-        "format": "phantowd-share-restore-verification-v1",
-        "source_manifest_sha256": source_sha256,
-        **compare_restored_entries(before, collect_entries(restored)),
-    }
+    with verified_backup_archive(backup_archive) as backup:
+        return {
+            "format": "phantowd-share-restore-verification-v1",
+            "source_manifest_sha256": source_sha256,
+            **backup,
+            **compare_restored_entries(before, collect_entries(restored)),
+        }
 
 
 def sparse_data_blocks(size, holes, block_bytes):
@@ -484,6 +525,8 @@ def main():
                         help="compare two complete saved manifests")
     parser.add_argument("--verify-restored", nargs=2, metavar=("SOURCE_MANIFEST", "RESTORED_ROOT"),
                         help="compare an independently pinned source manifest with a fresh restored-tree observation")
+    parser.add_argument("--verify-backup", metavar="SOURCE_MANIFEST",
+                        help="verify the separately pinned source manifest and backup archive before a restore")
     parser.add_argument("--estimate-restore-space", metavar="SOURCE_MANIFEST",
                         help="estimate restore bytes and optional inode requirements from a pinned source manifest")
     parser.add_argument("--destination-block-bytes", type=int, choices=EXT_BLOCK_BYTES,
@@ -492,14 +535,20 @@ def main():
     parser.add_argument("--additional-inodes", type=int,
                         help="enable inode budgeting and add this many destination inodes")
     parser.add_argument("--source-sha256", help="independently recorded SHA-256 of the source manifest")
+    add_backup_archive_arguments(parser)
     args = parser.parse_args()
-    modes = (args.root, args.compare, args.verify_restored, args.estimate_restore_space)
+    modes = (args.root, args.compare, args.verify_restored, args.estimate_restore_space, args.verify_backup)
     if sum(value is not None for value in modes) != 1:
-        parser.error("choose a share root, --compare, --verify-restored or --estimate-restore-space")
-    pinned_manifest = args.verify_restored is not None or args.estimate_restore_space is not None
+        parser.error("choose a share root, --compare, --verify-restored, --verify-backup or --estimate-restore-space")
+    pinned_manifest = (args.verify_restored is not None or args.estimate_restore_space is not None
+                       or args.verify_backup is not None)
     if (args.source_sha256 is not None) != pinned_manifest or (
             args.source_sha256 is not None and not DIGEST.fullmatch(args.source_sha256)):
-        parser.error("--verify-restored and --estimate-restore-space require --source-sha256 with 64 lowercase hexadecimal digits")
+        parser.error("pinned-manifest modes require --source-sha256 with 64 lowercase hexadecimal digits")
+    backup_archive = backup_archive_argument(
+        parser, args, enabled=args.verify_backup is not None or args.verify_restored is not None,
+        required=args.verify_backup is not None,
+    )
     if args.estimate_restore_space is None and (
             args.destination_block_bytes is not None or args.additional_bytes is not None or
             args.additional_inodes is not None):
@@ -517,10 +566,27 @@ def main():
         json.dump(report, sys.stdout, sort_keys=True, separators=(",", ":"))
         sys.stdout.write("\n")
         return 0
+    if args.verify_backup is not None:
+        try:
+            load_entries(args.verify_backup, args.source_sha256)
+            with verified_backup_archive(backup_archive) as backup:
+                report = {
+                    "format": "phantowd-share-backup-verification-v1",
+                    "source_manifest_sha256": args.source_sha256,
+                    **backup,
+                    "verified": True,
+                }
+        except (OSError, ValueError, RuntimeError, OverflowError):
+            print("Share backup input is invalid, changed or unavailable", file=sys.stderr)
+            return 1
+        json.dump(report, sys.stdout, sort_keys=True, separators=(",", ":"))
+        sys.stdout.write("\n")
+        return 0
     if args.compare is not None or args.verify_restored is not None:
         try:
             comparison = (compare_manifests(*args.compare) if args.compare is not None
-                          else verify_restored_tree(*args.verify_restored, args.source_sha256))
+                          else verify_restored_tree(*args.verify_restored, args.source_sha256,
+                                                    backup_archive=backup_archive))
         except (OSError, ValueError, RuntimeError, OverflowError):
             print("Share manifest comparison input is invalid, changed or unavailable", file=sys.stderr)
             return 1

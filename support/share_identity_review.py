@@ -13,7 +13,8 @@ import struct
 import sys
 
 from share_restore_evidence import (
-    ACL_NAMES, DIGEST, collect_entries, compare_restored_entries, load_entries, opened, stable_metadata, unique_object,
+    ACL_NAMES, DIGEST, add_backup_archive_arguments, backup_archive_argument, collect_entries, compare_restored_entries,
+    load_entries, opened, stable_metadata, unique_object, verified_backup_archive,
 )
 
 
@@ -164,7 +165,8 @@ def remap_acl(encoded, users, groups):
     return (ACL_VERSION + b"".join(ACL_ENTRY.pack(*entry) for entry in entries)).hex()
 
 
-def verify_remapped(source, roster, restored, mapping, source_sha256, roster_sha256, mapping_sha256):
+def verify_remapped(source, roster, restored, mapping, source_sha256, roster_sha256, mapping_sha256, *,
+                    backup_archive=None):
     if not DIGEST.fullmatch(source_sha256):
         raise ValueError("the source manifest requires a lowercase SHA-256 digest")
     approved = load_roster(roster, roster_sha256)
@@ -178,13 +180,15 @@ def verify_remapped(source, roster, restored, mapping, source_sha256, roster_sha
         attributes = {name: remap_acl(value, users, groups) if name in ACL_NAMES else value
                       for name, value in row["attributes"].items()}
         expected[path] = {**row, "uid": users[row["uid"]], "gid": groups[row["gid"]], "attributes": attributes}
-    return {
-        "format": "phantowd-share-remapped-restore-verification-v1",
-        "source_manifest_sha256": source_sha256,
-        "identity_roster_sha256": roster_sha256,
-        "identity_mapping_sha256": mapping_sha256,
-        **compare_restored_entries(expected, collect_entries(restored)),
-    }
+    with verified_backup_archive(backup_archive) as backup:
+        return {
+            "format": "phantowd-share-remapped-restore-verification-v1",
+            "source_manifest_sha256": source_sha256,
+            "identity_roster_sha256": roster_sha256,
+            "identity_mapping_sha256": mapping_sha256,
+            **backup,
+            **compare_restored_entries(expected, collect_entries(restored)),
+        }
 
 
 def main():
@@ -196,17 +200,20 @@ def main():
     parser.add_argument("--verify-remapped", metavar="RESTORED_ROOT", help="verify a quiesced restored share")
     parser.add_argument("--identity-map", help="approved source-to-destination UID and GID pairs")
     parser.add_argument("--identity-map-sha256", help="independently recorded identity map digest")
+    add_backup_archive_arguments(parser)
     args = parser.parse_args()
     remap_options = [value is not None for value in (args.verify_remapped, args.identity_map, args.identity_map_sha256)]
     if any(remap_options) and not all(remap_options):
         parser.error("--verify-remapped requires --identity-map and --identity-map-sha256")
+    backup_archive = backup_archive_argument(parser, args, enabled=args.verify_remapped is not None)
     try:
         if args.verify_remapped is None:
             report = review(args.source_manifest, args.identity_roster, args.source_sha256, args.roster_sha256)
         else:
             report = verify_remapped(args.source_manifest, args.identity_roster, args.verify_remapped,
-                                     args.identity_map, args.source_sha256, args.roster_sha256, args.identity_map_sha256)
-    except (OSError, ValueError, RecursionError):
+                                     args.identity_map, args.source_sha256, args.roster_sha256, args.identity_map_sha256,
+                                     backup_archive=backup_archive)
+    except (OSError, ValueError, RuntimeError, OverflowError):
         print("Share identity review input is invalid, changed or unavailable", file=sys.stderr)
         return 1
     print(json.dumps(report, sort_keys=True))

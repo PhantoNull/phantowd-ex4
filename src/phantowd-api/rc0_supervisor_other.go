@@ -49,12 +49,24 @@ func writeInheritedRC0AdministratorReview(context.Context, io.Writer) error {
 	return errors.New("RC0 administrator review requires Linux")
 }
 
+func recoverInheritedRC0NetworkPublication(context.Context, string, io.Writer) error {
+	return errors.New("RC0 IPv4 trial publication requires Linux")
+}
+
 func writeInheritedAdministratorReview(context.Context, io.Writer) error {
 	return errors.New("administrator review requires Linux")
 }
 
 func retainInheritedRC0AdministratorStage(uint64) error {
 	return errors.New("RC0 administrator stage retention requires Linux")
+}
+
+func recoverInheritedRC0AdministratorPassword(context.Context, uint64) error {
+	return errors.New("RC0 administrator password recovery requires Linux")
+}
+
+func writeInheritedRC0AdministratorRecovery(context.Context, uint64, io.Reader) error {
+	return errors.New("RC0 administrator password recovery requires Linux")
 }
 
 func resumeInheritedRC0TLS(string, string, string) error {
@@ -81,12 +93,20 @@ func provisionInheritedRC0ServiceIdentities(context.Context, io.Reader) error {
 	return errors.New("RC0 service identity provisioning requires Linux")
 }
 
-func provisionInheritedRC0SambaState(context.Context) error {
+func provisionInheritedRC0SambaState(context.Context, bool) error {
 	return errors.New("RC0 Samba state provisioning requires Linux")
 }
 
 func provisionInheritedRC0ISCSICredentials(context.Context, string, io.Reader) error {
 	return errors.New("RC0 iSCSI credential provisioning requires Linux")
+}
+
+func resumeInheritedRC0ISCSIProvisioning(context.Context, string, io.Reader) error {
+	return errors.New("RC0 iSCSI credential provisioning recovery requires Linux")
+}
+
+func writeInheritedRC0ISCSIRotationReview(context.Context, io.Writer) error {
+	return errors.New("RC0 iSCSI credential publication review requires Linux")
 }
 
 func rotateInheritedRC0ISCSICredentials(context.Context, string, uint64, io.Reader) error {

@@ -273,6 +273,26 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Record state recovery results
+        run: |
+          reports="$RUNNER_TEMP/phantowd-rc0"
+          comparison="$RUNNER_TEMP/phantowd-rc0-comparison/rc0-armv5"
+          evidence="$RUNNER_TEMP/rc0-state-recovery"
+          recovery_logs=$(sh support/qemu-rc0-check-state-recovery.sh --files complete)
+          set -- $recovery_logs
+          mkdir "$evidence"
+          for name do cp "$reports/$name" "$evidence/"; done
+          cp "$reports/source.txt" "$comparison/SHA256SUMS" "$evidence/"
+          (cd "$evidence" && sha256sum "$@" source.txt SHA256SUMS > evidence.sha256)
+
+      - name: Keep the small state recovery evidence
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: phantowd-rc0-state-recovery-${{ github.run_attempt }}-${{ matrix.instance }}
+          path: ${{ runner.temp }}/rc0-state-recovery/
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Record management TLS persistence and replacement
         run: |
           reports="$RUNNER_TEMP/phantowd-rc0"
@@ -329,6 +349,12 @@ jobs:
             ${{ runner.temp }}/phantowd-rc0/rc0-management.cooling-hold.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.state-media.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.network-boot-review.log
+            ${{ runner.temp }}/phantowd-rc0/rc0-management.network-publication-recovery.log
+            ${{ runner.temp }}/phantowd-rc0/rc0-management.chap-rotation-review.log
+            ${{ runner.temp }}/phantowd-rc0/rc0-management.maintenance-stop.log
+            ${{ runner.temp }}/phantowd-rc0/rc0-management.boot-publication-recovery.log
+            ${{ runner.temp }}/phantowd-rc0/rc0-management.admin-console-recovery.log
+            ${{ runner.temp }}/phantowd-rc0/rc0-management.admin-console-reopen.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.seed.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.verify.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.rotated.log
@@ -604,6 +630,20 @@ jobs:
             sh support/rc0-reproducibility-receipt.sh --verify-volume-registry \
               "$RUNNER_TEMP/rc0-volume-registry/phantowd-rc0-volume-registry-$GITHUB_RUN_ATTEMPT-$lane" \
               "$RUNNER_TEMP/rc0-reproducibility.txt" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$lane"
+          done
+
+      - name: Download the two state recovery records
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: phantowd-rc0-state-recovery-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/rc0-state-recovery
+
+      - name: Verify both state recovery records against the comparison receipt
+        run: |
+          for lane in one two; do
+            sh support/rc0-reproducibility-receipt.sh --verify-state-recovery \
+              "$RUNNER_TEMP/rc0-state-recovery/phantowd-rc0-state-recovery-$GITHUB_RUN_ATTEMPT-$lane" \
+              "$RUNNER_TEMP/rc0-reproducibility.txt" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$lane" complete
           done
 
       - name: Download the two TLS persistence records

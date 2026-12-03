@@ -60,7 +60,9 @@ try {
     "-nodes", "-days", "1", "-subj",
     "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1", "-keyout", key, "-out", cert]);
   const ca = readFileSync(cert);
-  const spki = new X509Certificate(ca).publicKey.export({ type: "spki", format: "der" });
+  const certificate = new X509Certificate(ca);
+  const spki = certificate.publicKey.export({ type: "spki", format: "der" });
+  const certificateExpiry = new Date(certificate.validTo).toISOString().slice(0, 19).replace("T", " ");
   const pin = createHash("sha256").update(spki).digest("base64");
   const listen = `127.0.0.1:${await freePort()}`;
   const origin = `https://${listen}`;
@@ -181,6 +183,8 @@ try {
     throw new Error(`${error.message}: ${view}`);
   });
   assert.equal(await evaluate("document.activeElement.id"), "page-title", "keyboard sign-in lost its focus destination");
+  assert.equal(await evaluate('document.querySelector("#tls-certificate-value").textContent'),
+    `HTTPS certificate expires ${certificateExpiry} UTC`, "the dashboard did not show the HTTPS certificate expiration");
   const availableStatus = await evaluate(`${status}.textContent`);
   const temperature = await evaluate(`(() => {
     const element = document.querySelector("#soc-temperature-value");
@@ -492,6 +496,7 @@ try {
     !${snapshot}.hasAttribute("datetime") &&
     document.querySelector("#kernel-value").textContent === "Unavailable" &&
     document.querySelector("#soc-temperature-value").hidden &&
+    document.querySelector("#tls-certificate-value").hidden &&
     !document.querySelector("#error-banner").hidden`));
   assert.equal(await evaluate("document.activeElement.id"), "refresh", "failed refresh lost keyboard focus");
   await evaluate('document.querySelector("#support-download").focus();');

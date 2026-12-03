@@ -35,6 +35,38 @@ type apiTransportConfig struct {
 	TLSConfig     *tls.Config
 }
 
+type tlsCertificateObservation struct {
+	Status    string    `json:"status"`
+	NotBefore time.Time `json:"not_before"`
+	NotAfter  time.Time `json:"not_after"`
+}
+
+func (config apiTransportConfig) withTLSCertificateObservation(collect collector) collector {
+	if config.TLSConfig == nil || len(config.TLSConfig.Certificates) != 1 {
+		return collect
+	}
+	leaf := config.TLSConfig.Certificates[0].Leaf
+	if leaf == nil {
+		return collect
+	}
+	notBefore, notAfter := leaf.NotBefore.UTC(), leaf.NotAfter.UTC()
+	return func() (systemSnapshot, error) {
+		snapshot, err := collect()
+		if err != nil {
+			return snapshot, err
+		}
+		status := "valid"
+		switch {
+		case snapshot.ObservedAt.Before(notBefore):
+			status = "not-yet-valid"
+		case snapshot.ObservedAt.After(notAfter):
+			status = "expired"
+		}
+		snapshot.TLSCertificate = &tlsCertificateObservation{Status: status, NotBefore: notBefore, NotAfter: notAfter}
+		return snapshot, nil
+	}
+}
+
 type environmentLookup func(string) (string, bool)
 
 func loadAPITransportConfig() (apiTransportConfig, error) {

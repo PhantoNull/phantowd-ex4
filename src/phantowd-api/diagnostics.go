@@ -47,6 +47,7 @@ type systemSnapshot struct {
 	Memory               memoryInfo                 `json:"memory"`
 	EffectiveUID         int                        `json:"effective_uid"`
 	ClockSynchronization clockSynchronizationStatus `json:"clock_synchronization,omitempty"`
+	TLSCertificate       *tlsCertificateObservation `json:"tls_certificate,omitempty"`
 	SoCTemperatureStatus socTemperatureStatus       `json:"soc_temperature_status,omitempty"`
 	SoCTemperatureMilliC *int32                     `json:"soc_temperature_millicelsius,omitempty"`
 }

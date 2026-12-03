@@ -4,7 +4,11 @@
 package networkpolicy
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"os"
+	"strconv"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/bootidentity"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/revisionstore"
@@ -12,11 +16,24 @@ import (
 
 type TrialJournal struct{ store *revisionstore.Store[Trial] }
 
+const (
+	TrialCurrentName = "network-trial.json"
+	TrialMaxBytes    = maxTrialBytes
+)
+
 // OpenTrialJournal requires a private directory dedicated to a single trial.
 // Any entry alongside the current record requires owner review.
 func OpenTrialJournal(directory *os.File) (*TrialJournal, error) {
-	store, err := revisionstore.OpenDirectoryWithCodec(directory, revisionstore.Codec[Trial]{
-		CurrentName:        "network-trial.json",
+	store, err := revisionstore.OpenDirectoryWithCodec(directory, trialCodec())
+	if err != nil {
+		return nil, err
+	}
+	return &TrialJournal{store}, nil
+}
+
+func trialCodec() revisionstore.Codec[Trial] {
+	return revisionstore.Codec[Trial]{
+		CurrentName:        TrialCurrentName,
 		PendingName:        "network-trial.pending",
 		IntentName:         "network-trial.intent",
 		MaxBytes:           maxTrialBytes,
@@ -26,11 +43,48 @@ func OpenTrialJournal(directory *os.File) (*TrialJournal, error) {
 		ValidateTransition: validateTrialTransition,
 		RefusePending:      true,
 		RefuseExtraEntries: true,
-	})
-	if err != nil {
-		return nil, err
 	}
-	return &TrialJournal{store}, nil
+}
+
+func ReviewTrialPublication(ctx context.Context, directory *os.File) (revisionstore.PublicationReview, error) {
+	return revisionstore.ReviewPublication(ctx, directory, trialCodec())
+}
+
+// ConfirmTrialPublication completes durability of an already named current
+// record. It leaves network application to the normal bound startup owner.
+func ConfirmTrialPublication(ctx context.Context, directory *os.File, approved []byte) error {
+	trial, err := decodeApprovedTrial(approved)
+	if err != nil {
+		return err
+	}
+	return revisionstore.ReconcilePublishedIntent(ctx, directory, trialCodec(), trial)
+}
+
+// RetainTrialStage moves unpublished evidence out of the journal while
+// keeping its approved current decision. It does not interpret stage bytes.
+func RetainTrialStage(ctx context.Context, directory, parent *os.File, approved []byte) error {
+	trial, err := decodeApprovedTrial(approved)
+	if err != nil {
+		return err
+	}
+	revision := strconv.FormatUint(trial.Revision(), 10)
+	return revisionstore.RetainUnpublishedStage(ctx, directory, parent, trialCodec(), trial,
+		".network-trial-retained-"+revision, ".network-trial-retained-intent-"+revision)
+}
+
+func decodeApprovedTrial(approved []byte) (Trial, error) {
+	trial, err := decodeTrial(bytes.NewReader(approved))
+	if err != nil || trial.doc.PortMAC == "" {
+		return Trial{}, ErrTrial
+	}
+	if _, err := trial.additiveIPv4Alias(); err != nil {
+		return Trial{}, err
+	}
+	canonical, err := json.Marshal(trial)
+	if err != nil || !bytes.Equal(canonical, approved) {
+		return Trial{}, ErrTrial
+	}
+	return trial, nil
 }
 
 func (j *TrialJournal) Load() (Trial, error) { return j.store.Load() }

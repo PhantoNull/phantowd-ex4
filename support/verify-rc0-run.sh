@@ -4,15 +4,28 @@
 set -eu
 export GIT_NO_REPLACE_OBJECTS=1
 
-with_source=false
-if [ "${1-}" = '--with-source' ]; then
-    with_source=true
-    shift
-fi
-if [ "$#" -ne 4 ]; then
-    echo "Usage: $0 [--with-source] EXTRACTED-ARTIFACT-DIR EXACT-CHECKOUT RUN-ID RUN-ATTEMPT" >&2
+usage() {
+    echo "Usage: $0 [--with-source] [--with-sbom HOST-GO SPDX-SCHEMA] EXTRACTED-ARTIFACT-DIR EXACT-CHECKOUT RUN-ID RUN-ATTEMPT" >&2
     exit 2
-fi
+}
+
+with_source=false
+sbom_go=
+while [ "$#" -gt 4 ]; do
+    case "$1" in
+        --with-source)
+            "$with_source" && usage
+            with_source=true
+            shift ;;
+        --with-sbom)
+            [ -z "$sbom_go" ] && [ "$#" -ge 7 ] && [ -f "$2" ] && [ -x "$2" ] && [ -f "$3" ] || usage
+            sbom_go=$(realpath -- "$2")
+            sbom_schema=$(realpath -- "$3")
+            shift 3 ;;
+        *) usage ;;
+    esac
+done
+[ "$#" -eq 4 ] || usage
 for number in "$3" "$4"; do
     case "$number" in
         ''|0*|*[!0123456789]*) echo 'Run ID and attempt must be positive decimal integers' >&2; exit 2 ;;
@@ -33,9 +46,21 @@ if [ "$(git rev-parse --show-toplevel)" != "$checkout" ]; then
 fi
 commit=$(git rev-parse --verify 'HEAD^{commit}')
 tree=$(git rev-parse --verify "$commit^{tree}")
-if ! git diff --quiet "$commit" -- support .github/workflows/rc0-reproducibility.yml; then
+if ! git diff --quiet "$commit" -- support .github/workflows/rc0-reproducibility.yml versions.env; then
     echo 'The RC0 verification tools must match the exact checkout' >&2
     exit 1
+fi
+if [ -n "$sbom_go" ]; then
+    . ./versions.env
+    schema_digest=$(sha256sum < "$sbom_schema")
+    if [ "${schema_digest%% *}" != "$CYCLONEDX_SPDX_SCHEMA_SHA256" ]; then
+        echo 'The SPDX schema differs from the RC0 checkout pin' >&2
+        exit 1
+    fi
+    if ! debugfs=$(command -v debugfs); then
+        echo 'The SBOM replay requires debugfs on PATH' >&2
+        exit 1
+    fi
 fi
 workflow=$(git show "$commit:.github/workflows/rc0-reproducibility.yml")
 case "$workflow" in
@@ -110,12 +135,27 @@ esac
 case "$workflow" in
     *'--verify-volume-registry '*) set -- "$@" volume-registry:volume-registry ;;
 esac
+case "$workflow" in
+    *'--verify-state-recovery '*) set -- "$@" state-recovery:state-recovery ;;
+esac
 for lane in one two; do
     for evidence do
         sh "$checker" "--verify-${evidence%%:*}" \
             "$artifacts/phantowd-rc0-${evidence#*:}-$attempt-$lane" "$receipt" "$run_id" "$attempt" "$lane" >&2
     done
 done
+
+if [ -n "$sbom_go" ]; then
+    for lane in one two; do
+        image_dir="$images-$lane/rc0-armv5"
+        python3 -B support/container/augment-cyclonedx.py "$sbom_go" "$debugfs" \
+            "$image_dir/rootfs.ext2" --verify-archived \
+            --expected-go-version "$GO_VERSION" < "$image_dir/sbom.cdx.json" >&2
+        python3 -B support/container/rc0-license-coverage.py \
+            "$image_dir" "$BUILDROOT_VERSION" "$sbom_schema" --check-collected >&2
+        printf 'Verified packaged Go modules and Buildroot license coverage for lane %s\n' "$lane" >&2
+    done
+fi
 
 native_release_digest=
 if "$with_source"; then
@@ -164,4 +204,7 @@ if "$with_source"; then
 fi
 if [ -n "$native_release_digest" ]; then
     printf '%s\n' "native_release_sha256=${native_release_digest%% *}"
+fi
+if [ -n "$sbom_go" ]; then
+    printf '%s\n' sbom_lanes_verified=one,two "spdx_schema_sha256=${schema_digest%% *}"
 fi

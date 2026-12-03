@@ -4,6 +4,7 @@
 """Recheck retained RC0 recovery evidence against two trusted receipts."""
 
 import argparse
+from functools import partial
 import hashlib
 import json
 from pathlib import Path
@@ -49,6 +50,7 @@ PASSWORD_STATE_MOUNT = re.compile(
     r"EXT4-fs \(sdb\): mounted filesystem ([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}) r/w .+"
 )
 SHA256 = re.compile(r"[0-9a-f]{64}")
+KEY_ID = re.compile(r"sha256:[0-9a-f]{64}")
 BOOT_FILES = ("zImage", "versatile-pb.dtb", "rootfs.ext2")
 SERVICE_BOOT = "PHANTOWD_RC0_SERVICE_ARCHIVE_BOOT"
 APPROVED_MANIFESTS_RECORD = "approved-manifests.sha256"
@@ -404,13 +406,15 @@ def verify_mode_records(mode, content, receipts, preview_digest, require_prepara
 def verify(mode, directory, candidate, fallback, preview_digest, expected_evidence_digest=None,
            require_preparation_boot=False, require_service_boot_sets=False, approved_manifests=None,
            require_seed_rollback=False, approved_xz_sha256=None, *, require_first_boot_deadline=False,
-           require_fallback_approval=False):
+           require_fallback_approval=False, signature_check=None):
     content, manifest_digest = load_mode_evidence(mode, directory, expected_evidence_digest)
-    verify_mode_records(mode, content, (read(candidate), read(fallback)), preview_digest,
+    receipts = read(candidate), read(fallback)
+    signatures = signature_check(receipts) if signature_check is not None else ()
+    verify_mode_records(mode, content, receipts, preview_digest,
                         require_preparation_boot, require_service_boot_sets, approved_manifests, require_seed_rollback,
                         approved_xz_sha256, require_first_boot_deadline=require_first_boot_deadline,
                         require_fallback_approval=require_fallback_approval)
-    return manifest_digest
+    return manifest_digest, signatures
 
 
 def read_campaign_pins(path, modes):
@@ -428,10 +432,40 @@ def read_campaign_pins(path, modes):
     return approved
 
 
+def verify_release_signatures(verifier, manifest_paths, manifests, receipt_paths, signature_inputs, receipts):
+    executable = verifier.resolve(strict=True)
+    if not executable.is_file():
+        raise ValueError("the trusted host release verifier must be a regular file")
+    key_ids = []
+    for role, manifest, data, receipt_path, (signature, public_key, key_id), receipt in zip(
+            ROLES, manifest_paths, manifests, receipt_paths, signature_inputs, receipts, strict=True):
+        receipt_sha256 = digest(receipt)
+        checked = subprocess.run(
+            [str(executable), "inspect-release", "--metadata-only", "--manifest", str(manifest),
+             "--signature", signature, "--public-key", public_key, "--expected-key-id", key_id,
+             "--rc0-comparison-receipt", str(receipt_path), "--rc0-comparison-receipt-sha256", receipt_sha256,
+             "--model", "phantowd-ex4-research", "--revision", "qemu-armv5-only", "--channel", "nightly"],
+            stdin=subprocess.DEVNULL, capture_output=True, timeout=15, check=False,
+        )
+        if checked.returncode != 0:
+            raise ValueError(f"{role} detached release signature or metadata was refused")
+        report = json.loads(checked.stdout)
+        if not (report["metadata_only"] is True and report["metadata_valid"] is True
+                and report["signature_valid"] is True and report["artifacts_checked"] is False
+                and report["installation_authorized"] is False
+                and report["artifact_checksums_status"] == report["source_commit_status"] == "matched"
+                and report["manifest_sha256"] == digest(data) and report["signing_key_id"] == key_id
+                and report["expected_rc0_comparison_sha256"] == receipt_sha256):
+            raise ValueError(f"{role} signature verification does not match the retained inputs")
+        key_ids.append(f"{role}_signing_key_id={key_id}")
+    return ("detached_release_signatures=verified", *key_ids)
+
+
 def verify_campaign(campaign, directory, candidate, fallback, preview_digest, approvals, require_preparation_boot=False,
                     require_service_boot_sets=False, approved_manifests=None, require_seed_rollback=False,
                     approved_xz_sha256=None, *, require_first_boot_deadline=False, require_fallback_approval=False,
-                    require_password_interruption=False, require_tls_publication_interruptions=False):
+                    require_password_interruption=False, require_tls_publication_interruptions=False,
+                    signature_check=None):
     modes = CAMPAIGNS[campaign]
     native = campaign == NATIVE_CAMPAIGN
     if require_password_interruption:
@@ -459,6 +493,7 @@ def verify_campaign(campaign, directory, candidate, fallback, preview_digest, ap
             f"fallback_manifest_sha256={digest(approved_manifests[1])}",
         )
     receipts = read(candidate), read(fallback)
+    signatures = signature_check(receipts) if signature_check is not None else ()
     for mode in modes:
         try:
             content, _ = load_mode_evidence(mode, directory / mode, approved[mode])
@@ -494,6 +529,7 @@ def verify_campaign(campaign, directory, candidate, fallback, preview_digest, ap
         *service_boot_sets,
         *seed_rollback,
         *manifest_check,
+        *signatures,
         "independent_pins=matched",
         "flashable=no",
         "installable=no",
@@ -542,6 +578,11 @@ def main():
                         help="require seed persistence evidence in all three management rollback boots")
     parser.add_argument("--approved-manifests", nargs=2, type=Path, metavar=("CANDIDATE", "FALLBACK"),
                         help="exact bytes of the two independently signature-verified manifests")
+    parser.add_argument("--verify-signatures-with", type=Path, metavar="PHANTOWD_LAB",
+                        help="trusted host binary for an offline check of both detached signatures")
+    for role in ROLES:
+        parser.add_argument(f"--{role}-signature", nargs=3, metavar=("SIGNATURE", "PUBLIC_KEY", "KEY_ID"),
+                            help=f"detached {role} signature, raw Ed25519 key and independently approved fingerprint")
     parser.add_argument("--approved-xz-sha256",
                         help="independently approved comparison digest for native XZ recovery")
     pins = parser.add_mutually_exclusive_group()
@@ -575,6 +616,12 @@ def main():
         parser.error("--approved-xz-sha256 applies only to native XZ recovery")
     if args.mode in (*SIGNED_NATIVE_MODES, NATIVE_CAMPAIGN) and args.approved_manifests is None:
         parser.error("--approved-manifests is required for the native XZ campaign and signed native interruption modes")
+    signatures = args.candidate_signature, args.fallback_signature
+    if args.verify_signatures_with is not None or any(signatures):
+        if args.verify_signatures_with is None or args.approved_manifests is None or not all(signatures):
+            parser.error("signature verification requires --verify-signatures-with, --approved-manifests and both detached signatures")
+        if any(not KEY_ID.fullmatch(items[2]) for items in signatures):
+            parser.error("each approved key ID requires sha256: followed by 64 lowercase hexadecimal digits")
     requirements = {
         "require_preparation_boot": args.require_preparation_boot,
         "require_first_boot_deadline": args.require_first_boot_deadline,
@@ -587,6 +634,12 @@ def main():
             requirements["approved_xz_sha256"] = args.approved_xz_sha256
         if args.approved_manifests is not None:
             requirements["approved_manifests"] = tuple(read(path, 65536) for path in args.approved_manifests)
+        if args.verify_signatures_with is not None:
+            requirements["signature_check"] = partial(
+                verify_release_signatures,
+                args.verify_signatures_with, args.approved_manifests, requirements["approved_manifests"],
+                (args.candidate_receipt, args.fallback_receipt), signatures,
+            )
         if args.mode in CAMPAIGNS:
             report = verify_campaign(args.mode, args.evidence, args.candidate_receipt, args.fallback_receipt,
                                      args.approved_preview_sha256, args.approved_inventories,
@@ -595,12 +648,16 @@ def main():
                                      **requirements)
             print("\n".join(report))
             return
-        manifest_digest = verify(args.mode, args.evidence, args.candidate_receipt, args.fallback_receipt,
-                                 args.approved_preview_sha256, args.expected_evidence_sha256, **requirements)
+        manifest_digest, signature_report = verify(
+            args.mode, args.evidence, args.candidate_receipt, args.fallback_receipt,
+            args.approved_preview_sha256, args.expected_evidence_sha256, **requirements,
+        )
     except (OSError, ValueError, RuntimeError, KeyError, TypeError, RecursionError,
             subprocess.TimeoutExpired) as error:
         parser.exit(1, f"RC0 recovery evidence check failed: {error}\n")
     print(f"Verified RC0 {args.mode} records and guest logs against both comparison receipts (QEMU only).")
+    for record in signature_report:
+        print(record)
     if args.require_preparation_boot or args.require_first_boot_deadline or args.require_fallback_approval or args.mode == NATIVE_TRIAL_MODE:
         print("trial_preparation_evidence=verified")
     if args.require_first_boot_deadline or args.require_fallback_approval:

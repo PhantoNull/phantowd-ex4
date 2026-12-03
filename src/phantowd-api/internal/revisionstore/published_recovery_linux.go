@@ -93,7 +93,17 @@ func ReviewPublication[T any](ctx context.Context, directory *os.File, codec Cod
 // document. It never uses the pending file or writes a replacement record.
 // The caller must fence its own readers and verify the external authority for
 // expected before entering this operation.
-func ReconcilePublishedIntent[T any](ctx context.Context, directory *os.File, codec Codec[T], expected T) (result error) {
+func ReconcilePublishedIntent[T any](ctx context.Context, directory *os.File, codec Codec[T], expected T) error {
+	return reconcileApprovedPublication(ctx, directory, codec, expected, true)
+}
+
+// ConfirmCurrentPublication confirms and syncs an exact approved document in
+// a directory whose publication has already finished.
+func ConfirmCurrentPublication[T any](ctx context.Context, directory *os.File, codec Codec[T], expected T) error {
+	return reconcileApprovedPublication(ctx, directory, codec, expected, false)
+}
+
+func reconcileApprovedPublication[T any](ctx context.Context, directory *os.File, codec Codec[T], expected T, allowIntent bool) (result error) {
 	approved, err := prepareApprovedPublication(ctx, codec, expected)
 	defer clear(approved)
 	if err != nil {
@@ -111,6 +121,9 @@ func ReconcilePublishedIntent[T any](ctx context.Context, directory *os.File, co
 	err = unix.Fstatat(fd, codec.IntentName, &intent, unix.AT_SYMLINK_NOFOLLOW|unix.AT_NO_AUTOMOUNT)
 	hasIntent := err == nil
 	if hasIntent {
+		if !allowIntent {
+			return ErrReview
+		}
 		if intent.Mode != unix.S_IFREG|0600 || intent.Size != 0 || intent.Nlink != 1 ||
 			intent.Uid != dirStamp.Uid || intent.Gid != dirStamp.Gid || intent.Dev != dirStamp.Dev {
 			return ErrUnsafe

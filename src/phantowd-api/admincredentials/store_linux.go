@@ -40,6 +40,14 @@ func OpenManagedDirectory(directory *os.File) (*Store, error) {
 	return openDirectory(directory, codec)
 }
 
+// OpenRecoveryDirectory refuses pending and unrecognized entries.
+// The caller must authorize any replacement.
+func OpenRecoveryDirectory(directory *os.File) (*Store, error) {
+	codec := credentialCodec()
+	codec.RefuseExtraEntries = true
+	return openDirectory(directory, codec)
+}
+
 func openDirectory(directory *os.File, codec revisionstore.Codec[Document]) (*Store, error) {
 	engine, err := revisionstore.OpenDirectoryWithCodec(directory, codec)
 	if err != nil {
@@ -134,8 +142,8 @@ func (s *Store) initialize(username, verifier string, pristine bool) error {
 }
 
 // Replace preserves the administrator identity and publishes exactly one next
-// revision. expected must identify the snapshot against which the caller
-// verified the current password. This method accepts a validated verifier, not
+// revision. The caller must authorize replacement against the expected
+// snapshot. This method accepts a validated verifier, not
 // plaintext, and performs no authentication, KDF work, or session revocation.
 // Replaying an uncertain response must use Load/reconciliation, never blind
 // retries with an updated revision. ErrUncertain must fail authentication

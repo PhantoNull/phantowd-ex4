@@ -83,6 +83,7 @@ function renderSystem(system) {
   setText("kernel-value", `Linux ${system.kernel}`);
   setText("runtime-value", `${system.architecture}${system.goarm ? ` · GOARM ${system.goarm}` : ""} · ${formatUptime(system.uptime_seconds)}`);
   setText("clock-sync-value", clockSynchronizationLabel(system.clock_synchronization));
+  setTLSCertificate(system.tls_certificate);
   setSoCTemperature(system.soc_temperature_millicelsius, system.soc_temperature_status);
   setText("target-value", system.target || "Target unspecified");
   const total = Number(system.memory?.total_bytes) || 0;
@@ -120,6 +121,34 @@ function clockSynchronizationLabel(status) {
     case "leap-adjustment": return "Kernel clock reports a leap adjustment";
     default: return "Clock synchronization unavailable";
   }
+}
+
+function tlsCertificateDate(value) {
+  if (typeof value !== "string" || value.length !== 20 || !value.endsWith("Z")) return null;
+  const parsed = new Date(value);
+  if (!Number.isFinite(parsed.valueOf()) || parsed.toISOString() !== `${value.slice(0, -1)}.000Z`) return null;
+  return `${value.replace("T", " ").slice(0, -1)} UTC`;
+}
+
+function setTLSCertificate(observation) {
+  const row = byId("tls-certificate-value");
+  if (observation === undefined) {
+    row.textContent = "";
+    row.hidden = true;
+    return;
+  }
+  const start = tlsCertificateDate(observation?.not_before);
+  const end = tlsCertificateDate(observation?.not_after);
+  let text = "HTTPS certificate validity unavailable";
+  if (start && end && observation.not_before <= observation.not_after) {
+    switch (observation.status) {
+      case "valid": text = `HTTPS certificate expires ${end}`; break;
+      case "expired": text = `HTTPS certificate expired ${end} per device clock`; break;
+      case "not-yet-valid": text = `HTTPS certificate starts ${start} per device clock`; break;
+    }
+  }
+  row.textContent = text;
+  row.hidden = false;
 }
 
 function setSoCTemperature(millidegrees, status) {
@@ -342,6 +371,7 @@ function clearSystemObservation() {
   setText("kernel-value", "Unavailable");
   setText("runtime-value", "No current system observation");
   setText("clock-sync-value", "Clock synchronization unavailable");
+  setTLSCertificate();
   setSoCTemperature();
   setText("target-value", "Target unavailable");
   setText("memory-value", "Unavailable");

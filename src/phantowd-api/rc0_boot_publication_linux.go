@@ -16,7 +16,7 @@ import (
 
 // Publication pins the launcher's already admitted state. It never searches
 // for media or mounts a block device.
-func publishRC0BootGrant(ctx context.Context) error {
+func publishRC0BootGrant(ctx context.Context, completeInterrupted bool) error {
 	state, err := takeStartupFile(3, unix.S_IFDIR)
 	if err != nil {
 		return err
@@ -63,11 +63,11 @@ func publishRC0BootGrant(ctx context.Context) error {
 	if err := tls.Close(); err != nil || !matches {
 		return errRC0Review
 	}
-	return stageRC0BootGrant(ctx, root, plan, policy, storage, approval)
+	return stageRC0BootGrant(ctx, root, plan, policy, storage, approval, completeInterrupted)
 }
 
 // The caller holds the boot lifecycle and original state-root locks.
-func stageRC0BootGrant(ctx context.Context, root *os.File, plan rc0BootPlan, policy, storage []byte, approval *rc0StorageApproval) (result error) {
+func stageRC0BootGrant(ctx context.Context, root *os.File, plan rc0BootPlan, policy, storage []byte, approval *rc0StorageApproval, completeInterrupted bool) (result error) {
 	if !rc0BootServiceAbsent() || ctx.Err() != nil {
 		return errRC0Review
 	}
@@ -102,6 +102,9 @@ func stageRC0BootGrant(ctx context.Context, root *os.File, plan rc0BootPlan, pol
 	// Only the dedicated publication role is eligible for a retry.
 	resume := !rc0AbsentRole(run, rc0BootPublishingName)
 	if !resume {
+		if completeInterrupted {
+			return errRC0Review
+		}
 		if err := unix.Mkdirat(int(run.Fd()), rc0BootPublishingName, 0700); err != nil {
 			return err
 		}
@@ -131,23 +134,12 @@ func stageRC0BootGrant(ctx context.Context, root *os.File, plan rc0BootPlan, pol
 	if len(data) > rc0BootMaxBytes {
 		return errRC0Review
 	}
-	prepareRole := writeRC0BootRole
-	if resume {
-		if !fixedRC0BootInventory(stage, storage != nil) {
-			return errRC0Review
-		}
-		prepareRole = verifyRC0BootRole
-	}
-	if err := prepareRole(stage, "boot.json", data); err != nil {
-		return err
-	}
-	if err := prepareRole(stage, "policy.json", policy); err != nil {
-		return err
-	}
+	roles := []rc0BootRoleData{{"boot.json", data}, {"policy.json", policy}}
 	if storage != nil {
-		if err := prepareRole(stage, rc0StorageRole, storage); err != nil {
-			return err
-		}
+		roles = append(roles, rc0BootRoleData{rc0StorageRole, storage})
+	}
+	if err := prepareRC0BootRoles(ctx, stage, roles, resume, completeInterrupted); err != nil {
+		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -159,6 +151,40 @@ func stageRC0BootGrant(ctx context.Context, root *os.File, plan rc0BootPlan, pol
 	}
 	fd := int(run.Fd())
 	return unix.Renameat2(fd, rc0BootPublishingName, fd, rc0BootGrantName, unix.RENAME_NOREPLACE)
+}
+
+type rc0BootRoleData struct {
+	name string
+	data []byte
+}
+
+func prepareRC0BootRoles(ctx context.Context, stage *os.File, roles []rc0BootRoleData, resume, completeInterrupted bool) error {
+	missing := roles
+	if resume {
+		if !validRC0BootInventory(stage, len(roles), completeInterrupted) {
+			return errRC0Review
+		}
+		missing = make([]rc0BootRoleData, 0, len(roles))
+		// Check every retained role before creating any missing role.
+		for _, role := range roles {
+			if completeInterrupted && rc0AbsentRole(stage, role.name) {
+				missing = append(missing, role)
+				continue
+			}
+			if err := verifyRC0BootRole(stage, role.name, role.data); err != nil {
+				return err
+			}
+		}
+	}
+	for _, role := range missing {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := writeRC0BootRole(stage, role.name, role.data); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func verifyRC0BootRole(stage *os.File, name string, expected []byte) error {
@@ -244,7 +270,7 @@ func rc0BootServiceAbsent() bool {
 	return errors.Is(err, os.ErrNotExist) && rc0RuntimeAbsent()
 }
 
-func withdrawRC0BootGrant() error {
+func withdrawRC0BootGrant(allowAbsent bool) error {
 	run, err := os.Open("/run")
 	if err != nil {
 		return err
@@ -261,6 +287,9 @@ func withdrawRC0BootGrant() error {
 			return errRC0Review
 		}
 		return removeRetiredRC0BootGrant(run)
+	}
+	if allowAbsent && !published && !withdrawing {
+		return nil
 	}
 	name := rc0BootGrantName
 	if withdrawing {
@@ -401,14 +430,21 @@ func removeRetiredRC0BootGrant(run *os.File) error {
 }
 
 func fixedRC0BootInventory(grant *os.File, hasStorage bool) bool {
-	entries, err := grant.ReadDir(5)
-	expected := 3
+	roleCount := 2
 	if hasStorage {
-		expected++
+		roleCount++
 	}
-	if (err != nil && !errors.Is(err, io.EOF)) || len(entries) != expected {
+	return validRC0BootInventory(grant, roleCount, false)
+}
+
+func validRC0BootInventory(grant *os.File, roleCount int, allowMissing bool) bool {
+	entries, err := grant.ReadDir(5)
+	expected := roleCount + 1
+	if (err != nil && !errors.Is(err, io.EOF)) || len(entries) > expected ||
+		(!allowMissing && len(entries) != expected) {
 		return false
 	}
+	hasState := false
 	for _, entry := range entries {
 		switch entry.Name() {
 		case "boot.json", "policy.json":
@@ -416,16 +452,17 @@ func fixedRC0BootInventory(grant *os.File, hasStorage bool) bool {
 				return false
 			}
 		case rc0StorageRole:
-			if !hasStorage || !entry.Type().IsRegular() {
+			if roleCount != 3 || !entry.Type().IsRegular() {
 				return false
 			}
 		case "state":
 			if !entry.IsDir() {
 				return false
 			}
+			hasState = true
 		default:
 			return false
 		}
 	}
-	return true
+	return hasState
 }
