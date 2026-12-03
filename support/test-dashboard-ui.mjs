@@ -3061,6 +3061,58 @@ async function testServiceHTTPDeadlineReleasesAStalledRead() {
 }
 await testServiceHTTPDeadlineReleasesAStalledRead();
 
+async function testNetworkTrialDeadlineRequiresAnExplicitStatusCheck() {
+  const path = "/api/v1/network/trial";
+  const offer = { slot: "lan-1", previous: "192.0.2.10/24", candidate: "192.0.2.11/24",
+    candidate_sha256: "a".repeat(64), window_seconds: 60 };
+  for (const action of ["start", "confirm"]) {
+    const confirming = action === "confirm";
+    const result = confirming ? "confirmed" : "candidate-observed";
+    let phase = confirming ? "candidate-observed" : "available";
+    let deadline, finish;
+    const h = await createHarness((url, options) => {
+      if (url === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
+      if (url === "/api/v1/auth/session") return jsonResponse({ csrf_token: "t".repeat(43) });
+      if (url === path && options.method !== "POST") return jsonResponse({ ...offer, phase });
+      if (url === (confirming ? `${path}/confirmation` : path) && options.method === "POST") {
+        phase = result;
+        return new Promise((resolve) => { finish = resolve; });
+      }
+      return snapshotResponse(url);
+    }, { setTimeout: (callback, delay) => { deadline = { callback, delay }; return 1; }, clearTimeout() {} });
+    const load = h.elements["network-trial-load"];
+    const change = h.elements[`network-trial-${action}`];
+    const message = h.elements["network-trial-message"];
+    const choices = () => h.requests.filter(({ path: url }) => url.startsWith(path));
+    await load.listeners.get("click")();
+    change.focus();
+    const operation = change.listeners.get("click")();
+    await settleUI();
+    assert.equal(typeof finish, "function");
+    assert.equal(h.document.activeElement, load);
+    assert.equal(load.getAttribute("aria-busy"), "true");
+    assert.equal(deadline.delay, confirming ? 10000 : 20000);
+    deadline.callback();
+    assert.equal(await Promise.race([operation.then(() => true), settleUI().then(() => false)]), true,
+      `${action} must release the panel at the deadline even when fetch has not settled`);
+    assert.equal(load.getAttribute("aria-busy"), null);
+    assert.match(message.textContent, /outcome unavailable.*Check the current trial/);
+    assert.equal(h.elements["network-trial-start"].hidden, true);
+    assert.equal(h.elements["network-trial-confirm"].hidden, true);
+    await change.listeners.get("click")();
+    assert.equal(choices().length, 2);
+    finish(jsonResponse(confirming ? { confirmed: true } : { ...offer, phase }));
+    await settleUI();
+    assert.match(message.textContent, /outcome unavailable/);
+    assert.equal(h.document.activeElement, load);
+    await load.listeners.get("click")();
+    assert.match(message.textContent, confirming ? /Confirmation is recorded/ : /An unconfirmed address expires/);
+    assert.equal(choices().length, 3);
+    assert.equal(choices().filter(({ options }) => options.method === "POST").length, 1);
+  }
+}
+await testNetworkTrialDeadlineRequiresAnExplicitStatusCheck();
+
 async function testNASRestoreDeadlineKeepsAStalledSaveUnconfirmed() {
   let expire, finish;
   const h = await nasRestoreHarness(undefined, undefined,

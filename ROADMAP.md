@@ -3049,6 +3049,10 @@ board network observations limited.
   A local replay matched both retained network records to the same attempt
   and independent image comparison.
   [Clean build and network records](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47048222808)
+  The dashboard releases its status control when the start or confirmation
+  deadline passes, including when the transport stays pending. It requires a
+  fresh status read before presenting another action. A late successful reply
+  cannot resolve the earlier outcome in the dashboard.
   Factory port identity, LAN address allocation, ongoing conflict handling,
   broader changes and physical testing remain open.
 - **M6.3 — Port modes.** Validate independent interfaces before choosing failover

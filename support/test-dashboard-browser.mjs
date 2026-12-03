@@ -294,20 +294,26 @@ try {
   await evaluate(`(() => {
     window.fixtureOriginalFetch = window.fetch;
     window.trialReads = 0;
+    window.trialPosts = 0;
     window.trialNeedsReview = false;
+    window.trialRecorded = false;
     const offer = { slot: "lan-1", previous: "192.0.2.10/24", candidate: "192.0.2.11/24",
       candidate_sha256: "a".repeat(64), window_seconds: 60, phase: "candidate-observed" };
     window.fetch = (input, ...options) => {
       if (input === "/api/v1/network/trial") {
         window.trialReads++;
         return Promise.resolve(window.trialNeedsReview ?
-          Response.json({ error: "network_trial_reconciliation_required" }, { status: 503 }) : Response.json(offer));
+          Response.json({ error: "network_trial_reconciliation_required" }, { status: 503 }) :
+          Response.json({ ...offer, phase: window.trialRecorded ? "confirmed" : offer.phase }));
       }
       if (input === "/api/v1/network/trial/confirmation") {
+        window.trialPosts++;
         return new Promise(resolve => {
-          window.releaseTrialConfirmation = () => resolve(Response.json({
-            error: "network_trial_reconciliation_required",
-          }, { status: 503 }));
+          window.releaseTrialConfirmation = (confirmed = false) => {
+            window.trialRecorded = confirmed;
+            resolve(confirmed ? Response.json({ confirmed: true }) :
+              Response.json({ error: "network_trial_reconciliation_required" }, { status: 503 }));
+          };
         });
       }
       return window.fixtureOriginalFetch(input, ...options);
@@ -342,6 +348,25 @@ try {
     document.querySelector("#network-trial-start").hidden &&
     document.querySelector("#network-trial-confirm").hidden`));
   assert.equal(await evaluate("document.activeElement.id"), "network-trial-load");
+  await evaluate("window.trialNeedsReview = false; delete window.releaseTrialConfirmation;");
+  await pressEnter();
+  await until("the next reviewed offer did not render", () => evaluate('!document.querySelector("#network-trial-confirm").hidden'));
+  await pressTab();
+  await pressEnter();
+  await until("the second confirmation was not sent", () => evaluate("window.trialPosts === 2"));
+  await until("a stalled confirmation did not release its keyboard control at the request deadline", () => evaluate(`
+    document.activeElement.id === "network-trial-load" &&
+    document.activeElement.getAttribute("aria-busy") === null &&
+    document.querySelector("#network-trial-message").textContent.includes("Trial outcome unavailable")`));
+  assert.equal(await evaluate("window.trialReads"), 3);
+  await evaluate("window.releaseTrialConfirmation(true);");
+  await evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
+  assert.match(await evaluate('document.querySelector("#network-trial-message").textContent'), /Trial outcome unavailable/);
+  await pressEnter();
+  await until("an explicit read did not show the recorded address confirmation", () => evaluate(`
+    document.querySelector("#network-trial-message").textContent.includes("Confirmation is recorded")`));
+  assert.equal(await evaluate("window.trialReads"), 4);
+  assert.equal(await evaluate("window.trialPosts"), 2);
   await evaluate("window.fetch = window.fixtureOriginalFetch; delete window.fixtureOriginalFetch;");
 
   // The host daemon supplies HTTPS and the actual administrator session. Only

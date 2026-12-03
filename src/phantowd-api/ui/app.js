@@ -780,7 +780,7 @@ async function manageNetworkTrial(action) {
   }
   showNetworkTrial(null, "Checking the network trial…");
   setButtonBusy(loadButton, true);
-  const request = async (path, options = {}) => {
+  const request = (path, options = {}) => untilRequestCanceled(controller.signal, async () => {
     const response = await fetch(path, { headers: { Accept: "application/json" },
       credentials: "same-origin", cache: "no-store", signal: controller.signal, ...options });
     if (!response.ok) {
@@ -796,7 +796,7 @@ async function manageNetworkTrial(action) {
       throw failure;
     }
     return readDiagnosticJSON(response, 2048, controller.signal);
-  };
+  });
   try {
     let offer;
     if (!mutating) {
