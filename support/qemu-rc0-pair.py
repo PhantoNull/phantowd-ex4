@@ -8,10 +8,12 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import signal
 import socket
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import time
 
 
@@ -45,6 +47,7 @@ SMB_STOP = (
     "https=preserved drain=verified release=verified"
 )
 MIXED_LISTENING = "PHANTOWD_RC0_MIXED_LISTENING scope=qemu-armv5"
+SQUASHFS_ROOT = "VFS: Mounted root (squashfs filesystem) readonly on device 8:0."
 SMB_INTERRUPTION = "smb-upgrade-interrupt"
 ISCSI_INTERRUPTION = "iscsi-archive-interrupt"
 NFS_INTERRUPTION = "nfs-archive-interrupt"
@@ -274,11 +277,13 @@ def has_clean_guest_markers(protocol, role, lines, archive_rollback=False):
             and not any(marker in line for line in lines for marker in failures))
 
 
-def check_guest(protocol, role, code, log, archive_rollback=False):
+def check_guest(protocol, role, code, log, archive_rollback=False, squashfs=False):
     lines = log.read_text(errors="replace").splitlines()
     if code or not has_clean_guest_markers(protocol, role, lines, archive_rollback):
         print("\n".join(lines[-32:]), file=sys.stderr)
         raise RuntimeError(f"RC0 {protocol} {role} fixture failed")
+    if squashfs and lines.count(SQUASHFS_ROOT) != 1:
+        raise RuntimeError(f"RC0 {protocol} {role} did not confirm a read-only SquashFS root")
     if protocol == "mixed" and role == "server":
         observation = mixed_observation(lines)
         if observation is None:
@@ -290,6 +295,8 @@ def check_guest(protocol, role, code, log, archive_rollback=False):
 def report_mixed_observation(server, client, lane_source, checksums):
     observation = check_guest("mixed", "server", 0, server)
     check_guest("mixed", "client", 0, client)
+    if any(SQUASHFS_ROOT in log.read_text(errors="replace").splitlines() for log in (server, client)):
+        raise RuntimeError("The archived build receipt requires its ext2 mixed fixture")
     source = RC0_LANE.fullmatch(lane_source.read_bytes())
     if source is None:
         raise RuntimeError("RC0 mixed resource report requires a valid build lane record")
@@ -362,7 +369,7 @@ def interrupt_rehearsal(protocol, workers, deadline):
     raise RuntimeError(f"RC0 {protocol} readiness deadline expired")
 
 
-def run(qemu, kernel, root, state, data, output, protocol="nfs", archive_rollback=False):
+def run(qemu, kernel, root, state, data, output, protocol="nfs", archive_rollback=False, evaluation_kernel=None):
     workers = {}
     deadline = time.monotonic() + (95 if protocol == "nfs" or protocol.startswith("nfs-archive-") else 205)
     try:
@@ -383,11 +390,12 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs", archive_rollbac
                 if protocol == "lio":
                     init = "init=/usr/libexec/phantowd-lio-fixture-init phantowd.lio_idle=guarded " \
                            f"phantowd.lio_mutual=default phantowd.lio_network={role}"
+                root_type = "rootfstype=squashfs " if evaluation_kernel else ""
                 args = [
                     qemu, "-M", "versatilepb", "-cpu", "arm926", "-m", "256M",
                     "-display", "none", "-serial", "stdio", "-monitor", "none",
                     "-no-reboot", "-nic", "none",
-                    "-kernel", str(kernel / "zImage"),
+                    "-kernel", str(evaluation_kernel or kernel / "zImage"),
                     "-dtb", str(kernel / "versatile-pb.dtb"),
                     "-drive", f"file={root},if=none,id=root,format=raw,readonly=on",
                     "-device", "lsi53c895a,id=scsi0",
@@ -396,7 +404,7 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs", archive_rollbac
                     "-device", "virtio-rng-pci,rng=rng",
                     "-netdev", f"socket,id=peer,fd={fd}",
                     "-device", f"rtl8139,netdev=peer,mac=52:54:00:12:34:0{index},romfile=",
-                    "-append", "console=ttyAMA0 root=/dev/sda rootwait ro panic=-1 " + init,
+                    "-append", "console=ttyAMA0 root=/dev/sda rootwait ro panic=-1 " + root_type + init,
                 ]
                 if role == "server":
                     if protocol != "lio":
@@ -423,7 +431,7 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs", archive_rollbac
                 worker, log = workers[role]
                 code = worker.poll()
                 if code is not None:
-                    check_guest(protocol, role, code, log, archive_rollback)
+                    check_guest(protocol, role, code, log, archive_rollback, squashfs=evaluation_kernel is not None)
                     pending.remove(role)
             if pending:
                 if time.monotonic() >= deadline:
@@ -439,6 +447,42 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs", archive_rollbac
             if worker.poll() is None:
                 worker.kill()
             worker.wait(timeout=10)
+
+
+def run_compressed_mixed(qemu, images, root, state, data, output, evaluation_kernel):
+    report_path = Path(f"{output}.mixed-squashfs.json")
+    if report_path.exists() or report_path.is_symlink():
+        raise ValueError("choose a new path for the mixed SquashFS report")
+    if evaluation_kernel.is_symlink() or not evaluation_kernel.is_file() or evaluation_kernel.stat().st_size == 0:
+        raise ValueError("a regular evaluation kernel is required for the mixed SquashFS fixture")
+    tools = runpy.run_path(str(Path(__file__).with_name("build-rc0-squashfs.py")))
+    sha256 = tools["sha256"]
+    inputs = {
+        "archived_ext2": images / "rootfs.ext2", "fixture_ext2": root,
+        "kernel": evaluation_kernel, "dtb": images / "versatile-pb.dtb",
+    }
+    original = {name: sha256(path) for name, path in inputs.items()}
+    with TemporaryDirectory(prefix="mixed-squashfs-", dir=root.parent) as temp:
+        scratch = Path(temp)
+        image = scratch / "rootfs.squashfs"
+        verified_paths = tools["pack_ext"](root.absolute(), image, "xz", "0", scratch)
+        packed_digest = sha256(image)
+        run(qemu, images, image, state, data, output, "mixed", evaluation_kernel=evaluation_kernel)
+        if sha256(image) != packed_digest or any(sha256(path) != original[name] for name, path in inputs.items()):
+            raise RuntimeError("the mixed SquashFS fixture inputs changed during the rehearsal")
+        server = Path(f"{output}.mixed-server.log")
+        client = Path(f"{output}.mixed-client.log")
+        report = {
+            "format": "phantowd-rc0-mixed-squashfs-v1", "scope": "qemu-armv5",
+            "input_sha256": original, "squashfs_sha256": packed_digest, "squashfs_bytes": image.stat().st_size,
+            "verified_paths": verified_paths, "codec": "xz", "read_only_root_guests": 2,
+            "server_log_sha256": sha256(server), "client_log_sha256": sha256(client),
+            "observations": mixed_observation(server.read_text(errors="replace").splitlines()),
+            "flashable": False, "installable": False,
+        }
+        with report_path.open("x", encoding="ascii") as record:
+            json.dump(report, record, sort_keys=True)
+            record.write("\n")
 
 
 if __name__ == "__main__":
@@ -459,7 +503,14 @@ if __name__ == "__main__":
                 "smb-upgrade-seed", "smb-upgrade-reopen", "smb-upgrade-rollback", SMB_INTERRUPTION,
             )):
                 sys.exit("Invalid RC0 archive rollback phase")
-            run(executable, Path(images), rootfs, state_disk, data_disk, logs, protocol,
-                archive_rollback == "1")
-    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            evaluation_kernel = os.environ.get("PHANTOWD_RC0_MIXED_SQUASHFS_KERNEL")
+            if evaluation_kernel:
+                if protocol != "mixed":
+                    sys.exit("The SquashFS evaluation kernel requires the mixed fixture")
+                run_compressed_mixed(executable, Path(images), Path(rootfs), state_disk, data_disk, logs,
+                                     Path(evaluation_kernel))
+            else:
+                run(executable, Path(images), rootfs, state_disk, data_disk, logs, protocol,
+                    archive_rollback == "1")
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         sys.exit(str(error))

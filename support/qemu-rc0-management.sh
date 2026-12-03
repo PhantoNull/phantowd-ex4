@@ -13,6 +13,10 @@ images=$1
 host_go=$2
 log_prefix=$3
 mode=${4:-all}
+if [ -n "${PHANTOWD_RC0_MIXED_SQUASHFS_KERNEL:-}" ] && [ "$mode" != mixed ]; then
+    echo 'The SquashFS evaluation kernel requires the mixed fixture' >&2
+    exit 2
+fi
 archive_rollback=${PHANTOWD_RC0_SMB_ARCHIVE_ROLLBACK:-0}
 case "$archive_rollback:$mode" in
     0:*|1:smb-rollback|1:smb-interruption) ;;

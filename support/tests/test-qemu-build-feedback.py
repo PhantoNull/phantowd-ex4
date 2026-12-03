@@ -514,6 +514,14 @@ class BuildFeedbackTests(unittest.TestCase):
                     self.assertEqual(report["image_checksums_sha256"],
                                      hashlib.sha256(manifest).hexdigest())
                     self.assertFalse(report["installable"])
+                    with self.assertRaisesRegex(RuntimeError, "read-only SquashFS root"):
+                        pair.check_guest("mixed", "client", 0, client, squashfs=True)
+                    client.write_text("\n".join((pair.SQUASHFS_ROOT, *client_rows)) + "\n")
+                    pair.check_guest("mixed", "client", 0, client, squashfs=True)
+                    result = subprocess.run(command, capture_output=True, timeout=5)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn(b"ext2 mixed fixture", result.stderr)
+                    self.assertEqual(result.stdout, b"")
             client.write_text("\n".join((*client_markers, reboot)) + "\n")
             source.write_text(original_source.replace("lane=one", "lane=three"))
             invalid = subprocess.run(command, capture_output=True, timeout=5)

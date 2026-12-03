@@ -315,6 +315,39 @@ SquashFS and the negative control reached a root-mount failure without a boot
 report. The archived inputs retained their original hashes.
 [RC0 source comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47003848802)
 
+#### Rehearse mixed services with the XZ root
+
+Use the verified archive's `rc0-armv5` directory, the XZ evaluation kernel,
+the pinned host Go SDK and the ARMv5 iSCSI fixture client. Use a private
+scratch directory and a fresh log prefix. Both SquashFS tools and e2fsprogs
+must be on `PATH`.
+
+```sh
+TMPDIR="$FIXTURE_SCRATCH" \
+  PHANTOWD_RC0_MIXED_SQUASHFS_KERNEL="$EVALUATION_ZIMAGE" \
+  PHANTOWD_RC0_ISCSI_CLIENT="$FIXTURE_INITIATOR" \
+  sh support/qemu-rc0-management.sh "$RC0_IMAGES" "$HOST_GO" "$LOG_PREFIX" mixed
+```
+
+The runner adds the existing test fixtures to a private copy of the archived
+root, packs that copy with XZ and checks its contents and metadata. Both guests
+must confirm a read-only SquashFS mount. The server uses separate disposable
+state and data disks. The peers check authenticated HTTPS, two rounds of
+concurrent SMB, NFS and iSCSI transfers with readback, and service drain and
+unmount. Their network stays inside the QEMU socketpair. The runner removes
+the packed fixture after the trial. Keep the two guest logs and
+`$LOG_PREFIX.mixed-squashfs.json` with the archived input and evaluation kernel
+receipts.
+[iSCSI fixture setup](HOST-REHEARSAL.md#rehearse-iscsi-across-a-return-to-the-previous-image)
+
+Both guests completed this rehearsal with the verified `395a399` archive,
+Linux 6.18.55 and QEMU 10.0.13. Both logs confirmed read-only SquashFS root
+mounts. The server mounted state and data on separate writable virtual disks,
+authenticated HTTPS requests, checked both transfer rounds and unmounted its
+writable filesystems after draining the clients. The archived root, kernel
+and DTB retained their original hashes.
+[RC0 source comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47003848802)
+
 Physical admission still depends on the boot path, image container overhead,
 usable storage and separately qualified state and recovery. Measure working
 memory, startup and sustained I/O on the dedicated EX4 before choosing the

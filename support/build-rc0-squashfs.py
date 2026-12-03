@@ -180,6 +180,20 @@ def verify_packed(image, codec, epoch, entries, groups, scratch):
         raise ValueError("SquashFS hard-link groups differ from the ext source")
 
 
+def pack_ext(image, packed, codec, epoch, scratch):
+    entries, groups = read_ext_metadata(image, scratch)
+    root = scratch / "extracted"
+    root.mkdir()
+    run("debugfs", "-R", "rdump / extracted", image, cwd=scratch)
+    owners = scratch / "ownership.pseudo"
+    restore_metadata(root, entries, groups, owners)
+    run("mksquashfs", root, packed, "-noappend", "-comp", codec, "-b", str(BLOCK_SIZE),
+        "-mkfs-time", epoch, "-processors", "2", "-all-root", "-pseudo-override", "-pf", owners,
+        "-no-progress", "-exit-on-error")
+    verify_packed(packed, codec, epoch, entries, groups, scratch)
+    return len(entries)
+
+
 def build(args):
     checkout, archive, receipt = (path.absolute() for path in (args.checkout, args.archive, args.receipt))
     destination = args.output.resolve()
@@ -207,17 +221,8 @@ def build(args):
         input_digest = sha256(image)
         if input_digest != expected.decode("ascii"):
             raise ValueError("the copied filesystem differs from the verified receipt")
-        entries, groups = read_ext_metadata(image, scratch)
-        root = scratch / "extracted"
-        root.mkdir()
-        run("debugfs", "-R", "rdump / extracted", image, cwd=scratch)
-        owners = scratch / "ownership.pseudo"
-        restore_metadata(root, entries, groups, owners)
         packed = scratch / "rootfs.squashfs"
-        run("mksquashfs", root, packed, "-noappend", "-comp", args.codec, "-b", str(BLOCK_SIZE),
-            "-mkfs-time", epoch, "-processors", "2", "-all-root", "-pseudo-override", "-pf", owners,
-            "-no-progress", "-exit-on-error")
-        verify_packed(packed, args.codec, epoch, entries, groups, scratch)
+        verified_paths = pack_ext(image, packed, args.codec, epoch, scratch)
         if sha256(original) != input_digest or sha256(image) != input_digest:
             raise ValueError("the input filesystem image changed during packing")
         report = {
@@ -226,7 +231,7 @@ def build(args):
             "comparison_sha256": hashlib.sha256(receipt_bytes).hexdigest(), "ext2_sha256": input_digest,
             "ext2_bytes": image.stat().st_size,
             "squashfs_sha256": sha256(packed), "squashfs_bytes": packed.stat().st_size,
-            "codec": args.codec, "block_bytes": BLOCK_SIZE, "verified_paths": len(entries),
+            "codec": args.codec, "block_bytes": BLOCK_SIZE, "verified_paths": verified_paths,
             "flashable": False, "installable": False,
         }
         os.link(packed, destination)
