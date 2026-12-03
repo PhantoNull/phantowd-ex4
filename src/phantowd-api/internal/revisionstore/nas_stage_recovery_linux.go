@@ -17,7 +17,8 @@ import (
 
 // RetainUnpublishedNASPolicy preserves a before-rename transaction beside
 // the journal. The caller excludes consumers and locks the trusted parent.
-// The current policy must match an independent approval and the intent's base.
+// The current policy and the transaction's base must match an independent
+// approval. The intent may still be absent or belong to a prior receipt.
 func RetainUnpublishedNASPolicy(ctx context.Context, directory, parent *os.File, installation string,
 	approved []byte, proof unix.Stat_t) (result error) {
 	if ctx == nil || naspolicyevidence.Inspect(installation, approved, nil, nil, true) != naspolicyevidence.NoRecordedOperation {
@@ -54,9 +55,9 @@ func RetainUnpublishedNASPolicy(ctx context.Context, directory, parent *os.File,
 	header := set.files["nas-evidence.json"].stat
 	roles := []string{"nas-services.json", "nas-evidence.json"}
 	suffix := "-" + strconv.FormatUint(set.observation.CurrentRevision, 10)
-	// Retire the barrier (intent) last. Earlier interrupted moves can be
-	// completed by reopening the same evidence in its retained role.
-	evidence := make([]*publicationEvidence, 0, 3)
+	// Retire the final publication barrier last. A retry can reopen a prefix
+	// of the original evidence under the retained names.
+	evidence := make([]*publicationEvidence, 0, 4)
 	for _, spec := range []struct {
 		name, label string
 		limit       int
@@ -64,6 +65,7 @@ func RetainUnpublishedNASPolicy(ctx context.Context, directory, parent *os.File,
 		{".nas-services.pending", "stage", naspolicy.MaxInputBytes},
 		{".nas-services.base", "base", naspolicy.MaxInputBytes},
 		{".nas-services.intent", "intent", naspolicyevidence.MaxRecordBytes},
+		{".nas-services.receipt", "receipt", naspolicyevidence.MaxRecordBytes},
 	} {
 		retained := ".nas-policy-retained-" + spec.label + suffix
 		entry, err := openPublicationEvidence(fd, parentFD, spec.name, retained, stamp, spec.limit)
@@ -84,18 +86,43 @@ func RetainUnpublishedNASPolicy(ctx context.Context, directory, parent *os.File,
 		}
 		evidence = append(evidence, entry)
 	}
-	stage, base, intent := evidence[0], evidence[1], evidence[2]
-	if base == nil || intent == nil || (!intent.inSource && (base.inSource || stage != nil && stage.inSource)) ||
-		(stage != nil && stage.inSource && !base.inSource) || store.checkDirectoryEntries(roles...) != nil {
+	stage, base, intent, receipt := evidence[0], evidence[1], evidence[2], evidence[3]
+	if base == nil || (receipt != nil && intent == nil) || store.checkDirectoryEntries(roles...) != nil {
 		return ErrReview
+	}
+	sourceSeen := false
+	for _, role := range evidence {
+		if role != nil {
+			if sourceSeen && !role.inSource {
+				return ErrReview
+			}
+			sourceSeen = role.inSource
+		}
+	}
+	if stage != nil && (intent == nil || receipt != nil) && stage.stamp.Size > naspolicyevidence.MaxRecordBytes {
+		return ErrReview // This stage can only be the new intent.
 	}
 	baseBytes, err := readRetainedNASPublicationRole(ctx, fd, parentFD, base, naspolicy.MaxInputBytes)
 	if err != nil || !bytes.Equal(baseBytes, approved) {
 		return ErrReview
 	}
-	intentBytes, err := readRetainedNASPublicationRole(ctx, fd, parentFD, intent, naspolicyevidence.MaxRecordBytes)
-	if err != nil || naspolicyevidence.Inspect(installation, approved, intentBytes, nil, true) != naspolicyevidence.UnconfirmedBase {
-		return ErrReview
+	if intent != nil {
+		intentBytes, err := readRetainedNASPublicationRole(ctx, fd, parentFD, intent, naspolicyevidence.MaxRecordBytes)
+		if err != nil {
+			return ErrReview
+		}
+		var receiptBytes []byte
+		want := naspolicyevidence.UnconfirmedBase
+		if receipt != nil {
+			receiptBytes, err = readRetainedNASPublicationRole(ctx, fd, parentFD, receipt, naspolicyevidence.MaxRecordBytes)
+			if err != nil {
+				return ErrReview
+			}
+			want = naspolicyevidence.MatchingLocalRecords
+		}
+		if naspolicyevidence.Inspect(installation, approved, intentBytes, receiptBytes, true) != want {
+			return ErrReview
+		}
 	}
 	if currentFile.Sync() != nil || root.Sync() != nil {
 		return ErrIO

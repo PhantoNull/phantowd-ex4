@@ -112,3 +112,106 @@ func TestRetainUnpublishedNASPolicy(t *testing.T) {
 		})
 	}
 }
+
+func TestRetainNASPolicyAfterBaseBeforeNewIntent(t *testing.T) {
+	for _, fixture := range []struct {
+		name                   string
+		prior, interruptedMove bool
+	}{
+		{name: "first transaction"},
+		{name: "prior confirmed operation", prior: true},
+		{name: "prior receipt still in journal", prior: true, interruptedMove: true},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			dir, parentPath := nasEvidenceFixture(t), t.TempDir()
+			if err := os.Chmod(parentPath, 0700); err != nil {
+				t.Fatal(err)
+			}
+			approved := nasWriterPolicy(t, 2)
+			write := func(path string, data []byte) {
+				t.Helper()
+				if err := os.WriteFile(path, data, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			open := func(path string) *os.File {
+				t.Helper()
+				file, err := os.Open(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = file.Close() })
+				return file
+			}
+			stat := func(name string) unix.Stat_t {
+				t.Helper()
+				var st unix.Stat_t
+				if err := unix.Stat(name, &st); err != nil {
+					t.Fatal(err)
+				}
+				return st
+			}
+			base := filepath.Join(dir, ".nas-services.base")
+			write(base, approved)
+			stage := filepath.Join(dir, ".nas-services.pending")
+			write(stage, []byte(`{"format":"phantowd-nas-policy-intent"`))
+			roles := []string{"stage", "base"}
+			sources := []string{stage, base}
+			for _, name := range []string{"intent", "receipt"} {
+				path := filepath.Join(dir, ".nas-services."+name)
+				if fixture.prior {
+					roles, sources = append(roles, name), append(sources, path)
+				} else if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+			}
+			approvalPath := filepath.Join(parentPath, "approved.json")
+			write(approvalPath, approved)
+			currentPath := filepath.Join(dir, "nas-services.json")
+			original := stat(currentPath)
+			path, dest := open(dir), open(parentPath)
+			retain := func(proof unix.Stat_t) error {
+				return RetainUnpublishedNASPolicy(t.Context(), path, dest, evidenceInstallation, approved, proof)
+			}
+			if err := retain(stat(base)); !errors.Is(err, ErrReview) {
+				t.Fatal("base file accepted as independent approval", err)
+			}
+			var stamps []unix.Stat_t
+			for i, source := range sources {
+				stamps = append(stamps, stat(source))
+				if fixture.interruptedMove && roles[i] != "receipt" {
+					if err := os.Rename(source, filepath.Join(parentPath, ".nas-policy-retained-"+roles[i]+"-2")); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			writer, err := openNASWriter(t.Context(), dir, evidenceInstallation, approved, systemNASWriterBackend())
+			if writer != nil {
+				_ = writer.Close()
+			}
+			if !errors.Is(err, ErrReview) {
+				t.Fatal("an incomplete transaction allowed the writer to reopen", err)
+			}
+			for range 2 {
+				if err := retain(stat(approvalPath)); err != nil {
+					t.Fatal("approved prior policy could not be retained after the base write", err)
+				}
+			}
+			if stat(currentPath).Ino != original.Ino {
+				t.Fatal("the approved policy was replaced")
+			}
+			for i, role := range roles {
+				if stat(filepath.Join(parentPath, ".nas-policy-retained-"+role+"-2")).Ino != stamps[i].Ino {
+					t.Fatalf("the retained %s inode changed", role)
+				}
+			}
+			writer, err = openNASWriter(t.Context(), dir, evidenceInstallation, approved, systemNASWriterBackend())
+			if err != nil {
+				t.Fatal("approved policy could not reopen after retention", err)
+			}
+			if err := writer.Close(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

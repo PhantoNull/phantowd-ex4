@@ -124,6 +124,9 @@ func retainFixtureNASUnpublished(ctx context.Context, expected []byte, publish f
 	if err := os.WriteFile(proof, saved, 0600); err != nil {
 		return err
 	}
+	if err := retainFixtureNASIntentGap(ctx, saved, 3, publish); err != nil {
+		return err
+	}
 	if err := publish(); err != nil {
 		return err
 	}

@@ -78,3 +78,65 @@ func retainFixtureNASBase(ctx context.Context, approved []byte, revision uint64,
 	fmt.Printf("PHANTOWD_RC0_NAS_BASE_STAGE_RETAINED unrelated=refused approval=independent prefix=retained retry=verified previous_roles=preserved revision=%d\n", revision)
 	return nil
 }
+
+func retainFixtureNASIntentGap(ctx context.Context, approved []byte, revision uint64, publish func() error) error {
+	const journal = root + "/nas-policy/"
+	const pending = journal + ".nas-services.pending"
+	const retain = "--retain-rc0-nas-stage"
+	current, err := os.Stat(restoreCurrentPolicy)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(pending, approved, 0600); err != nil {
+		return err
+	}
+	if err := os.Rename(pending, journal+".nas-services.base"); err != nil {
+		return err
+	}
+	if err := os.WriteFile(pending, []byte(`{"format":"phantowd-nas-policy-intent"`), 0600); err != nil {
+		return err
+	}
+	roles := []string{"pending", "base"}
+	retainedRoles := []string{"stage", "base"}
+	if revision > 1 {
+		roles = append(roles, "intent", "receipt")
+		retainedRoles = append(retainedRoles, "intent", "receipt")
+	}
+	type evidence struct {
+		name string
+		info os.FileInfo
+		data []byte
+	}
+	retained := make([]evidence, 0, len(roles))
+	for i, role := range roles {
+		name := journal + ".nas-services." + role
+		info, statErr := os.Stat(name)
+		data, readErr := os.ReadFile(name)
+		if err := errors.Join(statErr, readErr); err != nil {
+			return err
+		}
+		retained = append(retained, evidence{fmt.Sprintf("%s/.nas-policy-retained-%s-%d", root, retainedRoles[i], revision), info, data})
+	}
+	if !nasRestoreRefused(ctx, publish()) || !nasRestoreRefused(ctx, runFixtureNASPublicationAction(ctx, retain, restoreCurrentPolicy)) {
+		return errors.New("the interrupted base write admitted boot or accepted self-approval")
+	}
+	for range 2 {
+		if err := runFixtureNASPublicationAction(ctx, retain, proof); err != nil {
+			return err
+		}
+	}
+	for _, file := range retained {
+		info, statErr := os.Stat(file.name)
+		data, readErr := os.ReadFile(file.name)
+		if statErr != nil || readErr != nil || !os.SameFile(info, file.info) || !bytes.Equal(data, file.data) {
+			return errors.New("recovery changed retained NAS transaction evidence")
+		}
+	}
+	info, statErr := os.Stat(restoreCurrentPolicy)
+	data, readErr := os.ReadFile(restoreCurrentPolicy)
+	if statErr != nil || readErr != nil || !os.SameFile(info, current) || !bytes.Equal(data, approved) {
+		return errors.New("recovery changed the approved NAS policy")
+	}
+	fmt.Printf("PHANTOWD_RC0_NAS_INTENT_GAP_RETAINED prior_receipt=%t boot_before_recovery=refused original=retained retry=verified revision=%d\n", revision > 1, revision)
+	return nil
+}

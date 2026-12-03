@@ -91,6 +91,11 @@ func rehearseNASRestore(ctx context.Context, credentials []byte, phase string) e
 		if err := retainFixtureNASBase(ctx, approved, revision, publish); err != nil {
 			return err
 		}
+		if firstBoot {
+			if err := retainFixtureNASIntentGap(ctx, approved, revision, publish); err != nil {
+				return err
+			}
+		}
 	}
 	if err := publish(); err != nil {
 		return fmt.Errorf("publish NAS restore boot grant: %w", err)

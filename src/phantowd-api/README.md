@@ -1102,12 +1102,16 @@ and refuses non-Versatile PB machines. See the
   console can run `--retain-rc0-nas-stage --nas-installation-id ID` after
   withdrawing the boot grant. Supply the original admitted state directory
   on FD 3 and a separate read-only copy of the exact approved previous policy
-  on FD 4. The current policy must match both that copy and the transaction's
-  complete base and intent. The command keeps the current policy and moves
-  the base, intent and any pending file to `.nas-policy-retained-*` roles in
-  the state root, suffixed with the current revision. A repeat can finish
-  an interrupted move using the same approval. An absent or inconsistent
-  base or intent, a receipt or a conflicting retained role requires review.
+  on FD 4. The approved copy must match both the current policy and the new
+  transaction's complete base. The command accepts a new intent naming that
+  base, or an interruption before the new intent was published. In the latter
+  case there may be no recorded operation, or the previous matching intent and
+  receipt may remain. The command verifies that pair against the approved policy.
+  It keeps the current policy and moves the journal evidence and any pending
+  file to `.nas-policy-retained-*` roles in the state root, suffixed with the
+  current revision. A repeat can finish an interrupted move using the same
+  approval. An absent or inconsistent base, conflicting records or an occupied
+  retention role with a second copy still in the journal requires review.
   Publish a new boot grant for the verified previous policy to restart.
 - If a save stopped during its first write, before the new transaction's
   base was published, use `--retain-rc0-nas-base-stage --nas-installation-id ID`
