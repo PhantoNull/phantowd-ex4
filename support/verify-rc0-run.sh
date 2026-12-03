@@ -102,6 +102,7 @@ for lane in one two; do
     done
 done
 
+native_release_digest=
 if "$with_source"; then
     hosted_release=$(artifact_file phantowd-rc0-research-release rc0-research-release.txt)
     hosted_checksums=$(artifact_file phantowd-rc0-research-release-checksums rc0-research-release-checksums.txt)
@@ -123,6 +124,17 @@ if "$with_source"; then
     python3 -B support/container/rc0-license-coverage.py \
         "$images-one/rc0-armv5" "$buildroot_version" "$source/spdx.schema.json" --check-collected >&2
     research_digest=$(printf '%s\n' "$research" | sha256sum)
+    case "$workflow" in
+        *'--native-release '*)
+            hosted_native=$(artifact_file phantowd-rc0-native-release rc0-native-release.txt)
+            native=$(python3 -B support/verify-rc0-release-preview.py --native-release "$hosted_release" "$hosted_xz")
+            if ! printf '%s\n' "$native" | cmp -s -- "$hosted_native" -; then
+                echo 'The locally reconstructed native XZ release receipt differs from the hosted receipt' >&2
+                exit 1
+            fi
+            native_release_digest=$(printf '%s\n' "$native" | sha256sum)
+            ;;
+    esac
 fi
 
 digest=$(printf '%s\n' "$reproduced" | sha256sum)
@@ -134,4 +146,7 @@ if [ -n "$xz_digest" ]; then
 fi
 if "$with_source"; then
     printf '%s\n' "research_release_sha256=${research_digest%% *}"
+fi
+if [ -n "$native_release_digest" ]; then
+    printf '%s\n' "native_release_sha256=${native_release_digest%% *}"
 fi

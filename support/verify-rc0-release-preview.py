@@ -17,6 +17,9 @@ IMAGE_FILES = (
     "host-license-manifest.csv", "legal-files.sha256",
 )
 SOURCE_FILES = ("rc0-source.tar.gz", "spdx.schema.json")
+NATIVE_FILES = ("rootfs.squashfs", "rc0-xz-comparison.txt")
+NATIVE_HEADER = b"format=phantowd-rc0-native-release-v1\n"
+SHA256 = re.compile(rb"[0-9a-f]{64}")
 # Keep the preview's payload limits aligned with the signed manifest reader.
 MAX_ARTIFACT_BYTES = 1 << 30
 MAX_BUNDLE_BYTES = 2 << 30
@@ -50,13 +53,73 @@ def checksum_rows_match(rows, names):
     return re.fullmatch(pattern, rows) is not None
 
 
+def split_native_release(receipt):
+    if not receipt.startswith(NATIVE_HEADER):
+        return receipt, b""
+    base_pin, xz_pin, marker, embedded = receipt[len(NATIVE_HEADER):].split(b"\n", 3)
+    base, separator, xz = embedded.partition(b"\nxz_comparison=\n")
+    base += b"\n"
+    if (marker != b"base_receipt=" or not separator or not xz
+            or base_pin != b"base_receipt_sha256=" + hashlib.sha256(base).hexdigest().encode()
+            or xz_pin != b"xz_comparison_sha256=" + hashlib.sha256(xz).hexdigest().encode()):
+        raise ValueError("invalid embedded native XZ release digest")
+    return base, xz
+
+
+def native_checksum_rows(comparison, image, header):
+    fields = {}
+    for row in comparison.splitlines(keepends=True):
+        match = re.fullmatch(rb"([a-z0-9_]+)=([a-z0-9-]+)\n", row)
+        if match is None or match[1] in fields:
+            raise ValueError("invalid or duplicate native XZ comparison field")
+        fields[match[1]] = match[2]
+    version = fields.get(b"format")
+    if (version not in (b"phantowd-rc0-native-xz-comparison-v1", b"phantowd-rc0-native-xz-comparison-v2",
+                        b"phantowd-rc0-native-xz-comparison-v3")
+            or fields.get(b"comparison") != b"byte-for-byte" or fields.get(b"read_only_qemu_boots") != b"2"
+            or fields.get(b"flashable") != b"no" or fields.get(b"installable") != b"no"):
+        raise ValueError("a complete native XZ comparison is required")
+    boot = image[header.end():].splitlines()[:3]
+    for row, name in zip(boot, (b"kernel_sha256", b"dtb_sha256", b"ext2_sha256"), strict=True):
+        if fields.get(name) != row[:64]:
+            raise ValueError("the native XZ comparison differs from the RC0 boot files")
+    identity = b"".join(header[0].splitlines(keepends=True)[1:5])
+    for lane in (b"one", b"two"):
+        prefix = b"lane_" + lane
+        source = b"format=phantowd-rc0-research-source-v2\n" + identity + b"lane=" + lane + b"\nflashable=no\ninstallable=no\n"
+        if (fields.get(prefix + b"_source_sha256") != hashlib.sha256(source).hexdigest().encode()
+                or not SHA256.fullmatch(fields.get(prefix + b"_serial_sha256", b""))):
+            raise ValueError("the native XZ comparison differs from the RC0 source lanes")
+        if version != b"phantowd-rc0-native-xz-comparison-v1":
+            for phase in (b"seed", b"verify", b"rotated"):
+                if (fields.get(b"management_qemu_boots") != b"6"
+                        or not SHA256.fullmatch(fields.get(prefix + b"_persistence_" + phase + b"_sha256", b""))):
+                    raise ValueError("the native XZ comparison lacks management boot evidence")
+        if version == b"phantowd-rc0-native-xz-comparison-v3":
+            for role in (b"server", b"client"):
+                if (fields.get(b"mixed_qemu_boots") != b"4"
+                        or not SHA256.fullmatch(fields.get(prefix + b"_mixed_" + role + b"_sha256", b""))):
+                    raise ValueError("the native XZ comparison lacks mixed service evidence")
+    if (version == b"phantowd-rc0-native-xz-comparison-v3"
+            and fields[b"lane_one_mixed_server_sha256"] == fields[b"lane_two_mixed_server_sha256"]):
+        raise ValueError("the native XZ comparison shares a mixed server log")
+    for number in (b"squashfs_bytes", b"verified_paths"):
+        value = fields.get(number, b"")
+        if not re.fullmatch(rb"[1-9][0-9]{0,19}", value) or int(value) >= 1 << 64:
+            raise ValueError("the native XZ comparison has invalid file sizes")
+    xz_hash = fields.get(b"squashfs_sha256", b"")
+    if not SHA256.fullmatch(xz_hash) or not SHA256.fullmatch(fields.get(b"packing_report_sha256", b"")):
+        raise ValueError("invalid native XZ image or packing evidence")
+    return xz_hash + b"  rootfs.squashfs\n" + hashlib.sha256(comparison).hexdigest().encode() + b"  rc0-xz-comparison.txt\n"
+
+
 def parse_receipt(receipt):
     """Return the exact boot comparison, signed payload roster and locked versions."""
-    image = receipt
+    image, native = split_native_release(receipt)
     source_rows = b""
     names = IMAGE_FILES
     versions = None
-    format_line, _, remainder = receipt.partition(b"\n")
+    format_line, _, remainder = image.partition(b"\n")
     if format_line in (b"format=phantowd-rc0-research-release-v1", b"format=phantowd-rc0-research-release-v2"):
         pin_line, _, embedded = remainder.partition(b"\n")
         if format_line.endswith(b"-v2"):
@@ -77,7 +140,11 @@ def parse_receipt(receipt):
     header = IMAGE_HEADER.match(image)
     if header is None or not checksum_rows_match(image[header.end():], IMAGE_FILES):
         raise ValueError("expected the full RC0 image comparison")
-    return image, header[1].decode("ascii"), image[header.end():] + source_rows, names, versions
+    checksums = image[header.end():] + source_rows
+    if native:
+        checksums += native_checksum_rows(native, image, header)
+        names += NATIVE_FILES
+    return image, header[1].decode("ascii"), checksums, names, versions
 
 
 def verified_payloads(report, receipt, parsed):
@@ -237,6 +304,28 @@ def matches_preview(plan, candidate_receipt, fallback_receipt, approved_manifest
 
 
 def main(args):
+    if len(args) == 3 and args[0] == "--native-release":
+        try:
+            base, xz = (read_bounded(Path(path), 8192) for path in args[1:])
+            receipt = (NATIVE_HEADER + b"base_receipt_sha256=" + hashlib.sha256(base).hexdigest().encode()
+                       + b"\nxz_comparison_sha256=" + hashlib.sha256(xz).hexdigest().encode()
+                       + b"\nbase_receipt=\n" + base + b"xz_comparison=\n" + xz)
+            if len(receipt) > 8192:
+                raise ValueError("combined native XZ release receipt exceeds its size limit")
+            parse_receipt(receipt)
+        except (OSError, ValueError) as error:
+            sys.exit(f"RC0 native release receipt creation failed: {error}")
+        sys.stdout.buffer.write(receipt)
+        return
+    if len(args) == 2 and args[0] == "--xz-receipt":
+        try:
+            receipt = read_bounded(Path(args[1]), 8192)
+            parse_receipt(receipt)
+            _, native = split_native_release(receipt)
+        except (OSError, ValueError) as error:
+            sys.exit(f"RC0 native XZ receipt extraction failed: {error}")
+        sys.stdout.buffer.write(native)
+        return
     if len(args) == 2 and args[0] == "--image-receipt":
         try:
             image, *_ = parse_receipt(read_bounded(Path(args[1]), 8192))

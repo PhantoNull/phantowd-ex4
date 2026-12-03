@@ -11,7 +11,7 @@ import (
 )
 
 // RC0ComparisonReceipt carries the source commit and byte roster from a
-// full image comparison, optionally accompanied by verified source assets.
+// full image comparison, optionally accompanied by source or native XZ assets.
 // Parsing does not establish its origin.
 type RC0ComparisonReceipt struct {
 	commit        string
@@ -61,7 +61,10 @@ func ReadRC0ComparisonReceipt(reader io.Reader) (*RC0ComparisonReceipt, error) {
 	if err != nil || len(data) > maxReceiptBytes {
 		return nil, errors.New("cannot read bounded RC0 comparison receipt")
 	}
-	imageReceipt := string(data)
+	imageReceipt, nativeComparison, err := splitRC0NativeRelease(string(data))
+	if err != nil {
+		return nil, err
+	}
 	var sourceRows string
 	var versions *ComponentVersions
 	format, combined, _ := strings.Cut(imageReceipt, "\n")
@@ -113,16 +116,106 @@ func ReadRC0ComparisonReceipt(reader io.Reader) (*RC0ComparisonReceipt, error) {
 	) {
 		return nil, errors.New("unexpected RC0 comparison payload roster")
 	}
-	checksums, err := ReadArtifactChecksums(strings.NewReader(lines[10] + sourceRows))
+	// The RC0 trial hashes the first three complete checksum rows in this order.
+	bootRows := strings.SplitN(lines[10], "\n", 4)
+	var nativeRows string
+	if nativeComparison != "" {
+		nativeRows, err = rc0NativeChecksumRows(nativeComparison, strings.Join(lines[1:5], "\n"), bootRows[:3])
+		if err != nil {
+			return nil, err
+		}
+	}
+	checksums, err := ReadArtifactChecksums(strings.NewReader(lines[10] + sourceRows + nativeRows))
 	if err != nil {
 		return nil, err
 	}
-	// The RC0 trial hashes the first three complete checksum rows in this order.
-	bootRows := strings.SplitN(lines[10], "\n", 4)
 	return &RC0ComparisonReceipt{
 		commit: commit, checksums: checksums, versions: versions, sha256: digest(data),
 		bootSetSHA256: digest([]byte(strings.Join(bootRows[:3], "\n") + "\n")),
 	}, nil
+}
+
+func splitRC0NativeRelease(receipt string) (string, string, error) {
+	header, wrapped := strings.CutPrefix(receipt, "format=phantowd-rc0-native-release-v1\n")
+	if !wrapped {
+		return receipt, "", nil
+	}
+	lines := strings.SplitN(header, "\n", 4)
+	if len(lines) != 4 || lines[2] != "base_receipt=" {
+		return "", "", errors.New("invalid native XZ release header")
+	}
+	basePin, hasBasePin := strings.CutPrefix(lines[0], "base_receipt_sha256=")
+	xzPin, hasXZPin := strings.CutPrefix(lines[1], "xz_comparison_sha256=")
+	base, xz, hasXZ := strings.Cut(lines[3], "\nxz_comparison=\n")
+	base += "\n"
+	if !hasBasePin || !hasXZPin || !hasXZ || xz == "" || digest([]byte(base)) != basePin || digest([]byte(xz)) != xzPin {
+		return "", "", errors.New("invalid embedded native XZ release digest")
+	}
+	return base, xz, nil
+}
+
+func rc0NativeChecksumRows(comparison, identity string, boot []string) (string, error) {
+	body, complete := strings.CutSuffix(comparison, "\n")
+	if !complete {
+		return "", errors.New("the native XZ comparison is incomplete")
+	}
+	fields := make(map[string]string)
+	for _, row := range strings.Split(body, "\n") {
+		key, value, found := strings.Cut(row, "=")
+		if !found || key == "" || value == "" || fields[key] != "" {
+			return "", errors.New("invalid or duplicate native XZ comparison field")
+		}
+		fields[key] = value
+	}
+	if fields["comparison"] != "byte-for-byte" || fields["read_only_qemu_boots"] != "2" ||
+		fields["flashable"] != "no" || fields["installable"] != "no" {
+		return "", errors.New("the native XZ comparison does not describe read-only research boots")
+	}
+	version := fields["format"]
+	if version != "phantowd-rc0-native-xz-comparison-v1" &&
+		version != "phantowd-rc0-native-xz-comparison-v2" &&
+		version != "phantowd-rc0-native-xz-comparison-v3" {
+		return "", errors.New("unsupported native XZ comparison")
+	}
+	for i, key := range []string{"kernel_sha256", "dtb_sha256", "ext2_sha256"} {
+		expected, _, _ := strings.Cut(boot[i], "  ")
+		if fields[key] != expected {
+			return "", errors.New("the native XZ comparison differs from the RC0 boot files")
+		}
+	}
+	for _, lane := range []string{"one", "two"} {
+		source := "format=phantowd-rc0-research-source-v2\n" + identity + "\nlane=" + lane + "\nflashable=no\ninstallable=no\n"
+		if fields["lane_"+lane+"_source_sha256"] != digest([]byte(source)) ||
+			!digestPattern.MatchString(fields["lane_"+lane+"_serial_sha256"]) {
+			return "", errors.New("the native XZ comparison differs from the RC0 source lanes")
+		}
+		if version != "phantowd-rc0-native-xz-comparison-v1" {
+			for _, phase := range []string{"seed", "verify", "rotated"} {
+				if fields["management_qemu_boots"] != "6" ||
+					!digestPattern.MatchString(fields["lane_"+lane+"_persistence_"+phase+"_sha256"]) {
+					return "", errors.New("the native XZ comparison lacks management boot evidence")
+				}
+			}
+		}
+		if version == "phantowd-rc0-native-xz-comparison-v3" {
+			for _, role := range []string{"server", "client"} {
+				if fields["mixed_qemu_boots"] != "4" ||
+					!digestPattern.MatchString(fields["lane_"+lane+"_mixed_"+role+"_sha256"]) {
+					return "", errors.New("the native XZ comparison lacks mixed service evidence")
+				}
+			}
+		}
+	}
+	if version == "phantowd-rc0-native-xz-comparison-v3" &&
+		fields["lane_one_mixed_server_sha256"] == fields["lane_two_mixed_server_sha256"] {
+		return "", errors.New("the native XZ comparison shares a mixed server log")
+	}
+	image := fields["squashfs_sha256"]
+	if !digestPattern.MatchString(image) || !digestPattern.MatchString(fields["packing_report_sha256"]) ||
+		!canonicalReceiptNumber(fields["squashfs_bytes"], "") || !canonicalReceiptNumber(fields["verified_paths"], "") {
+		return "", errors.New("invalid native XZ image or packing evidence")
+	}
+	return image + "  rootfs.squashfs\n" + digest([]byte(comparison)) + "  rc0-xz-comparison.txt\n", nil
 }
 
 func rc0ComponentVersion(version string) bool {

@@ -182,6 +182,8 @@ API recorded in the image SBOM.
 For a successful source export, also keep the original
 `phantowd-rc0-source-evidence`, `phantowd-rc0-research-release` and
 `phantowd-rc0-research-release-checksums` artifacts from the same attempt.
+For runs that publish a native release receipt, also keep
+`phantowd-rc0-native-release-ATTEMPT`.
 
 ```sh
 sh support/verify-rc0-run.sh --with-source \
@@ -191,8 +193,9 @@ sh support/verify-rc0-run.sh --with-source \
 This mode independently verifies the source bundle, the SPDX schema and the
 collected license inventory against the compared images. It reconstructs the
 hosted research release receipt and its checksum list byte for byte and adds
-the release receipt digest to the run record. Keep the two image archives
-and the source archive stable throughout the check.
+the release receipt digest to the run record. On new runs it also reproduces
+the native release receipt linking the same source export to the XZ image.
+Keep the two image archives and the source archive stable throughout the check.
 
 After the RC0 comparison job succeeds, keep its full version 2 receipt
 and one extracted lane archive from the same workflow attempt. Obtain

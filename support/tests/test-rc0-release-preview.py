@@ -5,6 +5,7 @@ import copy
 import hashlib
 import json
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -123,6 +124,41 @@ class ReleasePreviewTests(unittest.TestCase):
         ):
             self.assertEqual(result.returncode, 1)
             self.assertEqual(result.stdout, b"")
+
+    def test_native_release_roster_binds_both_lanes_and_preserves_base_receipt(self):
+        image = self.candidate.read_bytes()
+        identity = b"".join(image.splitlines(keepends=True)[1:5])
+        rows = [b"format=phantowd-rc0-native-xz-comparison-v3", b"squashfs_bytes=1", b"verified_paths=42",
+                b"comparison=byte-for-byte", b"read_only_qemu_boots=2", b"management_qemu_boots=6",
+                b"mixed_qemu_boots=4", b"flashable=no", b"installable=no"]
+        rows += [field + b"=" + b"a" * 64 for field in
+                 (b"ext2_sha256", b"kernel_sha256", b"dtb_sha256", b"squashfs_sha256", b"packing_report_sha256")]
+        for lane in (b"one", b"two"):
+            source = b"format=phantowd-rc0-research-source-v2\n" + identity + b"lane=" + lane
+            source += b"\nflashable=no\ninstallable=no\n"
+            rows.extend((b"lane_" + lane + b"_source_sha256=" + hashlib.sha256(source).hexdigest().encode(),
+                         b"lane_" + lane + b"_serial_sha256=" + b"b" * 64))
+            for kind, names in ((b"persistence", (b"seed", b"verify", b"rotated")),
+                                (b"mixed", (b"server", b"client"))):
+                for name in names:
+                    prefix = b"lane_" + lane + b"_" + kind + b"_" + name
+                    rows.append(prefix + b"_sha256=" + hashlib.sha256(prefix).hexdigest().encode())
+        compare = self.candidate.parent / "xz-comparison.txt"
+        compare.write_bytes(b"\n".join(rows) + b"\n")
+        command = [sys.executable, "-B", CHECKER, "--native-release", self.candidate, compare]
+        result = subprocess.run(command, capture_output=True, check=True)
+        parse = runpy.run_path(str(CHECKER))["parse_receipt"]
+        inner, _, checksums, names, _ = parse(result.stdout)
+        self.assertEqual(inner, image)
+        self.assertEqual(names[-2:], ("rootfs.squashfs", "rc0-xz-comparison.txt"))
+        self.assertTrue(checksums.endswith(hashlib.sha256(compare.read_bytes()).hexdigest().encode()
+                                           + b"  rc0-xz-comparison.txt\n"))
+        with self.assertRaisesRegex(ValueError, "embedded native XZ release digest"):
+            parse(result.stdout.replace(b"squashfs_bytes=1", b"squashfs_bytes=2"))
+        compare.write_bytes(compare.read_bytes().replace(b"lane_two_source_", b"wrong_lane_source_"))
+        result = subprocess.run(command, capture_output=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(b"differs from the RC0 source lanes", result.stderr)
 
     def bind_trial_images(self, plan, candidate_image, fallback_image):
         def boot_set(image):

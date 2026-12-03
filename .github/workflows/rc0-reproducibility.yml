@@ -558,6 +558,9 @@ jobs:
             "$RUNNER_TEMP/rc0-source-evidence/spdx.schema.json" --check-collected
           awk '/^(sha256sums|source_sha256sums)=$/ { rows=1; next } rows' \
             "$RUNNER_TEMP/rc0-research-release.txt" > "$RUNNER_TEMP/rc0-research-release-checksums.txt"
+          python3 -B support/verify-rc0-release-preview.py --native-release \
+            "$RUNNER_TEMP/rc0-research-release.txt" "$RUNNER_TEMP/rc0-xz-comparison.txt" \
+            > "$RUNNER_TEMP/rc0-native-release.txt"
 
       - name: Keep the verified research release checksum inventory
         if: github.event_name == 'workflow_dispatch' && inputs.export_source
@@ -582,5 +585,14 @@ jobs:
         with:
           name: phantowd-rc0-reproducibility-${{ github.run_attempt }}
           path: ${{ runner.temp }}/rc0-reproducibility.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Keep the verified native XZ research release receipt
+        if: github.event_name == 'workflow_dispatch' && inputs.export_source
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: phantowd-rc0-native-release-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rc0-native-release.txt
           if-no-files-found: error
           retention-days: 30

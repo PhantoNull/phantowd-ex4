@@ -93,8 +93,9 @@ signing process must independently qualify provenance/staging and sign the exact
 bytes. Private release keys must never enter ordinary PR jobs.
 
 For the nightly `phantowd-ex4-research` target with revision `qemu-armv5-only`,
-`--rc0-comparison-receipt` binds preparation to the full image comparison
-receipt or the combined research release receipt. Obtain the receipt from
+`--rc0-comparison-receipt` binds preparation to the full image comparison,
+the source-inclusive research release receipt, or the native XZ release
+receipt. Obtain the receipt from
 the verified build or reproduce it independently.
 The builder takes the source commit from the receipt, checks any explicit
 `--source-commit` for agreement, and requires the exact roster and measured
@@ -105,6 +106,9 @@ in the receipt. With older receipts or separate checksum expectations, supply
 both versions explicitly. An incomplete receipt, a different declared payload
 roster or a changed digest prevents manifest output. Release version and role
 labels come from the caller. The resulting manifest is unsigned research metadata.
+The native receipt also requires `rootfs.squashfs` and
+`rc0-xz-comparison.txt`, tied to both source lanes and the existing
+kernel, device tree and ext2 bytes.
 [Combined research assets](../../support/REPRODUCIBILITY.md#match-signed-metadata-to-the-retained-build)
 
 `--expected-artifact-checksums` checks the same exact names and measured

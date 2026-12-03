@@ -535,8 +535,24 @@ python3 -B support/verify-rc0-recovery-evidence.py native-xz-rollback \
 
 Use the seed checks for the older fallback described above. To rehearse the
 interruption, use `native-xz-interruption` in both commands and omit the seed
-options. The signed preview covers the original image payloads. The separate
-approved comparison identifies the compressed root used in the QEMU run.
+options.
+
+To include the XZ image in the signed candidate, use the native release
+receipt exported by CI, or construct it from the independently reproduced
+research release and XZ comparisons.
+
+```sh
+python3 -B support/verify-rc0-release-preview.py --native-release \
+  "$BASE_RELEASE_RECEIPT" "$XZ_COMPARISON" > "$CANDIDATE_NATIVE_RECEIPT"
+```
+
+In the manifest builder, pass this receipt as `--rc0-comparison-receipt`
+and supply the existing payloads plus `rootfs.squashfs` and the comparison
+named `rc0-xz-comparison.txt`. Verify and stage the resulting signed bundle
+with the same receipt. Pass that receipt as `CANDIDATE_RECEIPT` above.
+The archive runner and offline reviewer require the XZ comparison to
+match the exact receipt included in the signed payload roster. Ext2-only
+fallback and candidate receipts keep their existing independent checks.
 
 ### Review the interruption results for one image pair
 

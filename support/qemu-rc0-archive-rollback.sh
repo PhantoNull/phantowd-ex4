@@ -121,6 +121,13 @@ if cmp -s -- "$scratch/candidate/rootfs.ext2" "$scratch/fallback/rootfs.ext2"; t
 fi
 if [ -n "$native_image" ]; then
     retain_metadata "$native_comparison" "$scratch/candidate-xz-comparison.txt" 8192
+    python3 -B "$support/verify-rc0-release-preview.py" --xz-receipt \
+        "$scratch/candidate-comparison.txt" > "$scratch/embedded-xz-comparison.txt"
+    if [ -s "$scratch/embedded-xz-comparison.txt" ] &&
+        ! cmp -s -- "$scratch/embedded-xz-comparison.txt" "$scratch/candidate-xz-comparison.txt"; then
+        echo 'The XZ comparison differs from the signed candidate payload roster' >&2
+        exit 1
+    fi
     python3 -B "$support/verify-rc0-recovery-evidence.py" --native-xz-input \
         "$scratch/candidate-xz-comparison.txt" "$native_pin" \
         "$scratch/candidate-source.txt" "$scratch/candidate-boot.sha256" > "$scratch/candidate-xz-boot.sha256"
@@ -191,8 +198,13 @@ case "$mode" in
 esac
 
 mkdir -- "$evidence"
-cp -- "$scratch/"*-source.txt "$scratch/"*-comparison.txt "$scratch/"*-check.txt \
-    "$scratch/"*-boot.sha256 "$evidence/"
+for role in candidate fallback; do
+    cp -- "$scratch/$role-source.txt" "$scratch/$role-comparison.txt" \
+        "$scratch/$role-check.txt" "$scratch/$role-boot.sha256" "$evidence/"
+done
+if [ -n "$native_image" ]; then
+    cp -- "$scratch/candidate-xz-comparison.txt" "$scratch/candidate-xz-boot.sha256" "$evidence/"
+fi
 if [ -n "$initiator" ]; then
     cp -- "$scratch/initiator.sha256" "$evidence/"
 fi

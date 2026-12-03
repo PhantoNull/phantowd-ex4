@@ -300,6 +300,9 @@ def verify_mode_records(mode, content, receipts, preview_digest, require_prepara
         if content[APPROVED_MANIFESTS_RECORD] != expected:
             raise ValueError("the preboot manifest digests differ from the verified preview")
     if mode in NATIVE_MANAGEMENT_MODES:
+        _, embedded = preview["split_native_release"](receipts[0])
+        if embedded and embedded != content[NATIVE_XZ_COMPARISON]:
+            raise ValueError("the XZ comparison differs from the signed candidate payload roster")
         native_boot = native_boot_checksums(content[NATIVE_XZ_COMPARISON], approved_xz_sha256 or "",
                                            content["candidate-source.txt"], boot[0])
         if content[NATIVE_XZ_BOOT] != native_boot:

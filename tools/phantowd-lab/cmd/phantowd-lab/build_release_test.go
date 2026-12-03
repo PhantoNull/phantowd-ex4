@@ -369,6 +369,69 @@ func TestBuildReleaseManifestWithRC0Comparison(t *testing.T) {
 		t.Fatal("signed kernel version mismatch reached payload access", report)
 	}
 
+	xzImage := []byte("native squashfs fixture")
+	digest := func(value string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(value))) }
+	identity := strings.Join(strings.Split(header, "\n")[1:5], "\n")
+	xzRecord := "format=phantowd-rc0-native-xz-comparison-v3\n" +
+		"squashfs_sha256=" + digest(string(xzImage)) + "\n" + fmt.Sprintf("squashfs_bytes=%d\n", len(xzImage)) +
+		"ext2_sha256=" + digest("fixture-rootfs.ext2") + "\n" +
+		"kernel_sha256=" + digest("fixture-zImage") + "\n" +
+		"dtb_sha256=" + digest("fixture-versatile-pb.dtb") + "\n" +
+		"packing_report_sha256=" + digest("packing evidence") + "\nverified_paths=42\n"
+	for _, lane := range []string{"one", "two"} {
+		source := "format=phantowd-rc0-research-source-v2\n" + identity + "\nlane=" + lane + "\nflashable=no\ninstallable=no\n"
+		xzRecord += "lane_" + lane + "_source_sha256=" + digest(source) + "\n" +
+			"lane_" + lane + "_serial_sha256=" + digest("serial "+lane) + "\n"
+		for _, phase := range []string{"seed", "verify", "rotated"} {
+			xzRecord += "lane_" + lane + "_persistence_" + phase + "_sha256=" + digest(lane+phase) + "\n"
+		}
+		for _, role := range []string{"server", "client"} {
+			xzRecord += "lane_" + lane + "_mixed_" + role + "_sha256=" + digest(lane+role) + "\n"
+		}
+	}
+	xzRecord += "comparison=byte-for-byte\nread_only_qemu_boots=2\nmanagement_qemu_boots=6\nmixed_qemu_boots=4\nflashable=no\ninstallable=no\n"
+	nativeReceipt := func(xz string) string {
+		return "format=phantowd-rc0-native-release-v1\nbase_receipt_sha256=" + digest(versioned) +
+			"\nxz_comparison_sha256=" + digest(xz) + "\nbase_receipt=\n" + versioned + "xz_comparison=\n" + xz
+	}
+	putReceipt(nativeReceipt(strings.Replace(xzRecord, "lane_one_source_", "wrong_lane_source_", 1)))
+	refused(versionlessArgs, "source lanes")
+	putReceipt(nativeReceipt(strings.Replace(xzRecord, digest("fixture-rootfs.ext2"), digest("different ext2"), 1)))
+	refused(versionlessArgs, "boot files")
+	putReceipt(nativeReceipt(strings.Replace(xzRecord, digest("twoserver"), digest("oneserver"), 1)))
+	refused(versionlessArgs, "shares a mixed server log")
+	putReceipt(nativeReceipt(xzRecord))
+	refused(versionlessArgs, "payload names differ")
+	nativeArgs := append(slices.Clone(versionlessArgs), "--artifact", "rootfs.squashfs:research",
+		"--artifact", "rc0-xz-comparison.txt:research")
+	for name, payload := range map[string][]byte{"rootfs.squashfs": xzImage, "rc0-xz-comparison.txt": []byte(xzRecord)} {
+		if err := os.WriteFile(filepath.Join(root, name), payload, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	output.Reset()
+	if code, err := run(nativeArgs, &output); code != 0 || err != nil {
+		t.Fatal(code, err)
+	}
+	nativeManifest := output.Bytes()
+	if err := os.WriteFile(manifestPath, nativeManifest, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(signaturePath, ed25519.Sign(private, nativeManifest), 0600); err != nil {
+		t.Fatal(err)
+	}
+	report = readInspection(0, inspection...)
+	if !report.Valid || len(report.Artifacts) != 14 || report.ComponentVersionsStatus != "matched" {
+		t.Fatal("native receipt did not bind signed images, source and component versions", report)
+	}
+	if err := os.WriteFile(filepath.Join(root, "rootfs.squashfs"), bytes.Repeat([]byte{'x'}, len(xzImage)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	report = readInspection(2, inspection...)
+	if !report.SignatureValid || !report.ArtifactsChecked || report.ArtifactsValid {
+		t.Fatal("changed native root passed signed payload verification", report)
+	}
+
 	putReceipt(record)
 	if err := os.WriteFile(filepath.Join(root, "sbom.cdx.json"), []byte("altered"), 0600); err != nil {
 		t.Fatal(err)
