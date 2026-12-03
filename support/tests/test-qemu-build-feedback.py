@@ -317,13 +317,19 @@ class BuildFeedbackTests(unittest.TestCase):
             host_go = host / "bin" / "go"
             host_go.parent.mkdir(parents=True)
             host_go.symlink_to("/bin/true")
+            standalone_go = root / "standalone-go"
+            standalone_go.write_text('#!/bin/sh\ntest "$*" = "env GOVERSION" && echo go1.26.11\n')
+            standalone_go.chmod(0o755)
             sbin = host / "sbin"
             sbin.mkdir()
             for name in ("resize2fs", "mke2fs"):
-                (sbin / name).symlink_to("/bin/true")
+                tool = sbin / name
+                tool.write_text(f'#!/bin/sh\ntest "$1" = -V && echo "{name} 1.47.2"\n')
+                tool.chmod(0o755)
             debugfs = sbin / "debugfs"
             debugfs.write_text(
                 '#!/bin/sh\nset -eu\n'
+                'if [ "$1" = -V ]; then echo "debugfs 1.47.2"; exit 0; fi\n'
                 'test "$1" = -R\n'
                 'test "${2% *}" = "dump /usr/bin/phantowd-api"\n'
                 'test "$(cat "$3")" = "fallback rootfs.ext2"\n'
@@ -334,6 +340,8 @@ class BuildFeedbackTests(unittest.TestCase):
             for role, run in (("candidate", 10), ("fallback", 20)):
                 checkout = root / f"{role}-checkout"
                 subprocess.run(["git", "init", "-q", "--initial-branch=fixture", checkout], check=True)
+                (checkout / "versions.env").write_text("GO_VERSION=1.26.11\n")
+                subprocess.run(["git", "add", "versions.env"], cwd=checkout, check=True)
                 subprocess.run(
                     ["git", "-c", "user.name=PhantoWD fixture", "-c", "user.email=fixture@example.invalid",
                      "-c", "core.hooksPath=/dev/null", "commit", "-q", "--allow-empty", "--no-gpg-sign",
@@ -354,6 +362,7 @@ class BuildFeedbackTests(unittest.TestCase):
                 )
                 for name in names:
                     (images / name).write_text(f"{role} {name}\n")
+                (images / "host-license-manifest.csv").write_text('"e2fsprogs","1.47.2"\n')
                 checksums = subprocess.check_output(["sha256sum", *names], cwd=images, text=True)
                 (images / "SHA256SUMS").write_text(checksums)
                 receipt = root / f"{role}-receipt"
@@ -364,12 +373,31 @@ class BuildFeedbackTests(unittest.TestCase):
             initiator = root / "fixture-client"
             initiator.write_text("test initiator\n")
 
-            def rehearse(output, change="no", receipts=inputs, mode="nfs-interruption"):
+            def rehearse(output, change="no", receipts=inputs, mode="nfs-interruption", go=host_go, e2fs=""):
                 return subprocess.run(
-                    ["sh", scripts / "qemu-rc0-archive-rollback.sh", mode, host_go, output, *receipts],
+                    ["sh", scripts / "qemu-rc0-archive-rollback.sh", mode, go, output, *receipts],
                     env=dict(os.environ, TMPDIR=temporary, FIXTURE_TEST_CHANGE=change,
-                             PHANTOWD_RC0_ISCSI_CLIENT=str(initiator)), capture_output=True, text=True,
+                             PHANTOWD_RC0_ISCSI_CLIENT=str(initiator),
+                             PHANTOWD_RC0_TRIAL_E2FS_DIR=str(e2fs)), capture_output=True, text=True,
                 )
+
+            standalone_trial = root / "standalone-trial"
+            result = rehearse(standalone_trial, mode="trial-interruption", go=standalone_go, e2fs=sbin)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue((standalone_trial / "runner.log").read_text().startswith(
+                "trial_host_tools=standalone go=1.26.11 e2fsprogs=1.47.2\n",
+            ))
+            subprocess.run(["sha256sum", "--quiet", "-c", "evidence.sha256"], cwd=standalone_trial, check=True)
+            for go, e2fs, diagnostic in (
+                (host_go, sbin, "must match the candidate Go and e2fsprogs versions"),
+                (standalone_go, root / "missing-e2fs", "debugfs must match candidate e2fsprogs"),
+            ):
+                with self.subTest(diagnostic=diagnostic):
+                    refused_trial = root / "refused-trial"
+                    result = rehearse(refused_trial, mode="trial-interruption", go=go, e2fs=e2fs)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(diagnostic, result.stderr)
+                    self.assertFalse(refused_trial.exists())
 
             refused = root / "refused"
             result = rehearse(refused, receipts=[*inputs[:-1], inputs[2]])

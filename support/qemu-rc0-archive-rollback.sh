@@ -98,6 +98,7 @@ fi
 
 initiator=
 trial_api=
+trial_host_tools=
 case "$mode" in
     iscsi-*)
         supplied=${PHANTOWD_RC0_ISCSI_CLIENT:?set the pinned ARMv5 fixture initiator}
@@ -109,8 +110,34 @@ case "$mode" in
     trial-interruption)
         host_bin=${host_go%/go}
         trial_output=${host_bin%/host/bin}
-        if [ "$host_go" != "$trial_output/host/bin/go" ] || [ ! -x "$host_go" ]; then
-            echo 'Trial interruption requires HOST_GO from the pinned Buildroot output host/bin/go' >&2
+        if [ -n "${PHANTOWD_RC0_TRIAL_E2FS_DIR:-}" ]; then
+            case "$PHANTOWD_RC0_TRIAL_E2FS_DIR" in
+                /*) ;;
+                *) echo 'The trial e2fsprogs directory must be absolute' >&2; exit 1 ;;
+            esac
+            go_version=$(GIT_NO_REPLACE_OBJECTS=1 git -C "$4" show HEAD:versions.env | sed -n 's/^GO_VERSION=//p')
+            e2fs_version=$(awk -F '"' '$2 == "e2fsprogs" {print $4}' "$5/rc0-armv5/host-license-manifest.csv")
+            if [ ! -x "$host_go" ] || [ -z "$go_version" ] || [ -z "$e2fs_version" ] ||
+                [ "$(GOTOOLCHAIN=local "$host_go" env GOVERSION)" != "go$go_version" ]; then
+                echo 'The standalone trial tools must match the candidate Go and e2fsprogs versions' >&2
+                exit 1
+            fi
+            trial_output="$scratch/trial-host-tools"
+            mkdir -p -- "$trial_output/host/bin" "$trial_output/host/sbin"
+            ln -s -- "$host_go" "$trial_output/host/bin/go"
+            trial_host_tools="trial_host_tools=standalone go=$go_version e2fsprogs=$e2fs_version"
+            for tool in debugfs resize2fs mke2fs; do
+                executable="$PHANTOWD_RC0_TRIAL_E2FS_DIR/$tool"
+                if [ ! -f "$executable" ] || [ ! -x "$executable" ] ||
+                    ! (LC_ALL=C "$executable" -V 2>&1 || true) | awk -v name="$tool" -v version="$e2fs_version" \
+                        'NR == 1 { found = ($1 == name && $2 == version) } END { exit !found }'; then
+                    echo "The standalone trial $tool must match candidate e2fsprogs $e2fs_version" >&2
+                    exit 1
+                fi
+                ln -s -- "$executable" "$trial_output/host/sbin/$tool"
+            done
+        elif [ "$host_go" != "$trial_output/host/bin/go" ] || [ ! -x "$host_go" ]; then
+            echo 'Trial interruption requires the pinned Buildroot host/bin/go or explicit standalone tools' >&2
             exit 1
         fi
         for tool in debugfs resize2fs mke2fs; do
@@ -147,8 +174,11 @@ if "$with_manifests"; then
     cp -- "$scratch/approved-manifests.sha256" "$evidence/"
 fi
 if [ -n "$trial_api" ]; then
+    if [ -n "$trial_host_tools" ]; then
+        printf '%s\n' "$trial_host_tools" > "$evidence/runner.log"
+    fi
     PHANTOWD_UPDATE_TRIAL_REVIEW_API="$trial_api" bash "$support/tests/test-revisionstore-media-qemu.sh" \
-        "$scratch/candidate" "$trial_output" "$support/.." trial "$scratch/fallback" > "$evidence/runner.log" 2>&1
+        "$scratch/candidate" "$trial_output" "$support/.." trial "$scratch/fallback" >> "$evidence/runner.log" 2>&1
     candidate_set=$(sha256sum < "$scratch/candidate-boot.sha256")
     fallback_set=$(sha256sum < "$scratch/fallback-boot.sha256")
     if ! grep -Fxq "RC0 trial boot sets candidate_sha256=${candidate_set%% *} fallback_sha256=${fallback_set%% *}" "$evidence/runner.log" ||

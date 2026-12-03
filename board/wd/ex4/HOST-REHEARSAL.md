@@ -278,8 +278,13 @@ TMPDIR="$FIXTURE_SCRATCH" sh support/qemu-rc0-archive-rollback.sh \
 Use the corresponding `-rollback` or `-interruption` mode for NFS, SMB or
 iSCSI. For iSCSI, supply `PHANTOWD_RC0_ISCSI_CLIENT` as described below.
 Use `trial-interruption` to rehearse the update journal on the same pair.
-Pass the pinned Buildroot output's `host/bin/go` as `HOST_GO` and use an
-executable tmpfs for `FIXTURE_SCRATCH`. Before staging the retained trial, the
+Use an executable tmpfs for `FIXTURE_SCRATCH`. Pass the pinned Buildroot
+output's `host/bin/go` as `HOST_GO`. With archived images and a standalone Go
+SDK, pass its `go` as `HOST_GO` and set `PHANTOWD_RC0_TRIAL_E2FS_DIR` to the
+absolute directory containing trusted `debugfs`, `resize2fs` and `mke2fs`.
+The runner checks the versions against the candidate checkout and its
+verified host package manifest, and records the standalone versions in the
+evidence. Before staging the retained trial, the
 fixture runs the packaged fallback reader against a temporary schema 4 record
 on tmpfs. The reader must recognize the preparation boot and the matched image
 pair and leave the probe intact. An incompatible reader stops the rehearsal
