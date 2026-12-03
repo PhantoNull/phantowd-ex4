@@ -16,7 +16,7 @@ log_prefix=$3
 mode=${4:-all}
 seed_fixture=${PHANTOWD_RC0_SEED_FIXTURE:-0}
 case "$seed_fixture:$mode" in
-    0:*|1:all|1:squashfs-persistence) ;;
+    0:*|1:all|1:squashfs-persistence|rollback:management-rollback) ;;
     *) echo 'The seed fixture requires the three-boot management rehearsal' >&2; exit 2 ;;
 esac
 persistence_kernel=${PHANTOWD_RC0_PERSISTENCE_SQUASHFS_KERNEL:-}
@@ -253,24 +253,36 @@ if [ "$phase" = seed ]; then
     echo 'PHANTOWD_RC0_NFT_READY inet=verified json=1 table=removed scope=nicless-qemu'
 fi
 seed_fixture=0
-case " $(cat /proc/cmdline) " in *' phantowd.seed-fixture=1 '*) seed_fixture=1 ;; esac
+case " $(cat /proc/cmdline) " in
+    *' phantowd.seed-fixture=1 '*) seed_fixture=1 ;;
+    *' phantowd.seed-fixture=rollback '*) seed_fixture=rollback ;;
+esac
 check_private_seed() {
     test -f "$seed_file" && test ! -L "$seed_file" || return 1
     set -- $(ls -ln "$seed_file")
     test "$1:$2:$3" = "-r--------:1:0" && test "$5" -ge 32 && test "$5" -le 256
 }
-if [ "$seed_fixture" = 1 ]; then
+expect_no_seed() {
+    test ! -e "$seed_file" && test ! -L "$seed_file"
+}
+if [ "$seed_fixture" != 0 ]; then
     seed_file=/mnt/rc0-state/seedrng/seed.credit
-    case "$phase" in
-        seed)
-            test ! -e "$seed_file"
-            test ! -L "$seed_file" ;;
-        verify|rotated)
+    if [ "$seed_fixture" = rollback ]; then
+        seed_witness=/mnt/.rc0-fixture-seed-witness
+    fi
+    case "$seed_fixture:$phase" in
+        1:seed|rollback:seed|rollback:verify) expect_no_seed ;;
+        1:verify|1:rotated)
             check_private_seed
             cp "$seed_file" /run/rc0-previous-seed ;;
+        rollback:rotated)
+            check_private_seed
+            test -f "$seed_witness"
+            test ! -L "$seed_witness"
+            cmp -s -- "$seed_witness" "$seed_file" ;;
         *) exit 1 ;;
     esac
-    if [ "$phase" = rotated ]; then
+    if [ "$seed_fixture:$phase" = 1:rotated ]; then
         mv "$seed_file" /run/rc0-seed-outside-state
         ln -s /run/rc0-seed-outside-state "$seed_file"
     fi
@@ -298,6 +310,20 @@ if [ "$seed_fixture" = 1 ]; then
             test ! -e /mnt/rc0-state/seedrng/seed.no-credit ;;
     esac
     echo "PHANTOWD_RC0_SEED_CONTROL phase=$phase verified=true"
+elif [ "$seed_fixture" = rollback ]; then
+    case "$phase" in
+        seed) expect_no_seed ;;
+        verify)
+            check_private_seed
+            test ! -e "$seed_witness"
+            test ! -L "$seed_witness"
+            (umask 077; cp "$seed_file" "$seed_witness")
+            sync ;;
+        rotated)
+            check_private_seed
+            cmp -s -- "$seed_witness" "$seed_file" ;;
+    esac
+    echo "PHANTOWD_RC0_SEED_ROLLBACK phase=$phase verified=true"
 fi
 # The review fixtures retain storage and their firewall. The emulator
 # discards both disposable disks after the verified reboot.
@@ -398,7 +424,8 @@ run_boot() {
         management-partial-interruption:rotated) fixture_arguments=' phantowd.tls-incomplete=1' ;;
     esac
     case "$seed_fixture:$boot_phase" in
-        1:seed|1:verify|1:rotated) fixture_arguments="$fixture_arguments phantowd.seed-fixture=1" ;;
+        1:seed|1:verify|1:rotated|rollback:seed|rollback:verify|rollback:rotated)
+            fixture_arguments="$fixture_arguments phantowd.seed-fixture=$seed_fixture" ;;
     esac
     # The hosted reader has a different UID. Keep the fixture inputs private.
     (umask 022; : > "$log")
@@ -568,7 +595,12 @@ run_tls_boots() {
         storage="PHANTOWD_RC0_BOOT_STORAGE_READY phase=$phase exact_bind=true registry_lock=verified release=verified"
         samba="PHANTOWD_RC0_SAMBA_STATE_READY phase=$phase original=true runtime_lock=verified release=verified"
         chap="PHANTOWD_RC0_ISCSI_CREDENTIALS phase=$phase opaque=true original=true lock_released=true"
-        if [ "$seed_fixture" = 1 ] && ! awk -v expected="PHANTOWD_RC0_SEED_CONTROL phase=$phase verified=true" '
+        case "$seed_fixture" in
+            1) seed_marker=PHANTOWD_RC0_SEED_CONTROL ;;
+            rollback) seed_marker=PHANTOWD_RC0_SEED_ROLLBACK ;;
+            *) seed_marker= ;;
+        esac
+        if [ -n "$seed_marker" ] && ! awk -v expected="$seed_marker phase=$phase verified=true" '
             { sub(/\r$/, "") }
             $0 == expected { verified++ }
             END { exit !(verified == 1) }

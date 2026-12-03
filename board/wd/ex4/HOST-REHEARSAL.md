@@ -385,6 +385,18 @@ boot. To audit the evidence, run the checker below once with
 The verifier checks the image order and both certificate generations against
 the retained guest logs.
 
+For a candidate that manages the random seed on admitted state and a fallback
+from before that change, set `PHANTOWD_RC0_SEED_FIXTURE=rollback` on the same
+command. The first fallback boot must leave the seed absent. The candidate
+must create a private seed on state. The final fallback boot must authenticate
+over HTTPS and leave that seed byte for byte unchanged. The three
+`PHANTOWD_RC0_SEED_ROLLBACK` markers record those checks without exposing the
+seed or its digest.
+In the local rehearsal the verified `ad8c2db` archive was the fallback and a
+disposable derivative rebuilt with the seed change was the candidate. The
+fallback retained the exact seed and authenticated with the replacement
+certificate on the shared state disk.
+
 The December 2, 2026 rehearsal used candidate `0bb9e2f` and fallback
 `62b7826`. The two manifests authenticated ten payloads each under separate
 test keys. All three guests authenticated with the original administrator.
