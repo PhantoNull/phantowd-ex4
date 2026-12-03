@@ -5,7 +5,7 @@
 """Verify a quiesced file-backed LUN restore on a Linux host."""
 
 import argparse
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 import hashlib
 import json
@@ -144,19 +144,32 @@ def verify_image(path, capacity, expected_sha256, *, require_allocation=True,
         return "unavailable"
 
 
-def load_lun_set(path, expected_sha256):
+@contextmanager
+def verified_lun_set_manifest(path, expected_sha256):
     if not SHA256.fullmatch(expected_sha256):
         raise ValueError("LUN set requires an independent lowercase SHA-256")
     with opened(path, os.O_PATH | os.O_NOFOLLOW) as pinned:
         before = os.fstat(pinned)
         if not stat.S_ISREG(before.st_mode) or not 0 < before.st_size <= MAX_MANIFEST_BYTES:
             raise ValueError("invalid LUN set manifest file")
+        metadata, expected_mount = stable_metadata(before), mount_id(pinned)
+
+        def recheck_manifest():
+            with opened(path, os.O_PATH | os.O_NOFOLLOW) as observed:
+                if (stable_metadata(os.fstat(pinned)) != metadata or
+                        stable_metadata(os.fstat(observed)) != metadata or mount_id(observed) != expected_mount):
+                    raise ValueError("manifest changed during verification")
+
         with open(f"/proc/self/fd/{pinned}", "rb") as file:
             payload = file.read(before.st_size + 1)
-        if (len(payload) != before.st_size or hashlib.sha256(payload).hexdigest() != expected_sha256 or
-                stable_metadata(os.fstat(pinned)) != stable_metadata(before) or
-                stable_metadata(os.stat(path, follow_symlinks=False)) != stable_metadata(before)):
-            raise ValueError("manifest changed or differs from its pin")
+        if len(payload) != before.st_size or hashlib.sha256(payload).hexdigest() != expected_sha256:
+            raise ValueError("manifest differs from its pin")
+        recheck_manifest()
+        yield parse_lun_set(payload)
+        recheck_manifest()
+
+
+def parse_lun_set(payload):
     document = json.loads(payload.decode("utf-8"), object_pairs_hook=unique_object)
     if (not isinstance(document, dict) or set(document) != {"format", "luns"} or
             document["format"] != LUN_SET_MANIFEST or not isinstance(document["luns"], list) or
@@ -182,6 +195,10 @@ def load_lun_set(path, expected_sha256):
 
 
 def check_lun_set_members(directory, expected, rc0_api):
+    directory = os.fsdecode(directory)
+    if not directory:
+        return "unavailable", None
+    directory = directory.rstrip("/") or "/"
     file_flags = os.O_PATH | os.O_NOFOLLOW
     root_flags = file_flags | os.O_DIRECTORY
     with opened(directory, root_flags) as root, ExitStack() as held:
@@ -228,13 +245,13 @@ def check_lun_set_members(directory, expected, rc0_api):
 def verify_set(directory, manifest_path, manifest_sha256, *, rc0_api=None):
     report = {"format": "phantowd-lun-set-restore-check-v1", "verified": False}
     try:
-        expected = load_lun_set(manifest_path, manifest_sha256)
-    except (ValueError, OSError, RecursionError):
+        with verified_lun_set_manifest(manifest_path, manifest_sha256) as expected:
+            try:
+                failure, entry = check_lun_set_members(directory, expected, rc0_api)
+            except (OSError, RuntimeError):
+                return report | {"reason": "unavailable"}
+    except (ValueError, OSError, RuntimeError):
         return report | {"reason": "manifest"}
-    try:
-        failure, entry = check_lun_set_members(directory, expected, rc0_api)
-    except (OSError, RuntimeError):
-        return report | {"reason": "unavailable"}
     if failure is not None:
         report["reason"] = failure
         if entry is not None:

@@ -421,11 +421,13 @@ python3 -B support/lun_restore_evidence.py \
   > "$EVIDENCE_DIR/lun-set-restore.json"
 ```
 
-The set check pins the directory and all backing inodes through the complete
-verification. It checks logical bytes and allocation for every file, and runs
-the requested read-only ext4 checks before rechecking every pathname. A hard
-link, nested mount, replacement or mismatched file prevents verification of
-the set. Without `--rc0-api`, allocation is checked with `SEEK_HOLE`. The
+The set check pins the approved manifest, the directory and all backing
+inodes during verification. It checks logical bytes and allocation for every
+file and runs the requested read-only ext4 checks before rechecking every
+pathname, including the manifest. Replacing the manifest with a different
+file invalidates the run even when the bytes match. A symbolic-link directory,
+hard link, nested mount, replacement or mismatched file prevents verification
+of the set. Without `--rc0-api`, allocation is checked with `SEEK_HOLE`. The
 report records the manifest digest and counts on success. A file-specific
 refusal identifies the entry by its one-based manifest position. Keep the
 private manifest with the report. Application recovery and physical admission

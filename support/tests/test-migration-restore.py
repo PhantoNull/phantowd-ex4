@@ -774,9 +774,9 @@ def rehearse_lun_set(root, restored, expected_sha256):
     manifest_path.write_text(json.dumps({"format": "phantowd-lun-restore-manifest-v1", "luns": entries}))
     pin = digest(manifest_path)
 
-    def command(expected_pin=pin, *options):
+    def command(expected_pin=pin, *options, restored_directory=directory):
         return subprocess.run([sys.executable, "-B", str(SUPPORT / "lun_restore_evidence.py"),
-                               "--verify-set", manifest_path, directory, "--manifest-sha256", expected_pin, *options],
+                               "--verify-set", manifest_path, restored_directory, "--manifest-sha256", expected_pin, *options],
                               capture_output=True, timeout=30)
 
     verified = command()
@@ -829,6 +829,36 @@ def rehearse_lun_set(root, restored, expected_sha256):
             "a replaced earlier LUN with identical bytes must invalidate the set")
     require(command().returncode == 0 and digest(restored) == expected_sha256,
             "a new quiesced verification must succeed with the separate restored objects and intact source")
+
+    replacement = root / "replacement-lun-manifest.json"
+    replacement.write_bytes(original_manifest)
+    original_inode = manifest_path.stat().st_ino
+    hashes = count(1)
+
+    def replace_manifest_after_second_hash(descriptor, capacity):
+        observed = real_hash(descriptor, capacity)
+        if next(hashes) == 2:
+            replacement.replace(manifest_path)
+        return observed
+
+    with mock.patch.object(lun_restore_evidence, "hash_exact_image", side_effect=replace_manifest_after_second_hash):
+        report = lun_restore_evidence.verify_set(directory, manifest_path, pin)
+    require(manifest_path.stat().st_ino != original_inode and digest(manifest_path) == pin,
+            "the replacement test must use a distinct manifest inode with the original bytes")
+    require(report == {"format": "phantowd-lun-set-restore-check-v1", "verified": False, "reason": "manifest"},
+            "a late replacement of the approved manifest must invalidate the set without exposing paths")
+    require(command().returncode == 0, "a fresh check must accept the identical manifest at its new stable identity")
+
+    directory_alias = root / "lun-set-directory-alias"
+    directory_alias.symlink_to(directory, target_is_directory=True)
+    for rejected_directory in (directory_alias, f"{directory_alias}/", ""):
+        rejected = command(restored_directory=rejected_directory)
+        require(rejected.returncode == 1 and json.loads(rejected.stdout) == {
+            "format": "phantowd-lun-set-restore-check-v1", "verified": False, "reason": "unavailable",
+        }, "a linked or empty restored directory must refuse verification")
+    require(command(restored_directory=f"{directory}/").returncode == 0,
+            "a trailing slash on the genuine directory must still work")
+
     with second.open("r+b") as image:
         byte = image.read(1)
         image.seek(0)
@@ -1057,7 +1087,8 @@ def main():
           "sparse_copy=refused changed_bytes=refused truncated_copy=refused")
     print("PHANTOWD_LUN_EXT4_RESTORE read_only=verified identity=verified "
           "inconsistent=refused external_journal=refused recovery_required=refused missing_tool=refused")
-    print("PHANTOWD_LUN_SET_RESTORE distinct=verified pin=verified alias=refused late_replacement=refused")
+    print("PHANTOWD_LUN_SET_RESTORE distinct=verified pin=verified alias=refused late_replacement=refused "
+          "late_manifest_replacement=refused directory_alias=refused")
 
 
 if __name__ == "__main__":
