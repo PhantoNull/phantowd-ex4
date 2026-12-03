@@ -110,7 +110,7 @@ func check() error {
 	case "iscsi-client", "iscsi-loss-client", "iscsi-storage-loss-client",
 		"iscsi-archive-seed-client", "iscsi-archive-candidate-client", "iscsi-archive-fallback-client", "iscsi-archive-interrupt-client":
 		return iscsiClient(phase)
-	case "seed", "verify", "rotated", "cooling-hold", "initial-recovery-stage", "initial-recovery-resume", "restore-seed", "restore-reopen", "nfs-server", "smb-server", "smb-legacy-server", "smb-loss-server",
+	case "seed", "verify", "rotated", "cooling-hold", "initial-recovery-stage", "initial-recovery-resume", "restore-seed", "restore-reopen", "restore-recovery", "nfs-server", "smb-server", "smb-legacy-server", "smb-loss-server",
 		"nfs-storage-loss-server", "smb-storage-loss-server", "iscsi-server", "iscsi-loss-server", "iscsi-storage-loss-server", "mixed-server",
 		"smb-upgrade-seed-server", "smb-upgrade-reopen-server", "smb-upgrade-rollback-server", "smb-upgrade-interrupt-server",
 		"nfs-archive-seed-server", "nfs-archive-candidate-server", "nfs-archive-interrupt-server", "nfs-archive-fallback-server",
@@ -140,8 +140,8 @@ func check() error {
 	if phase == "mixed-server" {
 		return mixedServer(ctx, credentials, bytes.TrimSpace(secret))
 	}
-	if phase == "restore-seed" || phase == "restore-reopen" {
-		return rehearseNASRestore(ctx, credentials, phase == "restore-seed")
+	if strings.HasPrefix(phase, "restore-") {
+		return rehearseNASRestore(ctx, credentials, phase)
 	}
 	if strings.HasPrefix(phase, "iscsi-") {
 		return iscsiServer(ctx, credentials, phase)

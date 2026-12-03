@@ -97,6 +97,10 @@ func resumeInheritedRC0ISCSIRotation(context.Context, string, uint64, io.Reader)
 	return errors.New("RC0 iSCSI credential rotation recovery requires Linux")
 }
 
+func confirmInheritedRC0NASPublication(context.Context, string) error {
+	return errors.New("RC0 policy publication recovery requires Linux")
+}
+
 func configureInheritedRC0SambaAccount(context.Context, string, string, io.Reader) error {
 	return errors.New("RC0 Samba account configuration requires Linux")
 }

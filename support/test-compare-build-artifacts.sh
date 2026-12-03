@@ -549,6 +549,24 @@ awk 'NR == 1 { saved = $0; next } { print } NR == 2 { print saved }' \
 write_restore_checksums
 expect_no_receipt --verify-nas-restore "$restore" "$full_receipt" 123456789 2 one
 grep -F 'NAS restore evidence lacks ordered' "$temporary/receipt-error" >/dev/null
+cp "$temporary/rc0-management.restore-seed.log" "$restore/"
+expect_no_receipt --verify-nas-restore-recovery "$restore" "$full_receipt" 123456789 2 one
+recovery_log="$restore/rc0-management.restore-recovery.log"
+recovery_marker='PHANTOWD_RC0_NAS_RESTORE_RECOVERED stale=refused pending=retained same_file=refused incomplete_boot=refused live_recovery=refused receipt=verified inode=retained https=verified revision=2'
+write_restore_recovery_checksums() (
+    cd "$restore"
+    sha256sum rc0-management.restore-seed.log rc0-management.restore-reopen.log rc0-management.restore-recovery.log source.txt SHA256SUMS > evidence.sha256
+)
+printf '%s\r\n' "$recovery_marker" 'PHANTOWD_RC0_STATE_UNMOUNTED phase=restore-recovery' \
+    '[   12.000000] reboot: Restarting system' > "$recovery_log"
+write_restore_recovery_checksums
+run_receipt --verify-nas-restore-recovery "$restore" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 nas-restore-recovery evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+sed 's/receipt=verified/receipt=missing/' "$recovery_log" > "$temporary/recovery-wrong"
+mv "$temporary/recovery-wrong" "$recovery_log"
+write_restore_recovery_checksums
+expect_no_receipt --verify-nas-restore-recovery "$restore" "$full_receipt" 123456789 2 one
+grep -F 'NAS restore evidence lacks ordered' "$temporary/receipt-error" >/dev/null
 aliased_build="$temporary/aliased-build"
 cp -a "$rc0_b" "$aliased_build"
 unlink "$aliased_build/rc0-armv5/zImage"

@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
+
+//go:build linux
+
+package revisionstore
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"syscall"
+	"testing"
+
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicyevidence"
+	"golang.org/x/sys/unix"
+)
+
+func TestNASPublicationRecoveryRefusesBeforePolicyRename(t *testing.T) {
+	path, ctx := nasEvidenceFixture(t), context.Background()
+	base, next := nasWriterPolicy(t, 2), nasWriterPolicy(t, 3)
+	intent, _, err := naspolicyevidence.EncodeOperation(evidenceInstallation, "440dcb8efed24931b2c520a2472c5732", base, next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for role, data := range map[string][]byte{".nas-services.base": base, ".nas-services.intent": intent} {
+		if err := os.WriteFile(filepath.Join(path, role), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Remove(filepath.Join(path, ".nas-services.receipt")); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	for _, approved := range [][]byte{base, next} {
+		if err := ConfirmNASPublication(ctx, dir, evidenceInstallation, approved); !errors.Is(err, ErrReview) {
+			t.Fatal("an unpublished operation was confirmed", err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(path, ".nas-services.receipt")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("an unpublished operation gained a receipt", err)
+	}
+}
+
+func TestNASPublicationRecoveryAfterWriterSIGKILL(t *testing.T) {
+	const childDirectory = "PHANTOWD_TEST_NAS_PUBLICATION_CHILD"
+	ctx := context.Background()
+	base, next := nasWriterPolicy(t, 2), nasWriterPolicy(t, 3)
+	if path := os.Getenv(childDirectory); path != "" {
+		backend := systemNASWriterBackend()
+		rename := backend.io.rename
+		backend.io.rename = func(from int, name string, to int, role string) error {
+			if err := rename(from, name, to, role); err != nil {
+				return err
+			}
+			if role == "nas-services.json" {
+				return unix.Kill(os.Getpid(), unix.SIGKILL)
+			}
+			return nil
+		}
+		writer, err := openNASWriter(ctx, path, evidenceInstallation, base, backend)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer writer.Close()
+		t.Fatal("writer returned after the intentional interruption", writer.Commit(ctx, base, next))
+	}
+	path := nasEvidenceFixture(t)
+	dir, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	locker, err := OpenNASEvidenceAuthority(ctx, path, evidenceInstallation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ConfirmNASPublication(ctx, dir, evidenceInstallation, next); !errors.Is(err, ErrBusy) {
+		t.Fatal("live policy authority failed to exclude recovery", err)
+	}
+	if err := locker.Close(); err != nil {
+		t.Fatal(err)
+	}
+	child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestNASPublicationRecoveryAfterWriterSIGKILL$")
+	child.Env = append(os.Environ(), childDirectory+"="+path)
+	output, err := child.CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+		t.Fatalf("the actual writer did not reach its post-rename interruption: %v %s", err, output)
+	}
+	current := filepath.Join(path, "nas-services.json")
+	receipt := filepath.Join(path, ".nas-services.receipt")
+	original, err := os.Stat(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertReceiptAbsent := func() {
+		t.Helper()
+		if _, err := os.Lstat(receipt); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("an unapproved receipt appeared", err)
+		}
+	}
+	assertReceiptAbsent()
+	if err := ConfirmNASPublication(ctx, dir, evidenceInstallation, base); !errors.Is(err, ErrReview) {
+		t.Fatal("stale policy was approved", err)
+	}
+	assertReceiptAbsent()
+	pending := filepath.Join(path, ".nas-services.pending")
+	if err := os.WriteFile(pending, next, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ConfirmNASPublication(ctx, dir, evidenceInstallation, next); !errors.Is(err, ErrReview) {
+		t.Fatal("a surviving pending file was accepted", err)
+	}
+	if contents, err := os.ReadFile(pending); err != nil || !bytes.Equal(contents, next) {
+		t.Fatal("pending evidence changed", err)
+	}
+	assertReceiptAbsent()
+	if err := os.Remove(pending); err != nil {
+		t.Fatal(err)
+	}
+	if err := ConfirmNASPublication(ctx, dir, evidenceInstallation, next); err != nil {
+		t.Fatal("exact published policy could not be confirmed", err)
+	}
+	receiptInfo, err := os.Stat(receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ConfirmNASPublication(ctx, dir, evidenceInstallation, next); err != nil {
+		t.Fatal("exact repeat confirmation failed", err)
+	}
+	for path, previous := range map[string]os.FileInfo{current: original, receipt: receiptInfo} {
+		after, err := os.Stat(path)
+		if err != nil || !os.SameFile(previous, after) {
+			t.Fatal("confirmation replaced a published inode", err)
+		}
+	}
+	owner, err := OpenConfirmedNASOwner(ctx, path, evidenceInstallation, next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+	loaded, err := owner.Snapshot(ctx)
+	if err != nil || loaded.Revision != 3 {
+		t.Fatal("normal owner did not admit the exact recovered revision", loaded.Revision, err)
+	}
+}

@@ -1050,6 +1050,16 @@ and refuses non-Versatile PB machines. See the
   changed. The mode relies on the launcher for state-medium admission and
   first-use authorization. Management reads and desired configuration are available while SMB,
   NFS and iSCSI activation remains outside this supervisor's authority.
+- If an interrupted NAS policy save already replaced `nas-services.json`
+  and left its base and intent but no receipt, a trusted root operator can run
+  `--confirm-rc0-nas-publication --nas-installation-id ID` with management
+  stopped and the boot grant withdrawn. Supply the original admitted state
+  directory on FD 3 and a separate read-only copy of the exact approved
+  policy on FD 4. Use the approved candidate kept from the save attempt.
+  Recovery checks the original base, intent and current file together,
+  synchronizes the evidence, and creates only the local receipt. A pending
+  file, stale approval or conflicting receipt stays in review. Publish a
+  new boot grant separately to resume ordinary startup.
 - An early Linux launcher can use `--supervise-rc0-boot` to hand off the
   same admitted state directory on FD 3, a private read-only boot record
   on FD 4 and the independent confirmed policy bytes on FD 5. FD 4 must

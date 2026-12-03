@@ -52,29 +52,10 @@ func resumeInheritedRC0ISCSIRotation(ctx context.Context, installation string, e
 }
 
 func withStoppedRC0ISCSICredentialState(ctx context.Context, installation string,
-	operation func(*os.File, *naspolicystore.Lease) error) (result error) {
-	if developmentBrowserEnrollment || os.Getuid() != 0 || os.Geteuid() != 0 || !safeRC0RunDirectory() {
-		return errRC0Review
-	}
-	boot, err := lockRC0BootLifecycle()
-	if err != nil {
-		return err
-	}
-	defer func() { result = errors.Join(result, boot.Close()) }()
-	if !rc0BootServiceAbsent() {
-		return errRC0Review
-	}
-	run, err := os.Open("/run")
-	if err != nil {
-		return err
-	}
-	defer func() { result = errors.Join(result, run.Close()) }()
-	for _, name := range []string{rc0BootGrantName, rc0BootStagingName, rc0BootPublishingName, rc0BootWithdrawingName, rc0BootRetiredName} {
-		if !rc0AbsentRole(run, name) {
-			return errRC0Review
-		}
-	}
-	return withInheritedRC0ISCSICredentialState(ctx, installation, operation)
+	operation func(*os.File, *naspolicystore.Lease) error) error {
+	return withWithdrawnRC0Boot(ctx, func() error {
+		return withInheritedRC0ISCSICredentialState(ctx, installation, operation)
+	})
 }
 
 func withInheritedRC0ISCSICredentialState(ctx context.Context, installation string,

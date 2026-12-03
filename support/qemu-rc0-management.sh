@@ -146,6 +146,7 @@ case " $(cat /proc/cmdline) " in
     *' phantowd.state=initial-recovery-resume '*) phase=initial-recovery-resume ;;
     *' phantowd.state=restore-seed '*) phase=restore-seed ;;
     *' phantowd.state=restore-reopen '*) phase=restore-reopen ;;
+    *' phantowd.state=restore-recovery '*) phase=restore-recovery ;;
     *' phantowd.state=nfs-server '*) phase=nfs-server ;;
     *' phantowd.state=nfs-client '*) phase=nfs-client ;;
     *' phantowd.state=nfs-storage-loss-server '*) phase=nfs-storage-loss-server ;;
@@ -598,12 +599,12 @@ run_restore() {
     mkfs.ext4 -F -q "$restore_disk"
     truncate -s 16M "$restore_volume"
     mkfs.ext2 -F -q -U 11111111-2222-3333-4444-555555555555 "$restore_volume"
-    for phase in restore-seed restore-reopen; do
+    for phase in restore-seed restore-reopen restore-recovery; do
         run_boot "$phase" "$restore_disk" "$restore_volume"
     done
-    seed_log="$log_prefix.restore-seed.log"
-    if ! sh "$support/qemu-rc0-check-nas-restore.sh" "$seed_log" "$log"; then
-        tail -n 30 "$seed_log" "$log" >&2
+    set -- "$log_prefix.restore-seed.log" "$log_prefix.restore-reopen.log" "$log_prefix.restore-recovery.log"
+    if ! sh "$support/qemu-rc0-check-nas-restore.sh" "$@"; then
+        tail -n 30 "$@" >&2
         exit 1
     fi
 }

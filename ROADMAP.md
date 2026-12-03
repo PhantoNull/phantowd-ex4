@@ -3389,6 +3389,14 @@ not host/QEMU progress.
   The RC0 QEMU restore fixture also exercises authenticated preview and save,
   a stale save refusal, clean shutdown, stale boot confirmation refusal and
   exact configuration readback after rebooting with the same disposable disk.
+  A third boot reproduces the layout left after the policy rename and before
+  the local receipt. Boot admission refuses the incomplete operation. A
+  stopped operator can confirm the exact policy from a separate approved
+  copy. The fixture checks that stale and same-file approvals are refused,
+  pending evidence is retained, and receipt recovery preserves the original
+  policy inode. The ordinary init hook then restores authenticated HTTPS at
+  the saved revision. An independent Linux test kills the real policy writer
+  after rename and verifies the same recovery with its retained evidence.
   A separate synthetic LUN restore checks exact size, SHA-256,
   continuous allocation, ext4 identity and application readback. It refuses
   truncated, altered and hash-equal sparse copies. Exact-model LUN migration,

@@ -254,12 +254,12 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Record NAS configuration restore and readback
+      - name: Record NAS configuration restore, readback and publication recovery
         run: |
           reports="$RUNNER_TEMP/phantowd-rc0"
           comparison="$RUNNER_TEMP/phantowd-rc0-comparison/rc0-armv5"
           evidence="$RUNNER_TEMP/rc0-nas-restore"
-          set -- rc0-management.restore-seed.log rc0-management.restore-reopen.log
+          set -- rc0-management.restore-seed.log rc0-management.restore-reopen.log rc0-management.restore-recovery.log
           mkdir "$evidence"
           for name do cp "$reports/$name" "$evidence/"; done
           cp "$reports/source.txt" "$comparison/SHA256SUMS" "$evidence/"
@@ -296,6 +296,7 @@ jobs:
             ${{ runner.temp }}/phantowd-rc0/rc0-management.initial-recovery-resume.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.restore-seed.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.restore-reopen.log
+            ${{ runner.temp }}/phantowd-rc0/rc0-management.restore-recovery.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.nfs-server.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.nfs-client.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.nfs-storage-loss-server.log
@@ -556,7 +557,7 @@ jobs:
       - name: Verify both NAS restore records against the comparison receipt
         run: |
           for lane in one two; do
-            sh support/rc0-reproducibility-receipt.sh --verify-nas-restore \
+            sh support/rc0-reproducibility-receipt.sh --verify-nas-restore-recovery \
               "$RUNNER_TEMP/rc0-nas-restore/phantowd-rc0-nas-restore-$GITHUB_RUN_ATTEMPT-$lane" \
               "$RUNNER_TEMP/rc0-reproducibility.txt" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$lane"
           done

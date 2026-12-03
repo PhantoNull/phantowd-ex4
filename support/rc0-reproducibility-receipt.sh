@@ -15,7 +15,7 @@ case "${1:-}" in
         run_attempt=$3
         lane=$4
         ;;
-    --verify-candidate|--verify-trial|--verify-trial-post-reboot|--verify-trial-preparation-boot|--verify-trial-first-boot-deadline|--verify-mixed|--verify-cooling-hold|--verify-cooling-console|--verify-network-trial|--verify-initial-recovery|--verify-initial-recovery-console|--verify-tls-persistence|--verify-tls-and-boot-resumption|--verify-nas-restore)
+    --verify-candidate|--verify-trial|--verify-trial-post-reboot|--verify-trial-preparation-boot|--verify-trial-first-boot-deadline|--verify-mixed|--verify-cooling-hold|--verify-cooling-console|--verify-network-trial|--verify-initial-recovery|--verify-initial-recovery-console|--verify-tls-persistence|--verify-tls-and-boot-resumption|--verify-nas-restore|--verify-nas-restore-recovery)
         if [ "$#" -ne 6 ]; then
             echo "usage: $0 $1 EVIDENCE-DIRECTORY RECEIPT RUN-ID RUN-ATTEMPT {one|two}" >&2
             exit 2
@@ -187,14 +187,18 @@ if [ "$mode" = verify-mixed ]; then
 fi
 
 case "$mode" in
-verify-cooling-hold|verify-cooling-console|verify-network-trial|verify-initial-recovery|verify-initial-recovery-console|verify-tls-persistence|verify-tls-and-boot-resumption|verify-nas-restore)
+verify-cooling-hold|verify-cooling-console|verify-network-trial|verify-initial-recovery|verify-initial-recovery-console|verify-tls-persistence|verify-tls-and-boot-resumption|verify-nas-restore|verify-nas-restore-recovery)
     evidence_mode=${mode#verify-}
     case "$evidence_mode" in
         cooling-hold|cooling-console) set -- rc0-management.cooling-hold.log ;;
         network-trial) set -- rc0-network-trial.log ;;
         initial-recovery|initial-recovery-console) set -- rc0-management.initial-recovery-stage.log rc0-management.initial-recovery-resume.log ;;
         tls-persistence|tls-and-boot-resumption) set -- rc0-management.seed.log rc0-management.verify.log rc0-management.rotated.log ;;
-        nas-restore) set -- rc0-management.restore-seed.log rc0-management.restore-reopen.log ;;
+        nas-restore|nas-restore-recovery)
+            set -- rc0-management.restore-seed.log rc0-management.restore-reopen.log
+            if [ "$evidence_mode" = nas-restore-recovery ]; then
+                set -- "$@" rc0-management.restore-recovery.log
+            fi ;;
     esac
     for name in "$@" SHA256SUMS evidence.sha256; do
         if [ ! -f "$left/$name" ] || [ -L "$left/$name" ]; then
@@ -261,8 +265,9 @@ verify-cooling-hold|verify-cooling-console|verify-network-trial|verify-initial-r
                 exit 1
             fi
             ;;
-        nas-restore)
-            if ! sh "$script_dir/qemu-rc0-check-nas-restore.sh" "$left/$1" "$left/$2" >&2; then
+        nas-restore|nas-restore-recovery)
+            set -- "$left/$1" "$left/$2" ${3:+"$left/$3"}
+            if ! sh "$script_dir/qemu-rc0-check-nas-restore.sh" "$@" >&2; then
                 echo 'NAS restore evidence lacks ordered save, readback, unmount and reboot markers' >&2
                 exit 1
             fi

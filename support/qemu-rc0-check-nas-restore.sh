@@ -3,10 +3,16 @@
 # SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
 set -eu
 
-if [ "$#" -ne 2 ] || [ ! -f "$1" ] || [ -L "$1" ] || [ ! -f "$2" ] || [ -L "$2" ]; then
-    echo 'Regular NAS restore save and reopen guest logs are required' >&2
-    exit 1
-fi
+case "$#" in
+    2|3) ;;
+    *) echo 'NAS restore save and reopen logs and an optional recovery log are required' >&2; exit 1 ;;
+esac
+for log do
+    if [ ! -f "$log" ] || [ -L "$log" ]; then
+        echo 'NAS restore evidence requires regular guest logs' >&2
+        exit 1
+    fi
+done
 
 awk '
     BEGIN {
@@ -14,6 +20,10 @@ awk '
         phases[ARGV[2]] = "restore-reopen"
         expected["restore-seed"] = "PHANTOWD_RC0_NAS_RESTORE_SAVED https=verified preview=unchanged explicit_put=verified stale=refused revision=2"
         expected["restore-reopen"] = "PHANTOWD_RC0_NAS_RESTORE_REOPENED https=verified stale_confirmation=refused exact_bytes=verified revision=2"
+        if (ARGC == 4) {
+            phases[ARGV[3]] = "restore-recovery"
+            expected["restore-recovery"] = "PHANTOWD_RC0_NAS_RESTORE_RECOVERED stale=refused pending=retained same_file=refused incomplete_boot=refused live_recovery=refused receipt=verified inode=retained https=verified revision=2"
+        }
     }
     { sub(/\r$/, ""); phase = phases[FILENAME] }
     /^PHANTOWD_RC0_NAS_RESTORE_/ {
@@ -25,8 +35,10 @@ awk '
     /reboot: Restarting system/ { if (++seen[phase] != 3) failed = 1 }
     /PHANTOWD_RC0_SUPERVISOR_FAILED|Kernel panic/ { failed = 1 }
     END {
-        if (failed || seen["restore-seed"] != 3 || seen["restore-reopen"] != 3) exit 1
-        print expected["restore-seed"]
-        print expected["restore-reopen"]
+        if (failed) exit 1
+        for (i = 1; i < ARGC; i++) {
+            if (seen[phases[ARGV[i]]] != 3) exit 1
+            print expected[phases[ARGV[i]]]
+        }
     }
-' "$1" "$2"
+' "$@"

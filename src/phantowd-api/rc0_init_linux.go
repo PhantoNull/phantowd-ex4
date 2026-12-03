@@ -225,6 +225,32 @@ func lockRC0BootLifecycle() (*os.File, error) {
 	return lock, nil
 }
 
+func withWithdrawnRC0Boot(ctx context.Context, operation func() error) (result error) {
+	if developmentBrowserEnrollment || ctx == nil || ctx.Err() != nil ||
+		os.Getuid() != 0 || os.Geteuid() != 0 || !safeRC0RunDirectory() {
+		return errRC0Review
+	}
+	boot, err := lockRC0BootLifecycle()
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, boot.Close()) }()
+	if !rc0BootServiceAbsent() {
+		return errRC0Review
+	}
+	run, err := os.Open("/run")
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, run.Close()) }()
+	for _, name := range []string{rc0BootGrantName, rc0BootStagingName, rc0BootPublishingName, rc0BootWithdrawingName, rc0BootRetiredName} {
+		if !rc0AbsentRole(run, name) {
+			return errRC0Review
+		}
+	}
+	return operation()
+}
+
 func openRC0BootGrants() (_ *rc0BootGrants, result error) {
 	grants, err := openRC0BootStateGrant()
 	if err != nil || grants == nil {

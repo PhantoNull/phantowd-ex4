@@ -682,19 +682,23 @@ the three QEMU boots.
 
 ## Verify NAS configuration restore across a reboot
 
-Each clean RC0 build retains its two NAS restore guest logs with the source
+Each clean RC0 build retains its NAS restore guest logs with the source
 record and image checksums. The first boot must report an unchanged preview,
 an explicit save over authenticated HTTPS and refusal of a stale write. The
 second boot must report refusal of stale confirmation and exact readback at
-the saved revision. Both boots must unmount the state and reboot in order.
+the saved revision. The third boot reproduces the missing receipt after policy
+publication on the disposable state disk. It requires refusal before exact
+offline confirmation, then reads the same saved revision over authenticated
+HTTPS after ordinary startup. Each boot must unmount the state and reboot.
 The comparison job checks both archives before keeping the full receipt.
 
 ```sh
-sh support/rc0-reproducibility-receipt.sh --verify-nas-restore \
+sh support/rc0-reproducibility-receipt.sh --verify-nas-restore-recovery \
   "$NAS_RESTORE_ARCHIVE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$BUILD_LANE"
 ```
 
 Use the artifact `phantowd-rc0-nas-restore-ATTEMPT-LANE` for that run.
+Use `--verify-nas-restore` for older attempts that retained only two boots.
 The result covers the saved configuration on disposable QEMU state media.
 
 ## Keep the mixed-load measurements

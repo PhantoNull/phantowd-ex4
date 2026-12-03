@@ -51,6 +51,8 @@ case "$workflow" in
 esac
 initial_check=initial-recovery
 case "$workflow" in *'--verify-initial-recovery-console '*) initial_check=initial-recovery-console ;; esac
+restore_check=nas-restore
+case "$workflow" in *'--verify-nas-restore-recovery '*) restore_check=nas-restore-recovery ;; esac
 case "$workflow" in
     *'--verify-tls-and-boot-resumption '*) management_check=tls-and-boot-resumption ;;
     *'--verify-tls-persistence '*) management_check=tls-persistence ;;
@@ -99,7 +101,7 @@ esac
 
 for lane in one two; do
     for evidence in mixed:mixed-resources "$trial_check:update-trial" network-trial:network-trial \
-        "$cooling_check:cooling-hold" "$initial_check:initial-recovery" "$management_check:tls-persistence" nas-restore:nas-restore; do
+        "$cooling_check:cooling-hold" "$initial_check:initial-recovery" "$management_check:tls-persistence" "$restore_check:nas-restore"; do
         sh "$checker" "--verify-${evidence%%:*}" \
             "$artifacts/phantowd-rc0-${evidence#*:}-$attempt-$lane" "$receipt" "$run_id" "$attempt" "$lane" >&2
     done
