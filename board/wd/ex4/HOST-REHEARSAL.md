@@ -780,6 +780,14 @@ The campaign receipt SHA-256 is
 [Candidate build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47152435072) ·
 [Fallback build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47148479375)
 
+The subsequent build of the exact promoted commit `e906d397` passed both
+independent RC0 lanes. The offline replay matched all 29 artifact archive
+digests, both SBOM and license inventories, and 20 guest reports. All 11
+payload files in each lane matched the historical test-signed manifest in
+size and SHA-256. The XZ comparison receipt carries the new build and guest
+evidence hashes. The historical signature remains bound to `01091c4`.
+[Exact develop build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47177066262)
+
 These receipts cover disposable ARMv5 QEMU guests. The physical recovery
 and installation requirements are recorded in the board matrix.
 [Hardware qualification](HARDWARE-QUALIFICATION.md#physical-capability-matrix)

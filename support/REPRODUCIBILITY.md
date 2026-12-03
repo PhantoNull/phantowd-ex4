@@ -50,6 +50,13 @@ original boot fixture steps completed. The local replay verified both
 archive digests and reproduced the byte-for-byte comparison of the
 allowlisted outputs, including the generic ARMv5 image and EX4 research DTB.
 
+On the earlier `develop` checkout `e906d397`, both lanes of
+[47177065611](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47177065611)
+still reached the same unset `rpcbind_source` failure just after creating the
+root filesystem. The correction is on the integration branch for PR #345.
+[47189893699](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47189893699)
+checks both clean phases on that branch's exact merge tree.
+
 
 ## Toolchain ceiling evidence
 
