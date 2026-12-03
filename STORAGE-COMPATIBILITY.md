@@ -101,6 +101,11 @@ with different partition numbers and offsets. A host control changed a reserved
 byte and kept the result identical. The host and ARMv5 runs both requested
 review for a change to the last byte in the declared extent. The parser
 preserved the input image checksums.
+For either metadata version, `--inspect-ext` can also read the ext-family
+superblock from the bytes that matched on every active member. Record the
+filesystem's declared size, feature and recovery flags, and space counters
+before planning a restore. The tool checks the filesystem size against the
+declared mirror extent. Divergent mirrors withhold the filesystem observation.
 Record this independently from the metadata comparison and the filesystem
 restore manifest. Use stable offline copies of every active member. For
 the mapping used by this check, see the Linux descriptions of

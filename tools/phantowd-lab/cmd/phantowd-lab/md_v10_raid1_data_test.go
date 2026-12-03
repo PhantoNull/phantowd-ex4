@@ -141,7 +141,7 @@ func assertRAID1ComparisonRefusesChangedInput(t *testing.T, change func(string, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result, err := compareMDV10RAID1Data(inputs, components, comparison); err == nil || result != nil {
+	if result, err := compareMDV10RAID1Data(inputs, components, comparison, false); err == nil || result != nil {
 		t.Fatalf("observed image change accepted: %#v, %v", result, err)
 	}
 }

@@ -22,10 +22,16 @@ type raid1DataInput struct {
 }
 
 type raid1DataComparison struct {
-	Status      string `json:"status"`
-	ExtentBytes int64  `json:"extent_bytes_per_member,omitempty"`
-	Members     int    `json:"members,omitempty"`
-	Finding     string `json:"finding"`
+	Status            string               `json:"status"`
+	ExtentBytes       int64                `json:"extent_bytes_per_member,omitempty"`
+	Members           int                  `json:"members,omitempty"`
+	Finding           string               `json:"finding"`
+	ExtSuperblock     *diskimage.ExtReport `json:"ext_superblock,omitempty"`
+	ExtReviewRequired *bool                `json:"ext_review_required,omitempty"`
+}
+
+func (r raid1DataComparison) requiresReview() bool {
+	return r.Status != "identical" || (r.ExtReviewRequired != nil && *r.ExtReviewRequired)
 }
 
 func parseRAID1GPTPartitions(value string) ([]int, error) {
@@ -72,7 +78,7 @@ func findGPTPartition(partitions []diskimage.Partition, number int) (diskimage.P
 }
 
 func compareMDV10RAID1Data(inputs []raid1DataInput, components []diskimage.MDV10ImageComponent,
-	set diskimage.MDV10ImageSetReport) (*raid1DataComparison, error) {
+	set diskimage.MDV10ImageSetReport, inspectExt bool) (*raid1DataComparison, error) {
 	result := &raid1DataComparison{
 		Status:  "unavailable",
 		Finding: "data comparison requires one metadata-consistent MD v1.0 RAID1 array with exactly its active members",
@@ -97,11 +103,17 @@ func compareMDV10RAID1Data(inputs []raid1DataInput, components []diskimage.MDV10
 	// The component parser bounds its data region to the portion before its
 	// superblock. Only the array's declared span is mirrored and compared.
 	const logicalSector = 512
-	return compareRAID1Extent(inputs, int64(array.ArraySizeSectors*logicalSector))
+	return compareRAID1Extent(inputs, int64(array.ArraySizeSectors*logicalSector), inspectExt)
 }
 
-func compareRAID1Extent(inputs []raid1DataInput, extentBytes int64) (*raid1DataComparison, error) {
-	identical, err := matchRAID1Extent(inputs, extentBytes)
+func compareRAID1Extent(inputs []raid1DataInput, extentBytes int64, inspectExt bool) (*raid1DataComparison, error) {
+	const logicalSector = 512
+	const endOfExtSuperblock = 2048
+	var prefix []byte
+	if inspectExt {
+		prefix = make([]byte, min(extentBytes, endOfExtSuperblock))
+	}
+	identical, err := matchRAID1Extent(inputs, extentBytes, prefix)
 	if err != nil {
 		return nil, err
 	}
@@ -122,10 +134,22 @@ func compareRAID1Extent(inputs []raid1DataInput, extentBytes int64) (*raid1DataC
 		result.Status = "different"
 		result.Finding = "the declared data extent differs across RAID1 members and requires review"
 	}
+	if identical && inspectExt {
+		// Decode the same bytes already compared across all members, without
+		// trusting a second read or exposing space beyond the array extent.
+		ext, err := diskimage.InspectExtSuperblock(bytes.NewReader(prefix), extentBytes, 0, uint64(extentBytes/logicalSector)-1)
+		if err != nil {
+			return nil, err
+		}
+		review := ext.Status != diskimage.ExtStatusCandidate || ext.FilesystemState != "clean-unmount-flag-set" ||
+			ext.NeedsJournalRecovery || ext.NeedsOrphanRecovery || ext.FeatureReview == nil || ext.FeatureReview.Required
+		result.ExtSuperblock = &ext
+		result.ExtReviewRequired = &review
+	}
 	return result, nil
 }
 
-func matchRAID1Extent(inputs []raid1DataInput, extentBytes int64) (bool, error) {
+func matchRAID1Extent(inputs []raid1DataInput, extentBytes int64, prefix []byte) (bool, error) {
 	const chunkSize = 256 * 1024
 	first := make([]byte, chunkSize)
 	other := make([]byte, chunkSize)
@@ -141,6 +165,9 @@ func matchRAID1Extent(inputs []raid1DataInput, extentBytes int64) (bool, error) 
 			if !bytes.Equal(first[:width], other[:width]) {
 				return false, nil
 			}
+		}
+		if offset == 0 {
+			copy(prefix, first[:width])
 		}
 		offset += width
 	}

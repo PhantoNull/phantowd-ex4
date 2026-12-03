@@ -13,8 +13,12 @@ import (
 )
 
 func inspectMDV12RAID1DataSet(args []string, output io.Writer) (int, error) {
+	inspectExt := len(args) > 0 && args[0] == "--inspect-ext"
+	if inspectExt {
+		args = args[1:]
+	}
 	if len(args) < 4 || args[0] != "--gpt-partitions" {
-		return 1, errors.New("usage: phantowd-lab inspect-md-v1.2-image-set --compare-raid1-data --gpt-partitions N,N[,N[,N]] DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]")
+		return 1, errors.New("usage: phantowd-lab inspect-md-v1.2-image-set --compare-raid1-data [--inspect-ext] --gpt-partitions N,N[,N[,N]] DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]")
 	}
 	partitions, err := parseRAID1GPTPartitions(args[1])
 	if err != nil {
@@ -73,21 +77,21 @@ func inspectMDV12RAID1DataSet(args []string, output io.Writer) (int, error) {
 	if err != nil {
 		return 1, err
 	}
-	result.RAID1Data, err = compareMDV12RAID1Data(inputs, components, result.Comparison)
+	result.RAID1Data, err = compareMDV12RAID1Data(inputs, components, result.Comparison, inspectExt)
 	if err != nil {
 		return 1, err
 	}
 	if err := writeJSON(output, result); err != nil {
 		return 1, err
 	}
-	if result.RAID1Data.Status != "identical" {
+	if result.RAID1Data.requiresReview() {
 		return 2, nil
 	}
 	return 0, nil
 }
 
 func compareMDV12RAID1Data(inputs []raid1DataInput, components []diskimage.MDV12ImageComponent,
-	set diskimage.MDV12ImageSetReport) (*raid1DataComparison, error) {
+	set diskimage.MDV12ImageSetReport, inspectExt bool) (*raid1DataComparison, error) {
 	result := &raid1DataComparison{
 		Status:  "unavailable",
 		Finding: "data comparison requires one metadata-consistent MD v1.2 RAID1 array with exactly its active members",
@@ -113,5 +117,5 @@ func compareMDV12RAID1Data(inputs []raid1DataInput, components []diskimage.MDV12
 		inputs[index].data = io.NewSectionReader(inputs[index].data, int64(md.ComponentDataOffsetSectors*logicalSector),
 			int64(array.ArraySizeSectors*logicalSector))
 	}
-	return compareRAID1Extent(inputs, int64(array.ArraySizeSectors*logicalSector))
+	return compareRAID1Extent(inputs, int64(array.ArraySizeSectors*logicalSector), inspectExt)
 }

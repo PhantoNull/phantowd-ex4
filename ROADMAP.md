@@ -3227,6 +3227,14 @@ not host/QEMU progress.
   data offset. The generic ARMv5 guest and native host agree on the declared
   16 MiB of an mdadm-created mirror with differing offsets. The last-byte
   control requires review, and the original image checksums remain stable.
+  For MD 1.0 and 1.2, the optional ext check reuses the bytes already
+  compared across every active member. It reports recorded geometry, space
+  and recovery flags inside the declared logical volume. Unsupported or
+  damaged superblocks and recovery flags require review. Divergent mirrors
+  withhold the filesystem observation. A generic ARMv5 rehearsal returned
+  valid ext4 checksums for both metadata versions, and the host matched the
+  free and reserved counters to `dumpe2fs` on the synthetic reference. A
+  matching ext4 error flag still required review in the host control.
   The offline share identity review checks numeric file owners, owning groups
   and named access and default ACL entries against an independently pinned
   destination roster. It reports unresolved numeric IDs and additional system

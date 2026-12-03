@@ -36,14 +36,14 @@ phantowd-lab inspect-dos-primary-image FILE
 phantowd-lab inspect-storage-image DISK-IMAGE-FILE
 phantowd-lab inspect-storage-image-set DISK-IMAGE-1 [DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]]
 phantowd-lab inspect-md-v1.2-image-set DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]
-phantowd-lab inspect-md-v1.2-image-set --compare-raid1-data --gpt-partitions N,N[,N[,N]] DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]
+phantowd-lab inspect-md-v1.2-image-set --compare-raid1-data [--inspect-ext] --gpt-partitions N,N[,N[,N]] DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]
 phantowd-lab inspect-md-v0.90-image-set DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]
 phantowd-lab inspect-ext-partition IMAGE-FILE GPT-PARTITION-NUMBER
 phantowd-lab inspect-md-v1.2-partition IMAGE-FILE GPT-PARTITION-NUMBER
 phantowd-lab inspect-md-v1.0-partition IMAGE-FILE GPT-PARTITION-NUMBER
 phantowd-lab inspect-md-v1.0-component COMPONENT-IMAGE-FILE
-phantowd-lab inspect-md-v1.0-component-set [--compare-raid1-data] COMPONENT-IMAGE-1 COMPONENT-IMAGE-2 [COMPONENT-IMAGE-3 [COMPONENT-IMAGE-4]]
-phantowd-lab inspect-md-v1.0-component-set --compare-raid1-data --gpt-partitions N,N[,N[,N]] DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]
+phantowd-lab inspect-md-v1.0-component-set [--compare-raid1-data [--inspect-ext]] COMPONENT-IMAGE-1 COMPONENT-IMAGE-2 [COMPONENT-IMAGE-3 [COMPONENT-IMAGE-4]]
+phantowd-lab inspect-md-v1.0-component-set --compare-raid1-data [--inspect-ext] --gpt-partitions N,N[,N[,N]] DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]
 phantowd-lab inspect-md-v0.90-component COMPONENT-IMAGE-FILE
 phantowd-lab inspect-md-v0.90-partition DISK-IMAGE-FILE GPT-PARTITION-NUMBER
 phantowd-lab inventory-rootfs [--summary] DIRECTORY
@@ -530,6 +530,18 @@ result returns exit `0`; a byte difference or an unavailable comparison
 returns `2`. Invalid inputs and read errors return `1`. Use stable offline
 copies because the tool cannot lock or snapshot them. Time depends on the
 declared extent, and memory is bounded by the streaming buffers.
+
+For MD 1.0 and 1.2 RAID1, add `--inspect-ext` to assess the ext-family
+superblock at the start of the logical mirror. After every supplied member
+matches, the tool uses the bytes captured during that comparison. The JSON
+contains `raid1_data_comparison.ext_superblock` with the recorded geometry,
+feature and recovery flags, space counters, and the redacted filesystem
+fingerprint. In this block, LBA 0 means the start of the declared RAID1 data
+extent. An absent, damaged or unsupported superblock, a filesystem state
+requiring recovery, or a feature requiring review sets `ext_review_required`
+and returns exit `2` even when the mirror matches. A divergent or unavailable
+mirror leaves the filesystem observation absent. Filesystem integrity, mount
+safety and migration capacity require independent checks.
 
 `inspect-md-v1.0-partition` first requires a structurally valid GPT and then
 reads one generic Linux MD metadata 1.0 component superblock at its standard
