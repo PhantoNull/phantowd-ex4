@@ -742,7 +742,7 @@ The independent builds retain a serial log under
 same-attempt comparison receipt and use the exact checkout named there.
 
 ```sh
-sh support/rc0-reproducibility-receipt.sh --verify-cooling-console \
+sh support/rc0-reproducibility-receipt.sh --verify-cooling-trial-history \
   "$COOLING_EVIDENCE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE"
 ```
 
@@ -750,8 +750,9 @@ The verifier matches the lane identity, log checksum and image inventory
 to the receipt. The guest log records authenticated HTTPS, the cooling hold,
 the root console observations, the listener census, state unmount and a clean
 reboot from the isolated Versatile PB test. The verifier also requires the authenticated
-`candidate_boot_unrecorded` status and the
-fixture's unchanged-journal evidence. Recheck earlier archives with the
+`candidate_boot_unrecorded` status, the distinction between an expired
+candidate and current or historical fallback confirmation, and the fixture's
+unchanged-journal evidence. Recheck earlier archives with the
 checkout recorded in their receipt so the required markers match that test.
 Physical fan and temperature qualification remains in
 the [dedicated EX4 cooling procedure](../board/wd/ex4/THERMAL-QUALIFICATION.md).

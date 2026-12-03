@@ -168,6 +168,10 @@ applies to a pending schema 4 trial on a later boot with no candidate
 observation. Expired or unavailable deadline evidence requests review
 while preserving the recorded phase. An expired first observation projects
 as `candidate_boot_unrecorded` in the supervisor status.
+A missed confirmation deadline after candidate observation projects as
+`candidate_confirmation_expired`. A confirmed fallback from a different kernel
+boot projects as `fallback_confirmation_historical`; the previous confirmation
+remains in the stored phase and the current boot still requires review.
 A `fallback-confirmed` result compares the running boot with the
 recorded fallback and retains the candidate's review reason. The command
 cannot confirm a trial or change its journal. For an offline copy on another

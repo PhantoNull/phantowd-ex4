@@ -374,6 +374,21 @@ awk -v marker="$console" '/^PHANTOWD_RC0_COOLING_HOLD / { print marker "\r" } { 
 write_cooling_checksums
 run_receipt --verify-cooling-console "$cooling" "$full_receipt" 123456789 2 one > "$temporary/receipt"
 grep -Fx 'Verified RC0 cooling-console evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+expect_no_receipt --verify-cooling-trial-history "$cooling" "$full_receipt" 123456789 2 one
+cp "$cooling_log" "$temporary/cooling-console.log"
+history='PHANTOWD_RC0_TRIAL_CONFIRMATION_HISTORY candidate=deadline_expired fallback_current=confirmed fallback_previous=review https=authenticated journal=unchanged'
+awk -v marker="$history" '/^PHANTOWD_RC0_COOLING_CONSOLE / { print marker "\r" } { print }' \
+    "$temporary/cooling-console.log" > "$temporary/cooling-trial-history.log"
+cp "$temporary/cooling-trial-history.log" "$cooling_log"
+write_cooling_checksums
+run_receipt --verify-cooling-trial-history "$cooling" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 cooling-trial-history evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+for edit in '3p' '3{h;d;};4G' '3s/fallback_previous=review/fallback_previous=confirmed/'; do
+    sed "$edit" "$temporary/cooling-trial-history.log" > "$cooling_log"
+    write_cooling_checksums
+    expect_no_receipt --verify-cooling-trial-history "$cooling" "$full_receipt" 123456789 2 one
+done
+cp "$temporary/cooling-console.log" "$cooling_log"
 printf '%s\r\n' "$console" >> "$cooling_log"
 write_cooling_checksums
 expect_no_receipt --verify-cooling-console "$cooling" "$full_receipt" 123456789 2 one

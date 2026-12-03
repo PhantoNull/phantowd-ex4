@@ -15,6 +15,8 @@ const (
 	StatusReviewRequired
 	StatusPublicationInterrupted
 	StatusCandidateBootUnrecorded
+	StatusCandidateConfirmationExpired
+	StatusFallbackConfirmationHistorical
 )
 
 func (s RuntimeStatus) Label() string {
@@ -35,6 +37,10 @@ func (s RuntimeStatus) Label() string {
 		return "publication_interrupted"
 	case StatusCandidateBootUnrecorded:
 		return "candidate_boot_unrecorded"
+	case StatusCandidateConfirmationExpired:
+		return "candidate_confirmation_expired"
+	case StatusFallbackConfirmationHistorical:
+		return "fallback_confirmation_historical"
 	default:
 		return ""
 	}

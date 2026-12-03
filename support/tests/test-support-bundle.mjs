@@ -63,7 +63,8 @@ const runtimeValue = { schema_version: 1, scope: "supervisor-lifecycle",
   review_reasons: { smb: "cooling_unverified", nfs: "storage_unverified" } };
 const runtimeTime = new Date(trialTime).toISOString();
 for (const status of ["unavailable", "no_trial", "awaiting_confirmation", "candidate_confirmed", "fallback_confirmed",
-  "review_required", "publication_interrupted"]) {
+  "review_required", "publication_interrupted", "candidate_boot_unrecorded",
+  "candidate_confirmation_expired", "fallback_confirmation_historical"]) {
   const observation = factory.runtimeObservation({ ...runtimeValue, update_trial: status }, trialTime);
   assert.ok(Object.isFrozen(observation) && Object.isFrozen(observation.value.services) && Object.isFrozen(observation.value.review_reasons));
   const trialText = report.serialize(trialTime + 2000, { ...observation, binding: "PRIVATE-SENTINEL", raw: "PRIVATE-SENTINEL" });

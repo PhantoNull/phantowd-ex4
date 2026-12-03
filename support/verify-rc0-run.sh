@@ -45,6 +45,7 @@ case "$workflow" in
     *) echo 'The recorded RC0 workflow has no supported update-trial comparison' >&2; exit 1 ;;
 esac
 case "$workflow" in
+    *'--verify-cooling-trial-history '*) cooling_check=cooling-trial-history ;;
     *'--verify-cooling-console '*) cooling_check=cooling-console ;;
     *'--verify-cooling-hold '*) cooling_check=cooling-hold ;;
     *) echo 'The recorded RC0 workflow has no supported cooling comparison' >&2; exit 1 ;;

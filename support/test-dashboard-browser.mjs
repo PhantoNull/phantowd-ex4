@@ -259,7 +259,7 @@ try {
       return new Promise(resolve => {
         window.releaseSupervisorStatus = () => resolve(Response.json({ schema_version: 1, scope: "supervisor-lifecycle",
           services: { smb: "review_required", nfs: "inactive", iscsi: "inactive" },
-          review_reasons: { smb: "cooling_unverified" }, update_trial: "publication_interrupted",
+          review_reasons: { smb: "cooling_unverified" }, update_trial: "fallback_confirmation_historical",
           state_media: "no_available_blocks" }));
       });
     };
@@ -279,7 +279,7 @@ try {
   assert.equal(await evaluate("window.supervisorReads"), 1, "a pending supervisor status request was duplicated");
   await evaluate("window.releaseSupervisorStatus();");
   await until("firmware review status did not render", () => evaluate(`Array.from(document.querySelectorAll("#runtime-status-services li")).some(
-    row => row.textContent === "Firmware update: Review required (interrupted record publication)")`));
+    row => row.textContent === "Firmware update: Review required (fallback was confirmed on a previous boot)")`));
   assert(await evaluate(`Array.from(document.querySelectorAll("#runtime-status-services li")).some(
     row => row.textContent === "Management state: No space outside the filesystem reserve")`));
   assert.equal(await evaluate("document.activeElement.id"), "runtime-status-load");
@@ -449,7 +449,7 @@ try {
   const { update_trial, service_runtime, state_media, ...snapshotObservations } = downloaded.observations;
   assert.deepEqual(snapshotObservations, priorReport.observations);
   assert.deepEqual(Object.keys(update_trial), ["status", "received_at"]);
-  assert.equal(update_trial.status, "publication_interrupted");
+  assert.equal(update_trial.status, "fallback_confirmation_historical");
   assert(Number.isFinite(Date.parse(update_trial.received_at)));
   assert.deepEqual(state_media, { status: "no_available_blocks", received_at: update_trial.received_at });
   assert.deepEqual(service_runtime, {

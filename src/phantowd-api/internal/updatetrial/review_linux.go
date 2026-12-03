@@ -44,11 +44,18 @@ func (r ReviewReport) RuntimeStatus() RuntimeStatus {
 		return StatusPublicationInterrupted
 	}
 	if r.ReviewRequired {
-		unobserved := r.Phase == ReviewRequired && r.Reason == Interrupted ||
-			r.Phase == BootPending && r.HealthDeadlineStatus == "expired"
-		if r.State == "current-record" && unobserved && r.CandidateBootObservation == "not-recorded" &&
-			r.ExpectedImageBinding != "mismatched" {
-			return StatusCandidateBootUnrecorded
+		if r.State == "current-record" && r.ExpectedImageBinding != "mismatched" {
+			unobserved := r.Phase == ReviewRequired && r.Reason == Interrupted ||
+				r.Phase == BootPending && r.HealthDeadlineStatus == "expired"
+			switch {
+			case unobserved && r.CandidateBootObservation == "not-recorded":
+				return StatusCandidateBootUnrecorded
+			case r.Phase == BootObserved && r.RunningBoot == "same-boot" && r.HealthDeadlineStatus == "expired",
+				r.Phase == ReviewRequired && r.Reason == HealthDeadlineExpired:
+				return StatusCandidateConfirmationExpired
+			case r.Phase == FallbackConfirmed && r.RunningBoot == "different-boot":
+				return StatusFallbackConfirmationHistorical
+			}
 		}
 		return StatusReviewRequired
 	}

@@ -110,9 +110,12 @@ func TestRuntimeTrialStatusRequiresCurrentBootForConfirmation(t *testing.T) {
 		{ReviewReport{State: "pending-evidence", ReviewRequired: true}, StatusReviewRequired},
 		{ReviewReport{State: "current-record", Phase: BootPending, CandidateBootObservation: "not-recorded"}, StatusAwaitingConfirmation},
 		{ReviewReport{State: "current-record", Phase: BootObserved, ReviewRequired: true}, StatusReviewRequired},
+		{ReviewReport{State: "current-record", Phase: ReviewRequired, Reason: HealthDeadlineExpired, ReviewRequired: true}, StatusCandidateConfirmationExpired},
 		{ReviewReport{State: "current-record", Phase: HealthConfirmed, RunningBoot: "same-boot"}, StatusCandidateConfirmed},
 		{ReviewReport{State: "current-record", Phase: FallbackConfirmed, RunningBoot: "same-boot", CandidateBootObservation: "not-recorded"}, StatusFallbackConfirmed},
-		{ReviewReport{State: "current-record", Phase: FallbackConfirmed, RunningBoot: "different-boot", ReviewRequired: true}, StatusReviewRequired},
+		{ReviewReport{State: "current-record", Phase: FallbackConfirmed, RunningBoot: "different-boot", ReviewRequired: true}, StatusFallbackConfirmationHistorical},
+		{ReviewReport{State: "current-record", Phase: FallbackConfirmed, RunningBoot: "unavailable", ReviewRequired: true}, StatusReviewRequired},
+		{ReviewReport{State: "current-record", Phase: FallbackConfirmed, RunningBoot: "different-boot", ExpectedImageBinding: "mismatched", ReviewRequired: true}, StatusReviewRequired},
 		{ReviewReport{State: "current-record", Phase: HealthConfirmed}, StatusUnavailable},
 	} {
 		if got := trial.report.RuntimeStatus(); got != trial.want || got.Label() == "" {
@@ -220,16 +223,18 @@ func TestInspectDeadlineWithoutChangingTheJournal(t *testing.T) {
 	for _, sample := range []struct {
 		bootID, status string
 		elapsed        time.Duration
+		runtime        RuntimeStatus
 	}{
-		{boot.BootID, "open", deadline - time.Nanosecond},
-		{boot.BootID, "expired", deadline},
-		{boot.BootID, "unavailable", boot.At - time.Nanosecond},
-		{strings.Repeat("a", 32), "unavailable", deadline},
+		{boot.BootID, "open", deadline - time.Nanosecond, StatusAwaitingConfirmation},
+		{boot.BootID, "expired", deadline, StatusCandidateConfirmationExpired},
+		{boot.BootID, "unavailable", boot.At - time.Nanosecond, StatusReviewRequired},
+		{strings.Repeat("a", 32), "unavailable", deadline, StatusReviewRequired},
 	} {
 		report, err := inspectReview(context.Background(), directory,
 			func() (string, time.Duration) { return sample.bootID, sample.elapsed }, ReviewOptions{})
 		if err != nil || report.Phase != BootObserved || report.Reason != "" ||
-			report.HealthDeadlineStatus != sample.status || report.ReviewRequired != (sample.status != "open") {
+			report.HealthDeadlineStatus != sample.status || report.ReviewRequired != (sample.status != "open") ||
+			report.RuntimeStatus() != sample.runtime {
 			t.Fatalf("unexpected deadline observation: %+v, %v", report, err)
 		}
 	}

@@ -337,6 +337,8 @@ func TestRuntimeStatusWireSocket(t *testing.T) {
 		{"services", 0, 0, 0},
 		{"trial-without-media", updatetrial.StatusPublicationInterrupted, 0, 0},
 		{"unrecorded-candidate", updatetrial.StatusCandidateBootUnrecorded, StateMediaReadOnly, 0},
+		{"expired-candidate", updatetrial.StatusCandidateConfirmationExpired, 0, 0},
+		{"historical-fallback", updatetrial.StatusFallbackConfirmationHistorical, StateMediaReadOnly, servicestatus.CoolingQEMUResearch},
 		{"media-without-trial", 0, StateMediaReadOnly, 0},
 		{"trial-and-media", updatetrial.StatusPublicationInterrupted, StateMediaNoFreeInodes, 0},
 		{"cooling-only", 0, 0, servicestatus.CoolingVerificationRequired},

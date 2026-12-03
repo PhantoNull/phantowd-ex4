@@ -15,7 +15,7 @@ case "${1:-}" in
         run_attempt=$3
         lane=$4
         ;;
-    --verify-candidate|--verify-trial|--verify-trial-post-reboot|--verify-trial-preparation-boot|--verify-trial-first-boot-deadline|--verify-mixed|--verify-cooling-hold|--verify-cooling-console|--verify-cooling-runtime|--verify-network-trial|--verify-initial-recovery|--verify-initial-recovery-console|--verify-tls-persistence|--verify-tls-and-boot-resumption|--verify-nas-restore|--verify-nas-restore-recovery)
+    --verify-candidate|--verify-trial|--verify-trial-post-reboot|--verify-trial-preparation-boot|--verify-trial-first-boot-deadline|--verify-mixed|--verify-cooling-hold|--verify-cooling-console|--verify-cooling-trial-history|--verify-cooling-runtime|--verify-network-trial|--verify-initial-recovery|--verify-initial-recovery-console|--verify-tls-persistence|--verify-tls-and-boot-resumption|--verify-nas-restore|--verify-nas-restore-recovery)
         if [ "$#" -ne 6 ]; then
             echo "usage: $0 $1 EVIDENCE-DIRECTORY RECEIPT RUN-ID RUN-ATTEMPT {one|two}" >&2
             exit 2
@@ -187,10 +187,10 @@ if [ "$mode" = verify-mixed ]; then
 fi
 
 case "$mode" in
-verify-cooling-hold|verify-cooling-console|verify-cooling-runtime|verify-network-trial|verify-initial-recovery|verify-initial-recovery-console|verify-tls-persistence|verify-tls-and-boot-resumption|verify-nas-restore|verify-nas-restore-recovery)
+verify-cooling-hold|verify-cooling-console|verify-cooling-trial-history|verify-cooling-runtime|verify-network-trial|verify-initial-recovery|verify-initial-recovery-console|verify-tls-persistence|verify-tls-and-boot-resumption|verify-nas-restore|verify-nas-restore-recovery)
     evidence_mode=${mode#verify-}
     case "$evidence_mode" in
-        cooling-hold|cooling-console) set -- rc0-management.cooling-hold.log ;;
+        cooling-hold|cooling-console|cooling-trial-history) set -- rc0-management.cooling-hold.log ;;
         cooling-runtime) set -- rc0-management.mixed-cooling-loss-server.log rc0-management.mixed-cooling-loss-client.log ;;
         network-trial) set -- rc0-network-trial.log ;;
         initial-recovery|initial-recovery-console) set -- rc0-management.initial-recovery-stage.log rc0-management.initial-recovery-resume.log ;;
@@ -226,11 +226,12 @@ verify-cooling-hold|verify-cooling-console|verify-cooling-runtime|verify-network
         fi
     done
     case "$evidence_mode" in
-        cooling-hold|cooling-console)
+        cooling-hold|cooling-console|cooling-trial-history)
             set -- "$left/$1"
-            if [ "$evidence_mode" = cooling-console ]; then
-                set -- --require-console "$@"
-            fi
+            case "$evidence_mode" in
+                cooling-console) set -- --require-console "$@" ;;
+                cooling-trial-history) set -- --require-trial-history "$@" ;;
+            esac
             if ! sh "$script_dir/qemu-rc0-check-cooling-hold.sh" "$@" >&2; then
                 echo "$evidence_mode evidence lacks ordered trial, cooling, listener, unmount and reboot markers" >&2
                 exit 1

@@ -31,7 +31,11 @@ const updateTrialLabels = new Map([
   ["fallback_confirmed", "Current boot matches the fallback confirmation"],
   ["review_required", "Review required"], ["publication_interrupted", "Review required (interrupted record publication)"],
   ["candidate_boot_unrecorded", "Review required (candidate boot was not recorded)"],
+  ["candidate_confirmation_expired", "Review required (candidate confirmation deadline passed)"],
+  ["fallback_confirmation_historical", "Review required (fallback was confirmed on a previous boot)"],
 ]);
+const updateTrialReviewStates = new Set(["review_required", "publication_interrupted", "candidate_boot_unrecorded",
+  "candidate_confirmation_expired", "fallback_confirmation_historical"]);
 const stateMediaLabels = new Map([
   ["unavailable", "Status unavailable"],
   ["space_available", "Space available"],
@@ -80,7 +84,7 @@ async function loadServiceRuntimeStatus() {
       return row;
     });
     if (trial !== undefined) {
-      if (["review_required", "publication_interrupted", "candidate_boot_unrecorded"].includes(trial)) review.push("firmware update");
+      if (updateTrialReviewStates.has(trial)) review.push("firmware update");
       const row = document.createElement("li");
       row.textContent = `Firmware update: ${updateTrialLabels.get(trial)}`;
       rows.push(row);

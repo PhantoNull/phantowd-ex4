@@ -4320,7 +4320,10 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   The boot path still needs its own fallback selection and
   dedicated-unit qualification.
   The authenticated dashboard and sanitized support report distinguish that
-  review from interrupted journal publication. The root console exposes the
+  review from interrupted journal publication. They also distinguish an
+  observed candidate that missed its confirmation deadline from a fallback
+  confirmed on an earlier boot. A reboot leaves the earlier confirmation
+  historical and requires review. The root console exposes the
   presence of a candidate observation while keeping boot and image identities
   private. QEMU verifies the status on the normal management path.
   The archived management rehearsal now boots the fallback, candidate and

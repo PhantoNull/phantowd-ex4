@@ -130,7 +130,10 @@ func proveUpdateTrialObservation(ctx context.Context, client *http.Client) (resu
 	if err := proveTrialIntentObservation(role, check); err != nil {
 		return err
 	}
-	return proveUnrecordedCandidateObservation(role, check)
+	if err := proveUnrecordedCandidateObservation(role, check); err != nil {
+		return err
+	}
+	return proveTrialConfirmationHistory(role, check)
 }
 
 func proveTrialIntentObservation(role string, check func(string) error) (result error) {
@@ -178,6 +181,14 @@ func proveUnrecordedCandidateObservation(role string, check func(string) error) 
 	}
 	path := role + "/trial.json"
 	defer func() { result = errors.Join(result, os.Remove(path)) }()
+	if err := checkTrialRecordObservation(path, "candidate_boot_unrecorded", check); err != nil {
+		return err
+	}
+	fmt.Println("PHANTOWD_RC0_UNRECORDED_CANDIDATE https=authenticated state=review_required journal=unchanged")
+	return nil
+}
+
+func checkTrialRecordObservation(path, status string, check func(string) error) error {
 	before, err := os.Lstat(path)
 	if err != nil {
 		return err
@@ -186,7 +197,7 @@ func proveUnrecordedCandidateObservation(role string, check func(string) error) 
 	if err != nil {
 		return err
 	}
-	if err := check("candidate_boot_unrecorded"); err != nil {
+	if err := check(status); err != nil {
 		return err
 	}
 	after, statErr := os.Lstat(path)
@@ -196,6 +207,5 @@ func proveUnrecordedCandidateObservation(role string, check func(string) error) 
 		!bytes.Equal(bytesBefore, bytesAfter) {
 		return errors.New("supervisor update trial observation changed its review record")
 	}
-	fmt.Println("PHANTOWD_RC0_UNRECORDED_CANDIDATE https=authenticated state=review_required journal=unchanged")
 	return nil
 }

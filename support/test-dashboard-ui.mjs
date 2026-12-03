@@ -366,6 +366,15 @@ async function testServiceRuntimeStatusClearsStaleValues() {
   response = () => jsonResponse({ ...valid, update_trial: "candidate_boot_unrecorded" });
   await h.context.loadServiceRuntimeStatus();
   assert.equal(rows.children[3].textContent, "Firmware update: Review required (candidate boot was not recorded)");
+  for (const [status, reason] of [
+    ["candidate_confirmation_expired", "candidate confirmation deadline passed"],
+    ["fallback_confirmation_historical", "fallback was confirmed on a previous boot"],
+  ]) {
+    response = () => jsonResponse({ ...valid, update_trial: status });
+    await h.context.loadServiceRuntimeStatus();
+    assert.equal(rows.children[3].textContent, `Firmware update: Review required (${reason})`);
+    assert.match(message.textContent, /^Review required for SMB, firmware update\./);
+  }
   response = () => jsonResponse({ ...valid, update_trial: "candidate_boot_unrecorded", state_media: "no_available_blocks" });
   await h.context.loadServiceRuntimeStatus();
   assert.equal(rows.children[4].textContent, "Management state: No space outside the filesystem reserve");
@@ -2337,6 +2346,13 @@ async function testSupportSupervisorReviewRetiresWithItsObservation() {
   const { update_trial: unrecorded } = await exportedObservations();
   assert.deepEqual(Object.keys(unrecorded), ["status", "received_at"]);
   assert.equal(unrecorded.status, "candidate_boot_unrecorded");
+  for (const update_trial of ["candidate_confirmation_expired", "fallback_confirmation_historical"]) {
+    reply = () => jsonResponse({ ...status, update_trial });
+    await h.context.loadServiceRuntimeStatus();
+    const observations = await exportedObservations();
+    const { received_at } = observations.service_runtime;
+    assert.deepEqual(observations.update_trial, { status: update_trial, received_at });
+  }
   reply = () => jsonResponse({ ...status, update_trial: { status: "publication_interrupted", boot_id: "PRIVATE-SENTINEL" } });
   await h.context.loadServiceRuntimeStatus();
   await expectNoSupervisorObservation();

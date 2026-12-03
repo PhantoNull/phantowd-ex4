@@ -580,7 +580,7 @@ run_cooling_hold() {
     truncate -s 32M "$cooling_disk"
     mkfs.ext4 -F -q "$cooling_disk"
     run_boot cooling-hold "$cooling_disk" "$volume"
-    if ! sh "$support/qemu-rc0-check-cooling-hold.sh" --require-console "$log"; then
+    if ! sh "$support/qemu-rc0-check-cooling-hold.sh" --require-trial-history "$log"; then
         tail -n 30 "$log" >&2
         exit 1
     fi

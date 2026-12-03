@@ -83,9 +83,11 @@ candidate or fallback requires the same running kernel boot. A retained
 publication intent reports `publication_interrupted`. A retained interruption
 with a recorded preparation boot and no candidate observation reports
 `candidate_boot_unrecorded`. The overdue first observation on a later boot
-uses the same label. The dashboard and sanitized support report show
-this as a review condition. A missing journal or an unavailable observation
-reports `unavailable`. The dashboard displays these labels without paths,
+uses the same label. An observed candidate whose confirmation deadline passed
+reports `candidate_confirmation_expired`. A retained fallback confirmation for a
+different kernel boot reports `fallback_confirmation_historical`. The dashboard
+and sanitized support report show these as review conditions. A missing journal
+or an unavailable observation reports `unavailable`. The dashboard displays these labels without paths,
 image or boot identifiers, or a recovery action.
 The `state_media` label comes from the supervisor's retained management
 state filesystem. It reports available allocation, no blocks outside the
