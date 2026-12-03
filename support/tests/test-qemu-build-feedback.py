@@ -46,6 +46,36 @@ def make_target_position(script, target):
 
 
 class BuildFeedbackTests(unittest.TestCase):
+    def test_native_xz_artifact_collection_uses_a_runner_owned_directory(self):
+        workflow = "rc0-reproducibility.yml"
+        build = workflow_step("Build RC0 and boot the image in QEMU", workflow)
+        staging = build[build.index('          comparison="$RUNNER_TEMP/phantowd-rc0-comparison"'):]
+        upload = workflow_step("Upload the XZ research image and boot evidence", workflow)
+        self.assertIn("path: ${{ runner.temp }}/phantowd-rc0-xz/", upload)
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            reports = root / "reports"
+            files = reports / "xz"
+            files.mkdir(parents=True)
+            (reports / "comparison" / "rc0-armv5").mkdir(parents=True)
+            (reports / "source.txt").write_text("approved lane source\n")
+            (files / "rootfs.squashfs").write_bytes(b"native image")
+            (files / "network.mixed-server.log").write_text("guest log\n")
+            files.chmod(0o555)
+            try:
+                subprocess.run(
+                    ["sh", "-ec", staging],
+                    env={**os.environ, "RUNNER_TEMP": directory, "reports": str(reports), "commit": "fixture"},
+                    capture_output=True, check=True,
+                )
+                self.assertFalse((files / "source.txt").exists())
+            finally:
+                files.chmod(0o755)
+            artifact = root / "phantowd-rc0-xz"
+            self.assertEqual((artifact / "source.txt").read_text(), "approved lane source\n")
+            self.assertEqual((artifact / "rootfs.squashfs").read_bytes(), b"native image")
+            self.assertEqual((artifact / "network.mixed-server.log").read_text(), "guest log\n")
+
     def test_management_rollback_binds_boot_roles_and_rotated_certificate(self):
         verifier = runpy.run_path(str(ROOT / "support/verify-rc0-recovery-evidence.py"))
         boot = (b"candidate boot checksums\n", b"fallback boot checksums\n")

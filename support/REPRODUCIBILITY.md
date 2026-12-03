@@ -162,6 +162,13 @@ Both guests boot the Buildroot XZ image read-only and use a private QEMU link.
 The verifier checks authenticated management, concurrent SMB, NFS and iSCSI
 transfers, the resource observation, and service drain and unmount.
 
+Run `47030067319` reached the post-build artifact staging step after the
+native XZ boot, guest tests and legal inventory. The hosted runner could
+read the container-owned report directory and received a permission error
+when it tried to add the source record there. Artifact collection now copies
+the files into a runner-owned directory and adds the source record there.
+[Hosted XZ build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47030067319)
+
 ```sh
 sh support/verify-rc0-run.sh "$RC0_RUN_ARTIFACTS" "$RC0_CHECKOUT" "$RUN_ID" "$RUN_ATTEMPT"
 ```

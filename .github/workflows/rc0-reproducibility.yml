@@ -133,8 +133,13 @@ jobs:
           mkdir "$comparison"
           cp -R "$reports/comparison/rc0-armv5" "$comparison/"
           cp "$reports/source.txt" "$comparison/source.txt"
-          cp "$reports/source.txt" "$reports/xz/source.txt"
           printf '%s\n' "$commit" > "$comparison/source-commit.txt"
+          # The build container owns its report directory. Collect its files
+          # in a runner-owned directory before adding the workflow source record.
+          xz="$RUNNER_TEMP/phantowd-rc0-xz"
+          mkdir "$xz"
+          cp -R "$reports/xz/." "$xz/"
+          cp "$reports/source.txt" "$xz/source.txt"
 
       - name: Record the successful mixed-load resource observation
         run: |
@@ -323,7 +328,7 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: phantowd-rc0-xz-${{ github.run_attempt }}-${{ matrix.instance }}
-          path: ${{ runner.temp }}/phantowd-rc0/xz/
+          path: ${{ runner.temp }}/phantowd-rc0-xz/
           if-no-files-found: error
           retention-days: 1
 
