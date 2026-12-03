@@ -31,17 +31,29 @@ func proveStateMediaAllocation(ctx context.Context, credentials []byte) error {
 	if err := prepareStorageApproval(0); err != nil {
 		return err
 	}
-	if err := publishInitGrant(ctx, proof, nil); err != nil {
-		return err
-	}
-	if err := runInitHook(ctx, "start"); err != nil {
-		return err
-	}
 	confirmed, err := os.Stat(restoreCurrentPolicy)
 	if err != nil {
 		return err
 	}
-	previousTLS, probeErr := observeHTTPSWithProbe(ctx, credentials, func(client *http.Client) error {
+	approved, err := naspolicy.Decode(strings.NewReader(managementPolicy))
+	if err != nil {
+		return err
+	}
+	responsePolicy, err := json.Marshal(approved)
+	if err != nil {
+		return err
+	}
+	probeManagement := func(probe func(*http.Client) error) (string, error) {
+		if err := publishInitGrant(ctx, proof, nil); err != nil {
+			return "", err
+		}
+		if err := runInitHook(ctx, "start"); err != nil {
+			return "", err
+		}
+		fingerprint, err := observeHTTPSWithProbe(ctx, credentials, probe)
+		return fingerprint, errors.Join(err, runInitHook(ctx, "stop"), runtimeAbsent(), withdrawInitGrant(ctx))
+	}
+	first := func(client *http.Client) error {
 		check := func(want string) error { return expectHTTPSStateMedia(ctx, client, want) }
 		if err := check("space_available"); err != nil {
 			return err
@@ -59,31 +71,54 @@ func proveStateMediaAllocation(ctx context.Context, credentials []byte) error {
 			return err
 		}
 		return refuseFixtureSaveOnFullMedia(ctx, client)
+	}
+	second := func(client *http.Client) error {
+		if err := expectHTTPSStateMedia(ctx, client, "space_available"); err != nil {
+			return err
+		}
+		if err := checkFixtureRestoreReadback(ctx, client, responsePolicy, 1); err != nil {
+			return err
+		}
+		return refuseFixtureSaveOnFullMedia(ctx, client)
+	}
+	const firstStage = root + "/.nas-policy-retained-base-stage-1"
+	destinations := []string{firstStage, firstStage + "-2"}
+	fingerprints := make([]string, len(destinations))
+	stages := make([]os.FileInfo, len(destinations))
+	for i, probe := range []func(*http.Client) error{first, second} {
+		fingerprints[i], err = probeManagement(probe)
+		if err != nil {
+			return fmt.Errorf("full media attempt %d: %w", i+1, err)
+		}
+		stages[i], err = recoverFixtureSaveOnFullMedia(ctx, destinations[i])
+		if err != nil {
+			return fmt.Errorf("recover full media attempt %d: %w", i+1, err)
+		}
+	}
+	servedTLS, err := probeManagement(func(client *http.Client) error {
+		return errors.Join(expectHTTPSStateMedia(ctx, client, "space_available"),
+			checkFixtureRestoreReadback(ctx, client, responsePolicy, 1))
 	})
-	if err := errors.Join(probeErr, runInitHook(ctx, "stop"), runtimeAbsent(), withdrawInitGrant(ctx)); err != nil {
+	if err != nil {
 		return err
 	}
-	if err := recoverFixtureSaveOnFullMedia(ctx); err != nil {
-		return err
+	if os.SameFile(stages[0], stages[1]) {
+		return errors.New("two full media saves shared a retained stage")
 	}
-	if err := publishInitGrant(ctx, proof, nil); err != nil {
-		return err
-	}
-	if err := runInitHook(ctx, "start"); err != nil {
-		return err
-	}
-	servedTLS, probeErr := observeHTTPSWithProbe(ctx, credentials, func(client *http.Client) error {
-		return expectHTTPSStateMedia(ctx, client, "space_available")
-	})
-	if err := errors.Join(probeErr, runInitHook(ctx, "stop"), runtimeAbsent(), withdrawInitGrant(ctx)); err != nil {
-		return err
+	for i, destination := range destinations {
+		retained, err := os.Lstat(destination)
+		if err != nil || !os.SameFile(retained, stages[i]) || retained.Mode() != 0600 || retained.Size() != 0 ||
+			servedTLS != fingerprints[i] {
+			return errors.New("full media recovery lost an original stage or changed the serving certificate")
+		}
 	}
 	observed, statErr := os.Stat(restoreCurrentPolicy)
 	raw, readErr := os.ReadFile(restoreCurrentPolicy)
-	if statErr != nil || readErr != nil || !os.SameFile(observed, confirmed) || string(raw) != managementPolicy || servedTLS != previousTLS {
-		return errors.New("full media recovery changed the confirmed NAS policy or the serving certificate")
+	if statErr != nil || readErr != nil || !os.SameFile(observed, confirmed) || string(raw) != managementPolicy {
+		return errors.New("full media recovery changed the confirmed NAS policy")
 	}
 	fmt.Println("PHANTOWD_RC0_NAS_FULL_MEDIA save=refused reason=enospc console=review pending=retained policy=original tls=original https=restored")
+	fmt.Println("PHANTOWD_RC0_NAS_REPEATED_FULL_MEDIA saves=2 enospc=verified originals=retained policy=original tls=original https=restored")
 	fmt.Println("PHANTOWD_RC0_STATE_MEDIA_ALLOCATIONS inodes=exhausted blocks=available read_only=observed writes=refused restored=available https=authenticated policy=unchanged")
 	return nil
 }
@@ -143,21 +178,20 @@ func refuseFixtureSaveOnFullMedia(ctx context.Context, client *http.Client) erro
 	}
 }
 
-func recoverFixtureSaveOnFullMedia(ctx context.Context) error {
+func recoverFixtureSaveOnFullMedia(ctx context.Context, retained string) (os.FileInfo, error) {
 	const stage = root + "/nas-policy/.nas-services.pending"
-	const retained = root + "/.nas-policy-retained-base-stage-1"
 	before, err := os.Lstat(stage)
 	if err != nil || before.Mode() != 0600 || before.Size() != 0 {
-		return errors.New("full media save did not leave the original empty private stage for review")
+		return nil, errors.New("full media save did not leave the original empty private stage for review")
 	}
 	if err := runFixtureNASPublicationAction(ctx, retainNASBaseStage, proof); err != nil {
-		return err
+		return nil, err
 	}
 	after, err := os.Lstat(retained)
 	if err != nil || !os.SameFile(before, after) || after.Mode() != before.Mode() || after.Size() != before.Size() {
-		return errors.New("full media recovery changed the retained stage")
+		return nil, errors.New("full media recovery changed the retained stage")
 	}
-	return nil
+	return after, nil
 }
 
 func withExhaustedFixtureInodes(ctx context.Context, run func() error) (result error) {

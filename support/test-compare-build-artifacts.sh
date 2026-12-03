@@ -568,6 +568,20 @@ state_boot_log state-media "EXT4-fs (sdb): re-mounted $registry_uuid ro." \
     'PHANTOWD_RC0_STATE_MEDIA_ALLOCATIONS inodes=exhausted blocks=available read_only=observed writes=refused restored=available https=authenticated policy=unchanged' \
     > "$temporary/state-full-media.log"
 sh "$state_checker" --require-full-media-save state-media "$temporary/state-full-media.log" >/dev/null
+if sh "$state_checker" --require-repeated-full-media-save state-media "$temporary/state-full-media.log"; then
+    echo 'strict state-media review accepted only one full media save' >&2
+    exit 1
+fi
+repeated='PHANTOWD_RC0_NAS_REPEATED_FULL_MEDIA saves=2 enospc=verified originals=retained policy=original tls=original https=restored'
+awk -v report="$repeated" '1; /^PHANTOWD_RC0_NAS_FULL_MEDIA / { print report }' \
+    "$temporary/state-full-media.log" > "$temporary/state-repeated-full-media.log"
+sh "$state_checker" --require-repeated-full-media-save state-media "$temporary/state-repeated-full-media.log" >/dev/null
+awk -v report="$repeated" '/^PHANTOWD_RC0_NAS_FULL_MEDIA / { print report } 1' \
+    "$temporary/state-full-media.log" > "$temporary/state-out-of-order-media.log"
+if sh "$state_checker" --require-repeated-full-media-save state-media "$temporary/state-out-of-order-media.log"; then
+    echo 'strict state-media review accepted the repeated save record out of order' >&2
+    exit 1
+fi
 cp "$temporary/state-media.log" "$state_recovery/$media_log"
 state_boot_log network-boot-review \
     'PHANTOWD_RC0_NETWORK_BOOT_REVIEW https=authenticated policy=preserved status=review-required start=refused confirm=refused stage=retained' \

@@ -103,8 +103,9 @@ reports `state=review-required` with reason `policy-reconciliation-required`.
 HTTPS authentication and the original console stop authority stay available. After
 space is freed, the console can stop management, withdraw the boot grant and
 retain the unpublished base stage with the original policy approval. The
-fixture checks the retained stage inode, the original policy and TLS identity,
-and the writable media status after a new boot grant starts management.
+fixture repeats the failed save after management restarts. It checks both
+original stage inodes and reopens the same approved policy and TLS identity
+with writable media after each recovery.
 An unexpected policy transport failure still leaves the boot in review.
 The `cooling_gate` label reflects the supervisor's current admission basis.
 `verification_required` means cooling evidence is unavailable or has been
