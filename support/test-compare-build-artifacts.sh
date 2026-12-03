@@ -698,6 +698,23 @@ seal_recovery_layout "$@"
 expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one read-only-save
 grep -F "state-recovery evidence lacks an ordered result and shutdown in $read_only_log" "$temporary/receipt-error" >/dev/null
 
+cp "$temporary/state-read-only.log" "$state_recovery/$read_only_log"
+seal_recovery_layout "$@"
+run_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one read-only-save >/dev/null
+expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one file-services-read-only-save
+grep -F "state-recovery evidence lacks an ordered result and shutdown in $read_only_log" "$temporary/receipt-error" >/dev/null
+file_services_read_only='PHANTOWD_RC0_FILE_SERVICES_READ_ONLY_SAVE save=refused reason=read_only https=authenticated policy=original'
+awk -v report="$file_services_read_only" '/^PHANTOWD_RC0_NAS_READ_ONLY_SAVE / { print report } 1' \
+    "$temporary/state-read-only.log" > "$temporary/state-read-only-file-services.log"
+cp "$temporary/state-read-only-file-services.log" "$state_recovery/$read_only_log"
+seal_recovery_layout "$@"
+run_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one file-services-read-only-save >/dev/null
+awk -v report="$file_services_read_only" '1; /^PHANTOWD_RC0_NAS_READ_ONLY_SAVE / { print report }' \
+    "$temporary/state-read-only.log" > "$state_recovery/$read_only_log"
+seal_recovery_layout "$@"
+expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one file-services-read-only-save
+grep -F "state-recovery evidence lacks an ordered result and shutdown in $read_only_log" "$temporary/receipt-error" >/dev/null
+
 initial="$temporary/initial-recovery"
 mkdir "$initial"
 cp "$trial/source.txt" "$trial/SHA256SUMS" "$initial/"

@@ -892,7 +892,7 @@ The workflow and verifier use the same fixed list of required logs.
 
 ```sh
 sh support/rc0-reproducibility-receipt.sh --verify-state-recovery \
-  "$STATE_RECOVERY_EVIDENCE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE" complete
+  "$STATE_RECOVERY_EVIDENCE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE" file-services-read-only-save
 ```
 
 The state-media guest must exhaust inodes while blocks remain available,
@@ -910,13 +910,17 @@ exact result, both unmount markers on the original state filesystem and
 the final reboot. The kernel unmount and init markers may appear in
 either order. The check matches the log checksums, source identity,
 workflow attempt and build lane to the independent image comparison.
+The current layout also requires proof that both the complete NAS save and the
+SMB/NFS save were refused over authenticated HTTPS while state was read-only.
+The record places the refusal before the final policy check and shutdown.
 
 When checking a retained older attempt with the current verifier, choose the
 layout from that attempt's workflow. Use `legacy` for the first three
 logs, `boot-publication` when it added boot grant recovery,
 `network-publication` when it also added IPv4 publication recovery, or
-`admin-console` when it added both administrator console boots and
-excluded maintenance stop. List an exact layout with
+`admin-console` when it added both administrator console boots and excluded
+maintenance stop. Later layouts use `complete` for maintenance stop and
+`read-only-save` for the whole NAS save on read-only state. List an exact layout with
 `sh support/qemu-rc0-check-state-recovery.sh --files LAYOUT`.
 
 Both clean lanes of [run 47196173615](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47196173615)

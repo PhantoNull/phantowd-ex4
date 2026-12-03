@@ -6,6 +6,9 @@ set -eu
 if [ "${1:-}" = --files ] && [ "$#" -eq 2 ]; then
     layout=$2
     set -- state-media
+    case "$layout" in
+        file-services-read-only-save) layout=read-only-save ;;
+    esac
     if [ "$layout" = read-only-save ]; then
         set -- "$@" state-media-read-only
     fi

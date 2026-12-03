@@ -254,16 +254,19 @@ verify-cooling-hold|verify-cooling-console|verify-cooling-trial-history|verify-c
                 phase=${name#rc0-management.}
                 phase=${phase%.log}
                 check_option=
-                if [ "$state_recovery_layout:$phase" = read-only-save:state-media ]; then
-                    check_option=--require-repeated-full-media-save
-                fi
+                case "$state_recovery_layout:$phase" in
+                    read-only-save:state-media|file-services-read-only-save:state-media)
+                        check_option=--require-repeated-full-media-save ;;
+                    file-services-read-only-save:state-media-read-only)
+                        check_option=--require-file-service-read-only-save ;;
+                esac
                 if ! sh "$script_dir/qemu-rc0-check-state-recovery.sh" ${check_option:+"$check_option"} "$phase" "$left/$name" >&2; then
                     echo "state-recovery evidence lacks an ordered result and shutdown in $name" >&2
                     exit 1
                 fi
             done
             case "$state_recovery_layout" in
-                admin-console|complete|read-only-save)
+                admin-console|complete|read-only-save|file-services-read-only-save)
                     if ! awk '
                         /^EXT4-fs \(sdb\): mounted filesystem / { disk[FILENAME] = $5 }
                         END { exit !(disk[ARGV[1]] != "" && disk[ARGV[1]] == disk[ARGV[2]]) }

@@ -145,6 +145,7 @@ case "$workflow" in
 esac
 state_recovery_layout=complete
 case "$workflow" in
+    *'--files file-services-read-only-save)'*) state_recovery_layout=file-services-read-only-save ;;
     *'--files read-only-save)'*) state_recovery_layout=read-only-save ;;
 esac
 for lane in one two; do
