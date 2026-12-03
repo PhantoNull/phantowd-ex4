@@ -89,6 +89,35 @@ APT 2.6.1. With one retry, a complete second transfer passed, a second
 interruption failed, and a complete response with the wrong SHA-256 failed.
 
 
+## Recheck a retained QEMU baseline
+
+For runs that publish `phantowd-qemu-artifact-evidence`, retain that archive,
+`phantowd-qemu-research-source`, `phantowd-qemu-armv5` and
+`phantowd-ex4-dtb-research` from the same successful run attempt. Use the exact
+Git checkout recorded in `phantowd-qemu-research-source/source.txt`. For a
+pull request this is usually the merge commit tested by the workflow.
+From that checkout, with `QEMU_RUN_ARTIFACTS` pointing to the extracted
+directories under their original artifact names, run the following.
+
+```sh
+set -e
+python3 -B support/qemu-artifact-evidence.py "$PWD" \
+  "$QEMU_RUN_ARTIFACTS/phantowd-qemu-armv5" \
+  "$QEMU_RUN_ARTIFACTS/phantowd-ex4-dtb-research" \
+  "$QEMU_RUN_ARTIFACTS/phantowd-qemu-research-source" "$RUN_ID" "$RUN_ATTEMPT" \
+  > "$RECONSTRUCTED_RECEIPT"
+cmp "$RECONSTRUCTED_RECEIPT" \
+  "$QEMU_RUN_ARTIFACTS/phantowd-qemu-artifact-evidence/qemu-artifact-evidence.txt"
+```
+
+The command recomputes the two payload inventories, the source receipt, the
+EX4 non-flashable label and the hashes of the five retained guest logs. Those
+logs cover the normal smoke boot, state and NFS reboot, MD v1.0, pending client
+inputs and Samba persistence. Record the matched receipt with the run ID and
+attempt. The evidence covers the generic ARMv5 boot and separately compiled
+EX4 device tree. Physical qualification still follows the
+[EX4 hardware matrix](../board/wd/ex4/HARDWARE-QUALIFICATION.md).
+
 ## Recheck a retained RC0 build
 
 To recheck both lanes and all fourteen guest records together, download and

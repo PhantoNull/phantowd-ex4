@@ -220,6 +220,12 @@ jobs:
           mkdir -p "$RUNNER_TEMP/qemu-research-source"
           printf '%s\n' 'format=phantowd-qemu-research-source-v1' "run=$GITHUB_RUN_ID" "checkout=$(git rev-parse HEAD)" "tree=$(git rev-parse 'HEAD^{tree}')" 'flashable=no' > "$RUNNER_TEMP/qemu-research-source/source.txt"
 
+      - name: Bind research artifacts to the tested checkout and attempt
+        run: |
+          python3 -B support/qemu-artifact-evidence.py "$PWD" \
+            artifacts/qemu-armv5 artifacts/ex4-dtb-research "$RUNNER_TEMP/qemu-research-source" \
+            "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$RUNNER_TEMP/qemu-artifact-evidence.txt"
+
       - name: Upload tested research source receipt
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -241,6 +247,14 @@ jobs:
         with:
           name: phantowd-ex4-dtb-research
           path: artifacts/ex4-dtb-research/
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload research artifact evidence
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: phantowd-qemu-artifact-evidence
+          path: ${{ runner.temp }}/qemu-artifact-evidence.txt
           if-no-files-found: error
           retention-days: 7
 
