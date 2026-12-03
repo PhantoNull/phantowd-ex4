@@ -1013,6 +1013,17 @@ kernel, DTB and ext2 checksum comparison. The full comparison job was
 skipped. The offline rotation preflight in `229432a` passed the normal
 two-guest fixture locally with the existing deadlines.
 
+In [run 47193499394](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47193499394),
+lane two on `229432a` completed SMB. The server recorded 37.87 seconds for
+offline rotation and 12.71 seconds for the second startup. Initial account
+setup now records a separate interval. The offline console checks the
+stable journal for requests to set an initial password or enable an account
+before it prepares Samba. In one sequential local comparison with the same
+archived ARMv5 kernel, root filesystem and test harness, the enrollment
+interval went from 27.30 to 18.81 seconds. Each run used a separately compiled
+API in a private copy of that filesystem. The same guest and pair deadlines
+apply. The local timing is a sample from emulation.
+
 ## Match signed metadata to the retained build
 
 To prepare a research bundle containing both image and source assets, gather

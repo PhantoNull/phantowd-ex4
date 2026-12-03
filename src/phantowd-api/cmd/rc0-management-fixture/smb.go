@@ -156,8 +156,12 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 		if err := seed(ctx, credentials, confirmed, false); err != nil {
 			return fmt.Errorf("SMB state preparation: %w", err)
 		}
+		enrollmentStarted := time.Now()
 		if err := seedSMBAccount(ctx, secret); err != nil {
 			return fmt.Errorf("SMB account preparation: %w", err)
+		}
+		if phase == "smb-server" {
+			fmt.Printf("PHANTOWD_RC0_SMB_ENROLLMENT_TIMING elapsed_us=%d\n", time.Since(enrollmentStarted).Microseconds())
 		}
 		if _, err := prepareFixtureSMBFolder(); err != nil {
 			return err

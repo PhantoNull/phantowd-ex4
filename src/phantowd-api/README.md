@@ -1419,9 +1419,10 @@ and refuses non-Versatile PB machines. See the
   create the disabled passdb record, `set-password` to assign its initial
   password from private stdin, and `enable` to enable the credential and
   its desired identity. Provide a UTF-8 password of 12 to 256 bytes without
-  control characters. The input may end with one newline. The initial
-  password operation refuses a replacement. An active supervisor holds the
-  state lock and prevents offline configuration.
+  control characters. The input may end with one newline. The command
+  checks the stable journal before preparing Samba and refuses an initial
+  password or enable request that is out of sequence. An active supervisor
+  holds the state lock and prevents offline configuration.
   To rotate an enrolled account, drain and stop management and withdraw the
   boot grant. With the same FD 3 and identity ID, use `review-rotation` to
   read the confirmed journal phase and revision. Use `disable-for-rotation`,
