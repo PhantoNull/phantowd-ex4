@@ -438,6 +438,20 @@ cp "$temporary/cooling-client.log" "$runtime/$runtime_client"
 write_runtime_checksums
 run_receipt --verify-cooling-runtime "$runtime" "$full_receipt" 123456789 2 one > "$temporary/receipt"
 grep -Fx 'Verified RC0 cooling-runtime evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+expect_no_receipt --verify-cooling-runtime-iscsi "$runtime" "$full_receipt" 123456789 2 one
+cooling_read='PHANTOWD_RC0_MIXED_COOLING_ISCSI_READ session=original request=sent result=timeout reconnect=disabled'
+awk -v marker="$cooling_read" 'NR == 2 { print marker } 1' "$temporary/cooling-client.log" > "$runtime/$runtime_client"
+write_runtime_checksums
+run_receipt --verify-cooling-runtime-iscsi "$runtime" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 cooling-runtime-iscsi evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+for edit in '2p' '2{h;d;};3G' '2s/result=timeout/result=success/'; do
+    awk -v marker="$cooling_read" 'NR == 2 { print marker } 1' "$temporary/cooling-client.log" |
+        sed "$edit" > "$runtime/$runtime_client"
+    write_runtime_checksums
+    expect_no_receipt --verify-cooling-runtime-iscsi "$runtime" "$full_receipt" 123456789 2 one
+done
+cp "$temporary/cooling-client.log" "$runtime/$runtime_client"
+write_runtime_checksums
 expect_no_receipt --verify-cooling-runtime "$runtime" "$full_receipt" 123456789 2 two
 expect_no_receipt --verify-cooling-runtime "$runtime" "$full_receipt" 123456789 3 one
 expect_no_receipt --verify-cooling-runtime "$runtime" "$temporary/other-run" 123456789 2 one

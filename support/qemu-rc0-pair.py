@@ -330,8 +330,13 @@ def has_clean_guest_markers(protocol, role, lines, archive_rollback=False):
             and not any(marker in line for line in lines for marker in failures))
 
 
+COOLING_ISCSI_READ = (
+    "PHANTOWD_RC0_MIXED_COOLING_ISCSI_READ session=original request=sent result=timeout reconnect=disabled"
+)
+
+
 def check_guest(protocol, role, code, log, archive_rollback=False, squashfs=False,
-                *, require_full_volume=False, require_memory_pressure=False):
+                *, require_full_volume=False, require_memory_pressure=False, require_cooling_iscsi_read=False):
     lines = log.read_text(errors="replace").splitlines()
     if code or not has_clean_guest_markers(protocol, role, lines, archive_rollback):
         print("\n".join(lines[-32:]), file=sys.stderr)
@@ -345,7 +350,10 @@ def check_guest(protocol, role, code, log, archive_rollback=False, squashfs=Fals
                 sequence.append(line)
             elif GUEST_REBOOT.fullmatch(line):
                 sequence.append(REBOOT)
-        if sequence != [EXT2_ROOT, *PAIRS[protocol][role], REBOOT]:
+        expected = [EXT2_ROOT, *PAIRS[protocol][role], REBOOT]
+        if role == "client" and (require_cooling_iscsi_read or COOLING_ISCSI_READ in lines):
+            expected.insert(1, COOLING_ISCSI_READ)
+        if sequence != expected:
             raise RuntimeError(f"RC0 {protocol} {role} lacks the ordered ext2 boot, cooling and reboot markers")
     if protocol == "mixed" and require_full_volume and lines.count(MIXED_FULL_VOLUME[role]) != 1:
         raise RuntimeError(f"RC0 mixed {role} lacks the full data volume result")
@@ -517,7 +525,8 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
                 code = worker.poll()
                 if code is not None:
                     check_guest(protocol, role, code, log, archive_rollback, squashfs=squashfs,
-                                require_full_volume=protocol == "mixed", require_memory_pressure=protocol == "mixed")
+                                require_full_volume=protocol == "mixed", require_memory_pressure=protocol == "mixed",
+                                require_cooling_iscsi_read=protocol == "mixed-cooling-loss")
                     pending.remove(role)
             if pending:
                 if time.monotonic() >= deadline:
@@ -580,10 +589,15 @@ if __name__ == "__main__":
             print(json.dumps(report_mixed_observation(*map(Path, sys.argv[2:])),
                              sort_keys=True))
         elif sys.argv[1:2] == ["--mixed-cooling-loss-evidence"]:
-            if len(sys.argv) != 4:
-                sys.exit("Usage: qemu-rc0-pair.py --mixed-cooling-loss-evidence SERVER_LOG CLIENT_LOG")
-            check_guest("mixed-cooling-loss", "server", 0, Path(sys.argv[2]))
-            check_guest("mixed-cooling-loss", "client", 0, Path(sys.argv[3]))
+            operands = sys.argv[2:]
+            require_read = operands[:1] == ["--require-held-iscsi-read"]
+            if require_read:
+                operands = operands[1:]
+            if len(operands) != 2:
+                sys.exit("Usage: qemu-rc0-pair.py --mixed-cooling-loss-evidence [--require-held-iscsi-read] SERVER_LOG CLIENT_LOG")
+            server, client = map(Path, operands)
+            check_guest("mixed-cooling-loss", "server", 0, server)
+            check_guest("mixed-cooling-loss", "client", 0, client, require_cooling_iscsi_read=require_read)
         else:
             operands = sys.argv[1:]
             native_fixture = None

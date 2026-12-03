@@ -847,7 +847,7 @@ same-attempt comparison receipt and use the exact checkout named there.
 Run the check for `one` and `two` with the corresponding archive directory.
 
 ```sh
-sh support/rc0-reproducibility-receipt.sh --verify-cooling-runtime \
+sh support/rc0-reproducibility-receipt.sh --verify-cooling-runtime-iscsi \
   "$COOLING_RUNTIME_EVIDENCE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE"
 ```
 
@@ -855,8 +855,13 @@ Both logs must have an ext2 boot, role-specific completion and a clean
 reboot, in order. The server must also record readiness before completion.
 The pair records retained ingress quarantine after restoring the emulated
 board observation, refused connections, a blocked lookup on the original
-NFS mount, preserved backing data and authenticated HTTPS. The verifier
-matches the log checksums, source commit, run, attempt, lane and image
+NFS mount, preserved backing data and authenticated HTTPS. The original
+iSCSI connection also submits a READ after quarantine. The fixture checks
+that the request reached TCP and timed out awaiting a response, with the
+same socket identity and reconnection disabled. The verifier requires that
+result before the client completion marker. Use `--verify-cooling-runtime`
+for earlier archives that cover the original NFS lookup and new connections.
+The verifier matches the log checksums, source commit, run, attempt, lane and image
 inventory to the workflow evidence. The test exercises the generic ARMv5
 research profile. Physical qualification follows the EX4 cooling procedure above.
 

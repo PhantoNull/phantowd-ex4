@@ -104,6 +104,7 @@ esac
 set -- mixed:mixed-resources "$trial_check:update-trial" network-trial:network-trial \
     "$cooling_check:cooling-hold" "$initial_check:initial-recovery" "$management_check:tls-persistence" "$restore_check:nas-restore"
 case "$workflow" in
+    *'--verify-cooling-runtime-iscsi '*) set -- "$@" cooling-runtime-iscsi:cooling-runtime ;;
     *'--verify-cooling-runtime '*) set -- "$@" cooling-runtime:cooling-runtime ;;
 esac
 case "$workflow" in

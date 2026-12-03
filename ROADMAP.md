@@ -3102,6 +3102,9 @@ stop conditions and suitable equipment/media; not ordinary software work.
   authenticated HTTPS. Restoring the model observation leaves quarantine in
   place. The fixture verifies the saved backing bytes, refused new connections
   on all three protocols and blocked lookup from the existing NFS mount.
+  The original iSCSI session also submits a new READ after quarantine.
+  The guest verifies that it reaches TCP and times out on the same socket
+  while backing data and HTTPS remain available.
   The clean comparison requires both lanes' startup and runtime cooling
   records. The [runtime replay](support/REPRODUCIBILITY.md#check-rc0-cooling-loss-during-active-sessions)
   checks both serial logs against the matching release research image receipt.

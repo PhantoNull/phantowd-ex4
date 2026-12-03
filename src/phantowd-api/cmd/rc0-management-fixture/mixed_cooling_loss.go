@@ -6,6 +6,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -118,7 +119,7 @@ func withUnverifiedCoolingModel(run func() error) (result error) {
 	return run()
 }
 
-func verifyMixedCoolingClient(ctx context.Context, peer net.Conn, initiator *exec.Cmd) error {
+func verifyMixedCoolingClient(ctx context.Context, peer net.Conn, initiator *exec.Cmd, input io.Writer, output *bufio.Scanner) error {
 	if err := readNFSTestMessage(peer, "cooling-quarantined\n"); err != nil {
 		return err
 	}
@@ -137,6 +138,13 @@ func verifyMixedCoolingClient(ctx context.Context, peer net.Conn, initiator *exe
 	if _, err := os.ReadFile(rc0NFSClientDir + "/" + retainedNFSFile); !errors.Is(err, unix.EIO) && !errors.Is(err, unix.ETIMEDOUT) {
 		return fmt.Errorf("existing NFS mount did not lose access: %v", err)
 	}
+	if _, err := io.WriteString(input, "B\n"); err != nil {
+		return err
+	}
+	if !output.Scan() || output.Text() != "PHANTOWD_LIO_HELD_READ_BLOCKED" {
+		return errors.Join(errors.New("original iSCSI session did not prove a blocked read"), output.Err())
+	}
+	fmt.Println("PHANTOWD_RC0_MIXED_COOLING_ISCSI_READ session=original request=sent result=timeout reconnect=disabled")
 	if _, err := io.WriteString(peer, "cooling-blocked\n"); err != nil {
 		return err
 	}

@@ -339,14 +339,39 @@ static const char *owned_readonly_peer(struct iscsi_context *ctx)
     return valid ? NULL : "owned-peer-ungranted";
 }
 
+static const char *cooling_read(struct iscsi_context *ctx, uint64_t original_cookie)
+{
+    uint64_t cookie;
+    struct scsi_task *task;
+    int blocked;
+
+    if (!socket_cookie(iscsi_get_fd(ctx), &cookie) || cookie != original_cookie ||
+        iscsi_set_timeout(ctx, 2) != 0)
+        return "cooling-read-session";
+    task = iscsi_read16_sync(ctx, 0, 1, BLOCK, BLOCK, 0, 0, 0, 0, 0);
+    /* A waitqueue timeout covers a submitted PDU; an outqueue timeout does not. */
+    blocked = task != NULL && task->status == SCSI_STATUS_TIMEOUT &&
+              !strcmp(iscsi_get_error(ctx), "command timed out from waitqueue");
+    if (task != NULL)
+        scsi_free_scsi_task(task);
+    if (!blocked || !socket_cookie(iscsi_get_fd(ctx), &cookie) || cookie != original_cookie)
+        return "cooling-read-not-blocked";
+    if (puts("PHANTOWD_LIO_HELD_READ_BLOCKED") == EOF || fflush(stdout) != 0)
+        return "cooling-read-report";
+    return NULL;
+}
+
 /* One live context, no reconnect. The parent controls only fixed test commands. */
-static const char *owned_session(struct iscsi_context *ctx, int repeated, int archive_stage)
+static const char *owned_session(struct iscsi_context *ctx, int repeated, int archive_stage, int cooling)
 {
     static const unsigned char written[][2] = {{'Z', 'W'}, {'Q', 'R'}};
     static const unsigned char archive[][2] = {{0, 0}, {'Z', 'W'}, {'U', 'V'}, {'Q', 'R'}};
     char command[4];
     unsigned char first[BLOCK], second[SECOND_BLOCK];
-    int round, rounds = repeated ? 2 : 1;
+    int round, rounds = repeated && !cooling ? 2 : 1;
+    uint64_t original_cookie = 0;
+    if (cooling && !socket_cookie(iscsi_get_fd(ctx), &original_cookie))
+        return "cooling-read-original-session";
     memset(first, archive_stage ? archive[archive_stage - 1][0] : 'X', sizeof(first));
     memset(second, archive_stage ? archive[archive_stage - 1][1] : 'Y', sizeof(second));
     if (puts("PHANTOWD_LIO_HELD_READY") == EOF || fflush(stdout) != 0)
@@ -367,6 +392,14 @@ static const char *owned_session(struct iscsi_context *ctx, int repeated, int ar
         if (puts("PHANTOWD_LIO_HELD_IO_READY") == EOF || fflush(stdout) != 0)
             return "owned-session-report";
     }
+    if (cooling) {
+        const char *stage;
+        if (fgets(command, sizeof(command), stdin) == NULL || strcmp(command, "B\n"))
+            return "cooling-read-command";
+        stage = cooling_read(ctx, original_cookie);
+        if (stage != NULL)
+            return stage;
+    }
     if (fgets(command, sizeof(command), stdin) == NULL || strcmp(command, "L\n"))
         return "owned-session-logout-command";
     return NULL;
@@ -381,6 +414,7 @@ int main(int argc, char **argv)
     unsigned char seed[BLOCK] = {0}, written[BLOCK], denied[BLOCK];
     int refusal, login, write_ok;
     int peer, mutual, rotated, held, restored, network, network_rotated, archive_stage = 0;
+    int cooling;
     struct pending_login pending = {0};
     unsigned char entropy[32];
     if (argc != 2)
@@ -394,7 +428,8 @@ int main(int argc, char **argv)
         archive_stage = 3;
     restored = archive_stage || !strcmp(mode, "network-restored-owned-hold");
     network_rotated = !strcmp(mode, "network-rotation-new");
-    network = restored || !strcmp(mode, "network-owned-hold") ||
+    cooling = !strcmp(mode, "network-owned-cooling-hold");
+    network = restored || cooling || !strcmp(mode, "network-owned-hold") ||
               network_rotated || !strcmp(mode, "network-rotation-old");
     if (strcmp(mode, "rw") && strcmp(mode, "ro") && strcmp(mode, "check") &&
         strcmp(mode, "wrong") && strcmp(mode, "none") && strcmp(mode, "foreign") &&
@@ -485,7 +520,7 @@ int main(int argc, char **argv)
         const char *stage = owned_target(ctx, restored, archive_stage);
         if (stage != NULL)
             return failed(ctx, stage);
-        if (strcmp(mode, "owned-target") && (stage = owned_session(ctx, network && !restored, archive_stage)) != NULL)
+        if (strcmp(mode, "owned-target") && (stage = owned_session(ctx, network && !restored, archive_stage, cooling)) != NULL)
             return failed(ctx, stage);
         goto logout;
     }

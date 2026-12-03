@@ -330,7 +330,11 @@ func mixedClient(ctx context.Context, coolingLoss bool) error {
 		return err
 	}
 
-	iscsi := exec.CommandContext(ctx, fixtureFile("initiator"), "network-owned-hold")
+	iscsiMode := "network-owned-hold"
+	if coolingLoss {
+		iscsiMode = "network-owned-cooling-hold"
+	}
+	iscsi := exec.CommandContext(ctx, fixtureFile("initiator"), iscsiMode)
 	iscsi.Stderr = os.Stderr
 	iscsiInput, err := iscsi.StdinPipe()
 	if err != nil {
@@ -363,7 +367,7 @@ func mixedClient(ctx context.Context, coolingLoss bool) error {
 			return err
 		}
 		if coolingLoss {
-			return verifyMixedCoolingClient(ctx, peer, iscsi)
+			return verifyMixedCoolingClient(ctx, peer, iscsi, iscsiInput, reader)
 		}
 		if round == 0 {
 			if err := checkMixedClientFullVolume(ctx, peer, smbInput, name, payload); err != nil {
