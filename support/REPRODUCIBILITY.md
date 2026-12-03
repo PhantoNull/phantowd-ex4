@@ -1036,6 +1036,16 @@ The verifier matches the log checksums, source commit, run, attempt, lane and im
 inventory to the workflow evidence. The test exercises the generic ARMv5
 research profile. Physical qualification follows the EX4 cooling procedure above.
 
+Both clean builds of `8d33411` passed the cooling startup and runtime
+checks. Independent replay checked all 29 downloaded archive digests,
+reproduced the ext2 and native SquashFS/XZ comparisons and checked 20 ext2
+guest reports and both packaged SBOMs and license inventories. Both
+cooling pairs record the original iSCSI socket timing out after quarantine
+while authenticated HTTPS and the stored data stay available. The reproduced
+RC0 comparison receipt has SHA-256
+`e929b9727e58db1ada21ab3edd8dbe6741b93500cef781aea67490c0a06b5eb0`.
+[Clean cooling build pair](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47217819664)
+
 Run `47085183429` lane two, run `47087589362` lane one and both lanes of run
 `47088815441` and lane one of `47097434861` completed the cooling checks
 before failing during cleanup. Each client log recorded the
