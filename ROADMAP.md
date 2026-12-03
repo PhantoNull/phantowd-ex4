@@ -4435,6 +4435,10 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   checked the durable result on another read-only journal boot. The strict
   native replay requires this sequence and binds it to the five retained
   management and service records for the same pair.
+  A new journal run on the same signed pair also recovered the published
+  fallback record from its separately retained approval and verified that
+  another kernel boot could not reuse it. The campaign replay now supports
+  requiring those proofs in sequence alongside the first-boot deadline.
   [Native campaign replay](board/wd/ex4/HOST-REHEARSAL.md#review-the-signed-native-xz-campaign)
   A separate password interruption mode binds the same read-only boot order
   to the signed archives. It requires a confirmed HTTPS password change and

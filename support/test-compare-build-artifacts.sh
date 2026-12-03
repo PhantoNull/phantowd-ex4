@@ -233,6 +233,29 @@ done
 cp "$temporary/preparation-trial-log" "$trial/rc0-update-trial.log"
 write_trial_checksums
 expect_no_receipt --verify-trial-first-boot-deadline "$trial" "$full_receipt" 123456789 2 one
+cp "$temporary/deadline-trial-log" "$trial/rc0-update-trial.log"
+write_trial_checksums
+expect_no_receipt --verify-trial-fallback-approval "$trial" "$full_receipt" 123456789 2 one
+awk '
+    /Unobserved candidate: the later kernel/ {
+        print "    journal_reboot_qemu_linux_test.go:208: Fallback publication interrupted after rename retained its intent and withheld confirmation."
+        print "    journal_reboot_qemu_linux_test.go:209: Fallback publication recovered from an independent receipt and fresh readiness on the same boot."
+    }
+    /Unobserved candidate: read-only reboot/ {
+        print "    journal_reboot_qemu_linux_test.go:263: Read-only reboot retained the interrupted fallback publication and still refused confirmation."
+        print "    journal_reboot_qemu_linux_test.go:281: A new boot could not reuse the previous fallback publication receipt."
+    }
+    { print }
+' "$temporary/deadline-trial-log" > "$temporary/approved-trial-log"
+cp "$temporary/approved-trial-log" "$trial/rc0-update-trial.log"
+write_trial_checksums
+run_receipt --verify-trial-fallback-approval "$trial" "$full_receipt" 123456789 2 one >/dev/null
+for marker in 'interrupted after rename' 'from an independent receipt' 'retained the interrupted fallback' 'could not reuse'; do
+    awk -v marker="$marker" 'index($0, marker) == 0' "$temporary/approved-trial-log" > "$trial/rc0-update-trial.log"
+    write_trial_checksums
+    expect_no_receipt --verify-trial-fallback-approval "$trial" "$full_receipt" 123456789 2 one
+    grep -F 'update-trial evidence lacks ordered completion markers' "$temporary/receipt-error" >/dev/null
+done
 cp "$temporary/trial-log" "$trial/rc0-update-trial.log"
 write_trial_checksums
 network="$temporary/network-trial"

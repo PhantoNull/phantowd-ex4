@@ -15,7 +15,7 @@ case "${1:-}" in
         run_attempt=$3
         lane=$4
         ;;
-    --verify-candidate|--verify-trial|--verify-trial-post-reboot|--verify-trial-preparation-boot|--verify-trial-first-boot-deadline|--verify-mixed|--verify-cooling-hold|--verify-cooling-console|--verify-cooling-trial-history|--verify-cooling-runtime|--verify-network-trial|--verify-initial-recovery|--verify-initial-recovery-console|--verify-tls-persistence|--verify-tls-and-boot-resumption|--verify-nas-restore|--verify-nas-restore-recovery)
+    --verify-candidate|--verify-trial|--verify-trial-post-reboot|--verify-trial-preparation-boot|--verify-trial-first-boot-deadline|--verify-trial-fallback-approval|--verify-mixed|--verify-cooling-hold|--verify-cooling-console|--verify-cooling-trial-history|--verify-cooling-runtime|--verify-network-trial|--verify-initial-recovery|--verify-initial-recovery-console|--verify-tls-persistence|--verify-tls-and-boot-resumption|--verify-nas-restore|--verify-nas-restore-recovery)
         if [ "$#" -ne 6 ]; then
             echo "usage: $0 $1 EVIDENCE-DIRECTORY RECEIPT RUN-ID RUN-ATTEMPT {one|two}" >&2
             exit 2
@@ -140,7 +140,7 @@ if [ "$mode" = verify-candidate ]; then
 fi
 
 case "$mode" in
-verify-trial|verify-trial-post-reboot|verify-trial-preparation-boot|verify-trial-first-boot-deadline)
+verify-trial|verify-trial-post-reboot|verify-trial-preparation-boot|verify-trial-first-boot-deadline|verify-trial-fallback-approval)
     for name in rc0-update-trial.log SHA256SUMS evidence.sha256; do
         if [ ! -f "$left/$name" ] || [ -L "$left/$name" ]; then
             echo "update-trial evidence requires a regular $name" >&2

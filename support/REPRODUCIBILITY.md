@@ -588,15 +588,18 @@ Git checkout and the trusted receipt, check the archived files, lane identity,
 image checksums and ordered trial completion markers.
 
 ```sh
-sh support/rc0-reproducibility-receipt.sh --verify-trial-first-boot-deadline \
+sh support/rc0-reproducibility-receipt.sh --verify-trial-fallback-approval \
   "$TRIAL_ARTIFACT" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE"
 ```
 
 The current check requires the fallback reader's format preflight, the
 preparation boot, deadline review after a distinct boot, fallback confirmation,
 and the final read-only reboot for the trial without a candidate observation.
+It also checks the interrupted fallback publication, exact approval recovery
+on the original fallback boot, and refusal to reuse that approval after reboot.
 Use the exact source checkout and the check named in its workflow for earlier
-archives. `--verify-trial-preparation-boot` covers preparation and recovery in
+archives. `--verify-trial-first-boot-deadline` covers deadline runs recorded
+before approval recovery. `--verify-trial-preparation-boot` covers preparation and recovery in
 earlier three-boot artifacts. `--verify-trial-post-reboot` requires the third
 boot to preserve the fallback confirmation as historical evidence and request
 review of the running boot. `--verify-trial` also accepts older two-boot

@@ -326,9 +326,10 @@ class BuildFeedbackTests(unittest.TestCase):
                  reopen, pair["EXT2_ROOT"],
                  prefix + "read-only reboot preserved the fallback confirmation and required review.", audit, complete]
 
-        def replay(lines, strict):
+        def replay(lines, strict=False, approval=False):
             content = {"runner.log": ("\r\n".join(lines) + "\r\n").encode()}
-            check(verifier["NATIVE_TRIAL_MODE"], content, boot, pair, require_first_boot_deadline=strict)
+            check(verifier["NATIVE_TRIAL_MODE"], content, boot, pair, require_first_boot_deadline=strict,
+                  require_fallback_approval=approval)
 
         replay([*before, *after], False)
         replay([*before, deadline, *after], True)
@@ -337,6 +338,19 @@ class BuildFeedbackTests(unittest.TestCase):
                      [*before[:-1], pair["SQUASHFS_ROOT"], deadline, *after]):
             with self.assertRaisesRegex(ValueError, "ordered first-boot deadline proof"):
                 replay(rows, True)
+        test = "    journal_reboot_qemu_linux_test.go:250: "
+        interrupted = test + "Fallback publication interrupted after rename retained its intent and withheld confirmation."
+        recovered = test + "Fallback publication recovered from an independent receipt and fresh readiness on the same boot."
+        retained = test + "Read-only reboot retained the interrupted fallback publication and still refused confirmation."
+        refused = test + "A new boot could not reuse the previous fallback publication receipt."
+        complete_rows = [*before, interrupted, recovered, deadline, *after[:3], retained, refused, *after[3:]]
+        replay(complete_rows, approval=True)
+        for rows in ([*before, deadline, *after],
+                     [line for line in complete_rows if line != refused],
+                     [*before, recovered, interrupted, deadline, *after[:3], retained, refused, *after[3:]],
+                     [*before, interrupted, recovered, deadline, *after[:3], retained, refused, refused, *after[3:]]):
+            with self.assertRaisesRegex(ValueError, "ordered fallback approval recovery and reboot proof"):
+                replay(rows, approval=True)
 
     def test_recovery_evidence_checks_the_independent_pin_before_logs(self):
         script = ROOT / "support/verify-rc0-recovery-evidence.py"
@@ -530,12 +544,18 @@ class BuildFeedbackTests(unittest.TestCase):
                 'PHANTOWD_UPDATE_TRIAL_BOOT_SEED persisted=boot-observed reset=awaited\n'
                 'PHANTOWD_UPDATE_TRIAL_GUEST_RESET kill=SIGKILL same_ext4=true\n'
                 'LOG\n'
+                '    echo "    journal_reboot_qemu_linux_test.go:208: Fallback publication interrupted after rename retained its intent and withheld confirmation."\n'
+                'if [ "$FIXTURE_TEST_CHANGE" != missing-approval ]; then\n'
+                '    echo "    journal_reboot_qemu_linux_test.go:209: Fallback publication recovered from an independent receipt and fresh readiness on the same boot."\n'
+                'fi\n'
                 'if [ "$FIXTURE_TEST_CHANGE" != missing-deadline ]; then\n'
                 '    echo "    journal_reboot_qemu_linux_test.go:225: Unobserved candidate: the later kernel recorded deadline review without a candidate boot."\n'
                 'fi\n'
                 'cat <<\'LOG\'\n'
                 '    journal_reboot_qemu_linux_test.go:217: Unobserved candidate: fallback confirmed on a distinct boot after rejecting stale health.\n'
                 'PHANTOWD_UPDATE_TRIAL_BOOT_REOPEN original_boot=retained replay=refused review=boot-mismatch fallback=confirmed normal_unmount=true\n'
+                '    journal_reboot_qemu_linux_test.go:263: Read-only reboot retained the interrupted fallback publication and still refused confirmation.\n'
+                '    journal_reboot_qemu_linux_test.go:281: A new boot could not reuse the previous fallback publication receipt.\n'
                 '    journal_reboot_qemu_linux_test.go:255: Unobserved candidate: read-only reboot preserved the fallback confirmation and required review.\n'
                 'PHANTOWD_UPDATE_TRIAL_BOOT_AUDIT fallback=retained current_boot=different review=required normal_unmount=true\n'
                 'PHANTOWD_REVISIONSTORE_MEDIA_COMPLETE base_unchanged=true authority=false scope=qemu-only\n'
@@ -638,12 +658,12 @@ class BuildFeedbackTests(unittest.TestCase):
             self.assertIn("rootfs.ext2: FAILED", result.stdout)
             self.assertTrue((altered / "rc0-management.example.log").is_file())
             self.assertFalse((altered / "rehearsal.txt").exists())
-            for change in ("swap-binding", "missing-preflight", "missing-deadline"):
+            for change in ("swap-binding", "missing-preflight", "missing-deadline", "missing-approval"):
                 with self.subTest(change=change):
                     changed_trial = root / change
                     result = rehearse(changed_trial, change=change, mode="trial-interruption")
                     self.assertNotEqual(result.returncode, 0, result.stderr)
-                    self.assertIn("lacks verified boot sets or ordered deadline and fallback evidence", result.stderr)
+                    self.assertIn("lacks verified boot sets or ordered deadline and fallback approval evidence", result.stderr)
                     self.assertFalse((changed_trial / "rehearsal.txt").exists())
             for mode in ("management-rollback", "management-interruption", "management-staged-interruption",
                          "management-partial-interruption", "nfs-interruption", "smb-interruption",

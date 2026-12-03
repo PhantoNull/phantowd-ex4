@@ -570,7 +570,9 @@ the trial on read-only SquashFS. After a guest reset the previous ext2 image
 reopens the retained journal, confirms fallback and audits that confirmation
 on a second boot with the journal disk read-only. The evidence checker requires
 both SquashFS mounts, both ext2 mounts and the preparation, reset and recovery
-records in order.
+records in order. With `--require-fallback-approval`, it also requires the
+interrupted publication, recovery from the retained approval on the same
+fallback boot, and refusal to reuse that approval on the next boot.
 The archive runner and offline reviewer require the XZ comparison to
 match the exact receipt included in the signed payload roster. Ext2-only
 fallback and candidate receipts keep their existing independent checks.
@@ -658,13 +660,14 @@ comparison digest.
 python3 -B support/verify-rc0-recovery-evidence.py native-xz-campaign \
   "$NATIVE_PAIR_EVIDENCE" "$CANDIDATE_NATIVE_RECEIPT" "$FALLBACK_RECEIPT" \
   "$APPROVED_PREVIEW_SHA256" --approved-xz-sha256 "$APPROVED_XZ_SHA256" \
-  --require-first-boot-deadline \
+  --require-fallback-approval \
   --approved-inventories "$APPROVED_RECOVERY_DIGESTS" \
   --approved-manifests "$SIGNED_CANDIDATE_MANIFEST" "$SIGNED_FALLBACK_MANIFEST"
 ```
 
-For archived evidence from before the deadline fixture, omit
-`--require-first-boot-deadline` to replay the original campaign scope.
+For archived evidence that covers the first-boot deadline only, use
+`--require-first-boot-deadline`. Earlier archives use the default journal
+preparation check.
 Add `--require-seed-rollback` if the management rollback used the older
 fallback and seed check described above. The reviewer always checks the
 journal preparation and the ordered service boot sets. It requires the
@@ -683,6 +686,12 @@ observed the expired deadline after the reset, confirmed the ext2 fallback
 and checked the result on a read-only journal during a second fallback boot.
 The strict replay checks the deadline between the reset and fallback
 confirmation and requires the two SquashFS and two ext2 root mounts in order.
+Re-running the journal on the same signed pair and rechecking the five
+retained management and service records produced the approval-required campaign
+receipt SHA-256 `0bcca4cc48dc4802fdc7a862b240c5043e29870482613996d154b9b729fc7f19`.
+This journal run preserved the replaced confirmation on ext4 and resumed it
+from an independently retained approval with fresh checks on that kernel boot.
+The next kernel boot refused to reuse the approval.
 These receipts cover disposable ARMv5 QEMU guests. The physical recovery
 and installation requirements are recorded in the board matrix.
 [Hardware qualification](HARDWARE-QUALIFICATION.md#physical-capability-matrix)
