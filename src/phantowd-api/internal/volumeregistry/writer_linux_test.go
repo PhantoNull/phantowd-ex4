@@ -165,6 +165,13 @@ func TestInterruptedRegistryPublicationFencesReadersAndWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer dir.Close()
+	checkReview := func(want revisionstore.PublicationReview) {
+		t.Helper()
+		got, err := ReviewPublication(ctx, dir)
+		if err != nil || got != want {
+			t.Fatalf("publication review = %+v, %v; want %+v", got, err, want)
+		}
+	}
 	checkReadRefused := func() {
 		t.Helper()
 		reader, err := Open(dir)
@@ -180,6 +187,7 @@ func TestInterruptedRegistryPublicationFencesReadersAndWrites(t *testing.T) {
 		}
 	}
 	checkReadRefused()
+	checkReview(revisionstore.PublicationReview{CurrentRevision: 1, StagePresent: true})
 	if got, err := os.ReadFile(pending); err != nil || string(got) != "retained partial registry" {
 		t.Fatal("pending evidence was overwritten", err)
 	}
@@ -202,6 +210,7 @@ func TestInterruptedRegistryPublicationFencesReadersAndWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkReadRefused()
+	checkReview(revisionstore.PublicationReview{CurrentRevision: 2, IntentPresent: true})
 	if err := ConfirmPublished(ctx, dir, previous); !errors.Is(err, revisionstore.ErrReview) {
 		t.Fatal("stale approval was accepted", err)
 	}
@@ -219,6 +228,7 @@ func TestInterruptedRegistryPublicationFencesReadersAndWrites(t *testing.T) {
 	if err != nil || !os.SameFile(original, after) {
 		t.Fatal("confirm publication replaced the original registry file", err)
 	}
+	checkReview(revisionstore.PublicationReview{CurrentRevision: 2})
 	reader, err := Open(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -231,6 +241,43 @@ func TestInterruptedRegistryPublicationFencesReadersAndWrites(t *testing.T) {
 	claims, err := snapshot.Claims()
 	if err != nil || !reflect.DeepEqual(claims, next) {
 		t.Fatal("reader lost the original or the appended claims", err)
+	}
+}
+
+func TestRegistryPublicationReviewRefusesUnsafeOrBusyRoles(t *testing.T) {
+	ctx := context.Background()
+	writer, path := registryWriterFixture(t)
+	directory, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer directory.Close()
+	if got, err := ReviewPublication(ctx, directory); got != (revisionstore.PublicationReview{}) || !errors.Is(err, revisionstore.ErrBusy) {
+		t.Fatalf("review alongside a writer = %+v, %v", got, err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ReviewPublication(ctx, directory); got != (revisionstore.PublicationReview{}) || err != nil {
+		t.Fatalf("review of a pristine registry = %+v, %v", got, err)
+	}
+	for _, name := range []string{currentName, intentName, "unexpected"} {
+		entry := filepath.Join(path, name)
+		if err := os.WriteFile(entry, []byte("not a registry or an empty intent"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := ReviewPublication(ctx, directory); got != (revisionstore.PublicationReview{}) || !errors.Is(err, revisionstore.ErrReview) {
+			t.Fatalf("review accepted unsafe role %s: %+v, %v", name, got, err)
+		}
+		if err := os.Remove(entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("missing", filepath.Join(path, pendingName)); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ReviewPublication(ctx, directory); got != (revisionstore.PublicationReview{}) || !errors.Is(err, revisionstore.ErrReview) {
+		t.Fatalf("review accepted a symlink: %+v, %v", got, err)
 	}
 }
 

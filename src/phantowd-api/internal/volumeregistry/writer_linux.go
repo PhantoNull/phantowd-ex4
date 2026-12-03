@@ -33,6 +33,10 @@ func registryCodec() revisionstore.Codec[Document] {
 	}
 }
 
+func ReviewPublication(ctx context.Context, directory *os.File) (revisionstore.PublicationReview, error) {
+	return revisionstore.ReviewPublication(ctx, directory, registryCodec())
+}
+
 // ConfirmPublished verifies independently approved canonical bytes already
 // present as the registry and completes its durable publication. A pending
 // file is evidence and cannot be promoted or removed by this operation.

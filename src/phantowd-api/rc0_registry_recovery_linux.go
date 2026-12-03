@@ -5,12 +5,67 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"os"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/volumeregistry"
 	"golang.org/x/sys/unix"
 )
+
+type rc0VolumePublicationReview struct {
+	SchemaVersion   int    `json:"schema_version"`
+	State           string `json:"state"`
+	CurrentRevision uint64 `json:"current_revision,omitempty"`
+	StagePresent    bool   `json:"stage_present"`
+	IntentPresent   bool   `json:"intent_present"`
+}
+
+func writeInheritedRC0VolumeReview(ctx context.Context, output io.Writer) error {
+	report := rc0VolumePublicationReview{SchemaVersion: 1}
+	if err := withWithdrawnRC0Boot(ctx, func() (result error) {
+		root, err := lockInheritedRC0StateRoot()
+		if err != nil {
+			return err
+		}
+		defer func() { result = errors.Join(result, root.Close()) }()
+		role, err := openRC0Role(root, rc0VolumeRegistryRole, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOATIME)
+		if errors.Is(err, unix.ENOENT) {
+			report.State = "missing-directory"
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		defer func() { result = errors.Join(result, role.Close()) }()
+		identity, err := observeRC0PrivateStateDirectory(role)
+		if err != nil || !sameRC0PrivateStateRole(root, rc0VolumeRegistryRole, identity) {
+			return errRC0Review
+		}
+		observed, err := volumeregistry.ReviewPublication(ctx, role)
+		if err != nil || !sameRC0PrivateStateRole(root, rc0VolumeRegistryRole, identity) {
+			return errRC0Review
+		}
+		report.CurrentRevision = observed.CurrentRevision
+		report.StagePresent = observed.StagePresent
+		report.IntentPresent = observed.IntentPresent
+		switch {
+		case observed.StagePresent:
+			report.State = "stage-present"
+		case observed.IntentPresent:
+			report.State = "intent-present"
+		case observed.CurrentRevision == 0:
+			report.State = "uninitialized"
+		default:
+			report.State = "current-observed"
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	return json.NewEncoder(output).Encode(report)
+}
 
 func confirmInheritedRC0VolumePublication(ctx context.Context) error {
 	return withInheritedRC0VolumePublication(ctx, func(role, _ *os.File, approved []byte) error {

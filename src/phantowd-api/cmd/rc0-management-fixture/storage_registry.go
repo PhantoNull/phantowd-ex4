@@ -120,6 +120,30 @@ func runFixtureRegistryRecovery(ctx context.Context, mode, path string) (result 
 	return cmd.Run()
 }
 
+func reviewFixtureRegistry(ctx context.Context) (_ []byte, result error) {
+	state, err := os.Open(root)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { result = errors.Join(result, state.Close()) }()
+	cmd := exec.CommandContext(ctx, api, "--review-rc0-volume-registry")
+	cmd.ExtraFiles = []*os.File{state}
+	return cmd.Output()
+}
+
+func expectFixtureRegistryReview(ctx context.Context, state string, revision int, stage, intent bool) error {
+	got, err := reviewFixtureRegistry(ctx)
+	want := fmt.Appendf(nil, `{"schema_version":1,"state":%q,"current_revision":%d,"stage_present":%t,"intent_present":%t}`+"\n",
+		state, revision, stage, intent)
+	if err != nil {
+		return fmt.Errorf("volume registry review for %s: %w", state, err)
+	}
+	if !bytes.Equal(got, want) {
+		return fmt.Errorf("unexpected volume registry review evidence for %s", state)
+	}
+	return nil
+}
+
 func verifyFixtureRetainedRegistry() error {
 	stage, err := os.ReadFile(fixtureRegistryRetained)
 	if err != nil || string(stage) != fixtureRegistryStageBytes {
@@ -237,6 +261,9 @@ func rehearseFixtureRegistryPublication(ctx context.Context, credentials []byte,
 		if !registryFixtureRefused(ctx, commitFixtureRegistry(ctx, 1, next)) {
 			return errors.New("registry writer overlapped the live storage reader")
 		}
+		if got, err := reviewFixtureRegistry(ctx); len(got) != 0 || !registryFixtureRefused(ctx, err) {
+			return errors.New("volume registry review ran while the boot grant was active")
+		}
 		if err := stop(); err != nil {
 			return err
 		}
@@ -246,6 +273,9 @@ func rehearseFixtureRegistryPublication(ctx context.Context, credentials []byte,
 		if err := os.WriteFile(fixtureRegistryIntent, nil, 0600); err != nil {
 			return err
 		}
+		if err := expectFixtureRegistryReview(ctx, "stage-present", 1, true, true); err != nil {
+			return err
+		}
 		if !registryFixtureRefused(ctx, publish(1, 1)) || !registryFixtureRefused(ctx, commitFixtureRegistry(ctx, 1, next)) {
 			return errors.New("boot or writer ignored a staged registry transaction")
 		}
@@ -253,6 +283,9 @@ func rehearseFixtureRegistryPublication(ctx context.Context, credentials []byte,
 			return errors.New("pending registry evidence changed after refusal")
 		}
 		if err := retainFixtureRegistryStage(ctx, next); err != nil {
+			return err
+		}
+		if err := expectFixtureRegistryReview(ctx, "current-observed", 1, false, false); err != nil {
 			return err
 		}
 		if err := publish(1, 1); err != nil {
@@ -275,10 +308,13 @@ func rehearseFixtureRegistryPublication(ctx context.Context, credentials []byte,
 		if err := syncFixtureFilesystems(root); err != nil {
 			return err
 		}
-		fmt.Println("PHANTOWD_RC0_REGISTRY_SEED original=bound second=unclaimed live_commit=refused pending=retained stage_and_intent=preserved base_boot=verified append=published intent=retained revision=2")
+		fmt.Println("PHANTOWD_RC0_REGISTRY_SEED original=bound second=unclaimed live_commit=refused live_review=refused stage_review=verified pending=retained stage_and_intent=preserved base_boot=verified append=published intent=retained revision=2")
 		return nil
 	}
 	if err := verifyFixtureRetainedRegistry(); err != nil {
+		return err
+	}
+	if err := expectFixtureRegistryReview(ctx, "intent-present", 2, false, true); err != nil {
 		return err
 	}
 	original, err := os.Stat(fixtureRegistryCurrent)
@@ -294,6 +330,9 @@ func rehearseFixtureRegistryPublication(ctx context.Context, credentials []byte,
 		return errors.New("boot or same-file proof bypassed registry publication review")
 	}
 	if err := runFixtureRegistryRecovery(ctx, "--confirm-rc0-volume-publication", fixtureRegistryApproval); err != nil {
+		return err
+	}
+	if err := expectFixtureRegistryReview(ctx, "current-observed", 2, false, false); err != nil {
 		return err
 	}
 	after, err := os.Stat(fixtureRegistryCurrent)
@@ -328,6 +367,6 @@ func rehearseFixtureRegistryPublication(ctx context.Context, credentials []byte,
 	if err := stop(); err != nil {
 		return err
 	}
-	fmt.Println("PHANTOWD_RC0_REGISTRY_REOPEN retained_evidence=verified interrupted_boot=refused same_file=refused stale_grant=refused incomplete_grant=refused wrong_uuid=refused publication=confirmed inode=retained original=bound second=bound data=verified https=verified revision=2")
+	fmt.Println("PHANTOWD_RC0_REGISTRY_REOPEN retained_evidence=verified intent_review=verified interrupted_boot=refused same_file=refused stale_grant=refused incomplete_grant=refused wrong_uuid=refused publication=confirmed inode=retained original=bound second=bound data=verified https=verified revision=2")
 	return nil
 }

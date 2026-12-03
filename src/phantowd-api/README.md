@@ -1247,8 +1247,16 @@ and refuses non-Versatile PB machines. See the
   only its approved roster. It releases those binds
   before confirming stop, and withdrawal refuses a target that remains
   mounted.
+  Stop RC0 and withdraw its boot grant before reviewing an interrupted
+  registration. Run `--review-rc0-volume-registry` with the admitted RC0
+  state root on FD 3. The read-only JSON report gives the observed current
+  revision and whether a stage or intent is present. `stage-present` means
+  the private pending file remains. `intent-present` means an intent remains
+  without a pending file. The report keeps the stage opaque and excludes
+  volume identifiers. Use independent evidence to establish whether a
+  registration reached publication and which revision was approved.
   If a registration already replaced `volumes.json` and left its intent
-  marker, stop RC0 and withdraw the boot grant. Run
+  marker, run
   `--confirm-rc0-volume-publication` with the admitted RC0 state root on FD 3
   and a distinct read-only file of the approved canonical registry JSON
   on FD 4. Confirmation syncs the original registry file before retiring the

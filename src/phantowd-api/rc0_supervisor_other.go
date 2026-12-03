@@ -101,6 +101,10 @@ func confirmInheritedRC0NASPublication(context.Context, string) error {
 	return errors.New("RC0 policy publication recovery requires Linux")
 }
 
+func writeInheritedRC0VolumeReview(context.Context, io.Writer) error {
+	return errors.New("RC0 volume registry review requires Linux")
+}
+
 func confirmInheritedRC0VolumePublication(context.Context) error {
 	return errors.New("RC0 registry publication recovery requires Linux")
 }

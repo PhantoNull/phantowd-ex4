@@ -42,8 +42,11 @@ uncertain results require manual state inspection before another operation.
 If an interruption leaves a pending file or publication intent, both the
 writer and protected reader require review. The RC0 boot publisher also
 requires exact agreement on revision and all ID/UUID pairs before staging a
-storage grant. With the grant withdrawn, explicit confirmation can retire an
-intent for an already published registry using an independently approved
+storage grant. With the grant withdrawn, the root console can report the
+observed revision and reserved publication roles while keeping the staged
+bytes opaque. The report is read-only and omits the registry claims.
+Explicit confirmation can retire an intent for an already published registry
+using an independently approved
 copy of its exact bytes. If a pending file survives, the stopped-state
 retention operation requires the original confirmed current bytes, moves
 the opaque stage and any intent to revision-specific state-root roles, and

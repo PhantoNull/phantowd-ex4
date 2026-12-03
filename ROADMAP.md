@@ -1493,8 +1493,12 @@ are missing. **Depends on:** M1; M7 for hardware.
   dormant. The two-guest ARMv5 NFS test uses this path with synthetic media.
   An interrupted registration now blocks both a new writer and RC0 storage
   admission. Grant publication retains the registry lock and requires the
-  exact revision and complete ID/UUID roster before staging. A separate
-  stopped-state confirmation can retire the intent of an already published
+  exact revision and complete ID/UUID roster before staging. The root
+  console can review the stopped registry and distinguish a pending stage
+  from an intent without a pending file. It reports the observed revision
+  and leaves every recorded file in place. Recovery still requires
+  independent approval of the applicable registry bytes.
+  A separate stopped-state confirmation can retire the intent of an already published
   registry from independently approved bytes while retaining any pending
   evidence for review. If the registry is still at its approved previous
   revision, a separate stopped operation can preserve the pending inode and

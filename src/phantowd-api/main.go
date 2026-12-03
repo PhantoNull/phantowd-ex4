@@ -29,6 +29,7 @@ func main() {
 	storageBroker := flag.Bool("storage-broker", false, "serve the local read-only storage broker")
 	registryCommit := flag.Bool("commit-volume-registry", false, "persist explicit claims using inherited directory 3; no storage adoption")
 	registryExpected := flag.String("expected-registry-revision", "", "explicit expected revision for volume-registry commit")
+	reviewRC0Volumes := flag.Bool("review-rc0-volume-registry", false, "report volume registry publication evidence from stopped RC0 state on FD 3")
 	confirmRC0Volumes := flag.Bool("confirm-rc0-volume-publication", false, "confirm an already published volume registry from stopped RC0 state on FD 3 and approved registry on FD 4")
 	retainRC0VolumeStage := flag.Bool("retain-rc0-volume-stage", false, "preserve an unfinished volume registry stage using stopped RC0 state on FD 3 and the approved current registry on FD 4")
 	provisionNAS := flag.Bool("provision-nas-policy", false, "publish initial NAS policy from stdin under inherited directory 3")
@@ -96,7 +97,7 @@ func main() {
 	modes := 0
 	for _, selected := range []bool{
 		*rc0BootService != "", *reviewUpdateTrial, *reviewNASBackup, *verifyLUNAllocation, *verifySambaCode, *runSambaChild, *runSambaStatus, *sambaWorker != "", *configureSamba != "", *provisionISCSI, *rotateISCSI, *resumeISCSIRotation, *confirmRC0NASPublication,
-		*selfTest, *storageBroker, *registryCommit, *confirmRC0Volumes, *retainRC0VolumeStage, *provisionNAS, *provisionAdmin, *reviewAdmin, *reviewRC0Admin, *retainRC0AdminStage, *provisionRC0, *resumeRC0, *reviewRC0, *retainRC0, *publishRC0, *provisionTLS, *provisionIdentities, *provisionSamba, *replaceTLS, *reviewTLS, *resumeTLS, *retainIncompleteTLS, *superviseRC0, *superviseRC0Boot, *nfsTest != "", *smbTest, *mountGuardTest,
+		*selfTest, *storageBroker, *registryCommit, *reviewRC0Volumes, *confirmRC0Volumes, *retainRC0VolumeStage, *provisionNAS, *provisionAdmin, *reviewAdmin, *reviewRC0Admin, *retainRC0AdminStage, *provisionRC0, *resumeRC0, *reviewRC0, *retainRC0, *publishRC0, *provisionTLS, *provisionIdentities, *provisionSamba, *replaceTLS, *reviewTLS, *resumeTLS, *retainIncompleteTLS, *superviseRC0, *superviseRC0Boot, *nfsTest != "", *smbTest, *mountGuardTest,
 		*mdStackTest, *mdV10Fixture, *mdV10BrokerClient, *stateTest != "", *identityClient != "", *nasPolicyClient != "", *identityOwnerService, *nasOwnerService, *writableConsumer, *targetConsumer, *lioCredentialTest, *lioTargetTest,
 	} {
 		if selected {
@@ -410,6 +411,15 @@ func main() {
 		if err := commitInheritedVolumeRegistry(*registryExpected); err != nil {
 			fmt.Fprintln(os.Stderr, "PHANTOWD_REGISTRY_COMMIT_ERROR", err)
 			os.Exit(1)
+		}
+		return
+	}
+	if *reviewRC0Volumes {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		err := writeInheritedRC0VolumeReview(ctx, os.Stdout)
+		cancel()
+		if err != nil {
+			log.Fatal("RC0 volume registry evidence unavailable; stop management and review the state")
 		}
 		return
 	}
