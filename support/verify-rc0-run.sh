@@ -72,6 +72,19 @@ if ! printf '%s\n' "$reproduced" | cmp -s -- "$receipt" -; then
     echo 'The locally reconstructed comparison differs from the hosted receipt' >&2
     exit 1
 fi
+xz_digest=
+case "$workflow" in
+    *'support/compare-rc0-xz.py '*)
+        hosted_xz=$(artifact_file phantowd-rc0-xz-comparison rc0-xz-comparison.txt)
+        xz="$artifacts/phantowd-rc0-xz-$attempt"
+        reproduced_xz=$(python3 -B support/compare-rc0-xz.py "$images-one" "$xz-one" "$images-two" "$xz-two")
+        if ! printf '%s\n' "$reproduced_xz" | cmp -s -- "$hosted_xz" -; then
+            echo 'The locally reconstructed XZ comparison differs from the hosted receipt' >&2
+            exit 1
+        fi
+        xz_digest=$(printf '%s\n' "$reproduced_xz" | sha256sum)
+        ;;
+esac
 
 for lane in one two; do
     for evidence in mixed:mixed-resources "$trial_check:update-trial" network-trial:network-trial \
@@ -108,6 +121,9 @@ digest=$(printf '%s\n' "$reproduced" | sha256sum)
 printf '%s\n' format=phantowd-rc0-verified-run-v1 "commit=$commit" "tree=$tree" \
     "run_id=$run_id" "run_attempt=$attempt" lanes=one,two "comparison_sha256=${digest%% *}" \
     guest_reports_verified=14 flashable=no installable=no
+if [ -n "$xz_digest" ]; then
+    printf '%s\n' "xz_comparison_sha256=${xz_digest%% *}"
+fi
 if "$with_source"; then
     printf '%s\n' "research_release_sha256=${research_digest%% *}"
 fi

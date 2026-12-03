@@ -133,6 +133,14 @@ seven small guest artifacts per lane from one successful workflow attempt.
 Keep the original artifact names as subdirectories of `RC0_RUN_ARTIFACTS`.
 Supply a trusted checkout at the exact commit named by the full receipt.
 
+For runs with the native XZ comparison, also retain
+`phantowd-rc0-xz-ATTEMPT-one`, `phantowd-rc0-xz-ATTEMPT-two` and
+`phantowd-rc0-xz-comparison-ATTEMPT`. The same verifier reconstructs the
+comparison for the exact checkout. It checks both XZ files byte for byte
+and binds each read-only QEMU boot to that lane's ext2 source, kernel, DTB
+and serial log. The XZ result stays outside the signed research bundle's
+existing image inventory.
+
 ```sh
 sh support/verify-rc0-run.sh "$RC0_RUN_ARTIFACTS" "$RC0_CHECKOUT" "$RUN_ID" "$RUN_ATTEMPT"
 ```

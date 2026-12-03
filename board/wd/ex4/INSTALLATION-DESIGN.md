@@ -289,9 +289,18 @@ kernel with the chosen decoder. The JSON retains `flashable=false` and
 #### Check a normal read-only QEMU boot
 
 The RC0 ARMv5 Buildroot profile includes the built-in SquashFS XZ decoder.
-The clean build checks the resolved kernel configuration before publishing its
-image checksums. The current research build continues to archive an ext2 root.
-Use a packed XZ image for this separate QEMU boot check.
+Each clean build produces ext2 and XZ from the same staged root. It compares
+the XZ tree with ext2, checks their file data and metadata, then boots the XZ
+image with the kernel and DTB from that build. The comparison allows the empty
+`lost+found` directory created by mke2fs in ext2. The XZ archive remains a
+separate QEMU research artifact.
+
+A local replay used the pinned Buildroot SquashFS arguments on two separate
+staging trees reconstructed from the verified `ad8c2db` ext2 archive. Both
+images were 19,070,976 bytes and identical byte for byte. The verifier
+matched 1,137 paths against ext2 and both QEMU boots reached normal login.
+The replay used the locally rebuilt XZ-capable kernel.
+[RC0 source comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47014389161)
 
 For an older archive, build an ARMv5 evaluation kernel from the pinned Linux
 source and the archived `linux.config`. Apply the checkout's tracked

@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -96,6 +97,35 @@ class RootPackingTests(unittest.TestCase):
         self.assertEqual(result.stdout, b"")
         self.assertFalse(image.exists())
         self.assertEqual(list(self.scratch.glob("phantowd-squashfs-*")), [])
+
+    def test_native_image_omits_only_empty_lost_found(self):
+        helper = ROOT / "support/build-rc0-squashfs.py"
+        packer = runpy.run_path(str(helper))
+        work = self.scratch / "native"
+        tree = work / "target"
+        tree.mkdir(parents=True)
+        entries, groups = packer["read_ext_metadata"](self.ext, work)
+        packer["run"]("debugfs", "-R", "rdump / target", self.ext, cwd=work)
+        owners = work / "owners.pseudo"
+        packer["restore_metadata"](tree, entries, groups, owners)
+        (tree / "lost+found").rmdir()
+        epoch = entries[Path(".")].mtime
+        os.utime(tree, (epoch, epoch))
+        native = self.scratch / "native.squashfs"
+        packer["run"]("mksquashfs", tree, native, "-noappend", "-comp", "xz", "-b", "131072",
+                      "-mkfs-time", str(epoch), "-processors", "1", "-all-root",
+                      "-pseudo-override", "-pf", owners)
+        command = [sys.executable, "-B", helper, "--check-native", self.ext, native]
+        result = subprocess.run(command, capture_output=True, check=True)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["producer"], "buildroot")
+        self.assertEqual(report["verified_paths"], 5)
+        payload = self.scratch / "fixture/payload"
+        packer["run"]("debugfs", "-w", "-R", f"write {payload} /lost+found/fixture", self.ext)
+        result = subprocess.run(command, capture_output=True)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(b"does not match the empty mke2fs directory", result.stderr)
+        self.assertEqual(result.stdout, b"")
 
 
 class CompressedBootTests(unittest.TestCase):

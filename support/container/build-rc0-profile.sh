@@ -76,6 +76,7 @@ grep -Fx 'BR2_PACKAGE_RPCBIND=y' "$output/.config" >/dev/null
 grep -Fx 'BR2_PACKAGE_SAMBA4=y' "$output/.config" >/dev/null
 grep -Fx 'BR2_PACKAGE_ACL=y' "$output/.config" >/dev/null
 grep -Fx 'BR2_PACKAGE_JANSSON=y' "$output/.config" >/dev/null
+grep -Fx 'BR2_TARGET_ROOTFS_SQUASHFS4_XZ=y' "$output/.config" >/dev/null
 if grep -Fx 'BR2_PACKAGE_SAMBA4_AD_DC=y' "$output/.config" >/dev/null; then
     echo 'RC0 Samba must use the standalone file-server profile' >&2
     exit 1
@@ -114,6 +115,14 @@ fi
 
 # Use the e2fsprogs already compiled for generating the root filesystem.
 export PATH="$output/host/sbin:$PATH"
+mkdir -- "$evidence/xz"
+images="$output/images"
+PATH="$output/host/bin:$PATH" python3 -B "$external/support/build-rc0-squashfs.py" --check-native \
+    "$images/rootfs.ext2" "$images/rootfs.squashfs" > "$evidence/xz/packing.json"
+python3 -B "$external/support/qemu-rc0-compressed-boot.py" \
+    "$evidence/xz/packing.json" "$images/rootfs.squashfs" "$images/zImage" \
+    "$images/versatile-pb.dtb" "$evidence/xz/serial.log" > "$evidence/xz/boot.json"
+install -m 0644 "$images/rootfs.squashfs" "$evidence/xz/rootfs.squashfs"
 sh "$external/support/qemu-rc0-profile.sh" "$output/images" "$output/host/bin/go" \
     "$evidence/rc0-profile-serial.log"
 sh "$external/support/qemu-rc0-samba-child.sh" "$output/images" "$output/host/bin/go" \

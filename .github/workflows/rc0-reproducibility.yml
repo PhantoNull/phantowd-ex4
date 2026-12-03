@@ -36,6 +36,10 @@ on:
       - 'support/fixtures/iscsi-loopback-client.c'
       - 'support/fixtures/lio-lun-set.h'
       - 'support/compare-build-artifacts.sh'
+      - 'support/build-rc0-squashfs.py'
+      - 'support/compare-rc0-xz.py'
+      - 'support/qemu-rc0-compressed-boot.py'
+      - 'support/verify-rc0-run.sh'
       - 'support/rc0-reproducibility-receipt.sh'
       - 'support/test-compare-build-artifacts.sh'
       - 'support/qemu-rc0-*.sh'
@@ -129,6 +133,7 @@ jobs:
           mkdir "$comparison"
           cp -R "$reports/comparison/rc0-armv5" "$comparison/"
           cp "$reports/source.txt" "$comparison/source.txt"
+          cp "$reports/source.txt" "$reports/xz/source.txt"
           printf '%s\n' "$commit" > "$comparison/source-commit.txt"
 
       - name: Record the successful mixed-load resource observation
@@ -273,6 +278,7 @@ jobs:
             ${{ runner.temp }}/phantowd-rc0/rc0-update-trial.log
             ${{ runner.temp }}/phantowd-rc0/rc0-network-trial.log
             ${{ runner.temp }}/phantowd-rc0/rc0-profile-serial.log
+            ${{ runner.temp }}/phantowd-rc0/xz/serial.log
             ${{ runner.temp }}/phantowd-rc0/rc0-samba-child.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.cooling-hold.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.seed.log
@@ -308,6 +314,14 @@ jobs:
         with:
           name: phantowd-rc0-images-${{ github.run_attempt }}-${{ matrix.instance }}
           path: ${{ runner.temp }}/phantowd-rc0-comparison/
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Upload the XZ research image and boot evidence
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: phantowd-rc0-xz-${{ github.run_attempt }}-${{ matrix.instance }}
+          path: ${{ runner.temp }}/phantowd-rc0/xz/
           if-no-files-found: error
           retention-days: 1
 
@@ -396,6 +410,26 @@ jobs:
         run: |
           sh support/rc0-reproducibility-receipt.sh "$RUNNER_TEMP/rc0-one" "$RUNNER_TEMP/rc0-two" \
             "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$RUNNER_TEMP/rc0-reproducibility.txt"
+
+      - name: Download both native XZ images and boot records
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: phantowd-rc0-xz-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/rc0-xz
+
+      - name: Compare native XZ images and verify both read-only boots
+        run: |
+          xz="$RUNNER_TEMP/rc0-xz/phantowd-rc0-xz-$GITHUB_RUN_ATTEMPT"
+          python3 -B support/compare-rc0-xz.py "$RUNNER_TEMP/rc0-one" "$xz-one" \
+            "$RUNNER_TEMP/rc0-two" "$xz-two" > "$RUNNER_TEMP/rc0-xz-comparison.txt"
+
+      - name: Keep the native XZ comparison
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: phantowd-rc0-xz-comparison-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rc0-xz-comparison.txt
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Download the two update trial records
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7

@@ -118,7 +118,7 @@ def read_content(path, entry):
     return None
 
 
-def restore_metadata(root, entries, groups, owners):
+def load_content(root, entries):
     if filesystem_paths(root) != entries.keys():
         raise ValueError("debugfs extraction differs from the ext directory inventory")
     for path, entry in entries.items():
@@ -126,6 +126,10 @@ def restore_metadata(root, entries, groups, owners):
         entry.content = read_content(item, entry)
         if os.listxattr(item, follow_symlinks=False):
             raise ValueError(f"unexpected attributes in the extracted tree at {path}")
+
+
+def restore_metadata(root, entries, groups, owners):
+    load_content(root, entries)
     for group in groups:
         first = group[0]
         for path in group[1:]:
@@ -194,6 +198,38 @@ def pack_ext(image, packed, codec, epoch, scratch):
     return len(entries)
 
 
+def check_native(ext, image):
+    ext, image = ext.absolute(), image.absolute()
+    for path in (ext, image):
+        if path.is_symlink() or not path.is_file() or path.stat().st_size == 0:
+            raise ValueError(f"a regular {path.name} is required")
+    ext_digest, image_digest = sha256(ext), sha256(image)
+    with TemporaryDirectory(prefix="phantowd-native-xz-") as directory:
+        scratch = Path(directory)
+        entries, groups = read_ext_metadata(ext, scratch)
+        root = scratch / "extracted"
+        root.mkdir()
+        run("debugfs", "-R", "rdump / extracted", ext, cwd=scratch)
+        load_content(root, entries)
+        # mke2fs creates this empty recovery directory after Buildroot stages the tree.
+        lost = Path("lost+found")
+        entry = entries.get(lost)
+        if (entry is None or entry.mode != (stat.S_IFDIR | 0o700) or entry.uid or entry.gid
+                or any(lost in path.parents for path in entries)):
+            raise ValueError("the ext2 lost+found directory does not match the empty mke2fs directory")
+        del entries[lost]
+        verify_packed(image, "xz", str(entries[Path(".")].mtime), entries, groups, scratch)
+    if sha256(ext) != ext_digest or sha256(image) != image_digest:
+        raise ValueError("a native filesystem image changed during verification")
+    return {
+        "format": "phantowd-rc0-squashfs-evaluation-v1", "producer": "buildroot",
+        "ext2_sha256": ext_digest, "ext2_bytes": ext.stat().st_size,
+        "squashfs_sha256": image_digest, "squashfs_bytes": image.stat().st_size,
+        "codec": "xz", "block_bytes": BLOCK_SIZE, "verified_paths": len(entries),
+        "flashable": False, "installable": False,
+    }
+
+
 def build(args):
     checkout, archive, receipt = (path.absolute() for path in (args.checkout, args.archive, args.receipt))
     destination = args.output.resolve()
@@ -240,6 +276,17 @@ def build(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    if sys.argv[1:2] == ["--check-native"]:
+        parser.add_argument("ext2", type=Path)
+        parser.add_argument("squashfs", type=Path)
+        args = parser.parse_args(sys.argv[2:])
+        try:
+            report = check_native(args.ext2, args.squashfs)
+        except (OSError, ValueError) as error:
+            print(f"RC0 native SquashFS: {error}", file=sys.stderr)
+            return 1
+        print(json.dumps(report, sort_keys=True))
+        return 0
     for name in ("checkout", "archive", "receipt", "output"):
         parser.add_argument(name, type=Path)
     parser.add_argument("--run", required=True)
