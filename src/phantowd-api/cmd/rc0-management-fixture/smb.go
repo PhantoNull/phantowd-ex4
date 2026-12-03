@@ -203,6 +203,9 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 	if err := errors.Join(checkBootStorage(true), checkPersistentServiceLocks(true)); err != nil {
 		return err
 	}
+	if phase == "smb-server" {
+		fmt.Println("PHANTOWD_RC0_SMB_LISTENING scope=qemu-armv5")
+	}
 	peer, err := acceptNFSTestPeer(listener, rc0NFSAllowed, deadline)
 	if err != nil {
 		return err

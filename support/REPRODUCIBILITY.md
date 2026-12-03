@@ -848,6 +848,21 @@ boot hashes. The independent clean comparison remains required.
 [Third run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47088815441) ·
 [Fourth run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47097434861)
 
+## Start the SMB rotation peer after server admission
+
+Lane two of `47098606554` and lane one of `47100664431` both completed the
+original SMB write, the restored ACL checks and the first service stop. The
+client's control read expired during the subsequent account rotation and
+restart. The normal SMB fixture now starts the client guest after the server
+has provisioned state, admitted Samba and recorded the live listener. A local
+run with this ordering reached the second managed startup as the original
+180-second fixture budget expired. The normal SMB test now uses at most
+240 seconds per guest and 270 seconds for the pair. The firmware deadlines
+are unchanged. The fixture checks stale rotation refusal, the new credential,
+the saved data and ACLs, and teardown of the restarted service.
+[First run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47098606554) ·
+[Second run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47100664431)
+
 ## Match signed metadata to the retained build
 
 To prepare a research bundle containing both image and source assets, gather

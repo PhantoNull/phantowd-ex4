@@ -96,6 +96,11 @@ func check() error {
 	if strings.HasPrefix(phase, "smb-") || strings.HasPrefix(phase, "iscsi-") || strings.HasPrefix(phase, "nfs-storage-loss-") || strings.HasPrefix(phase, "mixed-") {
 		budget = 180 * time.Second
 	}
+	if phase == "smb-server" || phase == "smb-client" {
+		// The normal SMB fixture includes a second managed startup after the
+		// first clean stop and offline credential rotation.
+		budget = 240 * time.Second
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()
 	switch phase {

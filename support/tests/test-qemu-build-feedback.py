@@ -813,12 +813,17 @@ class BuildFeedbackTests(unittest.TestCase):
             self.assertEqual(invalid.returncode, 1, invalid.stderr)
             self.assertEqual(invalid.stdout, b"")
 
-    def test_mixed_peer_waits_for_one_complete_live_listener_marker(self):
+    def test_client_waits_for_one_complete_live_listener_marker(self):
         path = ROOT / "support/qemu-rc0-pair.py"
         spec = importlib.util.spec_from_file_location("rc0_pair", path)
         pair = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(pair)
-        marker = pair.MIXED_LISTENING.encode()
+        for protocol, readiness in {"mixed": pair.MIXED_LISTENING, "mixed-cooling-loss": pair.MIXED_LISTENING,
+                                    "smb": pair.SMB_LISTENING}.items():
+            with self.subTest(protocol=protocol):
+                self.check_peer_listener(pair, protocol, readiness.encode())
+
+    def check_peer_listener(self, pair, protocol, marker):
         cases = [
             (marker + b"\n", True),
             (marker + b"\r\n", True),
@@ -837,16 +842,16 @@ class BuildFeedbackTests(unittest.TestCase):
                     with mock.patch.object(pair.time, "monotonic", side_effect=[0, 2]), \
                             mock.patch.object(pair.time, "sleep"):
                         if accepted:
-                            pair.wait_for_mixed_listener(worker, log, 1)
+                            pair.wait_for_peer_listener(worker, log, 1, protocol)
                         else:
                             with self.assertRaisesRegex(RuntimeError, "listener deadline expired"):
-                                pair.wait_for_mixed_listener(worker, log, 1)
+                                pair.wait_for_peer_listener(worker, log, 1, protocol)
             log.write_bytes(marker + b"\n")
             worker.poll.return_value = 1
             with mock.patch.object(pair.time, "monotonic", return_value=0), \
                     contextlib.redirect_stderr(io.StringIO()):
-                with self.assertRaisesRegex(RuntimeError, "mixed server fixture failed"):
-                    pair.wait_for_mixed_listener(worker, log, 1)
+                with self.assertRaisesRegex(RuntimeError, f"{protocol} server fixture failed"):
+                    pair.wait_for_peer_listener(worker, log, 1, protocol)
 
     def test_nfs_reboot_gate_accepts_crlf_and_requires_one_exact_row(self):
         script = (ROOT / "support/qemu-state-reboot.sh").read_text()

@@ -46,7 +46,13 @@ SMB_STOP = (
     "PHANTOWD_RC0_SMB_SERVER boot=init storage=approved busy_stop=refused "
     "https=preserved drain=verified release=verified"
 )
+SMB_LISTENING = "PHANTOWD_RC0_SMB_LISTENING scope=qemu-armv5"
 MIXED_LISTENING = "PHANTOWD_RC0_MIXED_LISTENING scope=qemu-armv5"
+DEFERRED_CLIENT_MARKERS = {
+    "smb": SMB_LISTENING,
+    "mixed": MIXED_LISTENING,
+    "mixed-cooling-loss": MIXED_LISTENING,
+}
 SQUASHFS_ROOT = "VFS: Mounted root (squashfs filesystem) readonly on device 8:0."
 EXT2_ROOT = "VFS: Mounted root (ext2 filesystem) readonly on device 8:0."
 REBOOT = "reboot: Restarting system"
@@ -376,18 +382,18 @@ def report_mixed_observation(server, client, lane_source, checksums):
     }
 
 
-def wait_for_mixed_listener(worker, log, deadline, protocol="mixed"):
-    marker = MIXED_LISTENING.encode("ascii")
+def wait_for_peer_listener(worker, log, deadline, protocol):
+    marker = DEFERRED_CLIENT_MARKERS[protocol].encode("ascii")
     while time.monotonic() < deadline:
         code = worker.poll()
         if code is not None:
             check_guest(protocol, "server", code, log)
-            raise RuntimeError("RC0 mixed server exited before the client started")
+            raise RuntimeError(f"RC0 {protocol} server exited before the client started")
         lines = log.read_bytes().splitlines(keepends=True)
         if lines.count(marker + b"\n") + lines.count(marker + b"\r\n") == 1:
             return
         time.sleep(0.1)
-    raise RuntimeError("RC0 mixed server listener deadline expired")
+    raise RuntimeError(f"RC0 {protocol} server listener deadline expired")
 
 
 def interruption_ready(protocol, role, log, *, squashfs=False):
@@ -437,16 +443,20 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
         archive_rollback=False, evaluation_kernel=None, native_fixture=None):
     workers = {}
     squashfs = evaluation_kernel is not None or native_fixture is not None
-    deadline = time.monotonic() + (95 if protocol == "nfs" or protocol.startswith("nfs-archive-") else 205)
+    budget = 205
+    if protocol == "nfs" or protocol.startswith("nfs-archive-"):
+        budget = 95
+    elif protocol == "smb":
+        budget = 270  # One pair, including the second managed SMB startup.
+    deadline = time.monotonic() + budget
     try:
         with ExitStack() as stack:
             endpoints = tuple(stack.enter_context(endpoint) for endpoint in socket.socketpair())
             for index, (role, endpoint) in enumerate(zip(PAIRS[protocol], endpoints), 1):
-                # A mixed server completes provisioning and admission on its
-                # own. Keep the peer socket open and defer the second guest
-                # until the fixture's rendezvous listener is accepting peers.
-                if protocol in ("mixed", "mixed-cooling-loss") and role == "client":
-                    wait_for_mixed_listener(*workers["server"], deadline, protocol)
+                # These servers can provision and admit their services before
+                # the client starts. Keep the peer socket open until then.
+                if role == "client" and protocol in DEFERRED_CLIENT_MARKERS:
+                    wait_for_peer_listener(*workers["server"], deadline, protocol)
                 fd = endpoint.fileno()
                 log = Path(f"{output}.{protocol}-{role}.log")
                 capture = stack.enter_context(log.open("wb"))
