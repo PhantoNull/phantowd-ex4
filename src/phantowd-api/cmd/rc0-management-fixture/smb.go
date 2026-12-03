@@ -238,8 +238,8 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 	switch phase {
 	case "smb-loss-server":
 		return smbLossServer(ctx, credentials, peer)
-	case "smb-storage-loss-server":
-		return smbStorageLossServer(ctx, credentials, peer)
+	case "smb-storage-loss-server", "smb-storage-read-only-server":
+		return smbStorageLossServer(ctx, credentials, peer, phase == "smb-storage-read-only-server")
 	case "smb-upgrade-interrupt-server":
 		return awaitSMBUpgradeInterruption(ctx, credentials, dir, checkpoint)
 	}
@@ -554,7 +554,8 @@ func smbClient(ctx context.Context, phase string) error {
 		<-ctx.Done()
 		return errors.New("fixture controller did not interrupt the client guest")
 	}
-	if phase == "smb-loss-client" || phase == "smb-storage-loss-client" {
+	switch phase {
+	case "smb-loss-client", "smb-storage-loss-client", "smb-storage-read-only-client":
 		return smbLossClient(ctx, peer)
 	}
 	if err := readNFSTestMessage(peer, "fenced\n"); err != nil {

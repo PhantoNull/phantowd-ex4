@@ -15,7 +15,7 @@ case "${1:-}" in
         run_attempt=$3
         lane=$4
         ;;
-    --verify-candidate|--verify-trial|--verify-trial-post-reboot|--verify-trial-preparation-boot|--verify-trial-first-boot-deadline|--verify-trial-fallback-approval|--verify-mixed|--verify-cooling-hold|--verify-cooling-console|--verify-cooling-trial-history|--verify-cooling-runtime|--verify-cooling-runtime-iscsi|--verify-network-trial|--verify-initial-recovery|--verify-initial-recovery-console|--verify-tls-persistence|--verify-tls-and-boot-resumption|--verify-nas-restore|--verify-nas-restore-recovery|--verify-nas-restore-old-receipt|--verify-nas-restore-repeated-receipt|--verify-nas-restore-repeated-unpublished|--verify-volume-registry|--verify-state-recovery|--verify-smb)
+    --verify-candidate|--verify-trial|--verify-trial-post-reboot|--verify-trial-preparation-boot|--verify-trial-first-boot-deadline|--verify-trial-fallback-approval|--verify-mixed|--verify-cooling-hold|--verify-cooling-console|--verify-cooling-trial-history|--verify-cooling-runtime|--verify-cooling-runtime-iscsi|--verify-network-trial|--verify-initial-recovery|--verify-initial-recovery-console|--verify-tls-persistence|--verify-tls-and-boot-resumption|--verify-nas-restore|--verify-nas-restore-recovery|--verify-nas-restore-old-receipt|--verify-nas-restore-repeated-receipt|--verify-nas-restore-repeated-unpublished|--verify-volume-registry|--verify-state-recovery|--verify-smb|--verify-smb-with-read-only)
         if [ "$#" -ne 6 ] && { [ "$1" != --verify-state-recovery ] || [ "$#" -ne 7 ]; }; then
             echo "usage: $0 $1 EVIDENCE-DIRECTORY RECEIPT RUN-ID RUN-ATTEMPT {one|two} [STATE-RECOVERY-LAYOUT]" >&2
             exit 2
@@ -188,7 +188,7 @@ if [ "$mode" = verify-mixed ]; then
 fi
 
 case "$mode" in
-verify-cooling-hold|verify-cooling-console|verify-cooling-trial-history|verify-cooling-runtime|verify-cooling-runtime-iscsi|verify-network-trial|verify-initial-recovery|verify-initial-recovery-console|verify-tls-persistence|verify-tls-and-boot-resumption|verify-nas-restore|verify-nas-restore-recovery|verify-nas-restore-old-receipt|verify-nas-restore-repeated-receipt|verify-nas-restore-repeated-unpublished|verify-volume-registry|verify-state-recovery|verify-smb)
+verify-cooling-hold|verify-cooling-console|verify-cooling-trial-history|verify-cooling-runtime|verify-cooling-runtime-iscsi|verify-network-trial|verify-initial-recovery|verify-initial-recovery-console|verify-tls-persistence|verify-tls-and-boot-resumption|verify-nas-restore|verify-nas-restore-recovery|verify-nas-restore-old-receipt|verify-nas-restore-repeated-receipt|verify-nas-restore-repeated-unpublished|verify-volume-registry|verify-state-recovery|verify-smb|verify-smb-with-read-only)
     evidence_mode=${mode#verify-}
     case "$evidence_mode" in
         cooling-hold|cooling-console|cooling-trial-history) set -- rc0-management.cooling-hold.log ;;
@@ -197,7 +197,11 @@ verify-cooling-hold|verify-cooling-console|verify-cooling-trial-history|verify-c
         initial-recovery|initial-recovery-console) set -- rc0-management.initial-recovery-stage.log rc0-management.initial-recovery-resume.log ;;
         tls-persistence|tls-and-boot-resumption) set -- rc0-management.seed.log rc0-management.verify.log rc0-management.rotated.log ;;
         volume-registry) set -- rc0-management.registry-seed.log rc0-management.registry-reopen.log ;;
-        smb) set -- rc0-management.smb-server.log rc0-management.smb-client.log ;;
+        smb|smb-with-read-only)
+            set -- rc0-management.smb-server.log rc0-management.smb-client.log
+            if [ "$evidence_mode" = smb-with-read-only ]; then
+                set -- "$@" rc0-management.smb-storage-read-only-server.log rc0-management.smb-storage-read-only-client.log
+            fi ;;
         state-recovery)
             files=$(sh "$script_dir/qemu-rc0-check-state-recovery.sh" --files "$state_recovery_layout")
             # Only the trusted checker supplies the fixed list of filenames.
@@ -233,8 +237,11 @@ verify-cooling-hold|verify-cooling-console|verify-cooling-trial-history|verify-c
         fi
     done
     case "$evidence_mode" in
-        smb)
+        smb|smb-with-read-only)
             python3 -B "$script_dir/qemu-rc0-pair.py" --smb-evidence "$left/$1" "$left/$2" >&2
+            if [ "$evidence_mode" = smb-with-read-only ]; then
+                python3 -B "$script_dir/qemu-rc0-pair.py" --smb-read-only-evidence "$left/$3" "$left/$4" >&2
+            fi
             ;;
         cooling-hold|cooling-console|cooling-trial-history)
             set -- "$left/$1"

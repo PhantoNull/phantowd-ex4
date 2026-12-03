@@ -979,14 +979,21 @@ enrollment, first startup, drain, credential rotation and shutdown. Its
 client log confirms restored ACLs, rejection of the old credentials and
 authenticated readback after the second startup.
 
+Current archives also contain a separate server and client pair for the
+read-only source trial. The approved source keeps its mount ID while the
+distinct service bind stays writable. The verifier requires evidence that
+the original write survives, new SMB connections are dropped and the
+supervisor still reports storage review over HTTPS when the source becomes
+writable again.
+
 ```sh
-sh support/rc0-reproducibility-receipt.sh --verify-smb \
+sh support/rc0-reproducibility-receipt.sh --verify-smb-with-read-only \
   "$SMB_ARTIFACT" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE"
 ```
 
 The comparison job requires both records before publishing its full receipt.
 The offline run verifier also requires them when replaying a workflow that
-collected them.
+collected them. Use `--verify-smb` on older two-log Samba archives.
 
 ## Check the RC0 cooling startup hold
 

@@ -74,11 +74,12 @@ class RoutingTests(unittest.TestCase):
         build, compare = workflow.split("  compare-compiled:\n", 1)
         self.assertIn("name: phantowd-rc0-smb-${{ github.run_attempt }}-${{ matrix.instance }}", build)
         self.assertIn("pattern: phantowd-rc0-smb-${{ github.run_attempt }}-*", compare)
-        self.assertIn("--verify-smb ", compare)
-        self.assertLess(compare.index("--verify-smb "), compare.index("Keep the successful comparison receipt"))
+        self.assertIn("--verify-smb-with-read-only ", compare)
+        self.assertLess(compare.index("--verify-smb-with-read-only "), compare.index("Keep the successful comparison receipt"))
         replay = (ROOT / "support/verify-rc0-run.sh").read_text()
         self.assertIn("*'--verify-smb '*)", replay)
         self.assertIn("smb:smb ;;", replay)
+        self.assertIn("smb-with-read-only:smb ;;", replay)
 
     def test_light_promotion_check_covers_pr_and_main_push(self):
         text = (ROOT / '.github/workflows/promotion-tree.yml').read_text()

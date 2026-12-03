@@ -1592,7 +1592,11 @@ are missing. **Depends on:** M1; M7 for hardware.
   the daemon in review while HTTPS and the backing data remain available to
   the supervisor. Returning the original source does not restart the service.
   The ARMv5 guest pair exercises a replaced source while the original bind and
-  an authenticated client remain live. NFSv3 also rechecks the original
+  an authenticated client remain live. A second SMB guest pair makes the
+  approved source read-only without changing its mount ID or its distinct
+  writable service bind. It verifies quarantine, retained writes and
+  authenticated management after restoring the source's write mode.
+  NFSv3 also rechecks the original
   registered sources during service. On storage failure its firewall drops
   the three RPC ports while retaining the original kernel and export lifetime
   for review. The guest pair verifies a mounted client's failed lookup,

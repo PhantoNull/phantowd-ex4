@@ -179,6 +179,35 @@ expect_no_receipt --verify-smb "$smb" "$full_receipt" 123456789 2 one
 sed 's/(ext2 filesystem)/(squashfs filesystem)/' "$temporary/smb-client-good" > "$smb_client"
 hash_smb
 expect_no_receipt --verify-smb "$smb" "$full_receipt" 123456789 2 one
+
+cp "$temporary/smb-client-good" "$smb_client"
+expect_no_receipt --verify-smb-with-read-only "$smb" "$full_receipt" 123456789 2 one
+smb_read_only_server="$smb/rc0-management.smb-storage-read-only-server.log"
+cat > "$smb_read_only_server" <<'EOF'
+VFS: Mounted root (ext2 filesystem) readonly on device 8:0.
+PHANTOWD_RC0_SMB_ENROLLMENT cli=verified early_enable=refused replacement=refused live_state=refused
+PHANTOWD_RC0_STORAGE_REVIEW service=smb reason=storage_unverified
+PHANTOWD_RC0_SMB_STORAGE_READ_ONLY_SERVER boot=init approved_source=read-only same_mount=verified original_bind=writable leader=settled ingress=quarantined source_writable=review data=preserved https=preserved
+reboot: Restarting system
+EOF
+cat > "$smb/rc0-management.smb-storage-read-only-client.log" <<'EOF'
+VFS: Mounted root (ext2 filesystem) readonly on device 8:0.
+PHANTOWD_RC0_SMB_LOSS_CLIENT read=verified write=verified new_connection=dropped
+reboot: Restarting system
+EOF
+hash_smb_with_read_only() (
+    cd "$smb"
+    sha256sum rc0-management.smb-server.log rc0-management.smb-client.log \
+        rc0-management.smb-storage-read-only-server.log rc0-management.smb-storage-read-only-client.log \
+        source.txt SHA256SUMS > evidence.sha256
+)
+hash_smb_with_read_only
+run_receipt --verify-smb-with-read-only "$smb" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 smb-with-read-only evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+cp "$smb_read_only_server" "$temporary/smb-read-only-server-good"
+sed 's/same_mount=verified/same_mount=unknown/' "$temporary/smb-read-only-server-good" > "$smb_read_only_server"
+hash_smb_with_read_only
+expect_no_receipt --verify-smb-with-read-only "$smb" "$full_receipt" 123456789 2 one
 trial="$temporary/trial"
 mkdir "$trial"
 cp "$rc0_a/source.txt" "$rc0_a/rc0-armv5/SHA256SUMS" "$trial/"

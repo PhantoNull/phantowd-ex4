@@ -158,6 +158,16 @@ PAIRS = {
         ),
         "client": (SMB_LOSS_CLIENT,),
     },
+    "smb-storage-read-only": {
+        "server": (
+            SMB_ENROLLMENT,
+            "PHANTOWD_RC0_STORAGE_REVIEW service=smb reason=storage_unverified",
+            "PHANTOWD_RC0_SMB_STORAGE_READ_ONLY_SERVER boot=init approved_source=read-only "
+            "same_mount=verified original_bind=writable leader=settled ingress=quarantined "
+            "source_writable=review data=preserved https=preserved",
+        ),
+        "client": (SMB_LOSS_CLIENT,),
+    },
     "iscsi": {
         "server": (
             "PHANTOWD_RC0_ISCSI_SERVER boot=init storage=approved chap=retained "
@@ -396,11 +406,11 @@ def check_guest(protocol, role, code, log, archive_rollback=False, squashfs=Fals
     return None
 
 
-def verify_smb_evidence(server, client):
+def verify_smb_evidence(server, client, protocol):
     for role, log in (("server", server), ("client", client)):
         lines = log.read_text(errors="replace").splitlines()
-        markers = PAIRS["smb"][role]
-        if role == "server":
+        markers = PAIRS[protocol][role]
+        if role == "server" and protocol == "smb":
             enrollment, *after_listening = markers
             markers = (SAMBA_STATE_RECOVERY, enrollment, SMB_LISTENING, *after_listening)
         expected = [EXT2_ROOT, *markers, REBOOT]
@@ -411,8 +421,8 @@ def verify_smb_evidence(server, client):
                 sequence.append(REBOOT)
             elif line in recognized:
                 sequence.append(line)
-        if sequence != expected or not has_clean_guest_markers("smb", role, lines):
-            raise RuntimeError(f"RC0 smb {role} lacks the ordered ext2 boot, rotation and reboot evidence")
+        if sequence != expected or not has_clean_guest_markers(protocol, role, lines):
+            raise RuntimeError(f"RC0 {protocol} {role} lacks the ordered ext2 boot, service and reboot evidence")
 
 
 def report_mixed_observation(server, client, lane_source, checksums):
@@ -654,10 +664,11 @@ if __name__ == "__main__":
                          "SERVER_LOG CLIENT_LOG SOURCE_RECORD IMAGE_CHECKSUMS")
             print(json.dumps(report_mixed_observation(*map(Path, sys.argv[2:])),
                              sort_keys=True))
-        elif sys.argv[1:2] == ["--smb-evidence"]:
+        elif sys.argv[1:2] in (["--smb-evidence"], ["--smb-read-only-evidence"]):
             if len(sys.argv) != 4:
-                sys.exit("Usage: qemu-rc0-pair.py --smb-evidence SERVER_LOG CLIENT_LOG")
-            verify_smb_evidence(*map(Path, sys.argv[2:]))
+                sys.exit(f"Usage: qemu-rc0-pair.py {sys.argv[1]} SERVER_LOG CLIENT_LOG")
+            protocol = "smb" if sys.argv[1] == "--smb-evidence" else "smb-storage-read-only"
+            verify_smb_evidence(*map(Path, sys.argv[2:]), protocol)
         elif sys.argv[1:2] == ["--mixed-cooling-loss-evidence"]:
             operands = sys.argv[2:]
             require_read = operands[:1] == ["--require-held-iscsi-read"]
