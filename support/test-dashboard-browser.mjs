@@ -377,6 +377,7 @@ try {
       if (input === "/api/v1/nas-services/configuration") {
         if (options.method === "GET") {
           trace.reads++;
+          if (trace.recovery) return Promise.resolve(Response.json({ error: "nas_configuration_reconciliation_required" }, { status: 503 }));
           return Promise.resolve(Response.json({ ...flags, scope: savedScope, revision: 4 + current,
             configuration: JSON.parse(originals[current]), backing_capacities: { lun: current ? ${JSON.stringify(capacity)} : "512" } }));
         }
@@ -425,6 +426,14 @@ try {
   await until("the lost reply did not offer reconciliation", () => evaluate(
     'document.querySelector("#nas-restore-status").textContent.includes("may have committed") && !document.querySelector("#nas-restore-preview").disabled'));
   assert.equal(await evaluate("document.activeElement.id"), "nas-restore-preview", "the next recovery action did not receive focus");
+  await evaluate("fixtureRestore.recovery = true;");
+  await pressEnter();
+  await until("the NAS recovery response did not explain console recovery", () => evaluate(
+    'document.querySelector("#nas-restore-status").textContent.includes("root console") && document.querySelector("#nas-restore-save").disabled'));
+  assert.equal(await evaluate("fixtureRestore.previews.length"), 1);
+  assert.equal(await evaluate("fixtureRestore.writes.length"), 1);
+  assert.equal(await evaluate("document.activeElement.id"), "nas-restore-preview");
+  await evaluate("fixtureRestore.recovery = false;");
   await pressEnter();
   await until("reconciliation did not compare the retained result", () => evaluate(
     'document.querySelector("#nas-restore-status").textContent.includes("definitions match the attempted backup")'));
@@ -432,7 +441,7 @@ try {
   assert.deepEqual(await evaluate("fixtureRestore.previews"), [
     { body: restoreBackup, expected: "4" }, { body: restoreBackup, expected: "5" },
   ]);
-  assert.equal(await evaluate("fixtureRestore.reads"), 2);
+  assert.equal(await evaluate("fixtureRestore.reads"), 3);
   assert.equal(await evaluate("fixtureRestore.writes.length"), 1);
   await evaluate("window.fetch = window.fixtureOriginalFetch; delete window.fixtureOriginalFetch;");
 

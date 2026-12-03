@@ -2372,6 +2372,9 @@ previews include `backing_capacities`: decimal strings keyed by backing ID, only
 for exact presentation/comparison. Canonical policy and backup formats are unchanged.
 Uncertain saves block further UI writes until explicit comparison of the complete
 current definitions; this never retries a PUT or acknowledges its earlier reply.
+When the NAS policy endpoints report that reconciliation is required, the
+dashboard directs the operator to check management status at the root console.
+It keeps an attempted save pending until an explicit comparison succeeds.
 Using the keyboard, activate **Review complete backup**, then tab to the
 change table before **Save reviewed NAS configuration**. A pending review
 keeps focus on Review. Save moves focus to the status message. If the reply
@@ -2380,8 +2383,9 @@ still has focus. Completing the comparison returns focus to the backup picker.
 The Chromium test exercises this flow at 390 pixels with real HTTPS sign-in
 and synthetic restore replies. It passed with both the host API and the
 ARMv5 API under QEMU user-mode emulation. The test checks the exact 64-bit
-capacity in the review, unchanged candidate bytes and one explicit PUT after
-a lost reply.
+capacity in the review, unchanged candidate bytes and one explicit PUT. After
+a lost reply, it checks that a blocked comparison shows the console recovery
+message and that a later successful comparison returns focus to the backup picker.
 Closing the transport waits for its active RPC, prevents later RPCs and disposes
 the lookup descriptor once; it does not close the root Owner or stop its service.
 Filesystem operations remain cooperatively bounded. This is desired state only:

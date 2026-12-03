@@ -6,6 +6,7 @@
 // Desired-state transactions only. No activation, automatic PUT retry, browser
 // persistence or implicit import from the older share-only store.
 const servicePath = "/api/v1/file-services/configuration";
+const nasPolicyRecoveryMessage = "NAS configuration requires recovery. Check management status at the root console, then reconcile the saved configuration.";
 const nasSummaryState = { generation: 0, controller: null, busy: false };
 const nasSummaryFields = [
   ["volumes", "Volume references", 16], ["users", "User references", 128],
@@ -190,7 +191,8 @@ async function readNASPolicy(backup) {
       clearNASPolicySummary(); byId("dashboard-content").hidden = true;
       try { await updateAuthView({ refresh: false, notice: "Session expired. Sign in again to load NAS configuration." }); }
       catch { showAuthUnavailable(); }
-    } else setText("nas-status", failure?.name === "AbortError" ? "NAS configuration read timed out. No previous values are shown." :
+    } else setText("nas-status", failure?.policyRecovery ? nasPolicyRecoveryMessage :
+      failure?.name === "AbortError" ? "NAS configuration read timed out. No previous values are shown." :
       failure?.status === 404 ? "Unified NAS configuration is not configured. No previous values are shown." :
       "NAS configuration unavailable or invalid. No previous values are shown.");
   } finally {
@@ -632,7 +634,9 @@ async function serviceOperation(action, nasRestore = false, errorTarget = "servi
         "The saved revision changed. Reload and review before another save." : response.status === 422 ?
         "Policy rejected. Check paths, identities, grants, client networks and existing overlaps." : response.status === 403 ?
         "Session security check failed. Reload and sign in again." : "Configuration service unavailable, disabled or busy. Reload when available.");
-      failure.status = response.status; throw failure;
+      failure.status = response.status;
+      failure.policyRecovery = await nasPolicyRecoveryResponse(path, response, controller.signal);
+      throw failure;
     }
     let body;
     try { body = path.startsWith("/api/v1/nas-services/") ?
@@ -659,6 +663,10 @@ async function serviceOperation(action, nasRestore = false, errorTarget = "servi
       clearServicePolicy(); byId("dashboard-content").hidden = true;
       try { await updateAuthView({ refresh: false, notice: "Session expired. Reload saved state after signing in; a pending save may have committed." }); }
       catch { showAuthUnavailable(); }
+    } else if (failure?.policyRecovery) {
+      clearNASPolicySummary();
+      const save = nasRestoreState.attempted !== null ? "Save outcome is unconfirmed. " : "";
+      setText(nasRestore ? "nas-restore-status" : errorTarget, save + nasPolicyRecoveryMessage);
     } else if (nasRestore) {
       setText("nas-restore-status", nasRestoreState.attempted !== null ? "Save is not confirmed and may have committed. Reconcile saved configuration before another save; no automatic retry." :
         failure?.name === "AbortError" ? "Restore request timed out. No save was sent." : failure instanceof Error ? failure.message : "Restore request failed.");

@@ -594,6 +594,18 @@ async function readDiagnosticJSON(response, limit, signal) {
   return (await readBoundedJSON(response, limit, signal)).value;
 }
 
+async function nasPolicyRecoveryResponse(path, response, signal) {
+  if (response.status !== 503 || !["/api/v1/nas-services/configuration", "/api/v1/nas-services/summary",
+    "/api/v1/nas-services/backup", "/api/v1/nas-services/restore-preview"].includes(path)) return false;
+  try {
+    const problem = await readDiagnosticJSON(response, 1024, signal);
+    return problem?.error === "nas_configuration_reconciliation_required" && Object.keys(problem).length === 1;
+  } catch (failure) {
+    if (failure?.name === "AbortError") throw failure;
+    return false;
+  }
+}
+
 async function fetchDocument(path, { signal } = {}) {
   const limit = diagnosticBodyLimits[path];
   if (!Number.isSafeInteger(limit)) throw new Error("diagnostic path unavailable");
@@ -606,9 +618,10 @@ async function fetchDocument(path, { signal } = {}) {
   const read = async () => {
     const response = await fetch(path, { method: "GET", headers: { Accept: "application/json" }, cache: "no-store", credentials: "same-origin", signal });
     if (!response.ok) {
-      try { Promise.resolve(response.body?.cancel()).catch(() => {}); } catch { /* keep original HTTP refusal */ }
       const failure = new Error("diagnostics unavailable");
       failure.status = response.status;
+      failure.policyRecovery = await nasPolicyRecoveryResponse(path, response, signal);
+      try { Promise.resolve(response.body?.cancel()).catch(() => {}); } catch { /* keep original HTTP refusal */ }
       throw failure;
     }
     return readBoundedJSON(response, limit, signal, ["/api/v1/nas-services/backup", "/api/v1/nas-services/configuration"].includes(path) ? 65536 : 1024);

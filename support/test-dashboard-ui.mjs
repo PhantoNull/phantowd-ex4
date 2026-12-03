@@ -2870,11 +2870,11 @@ await testNASSummaryLateReplyCannotSurviveLogout();
 await testNASSummaryLateReplyCannotSurviveLogout(true);
 
 async function testNASSummaryHTTPRefusalsAndDeadline(backup = false) {
-  for (const status of [401, 404, 503]) {
+  for (const [status, code] of [[401, "private"], [404, "private"], [503, "private"], [503, "nas_configuration_reconciliation_required"]]) {
     let failed = false;
     const h = await createHarness((path) => {
       if (path === "/api/v1/auth/status") return jsonResponse({ authenticated: !failed || status !== 401 });
-      if (path === "/api/v1/nas-services/summary" || path === "/api/v1/nas-services/backup") return jsonResponse(failed ? { error: "private" } : backup ? nasBackupFixture() : nasSummaryFixture(), failed ? status : 200);
+      if (path === "/api/v1/nas-services/summary" || path === "/api/v1/nas-services/backup") return jsonResponse(failed ? { error: code } : backup ? nasBackupFixture() : nasSummaryFixture(), failed ? status : 200);
       return snapshotResponse(path);
     });
     const load = () => backup ? h.context.exportNASPolicyBackup() : h.context.loadNASPolicySummary();
@@ -2883,6 +2883,7 @@ async function testNASSummaryHTTPRefusalsAndDeadline(backup = false) {
     assert.equal(h.elements["nas-counts"].children.length, 0);
     if (status === 401) assert.equal(h.elements["dashboard-content"].hidden, true);
     if (status === 404) assert.match(h.elements["nas-status"].textContent, /not configured/);
+    if (status === 503) assert.equal(/root console/i.test(h.elements["nas-status"].textContent), code !== "private");
     assert.equal(h.document.downloads.length, backup ? 1 : 0, "HTTP errors must not create another backup");
     assert.equal(h.requests.filter((r) => r.path.includes("nas-services")).length, 2, "no retry or legacy fallback");
   }
@@ -2965,14 +2966,17 @@ async function nasRestoreHarness(oldCapacity = "512", capacity = "92233720368547
     c.iscsi.backings[0].capacity_bytes = 512;
     return JSON.stringify(c).replace('"capacity_bytes":512', '"capacity_bytes":' + capacity);
   };
-  const state = { committed: false, saveReply: "ok", mutate: () => {} };
+  const state = { committed: false, saveReply: "ok", recoveryReply: null, mutate: () => {} };
   const h = await createHarness((path, options) => {
     if (path === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
     if (path === "/api/v1/auth/session") return jsonResponse({ csrf_token: "x".repeat(43) });
-    if (path === "/api/v1/nas-services/configuration" && options.method === "GET") return jsonResponse({ schema_version: 1,
-      scope: "stored-desired-nas-policy-only", revision: state.committed ? 5 : 4,
-      configuration: state.committed ? JSON.parse(raw(5)) : original,
-      backing_capacities: { lun: state.committed ? capacity : oldCapacity }, saved: false, applied: false, activation_available: false });
+    if (path === "/api/v1/nas-services/configuration" && options.method === "GET") {
+      if (state.recoveryReply) return jsonResponse(state.recoveryReply, 503);
+      return jsonResponse({ schema_version: 1,
+        scope: "stored-desired-nas-policy-only", revision: state.committed ? 5 : 4,
+        configuration: state.committed ? JSON.parse(raw(5)) : original,
+        backing_capacities: { lun: state.committed ? capacity : oldCapacity }, saved: false, applied: false, activation_available: false });
+    }
     if (path === "/api/v1/nas-services/restore-preview") {
       const expected = Number(options.headers["X-PhantoWD-Expected-Revision"]);
       const reply = { schema_version: 1, scope: "nas-policy-restore-preview-only", expected_revision: expected,
@@ -2982,6 +2986,10 @@ async function nasRestoreHarness(oldCapacity = "512", capacity = "92233720368547
     }
     if (path === "/api/v1/nas-services/configuration" && options.method === "PUT") {
       if (state.saveReply === "conflict") return jsonResponse({}, 409);
+      if (state.saveReply === "recovery") {
+        state.recoveryReply = { error: "nas_configuration_reconciliation_required" };
+        return jsonResponse(state.recoveryReply, 503);
+      }
       state.committed = true;
       return state.saveReply === "lost" ? new Error("lost reply") : state.saveReply === "invalid" ? jsonResponse({}) : jsonResponse({ schema_version: 1,
         scope: "stored-desired-nas-policy-only", revision: 5, saved: true, applied: false, activation_available: false });
@@ -3024,6 +3032,38 @@ async function testNASRestoreUncertainSaveRequiresExplicitReconciliation() {
   }
 }
 await testNASRestoreUncertainSaveRequiresExplicitReconciliation();
+
+async function testNASRestoreNamesConsoleRecoveryAndKeepsTheAttempt() {
+  const h = await nasRestoreHarness();
+  h.state.saveReply = "recovery";
+  await h.context.previewNASRestore();
+  await h.context.saveNASRestore();
+  const status = h.elements["nas-restore-status"];
+  assert.match(status.textContent, /save outcome.*unconfirmed.*root console/i);
+  assert.equal(h.elements["dashboard-content"].hidden, false);
+  assert.equal(h.elements["nas-restore-save"].disabled, true);
+  assert.equal(h.elements["nas-restore-file"].disabled, true);
+
+  await h.context.previewNASRestore();
+  assert.match(status.textContent, /root console/i);
+  assert.equal(h.requests.filter((r) => r.path.endsWith("/restore-preview")).length, 1);
+  await h.context.saveNASRestore();
+  assert.equal(h.requests.filter((r) => r.options.method === "PUT").length, 1);
+
+  h.state.recoveryReply = null;
+  await h.context.previewNASRestore();
+  assert.match(status.textContent, /definitions differ.*Nothing was retried/);
+  assert.equal(h.elements["nas-restore-file"].disabled, false);
+  assert.equal(h.elements["nas-restore-save"].disabled, true);
+
+  const unknown = await nasRestoreHarness();
+  unknown.state.recoveryReply = { error: "nas_configuration_reconciliation_required", unexpected: "ignored" };
+  await unknown.context.previewNASRestore();
+  assert.match(unknown.elements["nas-restore-status"].textContent, /unavailable, disabled or busy/i);
+  assert.doesNotMatch(unknown.elements["nas-restore-status"].textContent, /root console|ignored/i);
+}
+await testNASRestoreNamesConsoleRecoveryAndKeepsTheAttempt();
+
 async function testNASRestoreRejectsInconsistentExactComparison() {
   const h = await nasRestoreHarness("9223372036854773760", "9223372036854774272");
   assert.equal(Number("9223372036854773760"), Number("9223372036854774272"), "fixture must collide as IEEE doubles");
