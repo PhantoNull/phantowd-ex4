@@ -14,6 +14,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/netip"
@@ -79,8 +80,14 @@ type channelActions struct {
 	stateMedia  func(context.Context) StateMedia
 }
 
+const policyReadOnlyReply byte = 6
+
 var statuses = [...]error{nil, naspolicystore.ErrBusy, naspolicystore.ErrConflict,
-	naspolicystore.ErrInvalid, naspolicystore.ErrReview, naspolicystore.ErrClosed}
+	naspolicystore.ErrInvalid, naspolicystore.ErrReview, naspolicystore.ErrClosed, policyReadOnlyReply: naspolicystore.ErrReadOnly}
+
+// ErrCommitReviewDelivered means the owner required reconciliation and the
+// server wrote the review reply to its peer before closing the policy channel.
+var ErrCommitReviewDelivered = fmt.Errorf("NAS policy commit review reply delivered: %w", naspolicystore.ErrReview)
 
 type Server struct {
 	self    *Server
@@ -167,16 +174,19 @@ func serve(ctx context.Context, conn net.Conn, owner *naspolicystore.Owner, acti
 			deadline, _ := op.Deadline()
 			conn.SetDeadline(deadline)
 		}
-		response := dispatch(op, owner, actions, request)
+		response, commitReview := dispatch(op, owner, actions, request)
 		err = writeFrame(conn, response)
 		cancel()
-		if err != nil || response[1] >= 4 {
+		if commitReview && err == nil {
+			return ErrCommitReviewDelivered
+		}
+		if err != nil || (response[1] >= 4 && response[1] != policyReadOnlyReply) {
 			return naspolicystore.ErrReview
 		}
 	}
 }
 
-func dispatch(ctx context.Context, owner *naspolicystore.Owner, actions channelActions, request []byte) []byte {
+func dispatch(ctx context.Context, owner *naspolicystore.Owner, actions channelActions, request []byte) ([]byte, bool) {
 	var err error = naspolicystore.ErrInvalid
 	var revision uint64
 	var payload []byte
@@ -195,6 +205,8 @@ func dispatch(ctx context.Context, owner *naspolicystore.Owner, actions channelA
 				err = owner.Commit(ctx, expected, c)
 				if err == nil {
 					revision = c.Revision
+				} else if errors.Is(err, naspolicystore.ErrReview) {
+					return message(4, 0, nil), true
 				}
 			}
 		} else if request[1] == runtimeStatus && expected == 0 && len(request) == 10 {
@@ -227,31 +239,31 @@ func dispatch(ctx context.Context, owner *naspolicystore.Owner, actions channelA
 					if observed.CoolingGate != 0 {
 						payload = append(payload, byte(observed.CoolingGate))
 					}
-					return message(0, 0, payload)
+					return message(0, 0, payload), false
 				}
 			}
 		} else if request[1] == networkConfirm && expected == 0 && len(request) == 10+4+32 {
-			return message(0, 0, []byte{confirmNetwork(ctx, actions.trials.Confirm, request[10:])})
+			return message(0, 0, []byte{confirmNetwork(ctx, actions.trials.Confirm, request[10:])}), false
 		} else if request[1] == networkOffer && expected == 0 && len(request) == 10 {
 			if actions.trials.Offer == nil || ctx.Err() != nil {
-				return message(0, 0, []byte{networkUnavailable})
+				return message(0, 0, []byte{networkUnavailable}), false
 			}
 			offer, err := actions.trials.Offer(ctx)
-			return networkOfferReply(offer, err)
+			return networkOfferReply(offer, err), false
 		} else if request[1] == networkStart && expected == 0 && len(request) == 10+4+32 {
 			local := netip.AddrFrom4([4]byte(request[10:14]))
 			if !local.IsGlobalUnicast() {
-				return message(0, 0, []byte{networkRefused})
+				return message(0, 0, []byte{networkRefused}), false
 			}
 			if actions.trials.Start == nil || ctx.Err() != nil {
-				return message(0, 0, []byte{networkUnavailable})
+				return message(0, 0, []byte{networkUnavailable}), false
 			}
 			offer, err := actions.trials.Start(ctx, local, [32]byte(request[14:]))
-			return networkOfferReply(offer, err)
+			return networkOfferReply(offer, err), false
 		}
 	}
 	if err == nil {
-		return message(0, revision, payload)
+		return message(0, revision, payload), false
 	}
 	code := byte(4)
 	for i := 1; i < len(statuses); i++ {
@@ -260,7 +272,7 @@ func dispatch(ctx context.Context, owner *naspolicystore.Owner, actions channelA
 			break
 		}
 	}
-	return message(code, 0, nil)
+	return message(code, 0, nil), false
 }
 
 func networkOfferReply(offer networkpolicy.IPv4TrialOffer, err error) []byte {

@@ -35,6 +35,9 @@ func main() {
 	provisionNAS := flag.Bool("provision-nas-policy", false, "publish initial NAS policy from stdin under inherited directory 3")
 	reviewRC0NASPublication := flag.Bool("review-rc0-nas-publication", false, "report NAS policy publication evidence from stopped RC0 state on FD 3")
 	confirmRC0NASPublication := flag.Bool("confirm-rc0-nas-publication", false, "confirm an already published NAS policy using the stopped RC0 state on FD 3 and approved policy on FD 4")
+	retainRC0NASStage := flag.Bool("retain-rc0-nas-stage", false, "preserve an unpublished NAS policy transaction using stopped RC0 state on FD 3 and approved previous policy on FD 4")
+	retainRC0NASReceipt := flag.Bool("retain-rc0-nas-receipt-stage", false, "preserve an interrupted NAS receipt write using stopped RC0 state on FD 3 and approved current policy on FD 4")
+	retainRC0NASBase := flag.Bool("retain-rc0-nas-base-stage", false, "preserve an interrupted first NAS policy write using stopped RC0 state on FD 3 and approved current policy on FD 4")
 	recoverRC0Network := flag.String("recover-rc0-network-publication", "", "review, retain or confirm the stopped RC0 IPv4 trial journal")
 	provisionAdmin := flag.Bool("provision-administrator", false, "initialize administrator from private stdin under inherited directory 3")
 	reviewAdmin := flag.Bool("review-administrator", false, "report read-only administrator evidence from the private account directory on FD 3 as the API user")
@@ -103,7 +106,7 @@ func main() {
 	flag.Parse()
 	modes := 0
 	for _, selected := range []bool{
-		*rc0BootService != "", *reviewUpdateTrial, *reviewNASBackup, *verifyLUNAllocation, *verifySambaCode, *runSambaChild, *runSambaStatus, *sambaWorker != "", *configureSamba != "", *provisionISCSI, *resumeISCSIProvisioning, *rotateISCSI, *reviewISCSIRotation, *resumeISCSIRotation, *reviewRC0NASPublication, *confirmRC0NASPublication, *recoverRC0Network != "",
+		*rc0BootService != "", *reviewUpdateTrial, *reviewNASBackup, *verifyLUNAllocation, *verifySambaCode, *runSambaChild, *runSambaStatus, *sambaWorker != "", *configureSamba != "", *provisionISCSI, *resumeISCSIProvisioning, *rotateISCSI, *reviewISCSIRotation, *resumeISCSIRotation, *reviewRC0NASPublication, *confirmRC0NASPublication, *retainRC0NASStage, *retainRC0NASReceipt, *retainRC0NASBase, *recoverRC0Network != "",
 		*selfTest, *storageBroker, *registryCommit, *reviewRC0Volumes, *confirmRC0Volumes, *retainRC0VolumeStage, *provisionNAS, *provisionAdmin, *reviewAdmin, *reviewRC0Admin, *retainRC0AdminStage, *recoverRC0AdminPassword, *writeRC0AdminRecovery, *provisionRC0, *resumeRC0, *reviewRC0, *retainRC0, *publishRC0, *provisionTLS, *provisionIdentities, *provisionSamba, *resumeSambaState, *replaceTLS, *reviewTLS, *resumeTLS, *retainIncompleteTLS, *superviseRC0, *superviseRC0Boot, *nfsTest != "", *smbTest, *mountGuardTest,
 		*mdStackTest, *mdV10Fixture, *mdV10BrokerClient, *stateTest != "", *identityClient != "", *nasPolicyClient != "", *identityOwnerService, *nasOwnerService, *writableConsumer, *targetConsumer, *lioCredentialTest, *lioTargetTest,
 	} {
@@ -141,7 +144,7 @@ func main() {
 	if !*publishRC0 && *expectedRC0Storage != "" {
 		log.Fatal("RC0 storage approval fingerprint requires state publication mode")
 	}
-	if !*provisionNAS && !*provisionRC0 && !*resumeRC0 && !*provisionISCSI && !*resumeISCSIProvisioning && !*rotateISCSI && !*resumeISCSIRotation && !*publishRC0 && !*superviseRC0 && !*reviewRC0NASPublication && !*confirmRC0NASPublication && *nasInstallation != "" {
+	if !*provisionNAS && !*provisionRC0 && !*resumeRC0 && !*provisionISCSI && !*resumeISCSIProvisioning && !*rotateISCSI && !*resumeISCSIRotation && !*publishRC0 && !*superviseRC0 && !*reviewRC0NASPublication && !*confirmRC0NASPublication && !*retainRC0NASStage && !*retainRC0NASReceipt && !*retainRC0NASBase && *nasInstallation != "" {
 		log.Fatal("NAS installation ID requires provisioning, publication or supervision mode")
 	}
 	if *consoleAdmin && !*provisionRC0 && !*resumeRC0 {
@@ -275,9 +278,17 @@ func main() {
 		}
 		return
 	}
-	if *confirmRC0NASPublication {
+	if *confirmRC0NASPublication || *retainRC0NASStage || *retainRC0NASReceipt || *retainRC0NASBase {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		err := confirmInheritedRC0NASPublication(ctx, *nasInstallation)
+		recover := confirmInheritedRC0NASPublication
+		if *retainRC0NASStage {
+			recover = retainInheritedRC0NASStage
+		} else if *retainRC0NASReceipt {
+			recover = retainInheritedRC0NASReceiptStage
+		} else if *retainRC0NASBase {
+			recover = retainInheritedRC0NASBaseStage
+		}
+		err := recover(ctx, *nasInstallation)
 		stop()
 		if err != nil {
 			log.Fatal("RC0 NAS policy publication requires review")

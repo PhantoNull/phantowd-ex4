@@ -288,7 +288,7 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 	if err := unix.Flock(int(accounts.Fd()), unix.LOCK_UN); err != nil {
 		return rc0StartupFailure(rc0StartupAccounts, err)
 	}
-	return superviseRC0API(ctx, cmd, listener, server, uid, gid, ready)
+	return superviseRC0API(ctx, cmd, listener, server, uid, gid, control, ready)
 }
 
 func managementAPIIdentity() (uint32, uint32, error) {
@@ -429,7 +429,8 @@ func safeRC0RunDirectory() bool {
 		unix.Statfs("/run", &fs) == nil && fs.Type == unix.TMPFS_MAGIC
 }
 
-func superviseRC0API(ctx context.Context, cmd *exec.Cmd, listener *net.UnixListener, server *naspolicyrpc.Server, uid, gid uint32, started func() error) error {
+func superviseRC0API(ctx context.Context, cmd *exec.Cmd, listener *net.UnixListener, server *naspolicyrpc.Server, uid, gid uint32,
+	control *rc0BootStopAuthority, started func() error) error {
 	// Pdeathsig follows the forking thread on Linux. Keep it for this lifetime.
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -450,18 +451,28 @@ func superviseRC0API(ctx context.Context, cmd *exec.Cmd, listener *net.UnixListe
 	}()
 
 	var result error
-	rpcFinished := false
-	select {
-	case <-ctx.Done():
-		result = stopRC0API(cmd.Process, childDone)
-	case err := <-childDone:
-		result = errors.Join(errRC0Review, err)
-	case err := <-rpcDone:
-		rpcFinished = true
-		result = errors.Join(errRC0Review, err, stopRC0API(cmd.Process, childDone))
+	for {
+		select {
+		case <-ctx.Done():
+			result = stopRC0API(cmd.Process, childDone)
+		case err := <-childDone:
+			result = errors.Join(errRC0Review, err)
+		case err := <-rpcDone:
+			rpcDone = nil
+			if errors.Is(err, naspolicyrpc.ErrCommitReviewDelivered) {
+				// Policy access ended. Preserve the live management peer and
+				// the original stop authority for a controlled recovery.
+				if control != nil {
+					control.policyReview.Store(true)
+				}
+				continue
+			}
+			result = errors.Join(errRC0Review, err, stopRC0API(cmd.Process, childDone))
+		}
+		break
 	}
 	cancelRPC()
-	if !rpcFinished {
+	if rpcDone != nil {
 		<-rpcDone
 	}
 	return result

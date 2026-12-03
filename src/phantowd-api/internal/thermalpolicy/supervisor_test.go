@@ -26,13 +26,14 @@ func requireDecision(t *testing.T, got, want Decision) {
 }
 
 func TestThermalSupervisorRequiresAnExplicitCurrentAdmission(t *testing.T) {
-	profile, ready := fixture()
+	profile, snapshot := fixture()
 	supervisor := createSupervisor(t, profile)
+	ready := coolingSampleAt(current, profile.Temperatures[SoC].WarningMilliC-1)
 	missing := ready
 	missing.Fan = nil
 	warm := coolingSampleAt(current, profile.Temperatures[SoC].WarningMilliC)
 
-	requireDecision(t, supervisor.Observe(current, ready), Decision{Action: Ready})
+	requireDecision(t, supervisor.Observe(current, snapshot), Decision{Action: Ready})
 	requireDecision(t, supervisor.Admit(current, warm), Decision{CoolingRequired, TemperatureWarning})
 	requireDecision(t, supervisor.Admit(current, missing), Decision{Hold, FanUnavailable})
 	requireDecision(t, supervisor.Admit(current, ready), Decision{Action: Ready})
@@ -64,16 +65,12 @@ func TestThermalSupervisorRetainsFirstShutdownDecision(t *testing.T) {
 }
 
 func TestThermalSupervisorRefusesRegressedTime(t *testing.T) {
-	profile, ready := fixture()
+	profile, _ := fixture()
 	supervisor := createSupervisor(t, profile)
+	normal := profile.Temperatures[SoC].WarningMilliC - 1
+	ready := coolingSampleAt(current, normal)
 	earlier := current - time.Nanosecond
-	_, earlierSnapshot := fixture()
-	for source, reading := range earlierSnapshot.Temperatures {
-		reading.Window = windowAt(earlier)
-		earlierSnapshot.Temperatures[source] = reading
-	}
-	earlierSnapshot.Fan.Window = windowAt(earlier)
-	earlierSnapshot.Controller.Window = windowAt(earlier)
+	earlierSnapshot := coolingSampleAt(earlier, normal)
 
 	requireDecision(t, supervisor.Observe(current, ready), Decision{Action: Ready})
 	requireDecision(t, supervisor.Admit(earlier, earlierSnapshot), Decision{Hold, InvalidInput})
@@ -258,4 +255,60 @@ func TestThermalSupervisorLateReadingCannotExtendExpiredAdmission(t *testing.T) 
 			requireDecision(t, supervisor.Observe(late+1, coolingSampleAt(late+1, normal)), want)
 		})
 	}
+}
+
+func TestThermalSupervisorRequiresFreshnessBeyondAdmission(t *testing.T) {
+	profile, _ := fixture()
+	normal := profile.Temperatures[SoC].WarningMilliC - 1
+	deadline := profile.MaximumAge
+	supervisor := createSupervisor(t, profile)
+
+	requireDecision(t, supervisor.Admit(deadline, coolingSampleAt(0, normal)), Decision{Hold, ObservationDeadlineExpired})
+	if _, scheduled := supervisor.AssessmentDeadline(); scheduled {
+		t.Fatal("startup scheduled a deadline without fresh admission")
+	}
+	requireDecision(t, supervisor.Admit(deadline, coolingSampleAt(deadline, normal)), Decision{Action: Ready})
+}
+
+func TestThermalSupervisorPartialRefreshCannotExtendAdmission(t *testing.T) {
+	profile, _ := fixture()
+	deadline := profile.MaximumAge
+	profile.MaximumSkew = deadline
+	normal := profile.Temperatures[SoC].WarningMilliC - 1
+	initial := coolingSampleAt(0, normal)
+	partial := coolingSampleAt(deadline, normal)
+	partial.Fan = initial.Fan
+	want := Decision{ShutdownRequired, ObservationDeadlineExpired}
+
+	for _, step := range []struct {
+		name   string
+		submit func(*Supervisor, time.Duration, Snapshot) Decision
+	}{
+		{"observe", (*Supervisor).Observe},
+		{"admit again", (*Supervisor).Admit},
+	} {
+		t.Run(step.name, func(t *testing.T) {
+			supervisor := createSupervisor(t, profile)
+			requireDecision(t, supervisor.Admit(0, initial), Decision{Action: Ready})
+			requireDecision(t, step.submit(supervisor, deadline, partial), want)
+			requireDecision(t, supervisor.Observe(deadline, coolingSampleAt(deadline, normal)), want)
+		})
+	}
+}
+
+func TestThermalSupervisorRetainsBothSimultaneousExpiries(t *testing.T) {
+	profile, _ := fixture()
+	deadline := profile.MaximumAge
+	profile.MaximumWarningDuration = deadline
+	profile.MaximumSkew = deadline
+	warm := profile.Temperatures[SoC].WarningMilliC
+	supervisor := createSupervisor(t, profile)
+	normal := coolingSampleAt(0, warm-1)
+	requireDecision(t, supervisor.Admit(0, normal), Decision{Action: Ready})
+	requireDecision(t, supervisor.Observe(0, coolingSampleAt(0, warm)), Decision{CoolingRequired, TemperatureWarning})
+
+	partial := coolingSampleAt(deadline, warm-1)
+	partial.Fan = normal.Fan
+	want := Decision{ShutdownRequired, TemperatureWarning | ObservationDeadlineExpired | CoolingRecoveryExpired}
+	requireDecision(t, supervisor.Observe(deadline, partial), want)
 }

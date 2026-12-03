@@ -34,6 +34,7 @@ const (
 	rc0BootStatusTimeout            = time.Second
 	rc0BootStatusRequest            = 'Q'
 	rc0BootReadyReply               = 'A'
+	rc0BootPolicyReviewReply        = 'P'
 	rc0StopRequest                  = 'S'
 	rc0DrainedStopRequest           = 'D'
 )
@@ -161,10 +162,14 @@ func rc0BootServiceStatus(ctx context.Context) (state, reason string) {
 	if grants == nil {
 		return "review-required", "boot-grant-unconfirmed"
 	}
-	if !probeRC0BootReadiness(ctx) {
+	switch probeRC0BootReadiness(ctx) {
+	case rc0BootReadyReply:
+		return "ready", ""
+	case rc0BootPolicyReviewReply:
+		return "review-required", "policy-reconciliation-required"
+	default:
 		return "review-required", "supervisor-unconfirmed"
 	}
-	return "ready", ""
 }
 
 func stoppedRC0AdministratorReady(state *os.File) bool {
@@ -195,25 +200,27 @@ func rc0BootStateMedia(ctx context.Context) naspolicyrpc.StateMedia {
 	return observeRC0StateMedia(ctx, grants.state)
 }
 
-func probeRC0BootReadiness(ctx context.Context) bool {
+func probeRC0BootReadiness(ctx context.Context) byte {
 	ctx, cancel := context.WithTimeout(ctx, rc0BootStatusTimeout)
 	defer cancel()
 	dialer := net.Dialer{}
 	conn, err := dialer.DialContext(ctx, "unix", rc0BootControlSocket)
 	if err != nil {
-		return false
+		return 0
 	}
 	defer conn.Close()
 	deadline, _ := ctx.Deadline()
 	if !rootRC0BootPeer(conn) || conn.SetDeadline(deadline) != nil {
-		return false
+		return 0
 	}
 	if _, err := conn.Write([]byte{rc0BootStatusRequest}); err != nil {
-		return false
+		return 0
 	}
 	var reply [1]byte
-	_, err = io.ReadFull(conn, reply[:])
-	return err == nil && reply[0] == rc0BootReadyReply
+	if _, err := io.ReadFull(conn, reply[:]); err != nil {
+		return 0
+	}
+	return reply[0]
 }
 
 func lockRC0BootLifecycle() (*os.File, error) {
@@ -497,7 +504,11 @@ func receiveRC0BootRequests(ctx context.Context, listener *net.UnixListener, con
 		if ok && request == rc0BootStatusRequest {
 			if ctx.Err() == nil && control.ready.Load() &&
 				conn.SetWriteDeadline(time.Now().Add(rc0BootStatusTimeout)) == nil {
-				_, _ = conn.Write([]byte{rc0BootReadyReply})
+				reply := byte(rc0BootReadyReply)
+				if control.policyReview.Load() {
+					reply = rc0BootPolicyReviewReply
+				}
+				_, _ = conn.Write([]byte{reply})
 			}
 			conn.Close()
 			continue

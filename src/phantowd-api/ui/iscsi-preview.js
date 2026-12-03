@@ -61,7 +61,7 @@ async function loadISCSIPolicy() {
     setText("iscsi-status", "Reading saved policy. The draft is replaced only after validation.");
     try {
       const packet = await fetchDocument(nasConfigurationPath, { signal }).catch((failure) => {
-        if (failure?.status === 401 || failure?.name === "AbortError") throw failure;
+        if (failure?.status === 401 || failure?.name === "AbortError" || failure?.policyRecovery) throw failure;
         throw new Error("Saved NAS policy could not be loaded. Existing draft retained.");
       });
       const reply = packet.value;

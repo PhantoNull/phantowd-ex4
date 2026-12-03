@@ -139,7 +139,7 @@ class RootPackingTests(unittest.TestCase):
 
     def record_native_pair(self, native, paths):
         boot = runpy.run_path(str(ROOT / "support/qemu-rc0-compressed-boot.py"))
-        serial = b"\n".join(boot["REQUIRED"]) + b"\n"
+        boot_markers = b"\n".join(boot["REQUIRED"]) + b"\n"
         digest = boot["sha256"]
         packing = json.dumps({
             "format": "phantowd-rc0-squashfs-evaluation-v1", "producer": "buildroot",
@@ -148,15 +148,14 @@ class RootPackingTests(unittest.TestCase):
             "codec": "xz", "block_bytes": 131072, "verified_paths": paths,
             "flashable": False, "installable": False,
         }).encode()
-        report = json.dumps({
+        report = {
             "format": "phantowd-rc0-compressed-boot-v1", "scope": "qemu-armv5", "codec": "xz",
             "squashfs_sha256": digest(native), "packing_report_sha256": hashlib.sha256(packing).hexdigest(),
             "evaluation_kernel_sha256": digest(self.images / "zImage"),
             "dtb_sha256": digest(self.images / "versatile-pb.dtb"),
-            "serial_log_sha256": hashlib.sha256(serial).hexdigest(),
             "root_read_only": True, "login_reached": True, "management_waiting_for_state": True,
             "flashable": False, "installable": False,
-        }).encode()
+        }
         comparison = ROOT / "support/compare-rc0-xz.py"
         command = [sys.executable, "-B", comparison]
         for lane in ("one", "two"):
@@ -167,11 +166,24 @@ class RootPackingTests(unittest.TestCase):
             artifact = native.parent / f"xz-{lane}"
             artifact.mkdir()
             shutil.copyfile(native, artifact / "rootfs.squashfs")
+            serial = boot_markers + f"fixture lane {lane}\n".encode()
+            boot_report = json.dumps(dict(report, serial_log_sha256=hashlib.sha256(serial).hexdigest())).encode()
             for name, data in (("source.txt", source), ("packing.json", packing),
-                               ("boot.json", report), ("serial.log", serial)):
+                               ("boot.json", boot_report), ("serial.log", serial)):
                 (artifact / name).write_bytes(data)
             command.extend((archive, artifact))
         return command
+
+    def test_comparison_refuses_a_boot_log_copied_between_lanes(self):
+        command = self.record_native_pair(self.build_native("native"), paths=5)
+        lane_one, lane_two = command[-3], command[-1]
+        subprocess.run(command, capture_output=True, check=True)
+        for filename in ("serial.log", "boot.json"):
+            shutil.copyfile(lane_one / filename, lane_two / filename)
+        result = subprocess.run(command, capture_output=True, check=False)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout, b"")
+        self.assertIn(b"shares a guest log between lanes", result.stderr)
 
     def test_offline_comparison_reads_the_native_filesystem(self):
         native = self.build_native("native")

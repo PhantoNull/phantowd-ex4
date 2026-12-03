@@ -5,6 +5,9 @@
 """Verify a quiesced file-backed LUN restore on a Linux host."""
 
 import argparse
+from contextlib import ExitStack
+from dataclasses import dataclass
+import hashlib
 import json
 import os
 import re
@@ -14,10 +17,22 @@ import sys
 from uuid import UUID
 
 from share_restore_evidence import hash_exact_file as hash_exact_image
-from share_restore_evidence import opened, stable_metadata
+from share_restore_evidence import mount_id, opened, stable_metadata, unique_object
 
 
 EXT4_UUID = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")
+SHA256 = re.compile(r"[0-9a-f]{64}")
+MAX_LUN_FILES = 64  # RC0's maximum number of backing objects.
+MAX_MANIFEST_BYTES = 64 << 10
+LUN_SET_MANIFEST = "phantowd-lun-restore-manifest-v1"
+
+
+@dataclass(frozen=True)
+class ExpectedLUN:
+    name: str
+    capacity: int
+    sha256: str
+    ext4_uuid: str | None
 
 
 def check_rc0_allocation(descriptor, api):
@@ -75,13 +90,40 @@ def check_ext4_restore(descriptor, expected_uuid):
     return None if checked.returncode == 0 else "filesystem-check-unavailable"
 
 
+def validate_expectations(capacity, expected_sha256, ext4_uuid):
+    if type(capacity) is not int or not 0 < capacity < (1 << 63) or (
+            not isinstance(expected_sha256, str) or not SHA256.fullmatch(expected_sha256)):
+        raise ValueError("a positive capacity and a lowercase SHA-256 are required")
+    if ext4_uuid is not None and (not isinstance(ext4_uuid, str) or
+                                  not EXT4_UUID.fullmatch(ext4_uuid) or UUID(ext4_uuid).int == 0):
+        raise ValueError("the source ext4 UUID must be nonzero and in lowercase canonical form")
+
+
+def verify_descriptor(descriptor, capacity, expected_sha256, require_allocation, rc0_api, ext4_uuid):
+    observed = hash_exact_image(descriptor, capacity)
+    if observed is None:
+        return "capacity"
+    if observed != expected_sha256:
+        return "digest"
+    if rc0_api is not None:
+        failure = check_rc0_allocation(descriptor, rc0_api)
+        if failure is not None:
+            return failure
+    elif require_allocation:
+        try:
+            if os.lseek(descriptor, 0, os.SEEK_HOLE) != capacity:
+                return "allocation"
+        except OSError:
+            return "allocation-unavailable"
+    if ext4_uuid is not None:
+        return check_ext4_restore(descriptor, ext4_uuid)
+    return None
+
+
 def verify_image(path, capacity, expected_sha256, *, require_allocation=True,
                  rc0_api=None, ext4_uuid=None):
     """Check regular-file bytes and, by default, full LUN allocation."""
-    if not 0 < capacity < (1 << 63) or not re.fullmatch(r"[0-9a-f]{64}", expected_sha256):
-        raise ValueError("a positive capacity and a lowercase SHA-256 are required")
-    if ext4_uuid is not None and (not EXT4_UUID.fullmatch(ext4_uuid) or UUID(ext4_uuid).int == 0):
-        raise ValueError("the source ext4 UUID must be nonzero and in lowercase canonical form")
+    validate_expectations(capacity, expected_sha256, ext4_uuid)
     try:
         with opened(path, os.O_PATH | os.O_NOFOLLOW) as pinned:
             original = os.fstat(pinned)
@@ -92,22 +134,7 @@ def verify_image(path, capacity, expected_sha256, *, require_allocation=True,
             expected_metadata = stable_metadata(original)
             # Reopen the pinned object only after rejecting special files.
             with opened(f"/proc/self/fd/{pinned}", os.O_RDONLY) as descriptor:
-                observed = hash_exact_image(descriptor, capacity)
-                failure = None
-                if observed is None:
-                    failure = "capacity"
-                elif observed != expected_sha256:
-                    failure = "digest"
-                elif rc0_api is not None:
-                    failure = check_rc0_allocation(descriptor, rc0_api)
-                elif require_allocation:
-                    try:
-                        if os.lseek(descriptor, 0, os.SEEK_HOLE) != capacity:
-                            failure = "allocation"
-                    except OSError:
-                        failure = "allocation-unavailable"
-                if failure is None and ext4_uuid is not None:
-                    failure = check_ext4_restore(descriptor, ext4_uuid)
+                failure = verify_descriptor(descriptor, capacity, expected_sha256, require_allocation, rc0_api, ext4_uuid)
                 if stable_metadata(os.fstat(descriptor)) != expected_metadata:
                     return "changed"
             if stable_metadata(os.stat(path, follow_symlinks=False)) != expected_metadata:
@@ -117,15 +144,129 @@ def verify_image(path, capacity, expected_sha256, *, require_allocation=True,
         return "unavailable"
 
 
+def load_lun_set(path, expected_sha256):
+    if not SHA256.fullmatch(expected_sha256):
+        raise ValueError("LUN set requires an independent lowercase SHA-256")
+    with opened(path, os.O_PATH | os.O_NOFOLLOW) as pinned:
+        before = os.fstat(pinned)
+        if not stat.S_ISREG(before.st_mode) or not 0 < before.st_size <= MAX_MANIFEST_BYTES:
+            raise ValueError("invalid LUN set manifest file")
+        with open(f"/proc/self/fd/{pinned}", "rb") as file:
+            payload = file.read(before.st_size + 1)
+        if (len(payload) != before.st_size or hashlib.sha256(payload).hexdigest() != expected_sha256 or
+                stable_metadata(os.fstat(pinned)) != stable_metadata(before) or
+                stable_metadata(os.stat(path, follow_symlinks=False)) != stable_metadata(before)):
+            raise ValueError("manifest changed or differs from its pin")
+    document = json.loads(payload.decode("utf-8"), object_pairs_hook=unique_object)
+    if (not isinstance(document, dict) or set(document) != {"format", "luns"} or
+            document["format"] != LUN_SET_MANIFEST or not isinstance(document["luns"], list) or
+            not 1 <= len(document["luns"]) <= MAX_LUN_FILES):
+        raise ValueError("invalid LUN set manifest")
+    seen = set()
+    expected = []
+    required = {"file", "capacity_bytes", "sha256"}
+    for row in document["luns"]:
+        if not isinstance(row, dict) or not required <= row.keys() <= required | {"ext4_uuid"}:
+            raise ValueError("invalid LUN set entry")
+        name = row["file"]
+        if (not isinstance(name, str) or name in {"", ".", ".."} or "/" in name or "\0" in name or
+                len(name.encode("utf-8")) > 255 or name in seen):
+            raise ValueError("invalid or duplicate LUN filename")
+        capacity, digest, uuid = row["capacity_bytes"], row["sha256"], row.get("ext4_uuid")
+        if "ext4_uuid" in row and uuid is None:
+            raise ValueError("invalid LUN filesystem UUID")
+        validate_expectations(capacity, digest, uuid)
+        seen.add(name)
+        expected.append(ExpectedLUN(name, capacity, digest, uuid))
+    return expected
+
+
+def check_lun_set_members(directory, expected, rc0_api):
+    file_flags = os.O_PATH | os.O_NOFOLLOW
+    root_flags = file_flags | os.O_DIRECTORY
+    with opened(directory, root_flags) as root, ExitStack() as held:
+        root_metadata, root_mount = stable_metadata(os.fstat(root)), mount_id(root)
+        members, identities = [], set()
+        for index, lun in enumerate(expected, 1):
+            try:
+                pin = held.enter_context(opened(lun.name, file_flags, root))
+            except FileNotFoundError:
+                return "missing", index
+            info = os.fstat(pin)
+            if not stat.S_ISREG(info.st_mode):
+                return "input-type", index
+            if mount_id(pin) != root_mount:
+                return "mount-crossing", index
+            identity = (info.st_dev, info.st_ino)
+            if info.st_nlink != 1 or identity in identities:
+                return "aliased-image", index
+            if info.st_size != lun.capacity:
+                return "capacity", index
+            identities.add(identity)
+            members.append((lun, pin, stable_metadata(info)))
+        for index, (lun, pin, metadata) in enumerate(members, 1):
+            with opened(f"/proc/self/fd/{pin}", os.O_RDONLY) as descriptor:
+                if stable_metadata(os.fstat(descriptor)) != metadata:
+                    return "changed", index
+                failure = verify_descriptor(descriptor, lun.capacity, lun.sha256, True, rc0_api, lun.ext4_uuid)
+                if failure is not None:
+                    return failure, index
+        for index, (lun, pin, metadata) in enumerate(members, 1):
+            try:
+                with opened(lun.name, file_flags, root) as observed:
+                    if (stable_metadata(os.fstat(pin)) != metadata or
+                            stable_metadata(os.fstat(observed)) != metadata or mount_id(observed) != root_mount):
+                        return "changed", index
+            except FileNotFoundError:
+                return "changed", index
+        with opened(directory, root_flags) as observed:
+            if stable_metadata(os.fstat(observed)) != root_metadata or mount_id(observed) != root_mount:
+                return "changed", None
+    return None, None
+
+
+def verify_set(directory, manifest_path, manifest_sha256, *, rc0_api=None):
+    report = {"format": "phantowd-lun-set-restore-check-v1", "verified": False}
+    try:
+        expected = load_lun_set(manifest_path, manifest_sha256)
+    except (ValueError, OSError, RecursionError):
+        return report | {"reason": "manifest"}
+    try:
+        failure, entry = check_lun_set_members(directory, expected, rc0_api)
+    except (OSError, RuntimeError):
+        return report | {"reason": "unavailable"}
+    if failure is not None:
+        report["reason"] = failure
+        if entry is not None:
+            report["lun"] = entry
+        return report
+    return report | {"verified": True, "manifest_sha256": manifest_sha256, "luns_verified": len(expected),
+                     "ext4_filesystems_checked": sum(lun.ext4_uuid is not None for lun in expected),
+                     "allocation_check": "seek-hole" if rc0_api is None else "rc0-ext4-extents"}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("image", help="quiesced regular file holding the restored logical bytes")
-    parser.add_argument("--capacity-bytes", required=True, type=int)
-    parser.add_argument("--sha256", required=True, help="independently recorded SHA-256 of the source LUN")
+    parser.add_argument("image", nargs="?", help="quiesced regular file holding the restored logical bytes")
+    parser.add_argument("--capacity-bytes", type=int)
+    parser.add_argument("--sha256", help="independently recorded SHA-256 of the source LUN")
+    parser.add_argument("--verify-set", nargs=2, metavar=("MANIFEST", "DIRECTORY"),
+                        help="verify the pinned roster of quiesced restored LUN files together")
+    parser.add_argument("--manifest-sha256", help="independently recorded SHA-256 of the LUN set manifest")
     parser.add_argument("--rc0-api",
                         help="trusted host build of phantowd-api for the ext4 extent check")
     parser.add_argument("--ext4-uuid", help="also check the quiesced ext4 filesystem and its independently recorded UUID")
     args = parser.parse_args()
+    if args.verify_set is not None:
+        if args.manifest_sha256 is None or any(value is not None for value in
+                                              (args.image, args.capacity_bytes, args.sha256, args.ext4_uuid)):
+            parser.error("--verify-set requires --manifest-sha256 and takes LUN expectations from the manifest")
+        manifest_path, directory = args.verify_set
+        report = verify_set(directory, manifest_path, args.manifest_sha256, rc0_api=args.rc0_api)
+        print(json.dumps(report, sort_keys=True))
+        return 0 if report["verified"] else 1
+    if args.image is None or args.capacity_bytes is None or args.sha256 is None or args.manifest_sha256 is not None:
+        parser.error("single-image verification requires an image, --capacity-bytes and --sha256")
     try:
         failure = verify_image(args.image, args.capacity_bytes, args.sha256,
                                rc0_api=args.rc0_api, ext4_uuid=args.ext4_uuid)

@@ -241,6 +241,8 @@ func nasStateError(w http.ResponseWriter, err error) {
 	case errors.Is(err, naspolicystore.ErrBusy):
 		code = "nas_configuration_busy"
 		w.Header().Set("Retry-After", "1")
+	case errors.Is(err, naspolicystore.ErrReadOnly):
+		code = "nas_configuration_read_only"
 	case errors.Is(err, naspolicystore.ErrReview), errors.Is(err, naspolicystore.ErrUncertain):
 		code = "nas_configuration_reconciliation_required"
 	}

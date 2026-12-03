@@ -54,11 +54,15 @@ func (r *raid1DataComparison) applyExtSpaceRequest(requested *filesystemSpaceReq
 }
 
 func bindRAID1GPTPartitions(flags *flag.FlagSet, partitions *[]int) {
-	flags.Func("gpt-partitions", "one GPT partition number per disk image", func(text string) error {
+	bindRAID1Partitions(flags, "gpt-partitions", "one GPT partition number per disk image", 128, partitions)
+}
+
+func bindRAID1Partitions(flags *flag.FlagSet, name, usage string, maxPartition int, partitions *[]int) {
+	flags.Func(name, usage, func(text string) error {
 		if *partitions != nil {
-			return errors.New("specify --gpt-partitions once")
+			return fmt.Errorf("specify --%s once", name)
 		}
-		selected, err := parseRAID1GPTPartitions(text)
+		selected, err := parseRAID1Partitions(text, maxPartition)
 		if err != nil {
 			return err
 		}
@@ -67,7 +71,7 @@ func bindRAID1GPTPartitions(flags *flag.FlagSet, partitions *[]int) {
 	})
 }
 
-func parseRAID1GPTPartitions(value string) ([]int, error) {
+func parseRAID1Partitions(value string, maxPartition int) ([]int, error) {
 	if len(value) > maxStorageImageSetInputs*4-1 {
 		return nil, errors.New("expected two to four comma-separated partition numbers")
 	}
@@ -78,12 +82,28 @@ func parseRAID1GPTPartitions(value string) ([]int, error) {
 	partitions := make([]int, 0, len(fields))
 	for _, field := range fields {
 		number, err := strconv.Atoi(field)
-		if err != nil || number < 1 || number > 128 || strconv.Itoa(number) != field {
-			return nil, errors.New("partition numbers must be decimal integers from 1 to 128")
+		if err != nil || number < 1 || number > maxPartition || strconv.Itoa(number) != field {
+			return nil, fmt.Errorf("partition numbers must be decimal integers from 1 to %d", maxPartition)
 		}
 		partitions = append(partitions, number)
 	}
 	return partitions, nil
+}
+
+func readRAID1DOSPartition(file io.ReaderAt, size int64, number int) (diskimage.DOSPrimaryPartition, error) {
+	dos, err := diskimage.InspectDOSPrimary(file, size)
+	if err != nil {
+		return diskimage.DOSPrimaryPartition{}, errors.New("could not read DOS primary metadata")
+	}
+	if dos.Status != diskimage.StatusDOSPrimary {
+		return diskimage.DOSPrimaryPartition{}, errors.New("the DOS primary table must validate")
+	}
+	for _, partition := range dos.Partitions {
+		if partition.Number == number {
+			return partition, nil
+		}
+	}
+	return diskimage.DOSPrimaryPartition{}, fmt.Errorf("selected partition %d is absent", number)
 }
 
 func readRAID1GPTPartition(file io.ReaderAt, size int64, number int) (diskimage.Partition, error) {

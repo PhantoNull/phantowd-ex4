@@ -100,9 +100,14 @@ def native_comparison_fields(comparison, image, header):
                 if (fields.get(b"mixed_qemu_boots") != b"4"
                         or not SHA256.fullmatch(fields.get(prefix + b"_mixed_" + role + b"_sha256", b""))):
                     raise ValueError("the native XZ comparison lacks mixed service evidence")
-    if (version == b"phantowd-rc0-native-xz-comparison-v3"
-            and fields[b"lane_one_mixed_server_sha256"] == fields[b"lane_two_mixed_server_sha256"]):
-        raise ValueError("the native XZ comparison shares a mixed server log")
+    guest_logs = [b"serial"]
+    if version != b"phantowd-rc0-native-xz-comparison-v1":
+        guest_logs.extend((b"persistence_seed", b"persistence_verify", b"persistence_rotated"))
+    if version == b"phantowd-rc0-native-xz-comparison-v3":
+        guest_logs.extend((b"mixed_server", b"mixed_client"))
+    for log in guest_logs:
+        if fields[b"lane_one_" + log + b"_sha256"] == fields[b"lane_two_" + log + b"_sha256"]:
+            raise ValueError(f"the native XZ comparison shares a guest log between lanes ({log.decode('ascii')})")
     for number in (b"squashfs_bytes", b"verified_paths"):
         value = fields.get(number, b"")
         if not re.fullmatch(rb"[1-9][0-9]{0,19}", value) or int(value) >= 1 << 64:

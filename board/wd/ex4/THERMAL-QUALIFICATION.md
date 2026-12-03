@@ -72,10 +72,10 @@ assessment. Enter the timer's actual dispatch time as `at_ns`. A timer
 check before the operating deadline needs no shutdown report. At or after
 the deadline the result names the expired freshness limit, expired cooling
 recovery limit or both. Preserve the observed protection time separately.
-A later `observe` or `admit` step also reveals a missed deadline even if
-the trace omits the timer step. A fresh reading can renew admission at the
-deadline, while a reading collected after the deadline keeps the shutdown
-decision.
+An `observe` or `admit` step reveals a missed operating deadline even if
+the trace omits the timer step. At the deadline a complete assessment can
+renew admission only when every required reading stays fresh beyond that
+instant. Initial admission also requires this freshness margin.
 
 The tool runs the shared thermal supervisor. It returns 0 when all decisions
 match, 1 when a decision differs and 2 when the trace cannot be read or

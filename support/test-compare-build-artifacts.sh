@@ -557,6 +557,31 @@ state_boot_log state-media "EXT4-fs (sdb): re-mounted $registry_uuid ro." \
     "EXT4-fs (sdb): re-mounted $registry_uuid r/w." \
     'PHANTOWD_RC0_STATE_MEDIA_ALLOCATIONS inodes=exhausted blocks=available read_only=observed writes=refused restored=available https=authenticated policy=unchanged' \
     > "$temporary/state-media.log"
+state_checker="$script_dir/qemu-rc0-check-state-recovery.sh"
+if sh "$state_checker" --require-full-media-save state-media "$temporary/state-media.log"; then
+    echo 'strict state-media review accepted a report without the full media save record' >&2
+    exit 1
+fi
+state_boot_log state-media "EXT4-fs (sdb): re-mounted $registry_uuid ro." \
+    "EXT4-fs (sdb): re-mounted $registry_uuid r/w." \
+    'PHANTOWD_RC0_NAS_FULL_MEDIA save=refused reason=enospc console=review pending=retained policy=original tls=original https=restored' \
+    'PHANTOWD_RC0_STATE_MEDIA_ALLOCATIONS inodes=exhausted blocks=available read_only=observed writes=refused restored=available https=authenticated policy=unchanged' \
+    > "$temporary/state-full-media.log"
+sh "$state_checker" --require-full-media-save state-media "$temporary/state-full-media.log" >/dev/null
+if sh "$state_checker" --require-repeated-full-media-save state-media "$temporary/state-full-media.log"; then
+    echo 'strict state-media review accepted only one full media save' >&2
+    exit 1
+fi
+repeated='PHANTOWD_RC0_NAS_REPEATED_FULL_MEDIA saves=2 enospc=verified originals=retained policy=original tls=original https=restored'
+awk -v report="$repeated" '1; /^PHANTOWD_RC0_NAS_FULL_MEDIA / { print report }' \
+    "$temporary/state-full-media.log" > "$temporary/state-repeated-full-media.log"
+sh "$state_checker" --require-repeated-full-media-save state-media "$temporary/state-repeated-full-media.log" >/dev/null
+awk -v report="$repeated" '/^PHANTOWD_RC0_NAS_FULL_MEDIA / { print report } 1' \
+    "$temporary/state-full-media.log" > "$temporary/state-out-of-order-media.log"
+if sh "$state_checker" --require-repeated-full-media-save state-media "$temporary/state-out-of-order-media.log"; then
+    echo 'strict state-media review accepted the repeated save record out of order' >&2
+    exit 1
+fi
 cp "$temporary/state-media.log" "$state_recovery/$media_log"
 state_boot_log network-boot-review \
     'PHANTOWD_RC0_NETWORK_BOOT_REVIEW https=authenticated policy=preserved status=review-required start=refused confirm=refused stage=retained' \
@@ -840,6 +865,44 @@ mv "$temporary/recovery-wrong" "$recovery_log"
 write_restore_recovery_checksums
 expect_no_receipt --verify-nas-restore-recovery "$restore" "$full_receipt" 123456789 2 one
 grep -F 'NAS restore evidence lacks ordered' "$temporary/receipt-error" >/dev/null
+intent_gap_prefix='PHANTOWD_RC0_NAS_INTENT_GAP_RETAINED'
+intent_gap_result='boot_before_recovery=refused original=retained retry=verified'
+old_receipt_marker='PHANTOWD_RC0_NAS_OLD_RECEIPT_RETAINED review=observed boot_before_recovery=refused original=retained retry=verified https=verified revision=4'
+{
+    printf '%s\r\n' "$intent_gap_prefix prior_receipt=false $intent_gap_result revision=1"
+    cat "$temporary/rc0-management.restore-seed.log"
+} > "$restore/rc0-management.restore-seed.log"
+{
+    printf '%s\r\n' "$intent_gap_prefix prior_receipt=true $intent_gap_result revision=3" \
+        'PHANTOWD_RC0_NAS_PUBLICATION_REVIEW missing_receipt=observed pending=observed confirmed=observed live=refused original=retained revision=2'
+    printf '%s\r\n' "$recovery_marker" 'PHANTOWD_RC0_STATE_UNMOUNTED phase=restore-recovery' \
+        '[   12.000000] reboot: Restarting system'
+} > "$temporary/recovery-without-old-receipt"
+cp "$temporary/recovery-without-old-receipt" "$recovery_log"
+write_restore_recovery_checksums
+expect_no_receipt --verify-nas-restore-old-receipt "$restore" "$full_receipt" 123456789 2 one
+{
+    sed -n '1p' "$temporary/recovery-without-old-receipt"
+    printf '%s\r\n' "$old_receipt_marker"
+    sed '1d' "$temporary/recovery-without-old-receipt"
+} > "$recovery_log"
+write_restore_recovery_checksums
+run_receipt --verify-nas-restore-old-receipt "$restore" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 nas-restore-old-receipt evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+expect_no_receipt --verify-nas-restore-repeated-receipt "$restore" "$full_receipt" 123456789 2 one
+repeated_receipt='PHANTOWD_RC0_NAS_RECEIPT_CONFIRM_RETRIED full_media=verified stages=2 original_inodes=retained boot_before_confirmation=refused receipt=verified revision=2'
+cp "$recovery_log" "$temporary/recovery-without-repeated-receipt"
+{
+    printf '%s\r\n' "$repeated_receipt"
+    cat "$temporary/recovery-without-repeated-receipt"
+} > "$recovery_log"
+write_restore_recovery_checksums
+run_receipt --verify-nas-restore-repeated-receipt "$restore" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 nas-restore-repeated-receipt evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+awk -v report="$repeated_receipt" '1; /^PHANTOWD_RC0_NAS_OLD_RECEIPT_RETAINED / { print report }' \
+    "$temporary/recovery-without-repeated-receipt" > "$recovery_log"
+write_restore_recovery_checksums
+expect_no_receipt --verify-nas-restore-repeated-receipt "$restore" "$full_receipt" 123456789 2 one
 aliased_build="$temporary/aliased-build"
 cp -a "$rc0_b" "$aliased_build"
 unlink "$aliased_build/rc0-armv5/zImage"

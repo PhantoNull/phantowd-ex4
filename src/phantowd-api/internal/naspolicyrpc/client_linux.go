@@ -243,10 +243,10 @@ func (c *Client) call(ctx context.Context, action byte, expected uint64, payload
 	}
 	r := binary.BigEndian.Uint64(reply[2:10])
 	if reply[1] != 0 {
-		if r != 0 || len(reply) != 10 {
+		if r != 0 || len(reply) != 10 || (reply[1] == policyReadOnlyReply && action != policyCommit) {
 			return fail()
 		}
-		if reply[1] >= 4 {
+		if reply[1] >= 4 && reply[1] != policyReadOnlyReply {
 			c.review = true
 		}
 		return statuses[reply[1]]

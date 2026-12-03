@@ -752,6 +752,42 @@ partial-publication inventory is
 The same nine recorded rehearsals passed the offline recheck with both
 detached signatures, yielding receipt SHA-256
 `94b9e84b173e43f7f4668ad884db7d44e8730c897582d34f082b33c8ef4459d5`.
+
+A separate nine-mode campaign passed for native candidate `a9b4071` and
+ext2 fallback `98ce344`. The offline replay verified both test signatures,
+the recorded approval for the fallback, the interrupted password change,
+both TLS publication cases and all three services' boot order. The iSCSI
+fallback kept the saved CHAP credentials, read the last confirmed blocks
+on both LUNs and flushed another write on each. Its test-only static
+initiator used the pinned libiscsi 1.20.0 source and the Debian ARM EABI
+cross-toolchain with ARMv5TE and soft-float. The fallback already refreshes
+the seed on admitted state, so this run used the regular management rollback
+case. The verified campaign receipt SHA-256 is
+`3a48cf492e234393f0b9fd01ec95590b05875a2e215d90d5677c1181b670facb`.
+[Candidate build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47148479375) ·
+[Fallback build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47123934288)
+
+The nine-mode campaign also passed for the native candidate built at
+`01091c423fcd9fac623dbc462ba94a482da209d0` and the ext2 fallback at
+`a9b40719fa5bfdc088893a0c55eb96b472594aa2`. The promoted `develop` commit
+`e906d3971b3e1681d31dbd3c7b13cc036d14fdf5` has the candidate's exact tree
+`688c898830622f10f3270a3fac2803146b82a124`. The manifest identifies the
+checkout that produced the archives. The staging rehearsal verified all
+24 signed research payloads. The offline replay matched both test signatures,
+the approved fallback and all nine guest inventories to the signed boot sets.
+The campaign receipt SHA-256 is
+`e5b5d6b45639f8474f640bde00c753cc461f930f5762ab3d49bd1f46e9a37be2`.
+[Candidate build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47152435072) ·
+[Fallback build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47148479375)
+
+The subsequent build of the exact promoted commit `e906d397` passed both
+independent RC0 lanes. The offline replay matched all 29 artifact archive
+digests, both SBOM and license inventories, and 20 guest reports. All 11
+payload files in each lane matched the historical test-signed manifest in
+size and SHA-256. The XZ comparison receipt carries the new build and guest
+evidence hashes. The historical signature remains bound to `01091c4`.
+[Exact develop build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47177066262)
+
 These receipts cover disposable ARMv5 QEMU guests. The physical recovery
 and installation requirements are recorded in the board matrix.
 [Hardware qualification](HARDWARE-QUALIFICATION.md#physical-capability-matrix)
@@ -786,6 +822,13 @@ checksum list. `--require-service-boot-sets` requires the recorded fallback,
 candidate and fallback digests in that order, each followed by its guest
 outcome. Use the same option when checking one new service interruption on
 its own. For an older approved campaign use its recorded harness and arguments.
+
+Current NFS interruption rehearsals record a single share-remap result before
+the first boot checkpoint. The verifier checks the protocol and requires the
+identity map, restored tree and archive checks to have passed whenever this
+record is present. For a new individual NFS rehearsal, add
+`--require-share-remap` to require the record. Older approved evidence can
+still be checked using its recorded arguments.
 
 Use the preview digest recorded at approval and the separately approved
 comparison receipts. The checker verifies each pinned checksum inventory

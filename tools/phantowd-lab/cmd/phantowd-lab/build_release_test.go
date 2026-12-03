@@ -424,8 +424,11 @@ func TestBuildReleaseManifestWithRC0Comparison(t *testing.T) {
 	refused(versionlessArgs, "source lanes")
 	putReceipt(nativeReceipt(strings.Replace(xzRecord, digest("fixture-rootfs.ext2"), digest("different ext2"), 1)))
 	refused(versionlessArgs, "boot files")
-	putReceipt(nativeReceipt(strings.Replace(xzRecord, digest("twoserver"), digest("oneserver"), 1)))
-	refused(versionlessArgs, "shares a mixed server log")
+	for _, logs := range [][2]string{{"serial one", "serial two"}, {"oneseed", "twoseed"},
+		{"oneverify", "twoverify"}, {"onerotated", "tworotated"}, {"oneserver", "twoserver"}, {"oneclient", "twoclient"}} {
+		putReceipt(nativeReceipt(strings.Replace(xzRecord, digest(logs[1]), digest(logs[0]), 1)))
+		refused(versionlessArgs, "shares a guest log between lanes")
+	}
 	putReceipt(nativeReceipt(xzRecord))
 	refused(versionlessArgs, "payload names differ")
 	nativeArgs := append(slices.Clone(versionlessArgs), "--artifact", "rootfs.squashfs:research",

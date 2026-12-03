@@ -102,6 +102,30 @@ func TestUncertaintyClassifications(t *testing.T) {
 	}
 }
 
+func TestPreviousReceiptMatchesTheUnpublishedBase(t *testing.T) {
+	_, current, _, receipt := fixtures(t)
+	intent, _, err := e.EncodeOperation(installation, "33333333333333333333333333333333", current, policy(t, 3))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := e.Inspect(installation, current, intent, receipt, true); got != e.UnconfirmedBaseWithPreviousReceipt {
+		t.Fatal("previous receipt for the unconfirmed base was not recognized", got)
+	}
+	digest := []byte(fmt.Sprintf("%x", sha256.Sum256(current)))
+	for _, wrong := range [][]byte{
+		bytes.Replace(receipt, []byte(installation), []byte("44444444444444444444444444444444"), 1),
+		bytes.Replace(receipt, []byte("22222222222222222222222222222222"), []byte("33333333333333333333333333333333"), 1),
+		bytes.Replace(receipt, digest, bytes.Repeat([]byte("0"), len(digest)), 1),
+	} {
+		if got := e.Inspect(installation, current, intent, wrong, true); got != e.Inconsistent {
+			t.Fatal("unrelated previous receipt was accepted", got)
+		}
+	}
+	if got := e.Inspect(installation, policy(t, 3), intent, receipt, true); got != e.Inconsistent {
+		t.Fatal("previous receipt was accepted after replacing the policy", got)
+	}
+}
+
 func TestStrictRecordsAndExactCurrentBinding(t *testing.T) {
 	_, current, intent, receipt := fixtures(t)
 	check := func(bad []byte, isReceipt bool) {
@@ -174,10 +198,15 @@ func TestStrictRecordsAndExactCurrentBinding(t *testing.T) {
 func FuzzInspect(f *testing.F) {
 	_, current, intent, receipt := fixtures(f)
 	f.Add(current, intent, receipt)
+	nextIntent, _, err := e.EncodeOperation(installation, "33333333333333333333333333333333", current, policy(f, 3))
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Add(current, nextIntent, receipt)
 	f.Fuzz(func(t *testing.T, current, intent, receipt []byte) {
 		before := [3][32]byte{sha256.Sum256(current), sha256.Sum256(intent), sha256.Sum256(receipt)}
 		got := e.Inspect(installation, current, intent, receipt, true)
-		if got > e.Inconsistent || got != e.Inspect(installation, current, intent, receipt, true) ||
+		if got > e.UnconfirmedBaseWithPreviousReceipt || got != e.Inspect(installation, current, intent, receipt, true) ||
 			e.Inspect(installation, current, intent, receipt, false) != e.Unavailable || before != [3][32]byte{sha256.Sum256(current), sha256.Sum256(intent), sha256.Sum256(receipt)} {
 			t.Fatal("observation lost determinism, completeness or input ownership")
 		}

@@ -95,9 +95,24 @@ filesystem reserve, no free inodes, a read-only mount, or an unavailable
 observation. Available allocation describes the kernel counters at the
 time of the check. Individual operations still check their own admission.
 The dashboard displays this in the requested supervisor status.
+If the confirmed NAS policy is still intact and its retained filesystem is
+read-only before a save begins, the save returns HTTP 503 with
+`nas_configuration_read_only`. The current policy and authenticated
+management remain available. Once the volume is writable, reload the saved
+configuration and submit the change explicitly. A failure during transaction
+publication still requires reconciliation.
 The `state-media` QEMU management fixture verifies inode exhaustion and a
 read-only ext4 remount through the normal authenticated endpoint. It also
-requires the original policy and writable media status after cleanup.
+fills the disposable state volume during an authenticated policy save. The
+save requests reconciliation and closes the private policy channel. The console
+reports `state=review-required` with reason `policy-reconciliation-required`.
+HTTPS authentication and the original console stop authority stay available. After
+space is freed, the console can stop management, withdraw the boot grant and
+retain the unpublished base stage with the original policy approval. The
+fixture repeats the failed save after management restarts. It checks both
+original stage inodes and reopens the same approved policy and TLS identity
+with writable media after each recovery.
+An unexpected policy transport failure still leaves the boot in review.
 The `cooling_gate` label reflects the supervisor's current admission basis.
 `verification_required` means cooling evidence is unavailable or has been
 lost during operation. It is visible even with all three services inactive.
@@ -1080,6 +1095,50 @@ and refuses non-Versatile PB machines. See the
   synchronizes the evidence, and creates only the local receipt. A pending
   file, stale approval or conflicting receipt stays in review. Publish a
   new boot grant separately to resume ordinary startup.
+  If the remaining stage contains an interrupted receipt write, first run
+  `--retain-rc0-nas-receipt-stage --nas-installation-id ID` with the same
+  stopped state on FD 3 and the independently approved current policy on
+  FD 4. The command checks the published policy against the base and intent,
+  then preserves the stage only if its bytes are an exact prefix of the
+  expected receipt. The retained file is named
+  `.nas-policy-retained-receipt-stage-REVISION` in the state root. Rerun
+  `--confirm-rc0-nas-publication` with the same proof to publish the receipt.
+  If another confirmation is interrupted at that revision, retain its stage
+  under the same name with an additional numbered suffix from `-2` through
+  `-32`. Earlier stages stay in place. A gap, mismatched stage or exhausted
+  list of retention names requires console review.
+- If a save stopped before replacing `nas-services.json`, the stopped root
+  console can run `--retain-rc0-nas-stage --nas-installation-id ID` after
+  withdrawing the boot grant. Supply the original admitted state directory
+  on FD 3 and a separate read-only copy of the exact approved previous policy
+  on FD 4. The approved copy must match both the current policy and the new
+  transaction's complete base. The command accepts a new intent naming that
+  base, or an interruption before the new intent was published. In the latter
+  case there may be no recorded operation, or the previous matching intent and
+  receipt may remain. The command verifies that pair against the approved policy.
+  If the new intent is already recorded and the previous receipt remains, the
+  console review reports `unconfirmed-base-with-previous-receipt`. Recovery
+  requires both records to name the approved policy at their shared revision,
+  with distinct operation IDs and the pending filename absent from the journal.
+  It keeps the current policy and moves the journal evidence and any pending
+  file to `.nas-policy-retained-*` roles in the state root, suffixed with the
+  current revision. A repeat can finish an interrupted move using the same
+  approval. An absent or inconsistent base, conflicting records or an occupied
+  retention role with a second copy still in the journal requires review.
+  Publish a new boot grant for the verified previous policy to restart.
+- If a save stopped during its first write, before the new transaction's
+  base was published, use `--retain-rc0-nas-base-stage --nas-installation-id ID`
+  with the same stopped state and independently approved current policy on
+  FD 3 and FD 4. The command accepts the original two roles from provisioning
+  or a previously completed transaction with a matching receipt. It preserves
+  a pending file that is an exact prefix of the current policy under
+  `.nas-policy-retained-base-stage-REVISION` in the state root. Further
+  interrupted first writes at the same revision add `-2` through `-32` to
+  that name and preserve all earlier files. With no pending stage, rerunning
+  the command synchronizes the last retained file again. A gap, mismatched
+  evidence or another interruption after all 32 names are occupied requires
+  console review. The current policy and its complete receipt stay available
+  for the next boot and save.
 - An early Linux launcher can use `--supervise-rc0-boot` to hand off the
   same admitted state directory on FD 3, a private read-only boot record
   on FD 4 and the independent confirmed policy bytes on FD 5. FD 4 must
@@ -1117,7 +1176,12 @@ and refuses non-Versatile PB machines. See the
   address on the original subnet. It keeps the original address and all
   other settings. The launcher retains independent LAN allocation authority.
   An administrator can review the offer with `GET /api/v1/network/trial` and
-  start it using the IPv4 address trial panel. The start request requires
+  start it using the IPv4 address trial panel. A first offer requires the
+  original address on its approved port and the candidate address absent
+  from the local address table. The status check returns 503
+  `network_trial_reconciliation_required` if it cannot verify that state,
+  or if the same check fails after the previous policy was restored.
+  The start request requires
   the digest, an authenticated HTTPS session and a CSRF token, and must reach
   the original address. Confirm through the same trusted HTTPS management
   name on a connection to the candidate address. The dedicated journal
@@ -1151,7 +1215,8 @@ and refuses non-Versatile PB machines. See the
   conflicting evidence requires review. Both actions leave the live addresses
   alone. Publish a new boot grant with the same approved network binding
   and start RC0 normally to reconcile the address selected by that record.
-  The `confirmed` phase from GET describes the durable journal decision.
+  The `confirmed` phase from GET requires the durable journal decision and
+  observation of the permanent alias on the approved port.
   If the live address change cannot be verified after writing that decision,
   the confirmation request returns 503 `network_trial_reconciliation_required`.
   The panel keeps the original and candidate addresses visible and directs
@@ -1358,7 +1423,10 @@ and refuses non-Versatile PB machines. See the
   read the confirmed journal phase and revision. Use `disable-for-rotation`,
   `replace-password` with private stdin, and `reenable` as separate commands.
   For each change, obtain the current revision again and pass it with
-  `--expected-samba-revision`. The rotation preserves the Unix identity,
+  `--expected-samba-revision`. A stable journal can refuse a stale request
+  or a password replacement in the wrong phase before preparing Samba.
+  Requests eligible to proceed still require the full identity and
+  credential database checks. The rotation preserves the Unix identity,
   desired account and shares. If maintenance ends after disable, a separate
   `reenable` can restore the retained credential. A confirmed replacement
   stays disabled until explicit re-enable. When an interrupted journal
@@ -2329,6 +2397,9 @@ previews include `backing_capacities`: decimal strings keyed by backing ID, only
 for exact presentation/comparison. Canonical policy and backup formats are unchanged.
 Uncertain saves block further UI writes until explicit comparison of the complete
 current definitions; this never retries a PUT or acknowledges its earlier reply.
+When the NAS policy endpoints report that reconciliation is required, the
+dashboard directs the operator to check management status at the root console.
+It keeps an attempted save pending until an explicit comparison succeeds.
 Using the keyboard, activate **Review complete backup**, then tab to the
 change table before **Save reviewed NAS configuration**. A pending review
 keeps focus on Review. Save moves focus to the status message. If the reply
@@ -2337,8 +2408,9 @@ still has focus. Completing the comparison returns focus to the backup picker.
 The Chromium test exercises this flow at 390 pixels with real HTTPS sign-in
 and synthetic restore replies. It passed with both the host API and the
 ARMv5 API under QEMU user-mode emulation. The test checks the exact 64-bit
-capacity in the review, unchanged candidate bytes and one explicit PUT after
-a lost reply.
+capacity in the review, unchanged candidate bytes and one explicit PUT. After
+a lost reply, it checks that a blocked comparison shows the console recovery
+message and that a later successful comparison returns focus to the backup picker.
 Closing the transport waits for its active RPC, prevents later RPCs and disposes
 the lookup descriptor once; it does not close the root Owner or stop its service.
 Filesystem operations remain cooperatively bounded. This is desired state only:

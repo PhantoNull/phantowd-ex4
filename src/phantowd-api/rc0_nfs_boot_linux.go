@@ -27,7 +27,7 @@ func (a rc0ServiceEndpoint) valid() bool {
 // The private stop socket admits one request to the original supervisor.
 // Drain confirmation is volatile and accepted only together with that stop.
 type rc0BootStopAuthority struct {
-	nfs, ready, stopping atomic.Bool
+	nfs, ready, stopping, policyReview atomic.Bool
 	// Assigned before ready is published and retained for the boot lifetime.
 	stopSamba func(context.Context) error
 	stopISCSI func(context.Context) error

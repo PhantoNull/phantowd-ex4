@@ -262,9 +262,10 @@ class BuildFeedbackTests(unittest.TestCase):
                 name = verifier["guest_log_name"](interrupted, role)
                 logs[name] = ("\n".join(pair["PAIRS"][interrupted][role]) + "\n").encode()
 
-            def run(lines, strict=False, selected=boot, selected_mode=mode, guest_logs=logs):
+            def run(lines, strict=False, selected=boot, selected_mode=mode, guest_logs=logs, require_remap=False):
                 evidence = {**guest_logs, "runner.log": ("\n".join(lines) + "\n").encode()}
-                check(selected_mode, evidence, selected, pair, require_service_boot_sets=strict)
+                check(selected_mode, evidence, selected, pair, require_service_boot_sets=strict,
+                      require_share_remap=require_remap)
 
             stamps = [
                 f"PHANTOWD_RC0_SERVICE_ARCHIVE_BOOT phase={phase} role={role} "
@@ -307,6 +308,19 @@ class BuildFeedbackTests(unittest.TestCase):
                 without_ext2_boot = {**native_logs, name: xz_mount}
                 with self.assertRaisesRegex(ValueError, "read-only ext2 fallback mount"):
                     run(ordered, selected_mode=native_mode, guest_logs=without_ext2_boot)
+                remap = ("PHANTOWD_RC0_SHARE_REMAP protocol=nfs "
+                         "identity_map=verified tree=verified archive=verified")
+                if mode == "nfs-interruption":
+                    run([remap, *ordered], selected_mode=native_mode, guest_logs=native_logs, require_remap=True)
+                    run([remap, *ordered], selected_mode=native_mode, guest_logs=native_logs)
+                    for changed in (ordered, [*ordered, remap], [remap, remap, *ordered],
+                                    [remap.replace("protocol=nfs", "protocol=smb"), *ordered],
+                                    [remap.replace("tree=verified", "tree=unchecked"), *ordered]):
+                        with self.assertRaisesRegex(ValueError, "share remap"):
+                            run(changed, selected_mode=native_mode, guest_logs=native_logs, require_remap=True)
+                else:
+                    with self.assertRaisesRegex(ValueError, "share remap"):
+                        run([remap, *ordered], selected_mode=native_mode, guest_logs=native_logs)
 
     def test_native_trial_requires_the_deadline_between_reset_and_fallback(self):
         verifier = runpy.run_path(str(ROOT / "support/verify-rc0-recovery-evidence.py"))
@@ -794,7 +808,32 @@ class BuildFeedbackTests(unittest.TestCase):
                         pair.check_guest("mixed", "client", 0, client, require_full_volume=True)
                     full_volume = pair.MIXED_FULL_VOLUME["client"]
                     client.write_text("\n".join((*client_rows, full_volume)) + "\n")
+                    with self.assertRaisesRegex(RuntimeError, "lacks the full-volume iSCSI result"):
+                        pair.check_guest("mixed", "client", 0, client, require_full_volume=True)
+                    client.write_text("\n".join((*client_rows, full_volume, pair.MIXED_FULL_ISCSI["client"])) + "\n")
                     pair.check_guest("mixed", "client", 0, client, require_full_volume=True)
+                    incomplete = subprocess.run(command, capture_output=True, timeout=5)
+                    self.assertEqual(incomplete.returncode, 1, incomplete.stderr)
+                    self.assertIn(b"lacks a matching full-volume iSCSI result", incomplete.stderr)
+                    server.write_text("\n".join((*pressure_rows, pair.MIXED_FULL_ISCSI["server"])) + "\n")
+                    completed = subprocess.run(command, capture_output=True, timeout=5)
+                    self.assertEqual(completed.returncode, 0, completed.stderr)
+                    self.assertEqual(json.loads(completed.stdout)["full_volume_iscsi_luns"], 2)
+                    oom = pair.MIXED_OOM_MARKER
+                    server_log = server.read_text()
+                    client_log = client.read_text()
+                    server.write_text(server_log.replace(server_markers[-2], oom + "\n" + server_markers[-2]))
+                    incomplete_oom = subprocess.run(command, capture_output=True, timeout=5)
+                    self.assertEqual(incomplete_oom.returncode, 1, incomplete_oom.stderr)
+                    self.assertIn(b"lacks a matching guest OOM counter", incomplete_oom.stderr)
+                    client.write_text(oom + "\n" + client_log)
+                    for role, log in (("server", server), ("client", client)):
+                        pair.check_guest("mixed", role, 0, log, require_no_oom=True)
+                    complete_oom = subprocess.run(command, capture_output=True, timeout=5)
+                    self.assertEqual(complete_oom.returncode, 0, complete_oom.stderr)
+                    self.assertEqual(json.loads(complete_oom.stdout)["guest_oom_kills"], {"server": 0, "client": 0})
+                    server.write_text(server_log)
+                    client.write_text(client_log)
                     with client.open("a") as log:
                         log.write(full_volume + "\n")
                     with self.assertRaisesRegex(RuntimeError, "lacks the full data volume result"):
@@ -812,6 +851,23 @@ class BuildFeedbackTests(unittest.TestCase):
             invalid = subprocess.run(command, capture_output=True, timeout=5)
             self.assertEqual(invalid.returncode, 1, invalid.stderr)
             self.assertEqual(invalid.stdout, b"")
+
+    def test_mixed_oom_receipt_requires_both_guests_to_report_zero(self):
+        path = ROOT / "support/qemu-rc0-pair.py"
+        spec = importlib.util.spec_from_file_location("rc0_pair", path)
+        pair = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pair)
+        valid = pair.MIXED_OOM_MARKER
+        server_terminal = pair.PAIRS["mixed"]["server"][-2]
+        client_terminal = pair.PAIRS["mixed"]["client"][0]
+        for marker in (server_terminal, client_terminal):
+            with self.subTest(role_marker=marker):
+                self.assertFalse(pair.check_mixed_oom([marker], marker, required=False))
+                self.assertTrue(pair.check_mixed_oom([valid, marker], marker, required=True))
+                for rows in ([marker], [marker, valid], [valid, valid, marker],
+                             [valid.replace("=0", "=1"), marker], [valid + " extra", marker]):
+                    with self.assertRaisesRegex(RuntimeError, "guest OOM counter"):
+                        pair.check_mixed_oom(rows, marker, required=True)
 
     def test_client_waits_for_one_complete_live_listener_marker(self):
         path = ROOT / "support/qemu-rc0-pair.py"

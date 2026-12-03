@@ -8,13 +8,40 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicyevidence"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicystore"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/revisionstore"
 	"golang.org/x/sys/unix"
 )
 
 func confirmInheritedRC0NASPublication(ctx context.Context, installation string) error {
+	return withInheritedRC0NASPublication(ctx, installation, func(policy, _ *os.File, approved []byte, _ unix.Stat_t) error {
+		return naspolicystore.ConfirmPublished(ctx, policy, installation, approved)
+	})
+}
+
+func retainInheritedRC0NASStage(ctx context.Context, installation string) error {
+	return withInheritedRC0NASPublication(ctx, installation, func(policy, root *os.File, approved []byte, proof unix.Stat_t) error {
+		return revisionstore.RetainUnpublishedNASPolicy(ctx, policy, root, installation, approved, proof)
+	})
+}
+
+func retainInheritedRC0NASReceiptStage(ctx context.Context, installation string) error {
+	return withInheritedRC0NASPublication(ctx, installation, func(policy, root *os.File, approved []byte, proof unix.Stat_t) error {
+		return revisionstore.RetainNASReceiptStage(ctx, policy, root, installation, approved, proof)
+	})
+}
+
+func retainInheritedRC0NASBaseStage(ctx context.Context, installation string) error {
+	return withInheritedRC0NASPublication(ctx, installation, func(policy, root *os.File, approved []byte, proof unix.Stat_t) error {
+		return revisionstore.RetainNASBaseStage(ctx, policy, root, installation, approved, proof)
+	})
+}
+
+func withInheritedRC0NASPublication(ctx context.Context, installation string,
+	operation func(policy, root *os.File, approved []byte, proof unix.Stat_t) error) error {
 	if installation == "" {
 		return errRC0Review
 	}
@@ -46,7 +73,7 @@ func confirmInheritedRC0NASPublication(ctx context.Context, installation string)
 		if err != nil || !sameRC0PrivateStateRole(root, role, original) || !independentRC0PolicyProof(policy, proofInfo) {
 			return errRC0Review
 		}
-		if err := naspolicystore.ConfirmPublished(ctx, policy, installation, approved); err != nil {
+		if err := operation(policy, root, approved, proofInfo); err != nil {
 			return err
 		}
 		if !sameRC0PrivateStateRole(root, role, original) {
@@ -102,6 +129,8 @@ func writeInheritedRC0NASPublicationReview(ctx context.Context, installation str
 			report.State = "no-recorded-operation"
 		case naspolicyevidence.UnconfirmedBase:
 			report.State = "unconfirmed-base"
+		case naspolicyevidence.UnconfirmedBaseWithPreviousReceipt:
+			report.State = "unconfirmed-base-with-previous-receipt"
 		case naspolicyevidence.UnconfirmedPublication:
 			report.State = "unconfirmed-publication"
 		case naspolicyevidence.MatchingLocalRecords:

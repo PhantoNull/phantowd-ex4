@@ -871,6 +871,10 @@ and recovery do not. **Depends on:** M0 for tests; M7 for physical placement.
   For `review-required`, stderr distinguishes unconfirmed staging, an
   unconfirmed grant, an unverified control directory and a supervisor that
   did not acknowledge readiness. The diagnostic uses fixed labels.
+  A policy save that reaches reconciliation also reports
+  `policy-reconciliation-required`. The management listener retains HTTPS
+  authentication and the original console stop authority until the operator
+  stops the supervisor for offline recovery.
   Status and startup verify the published policy bytes against the digest
   in the published boot record. A readable policy with a different digest
   requires review before launch. The console can inspect state media and the
@@ -4637,13 +4641,19 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   backing bytes in both rounds and requires explicit drain before shutdown.
   Between rounds the guest now fills the disposable data volume. The NFS
   client must receive `ENOSPC` on a new write. The original SMB and NFS files
-  stay readable, the original LUN blocks still match, and HTTPS stays
-  authenticated. The same three sessions must write again after releasing
+  stay readable, and HTTPS stays authenticated. While ext4 still reports
+  zero available blocks, the original iSCSI session writes, flushes and
+  rereads both preallocated LUNs. The client waits for whole-LUN cache
+  synchronization with a successful SCSI status and zero transfer residual
+  for each LUN. The server checks both backing files.
+  The same three sessions must write again after releasing
   disk space while the server guest holds 128 MiB of resident anonymous
   memory. The authenticated system view must show at least 96 MiB less
   available memory during those writes and at least 96 MiB recovered after
   releasing the pages. The QEMU runner verifies the recorded samples and the
-  same backing data through both rounds.
+  same backing data through both rounds. Before reporting success, each
+  freshly booted guest must read a zero Linux OOM kill count after the
+  workload and service drain. The mixed evidence records both observations.
   The disposable campaign covers concurrent service behavior with small transfers. Sustained
   workload, resource limits and thermal acceptance remain physical tests.
   The peer guest starts after the normal-init server opens the fixture's
@@ -4680,8 +4690,10 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   [Recheck a mixed-load record](support/REPRODUCIBILITY.md#keep-the-mixed-load-measurements)
   [Linux CPU counter reference](https://docs.kernel.org/filesystems/proc.html)
   These are bounded samples from two 256 MiB Versatile PB guests with synthetic data.
-  The dedicated EX4 campaign must measure sustained throughput, tail latency,
-  memory peaks, CPU and thermal behavior before setting release budgets.
+  The [dedicated EX4 performance campaign](board/wd/ex4/HARDWARE-QUALIFICATION.md#measure-performance-on-the-dedicated-ex4)
+  specifies repeated startup and sustained workloads, resource sampling,
+  recovery and integrity checks. Its physical baseline results establish the
+  budgets for the subsequent release acceptance run.
 - **M11.3 — Security review.** Inventory exposed listeners, privileged boundaries,
   enrollment/recovery, updates, sessions, secrets, application execution and data
   access. Review dependency advisories and document mitigation/response ownership.

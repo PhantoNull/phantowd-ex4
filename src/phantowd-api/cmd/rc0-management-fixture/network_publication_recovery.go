@@ -50,6 +50,18 @@ func proveNetworkPublicationRecovery(ctx context.Context, credentials []byte) er
 	}
 	previous, candidate := fixtureRecoveryNetworkPolicies(previousAddr, candidateAddr)
 	port := networkpolicy.IPv4TrialPort{Slot: "lan-1", IfIndex: uint32(nic.Index), MAC: [6]byte(nic.HardwareAddr)}
+	proposal, err := json.Marshal(struct {
+		Format        string               `json:"format"`
+		Previous      networkpolicy.Policy `json:"previous"`
+		Candidate     networkpolicy.Policy `json:"candidate"`
+		WindowSeconds int                  `json:"window_seconds"`
+	}{"phantowd-ipv4-trial-proposal-v1", previous, candidate, int(window / time.Second)})
+	if err != nil {
+		return err
+	}
+	if err := checkFixtureFirstNetworkOffer(ctx, directory, proposal, port, candidateAddr, nic.Name); err != nil {
+		return err
+	}
 	applied, err := stageFixtureNetworkPublication(ctx, directory, previous, candidate, port, window)
 	if err != nil {
 		return err
@@ -102,15 +114,6 @@ func proveNetworkPublicationRecovery(ctx context.Context, credentials []byte) er
 	}
 	if !refused("confirm", approved) || !refused("retain", different) || !refused("retain", current) {
 		return errors.New("network recovery accepted a staged confirmation or an unapproved current record")
-	}
-	proposal, err := json.Marshal(struct {
-		Format        string               `json:"format"`
-		Previous      networkpolicy.Policy `json:"previous"`
-		Candidate     networkpolicy.Policy `json:"candidate"`
-		WindowSeconds int                  `json:"window_seconds"`
-	}{"phantowd-ipv4-trial-proposal-v1", previous, candidate, int(window / time.Second)})
-	if err != nil {
-		return err
 	}
 	if err := errors.Join(
 		os.WriteFile(root+"/network-ipv4-proposal.json", proposal, 0600),
@@ -176,15 +179,36 @@ func proveNetworkPublicationRecovery(ctx context.Context, credentials []byte) er
 	if err := runInitHook(ctx, "start"); err != nil {
 		return err
 	}
+	const trialPath = "/api/v1/network/trial"
 	_, probeErr := observeHTTPSWithProbe(ctx, credentials, func(client *http.Client) error {
-		data, err := fixtureManagementRequest(ctx, client, http.MethodGet, "/api/v1/network/trial", nil, "", http.StatusOK)
+		data, err := fixtureManagementRequest(ctx, client, http.MethodGet, trialPath, nil, "", http.StatusOK)
 		var offer networkpolicy.IPv4TrialOffer
 		if err != nil || json.Unmarshal(data, &offer) != nil || !offer.Valid() ||
 			offer.Phase != networkpolicy.TrialUsePrevious || offer.Previous.String() != previousAddr ||
 			offer.Candidate.String() != candidateAddr || offer.CandidateSHA256 != fmt.Sprintf("%x", digest) {
 			return fmt.Errorf("network startup did not select the original address: %q (%v)", data, err)
 		}
-		return nil
+		reviewed, err := os.ReadFile(current)
+		if err != nil {
+			return err
+		}
+		stamp, err := os.Stat(current)
+		if err != nil {
+			return err
+		}
+		if err := nfsCommand(ctx, "ip", "addr", "add", candidateAddr, "dev", nic.Name); err != nil {
+			return err
+		}
+		review, reviewErr := fixtureManagementRequest(ctx, client, http.MethodGet, trialPath, nil, "", http.StatusServiceUnavailable)
+		clearErr := nfsCommand(ctx, "ip", "addr", "del", candidateAddr, "dev", nic.Name)
+		if err := errors.Join(reviewErr, clearErr); err != nil || string(review) != "{\"error\":\"network_trial_reconciliation_required\"}\n" {
+			return fmt.Errorf("restored IPv4 address drift was not reported for review: %q (%v)", review, err)
+		}
+		rechecked, err := fixtureManagementRequest(ctx, client, http.MethodGet, trialPath, nil, "", http.StatusOK)
+		if err != nil || !bytes.Equal(data, rechecked) {
+			return fmt.Errorf("the original IPv4 observation did not return after clearing drift: %q (%v)", rechecked, err)
+		}
+		return checkFixtureNetworkEvidence(current, stamp, reviewed)
 	})
 	if err := errors.Join(probeErr, runInitHook(ctx, "stop"), withdrawInitGrant(ctx), runtimeAbsent()); err != nil {
 		return err
@@ -192,7 +216,44 @@ func proveNetworkPublicationRecovery(ctx context.Context, credentials []byte) er
 	if err := errors.Join(checkFixtureNetworkEvidence(retained, stamp, staged), checkFixtureNetworkEvidence(retainedIntent, marker, nil)); err != nil {
 		return err
 	}
+	fmt.Println("PHANTOWD_RC0_NETWORK_OFFER_REVIEW first_offer=verified existing_alias=refused runtime_drift=review-required original_restored=verified journal=unchanged")
 	fmt.Println("PHANTOWD_RC0_NETWORK_PUBLICATION_RECOVERY review=observed proof=independent boot_grant=refused stage=retained intent=confirmed current=unchanged prior_address=selected candidate=absent https=authenticated")
+	return nil
+}
+
+func checkFixtureFirstNetworkOffer(ctx context.Context, directory string, raw []byte, port networkpolicy.IPv4TrialPort,
+	candidate, device string) (result error) {
+	now, err := networkpolicy.ReadTrialClock()
+	if err != nil {
+		return err
+	}
+	proposal, err := networkpolicy.DecodeIPv4TrialProposal(bytes.NewReader(raw), now)
+	if err != nil {
+		return err
+	}
+	role, err := os.Open(directory)
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, role.Close()) }()
+	journal, err := networkpolicy.OpenTrialJournal(role)
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, journal.Close()) }()
+	if offer, err := journal.ProposalStatus(proposal, port); err != nil || offer.Phase != networkpolicy.TrialAvailable {
+		return fmt.Errorf("the verified original IPv4 address did not support a first offer: %v", err)
+	}
+	if err := nfsCommand(ctx, "ip", "addr", "add", candidate, "dev", device); err != nil {
+		return err
+	}
+	offer, statusErr := journal.ProposalStatus(proposal, port)
+	if err := nfsCommand(ctx, "ip", "addr", "del", candidate, "dev", device); err != nil {
+		return err
+	}
+	if !errors.Is(statusErr, networkpolicy.ErrIPv4TrialReconciliation) || offer.Valid() {
+		return fmt.Errorf("an existing IPv4 alias did not withhold the first offer: %v", statusErr)
+	}
 	return nil
 }
 

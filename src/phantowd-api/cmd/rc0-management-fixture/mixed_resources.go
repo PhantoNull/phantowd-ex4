@@ -8,6 +8,7 @@ package main
 import (
 	"bufio"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"os"
@@ -94,4 +95,49 @@ func guestCPUTicks(before, after guestCPUCounters) (active, total uint64, err er
 		return 0, 0, errors.New("aggregate CPU counter interval is empty")
 	}
 	return active, total, nil
+}
+
+func checkMixedGuestOOM() error {
+	vmstat, err := os.Open("/proc/vmstat")
+	if err != nil {
+		return err
+	}
+	defer vmstat.Close()
+	count, err := parseGuestOOMKills(vmstat)
+	if err != nil {
+		return err
+	}
+	if count != 0 {
+		return fmt.Errorf("mixed guest kernel reported %d OOM kills", count)
+	}
+	fmt.Println("PHANTOWD_RC0_MIXED_OOM oom_kill=0")
+	return nil
+}
+
+func parseGuestOOMKills(reader io.Reader) (uint64, error) {
+	bounded := &io.LimitedReader{R: reader, N: 64 << 10}
+	scanner := bufio.NewScanner(bounded)
+	var count uint64
+	var found bool
+	for scanner.Scan() {
+		fields := strings.Fields(scanner.Text())
+		if len(fields) == 0 || fields[0] != "oom_kill" {
+			continue
+		}
+		if found || len(fields) != 2 {
+			return 0, errors.New("invalid guest OOM counter")
+		}
+		parsed, err := strconv.ParseUint(fields[1], 10, 64)
+		if err != nil {
+			return 0, errors.New("invalid guest OOM counter")
+		}
+		count, found = parsed, true
+	}
+	if err := scanner.Err(); err != nil {
+		return 0, err
+	}
+	if !found || bounded.N == 0 {
+		return 0, errors.New("missing or incomplete guest OOM counter")
+	}
+	return count, nil
 }

@@ -43,7 +43,7 @@ phantowd-lab inspect-md-v1.2-partition IMAGE-FILE GPT-PARTITION-NUMBER
 phantowd-lab inspect-md-v1.0-partition IMAGE-FILE GPT-PARTITION-NUMBER
 phantowd-lab inspect-md-v1.0-component COMPONENT-IMAGE-FILE
 phantowd-lab inspect-md-v1.0-component-set [--compare-raid1-data [--inspect-ext [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE [--restore-space-estimate-sha256 SHA256]]]] COMPONENT-IMAGE-1 COMPONENT-IMAGE-2 [COMPONENT-IMAGE-3 [COMPONENT-IMAGE-4]]
-phantowd-lab inspect-md-v1.0-component-set --compare-raid1-data [--inspect-ext [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE [--restore-space-estimate-sha256 SHA256]]] --gpt-partitions N,N[,N[,N]] DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]
+phantowd-lab inspect-md-v1.0-component-set --compare-raid1-data [--inspect-ext [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE [--restore-space-estimate-sha256 SHA256]]] (--gpt-partitions N,N[,N[,N]] | --dos-partitions N,N[,N[,N]]) DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]
 phantowd-lab inspect-md-v0.90-component COMPONENT-IMAGE-FILE
 phantowd-lab inspect-md-v0.90-partition DISK-IMAGE-FILE GPT-PARTITION-NUMBER
 phantowd-lab inventory-rootfs [--summary] DIRECTORY
@@ -637,6 +637,13 @@ It creates no extracted partition files. The report retains the partition
 numbers. A missing partition, invalid GPT or repeated disk file returns exit
 `1`. Use the separate storage image-set assessment to inspect the other
 partitions.
+
+For whole DOS/MBR disk images with independently confirmed 512-byte logical
+sectors, use `--dos-partitions`. Supply one primary slot (1–4) per image in
+input order. The command checks the whole primary table on each image and
+records `partition_table: dos-primary`. It refuses extended, protective,
+hybrid, translated-overlay or overlapping tables, missing slots and repeated
+files. The same MD v1.0 checks, data comparison and `--inspect-ext` options apply.
 
 `support/test-qemu-md-v10.ps1` exercises the firmware's internal bounded MD
 v1.0 reader and the offline GPT-partition/whole-disk/component-set comparators

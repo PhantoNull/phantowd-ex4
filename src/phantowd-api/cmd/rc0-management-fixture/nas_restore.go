@@ -19,11 +19,14 @@ import (
 	"strings"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicy"
+	"golang.org/x/sys/unix"
 )
 
 const configurationPath = "/api/v1/nas-services/configuration"
 
 const restoreCurrentPolicy = root + "/nas-policy/nas-services.json"
+const retainNASReceiptStage = "--retain-rc0-nas-receipt-stage"
+const retainNASBaseStage = "--retain-rc0-nas-base-stage"
 
 func rehearseNASRestore(ctx context.Context, credentials []byte, phase string) error {
 	firstBoot := phase == "restore-seed"
@@ -81,6 +84,20 @@ func rehearseNASRestore(ctx context.Context, credentials []byte, phase string) e
 			return err
 		}
 	}
+	if firstBoot || recovery {
+		approved := []byte(policy)
+		if recovery {
+			approved = expected
+		}
+		if err := retainFixtureNASBase(ctx, approved, revision, publish); err != nil {
+			return err
+		}
+		if firstBoot {
+			if err := retainFixtureNASIntentGap(ctx, approved, nil, revision, publish); err != nil {
+				return err
+			}
+		}
+	}
 	if err := publish(); err != nil {
 		return fmt.Errorf("publish NAS restore boot grant: %w", err)
 	}
@@ -92,10 +109,13 @@ func rehearseNASRestore(ctx context.Context, credentials []byte, phase string) e
 			return saveFixtureRestore(ctx, client, []byte(proposed), expected)
 		}
 		if recovery && (!nasRestoreRefused(ctx, confirmFixtureNASPublication(ctx, proof)) ||
-			!nasRestoreRefused(ctx, checkFixtureNASPublicationReview(ctx, "matching-local-records", false))) {
+			!nasRestoreRefused(ctx, runFixtureNASPublicationAction(ctx, "--retain-rc0-nas-stage", proof)) ||
+			!nasRestoreRefused(ctx, runFixtureNASPublicationAction(ctx, retainNASReceiptStage, proof)) ||
+			!nasRestoreRefused(ctx, runFixtureNASPublicationAction(ctx, retainNASBaseStage, proof)) ||
+			!nasRestoreRefused(ctx, checkFixtureNASPublicationReview(ctx, "matching-local-records", 2, true, false))) {
 			return errors.New("policy publication review or recovery accepted a live boot grant")
 		}
-		return checkFixtureRestoreReadback(ctx, client, expected)
+		return checkFixtureRestoreReadback(ctx, client, expected, 2)
 	})
 	stopErr := runInitHook(ctx, "stop")
 	if err := errors.Join(err, stopErr); err != nil {
@@ -107,6 +127,11 @@ func rehearseNASRestore(ctx context.Context, credentials []byte, phase string) e
 	saved, err := os.ReadFile(restoreCurrentPolicy)
 	if err != nil || !bytes.Equal(saved, expected) {
 		return errors.New("saved NAS restore bytes differ after shutdown")
+	}
+	if recovery {
+		if err := retainFixtureNASUnpublished(ctx, expected, publish, credentials); err != nil {
+			return err
+		}
 	}
 	switch phase {
 	case "restore-seed":
@@ -125,7 +150,11 @@ func nasRestoreRefused(ctx context.Context, err error) bool {
 	return errors.As(err, &exit) && exit.ExitCode() == 1 && ctx.Err() == nil
 }
 
-func confirmFixtureNASPublication(ctx context.Context, approval string) (result error) {
+func confirmFixtureNASPublication(ctx context.Context, approval string) error {
+	return runFixtureNASPublicationAction(ctx, "--confirm-rc0-nas-publication", approval)
+}
+
+func runFixtureNASPublicationAction(ctx context.Context, action, approval string) (result error) {
 	state, err := os.Open(root)
 	if err != nil {
 		return err
@@ -136,13 +165,13 @@ func confirmFixtureNASPublication(ctx context.Context, approval string) (result 
 		return err
 	}
 	defer func() { result = errors.Join(result, confirmation.Close()) }()
-	cmd := exec.CommandContext(ctx, api, "--confirm-rc0-nas-publication", "--nas-installation-id", install)
+	cmd := exec.CommandContext(ctx, api, action, "--nas-installation-id", install)
 	cmd.ExtraFiles = []*os.File{state, confirmation}
 	cmd.Stderr = os.Stderr
 	return cmd.Run()
 }
 
-func checkFixtureNASPublicationReview(ctx context.Context, wantState string, wantStage bool) (result error) {
+func checkFixtureNASPublicationReview(ctx context.Context, wantState string, wantRevision uint64, wantBase, wantStage bool) (result error) {
 	state, err := os.Open(root)
 	if err != nil {
 		return err
@@ -155,7 +184,7 @@ func checkFixtureNASPublicationReview(ctx context.Context, wantState string, wan
 	if err != nil {
 		return err
 	}
-	expected := fmt.Sprintf("{\"schema_version\":1,\"state\":%q,\"current_revision\":2,\"base_present\":true,\"stage_present\":%t}\n", wantState, wantStage)
+	expected := fmt.Sprintf("{\"schema_version\":1,\"state\":%q,\"current_revision\":%d,\"base_present\":%t,\"stage_present\":%t}\n", wantState, wantRevision, wantBase, wantStage)
 	if string(data) != expected {
 		return errors.New("unexpected NAS policy publication observation")
 	}
@@ -165,6 +194,7 @@ func checkFixtureNASPublicationReview(ctx context.Context, wantState string, wan
 func recoverFixtureNASPublication(ctx context.Context, tryBoot func() error) error {
 	const receipt = root + "/nas-policy/.nas-services.receipt"
 	const pending = root + "/nas-policy/.nas-services.pending"
+	const retained = root + "/.nas-policy-retained-receipt-stage-2"
 	original, err := os.Stat(restoreCurrentPolicy)
 	if err != nil {
 		return err
@@ -187,50 +217,112 @@ func recoverFixtureNASPublication(ctx context.Context, tryBoot func() error) err
 		!nasRestoreRefused(ctx, confirmFixtureNASPublication(ctx, restoreCurrentPolicy)) {
 		return errors.New("incomplete policy boot, prior revision or same-file confirmation was accepted")
 	}
-	if err := checkFixtureNASPublicationReview(ctx, "unconfirmed-publication", false); err != nil {
+	if err := checkFixtureNASPublicationReview(ctx, "unconfirmed-publication", 2, true, false); err != nil {
 		return err
 	}
-	if err := os.WriteFile(pending, expected, 0600); err != nil {
+	staged := expected[:len(expected)/2]
+	unexpected := bytes.Clone(staged)
+	unexpected[0] ^= 1
+	if err := os.WriteFile(pending, unexpected, 0600); err != nil {
+		return err
+	}
+	if !nasRestoreRefused(ctx, runFixtureNASPublicationAction(ctx, retainNASReceiptStage, proof)) {
+		return errors.New("receipt retention accepted unrelated stage bytes")
+	}
+	if got, err := os.ReadFile(pending); err != nil || !bytes.Equal(got, unexpected) {
+		return errors.New("refused receipt retention changed the stage")
+	}
+	if err := os.WriteFile(pending, staged, 0600); err != nil {
 		return err
 	}
 	beforeStage, err := os.Stat(pending)
 	if err != nil {
 		return err
 	}
-	if err := checkFixtureNASPublicationReview(ctx, "inconsistent", true); err != nil {
+	if err := checkFixtureNASPublicationReview(ctx, "inconsistent", 2, true, true); err != nil {
 		return err
 	}
 	stage, err := os.Stat(pending)
 	if err != nil || !os.SameFile(beforeStage, stage) || stage.Size() != beforeStage.Size() || !stage.ModTime().Equal(beforeStage.ModTime()) {
 		return errors.New("publication review changed the pending evidence inode")
 	}
-	if !nasRestoreRefused(ctx, confirmFixtureNASPublication(ctx, proof)) {
-		return errors.New("recovery accepted a surviving pending file")
+	if !nasRestoreRefused(ctx, confirmFixtureNASPublication(ctx, proof)) ||
+		!nasRestoreRefused(ctx, runFixtureNASPublicationAction(ctx, retainNASReceiptStage, staleApproval)) ||
+		!nasRestoreRefused(ctx, runFixtureNASPublicationAction(ctx, retainNASReceiptStage, restoreCurrentPolicy)) {
+		return errors.New("recovery accepted a surviving pending file, stale approval or same-file approval")
 	}
 	got, err := os.ReadFile(pending)
-	if err != nil || !bytes.Equal(got, expected) {
+	if err != nil || !bytes.Equal(got, staged) {
 		return errors.New("pending evidence was changed")
 	}
 	if _, err := os.Lstat(receipt); !errors.Is(err, os.ErrNotExist) {
 		return errors.New("a refused recovery published a receipt")
 	}
-	if err := os.Remove(pending); err != nil {
+	for range 2 {
+		if err := runFixtureNASPublicationAction(ctx, retainNASReceiptStage, proof); err != nil {
+			return err
+		}
+	}
+	if !nasRestoreRefused(ctx, tryBoot()) {
+		return errors.New("receipt stage retention alone allowed boot before confirmation")
+	}
+	if err := withFullFixtureSpace(initialStateParent, 32<<20, func() error {
+		var fs unix.Statfs_t
+		if err := unix.Statfs(initialStateParent, &fs); err != nil || fs.Bavail != 0 || fs.Ffree == 0 {
+			return errors.New("receipt confirmation requires exhausted blocks and free inodes")
+		}
+		if !nasRestoreRefused(ctx, confirmFixtureNASPublication(ctx, proof)) {
+			return errors.New("receipt confirmation unexpectedly succeeded on full state media")
+		}
+		return nil
+	}); err != nil {
 		return err
+	}
+	secondStage, err := os.Lstat(pending)
+	if err != nil || secondStage.Mode() != 0600 || secondStage.Size() != 0 || os.SameFile(secondStage, beforeStage) {
+		return errors.New("failed confirmation did not leave a distinct empty receipt stage")
+	}
+	if !nasRestoreRefused(ctx, tryBoot()) {
+		return errors.New("a second interrupted receipt confirmation allowed boot")
+	}
+	for range 2 {
+		if err := runFixtureNASPublicationAction(ctx, retainNASReceiptStage, proof); err != nil {
+			return err
+		}
+	}
+	if !nasRestoreRefused(ctx, tryBoot()) {
+		return errors.New("retaining the second receipt stage allowed boot before confirmation")
 	}
 	if err := confirmFixtureNASPublication(ctx, proof); err != nil {
 		return err
 	}
-	if err := checkFixtureNASPublicationReview(ctx, "matching-local-records", false); err != nil {
+	if err := runFixtureNASPublicationAction(ctx, retainNASReceiptStage, proof); err != nil {
+		return err
+	}
+	if err := checkFixtureNASPublicationReview(ctx, "matching-local-records", 2, true, false); err != nil {
 		return err
 	}
 	got, err = os.ReadFile(receipt)
 	if err != nil || !bytes.Equal(got, expected) {
 		return errors.New("recovered policy receipt differs from the original completed operation")
 	}
+	retainedStage, err := os.Stat(retained)
+	if err != nil || !os.SameFile(retainedStage, beforeStage) {
+		return errors.New("receipt retention replaced the interrupted stage")
+	}
+	if got, err := os.ReadFile(retained); err != nil || !bytes.Equal(got, staged) {
+		return errors.New("retained partial receipt differs")
+	}
+	another, err := os.Lstat(retained + "-2")
+	if err != nil || !os.SameFile(another, secondStage) || another.Mode() != secondStage.Mode() || another.Size() != 0 {
+		return errors.New("recovery changed the second retained receipt stage")
+	}
 	after, err := os.Stat(restoreCurrentPolicy)
 	if err != nil || !os.SameFile(original, after) {
 		return errors.New("policy recovery replaced the original file")
 	}
+	fmt.Println("PHANTOWD_RC0_NAS_RECEIPT_STAGE_RETAINED unrelated=refused approval=independent prefix=retained retry=verified boot_before_confirmation=refused receipt=verified inode=retained")
+	fmt.Println("PHANTOWD_RC0_NAS_RECEIPT_CONFIRM_RETRIED full_media=verified stages=2 original_inodes=retained boot_before_confirmation=refused receipt=verified revision=2")
 	return nil
 }
 
@@ -277,17 +369,17 @@ func saveFixtureRestore(ctx context.Context, client *http.Client, proposed, expe
 	if _, err := fixtureManagementRequest(ctx, client, http.MethodPut, configurationPath, []byte(candidate.Candidate), auth.CSRF, 409); err != nil {
 		return err
 	}
-	return checkFixtureRestoreReadback(ctx, client, expected)
+	return checkFixtureRestoreReadback(ctx, client, expected, 2)
 }
 
-func checkFixtureRestoreReadback(ctx context.Context, client *http.Client, expected []byte) error {
+func checkFixtureRestoreReadback(ctx context.Context, client *http.Client, expected []byte, revision uint64) error {
 	body, err := fixtureManagementRequest(ctx, client, http.MethodGet, configurationPath, nil, "", 200)
 	var result struct {
 		Revision      uint64          `json:"revision"`
 		Configuration json.RawMessage `json:"configuration"`
 		Applied       bool            `json:"applied"`
 	}
-	if err != nil || json.Unmarshal(body, &result) != nil || result.Revision != 2 ||
+	if err != nil || json.Unmarshal(body, &result) != nil || result.Revision != revision ||
 		result.Applied || !bytes.Equal(result.Configuration, expected) {
 		return errors.New("restored NAS configuration readback differs")
 	}

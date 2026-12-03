@@ -25,6 +25,19 @@ if [ "${1:-}" = --files ] && [ "$#" -eq 2 ]; then
     exit 0
 fi
 
+require_full_media_save=0
+require_repeated_save=0
+case "${1:-}" in
+    --require-full-media-save|--require-repeated-full-media-save)
+        require_full_media_save=1
+        [ "$1" != --require-repeated-full-media-save ] || require_repeated_save=1
+        shift
+        if [ "${1:-}" != state-media ]; then
+            echo 'A full media save record applies only to the state-media phase' >&2
+            exit 2
+        fi ;;
+esac
+
 if [ "$#" -ne 2 ] || [ ! -f "$2" ] || [ -L "$2" ]; then
     echo 'A state recovery phase and its regular guest log are required' >&2
     exit 1
@@ -34,6 +47,8 @@ phase=$1
 case "$phase" in
     state-media)
         summary='PHANTOWD_RC0_STATE_MEDIA_ALLOCATIONS inodes=exhausted blocks=available read_only=observed writes=refused restored=available https=authenticated policy=unchanged' ;;
+    state-media-read-only)
+        summary='PHANTOWD_RC0_NAS_READ_ONLY_SAVE save=refused reason=read_only https=authenticated policy=original stage=absent explicit_retry=verified revision=2' ;;
     network-boot-review)
         summary='PHANTOWD_RC0_NETWORK_BOOT_REVIEW https=authenticated policy=preserved status=review-required start=refused confirm=refused stage=retained' ;;
     network-publication-recovery)
@@ -51,7 +66,7 @@ case "$phase" in
     *) echo 'Unknown state recovery phase' >&2; exit 1 ;;
 esac
 
-awk -v phase="$phase" -v summary="$summary" '
+awk -v phase="$phase" -v summary="$summary" -v require_full_media_save="$require_full_media_save" -v require_repeated_save="$require_repeated_save" '
     function valid_uuid(uuid, groups) {
         return uuid !~ /[^0-9a-f-]/ && split(uuid, groups, "-") == 5 &&
             length(groups[1]) == 8 && length(groups[2]) == 4 && length(groups[3]) == 4 &&
@@ -73,9 +88,17 @@ awk -v phase="$phase" -v summary="$summary" '
     /^EXT4-fs \(sdb\): re-mounted / {
         remounts++
         mode = (remounts == 1 ? "ro." : "r/w.")
-        if (phase != "state-media" || step < 2 || unmount["kernel"] || $4 != state_disk || $5 != mode) failed = 1
+        if ((phase != "state-media" && phase != "state-media-read-only") || step < 2 || unmount["kernel"] || $4 != state_disk || $5 != mode) failed = 1
     }
-    /^PHANTOWD_RC0_(STATE_MEDIA_ALLOCATIONS|NETWORK_BOOT_REVIEW|NETWORK_PUBLICATION_RECOVERY|CHAP_ROTATION_REVIEW|MAINTENANCE_STOP|BOOT_PUBLICATION_RECOVERY|ADMIN_CONSOLE_RECOVERY|ADMIN_CONSOLE_REOPEN)( |$)/ {
+    /^PHANTOWD_RC0_NAS_FULL_MEDIA( |$)/ {
+        if (++full_media != 1 || phase != "state-media" || step != 2 || remounts != 2 ||
+            $0 != "PHANTOWD_RC0_NAS_FULL_MEDIA save=refused reason=enospc console=review pending=retained policy=original tls=original https=restored") failed = 1
+    }
+    /^PHANTOWD_RC0_NAS_REPEATED_FULL_MEDIA( |$)/ {
+        if (++repeated != 1 || phase != "state-media" || step != 2 || full_media != 1 ||
+            $0 != "PHANTOWD_RC0_NAS_REPEATED_FULL_MEDIA saves=2 enospc=verified originals=retained policy=original tls=original https=restored") failed = 1
+    }
+    /^PHANTOWD_RC0_(STATE_MEDIA_ALLOCATIONS|NAS_READ_ONLY_SAVE|NETWORK_BOOT_REVIEW|NETWORK_PUBLICATION_RECOVERY|CHAP_ROTATION_REVIEW|MAINTENANCE_STOP|BOOT_PUBLICATION_RECOVERY|ADMIN_CONSOLE_RECOVERY|ADMIN_CONSOLE_REOPEN)( |$)/ {
         if (++step != 3 || $0 != summary) failed = 1
     }
     /^EXT4-fs \(sdb\): unmounting filesystem / {
@@ -90,7 +113,8 @@ awk -v phase="$phase" -v summary="$summary" '
     /reboot: Restarting system/ { if (++step != 6) failed = 1 }
     /PHANTOWD_RC0_SUPERVISOR_FAILED|Kernel panic/ { failed = 1 }
     END {
-        if (failed || step != 6 || (phase == "state-media" && remounts != 2)) exit 1
+        if (failed || step != 6 || ((phase == "state-media" || phase == "state-media-read-only") && remounts != 2) ||
+            (require_full_media_save && full_media != 1) || (require_repeated_save && repeated != 1)) exit 1
         print summary
     }
 ' "$2"

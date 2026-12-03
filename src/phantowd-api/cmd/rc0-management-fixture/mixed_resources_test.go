@@ -52,3 +52,26 @@ func TestGuestCPUCounterRowRejectsIncompleteEvidence(t *testing.T) {
 		}
 	}
 }
+
+func TestGuestOOMCounter(t *testing.T) {
+	for _, sample := range []struct {
+		input string
+		count uint64
+		valid bool
+	}{
+		{"pgpgin 3\noom_kill 4\npgpgout 8\n", 4, true},
+		{"oom_kill 0\n", 0, true},
+		{"oom_kill 0\noom_kill 0\n", 0, false},
+		{"oom_kill_extra 0\n", 0, false},
+		{"oom_kill 0 1\n", 0, false},
+		{"oom_kill -1\n", 0, false},
+		{"oom_kill\n", 0, false},
+		{"oom_kill 18446744073709551616\n", 0, false},
+		{"oom_kill 0\n" + strings.Repeat("pgpgin 1\n", 8192), 0, false},
+	} {
+		got, err := parseGuestOOMKills(strings.NewReader(sample.input))
+		if (err == nil) != sample.valid || got != sample.count {
+			t.Errorf("input length %d, got %d, %v, want %d, valid %t", len(sample.input), got, err, sample.count, sample.valid)
+		}
+	}
+}

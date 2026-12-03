@@ -125,6 +125,18 @@ func confirmInheritedRC0NASPublication(context.Context, string) error {
 	return errors.New("RC0 policy publication recovery requires Linux")
 }
 
+func retainInheritedRC0NASStage(context.Context, string) error {
+	return errors.New("RC0 policy publication recovery requires Linux")
+}
+
+func retainInheritedRC0NASReceiptStage(context.Context, string) error {
+	return errors.New("RC0 policy publication recovery requires Linux")
+}
+
+func retainInheritedRC0NASBaseStage(context.Context, string) error {
+	return errors.New("RC0 policy publication recovery requires Linux")
+}
+
 func writeInheritedRC0VolumeReview(context.Context, io.Writer) error {
 	return errors.New("RC0 volume registry review requires Linux")
 }
