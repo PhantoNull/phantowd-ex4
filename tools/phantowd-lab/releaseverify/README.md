@@ -29,12 +29,14 @@ The `staging_budget` report records the two subtotals, their sum and the
 limit. Use a limit that leaves separate space for filesystem overhead and
 other work on the scratch volume.
 
-On Linux and Windows, staging also checks the available bytes on its actual
-temporary filesystem before opening either payload set. When space falls
-below the authenticated payload total or cannot be measured, the preview
-returns `staging_space_unavailable` and cleans up its temporary directory.
-The observation is a point-in-time check. Filesystem overhead, quotas and
-concurrent allocations can still cause staged writes to fail.
+On Linux, macOS and Windows, staging checks the actual temporary filesystem
+before opening either payload set. On Linux and macOS it rounds each signed file length to whole filesystem
+blocks and checks the reported free file entries when the filesystem reports
+a finite count. The paired rehearsal accounts for both bundle directories.
+On Windows it checks the available bytes reported for the caller. A shortfall
+or unavailable observation produces `staging_space_unavailable` and removes
+the temporary directory. Filesystem overhead, quotas and concurrent allocation
+can still cause a staged write to fail after this check.
 
 ## Opt-in strict-upgrade preflight
 

@@ -4284,9 +4284,10 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   `plan-install --verify-staging` reuses all metadata admission, copies
   the bounded signed payloads to private scratch, syncs and closes each
   file, and verifies the result by reading it back. Temporary copies are
-  removed before returning the preview. On Linux and Windows, the rehearsal
-  checks the available bytes on the scratch filesystem against both signed
-  payload sets before opening either one. Test multi-payload success,
+  removed before returning the preview. Linux and macOS check the block
+  allocation of each payload and reported file entries on the scratch
+  filesystem. Windows checks the available bytes. Both signed sets are
+  checked before opening either one. Test multi-payload success,
   corrupted and truncated inputs, and unavailable scratch before and
   after admission. Retained device staging and installation remain G8 work.
   The host upgrade rehearsal can also require a separately selected signed

@@ -9,7 +9,7 @@ import (
 )
 
 const stagingLimitFinding = "signed payload lengths exceed the temporary staging byte limit"
-const stagingSpaceFinding = "signed payload lengths exceed the available space on the temporary staging filesystem"
+const stagingSpaceFinding = "signed artifacts exceed the available capacity of the temporary staging filesystem"
 const stagingSpaceUnknownFinding = "available space on the temporary staging filesystem could not be measured"
 
 func stagingBudget(limit int64, candidate, fallback *VerifiedManifest) *StagingBudget {
@@ -49,7 +49,7 @@ func (v *VerifiedManifest) verifyTemporaryStage(source string) (report Report) {
 		return report
 	}
 	defer removeTemporaryStage(stage, &report)
-	if finding := checkStagingSpace(stage, signedPayloadBytes(v)); finding != "" {
+	if finding := checkStagingSpace(stage, v, nil); finding != "" {
 		report.Findings = append(report.Findings, finding)
 		return report
 	}
@@ -64,7 +64,7 @@ func verifyPairedTemporaryStage(candidate, fallback *VerifiedManifest, candidate
 		return candidate.report, fallbackReport
 	}
 	defer removeTemporaryStage(stage, &report, &fallbackReport)
-	if finding := checkStagingSpace(stage, signedPayloadBytes(candidate)+signedPayloadBytes(fallback)); finding != "" {
+	if finding := checkStagingSpace(stage, candidate, fallback); finding != "" {
 		report = candidate.report
 		report.Findings = append(report.Findings, finding)
 		return report, fallback.report
@@ -72,8 +72,19 @@ func verifyPairedTemporaryStage(candidate, fallback *VerifiedManifest, candidate
 	return verifyPairedStage(candidate, fallback, candidateSource, fallbackSource, stage)
 }
 
-func checkStagingSpace(stage string, requiredBytes int64) string {
-	fits, err := stagingFilesystemCanFit(stage, uint64(requiredBytes))
+func checkStagingSpace(stage string, candidate, fallback *VerifiedManifest) string {
+	var sizes []uint64
+	for _, spec := range candidate.manifest.Artifacts {
+		sizes = append(sizes, uint64(spec.SizeBytes))
+	}
+	var directories uint64
+	if fallback != nil {
+		directories = 2 // The candidate and fallback each need their own directory.
+		for _, spec := range fallback.manifest.Artifacts {
+			sizes = append(sizes, uint64(spec.SizeBytes))
+		}
+	}
+	fits, err := stagingFilesystemCanFit(stage, sizes, directories)
 	if err != nil {
 		return stagingSpaceUnknownFinding
 	}
@@ -81,6 +92,22 @@ func checkStagingSpace(stage string, requiredBytes int64) string {
 		return stagingSpaceFinding
 	}
 	return ""
+}
+
+// Each file occupies its own blocks. Compare in blocks to avoid overflowing
+// byte counts and to avoid rounding multiple separate tail blocks as one.
+func stagingPayloadsFitBlocks(sizes []uint64, blockBytes, available uint64) bool {
+	for _, size := range sizes {
+		if size == 0 {
+			continue
+		}
+		blocks := 1 + (size-1)/blockBytes
+		if blocks > available {
+			return false
+		}
+		available -= blocks
+	}
+	return true
 }
 
 func verifyPairedStage(candidate, fallback *VerifiedManifest, candidateSource, fallbackSource, stage string) (Report, Report) {

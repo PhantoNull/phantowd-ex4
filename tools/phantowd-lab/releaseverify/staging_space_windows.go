@@ -11,7 +11,7 @@ import (
 
 var getDiskFreeSpaceEx = syscall.NewLazyDLL("kernel32.dll").NewProc("GetDiskFreeSpaceExW")
 
-func stagingFilesystemCanFit(stage string, requiredBytes uint64) (bool, error) {
+func stagingFilesystemCanFit(stage string, sizes []uint64, _ uint64) (bool, error) {
 	absolute, err := filepath.Abs(stage)
 	if err != nil {
 		return false, err
@@ -26,5 +26,5 @@ func stagingFilesystemCanFit(stage string, requiredBytes uint64) (bool, error) {
 	if ok == 0 {
 		return false, callErr
 	}
-	return requiredBytes <= available, nil
+	return stagingPayloadsFitBlocks(sizes, 1, available), nil
 }
