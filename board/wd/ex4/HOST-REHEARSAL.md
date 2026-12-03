@@ -767,6 +767,19 @@ case. The verified campaign receipt SHA-256 is
 [Candidate build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47148479375) ·
 [Fallback build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47123934288)
 
+The nine-mode campaign also passed for the native candidate built at
+`01091c423fcd9fac623dbc462ba94a482da209d0` and the ext2 fallback at
+`a9b40719fa5bfdc088893a0c55eb96b472594aa2`. The promoted `develop` commit
+`e906d3971b3e1681d31dbd3c7b13cc036d14fdf5` has the candidate's exact tree
+`688c898830622f10f3270a3fac2803146b82a124`. The manifest identifies the
+checkout that produced the archives. The staging rehearsal verified all
+24 signed research payloads. The offline replay matched both test signatures,
+the approved fallback and all nine guest inventories to the signed boot sets.
+The campaign receipt SHA-256 is
+`e5b5d6b45639f8474f640bde00c753cc461f930f5762ab3d49bd1f46e9a37be2`.
+[Candidate build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47152435072) ·
+[Fallback build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47148479375)
+
 These receipts cover disposable ARMv5 QEMU guests. The physical recovery
 and installation requirements are recorded in the board matrix.
 [Hardware qualification](HARDWARE-QUALIFICATION.md#physical-capability-matrix)
