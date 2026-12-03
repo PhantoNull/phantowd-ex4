@@ -304,6 +304,10 @@ fallback management binary's digest and the observed boot-set digests.
 The fallback must understand the journal's `fallback-confirmed` phase and
 request review when its recorded boot differs from the current kernel boot.
 A fallback which reads the phase but misses that review fails the final audit.
+Current trial runs also rehearse the separate journal whose candidate missed
+its first boot observation. The fallback observes the expired deadline in
+the read-only report, records the interruption, confirms itself independently
+and rechecks the confirmation after another boot with the journal read-only.
 The host verifies both full receipts before starting QEMU. It copies only
 the kernel, DTB and root filesystem to private scratch and checks those
 copies against the receipts before and after the rehearsal. QEMU boots a
@@ -629,10 +633,13 @@ comparison digest.
 python3 -B support/verify-rc0-recovery-evidence.py native-xz-campaign \
   "$NATIVE_PAIR_EVIDENCE" "$CANDIDATE_NATIVE_RECEIPT" "$FALLBACK_RECEIPT" \
   "$APPROVED_PREVIEW_SHA256" --approved-xz-sha256 "$APPROVED_XZ_SHA256" \
+  --require-first-boot-deadline \
   --approved-inventories "$APPROVED_RECOVERY_DIGESTS" \
   --approved-manifests "$SIGNED_CANDIDATE_MANIFEST" "$SIGNED_FALLBACK_MANIFEST"
 ```
 
+For archived evidence from before the deadline fixture, omit
+`--require-first-boot-deadline` to replay the original campaign scope.
 Add `--require-seed-rollback` if the management rollback used the older
 fallback and seed check described above. The reviewer always checks the
 journal preparation and the ordered service boot sets. It requires the
@@ -643,7 +650,15 @@ preview and six evidence inventories.
 The verified `bd793fe` and `ad8c2db` campaign, including the seed check,
 produced receipt SHA-256
 `6b19346ffa4fa1b4972bfe9d6332756e087a592f5b01e22da7aa3f8a6d618bdb`.
-This receipt covers disposable ARMv5 QEMU guests. The physical recovery
+Replaying the same signed pair with a new journal run and the five existing
+management and service records produces the deadline-required receipt
+SHA-256 `0c1b1ce03e097e84df46d967e20a91500d25b4c1811449d826b402fb9084b156`.
+The new run used the current journal fixture on the archived boots. It
+observed the expired deadline after the reset, confirmed the ext2 fallback
+and checked the result on a read-only journal during a second fallback boot.
+The strict replay checks the deadline between the reset and fallback
+confirmation and requires the two SquashFS and two ext2 root mounts in order.
+These receipts cover disposable ARMv5 QEMU guests. The physical recovery
 and installation requirements are recorded in the board matrix.
 [Hardware qualification](HARDWARE-QUALIFICATION.md#physical-capability-matrix)
 

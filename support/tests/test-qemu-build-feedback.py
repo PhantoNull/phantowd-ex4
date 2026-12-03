@@ -263,6 +263,36 @@ class BuildFeedbackTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "read-only ext2 fallback mount"):
                     run(ordered, selected_mode=native_mode, guest_logs=without_ext2_boot)
 
+    def test_native_trial_requires_the_deadline_between_reset_and_fallback(self):
+        verifier = runpy.run_path(str(ROOT / "support/verify-rc0-recovery-evidence.py"))
+        pair = runpy.run_path(str(ROOT / "support/qemu-rc0-pair.py"))
+        check = verifier["check_runner"]
+        boot = (b"candidate boot checksums\n", b"fallback boot checksums\n")
+        candidate, fallback = (hashlib.sha256(checksums).hexdigest() for checksums in boot)
+        ext4, seed, reset, reopen, audit, complete = verifier["TRIAL_MARKERS"]
+        prefix = "    journal_reboot_qemu_linux_test.go:225: Unobserved candidate: "
+        deadline = prefix + "the later kernel recorded deadline review without a candidate boot."
+        before = [f"RC0 trial boot sets candidate_sha256={candidate} fallback_sha256={fallback}",
+                  pair["SQUASHFS_ROOT"], ext4, pair["SQUASHFS_ROOT"],
+                  prefix + "fallback reader verified the preparation format before trial staging.",
+                  prefix + "review distinguished the running preparation boot from an unrecorded candidate.",
+                  seed, reset, pair["EXT2_ROOT"]]
+        after = [prefix + "fallback confirmed on a distinct boot after rejecting stale health.",
+                 reopen, pair["EXT2_ROOT"],
+                 prefix + "read-only reboot preserved the fallback confirmation and required review.", audit, complete]
+
+        def replay(lines, strict):
+            content = {"runner.log": ("\r\n".join(lines) + "\r\n").encode()}
+            check(verifier["NATIVE_TRIAL_MODE"], content, boot, pair, require_first_boot_deadline=strict)
+
+        replay([*before, *after], False)
+        replay([*before, deadline, *after], True)
+        for rows in ([*before, *after], [*before, deadline, deadline, *after],
+                     [*before, after[0], deadline, *after[1:]],
+                     [*before[:-1], pair["SQUASHFS_ROOT"], deadline, *after]):
+            with self.assertRaisesRegex(ValueError, "ordered first-boot deadline proof"):
+                replay(rows, True)
+
     def test_recovery_evidence_checks_the_independent_pin_before_logs(self):
         script = ROOT / "support/verify-rc0-recovery-evidence.py"
         mode = "trial-interruption"
@@ -454,6 +484,11 @@ class BuildFeedbackTests(unittest.TestCase):
                 '    journal_reboot_qemu_linux_test.go:136: Unobserved candidate: review distinguished the running preparation boot from an unrecorded candidate.\n'
                 'PHANTOWD_UPDATE_TRIAL_BOOT_SEED persisted=boot-observed reset=awaited\n'
                 'PHANTOWD_UPDATE_TRIAL_GUEST_RESET kill=SIGKILL same_ext4=true\n'
+                'LOG\n'
+                'if [ "$FIXTURE_TEST_CHANGE" != missing-deadline ]; then\n'
+                '    echo "    journal_reboot_qemu_linux_test.go:225: Unobserved candidate: the later kernel recorded deadline review without a candidate boot."\n'
+                'fi\n'
+                'cat <<\'LOG\'\n'
                 '    journal_reboot_qemu_linux_test.go:217: Unobserved candidate: fallback confirmed on a distinct boot after rejecting stale health.\n'
                 'PHANTOWD_UPDATE_TRIAL_BOOT_REOPEN original_boot=retained replay=refused review=boot-mismatch fallback=confirmed normal_unmount=true\n'
                 '    journal_reboot_qemu_linux_test.go:255: Unobserved candidate: read-only reboot preserved the fallback confirmation and required review.\n'
@@ -558,12 +593,12 @@ class BuildFeedbackTests(unittest.TestCase):
             self.assertIn("rootfs.ext2: FAILED", result.stdout)
             self.assertTrue((altered / "rc0-management.example.log").is_file())
             self.assertFalse((altered / "rehearsal.txt").exists())
-            for change in ("swap-binding", "missing-preflight"):
+            for change in ("swap-binding", "missing-preflight", "missing-deadline"):
                 with self.subTest(change=change):
                     changed_trial = root / change
                     result = rehearse(changed_trial, change=change, mode="trial-interruption")
                     self.assertNotEqual(result.returncode, 0, result.stderr)
-                    self.assertIn("lacks verified boot sets or ordered preparation and fallback evidence", result.stderr)
+                    self.assertIn("lacks verified boot sets or ordered deadline and fallback evidence", result.stderr)
                     self.assertFalse((changed_trial / "rehearsal.txt").exists())
             for mode in ("management-rollback", "management-interruption", "management-staged-interruption",
                          "management-partial-interruption", "nfs-interruption", "smb-interruption",

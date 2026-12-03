@@ -4330,6 +4330,12 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   manifest digests, the preview and XZ comparison digests, and six independently
   pinned evidence inventories. The first complete replay used the `bd793fe`
   native candidate and `ad8c2db` ext2 fallback.
+  A renewed journal test used that same signed pair and the current fixture.
+  It verified an expired first-observation deadline after the reset, retained
+  the absence of a candidate observation, confirmed the ext2 fallback and
+  checked the durable result on another read-only journal boot. The strict
+  native replay requires this sequence and binds it to the five retained
+  management and service records for the same pair.
   [Native campaign replay](board/wd/ex4/HOST-REHEARSAL.md#review-the-signed-native-xz-campaign)
 - **M10.6 — User instructions.** Exact compatibility, backup, installation,
   verification, upgrade, rollback and unbrick steps; explicit unsupported cases.

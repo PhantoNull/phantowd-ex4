@@ -228,7 +228,7 @@ def check_management_rollback(content, boot, lines, mode="management-rollback", 
 
 
 def check_runner(mode, content, boot, pair, require_preparation_boot=False, require_service_boot_sets=False,
-                 require_seed_rollback=False):
+                 require_seed_rollback=False, *, require_first_boot_deadline=False):
     lines = content["runner.log"].decode("utf-8", errors="replace").splitlines()
     if mode in (*MANAGEMENT_MODES, *NATIVE_MANAGEMENT_MODES):
         return check_management_rollback(content, boot, lines, mode,
@@ -241,15 +241,17 @@ def check_runner(mode, content, boot, pair, require_preparation_boot=False, requ
         if seen != list(markers) or lines[-1:] != [TRIAL_MARKERS[-1]] or any(
                 line.startswith(("--- FAIL:", "--- SKIP:", "FAIL")) or "Kernel panic" in line for line in lines):
             raise ValueError("the trial log lacks the ordered interruption and fallback evidence")
-        if require_preparation_boot or mode == NATIVE_TRIAL_MODE:
-            log_mode = ("verify-native-trial-preparation-boot" if mode == NATIVE_TRIAL_MODE
-                        else "verify-trial-preparation-boot")
+        if require_first_boot_deadline or require_preparation_boot or mode == NATIVE_TRIAL_MODE:
+            suffix = "first-boot-deadline" if require_first_boot_deadline else "preparation-boot"
+            profile = "verify-native-trial" if mode == NATIVE_TRIAL_MODE else "verify-trial"
             checked = subprocess.run(
-                ["awk", "-v", f"mode={log_mode}", "-f",
+                ["awk", "-v", f"mode={profile}-{suffix}", "-f",
                  str(SUPPORT / "tests/verify-rc0-update-trial-log.awk")],
                 input=content["runner.log"], timeout=15, check=False,
             )
             if checked.returncode != 0:
+                if require_first_boot_deadline:
+                    raise ValueError("the trial log lacks the ordered first-boot deadline proof")
                 raise ValueError("the trial log lacks the fallback reader preflight and ordered preparation evidence")
         return
 
@@ -299,7 +301,7 @@ def load_mode_evidence(mode, directory, expected_evidence_digest):
 
 def verify_mode_records(mode, content, receipts, preview_digest, require_preparation_boot=False,
                         require_service_boot_sets=False, approved_manifests=None, require_seed_rollback=False,
-                        approved_xz_sha256=None, *, require_signed_native=False):
+                        approved_xz_sha256=None, *, require_signed_native=False, require_first_boot_deadline=False):
     pair = runpy.run_path(str(SUPPORT / "qemu-rc0-pair.py"))
     preview = runpy.run_path(str(SUPPORT / "verify-rc0-release-preview.py"))
     boot = [verify_records(content, role, receipt, preview["parse_receipt"](receipt)[0], pair["RC0_LANE"])
@@ -333,16 +335,16 @@ def verify_mode_records(mode, content, receipts, preview_digest, require_prepara
                 }):
             raise ValueError("the native rehearsal differs from the signed candidate and fallback boot sets")
     check_runner(mode, content, boot, pair, require_preparation_boot, require_service_boot_sets,
-                 require_seed_rollback)
+                 require_seed_rollback, require_first_boot_deadline=require_first_boot_deadline)
 
 
 def verify(mode, directory, candidate, fallback, preview_digest, expected_evidence_digest=None,
            require_preparation_boot=False, require_service_boot_sets=False, approved_manifests=None,
-           require_seed_rollback=False, approved_xz_sha256=None):
+           require_seed_rollback=False, approved_xz_sha256=None, *, require_first_boot_deadline=False):
     content, manifest_digest = load_mode_evidence(mode, directory, expected_evidence_digest)
     verify_mode_records(mode, content, (read(candidate), read(fallback)), preview_digest,
                         require_preparation_boot, require_service_boot_sets, approved_manifests, require_seed_rollback,
-                        approved_xz_sha256)
+                        approved_xz_sha256, require_first_boot_deadline=require_first_boot_deadline)
     return manifest_digest
 
 
@@ -363,7 +365,7 @@ def read_campaign_pins(path, modes):
 
 def verify_campaign(campaign, directory, candidate, fallback, preview_digest, approvals, require_preparation_boot=False,
                     require_service_boot_sets=False, approved_manifests=None, require_seed_rollback=False,
-                    approved_xz_sha256=None):
+                    approved_xz_sha256=None, *, require_first_boot_deadline=False):
     modes = CAMPAIGNS[campaign]
     native = campaign == NATIVE_CAMPAIGN
     approved = read_campaign_pins(approvals, modes)
@@ -388,10 +390,12 @@ def verify_campaign(campaign, directory, candidate, fallback, preview_digest, ap
             content, _ = load_mode_evidence(mode, directory / mode, approved[mode])
             verify_mode_records(mode, content, receipts, preview_digest,
                                 require_preparation_boot, require_service_boot_sets, approved_manifests,
-                                require_seed_rollback, approved_xz_sha256, require_signed_native=native)
+                                require_seed_rollback, approved_xz_sha256, require_signed_native=native,
+                                require_first_boot_deadline=require_first_boot_deadline)
         except (OSError, ValueError) as error:
             raise ValueError(f"{mode}: {error}") from error
-    preparation = ("trial_preparation_evidence=verified",) if require_preparation_boot else ()
+    preparation = ("trial_preparation_evidence=verified",) if require_preparation_boot or require_first_boot_deadline else ()
+    deadline = ("trial_first_boot_deadline=verified",) if require_first_boot_deadline else ()
     service_boot_sets = ("service_boot_sets=verified",) if require_service_boot_sets else ()
     seed_rollback = ("seed_rollback=verified",) if require_seed_rollback else ()
     manifest_check = ("approved_manifests=matched",) if approved_manifests is not None else ()
@@ -405,6 +409,7 @@ def verify_campaign(campaign, directory, candidate, fallback, preview_digest, ap
         *native_records,
         *(f"{mode} {approved[mode]}" for mode in modes),
         *preparation,
+        *deadline,
         *service_boot_sets,
         *seed_rollback,
         *manifest_check,
@@ -432,6 +437,8 @@ def main():
     parser.add_argument("approved_preview_sha256", help="SHA-256 recorded separately when approving the paired preview")
     parser.add_argument("--require-preparation-boot", action="store_true",
                         help="require the fallback reader preflight and preparation evidence in the trial log")
+    parser.add_argument("--require-first-boot-deadline", action="store_true",
+                        help="require ordered evidence of a missed first boot observation in the trial log")
     parser.add_argument("--require-service-boot-sets", action="store_true",
                         help="require the recorded boot set for each phase of a service interruption")
     parser.add_argument("--require-seed-rollback", action="store_true",
@@ -452,6 +459,8 @@ def main():
         parser.error("--approved-inventories is required for campaign modes and applies only to those modes")
     if args.require_preparation_boot and args.mode not in (*TRIAL_MODES, *CAMPAIGNS):
         parser.error("--require-preparation-boot applies to journal trial and campaign modes")
+    if args.require_first_boot_deadline and args.mode not in (*TRIAL_MODES, *CAMPAIGNS):
+        parser.error("--require-first-boot-deadline applies to journal trial and campaign modes")
     if args.require_service_boot_sets and args.mode not in (*PHASES, *NATIVE_SERVICE_MODES, *CAMPAIGNS):
         parser.error("--require-service-boot-sets applies to service interruption and campaign modes")
     if args.require_seed_rollback and args.mode not in ("management-rollback", "native-xz-rollback", *CAMPAIGNS):
@@ -465,6 +474,7 @@ def main():
         parser.error("--approved-manifests is required for the native XZ campaign, journal trial and service interruptions")
     requirements = {
         "require_preparation_boot": args.require_preparation_boot,
+        "require_first_boot_deadline": args.require_first_boot_deadline,
         "require_service_boot_sets": args.require_service_boot_sets,
         "require_seed_rollback": args.require_seed_rollback,
     }
@@ -484,8 +494,10 @@ def main():
             subprocess.TimeoutExpired) as error:
         parser.exit(1, f"RC0 recovery evidence check failed: {error}\n")
     print(f"Verified RC0 {args.mode} records and guest logs against both comparison receipts (QEMU only).")
-    if args.require_preparation_boot or args.mode == NATIVE_TRIAL_MODE:
+    if args.require_preparation_boot or args.require_first_boot_deadline or args.mode == NATIVE_TRIAL_MODE:
         print("trial_preparation_evidence=verified")
+    if args.require_first_boot_deadline:
+        print("trial_first_boot_deadline=verified")
     if args.require_service_boot_sets:
         print("service_boot_sets=verified")
     if args.require_seed_rollback:

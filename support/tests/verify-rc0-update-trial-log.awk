@@ -2,8 +2,8 @@
 # SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
 
 BEGIN {
-    native = mode == "verify-native-trial-preparation-boot"
-    deadline = mode == "verify-trial-first-boot-deadline"
+    native = mode == "verify-native-trial-preparation-boot" || mode == "verify-native-trial-first-boot-deadline"
+    deadline = mode == "verify-trial-first-boot-deadline" || mode == "verify-native-trial-first-boot-deadline"
     strict = mode == "verify-trial-preparation-boot" || deadline || native
     expected[1] = "PHANTOWD_UPDATE_TRIAL_EXT4 status=verified short_write=verified enospc=verified intent=verified diagnostic=verified normal_unmount=true"
     expected[2] = "PHANTOWD_UPDATE_TRIAL_BOOT_SEED persisted=boot-observed reset=awaited"
