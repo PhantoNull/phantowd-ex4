@@ -647,8 +647,11 @@ async function serviceOperation(action, nasRestore = false, errorTarget = "servi
       throw failure;
     }
     let body;
-    try { body = path.startsWith("/api/v1/nas-services/") ?
-      (await readBoundedJSON(response, 2 * 1024 * 1024, controller.signal, 65536)).value : await response.json(); }
+    try {
+      const parse = path === nasConfigurationPath && options.method === "GET" ? parseNASRestoreJSON : JSON.parse;
+      body = path.startsWith("/api/v1/nas-services/") ?
+        (await readBoundedJSON(response, 2 * 1024 * 1024, controller.signal, 65536, parse)).value : await response.json();
+    }
     catch (failure) {
       if (failure?.name === "AbortError") throw failure;
       throw new Error("Configuration service returned an unreadable response.");
@@ -874,6 +877,15 @@ function syncNASRestoreControls() {
   byId("iscsi-load").disabled = locked || nasRestoreState.attempted !== null || iscsiPreviewState.operation !== null;
   byId("iscsi-review-save").disabled = locked || nasRestoreState.attempted !== null || iscsiPreviewState.staged === null || iscsiPreviewState.operation !== null;
 }
+function parseNASRestoreJSON(text) {
+  return JSON.parse(text, (key, value, context) => {
+    if (key !== "capacity_bytes" || typeof value !== "number") return value;
+    const decimal = context?.source ?? (Number.isSafeInteger(value) ? String(value) : "");
+    if (!/^[1-9][0-9]{0,18}$/.test(decimal)) throw new Error("Unverifiable NAS backing capacity");
+    return Number.isSafeInteger(value) ? value : BigInt(decimal);
+  });
+}
+
 function nasRestoreEntries(c, capacities) {
   const invalid = () => { throw new Error("Complete NAS review is unavailable. Nothing was saved."); };
   const fields = (o, required, optional = []) => {
@@ -896,8 +908,10 @@ function nasRestoreEntries(c, capacities) {
   for (const b of i.backings) {
     fields(b, ["id", "volume_id", "relative_path", "capacity_bytes", "block_size", "allocation"]);
     const bytes = capacities[b.id];
-    if (typeof bytes !== "string" || !/^[1-9][0-9]{0,18}$/.test(bytes) || BigInt(bytes) > 9223372036854775807n ||
-        ![512, 4096].includes(b.block_size) || BigInt(bytes) % BigInt(b.block_size) !== 0n || Number(bytes) !== b.capacity_bytes || !["preallocated", "sparse"].includes(b.allocation)) invalid();
+    const capacity = b.capacity_bytes;
+    if ((!Number.isSafeInteger(capacity) && typeof capacity !== "bigint") || bytes !== String(capacity) ||
+        !/^[1-9][0-9]{0,18}$/.test(bytes) || BigInt(bytes) > 9223372036854775807n || ![512, 4096].includes(b.block_size) ||
+        BigInt(bytes) % BigInt(b.block_size) !== 0n || !["preallocated", "sparse"].includes(b.allocation)) invalid();
     put("iSCSI backing", [b.id], `Volume: ${text(b.volume_id)}\nFile: ${text(b.relative_path)}\nCapacity: ${bytes} bytes\nBlock size: ${b.block_size} bytes\nAllocation: ${b.allocation}`);
   }
   for (const t of i.targets) {
@@ -924,10 +938,10 @@ function nasRestoreEntries(c, capacities) {
   }
   return rows;
 }
-function comparableNASRestore(c, capacities) {
-  c = policyCopy(c); const f = c.file_services;
-  c.revision = f.revision = f.shares.revision = f.nfs.revision = f.nfs.volume_revision = c.iscsi.revision = c.iscsi.volume_revision = 0;
-  for (const b of c.iscsi.backings) b.capacity_bytes = capacities[b.id];
+function comparableNASRestore(c, ignoreRevision = true) {
+  c = JSON.parse(JSON.stringify(c, (key, value) => key === "capacity_bytes" ? String(value) : value));
+  const f = c.file_services;
+  if (ignoreRevision) c.revision = f.revision = f.shares.revision = f.nfs.revision = f.nfs.volume_revision = c.iscsi.revision = c.iscsi.volume_revision = 0;
   return c;
 }
 function nasRestoreOrder(c) {
@@ -963,7 +977,7 @@ async function previewNASRestoreSource(source) {
     if (!unchanged()) return;
     if (before?.schema_version !== 1 || before.scope !== "stored-desired-nas-policy-only" || before.saved !== false || before.applied !== false || before.activation_available !== false || before.revision !== before.configuration?.revision || !Number.isSafeInteger(before.revision + 1)) throw new Error("Saved NAS configuration is unavailable for restore.");
     const oldEntries = nasRestoreEntries(before.configuration, before.backing_capacities), expected = before.revision;
-    if (source && !sameServiceDocument(before.configuration, source.baseline)) throw new Error("Saved configuration changed since this draft began. Reload it and prepare the addition again. Nothing was saved.");
+    if (source && !sameServiceDocument(comparableNASRestore(before.configuration, false), comparableNASRestore(source.baseline, false))) throw new Error("Saved configuration changed since this draft began. Reload it and prepare the addition again. Nothing was saved.");
     const headers = await session(); headers["X-PhantoWD-Expected-Revision"] = String(expected);
     if (!unchanged()) return;
     const reply = await request("/api/v1/nas-services/restore-preview", { method: "POST", headers, body: backup });
@@ -971,14 +985,11 @@ async function previewNASRestoreSource(source) {
     if (reply?.schema_version !== 1 || reply.scope !== "nas-policy-restore-preview-only" || reply.expected_revision !== expected || typeof reply.candidate_json !== "string" ||
         new TextEncoder().encode(reply.candidate_json).length > 656128 || typeof reply.matches_current !== "boolean" || reply.saved !== false || reply.applied !== false || reply.runtime_validated !== false || reply.activation_available !== false) throw new Error("Unverified complete restore preview.");
     let candidate;
-    try { candidate = JSON.parse(reply.candidate_json); } catch { throw new Error("Unverified complete restore candidate. Nothing was saved."); }
+    try { candidate = parseNASRestoreJSON(reply.candidate_json); } catch { throw new Error("Unverified complete restore candidate. Nothing was saved."); }
     const entries = nasRestoreEntries(candidate, reply.backing_capacities);
-    if (source) {
-      const capacities = Object.fromEntries(source.candidate.iscsi.backings.map((b) => [b.id, String(b.capacity_bytes)]));
-      if (!sameServiceDocument(comparableNASRestore(candidate, reply.backing_capacities), comparableNASRestore(source.candidate, capacities))) throw new Error("Unverified iSCSI draft replacement. Nothing was saved.");
-    }
+    if (source && !sameServiceDocument(comparableNASRestore(candidate), comparableNASRestore(source.candidate))) throw new Error("Unverified iSCSI draft replacement. Nothing was saved.");
     if (candidate.revision !== expected + 1) throw new Error("Restore revision changed. Review again.");
-    if (reply.matches_current !== sameServiceDocument(comparableNASRestore(before.configuration, before.backing_capacities), comparableNASRestore(candidate, reply.backing_capacities))) throw new Error("Inconsistent complete-definition comparison. Nothing was saved.");
+    if (reply.matches_current !== sameServiceDocument(comparableNASRestore(before.configuration), comparableNASRestore(candidate))) throw new Error("Inconsistent complete-definition comparison. Nothing was saved.");
     serviceState.baseline = undefined; byId("service-current").hidden = true; setText("service-document", ""); setText("service-summary", ""); renderServiceTargets(null);
     if (pending) {
       nasRestoreState.attempted = null; byId("nas-restore-file").value = "";

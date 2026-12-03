@@ -373,7 +373,8 @@ try {
 
   // The host daemon supplies HTTPS and the actual administrator session. Only
   // the retained NAS owner is simulated here, including its lost PUT reply.
-  const capacity = "9223372036854775296";
+  const capacity = "9223372036854774272", differentCapacity = "9223372036854773760";
+  assert.equal(Number(capacity), Number(differentCapacity));
   function restoreWire(revision, bytes) {
     const schema_version = 1;
     const policyRevision = { schema_version, revision };
@@ -397,7 +398,7 @@ try {
     const originals = [${JSON.stringify(restoreWire(4, "512"))}, ${JSON.stringify(restoreWire(5, capacity))}];
     const candidates = [${JSON.stringify(restoreWire(5, capacity))}, ${JSON.stringify(restoreWire(6, capacity))}];
     const originalFetch = window.fetch;
-    const trace = window.fixtureRestore = { reads: 0, previews: [], writes: [], committed: false };
+    const trace = window.fixtureRestore = { reads: 0, previews: [], writes: [], committed: false, mismatch: true };
     window.fixtureOriginalFetch = originalFetch;
     window.fetch = (input, options) => {
       const current = Number(trace.committed);
@@ -405,8 +406,10 @@ try {
         if (options.method === "GET") {
           trace.reads++;
           if (trace.recovery) return Promise.resolve(Response.json({ error: "nas_configuration_reconciliation_required" }, { status: 503 }));
-          return Promise.resolve(Response.json({ ...flags, scope: savedScope, revision: 4 + current,
-            configuration: JSON.parse(originals[current]), backing_capacities: { lun: current ? ${JSON.stringify(capacity)} : "512" } }));
+          const wire = JSON.stringify({ ...flags, scope: savedScope, revision: 4 + current,
+            configuration: null, backing_capacities: { lun: current ? ${JSON.stringify(capacity)} : "512" } });
+          return Promise.resolve(new Response(wire.replace('"configuration":null', '"configuration":' + originals[current]),
+            { headers: { "Content-Type": "application/json" } }));
         }
         trace.writes.push({ body: options.body, csrf: Boolean(options.headers["X-PhantoWD-CSRF"]) });
         trace.committed = true;
@@ -418,7 +421,7 @@ try {
         trace.previews.push({ body: options.body, expected: options.headers["X-PhantoWD-Expected-Revision"] });
         const reply = Response.json({ ...flags, scope: "nas-policy-restore-preview-only", runtime_validated: false,
           expected_revision: 4 + current, candidate_json: candidates[current], matches_current: trace.committed,
-          backing_capacities: { lun: ${JSON.stringify(capacity)} } });
+          backing_capacities: { lun: trace.mismatch ? ${JSON.stringify(differentCapacity)} : ${JSON.stringify(capacity)} } });
         if (trace.committed) return Promise.resolve(reply);
         return new Promise(resolve => { trace.finishReview = () => resolve(reply); });
       }
@@ -438,6 +441,14 @@ try {
   assert.equal(await evaluate('document.activeElement.getAttribute("aria-disabled")'), "true");
   await pressEnter();
   assert.equal(await evaluate("fixtureRestore.previews.length"), 1);
+  await evaluate("fixtureRestore.finishReview();");
+  await until("a mismatch between the exact candidate capacity and the display value did not block review", () => evaluate(`
+    document.querySelector("#nas-restore-review").hidden && document.querySelector("#nas-restore-save").disabled &&
+    document.querySelector("#nas-restore-status").textContent.includes("Complete NAS review is unavailable")`));
+  assert.equal(await evaluate("fixtureRestore.writes.length"), 0);
+  await evaluate("fixtureRestore.mismatch = false; delete fixtureRestore.finishReview;");
+  await pressEnter();
+  await until("the explicit retry of the backup review was not sent", () => evaluate('typeof fixtureRestore.finishReview === "function"'));
   await evaluate("fixtureRestore.finishReview();");
   await until("the NAS review did not show the exact 64-bit capacity", () => evaluate(
     `!document.querySelector("#nas-restore-review").hidden && document.querySelector("#nas-restore-diff").textContent.includes(${JSON.stringify(capacity)})`));
@@ -462,7 +473,7 @@ try {
   await pressEnter();
   await until("the NAS recovery response did not explain console recovery", () => evaluate(
     'document.querySelector("#nas-restore-status").textContent.includes("root console") && document.querySelector("#nas-restore-save").disabled'));
-  assert.equal(await evaluate("fixtureRestore.previews.length"), 1);
+  assert.equal(await evaluate("fixtureRestore.previews.length"), 2);
   assert.equal(await evaluate("fixtureRestore.writes.length"), 1);
   assert.equal(await evaluate("document.activeElement.id"), "nas-restore-preview");
   await evaluate("fixtureRestore.recovery = false;");
@@ -471,9 +482,9 @@ try {
     'document.querySelector("#nas-restore-status").textContent.includes("definitions match the attempted backup")'));
   assert.equal(await evaluate("document.activeElement.id"), "nas-restore-file", "reconciliation did not return focus to the file field");
   assert.deepEqual(await evaluate("fixtureRestore.previews"), [
-    { body: restoreBackup, expected: "4" }, { body: restoreBackup, expected: "5" },
+    { body: restoreBackup, expected: "4" }, { body: restoreBackup, expected: "4" }, { body: restoreBackup, expected: "5" },
   ]);
-  assert.equal(await evaluate("fixtureRestore.reads"), 3);
+  assert.equal(await evaluate("fixtureRestore.reads"), 4);
   assert.equal(await evaluate("fixtureRestore.writes.length"), 1);
   await evaluate("window.fetch = window.fixtureOriginalFetch; delete window.fixtureOriginalFetch;");
 

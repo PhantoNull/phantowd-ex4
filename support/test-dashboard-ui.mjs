@@ -169,8 +169,12 @@ class FixtureElement {
 }
 
 function jsonResponse(body, status = 200) {
-  const bytes = new TextEncoder().encode(JSON.stringify(body));
-  return { ok: status >= 200 && status < 300, status, json: async () => body,
+  return { ...jsonWireResponse(JSON.stringify(body), status), json: async () => body };
+}
+
+function jsonWireResponse(wire, status = 200) {
+  const bytes = new TextEncoder().encode(wire);
+  return { ok: status >= 200 && status < 300, status, json: async () => JSON.parse(wire),
     body: new ReadableStream({ start(controller) { controller.enqueue(bytes); controller.close(); } }) };
 }
 
@@ -2963,23 +2967,22 @@ await testNASBackupRejectsInvalidAndSupportsBoundedDensity();
 
 async function nasRestoreHarness(oldCapacity = "512", capacity = "9223372036854775296", timing) {
   const original = nasBackupFixture().configuration;
-  original.iscsi.backings[0].capacity_bytes = Number(oldCapacity);
-  const raw = (revision) => {
+  const raw = (revision, bytes = capacity) => {
     const c = structuredClone(original), f = c.file_services;
     c.revision = f.revision = f.shares.revision = f.nfs.revision = f.nfs.volume_revision = c.iscsi.revision = c.iscsi.volume_revision = revision;
     c.iscsi.backings[0].capacity_bytes = 512;
-    return JSON.stringify(c).replace('"capacity_bytes":512', '"capacity_bytes":' + capacity);
+    return JSON.stringify(c).replace('"capacity_bytes":512', '"capacity_bytes":' + bytes);
   };
-  const state = { committed: false, saveReply: "ok", recoveryReply: null, mutate: () => {} };
+  const state = { committed: false, saveReply: "ok", recoveryReply: null, savedCapacityText: null, mutate: () => {} };
   const h = await createHarness((path, options) => {
     if (path === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
     if (path === "/api/v1/auth/session") return jsonResponse({ csrf_token: "x".repeat(43) });
     if (path === "/api/v1/nas-services/configuration" && options.method === "GET") {
       if (state.recoveryReply) return jsonResponse(state.recoveryReply, 503);
-      return jsonResponse({ schema_version: 1,
-        scope: "stored-desired-nas-policy-only", revision: state.committed ? 5 : 4,
-        configuration: state.committed ? JSON.parse(raw(5)) : original,
-        backing_capacities: { lun: state.committed ? capacity : oldCapacity }, saved: false, applied: false, activation_available: false });
+      const revision = state.committed ? 5 : 4, savedCapacity = state.committed ? capacity : oldCapacity;
+      const reply = { schema_version: 1, scope: "stored-desired-nas-policy-only", revision, configuration: null,
+        backing_capacities: { lun: state.savedCapacityText ?? savedCapacity }, saved: false, applied: false, activation_available: false };
+      return jsonWireResponse(JSON.stringify(reply).replace('"configuration":null', `"configuration":${raw(revision, savedCapacity)}`));
     }
     if (path === "/api/v1/nas-services/restore-preview") {
       const expected = Number(options.headers["X-PhantoWD-Expected-Revision"]);
@@ -3229,6 +3232,30 @@ async function testNASRestoreRejectsInconsistentExactComparison() {
   assert.equal(h.elements["nas-restore-review"].hidden, true);
 }
 await testNASRestoreRejectsInconsistentExactComparison();
+
+async function testNASRestoreChecksExactCapacityAgainstTheJSONSentForSave() {
+  const original = "9223372036854773760", candidate = "9223372036854774272";
+  assert.equal(Number(original), Number(candidate), "fixture capacities must collide as JavaScript numbers");
+  for (const where of ["current", "candidate"]) {
+    const h = where === "current" ? await nasRestoreHarness(original, "512") : await nasRestoreHarness("512", candidate);
+    if (where === "current") h.state.savedCapacityText = candidate;
+    else h.state.mutate = (reply) => { reply.backing_capacities.lun = original; };
+    await h.context.previewNASRestore();
+    assert.equal(h.elements["nas-restore-review"].hidden, true, `${where} capacity mismatch must prevent review`);
+    assert.equal(h.elements["nas-restore-save"].disabled, true);
+    await h.context.saveNASRestore();
+    assert.equal(h.requests.filter(({ options }) => options.method === "PUT").length, 0);
+  }
+  for (const capacity of ["1024", candidate]) {
+    const h = await nasRestoreHarness("512", capacity);
+    h.context.JSON = { stringify: JSON.stringify,
+      parse: (text, revive) => JSON.parse(text, revive && function (key, value) { return revive.call(this, key, value); }) };
+    await h.context.previewNASRestore();
+    assert.equal(h.elements["nas-restore-review"].hidden, capacity === candidate,
+      "without numeric source tokens, review accepts only safe integer capacities");
+  }
+}
+await testNASRestoreChecksExactCapacityAgainstTheJSONSentForSave();
 
 
 async function testNASRestorePresentationAndRefusals() {

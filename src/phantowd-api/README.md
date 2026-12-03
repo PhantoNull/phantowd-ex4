@@ -2400,8 +2400,11 @@ revision values; it does not acknowledge an earlier save or authorize retry.
 Preview validates retained NFS bindings and never commits, provisions or applies.
 The dashboard reviews complete replacements, including iSCSI access and declaration
 order, then explicitly submits the original candidate string. Saved reads and
-previews include `backing_capacities`: decimal strings keyed by backing ID, only
-for exact presentation/comparison. Canonical policy and backup formats are unchanged.
+previews include `backing_capacities`, decimal strings keyed by backing ID.
+The dashboard checks each display value against the original JSON number before
+review or reconciliation, including capacities beyond JavaScript's safe integer
+range. Review of those capacities requires access to the original numeric token.
+The backup and save paths retain the original wire bytes.
 The dashboard ends configuration requests at the client deadline even when
 the connection or response body stays pending. A timed-out save stays
 unconfirmed and blocks further writes until an explicit comparison of the

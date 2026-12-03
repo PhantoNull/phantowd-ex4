@@ -540,7 +540,7 @@ function boundedDiagnosticStructure(text, maximumContainers = 1024) {
   return !quoted && depth === 0;
 }
 
-async function readBoundedJSON(response, limit, signal, maximumContainers = 1024) {
+async function readBoundedJSON(response, limit, signal, maximumContainers = 1024, parse = JSON.parse) {
   const invalid = () => new Error("diagnostic body unavailable");
   const canceled = () => Object.assign(new Error("diagnostic read canceled"), { name: "AbortError" });
   let reader;
@@ -573,7 +573,7 @@ async function readBoundedJSON(response, limit, signal, maximumContainers = 1024
     }
     const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, total));
     if (!boundedDiagnosticStructure(text, maximumContainers)) throw invalid();
-    const value = JSON.parse(text);
+    const value = parse(text);
     if (signal?.aborted) throw canceled();
     complete = true;
     return { value, bytes: bytes.subarray(0, total) };
