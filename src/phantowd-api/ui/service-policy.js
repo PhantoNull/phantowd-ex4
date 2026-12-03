@@ -111,7 +111,6 @@ async function loadServiceRuntimeStatus() {
   } catch (failure) {
     if (!current()) return;
     if (failure?.status === 401) {
-      authViewGeneration++;
       showAuthUnavailable();
       try { await updateAuthView({ notice: "Session expired. Sign in again to check service status." }); }
       catch { showAuthUnavailable(); }

@@ -660,7 +660,26 @@ try {
   await until("held status response was not processed", () => peerRead(
     'window.heldAuthResponseReturned && !document.querySelector("#auth-retry").hasAttribute("aria-disabled")'));
   assert(await peerRetired(), "a late authenticated status reopened the retired tab");
+
+  // Hold a real signed-out HTTP response from the primary tab across the next login.
+  await evaluate(`(() => {
+    window.fixtureOriginalFetch = window.fetch;
+    let hold = true;
+    window.fetch = async (...args) => {
+      const capture = hold && args[0] === "/api/v1/auth/status";
+      if (capture) hold = false;
+      const response = await window.fixtureOriginalFetch(...args);
+      if (capture) await new Promise(resolve => { window.releasePrimaryAuth = resolve; });
+      return response;
+    };
+    updateAuthView({ refresh: false }).then(() => { window.primaryAuthProcessed = true; });
+  })()`);
+  await until("the primary tab did not hold its signed-out status response", () => evaluate('typeof window.releasePrimaryAuth === "function"'));
   await signIn(nextPassword);
+  await evaluate("window.releasePrimaryAuth();");
+  await until("the primary tab did not process its earlier status response", () => evaluate("window.primaryAuthProcessed"));
+  assert(await currentSnapshot(), "an earlier signed-out response cleared the new authenticated snapshot");
+  await evaluate("window.fetch = window.fixtureOriginalFetch; delete window.fixtureOriginalFetch;");
   await verifyPeerSession();
 
   await evaluate(`(() => {

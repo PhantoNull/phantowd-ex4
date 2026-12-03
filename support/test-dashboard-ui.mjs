@@ -648,6 +648,53 @@ async function testAuthFocusMovesOnlyWhenItsControlIsHidden() {
   }
 }
 
+async function testNewSessionViewRetiresEarlierStatusReads() {
+  let authenticated = false, finishStale;
+  let holdNext = false;
+  const h = await createHarness((path) => {
+    if (path === "/api/v1/auth/status") {
+      const observed = jsonResponse({ authenticated });
+      if (!holdNext) return observed;
+      holdNext = false;
+      return new Promise((resolve) => { finishStale = () => resolve(observed); });
+    }
+    if (path === "/api/v1/auth/login" || path === "/api/v1/auth/logout-all") {
+      authenticated = path.endsWith("/login");
+      return jsonResponse({});
+    }
+    if (path === "/api/v1/auth/session") return jsonResponse({ csrf_token: "x".repeat(43) });
+    return snapshotResponse(path);
+  });
+  const startOldStatus = () => {
+    holdNext = true;
+    const pending = h.context.updateAuthView();
+    assert.equal(holdNext, false);
+    return pending;
+  };
+  const dashboard = h.elements["dashboard-content"];
+  const form = h.elements["auth-form"];
+  const oldSignedOut = startOldStatus();
+  h.elements["auth-username"].value = "fixture-admin";
+  h.elements["auth-password"].value = "public fixture passphrase";
+  await form.listeners.get("submit")({ preventDefault() {} });
+  assert.equal(dashboard.hidden, false);
+  const status = h.elements["snapshot-status"].textContent;
+  finishStale();
+  await oldSignedOut;
+  assert.equal(dashboard.hidden, false, "status from before sign-in replaced the new session");
+  assert.equal(h.elements["snapshot-status"].textContent, status);
+
+  const oldAuthenticated = startOldStatus();
+  await h.elements["logout-all"].listeners.get("click")();
+  assert.equal(dashboard.hidden, true);
+  finishStale();
+  await oldAuthenticated;
+  assert.equal(dashboard.hidden, true, "status from before sign-out reopened the retired session");
+  assert.equal(h.elements["support-download"].disabled, true);
+  assert.equal(h.requests.filter(({ options }) => options.method === "POST").length, 2);
+}
+await testNewSessionViewRetiresEarlierStatusReads();
+
 async function testAuthFocusAfterPasswordChangeOrUncertainty() {
   for (const confirmed of [false, true]) {
     let authenticated = true;

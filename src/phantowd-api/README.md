@@ -373,6 +373,10 @@ Shared keyboard outlines and system-color overrides cover the existing
 interactive elements. Pending authentication and snapshot buttons remain
 focusable and expose `aria-disabled` and `aria-busy`. The handlers check
 their in-flight state before accepting another activation.
+Starting an authentication transition or a new status read retires prior
+status reads. A delayed signed-out reply cannot clear the new session's
+snapshot, and a delayed authenticated reply cannot reopen a retired session.
+The dashboard still checks the current session through the local HTTPS API.
 
 Actual-source DOM tests model containment/focus retirement and reproduce the
 missing destination on the frozen prior JavaScript. Three regression groups

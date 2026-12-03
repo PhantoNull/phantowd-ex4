@@ -1031,6 +1031,7 @@ function setAuthError(message) {
 }
 
 function showAuthUnavailable(peerSessionChanged = false) {
+  authViewGeneration++;
   const peer = peerSessionChanged === true;
   const moveFocus = ["dashboard-content", "logout", "auth-form"].some((id) => byId(id).contains(document.activeElement));
   clearSnapshot("Administrator session unavailable. No current diagnostic snapshot is shown.");
@@ -1065,8 +1066,8 @@ try {
 }
 panelSessionChannel?.addEventListener("message", (event) => {
   if (event.data !== "session-changed") return;
-  authViewGeneration++;
   if (!byId("dashboard-content").hidden || byId("auth-panel").hidden) showAuthUnavailable(true);
+  else authViewGeneration++;
 });
 
 function announcePanelSessionChange() {
@@ -1074,7 +1075,7 @@ function announcePanelSessionChange() {
 }
 
 async function updateAuthView({ refresh = true, notice = "", current = () => true, signal } = {}) {
-  const generation = authViewGeneration;
+  const generation = ++authViewGeneration;
   let status;
   try {
     status = await fetchJSON("/api/v1/auth/status", { signal });
@@ -1162,6 +1163,7 @@ byId("auth-form").addEventListener("submit", async (event) => {
     setAuthError("The password is longer than the 1024-byte limit.");
     return;
   }
+  authViewGeneration++;
   setButtonBusy(submit, true);
   error.hidden = true;
   try {
@@ -1193,6 +1195,7 @@ let logoutBusy = false;
 async function signOut(all = false) {
   if (logoutBusy || passwordBusy) return;
   logoutBusy = true;
+  authViewGeneration++;
   clearSnapshot("Signing out. Previous diagnostic observations were cleared.");
   clearServicePolicy();
   clearSavedPolicy();
@@ -1253,6 +1256,7 @@ byId("password-form").addEventListener("submit", async (event) => {
     return;
   }
   passwordBusy = true;
+  authViewGeneration++;
   clearSnapshot("Changing credentials. Previous diagnostic observations were cleared.");
   clearPasswordFields();
   clearServicePolicy();
