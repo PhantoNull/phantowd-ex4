@@ -164,10 +164,38 @@ def module_records(components, module):
             or item.get("name") == module["name"]]
 
 
+def is_go_reference(value):
+    return isinstance(value, str) and value.startswith("pkg:golang/")
+
+
+def check_go_graph_scope(components, dependencies, go_refs, api_ref):
+    for component in components:
+        reference = component.get("bom-ref")
+        if reference in go_refs:
+            continue
+        roles = [prop["value"] for prop in component.get("properties", [])
+                 if prop["name"] == "BR_TYPE"]
+        if (roles not in (["host"], ["target"])
+                or is_go_reference(reference)
+                or is_go_reference(component.get("purl"))):
+            raise ValueError(f"unattributed SBOM component: {reference}")
+
+    go_owners = go_refs | {api_ref} if go_refs else set()
+    for record in dependencies:
+        reference = record.get("ref")
+        if reference not in go_owners and (
+                is_go_reference(reference)
+                or any(is_go_reference(edge)
+                       for edge in record.get("dependsOn", []))):
+            raise ValueError(f"unattributed SBOM Go dependency: {reference}")
+
+
 def verify_archived(document, modules):
     if document.get("bomFormat") != "CycloneDX":
         raise ValueError("expected an archived CycloneDX SBOM")
     components, dependencies, api_ref = sbom_records(document)
+    go_refs = {module["purl"] for module in modules}
+    check_go_graph_scope(components, dependencies, go_refs, api_ref)
 
     def edges(reference):
         rows = [entry for entry in dependencies
@@ -186,8 +214,8 @@ def verify_archived(document, modules):
             raise ValueError(f"SBOM component differs from the API: {name}")
         if edges(module["purl"]) != set(module["depends_on"]):
             raise ValueError(f"SBOM module dependencies differ: {name}")
-    go_edges = {ref for ref in edges(api_ref) if ref.startswith("pkg:golang/")}
-    if go_edges != {module["purl"] for module in modules}:
+    go_edges = {ref for ref in edges(api_ref) if is_go_reference(ref)}
+    if go_edges != go_refs:
         raise ValueError("archived SBOM Go dependencies differ from the API")
 
 
@@ -209,6 +237,7 @@ def augment(document, modules):
             raise ValueError(
                 f"Go module already present in CycloneDX input: {module_name}"
             )
+    check_go_graph_scope(components, dependencies, set(), api_ref)
     components.extend(module_component(module) for module in ordered_modules)
     _set_dependency(
         dependencies, api_ref, [module["purl"] for module in ordered_modules]

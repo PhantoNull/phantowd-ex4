@@ -32,6 +32,7 @@ class AugmentCycloneDXTests(unittest.TestCase):
                     "type": "library",
                     "bom-ref": "phantowd-api",
                     "name": "phantowd-api",
+                    "properties": [{"name": "BR_TYPE", "value": "target"}],
                 }
             ],
             "dependencies": [{"ref": "phantowd-api", "dependsOn": []}],
@@ -123,6 +124,42 @@ class AugmentCycloneDXTests(unittest.TestCase):
                     altered["components"].append(altered["components"][1])
                 with self.assertRaises(ValueError):
                     augment_cyclonedx.verify_archived(altered, self.modules)
+
+    def test_refuses_unaccounted_components_and_go_edges(self):
+        for archived in (False, True):
+            for scenario in ("unattributed component", "uncompiled Go package",
+                             "foreign edge", "orphan Go dependency record"):
+                with self.subTest(archived=archived, scenario=scenario):
+                    bom = deepcopy(self.bom)
+                    if archived:
+                        augment_cyclonedx.augment(bom, self.modules)
+                    other = {
+                        "bom-ref": "other", "name": "other",
+                        "properties": [{"name": "BR_TYPE", "value": "host"}],
+                    }
+                    if scenario == "unattributed component":
+                        del other["properties"]
+                        bom["components"].append(other)
+                    elif scenario == "uncompiled Go package":
+                        other["purl"] = "pkg:golang/example.invalid@v0.0.0"
+                        bom["components"].append(other)
+                    elif scenario == "foreign edge":
+                        bom["components"].append(other)
+                        bom["dependencies"].append({
+                            "ref": "other",
+                            "dependsOn": [self.modules[0]["purl"]],
+                        })
+                    else:
+                        bom["dependencies"].append({
+                            "ref": "pkg:golang/example.invalid@v0.0.0",
+                            "dependsOn": [],
+                        })
+                    original = deepcopy(bom)
+                    check = (augment_cyclonedx.verify_archived if archived
+                             else augment_cyclonedx.augment)
+                    with self.assertRaises(ValueError):
+                        check(bom, self.modules)
+                    self.assertEqual(bom, original)
 
     def test_requires_the_pinned_linux_armv5_compiler_and_target(self):
         info = dict(self.info, GoVersion="go1.26.11", Settings=[

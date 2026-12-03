@@ -4441,7 +4441,9 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   The shared QEMU and RC0 CycloneDX step now matches the image API to the
   installed Buildroot executable and checks the linked Go module identities
   and versions from that binary. An unreviewed module or disagreement between
-  the executables stops SBOM generation.
+  the executables stops SBOM generation. Both the build and archived verifier
+  require all other components to declare a Buildroot role. Only the API
+  and its compiled Go modules may declare dependency edges to those modules.
   RC0 checks the Buildroot package graph, target and host license manifests
   and CycloneDX records together before exporting artifacts. The check
   distinguishes host and target copies and records Buildroot in-tree
