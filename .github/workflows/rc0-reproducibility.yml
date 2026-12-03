@@ -278,7 +278,8 @@ jobs:
           reports="$RUNNER_TEMP/phantowd-rc0"
           comparison="$RUNNER_TEMP/phantowd-rc0-comparison/rc0-armv5"
           evidence="$RUNNER_TEMP/rc0-state-recovery"
-          set -- rc0-management.state-media.log rc0-management.network-boot-review.log rc0-management.network-publication-recovery.log rc0-management.chap-rotation-review.log rc0-management.boot-publication-recovery.log rc0-management.admin-console-recovery.log rc0-management.admin-console-reopen.log
+          recovery_logs=$(sh support/qemu-rc0-check-state-recovery.sh --files complete)
+          set -- $recovery_logs
           mkdir "$evidence"
           for name do cp "$reports/$name" "$evidence/"; done
           cp "$reports/source.txt" "$comparison/SHA256SUMS" "$evidence/"
@@ -642,7 +643,7 @@ jobs:
           for lane in one two; do
             sh support/rc0-reproducibility-receipt.sh --verify-state-recovery \
               "$RUNNER_TEMP/rc0-state-recovery/phantowd-rc0-state-recovery-$GITHUB_RUN_ATTEMPT-$lane" \
-              "$RUNNER_TEMP/rc0-reproducibility.txt" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$lane"
+              "$RUNNER_TEMP/rc0-reproducibility.txt" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$lane" complete
           done
 
       - name: Download the two TLS persistence records

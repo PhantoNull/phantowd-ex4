@@ -815,13 +815,14 @@ across their two boots and recorded the reopened volume data and HTTPS.
 
 ## Check the state recovery records
 
-Each clean build retains three guest logs for 30 days under
+Each clean build retains its state recovery logs for 30 days under
 `phantowd-rc0-state-recovery-ATTEMPT-LANE`. Use both lane archives,
 the same-attempt comparison receipt and the exact checkout it names.
+The workflow and verifier use the same fixed list of required logs.
 
 ```sh
 sh support/rc0-reproducibility-receipt.sh --verify-state-recovery \
-  "$STATE_RECOVERY_EVIDENCE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE"
+  "$STATE_RECOVERY_EVIDENCE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE" complete
 ```
 
 The state-media guest must exhaust inodes while blocks remain available,
@@ -830,11 +831,23 @@ mount with authenticated management and the original policy. The IPv4
 guest must preserve policy and refuse to advance an interrupted trial.
 The CHAP guest must preserve the staged replacement before publication
 and complete a separately approved replacement after publication.
+The complete archive also proves retention of an interrupted IPv4
+publication, recovery of the original boot grant, masked administrator
+password recovery and authentication across distinct boots on the same
+state disk, and maintenance stop with an explicit NFS drain.
 Each log must show the read-only ext2 root, the writable state mount, the
 exact result, both unmount markers on the original state filesystem and
 the final reboot. The kernel unmount and init markers may appear in
 either order. The check matches the log checksums, source identity,
 workflow attempt and build lane to the independent image comparison.
+
+When checking a retained older attempt with the current verifier, choose the
+layout from that attempt's workflow. Use `legacy` for the first three
+logs, `boot-publication` when it added boot grant recovery,
+`network-publication` when it also added IPv4 publication recovery, or
+`admin-console` when it added both administrator console boots and
+excluded maintenance stop. List an exact layout with
+`sh support/qemu-rc0-check-state-recovery.sh --files LAYOUT`.
 
 ## Keep the mixed-load measurements
 

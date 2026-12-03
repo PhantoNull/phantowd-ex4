@@ -3,6 +3,28 @@
 # SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
 set -eu
 
+if [ "${1:-}" = --files ] && [ "$#" -eq 2 ]; then
+    layout=$2
+    set -- state-media network-boot-review
+    case "$layout" in
+        legacy|boot-publication) ;;
+        network-publication|admin-console|complete) set -- "$@" network-publication-recovery ;;
+        *) echo 'Unknown state recovery evidence layout' >&2; exit 2 ;;
+    esac
+    set -- "$@" chap-rotation-review
+    if [ "$layout" != legacy ]; then
+        set -- "$@" boot-publication-recovery
+    fi
+    case "$layout" in
+        admin-console|complete) set -- "$@" admin-console-recovery admin-console-reopen ;;
+    esac
+    if [ "$layout" = complete ]; then
+        set -- "$@" maintenance-stop
+    fi
+    printf 'rc0-management.%s.log\n' "$@"
+    exit 0
+fi
+
 if [ "$#" -ne 2 ] || [ ! -f "$2" ] || [ -L "$2" ]; then
     echo 'A state recovery phase and its regular guest log are required' >&2
     exit 1
