@@ -155,6 +155,8 @@ PAIRS = {
             "protocol_writes=verified extents=verified",
             "PHANTOWD_RC0_ISCSI_ROTATION live=refused old_grant=refused stale=refused intent=retained retry=verified "
             "revision=2 original_luns=verified",
+            "PHANTOWD_RC0_ISCSI_ROTATION_RECOVERY pre_rename=refused mismatch=refused pending=refused "
+            "published_inode=retained retry=verified",
             "PHANTOWD_RC0_STATE_UNMOUNTED phase=iscsi-server",
         ),
         "client": ("PHANTOWD_LIO_NETWORK_CLIENT unlisted=dropped chap=verified "

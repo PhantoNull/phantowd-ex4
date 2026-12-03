@@ -12,7 +12,9 @@ import (
 	"math"
 	"os"
 
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicy"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicystore"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/revisionstore"
 )
 
 // RotateOffline replaces values for the same complete, confirmed reference
@@ -20,23 +22,14 @@ import (
 // target before calling it. The store also excludes concurrent owners,
 // active claims and unpublished evidence.
 func (o *Owner) RotateOffline(ctx context.Context, policy *naspolicystore.Lease, expected uint64, input io.Reader) error {
-	if o == nil || o.self != o || o.store == nil || ctx == nil || ctx.Err() != nil ||
-		policy == nil || input == nil || expected == 0 || expected == math.MaxUint64 ||
-		os.Getuid() != 0 || os.Geteuid() != 0 {
+	if o == nil || o.self != o || o.store == nil {
 		return ErrInvalid
 	}
-	next, err := readCredentialInput(input)
-	if err != nil || next.Revision != expected+1 || len(next.Entries) == 0 {
-		return ErrInvalid
-	}
-	confirmed, err := policy.Snapshot(ctx)
+	next, confirmed, err := readRotationInput(ctx, policy, expected, input)
 	if err != nil {
-		return ErrReview
+		return err
 	}
 	nextValues := credentialValues(next)
-	if count, err := matchPolicyCredentials(confirmed, nextValues); err != nil || count != len(nextValues) {
-		return ErrInvalid
-	}
 	current, err := o.store.Snapshot(ctx)
 	if err != nil {
 		return mapError(err)
@@ -63,4 +56,40 @@ func (o *Owner) RotateOffline(ctx context.Context, policy *naspolicystore.Lease,
 		return ErrReview
 	}
 	return o.Verify(ctx)
+}
+
+// CompleteOfflineRotation re-establishes the durable boundary after a known
+// replacement already reached the current filename. Its offline caller must
+// retain the same state and service exclusion as for RotateOffline.
+func CompleteOfflineRotation(ctx context.Context, directory *os.File, policy *naspolicystore.Lease, expected uint64, input io.Reader) error {
+	next, _, err := readRotationInput(ctx, policy, expected, input)
+	if err != nil {
+		return err
+	}
+	if err := policy.Verify(ctx); err != nil {
+		return ErrReview
+	}
+	if err := revisionstore.ReconcilePublishedIntent(ctx, directory, codec(), next); err != nil {
+		return mapError(err)
+	}
+	return mapError(policy.Verify(ctx))
+}
+
+func readRotationInput(ctx context.Context, policy *naspolicystore.Lease, expected uint64, input io.Reader) (document, naspolicy.Config, error) {
+	if ctx == nil || ctx.Err() != nil || policy == nil || input == nil || expected == 0 || expected == math.MaxUint64 ||
+		os.Getuid() != 0 || os.Geteuid() != 0 {
+		return document{}, naspolicy.Config{}, ErrInvalid
+	}
+	next, err := readCredentialInput(input)
+	if err != nil || next.Revision != expected+1 || len(next.Entries) == 0 {
+		return document{}, naspolicy.Config{}, ErrInvalid
+	}
+	confirmed, err := policy.Snapshot(ctx)
+	if err != nil {
+		return document{}, naspolicy.Config{}, ErrReview
+	}
+	if count, err := matchPolicyCredentials(confirmed, credentialValues(next)); err != nil || count != len(next.Entries) {
+		return document{}, naspolicy.Config{}, ErrInvalid
+	}
+	return next, confirmed, nil
 }

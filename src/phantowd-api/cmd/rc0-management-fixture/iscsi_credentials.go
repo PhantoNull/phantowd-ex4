@@ -54,12 +54,14 @@ func runFixtureCHAPProvision(ctx context.Context, confirmation string, contents 
 }
 
 func runFixtureCHAPRotate(ctx context.Context, expected uint64) error {
-	const old = "synthetic-chap-only-2026"
-	const next = "synthetic-rotated-only-2026"
-	contents := fmt.Appendf(nil, `{"format":"phantowd-chap-credentials","schema_version":1,"revision":%d,"entries":[{"ref":"incoming","secret":%q}]}`, expected+1, next)
-	return runFixtureCHAPCommand(exec.CommandContext(ctx, api, "--rotate-rc0-iscsi-credentials",
+	return runFixtureCHAPRevision(ctx, "--rotate-rc0-iscsi-credentials", expected, "synthetic-rotated-only-2026")
+}
+
+func runFixtureCHAPRevision(ctx context.Context, mode string, expected uint64, secret string) error {
+	contents := fmt.Appendf(nil, `{"format":"phantowd-chap-credentials","schema_version":1,"revision":%d,"entries":[{"ref":"incoming","secret":%q}]}`, expected+1, secret)
+	return runFixtureCHAPCommand(exec.CommandContext(ctx, api, mode,
 		"--nas-installation-id", install, "--expected-iscsi-credential-revision", fmt.Sprint(expected)),
-		proof, contents, old, next)
+		proof, contents, "synthetic-chap-only-2026", secret)
 }
 
 func runFixtureCHAPCommand(cmd *exec.Cmd, confirmation string, contents []byte, private ...string) (result error) {

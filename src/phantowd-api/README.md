@@ -1287,6 +1287,14 @@ and refuses non-Versatile PB machines. See the
   QEMU disks the paired initiator must receive a CHAP refusal for the
   previous value and read the earlier checkpoints on the original LUNs
   with the replacement.
+  If the replacement already reached the current vault file and publication
+  intent remains, use `--resume-rc0-iscsi-rotation` with the same stopped state,
+  withdrawn grant, prior revision, policy descriptors and independently
+  approved replacement input. The command confirms the current file byte
+  for byte against the decoded replacement document and syncs it before
+  retiring the empty intent. A pending file, a different revision or
+  different values require review. Republish the storage approval for the
+  recovered revision before starting the target.
 - The digest-bound storage document can include an `smb` object with an
   IPv4 `address` and `ingress_index`. The platform configures the approved
   interface before init starts. The supervisor requires a nonempty confirmed

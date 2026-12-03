@@ -20,7 +20,39 @@ func provisionInheritedRC0ISCSICredentials(ctx context.Context, installation str
 	})
 }
 
-func rotateInheritedRC0ISCSICredentials(ctx context.Context, installation string, expected uint64, input io.Reader) (result error) {
+func rotateInheritedRC0ISCSICredentials(ctx context.Context, installation string, expected uint64, input io.Reader) error {
+	return withStoppedRC0ISCSICredentialState(ctx, installation, func(root *os.File, claim *naspolicystore.Lease) (result error) {
+		vault, err := openRC0ISCSICredentials(ctx, root)
+		if err != nil || vault == nil {
+			return errors.Join(errRC0Review, err)
+		}
+		defer func() { result = errors.Join(result, vault.close()) }()
+		if err := vault.owner.RotateOffline(ctx, claim, expected, input); err != nil {
+			return err
+		}
+		return vault.check(ctx, root)
+	})
+}
+
+func resumeInheritedRC0ISCSIRotation(ctx context.Context, installation string, expected uint64, input io.Reader) error {
+	return withStoppedRC0ISCSICredentialState(ctx, installation, func(root *os.File, claim *naspolicystore.Lease) (result error) {
+		dir, err := openRC0Role(root, iscsicredentials.InitialRole, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOATIME)
+		if err != nil {
+			return err
+		}
+		defer func() { result = errors.Join(result, dir.Close()) }()
+		if err := checkRC0ISCSICredentialDirectory(root, dir); err != nil {
+			return err
+		}
+		if err := iscsicredentials.CompleteOfflineRotation(ctx, dir, claim, expected, input); err != nil {
+			return err
+		}
+		return checkRC0ISCSICredentialDirectory(root, dir)
+	})
+}
+
+func withStoppedRC0ISCSICredentialState(ctx context.Context, installation string,
+	operation func(*os.File, *naspolicystore.Lease) error) (result error) {
 	if developmentBrowserEnrollment || os.Getuid() != 0 || os.Geteuid() != 0 || !safeRC0RunDirectory() {
 		return errRC0Review
 	}
@@ -42,17 +74,7 @@ func rotateInheritedRC0ISCSICredentials(ctx context.Context, installation string
 			return errRC0Review
 		}
 	}
-	return withInheritedRC0ISCSICredentialState(ctx, installation, func(root *os.File, claim *naspolicystore.Lease) (result error) {
-		vault, err := openRC0ISCSICredentials(ctx, root)
-		if err != nil || vault == nil {
-			return errors.Join(errRC0Review, err)
-		}
-		defer func() { result = errors.Join(result, vault.close()) }()
-		if err := vault.owner.RotateOffline(ctx, claim, expected, input); err != nil {
-			return err
-		}
-		return vault.check(ctx, root)
-	})
+	return withInheritedRC0ISCSICredentialState(ctx, installation, operation)
 }
 
 func withInheritedRC0ISCSICredentialState(ctx context.Context, installation string,

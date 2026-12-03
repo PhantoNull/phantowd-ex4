@@ -29,6 +29,11 @@ The credential transaction requires the expected prior revision, preserves
 pending or interrupted publication for review, and can confirm an exact
 retry after successful commit. A new boot approval must bind the replacement
 revision before LIO can admit the credentials.
+An explicit offline recovery operation can confirm an already published
+replacement under the same policy lease and filesystem exclusion. It
+matches the supplied replacement's canonical bytes against the current
+file, then makes the matching file and directory durable before removing
+the empty intent. A pending file or inconsistent evidence requires review.
 
 The private document is versioned separately from desired NAS policy; policy
 contains only `SecretRef`. The wrapper never exposes the disk document or a

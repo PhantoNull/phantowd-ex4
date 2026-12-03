@@ -13,6 +13,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 
 	"golang.org/x/sys/unix"
@@ -376,9 +377,9 @@ func (s *Store[T]) publishIntent() error {
 	return nil
 }
 
-// checkDirectoryEntries accepts an empty directory or a single entry with
-// the given name. An empty allowed name requires a pristine directory.
-func (s *Store[T]) checkDirectoryEntries(allowedName string) error {
+// checkDirectoryEntries accepts only the given names. An empty allowed name
+// requires a pristine directory.
+func (s *Store[T]) checkDirectoryEntries(allowedNames ...string) error {
 	fd, err := unix.Openat2(s.dir, ".", &unix.OpenHow{
 		Flags:   unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC | unix.O_NOATIME,
 		Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_XDEV | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS,
@@ -387,15 +388,23 @@ func (s *Store[T]) checkDirectoryEntries(allowedName string) error {
 		return ErrIO
 	}
 	dir := os.NewFile(uintptr(fd), "revision-store-directory")
-	names, readErr := dir.Readdirnames(1)
-	if len(names) == 1 && names[0] == allowedName && readErr == nil {
-		names, readErr = dir.Readdirnames(1)
+	limit := len(allowedNames) + 1
+	names, readErr := dir.Readdirnames(limit)
+	if len(names) < limit && readErr == nil {
+		var extra []string
+		extra, readErr = dir.Readdirnames(1)
+		names = append(names, extra...)
 	}
 	if closeErr := dir.Close(); closeErr != nil {
 		return ErrIO
 	}
-	if len(names) != 0 {
+	if len(names) >= limit {
 		return ErrReview
+	}
+	for _, name := range names {
+		if !slices.Contains(allowedNames, name) {
+			return ErrReview
+		}
 	}
 	if !errors.Is(readErr, io.EOF) {
 		return ErrIO

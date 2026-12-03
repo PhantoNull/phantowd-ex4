@@ -240,6 +240,9 @@ func reopenFixtureWithRotatedCHAP(ctx context.Context, peer net.Conn, index int,
 	if err := runFixtureCHAPRotate(ctx, 1); !errors.As(err, &exit) || ctx.Err() != nil {
 		return errors.New("offline CHAP rotation accepted an interrupted credential publication")
 	}
+	if err := runFixtureCHAPRevision(ctx, "--resume-rc0-iscsi-rotation", 1, "synthetic-rotated-only-2026"); !errors.As(err, &exit) || ctx.Err() != nil {
+		return errors.New("recovery accepted the old CHAP revision before rename")
+	}
 	if err := unix.Stat(intent, &after); err != nil || after != before {
 		return errors.Join(errors.New("offline CHAP rotation changed retained intent"), err)
 	}
@@ -251,6 +254,9 @@ func reopenFixtureWithRotatedCHAP(ctx context.Context, peer net.Conn, index int,
 	}
 	if err := runFixtureCHAPRotate(ctx, 1); err != nil {
 		return fmt.Errorf("reconcile committed CHAP rotation: %w", err)
+	}
+	if err := recoverFixtureCommittedCHAP(ctx, intent); err != nil {
+		return err
 	}
 	if err := prepareStorageApprovalAtRevision(index, 2, "iscsi"); err != nil {
 		return err
@@ -280,6 +286,52 @@ func reopenFixtureWithRotatedCHAP(ctx context.Context, peer net.Conn, index int,
 		return err
 	}
 	fmt.Println("PHANTOWD_RC0_ISCSI_ROTATION live=refused old_grant=refused stale=refused intent=retained retry=verified revision=2 original_luns=verified")
+	return nil
+}
+
+func recoverFixtureCommittedCHAP(ctx context.Context, intent string) error {
+	const mode = "--resume-rc0-iscsi-rotation"
+	const next = "synthetic-rotated-only-2026"
+	current := chapRole + "/chap-secrets.json"
+	var original, after unix.Stat_t
+	if err := unix.Stat(current, &original); err != nil {
+		return err
+	}
+	// Reproduce the on-disk role set after the replacement reached its
+	// current name but before removal of the publication barrier.
+	if err := os.WriteFile(intent, nil, 0600); err != nil {
+		return err
+	}
+	var before unix.Stat_t
+	if err := unix.Stat(intent, &before); err != nil {
+		return err
+	}
+	var exit *exec.ExitError
+	if err := runFixtureCHAPRevision(ctx, mode, 1, "synthetic-unapproved-2026"); !errors.As(err, &exit) || ctx.Err() != nil {
+		return errors.New("rotation recovery accepted different private values")
+	}
+	pending := chapRole + "/.chap-secrets.pending"
+	if err := os.WriteFile(pending, []byte("unpublished fixture replacement"), 0600); err != nil {
+		return err
+	}
+	if err := runFixtureCHAPRevision(ctx, mode, 1, next); !errors.As(err, &exit) || ctx.Err() != nil {
+		return errors.New("rotation recovery accepted a second pending file")
+	}
+	if err := unix.Stat(intent, &after); err != nil || after != before {
+		return errors.Join(errors.New("rotation recovery changed the barrier before confirmation"), err)
+	}
+	if err := os.Remove(pending); err != nil {
+		return err
+	}
+	for range 2 {
+		if err := runFixtureCHAPRevision(ctx, mode, 1, next); err != nil {
+			return fmt.Errorf("confirm already published CHAP revision: %w", err)
+		}
+	}
+	if unix.Stat(current, &after) != nil || after != original || unix.Lstat(intent, &after) != unix.ENOENT {
+		return errors.New("rotation recovery replaced the original published credential inode or retained the barrier")
+	}
+	fmt.Println("PHANTOWD_RC0_ISCSI_ROTATION_RECOVERY pre_rename=refused mismatch=refused pending=refused published_inode=retained retry=verified")
 	return nil
 }
 

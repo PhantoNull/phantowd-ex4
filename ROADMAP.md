@@ -3860,6 +3860,13 @@ support per tested combination; refuse untested combinations without mutation.
   publication intent. It then uses a new approval for revision 2 and checks
   actual CHAP rejection of the old secret and readback of both original LUNs
   with the replacement. Physical qualification remains open.
+  An explicit offline recovery command finishes a rotation whose replacement
+  already reached the current filename. It checks the independently supplied
+  replacement against the exact published bytes, requires the staging name
+  to be absent and syncs the current file and directory before clearing the
+  empty intent. The transaction test kills the writer after rename. The ARMv5
+  pair verifies recovery of that role layout before authenticating to the
+  original LUNs with the replacement.
   **Desired preview:** authenticated caller-only projection, exact decimals and advisory path overlaps; no state access or target activation.
   Manual dashboard review preserves original input bytes and retires stale results.
   A guided disabled-target/LUN0 draft preserves existing definitions and validates

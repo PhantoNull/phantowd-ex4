@@ -223,6 +223,16 @@ func testBundleSIGKILLRecovery[T any](t *testing.T, codec Codec[T], policy func(
 				}
 				t.Fatalf("live child lost lock: %v", err)
 			}
+			if codec.IntentName != "" {
+				directory, err := os.Open(dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				resumeErr := ReconcilePublishedIntent(ctx, directory, codec, policy(2))
+				if err := directory.Close(); err != nil || !errors.Is(resumeErr, ErrBusy) {
+					t.Fatalf("recovery accepted a live publication: %v %v", resumeErr, err)
+				}
+			}
 			if err := cmd.Process.Kill(); err != nil {
 				t.Fatal(err)
 			}
@@ -272,6 +282,37 @@ func testBundleSIGKILLRecovery[T any](t *testing.T, codec Codec[T], policy func(
 				intent, err := os.Lstat(filepath.Join(dir, codec.IntentName))
 				if err != nil || !intent.Mode().IsRegular() || intent.Mode().Perm() != 0600 || intent.Size() != 0 {
 					t.Fatalf("missing publication intent after writer death: %v", err)
+				}
+				directory, err := os.Open(dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer directory.Close()
+				if err := ReconcilePublishedIntent(ctx, directory, codec, policy(1)); !errors.Is(err, ErrReview) {
+					t.Fatal("recovery accepted different approved content", err)
+				}
+				if err := os.WriteFile(pendingPath, []byte("unpublished evidence"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := ReconcilePublishedIntent(ctx, directory, codec, policy(2)); !errors.Is(err, ErrReview) {
+					t.Fatal("recovery accepted a second pending record", err)
+				}
+				if err := os.Remove(pendingPath); err != nil {
+					t.Fatal(err)
+				}
+				if err := ReconcilePublishedIntent(ctx, directory, codec, policy(2)); err != nil {
+					t.Fatal("exact post-rename recovery failed", err)
+				}
+				if err := ReconcilePublishedIntent(ctx, directory, codec, policy(2)); err != nil {
+					t.Fatal("post-rename recovery retry failed", err)
+				}
+				clean, err := OpenWithCodec(dir, codec)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer clean.Close()
+				if got, err := clean.Load(); err != nil || !reflect.DeepEqual(got, policy(2)) {
+					t.Fatal("recovery did not admit the original renamed record", err)
 				}
 				return
 			}
