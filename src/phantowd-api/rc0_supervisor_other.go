@@ -49,6 +49,10 @@ func writeInheritedRC0AdministratorReview(context.Context, io.Writer) error {
 	return errors.New("RC0 administrator review requires Linux")
 }
 
+func recoverInheritedRC0NetworkPublication(context.Context, string, io.Writer) error {
+	return errors.New("RC0 IPv4 trial publication requires Linux")
+}
+
 func writeInheritedAdministratorReview(context.Context, io.Writer) error {
 	return errors.New("administrator review requires Linux")
 }

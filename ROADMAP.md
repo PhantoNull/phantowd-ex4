@@ -3013,6 +3013,14 @@ board network observations limited.
   HTTPS. An ARMv5 guest with a matched virtual Ethernet port verifies that
   the stage keeps its original bytes and inode, trial mutations are refused
   and the NAS policy remains readable.
+  With the boot grant withdrawn, the root console can review the journal,
+  preserve its unpublished stage and transaction marker, or finish syncing
+  an already named approved record. Both recovery actions require a
+  separate exact copy of the approved current trial. The ARMv5 fixture
+  preserves a would-be confirmation without selecting it, clears a separate
+  post-publication marker while keeping the current record, and verifies
+  over authenticated HTTPS that startup returns to the original address
+  after the finite candidate lease expires.
   The ARMv5 prepare guest verifies the same kernel lifetime distinction on
   an isolated virtual Ethernet hub and replays the confirmed lease.
   Status and startup replay check that the alias is secondary, has global

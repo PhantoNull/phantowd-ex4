@@ -1139,6 +1139,18 @@ and refuses non-Versatile PB machines. See the
   journal and refuses trial start and confirmation until a later successful
   startup reconciliation. Login and NAS policy readback remain available at
   the original address.
+  To recover an interrupted journal publication, stop RC0, withdraw the boot
+  grant, and run `--recover-rc0-network-publication=review` with the admitted
+  state root on FD 3. It reports the current revision and whether a stage
+  or transaction marker exists. Supply an independent private read-only
+  copy of the exact approved current trial record on FD 4 for the following
+  actions. With `retain`, the console preserves an unpublished stage and
+  any marker under revision-specific names in the state root. With `confirm`,
+  it finishes syncing the already published record and clears an empty
+  transaction marker. A stage blocks `confirm`. A missing current record or
+  conflicting evidence requires review. Both actions leave the live addresses
+  alone. Publish a new boot grant with the same approved network binding
+  and start RC0 normally to reconcile the address selected by that record.
   The `confirmed` phase from GET describes the durable journal decision.
   If the live address change cannot be verified after writing that decision,
   the confirmation request returns 503 `network_trial_reconciliation_required`.

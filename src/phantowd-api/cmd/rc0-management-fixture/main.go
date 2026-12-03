@@ -55,17 +55,18 @@ const (
 )
 
 type bootPlan struct {
-	Format           string `json:"format"`
-	Installation     string `json:"installation_id"`
-	Address          string `json:"listen_address"`
-	Origin           string `json:"origin"`
-	StateMountID     uint64 `json:"state_mount_id"`
-	StateRootInode   uint64 `json:"state_root_inode"`
-	PolicySHA256     string `json:"policy_sha256"`
-	TLSLeafSHA256    string `json:"tls_leaf_sha256"`
-	StorageSHA256    string `json:"storage_sha256"`
-	NetworkTrialSlot string `json:"network_trial_slot,omitempty"`
-	NetworkTrialMAC  string `json:"network_trial_mac,omitempty"`
+	Format                     string `json:"format"`
+	Installation               string `json:"installation_id"`
+	Address                    string `json:"listen_address"`
+	Origin                     string `json:"origin"`
+	StateMountID               uint64 `json:"state_mount_id"`
+	StateRootInode             uint64 `json:"state_root_inode"`
+	PolicySHA256               string `json:"policy_sha256"`
+	TLSLeafSHA256              string `json:"tls_leaf_sha256"`
+	StorageSHA256              string `json:"storage_sha256"`
+	NetworkTrialSlot           string `json:"network_trial_slot,omitempty"`
+	NetworkTrialMAC            string `json:"network_trial_mac,omitempty"`
+	NetworkTrialProposalSHA256 string `json:"network_trial_proposal_sha256,omitempty"`
 }
 
 func fixtureFile(name string) string {
@@ -77,7 +78,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	if os.Args[1] == "cooling-hold" || os.Args[1] == "maintenance-stop" || os.Args[1] == "boot-publication-recovery" || strings.HasPrefix(os.Args[1], "nfs-") || strings.HasPrefix(os.Args[1], "smb-") || strings.HasPrefix(os.Args[1], "iscsi-") || strings.HasPrefix(os.Args[1], "mixed-") || strings.HasPrefix(os.Args[1], "restore-") || strings.HasPrefix(os.Args[1], "registry-") || strings.HasPrefix(os.Args[1], "initial-recovery-") {
+	if os.Args[1] == "cooling-hold" || os.Args[1] == "maintenance-stop" || os.Args[1] == "boot-publication-recovery" || os.Args[1] == "network-publication-recovery" || strings.HasPrefix(os.Args[1], "nfs-") || strings.HasPrefix(os.Args[1], "smb-") || strings.HasPrefix(os.Args[1], "iscsi-") || strings.HasPrefix(os.Args[1], "mixed-") || strings.HasPrefix(os.Args[1], "restore-") || strings.HasPrefix(os.Args[1], "registry-") || strings.HasPrefix(os.Args[1], "initial-recovery-") {
 		return
 	}
 	fmt.Printf("PHANTOWD_RC0_SUPERVISOR_READY phase=%s https_login=true tls=local_provisioned policy=confirmed same_file=refused wrong_bytes=refused synthetic_state=true clean_stop=true\n", os.Args[1])
@@ -92,7 +93,7 @@ func check() error {
 	}
 	phase := os.Args[1]
 	budget := 45 * time.Second
-	if phase == "seed" || phase == "state-media" || phase == "chap-rotation-review" || phase == "maintenance-stop" || strings.HasPrefix(phase, "initial-recovery-") {
+	if phase == "seed" || phase == "state-media" || phase == "chap-rotation-review" || phase == "maintenance-stop" || phase == "network-publication-recovery" || strings.HasPrefix(phase, "initial-recovery-") {
 		budget = 60 * time.Second
 	}
 	if strings.HasPrefix(phase, "smb-") || strings.HasPrefix(phase, "iscsi-") || strings.HasPrefix(phase, "nfs-storage-loss-") || strings.HasPrefix(phase, "mixed-") {
@@ -117,7 +118,7 @@ func check() error {
 	case "iscsi-client", "iscsi-loss-client", "iscsi-storage-loss-client",
 		"iscsi-archive-seed-client", "iscsi-archive-candidate-client", "iscsi-archive-fallback-client", "iscsi-archive-interrupt-client":
 		return iscsiClient(phase)
-	case "maintenance-stop", "boot-publication-recovery", "seed", "verify", "rotated", "cooling-hold", "state-media", "network-boot-review", "chap-rotation-review", "initial-recovery-stage", "initial-recovery-resume", "restore-seed", "restore-reopen", "restore-recovery", "registry-seed", "registry-reopen", "nfs-server", "smb-server", "smb-legacy-server", "smb-loss-server",
+	case "maintenance-stop", "boot-publication-recovery", "seed", "verify", "rotated", "cooling-hold", "state-media", "network-boot-review", "network-publication-recovery", "chap-rotation-review", "initial-recovery-stage", "initial-recovery-resume", "restore-seed", "restore-reopen", "restore-recovery", "registry-seed", "registry-reopen", "nfs-server", "smb-server", "smb-legacy-server", "smb-loss-server",
 		"nfs-storage-loss-server", "smb-storage-loss-server", "iscsi-server", "iscsi-loss-server", "iscsi-storage-loss-server", "mixed-server", "mixed-cooling-loss-server",
 		"smb-upgrade-seed-server", "smb-upgrade-reopen-server", "smb-upgrade-rollback-server", "smb-upgrade-interrupt-server",
 		"nfs-archive-seed-server", "nfs-archive-candidate-server", "nfs-archive-interrupt-server", "nfs-archive-fallback-server",
@@ -140,6 +141,8 @@ func check() error {
 		return proveStateMediaAllocation(ctx, credentials)
 	case "network-boot-review":
 		return proveNetworkBootReview(ctx, credentials)
+	case "network-publication-recovery":
+		return proveNetworkPublicationRecovery(ctx, credentials)
 	case "chap-rotation-review":
 		return proveCHAPRotationReview(ctx, credentials, secret)
 	case "maintenance-stop":

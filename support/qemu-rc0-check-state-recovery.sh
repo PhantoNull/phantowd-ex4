@@ -14,6 +14,8 @@ case "$phase" in
         summary='PHANTOWD_RC0_STATE_MEDIA_ALLOCATIONS inodes=exhausted blocks=available read_only=observed writes=refused restored=available https=authenticated policy=unchanged' ;;
     network-boot-review)
         summary='PHANTOWD_RC0_NETWORK_BOOT_REVIEW https=authenticated policy=preserved status=review-required start=refused confirm=refused stage=retained' ;;
+    network-publication-recovery)
+        summary='PHANTOWD_RC0_NETWORK_PUBLICATION_RECOVERY review=observed proof=independent boot_grant=refused stage=retained intent=confirmed current=unchanged prior_address=selected candidate=absent https=authenticated' ;;
     chap-rotation-review)
         summary='PHANTOWD_RC0_CHAP_ROTATION_REVIEW missing=observed initial=observed before_rename=refused after_rename=observed stage=retained inode=retained resumed=verified live=refused https=authenticated' ;;
     maintenance-stop)
@@ -47,7 +49,7 @@ awk -v phase="$phase" -v summary="$summary" '
         mode = (remounts == 1 ? "ro." : "r/w.")
         if (phase != "state-media" || step < 2 || unmount["kernel"] || $4 != state_disk || $5 != mode) failed = 1
     }
-    /^PHANTOWD_RC0_(STATE_MEDIA_ALLOCATIONS|NETWORK_BOOT_REVIEW|CHAP_ROTATION_REVIEW|MAINTENANCE_STOP|BOOT_PUBLICATION_RECOVERY)( |$)/ {
+    /^PHANTOWD_RC0_(STATE_MEDIA_ALLOCATIONS|NETWORK_BOOT_REVIEW|NETWORK_PUBLICATION_RECOVERY|CHAP_ROTATION_REVIEW|MAINTENANCE_STOP|BOOT_PUBLICATION_RECOVERY)( |$)/ {
         if (++step != 3 || $0 != summary) failed = 1
     }
     /^EXT4-fs \(sdb\): unmounting filesystem / {
