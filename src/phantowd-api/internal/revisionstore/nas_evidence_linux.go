@@ -33,6 +33,7 @@ type NASEvidenceAuthority struct {
 type NASEvidenceObservation struct {
 	Kind                 naspolicyevidence.Kind
 	Roles                int
+	CurrentRevision      uint64
 	BasePresent, Pending bool
 }
 
@@ -45,6 +46,31 @@ func nasEvidenceCodec() Codec[naspolicy.Config] {
 func OpenNASEvidenceAuthority(ctx context.Context, directory, installation string) (*NASEvidenceAuthority, error) {
 	return openNASEvidenceAuthority(installation, func() (*BootstrapAuthority[naspolicy.Config], error) {
 		return OpenBootstrapAuthorityWithCodec(ctx, directory, nasEvidenceCodec())
+	})
+}
+
+// ReviewNASPublication observes the protected policy directory through a trusted
+// descriptor, while the caller retains the stopped-state boundary.
+func ReviewNASPublication(ctx context.Context, directory *os.File, installation string) (observed NASEvidenceObservation, result error) {
+	authority, err := openNASEvidenceAuthorityFromDirectory(ctx, directory, installation)
+	if authority != nil {
+		defer func() {
+			if result = errors.Join(result, authority.Close()); result != nil {
+				observed = NASEvidenceObservation{}
+			}
+		}()
+	}
+	if err != nil {
+		return NASEvidenceObservation{}, err
+	}
+	return authority.Observe(ctx)
+}
+
+func openNASEvidenceAuthorityFromDirectory(ctx context.Context, directory *os.File, installation string) (*NASEvidenceAuthority, error) {
+	return openNASEvidenceAuthority(installation, func() (*BootstrapAuthority[naspolicy.Config], error) {
+		return openBootstrapAuthority(ctx, nasEvidenceCodec(), func() (int, error) {
+			return borrowDirectoryDescription(directory, unix.O_NOATIME)
+		})
 	})
 }
 
@@ -205,11 +231,11 @@ func collectNASEvidenceSet(ctx context.Context, cursor *os.File, root unix.Stat_
 			return nasEvidenceSet{}, ErrReview
 		}
 	}
-	kind := nasEvidenceKind(installation, files)
+	kind, revision := nasEvidenceKind(installation, files)
 	if pending {
 		kind = naspolicyevidence.Inconsistent
 	}
-	return nasEvidenceSet{NASEvidenceObservation{Kind: kind, Roles: len(names), BasePresent: files[".nas-services.base"].data != nil, Pending: pending}, files}, nil
+	return nasEvidenceSet{NASEvidenceObservation{Kind: kind, Roles: len(names), CurrentRevision: revision, BasePresent: files[".nas-services.base"].data != nil, Pending: pending}, files}, nil
 }
 
 func readNASEvidenceRole(ctx context.Context, dir int, name string, limit int, expected unix.Stat_t) ([]byte, error) {
@@ -239,11 +265,11 @@ func readNASEvidenceRole(ctx context.Context, dir int, name string, limit int, e
 	return data, nil
 }
 
-func nasEvidenceKind(installation string, files map[string]nasEvidenceFile) naspolicyevidence.Kind {
-	kind := naspolicyevidence.Inspect(installation, files["nas-services.json"].data, files[".nas-services.intent"].data, files[".nas-services.receipt"].data, true)
+func nasEvidenceKind(installation string, files map[string]nasEvidenceFile) (naspolicyevidence.Kind, uint64) {
+	kind, revision := naspolicyevidence.InspectPublication(installation, files["nas-services.json"].data, files[".nas-services.intent"].data, files[".nas-services.receipt"].data, true)
 	base := files[".nas-services.base"].data
 	if base == nil || kind == naspolicyevidence.Unavailable || kind == naspolicyevidence.InvalidPolicy || kind == naspolicyevidence.Inconsistent {
-		return kind
+		return kind, revision
 	}
 	// Inspect already strictly validated the intent for these operation kinds.
 	var intent struct {
@@ -253,9 +279,9 @@ func nasEvidenceKind(installation string, files map[string]nasEvidenceFile) nasp
 	policy, err := naspolicy.Decode(bytes.NewReader(base))
 	digest := sha256.Sum256(base)
 	if kind == naspolicyevidence.NoRecordedOperation || err != nil || json.Unmarshal(files[".nas-services.intent"].data, &intent) != nil || policy.Revision != intent.Revision || hex.EncodeToString(digest[:]) != intent.Hash {
-		return naspolicyevidence.Inconsistent
+		return naspolicyevidence.Inconsistent, revision
 	}
-	return kind
+	return kind, revision
 }
 
 func (a *NASEvidenceAuthority) Close() error {

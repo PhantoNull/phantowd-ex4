@@ -3,6 +3,12 @@
 # SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
 set -eu
 
+require_review=0
+if [ "${1:-}" = --require-publication-review ]; then
+    require_review=1
+    shift
+    [ "$#" = 3 ] || exit 1
+fi
 case "$#" in
     2|3) ;;
     *) echo 'NAS restore save and reopen logs and an optional recovery log are required' >&2; exit 1 ;;
@@ -14,7 +20,7 @@ for log do
     fi
 done
 
-awk '
+awk -v require_review="$require_review" '
     BEGIN {
         phases[ARGV[1]] = "restore-seed"
         phases[ARGV[2]] = "restore-reopen"
@@ -26,6 +32,10 @@ awk '
         }
     }
     { sub(/\r$/, ""); phase = phases[FILENAME] }
+    /^PHANTOWD_RC0_NAS_PUBLICATION_REVIEW/ {
+        if (++review != 1 || phase != "restore-recovery" || seen[phase] ||
+            $0 != "PHANTOWD_RC0_NAS_PUBLICATION_REVIEW missing_receipt=observed pending=observed confirmed=observed live=refused original=retained revision=2") failed = 1
+    }
     /^PHANTOWD_RC0_NAS_RESTORE_/ {
         if (++seen[phase] != 1 || $0 != expected[phase]) failed = 1
     }
@@ -35,7 +45,7 @@ awk '
     /reboot: Restarting system/ { if (++seen[phase] != 3) failed = 1 }
     /PHANTOWD_RC0_SUPERVISOR_FAILED|Kernel panic/ { failed = 1 }
     END {
-        if (failed) exit 1
+        if (failed || (require_review && review != 1)) exit 1
         for (i = 1; i < ARGC; i++) {
             if (seen[phases[ARGV[i]]] != 3) exit 1
             print expected[phases[ARGV[i]]]

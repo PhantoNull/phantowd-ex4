@@ -1059,6 +1059,14 @@ and refuses non-Versatile PB machines. See the
   changed. The mode relies on the launcher for state-medium admission and
   first-use authorization. Management reads and desired configuration are available while SMB,
   NFS and iSCSI activation remains outside this supervisor's authority.
+- To review a stopped NAS policy publication, withdraw the boot grant and
+  run `--review-rc0-nas-publication --nas-installation-id ID` as root using
+  the admitted state directory on FD 3. The report gives the observed policy
+  revision when readable, the publication state, and the presence of the base
+  and pending roles. It omits policy bytes, installation IDs and operation IDs.
+  A surviving stage remains in review and the command preserves it for offline
+  recovery. `unconfirmed-publication` identifies the already published case
+  where the recovery below may be used with separate approval.
 - If an interrupted NAS policy save already replaced `nas-services.json`
   and left its base and intent but no receipt, a trusted root operator can run
   `--confirm-rc0-nas-publication --nas-installation-id ID` with management

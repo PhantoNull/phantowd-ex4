@@ -64,6 +64,11 @@ func OpenOwnerBootstrapFromDirectory(ctx context.Context, directory *os.File, in
 	return revisionstore.OpenNASOwnerBootstrapFromDirectory(ctx, directory, installation)
 }
 
+// ReviewPublication reads the stopped policy journal without opening a writer.
+func ReviewPublication(ctx context.Context, directory *os.File, installation string) (revisionstore.NASEvidenceObservation, error) {
+	return revisionstore.ReviewNASPublication(ctx, directory, installation)
+}
+
 // ConfirmPublished writes only the missing local receipt for an independently
 // confirmed policy whose bytes are already published.
 func ConfirmPublished(ctx context.Context, directory *os.File, installation string, approved []byte) error {

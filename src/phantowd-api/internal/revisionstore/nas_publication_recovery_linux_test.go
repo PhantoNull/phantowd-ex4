@@ -152,3 +152,44 @@ func TestNASPublicationRecoveryAfterWriterSIGKILL(t *testing.T) {
 		t.Fatal("normal owner did not admit the exact recovered revision", loaded.Revision, err)
 	}
 }
+
+func TestReviewNASPublicationThroughTrustedDirectory(t *testing.T) {
+	ctx, path := context.Background(), nasEvidenceFixture(t)
+	directory, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer directory.Close()
+	pathCurrent := filepath.Join(path, "nas-services.json")
+	current, err := os.Stat(pathCurrent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(path, ".nas-services.receipt")); err != nil {
+		t.Fatal(err)
+	}
+	observed, err := ReviewNASPublication(ctx, directory, evidenceInstallation)
+	if err != nil || observed.Kind != naspolicyevidence.UnconfirmedPublication || observed.CurrentRevision != 2 || !observed.BasePresent || observed.Pending {
+		t.Fatalf("unconfirmed publication observation = %+v, %v", observed, err)
+	}
+	prior, err := os.ReadFile(filepath.Join(path, ".nas-services.base"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(pathCurrent, prior, 0600); err != nil {
+		t.Fatal(err)
+	}
+	observed, err = ReviewNASPublication(ctx, directory, evidenceInstallation)
+	if err != nil || observed.Kind != naspolicyevidence.UnconfirmedBase || observed.CurrentRevision != 1 || !observed.BasePresent || observed.Pending {
+		t.Fatalf("unconfirmed base observation = %+v, %v", observed, err)
+	}
+	if after, err := os.Stat(pathCurrent); err != nil || !os.SameFile(current, after) {
+		t.Fatalf("current file identity was changed: %v", err)
+	}
+	if reused, err := directory.Stat(); err != nil || !reused.IsDir() {
+		t.Fatalf("borrowed directory was closed: %v", err)
+	}
+	if value, err := ReviewNASPublication(ctx, directory, "99999999999999999999999999999999"); err == nil || value != (NASEvidenceObservation{}) {
+		t.Fatalf("foreign installation returned evidence: %+v, %v", value, err)
+	}
+}

@@ -892,6 +892,11 @@ and recovery do not. **Depends on:** M0 for tests; M7 for physical placement.
   to an explicit review/reconciliation workflow. An intent plus missing reply
   does not imply failure or success. Preserve orphaned publications; compare
   fresh observed state before any authorized recovery. No blind replay/deletion.
+  The stopped RC0 console can distinguish a published NAS policy missing its
+  receipt from surviving pending evidence, and check the matching receipt after
+  explicit confirmation. It observes the original state under the withdrawn
+  boot fence and omits the policy contents. The ARMv5 restore recovery fixture
+  checks all three observations and refuses review while the boot grant is live.
 - **M1.4 — Qualify filesystem durability.** Exercise write, rename, file/directory
   sync, ENOSPC, read-only storage, corrupt/truncated files, replacement/symlink
   attacks, concurrent writers and process exits at each durable boundary.
