@@ -868,6 +868,7 @@ type mdV10ComponentSetInspection struct {
 	SchemaVersion      int                           `json:"schema_version"`
 	Status             string                        `json:"status"`
 	WDCompatibility    string                        `json:"wd_compatibility"`
+	PartitionTable     string                        `json:"partition_table,omitempty"`
 	Components         []mdV10ComponentSetInput      `json:"components"`
 	Comparison         diskimage.MDV10ImageSetReport `json:"comparison"`
 	RAID1Data          *raid1DataComparison          `json:"raid1_data_comparison,omitempty"`
@@ -886,15 +887,16 @@ func inspectMDV10ComponentSet(args []string, output io.Writer) (int, error) {
 	inspectExt := flags.Bool("inspect-ext", false, "")
 	var requested *filesystemSpaceRequest
 	loadBudget := bindFilesystemByteRequest(flags, &requested)
-	var gptPartitions []int
+	var gptPartitions, dosPartitions []int
 	bindRAID1GPTPartitions(flags, &gptPartitions)
+	bindRAID1Partitions(flags, "dos-partitions", "one DOS primary slot per 512-byte-sector disk image", 4, &dosPartitions)
 	if err := flags.Parse(args); err != nil {
 		return 1, err
 	}
 	compareData := *compareDataFlag
 	paths := flags.Args()
 	if len(paths) < 2 || len(paths) > maxStorageImageSetInputs {
-		return 1, errors.New("usage: phantowd-lab inspect-md-v1.0-component-set [--compare-raid1-data [--inspect-ext [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE [--restore-space-estimate-sha256 SHA256]]] [--gpt-partitions N,N[,N[,N]]]] IMAGE-1 IMAGE-2 [IMAGE-3 [IMAGE-4]]")
+		return 1, errors.New("usage: phantowd-lab inspect-md-v1.0-component-set [--compare-raid1-data [--inspect-ext [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE [--restore-space-estimate-sha256 SHA256]]] [--gpt-partitions N,N[,N[,N]] | --dos-partitions N,N[,N[,N]]]] IMAGE-1 IMAGE-2 [IMAGE-3 [IMAGE-4]]")
 	}
 	if requested != nil && !*inspectExt {
 		return 1, errors.New(requested.flagName() + " requires --inspect-ext")
@@ -902,8 +904,15 @@ func inspectMDV10ComponentSet(args []string, output io.Writer) (int, error) {
 	if *inspectExt && !compareData {
 		return 1, errors.New("--inspect-ext requires --compare-raid1-data")
 	}
-	if gptPartitions != nil && (!compareData || len(gptPartitions) != len(paths)) {
-		return 1, errors.New("--gpt-partitions requires --compare-raid1-data and one partition number per disk image")
+	if gptPartitions != nil && dosPartitions != nil {
+		return 1, errors.New("--gpt-partitions and --dos-partitions must be supplied separately")
+	}
+	partitions, tableLabel, partitionFlag := gptPartitions, "GPT", "--gpt-partitions"
+	if dosPartitions != nil {
+		partitions, tableLabel, partitionFlag = dosPartitions, "DOS primary", "--dos-partitions"
+	}
+	if partitions != nil && (!compareData || len(partitions) != len(paths)) {
+		return 1, fmt.Errorf("%s requires --compare-raid1-data and one partition number per disk image", partitionFlag)
 	}
 	if err := loadBudget(); err != nil {
 		return 1, err
@@ -923,15 +932,19 @@ func inspectMDV10ComponentSet(args []string, output io.Writer) (int, error) {
 		result.Limitations[0] = "each input is a caller-selected regular file containing one generic MD v1.0 component; GPT, WD XML, other metadata versions, and filesystem structures are not interpreted"
 		result.Limitations = append(result.Limitations, "array data comparison requires stable offline copies; matching bytes do not establish disk health, filesystem integrity, or migration safety")
 	}
-	if gptPartitions != nil {
-		result.Limitations[0] = "each input is a caller-selected regular GPT disk image; only its selected partition supplies an MD v1.0 component; WD XML, other metadata versions, and filesystem structures are not interpreted"
+	if partitions != nil {
+		result.Limitations[0] = "each input is a caller-selected regular " + tableLabel + " disk image; only its selected partition supplies an MD v1.0 component; WD XML, other metadata versions, and filesystem structures are not interpreted"
 	}
 	if *inspectExt {
 		source := "each input is a caller-selected regular file containing one generic MD v1.0 component"
-		if gptPartitions != nil {
-			source = "each input is a caller-selected regular GPT disk image with one partition selected for MD v1.0 comparison"
+		if partitions != nil {
+			source = "each input is a caller-selected regular " + tableLabel + " disk image with one partition selected for MD v1.0 comparison"
 		}
 		result.Limitations[0] = source + ". The filesystem observation covers one ext-family superblock within the matching logical extent"
+	}
+	if dosPartitions != nil {
+		result.PartitionTable = "dos-primary"
+		result.Limitations = append(result.Limitations, "512-byte logical sectors must be independently known")
 	}
 	components := make([]diskimage.MDV10ImageComponent, 0, len(paths))
 	for index, path := range paths {
@@ -952,19 +965,25 @@ func inspectMDV10ComponentSet(args []string, output io.Writer) (int, error) {
 				return 1, errors.New("could not retain stable component image metadata")
 			}
 			input := raid1DataInput{file: file, initial: info, data: file}
-			if gptPartitions != nil {
+			if partitions != nil {
 				for _, earlier := range opened {
 					if os.SameFile(info, earlier.initial) {
-						return 1, fmt.Errorf("GPT input %d refers to a disk image already supplied", inputIndex)
+						return 1, fmt.Errorf("%s input %d refers to a disk image already supplied", tableLabel, inputIndex)
 					}
 				}
-				partition, err := readRAID1GPTPartition(file, size, gptPartitions[index])
-				if err != nil {
-					return 1, fmt.Errorf("GPT input %d: %w", inputIndex, err)
+				partitionNumber = partitions[index]
+				var partitionErr error
+				if dosPartitions != nil {
+					partition, err := readRAID1DOSPartition(file, size, partitionNumber)
+					firstLBA, lastLBA, partitionErr = partition.FirstLBA, partition.LastLBA, err
+				} else {
+					partition, err := readRAID1GPTPartition(file, size, partitionNumber)
+					firstLBA, lastLBA, partitionErr = partition.FirstLBA, partition.LastLBA, err
 				}
-				partitionNumber = partition.Number
-				firstLBA, lastLBA = partition.FirstLBA, partition.LastLBA
-				input.data = io.NewSectionReader(file, int64(firstLBA*512), int64(partition.SizeBytes))
+				if partitionErr != nil {
+					return 1, fmt.Errorf("%s input %d: %w", tableLabel, inputIndex, partitionErr)
+				}
+				input.data = io.NewSectionReader(file, int64(firstLBA*512), int64((lastLBA-firstLBA+1)*512))
 			}
 			opened = append(opened, input)
 		}

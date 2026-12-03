@@ -221,6 +221,94 @@ func TestInspectMDV10RAID1DataDirectlyFromGPT(t *testing.T) {
 	refuse("both GPT tables must validate", "--compare-raid1-data", "--gpt-partitions", "1,2", firstPath, secondPath)
 }
 
+func TestInspectMDV10RAID1DataDirectlyFromDOSPrimary(t *testing.T) {
+	const sector = 512
+	const extent = 40 * sector
+	const firstStart, secondStart = 8, 24
+	makeDisk := func(slot, start int, role uint32) []byte {
+		component := syntheticMDV10Component(role, uint16(role), 42)
+		ext := syntheticGPTImageForCommand()
+		copy(component[1024:2048], ext[3*sector+1024:3*sector+2048])
+		component[extent-1] = 81
+		image := make([]byte, 128*sector)
+		image[510], image[511] = 0x55, 0xaa
+		entry := image[446+(slot-1)*16:][:16]
+		entry[4] = 0xfd
+		binary.LittleEndian.PutUint32(entry[8:], uint32(start))
+		binary.LittleEndian.PutUint32(entry[12:], uint32(len(component)/sector))
+		copy(image[start*sector:], component)
+		return image
+	}
+	first, second := makeDisk(1, firstStart, 0), makeDisk(3, secondStart, 1)
+	paths := []string{filepath.Join(t.TempDir(), "disk-a.img"), filepath.Join(t.TempDir(), "disk-b.img")}
+	write := func(index int, data []byte) {
+		t.Helper()
+		if err := os.WriteFile(paths[index], data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(0, first)
+	// This byte is in the second partition, beyond the declared RAID extent.
+	second[secondStart*sector+extent+8*sector] = 50
+	compare := func(status string, wantCode int) {
+		t.Helper()
+		write(1, second)
+		var output bytes.Buffer
+		args := append([]string{"inspect-md-v1.0-component-set", "--compare-raid1-data", "--inspect-ext",
+			"--required-per-filesystem-bytes", "1024", "--dos-partitions", "1,3"}, paths...)
+		code, err := run(args, &output)
+		var report mdV10ComponentSetInspection
+		decodeErr := json.Unmarshal(output.Bytes(), &report)
+		if err != nil || decodeErr != nil || code != wantCode || report.PartitionTable != "dos-primary" ||
+			report.RAID1Data == nil || report.RAID1Data.Status != status || report.RAID1Data.ExtentBytes != extent ||
+			report.WDCompatibility != "unqualified" || report.BlockDeviceOpened || report.MutationsPerformed ||
+			report.AssemblyPerformed || report.MountPerformed || len(report.Components) != 2 || len(report.Comparison.Arrays) != 1 ||
+			len(report.Comparison.Arrays[0].Members) != 2 {
+			t.Fatalf("code=%d err=%v decode=%v report=%s", code, err, decodeErr, output.String())
+		}
+		if status == "identical" {
+			if report.RAID1Data.ExtSuperblock == nil || report.RAID1Data.ExtSuperblock.Status != diskimage.ExtStatusCandidate ||
+				report.RAID1Data.ExtSpaceBudgetReview == nil || report.RAID1Data.ExtSpaceBudgetReview.requiresReview() {
+				t.Fatalf("matching mirror did not support the recorded ext space check: %s", output.String())
+			}
+		} else if report.RAID1Data.ExtSuperblock != nil {
+			t.Fatalf("read filesystem evidence from different members: %s", output.String())
+		}
+		for i, start := range []uint64{firstStart, secondStart} {
+			wantSlot := []int{1, 3}[i]
+			if report.Components[i].PartitionNumber != wantSlot || report.Components[i].Report.PartitionFirstLBA != start ||
+				report.Comparison.Arrays[0].Members[i].PartitionNumber != wantSlot {
+				t.Fatalf("partition mapping differs: %s", output.String())
+			}
+			current, err := os.ReadFile(paths[i])
+			if err != nil || !bytes.Equal(current, [][]byte{first, second}[i]) || strings.Contains(output.String(), paths[i]) {
+				t.Fatalf("disk %d changed or its path was exposed: %v", i+1, err)
+			}
+		}
+	}
+	compare("identical", 0)
+	second[secondStart*sector+extent-1]++
+	compare("different", 2)
+	refuse := func(reason string, args ...string) {
+		t.Helper()
+		var output bytes.Buffer
+		code, err := run(append([]string{"inspect-md-v1.0-component-set", "--compare-raid1-data"}, args...), &output)
+		if code != 1 || err == nil || !strings.Contains(err.Error(), reason) || output.Len() != 0 {
+			t.Fatalf("args=%q code=%d err=%v output=%s", args, code, err, output.String())
+		}
+	}
+	refuse("decimal integers from 1 to 4", append([]string{"--dos-partitions", "1,5"}, paths...)...)
+	refuse("selected partition 2 is absent", append([]string{"--dos-partitions", "1,2"}, paths...)...)
+	refuse("one partition number per disk image", append([]string{"--dos-partitions", "1,3,4"}, paths...)...)
+	refuse("must be supplied separately", append([]string{"--dos-partitions", "1,3", "--gpt-partitions", "1,3"}, paths...)...)
+	refuse("disk image already supplied", "--dos-partitions", "1,1", paths[0], paths[0])
+	write(1, syntheticGPTImageForMDV10Member(1, 1, 42))
+	refuse("DOS primary table must validate", append([]string{"--dos-partitions", "1,3"}, paths...)...)
+	second[446+4] = 0x0f // An extended entry anywhere in the table requires a different inspector.
+	write(1, second)
+	refuse("DOS primary table must validate", append([]string{"--dos-partitions", "1,3"}, paths...)...)
+}
+
 func moveToSecondGPTSlot(image []byte) {
 	const sector = 512
 	const entryBytes = 128

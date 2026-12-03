@@ -24,7 +24,7 @@ generalized to another firmware, partition scheme, RAID mode, or device.
 | Legacy root mirror and swap | Static installation logic creates an MD 0.90 RAID1 root mirror using ext3 and a swap partition. These are system-installation artifacts, not evidence for the user-data array. | Generic offline MD 0.90 and filesystem metadata readers; no supported product importer. | **Not a data-volume migration target.** Never classify a root mirror as user data from its filesystem signature alone. |
 | `/DataVolume` ext4 | Static installation scripts create an ext4 data filesystem at `/DataVolume`; example partition numbers and sector ranges are comments, not an observed live layout. | Generic ext-family metadata inspection. An unclean, errored, unknown-state, or journal/orphan-recovery-indicated ext candidate is held for review, independently of the raw clean bit; no repair is performed. | **Not qualified.** Filesystem recognition alone does not establish array membership, ownership, ACLs, or safe mounting. |
 | GPT partition tables | No verified claim that every supported WD data layout uses GPT. | Strict generic GPT validation and private GPT/sysfs correlation are tested on generated images and QEMU disks. | **Not qualified as a WD layout.** |
-| DOS/MBR partition tables | Exact use by each WD data layout is unknown. | Host-only `inspect-dos-primary-image` observes four primary entries with independently known 512-byte sectors; extended/protective/hybrid/translated-overlay tables refuse. The firmware identity observation stays GPT-only. | **Not qualified.** No stable identity is inferred from MBR in the firmware path. |
+| DOS/MBR partition tables | Exact use by each WD data layout is unknown. | Host-only tools inspect the primary entries and compare MD 1.0 RAID1 data within explicitly selected partitions on images with independently known 512-byte sectors. Extended, protective, hybrid and translated-overlay tables require a different inspector. The firmware identity observation stays GPT-only. | **Not qualified.** No stable identity is inferred from MBR in the firmware path. |
 | Encrypted, LVM, NTFS/UFSD, or other optional layouts | Firmware flags and modules show some optional capabilities; a live encrypted/LVM data-volume sample and complete key/recovery contract are absent. UFSD is a commercial component in the stock image. | No product compatibility or migration path. | **Not qualified.** |
 | iSCSI backing objects | The stock firmware includes iSCSI capability; no general supported backing-object format/import contract is established here. | No product target importer. | **Not qualified.** Existing LUNs must be treated as separate data that requires its own verified backup and migration plan. |
 
@@ -274,7 +274,10 @@ recognized MD metadata withholds the standalone counters. The broader
 is useful when reviewing the full disk inventory.
 
 For MD v1.0 and v1.2 RAID1, use the same options with `--compare-raid1-data`
-and `--inspect-ext` on the copies of all active members. The inspection
+and `--inspect-ext` on the copies of all active members. MD v1.0 also accepts
+whole DOS/MBR images through `--dos-partitions`, with one explicitly selected
+primary slot per image and independently confirmed 512-byte logical sectors.
+The inspection
 records the estimate and source manifest digests. With an independently
 recorded digest supplied, the tool checks the exact estimate bytes before
 opening disk images and reports `report_pin_verified: true`. It compares
