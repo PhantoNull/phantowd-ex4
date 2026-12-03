@@ -236,6 +236,27 @@ class BuildFeedbackTests(unittest.TestCase):
                     self.assertEqual(result.stdout, "")
                     self.assertIn(diagnostic, result.stderr)
 
+    def test_archive_rehearsal_checks_preview_before_opening_images(self):
+        script = ROOT / "support/qemu-rc0-archive-rollback.sh"
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            metadata = root / "metadata"
+            metadata.write_text("{}\n")
+            output = root / "uncreated-evidence"
+            for approval in ([], ["--approved-manifests", metadata, metadata]):
+                with self.subTest(approval=bool(approval)):
+                    result = subprocess.run(
+                        ["sh", script, "management-rollback", "/bin/true", output,
+                         root / "unopened-candidate-checkout", root / "unopened-candidate-image", metadata,
+                         root / "unopened-fallback-checkout", root / "unopened-fallback-image", metadata,
+                         "--release-preview", metadata, *approval],
+                        env=dict(os.environ, TMPDIR=temporary), capture_output=True, text=True, timeout=10,
+                    )
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn("The paired host release preview does not match", result.stderr)
+                    self.assertEqual(result.stdout, "")
+                    self.assertFalse(output.exists())
+
     def test_archive_rehearsal_checks_the_boot_copies_and_records_evidence(self):
         names = ("zImage", "versatile-pb.dtb", "rootfs.ext2", "buildroot.config", "linux.config",
                  "buildroot-show-info.json", "sbom.cdx.json", "license-manifest.csv",

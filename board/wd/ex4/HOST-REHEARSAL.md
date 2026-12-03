@@ -312,9 +312,16 @@ Use those same two receipts when running the QEMU command. For a signed
 bundle that includes sources, supply the combined receipt for that role.
 The runner checks its embedded image comparison and uses that comparison to
 verify the boot files. It keeps the entire combined receipt in the evidence.
-Append `--release-preview "$evidence/upgrade-pair.json"`.
-The archive runner verifies that successful staging, the signed source commits,
-the pinned fallback manifest and the digests of the two supplied receipts agree before starting a guest.
+Append `--release-preview "$evidence/upgrade-pair.json"`. To bind the run to
+the exact authorized manifest bytes, first verify both detached signatures
+with the independently approved keys. Then also append
+`--approved-manifests "$SIGNED_CANDIDATE_MANIFEST" "$SIGNED_FALLBACK_MANIFEST"`.
+The archive runner checks the paired preview and any supplied manifests
+before opening the images. It checks successful staging, the signed source
+commits, the pinned fallback manifest and the digests of the two receipts.
+For a run with both approved manifests, it retains their digests in
+`approved-manifests.sha256`. The replay compares that file with the verified
+preview and includes it in the pinned evidence inventory.
 For a combined receipt, it checks the source archive and SPDX schema entries
 in the signed roster and verifies the Buildroot and Linux versions when the
 receipt specifies them. The QEMU guest still boots the three verified images. It also checks each report's payload names,

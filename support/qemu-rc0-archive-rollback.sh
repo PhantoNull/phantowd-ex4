@@ -4,14 +4,16 @@
 set -eu
 umask 077
 
-case "$#:${10:-}" in
-    9:|11:--release-preview) ;;
+with_manifests=false
+case "$#:${10:-}:${12:-}" in
+    9::|11:--release-preview:) ;;
+    14:--release-preview:--approved-manifests) with_manifests=true ;;
     *)
-        echo "Usage: $0 MODE HOST_GO NEW_EVIDENCE_DIR CANDIDATE_CHECKOUT CANDIDATE_ARCHIVE CANDIDATE_RECEIPT FALLBACK_CHECKOUT FALLBACK_ARCHIVE FALLBACK_RECEIPT [--release-preview FILE]" >&2
+        echo "Usage: $0 MODE HOST_GO NEW_EVIDENCE_DIR CANDIDATE_CHECKOUT CANDIDATE_ARCHIVE CANDIDATE_RECEIPT FALLBACK_CHECKOUT FALLBACK_ARCHIVE FALLBACK_RECEIPT [--release-preview FILE [--approved-manifests CANDIDATE FALLBACK]]" >&2
         exit 2 ;;
 esac
 release_preview=${11:-}
-if [ "$#" -eq 11 ] && { [ ! -f "$release_preview" ] || [ -L "$release_preview" ]; }; then
+if [ "$#" -ge 11 ] && { [ ! -f "$release_preview" ] || [ -L "$release_preview" ]; }; then
     echo 'The release preview must be a regular file' >&2
     exit 2
 fi
@@ -30,21 +32,24 @@ trap 'rm -rf -- "$scratch"' EXIT
 trap 'exit 1' INT TERM
 scratch=$(realpath -- "$scratch")
 
+retain_metadata() {
+    if [ ! -f "$1" ] || [ -L "$1" ]; then
+        echo "A regular ${2##*/} is required" >&2
+        exit 1
+    fi
+    head -c "$(( $3 + 1 ))" -- "$1" > "$2"
+    if [ "$(wc -c < "$2")" -gt "$3" ]; then
+        echo "${2##*/} exceeds its size limit" >&2
+        exit 1
+    fi
+}
+
 stage_archive() (
     role=$1
     checkout=$(realpath -s -- "$2")
     archive=$(realpath -s -- "$3")
-    receipt=$4
     source="$archive/source.txt"
-    if [ ! -f "$source" ] || [ -L "$source" ] || [ ! -f "$receipt" ] || [ -L "$receipt" ]; then
-        echo "$role requires regular source and comparison records" >&2; exit 1
-    fi
-    head -c 2049 -- "$source" > "$scratch/$role-source.txt"
-    head -c 8193 -- "$receipt" > "$scratch/$role-comparison.txt"
-    if [ "$(wc -c < "$scratch/$role-source.txt")" -gt 2048 ] ||
-        [ "$(wc -c < "$scratch/$role-comparison.txt")" -gt 8192 ]; then
-        echo "$role source or comparison record exceeds its size limit" >&2; exit 1
-    fi
+    retain_metadata "$source" "$scratch/$role-source.txt" 2048
     python3 -B "$support/verify-rc0-release-preview.py" --image-receipt \
         "$scratch/$role-comparison.txt" > "$scratch/$role-image.txt"
     run=$(sed -n '4s/^run_id=//p' "$scratch/$role-source.txt")
@@ -65,13 +70,27 @@ stage_archive() (
     (cd "$destination" && sha256sum --strict -c "$scratch/$role-boot.sha256")
 )
 
-stage_archive candidate "$4" "$5" "$6"
-stage_archive fallback "$7" "$8" "$9"
-if [ -n "$release_preview" ]; then
-    head -c 65537 -- "$release_preview" > "$scratch/release-preview.json"
-    python3 -B "$support/verify-rc0-release-preview.py" "$scratch/release-preview.json" \
-        "$scratch/candidate-comparison.txt" "$scratch/fallback-comparison.txt"
+retain_metadata "$6" "$scratch/candidate-comparison.txt" 8192
+retain_metadata "$9" "$scratch/fallback-comparison.txt" 8192
+if [ "$#" -ge 11 ]; then
+    retain_metadata "$release_preview" "$scratch/release-preview.json" 65536
+    (
+        if "$with_manifests"; then
+            retain_metadata "${13}" "$scratch/candidate-manifest.json" 65536
+            retain_metadata "${14}" "$scratch/fallback-manifest.json" 65536
+            set -- --approved-manifests "$scratch/candidate-manifest.json" "$scratch/fallback-manifest.json"
+        else
+            set --
+        fi
+        python3 -B "$support/verify-rc0-release-preview.py" "$scratch/release-preview.json" \
+            "$scratch/candidate-comparison.txt" "$scratch/fallback-comparison.txt" "$@"
+        if "$with_manifests"; then
+            (cd "$scratch" && sha256sum -- candidate-manifest.json fallback-manifest.json) > "$scratch/approved-manifests.sha256"
+        fi
+    )
 fi
+stage_archive candidate "$4" "$5"
+stage_archive fallback "$7" "$8"
 if cmp -s -- "$scratch/candidate/rootfs.ext2" "$scratch/fallback/rootfs.ext2"; then
     echo 'The verified candidate and fallback must have different root filesystems' >&2
     exit 1
@@ -124,6 +143,9 @@ fi
 if [ -n "$release_preview" ]; then
     cp -- "$scratch/release-preview.json" "$evidence/"
 fi
+if "$with_manifests"; then
+    cp -- "$scratch/approved-manifests.sha256" "$evidence/"
+fi
 if [ -n "$trial_api" ]; then
     PHANTOWD_UPDATE_TRIAL_REVIEW_API="$trial_api" bash "$support/tests/test-revisionstore-media-qemu.sh" \
         "$scratch/candidate" "$trial_output" "$support/.." trial "$scratch/fallback" > "$evidence/runner.log" 2>&1
@@ -161,6 +183,9 @@ fi
 if [ -n "$release_preview" ]; then
     set -- "$@" release-preview.json
 fi
+if "$with_manifests"; then
+    set -- "$@" approved-manifests.sha256
+fi
 sha256sum -- ./*-source.txt ./*-comparison.txt ./*-check.txt ./*-boot.sha256 ./*.log "$@" > evidence.sha256
 digest=$(sha256sum < evidence.sha256)
 {
@@ -168,6 +193,9 @@ digest=$(sha256sum < evidence.sha256)
         checkout_records=verified boot_files_before_and_after=verified flashable=no installable=no
     if [ -n "$release_preview" ]; then
         printf '%s\n' release_preview=matched
+    fi
+    if "$with_manifests"; then
+        printf '%s\n' preboot_approved_manifests=matched
     fi
     printf '%s\n' "evidence_sha256=${digest%% *}"
 } > rehearsal.txt

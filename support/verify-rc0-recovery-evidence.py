@@ -30,6 +30,7 @@ TLS_INCOMPLETE = "PHANTOWD_RC0_TLS_PERSISTENCE initial=verified replacement=unpu
 SHA256 = re.compile(r"[0-9a-f]{64}")
 BOOT_FILES = ("zImage", "versatile-pb.dtb", "rootfs.ext2")
 SERVICE_BOOT = "PHANTOWD_RC0_SERVICE_ARCHIVE_BOOT"
+APPROVED_MANIFESTS_RECORD = "approved-manifests.sha256"
 TRIAL_MARKERS = (
     "PHANTOWD_UPDATE_TRIAL_EXT4 status=verified short_write=verified enospc=verified intent=verified diagnostic=verified normal_unmount=true",
     "PHANTOWD_UPDATE_TRIAL_BOOT_SEED persisted=boot-observed reset=awaited",
@@ -111,9 +112,10 @@ def verify_manifest(directory, mode, names, expected_digest):
         if name not in expected_names or digest(content[name]).encode("ascii") != match[1]:
             raise ValueError("rehearsal checksum or file roster differs")
         expected_names.remove(name)
+    preboot_check = "preboot_approved_manifests=matched\n" if APPROVED_MANIFESTS_RECORD in content else ""
     summary = (f"format=phantowd-rc0-archive-rehearsal-v1\nmode={mode}\nscope=qemu-armv5\n"
                "checkout_records=verified\nboot_files_before_and_after=verified\nflashable=no\ninstallable=no\n"
-               f"release_preview=matched\nevidence_sha256={manifest_digest}\n").encode("ascii")
+               f"release_preview=matched\n{preboot_check}evidence_sha256={manifest_digest}\n").encode("ascii")
     if expected_names or read(directory / "rehearsal.txt") != summary:
         raise ValueError("rehearsal completion record or file roster differs")
     for record_name, artifact in (("fallback-review-api.sha256", b"fallback-review-api"),
@@ -214,8 +216,11 @@ def check_runner(mode, content, boot, pair, require_preparation_boot=False, requ
 
 
 def load_mode_evidence(mode, directory, expected_evidence_digest):
-    names = expected_files(mode)
-    if directory.is_symlink() or {item.name for item in directory.iterdir()} != names | {"evidence.sha256", "rehearsal.txt"}:
+    if directory.is_symlink():
+        raise ValueError("unexpected files in the recovery evidence directory")
+    present = {item.name for item in directory.iterdir()}
+    names = expected_files(mode) | (present & {APPROVED_MANIFESTS_RECORD})
+    if present != names | {"evidence.sha256", "rehearsal.txt"}:
         raise ValueError("unexpected files in the recovery evidence directory")
     return verify_manifest(directory, mode, names, expected_evidence_digest)
 
@@ -234,6 +239,12 @@ def verify_mode_records(mode, content, receipts, preview_digest, require_prepara
     if not preview["matches_preview"](plan, content["candidate-comparison.txt"], content["fallback-comparison.txt"],
                                       approved_manifests):
         raise ValueError("the retained release preview differs from the verified receipts or approved manifests")
+    if APPROVED_MANIFESTS_RECORD in content:
+        candidate = plan["verification"]["manifest_sha256"]
+        fallback = plan["fallback"]["verification"]["manifest_sha256"]
+        expected = f"{candidate}  candidate-manifest.json\n{fallback}  fallback-manifest.json\n".encode("ascii")
+        if content[APPROVED_MANIFESTS_RECORD] != expected:
+            raise ValueError("the preboot manifest digests differ from the verified preview")
     check_runner(mode, content, boot, pair, require_preparation_boot, require_service_boot_sets)
 
 
