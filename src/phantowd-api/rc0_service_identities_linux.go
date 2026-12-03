@@ -75,7 +75,7 @@ func noRC0AllocationInventory(context.Context) (serviceaccounts.Reservations, er
 
 // The admitted state lock remains held while changing from the native-only
 // observation to the same identity role with its fixed passdb backend.
-func openRC0SambaIdentities(ctx context.Context, root *os.File, state *rc0SambaState) (
+func openRC0SambaIdentities(ctx context.Context, root *os.File, state *rc0SambaState, stopped func(context.Context) bool) (
 	*identityowner.Owner, *runtimebundle.SambaConfiguration, *smbexec.EnrollmentBackend, error) {
 	if state == nil || state.check(root, rc0SambaStateRole) != nil {
 		return nil, nil, nil, errRC0Review
@@ -95,7 +95,12 @@ func openRC0SambaIdentities(ctx context.Context, root *os.File, state *rc0SambaS
 	if err != nil {
 		return nil, configuration, nil, err
 	}
-	backend, err := smbexec.NewEnrollmentBackend(ctx, configuration, state.roles[0], state.roles[1])
+	var backend *smbexec.EnrollmentBackend
+	if stopped == nil {
+		backend, err = smbexec.NewEnrollmentBackend(ctx, configuration, state.roles[0], state.roles[1])
+	} else {
+		backend, err = smbexec.NewStoppedEnrollmentBackend(ctx, configuration, state.roles[0], state.roles[1], stopped)
+	}
 	if err != nil {
 		if backend != nil {
 			err = errors.Join(err, backend.Close())

@@ -968,10 +968,18 @@ The native identity journal remains unchanged; no Samba child journal,
 authentication mutation, or service activation occurs. The process-restart
 fixture deliberately resumes after `group-confirmed` and before Unix-user
 creation. These are internal library/QEMU contracts, not account APIs.
-The credential-free JSON v1 protocol remains
-unchanged. No HTTP authorization binding or product startup/configuration exists;
-retirement, operator recovery, revocation integration/recovery and hardware
-qualification remain open. The revocation primitive is currently QEMU-only.
+The credential-free JSON v1 protocol remains unchanged. HTTP authorization
+binding, retirement, operator recovery, live revocation integration and
+hardware qualification remain open. Live session revocation is qualified in
+the QEMU fixture.
+The RC0 console can rotate one provisioned Samba credential after verifying
+management is stopped and the boot grant is withdrawn. The isolated worker
+performs a revision-checked disable, replacement while disabled and explicit
+re-enable. A stopped-only backend cannot stand in for live session revocation.
+The normal two-guest SMB run drains the first daemon, rotates its existing
+account and starts again from the same volume. The old password is refused at
+login, and the replacement reads the prior file through the original share.
+The client also checks allowed and denied reads under the retained ACLs.
 **Depends on:** M1; M3/M8 supply storage/import exclusions.
 
 - **M2.1 — Complete allocation inventory.** Reconcile local Unix accounts,

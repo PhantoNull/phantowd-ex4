@@ -191,6 +191,10 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 	if err := configureSMBAccount(ctx, "enable", nil); err == nil || ctx.Err() != nil {
 		return errors.New("offline Samba configuration accepted a live state mount")
 	}
+	if phase == "smb-server" &&
+		!fixtureSMBMutationRefused(ctx, runFixtureSMBRotation(ctx, "disable-for-rotation", 7, nil, nil)) {
+		return errors.New("Samba rotation accepted a live service lifetime")
+	}
 	if reopen {
 		fmt.Println("PHANTOWD_RC0_SMB_UPGRADE_ACCOUNT reprovisioning=skipped live_state=refused")
 	} else {
@@ -265,6 +269,35 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 			return err
 		}
 		fmt.Println("PHANTOWD_RC0_SMB_SERVER boot=init storage=approved busy_stop=refused https=preserved drain=verified release=verified")
+	}
+	if phase == "smb-server" {
+		if err := rotateFixtureSMBAccount(ctx); err != nil {
+			return err
+		}
+		if err := publishInitGrant(ctx, proof, func(plan *bootPlan) {
+			plan.PolicySHA256 = fmt.Sprintf("%x", sha256.Sum256([]byte(confirmed)))
+		}); err != nil {
+			return err
+		}
+		if err := runInitHook(ctx, "start"); err != nil {
+			return err
+		}
+		if _, err := observeServiceStatus(ctx, credentials, "smb", "admitted"); err != nil {
+			return err
+		}
+		if _, err := io.WriteString(peer, "rotated\n"); err != nil {
+			return err
+		}
+		if err := readNFSTestMessage(peer, "rotation-verified\n"); err != nil {
+			return err
+		}
+		if err := runInitHook(ctx, "stop"); err != nil {
+			return err
+		}
+		if err := errors.Join(checkBootStorage(false), checkPersistentServiceLocks(false), runtimeAbsent(), withdrawInitGrant(ctx)); err != nil {
+			return err
+		}
+		fmt.Println("PHANTOWD_RC0_SMB_ROTATION_SERVER live=refused stale=refused disabled=verified replacement_while_disabled=verified explicitly_enabled=verified boot=init https=preserved")
 	}
 	if strings.HasPrefix(phase, "smb-upgrade-") {
 		if err := verifySMBUpgradeCheckpoints(dir, step); err != nil {
@@ -531,6 +564,17 @@ func smbClient(ctx context.Context, phase string) error {
 	}
 	if _, err := io.WriteString(peer, "closed\n"); err != nil {
 		return err
+	}
+	if phase == "smb-client" {
+		if err := readNFSTestMessage(peer, "rotated\n"); err != nil {
+			return err
+		}
+		if err := verifyFixtureSMBRotation(ctx); err != nil {
+			return err
+		}
+		if _, err := io.WriteString(peer, "rotation-verified\n"); err != nil {
+			return err
+		}
 	}
 	if err := readNFSTestMessage(peer, "verified\n"); err != nil {
 		return err

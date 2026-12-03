@@ -31,6 +31,13 @@ type SessionRevocationBackend interface {
 	CanRevokeSMBSessions() bool
 }
 
+// OfflineDisableBackend requires separately retained service exclusion and
+// applies only while no Samba lifetime can admit a session.
+type OfflineDisableBackend interface {
+	CanDisableOffline(context.Context) bool
+	DisableOffline(context.Context, serviceaccounts.Account) error
+}
+
 // Store owns one account's Samba credential journal in a caller-provisioned
 // private directory. It exposes no reset, disable, delete, or secret persistence.
 // Never copy a Store.
@@ -318,6 +325,14 @@ func (s *Store) Enable(ctx context.Context, expected uint64) error {
 // recorded as review-required without replay. A separate Enable action may
 // restore access for new connections.
 func (s *Store) Disable(ctx context.Context, expected uint64) error {
+	return s.disable(ctx, expected, false)
+}
+
+func (s *Store) DisableOffline(ctx context.Context, expected uint64) error {
+	return s.disable(ctx, expected, true)
+}
+
+func (s *Store) disable(ctx context.Context, expected uint64, offline bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.engine == nil {
@@ -348,7 +363,14 @@ func (s *Store) Disable(ctx context.Context, expected uint64) error {
 	if s.backend == nil {
 		return ErrInvalid
 	}
-	if backend, ok := s.backend.(SessionRevocationBackend); ok && !backend.CanRevokeSMBSessions() {
+	disable := s.backend.Disable
+	if offline {
+		backend, ok := s.backend.(OfflineDisableBackend)
+		if !ok || !backend.CanDisableOffline(ctx) {
+			return ErrInvalid
+		}
+		disable = backend.DisableOffline
+	} else if backend, ok := s.backend.(SessionRevocationBackend); ok && !backend.CanRevokeSMBSessions() {
 		return ErrInvalid
 	}
 	observed, err := s.backend.Observe(ctx, j.Account)
@@ -368,7 +390,7 @@ func (s *Store) Disable(ctx context.Context, expected uint64) error {
 	if err := s.engine.Commit(j.Revision, intent); err != nil {
 		return err
 	}
-	if ctx.Err() != nil || s.backend.Disable(ctx, j.Account) != nil || ctx.Err() != nil {
+	if ctx.Err() != nil || disable(ctx, j.Account) != nil || ctx.Err() != nil {
 		return s.review(intent)
 	}
 	after, err := s.backend.Observe(ctx, j.Account)

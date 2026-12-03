@@ -1272,6 +1272,17 @@ and refuses non-Versatile PB machines. See the
   control characters. The input may end with one newline. The initial
   password operation refuses a replacement. An active supervisor holds the
   state lock and prevents offline configuration.
+  To rotate an enrolled account, drain and stop management and withdraw the
+  boot grant. With the same FD 3 and identity ID, use `review-rotation` to
+  read the confirmed journal phase and revision. Use `disable-for-rotation`,
+  `replace-password` with private stdin, and `reenable` as separate commands.
+  For each change, obtain the current revision again and pass it with
+  `--expected-samba-revision`. The rotation preserves the Unix identity,
+  desired account and shares. If maintenance ends after disable, a separate
+  `reenable` can restore the retained credential. A confirmed replacement
+  stays disabled until explicit re-enable. When an interrupted journal
+  requires review, keep the state and resolve it before publishing a new
+  boot grant. Publish the grant and start normally once rotation is complete.
 - With RC0 stopped, a trusted root launcher can initialize the CHAP
   credential role using `--provision-rc0-iscsi-credentials` and
   `--nas-installation-id`. Pass the admitted state directory on FD 3 and an

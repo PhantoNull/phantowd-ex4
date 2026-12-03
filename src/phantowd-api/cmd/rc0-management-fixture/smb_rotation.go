@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
+
+//go:build linux && qemu
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strconv"
+
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/smbprovision"
+)
+
+const fixtureRotatedSMBPassword = "rc0-test-password-after-explicit-rotation"
+
+type sambaRotationStatus struct {
+	Revision uint64 `json:"revision"`
+	Phase    string `json:"phase"`
+}
+
+func runFixtureSMBRotation(ctx context.Context, action string, revision uint64, secret []byte, output io.Writer) error {
+	args := []string{"--configure-rc0-samba-account=" + action, "--rc0-samba-identity-id=" + smbID}
+	if revision != 0 {
+		args = append(args, "--expected-samba-revision="+strconv.FormatUint(revision, 10))
+	}
+	cmd := exec.CommandContext(ctx, api, args...)
+	cmd.Stdout = output
+	return provision(ctx, cmd, root, secret)
+}
+
+func expectSMBRotationStatus(ctx context.Context, revision uint64, phase string) error {
+	var raw bytes.Buffer
+	if err := runFixtureSMBRotation(ctx, "review-rotation", 0, nil, &raw); err != nil {
+		return err
+	}
+	var status sambaRotationStatus
+	if json.Unmarshal(raw.Bytes(), &status) != nil || status.Revision != revision || status.Phase != phase {
+		return errors.New("Samba rotation status differs from the confirmed fixture revision")
+	}
+	return nil
+}
+
+func fixtureSMBMutationRefused(ctx context.Context, err error) bool {
+	var exit *exec.ExitError
+	return errors.As(err, &exit) && exit.ExitCode() == 1 && ctx.Err() == nil
+}
+
+func rotateFixtureSMBAccount(ctx context.Context) error {
+	const initialRevision = 7
+	if err := expectSMBRotationStatus(ctx, initialRevision, smbprovision.Enabled); err != nil {
+		return err
+	}
+	password := []byte(fixtureRotatedSMBPassword)
+	defer clear(password)
+	if !fixtureSMBMutationRefused(ctx, runFixtureSMBRotation(ctx, "replace-password", initialRevision, password, nil)) ||
+		!fixtureSMBMutationRefused(ctx, runFixtureSMBRotation(ctx, "disable-for-rotation", initialRevision-1, nil, nil)) {
+		return errors.New("Samba accepted a replacement while enabled or a stale disable")
+	}
+	if err := runFixtureSMBRotation(ctx, "disable-for-rotation", initialRevision, nil, nil); err != nil {
+		return fmt.Errorf("disable drained Samba account: %w", err)
+	}
+	if err := expectSMBRotationStatus(ctx, initialRevision+2, smbprovision.Disabled); err != nil {
+		return err
+	}
+	if err := runFixtureSMBRotation(ctx, "replace-password", initialRevision+2, password, nil); err != nil {
+		return fmt.Errorf("replace password on disabled Samba account: %w", err)
+	}
+	if err := expectSMBRotationStatus(ctx, initialRevision+4, smbprovision.CredentialSetDisabled); err != nil {
+		return err
+	}
+	if !fixtureSMBMutationRefused(ctx, runFixtureSMBRotation(ctx, "reenable", initialRevision+2, nil, nil)) {
+		return errors.New("Samba accepted a stale re-enable")
+	}
+	if err := runFixtureSMBRotation(ctx, "reenable", initialRevision+4, nil, nil); err != nil {
+		return fmt.Errorf("re-enable rotated Samba account: %w", err)
+	}
+	return expectSMBRotationStatus(ctx, initialRevision+6, smbprovision.Enabled)
+}
+
+func verifyFixtureSMBRotation(ctx context.Context) error {
+	remote := smbCheckpoints[0]
+	old, err := fixtureSMBCommand(ctx, "-c", "get "+remote.name+" /run/rc0-smb-old-auth").CombinedOutput()
+	if !fixtureSMBMutationRefused(ctx, err) || !bytes.Contains(old, []byte("NT_STATUS_LOGON_FAILURE")) {
+		return errors.New("old SMB password did not receive an authentication refusal")
+	}
+	auth := fmt.Appendf(nil, "username = %s\npassword = %s\n", smbName, fixtureRotatedSMBPassword)
+	defer clear(auth)
+	if err := os.WriteFile(smbAuthPath, auth, 0600); err != nil {
+		return err
+	}
+	const downloaded = "/run/rc0-smb-prior-content"
+	if err := fixtureSMBCommand(ctx, "-c", "get "+remote.name+" "+downloaded).Run(); err != nil {
+		return fmt.Errorf("new SMB password could not read the prior file: %w", err)
+	}
+	if err := waitSMBContents(ctx, downloaded, remote.contents); err != nil {
+		return err
+	}
+	if err := verifySMBRestoredFileACL(ctx, smbRestored+"/readable", smbRestored+"/restricted", smbBackup); err != nil {
+		return err
+	}
+	fmt.Println("PHANTOWD_RC0_SMB_ROTATION_CLIENT old_password=refused new_password=authenticated prior_file=verified acl=retained")
+	return nil
+}

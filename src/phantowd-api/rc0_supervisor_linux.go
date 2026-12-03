@@ -143,7 +143,7 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 	var enrollment *runtimebundle.SambaConfiguration
 	var smbBackend *smbexec.EnrollmentBackend
 	if approval != nil && approval.SMB != nil {
-		identities, enrollment, smbBackend, err = openRC0SambaIdentities(ctx, stateRoot, samba)
+		identities, enrollment, smbBackend, err = openRC0SambaIdentities(ctx, stateRoot, samba, nil)
 	} else {
 		identities, err = openRC0ServiceIdentities(stateRoot)
 	}

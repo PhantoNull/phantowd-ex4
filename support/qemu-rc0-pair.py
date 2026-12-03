@@ -73,12 +73,15 @@ PAIRS = {
         "server": (
             SMB_ENROLLMENT,
             SMB_STOP,
+            "PHANTOWD_RC0_SMB_ROTATION_SERVER live=refused stale=refused disabled=verified "
+            "replacement_while_disabled=verified explicitly_enabled=verified boot=init https=preserved",
             "PHANTOWD_RC0_STATE_UNMOUNTED phase=smb-server",
         ),
         "client": (
             SMB_CLIENT,
             "PHANTOWD_RC0_SMB_RESTORED_ACL read=verified denied=verified",
             "PHANTOWD_RC0_SMB_RESTORED_DEFAULT_ACL new_file=verified read=verified denied=verified",
+            "PHANTOWD_RC0_SMB_ROTATION_CLIENT old_password=refused new_password=authenticated prior_file=verified acl=retained",
         ),
     },
     "smb-upgrade-seed": {

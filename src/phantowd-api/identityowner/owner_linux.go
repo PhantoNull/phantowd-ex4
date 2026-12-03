@@ -1065,6 +1065,16 @@ func (op *SMBOperation) Enable(ctx context.Context, expected uint64) error {
 // confirms their absence. Uncertain revocation is quarantined without replay;
 // terminating sessions may interrupt active transfers or writes.
 func (op *SMBOperation) Disable(ctx context.Context, expected uint64) error {
+	return op.disable(ctx, expected, false)
+}
+
+// DisableOffline uses only the stopped-service capability of the original
+// backend. It never substitutes for live session revocation.
+func (op *SMBOperation) DisableOffline(ctx context.Context, expected uint64) error {
+	return op.disable(ctx, expected, true)
+}
+
+func (op *SMBOperation) disable(ctx context.Context, expected uint64, offline bool) error {
 	o, native, store, err := op.current(ctx)
 	if err != nil {
 		return err
@@ -1086,6 +1096,9 @@ func (op *SMBOperation) Disable(ctx context.Context, expected uint64) error {
 	}
 	if o.smbBackend == nil {
 		return smbprovision.ErrInvalid
+	}
+	if offline {
+		return o.smbFailure(store.DisableOffline(ctx, expected))
 	}
 	return o.smbFailure(store.Disable(ctx, expected))
 }

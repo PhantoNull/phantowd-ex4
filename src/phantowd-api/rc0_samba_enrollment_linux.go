@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -17,20 +18,37 @@ import (
 )
 
 const (
-	rc0CreateSambaAccount = "create-disabled"
-	rc0SetSambaPassword   = "set-password"
-	rc0EnableSambaAccount = "enable"
+	rc0CreateSambaAccount   = "create-disabled"
+	rc0SetSambaPassword     = "set-password"
+	rc0EnableSambaAccount   = "enable"
+	rc0ReviewSambaRotation  = "review-rotation"
+	rc0DisableForRotation   = "disable-for-rotation"
+	rc0ReplaceSambaPassword = "replace-password"
+	rc0ReenableSambaAccount = "reenable"
 )
 
-func configureInheritedRC0SambaAccount(ctx context.Context, action, id string, input io.Reader) (result error) {
+func configureInheritedRC0SambaAccount(ctx context.Context, action, id string, expected uint64, input io.Reader, output io.Writer) error {
 	if developmentBrowserEnrollment || ctx == nil || ctx.Err() != nil ||
 		os.Getuid() != 0 || os.Geteuid() != 0 || id == "" {
 		return errRC0Review
 	}
 	var secret []byte
+	var rotation, needsRevision bool
 	switch action {
-	case rc0CreateSambaAccount, rc0EnableSambaAccount:
-	case rc0SetSambaPassword:
+	case rc0ReviewSambaRotation:
+		if output == nil {
+			return errRC0Review
+		}
+		rotation = true
+	case rc0DisableForRotation, rc0ReplaceSambaPassword, rc0ReenableSambaAccount:
+		rotation, needsRevision = true, true
+	}
+	if needsRevision != (expected != 0) {
+		return errRC0Review
+	}
+	switch action {
+	case rc0CreateSambaAccount, rc0EnableSambaAccount, rc0ReviewSambaRotation, rc0DisableForRotation, rc0ReenableSambaAccount:
+	case rc0SetSambaPassword, rc0ReplaceSambaPassword:
 		if input == nil {
 			return errRC0Review
 		}
@@ -43,7 +61,21 @@ func configureInheritedRC0SambaAccount(ctx context.Context, action, id string, i
 	default:
 		return errRC0Review
 	}
+	if rotation {
+		return withWithdrawnRC0Boot(ctx, func() error {
+			stopped := func(ctx context.Context) bool { return ctx.Err() == nil && rc0BootServiceAbsent() }
+			return withRC0SambaAccount(ctx, stopped, func(owner *identityowner.Owner) error {
+				return rotateRC0SambaAccount(ctx, owner, action, id, expected, secret, output)
+			})
+		})
+	}
+	return withRC0SambaAccount(ctx, nil, func(owner *identityowner.Owner) error {
+		return configureRC0SambaAccount(ctx, owner, action, id, secret)
+	})
+}
 
+func withRC0SambaAccount(ctx context.Context, stopped func(context.Context) bool,
+	operation func(*identityowner.Owner) error) (result error) {
 	state, err := takeStartupFile(3, unix.S_IFDIR)
 	if err != nil {
 		return err
@@ -59,7 +91,7 @@ func configureInheritedRC0SambaAccount(ctx context.Context, action, id string, i
 		return errors.Join(errRC0Review, err)
 	}
 	defer func() { result = errors.Join(result, samba.Close()) }()
-	owner, configuration, _, err := openRC0SambaIdentities(ctx, root, samba)
+	owner, configuration, _, err := openRC0SambaIdentities(ctx, root, samba, stopped)
 	if configuration != nil {
 		defer func() { result = errors.Join(result, configuration.Close()) }()
 	}
@@ -69,7 +101,57 @@ func configureInheritedRC0SambaAccount(ctx context.Context, action, id string, i
 	if err != nil {
 		return err
 	}
-	return errors.Join(configureRC0SambaAccount(ctx, owner, action, id, secret), samba.check(root, rc0SambaStateRole))
+	return errors.Join(operation(owner), samba.check(root, rc0SambaStateRole))
+}
+
+func rotateRC0SambaAccount(ctx context.Context, owner *identityowner.Owner, action, id string,
+	expected uint64, secret []byte, output io.Writer) error {
+	evidence, err := owner.FileServiceSnapshot(ctx)
+	if err != nil {
+		return err
+	}
+	var enabled bool
+	for _, account := range evidence.Registry.Accounts {
+		if account.ID == id {
+			enabled = account.State == serviceaccounts.Enabled
+			break
+		}
+	}
+	if !enabled {
+		return errRC0Review
+	}
+	var journal smbprovision.Journal
+	for _, account := range evidence.Samba {
+		if account.Journal.Account.ID == id {
+			journal = account.Journal
+			break
+		}
+	}
+	if journal.Phase != smbprovision.Enabled && journal.Phase != smbprovision.Disabled &&
+		journal.Phase != smbprovision.CredentialSetDisabled {
+		return errRC0Review
+	}
+	if action == rc0ReviewSambaRotation {
+		return json.NewEncoder(output).Encode(struct {
+			Revision uint64 `json:"revision"`
+			Phase    string `json:"phase"`
+		}{journal.Revision, journal.Phase})
+	}
+	if journal.Revision != expected {
+		return errRC0Review
+	}
+	operation := owner.SMB(id)
+	switch action {
+	case rc0DisableForRotation:
+		return operation.DisableOffline(ctx, expected)
+	case rc0ReplaceSambaPassword:
+		if journal.Phase == smbprovision.Disabled {
+			return operation.SetPasswordDisabled(ctx, expected, secret)
+		}
+	case rc0ReenableSambaAccount:
+		return operation.Enable(ctx, expected)
+	}
+	return errRC0Review
 }
 
 func configureRC0SambaAccount(ctx context.Context, owner *identityowner.Owner, action, id string, secret []byte) error {

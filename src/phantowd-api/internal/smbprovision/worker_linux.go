@@ -19,6 +19,7 @@ const (
 	WorkerCreate   = "create-disabled"
 	WorkerPassword = "set-password-disabled"
 	WorkerEnable   = "enable"
+	WorkerDisable  = "disable-stopped"
 )
 
 // SealWorkerInput creates the read-only, offset-zero stdin description.
@@ -70,7 +71,7 @@ func WorkerCommand(operation, name string) (string, []string, error) {
 			return "/usr/bin/testparm", []string{"testparm", "-s", config}, nil
 		}
 		return "/usr/bin/pdbedit", []string{"pdbedit", "-L", "-v", "-s", config}, nil
-	case WorkerCreate, WorkerPassword, WorkerEnable:
+	case WorkerCreate, WorkerPassword, WorkerEnable, WorkerDisable:
 		registry, err := serviceaccounts.New(1000, 1000)
 		if err != nil {
 			return "", nil, ErrInvalid
@@ -87,6 +88,8 @@ func WorkerCommand(operation, name string) (string, []string, error) {
 			options = []string{"-s", "--set-password-disabled"}
 		case WorkerEnable:
 			options = []string{"-e"}
+		case WorkerDisable:
+			options = []string{"-d"}
 		}
 		return "/usr/bin/smbpasswd", append(append([]string{"smbpasswd"}, options...), "-c", config, name), nil
 	default:

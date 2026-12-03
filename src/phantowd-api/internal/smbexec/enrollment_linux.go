@@ -23,7 +23,8 @@ type enrollmentCore = Backend
 // retains the original configuration and database roles through its lifetime.
 type EnrollmentBackend struct {
 	*enrollmentCore
-	runner *enrollmentRunner
+	runner  *enrollmentRunner
+	stopped func(context.Context) bool
 }
 
 type enrollmentRunner struct {
@@ -39,7 +40,23 @@ type enrollmentRunner struct {
 // native-lookup configuration. It prepares an offline enrollment executor
 // before transferring it to the provisioned identity Owner.
 func NewEnrollmentBackend(ctx context.Context, configuration *runtimebundle.SambaConfiguration,
-	private, state *os.File) (outputBackend *EnrollmentBackend, result error) {
+	private, state *os.File) (*EnrollmentBackend, error) {
+	return newEnrollmentBackend(ctx, configuration, private, state, nil)
+}
+
+// NewStoppedEnrollmentBackend requires the caller to hold service exclusion
+// throughout. The supplied check revalidates the stopped state before and
+// after the disable worker. Ordinary enrollment has no such capability.
+func NewStoppedEnrollmentBackend(ctx context.Context, configuration *runtimebundle.SambaConfiguration,
+	private, state *os.File, stopped func(context.Context) bool) (*EnrollmentBackend, error) {
+	if ctx == nil || ctx.Err() != nil || stopped == nil || !stopped(ctx) {
+		return nil, ErrInvalid
+	}
+	return newEnrollmentBackend(ctx, configuration, private, state, stopped)
+}
+
+func newEnrollmentBackend(ctx context.Context, configuration *runtimebundle.SambaConfiguration,
+	private, state *os.File, stopped func(context.Context) bool) (outputBackend *EnrollmentBackend, result error) {
 	if ctx == nil || ctx.Err() != nil || private == nil || state == nil || os.Getuid() != 0 || os.Geteuid() != 0 {
 		return nil, ErrInvalid
 	}
@@ -48,7 +65,7 @@ func NewEnrollmentBackend(ctx context.Context, configuration *runtimebundle.Samb
 		return nil, err
 	}
 	runner := &enrollmentRunner{configuration: configuration}
-	backend := &EnrollmentBackend{enrollmentCore: &Backend{config: config, runner: runner}, runner: runner}
+	backend := &EnrollmentBackend{enrollmentCore: &Backend{config: config, runner: runner}, runner: runner, stopped: stopped}
 	defer func() {
 		if result != nil {
 			if err := backend.Close(); err != nil {
@@ -89,6 +106,27 @@ func (*EnrollmentBackend) Disable(context.Context, serviceaccounts.Account) erro
 }
 
 func (*EnrollmentBackend) CanRevokeSMBSessions() bool { return false }
+
+func (b *EnrollmentBackend) CanDisableOffline(ctx context.Context) bool {
+	return b != nil && ctx != nil && ctx.Err() == nil && b.stopped != nil && b.stopped(ctx)
+}
+
+func (b *EnrollmentBackend) DisableOffline(ctx context.Context, account serviceaccounts.Account) error {
+	if !b.CanDisableOffline(ctx) || !validAccount(account) {
+		return ErrUnavailable
+	}
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	if b.closed || b.config == nil {
+		return ErrUnavailable
+	}
+	output, err := b.runner.execute(ctx, b.config, smbprovision.WorkerDisable, account.Name, nil)
+	clear(output)
+	if err != nil || !b.CanDisableOffline(ctx) {
+		return ErrUnavailable
+	}
+	return nil
+}
 
 func (b *EnrollmentBackend) Close() error {
 	if b == nil || b.runner == nil {
