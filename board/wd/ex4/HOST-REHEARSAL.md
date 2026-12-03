@@ -392,6 +392,10 @@ must create a private seed on state. The final fallback boot must authenticate
 over HTTPS and leave that seed byte for byte unchanged. The three
 `PHANTOWD_RC0_SEED_ROLLBACK` markers record those checks without exposing the
 seed or its digest.
+Add `--require-seed-rollback` when reviewing this management mode or a campaign
+that includes it. The offline checker requires one marker per boot, between
+authenticated management readiness and the state unmount. It checks all three
+against the same fallback, candidate and fallback inputs as the TLS rehearsal.
 In the local rehearsal the verified `ad8c2db` archive was the fallback and a
 disposable derivative rebuilt with the seed change was the candidate. The
 fallback retained the exact seed and authenticated with the replacement

@@ -80,6 +80,26 @@ class BuildFeedbackTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "ordered authenticated TLS persistence"):
             check(stale, boot, runner)
 
+        with self.assertRaisesRegex(ValueError, "seed rollback evidence"):
+            check(content, boot, runner, require_seed_rollback=True)
+        seeded = content.copy()
+        for phase in ("seed", "verify", "rotated"):
+            name = f"rc0-management.{phase}.log"
+            unmount = f"PHANTOWD_RC0_STATE_UNMOUNTED phase={phase}\r\n".encode()
+            marker = f"PHANTOWD_RC0_SEED_ROLLBACK phase={phase} verified=true\r\n".encode()
+            seeded[name] = content[name].replace(unmount, marker + unmount)
+        check(seeded, boot, runner, require_seed_rollback=True)
+        expected = b"PHANTOWD_RC0_SEED_ROLLBACK phase=rotated verified=true\r\n"
+        for replacement_marker in (b"", expected * 2, expected.replace(b"rotated", b"seed")):
+            broken = seeded.copy()
+            broken[rotated] = seeded[rotated].replace(expected, replacement_marker)
+            with self.assertRaisesRegex(ValueError, "seed rollback evidence"):
+                check(broken, boot, runner, require_seed_rollback=True)
+        out_of_order = seeded.copy()
+        out_of_order[rotated] = b"\r\n".join((expected.rstrip(), content[rotated]))
+        with self.assertRaisesRegex(ValueError, "seed rollback evidence"):
+            check(out_of_order, boot, runner, require_seed_rollback=True)
+
         candidate = "rc0-management.verify.log"
         checkpoint = "PHANTOWD_RC0_TLS_INTERRUPT_READY replacement=authenticated synced=true supervisor=live"
         interrupted = "PHANTOWD_RC0_TLS_GUEST_INTERRUPTED guest=armv5 signal=SIGKILL synced=true"

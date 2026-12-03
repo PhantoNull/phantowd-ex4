@@ -126,8 +126,10 @@ def verify_manifest(directory, mode, names, expected_digest):
     return content, manifest_digest
 
 
-def check_management_rollback(content, boot, lines, mode="management-rollback"):
+def check_management_rollback(content, boot, lines, mode="management-rollback", require_seed_rollback=False):
     interrupted = mode != "management-rollback"
+    if require_seed_rollback and interrupted:
+        raise ValueError("seed rollback evidence requires a clean management rollback")
     pending = mode == "management-staged-interruption"
     incomplete = mode == "management-partial-interruption"
     with tempfile.TemporaryDirectory(prefix="phantowd-tls-evidence-") as directory:
@@ -138,6 +140,8 @@ def check_management_rollback(content, boot, lines, mode="management-rollback"):
             command.append("--pending-publication")
         elif interrupted:
             command.append("--interrupted")
+        elif require_seed_rollback:
+            command.append("--seed-rollback")
         expected = []
         for phase, role in MANAGEMENT_BOOTS:
             name = f"rc0-management.{phase}.log"
@@ -159,16 +163,19 @@ def check_management_rollback(content, boot, lines, mode="management-rollback"):
     elif pending:
         summary += " publication=reviewed"
     if checked.returncode != 0 or checked.stdout != summary + "\n":
-        raise ValueError("the management logs lack ordered authenticated TLS persistence")
+        requirement = " and seed rollback evidence" if require_seed_rollback else ""
+        raise ValueError("the management logs lack ordered authenticated TLS persistence" + requirement)
     expected.append(summary)
     if [line for line in lines if line.startswith("PHANTOWD_RC0_")] != expected:
         raise ValueError("the management log differs from the verified fallback, candidate and fallback boot order")
 
 
-def check_runner(mode, content, boot, pair, require_preparation_boot=False, require_service_boot_sets=False):
+def check_runner(mode, content, boot, pair, require_preparation_boot=False, require_service_boot_sets=False,
+                 require_seed_rollback=False):
     lines = content["runner.log"].decode("utf-8", errors="replace").splitlines()
     if mode in MANAGEMENT_MODES:
-        return check_management_rollback(content, boot, lines, mode)
+        return check_management_rollback(content, boot, lines, mode,
+                                         require_seed_rollback and mode == "management-rollback")
     if mode == "trial-interruption":
         sets = f"RC0 trial boot sets candidate_sha256={digest(boot[0])} fallback_sha256={digest(boot[1])}"
         markers = (sets, *TRIAL_MARKERS)
@@ -226,7 +233,7 @@ def load_mode_evidence(mode, directory, expected_evidence_digest):
 
 
 def verify_mode_records(mode, content, receipts, preview_digest, require_preparation_boot=False,
-                        require_service_boot_sets=False, approved_manifests=None):
+                        require_service_boot_sets=False, approved_manifests=None, require_seed_rollback=False):
     pair = runpy.run_path(str(SUPPORT / "qemu-rc0-pair.py"))
     preview = runpy.run_path(str(SUPPORT / "verify-rc0-release-preview.py"))
     boot = [verify_records(content, role, receipt, preview["parse_receipt"](receipt)[0], pair["RC0_LANE"])
@@ -245,14 +252,16 @@ def verify_mode_records(mode, content, receipts, preview_digest, require_prepara
         expected = f"{candidate}  candidate-manifest.json\n{fallback}  fallback-manifest.json\n".encode("ascii")
         if content[APPROVED_MANIFESTS_RECORD] != expected:
             raise ValueError("the preboot manifest digests differ from the verified preview")
-    check_runner(mode, content, boot, pair, require_preparation_boot, require_service_boot_sets)
+    check_runner(mode, content, boot, pair, require_preparation_boot, require_service_boot_sets,
+                 require_seed_rollback)
 
 
 def verify(mode, directory, candidate, fallback, preview_digest, expected_evidence_digest=None,
-           require_preparation_boot=False, require_service_boot_sets=False, approved_manifests=None):
+           require_preparation_boot=False, require_service_boot_sets=False, approved_manifests=None,
+           require_seed_rollback=False):
     content, manifest_digest = load_mode_evidence(mode, directory, expected_evidence_digest)
     verify_mode_records(mode, content, (read(candidate), read(fallback)), preview_digest,
-                        require_preparation_boot, require_service_boot_sets, approved_manifests)
+                        require_preparation_boot, require_service_boot_sets, approved_manifests, require_seed_rollback)
     return manifest_digest
 
 
@@ -272,7 +281,7 @@ def read_campaign_pins(path):
 
 
 def verify_campaign(directory, candidate, fallback, preview_digest, approvals, require_preparation_boot=False,
-                    require_service_boot_sets=False, approved_manifests=None):
+                    require_service_boot_sets=False, approved_manifests=None, require_seed_rollback=False):
     approved = read_campaign_pins(approvals)
     if directory.is_symlink() or not directory.is_dir():
         raise ValueError("a recovery campaign evidence directory is required")
@@ -281,11 +290,13 @@ def verify_campaign(directory, candidate, fallback, preview_digest, approvals, r
         try:
             content, _ = load_mode_evidence(mode, directory / mode, approved[mode])
             verify_mode_records(mode, content, receipts, preview_digest,
-                                require_preparation_boot, require_service_boot_sets, approved_manifests)
+                                require_preparation_boot, require_service_boot_sets, approved_manifests,
+                                require_seed_rollback)
         except (OSError, ValueError) as error:
             raise ValueError(f"{mode}: {error}") from error
     preparation = ("trial_preparation_evidence=verified",) if require_preparation_boot else ()
     service_boot_sets = ("service_boot_sets=verified",) if require_service_boot_sets else ()
+    seed_rollback = ("seed_rollback=verified",) if require_seed_rollback else ()
     manifest_check = ("approved_manifests=matched",) if approved_manifests is not None else ()
     return (
         "format=phantowd-rc0-recovery-campaign-v1",
@@ -296,6 +307,7 @@ def verify_campaign(directory, candidate, fallback, preview_digest, approvals, r
         *(f"{mode} {approved[mode]}" for mode in CAMPAIGN_MODES),
         *preparation,
         *service_boot_sets,
+        *seed_rollback,
         *manifest_check,
         "independent_pins=matched",
         "flashable=no",
@@ -313,6 +325,8 @@ def main():
                         help="require the fallback reader preflight and preparation evidence in the trial log")
     parser.add_argument("--require-service-boot-sets", action="store_true",
                         help="require the recorded boot set for each phase of a service interruption")
+    parser.add_argument("--require-seed-rollback", action="store_true",
+                        help="require seed persistence evidence in all three management rollback boots")
     parser.add_argument("--approved-manifests", nargs=2, type=Path, metavar=("CANDIDATE", "FALLBACK"),
                         help="exact bytes of the two independently signature-verified manifests")
     pins = parser.add_mutually_exclusive_group()
@@ -329,9 +343,12 @@ def main():
         parser.error("--require-preparation-boot applies to trial-interruption and campaign modes")
     if args.require_service_boot_sets and args.mode not in (*PHASES, "campaign"):
         parser.error("--require-service-boot-sets applies to service interruption and campaign modes")
+    if args.require_seed_rollback and args.mode not in ("management-rollback", "campaign"):
+        parser.error("--require-seed-rollback applies to management-rollback and campaign modes")
     requirements = {
         "require_preparation_boot": args.require_preparation_boot,
         "require_service_boot_sets": args.require_service_boot_sets,
+        "require_seed_rollback": args.require_seed_rollback,
     }
     try:
         if args.approved_manifests is not None:
@@ -351,6 +368,8 @@ def main():
         print("trial_preparation_evidence=verified")
     if args.require_service_boot_sets:
         print("service_boot_sets=verified")
+    if args.require_seed_rollback:
+        print("seed_rollback=verified")
     if args.approved_manifests is not None:
         print("approved_manifests=matched")
     pin = "matched" if args.expected_evidence_sha256 is not None else "unprovided"

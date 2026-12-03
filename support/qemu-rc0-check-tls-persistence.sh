@@ -8,12 +8,14 @@ pending=0
 incomplete=0
 full_media=0
 boot_resumption=0
+seed_rollback=0
 case "${1:-}" in
     --full-media) full_media=1; shift ;;
     --full-media-boot-resumption) full_media=1; boot_resumption=1; shift ;;
     --interrupted) interrupted=1; shift ;;
     --pending-publication) interrupted=1; pending=1; shift ;;
     --incomplete-publication) interrupted=1; incomplete=1; shift ;;
+    --seed-rollback) seed_rollback=1; shift ;;
 esac
 if [ "$#" -ne 3 ]; then
     echo 'Regular seed, verify and rotated guest logs are required' >&2
@@ -24,7 +26,7 @@ for log do
 done
 
 awk -v interrupted="$interrupted" -v pending="$pending" -v incomplete="$incomplete" \
-    -v full_media="$full_media" -v boot_resumption="$boot_resumption" '
+    -v full_media="$full_media" -v boot_resumption="$boot_resumption" -v seed_rollback="$seed_rollback" '
     function observe(event) {
         if (index(remaining[phase], event " ") != 1) failed = 1
         else remaining[phase] = substr(remaining[phase], length(event) + 2)
@@ -37,6 +39,9 @@ awk -v interrupted="$interrupted" -v pending="$pending" -v incomplete="$incomple
         remaining["verify"] = "verify rotation replacement ready unmount reboot "
         if (full_media) remaining["verify"] = "verify full-media-recovery full_media rotation replacement ready unmount reboot "
         remaining["rotated"] = "rotated ready unmount reboot "
+        if (seed_rollback) {
+            for (phase in remaining) sub(/ready unmount/, "ready seed-rollback unmount", remaining[phase])
+        }
         if (boot_resumption) remaining["rotated"] = "publication withdrawal " remaining["rotated"]
         generation = "replacement"
         if (interrupted) {
@@ -113,6 +118,10 @@ awk -v interrupted="$interrupted" -v pending="$pending" -v incomplete="$incomple
     /^PHANTOWD_RC0_SUPERVISOR_READY / {
         if ($0 != "PHANTOWD_RC0_SUPERVISOR_READY phase=" phase ready) failed = 1
         observe("ready")
+    }
+    seed_rollback && /^PHANTOWD_RC0_SEED_ROLLBACK([[:space:]]|$)/ {
+        if ($0 != "PHANTOWD_RC0_SEED_ROLLBACK phase=" phase " verified=true") failed = 1
+        observe("seed-rollback")
     }
     /^PHANTOWD_RC0_STATE_UNMOUNTED / {
         if ($0 != "PHANTOWD_RC0_STATE_UNMOUNTED phase=" phase) failed = 1

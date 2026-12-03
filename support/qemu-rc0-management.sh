@@ -597,7 +597,6 @@ run_tls_boots() {
         chap="PHANTOWD_RC0_ISCSI_CREDENTIALS phase=$phase opaque=true original=true lock_released=true"
         case "$seed_fixture" in
             1) seed_marker=PHANTOWD_RC0_SEED_CONTROL ;;
-            rollback) seed_marker=PHANTOWD_RC0_SEED_ROLLBACK ;;
             *) seed_marker= ;;
         esac
         if [ -n "$seed_marker" ] && ! awk -v expected="$seed_marker phase=$phase verified=true" '
@@ -631,6 +630,9 @@ run_tls_boots() {
         management-staged-interruption) set -- --pending-publication "$@" ;;
         management-partial-interruption) set -- --incomplete-publication "$@" ;;
     esac
+    if [ "$seed_fixture" = rollback ]; then
+        set -- --seed-rollback "$@"
+    fi
     if ! sh "$support/qemu-rc0-check-tls-persistence.sh" "$@"; then
         echo 'RC0 management boots did not meet the TLS and boot lifecycle evidence requirements' >&2
         exit 1
