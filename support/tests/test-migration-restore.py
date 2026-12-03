@@ -228,6 +228,44 @@ def verify_restored_report(source, restored, source_sha256, expected_code):
     return report
 
 
+def check_restore_space_budget(source, source_sha256, entries):
+    script = SUPPORT / "share_restore_evidence.py"
+    command = [sys.executable, "-B", str(script), "--estimate-restore-space", source,
+               "--destination-block-bytes", "4096"]
+    allowance = 1 << 20
+    result = subprocess.run([*command, "--source-sha256", source_sha256, "--additional-bytes", str(allowance)],
+                            capture_output=True, timeout=20)
+    require(result.returncode == 0 and not result.stderr and b"data/" not in result.stdout,
+            "the pinned restore budget must report counts without private paths")
+    report = json.loads(result.stdout)
+    logical = sum(entries[path].size_bytes for path in (
+        "data/document", "data/content", "data/name with a tab\tand a newline\n", "data/sparse",
+    ))
+    dense = 8 * 1024 * 1024 + 4 * 4096
+    require(report["source_manifest_sha256"] == source_sha256 and report["regular_file_inodes"] == 4 and
+            report["logical_file_bytes"] == logical and report["allocated_bytes_if_dense"] == dense and
+            4 * 4096 <= report["allocated_bytes_if_sparse_preserved"] < dense and
+            report["additional_bytes"] == allowance and report["required_per_filesystem_bytes"] == dense + allowance,
+            "the restore budget must round file data and count a hard-linked inode once")
+    for options in (
+        ["--source-sha256", "0" * 64],
+        ["--source-sha256", source_sha256, "--additional-bytes", str((1 << 64) - 1)],
+    ):
+        refused = subprocess.run([*command, *options], capture_output=True, timeout=20)
+        require(refused.returncode == 1 and not refused.stdout and str(source).encode() not in refused.stderr,
+                "an unapproved manifest or unrepresentable estimate must withhold the budget and private paths")
+    require(digest(source) == source_sha256, "the restore budget modified the source manifest")
+
+    sparse_blocks = share_restore_evidence.sparse_data_blocks
+    require(sparse_blocks(8193, [[1, 2], [3, 8192]], 4096) == 2,
+            "two data spans in the same destination block must count that block once")
+    require(sparse_blocks(8193, [[0, 8193]], 4096) == 0 and
+            sparse_blocks(8193, [[4096, 8193]], 4096) == 1,
+            "holes that cover the final partial block must leave that block unallocated")
+    require(sparse_blocks(8193, [[1, 4096], [4096, 8192]], 4096) == 2,
+            "adjacent holes must not allocate a destination block between them")
+
+
 def check_invalid_saved_manifests(root, source):
     def altered(change):
         report = json.loads(source)
@@ -756,6 +794,7 @@ def main():
         require(verified["restored_manifest_sha256"] == hashlib.sha256(restored_report.stdout).hexdigest() and
                 not verified["differences"], "fresh verification differs from the independently captured restore")
         verify_restored_report(pinned_source, restored, "0" * 64, 1)
+        check_restore_space_budget(pinned_source, source_pin, expected)
         check_share_identity_review(root, pinned_source, expected)
         check_remapped_share_restore(root, archive, pinned_source)
         with mock.patch.object(share_restore_evidence, "manifest", side_effect=AssertionError("unexpected tree walk")):
@@ -830,6 +869,7 @@ def main():
             rehearse_rc0_extent_check(root, api)
     print("PHANTOWD_SHARE_RESTORE_COMPARISON exact=verified invalid=refused metadata_and_data=reported paths=withheld")
     print("PHANTOWD_SHARE_RESTORE_DIRECT source_pin=verified fresh_tree=verified altered_source=refused metadata_and_data=reported")
+    print("PHANTOWD_SHARE_RESTORE_SPACE source_pin=verified hardlinks=deduplicated sparse_blocks=verified overflow=refused paths=withheld")
     print("PHANTOWD_MIGRATION_RESTORE_REHEARSAL pass=true "
           f"distinct_group_exercised={str(alternate_gid is not None).lower()}")
     print("PHANTOWD_LUN_RESTORE_REHEARSAL pass=true ext4=verified capacity=verified allocation=verified "

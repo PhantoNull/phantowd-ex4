@@ -202,6 +202,44 @@ pathname, metadata and group membership. The content read stops at the
 observed file length plus one byte to detect growth. A shorter or longer read
 requires a new capture of the quiesced tree.
 
+### Estimate space from a pinned share manifest
+
+Use the independently recorded source manifest digest and the allocation
+block size observed on the intended ext filesystem.
+
+```bash
+python3 -B support/share_restore_evidence.py \
+  --estimate-restore-space "$SOURCE_MANIFEST" \
+  --source-sha256 "$SOURCE_MANIFEST_SHA256" \
+  --destination-block-bytes "$DESTINATION_BLOCK_BYTES" \
+  --additional-bytes "$ADDITIONAL_BYTES" > "$EVIDENCE_DIR/share-restore-space.json"
+```
+
+The report counts each regular-file inode once and rounds its data to the
+destination block size. It shows a dense copy and a copy that preserves the
+recorded sparse holes. A destination block touched by multiple data ranges
+counts once. Both estimates assume the restore preserves hard links and the
+destination allocates in ordinary ext filesystem blocks.
+
+The `required_per_filesystem_bytes` field sums the dense estimate and the
+explicit additional allowance, which defaults to zero. Set the allowance
+using the destination's metadata, directory, symlink, attribute and
+operating-space needs. Record other payloads that must share the same volume.
+Use that field with `--required-per-filesystem-bytes` on the intended offline
+filesystem after confirming its block size.
+
+```bash
+required_bytes=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["required_per_filesystem_bytes"])' \
+  < "$EVIDENCE_DIR/share-restore-space.json")
+phantowd-lab inspect-storage-image-set --required-per-filesystem-bytes "$required_bytes" "$DESTINATION_IMAGE"
+```
+
+A sufficient recorded counter still requires the filesystem, recovery and
+restore checks described here.
+The report contains counts and the source digest. It omits paths and file
+contents, and refuses an altered manifest or a byte count outside the
+inspectors' supported range.
+
 ### Review ownership and ACL identities
 
 Prepare a private JSON roster of numeric destination IDs that have been

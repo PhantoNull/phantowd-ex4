@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 import errno
 import hashlib
+from itertools import chain
 import json
 import os
 import re
@@ -24,6 +25,8 @@ ENTRY_FIELDS = {
 ACL_NAMES = {"system.posix_acl_access", "system.posix_acl_default"}
 DIGEST = re.compile(r"[0-9a-f]{64}")
 HEX_BYTES = re.compile(r"(?:[0-9a-f]{2})*")
+EXT_BLOCK_BYTES = tuple(1 << exponent for exponent in range(10, 17))
+MAX_FILESYSTEM_BYTES = (1 << 64) - 1
 
 
 
@@ -411,6 +414,51 @@ def verify_restored_tree(source, restored, source_sha256):
     }
 
 
+def sparse_data_blocks(size, holes, block_bytes):
+    blocks = 0
+    last_block_end = 0
+    offset = 0
+    for hole_start, hole_end in chain(holes, ((size, size),)):
+        if offset < hole_start:
+            # Multiple data spans can touch the same destination block.
+            start = max(offset // block_bytes, last_block_end)
+            last_block_end = (hole_start + block_bytes - 1) // block_bytes
+            blocks += last_block_end - start
+        offset = hole_end
+    return blocks
+
+
+def estimate_restore_space(source, source_sha256, block_bytes, additional_bytes):
+    if not DIGEST.fullmatch(source_sha256):
+        raise ValueError("source manifest SHA-256 must be lowercase hexadecimal")
+    if block_bytes not in EXT_BLOCK_BYTES or not 0 <= additional_bytes <= MAX_FILESYSTEM_BYTES:
+        raise ValueError("invalid destination block size or additional byte allowance")
+    entries = load_entries(source, source_sha256)
+    inodes = logical_bytes = dense_bytes = sparse_bytes = 0
+    for path, entry in entries.items():
+        if not stat.S_ISREG(entry["mode"]) or path != entry["hardlink_anchor"]:
+            continue
+        size = entry["size_bytes"]
+        inodes += 1
+        logical_bytes += size
+        dense_bytes += ((size + block_bytes - 1) // block_bytes) * block_bytes
+        sparse_bytes += sparse_data_blocks(size, entry["sparse_holes"], block_bytes) * block_bytes
+    required = dense_bytes + additional_bytes
+    if required > MAX_FILESYSTEM_BYTES:
+        raise ValueError("restore byte estimate exceeds the inspectable filesystem byte range")
+    return {
+        "format": "phantowd-share-restore-space-v1",
+        "source_manifest_sha256": source_sha256,
+        "destination_block_bytes": block_bytes,
+        "regular_file_inodes": inodes,
+        "logical_file_bytes": logical_bytes,
+        "allocated_bytes_if_sparse_preserved": sparse_bytes,
+        "allocated_bytes_if_dense": dense_bytes,
+        "additional_bytes": additional_bytes,
+        "required_per_filesystem_bytes": required,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", nargs="?", help="root of a quiesced source or restored share")
@@ -418,13 +466,35 @@ def main():
                         help="compare two complete saved manifests")
     parser.add_argument("--verify-restored", nargs=2, metavar=("SOURCE_MANIFEST", "RESTORED_ROOT"),
                         help="compare an independently pinned source manifest with a fresh restored-tree observation")
+    parser.add_argument("--estimate-restore-space", metavar="SOURCE_MANIFEST",
+                        help="estimate regular-file restore bytes from an independently pinned source manifest")
+    parser.add_argument("--destination-block-bytes", type=int, choices=EXT_BLOCK_BYTES,
+                        help="allocation block size of the intended non-bigalloc ext filesystem")
+    parser.add_argument("--additional-bytes", type=int, help="extra bytes to add to the dense estimate")
     parser.add_argument("--source-sha256", help="independently recorded SHA-256 of the source manifest")
     args = parser.parse_args()
-    if sum(value is not None for value in (args.root, args.compare, args.verify_restored)) != 1:
-        parser.error("choose a share root, --compare or --verify-restored")
-    if (args.source_sha256 is None) != (args.verify_restored is None) or (
+    modes = (args.root, args.compare, args.verify_restored, args.estimate_restore_space)
+    if sum(value is not None for value in modes) != 1:
+        parser.error("choose a share root, --compare, --verify-restored or --estimate-restore-space")
+    pinned_manifest = args.verify_restored is not None or args.estimate_restore_space is not None
+    if (args.source_sha256 is not None) != pinned_manifest or (
             args.source_sha256 is not None and not DIGEST.fullmatch(args.source_sha256)):
-        parser.error("--verify-restored requires --source-sha256 with 64 lowercase hexadecimal digits")
+        parser.error("--verify-restored and --estimate-restore-space require --source-sha256 with 64 lowercase hexadecimal digits")
+    if args.estimate_restore_space is None and (
+            args.destination_block_bytes is not None or args.additional_bytes is not None):
+        parser.error("destination block size and additional bytes require --estimate-restore-space")
+    if args.estimate_restore_space is not None:
+        if args.destination_block_bytes is None:
+            parser.error("--estimate-restore-space requires --destination-block-bytes")
+        try:
+            report = estimate_restore_space(args.estimate_restore_space, args.source_sha256,
+                                            args.destination_block_bytes, args.additional_bytes or 0)
+        except (OSError, ValueError, RuntimeError, OverflowError):
+            print("Share restore space estimate input is invalid, changed or unavailable", file=sys.stderr)
+            return 1
+        json.dump(report, sys.stdout, sort_keys=True, separators=(",", ":"))
+        sys.stdout.write("\n")
+        return 0
     if args.compare is not None or args.verify_restored is not None:
         try:
             comparison = (compare_manifests(*args.compare) if args.compare is not None

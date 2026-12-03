@@ -3419,6 +3419,11 @@ not host/QEMU progress.
   The collector reads each regular file inode once across all hard links
   and stops hashing at the observed length plus an EOF probe. The Linux
   restore test checks reuse across three links and refuses concurrent growth.
+  A [space estimate](STORAGE-COMPATIBILITY.md#estimate-space-from-a-pinned-share-manifest)
+  checks the pinned manifest and counts regular file data once per inode.
+  It reports dense and sparse-preserving copies rounded to destination
+  blocks. The dense estimate and an explicit allowance can feed the
+  existing offline ext space-counter review.
   The Linux host LUN verifier compares a quiesced regular file against the
   independently recorded size and SHA-256 and checks for filesystem-reported
   holes. It refuses changes to the opened file and its pathname during the
