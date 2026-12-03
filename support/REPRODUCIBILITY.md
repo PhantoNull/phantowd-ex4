@@ -35,6 +35,14 @@ performance guarantee. It is not a change to any individual guest deadline.
 The ordinary QEMU lane still uses the original single invocation. A phased cold
 build must pass before this diagnostic flow can be called qualified.
 
+Run [47148479398](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47148479398)
+generated both root filesystems at `a9b4071`. Both separate `rootfs` invocations
+then exited 2 before metadata export because the `rpcbind_source` path had
+only been defined in the toolchain phase. The driver now derives the shared
+paths from tracked inputs in each shell. The host regression runs the resumed
+phase against prepared fixture files and requires the `rpcbind` source check
+to pass before recording compilation success.
+
 
 ## Toolchain ceiling evidence
 
