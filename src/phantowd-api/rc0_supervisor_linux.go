@@ -114,7 +114,7 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 			status.CoolingGate = initialStatus.CoolingGate
 		}
 		if cooling != nil && cooling.lost.Load() {
-			status.CoolingGate = servicestatus.CoolingVerificationRequired
+			status.CoolingGate = servicestatus.CoolingAdmissionLost
 		}
 		return status
 	}

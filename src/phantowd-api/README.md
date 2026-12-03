@@ -114,8 +114,10 @@ original stage inodes and reopens the same approved policy and TLS identity
 with writable media after each recovery.
 An unexpected policy transport failure still leaves the boot in review.
 The `cooling_gate` label reflects the supervisor's current admission basis.
-`verification_required` means cooling evidence is unavailable or has been
-lost during operation. It is visible even with all three services inactive.
+`verification_required` means no cooling basis was admitted at startup.
+`admission_lost` means the supervisor lost that basis during the current boot.
+The recorded loss persists if the observation returns or the request that
+observed it is canceled. Both conditions remain visible with all services inactive.
 The exact Versatile PB research profile reports `qemu_research` while its
 board evidence remains available.
 The status message announces which service, firmware update, management

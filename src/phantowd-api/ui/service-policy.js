@@ -48,6 +48,7 @@ const stateMediaLabels = new Map([
 const coolingGateLabels = new Map([
   ["verification_required", "Verification required"],
   ["qemu_research", "QEMU research"],
+  ["admission_lost", "Verification lost during this boot"],
 ]);
 
 function clearServiceRuntimeStatus() {
@@ -97,7 +98,7 @@ async function loadServiceRuntimeStatus() {
       rows.push(row);
     }
     if (cooling !== undefined) {
-      if (cooling === "verification_required") review.push("cooling");
+      if (cooling === "verification_required" || cooling === "admission_lost") review.push("cooling");
       const row = document.createElement("li");
       row.textContent = `Cooling: ${coolingGateLabels.get(cooling)}`;
       rows.push(row);

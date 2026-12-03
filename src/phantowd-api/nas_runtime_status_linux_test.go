@@ -92,6 +92,11 @@ func TestNASRuntimeStatusAuthAndRedaction(t *testing.T) {
 		!reflect.DeepEqual(idle["services"], map[string]any{"smb": "inactive", "nfs": "inactive", "iscsi": "inactive"}) {
 		t.Fatal(w.Code, w.Body.String())
 	}
+	observation.CoolingGate = servicestatus.CoolingAdmissionLost
+	w = read()
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &idle) != nil || idle["cooling_gate"] != "admission_lost" {
+		t.Fatal(w.Code, w.Body.String())
+	}
 	observation.Reasons.NFS = servicestatus.StorageUnverified
 	w = read()
 	if w.Code != 503 || strings.TrimSpace(w.Body.String()) != `{"error":"service_status_unavailable"}` {

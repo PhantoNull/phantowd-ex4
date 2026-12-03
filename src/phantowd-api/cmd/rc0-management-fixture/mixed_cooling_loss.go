@@ -48,7 +48,7 @@ func proveMixedCoolingLoss(ctx context.Context, credentials []byte, peer net.Con
 		review := map[string]string{"smb": "review_required", "nfs": "review_required", "iscsi": "review_required"}
 		reasons := map[string]string{"smb": "cooling_unverified", "nfs": "cooling_unverified", "iscsi": "cooling_unverified"}
 		if err := withUnverifiedCoolingModel(func() error {
-			return errors.Join(expectMixedCoolingStatus(ctx, client, review, reasons, "verification_required"),
+			return errors.Join(expectMixedCoolingStatus(ctx, client, review, reasons, "admission_lost"),
 				waitForSMBQuarantine(ctx), waitForNFSQuarantine(ctx), waitForISCSIQuarantine(ctx))
 		}); err != nil {
 			return err
@@ -65,7 +65,7 @@ func proveMixedCoolingLoss(ctx context.Context, credentials []byte, peer net.Con
 		if err := readNFSTestMessage(peer, "cooling-blocked\n"); err != nil {
 			return err
 		}
-		if err := expectMixedCoolingStatus(ctx, client, review, reasons, "verification_required"); err != nil {
+		if err := expectMixedCoolingStatus(ctx, client, review, reasons, "admission_lost"); err != nil {
 			return err
 		}
 		return errors.Join(verifyData(), checkBootStorage(true), waitForSMBQuarantine(ctx),

@@ -21,6 +21,13 @@ status remains `unverified`. The external timing, controller and fan
 measurements below establish whether the registered readings are suitable for
 workload admission and ongoing thermal protection.
 
+For live service admission, read the authenticated dashboard's supervisor
+status. It distinguishes a missing startup basis from the loss of previously
+accepted cooling evidence during the same boot. The latter remains visible
+after the observation returns. The root console command continues to report
+the current platform observation, which can differ from the supervisor's
+retained decision.
+
 ## Evidence per run
 
 Bind each run to the board, controller and bootloader revisions, image

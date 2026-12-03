@@ -387,6 +387,10 @@ async function testServiceRuntimeStatusClearsStaleValues() {
   await h.context.loadServiceRuntimeStatus();
   assert.equal(rows.children[3]?.textContent, "Cooling: Verification required");
   assert.match(message.textContent, /^Review required for cooling\./);
+  response = () => jsonResponse({ ...idle, cooling_gate: "admission_lost" });
+  await h.context.loadServiceRuntimeStatus();
+  assert.equal(rows.children[3]?.textContent, "Cooling: Verification lost during this boot");
+  assert.match(message.textContent, /^Review required for cooling\./);
   response = () => jsonResponse({ ...idle, cooling_gate: "qemu_research" });
   await h.context.loadServiceRuntimeStatus();
   assert.equal(rows.children[3]?.textContent, "Cooling: QEMU research");
@@ -2320,7 +2324,7 @@ async function testSupportSupervisorReviewRetiresWithItsObservation() {
   const path = "/api/v1/nas-services/runtime-status";
   const status = { schema_version: 1, scope: "supervisor-lifecycle",
     services: { smb: "review_required", nfs: "review_required", iscsi: "inactive" },
-    review_reasons: { smb: "cooling_unverified", nfs: "storage_unverified" }, cooling_gate: "verification_required" };
+    review_reasons: { smb: "cooling_unverified", nfs: "storage_unverified" }, cooling_gate: "admission_lost" };
   let reply = () => jsonResponse({ ...status, update_trial: "publication_interrupted" });
   const h = await createHarness(async (request) => {
     if (request === path) return reply();
@@ -2350,7 +2354,7 @@ async function testSupportSupervisorReviewRetiresWithItsObservation() {
   assert.deepEqual(Object.keys(trial), ["status", "received_at"]);
   assert.equal(trial.status, "publication_interrupted");
   assert.ok(Number.isFinite(Date.parse(trial.received_at)));
-  assert.deepEqual(cooling, { status: "verification_required", received_at: trial.received_at });
+  assert.deepEqual(cooling, { status: "admission_lost", received_at: trial.received_at });
   assert.deepEqual(services, { services: status.services, review_reasons: status.review_reasons, received_at: trial.received_at });
   reply = () => jsonResponse({ ...status, update_trial: "candidate_boot_unrecorded" });
   await h.context.loadServiceRuntimeStatus();

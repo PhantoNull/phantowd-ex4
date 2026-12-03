@@ -20,7 +20,7 @@ const PhantoWDSupportBundle = (() => {
     "fallback_confirmed", "review_required", "publication_interrupted", "candidate_boot_unrecorded",
     "candidate_confirmation_expired", "fallback_confirmation_historical"];
   const stateMediaStates = ["unavailable", "space_available", "no_available_blocks", "no_free_inodes", "read_only"];
-  const coolingGateStates = ["verification_required", "qemu_research"];
+  const coolingGateStates = ["verification_required", "qemu_research", "admission_lost"];
   const histogram = (keys) => Object.fromEntries(keys.map((key) => [key, 0]));
 
   function socTemperature(millicelsius, status) {

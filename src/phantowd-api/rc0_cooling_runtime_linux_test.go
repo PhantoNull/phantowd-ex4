@@ -35,3 +35,28 @@ func TestRC0RuntimeCoolingLossStaysLatched(t *testing.T) {
 		t.Fatal("remaining owners re-admitted restored evidence", err)
 	}
 }
+
+func TestRC0RuntimeCoolingKeepsAnObservedLossWhenTheCallerCancels(t *testing.T) {
+	for _, valid := range []bool{false, true} {
+		ctx, cancel := context.WithCancel(context.Background())
+		calls := 0
+		cooling := &rc0RuntimeCooling{observe: func() bool {
+			calls++
+			cancel()
+			return valid
+		}}
+		err := cooling.verify(ctx)
+		if valid {
+			if !errors.Is(err, context.Canceled) || cooling.lost.Load() {
+				t.Fatal("an accepted observation changed the cancellation result", err)
+			}
+			continue
+		}
+		if !errors.Is(err, servicestatus.ErrCoolingUnverified) || !cooling.lost.Load() {
+			t.Fatal("cancellation discarded the observed loss", err)
+		}
+		if err := cooling.verify(context.Background()); !errors.Is(err, servicestatus.ErrCoolingUnverified) || calls != 1 {
+			t.Fatal("next owner did not inherit the cooling review", err)
+		}
+	}
+}

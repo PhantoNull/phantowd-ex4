@@ -380,6 +380,7 @@ func TestRuntimeStatusWireSocket(t *testing.T) {
 		{"media-without-trial", 0, StateMediaReadOnly, 0},
 		{"trial-and-media", updatetrial.StatusPublicationInterrupted, StateMediaNoFreeInodes, 0},
 		{"cooling-only", 0, 0, servicestatus.CoolingVerificationRequired},
+		{"cooling-lost", 0, StateMediaSpaceAvailable, servicestatus.CoolingAdmissionLost},
 		{"cooling-without-trial", 0, StateMediaReadOnly, servicestatus.CoolingVerificationRequired},
 		{"all-observations", updatetrial.StatusPublicationInterrupted, StateMediaNoFreeInodes, servicestatus.CoolingQEMUResearch},
 	} {
