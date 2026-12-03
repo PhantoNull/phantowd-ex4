@@ -34,13 +34,15 @@ from the retained revision. A different boot puts an observed trial in review
 even if the supplied health belongs to the original boot. Missing clock
 evidence leaves the record unchanged and still permits `MarkInterrupted`.
 
-Before making a saved candidate confirmation visible, the journal checks the
-running boot and health evidence again. If the deadline expires during
-synchronization, it records deadline review. A changed boot records boot
-mismatch. Stale or unavailable readiness at this point records interruption.
-The final review retains the trial binding and candidate observation, and
-the approved fallback can still be confirmed. If saving the review fails,
-the durable intent keeps the journal in review.
+Before making a saved first observation or confirmation visible, the journal
+checks the running boot again. Confirmation also checks readiness again. If
+the deadline expires during synchronization, the journal records deadline
+review. A changed boot records boot mismatch. Evidence that is unavailable,
+has moved backward in the boot clock, or has become stale records interruption.
+The final review retains the trial binding and any established candidate
+observation. Schema 4 also permits confirmation of the approved fallback after
+review without a recorded candidate boot. If saving the review fails, the
+durable intent keeps the journal in review.
 
 `NewPendingWithHealthDeadline` records a positive, owner-selected deadline in
 schema 2. It is measured from the candidate kernel boot using Linux

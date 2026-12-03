@@ -92,6 +92,88 @@ func TestFallbackRecoveryChecksBootAndHealthBeforeRetiringIntent(t *testing.T) {
 	}
 }
 
+func TestFirstCandidateObservationIsCurrentWhenPublished(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		late   time.Duration
+		bootID string
+		err    error
+		reason ReviewReason
+	}{
+		{name: "deadline", late: time.Second, reason: HealthDeadlineExpired},
+		{name: "new boot", bootID: strings.Repeat("d", 32), reason: BootMismatch},
+		{name: "clock regression", late: -time.Nanosecond, reason: Interrupted},
+		{name: "unavailable clock", err: errors.New("boot evidence unavailable"), reason: Interrupted},
+		{name: "still in time", late: time.Second - time.Nanosecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path, directory := testDirectory(t)
+			journal, err := OpenJournal(directory)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer journal.Close()
+			initial, boot, _ := newFixture(t)
+			preparationID := strings.Repeat("e", 32)
+			journal.readBoot = func() (string, time.Duration, error) { return preparationID, 0, nil }
+			pending, err := journal.BeginFromRunningBoot(initial.data.Binding, boot.At+time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reads := 0
+			journal.readBoot = func() (string, time.Duration, error) {
+				reads++
+				if reads == 1 {
+					return boot.BootID, boot.At, nil
+				}
+				if _, err := os.Stat(filepath.Join(path, intentName)); err != nil {
+					t.Fatalf("last check ran without a publication intent: %v", err)
+				}
+				if tc.bootID != "" {
+					return tc.bootID, 0, nil
+				}
+				return boot.BootID, boot.At + tc.late, tc.err
+			}
+			got, err := journal.ObserveBoot(pending.Revision(), boot.TrialID, boot.ImageSHA256)
+			if err != nil || reads != 2 || got.Revision() != pending.Revision()+1 || got.Reason() != tc.reason {
+				t.Fatalf("unexpected first observation: reads=%d phase=%s reason=%s err=%v", reads, got.Phase(), got.Reason(), err)
+			}
+			wantPhase := BootObserved
+			wantBootID, wantObservedAt := boot.BootID, boot.At
+			if tc.reason != "" {
+				wantPhase = ReviewRequired
+				wantBootID, wantObservedAt = "", 0
+				if tc.reason == HealthDeadlineExpired {
+					wantBootID, wantObservedAt = boot.BootID, boot.At+tc.late
+				}
+			}
+			if got.Phase() != wantPhase || got.data.BootID != wantBootID || got.data.ObservedAt != wantObservedAt {
+				t.Fatalf("unexpected stored observation: %+v", got.data)
+			}
+			if err := journal.Close(); err != nil {
+				t.Fatal(err)
+			}
+			reopened, err := OpenJournal(directory)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reopened.Close()
+			if retained, err := reopened.Load(); err != nil || retained != got {
+				t.Fatalf("result was not retained: %+v, %v", retained, err)
+			}
+			if wantPhase == ReviewRequired {
+				fallback := BootObservation{BootID: strings.Repeat("f", 32), At: time.Second}
+				setFixtureJournalBoot(reopened, &fallback)
+				confirmed, err := reopened.ConfirmFallback(got.Revision(), boot.TrialID, pending.data.FallbackSHA256,
+					readyHealth(fallback.BootID, fallback.At), time.Second)
+				if err != nil || confirmed.Phase() != FallbackConfirmed || confirmed.reviewedCandidate() != got {
+					t.Fatalf("fallback could not preserve review: %+v, %v", confirmed, err)
+				}
+			}
+		})
+	}
+}
+
 func TestJournalRefusesReplayedHealthFromDifferentKernelBoot(t *testing.T) {
 	_, directory := testDirectory(t)
 	journal, err := OpenJournal(directory)

@@ -92,21 +92,23 @@ func (j *Journal) BeginFromRunningBoot(binding Binding, deadline time.Duration) 
 }
 
 // ObserveBoot records the running kernel boot for an independently verified
-// trial and candidate image, or review if their binding differs.
+// trial and candidate image. The observation must remain current through
+// publication, or the journal records review.
 func (j *Journal) ObserveBoot(expected uint64, trialID, imageSHA256 string) (Record, error) {
-	return j.advance(expected, func(current Record) (Record, error) {
-		boot, err := j.observeRunningBoot(trialID, imageSHA256)
-		if err != nil {
-			return Record{}, err
-		}
-		return current.ObserveBoot(boot)
-	})
+	return j.advanceCandidate(expected, trialID, imageSHA256, BootObserved, Record.ObserveBoot)
 }
 
 // ConfirmHealth checks the current kernel boot and elapsed time before
 // preparing a confirmation and again before making it visible to readers.
 // The owner verifies the image identity and establishes readiness evidence.
 func (j *Journal) ConfirmHealth(expected uint64, trialID, imageSHA256 string, health Health, maximumAge time.Duration) (Record, error) {
+	return j.advanceCandidate(expected, trialID, imageSHA256, HealthConfirmed, func(current Record, boot BootObservation) (Record, error) {
+		return current.ConfirmHealth(boot, health, maximumAge)
+	})
+}
+
+func (j *Journal) advanceCandidate(expected uint64, trialID, imageSHA256 string, accepted Phase,
+	decide func(Record, BootObservation) (Record, error)) (Record, error) {
 	var current Record
 	var boot BootObservation
 	var review *Record
@@ -117,13 +119,13 @@ func (j *Journal) ConfirmHealth(expected uint64, trialID, imageSHA256 string, he
 		if err != nil {
 			return Record{}, err
 		}
-		return current.ConfirmHealth(boot, health, maximumAge)
+		return decide(current, boot)
 	}, func(revision uint64, next Record) error {
-		if next.Phase() != HealthConfirmed {
+		if next.Phase() != accepted {
 			return j.store.Commit(revision, next)
 		}
 		return j.store.CommitWithPublicationDecision(revision, next, func() (*Record, error) {
-			review = j.candidatePublicationReview(current, boot, health, maximumAge)
+			review = j.candidatePublicationReview(current, boot, accepted, decide)
 			return review, nil
 		})
 	})
@@ -133,19 +135,23 @@ func (j *Journal) ConfirmHealth(expected uint64, trialID, imageSHA256 string, he
 	return result, err
 }
 
-func (j *Journal) candidatePublicationReview(current Record, boot BootObservation, health Health, maximumAge time.Duration) *Record {
+func (j *Journal) candidatePublicationReview(current Record, boot BootObservation, accepted Phase,
+	decide func(Record, BootObservation) (Record, error)) *Record {
 	latest, err := j.observeRunningBoot(boot.TrialID, boot.ImageSHA256)
-	if err == nil && (latest.BootID != boot.BootID || latest.At >= boot.At) {
-		checked, err := current.ConfirmHealth(latest, health, maximumAge)
+	if err == nil && latest.valid() && (latest.BootID != boot.BootID || latest.At >= boot.At) {
+		if latest.BootID != boot.BootID {
+			review := current.review(BootMismatch)
+			return &review
+		}
+		checked, err := decide(current, latest)
 		if err == nil {
-			if checked.Phase() == HealthConfirmed {
+			if checked.Phase() == accepted {
 				return nil
 			}
 			return &checked
 		}
 	}
-	// Missing or stale evidence cannot confirm a candidate that was already
-	// staged behind a durable intent. Leave a stable outcome for fallback.
+	// Unavailable or stale evidence leaves a stable outcome for fallback.
 	review := current.review(Interrupted)
 	return &review
 }

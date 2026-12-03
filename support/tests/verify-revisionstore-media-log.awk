@@ -86,6 +86,9 @@ BEGIN {
     } else if (profile == "trial") {
         stage = "PHANTOWD_UPDATE_TRIAL_EXT4_PREPARED synthetic_ext4=true snapshot=true"
         done = "PHANTOWD_UPDATE_TRIAL_EXT4 status=verified short_write=verified enospc=verified intent=verified diagnostic=verified normal_unmount=true"
+        expected[++required] = "TestFirstCandidateObservationIsCurrentWhenPublished"
+        split("deadline new_boot clock_regression unavailable_clock still_in_time", firstObservation, " ")
+        for (i = 1; i <= 5; i++) { expected[++required] = "TestFirstCandidateObservationIsCurrentWhenPublished/" firstObservation[i] }
         expected[++required] = "TestCandidateConfirmationRechecksDeadlineBeforePublishing"
         split("deadline_at_publication readiness_expired boot_changed readiness_still_current", candidate, " ")
         for (i = 1; i <= 4; i++) { expected[++required] = "TestCandidateConfirmationRechecksDeadlineBeforePublishing/" candidate[i] }
