@@ -4,13 +4,93 @@
 package updatetrial
 
 import (
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/bootidentity"
 )
+
+func TestFallbackRecoveryChecksBootAndHealthBeforeRetiringIntent(t *testing.T) {
+	path, directory := testDirectory(t)
+	initial, _, _ := newFixture(t)
+	binding := initial.data.Binding
+	pending, err := newPending(binding, initialBootSchema, time.Minute, strings.Repeat("a", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	review, err := pending.MarkInterrupted()
+	if err != nil {
+		t.Fatal(err)
+	}
+	boot := BootObservation{TrialID: binding.TrialID, ImageSHA256: binding.FallbackSHA256,
+		BootID: strings.Repeat("b", 32), At: 2 * time.Second}
+	health := readyHealth(boot.BootID, boot.At)
+	approved, err := review.ConfirmFallback(boot, health, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(approved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	currentPath, intentPath := filepath.Join(path, currentName), filepath.Join(path, intentName)
+	if err := os.WriteFile(currentPath, encoded, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(intentPath, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	originalIntent, err := os.Stat(intentPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, check := range []struct {
+		name string
+		id   string
+		at   time.Duration
+		want error
+	}{
+		{"expired readiness", boot.BootID, boot.At + time.Second + time.Nanosecond, ErrHealthPending},
+		{"different boot", strings.Repeat("c", 32), boot.At, ErrTransition},
+		{"elapsed clock moved backward", boot.BootID, boot.At - time.Nanosecond, ErrTransition},
+	} {
+		t.Run(check.name, func(t *testing.T) {
+			reads := 0
+			readBoot := func() (string, time.Duration, error) {
+				reads++
+				if reads == 1 {
+					return boot.BootID, boot.At, nil
+				}
+				return check.id, check.at, nil
+			}
+			err := reconcilePublishedFallback(t.Context(), directory, approved, binding, boot.ImageSHA256,
+				health, time.Second, readBoot)
+			if !errors.Is(err, check.want) || reads != 2 {
+				t.Fatalf("recovery retired intent without current evidence: reads=%d err=%v", reads, err)
+			}
+			intent, err := os.Stat(intentPath)
+			if err != nil || !os.SameFile(originalIntent, intent) {
+				t.Fatalf("refused recovery changed the intent: %v", err)
+			}
+			current, err := os.ReadFile(currentPath)
+			if err != nil || string(current) != string(encoded) {
+				t.Fatalf("refused recovery changed the approved record: %v", err)
+			}
+		})
+	}
+	readBoot := func() (string, time.Duration, error) { return boot.BootID, boot.At, nil }
+	if err := reconcilePublishedFallback(t.Context(), directory, approved, binding, boot.ImageSHA256, health, time.Second, readBoot); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(intentPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("fresh recovery did not retire the intent: %v", err)
+	}
+}
 
 func TestJournalRefusesReplayedHealthFromDifferentKernelBoot(t *testing.T) {
 	_, directory := testDirectory(t)

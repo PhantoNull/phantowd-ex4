@@ -94,16 +94,27 @@ func ReviewPublication[T any](ctx context.Context, directory *os.File, codec Cod
 // The caller must fence its own readers and verify the external authority for
 // expected before entering this operation.
 func ReconcilePublishedIntent[T any](ctx context.Context, directory *os.File, codec Codec[T], expected T) error {
-	return reconcileApprovedPublication(ctx, directory, codec, expected, true)
+	return reconcileApprovedPublication(ctx, directory, codec, expected, true, nil)
+}
+
+// ReconcilePublishedIntentWithCheck rechecks external authority after the
+// approved record and directory have been synced. The check runs under the
+// journal lock and must not access the locked directory.
+func ReconcilePublishedIntentWithCheck[T any](ctx context.Context, directory *os.File, codec Codec[T], expected T, check func() error) error {
+	if check == nil {
+		return ErrInvalid
+	}
+	return reconcileApprovedPublication(ctx, directory, codec, expected, true, check)
 }
 
 // ConfirmCurrentPublication confirms and syncs an exact approved document in
 // a directory whose publication has already finished.
 func ConfirmCurrentPublication[T any](ctx context.Context, directory *os.File, codec Codec[T], expected T) error {
-	return reconcileApprovedPublication(ctx, directory, codec, expected, false)
+	return reconcileApprovedPublication(ctx, directory, codec, expected, false, nil)
 }
 
-func reconcileApprovedPublication[T any](ctx context.Context, directory *os.File, codec Codec[T], expected T, allowIntent bool) (result error) {
+func reconcileApprovedPublication[T any](ctx context.Context, directory *os.File, codec Codec[T], expected T,
+	allowIntent bool, check func() error) (result error) {
 	approved, err := prepareApprovedPublication(ctx, codec, expected)
 	defer clear(approved)
 	if err != nil {
@@ -142,6 +153,11 @@ func reconcileApprovedPublication[T any](ctx context.Context, directory *os.File
 	defer func() { result = errors.Join(result, file.Close()) }()
 	if err := errors.Join(file.Sync(), root.Sync()); err != nil {
 		return ErrIO
+	}
+	if check != nil {
+		if err := check(); err != nil {
+			return err
+		}
 	}
 	var after unix.Stat_t
 	if unix.Fstat(fd, &after) != nil || after != dirStamp ||

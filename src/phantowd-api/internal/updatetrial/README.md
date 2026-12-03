@@ -82,11 +82,13 @@ journal before calling `ReconcilePublishedFallback`. Supply the separately
 retained approval, the independently verified trial binding and running
 fallback image, and all four health observations from the original fallback
 boot. Their timestamps must be at or after the approved confirmation and
-within the freshness bound. Recovery compares the exact published bytes before
-syncing and retiring the intent. A pending stage, altered bytes or another
-kernel boot leaves the evidence for review. The stored confirmation keeps its
-original timestamp and revision. The dedicated EX4 still needs an independently
-qualified recovery route and a place to retain the approval receipt.
+within the freshness bound. Recovery compares and syncs the exact published
+bytes, then rechecks the kernel boot and readiness under the journal lock
+before retiring the intent. A pending stage, altered bytes, another kernel
+boot or expired readiness leaves the evidence for review. The stored
+confirmation keeps its original timestamp and revision. The dedicated EX4
+still needs an independently qualified recovery route and a place to retain
+the approval receipt.
 
 For a schema 2 trial, confirmation requires a recorded candidate boot in
 review. It writes schema 3 with the original candidate review, fallback boot ID

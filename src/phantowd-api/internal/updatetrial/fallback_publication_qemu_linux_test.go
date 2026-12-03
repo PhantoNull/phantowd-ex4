@@ -251,6 +251,21 @@ func recoverFallbackPublication(t *testing.T, directory *os.File, path string, b
 	if err := ReconcilePublishedFallback(ctx, directory, approved, binding, running.ImageSHA256, stale, time.Second); !errors.Is(err, ErrHealthPending) {
 		t.Fatalf("recovery reused readiness from before the receipt: %v", err)
 	}
+	intentPath := path + "/" + intentName
+	intent := reviewStat(t, intentPath)
+	reads := 0
+	expiringBoot := func() (string, time.Duration, error) {
+		reads++
+		if reads == 1 {
+			return running.BootID, running.At, nil
+		}
+		return running.BootID, running.At + 2*time.Second, nil
+	}
+	if err := reconcilePublishedFallback(ctx, directory, approved, binding, running.ImageSHA256, health, time.Second,
+		expiringBoot); !errors.Is(err, ErrHealthPending) || reads != 2 || reviewStat(t, intentPath) != intent {
+		t.Fatalf("recovery retired intent after readiness expired: reads=%d err=%v", reads, err)
+	}
+	t.Log("Expired readiness retained the fallback publication intent for review.")
 	if err := ReconcilePublishedFallback(ctx, directory, approved, binding, binding.CandidateSHA256, health, time.Second); !errors.Is(err, ErrTransition) {
 		t.Fatalf("recovery accepted the candidate as the running fallback: %v", err)
 	}
