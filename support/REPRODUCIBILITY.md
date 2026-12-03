@@ -721,6 +721,14 @@ to reuse it. The comparison receipt has SHA-256
 `b55561beee9659a057b089ee41431e1aab85f888457b69e2ec057885cad5657e`.
 [Independent builds](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47202923393)
 
+The successor `54b3be0` also passed both independent lanes. The offline replay
+matched all 29 ZIP digests, the ext2 and native XZ comparisons, 20 guest
+reports, both packaged SBOMs and both license inventories. Both authenticated
+status fixtures distinguished the expired candidate from current and previous
+fallback confirmations. The comparison receipt has SHA-256
+`40751898a8638325a1fd00b933105a67904d4e1c9d5aaf00930da2788a9a22c8`.
+[Independent builds](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47204222969)
+
 ## Check the RC0 network trial across two boots
 
 Each clean lane retains `phantowd-rc0-network-trial-ATTEMPT-LANE` for 30 days.
