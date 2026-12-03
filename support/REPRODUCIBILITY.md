@@ -710,7 +710,13 @@ sh support/rc0-reproducibility-receipt.sh --verify-mixed \
 ```
 
 The times, available memory and CPU ticks describe the fixed two-round QEMU
-workload. Rechecking the actual image bytes requires the separate image archive.
+workload. Current runs exhaust the 16 MiB ext4 data disk between rounds and
+require a full-volume marker from each guest. The client observes NFS `ENOSPC`
+on a new write and reads the first-round SMB and NFS files. The server verifies
+authenticated HTTPS and the retained LUN blocks while the disk is full. Both
+guests complete the second round on their original sessions after removing
+the filler. The measured transfer window includes this check. Rechecking the
+actual image bytes requires the separate image archive.
 The physical resource limits require the dedicated EX4 campaign.
 
 ## Check the RC0 cooling startup hold

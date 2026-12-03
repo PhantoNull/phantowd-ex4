@@ -127,13 +127,17 @@ func proveOfflineStateMedia(ctx context.Context, slot string) error {
 	return expectInitStateMedia(ctx, "space_available")
 }
 
-func withFullTLSFixtureSpace(run func() error) (result error) {
-	filler, err := os.OpenFile(initialStateParent+"/.rc0-fixture-full", os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
+func withFullTLSFixtureSpace(run func() error) error {
+	return withFullFixtureSpace(initialStateParent, 32<<20, run)
+}
+
+func withFullFixtureSpace(directory string, capacity int64, run func() error) (result error) {
+	filler, err := os.OpenFile(directory+"/.rc0-fixture-full", os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err
 	}
 	defer func() { result = errors.Join(result, filler.Close(), os.Remove(filler.Name())) }()
-	if err := exhaustTLSFixtureSpace(filler); err != nil {
+	if err := exhaustFixtureSpace(filler, capacity); err != nil {
 		return err
 	}
 	return run()
@@ -161,20 +165,19 @@ func attemptTLSReplaceOnFullMedia(ctx context.Context, previous string, replacem
 	return nil
 }
 
-func exhaustTLSFixtureSpace(filler *os.File) error {
-	const stateCapacity = 32 << 20
+func exhaustFixtureSpace(filler *os.File, capacity int64) error {
 	fd := int(filler.Fd())
 	var fs unix.Statfs_t
 	if err := unix.Fstatfs(fd, &fs); err != nil {
 		return err
 	}
 	if fs.Type != unix.EXT4_SUPER_MAGIC || fs.Bsize < 1024 || fs.Bsize > 4096 ||
-		fs.Blocks > stateCapacity/uint64(fs.Bsize) {
-		return errors.New("TLS fill requires the bounded fixture ext4 disk")
+		fs.Blocks > uint64(capacity)/uint64(fs.Bsize) {
+		return errors.New("space exhaustion requires a bounded fixture ext4 disk")
 	}
 	var offset int64
 	for _, step := range []int64{1 << 20, int64(fs.Bsize)} {
-		for offset+step <= stateCapacity {
+		for offset+step <= capacity {
 			err := unix.Fallocate(fd, 0, offset, step)
 			if errors.Is(err, unix.ENOSPC) {
 				if step == int64(fs.Bsize) {
@@ -188,5 +191,5 @@ func exhaustTLSFixtureSpace(filler *os.File) error {
 			offset += step
 		}
 	}
-	return errors.New("bounded TLS fixture did not reach ENOSPC")
+	return errors.New("bounded fixture did not reach ENOSPC")
 }

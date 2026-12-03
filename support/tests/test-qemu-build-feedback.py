@@ -662,6 +662,15 @@ class BuildFeedbackTests(unittest.TestCase):
                     self.assertEqual(report["image_checksums_sha256"],
                                      hashlib.sha256(manifest).hexdigest())
                     self.assertFalse(report["installable"])
+                    with self.assertRaisesRegex(RuntimeError, "lacks the full data volume result"):
+                        pair.check_guest("mixed", "client", 0, client, require_full_volume=True)
+                    full_volume = pair.MIXED_FULL_VOLUME["client"]
+                    client.write_text("\n".join((*client_rows, full_volume)) + "\n")
+                    pair.check_guest("mixed", "client", 0, client, require_full_volume=True)
+                    with client.open("a") as log:
+                        log.write(full_volume + "\n")
+                    with self.assertRaisesRegex(RuntimeError, "lacks the full data volume result"):
+                        pair.check_guest("mixed", "client", 0, client, require_full_volume=True)
                     with self.assertRaisesRegex(RuntimeError, "read-only SquashFS root"):
                         pair.check_guest("mixed", "client", 0, client, squashfs=True)
                     client.write_text("\n".join((pair.SQUASHFS_ROOT, *client_rows)) + "\n")

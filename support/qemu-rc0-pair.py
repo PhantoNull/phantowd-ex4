@@ -232,6 +232,12 @@ for index, stage in enumerate(("seed", "candidate", "fallback")):
     }
 
 MIXED_OBSERVATION_PREFIX = "PHANTOWD_RC0_MIXED_OBSERVATION "
+MIXED_FULL_VOLUME = {
+    "server": "PHANTOWD_RC0_MIXED_FULL_VOLUME ext4=exhausted https=authenticated "
+              "retained_backings=verified resumed_writes=verified",
+    "client": "PHANTOWD_RC0_MIXED_FULL_CLIENT nfs_write=enospc nfs_read=verified "
+              "smb_read=verified resumed_writes=verified",
+}
 MIXED_OBSERVATION = re.compile(
     MIXED_OBSERVATION_PREFIX + r"scope=qemu-armv5"
     r" init_us=(?P<init_us>[0-9]{1,20})"
@@ -278,13 +284,16 @@ def has_clean_guest_markers(protocol, role, lines, archive_rollback=False):
             and not any(marker in line for line in lines for marker in failures))
 
 
-def check_guest(protocol, role, code, log, archive_rollback=False, squashfs=False):
+def check_guest(protocol, role, code, log, archive_rollback=False, squashfs=False,
+                *, require_full_volume=False):
     lines = log.read_text(errors="replace").splitlines()
     if code or not has_clean_guest_markers(protocol, role, lines, archive_rollback):
         print("\n".join(lines[-32:]), file=sys.stderr)
         raise RuntimeError(f"RC0 {protocol} {role} fixture failed")
     if squashfs and lines.count(SQUASHFS_ROOT) != 1:
         raise RuntimeError(f"RC0 {protocol} {role} did not confirm a read-only SquashFS root")
+    if protocol == "mixed" and require_full_volume and lines.count(MIXED_FULL_VOLUME[role]) != 1:
+        raise RuntimeError(f"RC0 mixed {role} lacks the full data volume result")
     if protocol == "mixed" and role == "server":
         observation = mixed_observation(lines)
         if observation is None:
@@ -446,7 +455,8 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
                 worker, log = workers[role]
                 code = worker.poll()
                 if code is not None:
-                    check_guest(protocol, role, code, log, archive_rollback, squashfs=squashfs)
+                    check_guest(protocol, role, code, log, archive_rollback, squashfs=squashfs,
+                                require_full_volume=protocol == "mixed")
                     pending.remove(role)
             if pending:
                 if time.monotonic() >= deadline:

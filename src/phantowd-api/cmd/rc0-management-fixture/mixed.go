@@ -161,6 +161,22 @@ func mixedServer(ctx context.Context, credentials, secret []byte) error {
 				checkISCSIBackings(backing, blocks)); err != nil {
 				return fmt.Errorf("mixed backing data in round %d: %w", round+1, err)
 			}
+			if round == 0 {
+				err := withFullFixtureSpace(storageSource, 16<<20, func() error {
+					if _, err := io.WriteString(peer, "volume-full\n"); err != nil {
+						return err
+					}
+					if err := readNFSTestMessage(peer, "full-checked\n"); err != nil {
+						return err
+					}
+					_, observed := readFixtureSystemObservation(ctx, client)
+					return errors.Join(observed, verifyNFSWritePayload(nfsDir+"/"+name, payload, uid, gid),
+						checkISCSIBackings(backing, blocks))
+				})
+				if err != nil {
+					return fmt.Errorf("mixed full data volume: %w", err)
+				}
+			}
 		}
 		transferElapsed = time.Since(transferStart)
 		cpuEnd, err := readGuestCPUCounters()
@@ -194,6 +210,7 @@ func mixedServer(ctx context.Context, credentials, secret []byte) error {
 		initElapsed.Microseconds(), transferElapsed.Microseconds(), managementElapsed.Microseconds(),
 		before.Memory.TotalBytes, *before.Memory.AvailableBytes, roundMemory[0], roundMemory[1], cpuActive, cpuTotal)
 	fmt.Printf("PHANTOWD_RC0_MIXED_ROUNDS count=%d management_each_round=true original_backings=verified\n", len(mixedLUNWrites))
+	fmt.Println("PHANTOWD_RC0_MIXED_FULL_VOLUME ext4=exhausted https=authenticated retained_backings=verified resumed_writes=verified")
 	fmt.Println("PHANTOWD_RC0_MIXED_SERVER boot=normal https=authenticated admitted=smb,nfs,iscsi writes=verified stop_without_drain=refused release=verified")
 	return nil
 }
@@ -306,6 +323,11 @@ func mixedClient(ctx context.Context) error {
 		if _, err := io.WriteString(peer, "written\n"); err != nil {
 			return err
 		}
+		if round == 0 {
+			if err := checkMixedClientFullVolume(ctx, peer, smbInput, name, payload); err != nil {
+				return err
+			}
+		}
 	}
 	if err := readNFSTestMessage(peer, "release-files\n"); err != nil {
 		return err
@@ -339,7 +361,32 @@ func mixedClient(ctx context.Context) error {
 		return err
 	}
 	fmt.Println("PHANTOWD_RC0_MIXED_CLIENT sessions=concurrent nfs=fsynced smb=readback iscsi=readback disconnect=verified")
+	fmt.Println("PHANTOWD_RC0_MIXED_FULL_CLIENT nfs_write=enospc nfs_read=verified smb_read=verified resumed_writes=verified")
 	return nil
+}
+
+func checkMixedClientFullVolume(ctx context.Context, peer net.Conn, smbInput io.Writer, name, payload string) error {
+	if err := readNFSTestMessage(peer, "volume-full\n"); err != nil {
+		return err
+	}
+	if err := writeFixtureNFSFile("full-probe", strings.Repeat("w", 8192)); !errors.Is(err, unix.ENOSPC) {
+		return fmt.Errorf("mixed full volume did not return ENOSPC for the NFS write: %v", err)
+	}
+	data, err := os.ReadFile(rc0NFSClientDir + "/" + name)
+	if err != nil || string(data) != payload {
+		return errors.Join(errors.New("mixed full volume lost readable NFS data"), err)
+	}
+	local := "/run/rc0-smb-full-readback"
+	if _, err := fmt.Fprintf(smbInput, "get %s %s\n", name, local); err != nil {
+		return err
+	}
+	transfer, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	if err := waitSMBContents(transfer, local, payload); err != nil {
+		return fmt.Errorf("mixed full volume SMB readback: %w", err)
+	}
+	_, err = io.WriteString(peer, "full-checked\n")
+	return err
 }
 
 func verifyMixedServerRound(ctx context.Context, peer net.Conn, file, payload string) error {

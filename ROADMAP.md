@@ -2923,6 +2923,10 @@ board network observations limited.
   confirmed alias with a plain address. Replay requires review and leaves
   both addresses present, then restores the confirmed alias after the
   fixture removes the unexpected address.
+  Both clean ARMv5 lanes at `ec56271` passed the two-boot network trial.
+  A local replay matched both retained network records to the same attempt
+  and independent image comparison.
+  [Clean build and network records](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47048222808)
   Factory port identity, LAN address allocation, ongoing conflict handling,
   broader changes and physical testing remain open.
 - **M6.3 — Port modes.** Validate independent interfaces before choosing failover
@@ -4363,6 +4367,11 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   transfers on the same sessions with distinct file payloads and changed
   LUN blocks. It checks the authenticated HTTPS system view and original
   backing bytes in both rounds and requires explicit drain before shutdown.
+  Between rounds the guest now fills the disposable data volume. The NFS
+  client must receive `ENOSPC` on a new write. The original SMB and NFS files
+  stay readable, the original LUN blocks still match, and HTTPS stays
+  authenticated. The same three sessions must write again after releasing
+  space. The reported transfer window now includes this pressure check.
   The disposable campaign covers concurrent service behavior with small transfers. Sustained
   workload, resource limits and thermal acceptance remain physical tests.
   The peer guest starts after the normal-init server opens the fixture's
