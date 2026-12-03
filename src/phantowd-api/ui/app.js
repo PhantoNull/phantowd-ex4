@@ -1540,7 +1540,14 @@ byId("policy-clear").addEventListener("click", clearPolicyDraft);
 byId("refresh").addEventListener("click", refreshSnapshot);
 byId("nas-restore-preview").addEventListener("click", previewNASRestore);
 byId("nas-restore-save").addEventListener("click", saveNASRestore);
-byId("nas-restore-file").addEventListener("change", () => { policyGeneration++; invalidateServiceDraft(); });
+byId("nas-restore-file").addEventListener("change", () => {
+  policyGeneration++;
+  invalidateServiceDraft();
+  if (nasRestoreState.attempted === null) {
+    setText("nas-restore-status", byId("nas-restore-file").files?.length === 1 ?
+      "Backup selected. Review its changes before saving." : "Choose a complete NAS backup to review.");
+  }
+});
 byId("nas-load").addEventListener("click", loadNASPolicySummary);
 byId("runtime-status-load").addEventListener("click", loadServiceRuntimeStatus);
 byId("nas-backup").addEventListener("click", exportNASPolicyBackup);

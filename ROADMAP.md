@@ -2598,21 +2598,24 @@ milestone before enabling its controls; M1/M6 for deployment.
   **M5.4b — desired-policy backup and reviewed restore (partial; locally tested):**
   The complete NAS API also previews lossless candidates for the existing whole-
   policy PUT. The dashboard reviews all three protocols with exact capacity
-  display, explicit save and uncertain-reply reconciliation; activation is separate.
-  explicitly load current state, download an initialized private SMB/NFS backup,
-  or select one bounded versioned file. Validate original bytes server-side,
+  display, explicit save and uncertain-reply reconciliation. Service activation
+  is separate. Load current state, download the private definitions backup or
+  select one bounded versioned file. Validate original bytes server-side,
   require the observed expected revision and rebase every policy revision only
   after strict validation. Review the whole replacement with M5.4a and require
   the existing explicit CAS Save; preview never commits. Preserve auth/CSRF,
   shared request admission, deadline/session lifecycle, stale-writer refusal and
-  uncertain-write reconciliation without automatic retry. Backups contain private
-  names/networks/UUIDs but no credentials, native accounts, iSCSI or user data;
-  restoring references does not provision users or qualify volumes. Windows/DOM,
-  pinned Linux tagged/race-count3 and actual ARMv5 HTTP/HTTPS standard/two-boot
-  overlay pass on frozen source. Complete terminal guest-log replay, real-browser
-  qualification, production persistence/provisioning/service composition and
-  recovery remain open. This is not the M5.6 sanitized support bundle, a complete
-  appliance backup or an installer/legacy migration qualification.
+  uncertain-write reconciliation without automatic retry. Complete backups
+  carry private names, networks, filesystem UUIDs and iSCSI definitions.
+  Credentials, native accounts and user data require separate backups.
+  Windows/DOM, pinned Linux tagged/race-count3 and actual ARMv5 HTTP/HTTPS
+  standard/two-boot overlay pass on frozen source. Chromium over the ordinary
+  HTTPS management endpoint verifies keyboard review at 390 pixels and recovery
+  from a simulated lost save reply. Focus stays on Review until the response,
+  then reaches the change table before Save. Reconciliation returns focus to
+  the file field and leaves the original PUT count at one. Browser restore
+  replies use a synthetic owner. Production persistence, provisioning,
+  service composition, recovery and assistive-technology trials remain open.
 - **M5.5 — Accessible efficient UI.** Keyboard operation, labels/focus, narrow
   viewports, screen-reader status and high contrast; bounded static assets and
   shared observations. Avoid per-client hardware polling, stale-response

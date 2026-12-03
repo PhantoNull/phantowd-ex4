@@ -840,9 +840,14 @@ function invalidateNASRestore() {
 }
 function syncNASRestoreControls() {
   const locked = serviceState.busy || serviceState.attempted !== null;
-  byId("nas-restore-file").disabled = locked || nasRestoreState.attempted !== null;
-  byId("nas-restore-preview").disabled = locked || (nasRestoreState.attempted === null && byId("nas-restore-file").files?.length !== 1);
-  byId("nas-restore-preview").textContent = nasRestoreState.attempted !== null ? "Reconcile saved configuration" : "Review complete backup";
+  const file = byId("nas-restore-file"), preview = byId("nas-restore-preview");
+  const reconcile = nasRestoreState.attempted !== null;
+  file.disabled = locked || reconcile;
+  const previewUnavailable = serviceState.attempted !== null || (!reconcile && file.files?.length !== 1);
+  if (previewUnavailable && !file.disabled && document.activeElement === preview) file.focus();
+  preview.disabled = previewUnavailable;
+  setButtonBusy(preview, serviceState.busy && !previewUnavailable);
+  preview.textContent = reconcile ? "Reconcile saved configuration" : "Review complete backup";
   byId("nas-restore-save").disabled = locked || nasRestoreState.attempted !== null || nasRestoreState.candidate === null;
   byId("iscsi-load").disabled = locked || nasRestoreState.attempted !== null || iscsiPreviewState.operation !== null;
   byId("iscsi-review-save").disabled = locked || nasRestoreState.attempted !== null || iscsiPreviewState.staged === null || iscsiPreviewState.operation !== null;
@@ -922,6 +927,7 @@ async function previewNASRestoreSource(source) {
   return serviceOperation(async (request, session, current, signal) => {
     invalidateServiceDraft();
     const pending = nasRestoreState.attempted, file = byId("nas-restore-file").files?.[0], generation = policyGeneration;
+    setText("nas-restore-status", pending ? "Comparing the saved configuration with the attempted backup." : "Preparing the complete configuration review.");
     let backup = source?.backup ?? pending?.backup;
     if (!pending && !source) {
       if (byId("nas-restore-file").files?.length !== 1 || !file || !Number.isSafeInteger(file.size) || file.size < 1 || file.size > 656384) throw new Error("Choose one complete NAS JSON backup of at most 656384 bytes.");
@@ -970,8 +976,12 @@ async function previewNASRestoreSource(source) {
   }, true);
 }
 async function saveNASRestore() {
-  if (!nasRestoreState.candidate || nasRestoreState.attempted !== null || serviceState.attempted !== null) return;
-  return serviceOperation(async (request, session) => {
+  if (!nasRestoreState.candidate || nasRestoreState.attempted !== null || serviceState.attempted !== null || serviceState.busy) return;
+  const status = byId("nas-restore-status");
+  const fromSave = document.activeElement === byId("nas-restore-save");
+  if (fromSave) status.focus();
+  await serviceOperation(async (request, session) => {
+    setText("nas-restore-status", "Saving the reviewed NAS configuration.");
     const candidate = nasRestoreState.candidate, headers = await session();
     if (nasRestoreState.candidate !== candidate) return;
     if (candidate.current && !candidate.current()) { invalidateServiceDraft(); throw new Error("iSCSI draft changed. Review it again before saving."); }
@@ -981,4 +991,6 @@ async function saveNASRestore() {
     nasRestoreState.attempted = null; clearNASPolicySummary(); byId("nas-restore-file").value = "";
     setText("nas-restore-status", `Revision ${candidate.revision} confirmed saved. Data and credentials were not restored; services were not activated. Reload configuration before another edit.`);
   }, true);
+  const preview = byId("nas-restore-preview");
+  if (fromSave && document.activeElement === status && !preview.disabled) preview.focus();
 }

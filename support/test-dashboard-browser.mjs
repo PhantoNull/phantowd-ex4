@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes, X509Certificate } from "node:crypto";
-import { closeSync, mkdtempSync, mkdirSync, openSync, readFileSync, rmSync, unlinkSync } from "node:fs";
+import { closeSync, mkdtempSync, mkdirSync, openSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { get } from "node:https";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -339,6 +339,98 @@ try {
   assert.equal(await evaluate("document.activeElement.id"), "network-trial-load");
   await evaluate("window.fetch = window.fixtureOriginalFetch; delete window.fixtureOriginalFetch;");
 
+  // The host daemon supplies HTTPS and the actual administrator session. Only
+  // the retained NAS owner is simulated here, including its lost PUT reply.
+  const capacity = "9223372036854775296";
+  function restoreWire(revision, bytes) {
+    const schema_version = 1;
+    const policyRevision = { schema_version, revision };
+    return JSON.stringify({ format: "phantowd-nas-service-config", ...policyRevision,
+      file_services: { format: "phantowd-file-service-config", ...policyRevision,
+        shares: { format: "phantowd-share-config", ...policyRevision, volumes: [
+          { id: "media", filesystem_uuid: "11111111-2222-3333-4444-555555555555" },
+        ], users: [], shares: [] },
+        nfs: { format: "phantowd-nfs-policy", ...policyRevision, volume_revision: revision, exports: [] } },
+      iscsi: { format: "phantowd-iscsi-policy", ...policyRevision, volume_revision: revision,
+        backings: [{ id: "lun", volume_id: "media", relative_path: "blocks/lun.img", capacity_bytes: 512,
+          block_size: 512, allocation: "preallocated" }], targets: [] },
+    }).replace('"capacity_bytes":512', `"capacity_bytes":${bytes}`);
+  }
+  const restoreBackup = '{"format":"phantowd-nas-policy-backup","schema_version":1,"configuration":' + restoreWire(4, capacity) + '}';
+  const backupPath = join(scratch, "nas-backup.json");
+  writeFileSync(backupPath, restoreBackup, { mode: 0o600 });
+  await evaluate(`(() => {
+    const savedScope = "stored-desired-nas-policy-only";
+    const flags = { schema_version: 1, saved: false, applied: false, activation_available: false };
+    const originals = [${JSON.stringify(restoreWire(4, "512"))}, ${JSON.stringify(restoreWire(5, capacity))}];
+    const candidates = [${JSON.stringify(restoreWire(5, capacity))}, ${JSON.stringify(restoreWire(6, capacity))}];
+    const originalFetch = window.fetch;
+    const trace = window.fixtureRestore = { reads: 0, previews: [], writes: [], committed: false };
+    window.fixtureOriginalFetch = originalFetch;
+    window.fetch = (input, options) => {
+      const current = Number(trace.committed);
+      if (input === "/api/v1/nas-services/configuration") {
+        if (options.method === "GET") {
+          trace.reads++;
+          return Promise.resolve(Response.json({ ...flags, scope: savedScope, revision: 4 + current,
+            configuration: JSON.parse(originals[current]), backing_capacities: { lun: current ? ${JSON.stringify(capacity)} : "512" } }));
+        }
+        trace.writes.push({ body: options.body, csrf: Boolean(options.headers["X-PhantoWD-CSRF"]) });
+        trace.committed = true;
+        return new Promise((resolve, reject) => { trace.loseReply = () => reject(new TypeError("Response lost")); });
+      }
+      if (input === "/api/v1/nas-services/restore-preview") {
+        trace.previews.push({ body: options.body, expected: options.headers["X-PhantoWD-Expected-Revision"] });
+        const reply = Response.json({ ...flags, scope: "nas-policy-restore-preview-only", runtime_validated: false,
+          expected_revision: 4 + current, candidate_json: candidates[current], matches_current: trace.committed,
+          backing_capacities: { lun: ${JSON.stringify(capacity)} } });
+        if (trace.committed) return Promise.resolve(reply);
+        return new Promise(resolve => { trace.finishReview = () => resolve(reply); });
+      }
+      return originalFetch(input, options);
+    };
+  })()`);
+  const { root } = await send("DOM.getDocument");
+  const { nodeId: upload } = await send("DOM.querySelector", { nodeId: root.nodeId, selector: "#nas-restore-file" });
+  await send("DOM.setFileInputFiles", { nodeId: upload, files: [backupPath] });
+  assert.match(await evaluate('document.querySelector("#nas-restore-status").textContent'), /Backup selected/);
+  await evaluate('document.querySelector("#nas-restore-file").focus();');
+  await pressTab();
+  assert.equal(await evaluate("document.activeElement.id"), "nas-restore-preview");
+  await pressEnter();
+  await until("the NAS backup review request was not sent", () => evaluate('typeof fixtureRestore.finishReview === "function"'));
+  assert.equal(await evaluate("document.activeElement.id"), "nas-restore-preview", "pending review lost keyboard focus");
+  assert.equal(await evaluate('document.activeElement.getAttribute("aria-disabled")'), "true");
+  await pressEnter();
+  assert.equal(await evaluate("fixtureRestore.previews.length"), 1);
+  await evaluate("fixtureRestore.finishReview();");
+  await until("the NAS review did not show the exact 64-bit capacity", () => evaluate(
+    `!document.querySelector("#nas-restore-review").hidden && document.querySelector("#nas-restore-diff").textContent.includes(${JSON.stringify(capacity)})`));
+  assert.equal(await evaluate("fixtureRestore.writes.length"), 0);
+  await pressTab();
+  assert.equal(await evaluate("document.activeElement.id"), "nas-restore-review", "the review must precede Save in keyboard order");
+  await pressTab();
+  assert.equal(await evaluate("document.activeElement.id"), "nas-restore-save");
+  await pressEnter();
+  await until("no explicit reviewed PUT was sent", () => evaluate('typeof fixtureRestore.loseReply === "function"'));
+  assert.equal(await evaluate("document.activeElement.id"), "nas-restore-status", "saving lost its status focus");
+  await pressEnter();
+  assert.deepEqual(await evaluate("fixtureRestore.writes"), [{ body: restoreWire(5, capacity), csrf: true }]);
+  await evaluate("fixtureRestore.loseReply();");
+  await until("the lost reply did not offer reconciliation", () => evaluate(
+    'document.querySelector("#nas-restore-status").textContent.includes("may have committed") && !document.querySelector("#nas-restore-preview").disabled'));
+  assert.equal(await evaluate("document.activeElement.id"), "nas-restore-preview", "the next recovery action did not receive focus");
+  await pressEnter();
+  await until("reconciliation did not compare the retained result", () => evaluate(
+    'document.querySelector("#nas-restore-status").textContent.includes("definitions match the attempted backup")'));
+  assert.equal(await evaluate("document.activeElement.id"), "nas-restore-file", "reconciliation did not return focus to the file field");
+  assert.deepEqual(await evaluate("fixtureRestore.previews"), [
+    { body: restoreBackup, expected: "4" }, { body: restoreBackup, expected: "5" },
+  ]);
+  assert.equal(await evaluate("fixtureRestore.reads"), 2);
+  assert.equal(await evaluate("fixtureRestore.writes.length"), 1);
+  await evaluate("window.fetch = window.fixtureOriginalFetch; delete window.fixtureOriginalFetch;");
+
   const priorReport = await evaluate("JSON.parse(supportSnapshot.serialize(Date.now()))");
   const apiRequests = `performance.getEntriesByType("resource").filter(entry =>
     new URL(entry.name).pathname.startsWith("/api/v1/")).length`;
@@ -533,7 +625,7 @@ try {
   await evaluate('document.querySelector("#auth-retry").click();');
   await signIn(recoveredPassword);
   assert.equal(await evaluate("window.passwordPosts"), 1, "the uncertain change was automatically retried");
-  console.log("dashboard Chromium HTTPS sign-in, supervisor session recovery, keyboard focus continuity, IPv4 trial reconciliation, support download, 390/768/1280px layout, offline recovery and cross-tab session retirement passed");
+  console.log("dashboard Chromium HTTPS sign-in, supervisor session recovery, keyboard focus continuity, IPv4 trial reconciliation, NAS restore reconciliation, support download, 390/768/1280px layout, offline recovery and cross-tab session retirement passed");
 } finally {
   for (const socket of sockets) socket.close();
   for (const { child } of children.reverse()) {
