@@ -712,6 +712,15 @@ artifacts.
 The retained checksums identify the test inputs after the image archive
 expires. Rechecking the actual image bytes requires the image archive.
 
+Both independent lanes at `7723503` passed the fallback publication check.
+The local replay verified all 29 ZIP digests, reconstructed the exact ext2 and
+native XZ comparisons, and checked 20 guest reports, both packaged API SBOMs
+and both license inventories. Both trial logs proved that the original fallback
+boot retained and completed its approval and that a later kernel boot refused
+to reuse it. The comparison receipt has SHA-256
+`b55561beee9659a057b089ee41431e1aab85f888457b69e2ec057885cad5657e`.
+[Independent builds](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47202923393)
+
 ## Check the RC0 network trial across two boots
 
 Each clean lane retains `phantowd-rc0-network-trial-ATTEMPT-LANE` for 30 days.
