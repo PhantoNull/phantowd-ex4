@@ -34,16 +34,16 @@ phantowd-lab inspect-rescue FILE
 phantowd-lab inspect-gpt-image FILE
 phantowd-lab inspect-dos-primary-image FILE
 phantowd-lab inspect-storage-image DISK-IMAGE-FILE
-phantowd-lab inspect-storage-image-set DISK-IMAGE-1 [DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]]
+phantowd-lab inspect-storage-image-set [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE] DISK-IMAGE-1 [DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]]
 phantowd-lab inspect-md-v1.2-image-set DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]
-phantowd-lab inspect-md-v1.2-image-set --compare-raid1-data [--inspect-ext [--required-per-filesystem-bytes UINT64]] --gpt-partitions N,N[,N[,N]] DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]
+phantowd-lab inspect-md-v1.2-image-set --compare-raid1-data [--inspect-ext [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE]] --gpt-partitions N,N[,N[,N]] DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]
 phantowd-lab inspect-md-v0.90-image-set DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]
 phantowd-lab inspect-ext-partition IMAGE-FILE GPT-PARTITION-NUMBER
 phantowd-lab inspect-md-v1.2-partition IMAGE-FILE GPT-PARTITION-NUMBER
 phantowd-lab inspect-md-v1.0-partition IMAGE-FILE GPT-PARTITION-NUMBER
 phantowd-lab inspect-md-v1.0-component COMPONENT-IMAGE-FILE
-phantowd-lab inspect-md-v1.0-component-set [--compare-raid1-data [--inspect-ext [--required-per-filesystem-bytes UINT64]]] COMPONENT-IMAGE-1 COMPONENT-IMAGE-2 [COMPONENT-IMAGE-3 [COMPONENT-IMAGE-4]]
-phantowd-lab inspect-md-v1.0-component-set --compare-raid1-data [--inspect-ext [--required-per-filesystem-bytes UINT64]] --gpt-partitions N,N[,N[,N]] DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]
+phantowd-lab inspect-md-v1.0-component-set [--compare-raid1-data [--inspect-ext [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE]]] COMPONENT-IMAGE-1 COMPONENT-IMAGE-2 [COMPONENT-IMAGE-3 [COMPONENT-IMAGE-4]]
+phantowd-lab inspect-md-v1.0-component-set --compare-raid1-data [--inspect-ext [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE]] --gpt-partitions N,N[,N[,N]] DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]
 phantowd-lab inspect-md-v0.90-component COMPONENT-IMAGE-FILE
 phantowd-lab inspect-md-v0.90-partition DISK-IMAGE-FILE GPT-PARTITION-NUMBER
 phantowd-lab inventory-rootfs [--summary] DIRECTORY
@@ -502,6 +502,13 @@ Shortfall/unobserved results return exit `2` and `space-review-required`, preser
 any existing damaged/unsupported/incomplete/ambiguous status. No counters are added
 across inputs or partitions. This does not calculate actual migration needs or
 qualify allocator availability, quotas, ownership/ACLs, iSCSI objects or staging.
+Use `--restore-space-estimate FILE` to read the saved
+[share restore estimate](../../STORAGE-COMPATIBILITY.md#estimate-space-from-a-pinned-share-manifest)
+instead of entering a byte count. The comparison records the estimate and
+source manifest SHA-256 values. A different observed block size reports
+`destination-block-size-mismatch`. An ext filesystem using bigalloc reports
+`allocation-profile-unsupported`. Both require review and withhold the
+counter comparison.
 Inputs are not locked or snapshotted, so callers must use
 stable offline copies and prevent concurrent modification during inspection.
 
@@ -552,7 +559,8 @@ unobserved counter returns exit `2`. An equal counter has zero recorded
 shortfall, and any separate mirror or filesystem review still applies.
 `migration_capacity_qualified` remains false because the values are recorded
 superblock counters. Live allocation, staging overhead and quotas need their
-own checks.
+own checks. The saved `--restore-space-estimate FILE` also works here and
+checks the ext allocation geometry of the matched mirror before comparison.
 
 `inspect-md-v1.0-partition` first requires a structurally valid GPT and then
 reads one generic Linux MD metadata 1.0 component superblock at its standard

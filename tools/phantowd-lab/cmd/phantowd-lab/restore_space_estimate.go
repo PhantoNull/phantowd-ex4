@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
+
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"strings"
+)
+
+const restoreSpaceEstimateLimit = 4096
+
+type restoreSpaceEstimate struct {
+	ReportSHA256          string `json:"report_sha256"`
+	SourceManifestSHA256  string `json:"source_manifest_sha256"`
+	DestinationBlockBytes uint64 `json:"destination_block_bytes"`
+}
+
+func (r *filesystemSpaceRequest) load() error {
+	if r == nil || r.estimatePath == "" {
+		return nil
+	}
+	file, size, err := openRegular(r.estimatePath)
+	if err != nil {
+		return errors.New("could not open a regular restore-space estimate")
+	}
+	defer file.Close()
+	if size <= 0 || size > restoreSpaceEstimateLimit {
+		return errors.New("restore-space estimate size is outside the supported range")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, restoreSpaceEstimateLimit+1))
+	if err != nil || int64(len(data)) != size {
+		return errors.New("could not read the recorded restore-space estimate size")
+	}
+	r.estimate, r.bytes, err = parseRestoreSpaceEstimate(data)
+	return err
+}
+
+func parseRestoreSpaceEstimate(data []byte) (*restoreSpaceEstimate, uint64, error) {
+	invalid := errors.New("invalid share restore-space estimate")
+	var format string
+	var inodes, logical, sparse, dense, additional, required uint64
+	var estimate restoreSpaceEstimate
+	fields := map[string]any{
+		"format":                              &format,
+		"source_manifest_sha256":              &estimate.SourceManifestSHA256,
+		"destination_block_bytes":             &estimate.DestinationBlockBytes,
+		"regular_file_inodes":                 &inodes,
+		"logical_file_bytes":                  &logical,
+		"allocated_bytes_if_sparse_preserved": &sparse,
+		"allocated_bytes_if_dense":            &dense,
+		"additional_bytes":                    &additional,
+		"required_per_filesystem_bytes":       &required,
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
+		return nil, 0, invalid
+	}
+	for decoder.More() {
+		token, err := decoder.Token()
+		key, ok := token.(string)
+		field, expected := fields[key]
+		if err != nil || !ok || !expected {
+			return nil, 0, invalid
+		}
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil || bytes.Equal(value, []byte("null")) || json.Unmarshal(value, field) != nil {
+			return nil, 0, invalid
+		}
+		delete(fields, key)
+	}
+	if token, err := decoder.Token(); err != nil || token != json.Delim('}') || len(fields) != 0 {
+		return nil, 0, invalid
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return nil, 0, invalid
+	}
+	block := estimate.DestinationBlockBytes
+	digest := estimate.SourceManifestSHA256
+	if len(digest) != sha256.Size*2 || digest != strings.ToLower(digest) {
+		return nil, 0, invalid
+	}
+	if _, err := hex.DecodeString(digest); err != nil {
+		return nil, 0, invalid
+	}
+	if format != "phantowd-share-restore-space-v1" || block < 1024 || block > 65536 || block&(block-1) != 0 ||
+		(inodes == 0 && logical != 0) || (logical == 0 && dense != 0) || logical > dense || sparse > dense || dense%block != 0 || sparse%block != 0 ||
+		dense > math.MaxUint64-additional || required != dense+additional {
+		return nil, 0, invalid
+	}
+	estimate.ReportSHA256 = fmt.Sprintf("%x", sha256.Sum256(data))
+	return &estimate, required, nil
+}

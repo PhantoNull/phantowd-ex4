@@ -225,14 +225,19 @@ The `required_per_filesystem_bytes` field sums the dense estimate and the
 explicit additional allowance, which defaults to zero. Set the allowance
 using the destination's metadata, directory, symlink, attribute and
 operating-space needs. Record other payloads that must share the same volume.
-Use that field with `--required-per-filesystem-bytes` on the intended offline
-filesystem after confirming its block size.
+Pass the saved estimate when inspecting the intended offline filesystem.
 
 ```bash
-required_bytes=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["required_per_filesystem_bytes"])' \
-  < "$EVIDENCE_DIR/share-restore-space.json")
-phantowd-lab inspect-storage-image-set --required-per-filesystem-bytes "$required_bytes" "$DESTINATION_IMAGE"
+phantowd-lab inspect-storage-image-set \
+  --restore-space-estimate "$EVIDENCE_DIR/share-restore-space.json" \
+  "$DESTINATION_IMAGE"
 ```
+
+For MD v1.0 and v1.2 RAID1, use the same option with `--compare-raid1-data`
+and `--inspect-ext` on the copies of all active members. The inspection
+records the estimate and source manifest digests, and compares counters only
+when the observed ext block size matches the estimate and the filesystem uses
+ordinary blocks. A different block size or bigalloc requires review.
 
 A sufficient recorded counter still requires the filesystem, recovery and
 restore checks described here.

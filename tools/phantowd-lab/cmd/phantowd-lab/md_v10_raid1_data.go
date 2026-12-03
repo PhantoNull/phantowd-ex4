@@ -23,6 +23,7 @@ type raid1DataInput struct {
 }
 
 type raid1DataComparison struct {
+	RestoreSpaceEstimate        *restoreSpaceEstimate `json:"restore_space_estimate,omitempty"`
 	Status                      string                `json:"status"`
 	ExtentBytes                 int64                 `json:"extent_bytes_per_member,omitempty"`
 	Members                     int                   `json:"members,omitempty"`
@@ -38,16 +39,18 @@ func (r raid1DataComparison) requiresReview() bool {
 		(r.ExtSpaceBudgetReview != nil && r.ExtSpaceBudgetReview.requiresReview())
 }
 
-func (r *raid1DataComparison) applyExtSpaceRequest(requested *uint64) {
+func (r *raid1DataComparison) applyExtSpaceRequest(requested *filesystemSpaceRequest) {
 	if requested == nil {
 		return
 	}
-	var counters *diskimage.ExtSpaceCounters
+
+	r.RequestedPerFilesystemBytes = &requested.bytes
+	r.RestoreSpaceEstimate = requested.estimate
+	var ext diskimage.ExtReport
 	if r.ExtSuperblock != nil {
-		counters = r.ExtSuperblock.SpaceCounters
+		ext = *r.ExtSuperblock
 	}
-	r.RequestedPerFilesystemBytes = requested
-	r.ExtSpaceBudgetReview = reviewRecordedExtSpace(counters, *requested)
+	r.ExtSpaceBudgetReview = reviewRecordedExtSpace(ext.SpaceCounters, ext.BlockSizeBytes, ext.UsesBigalloc(), requested)
 }
 
 func bindRAID1GPTPartitions(flags *flag.FlagSet, partitions *[]int) {

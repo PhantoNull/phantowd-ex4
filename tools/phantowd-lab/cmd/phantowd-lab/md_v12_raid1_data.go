@@ -17,7 +17,7 @@ func inspectMDV12RAID1DataSet(args []string, output io.Writer) (int, error) {
 	flags := flag.NewFlagSet("inspect-md-v1.2-image-set", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	inspectExt := flags.Bool("inspect-ext", false, "")
-	var requested *uint64
+	var requested *filesystemSpaceRequest
 	bindFilesystemByteRequest(flags, &requested)
 	var partitions []int
 	bindRAID1GPTPartitions(flags, &partitions)
@@ -25,14 +25,17 @@ func inspectMDV12RAID1DataSet(args []string, output io.Writer) (int, error) {
 		return 1, err
 	}
 	if partitions == nil {
-		return 1, errors.New("usage: phantowd-lab inspect-md-v1.2-image-set --compare-raid1-data [--inspect-ext [--required-per-filesystem-bytes UINT64]] --gpt-partitions N,N[,N[,N]] DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]")
+		return 1, errors.New("usage: phantowd-lab inspect-md-v1.2-image-set --compare-raid1-data [--inspect-ext [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE]] --gpt-partitions N,N[,N[,N]] DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]")
 	}
 	if requested != nil && !*inspectExt {
-		return 1, errors.New("--required-per-filesystem-bytes requires --inspect-ext")
+		return 1, errors.New(requested.flagName() + " requires --inspect-ext")
 	}
 	paths := flags.Args()
 	if len(partitions) != len(paths) {
 		return 1, errors.New("specify one partition number per disk image")
+	}
+	if err := requested.load(); err != nil {
+		return 1, err
 	}
 	result := storageImageSetReport{
 		Format: "phantowd-md-v1.2-raid1-data-inspection", SchemaVersion: 1, WDCompatibility: "unqualified",

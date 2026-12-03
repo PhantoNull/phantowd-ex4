@@ -15,44 +15,82 @@ import (
 // This comparison concerns recorded counters, never actual allocator capacity.
 type extSpaceBudgetReview struct {
 	Relation                    string  `json:"relation"`
+	ObservedBlockSizeBytes      uint64  `json:"observed_block_size_bytes,omitempty"`
 	RecordedUnreservedFreeBytes *uint64 `json:"recorded_unreserved_free_bytes"`
 	RecordedShortfallBytes      *uint64 `json:"recorded_shortfall_bytes"`
 	MigrationCapacityQualified  bool    `json:"migration_capacity_qualified"`
 }
 
-func bindFilesystemByteRequest(flags *flag.FlagSet, requested **uint64) {
+type filesystemSpaceRequest struct {
+	bytes        uint64
+	estimatePath string
+	estimate     *restoreSpaceEstimate
+}
+
+func (r *filesystemSpaceRequest) flagName() string {
+	if r.estimatePath != "" {
+		return "--restore-space-estimate"
+	}
+	return "--required-per-filesystem-bytes"
+}
+
+func bindFilesystemByteRequest(flags *flag.FlagSet, requested **filesystemSpaceRequest) {
 	flags.Func("required-per-filesystem-bytes", "compare each filesystem's recorded ext counters with this byte request", func(text string) error {
 		n, err := strconv.ParseUint(text, 10, 64)
 		if err != nil || strconv.FormatUint(n, 10) != text || *requested != nil {
 			return errors.New("invalid or repeated byte request")
 		}
-		*requested = &n
+		*requested = &filesystemSpaceRequest{bytes: n}
+		return nil
+	})
+	flags.Func("restore-space-estimate", "compare an offline share estimate against matching ext allocation geometry", func(path string) error {
+		if path == "" || *requested != nil {
+			return errors.New("specify one restore-space estimate or byte request")
+		}
+		*requested = &filesystemSpaceRequest{estimatePath: path}
 		return nil
 	})
 }
 
-func parseStorageSpaceArgs(args []string) ([]string, *uint64, error) {
+func parseStorageSpaceArgs(args []string) ([]string, *filesystemSpaceRequest, error) {
 	f := flag.NewFlagSet("inspect-storage-image-set", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
-	var requested *uint64
+	var requested *filesystemSpaceRequest
 	bindFilesystemByteRequest(f, &requested)
 	if err := f.Parse(args); err != nil || len(f.Args()) < 1 || len(f.Args()) > maxStorageImageSetInputs {
-		return nil, nil, errors.New("usage: phantowd-lab inspect-storage-image-set [--required-per-filesystem-bytes UINT64] [--] DISK-IMAGE-1 [DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]]")
+		return nil, nil, errors.New("usage: phantowd-lab inspect-storage-image-set [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE] [--] DISK-IMAGE-1 [DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]]")
+	}
+	if err := requested.load(); err != nil {
+		return nil, nil, err
 	}
 	return f.Args(), requested, nil
 }
 
-func reviewRecordedExtSpace(counters *diskimage.ExtSpaceCounters, requested uint64) *extSpaceBudgetReview {
+func reviewRecordedExtSpace(counters *diskimage.ExtSpaceCounters, blockSize uint64, usesBigalloc bool, requested *filesystemSpaceRequest) *extSpaceBudgetReview {
+	review := &extSpaceBudgetReview{Relation: "unobserved"}
 	if counters == nil {
-		return &extSpaceBudgetReview{Relation: "unobserved"}
+		return review
+	}
+	if requested.estimate != nil {
+		review.ObservedBlockSizeBytes = blockSize
+		switch {
+		case usesBigalloc:
+			review.Relation = "allocation-profile-unsupported"
+			return review
+		case blockSize != requested.estimate.DestinationBlockBytes:
+			review.Relation = "destination-block-size-mismatch"
+			return review
+		}
 	}
 	recorded, shortfall := counters.UnreservedFreeBytes, uint64(0)
-	relation := "recorded-at-least-requested"
-	if recorded < requested {
-		shortfall = requested - recorded
-		relation = "recorded-shortfall"
+	review.Relation = "recorded-at-least-requested"
+	if recorded < requested.bytes {
+		shortfall = requested.bytes - recorded
+		review.Relation = "recorded-shortfall"
 	}
-	return &extSpaceBudgetReview{Relation: relation, RecordedUnreservedFreeBytes: &recorded, RecordedShortfallBytes: &shortfall}
+	review.RecordedUnreservedFreeBytes = &recorded
+	review.RecordedShortfallBytes = &shortfall
+	return review
 }
 
 func (r extSpaceBudgetReview) requiresReview() bool {
@@ -61,22 +99,27 @@ func (r extSpaceBudgetReview) requiresReview() bool {
 
 // Called after conflicting-layer counters have been withheld. Reports remain
 // per supplied image/partition: no summation, volume identity or admission.
-func applyStorageSpaceRequest(result *storageImageSetAssessment, requested *uint64) {
-	result.RequestedPerFilesystemBytes = requested
+func applyStorageSpaceRequest(result *storageImageSetAssessment, requested *filesystemSpaceRequest) {
 	if requested == nil {
 		return
 	}
+	result.RequestedPerFilesystemBytes = &requested.bytes
+	result.RestoreSpaceEstimate = requested.estimate
 	observations, needsReview := 0, false
 	for i := range result.Inputs {
 		for j := range result.Inputs[i].PartitionObservations {
 			p := &result.Inputs[i].PartitionObservations[j]
 			observations++
-			p.ExtSpaceBudgetReview = reviewRecordedExtSpace(p.ExtSpaceCounters, *requested)
+			p.ExtSpaceBudgetReview = reviewRecordedExtSpace(p.ExtSpaceCounters, p.extBlockSizeBytes, p.extUsesBigalloc, requested)
 			needsReview = needsReview || p.ExtSpaceBudgetReview.requiresReview()
 		}
 	}
 	if needsReview || observations == 0 {
-		result.Findings = append(result.Findings, "the caller's per-filesystem byte request has a recorded shortfall or an unobserved counter; allocation and migration remain unqualified")
+		finding := "the caller's per-filesystem byte request has a recorded shortfall or an unobserved counter; allocation and migration remain unqualified"
+		if requested.estimate != nil {
+			finding = "one or more restore-space comparisons require review of the counters or destination geometry; allocation and migration remain unqualified"
+		}
+		result.Findings = append(result.Findings, finding)
 		if result.Status == "metadata-observed" {
 			result.Status = "space-review-required"
 		}

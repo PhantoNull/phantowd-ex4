@@ -74,6 +74,10 @@ type ExtReport struct {
 	FeatureReview *ExtFeatureReview `json:"feature_review"`
 }
 
+func (r ExtReport) UsesBigalloc() bool {
+	return r.FeatureROCompat&extROCompatBigalloc != 0
+}
+
 // ExtSpaceCounters records superblock values, not live allocator availability.
 // UnreservedFreeBytes subtracts the recorded reservation, clamped at zero.
 // Quotas, metadata, recovery, image freshness and migration needs are unqualified.
@@ -174,7 +178,7 @@ func InspectExtSuperblock(image io.ReaderAt, imageSize int64, firstLBA, lastLBA 
 		return damagedExt(report, "ext inodes per group exceed the inode bitmap capacity"), nil
 	}
 	clusterRatio := uint64(1)
-	if report.FeatureROCompat&extROCompatBigalloc != 0 {
+	if report.UsesBigalloc() {
 		clusterSizeLog := binary.LittleEndian.Uint32(superblock[0x1c:0x20])
 		if clusterSizeLog < blockSizeLog || clusterSizeLog > extMaxClusterSizeLog {
 			return damagedExt(report, "ext bigalloc cluster size is inconsistent with ext4 geometry"), nil

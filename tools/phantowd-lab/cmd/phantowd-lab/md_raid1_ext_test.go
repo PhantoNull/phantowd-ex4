@@ -40,6 +40,8 @@ func TestInspectExtFromComparedRAID1Extent(t *testing.T) {
 				shortfall  uint64
 			}{
 				{"observed", "identical", diskimage.ExtStatusCandidate, false, 0, "", "", 0},
+				{"estimate-matched", "identical", diskimage.ExtStatusCandidate, false, 0, "1024", "recorded-at-least-requested", 0},
+				{"estimate-mismatched", "identical", diskimage.ExtStatusCandidate, false, 2, "4096", "destination-block-size-mismatch", 0},
 				{"explicit-zero", "identical", diskimage.ExtStatusCandidate, false, 0, "0", "recorded-at-least-requested", 0},
 				{"exact-fit", "identical", diskimage.ExtStatusCandidate, false, 0, "1024", "recorded-at-least-requested", 0},
 				{"one-byte-short", "identical", diskimage.ExtStatusCandidate, false, 2, "1025", "recorded-shortfall", 1},
@@ -81,7 +83,17 @@ func TestInspectExtFromComparedRAID1Extent(t *testing.T) {
 					}
 					var output bytes.Buffer
 					args := []string{profile.command, "--compare-raid1-data", "--inspect-ext", "--gpt-partitions", "1,2"}
-					if tc.request != "" {
+					if strings.HasPrefix(tc.name, "estimate-") {
+						block, err := strconv.ParseUint(tc.request, 10, 64)
+						if err != nil {
+							t.Fatal(err)
+						}
+						path := filepath.Join(t.TempDir(), "estimate.json")
+						if err := os.WriteFile(path, []byte(restoreEstimateJSON(block)), 0600); err != nil {
+							t.Fatal(err)
+						}
+						args = append(args, "--restore-space-estimate", path)
+					} else if tc.request != "" {
 						args = append(args, "--required-per-filesystem-bytes", tc.request)
 					}
 					code, err := run(append(args, paths...), &output)
@@ -101,7 +113,12 @@ func TestInspectExtFromComparedRAID1Extent(t *testing.T) {
 							budget.Relation != tc.relation || budget.MigrationCapacityQualified {
 							t.Fatalf("unexpected byte comparison: %s", output.String())
 						}
-						if tc.relation == "unobserved" {
+						if strings.HasPrefix(tc.name, "estimate-") {
+							if report.Data.RestoreSpaceEstimate == nil || report.Data.RestoreSpaceEstimate.SourceManifestSHA256 != sourceRestoreDigest || budget.ObservedBlockSizeBytes != 1024 {
+								t.Fatalf("missing geometry or estimate binding: %s", output.String())
+							}
+						}
+						if tc.relation == "unobserved" || tc.relation == "destination-block-size-mismatch" {
 							if budget.RecordedShortfallBytes != nil || budget.RecordedUnreservedFreeBytes != nil {
 								t.Fatal("unobserved space was reported as a number")
 							}
@@ -136,6 +153,7 @@ func TestRAID1ByteRequestRejectsInvalidFlagsBeforeOpeningImages(t *testing.T) {
 			flags []string
 			want  string
 		}{
+			{[]string{"--restore-space-estimate", "unread-estimate.json"}, "--restore-space-estimate requires --inspect-ext"},
 			{[]string{"--required-per-filesystem-bytes", "0"}, "requires --inspect-ext"},
 			{[]string{"--inspect-ext", "--required-per-filesystem-bytes", "01"}, "invalid or repeated byte request"},
 			{[]string{"--inspect-ext", "--required-per-filesystem-bytes", "0", "--required-per-filesystem-bytes", "1"}, "invalid or repeated byte request"},

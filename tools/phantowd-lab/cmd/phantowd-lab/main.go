@@ -821,7 +821,7 @@ func inspectMDV10ComponentSet(args []string, output io.Writer) (int, error) {
 	flags.SetOutput(io.Discard)
 	compareDataFlag := flags.Bool("compare-raid1-data", false, "")
 	inspectExt := flags.Bool("inspect-ext", false, "")
-	var requested *uint64
+	var requested *filesystemSpaceRequest
 	bindFilesystemByteRequest(flags, &requested)
 	var gptPartitions []int
 	bindRAID1GPTPartitions(flags, &gptPartitions)
@@ -831,16 +831,19 @@ func inspectMDV10ComponentSet(args []string, output io.Writer) (int, error) {
 	compareData := *compareDataFlag
 	paths := flags.Args()
 	if len(paths) < 2 || len(paths) > maxStorageImageSetInputs {
-		return 1, errors.New("usage: phantowd-lab inspect-md-v1.0-component-set [--compare-raid1-data [--inspect-ext [--required-per-filesystem-bytes UINT64]] [--gpt-partitions N,N[,N[,N]]]] IMAGE-1 IMAGE-2 [IMAGE-3 [IMAGE-4]]")
+		return 1, errors.New("usage: phantowd-lab inspect-md-v1.0-component-set [--compare-raid1-data [--inspect-ext [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE]] [--gpt-partitions N,N[,N[,N]]]] IMAGE-1 IMAGE-2 [IMAGE-3 [IMAGE-4]]")
 	}
 	if requested != nil && !*inspectExt {
-		return 1, errors.New("--required-per-filesystem-bytes requires --inspect-ext")
+		return 1, errors.New(requested.flagName() + " requires --inspect-ext")
 	}
 	if *inspectExt && !compareData {
 		return 1, errors.New("--inspect-ext requires --compare-raid1-data")
 	}
 	if gptPartitions != nil && (!compareData || len(gptPartitions) != len(paths)) {
 		return 1, errors.New("--gpt-partitions requires --compare-raid1-data and one partition number per disk image")
+	}
+	if err := requested.load(); err != nil {
+		return 1, err
 	}
 	result := mdV10ComponentSetInspection{
 		Format: "phantowd-md-v1.0-component-set-inspection", SchemaVersion: 1,
@@ -1139,6 +1142,8 @@ func observeStorageImage(file *os.File, size int64) (storageImageReport, error) 
 }
 
 type storageImageSetPartitionSummary struct {
+	extBlockSizeBytes      uint64
+	extUsesBigalloc        bool
 	Number                 int                    `json:"partition_number"`
 	DeclaredTypeGUID       string                 `json:"declared_type_guid"`
 	ExtStatus              diskimage.ExtStatus    `json:"ext_status"`
@@ -1173,6 +1178,7 @@ type storageImageSetIdentityScan struct {
 }
 
 type storageImageSetAssessment struct {
+	RestoreSpaceEstimate        *restoreSpaceEstimate           `json:"restore_space_estimate,omitempty"`
 	RequestedPerFilesystemBytes *uint64                         `json:"requested_per_filesystem_bytes"`
 	Format                      string                          `json:"format"`
 	SchemaVersion               int                             `json:"schema_version"`
@@ -1261,6 +1267,8 @@ func inspectStorageImageSet(args []string, output io.Writer) (int, error) {
 			candidateStorageLayers := 0
 			partitionSummary := storageImageSetPartitionSummary{
 				Number: partition.Number, ExtStatus: partition.Ext.Status,
+				extBlockSizeBytes:      partition.Ext.BlockSizeBytes,
+				extUsesBigalloc:        partition.Ext.UsesBigalloc(),
 				ExtSpaceCounters:       partition.Ext.SpaceCounters,
 				ExtFeatureReview:       partition.Ext.FeatureReview,
 				ExtFilesystemState:     partition.Ext.FilesystemState,
