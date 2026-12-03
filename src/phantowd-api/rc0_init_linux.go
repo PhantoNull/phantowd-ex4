@@ -109,10 +109,14 @@ func manageRC0BootService(ctx context.Context, action string) error {
 		return stopRC0BootService(ctx, rc0StopRequest)
 	case "stop-nfs-drained":
 		return stopRC0BootService(ctx, rc0DrainedStopRequest)
+	case "maintenance-stop":
+		return stopRC0BootForMaintenance(ctx, rc0StopRequest)
+	case "maintenance-stop-nfs-drained":
+		return stopRC0BootForMaintenance(ctx, rc0DrainedStopRequest)
 	case "publish":
 		return publishRC0BootGrant(ctx)
 	case "withdraw":
-		return withdrawRC0BootGrant()
+		return withdrawRC0BootGrant(false)
 	default:
 		return errRC0Review
 	}
@@ -583,4 +587,17 @@ func stopRC0BootService(ctx context.Context, request byte) error {
 		return errRC0Review
 	}
 	return nil
+}
+
+// The caller holds the boot lifecycle lock until stop and withdrawal finish.
+func stopRC0BootForMaintenance(ctx context.Context, request byte) error {
+	if !rc0BootServiceAbsent() {
+		if err := stopRC0BootService(ctx, request); err != nil {
+			return err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return withdrawRC0BootGrant(true)
 }

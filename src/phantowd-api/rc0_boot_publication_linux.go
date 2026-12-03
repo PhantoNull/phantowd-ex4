@@ -244,7 +244,7 @@ func rc0BootServiceAbsent() bool {
 	return errors.Is(err, os.ErrNotExist) && rc0RuntimeAbsent()
 }
 
-func withdrawRC0BootGrant() error {
+func withdrawRC0BootGrant(allowAbsent bool) error {
 	run, err := os.Open("/run")
 	if err != nil {
 		return err
@@ -261,6 +261,9 @@ func withdrawRC0BootGrant() error {
 			return errRC0Review
 		}
 		return removeRetiredRC0BootGrant(run)
+	}
+	if allowAbsent && !published && !withdrawing {
+		return nil
 	}
 	name := rc0BootGrantName
 	if withdrawing {

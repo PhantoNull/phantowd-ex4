@@ -5,6 +5,7 @@ set -eu
 
 case "${1:-}:$#" in
     start:*|stop:*|stop-nfs-drained:*|status:*|state-media:*) exec /usr/bin/phantowd-api "--rc0-boot-service=$1" ;;
+    maintenance-stop:1|maintenance-stop-nfs-drained:1) exec /usr/bin/phantowd-api "--rc0-boot-service=$1" ;;
     cooling-status:1) exec /usr/bin/phantowd-api --rc0-boot-service=cooling-status ;;
     update-trial:1) exec /usr/bin/phantowd-api --review-update-trial --from-rc0-boot ;;
     update-trial:3)
@@ -13,6 +14,7 @@ case "${1:-}:$#" in
         ;;
     *)
         echo 'Usage: S51phantowd-management {start|stop|stop-nfs-drained|status|state-media|cooling-status}' >&2
+        echo '       S51phantowd-management {maintenance-stop|maintenance-stop-nfs-drained}' >&2
         echo '       S51phantowd-management update-trial [CANDIDATE_SHA256 FALLBACK_SHA256]' >&2
         exit 2
         ;;

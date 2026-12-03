@@ -1301,6 +1301,16 @@ and refuses non-Versatile PB machines. See the
   disconnect, retry the same action and wait for confirmation before
   withdrawing the boot grant. An active NFS export requires that confirmation.
   An interrupted active lifetime retains the boot grant for review.
+  To stop for local maintenance and withdraw the boot grant in one action,
+  run `/etc/init.d/S51phantowd-management maintenance-stop`. If NFS is
+  active, first confirm clients have flushed their writes and unmounted,
+  then use `maintenance-stop-nfs-drained`. The console holds the boot
+  lifecycle lock through both the stop and withdrawal. A pending drain
+  leaves management available and retains the grant. If withdrawal needs
+  review after a confirmed stop, retry the same command after resolving
+  the reported condition. Once withdrawal completes, startup requires
+  a newly published grant. The platform remains responsible for source
+  mounts and power control.
 - With RC0 stopped, a trusted root installer can run
   --provision-rc0-samba-state with the admitted state directory on FD 3.
   It publishes the root-private samba-state directory and the private

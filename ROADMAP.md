@@ -3032,6 +3032,12 @@ board network observations limited.
   pending drain while authenticated HTTPS and the storage still work. After
   iSCSI logout, the same console action must release all three services and
   their storage before the boot grant can be withdrawn.
+  The maintenance stop now keeps the lifecycle lock through the service
+  stop and grant withdrawal, so startup requires a new grant. The NFS variant
+  requires the operator's explicit drain confirmation. The ARMv5 rehearsal
+  checks refusal and authenticated HTTPS with an active NFS export, then
+  checks teardown, withdrawal and a repeat request. Physical mount and power
+  control still require the dedicated EX4 qualification.
 
 **Acceptance:** host network-policy tests, isolated QEMU namespaces/clients where
 appropriate, then both EX4 ports under sustained traffic, reconnect, reboot and
