@@ -92,6 +92,7 @@ BEGIN {
         split("empty terminal_record partial_stage intent_only intent_and_stage lone_intent invalid_record unfamiliar_evidence", review, " ")
         for (i = 1; i <= 8; i++) { expected[++required] = "TestInspectReviewClassifiesWithoutChangingEvidence/" review[i] }
         expected[++required] = "TestInspectReviewRefusesBusyAndUnsafeDirectory"
+        expected[++required] = "TestFallbackPublicationRequiresDurableReceiptAndStillFreshHealth"
         expected[++required] = "TestTrialRecordAfterProcessExit"
         expected[++required] = "TestTrialRecordAfterProcessExit/same_boot_requires_new_confirmation"
         expected[++required] = "TestTrialRecordAfterProcessExit/different_boot_enters_review"

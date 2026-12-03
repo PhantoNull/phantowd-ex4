@@ -97,7 +97,8 @@ trial_proof+=$'\n--- PASS: TestFullTrialMediaPreservesReview (0.01s)\n--- PASS: 
 for result in empty terminal_record partial_stage intent_only intent_and_stage lone_intent invalid_record unfamiliar_evidence; do
     trial_proof+=$'\n'"    --- PASS: TestInspectReviewClassifiesWithoutChangingEvidence/$result (0.01s)"
 done
-for result in TestInspectReviewRefusesBusyAndUnsafeDirectory TestTrialRecordAfterProcessExit \
+for result in TestInspectReviewRefusesBusyAndUnsafeDirectory TestFallbackPublicationRequiresDurableReceiptAndStillFreshHealth \
+    TestTrialRecordAfterProcessExit \
     TestTrialRecordAfterProcessExit/same_boot_requires_new_confirmation \
     TestTrialRecordAfterProcessExit/different_boot_enters_review \
     TestInterruptedStageRequiresReview TestRetainedPublicationIntentRequiresTrialReview \
