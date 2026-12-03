@@ -467,7 +467,9 @@ its own. For an older approved campaign use its recorded harness and arguments.
 Use the preview digest recorded at approval and the separately approved
 comparison receipts. The checker verifies each pinned checksum inventory
 before reading its guest logs, then checks the listed hashes, the image and
-source records, and the ordered results. It emits one receipt containing the
+source records, and the ordered results. For a preview with a staging limit, it
+also recomputes both bundle sizes from their verified payload records and
+checks the recorded total and limit. It emits one receipt containing the
 two comparison digests, the preview digest and all eight inventory digests
 only after all modes pass. To check a historical subset, run each available
 mode with its own directory and `--expected-evidence-sha256` pin.

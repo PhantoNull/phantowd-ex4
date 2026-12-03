@@ -163,6 +163,52 @@ class ReleasePreviewTests(unittest.TestCase):
         self.add_source_payloads(self.fallback, self.plan["fallback"]["verification"])
         self.check_preview(json.dumps(self.plan).encode(), 0)
 
+    def test_staging_budget_matches_both_verified_payload_sets(self):
+        candidate = self.plan["verification"]["artifacts"][0]
+        candidate["expected_size_bytes"] = candidate["actual_size_bytes"] = 5
+        self.plan["logical_payloads"][0]["size_bytes"] = 5
+        budget = {
+            "candidate_payload_bytes": 14, "fallback_payload_bytes": 10,
+            "required_payload_bytes": 24, "limit_bytes": 24, "fits": True,
+        }
+        for limit in (24, 25, (1 << 63) - 1):
+            self.plan["staging_budget"] = {**budget, "limit_bytes": limit}
+            self.check_preview(json.dumps(self.plan).encode(), 0)
+        for changes in (
+            {"candidate_payload_bytes": 10, "fallback_payload_bytes": 14},
+            {"required_payload_bytes": 23},
+            {"limit_bytes": 23},
+            {"limit_bytes": 24.0},
+            {"limit_bytes": 1 << 63},
+            {"fits": False},
+            {"fits": 1},
+            {"unexpected": True},
+        ):
+            with self.subTest(changes=changes):
+                self.plan["staging_budget"] = {**budget, **changes}
+                self.check_preview(json.dumps(self.plan).encode(), 1)
+        for invalid in (None, {}, []):
+            self.plan["staging_budget"] = invalid
+            self.check_preview(json.dumps(self.plan).encode(), 1)
+
+    def test_payload_lengths_respect_the_signed_manifest_limits(self):
+        for role in ("candidate", "fallback"):
+            for sizes, expected in (
+                (((1 << 30) + 1,), 1),
+                ((1 << 30, 1 << 30), 1),
+                ((1 << 30, (1 << 30) - 8), 0),
+            ):
+                with self.subTest(role=role, sizes=sizes):
+                    altered = copy.deepcopy(self.plan)
+                    report = (altered["verification"] if role == "candidate"
+                              else altered["fallback"]["verification"])
+                    for i, size in enumerate(sizes):
+                        artifact = report["artifacts"][i]
+                        artifact["expected_size_bytes"] = artifact["actual_size_bytes"] = size
+                        if role == "candidate":
+                            altered["logical_payloads"][i]["size_bytes"] = size
+                    self.check_preview(json.dumps(altered).encode(), expected)
+
     def test_refused_or_ambiguous_evidence(self):
         for path, replacement in (
             (("staging_verified",), False),

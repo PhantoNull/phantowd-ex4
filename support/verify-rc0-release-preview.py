@@ -16,6 +16,10 @@ IMAGE_FILES = (
     "host-license-manifest.csv", "legal-files.sha256",
 )
 SOURCE_FILES = ("rc0-source.tar.gz", "spdx.schema.json")
+# Keep the preview's payload limits aligned with the signed manifest reader.
+MAX_ARTIFACT_BYTES = 1 << 30
+MAX_BUNDLE_BYTES = 2 << 30
+MAX_STAGING_LIMIT_BYTES = (1 << 63) - 1
 IMAGE_HEADER = re.compile(
     rb"format=phantowd-rc0-reproducibility-v2\ncommit=([0-9a-f]{40})\ntree=[0-9a-f]{40}\n"
     rb"run_id=[1-9][0-9]*\nrun_attempt=[1-9][0-9]*\nlanes=one,two\n"
@@ -109,12 +113,41 @@ def verified_payloads(report, receipt, parsed):
         name, role = artifact["name"], artifact["role"]
         expected, actual = artifact["expected_size_bytes"], artifact["actual_size_bytes"]
         if (not isinstance(name, str) or name not in remaining_names or re.fullmatch(r"[a-z][a-z0-9-]{0,31}", role) is None
-                or type(expected) is not int or type(actual) is not int or expected <= 0 or actual != expected
+                or type(expected) is not int or type(actual) is not int
+                or not 0 < expected <= MAX_ARTIFACT_BYTES or actual != expected
                 or artifact["sha256_match"] is not True or artifact["valid"] is not True):
             return None
         remaining_names.remove(name)
         payloads.append({"name": name, "role": role, "size_bytes": expected, "destination": "unassigned"})
+    if sum(item["size_bytes"] for item in payloads) > MAX_BUNDLE_BYTES:
+        return None
     return payloads
+
+
+def matches_staging_budget(plan, candidate, fallback):
+    if "staging_budget" not in plan:
+        return True
+    budget = plan["staging_budget"]
+    if not isinstance(budget, dict) or budget.get("fits") is not True:
+        return False
+
+    limit = budget.get("limit_bytes")
+    candidate_bytes = sum(item["size_bytes"] for item in candidate)
+    fallback_bytes = sum(item["size_bytes"] for item in fallback)
+    required_bytes = candidate_bytes + fallback_bytes
+    if type(limit) is not int or not required_bytes <= limit <= MAX_STAGING_LIMIT_BYTES:
+        return False
+
+    expected_sizes = {
+        "candidate_payload_bytes": candidate_bytes,
+        "fallback_payload_bytes": fallback_bytes,
+        "required_payload_bytes": required_bytes,
+    }
+    return (
+        budget.keys() == expected_sizes.keys() | {"limit_bytes", "fits"}
+        and all(type(budget[key]) is int and budget[key] == expected
+                for key, expected in expected_sizes.items())
+    )
 
 
 def matches_trial_images(plan, candidate_checksums, fallback_checksums):
@@ -141,6 +174,7 @@ def matches_preview(plan, candidate_receipt, fallback_receipt):
     parsed_candidate = parse_receipt(candidate_receipt)
     parsed_fallback = parse_receipt(fallback_receipt)
     payloads = verified_payloads(candidate, candidate_receipt, parsed_candidate)
+    fallback_payloads = verified_payloads(fallback, fallback_receipt, parsed_fallback)
     return (
         plan["format"] == "phantowd-installation-preview"
         and matches_trial_images(plan, parsed_candidate[2], parsed_fallback[2])
@@ -150,7 +184,8 @@ def matches_preview(plan, candidate_receipt, fallback_receipt):
         and payloads is not None and type(plan["logical_payloads"]) is list
         and all(type(item["size_bytes"]) is int for item in plan["logical_payloads"])
         and plan["logical_payloads"] == payloads
-        and verified_payloads(fallback, fallback_receipt, parsed_fallback) is not None
+        and fallback_payloads is not None
+        and matches_staging_budget(plan, payloads, fallback_payloads)
         and fallback_pin["expected_manifest_sha256"] == fallback["manifest_sha256"]
         and upgrade["evaluated"] is True and upgrade["strictly_newer"] is True
         and upgrade["current_version"] == fallback["release_version"]
