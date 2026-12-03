@@ -75,7 +75,10 @@ approved replacement outside the journal. The callback receives the proposed
 record before publication and runs under the journal's lifetime lock. It must
 return only after the external receipt is durable. A completed callback records
 approval. The journal separately rechecks the kernel boot and readiness
-freshness before publishing.
+freshness after retaining the receipt and again after syncing the replacement,
+before retiring the publication intent. A late refusal leaves the exact
+approved record and its intent for review. Fresh evidence from that fallback
+boot can complete the publication through reconciliation.
 
 If the writer exits after the replacement reached its final name, close the
 journal before calling `ReconcilePublishedFallback`. Supply the separately

@@ -261,7 +261,20 @@ func (s *Store[T]) Load() (T, error) {
 func (s *Store[T]) Commit(expected uint64, next T) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.commitLocked(expected, next, false)
+	return s.commitLocked(expected, next, false, nil)
+}
+
+// CommitWithPublicationCheck rechecks external authority after syncing the
+// replacement and before removing the publication intent. A check failure
+// keeps both the durable replacement and the intent for review. The check
+// runs under the store lock and must not access the locked directory.
+func (s *Store[T]) CommitWithPublicationCheck(expected uint64, next T, check func() error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if check == nil || s.codec.IntentName == "" {
+		return ErrInvalid
+	}
+	return s.commitLocked(expected, next, false, check)
 }
 
 // CommitPristine publishes revision 1 only in an empty, exclusively locked
@@ -270,10 +283,10 @@ func (s *Store[T]) Commit(expected uint64, next T) error {
 func (s *Store[T]) CommitPristine(next T) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.commitLocked(0, next, true)
+	return s.commitLocked(0, next, true, nil)
 }
 
-func (s *Store[T]) commitLocked(expected uint64, next T, pristine bool) error {
+func (s *Store[T]) commitLocked(expected uint64, next T, pristine bool, check func() error) error {
 	if err := s.check(); err != nil {
 		return err
 	}
@@ -355,6 +368,11 @@ func (s *Store[T]) commitLocked(expected uint64, next T, pristine bool) error {
 	if s.codec.IntentName != "" {
 		// The candidate is durable before we remove the review marker. If its
 		// removal is interrupted, either a durable record or review is safe.
+		if check != nil {
+			if err := check(); err != nil {
+				return err
+			}
+		}
 		if unix.Unlinkat(s.dir, s.codec.IntentName, 0) != nil || s.io.syncDir(s.dir) != nil {
 			s.uncertain = true
 			return ErrUncertain

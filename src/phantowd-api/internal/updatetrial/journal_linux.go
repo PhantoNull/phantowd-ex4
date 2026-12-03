@@ -119,7 +119,7 @@ func (j *Journal) ConfirmHealth(expected uint64, trialID, imageSHA256 string, he
 // ConfirmFallback checks a separately verified fallback image against the
 // retained review and records evidence from the running fallback kernel.
 func (j *Journal) ConfirmFallback(expected uint64, trialID, imageSHA256 string, health Health, maximumAge time.Duration) (Record, error) {
-	return j.confirmFallback(expected, trialID, imageSHA256, health, maximumAge, nil)
+	return j.confirmFallback(context.Background(), expected, trialID, imageSHA256, health, maximumAge, nil)
 }
 
 // ConfirmFallbackWithReceipt gives the owner the exact approved replacement to
@@ -130,21 +130,35 @@ func (j *Journal) ConfirmFallbackWithReceipt(ctx context.Context, expected uint6
 	if ctx == nil || retain == nil {
 		return Record{}, ErrInvalid
 	}
-	return j.confirmFallback(expected, trialID, imageSHA256, health, maximumAge, func(next Record) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if err := retain(next); err != nil {
-			return err
-		}
-		return ctx.Err()
-	})
+	return j.confirmFallback(ctx, expected, trialID, imageSHA256, health, maximumAge, retain)
 }
 
-func (j *Journal) confirmFallback(expected uint64, trialID, imageSHA256 string, health Health, maximumAge time.Duration,
+func (j *Journal) confirmFallback(ctx context.Context, expected uint64, trialID, imageSHA256 string, health Health, maximumAge time.Duration,
 	retain func(Record) error) (Record, error) {
-	return j.advance(expected, func(current Record) (Record, error) {
-		boot, err := j.observeRunningBoot(trialID, imageSHA256)
+	var boot BootObservation
+	var checkPublication func() error
+	if retain != nil {
+		checkPublication = func() error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			currentBoot, err := j.observeRunningBoot(trialID, imageSHA256)
+			if err != nil {
+				return err
+			}
+			if currentBoot.BootID != boot.BootID || currentBoot.At < boot.At {
+				return ErrTransition
+			}
+			if err := validateFallbackHealth(currentBoot, health, 0, maximumAge); err != nil {
+				return err
+			}
+			boot = currentBoot
+			return ctx.Err()
+		}
+	}
+	return j.advanceWithPublicationCheck(expected, func(current Record) (Record, error) {
+		var err error
+		boot, err = j.observeRunningBoot(trialID, imageSHA256)
 		if err != nil {
 			return Record{}, err
 		}
@@ -152,18 +166,14 @@ func (j *Journal) confirmFallback(expected uint64, trialID, imageSHA256 string, 
 		if err != nil || retain == nil {
 			return next, err
 		}
+		if err := ctx.Err(); err != nil {
+			return Record{}, err
+		}
 		if err := retain(next); err != nil {
 			return Record{}, err
 		}
-		stillRunning, err := j.observeRunningBoot(trialID, imageSHA256)
-		if err != nil {
-			return Record{}, err
-		}
-		if stillRunning.BootID != boot.BootID || stillRunning.At < boot.At {
-			return Record{}, ErrTransition
-		}
-		return next, validateFallbackHealth(stillRunning, health, 0, maximumAge)
-	})
+		return next, checkPublication()
+	}, checkPublication)
 }
 
 // MarkInterrupted retains the current binding for review without selecting a
@@ -210,6 +220,10 @@ func observeRunningBoot(readBoot func() (string, time.Duration, error), trialID,
 }
 
 func (j *Journal) advance(expected uint64, decide func(Record) (Record, error)) (Record, error) {
+	return j.advanceWithPublicationCheck(expected, decide, nil)
+}
+
+func (j *Journal) advanceWithPublicationCheck(expected uint64, decide func(Record) (Record, error), check func() error) (Record, error) {
 	if expected == 0 {
 		return Record{}, ErrTransition
 	}
@@ -224,7 +238,12 @@ func (j *Journal) advance(expected uint64, decide func(Record) (Record, error)) 
 	if err != nil {
 		return Record{}, err
 	}
-	if err := j.store.Commit(expected, next); err != nil {
+	if check == nil {
+		err = j.store.Commit(expected, next)
+	} else {
+		err = j.store.CommitWithPublicationCheck(expected, next, check)
+	}
+	if err != nil {
 		return Record{}, err
 	}
 	return next, nil
