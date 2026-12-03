@@ -1423,7 +1423,10 @@ and refuses non-Versatile PB machines. See the
   read the confirmed journal phase and revision. Use `disable-for-rotation`,
   `replace-password` with private stdin, and `reenable` as separate commands.
   For each change, obtain the current revision again and pass it with
-  `--expected-samba-revision`. The rotation preserves the Unix identity,
+  `--expected-samba-revision`. A stable journal can refuse a stale request
+  or a password replacement in the wrong phase before preparing Samba.
+  Requests eligible to proceed still require the full identity and
+  credential database checks. The rotation preserves the Unix identity,
   desired account and shares. If maintenance ends after disable, a separate
   `reenable` can restore the retained credential. A confirmed replacement
   stays disabled until explicit re-enable. When an interrupted journal

@@ -71,17 +71,31 @@ func configureInheritedRC0SambaAccount(ctx context.Context, action, id string, e
 	if rotation {
 		return withWithdrawnRC0Boot(ctx, func() error {
 			stopped := func(ctx context.Context) bool { return ctx.Err() == nil && rc0BootServiceAbsent() }
-			return withRC0SambaAccount(ctx, stopped, func(owner *identityowner.Owner) error {
+			reject := func(root *os.File) bool {
+				if !needsRevision {
+					return false
+				}
+				journal, err := inspectRC0SambaJournal(root, id)
+				return err == nil && sambaRotationRefusedByJournal(action, expected, journal)
+			}
+			return withRC0SambaAccount(ctx, stopped, reject, func(owner *identityowner.Owner) error {
 				return rotateRC0SambaAccount(ctx, owner, action, id, expected, secret, output)
 			})
 		})
 	}
-	return withRC0SambaAccount(ctx, nil, func(owner *identityowner.Owner) error {
+	return withRC0SambaAccount(ctx, nil, nil, func(owner *identityowner.Owner) error {
 		return configureRC0SambaAccount(ctx, owner, action, id, secret)
 	})
 }
 
-func withRC0SambaAccount(ctx context.Context, stopped func(context.Context) bool,
+// A stable journal can establish a mismatch. Matching and incomplete evidence
+// still goes through the normal owner and credential backend.
+func sambaRotationRefusedByJournal(action string, expected uint64, journal rc0SambaJournalReview) bool {
+	return journal.State == "journal-observed" && (journal.Revision != expected ||
+		(action == rc0ReplaceSambaPassword && journal.Phase != smbprovision.Disabled))
+}
+
+func withRC0SambaAccount(ctx context.Context, stopped func(context.Context) bool, reject func(*os.File) bool,
 	operation func(*identityowner.Owner) error) (result error) {
 	state, err := takeStartupFile(3, unix.S_IFDIR)
 	if err != nil {
@@ -93,6 +107,9 @@ func withRC0SambaAccount(ctx context.Context, stopped func(context.Context) bool
 		return err
 	}
 	defer func() { result = errors.Join(result, root.Close()) }()
+	if reject != nil && reject(root) {
+		return errRC0Review
+	}
 	samba, err := openRC0SambaState(root)
 	if err != nil || samba == nil {
 		return errors.Join(errRC0Review, err)

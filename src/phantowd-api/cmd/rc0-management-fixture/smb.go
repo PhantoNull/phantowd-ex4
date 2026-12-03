@@ -276,20 +276,24 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 		fmt.Println("PHANTOWD_RC0_SMB_SERVER boot=init storage=approved busy_stop=refused https=preserved drain=verified release=verified")
 	}
 	if phase == "smb-server" {
+		rotationStarted := time.Now()
 		if err := rotateFixtureSMBAccount(ctx); err != nil {
-			return err
+			return fmt.Errorf("offline SMB rotation: %w", err)
 		}
+		fmt.Printf("PHANTOWD_RC0_SMB_ROTATION_TIMING phase=offline elapsed_us=%d\n", time.Since(rotationStarted).Microseconds())
+		restartStarted := time.Now()
 		if err := publishInitGrant(ctx, proof, func(plan *bootPlan) {
 			plan.PolicySHA256 = fmt.Sprintf("%x", sha256.Sum256([]byte(confirmed)))
 		}); err != nil {
-			return err
+			return fmt.Errorf("publish SMB grant after rotation: %w", err)
 		}
 		if err := runInitHook(ctx, "start"); err != nil {
-			return err
+			return fmt.Errorf("restart SMB after rotation: %w", err)
 		}
 		if _, err := observeServiceStatus(ctx, credentials, "smb", "admitted"); err != nil {
-			return err
+			return fmt.Errorf("confirm SMB ready after rotation: %w", err)
 		}
+		fmt.Printf("PHANTOWD_RC0_SMB_ROTATION_TIMING phase=restart elapsed_us=%d\n", time.Since(restartStarted).Microseconds())
 		if _, err := io.WriteString(peer, "rotated\n"); err != nil {
 			return err
 		}

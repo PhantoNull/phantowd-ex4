@@ -986,6 +986,15 @@ the saved data and ACLs, and teardown of the restarted service.
 [First run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47098606554) ·
 [Second run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47100664431)
 
+Lane one of [47176530652](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47176530652)
+completed the first drain and reported that a child was killed during the
+second startup near the existing guest deadline. Lane two passed with the
+same compiled artifact hashes. The fixture now reports elapsed time for
+offline rotation and the second startup separately. The offline console
+refuses stale revisions and password replacements in the wrong phase
+from an already checked stable journal, before loading the credential
+backend. The original guest and pair deadlines still apply.
+
 ## Match signed metadata to the retained build
 
 To prepare a research bundle containing both image and source assets, gather
