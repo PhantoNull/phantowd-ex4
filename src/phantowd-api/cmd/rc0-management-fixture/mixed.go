@@ -244,6 +244,9 @@ func mixedServer(ctx context.Context, credentials, secret []byte, coolingLoss bo
 	if err := withdrawInitGrant(ctx); err != nil {
 		return err
 	}
+	if err := checkMixedGuestOOM(); err != nil {
+		return fmt.Errorf("mixed server OOM observation: %w", err)
+	}
 	if _, err := io.WriteString(peer, "verified\n"); err != nil {
 		return err
 	}
@@ -410,6 +413,9 @@ func mixedClient(ctx context.Context, coolingLoss bool) error {
 	}
 	if err := readNFSTestMessage(peer, "verified\n"); err != nil {
 		return err
+	}
+	if err := checkMixedGuestOOM(); err != nil {
+		return fmt.Errorf("mixed client OOM observation: %w", err)
 	}
 	fmt.Println("PHANTOWD_RC0_MIXED_CLIENT sessions=concurrent nfs=fsynced smb=readback iscsi=readback disconnect=verified")
 	fmt.Println("PHANTOWD_RC0_MIXED_FULL_CLIENT nfs_write=enospc nfs_read=verified smb_read=verified resumed_writes=verified")

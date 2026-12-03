@@ -4649,7 +4649,9 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   memory. The authenticated system view must show at least 96 MiB less
   available memory during those writes and at least 96 MiB recovered after
   releasing the pages. The QEMU runner verifies the recorded samples and the
-  same backing data through both rounds.
+  same backing data through both rounds. Before reporting success, each
+  freshly booted guest must read a zero Linux OOM kill count after the
+  workload and service drain. The mixed evidence records both observations.
   The disposable campaign covers concurrent service behavior with small transfers. Sustained
   workload, resource limits and thermal acceptance remain physical tests.
   The peer guest starts after the normal-init server opens the fixture's

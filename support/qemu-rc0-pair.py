@@ -261,6 +261,8 @@ for index, stage in enumerate(("seed", "candidate", "fallback")):
 
 MIXED_OBSERVATION_PREFIX = "PHANTOWD_RC0_MIXED_OBSERVATION "
 MIXED_PRESSURE_PREFIX = "PHANTOWD_RC0_MIXED_MEMORY_PRESSURE "
+MIXED_OOM_PREFIX = "PHANTOWD_RC0_MIXED_OOM "
+MIXED_OOM_MARKER = MIXED_OOM_PREFIX + "oom_kill=0"
 MIXED_FULL_VOLUME = {
     "server": "PHANTOWD_RC0_MIXED_FULL_VOLUME ext4=exhausted https=authenticated "
               "retained_backings=verified resumed_writes=verified",
@@ -334,6 +336,15 @@ def has_clean_guest_markers(protocol, role, lines, archive_rollback=False):
             and not any(marker in line for line in lines for marker in failures))
 
 
+def check_mixed_oom(lines, terminal, *, required):
+    results = [line for line in lines if line.startswith(MIXED_OOM_PREFIX)]
+    if not results and not required:
+        return False
+    if results != [MIXED_OOM_MARKER] or lines.index(MIXED_OOM_MARKER) >= lines.index(terminal):
+        raise RuntimeError("RC0 mixed fixture lacks a valid guest OOM counter")
+    return True
+
+
 COOLING_ISCSI_READ = (
     "PHANTOWD_RC0_MIXED_COOLING_ISCSI_READ session=original request=sent result=timeout reconnect=disabled"
 )
@@ -345,7 +356,7 @@ SAMBA_STATE_RECOVERY = (
 
 def check_guest(protocol, role, code, log, archive_rollback=False, squashfs=False,
                 *, require_full_volume=False, require_memory_pressure=False, require_cooling_iscsi_read=False,
-                require_samba_state_recovery=False):
+                require_samba_state_recovery=False, require_no_oom=False):
     lines = log.read_text(errors="replace").splitlines()
     if code or not has_clean_guest_markers(protocol, role, lines, archive_rollback):
         print("\n".join(lines[-32:]), file=sys.stderr)
@@ -373,6 +384,8 @@ def check_guest(protocol, role, code, log, archive_rollback=False, squashfs=Fals
         iscsi = [line for line in lines if line.startswith("PHANTOWD_RC0_MIXED_FULL_ISCSI_")]
         if (require_full_volume or iscsi) and iscsi != [MIXED_FULL_ISCSI[role]]:
             raise RuntimeError(f"RC0 mixed {role} lacks the full-volume iSCSI result")
+        terminal = PAIRS["mixed"]["server"][-2] if role == "server" else PAIRS["mixed"]["client"][0]
+        check_mixed_oom(lines, terminal, required=require_no_oom)
     if protocol == "mixed" and role == "server":
         observation = mixed_observation(lines)
         if observation is None:
@@ -393,6 +406,9 @@ def report_mixed_observation(server, client, lane_source, checksums):
     full_iscsi = [MIXED_FULL_ISCSI[role] in lines for role, lines in logs.items()]
     if any(full_iscsi) and not all(full_iscsi):
         raise RuntimeError("The archived mixed fixture lacks a matching full-volume iSCSI result")
+    oom = [MIXED_OOM_MARKER in lines for lines in logs.values()]
+    if any(oom) and not all(oom):
+        raise RuntimeError("The archived mixed fixture lacks a matching guest OOM counter")
     source = RC0_LANE.fullmatch(lane_source.read_bytes())
     if source is None:
         raise RuntimeError("RC0 mixed resource report requires a valid build lane record")
@@ -411,6 +427,8 @@ def report_mixed_observation(server, client, lane_source, checksums):
     }
     if all(full_iscsi):
         report["full_volume_iscsi_luns"] = 2
+    if all(oom):
+        report["guest_oom_kills"] = {"server": 0, "client": 0}
     return report
 
 
@@ -553,6 +571,7 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
                 if code is not None:
                     check_guest(protocol, role, code, log, archive_rollback, squashfs=squashfs,
                                 require_full_volume=protocol == "mixed", require_memory_pressure=protocol == "mixed",
+                                require_no_oom=protocol == "mixed",
                                 require_cooling_iscsi_read=protocol == "mixed-cooling-loss",
                                 require_samba_state_recovery=samba_state_recovery)
                     pending.remove(role)

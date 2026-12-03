@@ -819,6 +819,21 @@ class BuildFeedbackTests(unittest.TestCase):
                     completed = subprocess.run(command, capture_output=True, timeout=5)
                     self.assertEqual(completed.returncode, 0, completed.stderr)
                     self.assertEqual(json.loads(completed.stdout)["full_volume_iscsi_luns"], 2)
+                    oom = pair.MIXED_OOM_MARKER
+                    server_log = server.read_text()
+                    client_log = client.read_text()
+                    server.write_text(server_log.replace(server_markers[-2], oom + "\n" + server_markers[-2]))
+                    incomplete_oom = subprocess.run(command, capture_output=True, timeout=5)
+                    self.assertEqual(incomplete_oom.returncode, 1, incomplete_oom.stderr)
+                    self.assertIn(b"lacks a matching guest OOM counter", incomplete_oom.stderr)
+                    client.write_text(oom + "\n" + client_log)
+                    for role, log in (("server", server), ("client", client)):
+                        pair.check_guest("mixed", role, 0, log, require_no_oom=True)
+                    complete_oom = subprocess.run(command, capture_output=True, timeout=5)
+                    self.assertEqual(complete_oom.returncode, 0, complete_oom.stderr)
+                    self.assertEqual(json.loads(complete_oom.stdout)["guest_oom_kills"], {"server": 0, "client": 0})
+                    server.write_text(server_log)
+                    client.write_text(client_log)
                     with client.open("a") as log:
                         log.write(full_volume + "\n")
                     with self.assertRaisesRegex(RuntimeError, "lacks the full data volume result"):
@@ -836,6 +851,23 @@ class BuildFeedbackTests(unittest.TestCase):
             invalid = subprocess.run(command, capture_output=True, timeout=5)
             self.assertEqual(invalid.returncode, 1, invalid.stderr)
             self.assertEqual(invalid.stdout, b"")
+
+    def test_mixed_oom_receipt_requires_both_guests_to_report_zero(self):
+        path = ROOT / "support/qemu-rc0-pair.py"
+        spec = importlib.util.spec_from_file_location("rc0_pair", path)
+        pair = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pair)
+        valid = pair.MIXED_OOM_MARKER
+        server_terminal = pair.PAIRS["mixed"]["server"][-2]
+        client_terminal = pair.PAIRS["mixed"]["client"][0]
+        for marker in (server_terminal, client_terminal):
+            with self.subTest(role_marker=marker):
+                self.assertFalse(pair.check_mixed_oom([marker], marker, required=False))
+                self.assertTrue(pair.check_mixed_oom([valid, marker], marker, required=True))
+                for rows in ([marker], [marker, valid], [valid, valid, marker],
+                             [valid.replace("=0", "=1"), marker], [valid + " extra", marker]):
+                    with self.assertRaisesRegex(RuntimeError, "guest OOM counter"):
+                        pair.check_mixed_oom(rows, marker, required=True)
 
     def test_client_waits_for_one_complete_live_listener_marker(self):
         path = ROOT / "support/qemu-rc0-pair.py"
