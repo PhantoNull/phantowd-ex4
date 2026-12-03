@@ -232,6 +232,96 @@ func TestRetainNASReceiptStagePreservesInterruptedWrite(t *testing.T) {
 	}
 }
 
+func TestRetainNASBaseStageAfterRepeatedInterruptedSaves(t *testing.T) {
+	ctx, path, parentPath := t.Context(), nasEvidenceFixture(t), t.TempDir()
+	if err := os.Chmod(parentPath, 0700); err != nil {
+		t.Fatal(err)
+	}
+	prior, current, candidate := nasWriterPolicy(t, 2), nasWriterPolicy(t, 3), nasWriterPolicy(t, 4)
+	initial, err := openNASWriter(ctx, path, evidenceInstallation, prior, systemNASWriterBackend())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(initial.Commit(ctx, prior, current), initial.Close()); err != nil {
+		t.Fatal(err)
+	}
+	approval := filepath.Join(t.TempDir(), "approved.json")
+	if err := os.WriteFile(approval, current, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var proof unix.Stat_t
+	if err := unix.Stat(approval, &proof); err != nil {
+		t.Fatal(err)
+	}
+	journal, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	parent, err := os.Open(parentPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parent.Close()
+	retain := func() error { return RetainNASBaseStage(ctx, journal, parent, evidenceInstallation, current, proof) }
+	pending := filepath.Join(path, ".nas-services.pending")
+	paths := []string{
+		filepath.Join(parentPath, ".nas-policy-retained-base-stage-3"),
+		filepath.Join(parentPath, ".nas-policy-retained-base-stage-3-2"),
+	}
+	var originals []os.FileInfo
+	for i := range paths {
+		backend := systemNASWriterBackend()
+		write := backend.io.write
+		backend.io.write = func(file *os.File, data []byte) (int, error) { return write(file, data[:i+1]) }
+		writer, err := openNASWriter(ctx, path, evidenceInstallation, current, backend)
+		if err != nil {
+			t.Fatal("previous policy could not reopen", err)
+		}
+		saveErr := writer.Commit(ctx, current, candidate)
+		if err := writer.Close(); !errors.Is(saveErr, ErrReview) || err != nil {
+			t.Fatal("interrupted save did not require review", saveErr, err)
+		}
+		info, err := os.Stat(pending)
+		if err != nil {
+			t.Fatal(err)
+		}
+		originals = append(originals, info)
+		if i == 1 {
+			gap := filepath.Join(parentPath, ".nas-policy-retained-base-stage-3-3")
+			if err := os.WriteFile(gap, current[:1], 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := retain(); !errors.Is(err, ErrReview) {
+				t.Fatal("retention accepted a gap in earlier attempts", err)
+			}
+			if err := os.Remove(gap); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for range 2 {
+			if err := retain(); err != nil {
+				t.Fatalf("retain save attempt %d: %v", i+1, err)
+			}
+		}
+	}
+	for i, name := range paths {
+		info, statErr := os.Stat(name)
+		data, readErr := os.ReadFile(name)
+		if err := errors.Join(statErr, readErr); err != nil || !os.SameFile(info, originals[i]) || !bytes.Equal(data, current[:i+1]) {
+			t.Fatalf("retained attempt %d changed: %v", i+1, err)
+		}
+	}
+	writer, err := openNASWriter(ctx, path, evidenceInstallation, current, systemNASWriterBackend())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	if err := writer.Commit(ctx, current, candidate); err != nil {
+		t.Fatal("normal save after recovery failed", err)
+	}
+}
+
 func TestReviewNASPublicationThroughTrustedDirectory(t *testing.T) {
 	ctx, path := context.Background(), nasEvidenceFixture(t)
 	directory, err := os.Open(path)

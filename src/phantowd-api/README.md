@@ -1123,8 +1123,13 @@ and refuses non-Versatile PB machines. See the
   FD 3 and FD 4. The command accepts the original two roles from provisioning
   or a previously completed transaction with a matching receipt. It preserves
   a pending file that is an exact prefix of the current policy under
-  `.nas-policy-retained-base-stage-REVISION` in the state root. The current
-  policy and its complete receipt stay available for the next boot and save.
+  `.nas-policy-retained-base-stage-REVISION` in the state root. Further
+  interrupted first writes at the same revision add `-2` through `-32` to
+  that name and preserve all earlier files. With no pending stage, rerunning
+  the command synchronizes the last retained file again. A gap, mismatched
+  evidence or another interruption after all 32 names are occupied requires
+  console review. The current policy and its complete receipt stay available
+  for the next boot and save.
 - An early Linux launcher can use `--supervise-rc0-boot` to hand off the
   same admitted state directory on FD 3, a private read-only boot record
   on FD 4 and the independent confirmed policy bytes on FD 5. FD 4 must

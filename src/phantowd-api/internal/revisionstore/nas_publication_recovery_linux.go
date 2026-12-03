@@ -141,6 +141,12 @@ func retainNASWriteStage(ctx context.Context, directory, parent *os.File, instal
 	}
 	codec := nasEvidenceCodec()
 	retained := ".nas-policy-retained-" + string(step) + "-stage-" + strconv.FormatUint(revision, 10)
+	if step == nasBaseStage {
+		retained, err = selectNASBaseStageRetention(ctx, parentFD, retained, stamp, proof, expected, set.observation.Pending)
+		if err != nil {
+			return err
+		}
+	}
 	stage, err := openPublicationEvidence(fd, parentFD, codec.PendingName, retained, stamp, len(expected))
 	if err != nil {
 		return err
@@ -173,6 +179,50 @@ func retainNASWriteStage(ctx context.Context, directory, parent *os.File, instal
 	}
 	store := Store[naspolicy.Config]{dir: fd, noAtime: true, codec: codec}
 	return store.checkDirectoryEntries(roles...)
+}
+
+// A before-base interruption leaves the current journal complete, so multiple
+// distinct save attempts can fail at the same revision. The first retention
+// name is kept for compatibility. A repeat with no source resyncs the last
+// retained stage, including when a prior rename returned an uncertain result.
+func selectNASBaseStageRetention(ctx context.Context, parentFD int, name string, root, proof unix.Stat_t,
+	expected []byte, pending bool) (string, error) {
+	const maxAttempts = 32
+	var latest, available string
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		slot := name
+		if attempt != 1 {
+			slot += "-" + strconv.Itoa(attempt)
+		}
+		var saved unix.Stat_t
+		err := unix.Fstatat(parentFD, slot, &saved, unix.AT_SYMLINK_NOFOLLOW|unix.AT_NO_AUTOMOUNT)
+		if errors.Is(err, unix.ENOENT) {
+			if available == "" {
+				available = slot
+			}
+			continue
+		}
+		if err != nil || available != "" || saved.Mode != unix.S_IFREG|0600 || saved.Dev != root.Dev ||
+			saved.Uid != root.Uid || saved.Gid != root.Gid || saved.Nlink != 1 || sameNASProofFile(saved, proof) {
+			return "", ErrReview
+		}
+		data, err := readNASEvidenceRole(ctx, parentFD, slot, len(expected), saved)
+		if err != nil || !bytes.HasPrefix(expected, data) {
+			return "", ErrReview
+		}
+		latest = slot
+	}
+	selected := latest
+	if pending {
+		selected = available
+	}
+	if selected == "" {
+		return "", ErrReview
+	}
+	return selected, nil
 }
 
 func expectedNASWriteStage(step nasWriteStage, kind naspolicyevidence.Kind, installation string,

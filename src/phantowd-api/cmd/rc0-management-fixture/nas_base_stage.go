@@ -45,28 +45,42 @@ func retainFixtureNASBase(ctx context.Context, approved []byte, revision uint64,
 	if data, err := os.ReadFile(stage); err != nil || !bytes.Equal(data, unrelated) {
 		return errors.New("base-stage refusal changed the pending bytes")
 	}
-	if err := os.WriteFile(stage, prefix, 0600); err != nil {
-		return err
+	type retainedCapture struct {
+		path   string
+		prefix []byte
+		source os.FileInfo
 	}
-	before, err := os.Stat(stage)
-	if err != nil {
-		return err
+	captures := []retainedCapture{{path: retained, prefix: prefix}}
+	if revision == 2 {
+		captures = append(captures, retainedCapture{path: retained + "-2", prefix: prefix[:1]})
 	}
-	if !nasRestoreRefused(ctx, publish()) ||
-		!nasRestoreRefused(ctx, runFixtureNASPublicationAction(ctx, retainNASBaseStage, restoreCurrentPolicy)) ||
-		!nasRestoreRefused(ctx, runFixtureNASPublicationAction(ctx, retainNASReceiptStage, proof)) {
-		return errors.New("a pending base admitted boot, self-approval or receipt-stage retention")
-	}
-	for range 2 {
-		if err := runFixtureNASPublicationAction(ctx, retainNASBaseStage, proof); err != nil {
+	for i := range captures {
+		capture := &captures[i]
+		if err := os.WriteFile(stage, capture.prefix, 0600); err != nil {
 			return err
 		}
+		capture.source, err = os.Stat(stage)
+		if err != nil {
+			return err
+		}
+		if !nasRestoreRefused(ctx, publish()) ||
+			!nasRestoreRefused(ctx, runFixtureNASPublicationAction(ctx, retainNASBaseStage, restoreCurrentPolicy)) ||
+			!nasRestoreRefused(ctx, runFixtureNASPublicationAction(ctx, retainNASReceiptStage, proof)) {
+			return errors.New("a pending base admitted boot, self-approval or receipt-stage retention")
+		}
+		for range 2 {
+			if err := runFixtureNASPublicationAction(ctx, retainNASBaseStage, proof); err != nil {
+				return err
+			}
+		}
 	}
-	if info, err := os.Stat(retained); err != nil || !os.SameFile(info, before) {
-		return errors.New("base-stage retention replaced the pending inode")
-	}
-	if data, err := os.ReadFile(retained); err != nil || !bytes.Equal(data, prefix) {
-		return errors.New("retained base stage differs")
+	for _, capture := range captures {
+		if info, err := os.Stat(capture.path); err != nil || !os.SameFile(info, capture.source) {
+			return errors.New("base-stage retention replaced the pending inode")
+		}
+		if data, err := os.ReadFile(capture.path); err != nil || !bytes.Equal(data, capture.prefix) {
+			return errors.New("retained base stage differs")
+		}
 	}
 	if info, err := os.Stat(restoreCurrentPolicy); err != nil || !os.SameFile(info, current) {
 		return errors.New("base-stage retention replaced the current policy")
@@ -78,6 +92,9 @@ func retainFixtureNASBase(ctx context.Context, approved []byte, revision uint64,
 		}
 	}
 	fmt.Printf("PHANTOWD_RC0_NAS_BASE_STAGE_RETAINED unrelated=refused approval=independent prefix=retained retry=verified previous_roles=preserved revision=%d\n", revision)
+	if len(captures) > 1 {
+		fmt.Println("PHANTOWD_RC0_NAS_REPEATED_BASE_STAGE_RETAINED attempts=2 originals=retained retry=verified revision=2")
+	}
 	return nil
 }
 
