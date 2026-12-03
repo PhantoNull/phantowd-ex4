@@ -1319,9 +1319,13 @@ and refuses non-Versatile PB machines. See the
 - With RC0 stopped, a trusted root installer can run
   --provision-rc0-samba-state with the admitted state directory on FD 3.
   It publishes the root-private samba-state directory and the private
-  and state roles used for persistent Samba databases. A second initialization
-  or an interrupted stage requires review. RC0 holds the committed directory
-  and its two roles until shutdown.
+  and state roles used for persistent Samba databases. If initial
+  provisioning was interrupted, withdraw the boot grant and run
+  `--resume-rc0-samba-state` with that same admitted directory on FD 3.
+  The command completes an existing private stage with empty known roles
+  and publishes the original directory. Existing data, unfamiliar entries,
+  unsafe bindings and an already published Samba directory require review.
+  RC0 holds the committed directory and its two roles until shutdown.
   RC0 carries a separate code-only Samba root and its build-generated
   manifest. On a kernel read-only image, the root-only verifier
   --verify-rc0-samba-code checks the complete roster through its image

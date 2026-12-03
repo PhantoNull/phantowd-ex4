@@ -1079,6 +1079,12 @@ The client also checks allowed and denied reads under the retained ACLs.
   unchanged. Linux-host tests cover the phase gate, identity gate, lock,
   redaction and unchanged journal; ARMv5 QEMU-tagged tests cross-compile but
   this new method has not yet run in guest QEMU. No RPC/HTTP path exposes it.
+  RC0 can explicitly resume interrupted first provisioning of its empty,
+  root-private Samba directory while the boot grant is withdrawn. The
+  standard ARMv5 SMB pair requires recovery of the original directory before
+  account enrollment, and verifies authenticated file operations and restored
+  ACL enforcement through the service. This recovery applies before databases
+  exist. Existing database and credential journal evidence remains in place.
   **Still required:** production listener/startup wiring and HTTP-session-to-owner
   authorization binding; a human operator workflow to reconcile or resolve
   review-required state; and production integration/recovery for session

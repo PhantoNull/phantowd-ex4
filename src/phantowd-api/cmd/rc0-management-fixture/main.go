@@ -311,7 +311,11 @@ func seed(ctx context.Context, credentials []byte, confirmedPolicy string, exerc
 	if err := provisionServiceIdentityRange(ctx, `{"first_id":23000,"last_id":23010}`); err != nil {
 		return fmt.Errorf("service identity preparation: %w", err)
 	}
-	if err := provisionSambaState(ctx); err != nil {
+	prepareSamba := provisionSambaState
+	if os.Getenv("PHANTOWD_RC0_SAMBA_STATE_RECOVERY") == "1" {
+		prepareSamba = proveSambaStateRecovery
+	}
+	if err := prepareSamba(ctx); err != nil {
 		return fmt.Errorf("Samba state preparation: %w", err)
 	}
 	registry := root + "/volume-registry"

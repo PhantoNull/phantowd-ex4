@@ -333,16 +333,24 @@ def has_clean_guest_markers(protocol, role, lines, archive_rollback=False):
 COOLING_ISCSI_READ = (
     "PHANTOWD_RC0_MIXED_COOLING_ISCSI_READ session=original request=sent result=timeout reconnect=disabled"
 )
+SAMBA_STATE_RECOVERY = (
+    "PHANTOWD_RC0_SAMBA_STATE_RECOVERY ordinary=refused absent=refused "
+    "unknown=retained nonempty=retained unsafe=refused published=original replay=refused"
+)
 
 
 def check_guest(protocol, role, code, log, archive_rollback=False, squashfs=False,
-                *, require_full_volume=False, require_memory_pressure=False, require_cooling_iscsi_read=False):
+                *, require_full_volume=False, require_memory_pressure=False, require_cooling_iscsi_read=False,
+                require_samba_state_recovery=False):
     lines = log.read_text(errors="replace").splitlines()
     if code or not has_clean_guest_markers(protocol, role, lines, archive_rollback):
         print("\n".join(lines[-32:]), file=sys.stderr)
         raise RuntimeError(f"RC0 {protocol} {role} fixture failed")
     if squashfs and lines.count(SQUASHFS_ROOT) != 1:
         raise RuntimeError(f"RC0 {protocol} {role} did not confirm a read-only SquashFS root")
+    if protocol == "smb" and role == "server" and require_samba_state_recovery:
+        if lines.count(SAMBA_STATE_RECOVERY) != 1 or lines.index(SAMBA_STATE_RECOVERY) > lines.index(SMB_ENROLLMENT):
+            raise RuntimeError("RC0 Samba state recovery did not precede account enrollment")
     if protocol == "mixed-cooling-loss":
         sequence = []
         for line in lines:
@@ -448,7 +456,8 @@ def interrupt_rehearsal(protocol, workers, deadline, squashfs):
 
 
 def run(qemu, kernel, root, state, data, output, protocol="nfs",
-        archive_rollback=False, evaluation_kernel=None, native_fixture=None):
+        archive_rollback=False, evaluation_kernel=None, native_fixture=None,
+        *, samba_state_recovery=False):
     workers = {}
     squashfs = evaluation_kernel is not None or native_fixture is not None
     budget = 205
@@ -471,6 +480,8 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
                 fixture_args = f"phantowd.state={protocol}-{role}"
                 if archive_rollback:
                     fixture_args += " phantowd.smb_archive_rollback=1"
+                if samba_state_recovery and role == "server":
+                    fixture_args += " phantowd.samba-state-recovery=1"
                 init = f"init=/rc0-fixture/init {fixture_args}"
                 if protocol == "lio":
                     init = "init=/usr/libexec/phantowd-lio-fixture-init phantowd.lio_idle=guarded " \
@@ -526,7 +537,8 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
                 if code is not None:
                     check_guest(protocol, role, code, log, archive_rollback, squashfs=squashfs,
                                 require_full_volume=protocol == "mixed", require_memory_pressure=protocol == "mixed",
-                                require_cooling_iscsi_read=protocol == "mixed-cooling-loss")
+                                require_cooling_iscsi_read=protocol == "mixed-cooling-loss",
+                                require_samba_state_recovery=samba_state_recovery)
                     pending.remove(role)
             if pending:
                 if time.monotonic() >= deadline:
@@ -617,6 +629,9 @@ if __name__ == "__main__":
                 "smb-upgrade-seed", "smb-upgrade-reopen", "smb-upgrade-rollback", SMB_INTERRUPTION,
             )):
                 sys.exit("Invalid RC0 archive rollback phase")
+            samba_state_recovery = os.environ.get("PHANTOWD_RC0_SAMBA_STATE_RECOVERY", "0")
+            if samba_state_recovery not in ("0", "1") or (samba_state_recovery == "1" and protocol != "smb"):
+                sys.exit("Invalid RC0 Samba state recovery phase")
             evaluation_kernel = os.environ.get("PHANTOWD_RC0_MIXED_SQUASHFS_KERNEL")
             if native_fixture is not None and (protocol not in ("mixed", *INTERRUPTIONS) or evaluation_kernel):
                 sys.exit("The native fixture requires a mixed or interruption profile and its Buildroot kernel")
@@ -627,6 +642,7 @@ if __name__ == "__main__":
                                      Path(evaluation_kernel))
             else:
                 run(executable, Path(images), rootfs, state_disk, data_disk, logs, protocol,
-                    archive_rollback == "1", native_fixture=native_fixture)
+                    archive_rollback == "1", native_fixture=native_fixture,
+                    samba_state_recovery=samba_state_recovery == "1")
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         sys.exit(str(error))

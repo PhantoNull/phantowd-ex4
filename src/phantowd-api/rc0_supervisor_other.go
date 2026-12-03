@@ -81,7 +81,7 @@ func provisionInheritedRC0ServiceIdentities(context.Context, io.Reader) error {
 	return errors.New("RC0 service identity provisioning requires Linux")
 }
 
-func provisionInheritedRC0SambaState(context.Context) error {
+func provisionInheritedRC0SambaState(context.Context, bool) error {
 	return errors.New("RC0 Samba state provisioning requires Linux")
 }
 

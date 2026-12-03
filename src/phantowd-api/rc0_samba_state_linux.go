@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"slices"
 
 	"golang.org/x/sys/unix"
 )
@@ -24,26 +25,28 @@ type rc0SambaState struct {
 	roles [len(rc0SambaPersistentRoles)]*os.File
 }
 
-func provisionInheritedRC0SambaState(ctx context.Context) (result error) {
-	if developmentBrowserEnrollment || ctx == nil || ctx.Err() != nil || os.Getuid() != 0 || os.Geteuid() != 0 {
+func provisionInheritedRC0SambaState(ctx context.Context, resume bool) error {
+	if ctx == nil || ctx.Err() != nil {
 		return errRC0Review
 	}
-	state, err := takeStartupFile(3, unix.S_IFDIR)
+	if resume {
+		return withWithdrawnRC0Boot(ctx, func() error {
+			root, err := lockInheritedRC0StateRoot()
+			if err != nil {
+				return err
+			}
+			return errors.Join(completeRC0SambaState(ctx, root), root.Close())
+		})
+	}
+	root, err := lockInheritedRC0StateRoot()
 	if err != nil {
 		return err
 	}
-	defer func() { result = errors.Join(result, state.Close()) }()
-	root, err := lockRC0StateRoot(state)
-	if err != nil {
-		return err
-	}
-	defer func() { result = errors.Join(result, root.Close()) }()
-	return provisionRC0SambaState(ctx, root)
+	return errors.Join(provisionRC0SambaState(ctx, root), root.Close())
 }
 
-// The caller holds the admitted state lock. The stage is durable before
-// publication begins and any interrupted stage requires review.
-func provisionRC0SambaState(ctx context.Context, root *os.File) (result error) {
+// The caller holds the admitted state lock.
+func provisionRC0SambaState(ctx context.Context, root *os.File) error {
 	if _, err := observeRC0PrivateStateDirectory(root); err != nil || ctx == nil || ctx.Err() != nil ||
 		!rc0AbsentRole(root, rc0SambaStateStage) || !rc0AbsentRole(root, rc0SambaStateRole) {
 		return errRC0Review
@@ -52,12 +55,48 @@ func provisionRC0SambaState(ctx context.Context, root *os.File) (result error) {
 	if unix.Mkdirat(parentFD, rc0SambaStateStage, 0700) != nil || unix.Fsync(parentFD) != nil {
 		return errRC0Review
 	}
+	return completeRC0SambaState(ctx, root)
+}
+
+// Only an empty provisioning stage can be completed. Open role descriptors
+// without crossing mounts and validate every existing role before creating one.
+func completeRC0SambaState(ctx context.Context, root *os.File) (result error) {
+	if _, err := observeRC0PrivateStateDirectory(root); err != nil || ctx.Err() != nil ||
+		!rc0AbsentRole(root, rc0SambaStateRole) {
+		return errRC0Review
+	}
 	stage, err := openRC0Role(root, rc0SambaStateStage, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOATIME)
 	if err != nil {
 		return errRC0Review
 	}
 	defer func() { result = errors.Join(result, stage.Close()) }()
+	original, err := observeRC0PrivateStateDirectory(stage)
+	if err != nil || !sameRC0PrivateStateRole(root, rc0SambaStateStage, original) {
+		return errRC0Review
+	}
+	names, err := stage.Readdirnames(len(rc0SambaPersistentRoles) + 1)
+	if err != nil && !errors.Is(err, io.EOF) || len(names) > len(rc0SambaPersistentRoles) {
+		return errRC0Review
+	}
+	for _, name := range names {
+		if !slices.Contains(rc0SambaPersistentRoles[:], name) {
+			return errRC0Review
+		}
+		role, err := openRC0Role(stage, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOATIME)
+		if err != nil {
+			return errRC0Review
+		}
+		if err := errors.Join(checkEmptyRC0SambaRole(role), role.Close()); err != nil {
+			return err
+		}
+	}
 	for _, role := range rc0SambaPersistentRoles {
+		if slices.Contains(names, role) {
+			continue
+		}
+		if ctx.Err() != nil {
+			return errRC0Review
+		}
 		if err := unix.Mkdirat(int(stage.Fd()), role, 0700); err != nil {
 			return errRC0Review
 		}
@@ -68,17 +107,28 @@ func provisionRC0SambaState(ctx context.Context, root *os.File) (result error) {
 	}
 	defer func() { result = errors.Join(result, dirs.Close()) }()
 	for _, dir := range dirs.roles {
-		if err := unix.Fsync(int(dir.Fd())); err != nil {
+		if err := checkEmptyRC0SambaRole(dir); err != nil || unix.Fsync(int(dir.Fd())) != nil {
 			return errRC0Review
 		}
 	}
-	original, err := observeRC0PrivateStateDirectory(stage)
-	if err != nil || !sameRC0PrivateStateRole(root, rc0SambaStateStage, original) ||
+	if !sameRC0PrivateStateRole(root, rc0SambaStateStage, original) || dirs.check(root, rc0SambaStateStage) != nil ||
 		unix.Fsync(int(stage.Fd())) != nil || ctx.Err() != nil {
 		return errRC0Review
 	}
+	parentFD := int(root.Fd())
 	if unix.Renameat2(parentFD, rc0SambaStateStage, parentFD, rc0SambaStateRole, unix.RENAME_NOREPLACE) != nil ||
 		unix.Fsync(parentFD) != nil {
+		return errRC0Review
+	}
+	return nil
+}
+
+func checkEmptyRC0SambaRole(role *os.File) error {
+	if _, err := observeRC0PrivateStateDirectory(role); err != nil {
+		return err
+	}
+	names, err := role.Readdirnames(1)
+	if len(names) != 0 || !errors.Is(err, io.EOF) {
 		return errRC0Review
 	}
 	return nil

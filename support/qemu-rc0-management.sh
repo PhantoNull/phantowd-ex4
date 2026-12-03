@@ -5,9 +5,9 @@ set -eu
 
 case "$#:${4:-}" in
     4:squashfs-persistence|4:native-xz-persistence|4:native-xz-mixed|4:native-xz-rollback|4:native-xz-interruption|4:native-xz-staged-interruption|4:native-xz-partial-interruption|4:native-xz-password-interruption|4:native-xz-nfs-interruption|4:native-xz-smb-interruption|4:native-xz-iscsi-interruption) ;;
-    3:|4:cooling-hold|4:state-media|4:network-boot-review|4:chap-rotation-review|4:maintenance-stop|4:boot-publication-recovery|4:initial-recovery|4:restore|4:registry-publication|4:admin-stage-recovery|4:admin-password-interruption|4:management-rollback|4:management-interruption|4:management-staged-interruption|4:management-partial-interruption|4:nfs|4:nfs-rollback|4:nfs-interruption|4:nfs-storage-loss|4:smb|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:smb-upgrade|4:smb-rollback|4:smb-interruption|4:iscsi|4:iscsi-rollback|4:iscsi-interruption|4:iscsi-loss|4:iscsi-storage-loss|4:mixed|4:mixed-cooling-loss) ;;
+    3:|4:cooling-hold|4:state-media|4:network-boot-review|4:chap-rotation-review|4:maintenance-stop|4:boot-publication-recovery|4:initial-recovery|4:restore|4:registry-publication|4:admin-stage-recovery|4:admin-password-interruption|4:management-rollback|4:management-interruption|4:management-staged-interruption|4:management-partial-interruption|4:nfs|4:nfs-rollback|4:nfs-interruption|4:nfs-storage-loss|4:smb|4:smb-state-recovery|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:smb-upgrade|4:smb-rollback|4:smb-interruption|4:iscsi|4:iscsi-rollback|4:iscsi-interruption|4:iscsi-loss|4:iscsi-storage-loss|4:mixed|4:mixed-cooling-loss) ;;
     *)
-        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [cooling-hold|state-media|network-boot-review|chap-rotation-review|maintenance-stop|boot-publication-recovery|initial-recovery|restore|registry-publication|admin-stage-recovery|admin-password-interruption|squashfs-persistence|native-xz-persistence|native-xz-mixed|native-xz-rollback|native-xz-interruption|native-xz-staged-interruption|native-xz-partial-interruption|native-xz-password-interruption|native-xz-nfs-interruption|native-xz-smb-interruption|native-xz-iscsi-interruption|management-rollback|management-interruption|management-staged-interruption|management-partial-interruption|nfs|nfs-rollback|nfs-interruption|nfs-storage-loss|smb|smb-legacy|smb-loss|smb-storage-loss|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-rollback|iscsi-interruption|iscsi-loss|iscsi-storage-loss|mixed|mixed-cooling-loss]' >&2
+        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [cooling-hold|state-media|network-boot-review|chap-rotation-review|maintenance-stop|boot-publication-recovery|initial-recovery|restore|registry-publication|admin-stage-recovery|admin-password-interruption|squashfs-persistence|native-xz-persistence|native-xz-mixed|native-xz-rollback|native-xz-interruption|native-xz-staged-interruption|native-xz-partial-interruption|native-xz-password-interruption|native-xz-nfs-interruption|native-xz-smb-interruption|native-xz-iscsi-interruption|management-rollback|management-interruption|management-staged-interruption|management-partial-interruption|nfs|nfs-rollback|nfs-interruption|nfs-storage-loss|smb|smb-state-recovery|smb-legacy|smb-loss|smb-storage-loss|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-rollback|iscsi-interruption|iscsi-loss|iscsi-storage-loss|mixed|mixed-cooling-loss]' >&2
         exit 2 ;;
 esac
 images=$1
@@ -204,6 +204,9 @@ case " $(cat /proc/cmdline) " in
 esac
 case " $(cat /proc/cmdline) " in
     *' phantowd.smb_archive_rollback=1 '*) export PHANTOWD_RC0_SMB_ARCHIVE_ROLLBACK=1 ;;
+    *' phantowd.samba-state-recovery=1 '*)
+        [ "$phase" = smb-server ]
+        export PHANTOWD_RC0_SAMBA_STATE_RECOVERY=1 ;;
     *' phantowd.tls-interruption=1 '*)
         [ "$phase" = verify ]
         export PHANTOWD_RC0_TLS_INTERRUPTION=1 ;;
@@ -462,7 +465,11 @@ run_pair() {
     if [ "$mode" = native-xz-mixed ]; then
         set -- --native-fixture "$fixture_disk" "$@"
     fi
-    python3 -B "$support/qemu-rc0-pair.py" "$@"
+    case "$mode:$protocol" in
+        all:smb|smb-state-recovery:smb)
+            PHANTOWD_RC0_SAMBA_STATE_RECOVERY=1 python3 -B "$support/qemu-rc0-pair.py" "$@" ;;
+        *) python3 -B "$support/qemu-rc0-pair.py" "$@" ;;
+    esac
 }
 
 run_boot() {
@@ -916,6 +923,7 @@ if [ "$mode" != all ]; then
         management-rollback|management-interruption|management-staged-interruption|management-partial-interruption) run_management_rollback ;;
         nfs-rollback|nfs-interruption|iscsi-rollback|iscsi-interruption) run_archive_rollback ;;
         smb-upgrade|smb-rollback|smb-interruption) run_smb_upgrade ;;
+        smb-state-recovery) run_pair smb ;;
         *) run_pair "$mode" ;;
     esac
     sha256sum -c "$scratch/base.sha256"
