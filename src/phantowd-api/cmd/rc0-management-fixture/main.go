@@ -319,7 +319,7 @@ func seedManagementState(ctx context.Context, credentials []byte, confirmedPolic
 	}
 	defer os.Remove(tlsInput)
 	installState := func(publicOrigin, policyFile string, admin []byte) error {
-		return invokeInitialState(ctx, "--provision-rc0-state", publicOrigin, policyFile, tlsInput, admin)
+		return invokeInitialState(ctx, "--provision-rc0-state", publicOrigin, policyFile, tlsInput, admin, false)
 	}
 	if !exerciseRefusals {
 		return installState(origin, policyInput, credentials)

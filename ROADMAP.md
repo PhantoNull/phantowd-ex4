@@ -2539,7 +2539,10 @@ milestone before enabling its controls; M1/M6 for deployment.
   is limited to the QEMU development build. An operator can enter and
   confirm the credentials on an admitted foreground root console while
   provisioning or resuming RC0 state. The same independently confirmed
-  policy and TLS grants apply. Platform admission of the console and state
+  policy and TLS grants apply. The clean RC0 comparison requires the
+  console provisioning, resumption and retry records from both ARMv5 lanes
+  before accepting the authenticated recovery.
+  Platform admission of the console and state
   medium, persistent first-use authority and reset recovery remain open.
 - **M5.2 — HTTPS lifecycle.** Specify initial certificate trust, device naming,
   replacement/renewal, key permissions, time errors and restart behavior.

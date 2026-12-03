@@ -142,7 +142,8 @@ sh "$external/support/container/build-qemu-iscsi-client.sh" "$external" \
 PHANTOWD_RC0_ISCSI_CLIENT="$iscsi_build/phantowd-iscsi-fixture-client" \
     sh "$external/support/qemu-rc0-management.sh" "$output/images" "$output/host/bin/go" \
     "$evidence/xz/network" native-xz-mixed
-PHANTOWD_RC0_SEED_FIXTURE=1 PHANTOWD_RC0_ISCSI_CLIENT="$iscsi_build/phantowd-iscsi-fixture-client" \
+PHANTOWD_RC0_SEED_FIXTURE=1 PHANTOWD_RC0_CONSOLE_ENROLLMENT=1 \
+    PHANTOWD_RC0_ISCSI_CLIENT="$iscsi_build/phantowd-iscsi-fixture-client" \
     sh "$external/support/qemu-rc0-management.sh" "$output/images" "$output/host/bin/go" \
     "$evidence/rc0-management"
 

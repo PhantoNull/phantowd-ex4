@@ -614,12 +614,19 @@ archives before keeping the full receipt. Recheck one archived lane from the
 exact source checkout named by the receipt.
 
 ```sh
-sh support/rc0-reproducibility-receipt.sh --verify-initial-recovery \
+sh support/rc0-reproducibility-receipt.sh --verify-initial-recovery-console \
   "$INITIAL_RECOVERY_ARCHIVE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$BUILD_LANE"
 ```
 
 Use the artifact `phantowd-rc0-initial-recovery-ATTEMPT-LANE` for that run.
 The result covers the two QEMU boots on disposable state media.
+The first boot must provision the administrator through the guest's private
+terminal before syncing state. The second boot
+must resume and retry through the same terminal interface. Each action
+checks the terminal settings before supplying credentials and after the
+command exits. The checker requires both console confirmations before the
+original-state and HTTPS recovery markers. Use `--verify-initial-recovery`
+for earlier runs whose recorded workflow used that option.
 
 ## Verify the management certificate across boots
 

@@ -347,6 +347,43 @@ class BuildFeedbackTests(unittest.TestCase):
             (evidence / "extra").touch()
             refuse(complete, 1, "unexpected recovery campaign evidence roster")
 
+    def test_initial_recovery_console_evidence_requires_the_ordered_actions(self):
+        script = ROOT / "support/qemu-rc0-check-initial-recovery.sh"
+        console = "PHANTOWD_RC0_CONSOLE_ENROLLMENT action="
+        provision = f"{console}provision-rc0-state echo_restored=true"
+        resume = f"{console}resume-rc0-state echo_restored=true"
+        staged = "PHANTOWD_RC0_INITIAL_RECOVERY_STAGE roles=complete synced=true shutdown=awaited"
+        interrupted = "PHANTOWD_RC0_INITIAL_RECOVERY_INTERRUPTED guest=armv5 signal=SIGKILL synced=true"
+        replay = "EXT4-fs (sdb): recovery complete"
+        retained = ("PHANTOWD_RC0_INITIAL_RETENTION_READY original_inode=retained partial_bytes=unchanged "
+                    "no_replace=verified retry=verified renewed_provisioning=verified published_state=protected")
+        reviewed = ("PHANTOWD_RC0_INITIAL_REVIEW_READY busy=refused empty=verified incomplete=verified fifo=refused "
+                    "conflict=flagged unknown=flagged published=verified")
+        recovered = ("PHANTOWD_RC0_INITIAL_RECOVERY_READY mismatch=refused aliases=refused unknown=retained "
+                     "roles=unchanged retry=verified https_admin=verified unmounted=true")
+        reboot = "reboot: Restarting system"
+        stage_rows = (provision, staged, interrupted)
+        recovery_rows = (replay, resume, resume, retained, reviewed, recovered, reboot)
+        with tempfile.TemporaryDirectory() as temporary:
+            stage_log = pathlib.Path(temporary) / "stage.log"
+            recovery_log = pathlib.Path(temporary) / "recover.log"
+
+            def check(stage, recovery, expected, strict=True):
+                stage_log.write_text("\n".join(stage) + "\n")
+                recovery_log.write_text("\n".join(recovery) + "\n")
+                arguments = ["--require-console"] if strict else []
+                result = subprocess.run(["sh", script, *arguments, stage_log, recovery_log],
+                                        check=False, capture_output=True, text=True)
+                self.assertEqual(result.returncode, expected, result.stderr)
+
+            check(stage_rows, recovery_rows, 0)
+            check(stage_rows[1:], (replay, retained, reviewed, recovered, reboot), 0, strict=False)
+            check(stage_rows[1:], recovery_rows, 1)
+            check((staged, provision, interrupted), recovery_rows, 1)
+            check(stage_rows, (replay, resume, retained, reviewed, recovered, reboot), 1)
+            check(stage_rows, (resume, replay, resume, retained, reviewed, recovered, reboot), 1)
+            check(stage_rows, (replay, resume, resume, resume, retained, reviewed, recovered, reboot), 1)
+
     def test_archive_rehearsal_checks_preview_before_opening_images(self):
         script = ROOT / "support/qemu-rc0-archive-rollback.sh"
         with tempfile.TemporaryDirectory() as temporary:

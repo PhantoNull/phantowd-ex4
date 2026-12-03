@@ -527,7 +527,7 @@ jobs:
       - name: Verify both initial state recovery records against the comparison receipt
         run: |
           for lane in one two; do
-            sh support/rc0-reproducibility-receipt.sh --verify-initial-recovery \
+            sh support/rc0-reproducibility-receipt.sh --verify-initial-recovery-console \
               "$RUNNER_TEMP/rc0-initial-recovery/phantowd-rc0-initial-recovery-$GITHUB_RUN_ATTEMPT-$lane" \
               "$RUNNER_TEMP/rc0-reproducibility.txt" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$lane"
           done

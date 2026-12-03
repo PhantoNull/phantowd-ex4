@@ -19,6 +19,11 @@ case "$seed_fixture:$mode" in
     0:*|1:all|1:squashfs-persistence|1:native-xz-persistence|rollback:management-rollback|rollback:native-xz-rollback) ;;
     *) echo 'The seed fixture requires the three-boot management rehearsal' >&2; exit 2 ;;
 esac
+console_fixture=${PHANTOWD_RC0_CONSOLE_ENROLLMENT:-0}
+case "$console_fixture:$mode" in
+    0:*|1:all|1:initial-recovery) ;;
+    *) echo 'The console fixture requires initial state recovery' >&2; exit 2 ;;
+esac
 persistence_kernel=${PHANTOWD_RC0_PERSISTENCE_SQUASHFS_KERNEL:-}
 case "$mode:$persistence_kernel" in
     squashfs-persistence:?*)
@@ -228,9 +233,18 @@ case "$phase" in
     initial-recovery-*)
         mkdir -m 0700 /run/rc0-recovery-confirmation
         mount -t ext4 /dev/sdc /run/rc0-recovery-confirmation
+        case " $(cat /proc/cmdline) " in
+            *' phantowd.console-enrollment=1 '*)
+                mkdir -p /dev/pts
+                mount -t devpts -o mode=0600 devpts /dev/pts
+                export PHANTOWD_RC0_CONSOLE_ENROLLMENT=1 ;;
+        esac
         if ! "$fixture/runner" "$phase"; then
             echo PHANTOWD_RC0_SUPERVISOR_FAILED
             exec reboot -f
+        fi
+        if [ "${PHANTOWD_RC0_CONSOLE_ENROLLMENT:-0}" = 1 ]; then
+            umount /dev/pts
         fi
         if [ "$phase" = initial-recovery-stage ]; then
             sync
@@ -456,6 +470,9 @@ run_boot() {
         1:seed|1:verify|1:rotated|rollback:seed|rollback:verify|rollback:rotated)
             fixture_arguments="$fixture_arguments phantowd.seed-fixture=$seed_fixture" ;;
     esac
+    case "$console_fixture:$boot_phase" in
+        1:initial-recovery-*) fixture_arguments="$fixture_arguments phantowd.console-enrollment=1" ;;
+    esac
     # The hosted reader has a different UID. Keep the fixture inputs private.
     (umask 022; : > "$log")
     set -- "$qemu" \
@@ -505,7 +522,11 @@ run_initial_recovery() {
     run_boot initial-recovery-stage "$recovery_disk" "$confirmation_disk"
     run_boot initial-recovery-resume "$recovery_disk" "$confirmation_disk"
     stage_log="$log_prefix.initial-recovery-stage.log"
-    if ! sh "$support/qemu-rc0-check-initial-recovery.sh" "$stage_log" "$log"; then
+    set -- "$stage_log" "$log"
+    if [ "$console_fixture" = 1 ]; then
+        set -- --require-console "$@"
+    fi
+    if ! sh "$support/qemu-rc0-check-initial-recovery.sh" "$@"; then
         tail -n 30 "$stage_log" "$log" >&2
         exit 1
     fi

@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"reflect"
+	"strings"
 
 	"golang.org/x/sys/unix"
 )
@@ -27,9 +28,10 @@ const (
 	recoveryPolicy     = recoveryInputs + "/policy"
 	recoveryTLS        = recoveryInputs + "/tls"
 	recoveryReceipt    = recoveryInputs + "/receipt"
+	initialConsoleEnv  = "PHANTOWD_RC0_CONSOLE_ENROLLMENT"
 )
 
-func invokeInitialState(ctx context.Context, action, publicOrigin, policyFile, tlsFile string, admin []byte) (result error) {
+func invokeInitialState(ctx context.Context, action, publicOrigin, policyFile, tlsFile string, admin []byte, console bool) (result error) {
 	cmd := exec.CommandContext(ctx, api, action, "--nas-installation-id", install)
 	cmd.Env = []string{"PHANTOWD_PUBLIC_ORIGIN=" + publicOrigin}
 	cmd.Stdin, cmd.Stderr = bytes.NewReader(admin), os.Stderr
@@ -40,6 +42,14 @@ func invokeInitialState(ctx context.Context, action, publicOrigin, policyFile, t
 		}
 		defer func() { result = errors.Join(result, file.Close()) }()
 		cmd.ExtraFiles = append(cmd.ExtraFiles, file)
+	}
+	if console {
+		cmd.Args = append(cmd.Args, "--rc0-console-admin")
+		if err := runInitialStateConsole(cmd, admin); err != nil {
+			return err
+		}
+		fmt.Printf("PHANTOWD_RC0_CONSOLE_ENROLLMENT action=%s echo_restored=true\n", strings.TrimPrefix(action, "--"))
+		return nil
 	}
 	return cmd.Run()
 }
@@ -174,7 +184,8 @@ func prepareInitialRecovery(ctx context.Context, credentials []byte) error {
 	if err := os.WriteFile(recoveryTLS, pair, 0600); err != nil {
 		return err
 	}
-	if err := invokeInitialState(ctx, "--provision-rc0-state", origin, recoveryPolicy, recoveryTLS, credentials); err != nil {
+	if err := invokeInitialState(ctx, "--provision-rc0-state", origin, recoveryPolicy, recoveryTLS, credentials,
+		os.Getenv(initialConsoleEnv) == "1"); err != nil {
 		return fmt.Errorf("prepare the three initial roles: %w", err)
 	}
 	if err := checkInitialStateReview(ctx, "published", "present", "absent", "present"); err != nil {
@@ -251,7 +262,7 @@ func checkInitialRecovery(ctx context.Context, credentials []byte) error {
 		return err
 	}
 	resume := func(policyFile, tlsFile string, admin []byte) error {
-		return invokeInitialState(ctx, "--resume-rc0-state", origin, policyFile, tlsFile, admin)
+		return invokeInitialState(ctx, "--resume-rc0-state", origin, policyFile, tlsFile, admin, false)
 	}
 	refuse := func(label, policyFile, tlsFile string, admin []byte) error {
 		var exit *exec.ExitError
@@ -292,8 +303,9 @@ func checkInitialRecovery(ctx context.Context, credentials []byte) error {
 			return err
 		}
 	}
+	console := os.Getenv(initialConsoleEnv) == "1"
 	for range 2 {
-		if err := resume(recoveryPolicy, recoveryTLS, credentials); err != nil {
+		if err := invokeInitialState(ctx, "--resume-rc0-state", origin, recoveryPolicy, recoveryTLS, credentials, console); err != nil {
 			return fmt.Errorf("resume the independently confirmed initial state: %w", err)
 		}
 		if observed, err := snapshotInitialState(root); err != nil || observed != expected {
