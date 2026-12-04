@@ -22,6 +22,7 @@ from unittest import mock
 SUPPORT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SUPPORT))
 import lun_restore_evidence
+import restore_block_devices
 import share_identity_review
 import share_restore_evidence
 import volume_restore_evidence
@@ -49,8 +50,8 @@ def digest(path):
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
-def require_restore_inputs_retained(module, paths, verify):
-    collect = module.collect_entries
+def require_restore_inputs_retained(module, paths, verify, *, collector="collect_entries"):
+    collect = getattr(module, collector)
     for path in paths:
         original_digest = digest(path)
         original_inode = path.stat().st_ino
@@ -61,7 +62,7 @@ def require_restore_inputs_retained(module, paths, verify):
             replacement.replace(path)
             return collect(tree)
 
-        with mock.patch.object(module, "collect_entries", side_effect=replace_before_collection):
+        with mock.patch.object(module, collector, side_effect=replace_before_collection):
             try:
                 verify()
             except ValueError:
@@ -465,9 +466,8 @@ def check_share_identity_review(root, source, expected):
           "unmapped=reported non_posix=review malformed=refused mode_conflict=refused pins=verified")
 
 
-def check_remapped_share_restore(root, archive, source):
-    restored = root / "mapped-restore"
-    restore(archive, restored)
+def make_identity_remap_fixture(root, source, restored):
+    root.mkdir()
     target_rows = json.loads(source.read_text(encoding="utf-8"))
     owners = {row["uid"] for row in target_rows["entries"].values()}
     groups = {row["gid"] for row in target_rows["entries"].values()}
@@ -501,6 +501,17 @@ def check_remapped_share_restore(root, archive, source):
         "uids": [[old, new] for new, old in users.items()],
         "gids": [[old, new] for new, old in groups.items()],
     }
+    mapping.write_text(json.dumps(approved_map), encoding="utf-8")
+    return legacy, roster, mapping
+
+
+def check_remapped_share_restore(root, archive, source):
+    restored = root / "mapped-restore"
+    restore(archive, restored)
+    legacy, roster, mapping = make_identity_remap_fixture(root / "identity-inputs", source, restored)
+    approved_map = json.loads(mapping.read_bytes())
+    old_extra_uid, extra_uid = approved_map["uids"][0]
+    target_rows = json.loads(legacy.read_bytes())
     original_pin = digest(legacy)
     roster_pin = digest(roster)
 
@@ -546,9 +557,9 @@ def check_remapped_share_restore(root, archive, source):
             matched["restored_manifest_sha256"] == hashlib.sha256(observed.stdout).hexdigest(),
             "mapped verification did not bind the exact restored tree")
     check({**approved_map, "uids": approved_map["uids"][1:]}, 1)
-    check({**approved_map, "uids": [[users[extra_uid], NAMED_UID], *approved_map["uids"][1:]]}, 1)
+    check({**approved_map, "uids": [[old_extra_uid, NAMED_UID], *approved_map["uids"][1:]]}, 1)
     check({**approved_map, "gids": [*approved_map["gids"], approved_map["gids"][0]]}, 1)
-    check({**approved_map, "uids": [[users[extra_uid], extra_uid + 100000], *approved_map["uids"][1:]]}, 1)
+    check({**approved_map, "uids": [[old_extra_uid, extra_uid + 100000], *approved_map["uids"][1:]]}, 1)
     check(approved_map, 1, map_pin="0" * 64)
     inconsistent = root / "mapped-inconsistent-acl.json"
     for path in ("data/document", "data/alias"):
@@ -1026,6 +1037,87 @@ def rehearse_lun_restore_space(root):
     print("PHANTOWD_LUN_RESTORE_SPACE pin=verified rounding=per-lun inodes=verified geometry=verified overflow=refused")
 
 
+def block_node(sysfs, relative, dev, *, partition=False, disk=False, slaves=()):
+    node = sysfs / "devices" / relative
+    node.mkdir(parents=True)
+    number = f"{os.major(dev)}:{os.minor(dev)}"
+    (node / "dev").write_text(number + "\n", encoding="ascii")
+    if partition:
+        (node / "partition").write_text("1\n", encoding="ascii")
+    else:
+        (node / "slaves").mkdir()
+        for slave in slaves:
+            (node / "slaves" / slave.name).symlink_to(slave)
+    if disk:
+        (node / "device").mkdir()
+    (sysfs / "dev/block").mkdir(parents=True, exist_ok=True)
+    (sysfs / "dev/block" / number).symlink_to(node)
+    return node
+
+
+def check_restore_block_devices(root, argv, inputs):
+    destination_dev = Path(argv[0]).stat().st_dev
+    backup_parent = "/dev/shm" if Path("/dev/shm").stat().st_dev != destination_dev else "/tmp"
+    with tempfile.TemporaryDirectory(prefix="phw-restore-backup-", dir=backup_parent) as directory:
+        backup = Path(directory)
+        migrated = list(argv)
+        for flag, path in inputs.items():
+            copied = backup / path.name
+            if path.is_dir():
+                shutil.copytree(path, copied)
+            else:
+                shutil.copyfile(path, copied)
+            migrated[migrated.index(flag) + 1] = str(copied)
+        args = volume_restore_evidence.parse_args([*migrated, "--require-separate-backup-devices"])
+        backup_dev = backup.stat().st_dev
+        require(destination_dev != backup_dev, "fixture backup must be on a different filesystem")
+        sysfs = root / "restore-sysfs"
+        disk_a, disk_b = (os.makedev(240, minor) for minor in (1, 2))
+        destination = block_node(sysfs, "pci/diskA", disk_a, disk=True)
+        other = block_node(sysfs, "pci/diskB", disk_b, disk=True)
+        block_node(sysfs, "pci/diskA/partition1", destination_dev, partition=True)
+        backup_node = block_node(sysfs, "virtual/block/mdBackup", backup_dev, slaves=(other,))
+        alias = block_node(sysfs, "pci/diskA/partition2", os.makedev(240, 3), partition=True)
+        slave_dir = backup_node / "slaves"
+
+        def verify():
+            report = volume_restore_evidence.verify_volume(args)
+            require(report["verified"] and report["backup_filesystem_separation"] == "verified" and
+                    report["backup_block_device_separation"] == "verified",
+                    "combined verification must attest matching bytes on disjoint backing disks")
+
+        def require_refusal(reason):
+            try:
+                verify()
+            except restore_block_devices.BackupDeviceReview as error:
+                require(str(error) == reason, "unexpected backing device refusal")
+            else:
+                raise RuntimeError("combined verification accepted uncertain backing disks")
+
+        topology = restore_block_devices.block_topology
+        with mock.patch.object(restore_block_devices, "block_topology", side_effect=lambda dev: topology(dev, sysfs)):
+            verify()
+            (slave_dir / alias.name).symlink_to(alias)
+            require_refusal("Backup and destination share a backing block device")
+            (slave_dir / alias.name).unlink()
+
+            (slave_dir / other.name).unlink()
+            require_refusal("Backup or destination block backing is unavailable")
+            (slave_dir / other.name).symlink_to(other)
+
+            original_entries = volume_restore_evidence.manifest_entries
+
+            def change_backing_during_comparison(tree):
+                (slave_dir / destination.name).symlink_to(destination)
+                return original_entries(tree)
+
+            with mock.patch.object(volume_restore_evidence, "manifest_entries", side_effect=change_backing_during_comparison):
+                require_refusal("Backup or destination block topology changed during verification")
+            (slave_dir / destination.name).unlink()
+            verify()
+    print("PHANTOWD_VOLUME_BACKUP_BLOCK_DEVICES separate=verified shared_partition=refused unknown=refused changed=refused")
+
+
 def rehearse_shared_volume(root, source, source_pin, archive, archive_pin, lun_backup, lun_pin):
     volume = root / "shared-volume"
     volume.mkdir()
@@ -1086,6 +1178,10 @@ def rehearse_shared_volume(root, source, source_pin, archive, archive_pin, lun_b
                                     capture_output=True, timeout=30)
     require(same_filesystem.returncode == 1 and not same_filesystem.stdout,
             "same-filesystem backups must not produce evidence of filesystem separation")
+    check_restore_block_devices(root, argv, {
+        "--share-manifest": source, "--share-backup-archive": archive,
+        "--lun-manifest": lun_manifest, "--raw-lun-backup-directory": backups,
+    })
 
     document = share / "data/document"
     permissions = stat.S_IMODE(document.stat().st_mode)
@@ -1184,6 +1280,53 @@ def rehearse_shared_volume(root, source, source_pin, archive, archive_pin, lun_b
           "metadata_change=refused raw_backup_change=refused wrong_mount=refused "
           "late_replacement=refused late_share_change=refused extra_entries=refused "
           "late_extra_entry=refused same_backup_filesystem=refused")
+
+    rehearse_shared_volume_remap(root, volume, source, archive, argv)
+
+
+def rehearse_shared_volume_remap(root, volume, source, archive, argv):
+    share = volume / "remapped-share"
+    restore(archive, share)
+    legacy, roster, mapping = make_identity_remap_fixture(root / "volume-identity-inputs", source, share)
+    argv = list(argv)
+    for flag, value in (("--share-directory", share.name), ("--share-manifest", legacy),
+                        ("--share-manifest-sha256", digest(legacy))):
+        argv[argv.index(flag) + 1] = str(value)
+    options = ["--identity-roster", str(roster), "--roster-sha256", digest(roster),
+               "--identity-map", str(mapping), "--identity-map-sha256", digest(mapping)]
+    command = [sys.executable, "-B", str(SUPPORT / "volume_restore_evidence.py"), *argv]
+
+    exact = subprocess.run(command, capture_output=True, timeout=30)
+    require(exact.returncode == 2 and json.loads(exact.stdout)["lun_set"]["verified"],
+            "exact comparison must reject different IDs even when the LUN is correct")
+    remapped = subprocess.run([*command, *options], capture_output=True, timeout=30)
+    captured = manifest_command(share)
+    report = json.loads(remapped.stdout) if remapped.returncode == 0 else {}
+    require(report.get("verified") and report["lun_set"]["verified"] and
+            report["share"]["source_manifest_sha256"] == digest(legacy) and
+            report["share"]["identity_roster_sha256"] == digest(roster) and
+            report["share"]["identity_mapping_sha256"] == digest(mapping) and
+            captured.returncode == 0 and report["share"]["restored_manifest_sha256"] ==
+            hashlib.sha256(captured.stdout).hexdigest() and os.fsencode(root) not in remapped.stdout,
+            "a correct remap must verify together with the original LUN and bind every identity input")
+
+    for invalid, exit_code in ((options[:-2], 2), ([*options[:-1], "0" * 64], 1)):
+        refused = subprocess.run([*command, *invalid], capture_output=True, timeout=30)
+        require(refused.returncode == exit_code and not refused.stdout and os.fsencode(root) not in refused.stderr,
+                "incomplete or unpinned identity inputs must refuse without a report")
+
+    args = volume_restore_evidence.parse_args([*argv, *options])
+    require_restore_inputs_retained(volume_restore_evidence, (roster, mapping),
+                                   lambda: volume_restore_evidence.verify_volume(args),
+                                   collector="manifest_entries")
+    _, extra_uid = json.loads(mapping.read_bytes())["uids"][0]
+    os.setxattr(share / "data", DEFAULT_ACL, acl(NAMED_UID, NAMED_GID, extra_uid=extra_uid))
+    mismatched = subprocess.run([*command, *options], capture_output=True, timeout=30)
+    mismatch = json.loads(mismatched.stdout) if mismatched.returncode == 2 else {}
+    require(mismatch.get("lun_set", {}).get("verified") and mismatch["share"]["differences"] == {"posix_acl": 1},
+            "a permission swap must refuse the combined restore even with the correct LUN")
+    print("PHANTOWD_SHARED_VOLUME_REMAP owners=verified access_and_default_acl=verified lun=verified "
+          "missing_options=refused wrong_pin=refused late_identity_replacement=refused permissions_swap=detected")
 
 
 def rehearse_lun_restore(root, share_source, share_pin, share_archive, archive_pin):

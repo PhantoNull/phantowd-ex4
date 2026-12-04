@@ -957,6 +957,93 @@ awk -v report="$staged_chap" '/^PHANTOWD_RC0_CHAP_ROTATION_REVIEW / { print repo
 seal_recovery_layout "$@"
 expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one file-services-staged-chap
 
+awk -v report="$staged_chap" '1; /^PHANTOWD_RC0_CHAP_ROTATION_REVIEW / { print report }' \
+    "$temporary/legacy-chap.log" > "$state_recovery/$chap_log"
+seal_recovery_layout "$@"
+run_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one file-services-staged-chap >/dev/null
+expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one stopped-network-review
+grep -F "state-recovery evidence lacks an ordered result and shutdown in $ipv4_log" "$temporary/receipt-error" >/dev/null
+awk '/^PHANTOWD_RC0_NETWORK_BOOT_REVIEW / {
+        print "PHANTOWD_RC0_INIT_STATUS state=review-required"
+        print "PHANTOWD_RC0_INIT_REVIEW_REASON reason=network-trial-state-unconfirmed"
+        print "PHANTOWD_RC0_INIT_STATUS state=stopped"
+        print "PHANTOWD_RC0_INIT_STATUS state=review-required"
+        print "PHANTOWD_RC0_INIT_REVIEW_REASON reason=network-trial-publication-unconfirmed"
+        print "PHANTOWD_RC0_INIT_STATUS state=review-required"
+        print "PHANTOWD_RC0_INIT_REVIEW_REASON reason=network-trial-publication-unconfirmed"
+        print "PHANTOWD_RC0_STOPPED_NETWORK_REVIEW missing=review empty=stopped intent=review stage=review evidence=retained"
+    }
+    1' "$state_recovery/$ipv4_log" > "$temporary/state-stopped-network.log"
+cp "$temporary/state-stopped-network.log" "$state_recovery/$ipv4_log"
+seal_recovery_layout "$@"
+run_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one stopped-network-review >/dev/null
+for edit in '/^PHANTOWD_RC0_STOPPED_NETWORK_REVIEW /d' \
+    '/^PHANTOWD_RC0_INIT_REVIEW_REASON reason=network-trial-state-unconfirmed/d' \
+    's/state=stopped/state=ready/' '/^PHANTOWD_RC0_INIT_STATUS state=stopped/p' \
+    's/evidence=retained/evidence=changed/'
+do
+    sed "$edit" "$temporary/state-stopped-network.log" > "$state_recovery/$ipv4_log"
+    seal_recovery_layout "$@"
+    expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one stopped-network-review
+    grep -F "state-recovery evidence lacks an ordered result and shutdown in $ipv4_log" "$temporary/receipt-error" >/dev/null
+done
+awk '/^PHANTOWD_RC0_STOPPED_NETWORK_REVIEW / { stopped = $0; next }
+    1; /^PHANTOWD_RC0_NETWORK_BOOT_REVIEW / { print stopped }' \
+    "$temporary/state-stopped-network.log" > "$state_recovery/$ipv4_log"
+seal_recovery_layout "$@"
+expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one stopped-network-review
+grep -F "state-recovery evidence lacks an ordered result and shutdown in $ipv4_log" "$temporary/receipt-error" >/dev/null
+
+cp "$temporary/state-stopped-network.log" "$state_recovery/$ipv4_log"
+seal_recovery_layout "$@"
+run_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one stopped-network-review >/dev/null
+expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one state-inode-save
+grep -F "state-recovery evidence lacks an ordered result and shutdown in $media_log" "$temporary/receipt-error" >/dev/null
+inode_save='PHANTOWD_RC0_NAS_INODE_SAVE_REFUSAL nas=refused file_services=refused no_stage=verified policy=original explicit_retry=verified'
+awk -v report="$inode_save" '/^PHANTOWD_RC0_NAS_FULL_MEDIA / { print report } 1' \
+    "$temporary/state-repeated-full-media.log" > "$temporary/state-inode-save.log"
+cp "$temporary/state-inode-save.log" "$state_recovery/$media_log"
+seal_recovery_layout "$@"
+run_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one state-inode-save >/dev/null
+for edit in '/^PHANTOWD_RC0_NAS_INODE_SAVE_REFUSAL /p' 's/explicit_retry=verified/explicit_retry=missing/'; do
+    sed "$edit" "$temporary/state-inode-save.log" > "$state_recovery/$media_log"
+    seal_recovery_layout "$@"
+    expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one state-inode-save
+done
+awk -v report="$inode_save" '1; /^PHANTOWD_RC0_NAS_FULL_MEDIA / { print report }' \
+    "$temporary/state-repeated-full-media.log" > "$state_recovery/$media_log"
+seal_recovery_layout "$@"
+expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one state-inode-save
+
+cp "$temporary/state-inode-save.log" "$state_recovery/$media_log"
+seal_recovery_layout "$@"
+run_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one state-inode-save >/dev/null
+expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one stopped-nas-review
+grep -F "state-recovery evidence lacks an ordered result and shutdown in $media_log" "$temporary/receipt-error" >/dev/null
+awk '/^PHANTOWD_RC0_NAS_REPEATED_FULL_MEDIA / {
+        print "PHANTOWD_RC0_INIT_REVIEW_REASON reason=nas-policy-publication-unconfirmed"
+        print "PHANTOWD_RC0_INIT_REVIEW_REASON reason=nas-policy-publication-unconfirmed"
+        print "PHANTOWD_RC0_INIT_STATUS state=stopped"
+        print "PHANTOWD_RC0_INIT_REVIEW_REASON reason=nas-policy-confirmation-unavailable"
+        print "PHANTOWD_RC0_INIT_STATUS state=stopped"
+        print
+        print "PHANTOWD_RC0_STOPPED_NAS_POLICY pending=review evidence=retained recovered=stopped stale_grant=review confirmed_grant=stopped"
+        next
+    }
+    1' "$temporary/state-inode-save.log" > "$temporary/state-stopped-nas.log"
+cp "$temporary/state-stopped-nas.log" "$state_recovery/$media_log"
+seal_recovery_layout "$@"
+run_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one stopped-nas-review >/dev/null
+for edit in '/^PHANTOWD_RC0_INIT_STATUS state=stopped/d' \
+    '/^PHANTOWD_RC0_INIT_REVIEW_REASON reason=nas-policy-confirmation-unavailable/p' \
+    's/evidence=retained recovered=stopped/evidence=changed recovered=stopped/'
+do
+    sed "$edit" "$temporary/state-stopped-nas.log" > "$state_recovery/$media_log"
+    seal_recovery_layout "$@"
+    expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one stopped-nas-review
+    grep -F "state-recovery evidence lacks an ordered result and shutdown in $media_log" "$temporary/receipt-error" >/dev/null
+done
+
 initial="$temporary/initial-recovery"
 mkdir "$initial"
 cp "$trial/source.txt" "$trial/SHA256SUMS" "$initial/"

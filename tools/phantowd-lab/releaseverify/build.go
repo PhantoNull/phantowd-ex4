@@ -158,8 +158,7 @@ func BuildUnsignedManifest(spec BuildSpec, payloads []PayloadSpec, directory str
 	// to exclude privileged in-place writes or provide immutable staging.
 	for i, artifact := range manifest.Artifacts {
 		after, err := os.Lstat(filepath.Join(directory, artifact.Name))
-		if err != nil || !os.SameFile(witnesses[i], after) || after.Mode() != witnesses[i].Mode() ||
-			after.Size() != witnesses[i].Size() || !after.ModTime().Equal(witnesses[i].ModTime()) {
+		if err != nil || !sameLocalArtifact(witnesses[i], after) {
 			return nil, errors.New("release payload set changed during preparation")
 		}
 	}

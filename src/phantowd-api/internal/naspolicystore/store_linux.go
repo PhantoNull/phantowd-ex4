@@ -32,6 +32,7 @@ var (
 	ErrReview         = revisionstore.ErrReview
 	ErrClosed         = revisionstore.ErrClosed
 	ErrReadOnly       = revisionstore.ErrNASReadOnly
+	ErrNoFreeInodes   = revisionstore.ErrNASNoFreeInodes
 )
 
 // Open requires a separately provisioned private directory and holds its
@@ -68,6 +69,11 @@ func OpenOwnerBootstrapFromDirectory(ctx context.Context, directory *os.File, in
 // ReviewPublication reads the stopped policy journal without opening a writer.
 func ReviewPublication(ctx context.Context, directory *os.File, installation string) (revisionstore.NASEvidenceObservation, error) {
 	return revisionstore.ReviewNASPublication(ctx, directory, installation)
+}
+
+// ReviewPublicationAgainst also checks the observed policy against the approved digest.
+func ReviewPublicationAgainst(ctx context.Context, directory *os.File, installation, confirmedSHA256 string) (revisionstore.NASEvidenceObservation, bool, error) {
+	return revisionstore.ReviewNASPublicationAgainst(ctx, directory, installation, confirmedSHA256)
 }
 
 // ConfirmPublished writes only the missing local receipt for an independently

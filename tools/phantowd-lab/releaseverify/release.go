@@ -359,13 +359,23 @@ func inspectSignedManifest(manifestReader, signatureReader io.Reader, publicKey 
 	return &VerifiedManifest{manifest: manifest, report: report}, report, nil
 }
 
-// VerifyArtifacts hashes each signed payload from a directory containing only
-// regular files. Its report describes the bytes read in this invocation.
+// VerifyArtifacts hashes the signed regular files and rechecks the observed
+// directory and file identities before accepting the set.
 func (v *VerifiedManifest) VerifyArtifacts(artifactDirectory string) Report {
+	return v.verifyLocalArtifacts(artifactDirectory, func(artifact Artifact, original os.FileInfo) (int64, string, error) {
+		return hashRegularArtifactTo(artifactDirectory, artifact.Name, artifact.SizeBytes, original, nil)
+	})
+}
+
+func (v *VerifiedManifest) verifyLocalArtifacts(directory string, read func(Artifact, os.FileInfo) (int64, string, error)) Report {
+	var observation localArtifactObservation
+	if v != nil {
+		observation = observeLocalArtifactSet(directory, v.manifest.Artifacts)
+	}
 	report, _ := v.verifyArtifacts(func(artifact Artifact) (int64, string, error) {
-		return hashRegularArtifact(artifactDirectory, artifact.Name, artifact.SizeBytes)
+		return read(artifact, observation.members[artifact.Name])
 	}, false)
-	return report
+	return observation.confirm(report)
 }
 
 // VerifyArtifactStreams opens, hashes and closes one signed payload at a
@@ -416,7 +426,9 @@ func (v *VerifiedManifest) verifyArtifacts(read func(Artifact) (int64, string, e
 		result.Valid = readErr == nil && actualSize == artifact.SizeBytes && result.SHA256Match
 		if !result.Valid {
 			artifactOK = false
-			if readErr != nil {
+			if errors.Is(readErr, errLocalArtifactChanged) {
+				report.Findings = append(report.Findings, "artifact "+artifact.Name+" changed since the directory was observed")
+			} else if readErr != nil {
 				report.Findings = append(report.Findings, "artifact "+artifact.Name+" is unavailable or not a regular file")
 			} else if actualSize != artifact.SizeBytes {
 				report.Findings = append(report.Findings, "artifact "+artifact.Name+" size does not match the signed manifest")
@@ -712,10 +724,61 @@ func decodeManifest(data []byte, destination *Manifest) error {
 }
 
 func hashRegularArtifact(directory, name string, expectedSize int64) (int64, string, error) {
-	return hashRegularArtifactTo(directory, name, expectedSize, nil)
+	return hashRegularArtifactTo(directory, name, expectedSize, nil, nil)
 }
 
-func hashRegularArtifactTo(directory, name string, expectedSize int64, destination io.Writer) (int64, string, error) {
+const localArtifactSetChanged = "local artifact directory or signed payload set changed during verification"
+
+var errLocalArtifactChanged = errors.New("artifact differs from the original directory observation")
+
+type localArtifactObservation struct {
+	directory string
+	root      os.FileInfo
+	members   map[string]os.FileInfo
+}
+
+func observeLocalArtifactSet(directory string, artifacts []Artifact) localArtifactObservation {
+	observation := localArtifactObservation{directory: directory}
+	root, err := os.Lstat(directory)
+	if err != nil || !root.IsDir() {
+		return observation
+	}
+	observation.root = root
+	observation.members = make(map[string]os.FileInfo, len(artifacts))
+	for _, artifact := range artifacts {
+		if validArtifactName(artifact.Name) {
+			// An unavailable member has no original identity to confirm.
+			observation.members[artifact.Name], _ = os.Lstat(filepath.Join(directory, artifact.Name))
+		}
+	}
+	return observation
+}
+
+func (o localArtifactObservation) confirm(report Report) Report {
+	if report.Valid && !o.unchanged() {
+		report.Valid, report.ArtifactsValid = false, false
+		report.Findings = append(report.Findings, localArtifactSetChanged)
+	}
+	return report
+}
+
+func (o localArtifactObservation) unchanged() bool {
+	for name, original := range o.members {
+		current, err := os.Lstat(filepath.Join(o.directory, name))
+		if err != nil || !sameLocalArtifact(original, current) {
+			return false
+		}
+	}
+	current, err := os.Lstat(o.directory)
+	return err == nil && o.root != nil && os.SameFile(o.root, current) && o.root.Mode() == current.Mode()
+}
+
+func sameLocalArtifact(original, current os.FileInfo) bool {
+	return original != nil && current != nil && os.SameFile(original, current) &&
+		original.Mode() == current.Mode() && original.Size() == current.Size() && original.ModTime().Equal(current.ModTime())
+}
+
+func hashRegularArtifactTo(directory, name string, expectedSize int64, original os.FileInfo, destination io.Writer) (int64, string, error) {
 	rootInfo, err := os.Lstat(directory)
 	if err != nil || !rootInfo.IsDir() || rootInfo.Mode()&os.ModeSymlink != 0 {
 		return 0, "", errors.New("artifact directory is not a real directory")
@@ -724,6 +787,9 @@ func hashRegularArtifactTo(directory, name string, expectedSize int64, destinati
 	before, err := os.Lstat(path)
 	if err != nil || !before.Mode().IsRegular() || before.Mode()&os.ModeSymlink != 0 {
 		return 0, "", errors.New("artifact is not a regular file")
+	}
+	if original != nil && !sameLocalArtifact(original, before) {
+		return 0, "", errLocalArtifactChanged
 	}
 	if before.Size() < 0 || before.Size() > maxArtifactSize {
 		return before.Size(), "", errors.New("artifact exceeds size limit")

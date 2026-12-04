@@ -3675,6 +3675,12 @@ not host/QEMU progress.
   backup and restore paths, and constraints on returning to stock after metadata
   changes. Removing disks protects them during diskless tests; it is not a
   replacement for migration backups or proven future readability.
+  The combined share/LUN verifier can require different backing block devices
+  for the destination and all backup inputs. The Linux check follows partition
+  parents and stacked block devices, then rechecks the observed topology before
+  emitting the result. Physical storage independence and stock return still
+  require their own qualification. See the
+  [shared-volume verification procedure](STORAGE-COMPATIBILITY.md#verify-a-restored-share-and-luns-on-the-same-volume).
   The [storage compatibility record](STORAGE-COMPATIBILITY.md#backup-and-restore-qualification)
   specifies the data, configuration, LUN and stock-return evidence.
   A generated Linux share now exercises backup and restoration through GNU tar

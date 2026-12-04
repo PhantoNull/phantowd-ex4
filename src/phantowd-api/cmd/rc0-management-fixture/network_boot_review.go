@@ -20,18 +20,9 @@ import (
 func proveNetworkBootReview(ctx context.Context, credentials []byte) error {
 	const journal = root + "/network-ipv4-trial"
 	const stage = journal + "/network-trial.pending"
+	const intent = journal + "/network-trial.intent"
 	const retained = `{"fixture":"interrupted-network-publication"}`
 	if err := seed(ctx, credentials, managementPolicy, false); err != nil {
-		return err
-	}
-	if err := os.Mkdir(journal, 0700); err != nil {
-		return err
-	}
-	if err := os.WriteFile(stage, []byte(retained), 0600); err != nil {
-		return err
-	}
-	before, err := os.Stat(stage)
-	if err != nil {
 		return err
 	}
 	link, err := net.InterfaceByName("eth0")
@@ -54,6 +45,34 @@ func proveNetworkBootReview(ctx context.Context, credentials []byte) error {
 	}); err != nil {
 		return err
 	}
+	if err := checkInitStatus(ctx, "review-required", "network-trial-state-unconfirmed"); err != nil {
+		return err
+	}
+	if err := os.Mkdir(journal, 0700); err != nil {
+		return err
+	}
+	if err := checkInitStatus(ctx, "stopped", ""); err != nil {
+		return err
+	}
+	if err := os.WriteFile(intent, nil, 0600); err != nil {
+		return err
+	}
+	if err := checkInitStatus(ctx, "review-required", "network-trial-publication-unconfirmed"); err != nil {
+		return err
+	}
+	if err := os.Remove(intent); err != nil {
+		return err
+	}
+	if err := os.WriteFile(stage, []byte(retained), 0600); err != nil {
+		return err
+	}
+	before, err := os.Stat(stage)
+	if err != nil {
+		return err
+	}
+	if err := checkInitStatus(ctx, "review-required", "network-trial-publication-unconfirmed"); err != nil {
+		return err
+	}
 	if err := runInitHook(ctx, "start"); err != nil {
 		return err
 	}
@@ -71,6 +90,7 @@ func proveNetworkBootReview(ctx context.Context, credentials []byte) error {
 	if _, err := os.Lstat(journal + "/network-trial.json"); !errors.Is(err, os.ErrNotExist) {
 		return errors.New("network trial review unexpectedly published a journal record")
 	}
+	fmt.Println("PHANTOWD_RC0_STOPPED_NETWORK_REVIEW missing=review empty=stopped intent=review stage=review evidence=retained")
 	fmt.Println("PHANTOWD_RC0_NETWORK_BOOT_REVIEW https=authenticated policy=preserved status=review-required start=refused confirm=refused stage=retained")
 	return nil
 }

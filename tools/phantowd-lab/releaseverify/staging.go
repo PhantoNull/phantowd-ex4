@@ -150,18 +150,19 @@ func removeTemporaryStage(stage string, reports ...*Report) {
 func (v *VerifiedManifest) verifyStage(source, stage string) Report {
 	report := v.report
 	report.ArtifactsChecked = true
+	observed := observeLocalArtifactSet(source, v.manifest.Artifacts)
 	for _, spec := range v.manifest.Artifacts {
-		if !stageArtifact(source, stage, spec) {
+		if !stageArtifact(source, stage, spec, observed.members[spec.Name]) {
 			report.Findings = append(report.Findings, "could not stage and verify signed artifact "+spec.Name)
 			return report
 		}
 	}
 	// Read the files back after closing every write descriptor. Reuse the
 	// original verifier for this independent pass over the staged copies.
-	return v.VerifyArtifacts(stage)
+	return observed.confirm(v.VerifyArtifacts(stage))
 }
 
-func stageArtifact(source, stage string, spec Artifact) bool {
+func stageArtifact(source, stage string, spec Artifact, original os.FileInfo) bool {
 	if !validArtifactName(spec.Name) || !filepath.IsLocal(spec.Name) {
 		return false
 	}
@@ -169,7 +170,7 @@ func stageArtifact(source, stage string, spec Artifact) bool {
 	if err != nil {
 		return false
 	}
-	size, sum, copyErr := hashRegularArtifactTo(source, spec.Name, spec.SizeBytes, destination)
+	size, sum, copyErr := hashRegularArtifactTo(source, spec.Name, spec.SizeBytes, original, destination)
 	checked := copyErr == nil && size == spec.SizeBytes && sum == spec.SHA256
 	if checked {
 		checked = destination.Sync() == nil

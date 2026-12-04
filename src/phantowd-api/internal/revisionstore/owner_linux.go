@@ -325,7 +325,8 @@ func (o *OwnedStore[T]) commitBackendLocked(ctx context.Context, expected uint64
 		return ErrConflict
 	}
 	if err := o.backend.commit(ctx, expected, next); err != nil {
-		if errors.Is(err, ErrConflict) || errors.Is(err, ErrInvalid) || errors.Is(err, ErrNASReadOnly) {
+		if errors.Is(err, ErrConflict) || errors.Is(err, ErrInvalid) ||
+			errors.Is(err, ErrNASReadOnly) || errors.Is(err, ErrNASNoFreeInodes) {
 			return err
 		}
 		return o.quarantineLocked()

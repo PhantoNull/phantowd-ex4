@@ -36,10 +36,11 @@ def valid_id(value):
 
 
 @contextmanager
-def verified_identity_document(path, expected_sha256, expected_format):
+def verified_identity_document(path, expected_sha256, expected_format, *, excluded_device=None, check_device=None):
     if not DIGEST.fullmatch(expected_sha256):
         raise ValueError("the identity input requires a lowercase SHA-256 digest")
-    with retained_input_file(path, "identity input", max_bytes=MAX_IDENTITY_BYTES) as (pinned, size, recheck):
+    with retained_input_file(path, "identity input", max_bytes=MAX_IDENTITY_BYTES,
+                             excluded_device=excluded_device, check_device=check_device) as (pinned, size, recheck):
         with open(f"/proc/self/fd/{pinned}", "rb") as stream:
             payload = stream.read(size + 1)
         if len(payload) != size or hashlib.sha256(payload).hexdigest() != expected_sha256:
@@ -173,16 +174,14 @@ def remap_acl(encoded, users, groups):
     return (ACL_VERSION + b"".join(ACL_ENTRY.pack(*entry) for entry in entries)).hex()
 
 
-def verify_remapped(source, roster, restored, mapping, source_sha256, roster_sha256, mapping_sha256, *,
-                    backup_archive=None):
-    if not DIGEST.fullmatch(source_sha256):
-        raise ValueError("the source manifest requires a lowercase SHA-256 digest")
-    with ExitStack() as retained:
-        roster_document = retained.enter_context(verified_identity_document(roster, roster_sha256, ROSTER_FORMAT))
-        approved = approved_roster(roster_document)
-        mapping_document = retained.enter_context(verified_identity_document(mapping, mapping_sha256, MAPPING_FORMAT))
-        maps = approved_mapping(mapping_document, approved)
-        entries = retained.enter_context(verified_entries(source, source_sha256))
+@contextmanager
+def retained_remapped_entries(entries, roster, roster_sha256, mapping, mapping_sha256, *,
+                              excluded_device=None, check_device=None):
+    with (verified_identity_document(roster, roster_sha256, ROSTER_FORMAT,
+                                     excluded_device=excluded_device, check_device=check_device) as roster_document,
+          verified_identity_document(mapping, mapping_sha256, MAPPING_FORMAT,
+                                     excluded_device=excluded_device, check_device=check_device) as mapping_document):
+        maps = approved_mapping(mapping_document, approved_roster(roster_document))
         if not review_entries(entries, {kind: set(pairs) for kind, pairs in maps.items()})["verified"]:
             raise ValueError("source identities are unmapped or contain access metadata requiring review")
         users, groups = maps["uids"], maps["gids"]
@@ -191,7 +190,16 @@ def verify_remapped(source, roster, restored, mapping, source_sha256, roster_sha
             attributes = {name: remap_acl(value, users, groups) if name in ACL_NAMES else value
                           for name, value in row["attributes"].items()}
             expected[path] = {**row, "uid": users[row["uid"]], "gid": groups[row["gid"]], "attributes": attributes}
-        backup = retained.enter_context(verified_backup_archive(backup_archive))
+        yield expected
+
+
+def verify_remapped(source, roster, restored, mapping, source_sha256, roster_sha256, mapping_sha256, *,
+                    backup_archive=None):
+    if not DIGEST.fullmatch(source_sha256):
+        raise ValueError("the source manifest requires a lowercase SHA-256 digest")
+    with (verified_entries(source, source_sha256) as entries,
+          retained_remapped_entries(entries, roster, roster_sha256, mapping, mapping_sha256) as expected,
+          verified_backup_archive(backup_archive) as backup):
         return {
             "format": "phantowd-share-remapped-restore-verification-v1",
             "source_manifest_sha256": source_sha256,

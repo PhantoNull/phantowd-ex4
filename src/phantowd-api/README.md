@@ -101,13 +101,17 @@ counters describe the retained management-state volume. A read-only
 observation may still report free space. If the counters cannot be measured,
 the supervisor returns the status label.
 If the confirmed NAS policy is still intact and its retained filesystem is
-read-only before a save begins, the save returns HTTP 503 with
-`nas_configuration_read_only`. The current policy and authenticated
-management remain available. Once the volume is writable, reload the saved
-configuration and submit the change explicitly. A failure during transaction
-publication still requires reconciliation.
+read-only or has no free inodes before a save begins, the save returns HTTP
+503 with `nas_configuration_read_only` or `nas_configuration_no_free_inodes`.
+The current policy and authenticated management remain available. Once the
+volume is writable and can allocate files, reload the saved configuration
+and submit the change explicitly. A failure during transaction publication
+still requires reconciliation.
 The `state-media` QEMU management fixture verifies inode exhaustion and a
-read-only ext4 remount through the normal authenticated endpoint. It also
+read-only ext4 remount through the normal authenticated endpoint. With no
+free inodes, both save routes refuse without leaving a policy stage or
+interrupting status and readback. The fixture later submits an explicit
+file-service save after allocation and management have recovered. It also
 fills the disposable state volume during an authenticated policy save. The
 save requests reconciliation and closes the private policy channel. The console
 reports `state=review-required` with reason `policy-reconciliation-required`.
@@ -1328,11 +1332,16 @@ and refuses non-Versatile PB machines. See the
   | `startup-<stage>` | A failed startup retained its control directory and recorded a known stage. For example, `startup-nfs-recovery` means the recovery notification did not complete. |
   | `state-root-unconfirmed` | The stopped grant's persistent state could not be opened and locked for review. |
   | `administrator-state-unconfirmed` | A stopped grant could not confirm a valid administrator record without pending evidence. Review the admitted state before starting management. |
+  | `nas-policy-state-unconfirmed` | The stopped grant could not read or validate the current NAS policy on its admitted state volume. |
+  | `nas-policy-publication-unconfirmed` | The stopped NAS policy has a retained stage or incomplete publication. Use the existing offline NAS publication review. |
+  | `nas-policy-confirmation-unavailable` | The locally published NAS policy differs from the policy approved in the stopped boot grant. |
   | `tls-identity-unconfirmed` | The stopped grant could not confirm the published TLS identity against its recorded certificate fingerprint, or a TLS provisioning stage remains. |
   | `iscsi-credentials-staging-unconfirmed` | The stopped grant could not confirm that initial CHAP credential staging was absent. |
   | `iscsi-credentials-rotation-unconfirmed` | A replacement or journal from a CHAP rotation remains in the stopped vault. |
   | `iscsi-credentials-unconfirmed` | The published CHAP vault is unreadable, incomplete or invalid. |
   | `samba-state-unconfirmed` | The stopped grant found unfinished Samba state provisioning or could not confirm the layout of its published state. |
+  | `network-trial-state-unconfirmed` | The grant enables an IPv4 trial, and its stopped journal directory is missing or could not be verified. An existing, verified empty journal is ready for first use. |
+  | `network-trial-publication-unconfirmed` | The stopped IPv4 trial journal still has a staged record or publication intent. Use the existing offline journal review before reconciling publication. |
   | `storage-registry-unconfirmed` | A stopped grant could not confirm the registry revision, volume IDs, and filesystem UUIDs against its approval. |
   | `storage-target-unconfirmed` | A service mount target is unavailable or still mounted while the supervisor is stopped. |
   | `storage-source-unconfirmed` | A source mount is unavailable or its mount identity or access mode differs from the stopped grant. |

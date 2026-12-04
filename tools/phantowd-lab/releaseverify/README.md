@@ -24,6 +24,12 @@ write list and logical payload destinations `unassigned`. G8 option B parks
 target qualification; recovery, physical layout and payload format still need
 review. There is no executor, device destination or physical write command.
 Verification is point-in-time, not retained staging or installation authority.
+Local verification records the directory and signed file identities before
+reading, checks the original file at open, and checks the set again before
+reporting success. This includes the source during a staging rehearsal and
+the staged copies during readback. An observed replacement invalidates the
+check even if the signed bytes still match. Run a fresh verification after
+the bundle is stable.
 CLI exits: 1 for input/structure/I/O error, 2 for failed verification or upgrade
 prerequisite, 3 for verified bytes with installation refused. It never exits 0.
 

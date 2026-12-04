@@ -344,7 +344,7 @@ python3 -B support/volume_restore_evidence.py "$RESTORED_VOLUME" \
   --lun-directory "$LUN_DIRECTORY_NAME" \
   --lun-manifest "$LUN_MANIFEST" --lun-manifest-sha256 "$LUN_MANIFEST_SHA256" \
   --raw-lun-backup-directory "$RAW_LUN_BACKUP_DIRECTORY" \
-  --require-separate-backup-filesystems \
+  --require-separate-backup-devices \
   --rc0-api "$HOST_PHANTOWD_API" > "$EVIDENCE_DIR/volume-restore.json"
 ```
 
@@ -352,16 +352,46 @@ The verifier checks both children on the exact Linux mount of the given root
 and holds the backup and restored LUN objects through the share check. It
 rechecks the share tree and LUN files before emitting evidence without paths.
 Both LUN directories must contain only the names in the pinned manifest.
-With `--require-separate-backup-filesystems`, the backup archive, manifests
-and raw LUN backups must reside on filesystems other than the destination.
-This tests filesystem separation. Qualify independence of the physical
-disks separately.
+With `--require-separate-backup-devices`, the archive, manifests and raw LUN
+backups must be on other filesystems backed by a disjoint set of disks in the
+Linux block topology. The check follows partitions to their whole disks and
+stacked devices to their backing disks. Missing, unresolved, shared or changed
+topology causes refusal. Keep the device topology quiesced during verification.
+The report records `backup_block_device_separation` without device identifiers.
+Qualify the underlying media independently for virtualized or remote storage,
+where the host topology may hide shared hardware. For a check limited to
+different filesystems, use `--require-separate-backup-filesystems`.
 It returns exit 0 only when both restored sets verify. Exit 2 reports a
 share mismatch or a LUN refusal. Invalid or changed inputs can return exit 1
 with a diagnostic on stderr. Omitting `--rc0-api` selects `SEEK_HOLE` for the
 allocation check. Application readback, client access, configuration and
-physical migration still require their own checks. For an identity migration,
-use the remapped share verification described below.
+physical migration still require their own checks.
+
+A disposable x86-64 QEMU guest ran the combined verifier with the RC0 ext4
+allocation check. Linux mounted the destination and an independent backup as
+ext4 filesystems on separate virtual disks. A backup on another partition of
+the destination disk failed the backing check even when only one archive,
+manifest, identity document or LUN backup directory came from that partition.
+The guest repeated the successful and shared-disk cases through read-only
+device-mapper linear volumes and refused tmpfs as unresolved backing. The
+checks used disposable media with successful unmounts and apply to the Linux
+restore verifier. EX4 SATA, stock layouts and physical fault domains remain
+covered by the [hardware qualification matrix](board/wd/ex4/HARDWARE-QUALIFICATION.md#physical-capability-matrix).
+
+For a share with migrated numeric IDs, add these options to the same
+combined command. Use the approved destination roster and explicit UID/GID
+map described under [remapped share verification](#verify-a-restored-share-with-remapped-identities).
+
+```bash
+--identity-roster "$DESTINATION_ROSTER" --roster-sha256 "$DESTINATION_ROSTER_SHA256" \
+--identity-map "$IDENTITY_MAP" --identity-map-sha256 "$IDENTITY_MAP_SHA256"
+```
+
+Supply all four options together. The report binds both additional digests
+in the share result and verifies the mapped owners and named POSIX ACLs
+along with the LUN set in the same quiesced volume check. The roster and
+map remain open and are rechecked through both comparisons. The selected
+backup separation check also applies to both identity documents.
 
 ### Review ownership and ACL identities
 

@@ -741,9 +741,10 @@ check_state_recovery() {
     checked_phase=$1
     set -- "$1" "$log"
     case "$1" in
-        state-media) set -- --require-repeated-full-media-save "$@" ;;
+        state-media) set -- --require-stopped-nas-review "$@" ;;
         state-media-read-only) set -- --require-file-service-read-only-save "$@" ;;
         chap-rotation-review) set -- --require-chap-stage "$@" ;;
+        network-boot-review) set -- --require-stopped-network-review "$@" ;;
     esac
     if ! sh "$support/qemu-rc0-check-state-recovery.sh" "$@"; then
         tail -n 25 "$log" >&2

@@ -81,7 +81,7 @@ def stable_metadata(info):
 
 
 @contextmanager
-def retained_input_file(path, role, *, max_bytes=None, excluded_device=None):
+def retained_input_file(path, role, *, max_bytes=None, excluded_device=None, check_device=None):
     """Keep the input descriptor and check its pathname before emitting evidence."""
     with opened(path, os.O_PATH | os.O_NOFOLLOW) as pinned:
         before = os.fstat(pinned)
@@ -89,6 +89,8 @@ def retained_input_file(path, role, *, max_bytes=None, excluded_device=None):
             raise ValueError(f"{role} must be a regular file of an accepted length")
         if before.st_dev == excluded_device:
             raise ValueError(f"{role} shares the destination filesystem")
+        if check_device is not None:
+            check_device(before.st_dev)
         expected, expected_mount = stable_metadata(before), mount_id(pinned)
 
         def recheck():
@@ -333,10 +335,11 @@ def complete_entries(report):
 
 
 @contextmanager
-def verified_entries(path, expected_sha256=None, *, excluded_device=None):
+def verified_entries(path, expected_sha256=None, *, excluded_device=None, check_device=None):
     # Inspect the object before opening it for input. The read is bounded
     # by its original length, and the pathname must still name that object.
-    with retained_input_file(path, "share manifest", excluded_device=excluded_device) as (descriptor, size, recheck):
+    with retained_input_file(path, "share manifest", excluded_device=excluded_device,
+                             check_device=check_device) as (descriptor, size, recheck):
         with open(f"/proc/self/fd/{descriptor}", "rb") as file:
             if expected_sha256 is not None:
                 # Check the independent pin in bounded chunks before allocating
@@ -458,14 +461,15 @@ def backup_archive_argument(parser, args, *, enabled, required=False):
 
 
 @contextmanager
-def verified_backup_archive(archive, *, excluded_device=None):
+def verified_backup_archive(archive, *, excluded_device=None, check_device=None):
     if archive is None:
         yield {}
         return
     path, expected_sha256 = archive
     if not DIGEST.fullmatch(expected_sha256):
         raise ValueError("backup archive SHA-256 must be lowercase hexadecimal")
-    with retained_input_file(path, "backup archive", excluded_device=excluded_device) as (pinned, size, recheck):
+    with retained_input_file(path, "backup archive", excluded_device=excluded_device,
+                             check_device=check_device) as (pinned, size, recheck):
         with opened(f"/proc/self/fd/{pinned}", os.O_RDONLY) as descriptor:
             if hash_exact_file(descriptor, size) != expected_sha256:
                 raise ValueError("backup archive SHA-256 differs")

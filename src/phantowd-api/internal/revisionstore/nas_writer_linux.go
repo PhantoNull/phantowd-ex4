@@ -23,6 +23,9 @@ import (
 // ErrNASReadOnly reports a refusal before the first transaction write.
 var ErrNASReadOnly = errors.New("NAS configuration storage is read-only")
 
+// ErrNASNoFreeInodes reports a refusal before creating a transaction file.
+var ErrNASNoFreeInodes = errors.New("NAS configuration storage has no free inodes")
+
 type nasWriterBackend struct {
 	io     fileOps
 	random func([]byte) (int, error)
@@ -163,6 +166,9 @@ func (w *nasWriter) Commit(ctx context.Context, base, next []byte) (result error
 	}
 	if fs.Flags&unix.ST_RDONLY != 0 {
 		return ErrNASReadOnly
+	}
+	if fs.Files != 0 && fs.Ffree == 0 {
+		return ErrNASNoFreeInodes
 	}
 	var id [16]byte
 	n, err := w.backend.random(id[:])

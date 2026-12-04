@@ -298,41 +298,52 @@ func TestClientUncertainReplyRefusesFurtherOperations(t *testing.T) {
 	}
 }
 
-func TestClientReadOnlyCommitRefusalKeepsChannel(t *testing.T) {
-	a, b := net.Pipe()
-	c := newClient(a)
-	defer c.Close()
-	defer b.Close()
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	done := make(chan error, 1)
-	go func() {
-		if _, err := readFrame(b); err != nil {
-			done <- err
-			return
-		}
-		if err := writeFrame(b, message(policyReadOnlyReply, 0, nil)); err != nil {
-			done <- err
-			return
-		}
-		if _, err := readFrame(b); err != nil {
-			done <- err
-			return
-		}
-		body, err := json.Marshal(policy(1))
-		if err == nil {
-			err = writeFrame(b, message(0, 1, body))
-		}
-		done <- err
-	}()
-	if err := c.Commit(ctx, 1, policy(2)); !errors.Is(err, naspolicystore.ErrReadOnly) {
-		t.Fatal("expected read-only commit refusal", err)
-	}
-	if got, err := c.Snapshot(ctx); err != nil || got.Revision != 1 {
-		t.Fatal("read-only commit refusal lost the original snapshot", got, err)
-	}
-	if err := <-done; err != nil {
-		t.Fatal(err)
+func TestClientPrewriteCommitRefusalKeepsChannel(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		reply byte
+		want  error
+	}{
+		{"read-only", policyReadOnlyReply, naspolicystore.ErrReadOnly},
+		{"no-free-inodes", policyNoFreeInodesReply, naspolicystore.ErrNoFreeInodes},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			a, b := net.Pipe()
+			c := newClient(a)
+			defer c.Close()
+			defer b.Close()
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			done := make(chan error, 1)
+			go func() {
+				if _, err := readFrame(b); err != nil {
+					done <- err
+					return
+				}
+				if err := writeFrame(b, message(test.reply, 0, nil)); err != nil {
+					done <- err
+					return
+				}
+				if _, err := readFrame(b); err != nil {
+					done <- err
+					return
+				}
+				body, err := json.Marshal(policy(1))
+				if err == nil {
+					err = writeFrame(b, message(0, 1, body))
+				}
+				done <- err
+			}()
+			if err := c.Commit(ctx, 1, policy(2)); !errors.Is(err, test.want) {
+				t.Fatal("expected prewrite commit refusal", err)
+			}
+			if got, err := c.Snapshot(ctx); err != nil || got.Revision != 1 {
+				t.Fatal("prewrite commit refusal lost the original snapshot", got, err)
+			}
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 
