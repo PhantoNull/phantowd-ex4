@@ -2488,9 +2488,12 @@ sh support/qemu-rc0-management.sh "$images" "$go_binary" "$logs/nfs-unreachable"
 ```
 
 The first confirms that the standard init hook rejects an unrelated
-recovery digest and a grant for ordinary startup. The exact grant starts
-the retained NFS owner and records the notification before readiness.
-The original client reclaims its lock and releases it after grace. A
+recovery digest and a grant for ordinary startup. Before starting the recovery, a disposable server prepares the new
+monitor and an empty journal. The runner interrupts that server while
+the original client stays alive. The exact grant on the next boot
+retains both prepared inodes and records the notification before
+readiness. The original client receives the reserved counter once,
+reclaims its lock and releases it after grace. A
 drained stop verifies exchange of the monitors and retained archive.
 The fixture then recreates the synced post-exchange, pre-archive layout.
 A new ARMv5 kernel boots the same disks through ordinary init, settles

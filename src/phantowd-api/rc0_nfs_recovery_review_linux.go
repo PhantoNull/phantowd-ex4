@@ -64,10 +64,21 @@ func writeInheritedRC0NFSRecovery(ctx context.Context, installation, expected st
 		}
 		report.PolicyRevision = current.Revision
 		report.PolicyDigest = fmt.Sprintf("%x", sha256.Sum256(approved))
-		if rc0AbsentRole(root, rc0NFSRecoveryActiveRole) {
-			err = inspectRC0NFSRecovery(ctx, root, current.FileServices.NFS, installation, expected, &report)
-		} else {
+		journal, err := nfsowner.ObserveRecoveryDeliveryPreparation(ctx, root)
+		if err != nil {
+			return err
+		}
+		hasWorkspace := !rc0AbsentRole(root, rc0NFSRecoveryActiveRole)
+		if hasWorkspace && journal == nfsowner.RecoveryDeliveryHasEntries {
 			err = reviewRC0NFSRetry(ctx, root, current.FileServices.NFS, installation, expected, &report)
+		} else {
+			if !hasWorkspace && journal != nfsowner.RecoveryDeliveryAbsent {
+				return errRC0Review
+			}
+			err = inspectRC0NFSRecovery(ctx, root, current.FileServices.NFS, installation, expected, &report)
+			if err == nil && hasWorkspace {
+				err = checkRC0NFSRecoveryPreparation(ctx, root, journal, report.NextCounter)
+			}
 		}
 		if err != nil {
 			return err

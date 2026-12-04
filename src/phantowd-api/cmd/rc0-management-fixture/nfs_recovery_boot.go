@@ -34,7 +34,16 @@ func rehearseNFSBootRecovery(ctx context.Context, policy, directory string, uid,
 	if err != nil {
 		return err
 	}
-	if report.State != "recovery-required" || report.Active != 1 || report.Retired != 0 {
+	before := "recovery-required"
+	var prepared string
+	if !unreachable {
+		before = "recovery-prepared"
+		prepared, err = fixtureNFSPreparationIdentity(ctx)
+		if err != nil {
+			return err
+		}
+	}
+	if report.State != before || report.Active != 1 || report.Retired != 0 {
 		return errors.New("expected one peer for recovery boot")
 	}
 	if _, err := runNFSRecoveryCommand(ctx, proof, nil, "--prepare-rc0-nfs-recovery="+report.Evidence); err != nil {
@@ -112,6 +121,11 @@ func rehearseNFSBootRecovery(ctx context.Context, policy, directory string, uid,
 	if err := checkFixtureNFSRecoveryEnd(ctx, archive, original, intent, nfsowner.RecoveryDeliverySummary{Acknowledged: 1}); err != nil {
 		return err
 	}
+	adopted, err := fixtureNFSMonitorJournalIdentity(root, archive)
+	if err != nil || adopted != prepared {
+		return errors.Join(errors.New("recovery replaced its prepared monitor or journal"), err)
+	}
+	fmt.Printf("PHANTOWD_RC0_NFS_BOOT_PREPARATION_RESUMED %s\n", adopted)
 	fmt.Println("PHANTOWD_RC0_NFS_BOOT_RECOVERY_END acknowledgement=retained originals=matched monitor=promoted")
 	// Recreate the synced post-exchange, pre-archive disk state for the next
 	// kernel. The supervisor has already stopped and the archive was verified.

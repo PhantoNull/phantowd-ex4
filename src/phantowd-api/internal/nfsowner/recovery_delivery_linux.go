@@ -52,6 +52,25 @@ type RecoveryAttempt struct {
 	index int
 }
 
+type recoveryDeliveryAccess uint8
+
+const (
+	recoveryDeliveryOpen recoveryDeliveryAccess = iota
+	recoveryDeliveryInspect
+	recoveryDeliveryStart
+)
+
+// StartRecoveryDelivery binds the admitted intent to this boot only when
+// the private delivery journal is absent or has no entries. Unlike the
+// general opener, it cannot reopen an earlier delivery after launch.
+func StartRecoveryDelivery(ctx context.Context, workspace *os.File, intent RecoveryIntent) (*RecoveryDelivery, error) {
+	boot, err := recoveryDeliveryCurrentBoot()
+	if err != nil {
+		return nil, err
+	}
+	return openRecoveryDeliveryMode(ctx, workspace, intent, boot, recoveryDeliveryStart)
+}
+
 // OpenRecoveryDelivery borrows a private ext4 workspace from the stopped
 // recovery authority. The published intent must match its exact canonical bytes.
 func OpenRecoveryDelivery(ctx context.Context, workspace *os.File, intent RecoveryIntent) (*RecoveryDelivery, error) {
@@ -70,7 +89,7 @@ func InspectRecoveryDelivery(ctx context.Context, workspace *os.File, intent Rec
 	if err != nil {
 		return summary, "", err
 	}
-	journal, err := openRecoveryDeliveryMode(ctx, workspace, intent, boot, true)
+	journal, err := openRecoveryDeliveryMode(ctx, workspace, intent, boot, recoveryDeliveryInspect)
 	if err != nil {
 		return summary, "", err
 	}
@@ -95,10 +114,11 @@ func recoveryDeliveryCurrentBoot() (string, error) {
 }
 
 func openRecoveryDelivery(ctx context.Context, workspace *os.File, intent RecoveryIntent, boot string) (*RecoveryDelivery, error) {
-	return openRecoveryDeliveryMode(ctx, workspace, intent, boot, false)
+	return openRecoveryDeliveryMode(ctx, workspace, intent, boot, recoveryDeliveryOpen)
 }
 
-func openRecoveryDeliveryMode(ctx context.Context, workspace *os.File, intent RecoveryIntent, boot string, inspect bool) (_ *RecoveryDelivery, result error) {
+func openRecoveryDeliveryMode(ctx context.Context, workspace *os.File, intent RecoveryIntent, boot string, access recoveryDeliveryAccess) (_ *RecoveryDelivery, result error) {
+	inspect := access == recoveryDeliveryInspect
 	if ctx == nil || ctx.Err() != nil || workspace == nil || !validRecoveryBoot(boot) {
 		return nil, ErrReviewRequired
 	}
@@ -162,6 +182,9 @@ func openRecoveryDeliveryMode(ctx context.Context, workspace *os.File, intent Re
 			return nil, err
 		}
 	} else {
+		if access == recoveryDeliveryStart {
+			return nil, ErrReviewRequired
+		}
 		data, err := readRecoveryFile(delivery.dir, recoveryBootRole, recoveryReceiptLimit)
 		if err != nil {
 			return nil, err

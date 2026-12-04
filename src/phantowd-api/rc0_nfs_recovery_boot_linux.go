@@ -39,7 +39,6 @@ func rc0NFSRecoveryGrantAllowed(plan rc0BootPlan, approval *rc0StorageApproval, 
 func validateRC0NFSRecoveryBoot(ctx context.Context, root *os.File, plan rc0BootPlan,
 	approval *rc0StorageApproval, policy []byte) (intent nfsowner.RecoveryIntent, stamp unix.Stat_t, backend rc0NFSRecoveryBackend, result error) {
 	if !rc0NFSRecoveryGrantAllowed(plan, approval, policy) ||
-		!rc0AbsentRole(root, rc0NFSRecoveryActiveRole) || !rc0AbsentRole(root, nfsowner.RecoveryDeliveryRole) ||
 		!rc0AbsentRole(root, nfsowner.RecoveryRetryRole) || !rc0AbsentRole(root, rc0NFSRetryAdoptingRole) {
 		return intent, stamp, backend, errRC0Review
 	}
@@ -74,6 +73,13 @@ func validateRC0NFSRecoveryBoot(ctx context.Context, root *os.File, plan rc0Boot
 	if err != nil || !bytes.Equal(encoded, data) {
 		return intent, stamp, backend, errRC0Review
 	}
+	journal, err := nfsowner.ObserveRecoveryDeliveryPreparation(ctx, root)
+	if err != nil {
+		return intent, stamp, backend, err
+	}
+	if err := checkRC0NFSRecoveryPreparation(ctx, root, journal, intent.NextCounter); err != nil {
+		return intent, stamp, backend, err
+	}
 	backend, err = admitRC0NFSRecoveryBackend(approval.NFS, intent)
 	return intent, stamp, backend, err
 }
@@ -90,28 +96,10 @@ func openRC0NFSRecoveryBoot(ctx context.Context, root *os.File, plan rc0BootPlan
 			result = errors.Join(result, r.close())
 		}
 	}()
-	parent := int(root.Fd())
-	if ctx.Err() != nil || unix.Mkdirat(parent, rc0NFSRecoveryActiveRole, 0700) != nil || unix.Fsync(parent) != nil {
-		return nil, errRC0Review
-	}
-	r.workspace, err = openRC0Role(root, rc0NFSRecoveryActiveRole, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOATIME)
-	if err != nil {
+	if err := r.prepareMonitor(ctx); err != nil {
 		return nil, err
 	}
-	if err := provisionRC0NFSState(ctx, r.workspace, false); err != nil {
-		return nil, err
-	}
-	r.monitor, err = openRC0NFSMonitorState(ctx, r.workspace)
-	if err != nil || r.monitor == nil {
-		return nil, errors.Join(errRC0Review, err)
-	}
-	if err := nfsowner.PublishRecoveryCounter(ctx, r.monitor.directory, intent.NextCounter); err != nil {
-		return nil, err
-	}
-	if counter, _, err := readRC0NFSStateNumber(r.monitor.directory); err != nil || counter != intent.NextCounter {
-		return nil, errors.Join(errRC0Review, err)
-	}
-	r.journal, err = nfsowner.OpenRecoveryDelivery(ctx, root, intent)
+	r.journal, err = nfsowner.StartRecoveryDelivery(ctx, root, intent)
 	if err != nil {
 		return nil, err
 	}

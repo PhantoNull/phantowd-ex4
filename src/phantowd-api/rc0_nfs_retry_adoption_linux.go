@@ -61,7 +61,7 @@ func resolveRC0NFSRetryGrant(ctx context.Context, root *os.File, boot rc0BootPla
 		return boot, errRC0Review
 	}
 	if rc0AbsentRole(root, rc0NFSRetryAdoptingRole) && rc0AbsentRole(root, nfsowner.RecoveryRetryRole) {
-		return reopenRC0NFSRetryGrant(root, boot)
+		return reopenRC0NFSRetryGrant(ctx, root, boot)
 	}
 	work, err := openRC0Role(root, rc0NFSRetryAdoptingRole, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOATIME)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -365,7 +365,7 @@ func settleRC0NFSRetryAdoption(ctx context.Context, root, work *os.File, held un
 	return nil
 }
 
-func reopenRC0NFSRetryGrant(root *os.File, boot rc0BootPlan) (changed rc0BootPlan, result error) {
+func reopenRC0NFSRetryGrant(ctx context.Context, root *os.File, boot rc0BootPlan) (changed rc0BootPlan, result error) {
 	data, err := readRC0NFSRecoveryFile(root, nfsowner.RecoveryIntentRole, nfsowner.MaxRecoveryIntentBytes)
 	defer clear(data)
 	var current nfsowner.RecoveryIntent
@@ -376,10 +376,14 @@ func reopenRC0NFSRetryGrant(root *os.File, boot rc0BootPlan) (changed rc0BootPla
 	if current.Evidence == boot.NFSRecoverySHA256 {
 		return boot, nil
 	}
-	// The normalized intent must still be pending before using the older
-	// grant digest as an alias. An armed or superseded generation refuses.
-	if !rc0AbsentRole(root, nfsowner.RecoveryDeliveryRole) || !rc0AbsentRole(root, rc0NFSRecoveryActiveRole) {
-		return boot, errRC0Review
+	// The normalized intent must still be unarmed before using the older
+	// grant digest as an alias, including when its monitor setup was cut.
+	journal, err := nfsowner.ObserveRecoveryDeliveryPreparation(ctx, root)
+	if err != nil {
+		return boot, err
+	}
+	if err := checkRC0NFSRecoveryPreparation(ctx, root, journal, current.NextCounter); err != nil {
+		return boot, err
 	}
 	archive := rc0NFSRetryArchive(current.Counter)
 	work, err := openRC0Role(root, archive, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOATIME)

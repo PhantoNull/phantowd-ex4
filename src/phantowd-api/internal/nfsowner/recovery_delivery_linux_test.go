@@ -225,3 +225,37 @@ func TestInspectRecoveryDeliveryDoesNotArmAndBindsEachOutcome(t *testing.T) {
 		earlier = digest
 	}
 }
+
+func TestStartRecoveryDeliveryRefusesAnExistingBootBinding(t *testing.T) {
+	work, intent := recoveryTestWorkspace(t)
+	ctx := t.Context()
+	footprint, err := ObserveRecoveryDeliveryPreparation(ctx, work)
+	if err != nil || footprint != RecoveryDeliveryAbsent {
+		t.Fatalf("new journal footprint: %v, %v", footprint, err)
+	}
+	if err := os.Mkdir(filepath.Join(work.Name(), RecoveryDeliveryRole), 0700); err != nil {
+		t.Fatal(err)
+	}
+	footprint, err = ObserveRecoveryDeliveryPreparation(ctx, work)
+	if err != nil || footprint != RecoveryDeliveryEmpty {
+		t.Fatalf("empty journal footprint: %v, %v", footprint, err)
+	}
+	first, err := StartRecoveryDelivery(ctx, work, intent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	footprint, err = ObserveRecoveryDeliveryPreparation(ctx, work)
+	if err != nil || footprint != RecoveryDeliveryHasEntries {
+		t.Fatalf("bound journal footprint: %v, %v", footprint, err)
+	}
+	if again, err := StartRecoveryDelivery(ctx, work, intent); !errors.Is(err, ErrReviewRequired) || again != nil {
+		t.Fatalf("startup reopened a bound journal: %v", err)
+	}
+	summary, _, err := InspectRecoveryDelivery(ctx, work, intent)
+	if err != nil || summary != (RecoveryDeliverySummary{Unattempted: len(intent.Peers)}) {
+		t.Fatalf("startup refusal changed the binding: %+v, %v", summary, err)
+	}
+}

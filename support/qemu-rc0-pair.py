@@ -612,6 +612,24 @@ def interrupt_nfs_server(workers, deadline):
     raise RuntimeError("NFS lock reclaim checkpoint deadline expired")
 
 
+def interrupt_nfs_preparation(workers, deadline):
+    server, log = workers["server"]
+    client, _ = workers["client"]
+    while time.monotonic() < deadline:
+        if server.poll() is not None or client.poll() is not None:
+            raise RuntimeError("NFS preparation guest exited before the checkpoint")
+        matches = re.findall(r"^PHANTOWD_RC0_NFS_BOOT_PREPARATION_CHECKPOINT (monitor=[0-9]+ journal=[0-9]+)$",
+                             log.read_text(errors="replace"), re.MULTILINE)
+        if len(matches) == 1:
+            server.kill()
+            if server.wait(timeout=10) != -signal.SIGKILL or client.poll() is not None:
+                raise RuntimeError("NFS preparation cut did not preserve the original client")
+            print("PHANTOWD_RC0_NFS_PREPARATION_INTERRUPTED signal=SIGKILL journal=empty client=alive")
+            return matches[0]
+        time.sleep(0.1)
+    raise RuntimeError("NFS preparation checkpoint deadline expired")
+
+
 def verify_nfs_reclaim_record(original, restarted):
     captured = re.findall(r"^PHANTOWD_RC0_NFS_LOCK_FINGERPRINT peer=([a-f0-9]{64}) state=([a-f0-9]{64})$",
                           original.read_text(errors="replace"), re.MULTILINE)
@@ -623,6 +641,7 @@ def verify_nfs_reclaim_record(original, restarted):
     _, _, previous, new = inputs[0]
     if int(previous) < 1 or int(previous) % 2 != 1 or int(new) != int(previous) + 2:
         raise RuntimeError("NFS reclaim did not advance the exact retained state counter")
+    return new
 
 
 def verify_unreachable_nfs_recovery(workers, original, deadline):
@@ -647,11 +666,15 @@ def verify_nfs_retry_delivery(server, client):
                          server.read_text(errors="replace"), re.MULTILINE)
     if len(matches) != 1 or int(matches[0][1]) != int(matches[0][0]) + 2:
         raise RuntimeError("NFS retry did not deliver exactly one later state")
+    verify_nfs_client_notification(client, matches[0][1])
+
+
+def verify_nfs_client_notification(client, expected):
     peer = client.read_text(errors="replace")
     deliveries = re.findall(r"^rpc.statd: Received SM_NOTIFY from rc0-nfs-server, state: ([0-9]+)$",
                             peer, re.MULTILINE)
-    if deliveries != [matches[0][1]]:
-        raise RuntimeError("The surviving NFS client did not receive exactly the successor counter")
+    if deliveries != [expected]:
+        raise RuntimeError("The surviving NFS client did not receive exactly the approved counter")
 
 
 def run(qemu, kernel, root, state, data, output, protocol="nfs",
@@ -756,6 +779,11 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
                     verify_nfs_reclaim_record(original, workers["server"][1])
                     verify_nfs_retry_delivery(workers["server"][1], workers["client"][1])
                     return
+                if protocol == NFS_BOOT_RECOVERY:
+                    isolated, _ = (stack.enter_context(endpoint) for endpoint in socket.socketpair())
+                    checkpoint = "nfs-lock-boot-preparation-server"
+                    workers["server"] = start_guest("server", 1, isolated, checkpoint, checkpoint, stack)
+                    prepared = interrupt_nfs_preparation(workers, deadline)
                 phase = "nfs-lock-boot-recovery-server" if protocol == NFS_BOOT_RECOVERY else "nfs-lock-reclaim-server"
                 workers["server"] = start_guest("server", 1, endpoints[0], phase, phase, stack)
         if protocol in INTERRUPTIONS:
@@ -779,8 +807,13 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
                     raise RuntimeError(f"RC0 {protocol} guest deadline expired")
                 time.sleep(0.1)
         if protocol in NFS_RECLAIM_PROTOCOLS:
-            verify_nfs_reclaim_record(Path(f"{output}.nfs-lock-original-server.log"), workers["server"][1])
+            counter = verify_nfs_reclaim_record(Path(f"{output}.nfs-lock-original-server.log"), workers["server"][1])
         if protocol == NFS_BOOT_RECOVERY:
+            verify_nfs_client_notification(workers["client"][1], counter)
+            recovery_log = workers["server"][1].read_text(errors="replace")
+            marker = "PHANTOWD_RC0_NFS_BOOT_PREPARATION_RESUMED " + prepared
+            if recovery_log.splitlines().count(marker) != 1:
+                raise RuntimeError("NFS recovery failed to retain the staged monitor and journal after the cut")
             with ExitStack() as reboot_resources:
                 solo, _ = (reboot_resources.enter_context(endpoint) for endpoint in socket.socketpair())
                 name = NFS_BOOT_PROMOTED + "-server"

@@ -4,6 +4,7 @@
 package nfsowner
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -11,6 +12,49 @@ import (
 
 	"golang.org/x/sys/unix"
 )
+
+// RecoveryDeliveryPreparation reports the physical journal footprint. A
+// directory containing entries still needs the full delivery inspector.
+type RecoveryDeliveryPreparation uint8
+
+const (
+	RecoveryDeliveryAbsent RecoveryDeliveryPreparation = iota
+	RecoveryDeliveryEmpty
+	RecoveryDeliveryHasEntries
+)
+
+// ObserveRecoveryDeliveryPreparation borrows the caller's stopped-state
+// authority. It checks an existing journal under a shared lock and never
+// creates or modifies one.
+func ObserveRecoveryDeliveryPreparation(ctx context.Context, workspace *os.File) (_ RecoveryDeliveryPreparation, result error) {
+	if ctx == nil || ctx.Err() != nil || workspace == nil {
+		return RecoveryDeliveryAbsent, ErrReviewRequired
+	}
+	root, err := openRecoveryDirectory(workspace, ".")
+	if err != nil {
+		return RecoveryDeliveryAbsent, err
+	}
+	defer func() { result = errors.Join(result, root.Close()) }()
+	journal, err := openRecoveryDirectory(root, RecoveryDeliveryRole)
+	if errors.Is(err, os.ErrNotExist) {
+		return RecoveryDeliveryAbsent, ctx.Err()
+	}
+	if err != nil {
+		return RecoveryDeliveryAbsent, err
+	}
+	defer func() { result = errors.Join(result, journal.Close()) }()
+	if err := unix.Flock(int(journal.Fd()), unix.LOCK_SH|unix.LOCK_NB); err != nil {
+		return RecoveryDeliveryAbsent, errors.Join(ErrReviewRequired, err)
+	}
+	names, err := journal.Readdirnames(1)
+	if err == nil && len(names) == 1 {
+		return RecoveryDeliveryHasEntries, ctx.Err()
+	}
+	if errors.Is(err, io.EOF) && len(names) == 0 {
+		return RecoveryDeliveryEmpty, ctx.Err()
+	}
+	return RecoveryDeliveryAbsent, errors.Join(ErrReviewRequired, err)
+}
 
 func openRecoveryDirectory(parent *os.File, name string) (*os.File, error) {
 	fd, err := unix.Openat2(int(parent.Fd()), name, &unix.OpenHow{

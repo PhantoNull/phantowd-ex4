@@ -84,41 +84,13 @@ func provisionRC0NFSMonitorLayout(ctx context.Context, root *os.File, resume boo
 }
 
 func completeRC0NFSState(ctx context.Context, root *os.File, name string) (result error) {
-	staged := name == rc0NFSStateStage
-	directory, err := openRC0Role(root, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOATIME)
+	layout, err := openEmptyRC0NFSStateLayout(root, name)
 	if err != nil {
-		return errRC0Review
-	}
-	defer func() { result = errors.Join(result, directory.Close()) }()
-	if err := checkRC0NFSStateDirectory(root, name, directory, staged); err != nil {
 		return err
 	}
-	names, err := listRC0InitialRoles(directory, len(rc0NFSMonitorDirectories))
-	if err != nil || !staged && len(names) != len(rc0NFSMonitorDirectories) {
-		return errRC0Review
-	}
-	for _, entry := range names {
-		if !slices.Contains(rc0NFSMonitorDirectories[:], entry) {
-			return errRC0Review
-		}
-	}
-	var children [len(rc0NFSMonitorDirectories)]*os.File
-	defer func() {
-		for _, child := range children {
-			if child != nil {
-				result = errors.Join(result, child.Close())
-			}
-		}
-	}()
-	// Validate the full observed stage before creating or changing any child.
-	for i, entry := range rc0NFSMonitorDirectories {
-		if slices.Contains(names, entry) {
-			children[i], err = openEmptyRC0NFSStateChild(directory, entry, staged)
-			if err != nil {
-				return err
-			}
-		}
-	}
+	defer func() { result = errors.Join(result, layout.close()) }()
+	staged := name == rc0NFSStateStage
+	directory, children := layout.directory, &layout.children
 	fd := int(directory.Fd())
 	for i, entry := range rc0NFSMonitorDirectories {
 		if ctx.Err() != nil {
@@ -153,6 +125,43 @@ func completeRC0NFSState(ctx context.Context, root *os.File, name string) (resul
 		return errRC0Review
 	}
 	return nil
+}
+
+// Inspect the whole known provisioning footprint before creating or changing
+// any child. Partially provisioned directories may be root- or monitor-owned.
+func openEmptyRC0NFSStateLayout(root *os.File, name string) (_ *rc0NFSMonitorState, result error) {
+	staged := name == rc0NFSStateStage
+	directory, err := openRC0Role(root, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOATIME)
+	if err != nil {
+		return nil, errRC0Review
+	}
+	layout := &rc0NFSMonitorState{root: root, directory: directory}
+	defer func() {
+		if result != nil {
+			result = errors.Join(result, layout.close())
+		}
+	}()
+	if err := checkRC0NFSStateDirectory(root, name, directory, staged); err != nil {
+		return nil, err
+	}
+	names, err := listRC0InitialRoles(directory, len(rc0NFSMonitorDirectories))
+	if err != nil || !staged && len(names) != len(rc0NFSMonitorDirectories) {
+		return nil, errRC0Review
+	}
+	for _, entry := range names {
+		if !slices.Contains(rc0NFSMonitorDirectories[:], entry) {
+			return nil, errRC0Review
+		}
+	}
+	for i, entry := range rc0NFSMonitorDirectories {
+		if slices.Contains(names, entry) {
+			layout.children[i], err = openEmptyRC0NFSStateChild(directory, entry, staged)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	return layout, nil
 }
 
 func openEmptyRC0NFSStateChild(parent *os.File, name string, staged bool) (*os.File, error) {

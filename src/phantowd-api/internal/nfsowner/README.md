@@ -198,6 +198,16 @@ the specific peer acknowledgement, lock contention after reclaim and
 ordinary release. A protocol acknowledgement reports receipt of the
 notification. Kernel lock reclaim is checked separately in that fixture.
 The ordinary boot fence covers the intent, journal and fresh workspace.
+The same exact recovery grant can resume an interruption before the
+delivery journal is bound. At that point the workspace may be empty,
+contain a partial empty monitor stage, or contain the published empty
+monitor. An empty delivery directory is valid only after the reserved
+counter is durable in that monitor. The publisher checks this
+footprint without writing and the supervisor verifies it again. The
+new journal writer takes the exclusive lock and requires that there
+are no entries before publishing its boot binding. A previous binding
+continues through the prior-boot review path.
+
 An explicit NFS-only boot grant binds the reviewed digest to the same TLS,
 state, storage and NAS policy approval. The supervisor prepares a separate
 ext4 monitor workspace at the intended counter, retains the original

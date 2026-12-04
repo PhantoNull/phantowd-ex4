@@ -1708,8 +1708,13 @@ the earlier monitors and journal in an archive and hands the supervisor
 the later intent. Native ext4 tests resume each relocation boundary.
 In QEMU the same client survives the interrupted and unreachable
 server boots, receives only the successor counter, reclaims its lock
-and releases it through the original descriptor. Physical EX4
-qualification and review of incomplete unbound workspaces remain open.
+and releases it through the original descriptor. A first recovery can
+also resume an incomplete monitor setup with an absent or empty
+delivery journal under the same exact grant. Native ext4 tests cover
+the valid preparation boundaries and refuse inconsistent layouts.
+An interrupted ARMv5 guest reuses its prepared monitor and empty
+journal, and the original client receives the reserved counter exactly
+once. Physical EX4 qualification remains open.
 [Monitor state contract](src/phantowd-api/internal/nfsowner/README.md)
 [Interruption fixture](support/QEMU-FAST-TESTS.md#managed-nfsv3-lock-interruption)
 

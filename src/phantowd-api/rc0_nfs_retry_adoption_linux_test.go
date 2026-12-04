@@ -114,11 +114,11 @@ func TestRC0NFSRetryAdoptionResumesEveryMove(t *testing.T) {
 			if err != nil || shadowInode != initial.Recovered {
 				t.Fatal("old shadow was replaced")
 			}
-			if reopened, err := reopenRC0NFSRetryGrant(root, boot); err != nil || reopened.NFSRecoverySHA256 != plan.Successor.Evidence {
+			if reopened, err := reopenRC0NFSRetryGrant(ctx, root, boot); err != nil || reopened.NFSRecoverySHA256 != plan.Successor.Evidence {
 				t.Fatalf("confirmed plan did not reopen: %v", err)
 			}
 			boot.NFSRecoverySHA256 = fmt.Sprintf("%064x", 1)
-			if _, err := reopenRC0NFSRetryGrant(root, boot); err == nil {
+			if _, err := reopenRC0NFSRetryGrant(ctx, root, boot); err == nil {
 				t.Fatal("unrelated grant admitted an archived successor")
 			}
 		})
