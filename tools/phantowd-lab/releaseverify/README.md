@@ -11,6 +11,11 @@ Changing a requirement taken from the receipt stops inspection before manifest
 reads. Local verification and staging reports retain the exact receipt digest,
 including the separately approved fallback receipt in a paired rehearsal.
 
+`InspectionPrerequisites.ExpectedManifestSHA256` also binds the exact
+candidate manifest bytes to an independently recorded digest. The signature
+must verify before the digest is assessed. A mismatch prevents access to
+any payload. The report records both digests and their match status.
+
 ## Verify-only installation preview
 
 `PreviewInstallation` and the host `plan-install` command reuse signature,

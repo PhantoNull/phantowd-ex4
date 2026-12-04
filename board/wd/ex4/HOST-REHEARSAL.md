@@ -122,6 +122,8 @@ temporary path and matched the retained offline verification report.
 ## Rehearse a candidate and its signed fallback together
 
 Use the candidate's verification arguments in the same `args` array.
+Set `EXPECTED_CANDIDATE_MANIFEST_SHA256` from the independent approval
+record for the selected candidate.
 Set `CURRENT_RELEASE` to the exact version recorded for the approved
 fallback, `FALLBACK_BUNDLE` to its local bundle directory, and
 `EXPECTED_FALLBACK_MANIFEST_SHA256` to the manifest SHA-256 from its retained
@@ -145,12 +147,14 @@ payload sets unchecked.
 ```bash
 status=0
 "$lab" plan-install "${args[@]}" --current-version "$CURRENT_RELEASE" --verify-staging \
+  --expected-manifest-sha256 "$EXPECTED_CANDIDATE_MANIFEST_SHA256" \
   --fallback-bundle "$FALLBACK_BUNDLE" --expected-fallback-manifest "$EXPECTED_FALLBACK_MANIFEST_SHA256" \
   > "$evidence/upgrade-pair.json" || status=$?
 test "$status" -eq 3
 jq -e --arg fallback "$EXPECTED_FALLBACK_MANIFEST_SHA256" '
     .status == "refused" and .staging_verified
     and .verification.valid and .verification.upgrade_prerequisite.strictly_newer
+    and .verification.manifest_sha256_status == "matched"
     and .fallback.verification.valid and .fallback.verification.manifest_sha256 == $fallback
     and .installation_authorized == false and .write_operations == []' "$evidence/upgrade-pair.json"
 ```

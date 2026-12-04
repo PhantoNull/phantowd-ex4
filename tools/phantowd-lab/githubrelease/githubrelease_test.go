@@ -1090,6 +1090,46 @@ func TestInspectExpectedSourceBeforePayloadDownload(t *testing.T) {
 	}
 }
 
+func TestInspectExpectedManifestSHA256BeforePayloadDownload(t *testing.T) {
+	for _, test := range []struct {
+		name, status        string
+		requests, downloads int
+	}{
+		{"match", "matched", 1, 1},
+		{"different-signed-manifest", "mismatch", 1, 0},
+		{"bad-signature", "", 1, 0},
+		{"malformed-pin", "", 0, 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := newReleaseFixture(t, []byte("approved payload"))
+			pin := fmt.Sprintf("%x", sha256.Sum256(fixture.manifest))
+			switch test.name {
+			case "different-signed-manifest":
+				fixture = newReleaseFixture(t, []byte("different signed payload"))
+			case "bad-signature":
+				fixture.signature[0] ^= 1
+			case "malformed-pin":
+				pin = "bad-pin"
+			}
+			fixture.serve(t, true, nil)
+			options := fixture.options()
+			options.ExpectedManifestSHA256 = pin
+			result, err := Inspect(context.Background(), options)
+			report := result.Verification
+			if (err != nil) != (test.requests == 0) || fixture.metadataRequests != test.requests ||
+				fixture.manifestRequests != test.requests || fixture.signatureRequests != test.requests ||
+				fixture.payloadRequests != test.downloads || report.ManifestSHA256Status != test.status ||
+				report.Valid != (test.downloads == 1) || report.ArtifactsChecked != (test.downloads == 1) ||
+				report.SignatureValid != (test.status != "") || report.InstallationAuthorized {
+				t.Fatalf("unexpected manifest pin result: %+v err=%v downloads=%d", result, err, fixture.payloadRequests)
+			}
+			if test.requests != 0 && (report.ExpectedManifestSHA256 != pin || report.ManifestSHA256 != fmt.Sprintf("%x", sha256.Sum256(fixture.manifest))) {
+				t.Fatalf("manifest pin evidence differs: %+v", report)
+			}
+		})
+	}
+}
+
 func TestInspectExpectedChecksumsBeforePayloadDownload(t *testing.T) {
 	const payload = "synthetic payload"
 	matching := fmt.Sprintf("%x  firmware.swu\n", sha256.Sum256([]byte(payload)))

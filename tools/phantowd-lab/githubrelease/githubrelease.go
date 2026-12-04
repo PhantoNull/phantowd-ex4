@@ -53,6 +53,7 @@ type Options struct {
 	// Optional strict-upgrade prerequisite before payload download/staging.
 	// Empty preserves existing behavior; the supplied version is not attested.
 	RequireUpgradeFrom        string
+	ExpectedManifestSHA256    string
 	ExpectedSourceCommit      string
 	ExpectedArtifactChecksums *releaseverify.ArtifactChecksums
 	ExpectedComponentVersions *releaseverify.ComponentVersions
@@ -134,6 +135,7 @@ func Inspect(ctx context.Context, options Options) (Result, error) {
 		}
 		prerequisites = bound
 	}
+	prerequisites.ExpectedManifestSHA256 = options.ExpectedManifestSHA256
 	if options.APIBase == "" {
 		options.APIBase = DefaultAPIBase
 	}
@@ -258,6 +260,11 @@ func Inspect(ctx context.Context, options Options) (Result, error) {
 }
 
 func validateOptions(options Options) error {
+	if options.ExpectedManifestSHA256 != "" {
+		if err := releaseverify.ValidateManifestSHA256(options.ExpectedManifestSHA256); err != nil {
+			return err
+		}
+	}
 	if options.ExpectedSourceCommit != "" {
 		if err := releaseverify.ValidateSourceCommit(options.ExpectedSourceCommit); err != nil {
 			return err

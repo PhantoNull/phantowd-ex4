@@ -362,6 +362,13 @@ qualification, NAND layout, a safe slot, or an installation/recovery path.
 The signature protects the exact manifest bytes. Artifact verification checks
 each file against its signed size and SHA-256 digest.
 
+Pass the independently approved candidate digest with
+`--expected-manifest-sha256 SHA256` to `inspect-release`,
+`inspect-github-release` or `plan-install`. After checking the signature,
+the tool requires the exact manifest bytes before reading, downloading or
+staging payloads. A mismatch returns exit 2 with `manifest_sha256_status`
+set to `mismatch`.
+
 Add `--verify-staging` to `plan-install` to rehearse the signed payload
 handoff on the host. Signature, target, channel and version checks run
 before temporary files are created. The rehearsal copies only the signed
