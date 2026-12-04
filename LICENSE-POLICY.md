@@ -134,6 +134,9 @@ It refuses a missing, changed or repeated member even if the outer
 archive checksum was regenerated. For new source exports, the workflow checks
 the schema against the exact Git checkout and repeats the package and license
 metadata check from the retained image and source artifacts.
+The offline verifier also recomputes Buildroot's inner inventory and matches
+each host and target patch series to the patch files in its package directory.
+The original applied patch order remains bound to the compared series bytes.
 [Offline verification](support/REPRODUCIBILITY.md#check-the-retained-source-bundle-with-the-build-receipt)
 
 Preserve the source artifact, image archive and full comparison receipt

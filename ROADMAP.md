@@ -5121,8 +5121,10 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   the package source archives and declared license copies. The check covers
   extra downloads, the local API source repack and the Go source archive.
   The collected package patch bytes and ordered series must also agree with
-  the applied-patch records from that lane. The wider corresponding-source
-  and distribution review remains open.
+  the applied-patch records from that lane. Offline source replay checks
+  Buildroot's nested inventory and matches the archived series to the
+  retained patch files. The wider corresponding-source and distribution
+  review remains open.
   See the [licensing policy](LICENSE-POLICY.md#development-source-collection).
   The shared QEMU and RC0 CycloneDX step now matches the image API to the
   installed Buildroot executable and checks the linked Go module identities

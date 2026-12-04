@@ -24,6 +24,7 @@ SOURCE_ARCHIVE = "rc0-source.tar.gz"
 SPDX_SCHEMA = "spdx.schema.json"
 LOCAL_PACKAGES = ("phantowd-api", "phantowd-code-hash")
 MAX_LOCAL_COMPRESSED_BYTES = 16 * 1024 * 1024
+MAX_LEGAL_METADATA_BYTES = 4 * 1024 * 1024
 BUILD_INPUT_DIRS = ("sources", "host-sources", "licenses", "host-licenses", SUPPLEMENT)
 LEGAL_ROLES = {
     "README", "buildroot.config", "manifest.csv", "host-manifest.csv",
@@ -52,6 +53,52 @@ def regular(path):
     if path.is_symlink() or not path.is_file():
         raise ValueError(f"expected a regular input file: {path.name}")
     return path
+
+
+def verify_upstream_manifest(data, files):
+    expected = {}
+    for line in data.decode("utf-8").splitlines():
+        digest, separator, name = line.partition("  ")
+        if not separator or not re.fullmatch("[0-9a-f]{64}", digest) or name in expected:
+            raise ValueError("invalid Buildroot legal-info manifest")
+        expected[name] = digest
+    upstream = {name: digest for name, digest in files.items()
+                if name != UPSTREAM_MANIFEST and not name.startswith(SUPPLEMENT + "/")}
+    if expected != upstream:
+        raise ValueError("Buildroot legal-info manifest differs from the collected files")
+
+
+def expected_patch_series(files):
+    packages = {}
+    for name in files:
+        parent, _, member = name.rpartition("/")
+        if parent.startswith(("sources/", "host-sources/")):
+            packages.setdefault(parent, set()).add(member)
+    series = {}
+    for parent, members in packages.items():
+        patch_files = {member for member in members if member.endswith(".patch")}
+        path = f"{parent}/series"
+        if "series" in members:
+            series[path] = members - {"series"}, patch_files
+        elif patch_files:
+            raise ValueError(f"missing series for collected patches: {parent}")
+    return series
+
+
+def verify_patch_series(data, path, available, patch_files):
+    names = data.decode("utf-8").splitlines()
+    members = set(names)
+    if (not names or data != "".join(f"{name}\n" for name in names).encode("utf-8")
+            or len(members) != len(names) or not patch_files <= members or not members <= available):
+        raise ValueError(f"collected patch series differs from its source directory: {path}")
+    return len(names)
+
+
+def read_legal_metadata(stream):
+    content = stream.read(MAX_LEGAL_METADATA_BYTES + 1)
+    if len(content) > MAX_LEGAL_METADATA_BYTES:
+        raise ValueError("collected legal metadata exceeds its size bound")
+    return content
 
 
 def inventory(root, buildroot_archive):
@@ -89,16 +136,11 @@ def inventory(root, buildroot_archive):
             or any(name.startswith(supplement_prefix) for name in directories)):
         raise ValueError("unexpected supplemental source file")
 
-    expected = {}
-    for line in (root / UPSTREAM_MANIFEST).read_text(encoding="utf-8").splitlines():
-        digest, separator, name = line.partition("  ")
-        if not separator or not re.fullmatch("[0-9a-f]{64}", digest) or name in expected:
-            raise ValueError("invalid Buildroot legal-info manifest")
-        expected[name] = digest
-    upstream = {name: digest for name, digest in files.items()
-                if name not in (UPSTREAM_MANIFEST, supplement)}
-    if expected != upstream:
-        raise ValueError("Buildroot legal-info manifest differs from the collected files")
+    with (root / UPSTREAM_MANIFEST).open("rb") as stream:
+        verify_upstream_manifest(read_legal_metadata(stream), files)
+    for path, contract in expected_patch_series(files).items():
+        with (root / path).open("rb") as stream:
+            verify_patch_series(read_legal_metadata(stream), path, *contract)
 
     receipt = "".join(f"{files[name]}  {name}\n" for name in sorted(files)).encode()
     return directories, files, receipt
@@ -287,8 +329,9 @@ def verify_local_source(data, prefix, expected):
         raise ValueError(f"local source archive is missing Git entries for {prefix}")
 
 
-def verify_archive_members(compressed, expected_files, expected_dirs, local_sources=None):
-    local_sources = local_sources or {}
+def verify_archive_members(compressed, expected_files, expected_dirs, legal_files, local_sources):
+    series = expected_patch_series(legal_files)
+    patches = 0
     seen = set()
     required = set(expected_files) | expected_dirs
     with gzip.GzipFile(fileobj=compressed, mode="rb") as payload, tarfile.open(fileobj=payload, mode="r|") as archive:
@@ -303,10 +346,15 @@ def verify_archive_members(compressed, expected_files, expected_dirs, local_sour
                 raise ValueError("unexpected member type in source bundle")
             with archive.extractfile(member) as stream:
                 local = local_sources.get(name)
+                legal_name = name.removeprefix("legal-info/")
+                metadata = legal_name == UPSTREAM_MANIFEST or legal_name in series
                 if local is not None:
                     data = stream.read(MAX_LOCAL_COMPRESSED_BYTES + 1)
                     if len(data) > MAX_LOCAL_COMPRESSED_BYTES:
                         raise ValueError("local source archive exceeds its compressed size bound")
+                    actual = hashlib.sha256(data).hexdigest()
+                elif metadata:
+                    data = read_legal_metadata(stream)
                     actual = hashlib.sha256(data).hexdigest()
                 else:
                     actual = hashlib.file_digest(stream, "sha256").hexdigest()
@@ -314,6 +362,10 @@ def verify_archive_members(compressed, expected_files, expected_dirs, local_sour
                     raise ValueError(f"source bundle member differs from independent evidence: {name}")
                 if local is not None:
                     verify_local_source(data, *local)
+                elif legal_name == UPSTREAM_MANIFEST:
+                    verify_upstream_manifest(data, legal_files)
+                elif legal_name in series:
+                    patches += verify_patch_series(data, legal_name, *series[legal_name])
         # tarfile stops at the first end marker. Consume the remaining stream
         # to check gzip integrity and refuse another payload after that marker.
         while trailing := archive.fileobj.read(64 * 1024):
@@ -321,6 +373,7 @@ def verify_archive_members(compressed, expected_files, expected_dirs, local_sour
                 raise ValueError("unexpected data after the source archive")
     if seen != required:
         raise ValueError("a required source bundle member is missing")
+    return patches, len(series)
 
 
 def checkout_version(values, name, syntax):
@@ -448,10 +501,11 @@ def verify_bundle(source, build, checkout, comparison_receipt=None, require_sche
     local_sources = expected_local_sources(git, commit, legal) if require_local_sources else {}
     with bundle.open("rb") as archive_file:
         compressed = HashingReader(archive_file)
-        verify_archive_members(compressed, expected, directories, local_sources)
+        patches, series = verify_archive_members(compressed, expected, directories, legal, local_sources)
         bundle_hash = compressed.digest.hexdigest()
     if checksum[:64] != bundle_hash.encode("ascii"):
         raise ValueError("outer source archive checksum differs")
+    print(f"PHANTOWD_RC0_RETAINED_PATCH_SERIES_VERIFIED patches={patches} series={series}", file=diagnostics)
     for prefix, entries in local_sources.values():
         print(f"PHANTOWD_RC0_LOCAL_SOURCE_VERIFIED package={prefix} entries={len(entries)}", file=diagnostics)
     receipt_identity = (f" comparison_receipt_sha256={comparison_hash}"
