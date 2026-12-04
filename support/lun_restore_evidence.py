@@ -17,6 +17,7 @@ import subprocess
 import sys
 from uuid import UUID
 
+from share_restore_evidence import EXT_BLOCK_BYTES, MAX_UINT64
 from share_restore_evidence import hash_exact_file as hash_exact_image
 from share_restore_evidence import mount_id, opened, retained_input_file, stable_metadata, unique_object
 
@@ -349,6 +350,32 @@ def verify_set(directory, manifest_path, manifest_sha256, *, rc0_api=None, backu
     return report | {"allocation_check": "rc0-ext4-extents", "allocation_verifier_sha256": verifier.sha256}
 
 
+def estimate_restore_space(manifest_path, manifest_sha256, block_bytes, additional_bytes, additional_inodes):
+    if block_bytes not in EXT_BLOCK_BYTES or not 0 <= additional_bytes <= MAX_UINT64:
+        raise ValueError("invalid destination block size or additional byte allowance")
+    if not 0 <= additional_inodes <= MAX_UINT64:
+        raise ValueError("invalid additional inode allowance")
+    with verified_lun_set_manifest(manifest_path, manifest_sha256) as expected:
+        logical = sum(lun.capacity for lun in expected)
+        allocated = sum((lun.capacity + block_bytes - 1) // block_bytes * block_bytes for lun in expected)
+        required_bytes = allocated + additional_bytes
+        required_inodes = len(expected) + additional_inodes
+        if required_bytes > MAX_UINT64 or required_inodes > MAX_UINT64:
+            raise ValueError("LUN restore estimate exceeds the inspectable filesystem range")
+        return {
+            "format": "phantowd-lun-restore-space-v1",
+            "source_manifest_sha256": manifest_sha256,
+            "destination_block_bytes": block_bytes,
+            "lun_count": len(expected),
+            "logical_lun_bytes": logical,
+            "allocated_lun_bytes": allocated,
+            "additional_bytes": additional_bytes,
+            "required_per_filesystem_bytes": required_bytes,
+            "additional_inodes": additional_inodes,
+            "required_per_filesystem_inodes": required_inodes,
+        }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image", nargs="?", help="quiesced regular file holding the restored logical bytes")
@@ -359,12 +386,34 @@ def main():
                            help="verify the pinned roster of quiesced restored LUN files together")
     set_modes.add_argument("--verify-backup-set", nargs=2, metavar=("MANIFEST", "DIRECTORY"),
                            help="verify raw LUN backups before opening the restored files")
+    set_modes.add_argument("--estimate-restore-space", metavar="MANIFEST",
+                           help="estimate fully allocated backing files for one destination filesystem")
     parser.add_argument("--backup-directory", help="verify raw backups alongside --verify-set")
     parser.add_argument("--manifest-sha256", help="independently recorded SHA-256 of the LUN set manifest")
+    parser.add_argument("--destination-block-bytes", type=int, help="allocation block size of the intended ext filesystem")
+    parser.add_argument("--additional-bytes", type=int, help="allowance for metadata and other payloads")
+    parser.add_argument("--additional-inodes", type=int, help="allowance for destination directories and other payloads")
     parser.add_argument("--rc0-api",
                         help="trusted host build of phantowd-api for the ext4 extent check")
     parser.add_argument("--ext4-uuid", help="also check the quiesced ext4 filesystem and its independently recorded UUID")
     args = parser.parse_args()
+    if args.estimate_restore_space is not None:
+        if args.manifest_sha256 is None or args.destination_block_bytes is None or any(
+                value is not None for value in (args.image, args.capacity_bytes, args.sha256, args.ext4_uuid,
+                                                args.backup_directory, args.rc0_api)):
+            parser.error("a LUN space estimate requires the manifest pin and destination block size")
+        try:
+            estimate = estimate_restore_space(args.estimate_restore_space, args.manifest_sha256,
+                                              args.destination_block_bytes, args.additional_bytes or 0,
+                                              args.additional_inodes or 0)
+        except ValueError as error:
+            parser.exit(1, f"LUN restore-space estimate refused: {error}\n")
+        except (OSError, RuntimeError):
+            parser.exit(1, "LUN restore-space estimate refused: manifest unavailable\n")
+        print(json.dumps(estimate, sort_keys=True))
+        return 0
+    if any(value is not None for value in (args.destination_block_bytes, args.additional_bytes, args.additional_inodes)):
+        parser.error("destination block size and allowances require --estimate-restore-space")
     if args.verify_set is not None or args.verify_backup_set is not None:
         if args.manifest_sha256 is None or any(value is not None for value in
                                               (args.image, args.capacity_bytes, args.sha256, args.ext4_uuid)):

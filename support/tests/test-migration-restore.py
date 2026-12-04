@@ -991,6 +991,40 @@ def rehearse_raw_lun_backup_set(root, destination, manifest_path, pin, first, se
     print("PHANTOWD_LUN_BACKUP_SET logical_bytes=verified sparse=accepted alias=refused replaced=refused")
 
 
+def rehearse_lun_restore_space(root):
+    manifest_path = root / "private-lun-space.json"
+    entry = {"file": "private-disk-one.raw", "capacity_bytes": 4097, "sha256": "1" * 64}
+    entries = [entry, entry | {"file": "private-disk-two.raw", "capacity_bytes": 7000}]
+    document = {"format": "phantowd-lun-restore-manifest-v1", "luns": entries}
+    manifest_path.write_text(json.dumps(document))
+    pin = digest(manifest_path)
+
+    def command(expected_pin, *options, block=4096):
+        return subprocess.run([sys.executable, "-B", str(SUPPORT / "lun_restore_evidence.py"),
+                               "--estimate-restore-space", manifest_path, "--manifest-sha256", expected_pin,
+                               "--destination-block-bytes", str(block), *options], capture_output=True, timeout=20)
+
+    estimate = command(pin, "--additional-bytes", "4096", "--additional-inodes", "3")
+    require(estimate.returncode == 0 and json.loads(estimate.stdout) == {
+        "format": "phantowd-lun-restore-space-v1", "source_manifest_sha256": pin,
+        "destination_block_bytes": 4096, "lun_count": 2, "logical_lun_bytes": 11097,
+        "allocated_lun_bytes": 16384, "additional_bytes": 4096, "required_per_filesystem_bytes": 20480,
+        "additional_inodes": 3, "required_per_filesystem_inodes": 5,
+    }, "the estimate must round each LUN independently and include both allowances")
+    invalid = (command("0" * 64), command(pin, block=3072), command(pin, "--additional-inodes", "-1"),
+               command(pin, "--additional-bytes", str((1 << 64) - 1)),
+               command(pin, "--additional-inodes", str((1 << 64) - 1)))
+    require(all(result.returncode == 1 and not result.stdout for result in invalid),
+            "invalid pins, geometry and allowances must produce no estimate")
+    for entry in entries:
+        entry["capacity_bytes"] = (1 << 63) - 1
+    manifest_path.write_text(json.dumps(document))
+    overflow = command(digest(manifest_path))
+    require(overflow.returncode == 1 and not overflow.stdout,
+            "a pinned manifest cannot overflow the inspectable allocation range")
+    print("PHANTOWD_LUN_RESTORE_SPACE pin=verified rounding=per-lun inodes=verified geometry=verified overflow=refused")
+
+
 def rehearse_lun_restore(root):
     filesystem = root / "lun-data"
     filesystem.mkdir(mode=0o700)
@@ -1021,6 +1055,7 @@ def rehearse_lun_restore(root):
             "the restored application checkpoint must be readable")
     rehearse_lun_filesystem_check(root, restored, expected_sha256)
     rehearse_lun_set(root, restored, expected_sha256)
+    rehearse_lun_restore_space(root)
 
     sparse = root / "lun-sparse.raw"
     subprocess.run(["cp", "--reflink=never", "--sparse=always", restored, sparse], check=True, timeout=20)

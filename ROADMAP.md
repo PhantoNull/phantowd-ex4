@@ -3559,6 +3559,13 @@ not host/QEMU progress.
   ext4 files checked by the RC0 extent verifier. It refuses a damaged backup
   and a byte-identical backup replacement during restore verification.
   [Raw LUN backup and restore checks](STORAGE-COMPATIBILITY.md#verify-lun-data-and-configuration)
+  The same pinned manifest can produce a destination budget for fully
+  allocated LUNs. It rounds each LUN to the selected ext block size and
+  reserves an inode for each file. A synthetic GPT/ext4 replay passed the
+  pinned comparison and separately detected a byte shortage, an inode
+  shortage and mismatched block geometry. The filesystem review still
+  applies when the counters meet both requirements.
+  [LUN restore budget](STORAGE-COMPATIBILITY.md#estimate-space-for-a-lun-restore)
   The ARMv5 SMB fixture also publishes a synthetic share restored from a
   GNU tar archive. The previously built RC0 image denied the permitted
   read with Samba built without ACL support. RC0 now selects the Buildroot

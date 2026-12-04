@@ -475,6 +475,42 @@ refusal identifies the entry by its one-based manifest position. Keep the
 private manifest with the report. Application recovery and physical admission
 remain separate checks.
 
+### Estimate space for a LUN restore
+
+For all LUNs planned on one destination filesystem, use their pinned
+manifest and the destination's ext block size. The estimate rounds each
+fully allocated backing file up to a whole block and counts one inode per
+LUN. Include allowances for filesystem metadata, directories, staging and
+other payloads that share that filesystem.
+
+```bash
+python3 -B support/lun_restore_evidence.py \
+  --estimate-restore-space "$SOURCE_LUN_MANIFEST" \
+  --manifest-sha256 "$SOURCE_LUN_MANIFEST_SHA256" \
+  --destination-block-bytes "$DESTINATION_BLOCK_BYTES" \
+  --additional-bytes "$ADDITIONAL_BYTES" --additional-inodes "$ADDITIONAL_INODES" \
+  > "$EVIDENCE_DIR/lun-restore-space.json"
+```
+
+Record the estimate's SHA-256 and compare it with the destination's offline
+filesystem counters. Use `inspect-ext-partition` for a standalone GPT
+partition or the appropriate storage-image or RAID1 inspector for the
+other supported offline layouts.
+
+```bash
+phantowd-lab inspect-ext-partition \
+  --restore-space-estimate "$EVIDENCE_DIR/lun-restore-space.json" \
+  --restore-space-estimate-sha256 "$LUN_RESTORE_SPACE_SHA256" \
+  "$DESTINATION_IMAGE" "$DESTINATION_PARTITION_NUMBER"
+```
+
+For each destination the comparison reports insufficient recorded bytes
+and inodes separately. A block-size mismatch or an unsupported allocation
+profile requires review. When splitting LUNs across filesystems, create and
+pin a manifest for the intended files on each filesystem. Sparse backup
+files still require fully allocated restore files, whose allocation and
+contents must pass the restore verification.
+
 Restore to empty, healthy disposable media and compare the recovered data
 and metadata with the source manifest. Verify the intended identities and
 permissions with clients over the supported protocols. Log interrupted or
