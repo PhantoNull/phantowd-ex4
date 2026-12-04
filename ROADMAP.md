@@ -1025,6 +1025,10 @@ directory has been published. The command keeps the original directories
 and refuses a boot grant, an additional stage or data in either Samba role.
 An ARMv5 ext4 rehearsal checks the original directory inodes across boots,
 then verifies refusal and the preserved contents after both roles hold data.
+The stopped console now identifies an absent, staged-empty, published-empty
+or populated layout before an operator attempts recovery. It also reports
+conflicting stages or unsafe role bindings for review. The inventory reads
+only the fixed layout and checks for the presence of entries in the roles.
 [Samba state recovery](support/REPRODUCIBILITY.md#recheck-the-samba-credential-rotation)
 The stopped console can inspect a provisioned account's Samba journal
 against the identity registry and Unix journal. It reports an interrupted

@@ -7,6 +7,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -39,6 +40,9 @@ func proveSambaStateRecovery(ctx context.Context) error {
 		}
 		return nil
 	}
+	if err := proveSambaStateReview(ctx, "unprovisioned", "absent", "absent"); err != nil {
+		return err
+	}
 	if err := refused("resume without stage", resume()); err != nil {
 		return err
 	}
@@ -46,6 +50,9 @@ func proveSambaStateRecovery(ctx context.Context) error {
 		return err
 	}
 	if err := os.Mkdir(private, 0700); err != nil {
+		return err
+	}
+	if err := proveSambaStateReview(ctx, "staged-empty", "absent", "empty", "state"); err != nil {
 		return err
 	}
 	stageInfo, err := os.Stat(stage)
@@ -76,6 +83,9 @@ func proveSambaStateRecovery(ctx context.Context) error {
 	if err := os.Chmod(private, 0755); err != nil {
 		return err
 	}
+	if err := proveSambaStateReview(ctx, "review-required", "absent", "requires-review"); err != nil {
+		return err
+	}
 	if err := refused("resume with an unsafe directory mode", resume()); err != nil {
 		return err
 	}
@@ -97,6 +107,9 @@ func proveSambaStateRecovery(ctx context.Context) error {
 	if _, err := os.Lstat(stage); !errors.Is(err, os.ErrNotExist) {
 		return errors.New("Samba recovery did not finish publication")
 	}
+	if err := proveSambaStateReview(ctx, "published-empty", "empty", "absent"); err != nil {
+		return err
+	}
 	stateInfo, err := os.Stat(sambaRole + "/state")
 	if err != nil {
 		return err
@@ -114,6 +127,9 @@ func proveSambaStateRecovery(ctx context.Context) error {
 		if err := rejected("confirmation with committed Samba data", resume()); err != nil {
 			return err
 		}
+		if err := proveSambaStateReview(ctx, "published-data", "contains-data", "absent"); err != nil {
+			return err
+		}
 		if data, err := os.ReadFile(path); err != nil || string(data) != preserved {
 			return errors.New("Samba recovery changed committed data")
 		}
@@ -127,6 +143,9 @@ func proveSambaStateRecovery(ctx context.Context) error {
 	if err := rejected("confirmation with both a stage and published state", resume()); err != nil {
 		return err
 	}
+	if err := proveSambaStateReview(ctx, "review-required", "empty", "empty", "private", "state"); err != nil {
+		return err
+	}
 	if err := os.Remove(stage); err != nil {
 		return errors.New("Samba recovery did not retain the conflicting stage")
 	}
@@ -137,6 +156,34 @@ func proveSambaStateRecovery(ctx context.Context) error {
 			return errors.New("Samba recovery replaced an originally published directory")
 		}
 	}
+	fmt.Println("PHANTOWD_RC0_SAMBA_STATE_DIAGNOSTICS absent=verified partial=verified published_empty=verified published_data=verified unsafe=reported collision=reported")
 	fmt.Println("PHANTOWD_RC0_SAMBA_STATE_RECOVERY ordinary=refused absent=refused unknown=retained nonempty=retained unsafe=refused published=original retry=verified used=refused collision=refused")
+	return nil
+}
+
+func proveSambaStateReview(ctx context.Context, state, published, staged string, missing ...string) error {
+	fd, err := os.Open(root)
+	if err != nil {
+		return err
+	}
+	cmd := exec.CommandContext(ctx, api, "--review-rc0-samba-state")
+	cmd.ExtraFiles = []*os.File{fd}
+	output, err := cmd.Output()
+	if err := errors.Join(err, fd.Close(), ctx.Err()); err != nil {
+		return fmt.Errorf("review Samba state %s: %w", state, err)
+	}
+	suffix := ""
+	if len(missing) != 0 {
+		data, err := json.Marshal(missing)
+		if err != nil {
+			return err
+		}
+		suffix = `,"missing_stage_roles":` + string(data)
+	}
+	expected := fmt.Sprintf(`{"schema_version":1,"state":%q,"published":%q,"staged":%q%s}`+"\n",
+		state, published, staged, suffix)
+	if string(output) != expected {
+		return fmt.Errorf("Samba state review did not report %s", state)
+	}
 	return nil
 }

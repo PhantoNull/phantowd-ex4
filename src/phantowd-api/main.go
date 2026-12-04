@@ -68,6 +68,7 @@ func main() {
 	retainIdentities := flag.Bool("retain-incomplete-rc0-service-identities", false, "preserve an incomplete stopped RC0 service identity stage with the approved allocation range on stdin and state directory 3")
 	provisionSamba := flag.Bool("provision-rc0-samba-state", false, "initialize the Samba state roles in inherited RC0 state directory 3")
 	resumeSambaState := flag.Bool("resume-rc0-samba-state", false, "complete or confirm empty Samba state provisioning in inherited RC0 state directory 3")
+	reviewSambaState := flag.Bool("review-rc0-samba-state", false, "report Samba provisioning evidence from stopped RC0 state on FD 3")
 	provisionNFSState := flag.Bool("provision-rc0-nfs-state", false, "initialize the NFS lock monitor directories in stopped RC0 state on FD 3")
 	resumeNFSState := flag.Bool("resume-rc0-nfs-state", false, "complete an interrupted empty NFS lock monitor provision in stopped RC0 state on FD 3")
 	reviewNFSState := flag.Bool("review-rc0-nfs-state", false, "review stopped NFS monitor state on FD 3 against independent NAS policy on FD 4")
@@ -142,7 +143,7 @@ func main() {
 		*rc0BootService != "", *reviewUpdateTrial, retainTrialRequested, restoreTrialRequested, *reviewNASBackup, *verifyLUNAllocation, *verifySambaCode, *runSambaChild, *runSambaStatus, *sambaWorker != "", *configureSamba != "", *provisionISCSI, *resumeISCSIProvisioning, *rotateISCSI, *reviewISCSIRotation, *resumeISCSIRotation, *publishISCSIRotationStage, *reviewRC0NASPublication, *confirmRC0NASPublication, *retainRC0NASStage, *retainRC0NASReceipt, *retainRC0NASBase, *recoverRC0Network != "",
 		*selfTest, *storageBroker, *registryCommit, *reviewRC0Volumes, *confirmRC0Volumes, *retainRC0VolumeStage, *resumeRC0VolumeStage, *provisionNAS, *provisionAdmin, *reviewAdmin, *reviewRC0Admin, *retainRC0AdminStage, *recoverRC0AdminPassword, *writeRC0AdminRecovery, *provisionRC0, *resumeRC0, *reviewRC0, *retainRC0, *publishRC0, *provisionTLS, *provisionIdentities, *resumeIdentities, *retainIdentities, *provisionSamba, *resumeSambaState, *replaceTLS, *reviewTLS, *resumeTLS, *retainIncompleteTLS, *superviseRC0, *superviseRC0Boot, *nfsTest != "", *smbTest, *mountGuardTest,
 		*mdStackTest, *mdV10Fixture, *mdV10BrokerClient, *stateTest != "", *identityClient != "", *nasPolicyClient != "", *identityOwnerService, *nasOwnerService, *writableConsumer, *targetConsumer, *lioCredentialTest, *lioTargetTest,
-		*provisionNFSState, *resumeNFSState, *reviewNFSState, prepareNFSRecoveryRequested,
+		*reviewSambaState, *provisionNFSState, *resumeNFSState, *reviewNFSState, prepareNFSRecoveryRequested,
 	} {
 		if selected {
 			modes++
@@ -436,6 +437,15 @@ func main() {
 		stop()
 		if err != nil {
 			log.Fatal("RC0 Samba state requires review")
+		}
+		return
+	}
+	if *reviewSambaState {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		err := writeInheritedRC0SambaStateReview(ctx, os.Stdout)
+		stop()
+		if err != nil {
+			log.Fatal("RC0 Samba state review failed")
 		}
 		return
 	}

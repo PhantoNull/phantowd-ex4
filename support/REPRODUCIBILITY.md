@@ -1121,8 +1121,10 @@ authenticated readback after the second startup.
 
 For the Samba provisioning retry, the server must confirm the same published
 empty directories, refuse data in either persistent role and refuse a
-second retained stage. Use the verifier from the checkout recorded in the
-receipt when replaying earlier comparisons.
+second retained stage. The diagnostic fixture requires observations of absent,
+partial, empty and populated state and reports unsafe and conflicting layouts
+before starting account enrollment. Use the verifier from the checkout
+recorded in the receipt when replaying earlier comparisons.
 
 Current archives also contain a separate server and client pair for the
 read-only source trial. The approved source keeps its mount ID while the

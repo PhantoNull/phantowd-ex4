@@ -1503,6 +1503,16 @@ and refuses non-Versatile PB machines. See the
   and publishes the original directory. A repeat can confirm and sync the
   same published directory while both roles are empty. Existing data,
   unfamiliar entries, unsafe bindings or a second retained stage require review.
+  Run `--review-rc0-samba-state` with the boot grant withdrawn and the same
+  state directory on FD 3 to inspect first. Its JSON distinguishes
+  `unprovisioned`, `staged-empty`, `published-empty`, `published-data` and
+  `review-required`. The output describes the observed layouts and lists
+  missing fixed roles in the stage. Database filenames and contents stay private.
+  When the admitted ext4 mount is read-only, the report includes
+  `"state_read_only": true`. Provisioning and resumption still require writable
+  state.
+  A `published-data` result tells the operator to preserve the existing roles
+  and use the credential or service recovery appropriate to the situation.
   RC0 holds the committed directory and its two roles until shutdown.
   RC0 carries a separate code-only Samba root and its build-generated
   manifest. On a kernel read-only image, the root-only verifier
