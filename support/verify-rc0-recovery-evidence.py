@@ -29,9 +29,11 @@ NATIVE_MANAGEMENT_MODES = ("native-xz-rollback", "native-xz-interruption")
 NATIVE_TLS_PUBLICATION_MODES = ("native-xz-staged-interruption", "native-xz-partial-interruption")
 NATIVE_TRIAL_MODE = "native-xz-trial-interruption"
 NATIVE_FALLBACK_TRIAL_MODE = "native-xz-fallback-trial-interruption"
+NATIVE_FALLBACK_MANAGEMENT_MODE = "native-xz-fallback-interruption"
+NATIVE_FALLBACK_MODES = (NATIVE_FALLBACK_TRIAL_MODE, NATIVE_FALLBACK_MANAGEMENT_MODE)
 NATIVE_PASSWORD_MODE = "native-xz-password-interruption"
 NATIVE_SERVICE_MODES = tuple(f"native-xz-{mode}" for mode in PHASES)
-SIGNED_NATIVE_MODES = (NATIVE_TRIAL_MODE, NATIVE_FALLBACK_TRIAL_MODE, NATIVE_PASSWORD_MODE,
+SIGNED_NATIVE_MODES = (NATIVE_TRIAL_MODE, *NATIVE_FALLBACK_MODES, NATIVE_PASSWORD_MODE,
                        *NATIVE_TLS_PUBLICATION_MODES, *NATIVE_SERVICE_MODES)
 NATIVE_MODES = (*NATIVE_MANAGEMENT_MODES, *SIGNED_NATIVE_MODES)
 TRIAL_MODES = ("trial-interruption", NATIVE_TRIAL_MODE, NATIVE_FALLBACK_TRIAL_MODE)
@@ -89,7 +91,8 @@ def expected_files(mode):
     names.update(("release-preview.json", "runner.log"))
     if mode in TRIAL_MODES:
         names.add("fallback-review-api.sha256")
-    elif mode in (*MANAGEMENT_MODES, *NATIVE_MANAGEMENT_MODES, *NATIVE_TLS_PUBLICATION_MODES, NATIVE_PASSWORD_MODE):
+    elif mode in (*MANAGEMENT_MODES, *NATIVE_MANAGEMENT_MODES, *NATIVE_TLS_PUBLICATION_MODES,
+                  NATIVE_PASSWORD_MODE, NATIVE_FALLBACK_MANAGEMENT_MODE):
         names.update(f"rc0-management.{phase}.log" for phase, _ in MANAGEMENT_BOOTS)
     else:
         names.update(guest_log_name(phase, role) for phase in PHASES[service_mode] for role in ("server", "client"))
@@ -97,7 +100,7 @@ def expected_files(mode):
         names.add("initiator.sha256")
     if mode in NATIVE_MODES:
         names.update((NATIVE_XZ_COMPARISON, NATIVE_XZ_BOOT))
-    if mode == NATIVE_FALLBACK_TRIAL_MODE:
+    if mode in NATIVE_FALLBACK_MODES:
         names.update(("fallback-xz-comparison.txt", "fallback-xz-boot.sha256"))
     return names
 
@@ -181,7 +184,7 @@ def verify_manifest(directory, mode, names, expected_digest):
         expected_names.remove(name)
     preboot_check = "preboot_approved_manifests=matched\n" if APPROVED_MANIFESTS_RECORD in content else ""
     native_check = "native_xz_comparison=matched\n" if mode in NATIVE_MODES else ""
-    if mode == NATIVE_FALLBACK_TRIAL_MODE:
+    if mode in NATIVE_FALLBACK_MODES:
         native_check += "native_fallback_xz_comparison=matched\n"
     summary = (f"format=phantowd-rc0-archive-rehearsal-v1\nmode={mode}\nscope=qemu-armv5\n"
                "checkout_records=verified\nboot_files_before_and_after=verified\nflashable=no\ninstallable=no\n"
@@ -210,8 +213,8 @@ def check_management_rollback(content, boot, lines, mode="management-rollback", 
             command.append("--incomplete-publication")
         elif pending:
             command.append("--pending-publication")
-        elif mode == "native-xz-interruption":
-            command.append("--native-xz-interruption")
+        elif mode in ("native-xz-interruption", NATIVE_FALLBACK_MANAGEMENT_MODE):
+            command.append(f"--{mode}")
         elif mode == "native-xz-rollback":
             command.append("--native-xz-seed-rollback" if require_seed_rollback else "--native-xz-rollback")
         elif interrupted:
@@ -298,7 +301,7 @@ def check_runner(mode, content, boot, pair, require_preparation_boot=False, requ
         if [line for line in lines if line.startswith("PHANTOWD_RC0_")] != [*expected, summary]:
             raise ValueError("the password rehearsal runner has the wrong fallback, candidate and fallback boot order")
         return
-    if mode in (*MANAGEMENT_MODES, *NATIVE_MANAGEMENT_MODES, *NATIVE_TLS_PUBLICATION_MODES):
+    if mode in (*MANAGEMENT_MODES, *NATIVE_MANAGEMENT_MODES, *NATIVE_TLS_PUBLICATION_MODES, NATIVE_FALLBACK_MANAGEMENT_MODE):
         return check_management_rollback(content, boot, lines, mode,
                                          require_seed_rollback and mode in ("management-rollback", "native-xz-rollback"))
     if mode in TRIAL_MODES:
@@ -403,7 +406,7 @@ def verify_mode_records(mode, content, receipts, preview_digest, require_prepara
             raise ValueError("the preboot manifest digests differ from the verified preview")
     if mode in NATIVE_MODES:
         native_inputs = [approved_xz_sha256]
-        if mode == NATIVE_FALLBACK_TRIAL_MODE:
+        if mode in NATIVE_FALLBACK_MODES:
             native_inputs.append(approved_fallback_xz_sha256)
         signed = require_signed_native or mode in SIGNED_NATIVE_MODES
         for index, pin in enumerate(native_inputs):
@@ -421,8 +424,9 @@ def verify_mode_records(mode, content, receipts, preview_digest, require_prepara
                     "candidate_sha256": digest(boot[0]), "fallback_sha256": digest(boot[1]),
                 }):
             raise ValueError("the native rehearsal differs from the signed candidate and fallback boot sets")
-        if mode == NATIVE_FALLBACK_TRIAL_MODE and (plan["schema_version"] != 4
-                or not preview["matches_native_fallback_log"](plan, content["runner.log"])):
+        if mode in NATIVE_FALLBACK_MODES and plan["schema_version"] != 4:
+            raise ValueError("the native fallback rehearsal requires a schema 4 preview")
+        if mode == NATIVE_FALLBACK_TRIAL_MODE and not preview["matches_native_fallback_log"](plan, content["runner.log"]):
             raise ValueError("the trial log lacks the approved native fallback boot binding and journal evidence")
     check_runner(mode, content, boot, pair, require_preparation_boot, require_service_boot_sets,
                  require_seed_rollback, require_first_boot_deadline=require_first_boot_deadline,
@@ -616,7 +620,7 @@ def main():
     parser.add_argument("--approved-xz-sha256",
                         help="independently approved comparison digest for native XZ recovery")
     parser.add_argument("--approved-fallback-xz-sha256",
-                        help="independently approved fallback comparison digest for the native fallback trial")
+                        help="independently approved fallback comparison digest for native XZ fallback")
     pins = parser.add_mutually_exclusive_group()
     pins.add_argument("--expected-evidence-sha256", help="SHA-256 of evidence.sha256 recorded separately after the rehearsal")
     pins.add_argument("--approved-inventories", type=Path, help="file of independently approved MODE SHA256 rows for the campaign")
@@ -648,11 +652,11 @@ def main():
             parser.error("--approved-xz-sha256 is required for native XZ recovery")
     elif args.approved_xz_sha256 is not None:
         parser.error("--approved-xz-sha256 applies only to native XZ recovery")
-    if args.mode == NATIVE_FALLBACK_TRIAL_MODE:
+    if args.mode in NATIVE_FALLBACK_MODES:
         if not SHA256.fullmatch(args.approved_fallback_xz_sha256 or ""):
-            parser.error("--approved-fallback-xz-sha256 is required for the native fallback trial")
+            parser.error("--approved-fallback-xz-sha256 is required for native XZ fallback")
     elif args.approved_fallback_xz_sha256 is not None:
-        parser.error("--approved-fallback-xz-sha256 applies only to the native fallback trial")
+        parser.error("--approved-fallback-xz-sha256 applies only to native XZ fallback")
     if args.mode in (*SIGNED_NATIVE_MODES, NATIVE_CAMPAIGN) and args.approved_manifests is None:
         parser.error("--approved-manifests is required for the native XZ campaign and signed native interruption modes")
     signatures = args.candidate_signature, args.fallback_signature
@@ -716,7 +720,7 @@ def main():
         print("seed_rollback=verified")
     if args.approved_xz_sha256 is not None:
         print("native_xz_comparison=verified")
-    if native_fallback:
+    if args.mode in NATIVE_FALLBACK_MODES:
         print("native_fallback_xz_comparison=verified")
     if args.approved_manifests is not None:
         print("approved_manifests=matched")

@@ -4777,6 +4777,9 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   boot-set binding and journal evidence in the retained four-boot log.
   The archive runner and offline reviewer bind the full QEMU rehearsal
   to both approved native comparisons and the detached release signatures.
+  The same native pair recovered management after an interrupted TLS
+  certificate replacement. The fallback replayed the same ext4 journal
+  and authenticated over HTTPS with the replacement certificate.
   [Native fallback journal fixture](board/wd/ex4/HOST-REHEARSAL.md#rehearse-a-return-from-the-native-xz-image)
   [Native campaign replay](board/wd/ex4/HOST-REHEARSAL.md#review-the-signed-native-xz-campaign)
   A separate password interruption mode binds the same read-only boot order

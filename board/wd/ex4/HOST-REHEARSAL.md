@@ -693,6 +693,16 @@ python3 -B support/verify-rc0-recovery-evidence.py native-xz-fallback-trial-inte
   --fallback-signature "$FALLBACK_SIGNATURE" "$FALLBACK_PUBLIC_KEY" "$FALLBACK_KEY_ID"
 ```
 
+Use `native-xz-fallback-interruption` in both archive commands for
+the management recovery test with the same signed pair. Use a fresh
+evidence directory and record its own inventory pin. The runner first
+boots the fallback and verifies management over HTTPS. The candidate then
+authenticates with the replacement certificate and syncs its state before
+the runner stops the guest. The fallback must replay the ext4 journal,
+authenticate with the replacement certificate and shut down cleanly.
+The verifier checks the same writable state UUID and read-only SquashFS
+across the three boots and matches their order to the signed boot sets.
+
 For service recovery, use `native-xz-smb-interruption`,
 `native-xz-nfs-interruption` or `native-xz-iscsi-interruption` in both
 archive commands. Omit the seed options and supply the schema 3 preview,
