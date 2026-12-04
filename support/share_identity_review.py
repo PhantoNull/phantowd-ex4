@@ -36,11 +36,11 @@ def valid_id(value):
 
 
 @contextmanager
-def verified_identity_document(path, expected_sha256, expected_format, *, excluded_device=None):
+def verified_identity_document(path, expected_sha256, expected_format, *, excluded_device=None, check_device=None):
     if not DIGEST.fullmatch(expected_sha256):
         raise ValueError("the identity input requires a lowercase SHA-256 digest")
     with retained_input_file(path, "identity input", max_bytes=MAX_IDENTITY_BYTES,
-                             excluded_device=excluded_device) as (pinned, size, recheck):
+                             excluded_device=excluded_device, check_device=check_device) as (pinned, size, recheck):
         with open(f"/proc/self/fd/{pinned}", "rb") as stream:
             payload = stream.read(size + 1)
         if len(payload) != size or hashlib.sha256(payload).hexdigest() != expected_sha256:
@@ -175,11 +175,12 @@ def remap_acl(encoded, users, groups):
 
 
 @contextmanager
-def retained_remapped_entries(entries, roster, roster_sha256, mapping, mapping_sha256, *, excluded_device=None):
+def retained_remapped_entries(entries, roster, roster_sha256, mapping, mapping_sha256, *,
+                              excluded_device=None, check_device=None):
     with (verified_identity_document(roster, roster_sha256, ROSTER_FORMAT,
-                                     excluded_device=excluded_device) as roster_document,
+                                     excluded_device=excluded_device, check_device=check_device) as roster_document,
           verified_identity_document(mapping, mapping_sha256, MAPPING_FORMAT,
-                                     excluded_device=excluded_device) as mapping_document):
+                                     excluded_device=excluded_device, check_device=check_device) as mapping_document):
         maps = approved_mapping(mapping_document, approved_roster(roster_document))
         if not review_entries(entries, {kind: set(pairs) for kind, pairs in maps.items()})["verified"]:
             raise ValueError("source identities are unmapped or contain access metadata requiring review")

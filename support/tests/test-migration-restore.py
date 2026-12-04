@@ -22,6 +22,7 @@ from unittest import mock
 SUPPORT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SUPPORT))
 import lun_restore_evidence
+import restore_block_devices
 import share_identity_review
 import share_restore_evidence
 import volume_restore_evidence
@@ -1036,6 +1037,87 @@ def rehearse_lun_restore_space(root):
     print("PHANTOWD_LUN_RESTORE_SPACE pin=verified rounding=per-lun inodes=verified geometry=verified overflow=refused")
 
 
+def block_node(sysfs, relative, dev, *, partition=False, disk=False, slaves=()):
+    node = sysfs / "devices" / relative
+    node.mkdir(parents=True)
+    number = f"{os.major(dev)}:{os.minor(dev)}"
+    (node / "dev").write_text(number + "\n", encoding="ascii")
+    if partition:
+        (node / "partition").write_text("1\n", encoding="ascii")
+    else:
+        (node / "slaves").mkdir()
+        for slave in slaves:
+            (node / "slaves" / slave.name).symlink_to(slave)
+    if disk:
+        (node / "device").mkdir()
+    (sysfs / "dev/block").mkdir(parents=True, exist_ok=True)
+    (sysfs / "dev/block" / number).symlink_to(node)
+    return node
+
+
+def check_restore_block_devices(root, argv, inputs):
+    destination_dev = Path(argv[0]).stat().st_dev
+    backup_parent = "/dev/shm" if Path("/dev/shm").stat().st_dev != destination_dev else "/tmp"
+    with tempfile.TemporaryDirectory(prefix="phw-restore-backup-", dir=backup_parent) as directory:
+        backup = Path(directory)
+        migrated = list(argv)
+        for flag, path in inputs.items():
+            copied = backup / path.name
+            if path.is_dir():
+                shutil.copytree(path, copied)
+            else:
+                shutil.copyfile(path, copied)
+            migrated[migrated.index(flag) + 1] = str(copied)
+        args = volume_restore_evidence.parse_args([*migrated, "--require-separate-backup-devices"])
+        backup_dev = backup.stat().st_dev
+        require(destination_dev != backup_dev, "fixture backup must be on a different filesystem")
+        sysfs = root / "restore-sysfs"
+        disk_a, disk_b = (os.makedev(240, minor) for minor in (1, 2))
+        destination = block_node(sysfs, "pci/diskA", disk_a, disk=True)
+        other = block_node(sysfs, "pci/diskB", disk_b, disk=True)
+        block_node(sysfs, "pci/diskA/partition1", destination_dev, partition=True)
+        backup_node = block_node(sysfs, "virtual/block/mdBackup", backup_dev, slaves=(other,))
+        alias = block_node(sysfs, "pci/diskA/partition2", os.makedev(240, 3), partition=True)
+        slave_dir = backup_node / "slaves"
+
+        def verify():
+            report = volume_restore_evidence.verify_volume(args)
+            require(report["verified"] and report["backup_filesystem_separation"] == "verified" and
+                    report["backup_block_device_separation"] == "verified",
+                    "combined verification must attest matching bytes on disjoint backing disks")
+
+        def require_refusal(reason):
+            try:
+                verify()
+            except restore_block_devices.BackupDeviceReview as error:
+                require(str(error) == reason, "unexpected backing device refusal")
+            else:
+                raise RuntimeError("combined verification accepted uncertain backing disks")
+
+        topology = restore_block_devices.block_topology
+        with mock.patch.object(restore_block_devices, "block_topology", side_effect=lambda dev: topology(dev, sysfs)):
+            verify()
+            (slave_dir / alias.name).symlink_to(alias)
+            require_refusal("Backup and destination share a backing block device")
+            (slave_dir / alias.name).unlink()
+
+            (slave_dir / other.name).unlink()
+            require_refusal("Backup or destination block backing is unavailable")
+            (slave_dir / other.name).symlink_to(other)
+
+            original_entries = volume_restore_evidence.manifest_entries
+
+            def change_backing_during_comparison(tree):
+                (slave_dir / destination.name).symlink_to(destination)
+                return original_entries(tree)
+
+            with mock.patch.object(volume_restore_evidence, "manifest_entries", side_effect=change_backing_during_comparison):
+                require_refusal("Backup or destination block topology changed during verification")
+            (slave_dir / destination.name).unlink()
+            verify()
+    print("PHANTOWD_VOLUME_BACKUP_BLOCK_DEVICES separate=verified shared_partition=refused unknown=refused changed=refused")
+
+
 def rehearse_shared_volume(root, source, source_pin, archive, archive_pin, lun_backup, lun_pin):
     volume = root / "shared-volume"
     volume.mkdir()
@@ -1096,6 +1178,10 @@ def rehearse_shared_volume(root, source, source_pin, archive, archive_pin, lun_b
                                     capture_output=True, timeout=30)
     require(same_filesystem.returncode == 1 and not same_filesystem.stdout,
             "same-filesystem backups must not produce evidence of filesystem separation")
+    check_restore_block_devices(root, argv, {
+        "--share-manifest": source, "--share-backup-archive": archive,
+        "--lun-manifest": lun_manifest, "--raw-lun-backup-directory": backups,
+    })
 
     document = share / "data/document"
     permissions = stat.S_IMODE(document.stat().st_mode)

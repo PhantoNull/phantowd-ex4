@@ -344,7 +344,7 @@ python3 -B support/volume_restore_evidence.py "$RESTORED_VOLUME" \
   --lun-directory "$LUN_DIRECTORY_NAME" \
   --lun-manifest "$LUN_MANIFEST" --lun-manifest-sha256 "$LUN_MANIFEST_SHA256" \
   --raw-lun-backup-directory "$RAW_LUN_BACKUP_DIRECTORY" \
-  --require-separate-backup-filesystems \
+  --require-separate-backup-devices \
   --rc0-api "$HOST_PHANTOWD_API" > "$EVIDENCE_DIR/volume-restore.json"
 ```
 
@@ -352,10 +352,15 @@ The verifier checks both children on the exact Linux mount of the given root
 and holds the backup and restored LUN objects through the share check. It
 rechecks the share tree and LUN files before emitting evidence without paths.
 Both LUN directories must contain only the names in the pinned manifest.
-With `--require-separate-backup-filesystems`, the backup archive, manifests
-and raw LUN backups must reside on filesystems other than the destination.
-This tests filesystem separation. Qualify independence of the physical
-disks separately.
+With `--require-separate-backup-devices`, the archive, manifests and raw LUN
+backups must be on other filesystems backed by a disjoint set of disks in the
+Linux block topology. The check follows partitions to their whole disks and
+stacked devices to their backing disks. Missing, unresolved, shared or changed
+topology causes refusal. Keep the device topology quiesced during verification.
+The report records `backup_block_device_separation` without device identifiers.
+Qualify the underlying media independently for virtualized or remote storage,
+where the host topology may hide shared hardware. For a check limited to
+different filesystems, use `--require-separate-backup-filesystems`.
 It returns exit 0 only when both restored sets verify. Exit 2 reports a
 share mismatch or a LUN refusal. Invalid or changed inputs can return exit 1
 with a diagnostic on stderr. Omitting `--rc0-api` selects `SEEK_HOLE` for the
@@ -374,9 +379,8 @@ map described under [remapped share verification](#verify-a-restored-share-with-
 Supply all four options together. The report binds both additional digests
 in the share result and verifies the mapped owners and named POSIX ACLs
 along with the LUN set in the same quiesced volume check. The roster and
-map remain open and are rechecked through both comparisons. With
-`--require-separate-backup-filesystems`, keep both documents on a filesystem
-other than the destination as well.
+map remain open and are rechecked through both comparisons. The selected
+backup separation check also applies to both identity documents.
 
 ### Review ownership and ACL identities
 
