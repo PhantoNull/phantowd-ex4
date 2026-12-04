@@ -29,6 +29,7 @@ type LinuxServiceGrants struct {
 	IngressIndex                    int
 	Quiescent                       func(context.Context) error
 	VerifyStorage                   func(context.Context) error
+	GuardLockd                      bool
 }
 
 type managedLinux struct {
@@ -77,7 +78,7 @@ func newManagedLinux(ctx context.Context, inputs *RetainedInputs, grants LinuxSe
 		return nil, ErrInvalid
 	}
 	useFirewall := grants.NFTables != nil && grants.IngressIndex > 0
-	if !useFirewall && (!isolatedFixture || grants.NFTables != nil || grants.IngressIndex != 0) {
+	if !useFirewall && (!isolatedFixture || grants.NFTables != nil || grants.IngressIndex != 0 || grants.GuardLockd) {
 		return nil, ErrInvalid
 	}
 	if err := ctx.Err(); err != nil {
@@ -121,7 +122,7 @@ func newManagedLinux(ctx context.Context, inputs *RetainedInputs, grants LinuxSe
 		}
 		m.firewall, err = newNFSFirewall(ctx, func(ctx context.Context) error {
 			return m.kernel.CheckDomain(ctx, grants.Address)
-		}, grants.Address, grants.IngressIndex, sources, grants.NFTables)
+		}, grants.Address, grants.IngressIndex, sources, grants.NFTables, grants.GuardLockd)
 		if err != nil {
 			return nil, fmt.Errorf("retain NFS firewall: %w", err)
 		}
@@ -220,8 +221,11 @@ func (m *managedLinux) Start(ctx context.Context) error {
 		return checked(ctx, m.firewall.requireUnclaimed, m.firewall.start, m.firewall.requireUnclaimed)
 	}
 	startNFSD := func(ctx context.Context) error {
+		if err := m.firewall.checkLockdProfile(ctx); err != nil {
+			return err
+		}
 		m.kernelAttempted = true
-		return m.kernel.Start(ctx)
+		return checked(ctx, m.kernel.Start, m.checkLockdReady)
 	}
 	publish := func(ctx context.Context) error {
 		m.exportAttempted = true
@@ -229,6 +233,7 @@ func (m *managedLinux) Start(ctx context.Context) error {
 	}
 	return checkStartup(ctx,
 		startupCheck{"check-volatile-state", m.state.check},
+		startupCheck{"check-lockd-profile", m.firewall.checkLockdProfile},
 		startupCheck{"start-firewall", startFirewall},
 		startupCheck{"start-rpcbind", m.rpc.StartBinder},
 		startupCheck{"start-nfsd", startNFSD},
@@ -243,6 +248,7 @@ func (m *managedLinux) VerifyReady(ctx context.Context) error {
 	return checkStartup(ctx,
 		startupCheck{"verify-firewall", m.checkFirewall},
 		startupCheck{"verify-nfsd", m.kernel.CheckRunning},
+		startupCheck{"verify-lockd", m.checkLockdReady},
 		startupCheck{"check-volatile-state", m.state.check},
 		startupCheck{"verify-rpc", m.rpc.VerifyReady},
 		startupCheck{"verify-exports", m.exports.CheckPublished},
@@ -266,7 +272,13 @@ func (m *managedLinux) VerifyStopped(ctx context.Context) error {
 	if m.kernelAttempted {
 		checkKernel = m.kernel.CheckStopped
 	}
-	return checked(ctx, m.checkQuiescence, checkKernel, m.state.check, m.exports.VerifyEmpty, m.rpc.VerifyStopped, m.checkFirewall)
+	verifyPorts := func(ctx context.Context) error {
+		if m.firewall != nil && m.firewall.rules.guardLockd {
+			return m.firewall.requireUnclaimed(ctx)
+		}
+		return ctx.Err()
+	}
+	return checked(ctx, m.checkQuiescence, checkKernel, m.state.check, m.exports.VerifyEmpty, m.rpc.VerifyStopped, m.checkFirewall, verifyPorts)
 }
 
 func (m *managedLinux) checkQuiescence(ctx context.Context) error {
@@ -287,6 +299,13 @@ func (m *managedLinux) checkFirewall(ctx context.Context) error {
 		return nil
 	}
 	return m.firewall.check(ctx)
+}
+
+func (m *managedLinux) checkLockdReady(ctx context.Context) error {
+	if m.firewall == nil || !m.firewall.rules.guardLockd {
+		return nil
+	}
+	return checked(ctx, m.firewall.checkLockdRunning, m.rpc.verifyLockdRegistration)
 }
 
 func (m *managedLinux) closeFirewall(ctx context.Context) error {

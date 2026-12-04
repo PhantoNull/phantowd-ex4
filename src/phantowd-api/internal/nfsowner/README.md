@@ -47,7 +47,8 @@ checks all three ports for conflicts before and after table installation. It
 checks the table, chain and ordered rules before publication and on health
 checks. It permits TCP to the selected address from the selected interface
 and sources, plus the local self-probes. It drops other TCP and all UDP on
-ports 111, 2049 and 20048. The table stays until verified service shutdown.
+ports 111, 2049 and 20048. RC0 includes lockd port 20049 in these same rules.
+The table stays until verified service shutdown.
 The RC0 profile includes nftables and its JSON dependency. The disconnected
 QEMU API fixtures have an explicit QEMU-only constructor for existing base
 images without nftables. To test actual packet enforcement with a Linux
@@ -61,21 +62,20 @@ The legacy-base peer mode reports its export-policy scope separately.
 
 The NFSv3 kernel also starts the Network Lock Manager (NLM) with NFSD.
 In an isolated RC0 ARMv5 mixed-service boot, the four NLM sockets bound
-dynamic ports for IPv4 and IPv6 TCP and UDP. The current three-port filter
-covers rpcbind, mountd and NFSD. Qualification of NLM exposure is open.
-A separate guest using boot-time lockd port assignments showed that all
-four sockets used the assigned port, and rpcbind confirmed program 100021
-on the assigned IPv4 TCP and UDP port. The mixed peer uses a
-`nolock` mount, so its successful I/O does not exercise NLM locking.
+dynamic ports for IPv4 and IPv6 TCP and UDP. A second guest showed that all
+four sockets used the same port when assigned at boot. Its IPv4 rpcbind
+registration confirmed program 100021 on that TCP and UDP port.
 [Linux 6.18.55 NFSD startup](https://raw.githubusercontent.com/gregkh/linux/v6.18.55/fs/nfsd/nfssvc.c) ·
 [Linux 6.18.55 lockd listener setup](https://raw.githubusercontent.com/gregkh/linux/v6.18.55/fs/lockd/svc.c)
 
-Before qualifying a release configuration, verify which NLM transports it
-supports, bind any required transport to a reviewed port, and apply the
-admitted interface and source policy before NFSD starts. Verify the policy
-with an authorized client and a refused client, through startup, quarantine
-and drain. Any advertised NFS locking support needs independent client
-locking and recovery tests.
+The RC0 boot profile sets both NLM transports to 20049 before the NFS
+owner starts. The owner checks that assignment, reserves the port with the
+other NFS ports, and installs the filter before launching NFSD. It requires
+all four fixed-port sockets and matching TCP and UDP registration from the
+retained binder before publishing exports. It verifies the port is free
+before retiring the filter. Quarantine drops it with the other NFS ports.
+The fixture uses a `nolock` mount. Client locking and lock recovery still
+need separate qualification.
 
 The ordinary Linux constructor `NewManagedLinux` composes the controller, RPC
 helpers and export manager. It retains the explicit NFSD, namespace and

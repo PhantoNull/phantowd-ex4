@@ -36,7 +36,7 @@ type nfsFirewall struct {
 }
 
 func newNFSFirewall(ctx context.Context, domain func(context.Context) error, address netip.Addr,
-	index int, sources []netip.Prefix, executable *os.File) (*nfsFirewall, error) {
+	index int, sources []netip.Prefix, executable *os.File, guardLockd bool) (*nfsFirewall, error) {
 	if ctx == nil || domain == nil || !address.Is4() || index <= 0 || executable == nil {
 		return nil, ErrInvalid
 	}
@@ -58,7 +58,7 @@ func newNFSFirewall(ctx context.Context, domain func(context.Context) error, add
 		return nil, err
 	}
 	return &nfsFirewall{code: code, domain: domain, hardware: device.HardwareAddr.String(), rules: nfsFirewallRules{
-		index: index, name: device.Name, address: address, sources: sources, token: "phantowd:" + rand.Text(),
+		index: index, name: device.Name, address: address, sources: sources, token: "phantowd:" + rand.Text(), guardLockd: guardLockd,
 	}}, nil
 }
 
@@ -171,7 +171,7 @@ func (f *nfsFirewall) requireUnclaimed(ctx context.Context) error {
 	if err := f.domain(ctx); err != nil {
 		return err
 	}
-	if err := checkNFSTransport(ctx, 0, nfsPorts[:]); err != nil {
+	if err := checkNFSTransport(ctx, 0, f.rules.ports()); err != nil {
 		return err
 	}
 	return f.domain(ctx)

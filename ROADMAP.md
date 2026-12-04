@@ -4786,10 +4786,12 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   This evidence covers the isolated cooling-hold boot grant and its shutdown.
   The normal mixed QEMU case also requires zero TCP listeners and zero bound
   UDP sockets before startup and after closing the fixture rendezvous and
-  draining all three data services. While NFSv3 is active, the kernel adds
-  four NLM sockets outside the current three-port ingress policy. The
-  [NFS owner record](src/phantowd-api/internal/nfsowner/README.md) documents
-  the isolated port-assignment control and the remaining NLM qualification.
+  draining all three data services. The RC0 boot profile pins the four
+  kernel NLM sockets to port 20049. The NFS owner includes that port in its
+  ingress policy and checks the sockets before publishing exports and
+  after stopping NFSD. The [NFS owner record](src/phantowd-api/internal/nfsowner/README.md)
+  documents the port-assignment evidence and remaining client-locking
+  qualification.
   The same authenticated status reports the supervisor's cooling startup
   decision separately from the service states. The dashboard can show the
   hold with no configured data services. The cooling-hold fixture checks

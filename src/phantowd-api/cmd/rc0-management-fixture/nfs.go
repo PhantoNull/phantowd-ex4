@@ -274,6 +274,19 @@ func verifyNFSRelease(ctx context.Context) error {
 	return runtimeAbsent()
 }
 
+func fixtureLockdGuarded() bool {
+	_, err := os.Stat("/etc/init.d/S06phantowd-nfs-profile")
+	return err == nil
+}
+
+func fixtureNFSPorts() []string {
+	ports := []string{"111", "2049", "20048"}
+	if fixtureLockdGuarded() {
+		ports = append(ports, "20049")
+	}
+	return ports
+}
+
 func nfsClient(ctx context.Context, phase string) error {
 	archive := nfsArchiveIndex(phase)
 	storageLoss := phase == "nfs-storage-loss-client"
@@ -292,18 +305,33 @@ func nfsClient(ctx context.Context, phase string) error {
 		return err
 	}
 	dialer := net.Dialer{Timeout: 800 * time.Millisecond}
-	target := rc0NFSServer + ":2049"
-	nfs, err := dialer.DialContext(ctx, "tcp4", target)
-	if err == nil {
-		nfs.Close()
-		return errors.New("nftables admitted the unlisted peer")
+	probePorts := []string{"2049"}
+	if fixtureLockdGuarded() {
+		probePorts = append(probePorts, "20049")
 	}
-	var timedOut net.Error
-	if !errors.As(err, &timedOut) || !timedOut.Timeout() || ctx.Err() != nil {
-		return fmt.Errorf("unlisted peer did not receive a silent drop: %w", err)
+	for _, port := range probePorts {
+		nfs, err := dialer.DialContext(ctx, "tcp4", net.JoinHostPort(rc0NFSServer, port))
+		if err == nil {
+			nfs.Close()
+			return fmt.Errorf("nftables admitted the unlisted peer on TCP port %s", port)
+		}
+		var timedOut net.Error
+		if !errors.As(err, &timedOut) || !timedOut.Timeout() || ctx.Err() != nil {
+			return fmt.Errorf("unlisted peer did not receive a silent drop on TCP port %s: %w", port, err)
+		}
 	}
 	if err := setNFSIPv4(ctx, nic, rc0NFSAllowed); err != nil {
 		return err
+	}
+	if fixtureLockdGuarded() {
+		lockd, err := dialer.DialContext(ctx, "tcp4", net.JoinHostPort(rc0NFSServer, "20049"))
+		if err != nil {
+			return fmt.Errorf("listed peer could not reach the NFS lock manager over TCP: %w", err)
+		}
+		if err := lockd.Close(); err != nil {
+			return err
+		}
+		fmt.Println("PHANTOWD_RC0_LOCKD_INGRESS unlisted_tcp=dropped listed_tcp=connected")
 	}
 	control, err := dialNFSTestPeer(ctx)
 	if err != nil {

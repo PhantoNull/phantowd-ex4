@@ -137,6 +137,12 @@ export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 fixture="${0%/*}"
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
+# This fixture enters through a private init and therefore runs the same
+# early RC0 profile explicitly when the archived image contains it.
+nfs_profile=/etc/init.d/S06phantowd-nfs-profile
+if [ -x "$nfs_profile" ]; then
+    "$nfs_profile" start
+fi
 case " $(cat /proc/cmdline) " in
     *' phantowd.state=seed '*) phase=seed ;;
     *' phantowd.state=verify '*) phase=verify ;;

@@ -95,6 +95,7 @@ func startRC0NFS(ctx context.Context, control *rc0BootStopAuthority, approval *r
 		policy: policy, identity: identity, storage: storage, desired: document.Revision, rc0: true,
 		runtime: nfsowner.LinuxServiceGrants{
 			Address: approval.NFS.Address, IngressIndex: approval.NFS.IngressIndex, Quiescent: control.quiescent,
+			GuardLockd: true,
 		},
 	})
 	if err != nil {
