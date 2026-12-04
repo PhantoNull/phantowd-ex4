@@ -1053,6 +1053,15 @@ receipt SHA-256 is
 [Candidate comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47339166718) ·
 [Fallback comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47325443686)
 
+An independent replay of the exact promoted fallback source `aec31d0f`
+verified 34 hosted archives, 28 guest reports and both packaged SBOMs.
+Its 10 image payload hashes match the `a7da3e3a` build used in the
+test-signed fallback. The SHA-256 of their common checksum inventory is
+`cfe1f92355ab20fc3ac12b8e47318b4b0d26f97c2852e646cb53ec820fa415db`.
+The two pinned comparison receipts retain their original source identities.
+The archived test signature remains bound to the `a7da3e3a` receipt.
+[Exact develop fallback build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47339091249)
+
 These receipts cover disposable ARMv5 QEMU guests. The physical recovery
 and installation requirements are recorded in the board matrix.
 [Hardware qualification](HARDWARE-QUALIFICATION.md#physical-capability-matrix)
