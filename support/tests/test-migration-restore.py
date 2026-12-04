@@ -49,8 +49,8 @@ def digest(path):
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
-def require_restore_inputs_retained(module, paths, verify):
-    collect = module.collect_entries
+def require_restore_inputs_retained(module, paths, verify, *, collector="collect_entries"):
+    collect = getattr(module, collector)
     for path in paths:
         original_digest = digest(path)
         original_inode = path.stat().st_ino
@@ -61,7 +61,7 @@ def require_restore_inputs_retained(module, paths, verify):
             replacement.replace(path)
             return collect(tree)
 
-        with mock.patch.object(module, "collect_entries", side_effect=replace_before_collection):
+        with mock.patch.object(module, collector, side_effect=replace_before_collection):
             try:
                 verify()
             except ValueError:
@@ -465,9 +465,8 @@ def check_share_identity_review(root, source, expected):
           "unmapped=reported non_posix=review malformed=refused mode_conflict=refused pins=verified")
 
 
-def check_remapped_share_restore(root, archive, source):
-    restored = root / "mapped-restore"
-    restore(archive, restored)
+def make_identity_remap_fixture(root, source, restored):
+    root.mkdir()
     target_rows = json.loads(source.read_text(encoding="utf-8"))
     owners = {row["uid"] for row in target_rows["entries"].values()}
     groups = {row["gid"] for row in target_rows["entries"].values()}
@@ -501,6 +500,17 @@ def check_remapped_share_restore(root, archive, source):
         "uids": [[old, new] for new, old in users.items()],
         "gids": [[old, new] for new, old in groups.items()],
     }
+    mapping.write_text(json.dumps(approved_map), encoding="utf-8")
+    return legacy, roster, mapping
+
+
+def check_remapped_share_restore(root, archive, source):
+    restored = root / "mapped-restore"
+    restore(archive, restored)
+    legacy, roster, mapping = make_identity_remap_fixture(root / "identity-inputs", source, restored)
+    approved_map = json.loads(mapping.read_bytes())
+    old_extra_uid, extra_uid = approved_map["uids"][0]
+    target_rows = json.loads(legacy.read_bytes())
     original_pin = digest(legacy)
     roster_pin = digest(roster)
 
@@ -546,9 +556,9 @@ def check_remapped_share_restore(root, archive, source):
             matched["restored_manifest_sha256"] == hashlib.sha256(observed.stdout).hexdigest(),
             "mapped verification did not bind the exact restored tree")
     check({**approved_map, "uids": approved_map["uids"][1:]}, 1)
-    check({**approved_map, "uids": [[users[extra_uid], NAMED_UID], *approved_map["uids"][1:]]}, 1)
+    check({**approved_map, "uids": [[old_extra_uid, NAMED_UID], *approved_map["uids"][1:]]}, 1)
     check({**approved_map, "gids": [*approved_map["gids"], approved_map["gids"][0]]}, 1)
-    check({**approved_map, "uids": [[users[extra_uid], extra_uid + 100000], *approved_map["uids"][1:]]}, 1)
+    check({**approved_map, "uids": [[old_extra_uid, extra_uid + 100000], *approved_map["uids"][1:]]}, 1)
     check(approved_map, 1, map_pin="0" * 64)
     inconsistent = root / "mapped-inconsistent-acl.json"
     for path in ("data/document", "data/alias"):
@@ -1184,6 +1194,53 @@ def rehearse_shared_volume(root, source, source_pin, archive, archive_pin, lun_b
           "metadata_change=refused raw_backup_change=refused wrong_mount=refused "
           "late_replacement=refused late_share_change=refused extra_entries=refused "
           "late_extra_entry=refused same_backup_filesystem=refused")
+
+    rehearse_shared_volume_remap(root, volume, source, archive, argv)
+
+
+def rehearse_shared_volume_remap(root, volume, source, archive, argv):
+    share = volume / "remapped-share"
+    restore(archive, share)
+    legacy, roster, mapping = make_identity_remap_fixture(root / "volume-identity-inputs", source, share)
+    argv = list(argv)
+    for flag, value in (("--share-directory", share.name), ("--share-manifest", legacy),
+                        ("--share-manifest-sha256", digest(legacy))):
+        argv[argv.index(flag) + 1] = str(value)
+    options = ["--identity-roster", str(roster), "--roster-sha256", digest(roster),
+               "--identity-map", str(mapping), "--identity-map-sha256", digest(mapping)]
+    command = [sys.executable, "-B", str(SUPPORT / "volume_restore_evidence.py"), *argv]
+
+    exact = subprocess.run(command, capture_output=True, timeout=30)
+    require(exact.returncode == 2 and json.loads(exact.stdout)["lun_set"]["verified"],
+            "exact comparison must reject different IDs even when the LUN is correct")
+    remapped = subprocess.run([*command, *options], capture_output=True, timeout=30)
+    captured = manifest_command(share)
+    report = json.loads(remapped.stdout) if remapped.returncode == 0 else {}
+    require(report.get("verified") and report["lun_set"]["verified"] and
+            report["share"]["source_manifest_sha256"] == digest(legacy) and
+            report["share"]["identity_roster_sha256"] == digest(roster) and
+            report["share"]["identity_mapping_sha256"] == digest(mapping) and
+            captured.returncode == 0 and report["share"]["restored_manifest_sha256"] ==
+            hashlib.sha256(captured.stdout).hexdigest() and os.fsencode(root) not in remapped.stdout,
+            "a correct remap must verify together with the original LUN and bind every identity input")
+
+    for invalid, exit_code in ((options[:-2], 2), ([*options[:-1], "0" * 64], 1)):
+        refused = subprocess.run([*command, *invalid], capture_output=True, timeout=30)
+        require(refused.returncode == exit_code and not refused.stdout and os.fsencode(root) not in refused.stderr,
+                "incomplete or unpinned identity inputs must refuse without a report")
+
+    args = volume_restore_evidence.parse_args([*argv, *options])
+    require_restore_inputs_retained(volume_restore_evidence, (roster, mapping),
+                                   lambda: volume_restore_evidence.verify_volume(args),
+                                   collector="manifest_entries")
+    _, extra_uid = json.loads(mapping.read_bytes())["uids"][0]
+    os.setxattr(share / "data", DEFAULT_ACL, acl(NAMED_UID, NAMED_GID, extra_uid=extra_uid))
+    mismatched = subprocess.run([*command, *options], capture_output=True, timeout=30)
+    mismatch = json.loads(mismatched.stdout) if mismatched.returncode == 2 else {}
+    require(mismatch.get("lun_set", {}).get("verified") and mismatch["share"]["differences"] == {"posix_acl": 1},
+            "a permission swap must refuse the combined restore even with the correct LUN")
+    print("PHANTOWD_SHARED_VOLUME_REMAP owners=verified access_and_default_acl=verified lun=verified "
+          "missing_options=refused wrong_pin=refused late_identity_replacement=refused permissions_swap=detected")
 
 
 def rehearse_lun_restore(root, share_source, share_pin, share_archive, archive_pin):

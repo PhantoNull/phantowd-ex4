@@ -360,8 +360,23 @@ It returns exit 0 only when both restored sets verify. Exit 2 reports a
 share mismatch or a LUN refusal. Invalid or changed inputs can return exit 1
 with a diagnostic on stderr. Omitting `--rc0-api` selects `SEEK_HOLE` for the
 allocation check. Application readback, client access, configuration and
-physical migration still require their own checks. For an identity migration,
-use the remapped share verification described below.
+physical migration still require their own checks.
+
+For a share with migrated numeric IDs, add these options to the same
+combined command. Use the approved destination roster and explicit UID/GID
+map described under [remapped share verification](#verify-a-restored-share-with-remapped-identities).
+
+```bash
+--identity-roster "$DESTINATION_ROSTER" --roster-sha256 "$DESTINATION_ROSTER_SHA256" \
+--identity-map "$IDENTITY_MAP" --identity-map-sha256 "$IDENTITY_MAP_SHA256"
+```
+
+Supply all four options together. The report binds both additional digests
+in the share result and verifies the mapped owners and named POSIX ACLs
+along with the LUN set in the same quiesced volume check. The roster and
+map remain open and are rechecked through both comparisons. With
+`--require-separate-backup-filesystems`, keep both documents on a filesystem
+other than the destination as well.
 
 ### Review ownership and ACL identities
 

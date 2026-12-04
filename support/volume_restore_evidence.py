@@ -5,11 +5,13 @@
 """Verify a restored share and raw LUN set on one quiesced Linux mount."""
 
 import argparse
+from contextlib import nullcontext
 import json
 import os
 import sys
 
 from lun_restore_evidence import AllocationVerifierUnavailable, LUNSetFailure, retained_verified_set
+from share_identity_review import retained_remapped_entries
 from share_restore_evidence import (
     DIGEST, compare_restored_entries, manifest_entries, mount_id, opened,
     retained_manifest, stable_metadata, verified_backup_archive, verified_entries,
@@ -43,6 +45,10 @@ def verify_volume(args):
         children = f"/proc/self/fd/{volume}"
         with (verified_entries(args.share_manifest, args.share_manifest_sha256,
                                excluded_device=excluded_device) as original,
+              (retained_remapped_entries(original, args.identity_roster, args.roster_sha256,
+                                         args.identity_map, args.identity_map_sha256,
+                                         excluded_device=excluded_device)
+               if args.identity_map else nullcontext(original)) as expected,
               verified_backup_archive(archive, excluded_device=excluded_device) as share_backup,
               retained_verified_set(f"{children}/{args.lun_directory}",
                                    args.lun_manifest, args.lun_manifest_sha256,
@@ -53,8 +59,10 @@ def verify_volume(args):
             share = {
                 "source_manifest_sha256": args.share_manifest_sha256,
                 **share_backup,
-                **compare_restored_entries(original, manifest_entries(tree)),
+                **compare_restored_entries(expected, manifest_entries(tree)),
             }
+        if args.identity_map:
+            share.update(identity_roster_sha256=args.roster_sha256, identity_mapping_sha256=args.identity_map_sha256)
         with opened(root, flags) as current:
             if stable_metadata(os.fstat(current)) != metadata or mount_id(current) != observed_mount:
                 raise ValueError("destination root changed during verification")
@@ -72,6 +80,10 @@ def parse_args(argv):
     parser.add_argument("--share-manifest-sha256", required=True, type=sha256)
     parser.add_argument("--share-backup-archive", required=True)
     parser.add_argument("--share-backup-sha256", required=True, type=sha256)
+    parser.add_argument("--identity-roster", help="independently approved numeric destination IDs for the share")
+    parser.add_argument("--roster-sha256", type=sha256, help="independently recorded identity roster digest")
+    parser.add_argument("--identity-map", help="approved source-to-destination share UID and GID pairs")
+    parser.add_argument("--identity-map-sha256", type=sha256, help="independently recorded identity map digest")
     parser.add_argument("--lun-directory", required=True, type=directory_name)
     parser.add_argument("--lun-manifest", required=True)
     parser.add_argument("--lun-manifest-sha256", required=True, type=sha256)
@@ -84,6 +96,10 @@ def parse_args(argv):
         parser.error("a destination root is required")
     if args.share_directory == args.lun_directory:
         parser.error("the restored share and LUN directories must be distinct")
+    identity_options = (args.identity_roster, args.roster_sha256, args.identity_map, args.identity_map_sha256)
+    if any(value is not None for value in identity_options) and not all(identity_options):
+        parser.error("share identity remapping requires --identity-roster, --roster-sha256, "
+                     "--identity-map and --identity-map-sha256 together")
     return args
 
 
