@@ -789,6 +789,13 @@ and recovery do not. **Depends on:** M0 for tests; M7 for physical placement.
   fixture checks held startup, proof independence, retention of unexpected
   entries and partial bytes, exact recovered roles, the original clone,
   authenticated HTTPS and clean withdrawal.
+  The stopped RC0 command can also resume a complete empty service-identity
+  stage using the previously approved native ID range. It preserves the
+  original directory and documents and supports retry after publication
+  while the role remains pristine. An ARMv5 ext4 rehearsal across two
+  boots verified the original bytes and inodes and refused a live boot
+  grant or a different allocation range.
+  [Service identity recovery](src/phantowd-api/identityowner/README.md)
   When failed startup retains its control directory, console status can
   report the startup stage from that boot. The unreachable NFS recovery
   campaign requires `startup-nfs-recovery`, fenced ingress and unchanged
