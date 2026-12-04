@@ -72,6 +72,7 @@ grep -Fx '# BR2_TARGET_ENABLE_ROOT_LOGIN is not set' "$output/.config" >/dev/nul
 grep -Fx '# BR2_TARGET_GENERIC_REMOUNT_ROOTFS_RW is not set' "$output/.config" >/dev/null
 grep -Fx 'BR2_TOOLCHAIN_GLIBC_GCONV_LIBS_LIST="IBM850"' "$output/.config" >/dev/null
 grep -Fx 'BR2_PACKAGE_NFS_UTILS_RPC_NFSD=y' "$output/.config" >/dev/null
+grep -Fx 'BR2_PACKAGE_LIBCAP=y' "$output/.config" >/dev/null
 grep -Fx 'BR2_PACKAGE_RPCBIND=y' "$output/.config" >/dev/null
 grep -Fx 'BR2_PACKAGE_SAMBA4=y' "$output/.config" >/dev/null
 grep -Fx 'BR2_PACKAGE_ACL=y' "$output/.config" >/dev/null
@@ -82,6 +83,13 @@ if grep -Fx 'BR2_PACKAGE_SAMBA4_AD_DC=y' "$output/.config" >/dev/null; then
     exit 1
 fi
 build all
+for program in rpc.statd sm-notify; do
+    elf_dynamic=$(LC_ALL=C readelf -d -- "$output/target/usr/sbin/$program")
+    if ! printf '%s\n' "$elf_dynamic" | grep -Eq '\(NEEDED\).*\[libcap\.so\.2\]$'; then
+        printf 'RC0 %s must include nfs-utils capability reduction\n' "$program" >&2
+        exit 1
+    fi
+done
 if [ -e "$output/target/etc/init.d/S01seedrng" ] || [ -L "$output/target/etc/init.d/S01seedrng" ]; then
     echo 'RC0 must refresh the random seed through admitted state' >&2
     exit 1

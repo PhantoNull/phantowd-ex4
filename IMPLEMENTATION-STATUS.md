@@ -18,6 +18,16 @@ RC0 image confirms local rpcbind access, peer drops and ordinary NFS
 service drain. Monitor supervision and reboot recovery are open.
 [Retained RC0 build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47241886155)
 
+An isolated helper experiment used an inherited ext4 directory and a
+dedicated identity. The two clients' NSM records were written under that
+directory. The stock root-only rpcbind socket refused registration by the
+dedicated identity. A temporary group grant during the test isolated that
+boundary. The archived nfs-utils build also retained the full permitted
+capability mask after changing UID and GID. RC0 now selects libcap and
+checks the linkage of both NSM helpers before booting a newly built image.
+The host resolved-config check and archived negative control pass. A clean
+build and runtime privilege verification remain required.
+
 ## RC0 simultaneous file and block service smoke test
 
 The ARMv5 RC0 case opens SMB3, an NFSv3/TCP mount and a CHAP session with

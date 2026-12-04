@@ -88,6 +88,15 @@ binder and peer drops through its normal startup. Starting the monitor,
 retaining its database and reclaiming locks across reboot are separate work.
 [Linux 6.18.55 NSM transport](https://raw.githubusercontent.com/gregkh/linux/v6.18.55/fs/lockd/mon.c)
 
+The RC0 build selects libcap for the nfs-utils capability-reduction path.
+It requires the resolved option and linkage from both `rpc.statd` and
+`sm-notify` before guest tests. The earlier configuration dropped the
+monitor's user and group while leaving its permitted capability mask
+populated. Actual process credentials and capability sets still need a
+runtime check with an admitted monitor identity.
+[Buildroot nfs-utils recipe](https://github.com/buildroot/buildroot/blob/2025.02.18/package/nfs-utils/nfs-utils.mk) ·
+[nfs-utils 2.8.6 credential handling](https://github.com/linux-nfs/nfs-utils/blob/nfs-utils-2-8-6/support/nsm/file.c)
+
 The ordinary Linux constructor `NewManagedLinux` composes the controller, RPC
 helpers and export manager. It retains the explicit NFSD, namespace and
 executable grants before startup, then sequences rpcbind, NFSD, mountd and
