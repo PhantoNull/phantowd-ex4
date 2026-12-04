@@ -76,6 +76,15 @@ SERVICE_BOOT = "PHANTOWD_RC0_SERVICE_ARCHIVE_BOOT"
 SHARE_REMAP = "PHANTOWD_RC0_SHARE_REMAP"
 SHARE_REMAP_MODE = "nfs-interruption"
 APPROVED_MANIFESTS_RECORD = "approved-manifests.sha256"
+HOSTED_SINGLE_ARCHIVES = {
+    "reproducibility", "xz-comparison", "source-evidence", "research-release",
+    "research-release-checksums", "native-release",
+}
+HOSTED_LANE_PAYLOADS = {"images", "xz"}
+HOSTED_CORE_GUEST_ARCHIVES = {
+    "mixed-resources", "update-trial", "network-trial", "cooling-hold",
+    "initial-recovery", "tls-persistence", "nas-restore",
+}
 TRIAL_MARKERS = (
     "PHANTOWD_UPDATE_TRIAL_EXT4 status=verified short_write=verified enospc=verified intent=verified diagnostic=verified normal_unmount=true",
     "PHANTOWD_UPDATE_TRIAL_BOOT_SEED persisted=boot-observed reset=awaited",
@@ -530,10 +539,42 @@ def verify_release_signatures(verifier, manifest_paths, manifests, receipt_paths
     return ("detached_release_signatures=verified", *key_ids)
 
 
-def verify_hosted_replays(inputs, receipts):
+def verify_hosted_archive_inventory(path, fields, role):
+    inventory = read(path, 64 * 1024)
+    pin = fields["hosted_archive_inventory_sha256"]
+    if digest(inventory) != pin:
+        raise ValueError(f"the {role} hosted archive inventory differs from the approved replay digest")
+    attempt = re.escape(fields["run_attempt"])
+    row_pattern = re.compile(
+        rf"([0-9a-f]{{64}})  phantowd-rc0-([a-z0-9]+(?:-[a-z0-9]+)*)-{attempt}(?:-(one|two))?\.zip\n"
+    )
+    archives = {None: {}, "one": {}, "two": {}}
+    for row in inventory.decode("ascii").splitlines(keepends=True):
+        match = row_pattern.fullmatch(row)
+        if match is None:
+            raise ValueError(f"the {role} hosted archive inventory has a malformed or duplicate row")
+        checksum, name, lane = match.groups()
+        if name in archives[lane]:
+            raise ValueError(f"the {role} hosted archive inventory has a malformed or duplicate row")
+        archives[lane][name] = checksum
+    lane_one, lane_two = archives["one"], archives["two"]
+    guest_archives = lane_one.keys() - HOSTED_LANE_PAYLOADS
+    if (archives[None].keys() != HOSTED_SINGLE_ARCHIVES or lane_one.keys() != lane_two.keys()
+            or any(checksum == lane_two[name] for name, checksum in lane_one.items())
+            or not HOSTED_LANE_PAYLOADS <= lane_one.keys() or guest_archives & HOSTED_SINGLE_ARCHIVES
+            or not HOSTED_CORE_GUEST_ARCHIVES <= guest_archives
+            or str(2 * len(guest_archives)) != fields["guest_reports_verified"]
+            or str(sum(map(len, archives.values()))) != fields["hosted_archives_verified"]):
+        raise ValueError(f"the {role} hosted archive roster differs from the approved replay scope")
+    return f"{role}_hosted_archive_inventory_sha256={pin}"
+
+
+def verify_hosted_replays(inputs, receipts, inventories=None):
     preview = runpy.run_path(str(SUPPORT / "verify-rc0-release-preview.py"))
     records = []
-    for role, (path, pin), native_receipt in zip(ROLES, inputs, receipts, strict=True):
+    inventory_paths = (None, None) if inventories is None else inventories
+    for role, (path, pin), native_receipt, inventory in zip(
+            ROLES, inputs, receipts, inventory_paths, strict=True):
         report = read(path)
         if digest(report) != pin:
             raise ValueError(f"the {role} hosted replay differs from its independently approved digest")
@@ -563,6 +604,10 @@ def verify_hosted_replays(inputs, receipts):
                        for key in ("guest_reports_verified", "hosted_archives_verified"))):
             raise ValueError(f"the {role} hosted replay does not verify the exact signed build, source and both SBOM lanes")
         records.append(f"{role}_hosted_replay_sha256={pin}")
+        if inventory is not None:
+            records.append(verify_hosted_archive_inventory(inventory, fields, role))
+    if inventories is not None:
+        records.append("hosted_archive_inventories=matched")
     return (*records, "source_and_sbom_replays=matched")
 
 
@@ -570,7 +615,8 @@ def verify_campaign(campaign, directory, candidate, fallback, preview_digest, ap
                     require_service_boot_sets=False, approved_manifests=None, require_seed_rollback=False,
                     approved_xz_sha256=None, *, require_first_boot_deadline=False, require_fallback_approval=False,
                     require_password_interruption=False, require_tls_publication_interruptions=False,
-                    signature_check=None, approved_fallback_xz_sha256=None, approved_hosted_replays=None):
+                    signature_check=None, approved_fallback_xz_sha256=None, approved_hosted_replays=None,
+                    hosted_archive_inventories=None):
     modes = CAMPAIGNS[campaign]
     native = campaign in NATIVE_CAMPAIGNS
     native_fallback = campaign == NATIVE_FALLBACK_CAMPAIGN
@@ -607,7 +653,7 @@ def verify_campaign(campaign, directory, candidate, fallback, preview_digest, ap
         native_records += (f"native_fallback_xz_comparison_sha256={approved_fallback_xz_sha256}",)
     receipts = read(candidate), read(fallback)
     if approved_hosted_replays is not None:
-        native_records += verify_hosted_replays(approved_hosted_replays, receipts)
+        native_records += verify_hosted_replays(approved_hosted_replays, receipts, hosted_archive_inventories)
     signatures = signature_check(receipts) if signature_check is not None else ()
     for mode in modes:
         try:
@@ -715,6 +761,9 @@ def main():
     parser.add_argument("--approved-hosted-replays", nargs=4,
                         metavar=("CANDIDATE_REPORT", "CANDIDATE_SHA256", "FALLBACK_REPORT", "FALLBACK_SHA256"),
                         help="independently pinned source and SBOM replay reports for the signed native fallback pair")
+    parser.add_argument("--hosted-archive-inventories", nargs=2, type=Path,
+                        metavar=("CANDIDATE_INVENTORY", "FALLBACK_INVENTORY"),
+                        help="check the retained archive checksum rosters against the two pinned hosted replays")
     pins = parser.add_mutually_exclusive_group()
     pins.add_argument("--expected-evidence-sha256", help="SHA-256 of evidence.sha256 recorded separately after the rehearsal")
     pins.add_argument("--approved-inventories", type=Path, help="file of independently approved MODE SHA256 rows for the campaign")
@@ -756,6 +805,8 @@ def main():
     if args.approved_hosted_replays is not None:
         if args.mode != NATIVE_FALLBACK_CAMPAIGN or not all(SHA256.fullmatch(pin) for pin in args.approved_hosted_replays[1::2]):
             parser.error("--approved-hosted-replays requires the native fallback campaign and both SHA-256 pins")
+    elif args.hosted_archive_inventories is not None:
+        parser.error("--hosted-archive-inventories requires both pinned hosted replays")
     signatures = args.candidate_signature, args.fallback_signature
     if args.mode == NATIVE_FALLBACK_CAMPAIGN and args.verify_signatures_with is None:
         parser.error("the native fallback campaign requires verification of both detached release signatures")
@@ -775,6 +826,7 @@ def main():
         if args.approved_hosted_replays is not None:
             first, first_pin, second, second_pin = args.approved_hosted_replays
             requirements["approved_hosted_replays"] = ((Path(first), first_pin), (Path(second), second_pin))
+            requirements["hosted_archive_inventories"] = args.hosted_archive_inventories
         if args.approved_xz_sha256:
             requirements["approved_xz_sha256"] = args.approved_xz_sha256
         if args.approved_fallback_xz_sha256:

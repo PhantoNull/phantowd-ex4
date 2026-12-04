@@ -4877,6 +4877,9 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   corresponding source, SPDX schema and both SBOM lanes to the exact
   signed receipts used in the five rehearsals. Swapped build reports,
   a different attempt or schema and a missing SBOM record each refuse.
+  The offline campaign also accepts the exported archive inventories.
+  It matches both digests to the independently pinned reports and checks
+  the attempt, archive counts and paired guest evidence.
   That source-inclusive pair now also covers administrator password recovery.
   All three boots used read-only native SquashFS and the same ext4 state
   disk. The older build recovered the journal after the confirmed HTTPS
