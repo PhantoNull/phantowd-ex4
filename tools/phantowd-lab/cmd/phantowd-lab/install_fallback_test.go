@@ -357,6 +357,7 @@ func TestPlanInstallFallbackFlagsBeforeOpeningFiles(t *testing.T) {
 	base[slices.Index(base, "--manifest")+1] = "not-opened"
 	pair := []string{"--fallback-bundle", fixture.dir, "--expected-fallback-manifest", pin, "--current-version", "v0.1.0", "--verify-staging"}
 	for _, flags := range [][]string{
+		{"--native-fallback"},
 		{"--fallback-bundle", ""},
 		{"--fallback-rc0-comparison-receipt", fixture.publicKey},
 		append(slices.Clone(pair), "--fallback-rc0-comparison-receipt", ""),
@@ -373,6 +374,10 @@ func TestPlanInstallFallbackFlagsBeforeOpeningFiles(t *testing.T) {
 		append(slices.Clone(pair), "--expected-fallback-key-id", fixture.keyID),
 		append(slices.Clone(pair), "--fallback-public-key", fixture.publicKey, "--expected-fallback-key-id", "invalid"),
 		append(slices.Clone(pair), "--fallback-public-key", fixture.publicKey, "--expected-fallback-key-id", fixture.keyID, "--expected-fallback-key-id", fixture.keyID),
+		append(slices.Clone(pair), "--native-fallback"),
+		append(slices.Clone(pair), "--native-fallback", "--fallback-rc0-comparison-receipt", "not-opened"),
+		append(slices.Clone(pair), "--native-fallback", "--fallback-rc0-comparison-receipt", "not-opened",
+			"--fallback-rc0-comparison-receipt-sha256", pin),
 	} {
 		var output bytes.Buffer
 		code, err := run(append(slices.Clone(base), flags...), &output)

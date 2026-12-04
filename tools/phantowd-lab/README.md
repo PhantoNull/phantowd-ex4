@@ -27,7 +27,7 @@ boundary, not a qualified controller driver or permission to transmit commands.
 phantowd-lab build-release-manifest --artifacts DIR --public-key FILE --release-version VERSION --channel stable|beta|nightly --model ID --revision ID [--source-commit SHA] [--rc0-comparison-receipt FILE [--rc0-comparison-receipt-sha256 SHA256] | --expected-artifact-checksums FILE] [--buildroot-version VERSION] [--kernel-version VERSION] --minimum-installer VERSION --artifact NAME:ROLE [--revision ID ...] [--artifact NAME:ROLE ...]
 phantowd-lab inspect-github-release --tag VERSION --public-key FILE --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]
 phantowd-lab inspect-release --manifest FILE --signature FILE --public-key FILE (--artifacts DIR | --metadata-only) --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]
-phantowd-lab plan-install --manifest FILE --signature FILE --public-key FILE --artifacts DIR --model ID --revision ID --channel stable|beta|nightly --installer-version VERSION [--current-version VERSION] [--verify-staging] [--fallback-bundle DIR --expected-fallback-manifest SHA256 [--fallback-public-key FILE --expected-fallback-key-id SHA256_ID]]
+phantowd-lab plan-install --manifest FILE --signature FILE --public-key FILE --artifacts DIR --model ID --revision ID --channel stable|beta|nightly --installer-version VERSION [--current-version VERSION] [--verify-staging] [--fallback-bundle DIR --expected-fallback-manifest SHA256 [--fallback-public-key FILE --expected-fallback-key-id SHA256_ID] [--native-fallback]]
 phantowd-lab inspect-update FILE
 phantowd-lab inspect-mtd3 FILE
 phantowd-lab inspect-rescue FILE
@@ -400,6 +400,12 @@ fallback failure prevents candidate payload access. Both temporary copies
 are removed before the command returns. Successful pair staging exits 3
 with unassigned destinations and no write operations. Installed image
 identity and physical rollback still require separate qualification.
+
+For a QEMU rehearsal between two native SquashFS builds, add
+`--native-fallback` and supply both RC0 comparison receipts with their
+SHA-256 pins. Each signed manifest must bind its native receipt. The
+schema 4 preview identifies the two selected SquashFS boot sets.
+[Verify the trial log](../../board/wd/ex4/HOST-REHEARSAL.md#rehearse-a-return-from-the-native-xz-image)
 
 The signed JSON object uses these fields:
 

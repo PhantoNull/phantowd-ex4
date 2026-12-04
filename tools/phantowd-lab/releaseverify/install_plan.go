@@ -54,6 +54,7 @@ type FallbackInput struct {
 	ArtifactDirectory      string
 	ExpectedManifestSHA256 string
 	RC0ComparisonReceipt   *RC0ComparisonReceipt // Independently trusted fallback build evidence, when supplied.
+	NativeXZ               bool                  // Select its native SquashFS for the RC0 trial.
 }
 
 // FallbackRehearsal is present when the caller supplied a fallback pin.
@@ -158,6 +159,9 @@ func PreviewUpgradeWithFallback(manifestReader, signatureReader io.Reader, publi
 	fallbackPrerequisites.InstallerVersion = prerequisites.InstallerVersion
 	candidateReceipt, fallbackReceipt := prerequisites.rc0Comparison, fallback.RC0ComparisonReceipt
 	pairedRC0 := candidateReceipt != nil && fallbackReceipt != nil
+	if fallback.NativeXZ && (!pairedRC0 || candidateReceipt.nativeBootSetSHA256 == "" || fallbackReceipt.nativeBootSetSHA256 == "") {
+		return InstallationPreview{}, errors.New("native fallback requires the candidate and fallback native RC0 comparison receipts")
+	}
 	candidate, report, err := InspectManifestWithPrerequisites(manifestReader, signatureReader, publicKey,
 		modelID, hardwareRevision, channel, prerequisites)
 	if err != nil {
@@ -178,8 +182,12 @@ func PreviewUpgradeWithFallback(manifestReader, signatureReader io.Reader, publi
 				fallbackReport.Findings = append(fallbackReport.Findings, "signed fallback manifest does not match the expected SHA-256")
 			case retained.ReleaseVersion() != prerequisites.UpgradeFrom:
 				fallbackReport.Findings = append(fallbackReport.Findings, "signed fallback version does not match the supplied current version")
+			case fallback.NativeXZ && (report.RC0ComparisonStatus != "matched" || fallbackReport.RC0ComparisonStatus != "matched"):
+				fallbackReport.Findings = append(fallbackReport.Findings, "both signed manifests must bind their native RC0 comparison receipts")
 			case pairedRC0 && candidateReceipt.checksums.hashes["rootfs.ext2"] == fallbackReceipt.checksums.hashes["rootfs.ext2"]:
 				fallbackReport.Findings = append(fallbackReport.Findings, "RC0 candidate and fallback must have different root filesystems")
+			case fallback.NativeXZ && candidateReceipt.checksums.hashes["rootfs.squashfs"] == fallbackReceipt.checksums.hashes["rootfs.squashfs"]:
+				fallbackReport.Findings = append(fallbackReport.Findings, "RC0 native candidate and fallback must have different SquashFS roots")
 			default:
 				budget = stagingBudget(prerequisites.StagingLimitBytes, candidate, retained)
 				if budget != nil && !budget.Fits {
@@ -203,6 +211,10 @@ func PreviewUpgradeWithFallback(manifestReader, signatureReader io.Reader, publi
 			plan.RC0NativeTrialImages = &RC0TrialImages{
 				CandidateSHA256: candidateReceipt.nativeBootSetSHA256,
 				FallbackSHA256:  trialImages.FallbackSHA256,
+			}
+			if fallback.NativeXZ {
+				plan.SchemaVersion = 4
+				plan.RC0NativeTrialImages.FallbackSHA256 = fallbackReceipt.nativeBootSetSHA256
 			}
 		}
 	}

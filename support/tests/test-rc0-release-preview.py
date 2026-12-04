@@ -298,6 +298,28 @@ class ReleasePreviewTests(unittest.TestCase):
         del self.plan["rc0_trial_images"]
         self.check_preview(json.dumps(self.plan).encode(), 1)
 
+    def test_native_fallback_uses_distinct_squashfs_boot_sets(self):
+        image_candidate = self.candidate.read_bytes()
+        image_fallback = self.fallback.read_bytes()
+        self.bind_trial_images(self.plan, image_candidate, image_fallback)
+        candidate_boot = image_candidate.split(b"\nsha256sums=\n", 1)[1]
+        fallback_boot = image_fallback.split(b"\nsha256sums=\n", 1)[1]
+        candidate_native = b"c" * 64 + b"  rootfs.squashfs\n"
+        fallback_native = b"d" * 64 + b"  rootfs.squashfs\n"
+        candidate_digest = hashlib.sha256(b"".join(candidate_boot.splitlines(keepends=True)[:2]) + candidate_native)
+        fallback_digest = hashlib.sha256(b"".join(fallback_boot.splitlines(keepends=True)[:2]) + fallback_native)
+        self.plan["schema_version"] = 4
+        self.plan["rc0_native_trial_images"] = {
+            "candidate_sha256": candidate_digest.hexdigest(),
+            "fallback_sha256": fallback_digest.hexdigest(),
+        }
+        check = runpy.run_path(str(CHECKER))["matches_trial_images"]
+        self.assertTrue(check(self.plan, candidate_boot + candidate_native, fallback_boot + fallback_native))
+        self.assertFalse(check(self.plan, candidate_boot + candidate_native, fallback_boot))
+        self.assertFalse(check(self.plan, candidate_boot + candidate_native, fallback_boot + candidate_native))
+        self.plan["rc0_native_trial_images"]["fallback_sha256"] = self.plan["rc0_trial_images"]["fallback_sha256"]
+        self.assertFalse(check(self.plan, candidate_boot + candidate_native, fallback_boot + fallback_native))
+
     def add_source_payloads(self, receipt, report, version_header=True):
         image = receipt.read_bytes()
         header = (b"format=phantowd-rc0-research-release-v2\n" if version_header else

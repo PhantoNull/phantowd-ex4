@@ -8,6 +8,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 
@@ -241,7 +242,7 @@ def matches_trial_images(plan, candidate_checksums, fallback_checksums):
     has_native = "rc0_native_trial_images" in plan
     if schema == 1:
         return "rc0_trial_images" not in plan and not has_native
-    if schema not in (2, 3) or has_native != (schema == 3):
+    if schema not in (2, 3, 4) or has_native != (schema in (3, 4)):
         return False
     candidate = candidate_checksums.splitlines(keepends=True)[:3]
     fallback = fallback_checksums.splitlines(keepends=True)[:3]
@@ -255,9 +256,18 @@ def matches_trial_images(plan, candidate_checksums, fallback_checksums):
         return True
     native = next((row for row in candidate_checksums.splitlines(keepends=True)
                    if row.endswith(b"  rootfs.squashfs\n")), None)
-    return native is not None and plan["rc0_native_trial_images"] == {
+    if native is None:
+        return False
+    fallback_digest = legacy["fallback_sha256"]
+    if schema == 4:
+        fallback_native = next((row for row in fallback_checksums.splitlines(keepends=True)
+                                if row.endswith(b"  rootfs.squashfs\n")), None)
+        if fallback_native is None or native == fallback_native:
+            return False
+        fallback_digest = hashlib.sha256(b"".join(fallback[:2]) + fallback_native).hexdigest()
+    return plan["rc0_native_trial_images"] == {
         "candidate_sha256": hashlib.sha256(b"".join(candidate[:2]) + native).hexdigest(),
-        "fallback_sha256": legacy["fallback_sha256"],
+        "fallback_sha256": fallback_digest,
     }
 
 
@@ -309,6 +319,9 @@ def matches_preview(plan, candidate_receipt, fallback_receipt, approved_manifest
     candidate = plan["verification"]
     fallback_pin = plan["fallback"]
     fallback = fallback_pin["verification"]
+    if plan["schema_version"] == 4 and (approved_manifests is None
+            or any(report.get("rc0_comparison_status") != "matched" for report in (candidate, fallback))):
+        return False
     upgrade = candidate["upgrade_prerequisite"]
     parsed_candidate = parse_receipt(candidate_receipt)
     parsed_fallback = parse_receipt(fallback_receipt)
@@ -337,6 +350,36 @@ def matches_preview(plan, candidate_receipt, fallback_receipt, approved_manifest
         matches_approved_manifest(candidate, payloads, parsed_candidate, candidate_manifest)
         and matches_approved_manifest(fallback, fallback_payloads, parsed_fallback, fallback_manifest)
     )
+
+
+def matches_native_fallback_log(plan, serial):
+    boot_sets = plan["rc0_native_trial_images"]
+    candidate, fallback = boot_sets["candidate_sha256"], boot_sets["fallback_sha256"]
+    expected = f"RC0 trial boot sets candidate_sha256={candidate} fallback_sha256={fallback}".encode("ascii")
+    binding = f"phantowd_update_trial_images={candidate}:{fallback}".encode("ascii")
+    boot_records = []
+    kernel_commands = []
+    root_mounts = []
+    for index, line in enumerate(serial.splitlines()):
+        if line.startswith(b"RC0 trial boot sets"):
+            boot_records.append((index, line))
+        if line.startswith(b"Kernel command line: "):
+            kernel_commands.append((index, line.split()))
+        if line.startswith(b"VFS: Mounted root "):
+            root_mounts.append(index)
+    if len(boot_records) != 1 or boot_records[0][1] != expected or len(kernel_commands) != 4 or len(root_mounts) != 4:
+        return False
+    previous = boot_records[0][0]
+    for (index, arguments), mounted, phase in zip(kernel_commands, root_mounts, (None, b"seed", b"reopen", b"audit")):
+        boot_binding = [arg for arg in arguments if arg.startswith(b"phantowd_update_trial_images=")]
+        phase_args = [arg for arg in arguments if arg.startswith(b"phantowd_update_trial_reboot=")]
+        expected_phase = [] if phase is None else [b"phantowd_update_trial_reboot=" + phase]
+        if not previous < index < mounted or boot_binding != [binding] or phase_args != expected_phase:
+            return False
+        previous = mounted
+    checker = Path(__file__).with_name("tests") / "verify-rc0-update-trial-log.awk"
+    command = ["awk", "-v", "mode=verify-native-trial-native-fallback-approval", "-f", str(checker)]
+    return subprocess.run(command, input=serial, timeout=5, check=False).returncode == 0
 
 
 def main(args):
@@ -374,9 +417,15 @@ def main(args):
         parser.add_argument(name, type=Path)
     parser.add_argument("--approved-manifests", nargs=2, type=Path, metavar=("CANDIDATE", "FALLBACK"),
                         help="exact bytes of the two independently signature-verified manifests")
-    parser.add_argument("--native-trial", action="store_true",
-                        help="require the signed native XZ candidate and ext2 fallback boot sets")
+    trial = parser.add_mutually_exclusive_group()
+    trial.add_argument("--native-trial", action="store_true",
+                       help="require the signed native XZ candidate and ext2 fallback boot sets")
+    trial.add_argument("--native-fallback-trial", action="store_true",
+                       help="require signed native XZ boot sets for both releases")
+    parser.add_argument("--trial-log", type=Path, help="verify the native fallback trial serial output")
     options = parser.parse_args(args)
+    if options.trial_log is not None and not options.native_fallback_trial:
+        parser.error("--trial-log requires --native-fallback-trial")
     try:
         # The host tool emits UTF-8. Refuse ambiguous duplicate field names.
         plan = json.loads(read_bounded(options.preview, 65536).decode("utf-8"), object_pairs_hook=unique_object)
@@ -386,7 +435,11 @@ def main(args):
                                   read_bounded(options.fallback_receipt, 8192), manifests)
         if options.native_trial:
             matched = matched and plan["schema_version"] == 3
-    except (OSError, ValueError, IndexError, KeyError, TypeError, RecursionError):
+        if options.native_fallback_trial:
+            matched = matched and plan["schema_version"] == 4
+        if matched and options.trial_log is not None:
+            matched = matches_native_fallback_log(plan, read_bounded(options.trial_log, 1 << 20))
+    except (OSError, ValueError, IndexError, KeyError, TypeError, RecursionError, subprocess.TimeoutExpired):
         matched = False
     if not matched:
         sys.exit("The paired host release preview does not match both verified RC0 archive receipts")

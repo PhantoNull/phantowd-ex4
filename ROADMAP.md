@@ -4772,6 +4772,9 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   SquashFS fallback. It records both exact boot-set digests and requires
   four read-only SquashFS boots. An interrupted update from `180984e5`
   verified fallback confirmation and read-only journal audit on `117c789`.
+  The host preview matches both SquashFS roots to independently pinned
+  signed comparison receipts, stages both signed bundles and checks the
+  boot-set binding and journal evidence in the retained four-boot log.
   [Native fallback journal fixture](board/wd/ex4/HOST-REHEARSAL.md#rehearse-a-return-from-the-native-xz-image)
   [Native campaign replay](board/wd/ex4/HOST-REHEARSAL.md#review-the-signed-native-xz-campaign)
   A separate password interruption mode binds the same read-only boot order

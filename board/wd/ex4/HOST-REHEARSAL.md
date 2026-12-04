@@ -651,6 +651,22 @@ requires all four boots to mount read-only SquashFS, including the
 fallback confirmation and the subsequent read-only audit. The journal
 must reject reuse of the approval on the later boot.
 
+For an independently signed pair, use `plan-install` as in the paired
+staging rehearsal with `--native-fallback` and both comparison SHA-256
+pins. Schema 4 identifies the two selected SquashFS boot sets. After the
+QEMU trial, use the same release receipts and approved manifests to match
+the serial log and both boot sets to the saved preview.
+
+```sh
+python3 -B support/verify-rc0-release-preview.py "$APPROVED_PREVIEW" \
+  "$CANDIDATE_NATIVE_RECEIPT" "$FALLBACK_NATIVE_RECEIPT" \
+  --approved-manifests "$SIGNED_CANDIDATE_MANIFEST" "$SIGNED_FALLBACK_MANIFEST" \
+  --native-fallback-trial --trial-log "$TRIAL_LOG"
+```
+
+The verifier checks the image binding in all four kernel command lines
+and requires the ordered fallback approval and audit markers.
+
 For service recovery, use `native-xz-smb-interruption`,
 `native-xz-nfs-interruption` or `native-xz-iscsi-interruption` in both
 archive commands. Omit the seed options and supply the schema 3 preview,

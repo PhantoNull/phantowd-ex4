@@ -432,7 +432,7 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 	installerVersion := flags.String("installer-version", "", "caller-supplied installer version for optional signed-minimum preflight")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *manifestPath == "" || *signaturePath == "" || *publicKeyPath == "" || (*artifactDir != "") == *metadataOnly || *modelID == "" || *revision == "" || *channel == "" {
 		if planMode {
-			return 1, errors.New("usage: phantowd-lab plan-install --manifest FILE --signature FILE --public-key FILE [--expected-key-id SHA256_ID] [--expected-source-commit COMMIT] [--expected-artifact-checksums FILE] [--rc0-comparison-receipt FILE [--rc0-comparison-receipt-sha256 SHA256]] --artifacts DIR --model ID --revision ID --channel stable|beta|nightly --installer-version VERSION [--current-version VERSION] [--verify-staging [--staging-limit-bytes BYTES]] [--fallback-bundle DIR --expected-fallback-manifest SHA256 [--fallback-rc0-comparison-receipt FILE [--fallback-rc0-comparison-receipt-sha256 SHA256]] [--fallback-public-key FILE --expected-fallback-key-id SHA256_ID]]")
+			return 1, errors.New("usage: phantowd-lab plan-install --manifest FILE --signature FILE --public-key FILE [--expected-key-id SHA256_ID] [--expected-source-commit COMMIT] [--expected-artifact-checksums FILE] [--rc0-comparison-receipt FILE [--rc0-comparison-receipt-sha256 SHA256]] --artifacts DIR --model ID --revision ID --channel stable|beta|nightly --installer-version VERSION [--current-version VERSION] [--verify-staging [--staging-limit-bytes BYTES]] [--fallback-bundle DIR --expected-fallback-manifest SHA256 [--fallback-rc0-comparison-receipt FILE [--fallback-rc0-comparison-receipt-sha256 SHA256]] [--fallback-public-key FILE --expected-fallback-key-id SHA256_ID] [--native-fallback]]")
 		}
 		return 1, errors.New("usage: phantowd-lab inspect-release --manifest FILE --signature FILE --public-key FILE [--expected-key-id SHA256_ID] [--expected-source-commit COMMIT] [--expected-artifact-checksums FILE] [--rc0-comparison-receipt FILE [--rc0-comparison-receipt-sha256 SHA256]] (--artifacts DIR | --metadata-only) --model ID --revision ID --channel stable|beta|nightly [--current-version VERSION [--require-upgrade]] [--installer-version VERSION]")
 	}
@@ -458,6 +458,9 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 		}
 		if err := fallback.validate(*currentVersion, *rehearseStaging); err != nil {
 			return 1, err
+		}
+		if fallback.nativeXZ && (buildFlags.comparison.path == "" || buildFlags.comparison.pin == "") {
+			return 1, errors.New("--native-fallback requires a pinned candidate RC0 comparison receipt")
 		}
 	}
 	publicKey, err := readTrustedReleaseKey(*publicKeyPath, expectedKeyID, "expected-key-id")
