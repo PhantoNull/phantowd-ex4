@@ -306,6 +306,7 @@ func TestClientPrewriteCommitRefusalKeepsChannel(t *testing.T) {
 	}{
 		{"read-only", policyReadOnlyReply, naspolicystore.ErrReadOnly},
 		{"no-free-inodes", policyNoFreeInodesReply, naspolicystore.ErrNoFreeInodes},
+		{"no-available-blocks", policyNoAvailableBlocksReply, naspolicystore.ErrNoAvailableBlocks},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			a, b := net.Pipe()

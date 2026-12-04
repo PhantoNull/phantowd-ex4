@@ -27,10 +27,13 @@ const pendingNASPolicyStage = root + "/nas-policy/.nas-services.pending"
 const stoppedNASPublicationReason = "nas-policy-publication-unconfirmed"
 
 func proveStateMediaAllocation(ctx context.Context, credentials []byte) error {
-	if err := seed(ctx, credentials, managementPolicy, false); err != nil {
+	// Keep the provisioned policy's exact bytes larger than the disposable
+	// filesystem reserve so the first stage can run out of space after admission.
+	base := managementPolicy + strings.Repeat(" ", 512<<10-len(managementPolicy))
+	if err := seed(ctx, credentials, base, false); err != nil {
 		return err
 	}
-	if err := os.WriteFile(proof, []byte(managementPolicy), 0600); err != nil {
+	if err := os.WriteFile(proof, []byte(base), 0600); err != nil {
 		return err
 	}
 	if err := prepareStorageApproval(0); err != nil {
@@ -58,7 +61,9 @@ func proveStateMediaAllocation(ctx context.Context, credentials []byte) error {
 		return err
 	}
 	probeManagement := func(probe func(*http.Client) error, stoppedReason string) (string, error) {
-		if err := publishInitGrant(ctx, proof, nil); err != nil {
+		if err := publishInitGrant(ctx, proof, func(plan *bootPlan) {
+			plan.PolicySHA256 = fmt.Sprintf("%x", sha256.Sum256([]byte(base)))
+		}); err != nil {
 			return "", err
 		}
 		if err := runInitHook(ctx, "start"); err != nil {
@@ -80,7 +85,7 @@ func proveStateMediaAllocation(ctx context.Context, credentials []byte) error {
 			if err := check("no_free_inodes"); err != nil {
 				return err
 			}
-			return refuseFixtureSavesWithoutInodes(ctx, client, candidate, fileServices, responsePolicy)
+			return refuseFixturePolicyWrites(ctx, client, candidate, fileServices, responsePolicy, "no_free_inodes")
 		}); err != nil {
 			return err
 		}
@@ -93,7 +98,19 @@ func proveStateMediaAllocation(ctx context.Context, credentials []byte) error {
 		if err := check("space_available"); err != nil {
 			return err
 		}
-		return refuseFixtureSaveOnFullMedia(ctx, client, configurationPath, candidate)
+		if err := withFullFixtureSpace(initialStateParent, 16<<20, func() error {
+			var fs unix.Statfs_t
+			if err := unix.Statfs(initialStateParent, &fs); err != nil || fs.Bfree == 0 || fs.Ffree == 0 {
+				return errors.New("block refusal requires retained reserve blocks and free inodes")
+			}
+			if err := check("no_available_blocks"); err != nil {
+				return err
+			}
+			return refuseFixturePolicyWrites(ctx, client, candidate, fileServices, responsePolicy, "no_available_blocks")
+		}); err != nil {
+			return err
+		}
+		return interruptFixtureSaveOnShortMedia(ctx, client, configurationPath, candidate, len(base))
 	}
 	second := func(client *http.Client) error {
 		if err := expectHTTPSStateMediaUsage(ctx, client, "space_available"); err != nil {
@@ -102,7 +119,7 @@ func proveStateMediaAllocation(ctx context.Context, credentials []byte) error {
 		if err := checkFixtureRestoreReadback(ctx, client, responsePolicy, 1); err != nil {
 			return err
 		}
-		return refuseFixtureSaveOnFullMedia(ctx, client, stateMediaFileServicesPath, fileServices)
+		return interruptFixtureSaveOnShortMedia(ctx, client, stateMediaFileServicesPath, fileServices, len(base))
 	}
 	const firstStage = root + "/.nas-policy-retained-base-stage-1"
 	destinations := []string{firstStage, firstStage + "-2"}
@@ -113,7 +130,7 @@ func proveStateMediaAllocation(ctx context.Context, credentials []byte) error {
 		if err != nil {
 			return fmt.Errorf("full media attempt %d: %w", i+1, err)
 		}
-		stages[i], err = recoverFixtureSaveOnFullMedia(ctx, destinations[i])
+		stages[i], err = recoverFixtureSaveOnFullMedia(ctx, destinations[i], []byte(base))
 		if err != nil {
 			return fmt.Errorf("recover full media attempt %d: %w", i+1, err)
 		}
@@ -130,14 +147,14 @@ func proveStateMediaAllocation(ctx context.Context, credentials []byte) error {
 	}
 	for i, destination := range destinations {
 		retained, err := os.Lstat(destination)
-		if err != nil || !os.SameFile(retained, stages[i]) || retained.Mode() != 0600 || retained.Size() != 0 ||
+		if err != nil || !os.SameFile(retained, stages[i]) || retained.Mode() != 0600 || retained.Size() != stages[i].Size() ||
 			servedTLS != fingerprints[i] {
 			return errors.New("full media recovery lost an original stage or changed the serving certificate")
 		}
 	}
 	observed, statErr := os.Stat(restoreCurrentPolicy)
 	raw, readErr := os.ReadFile(restoreCurrentPolicy)
-	if statErr != nil || readErr != nil || !os.SameFile(observed, confirmed) || string(raw) != managementPolicy {
+	if statErr != nil || readErr != nil || !os.SameFile(observed, confirmed) || string(raw) != base {
 		return errors.New("full media recovery changed the confirmed NAS policy")
 	}
 	updated, err := naspolicy.ReplaceFileServices(approved, next.FileServices)
@@ -176,6 +193,7 @@ func proveStateMediaAllocation(ctx context.Context, credentials []byte) error {
 		return fmt.Errorf("stopped NAS policy with the newly confirmed grant: %w", err)
 	}
 	fmt.Println("PHANTOWD_RC0_NAS_INODE_SAVE_REFUSAL nas=refused file_services=refused no_stage=verified policy=original explicit_retry=verified")
+	fmt.Println("PHANTOWD_RC0_NAS_BLOCK_SAVE_REFUSAL nas=refused file_services=refused no_stage=verified policy=original explicit_retry=verified")
 	fmt.Println("PHANTOWD_RC0_NAS_FULL_MEDIA save=refused reason=enospc console=review pending=retained policy=original tls=original https=restored")
 	fmt.Println("PHANTOWD_RC0_NAS_REPEATED_FULL_MEDIA saves=2 enospc=verified originals=retained policy=original tls=original https=restored")
 	fmt.Println("PHANTOWD_RC0_STOPPED_NAS_POLICY pending=review evidence=retained recovered=stopped stale_grant=review confirmed_grant=stopped")
@@ -199,7 +217,7 @@ func checkFixtureStoppedNASPolicy(ctx context.Context, reason string) error {
 		return err
 	}
 	after, err := os.Lstat(pendingNASPolicyStage)
-	if err != nil || !os.SameFile(before, after) || before.Size() != 0 || after.Size() != 0 || after.Mode() != before.Mode() {
+	if err != nil || !os.SameFile(before, after) || before.Size() != after.Size() || after.Mode() != before.Mode() {
 		return errors.New("stopped NAS policy review changed the retained stage")
 	}
 	return nil
@@ -237,7 +255,7 @@ func fixtureStateMediaCSRF(ctx context.Context, client *http.Client) (string, er
 	return auth.CSRF, nil
 }
 
-func refuseFixtureSavesWithoutInodes(ctx context.Context, client *http.Client, candidate, fileServices, original []byte) error {
+func refuseFixturePolicyWrites(ctx context.Context, client *http.Client, candidate, fileServices, original []byte, reason string) error {
 	csrf, err := fixtureStateMediaCSRF(ctx, client)
 	if err != nil {
 		return err
@@ -247,27 +265,57 @@ func refuseFixtureSavesWithoutInodes(ctx context.Context, client *http.Client, c
 		body []byte
 	}{{configurationPath, candidate}, {stateMediaFileServicesPath, fileServices}} {
 		reply, err := fixtureManagementRequest(ctx, client, http.MethodPut, save.path, save.body, csrf, http.StatusServiceUnavailable)
-		if err != nil || !bytes.Equal(bytes.TrimSpace(reply), []byte(`{"error":"nas_configuration_no_free_inodes"}`)) {
-			return errors.Join(err, errors.New("inode exhaustion did not return the prewrite refusal"))
+		if err != nil || string(bytes.TrimSpace(reply)) != fmt.Sprintf(`{"error":"nas_configuration_%s"}`, reason) {
+			return fmt.Errorf("%s save did not return the %s prewrite refusal: %q: %v", save.path, reason, reply, err)
 		}
 	}
-	if _, err := os.Lstat(root + "/nas-policy/.nas-services.pending"); !os.IsNotExist(err) {
-		return errors.New("inode exhaustion left a policy stage")
+	if _, err := os.Lstat(pendingNASPolicyStage); !os.IsNotExist(err) {
+		return fmt.Errorf("save refused for %s left a policy stage", reason)
 	}
 	return errors.Join(checkFixtureRestoreReadback(ctx, client, original, 1), checkInitStatus(ctx, "ready", ""))
 }
 
-func refuseFixtureSaveOnFullMedia(ctx context.Context, client *http.Client, path string, request []byte) error {
+func interruptFixtureSaveOnShortMedia(ctx context.Context, client *http.Client, path string, request []byte, baseBytes int) error {
 	csrf, err := fixtureStateMediaCSRF(ctx, client)
 	if err != nil {
 		return err
 	}
-	if err := withFullFixtureSpace(initialStateParent, 32<<20, func() error {
-		var fs unix.Statfs_t
-		if err := unix.Statfs(initialStateParent, &fs); err != nil || fs.Bavail != 0 || fs.Ffree == 0 {
-			return errors.New("full media save requires no available blocks and free inodes")
+	var before unix.Statfs_t
+	if err := unix.Statfs(initialStateParent, &before); err != nil {
+		return err
+	}
+	if before.Bavail == 0 || before.Bfree <= before.Bavail || before.Bsize <= 0 {
+		return errors.New("short-media fixture requires a filesystem with an allocation reserve")
+	}
+	if err := withAllocatedFixtureSpace(initialStateParent, 16<<20, func(filler *os.File) error {
+		allocated, err := filler.Stat()
+		if err != nil {
+			return err
 		}
-		if err := expectHTTPSStateMediaUsage(ctx, client, "no_available_blocks"); err != nil {
+		var exhausted unix.Statfs_t
+		reserve := before.Bfree - before.Bavail
+		if err := unix.Fstatfs(int(filler.Fd()), &exhausted); err != nil ||
+			exhausted.Bavail != 0 || exhausted.Bfree > reserve {
+			return errors.New("short-media fixture did not reach zero available blocks")
+		}
+		// Release enough occupied blocks to expose one beyond the reserve.
+		// Some blocks counted as free may already be in the reserve.
+		release := int64(reserve-exhausted.Bfree+1) * int64(before.Bsize)
+		if release <= 0 || release >= allocated.Size() {
+			return errors.New("invalid short-media fixture allocation")
+		}
+		if err := filler.Truncate(allocated.Size() - release); err != nil {
+			return err
+		}
+		if err := filler.Sync(); err != nil {
+			return err
+		}
+		var fs unix.Statfs_t
+		if err := unix.Statfs(initialStateParent, &fs); err != nil || fs.Bavail == 0 || fs.Ffree == 0 ||
+			fs.Bfree*uint64(fs.Bsize) >= uint64(baseBytes) {
+			return fmt.Errorf("short-media fixture requires room to stage but too few blocks for %d bytes: available=%d free=%d block_bytes=%d: %v", baseBytes, fs.Bavail, fs.Bfree, fs.Bsize, err)
+		}
+		if err := expectHTTPSStateMediaUsage(ctx, client, "space_available"); err != nil {
 			return err
 		}
 		reply, err := fixtureManagementRequest(ctx, client, http.MethodPut, path, request, csrf, http.StatusServiceUnavailable)
@@ -394,10 +442,14 @@ func proveReadOnlyStateMedia(ctx context.Context, credentials []byte) error {
 	return nil
 }
 
-func recoverFixtureSaveOnFullMedia(ctx context.Context, retained string) (os.FileInfo, error) {
+func recoverFixtureSaveOnFullMedia(ctx context.Context, retained string, base []byte) (os.FileInfo, error) {
 	before, err := os.Lstat(pendingNASPolicyStage)
-	if err != nil || before.Mode() != 0600 || before.Size() != 0 {
-		return nil, errors.New("full media save did not leave the original empty private stage for review")
+	if err != nil || before.Mode() != 0600 || before.Size() == 0 || before.Size() >= int64(len(base)) {
+		return nil, errors.New("short-media save did not leave an incomplete private stage for review")
+	}
+	staged, err := os.ReadFile(pendingNASPolicyStage)
+	if err != nil || !bytes.HasPrefix(base, staged) {
+		return nil, errors.New("short-media stage is not a prefix of the original policy")
 	}
 	if err := runFixtureNASPublicationAction(ctx, retainNASBaseStage, proof); err != nil {
 		return nil, err
@@ -405,6 +457,10 @@ func recoverFixtureSaveOnFullMedia(ctx context.Context, retained string) (os.Fil
 	after, err := os.Lstat(retained)
 	if err != nil || !os.SameFile(before, after) || after.Mode() != before.Mode() || after.Size() != before.Size() {
 		return nil, errors.New("full media recovery changed the retained stage")
+	}
+	contents, err := os.ReadFile(retained)
+	if err != nil || !bytes.Equal(contents, staged) {
+		return nil, errors.New("short-media recovery changed the retained bytes")
 	}
 	return after, nil
 }

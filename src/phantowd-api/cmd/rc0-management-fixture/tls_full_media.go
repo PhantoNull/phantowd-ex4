@@ -151,7 +151,11 @@ func withFullTLSFixtureSpace(run func() error) error {
 	return withFullFixtureSpace(initialStateParent, 32<<20, run)
 }
 
-func withFullFixtureSpace(directory string, capacity int64, run func() error) (result error) {
+func withFullFixtureSpace(directory string, capacity int64, run func() error) error {
+	return withAllocatedFixtureSpace(directory, capacity, func(*os.File) error { return run() })
+}
+
+func withAllocatedFixtureSpace(directory string, capacity int64, run func(*os.File) error) (result error) {
 	filler, err := os.OpenFile(directory+"/.rc0-fixture-full", os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err
@@ -160,7 +164,7 @@ func withFullFixtureSpace(directory string, capacity int64, run func() error) (r
 	if err := exhaustFixtureSpace(filler, capacity); err != nil {
 		return err
 	}
-	return run()
+	return run(filler)
 }
 
 func refuseTLSReplaceOnFullMedia(ctx context.Context, previous string, replacement []byte) error {

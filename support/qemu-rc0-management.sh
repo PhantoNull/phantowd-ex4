@@ -732,7 +732,11 @@ run_state_recovery() {
     shift
     state_disk="$scratch/$recovery_phase.ext4"
     truncate -s 32M "$state_disk"
-    mkfs.ext4 -F -q "$@" "$state_disk"
+    case "$recovery_phase" in
+        # The guest checks the virtual device size independently of ext4.
+        state-media) mkfs.ext4 -F -q -b 1024 "$@" "$state_disk" 16384 ;;
+        *) mkfs.ext4 -F -q "$@" "$state_disk" ;;
+    esac
     run_boot "$recovery_phase" "$state_disk" "$volume"
     check_state_recovery "$recovery_phase"
 }
@@ -741,7 +745,7 @@ check_state_recovery() {
     checked_phase=$1
     set -- "$1" "$log"
     case "$1" in
-        state-media) set -- --require-stopped-nas-review "$@" ;;
+        state-media) set -- --require-state-block-save "$@" ;;
         state-media-read-only) set -- --require-file-service-read-only-save "$@" ;;
         chap-rotation-review) set -- --require-chap-stage "$@" ;;
         network-boot-review) set -- --require-stopped-network-review "$@" ;;
@@ -1071,7 +1075,7 @@ esac
 if [ "$mode" != all ]; then
     case "$mode" in
         cooling-hold) run_cooling_hold ;;
-        state-media) run_state_recovery state-media -N 128 ;;
+        state-media) run_state_recovery state-media -N 128 -m 1 ;;
         state-media-read-only) run_state_recovery state-media-read-only ;;
         network-boot-review|network-publication-recovery|chap-rotation-review|maintenance-stop|boot-publication-recovery) run_state_recovery "$mode" ;;
         admin-console-recovery) run_admin_console_recovery ;;
@@ -1092,7 +1096,7 @@ if [ "$mode" != all ]; then
 fi
 
 run_cooling_hold
-run_state_recovery state-media -N 128
+run_state_recovery state-media -N 128 -m 1
 run_state_recovery state-media-read-only
 run_state_recovery network-boot-review
 run_state_recovery network-publication-recovery

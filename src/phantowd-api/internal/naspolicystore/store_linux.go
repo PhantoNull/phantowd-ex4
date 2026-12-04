@@ -33,6 +33,8 @@ var (
 	ErrClosed         = revisionstore.ErrClosed
 	ErrReadOnly       = revisionstore.ErrNASReadOnly
 	ErrNoFreeInodes   = revisionstore.ErrNASNoFreeInodes
+
+	ErrNoAvailableBlocks = revisionstore.ErrNASNoAvailableBlocks
 )
 
 // Open requires a separately provisioned private directory and holds its

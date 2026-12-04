@@ -100,27 +100,29 @@ observation may include `state_media_usage`, with decimal strings for
 counters describe the retained management-state volume. A read-only
 observation may still report free space. If the counters cannot be measured,
 the supervisor returns the status label.
-If the confirmed NAS policy is still intact and its retained filesystem is
-read-only or has no free inodes before a save begins, the save returns HTTP
-503 with `nas_configuration_read_only` or `nas_configuration_no_free_inodes`.
+When the policy is still confirmed, a save checks the retained filesystem
+before creating its first stage. It returns HTTP 503 with
+`nas_configuration_read_only`, `nas_configuration_no_free_inodes` or
+`nas_configuration_no_available_blocks` for the corresponding condition.
 The current policy and authenticated management remain available. Once the
-volume is writable and can allocate files, reload the saved configuration
-and submit the change explicitly. A failure during transaction publication
-still requires reconciliation.
+volume is writable and can allocate files outside the filesystem reserve,
+reload the saved configuration and submit the change explicitly. A failure
+during transaction publication still requires reconciliation.
 The `state-media` QEMU management fixture verifies inode exhaustion and a
 read-only ext4 remount through the normal authenticated endpoint. With no
-free inodes, both save routes refuse without leaving a policy stage or
-interrupting status and readback. The fixture later submits an explicit
-file-service save after allocation and management have recovered. It also
-fills the disposable state volume during an authenticated policy save. The
-save requests reconciliation and closes the private policy channel. The console
+free inodes or blocks available outside the reserve, both save routes refuse
+without leaving a policy stage or interrupting status and readback. The fixture
+also starts each save with some blocks available and too few to write the
+first stage. The resulting write failure requests reconciliation and closes
+the private policy channel. The console
 reports `state=review-required` with reason `policy-reconciliation-required`.
 HTTPS authentication and the original console stop authority stay available. After
 space is freed, the console can stop management, withdraw the boot grant and
 retain the unpublished base stage with the original policy approval. The
 fixture repeats the failed save after management restarts. It checks both
-original stage inodes and reopens the same approved policy and TLS identity
-with writable media after each recovery.
+original stage inodes and their retained bytes, then reopens the same approved
+policy and TLS identity. The fixture submits an explicit file-service save
+with writable media after both recoveries.
 If the browser abandons a NAS policy, runtime status, data volume space or IPv4 offer read after
 it reaches the private supervisor stream, the API consumes and validates the
 reply within the existing wire deadline. The canceled caller receives no

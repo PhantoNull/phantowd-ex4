@@ -85,14 +85,16 @@ type channelActions struct {
 
 const policyReadOnlyReply byte = 6
 const policyNoFreeInodesReply byte = 7
+const policyNoAvailableBlocksReply byte = 8
 const runtimeStatusWithUsageSize = 9 + 2*8
 
 var statuses = [...]error{nil, naspolicystore.ErrBusy, naspolicystore.ErrConflict,
 	naspolicystore.ErrInvalid, naspolicystore.ErrReview, naspolicystore.ErrClosed,
-	policyReadOnlyReply: naspolicystore.ErrReadOnly, policyNoFreeInodesReply: naspolicystore.ErrNoFreeInodes}
+	policyReadOnlyReply: naspolicystore.ErrReadOnly, policyNoFreeInodesReply: naspolicystore.ErrNoFreeInodes,
+	policyNoAvailableBlocksReply: naspolicystore.ErrNoAvailableBlocks}
 
 func policyPrewriteRefusal(status byte) bool {
-	return status == policyReadOnlyReply || status == policyNoFreeInodesReply
+	return status == policyReadOnlyReply || status == policyNoFreeInodesReply || status == policyNoAvailableBlocksReply
 }
 
 // ErrCommitReviewDelivered means the owner required reconciliation and the

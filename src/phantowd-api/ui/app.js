@@ -595,6 +595,12 @@ async function readDiagnosticJSON(response, limit, signal) {
   return (await readBoundedJSON(response, limit, signal)).value;
 }
 
+const nasPolicyMediaProblems = new Map([
+  ["nas_configuration_read_only", "is read-only"],
+  ["nas_configuration_no_free_inodes", "has no free inodes"],
+  ["nas_configuration_no_available_blocks", "has no space outside the filesystem reserve"],
+]);
+
 async function nasPolicyProblemResponse(path, response, signal) {
   if (response.status !== 503 || !["/api/v1/nas-services/configuration", "/api/v1/nas-services/summary",
     "/api/v1/nas-services/backup", "/api/v1/nas-services/restore-preview", "/api/v1/file-services/configuration",
@@ -603,7 +609,7 @@ async function nasPolicyProblemResponse(path, response, signal) {
     const problem = await readDiagnosticJSON(response, 1024, signal);
     if (Object.keys(problem).length !== 1) return "";
     if (problem.error === "nas_configuration_reconciliation_required" ||
-        (["nas_configuration_read_only", "nas_configuration_no_free_inodes"].includes(problem.error) &&
+        (nasPolicyMediaProblems.has(problem.error) &&
          ["/api/v1/nas-services/configuration", "/api/v1/file-services/configuration"].includes(path))) return problem.error;
     return "";
   } catch (failure) {
