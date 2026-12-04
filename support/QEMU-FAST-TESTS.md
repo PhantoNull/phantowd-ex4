@@ -2429,3 +2429,30 @@ never rebuilds an outdated image automatically.
 This changes the host environment, not the target configuration or validation
 ladder. Measure hosted timings rather than assuming a cache hit implies a
 fast build. Keep clean builds separate from reused local outputs.
+
+## Managed NFSv3 lock interruption
+
+Use the optional campaign with an RC0 image that includes the NFS lockd
+profile, the provisioned monitor identity, and nfs-utils built with libcap.
+Pass the image directory, the pinned host Go executable and a fresh log prefix.
+
+```sh
+sh support/qemu-rc0-management.sh "$images" "$go_binary" "$logs/nfs-lock" nfs-lock-interruption
+```
+
+The private ARMv5 client holds an NFSv3 TCP write lock while the server
+verifies contention and checks the client's fsynced data. The harness kills
+both guests at that boundary, then boots a fresh server with the same two
+state and data volumes. The second boot refuses ordinary startup and
+confirms there is no NFS runtime or packet filter left over. The harness
+matches the fingerprints of the real peer record and state counter across
+the two boots and requires the second boot to unmount both volumes.
+The images remain read-only and the runner removes its disposable disks.
+
+The reboot test exercises preservation and startup refusal. A client
+that survives the server crash and reclaims its existing lock requires
+a separate exercise with bounded notification during kernel grace. The
+pinned notifier reads the retired peer list, can resolve peer names, and
+may end grace when the list is empty. Future recovery needs explicit
+peer admission, state transition and grace checks before using that path.
+[Pinned nfs-utils notifier](https://raw.githubusercontent.com/linux-nfs/nfs-utils/nfs-utils-2-8-6/utils/statd/sm-notify.c)

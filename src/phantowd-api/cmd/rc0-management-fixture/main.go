@@ -110,7 +110,7 @@ func check() error {
 	case "smb-client", "smb-legacy-client", "smb-loss-client", "smb-storage-loss-client", "smb-storage-read-only-client",
 		"smb-upgrade-seed-client", "smb-upgrade-reopen-client", "smb-upgrade-rollback-client", "smb-upgrade-interrupt-client":
 		return smbClient(ctx, phase)
-	case "nfs-client", "nfs-storage-loss-client",
+	case "nfs-client", "nfs-storage-loss-client", "nfs-lock-interrupt-client",
 		"nfs-archive-seed-client", "nfs-archive-candidate-client", "nfs-archive-interrupt-client", "nfs-archive-fallback-client":
 		return nfsClient(ctx, phase)
 	case "mixed-client":
@@ -123,7 +123,7 @@ func check() error {
 		"iscsi-archive-seed-client", "iscsi-archive-candidate-client", "iscsi-archive-fallback-client", "iscsi-archive-interrupt-client":
 		return iscsiClient(phase)
 	case "maintenance-stop", "boot-publication-recovery", "seed", "verify", "rotated", "cooling-hold", "state-media", "state-media-read-only", "network-boot-review", "network-publication-recovery", "chap-rotation-review", "admin-console-recovery", "admin-console-reopen", "initial-recovery-stage", "initial-recovery-resume", "restore-seed", "restore-reopen", "restore-recovery", "registry-seed", "registry-reopen", "nfs-server", "smb-server", "smb-legacy-server", "smb-loss-server",
-		"nfs-storage-loss-server", "smb-storage-loss-server", "smb-storage-read-only-server", "iscsi-server", "iscsi-loss-server", "iscsi-storage-loss-server", "mixed-server", "mixed-cooling-loss-server", "mixed-storage-read-only-server",
+		"nfs-storage-loss-server", "nfs-lock-interrupt-server", "nfs-lock-reopen-server", "smb-storage-loss-server", "smb-storage-read-only-server", "iscsi-server", "iscsi-loss-server", "iscsi-storage-loss-server", "mixed-server", "mixed-cooling-loss-server", "mixed-storage-read-only-server",
 		"smb-upgrade-seed-server", "smb-upgrade-reopen-server", "smb-upgrade-rollback-server", "smb-upgrade-interrupt-server",
 		"nfs-archive-seed-server", "nfs-archive-candidate-server", "nfs-archive-interrupt-server", "nfs-archive-fallback-server",
 		"iscsi-archive-seed-server", "iscsi-archive-candidate-server", "iscsi-archive-fallback-server", "iscsi-archive-interrupt-server":

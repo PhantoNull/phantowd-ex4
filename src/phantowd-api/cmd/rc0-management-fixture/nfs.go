@@ -66,7 +66,12 @@ func checkNFSArchiveWrites(directory string, count, uid, gid int) error {
 func nfsServer(ctx context.Context, credentials []byte, phase string) error {
 	archive := nfsArchiveIndex(phase)
 	storageLoss := phase == "nfs-storage-loss-server"
+	lockInterrupt := phase == "nfs-lock-interrupt-server"
+	lockReopen := phase == "nfs-lock-reopen-server"
 	proveMonitorState := phase == "nfs-server" && fixtureLockdGuarded()
+	if (lockInterrupt || lockReopen) && !fixtureLockdGuarded() {
+		return errors.New("NFS interruption requires the guarded lock manager")
+	}
 	nic, err := nfsInterface("52:54:00:12:34:01")
 	if err != nil {
 		return err
@@ -82,11 +87,11 @@ func nfsServer(ctx context.Context, credentials []byte, phase string) error {
 	confirmed := strings.Replace(policy, `"volumes":[]`, volume, 1)
 	confirmed = strings.Replace(confirmed, `"exports":[]`, fixtureNFSExport(uid, gid), 1)
 	dir := storageSource + "/" + rc0NFSExport
-	if archive <= 0 {
+	if archive <= 0 && !lockReopen {
 		if err := seed(ctx, credentials, confirmed, false); err != nil {
 			return fmt.Errorf("NFS state provisioning: %w", err)
 		}
-		if proveMonitorState {
+		if proveMonitorState || lockInterrupt {
 			if err := proveNFSStateProvision(ctx); err != nil {
 				return fmt.Errorf("NFS monitor state: %w", err)
 			}
@@ -95,11 +100,13 @@ func nfsServer(ctx context.Context, credentials []byte, phase string) error {
 			return err
 		}
 	}
-	if archive >= 0 {
+	if archive >= 0 || lockReopen {
 		raw, err := os.ReadFile(root + "/nas-policy/nas-services.json")
 		if err != nil || string(raw) != confirmed {
 			return errors.Join(errors.New("retained NFS policy differs from the original confirmed bytes"), err)
 		}
+	}
+	if archive >= 0 {
 		if err := checkNFSArchiveWrites(dir, archive, uid, gid); err != nil {
 			return err
 		}
@@ -129,6 +136,9 @@ func nfsServer(ctx context.Context, credentials []byte, phase string) error {
 		return fmt.Errorf("publish NFS boot grant: %w", err)
 	}
 	fmt.Println("PHANTOWD_RC0_NFS_GRANT policy=confirmed storage=approved ingress=selected")
+	if lockReopen {
+		return verifyInterruptedNFSLockState(ctx, dir, uid, gid)
+	}
 	if proveMonitorState {
 		var exit *exec.ExitError
 		resume := exec.CommandContext(ctx, api, "--resume-rc0-nfs-state")
@@ -172,8 +182,8 @@ func nfsServer(ctx context.Context, credentials []byte, phase string) error {
 	if err := readNFSTestMessage(client, "mounted\n"); err != nil {
 		return err
 	}
-	if proveMonitorState {
-		if err := proveServerNFSLock(client, dir, uid, gid); err != nil {
+	if proveMonitorState || lockInterrupt {
+		if err := proveServerNFSLock(ctx, client, dir, uid, gid, lockInterrupt); err != nil {
 			return fmt.Errorf("managed NSM lock exchange: %w", err)
 		}
 	}
@@ -333,7 +343,11 @@ func fixtureNFSPorts() []string {
 func nfsClient(ctx context.Context, phase string) error {
 	archive := nfsArchiveIndex(phase)
 	storageLoss := phase == "nfs-storage-loss-client"
-	locking := phase == "nfs-client" && fixtureLockdGuarded()
+	lockInterrupt := phase == "nfs-lock-interrupt-client"
+	locking := (phase == "nfs-client" || lockInterrupt) && fixtureLockdGuarded()
+	if lockInterrupt && !locking {
+		return errors.New("NFS interruption requires lock support on the client")
+	}
 	nic, err := nfsInterface("52:54:00:12:34:02")
 	if err != nil {
 		return err
@@ -352,7 +366,7 @@ func nfsClient(ctx context.Context, phase string) error {
 	probePorts := []string{"2049"}
 	if fixtureLockdGuarded() {
 		probePorts = append(probePorts, "20049")
-		if phase == "nfs-client" {
+		if locking {
 			probePorts = append(probePorts, "20050")
 		}
 	}
@@ -373,7 +387,7 @@ func nfsClient(ctx context.Context, phase string) error {
 			return err
 		}
 		fmt.Println("PHANTOWD_RC0_LOCKD_INGRESS unlisted_tcp=dropped listed_tcp=connected")
-		if phase == "nfs-client" {
+		if locking {
 			if err := verifyNFSPeerDrop(ctx, dialer, "20050"); err != nil {
 				return err
 			}
@@ -404,7 +418,7 @@ func nfsClient(ctx context.Context, phase string) error {
 		return err
 	}
 	if locking {
-		if err := proveClientNFSLock(control); err != nil {
+		if err := proveClientNFSLock(ctx, control, lockInterrupt); err != nil {
 			return err
 		}
 	}

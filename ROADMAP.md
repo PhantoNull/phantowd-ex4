@@ -1660,9 +1660,14 @@ The RC0 supervisor now binds a provisioned clean directory to its
 owned monitor, verifies process and registration, and keeps it alive
 until NFSD has drained. The isolated locking fixture exercises the
 normal init path, stops with no reserved listener and refuses leftover
-peer records. Notification and lock reclaim after interruption remain
-open.
+peer records. The optional interruption campaign checkpoints an actual
+client lock and write, terminates the virtual machines, and uses the same
+state and data disks for a fresh server boot. It requires the retained
+record and state counter to match both boots, the file data to survive,
+and the refused start to leave no NFS process or packet-filter authority.
+Notification and live-client lock reclaim remain open.
 [Monitor state contract](src/phantowd-api/internal/nfsowner/README.md)
+[Interruption fixture](support/QEMU-FAST-TESTS.md#managed-nfsv3-lock-interruption)
 
 Local controlled-restart coverage now exercises two complete retained NFSD
 lifetimes with real NFSv3/TCP mounts, fsynced writes and previous-cycle byte

@@ -64,9 +64,17 @@ GUEST_REBOOT = re.compile(r"(?:\[\s*[0-9]+\.[0-9]+\]\s*)?" + re.escape(REBOOT))
 SMB_INTERRUPTION = "smb-upgrade-interrupt"
 ISCSI_INTERRUPTION = "iscsi-archive-interrupt"
 NFS_INTERRUPTION = "nfs-archive-interrupt"
-INTERRUPTIONS = {SMB_INTERRUPTION: "SMB_UPGRADE", ISCSI_INTERRUPTION: "ISCSI_ARCHIVE", NFS_INTERRUPTION: "NFS_ARCHIVE"}
+NFS_LOCK_INTERRUPTION = "nfs-lock-interrupt"
+INTERRUPTIONS = {
+    SMB_INTERRUPTION: "SMB_UPGRADE", ISCSI_INTERRUPTION: "ISCSI_ARCHIVE",
+    NFS_INTERRUPTION: "NFS_ARCHIVE", NFS_LOCK_INTERRUPTION: "NFS_LOCK",
+}
 PAIRS = {
     "nfs": MARKERS,
+    NFS_LOCK_INTERRUPTION: {
+        "server": ("PHANTOWD_RC0_NFS_LOCK_INTERRUPT_SERVER lock=conflict state=fsynced data=verified",),
+        "client": ("PHANTOWD_RC0_NFS_LOCK_INTERRUPT_CLIENT lock=held data=fsynced",),
+    },
     NFS_INTERRUPTION: {
         "server": ("PHANTOWD_RC0_NFS_INTERRUPT_SERVER policy=retained ownership=verified "
                    "data=synced state=synced active=verified",),
@@ -549,7 +557,7 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
     workers = {}
     squashfs = evaluation_kernel is not None or native_fixture is not None
     budget = 205
-    if protocol == "nfs" or protocol.startswith("nfs-archive-"):
+    if protocol in ("nfs", NFS_LOCK_INTERRUPTION) or protocol.startswith("nfs-archive-"):
         budget = 95
     elif protocol == "smb":
         budget = 270  # One pair, including the second managed SMB startup.
@@ -566,7 +574,7 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
                 log = Path(f"{output}.{protocol}-{role}.log")
                 capture = stack.enter_context(log.open("wb"))
                 fixture_args = f"phantowd.state={protocol}-{role}"
-                if protocol == "nfs":
+                if protocol in ("nfs", NFS_LOCK_INTERRUPTION):
                     fixture_args += " lockd.nlm_grace_period=1 lockd.nlm_timeout=3"
                 if archive_rollback:
                     fixture_args += " phantowd.smb_archive_rollback=1"
@@ -736,7 +744,9 @@ if __name__ == "__main__":
             if samba_state_recovery not in ("0", "1") or (samba_state_recovery == "1" and protocol != "smb"):
                 sys.exit("Invalid RC0 Samba state recovery phase")
             evaluation_kernel = os.environ.get("PHANTOWD_RC0_MIXED_SQUASHFS_KERNEL")
-            if native_fixture is not None and (protocol not in ("mixed", *INTERRUPTIONS) or evaluation_kernel):
+            if native_fixture is not None and (
+                    protocol not in ("mixed", SMB_INTERRUPTION, ISCSI_INTERRUPTION, NFS_INTERRUPTION)
+                    or evaluation_kernel):
                 sys.exit("The native fixture requires a mixed or interruption profile and its Buildroot kernel")
             if evaluation_kernel:
                 if protocol != "mixed":

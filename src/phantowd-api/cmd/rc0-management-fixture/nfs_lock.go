@@ -108,7 +108,7 @@ func waitFixtureLocalRPC(ctx context.Context, program, version string) error {
 	}
 }
 
-func proveServerNFSLock(conn net.Conn, directory string, uid, gid int) error {
+func proveServerNFSLock(ctx context.Context, conn net.Conn, directory string, uid, gid int, interrupt bool) error {
 	f, err := os.OpenFile(directory+"/"+fixtureLockFile, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
 	if err != nil {
 		return err
@@ -132,6 +132,9 @@ func proveServerNFSLock(conn net.Conn, directory string, uid, gid int) error {
 	if err := expectNFSLockConflict(f); err != nil {
 		return err
 	}
+	if interrupt {
+		return checkpointNFSLock(ctx, conn, directory, uid, gid)
+	}
 	if err := exchangeNFSLockProof(conn, "client-release\n", "client-released\n"); err != nil {
 		return err
 	}
@@ -141,7 +144,7 @@ func proveServerNFSLock(conn net.Conn, directory string, uid, gid int) error {
 	return fixtureUnlock(f)
 }
 
-func proveClientNFSLock(conn net.Conn) error {
+func proveClientNFSLock(ctx context.Context, conn net.Conn, interrupt bool) error {
 	if err := readNFSTestMessage(conn, "server-holds\n"); err != nil {
 		return err
 	}
@@ -158,6 +161,9 @@ func proveClientNFSLock(conn net.Conn) error {
 	}
 	if err := fixtureWriteLock(f); err != nil {
 		return err
+	}
+	if interrupt {
+		return holdInterruptedNFSLock(ctx, conn)
 	}
 	if err := exchangeNFSLockProof(conn, "client-holds\n", "client-release\n"); err != nil {
 		return err

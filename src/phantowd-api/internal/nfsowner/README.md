@@ -133,8 +133,11 @@ census runs.
 
 The ARMv5 fixture proves byte-range exclusion and reacquisition through
 the managed monitor, then normal drain and refusal of a dirty database.
-Reboot notifications and replay of locks held at interruption remain
-release work.
+The [optional interruption campaign](../../../../support/QEMU-FAST-TESTS.md#managed-nfsv3-lock-interruption)
+uses an actual client lock and synced write. A fresh server using the
+same disks must preserve the real peer record, counter and data and
+leave the NFS runtime absent on refusal. Reboot notifications and live
+client lock reclaim remain release work.
 
 The ordinary Linux constructor `NewManagedLinux` composes the controller, RPC
 helpers and export manager. It retains the explicit NFSD, namespace and
