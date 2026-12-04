@@ -169,6 +169,7 @@ case " $(cat /proc/cmdline) " in
     *' phantowd.state=nfs-lock-interrupt-server '*) phase=nfs-lock-interrupt-server ;;
     *' phantowd.state=nfs-lock-interrupt-client '*) phase=nfs-lock-interrupt-client ;;
     *' phantowd.state=nfs-lock-reopen-server '*) phase=nfs-lock-reopen-server ;;
+    *' phantowd.state=nfs-lock-intent-verify-server '*) phase=nfs-lock-intent-verify-server ;;
     *' phantowd.state=nfs-lock-live-client '*) phase=nfs-lock-live-client ;;
     *' phantowd.state=nfs-lock-reclaim-server '*) phase=nfs-lock-reclaim-server ;;
     *' phantowd.state=nfs-storage-loss-server '*) phase=nfs-storage-loss-server ;;
@@ -414,6 +415,11 @@ elif [ "$seed_fixture" = rollback ]; then
     esac
     echo "PHANTOWD_RC0_SEED_ROLLBACK phase=$phase verified=true"
 fi
+if [ "$phase" = nfs-lock-reopen-server ]; then
+    sync
+    echo 'PHANTOWD_RC0_NFS_INTENT_CUT_READY intent=synced originals=retained'
+    while :; do sleep 60; done
+fi
 # The review fixtures retain storage and their firewall. The emulator
 # discards both disposable disks after the verified reboot.
 case "$phase" in
@@ -545,6 +551,7 @@ run_boot() {
             cut_option=--admin-password ;;
         admin-password-interruption:rotated) fixture_arguments=' phantowd.admin-password-interruption=1' ;;
         native-xz-password-interruption:rotated) fixture_arguments=' phantowd.admin-password-interruption=rollback' ;;
+        nfs-lock-interruption:nfs-lock-reopen-server) cut_option=--nfs-recovery-intent ;;
     esac
     case "$seed_fixture:$boot_phase" in
         1:seed|1:verify|1:rotated|rollback:seed|rollback:verify|rollback:rotated)
@@ -569,7 +576,7 @@ run_boot() {
         -device scsi-hd,bus=scsi0.0,drive=datadisk,serial=PHANTOWD-RC0-FIXTURE-DATA,wwn=0x500f000000000003,device_id=PHANTOWD-RC0-DATA \
         -object rng-random,id=rng0,filename=/dev/urandom -device virtio-rng-pci,rng=rng0
     case "$boot_phase" in
-        network-boot-review|network-publication-recovery|maintenance-stop|nfs-lock-reopen-server)
+        network-boot-review|network-publication-recovery|maintenance-stop|nfs-lock-reopen-server|nfs-lock-intent-verify-server)
             set -- "$@" -netdev hubport,id=trial,hubid=0 \
                 -device rtl8139,netdev=trial,mac=52:54:00:12:34:01,romfile= ;;
         registry-*)
@@ -613,14 +620,32 @@ run_nfs_lock_interruption() {
             length($2) == 69 && length($3) == 70 { marker[file] = $0; count[file]++ }
         $0 == "PHANTOWD_RC0_NFS_LOCK_REOPEN_SERVER start=refused runtime=absent state=preserved data=verified" { refused++ }
         $0 == "PHANTOWD_RC0_NFS_RECOVERY_REVIEW active=matched retired=reported policy=checked bytes=preserved" { reviewed++ }
-        $0 == "PHANTOWD_RC0_STATE_UNMOUNTED phase=nfs-lock-reopen-server" { unmounted++ }
-        /PHANTOWD_RC0_SUPERVISOR_FAILED|Kernel panic/ { bad++ }
+        $0 == "PHANTOWD_RC0_NFS_INTENT_GUEST_INTERRUPTED guest=armv5 signal=SIGKILL synced=true" { cut++ }
+        /PHANTOWD_RC0_STATE_UNMOUNTED|reboot: Restarting system|PHANTOWD_RC0_SUPERVISOR_FAILED|Kernel panic/ { bad++ }
         END {
             exit !(file == 2 && count[1] == 1 && count[2] == 1 && marker[1] == marker[2] &&
-                   refused == 1 && reviewed == 1 && unmounted == 1 && !bad)
+                   refused == 1 && reviewed == 1 && cut == 1 && !bad)
         }
     ' "$log_prefix.nfs-lock-interrupt-server.log" "$log"
+    prepared="$log"
+    run_boot nfs-lock-intent-verify-server "$state" "$data"
+    awk '
+        FNR == 1 { file++ }
+        { sub(/\r$/, "") }
+        file == 1 && /^PHANTOWD_RC0_NFS_INTENT evidence=[a-f0-9]+ exact_record=verified lost_reply=reconciled conflict=preserved$/ &&
+            length($2) == 73 { initial = $2; prepared++ }
+        file == 1 && $0 == "PHANTOWD_RC0_NFS_INTENT_FENCE queue=empty start=refused runtime=absent" { fenced++ }
+        file == 2 && /^PHANTOWD_RC0_NFS_INTENT_REBOOT evidence=[a-f0-9]+ counter=unchanged record=matched$/ &&
+            length($2) == 73 { confirmed = $2; verified++ }
+        file == 2 && $0 == "PHANTOWD_RC0_STATE_UNMOUNTED phase=nfs-lock-intent-verify-server" { unmounted++ }
+        /PHANTOWD_RC0_SUPERVISOR_FAILED|Kernel panic/ { bad++ }
+        END {
+            exit !(file == 2 && prepared == 1 && fenced == 1 && verified == 1 &&
+                   unmounted == 1 && initial == confirmed && !bad)
+        }
+    ' "$prepared" "$log"
     echo 'PHANTOWD_RC0_NFS_LOCK_INTERRUPTION_READY peer=matched state=matched runtime=absent data=verified host_network=none'
+    echo 'PHANTOWD_RC0_NFS_INTENT_READY durable=verified lost_reply=reconciled boot_fence=verified'
 }
 
 run_initial_recovery() {

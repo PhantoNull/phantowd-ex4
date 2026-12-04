@@ -41,9 +41,14 @@ type rc0NFSObservedPeer struct {
 	peer      netip.Addr
 	digest    [sha256.Size]byte
 	stamp     unix.Stat_t
+	contents  []byte
 }
 
 func writeInheritedRC0NFSRecoveryReview(ctx context.Context, installation string, output io.Writer) error {
+	return writeInheritedRC0NFSRecovery(ctx, installation, "", output)
+}
+
+func writeInheritedRC0NFSRecovery(ctx context.Context, installation, expected string, output io.Writer) error {
 	report := rc0NFSRecoveryReview{SchemaVersion: 1, State: "not-provisioned"}
 	err := withInheritedRC0NASPublication(ctx, installation, func(policy, root *os.File, approved []byte, proof unix.Stat_t) (result error) {
 		owner, err := admitRC0Policy(ctx, policy, installation, approved, proof)
@@ -59,7 +64,7 @@ func writeInheritedRC0NFSRecoveryReview(ctx context.Context, installation string
 		}
 		report.PolicyRevision = current.Revision
 		report.PolicyDigest = fmt.Sprintf("%x", sha256.Sum256(approved))
-		if err := inspectRC0NFSRecovery(ctx, root, current.FileServices.NFS, installation, &report); err != nil {
+		if err := inspectRC0NFSRecovery(ctx, root, current.FileServices.NFS, installation, expected, &report); err != nil {
 			return err
 		}
 		// The same policy authority must still cover the complete NFS census.
@@ -72,10 +77,13 @@ func writeInheritedRC0NFSRecoveryReview(ctx context.Context, installation string
 	return json.NewEncoder(output).Encode(report)
 }
 
-func inspectRC0NFSRecovery(ctx context.Context, root *os.File, policy nfsconfig.Policy, installation string, report *rc0NFSRecoveryReview) (result error) {
+func inspectRC0NFSRecovery(ctx context.Context, root *os.File, policy nfsconfig.Policy, installation, expected string, report *rc0NFSRecoveryReview) (result error) {
 	state, err := openRC0NFSMonitorLayout(ctx, root)
-	if err != nil || state == nil {
+	if err != nil {
 		return err
+	}
+	if state == nil {
+		return reconcileRC0NFSRecoveryIntent(ctx, root, installation, expected, report, nil)
 	}
 	defer func() { result = errors.Join(result, state.close()) }()
 	var layoutStamp unix.Stat_t
@@ -101,6 +109,11 @@ func inspectRC0NFSRecovery(ctx context.Context, root *os.File, policy nfsconfig.
 	}
 	var directoryStamps [len(rc0NFSMonitorDirectories)]unix.Stat_t
 	var records []rc0NFSObservedPeer
+	defer func() {
+		for _, record := range records {
+			clear(record.contents)
+		}
+	}()
 	seen := make(map[netip.Addr]bool)
 	for i, child := range state.children {
 		if unix.Fstat(int(child.Fd()), &directoryStamps[i]) != nil {
@@ -116,6 +129,7 @@ func inspectRC0NFSRecovery(ctx context.Context, root *os.File, policy nfsconfig.
 			}
 			record, err := readRC0NFSRecoveryPeer(child, rc0NFSMonitorDirectories[i], name, hostname, prefixes)
 			if err != nil || seen[record.peer] {
+				clear(record.contents)
 				return errRC0Review
 			}
 			seen[record.peer] = true
@@ -145,7 +159,7 @@ func inspectRC0NFSRecovery(ctx context.Context, root *os.File, policy nfsconfig.
 			return errRC0Review
 		}
 	}
-	if err := state.check(ctx); err != nil {
+	if err := state.checkLayout(ctx); err != nil {
 		return err
 	}
 
@@ -167,7 +181,7 @@ func inspectRC0NFSRecovery(ctx context.Context, root *os.File, policy nfsconfig.
 		fmt.Fprintf(evidence, "%s %s %x\n", record.role, record.peer, record.digest)
 	}
 	report.Evidence = hex.EncodeToString(evidence.Sum(nil))
-	return nil
+	return reconcileRC0NFSRecoveryIntent(ctx, root, installation, expected, report, records)
 }
 
 func nfsRecoveryPrefixes(policy nfsconfig.Policy) ([]netip.Prefix, error) {
@@ -213,11 +227,13 @@ func readRC0NFSRecoveryPeer(directory *os.File, role, name, hostname string, pre
 		return rc0NFSObservedPeer{}, errRC0Review
 	}
 	data, stamp, err := readPrivateStartupFile(file, rc0NFSMonitorOwner, rc0NFSRecoveryMaxRecord)
-	defer clear(data)
 	if err != nil || !validRC0NFSRecoveryPeer(data, name, hostname) {
+		clear(data)
 		return rc0NFSObservedPeer{}, errRC0Review
 	}
-	return rc0NFSObservedPeer{directory: directory, role: role, peer: peer, digest: sha256.Sum256(data), stamp: stamp}, nil
+	return rc0NFSObservedPeer{
+		directory: directory, role: role, peer: peer, digest: sha256.Sum256(data), stamp: stamp, contents: data,
+	}, nil
 }
 
 // Match nfs-utils' canonical record renderer and Linux's local NSM callback

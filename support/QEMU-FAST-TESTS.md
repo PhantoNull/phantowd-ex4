@@ -2446,8 +2446,13 @@ both guests at that boundary, then boots a fresh server with the same two
 state and data volumes. The second boot refuses ordinary startup and
 confirms there is no NFS runtime or packet filter left over. The harness
 matches the fingerprints of the real peer record and state counter across
-the two boots and requires the second boot to unmount both volumes.
-The images remain read-only and the runner removes its disposable disks.
+the first two boots. After stopped preparation, the runner interrupts the
+second server at the synced intent checkpoint. A third boot verifies the
+original record, counter and recovery intent and then unmounts both volumes.
+The preparation boot exercises a deliberately lost command response, retry,
+conflict and startup refusal with the peer queue temporarily empty. All operations use
+synthetic state owned by the fixture. The images remain read-only and the
+runner removes its disposable disks.
 
 A separate campaign retains the same client process, kernel, mount and
 file descriptor across an abrupt server restart.

@@ -68,6 +68,7 @@ func main() {
 	provisionNFSState := flag.Bool("provision-rc0-nfs-state", false, "initialize the NFS lock monitor directories in stopped RC0 state on FD 3")
 	resumeNFSState := flag.Bool("resume-rc0-nfs-state", false, "complete an interrupted empty NFS lock monitor provision in stopped RC0 state on FD 3")
 	reviewNFSState := flag.Bool("review-rc0-nfs-state", false, "review stopped NFS monitor state on FD 3 against independent NAS policy on FD 4")
+	prepareNFSRecovery := flag.String("prepare-rc0-nfs-recovery", "", "record a stopped NFS recovery intent for the exact review evidence digest")
 	provisionISCSI := flag.Bool("provision-rc0-iscsi-credentials", false, "initialize CHAP credentials using inherited RC0 state and policy confirmation")
 	resumeISCSIProvisioning := flag.Bool("resume-rc0-iscsi-provisioning", false, "complete an approved interrupted first CHAP publication with RC0 stopped")
 	rotateISCSI := flag.Bool("rotate-rc0-iscsi-credentials", false, "rotate CHAP credentials with management stopped and the boot grant withdrawn")
@@ -119,8 +120,11 @@ func main() {
 	lioTargetTest := flag.Bool("qemu-lio-target-test", false, "fixed complete target lifetime fixture; disposable guarded LIO QEMU only")
 	flag.Parse()
 	var retainTrialRequested, restoreTrialRequested, trialComparisonRequested bool
+	var prepareNFSRecoveryRequested bool
 	flag.Visit(func(option *flag.Flag) {
 		switch option.Name {
+		case "prepare-rc0-nfs-recovery":
+			prepareNFSRecoveryRequested = true
 		case "retain-rc0-update-trial-stage":
 			retainTrialRequested = true
 		case "restore-rc0-update-trial-review":
@@ -134,7 +138,7 @@ func main() {
 		*rc0BootService != "", *reviewUpdateTrial, retainTrialRequested, restoreTrialRequested, *reviewNASBackup, *verifyLUNAllocation, *verifySambaCode, *runSambaChild, *runSambaStatus, *sambaWorker != "", *configureSamba != "", *provisionISCSI, *resumeISCSIProvisioning, *rotateISCSI, *reviewISCSIRotation, *resumeISCSIRotation, *reviewRC0NASPublication, *confirmRC0NASPublication, *retainRC0NASStage, *retainRC0NASReceipt, *retainRC0NASBase, *recoverRC0Network != "",
 		*selfTest, *storageBroker, *registryCommit, *reviewRC0Volumes, *confirmRC0Volumes, *retainRC0VolumeStage, *provisionNAS, *provisionAdmin, *reviewAdmin, *reviewRC0Admin, *retainRC0AdminStage, *recoverRC0AdminPassword, *writeRC0AdminRecovery, *provisionRC0, *resumeRC0, *reviewRC0, *retainRC0, *publishRC0, *provisionTLS, *provisionIdentities, *provisionSamba, *resumeSambaState, *replaceTLS, *reviewTLS, *resumeTLS, *retainIncompleteTLS, *superviseRC0, *superviseRC0Boot, *nfsTest != "", *smbTest, *mountGuardTest,
 		*mdStackTest, *mdV10Fixture, *mdV10BrokerClient, *stateTest != "", *identityClient != "", *nasPolicyClient != "", *identityOwnerService, *nasOwnerService, *writableConsumer, *targetConsumer, *lioCredentialTest, *lioTargetTest,
-		*provisionNFSState, *resumeNFSState, *reviewNFSState,
+		*provisionNFSState, *resumeNFSState, *reviewNFSState, prepareNFSRecoveryRequested,
 	} {
 		if selected {
 			modes++
@@ -173,7 +177,7 @@ func main() {
 	if retainRC0NASAttempt != 0 && !*retainRC0NASStage {
 		log.Fatal("numbered NAS retention requires unpublished stage recovery mode")
 	}
-	if !*provisionNAS && !*provisionRC0 && !*resumeRC0 && !*provisionISCSI && !*resumeISCSIProvisioning && !*rotateISCSI && !*resumeISCSIRotation && !*publishRC0 && !*superviseRC0 && !*reviewRC0NASPublication && !*confirmRC0NASPublication && !*retainRC0NASStage && !*retainRC0NASReceipt && !*retainRC0NASBase && !*reviewNFSState && *nasInstallation != "" {
+	if !*provisionNAS && !*provisionRC0 && !*resumeRC0 && !*provisionISCSI && !*resumeISCSIProvisioning && !*rotateISCSI && !*resumeISCSIRotation && !*publishRC0 && !*superviseRC0 && !*reviewRC0NASPublication && !*confirmRC0NASPublication && !*retainRC0NASStage && !*retainRC0NASReceipt && !*retainRC0NASBase && !*reviewNFSState && !prepareNFSRecoveryRequested && *nasInstallation != "" {
 		log.Fatal("NAS installation ID requires provisioning, publication or supervision mode")
 	}
 	if *consoleAdmin && !*provisionRC0 && !*resumeRC0 {
@@ -425,6 +429,15 @@ func main() {
 		stop()
 		if err != nil {
 			log.Fatal("RC0 Samba state requires review")
+		}
+		return
+	}
+	if prepareNFSRecoveryRequested {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		err := prepareInheritedRC0NFSRecovery(ctx, *nasInstallation, *prepareNFSRecovery, os.Stdout)
+		stop()
+		if err != nil {
+			log.Fatal("RC0 NFS lock recovery preparation requires review")
 		}
 		return
 	}

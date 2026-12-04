@@ -54,7 +54,8 @@ func provisionInheritedRC0NFSState(ctx context.Context, resume bool) error {
 // The caller holds both the boot lifecycle and state-root locks. An explicit
 // recovery also covers a completed rename whose parent sync was interrupted.
 func provisionRC0NFSState(ctx context.Context, root *os.File, resume bool) error {
-	if _, err := observeRC0PrivateStateDirectory(root); err != nil || ctx.Err() != nil {
+	if _, err := observeRC0PrivateStateDirectory(root); err != nil || ctx.Err() != nil ||
+		!rc0AbsentRole(root, rc0NFSRecoveryIntentRole) {
 		return errRC0Review
 	}
 	staged := !rc0AbsentRole(root, rc0NFSStateStage)

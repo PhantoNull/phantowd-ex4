@@ -162,6 +162,26 @@ cause the inspection to fail. The bounded review accepts at most 128
 records on the managed ext4 layout. The QEMU interruption fixture verifies
 the real vendor-generated record, byte preservation, both queue states,
 independent approval and boot-grant exclusion.
+
+The stopped-state command `--prepare-rc0-nfs-recovery DIGEST` uses the
+same installation ID and descriptors. It rechecks the full evidence and
+accepts the exact digest from a current active-only review. It builds
+`nfs-recovery.json` in an unnamed inode on the admitted ext4 filesystem,
+syncs the file, links the fixed role without replacement and syncs the
+parent. The private root-owned file contains the policy and evidence
+digests, both counters and copies of the validated records. Review and
+preparation keep the original monitor state and database intact.
+
+An identical confirmation settles the same intent file after a lost
+response. A stopped review reports `recovery-prepared` only when the file
+matches the current evidence byte-for-byte. An interrupted or conflicting
+state requires review and keeps any saved copy. An existing intent fences
+ordinary startup and offline monitor provisioning. The QEMU campaign
+exercises a lost command response, no-replacement retry, preserved conflict,
+startup refusal with an empty queue, and persistence across a further
+abrupt guest stop and boot. The network delivery transaction and its
+recovery remain release work.
+[Linux unnamed inode publication](https://man7.org/linux/man-pages/man2/open.2.html)
 [Vendor record format](https://raw.githubusercontent.com/linux-nfs/nfs-utils/nfs-utils-2-8-6/support/nsm/file.c) ·
 [Linux NSM registration](https://raw.githubusercontent.com/gregkh/linux/v6.18.55/fs/lockd/mon.c)
 

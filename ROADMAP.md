@@ -1673,8 +1673,14 @@ uses an explicitly prepared guest fixture. The stopped-state recovery
 review now confirms independent policy bytes, reopens the exact monitor
 layout and matches each retained numeric peer to the admitted export policy.
 It reports the next state counter for an active roster and marks a retired
-queue for interruption review. Product restart admission, durable notification
-state, and recovery after partial notification remain open.
+queue for interruption review. Stopped-state preparation now atomically
+publishes a synced root-owned intent for the exact reviewed digest. The
+original counter and peer files are retained. The candidate must settle the
+same intent after a lost response and refuse ordinary NFS startup while the
+intent exists, including with an empty monitor queue. The QEMU campaign
+reopens that intent after an abrupt guest termination and verifies the
+original data, counter and record. Product restart
+admission, notification outcomes and recovery after partial delivery remain open.
 [Monitor state contract](src/phantowd-api/internal/nfsowner/README.md)
 [Interruption fixture](support/QEMU-FAST-TESTS.md#managed-nfsv3-lock-interruption)
 

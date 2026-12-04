@@ -23,6 +23,9 @@ type rc0NFSMonitorState struct {
 // database left behind by a crash requires a separate reboot-recovery
 // transaction before starting another monitor.
 func openRC0NFSMonitorState(ctx context.Context, root *os.File) (_ *rc0NFSMonitorState, result error) {
+	if !rc0AbsentRole(root, rc0NFSRecoveryIntentRole) {
+		return nil, errRC0Review
+	}
 	state, err := openRC0NFSMonitorLayout(ctx, root)
 	if err != nil || state == nil {
 		return state, err
@@ -84,7 +87,7 @@ func openRC0NFSMonitorLayout(ctx context.Context, root *os.File) (_ *rc0NFSMonit
 		}
 	}
 	s.hasCounter = slices.Contains(names, "state")
-	return s, s.check(ctx)
+	return s, s.checkLayout(ctx)
 }
 
 func readRC0NFSStateNumber(directory *os.File) (_ uint32, stamp unix.Stat_t, result error) {
@@ -111,6 +114,13 @@ func readRC0NFSStateNumber(directory *os.File) (_ uint32, stamp unix.Stat_t, res
 }
 
 func (s *rc0NFSMonitorState) check(ctx context.Context) error {
+	if !rc0AbsentRole(s.root, rc0NFSRecoveryIntentRole) {
+		return errRC0Review
+	}
+	return s.checkLayout(ctx)
+}
+
+func (s *rc0NFSMonitorState) checkLayout(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}

@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 )
@@ -29,7 +30,11 @@ type fixtureNFSRecoveryReview struct {
 	Evidence string `json:"evidence_sha256"`
 }
 
-func callNFSRecoveryReview(ctx context.Context, approval string) (output []byte, result error) {
+func callNFSRecoveryReview(ctx context.Context, approval string) ([]byte, error) {
+	return runNFSRecoveryCommand(ctx, approval, nil, "--review-rc0-nfs-state")
+}
+
+func runNFSRecoveryCommand(ctx context.Context, approval string, reply io.Writer, mode string) (output []byte, result error) {
 	state, err := os.Open(root)
 	if err != nil {
 		return nil, err
@@ -40,9 +45,13 @@ func callNFSRecoveryReview(ctx context.Context, approval string) (output []byte,
 		return nil, err
 	}
 	defer func() { result = errors.Join(result, confirmation.Close()) }()
-	cmd := exec.CommandContext(ctx, api, "--review-rc0-nfs-state", "--nas-installation-id", install)
+	cmd := exec.CommandContext(ctx, api, mode, "--nas-installation-id", install)
 	cmd.ExtraFiles = []*os.File{state, confirmation}
 	cmd.Stderr = os.Stderr
+	if reply != nil {
+		cmd.Stdout = reply
+		return nil, cmd.Run()
+	}
 	return cmd.Output()
 }
 
@@ -121,5 +130,5 @@ func proveNFSRecoveryReview(ctx context.Context, policy string) error {
 		return errors.Join(errors.New("NFS review altered retained monitor bytes"), err)
 	}
 	fmt.Println("PHANTOWD_RC0_NFS_RECOVERY_REVIEW active=matched retired=reported policy=checked bytes=preserved")
-	return nil
+	return prepareNFSFixtureRecovery(ctx, policy, report)
 }
