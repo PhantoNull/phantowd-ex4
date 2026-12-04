@@ -124,6 +124,10 @@ the next call can retain the incomplete stage. Up to four retained stages are
 allowed per approval, with each slot preserved. The next confirmation uses a
 fresh boot observation and health check.
 
+The ARMv5 reboot rehearsal terminates separate writers before and after
+rename. It verifies retention of the unpublished stage,
+restoration of the named attempt and a new confirmation after each repair.
+
 For a schema 2 trial, confirmation requires a recorded candidate boot in
 review. It writes schema 3 with the original candidate review, fallback boot ID
 and elapsed confirmation time. The reviewer keeps an earlier or incomplete

@@ -4543,6 +4543,11 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   prior candidate review while an intent still fences the attempted fallback.
   ARMv5 ext4 tests preserve interrupted restoration evidence, refuse to
   revert a completed fallback and require fresh health on a later boot.
+  The QEMU reboot rehearsal now also stops separate confirmation writers
+  immediately before and immediately after rename. The first case preserves
+  the synced stage and intent. The second restores the original review from
+  the independently retained approval. Both cases confirm the fallback only
+  after collecting fresh observations and preserve the original approvals.
   The dedicated unit still needs a qualified place to retain the approval
   and an independent physical recovery route.
   An unfamiliar entry alongside

@@ -72,6 +72,8 @@ BEGIN {
         stage = "PHANTOWD_UPDATE_TRIAL_BOOT_REOPEN_PREPARED synthetic_ext4=true"
         done = "PHANTOWD_UPDATE_TRIAL_BOOT_REOPEN original_boot=retained replay=refused review=boot-mismatch fallback=confirmed normal_unmount=true"
         expected[++required] = "TestTrialAfterGuestResetRetainsOriginalBoot"
+        expected[++required] = "TestTrialAfterGuestResetRetainsOriginalBoot/retain-stage"
+        expected[++required] = "TestTrialAfterGuestResetRetainsOriginalBoot/restore-review"
     } else if (profile == "trial-boot-audit") {
         stage = "PHANTOWD_UPDATE_TRIAL_BOOT_AUDIT_PREPARED synthetic_ext4=true readonly=true"
         done = "PHANTOWD_UPDATE_TRIAL_BOOT_AUDIT fallback=retained current_boot=different review=required normal_unmount=true"

@@ -205,8 +205,13 @@ func TestTrialAfterGuestResetRetainsOriginalBoot(t *testing.T) {
 	if _, err := recoveryJournal.ConfirmFallback(review.Revision(), boot.TrialID, review.data.CandidateSHA256, fallbackHealth, time.Second); !errors.Is(err, ErrTransition) {
 		t.Fatalf("fallback accepted the candidate image identity: %v", err)
 	}
-	interruptFallbackPublication(t, review, running, false)
-	interruptFallbackPublication(t, review, running, true)
+	interruptFallbackPublication(t, review, running, leaveFallbackIntent)
+	interruptFallbackPublication(t, review, running, finishFallback)
+	for _, mode := range []string{retainFallbackStage, restoreTrialReview} {
+		t.Run(mode, func(t *testing.T) {
+			interruptFallbackPublication(t, review, running, mode)
+		})
+	}
 	_, running = syntheticRunningBoot(t, "reopen")
 	fallbackHealth = readyHealth(running.BootID, running.At)
 	fallback, err := recoveryJournal.ConfirmFallback(review.Revision(), running.TrialID, running.ImageSHA256, fallbackHealth, time.Second)
