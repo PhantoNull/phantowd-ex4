@@ -725,6 +725,17 @@ disks, authenticate the original account and complete another write.
 The verifier checks both signatures when supplied, the ordered boot-set
 digests and read-only SquashFS in all six guest logs.
 
+Use `native-xz-fallback-iscsi-interruption` in both archive commands for
+iSCSI recovery with the same native pair. Set
+`PHANTOWD_RC0_ISCSI_CLIENT` to the pinned ARMv5 test initiator built by
+`support/container/build-qemu-iscsi-client.sh`. Use a fresh evidence
+directory and review it with `--require-service-boot-sets` and its own
+inventory pin. The candidate must flush new LUN blocks before the
+runner stops both guests. The fallback must replay both ext4 journals,
+retain its original CHAP credentials and policy, verify the saved
+blocks and flush another write. The two guests communicate through
+a private QEMU socket.
+
 For service recovery, use `native-xz-smb-interruption`,
 `native-xz-nfs-interruption` or `native-xz-iscsi-interruption` in both
 archive commands. Omit the seed options and supply the schema 3 preview,

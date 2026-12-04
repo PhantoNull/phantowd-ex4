@@ -1037,7 +1037,8 @@ if __name__ == "__main__":
                 sys.exit("Invalid RC0 Samba state recovery phase")
             evaluation_kernel = os.environ.get("PHANTOWD_RC0_MIXED_SQUASHFS_KERNEL")
             native_profiles = ("mixed", SMB_INTERRUPTION, ISCSI_INTERRUPTION, NFS_INTERRUPTION,
-                               "nfs-archive-seed", "nfs-archive-fallback")
+                               "nfs-archive-seed", "nfs-archive-fallback",
+                               "iscsi-archive-seed", "iscsi-archive-fallback")
             if archive_rollback == "1":
                 native_profiles += ("smb-upgrade-seed", "smb-upgrade-rollback")
             if native_fixture is not None and (evaluation_kernel or protocol not in native_profiles):

@@ -4789,6 +4789,11 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   another write. Offline review matched both detached signatures and
   rejected rehearsals with a changed state UUID, missing data journal
   recovery or a different fallback root filesystem.
+  The iSCSI rehearsal on the same pair recovered both ext4 journals,
+  kept the saved target policy and CHAP credentials, verified both
+  checkpoints on LUNs 0 and 7 and flushed another write. Offline review
+  matched both detached signatures and refused altered records without
+  the retained CHAP credentials, saved blocks or recovered data journal.
   [Native fallback journal fixture](board/wd/ex4/HOST-REHEARSAL.md#rehearse-a-return-from-the-native-xz-image)
   [Native campaign replay](board/wd/ex4/HOST-REHEARSAL.md#review-the-signed-native-xz-campaign)
   A separate password interruption mode binds the same read-only boot order
