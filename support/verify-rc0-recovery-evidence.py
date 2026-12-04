@@ -28,11 +28,13 @@ MANAGEMENT_MODES = ("management-rollback", "management-interruption", "managemen
 NATIVE_MANAGEMENT_MODES = ("native-xz-rollback", "native-xz-interruption")
 NATIVE_TLS_PUBLICATION_MODES = ("native-xz-staged-interruption", "native-xz-partial-interruption")
 NATIVE_TRIAL_MODE = "native-xz-trial-interruption"
+NATIVE_FALLBACK_TRIAL_MODE = "native-xz-fallback-trial-interruption"
 NATIVE_PASSWORD_MODE = "native-xz-password-interruption"
 NATIVE_SERVICE_MODES = tuple(f"native-xz-{mode}" for mode in PHASES)
-SIGNED_NATIVE_MODES = (NATIVE_TRIAL_MODE, NATIVE_PASSWORD_MODE, *NATIVE_TLS_PUBLICATION_MODES, *NATIVE_SERVICE_MODES)
+SIGNED_NATIVE_MODES = (NATIVE_TRIAL_MODE, NATIVE_FALLBACK_TRIAL_MODE, NATIVE_PASSWORD_MODE,
+                       *NATIVE_TLS_PUBLICATION_MODES, *NATIVE_SERVICE_MODES)
 NATIVE_MODES = (*NATIVE_MANAGEMENT_MODES, *SIGNED_NATIVE_MODES)
-TRIAL_MODES = ("trial-interruption", NATIVE_TRIAL_MODE)
+TRIAL_MODES = ("trial-interruption", NATIVE_TRIAL_MODE, NATIVE_FALLBACK_TRIAL_MODE)
 NATIVE_XZ_COMPARISON = "candidate-xz-comparison.txt"
 NATIVE_XZ_BOOT = "candidate-xz-boot.sha256"
 CAMPAIGN_MODES = ("trial-interruption", *MANAGEMENT_MODES, *PHASES)
@@ -95,6 +97,8 @@ def expected_files(mode):
         names.add("initiator.sha256")
     if mode in NATIVE_MODES:
         names.update((NATIVE_XZ_COMPARISON, NATIVE_XZ_BOOT))
+    if mode == NATIVE_FALLBACK_TRIAL_MODE:
+        names.update(("fallback-xz-comparison.txt", "fallback-xz-boot.sha256"))
     return names
 
 
@@ -177,6 +181,8 @@ def verify_manifest(directory, mode, names, expected_digest):
         expected_names.remove(name)
     preboot_check = "preboot_approved_manifests=matched\n" if APPROVED_MANIFESTS_RECORD in content else ""
     native_check = "native_xz_comparison=matched\n" if mode in NATIVE_MODES else ""
+    if mode == NATIVE_FALLBACK_TRIAL_MODE:
+        native_check += "native_fallback_xz_comparison=matched\n"
     summary = (f"format=phantowd-rc0-archive-rehearsal-v1\nmode={mode}\nscope=qemu-armv5\n"
                "checkout_records=verified\nboot_files_before_and_after=verified\nflashable=no\ninstallable=no\n"
                f"release_preview=matched\n{preboot_check}{native_check}evidence_sha256={manifest_digest}\n").encode("ascii")
@@ -375,7 +381,8 @@ def load_mode_evidence(mode, directory, expected_evidence_digest):
 def verify_mode_records(mode, content, receipts, preview_digest, require_preparation_boot=False,
                         require_service_boot_sets=False, approved_manifests=None, require_seed_rollback=False,
                         approved_xz_sha256=None, *, require_signed_native=False, require_first_boot_deadline=False,
-                        require_fallback_approval=False, require_share_remap=False):
+                        require_fallback_approval=False, require_share_remap=False,
+                        approved_fallback_xz_sha256=None):
     pair = runpy.run_path(str(SUPPORT / "qemu-rc0-pair.py"))
     preview = runpy.run_path(str(SUPPORT / "verify-rc0-release-preview.py"))
     boot = [verify_records(content, role, receipt, preview["parse_receipt"](receipt)[0], pair["RC0_LANE"])
@@ -395,19 +402,28 @@ def verify_mode_records(mode, content, receipts, preview_digest, require_prepara
         if content[APPROVED_MANIFESTS_RECORD] != expected:
             raise ValueError("the preboot manifest digests differ from the verified preview")
     if mode in NATIVE_MODES:
-        _, embedded = preview["split_native_release"](receipts[0])
-        if embedded and embedded != content[NATIVE_XZ_COMPARISON]:
-            raise ValueError("the XZ comparison differs from the signed candidate payload roster")
-        native_boot = native_boot_checksums(content[NATIVE_XZ_COMPARISON], approved_xz_sha256 or "",
-                                           content["candidate-source.txt"], boot[0])
-        if content[NATIVE_XZ_BOOT] != native_boot:
-            raise ValueError("the native XZ boot record differs from the approved comparison")
-        boot[0] = native_boot
-        if (require_signed_native or mode in SIGNED_NATIVE_MODES) and (not embedded or approved_manifests is None
+        native_inputs = [approved_xz_sha256]
+        if mode == NATIVE_FALLBACK_TRIAL_MODE:
+            native_inputs.append(approved_fallback_xz_sha256)
+        signed = require_signed_native or mode in SIGNED_NATIVE_MODES
+        for index, pin in enumerate(native_inputs):
+            role = ROLES[index]
+            _, embedded = preview["split_native_release"](receipts[index])
+            comparison = content[f"{role}-xz-comparison.txt"]
+            if (signed and not embedded) or (embedded and embedded != comparison):
+                raise ValueError(f"the XZ comparison differs from the signed {role} payload roster")
+            native_boot = native_boot_checksums(comparison, pin or "", content[f"{role}-source.txt"], boot[index])
+            if content[f"{role}-xz-boot.sha256"] != native_boot:
+                raise ValueError(f"the {role} native XZ boot record differs from the approved comparison")
+            boot[index] = native_boot
+        if signed and (approved_manifests is None
                 or APPROVED_MANIFESTS_RECORD not in content or plan.get("rc0_native_trial_images") != {
                     "candidate_sha256": digest(boot[0]), "fallback_sha256": digest(boot[1]),
                 }):
             raise ValueError("the native rehearsal differs from the signed candidate and fallback boot sets")
+        if mode == NATIVE_FALLBACK_TRIAL_MODE and (plan["schema_version"] != 4
+                or not preview["matches_native_fallback_log"](plan, content["runner.log"])):
+            raise ValueError("the trial log lacks the approved native fallback boot binding and journal evidence")
     check_runner(mode, content, boot, pair, require_preparation_boot, require_service_boot_sets,
                  require_seed_rollback, require_first_boot_deadline=require_first_boot_deadline,
                  require_fallback_approval=require_fallback_approval, require_share_remap=require_share_remap)
@@ -416,14 +432,16 @@ def verify_mode_records(mode, content, receipts, preview_digest, require_prepara
 def verify(mode, directory, candidate, fallback, preview_digest, expected_evidence_digest=None,
            require_preparation_boot=False, require_service_boot_sets=False, approved_manifests=None,
            require_seed_rollback=False, approved_xz_sha256=None, *, require_first_boot_deadline=False,
-           require_fallback_approval=False, signature_check=None, require_share_remap=False):
+           require_fallback_approval=False, signature_check=None, require_share_remap=False,
+           approved_fallback_xz_sha256=None):
     content, manifest_digest = load_mode_evidence(mode, directory, expected_evidence_digest)
     receipts = read(candidate), read(fallback)
     signatures = signature_check(receipts) if signature_check is not None else ()
     verify_mode_records(mode, content, receipts, preview_digest,
                         require_preparation_boot, require_service_boot_sets, approved_manifests, require_seed_rollback,
                         approved_xz_sha256, require_first_boot_deadline=require_first_boot_deadline,
-                        require_fallback_approval=require_fallback_approval, require_share_remap=require_share_remap)
+                        require_fallback_approval=require_fallback_approval, require_share_remap=require_share_remap,
+                        approved_fallback_xz_sha256=approved_fallback_xz_sha256)
     return manifest_digest, signatures
 
 
@@ -597,6 +615,8 @@ def main():
                             help=f"detached {role} signature, raw Ed25519 key and independently approved fingerprint")
     parser.add_argument("--approved-xz-sha256",
                         help="independently approved comparison digest for native XZ recovery")
+    parser.add_argument("--approved-fallback-xz-sha256",
+                        help="independently approved fallback comparison digest for the native fallback trial")
     pins = parser.add_mutually_exclusive_group()
     pins.add_argument("--expected-evidence-sha256", help="SHA-256 of evidence.sha256 recorded separately after the rehearsal")
     pins.add_argument("--approved-inventories", type=Path, help="file of independently approved MODE SHA256 rows for the campaign")
@@ -628,6 +648,11 @@ def main():
             parser.error("--approved-xz-sha256 is required for native XZ recovery")
     elif args.approved_xz_sha256 is not None:
         parser.error("--approved-xz-sha256 applies only to native XZ recovery")
+    if args.mode == NATIVE_FALLBACK_TRIAL_MODE:
+        if not SHA256.fullmatch(args.approved_fallback_xz_sha256 or ""):
+            parser.error("--approved-fallback-xz-sha256 is required for the native fallback trial")
+    elif args.approved_fallback_xz_sha256 is not None:
+        parser.error("--approved-fallback-xz-sha256 applies only to the native fallback trial")
     if args.mode in (*SIGNED_NATIVE_MODES, NATIVE_CAMPAIGN) and args.approved_manifests is None:
         parser.error("--approved-manifests is required for the native XZ campaign and signed native interruption modes")
     signatures = args.candidate_signature, args.fallback_signature
@@ -646,6 +671,8 @@ def main():
     try:
         if args.approved_xz_sha256:
             requirements["approved_xz_sha256"] = args.approved_xz_sha256
+        if args.approved_fallback_xz_sha256:
+            requirements["approved_fallback_xz_sha256"] = args.approved_fallback_xz_sha256
         if args.approved_manifests is not None:
             requirements["approved_manifests"] = tuple(read(path, 65536) for path in args.approved_manifests)
         if args.verify_signatures_with is not None:
@@ -673,11 +700,13 @@ def main():
     print(f"Verified RC0 {args.mode} records and guest logs against both comparison receipts (QEMU only).")
     for record in signature_report:
         print(record)
-    if args.require_preparation_boot or args.require_first_boot_deadline or args.require_fallback_approval or args.mode == NATIVE_TRIAL_MODE:
+    native_fallback = args.mode == NATIVE_FALLBACK_TRIAL_MODE
+    if (args.require_preparation_boot or args.require_first_boot_deadline or args.require_fallback_approval
+            or args.mode == NATIVE_TRIAL_MODE or native_fallback):
         print("trial_preparation_evidence=verified")
-    if args.require_first_boot_deadline or args.require_fallback_approval:
+    if args.require_first_boot_deadline or args.require_fallback_approval or native_fallback:
         print("trial_first_boot_deadline=verified")
-    if args.require_fallback_approval:
+    if args.require_fallback_approval or native_fallback:
         print("trial_fallback_approval=verified")
     if args.require_service_boot_sets:
         print("service_boot_sets=verified")
@@ -687,6 +716,8 @@ def main():
         print("seed_rollback=verified")
     if args.approved_xz_sha256 is not None:
         print("native_xz_comparison=verified")
+    if native_fallback:
+        print("native_fallback_xz_comparison=verified")
     if args.approved_manifests is not None:
         print("approved_manifests=matched")
     pin = "matched" if args.expected_evidence_sha256 is not None else "unprovided"

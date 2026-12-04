@@ -667,6 +667,32 @@ python3 -B support/verify-rc0-release-preview.py "$APPROVED_PREVIEW" \
 The verifier checks the image binding in all four kernel command lines
 and requires the ordered fallback approval and audit markers.
 
+Use the archive runner to collect and pin the full rehearsal directory
+for an approved schema 4 pair. Provide the separately approved XZ
+comparison for each image. The runner verifies both archives and the
+preview before QEMU starts, compares the fallback readers from SquashFS
+and ext2, and checks both original images again after shutdown.
+
+```sh
+sh support/qemu-rc0-archive-rollback.sh \
+  --native-xz "$CANDIDATE_XZ_ROOT" "$CANDIDATE_XZ_COMPARISON" "$APPROVED_XZ_SHA256" \
+  --native-fallback-xz "$FALLBACK_XZ_ROOT" "$FALLBACK_XZ_COMPARISON" "$APPROVED_FALLBACK_XZ_SHA256" \
+  native-xz-fallback-trial-interruption "$HOST_GO" "$EVIDENCE_DIR" \
+  "$CANDIDATE_CHECKOUT" "$CANDIDATE_ARCHIVE" "$CANDIDATE_NATIVE_RECEIPT" \
+  "$FALLBACK_CHECKOUT" "$FALLBACK_ARCHIVE" "$FALLBACK_NATIVE_RECEIPT" \
+  --release-preview "$APPROVED_PREVIEW" \
+  --approved-manifests "$SIGNED_CANDIDATE_MANIFEST" "$SIGNED_FALLBACK_MANIFEST"
+
+python3 -B support/verify-rc0-recovery-evidence.py native-xz-fallback-trial-interruption \
+  "$EVIDENCE_DIR" "$CANDIDATE_NATIVE_RECEIPT" "$FALLBACK_NATIVE_RECEIPT" \
+  "$APPROVED_PREVIEW_SHA256" --expected-evidence-sha256 "$APPROVED_INVENTORY_SHA256" \
+  --approved-xz-sha256 "$APPROVED_XZ_SHA256" --approved-fallback-xz-sha256 "$APPROVED_FALLBACK_XZ_SHA256" \
+  --approved-manifests "$SIGNED_CANDIDATE_MANIFEST" "$SIGNED_FALLBACK_MANIFEST" \
+  --verify-signatures-with "$PHANTOWD_LAB" \
+  --candidate-signature "$CANDIDATE_SIGNATURE" "$CANDIDATE_PUBLIC_KEY" "$CANDIDATE_KEY_ID" \
+  --fallback-signature "$FALLBACK_SIGNATURE" "$FALLBACK_PUBLIC_KEY" "$FALLBACK_KEY_ID"
+```
+
 For service recovery, use `native-xz-smb-interruption`,
 `native-xz-nfs-interruption` or `native-xz-iscsi-interruption` in both
 archive commands. Omit the seed options and supply the schema 3 preview,

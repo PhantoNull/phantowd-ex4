@@ -6,6 +6,7 @@ umask 077
 
 with_manifests=false
 native_image=
+fallback_xz_image=
 if [ "${1:-}" = --native-xz ]; then
     if [ "$#" -lt 5 ]; then
         echo '--native-xz requires an image, comparison and approved SHA-256' >&2
@@ -20,11 +21,21 @@ if [ "${1:-}" = --native-xz ]; then
     fi
     shift 4
 fi
+if [ "${1:-}" = --native-fallback-xz ]; then
+    if [ "$#" -lt 5 ] || [ ! -f "$2" ] || [ -L "$2" ] || [ ! -s "$2" ]; then
+        echo '--native-fallback-xz requires a regular image, comparison and approved SHA-256' >&2
+        exit 2
+    fi
+    fallback_xz_image=$2
+    fallback_xz_comparison=$3
+    fallback_xz_pin=$4
+    shift 4
+fi
 case "$#:${10:-}:${12:-}" in
     9::|11:--release-preview:) ;;
     14:--release-preview:--approved-manifests) with_manifests=true ;;
     *)
-        echo "Usage: $0 [--native-xz IMAGE COMPARISON APPROVED_SHA256] MODE HOST_GO NEW_EVIDENCE_DIR CANDIDATE_CHECKOUT CANDIDATE_ARCHIVE CANDIDATE_RECEIPT FALLBACK_CHECKOUT FALLBACK_ARCHIVE FALLBACK_RECEIPT [--release-preview FILE [--approved-manifests CANDIDATE FALLBACK]]" >&2
+        echo "Usage: $0 [--native-xz IMAGE COMPARISON APPROVED_SHA256] [--native-fallback-xz IMAGE COMPARISON APPROVED_SHA256] MODE HOST_GO NEW_EVIDENCE_DIR CANDIDATE_CHECKOUT CANDIDATE_ARCHIVE CANDIDATE_RECEIPT FALLBACK_CHECKOUT FALLBACK_ARCHIVE FALLBACK_RECEIPT [--release-preview FILE [--approved-manifests CANDIDATE FALLBACK]]" >&2
         exit 2 ;;
 esac
 release_preview=${11:-}
@@ -36,9 +47,17 @@ mode=$1
 smb_archive=0
 native_trial=0
 native_signed=0
-[ "$mode" != native-xz-trial-interruption ] || native_trial=1
+native_fallback=0
 case "$mode" in
-    native-xz-trial-interruption|native-xz-staged-interruption|native-xz-partial-interruption|native-xz-password-interruption|native-xz-nfs-interruption|native-xz-smb-interruption|native-xz-iscsi-interruption)
+    native-xz-trial-interruption) native_trial=1 ;;
+    native-xz-fallback-trial-interruption) native_trial=1; native_fallback=1 ;;
+esac
+case "$native_fallback:$fallback_xz_image" in
+    0:|1:?*) ;;
+    *) echo '--native-fallback-xz is required for the native XZ fallback trial and applies only to that trial' >&2; exit 2 ;;
+esac
+case "$mode" in
+    native-xz-trial-interruption|native-xz-fallback-trial-interruption|native-xz-staged-interruption|native-xz-partial-interruption|native-xz-password-interruption|native-xz-nfs-interruption|native-xz-smb-interruption|native-xz-iscsi-interruption)
         native_signed=1 ;;
 esac
 case "$mode" in
@@ -49,7 +68,7 @@ case "$mode" in
         fi ;;
 esac
 case "$mode" in
-    native-xz-rollback|native-xz-interruption|native-xz-trial-interruption|native-xz-staged-interruption|native-xz-partial-interruption|native-xz-password-interruption|native-xz-nfs-interruption|native-xz-iscsi-interruption) ;;
+    native-xz-rollback|native-xz-interruption|native-xz-trial-interruption|native-xz-fallback-trial-interruption|native-xz-staged-interruption|native-xz-partial-interruption|native-xz-password-interruption|native-xz-nfs-interruption|native-xz-iscsi-interruption) ;;
     management-rollback|management-interruption|management-staged-interruption|management-partial-interruption|nfs-rollback|nfs-interruption|iscsi-rollback|iscsi-interruption|trial-interruption) ;;
     smb-rollback|smb-interruption|native-xz-smb-interruption) smb_archive=1 ;;
     *) echo 'Choose an RC0 rollback or interruption mode' >&2; exit 2 ;;
@@ -108,6 +127,23 @@ stage_archive() (
     (cd "$destination" && sha256sum --strict -c "$scratch/$role-boot.sha256")
 )
 
+stage_native_image() (
+    role=$1
+    retain_metadata "$3" "$scratch/$role-xz-comparison.txt" 8192
+    python3 -B "$support/verify-rc0-release-preview.py" --xz-receipt \
+        "$scratch/$role-comparison.txt" > "$scratch/$role-embedded-xz-comparison.txt"
+    if [ -s "$scratch/$role-embedded-xz-comparison.txt" ] &&
+        ! cmp -s -- "$scratch/$role-embedded-xz-comparison.txt" "$scratch/$role-xz-comparison.txt"; then
+        echo "The XZ comparison differs from the signed $role payload roster" >&2
+        exit 1
+    fi
+    python3 -B "$support/verify-rc0-recovery-evidence.py" --native-xz-input \
+        "$scratch/$role-xz-comparison.txt" "$4" \
+        "$scratch/$role-source.txt" "$scratch/$role-boot.sha256" > "$scratch/$role-xz-boot.sha256"
+    cp -- "$2" "$scratch/$role/rootfs.squashfs"
+    (cd "$scratch/$role" && sha256sum --strict -c "$scratch/$role-xz-boot.sha256")
+)
+
 retain_metadata "$6" "$scratch/candidate-comparison.txt" 8192
 retain_metadata "$9" "$scratch/fallback-comparison.txt" 8192
 if [ "$#" -ge 11 ]; then
@@ -120,7 +156,9 @@ if [ "$#" -ge 11 ]; then
         else
             set --
         fi
-        if [ "$native_signed" = 1 ]; then
+        if [ "$native_fallback" = 1 ]; then
+            set -- "$@" --native-fallback-trial
+        elif [ "$native_signed" = 1 ]; then
             set -- "$@" --native-trial
         fi
         python3 -B "$support/verify-rc0-release-preview.py" "$scratch/release-preview.json" \
@@ -137,19 +175,10 @@ if cmp -s -- "$scratch/candidate/rootfs.ext2" "$scratch/fallback/rootfs.ext2"; t
     exit 1
 fi
 if [ -n "$native_image" ]; then
-    retain_metadata "$native_comparison" "$scratch/candidate-xz-comparison.txt" 8192
-    python3 -B "$support/verify-rc0-release-preview.py" --xz-receipt \
-        "$scratch/candidate-comparison.txt" > "$scratch/embedded-xz-comparison.txt"
-    if [ -s "$scratch/embedded-xz-comparison.txt" ] &&
-        ! cmp -s -- "$scratch/embedded-xz-comparison.txt" "$scratch/candidate-xz-comparison.txt"; then
-        echo 'The XZ comparison differs from the signed candidate payload roster' >&2
-        exit 1
-    fi
-    python3 -B "$support/verify-rc0-recovery-evidence.py" --native-xz-input \
-        "$scratch/candidate-xz-comparison.txt" "$native_pin" \
-        "$scratch/candidate-source.txt" "$scratch/candidate-boot.sha256" > "$scratch/candidate-xz-boot.sha256"
-    cp -- "$native_image" "$scratch/candidate/rootfs.squashfs"
-    (cd "$scratch/candidate" && sha256sum --strict -c "$scratch/candidate-xz-boot.sha256")
+    stage_native_image candidate "$native_image" "$native_comparison" "$native_pin"
+fi
+if [ "$native_fallback" = 1 ]; then
+    stage_native_image fallback "$fallback_xz_image" "$fallback_xz_comparison" "$fallback_xz_pin"
 fi
 
 initiator=
@@ -163,7 +192,7 @@ case "$mode" in
         cp -- "$supplied" "$initiator"
         (cd "$scratch" && sha256sum iscsi-initiator) > "$scratch/initiator.sha256"
         ;;
-    trial-interruption|native-xz-trial-interruption)
+    trial-interruption|native-xz-trial-interruption|native-xz-fallback-trial-interruption)
         host_bin=${host_go%/go}
         trial_output=${host_bin%/host/bin}
         if [ -n "${PHANTOWD_RC0_TRIAL_E2FS_DIR:-}" ]; then
@@ -206,12 +235,19 @@ case "$mode" in
         if [ "$native_trial" = 1 ]; then
             tail -n 1 "$scratch/candidate-xz-boot.sha256" >> "$scratch/candidate/SHA256SUMS"
         fi
+        if [ "$native_fallback" = 1 ]; then
+            tail -n 1 "$scratch/fallback-xz-boot.sha256" >> "$scratch/fallback/SHA256SUMS"
+        fi
         trial_api="$scratch/fallback-review-api"
         "$trial_output/host/sbin/debugfs" -R "dump /usr/bin/phantowd-api $trial_api" \
             "$scratch/fallback/rootfs.ext2" >/dev/null
         if [ ! -f "$trial_api" ] || [ -L "$trial_api" ] || [ ! -s "$trial_api" ]; then
             echo 'The verified fallback must contain its packaged review API' >&2
             exit 1
+        fi
+        if [ "$native_fallback" = 1 ]; then
+            unsquashfs -cat "$scratch/fallback/rootfs.squashfs" usr/bin/phantowd-api > "$scratch/fallback-xz-review-api"
+            cmp -- "$trial_api" "$scratch/fallback-xz-review-api"
         fi
         (cd "$scratch" && sha256sum fallback-review-api) > "$scratch/fallback-review-api.sha256"
         ;;
@@ -224,6 +260,9 @@ for role in candidate fallback; do
 done
 if [ -n "$native_image" ]; then
     cp -- "$scratch/candidate-xz-comparison.txt" "$scratch/candidate-xz-boot.sha256" "$evidence/"
+fi
+if [ "$native_fallback" = 1 ]; then
+    cp -- "$scratch/fallback-xz-comparison.txt" "$scratch/fallback-xz-boot.sha256" "$evidence/"
 fi
 if [ -n "$initiator" ]; then
     cp -- "$scratch/initiator.sha256" "$evidence/"
@@ -241,17 +280,26 @@ if [ -n "$trial_api" ]; then
     if [ -n "$trial_host_tools" ]; then
         printf '%s\n' "$trial_host_tools" > "$evidence/runner.log"
     fi
-    PHANTOWD_RC0_TRIAL_NATIVE_XZ="$native_trial" PHANTOWD_UPDATE_TRIAL_REVIEW_API="$trial_api" \
+    PHANTOWD_RC0_TRIAL_NATIVE_XZ="$native_trial" PHANTOWD_RC0_TRIAL_FALLBACK_XZ="$native_fallback" PHANTOWD_UPDATE_TRIAL_REVIEW_API="$trial_api" \
         bash "$support/tests/test-revisionstore-media-qemu.sh" \
         "$scratch/candidate" "$trial_output" "$support/.." trial "$scratch/fallback" >> "$evidence/runner.log" 2>&1
     trial_log_mode=verify-trial-fallback-approval
     candidate_boot_file="$scratch/candidate-boot.sha256"
+    fallback_boot_file="$scratch/fallback-boot.sha256"
     if [ "$native_trial" = 1 ]; then
         trial_log_mode=verify-native-trial-fallback-approval
         candidate_boot_file="$scratch/candidate-xz-boot.sha256"
     fi
+    if [ "$native_fallback" = 1 ]; then
+        trial_log_mode=verify-native-trial-native-fallback-approval
+        fallback_boot_file="$scratch/fallback-xz-boot.sha256"
+        python3 -B "$support/verify-rc0-release-preview.py" "$scratch/release-preview.json" \
+            "$scratch/candidate-comparison.txt" "$scratch/fallback-comparison.txt" \
+            --approved-manifests "$scratch/candidate-manifest.json" "$scratch/fallback-manifest.json" \
+            --native-fallback-trial --trial-log "$evidence/runner.log"
+    fi
     candidate_set=$(sha256sum < "$candidate_boot_file")
-    fallback_set=$(sha256sum < "$scratch/fallback-boot.sha256")
+    fallback_set=$(sha256sum < "$fallback_boot_file")
     if ! grep -Fxq "RC0 trial boot sets candidate_sha256=${candidate_set%% *} fallback_sha256=${fallback_set%% *}" "$evidence/runner.log" ||
         ! awk -v mode="$trial_log_mode" -f "$support/tests/verify-rc0-update-trial-log.awk" "$evidence/runner.log"; then
         echo 'The journal rehearsal lacks verified boot sets or ordered deadline and fallback approval evidence' >&2
@@ -270,6 +318,9 @@ for role in candidate fallback; do
 done
 if [ -n "$native_image" ]; then
     (cd "$scratch/candidate" && sha256sum --strict -c "$scratch/candidate-xz-boot.sha256")
+fi
+if [ "$native_fallback" = 1 ]; then
+    (cd "$scratch/fallback" && sha256sum --strict -c "$scratch/fallback-xz-boot.sha256")
 fi
 if [ -n "$initiator" ]; then
     (cd "$scratch" && sha256sum --strict -c initiator.sha256)
@@ -303,6 +354,9 @@ digest=$(sha256sum < evidence.sha256)
     fi
     if [ -n "$native_image" ]; then
         printf '%s\n' native_xz_comparison=matched
+    fi
+    if [ "$native_fallback" = 1 ]; then
+        printf '%s\n' native_fallback_xz_comparison=matched
     fi
     printf '%s\n' "evidence_sha256=${digest%% *}"
 } > rehearsal.txt

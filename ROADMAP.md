@@ -4775,6 +4775,8 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   The host preview matches both SquashFS roots to independently pinned
   signed comparison receipts, stages both signed bundles and checks the
   boot-set binding and journal evidence in the retained four-boot log.
+  The archive runner and offline reviewer bind the full QEMU rehearsal
+  to both approved native comparisons and the detached release signatures.
   [Native fallback journal fixture](board/wd/ex4/HOST-REHEARSAL.md#rehearse-a-return-from-the-native-xz-image)
   [Native campaign replay](board/wd/ex4/HOST-REHEARSAL.md#review-the-signed-native-xz-campaign)
   A separate password interruption mode binds the same read-only boot order
