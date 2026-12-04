@@ -1692,8 +1692,13 @@ IPv4 peers from the approved source address and interface. It checks the
 lockd grace budget, uses exact UDP RPC replies from the connected peer,
 and records uncertain outcomes without retransmission. Both normal-init
 ARMv5 campaigns use the ordinary API, with a surviving client and an
-unreachable peer. Promotion of the recovered monitor state,
-reconciliation across boot IDs and physical EX4 qualification remain open.
+unreachable peer. After confirmed drain and managed shutdown, RC0
+publishes an ext4 receipt and exchanges the monitors. It archives the
+original monitor, intent and delivery records under the original state
+counter. The ordinary startup resumes a captured post-exchange state
+across a kernel reboot using that exact receipt. Local ext4 tests cover
+each persisted rename boundary. Uncertain deliveries, recovery before a
+verified drain and physical EX4 qualification remain open.
 [Monitor state contract](src/phantowd-api/internal/nfsowner/README.md)
 [Interruption fixture](support/QEMU-FAST-TESTS.md#managed-nfsv3-lock-interruption)
 

@@ -75,13 +75,20 @@ func writeInheritedRC0NFSRecovery(ctx context.Context, installation, expected st
 	return json.NewEncoder(output).Encode(report)
 }
 
-func inspectRC0NFSRecovery(ctx context.Context, root *os.File, policy nfsconfig.Policy, installation, expected string, report *rc0NFSRecoveryReview) (result error) {
+func inspectRC0NFSRecovery(ctx context.Context, root *os.File, policy nfsconfig.Policy, installation, expected string, report *rc0NFSRecoveryReview) error {
+	return censusRC0NFSRecovery(ctx, root, policy, installation, report, func(records []rc0NFSObservedPeer) error {
+		return reconcileRC0NFSRecoveryIntent(ctx, root, installation, expected, report, records)
+	})
+}
+
+func censusRC0NFSRecovery(ctx context.Context, root *os.File, policy nfsconfig.Policy, installation string,
+	report *rc0NFSRecoveryReview, visit func([]rc0NFSObservedPeer) error) (result error) {
 	state, err := openRC0NFSMonitorLayout(ctx, root)
 	if err != nil {
 		return err
 	}
 	if state == nil {
-		return reconcileRC0NFSRecoveryIntent(ctx, root, installation, expected, report, nil)
+		return visit(nil)
 	}
 	defer func() { result = errors.Join(result, state.close()) }()
 	var layoutStamp unix.Stat_t
@@ -179,7 +186,7 @@ func inspectRC0NFSRecovery(ctx context.Context, root *os.File, policy nfsconfig.
 		fmt.Fprintf(evidence, "%s %s %x\n", record.role, record.peer, record.digest)
 	}
 	report.Evidence = hex.EncodeToString(evidence.Sum(nil))
-	return reconcileRC0NFSRecoveryIntent(ctx, root, installation, expected, report, records)
+	return visit(records)
 }
 
 func nfsRecoveryPrefixes(policy nfsconfig.Policy) ([]netip.Prefix, error) {

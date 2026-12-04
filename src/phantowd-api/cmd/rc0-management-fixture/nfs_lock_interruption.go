@@ -55,14 +55,18 @@ func checkpointNFSLock(ctx context.Context, conn net.Conn, directory string, uid
 }
 
 func interruptedNFSLockFingerprint() (string, error) {
-	record, err := os.ReadFile(root + "/nfs-status/sm/" + rc0NFSAllowed)
+	return nfsLockFingerprint(root)
+}
+
+func nfsLockFingerprint(parent string) (string, error) {
+	record, err := os.ReadFile(parent + "/nfs-status/sm/" + rc0NFSAllowed)
 	if err != nil {
 		return "", err
 	}
 	if len(record) == 0 {
 		return "", errors.New("expected retained NFS peer record")
 	}
-	state, err := os.ReadFile(root + "/nfs-status/state")
+	state, err := os.ReadFile(parent + "/nfs-status/state")
 	if err != nil {
 		return "", err
 	}

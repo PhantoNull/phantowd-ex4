@@ -6,6 +6,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/nfsowner"
+	"golang.org/x/sys/unix"
 )
 
 func rehearseNFSBootRecovery(ctx context.Context, policy, directory string, uid, gid int, unreachable bool) error {
@@ -81,7 +83,7 @@ func rehearseNFSBootRecovery(ctx context.Context, policy, directory string, uid,
 		if err := waitForNFSQuarantine(ctx); err != nil {
 			return err
 		}
-		if err := checkFixtureNFSRecoveryEnd(ctx, original, intent, nfsowner.RecoveryDeliverySummary{Uncertain: 1}); err != nil {
+		if err := checkFixtureNFSRecoveryEnd(ctx, root, original, intent, nfsowner.RecoveryDeliverySummary{Uncertain: 1}); err != nil {
 			return err
 		}
 		fmt.Println("PHANTOWD_RC0_NFS_BOOT_RECOVERY_FAILED delivery=uncertain ingress=fenced originals=matched")
@@ -103,22 +105,32 @@ func rehearseNFSBootRecovery(ctx context.Context, policy, directory string, uid,
 	fmt.Println("PHANTOWD_RC0_NFS_BOOT_RECOVERY grant=matched stale=refused ordinary=refused reclaim=verified")
 	var next [4]byte
 	binary.NativeEndian.PutUint32(next[:], report.Next)
-	if err := finishFixtureNFSReclaim(ctx, lock, root+"/nfs-recovery-active/nfs-status/state", next[:]); err != nil {
+	if err := finishFixtureNFSReclaim(ctx, lock, root+"/nfs-status/state", next[:]); err != nil {
 		return err
 	}
-	if err := checkFixtureNFSRecoveryEnd(ctx, original, intent, nfsowner.RecoveryDeliverySummary{Acknowledged: 1}); err != nil {
+	archive := fmt.Sprintf("%s/nfs-recovery-archive-%d", root, intent.Counter)
+	if err := checkFixtureNFSRecoveryEnd(ctx, archive, original, intent, nfsowner.RecoveryDeliverySummary{Acknowledged: 1}); err != nil {
 		return err
 	}
-	fmt.Println("PHANTOWD_RC0_NFS_BOOT_RECOVERY_END acknowledgement=retained originals=matched")
+	fmt.Println("PHANTOWD_RC0_NFS_BOOT_RECOVERY_END acknowledgement=retained originals=matched monitor=promoted")
+	// Recreate the synced post-exchange, pre-archive disk state for the next
+	// kernel. The supervisor has already stopped and the archive was verified.
+	if err := unix.Renameat2(unix.AT_FDCWD, archive, unix.AT_FDCWD, root+"/nfs-recovery-active", unix.RENAME_NOREPLACE); err != nil {
+		return err
+	}
+	if err := syncFixtureFilesystems(directory, root); err != nil {
+		return err
+	}
+	fmt.Println("PHANTOWD_RC0_NFS_BOOT_PROMOTION_STAGED exchange=retained archive=pending synced=true")
 	return nil
 }
 
-func checkFixtureNFSRecoveryEnd(ctx context.Context, original string, intent nfsowner.RecoveryIntent, expected nfsowner.RecoveryDeliverySummary) error {
-	current, err := interruptedNFSLockFingerprint()
+func checkFixtureNFSRecoveryEnd(ctx context.Context, parent, original string, intent nfsowner.RecoveryIntent, expected nfsowner.RecoveryDeliverySummary) error {
+	current, err := nfsLockFingerprint(parent)
 	if err != nil || current != original {
 		return errors.Join(errors.New("recovery boot changed the original NSM database"), err)
 	}
-	state, err := os.Open(root)
+	state, err := os.Open(parent)
 	if err != nil {
 		return err
 	}
@@ -132,5 +144,67 @@ func checkFixtureNFSRecoveryEnd(ctx context.Context, original string, intent nfs
 	if err != nil || status != expected {
 		return errors.Join(errors.New("recovery journal did not persist the expected outcome"), err)
 	}
+	return nil
+}
+
+// This phase starts a fresh kernel on the same state and data disks, using
+// the ordinary grant and with no client connected to the recovery interface.
+func verifyPromotedNFSAfterReboot(ctx context.Context, policy, directory string, uid, gid int) error {
+	if err := verifyNFSWritePayload(directory+"/"+nfsLockCheckpoint, nfsLockPayload, uid, gid); err != nil {
+		return err
+	}
+	const stage = root + "/nfs-recovery-active"
+	raw, err := os.ReadFile(stage + "/" + nfsowner.RecoveryIntentRole)
+	if err != nil {
+		return err
+	}
+	defer clear(raw)
+	var intent nfsowner.RecoveryIntent
+	if err := json.Unmarshal(raw, &intent); err != nil {
+		return err
+	}
+	record, err := os.ReadFile(stage + "/nfs-status/sm/" + rc0NFSAllowed)
+	if err != nil || len(intent.Peers) != 1 || !bytes.Equal(record, intent.Peers[0].Record) {
+		return errors.Join(errors.New("archived record did not survive reboot"), err)
+	}
+	original, err := nfsLockFingerprint(stage)
+	if err != nil {
+		return err
+	}
+	if err := checkFixtureNFSRecoveryEnd(ctx, stage, original, intent, nfsowner.RecoveryDeliverySummary{
+		Acknowledged: 1, PreviousBoot: true,
+	}); err != nil {
+		return err
+	}
+	if err := publishInitGrant(ctx, proof, func(plan *bootPlan) {
+		plan.PolicySHA256 = fmt.Sprintf("%x", sha256.Sum256([]byte(policy)))
+	}); err != nil {
+		return err
+	}
+	if err := runInitHook(ctx, "start"); err != nil {
+		return err
+	}
+	for _, role := range []string{"nfs-recovery-active", nfsowner.RecoveryIntentRole, nfsowner.RecoveryDeliveryRole} {
+		if _, err := os.Lstat(root + "/" + role); !errors.Is(err, os.ErrNotExist) {
+			return errors.New("promotion retained a pending NFS role")
+		}
+	}
+	archive := fmt.Sprintf("%s/nfs-recovery-archive-%d", root, intent.Counter)
+	if err := checkFixtureNFSRecoveryEnd(ctx, archive, original, intent, nfsowner.RecoveryDeliverySummary{
+		Acknowledged: 1, PreviousBoot: true,
+	}); err != nil {
+		return err
+	}
+	state, err := os.ReadFile(root + "/nfs-status/state")
+	if err != nil || len(state) != 4 || binary.NativeEndian.Uint32(state) != intent.NextCounter {
+		return errors.Join(errors.New("ordinary monitor did not use the promoted counter"), err)
+	}
+	if err := nfsCommand(ctx, api, "--rc0-boot-service=stop-nfs-drained"); err != nil {
+		return err
+	}
+	if err := errors.Join(verifyNFSRelease(ctx), withdrawInitGrant(ctx)); err != nil {
+		return err
+	}
+	fmt.Println("PHANTOWD_RC0_NFS_BOOT_PROMOTED ordinary=admitted counter=matched archive=matched previous_boot=verified settlement=completed")
 	return nil
 }

@@ -79,6 +79,18 @@ func PublishRecoveryIntent(ctx context.Context, root *os.File, data []byte) erro
 	return publishRecoveryFile(ctx, root, RecoveryIntentRole, data)
 }
 
+const RecoveryPromotionRole = "promotion.json"
+const MaxRecoveryPromotionBytes = 1024
+
+// PublishRecoveryPromotion retains the stopped owner's publication decision
+// in the private recovery workspace before the monitor roles can move.
+func PublishRecoveryPromotion(ctx context.Context, workspace *os.File, data []byte) error {
+	if ctx == nil || workspace == nil || len(data) == 0 || len(data) > MaxRecoveryPromotionBytes {
+		return ErrInvalid
+	}
+	return publishRecoveryFile(ctx, workspace, RecoveryPromotionRole, data)
+}
+
 // PublishRecoveryCounter initializes the fixed role on a fresh, admitted
 // monitor layout. The original stopped monitor is held elsewhere.
 func PublishRecoveryCounter(ctx context.Context, directory *os.File, counter uint32) error {

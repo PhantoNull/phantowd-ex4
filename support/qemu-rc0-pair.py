@@ -68,6 +68,7 @@ NFS_LOCK_INTERRUPTION = "nfs-lock-interrupt"
 NFS_LOCK_RECLAIM = "nfs-lock-live"
 NFS_BOOT_RECOVERY = "nfs-lock-recovery-boot"
 NFS_BOOT_UNREACHABLE = "nfs-lock-recovery-unreachable"
+NFS_BOOT_PROMOTED = "nfs-lock-boot-promoted"
 NFS_RECLAIM_PROTOCOLS = (NFS_LOCK_RECLAIM, NFS_BOOT_RECOVERY, NFS_BOOT_UNREACHABLE)
 INTERRUPTIONS = {
     SMB_INTERRUPTION: "SMB_UPGRADE", ISCSI_INTERRUPTION: "ISCSI_ARCHIVE",
@@ -97,11 +98,18 @@ PAIRS = {
     NFS_BOOT_RECOVERY: {
         "server": (
             "PHANTOWD_RC0_NFS_BOOT_RECOVERY grant=matched stale=refused ordinary=refused reclaim=verified",
-            "PHANTOWD_RC0_NFS_BOOT_RECOVERY_END acknowledgement=retained originals=matched",
+            "PHANTOWD_RC0_NFS_BOOT_RECOVERY_END acknowledgement=retained originals=matched monitor=promoted",
+            "PHANTOWD_RC0_NFS_BOOT_PROMOTION_STAGED exchange=retained archive=pending synced=true",
             "PHANTOWD_RC0_NFS_LOCK_RECLAIM_DRAIN release=verified reacquire=verified drain=verified",
             "PHANTOWD_RC0_STATE_UNMOUNTED phase=nfs-lock-boot-recovery-server",
         ),
         "client": ("PHANTOWD_RC0_NFS_LOCK_RECLAIM_CLIENT original_descriptor=released mount=unmounted",),
+    },
+    NFS_BOOT_PROMOTED: {
+        "server": (
+            "PHANTOWD_RC0_NFS_BOOT_PROMOTED ordinary=admitted counter=matched archive=matched previous_boot=verified settlement=completed",
+            "PHANTOWD_RC0_STATE_UNMOUNTED phase=nfs-lock-boot-promoted-server",
+        ),
     },
     NFS_BOOT_UNREACHABLE: {
         "server": ("PHANTOWD_RC0_NFS_BOOT_RECOVERY_FAILED delivery=uncertain ingress=fenced originals=matched",),
@@ -636,6 +644,8 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
     budget = 205
     if protocol in ("nfs", NFS_LOCK_INTERRUPTION) or protocol.startswith("nfs-archive-"):
         budget = 95
+    elif protocol == NFS_BOOT_RECOVERY:
+        budget = 165
     elif protocol in NFS_RECLAIM_PROTOCOLS:
         budget = 120
     elif protocol == "smb":
@@ -644,10 +654,10 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
     try:
         with ExitStack() as stack:
             endpoints = tuple(stack.enter_context(endpoint) for endpoint in socket.socketpair())
-            def start_guest(role, index, endpoint, phase, log_name):
+            def start_guest(role, index, endpoint, phase, log_name, resources):
                 fd = endpoint.fileno()
                 log = Path(f"{output}.{log_name}.log")
-                capture = stack.enter_context(log.open("wb"))
+                capture = resources.enter_context(log.open("wb"))
                 fixture_args = f"phantowd.state={phase}"
                 if protocol in ("nfs", NFS_LOCK_INTERRUPTION, *NFS_RECLAIM_PROTOCOLS):
                     grace = 45 if phase in (
@@ -710,19 +720,19 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
                         phase, log_name = "nfs-lock-interrupt-server", "nfs-lock-original-server"
                     else:
                         phase = "nfs-lock-live-client"
-                workers[role] = start_guest(role, index, endpoint, phase, log_name)
+                workers[role] = start_guest(role, index, endpoint, phase, log_name, stack)
             if protocol in NFS_RECLAIM_PROTOCOLS:
                 interrupt_nfs_server(workers, deadline)
                 # Keep the original cable connected to the client across the server cut.
                 if protocol == NFS_BOOT_UNREACHABLE:
                     phase = "nfs-lock-boot-recovery-unreachable-server"
                     isolated, _ = (stack.enter_context(endpoint) for endpoint in socket.socketpair())
-                    workers["server"] = start_guest("server", 1, isolated, phase, phase)
+                    workers["server"] = start_guest("server", 1, isolated, phase, phase, stack)
                     verify_unreachable_nfs_recovery(
                         workers, Path(f"{output}.nfs-lock-original-server.log"), deadline)
                     return
                 phase = "nfs-lock-boot-recovery-server" if protocol == NFS_BOOT_RECOVERY else "nfs-lock-reclaim-server"
-                workers["server"] = start_guest("server", 1, endpoints[0], phase, phase)
+                workers["server"] = start_guest("server", 1, endpoints[0], phase, phase, stack)
         if protocol in INTERRUPTIONS:
             interrupt_rehearsal(protocol, workers, deadline, squashfs)
             return
@@ -745,6 +755,14 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
                 time.sleep(0.1)
         if protocol in NFS_RECLAIM_PROTOCOLS:
             verify_nfs_reclaim_record(Path(f"{output}.nfs-lock-original-server.log"), workers["server"][1])
+        if protocol == NFS_BOOT_RECOVERY:
+            with ExitStack() as reboot_resources:
+                solo, _ = (reboot_resources.enter_context(endpoint) for endpoint in socket.socketpair())
+                name = NFS_BOOT_PROMOTED + "-server"
+                workers["server"] = start_guest("server", 1, solo, name, name, reboot_resources)
+                server, log = workers["server"]
+                code = server.wait(timeout=max(deadline - time.monotonic(), 0.1))
+                check_guest(NFS_BOOT_PROMOTED, "server", code, log)
         prefix = protocol.replace("-", "_").upper()
         if protocol == "lio":
             print("PHANTOWD_LIO_NETWORK_READY guests=2 nftables=true host_network=none")
@@ -834,7 +852,7 @@ if __name__ == "__main__":
                 operands = operands[2:]
             executable, images, rootfs, state_disk, data_disk, logs, *mode = operands
             protocol = mode[0] if mode else "nfs"
-            if len(mode) > 1 or protocol not in PAIRS:
+            if len(mode) > 1 or protocol not in PAIRS or protocol == NFS_BOOT_PROMOTED:
                 sys.exit("Invalid RC0 network fixture")
             archive_rollback = os.environ.get("PHANTOWD_RC0_SMB_ARCHIVE_ROLLBACK", "0")
             if archive_rollback not in ("0", "1") or (archive_rollback == "1" and protocol not in (

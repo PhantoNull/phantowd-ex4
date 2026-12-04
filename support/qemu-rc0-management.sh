@@ -174,6 +174,7 @@ case " $(cat /proc/cmdline) " in
     *' phantowd.state=nfs-lock-reclaim-server '*) phase=nfs-lock-reclaim-server ;;
     *' phantowd.state=nfs-lock-boot-recovery-server '*) phase=nfs-lock-boot-recovery-server ;;
     *' phantowd.state=nfs-lock-boot-recovery-unreachable-server '*) phase=nfs-lock-boot-recovery-unreachable-server ;;
+    *' phantowd.state=nfs-lock-boot-promoted-server '*) phase=nfs-lock-boot-promoted-server ;;
     *' phantowd.state=nfs-storage-loss-server '*) phase=nfs-storage-loss-server ;;
     *' phantowd.state=nfs-storage-loss-client '*) phase=nfs-storage-loss-client ;;
     *' phantowd.state=nfs-archive-seed-server '*) phase=nfs-archive-seed-server ;;

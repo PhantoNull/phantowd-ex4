@@ -216,13 +216,25 @@ and next counter. It performs no DNS lookup. It requires a matching
 transaction and accepted reply from the connected peer. That legacy
 protocol acknowledges receipt without authenticating the remote host.
 The startup budget is shorter than the admitted kernel NLM grace
-window. Timeout or drift retains the journal and quarantine. Final
-promotion of the new monitor state and settlement across boots remain open.
+window. Timeout or drift retains the journal and quarantine.
 [Port mapper protocol](https://www.rfc-editor.org/rfc/rfc1833.html)
 [Linux NSM notification handling](https://raw.githubusercontent.com/linux-nfs/nfs-utils/nfs-utils-2-8-6/utils/statd/callback.c)
 [Linux unnamed inode publication](https://man7.org/linux/man-pages/man2/open.2.html)
 [Vendor record format](https://raw.githubusercontent.com/linux-nfs/nfs-utils/nfs-utils-2-8-6/support/nsm/file.c) ·
 [Linux NSM registration](https://raw.githubusercontent.com/gregkh/linux/v6.18.55/fs/lockd/mon.c)
+
+After the authenticated drained stop request succeeds, RC0 verifies the
+NFS owner closed and the new monitor has the confirmed counter and empty
+queues. The supervisor confirms every acknowledgement from that recovery
+boot and atomically publishes a receipt for the two monitor inodes and
+the canonical intent. It moves the intent and journal into the private
+workspace, exchanges the current and recovered monitor directories,
+and renames the workspace to `nfs-recovery-archive-<original-counter>`.
+Both ext4 parents are synced after cross-directory renames. Ordinary
+startup can settle any persisted intermediate state using the same
+confirmed policy, original records and verified journal. Settlement
+sends no notification. A missing drain receipt or an uncertain
+delivery keeps the original startup refusal.
 
 The ordinary Linux constructor `NewManagedLinux` composes the controller, RPC
 helpers and export manager. It retains the explicit NFSD, namespace and

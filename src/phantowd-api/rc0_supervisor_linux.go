@@ -240,6 +240,9 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 			defer func() { result = errors.Join(result, recovery.close()) }()
 			monitor = recovery.monitor
 		} else if approval.NFS != nil {
+			if err := settleRC0NFSPromotion(ctx, stateRoot, plan.Installation, known); err != nil {
+				return rc0StartupFailure(rc0StartupNFSConfig, err)
+			}
 			monitor, err = openRC0NFSMonitorState(ctx, stateRoot)
 			if err != nil {
 				return rc0StartupFailure(rc0StartupNFSConfig, err)
@@ -309,7 +312,16 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 				stopNFSWatch()
 			}
 			if nfs != nil {
-				result = errors.Join(result, nfs.Close(context.WithoutCancel(ctx)))
+				stopped := context.WithoutCancel(ctx)
+				result = errors.Join(result, nfs.Close(stopped))
+				if result == nil && recovery != nil && control.drained.Load() {
+					snapshot, err := owner.Snapshot(stopped)
+					if err != nil || snapshot.Revision != recovery.intent.PolicyRevision {
+						result = errors.Join(errRC0Review, err)
+					} else {
+						result = recovery.promote(stopped, known)
+					}
+				}
 			}
 			if smb != nil {
 				result = errors.Join(result, smb.Close())
