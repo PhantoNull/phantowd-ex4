@@ -1427,6 +1427,15 @@ and refuses non-Versatile PB machines. See the
   after an interrupted move. Existing retained evidence blocks an attempt
   to move a new stage over it. Publish a new storage approval using the
   complete confirmed registry to resume normal startup.
+  When independent approval includes both the current registry and the
+  intended successor, `--resume-rc0-volume-stage` accepts the stopped RC0
+  state root on FD 3 and two distinct approved canonical files, the base
+  on FD 4 and its immediate successor on FD 5. The command requires an
+  existing publication intent and the exact staged successor. It preserves
+  the staged inode and keeps the intent active after publication. If the
+  same intent is still active, a repeat can verify the exact published
+  successor. Confirm the published registry separately before creating
+  the new boot grant.
 - The same digest-bound storage document can include an `nfs` object with
   `address` (one unicast IPv4 address) and `ingress_index` (the current
   interface index). The trusted platform configures that interface and mounts

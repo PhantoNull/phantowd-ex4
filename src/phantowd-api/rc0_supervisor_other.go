@@ -165,6 +165,10 @@ func retainInheritedRC0VolumeStage(context.Context) error {
 	return errors.New("RC0 registry stage retention requires Linux")
 }
 
+func resumeInheritedRC0VolumeStage(context.Context) error {
+	return errors.New("RC0 volume registry stage resumption requires Linux")
+}
+
 func configureInheritedRC0SambaAccount(context.Context, string, string, uint64, io.Reader, io.Writer) error {
 	return errors.New("RC0 Samba account configuration requires Linux")
 }

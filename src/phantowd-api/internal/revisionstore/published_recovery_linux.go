@@ -297,16 +297,20 @@ func (s *Store[T]) openApprovedPublication(approved []byte) (*os.File, unix.Stat
 	if err != nil {
 		return nil, stamp, err
 	}
-	if unix.Fstat(int(file.Fd()), &stamp) != nil || stamp.Size != int64(len(approved)) {
-		return nil, stamp, errors.Join(ErrReview, file.Close())
-	}
-	observed, err := io.ReadAll(io.LimitReader(file, int64(len(approved))+1))
-	defer clear(observed)
-	if err != nil || !bytes.Equal(observed, approved) ||
+	if unix.Fstat(int(file.Fd()), &stamp) != nil || !readApprovedPublication(file, stamp, approved) ||
 		!publicationRoleMatches(s.dir, s.codec.CurrentName, stamp) {
 		return nil, stamp, errors.Join(ErrReview, file.Close())
 	}
 	return file, stamp, nil
+}
+
+func readApprovedPublication(file *os.File, stamp unix.Stat_t, approved []byte) bool {
+	if stamp.Size != int64(len(approved)) {
+		return false
+	}
+	observed, err := io.ReadAll(io.LimitReader(file, int64(len(approved))+1))
+	defer clear(observed)
+	return err == nil && bytes.Equal(observed, approved)
 }
 
 func publicationRoleMatches(fd int, name string, expected unix.Stat_t) bool {

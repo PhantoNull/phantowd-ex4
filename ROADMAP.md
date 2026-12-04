@@ -1422,6 +1422,10 @@ are missing. **Depends on:** M1; M7 for hardware.
   vet/race, Windows and ARMv5 cross-compilation pass. The existing guest fixture
   now uses the writer; execution on this changed head remains pending. No product
   bootstrap, registration UI/CLI, adoption, physical identity or mount authority.
+  RC0 offline resumption accepts independent canonical approvals for the
+  current registry and its complete staged successor. It requires the existing
+  intent and retains the original staged inode through publication. A separate
+  confirmation keeps service startup fenced until the successor is approved.
 - **M3.3 — Gate compatibility and mounting.** Define a per-layout/filesystem
   allowlist with evidence. Inspect before assembly/mounting; journal replay and
   automatic MD actions can write even during a supposedly read-only assessment.

@@ -73,18 +73,33 @@ func writeInheritedRC0VolumeReview(ctx context.Context, output io.Writer) error 
 }
 
 func confirmInheritedRC0VolumePublication(ctx context.Context) error {
-	return withInheritedRC0VolumePublication(ctx, func(role, _ *os.File, approved []byte) error {
+	return withInheritedRC0VolumePublication(ctx, func(role, _ *os.File, approved []byte, _ unix.Stat_t) error {
 		return volumeregistry.ConfirmPublished(ctx, role, approved)
 	})
 }
 
 func retainInheritedRC0VolumeStage(ctx context.Context) error {
-	return withInheritedRC0VolumePublication(ctx, func(role, root *os.File, approved []byte) error {
+	return withInheritedRC0VolumePublication(ctx, func(role, root *os.File, approved []byte, _ unix.Stat_t) error {
 		return volumeregistry.RetainStage(ctx, role, root, approved)
 	})
 }
 
-func withInheritedRC0VolumePublication(ctx context.Context, operation func(role, root *os.File, approved []byte) error) error {
+func resumeInheritedRC0VolumeStage(ctx context.Context) error {
+	return withInheritedRC0VolumePublication(ctx, func(role, _ *os.File, base []byte, baseProof unix.Stat_t) (result error) {
+		proof, err := takeStartupFile(5, unix.S_IFREG)
+		if err != nil {
+			return err
+		}
+		defer func() { result = errors.Join(result, proof.Close()) }()
+		next, nextProof, err := readPrivateStartupFile(proof, 0, volumeregistry.MaxInputBytes)
+		if err != nil {
+			return err
+		}
+		return volumeregistry.ResumeStage(ctx, role, base, next, baseProof, nextProof)
+	})
+}
+
+func withInheritedRC0VolumePublication(ctx context.Context, operation func(role, root *os.File, approved []byte, proofInfo unix.Stat_t) error) error {
 	return withWithdrawnRC0Boot(ctx, func() (result error) {
 		state, err := takeStartupFile(3, unix.S_IFDIR)
 		if err != nil {
@@ -117,7 +132,7 @@ func withInheritedRC0VolumePublication(ctx context.Context, operation func(role,
 			(current.Dev == proofInfo.Dev && current.Ino == proofInfo.Ino) {
 			return errRC0Review
 		}
-		if err := operation(role, root, approved); err != nil {
+		if err := operation(role, root, approved, proofInfo); err != nil {
 			return err
 		}
 		if !sameRC0PrivateStateRole(root, rc0VolumeRegistryRole, identity) {

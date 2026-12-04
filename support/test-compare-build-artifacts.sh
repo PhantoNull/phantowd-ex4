@@ -649,6 +649,16 @@ cp "$temporary/registry-reopen.log" "$registry/$registry_reopen"
 run_receipt --lane-source 123456789 2 two > "$registry/source.txt"
 seal_registry
 run_receipt --verify-volume-registry "$registry" "$full_receipt" 123456789 2 two >/dev/null
+expect_no_receipt --verify-volume-registry-resume "$registry" "$full_receipt" 123456789 2 two
+sed 's/append=published/append=resumed inode=retained absent_intent=refused alias=refused retry=verified/' \
+    "$temporary/registry-seed.log" > "$registry/$registry_seed"
+sed 's/publication=confirmed inode=retained/publication=confirmed stage_inode=retained/' \
+    "$temporary/registry-reopen.log" > "$registry/$registry_reopen"
+seal_registry
+run_receipt --verify-volume-registry-resume "$registry" "$full_receipt" 123456789 2 two >/dev/null
+cp "$temporary/registry-reopen.log" "$registry/$registry_reopen"
+seal_registry
+expect_no_receipt --verify-volume-registry-resume "$registry" "$full_receipt" 123456789 2 two
 
 state_recovery="$temporary/state-recovery"
 mkdir "$state_recovery"

@@ -899,7 +899,7 @@ same-attempt comparison receipt and use the exact checkout named there.
 Run the check for `one` and `two` with the corresponding archive directory.
 
 ```sh
-sh support/rc0-reproducibility-receipt.sh --verify-volume-registry \
+sh support/rc0-reproducibility-receipt.sh --verify-volume-registry-resume \
   "$REGISTRY_EVIDENCE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE"
 ```
 
@@ -908,12 +908,14 @@ with an ordered read-only ext2 root, registry result, state unmount and
 reboot. The kernel unmount message and the init completion marker must both
 appear once between the registry result and the reboot. They can arrive in
 either order because kernel console delivery can follow the init message.
-The first boot checks the interrupted stage and resumes the original
-volume. The second reviews the remaining publication intent, confirms the
-approved registry and verifies HTTPS and the data on both volumes. The
+The first boot checks retention of the incomplete stage, starts the original
+volume and resumes a separately approved complete stage. The second verifies
+the original stage inode, reviews the remaining publication intent, confirms
+the approved registry and verifies HTTPS and the data on both volumes. The
 comparison binds both logs to the workflow run, attempt, source, image
 checksums and build lane. The complete offline replay requires these
 archives when the recorded workflow checks them.
+For earlier runs use the option from the recorded workflow.
 
 In run `47109387958`, attempt 1, lane two recorded the same state UUID and
 completed both registry boots. The reopen boot printed the two unmount

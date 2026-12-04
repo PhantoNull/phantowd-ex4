@@ -32,6 +32,7 @@ func main() {
 	reviewRC0Volumes := flag.Bool("review-rc0-volume-registry", false, "report volume registry publication evidence from stopped RC0 state on FD 3")
 	confirmRC0Volumes := flag.Bool("confirm-rc0-volume-publication", false, "confirm an already published volume registry from stopped RC0 state on FD 3 and approved registry on FD 4")
 	retainRC0VolumeStage := flag.Bool("retain-rc0-volume-stage", false, "preserve an unfinished volume registry stage using stopped RC0 state on FD 3 and the approved current registry on FD 4")
+	resumeRC0VolumeStage := flag.Bool("resume-rc0-volume-stage", false, "resume a complete volume registry stage using stopped RC0 state on FD 3, the approved base on FD 4 and intended successor on FD 5")
 	provisionNAS := flag.Bool("provision-nas-policy", false, "publish initial NAS policy from stdin under inherited directory 3")
 	reviewRC0NASPublication := flag.Bool("review-rc0-nas-publication", false, "report NAS policy publication evidence from stopped RC0 state on FD 3")
 	confirmRC0NASPublication := flag.Bool("confirm-rc0-nas-publication", false, "confirm an already published NAS policy using the stopped RC0 state on FD 3 and approved policy on FD 4")
@@ -136,7 +137,7 @@ func main() {
 	modes := 0
 	for _, selected := range []bool{
 		*rc0BootService != "", *reviewUpdateTrial, retainTrialRequested, restoreTrialRequested, *reviewNASBackup, *verifyLUNAllocation, *verifySambaCode, *runSambaChild, *runSambaStatus, *sambaWorker != "", *configureSamba != "", *provisionISCSI, *resumeISCSIProvisioning, *rotateISCSI, *reviewISCSIRotation, *resumeISCSIRotation, *reviewRC0NASPublication, *confirmRC0NASPublication, *retainRC0NASStage, *retainRC0NASReceipt, *retainRC0NASBase, *recoverRC0Network != "",
-		*selfTest, *storageBroker, *registryCommit, *reviewRC0Volumes, *confirmRC0Volumes, *retainRC0VolumeStage, *provisionNAS, *provisionAdmin, *reviewAdmin, *reviewRC0Admin, *retainRC0AdminStage, *recoverRC0AdminPassword, *writeRC0AdminRecovery, *provisionRC0, *resumeRC0, *reviewRC0, *retainRC0, *publishRC0, *provisionTLS, *provisionIdentities, *provisionSamba, *resumeSambaState, *replaceTLS, *reviewTLS, *resumeTLS, *retainIncompleteTLS, *superviseRC0, *superviseRC0Boot, *nfsTest != "", *smbTest, *mountGuardTest,
+		*selfTest, *storageBroker, *registryCommit, *reviewRC0Volumes, *confirmRC0Volumes, *retainRC0VolumeStage, *resumeRC0VolumeStage, *provisionNAS, *provisionAdmin, *reviewAdmin, *reviewRC0Admin, *retainRC0AdminStage, *recoverRC0AdminPassword, *writeRC0AdminRecovery, *provisionRC0, *resumeRC0, *reviewRC0, *retainRC0, *publishRC0, *provisionTLS, *provisionIdentities, *provisionSamba, *resumeSambaState, *replaceTLS, *reviewTLS, *resumeTLS, *retainIncompleteTLS, *superviseRC0, *superviseRC0Boot, *nfsTest != "", *smbTest, *mountGuardTest,
 		*mdStackTest, *mdV10Fixture, *mdV10BrokerClient, *stateTest != "", *identityClient != "", *nasPolicyClient != "", *identityOwnerService, *nasOwnerService, *writableConsumer, *targetConsumer, *lioCredentialTest, *lioTargetTest,
 		*provisionNFSState, *resumeNFSState, *reviewNFSState, prepareNFSRecoveryRequested,
 	} {
@@ -564,11 +565,14 @@ func main() {
 		}
 		return
 	}
-	if *confirmRC0Volumes || *retainRC0VolumeStage {
+	if *confirmRC0Volumes || *retainRC0VolumeStage || *resumeRC0VolumeStage {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		operation := confirmInheritedRC0VolumePublication
-		if *retainRC0VolumeStage {
+		switch {
+		case *retainRC0VolumeStage:
 			operation = retainInheritedRC0VolumeStage
+		case *resumeRC0VolumeStage:
+			operation = resumeInheritedRC0VolumeStage
 		}
 		err := operation(ctx)
 		stop()

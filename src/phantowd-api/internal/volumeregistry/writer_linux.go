@@ -12,6 +12,7 @@ import (
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/revisionstore"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/shareconfig"
+	"golang.org/x/sys/unix"
 )
 
 // OpenWriter borrows a separately provisioned trusted directory descriptor.
@@ -46,6 +47,20 @@ func ConfirmPublished(ctx context.Context, directory *os.File, approved []byte) 
 		return err
 	}
 	return revisionstore.ReconcilePublishedIntent(ctx, directory, registryCodec(), document)
+}
+
+// ResumeStage moves a complete, independently approved stage into the current
+// role and leaves its existing intent in place for offline confirmation.
+func ResumeStage(ctx context.Context, directory *os.File, base, next []byte, baseProof, nextProof unix.Stat_t) error {
+	current, err := decodeApprovedRegistry(base)
+	if err != nil {
+		return err
+	}
+	successor, err := decodeApprovedRegistry(next)
+	if err != nil {
+		return err
+	}
+	return revisionstore.ResumeUnpublishedIntent(ctx, directory, registryCodec(), current, successor, baseProof, nextProof)
 }
 
 // RetainStage uses the verified current revision to keep interrupted evidence
