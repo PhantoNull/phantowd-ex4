@@ -409,6 +409,7 @@ jobs:
             ${{ runner.temp }}/phantowd-rc0/rc0-management.nfs-client.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.nfs-storage-loss-server.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.nfs-storage-loss-client.log
+            ${{ runner.temp }}/phantowd-rc0/rc0-management.nfs-lock-recovery-*.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.smb-server.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.smb-client.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.smb-loss-server.log

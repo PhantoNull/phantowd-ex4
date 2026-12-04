@@ -25,34 +25,35 @@ type rc0NFSRecoveryBoot struct {
 	journal   *nfsowner.RecoveryDelivery
 	intent    nfsowner.RecoveryIntent
 	intentAt  unix.Stat_t
+	backend   rc0NFSRecoveryBackend
 	failed    atomic.Bool
 }
 
 // This reuses the stopped review's full record and policy binding. It must
 // run under the state lock at publication and again in the boot supervisor.
 func validateRC0NFSRecoveryBoot(ctx context.Context, root *os.File, plan rc0BootPlan,
-	approval *rc0StorageApproval, policy []byte) (intent nfsowner.RecoveryIntent, stamp unix.Stat_t, result error) {
+	approval *rc0StorageApproval, policy []byte) (intent nfsowner.RecoveryIntent, stamp unix.Stat_t, backend rc0NFSRecoveryBackend, result error) {
 	if plan.NFSRecoverySHA256 == "" || approval == nil || approval.NFS == nil ||
 		approval.SMB != nil || approval.ISCSI != nil || !plan.matchesPolicy(policy) ||
 		!rc0AbsentRole(root, rc0NFSRecoveryActiveRole) || !rc0AbsentRole(root, nfsowner.RecoveryDeliveryRole) {
-		return intent, stamp, errRC0Review
+		return intent, stamp, backend, errRC0Review
 	}
 	desired, err := naspolicy.Decode(bytes.NewReader(policy))
 	if err != nil {
-		return intent, stamp, err
+		return intent, stamp, backend, err
 	}
 	report := rc0NFSRecoveryReview{
 		SchemaVersion: 1, State: "not-provisioned", PolicyRevision: desired.Revision, PolicyDigest: plan.PolicySHA256,
 	}
 	if err := inspectRC0NFSRecovery(ctx, root, desired.FileServices.NFS, plan.Installation, "", &report); err != nil {
-		return intent, stamp, err
+		return intent, stamp, backend, err
 	}
 	if report.State != "recovery-prepared" || report.Evidence != plan.NFSRecoverySHA256 {
-		return intent, stamp, errRC0Review
+		return intent, stamp, backend, errRC0Review
 	}
 	file, err := openRC0PrivateFile(root, rc0NFSRecoveryIntentRole, nfsowner.MaxRecoveryIntentBytes)
 	if err != nil {
-		return intent, stamp, err
+		return intent, stamp, backend, err
 	}
 	defer func() { result = errors.Join(result, file.Close()) }()
 	data, stamp, err := readPrivateStartupFile(file, 0, nfsowner.MaxRecoveryIntentBytes)
@@ -61,23 +62,24 @@ func validateRC0NFSRecoveryBoot(ctx context.Context, root *os.File, plan rc0Boot
 		intent.Evidence != report.Evidence || intent.Counter != report.Counter || intent.NextCounter != report.NextCounter ||
 		intent.Installation != plan.Installation || intent.PolicyDigest != report.PolicyDigest ||
 		intent.PolicyRevision != report.PolicyRevision || !matchesRC0InitialStamp(root, rc0NFSRecoveryIntentRole, stamp) {
-		return intent, stamp, errRC0Review
+		return intent, stamp, backend, errRC0Review
 	}
 	encoded, err := nfsowner.EncodeRecoveryIntent(intent)
 	defer clear(encoded)
 	if err != nil || !bytes.Equal(encoded, data) {
-		return intent, stamp, errRC0Review
+		return intent, stamp, backend, errRC0Review
 	}
-	return intent, stamp, checkRC0NFSRecoveryBackend(approval.NFS, intent)
+	backend, err = admitRC0NFSRecoveryBackend(approval.NFS, intent)
+	return intent, stamp, backend, err
 }
 
 func openRC0NFSRecoveryBoot(ctx context.Context, root *os.File, plan rc0BootPlan,
 	approval *rc0StorageApproval, policy []byte) (_ *rc0NFSRecoveryBoot, result error) {
-	intent, stamp, err := validateRC0NFSRecoveryBoot(ctx, root, plan, approval, policy)
+	intent, stamp, backend, err := validateRC0NFSRecoveryBoot(ctx, root, plan, approval, policy)
 	if err != nil {
 		return nil, err
 	}
-	r := &rc0NFSRecoveryBoot{root: root, intent: intent, intentAt: stamp}
+	r := &rc0NFSRecoveryBoot{root: root, intent: intent, intentAt: stamp, backend: backend}
 	defer func() {
 		if result != nil {
 			result = errors.Join(result, r.close())
@@ -121,11 +123,11 @@ func (r *rc0NFSRecoveryBoot) check(ctx context.Context) error {
 	return ctx.Err()
 }
 
-func (r *rc0NFSRecoveryBoot) notify(ctx context.Context, endpoint *rc0NFSApproval) error {
+func (r *rc0NFSRecoveryBoot) notify(ctx context.Context) error {
 	if err := r.check(ctx); err != nil {
 		return err
 	}
-	if err := runRC0NFSRecoveryBackend(ctx, endpoint, r.intent, r.journal); err != nil {
+	if err := r.backend.notify(ctx, r.intent, r.journal); err != nil {
 		return err
 	}
 	summary, err := r.journal.Summary(ctx)

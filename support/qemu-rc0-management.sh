@@ -224,6 +224,11 @@ case " $(cat /proc/cmdline) " in
     *' phantowd.state=mixed-storage-read-only-client '*) phase=mixed-storage-read-only-client ;;
     *) exit 1 ;;
 esac
+# Retained NSM records include the real UTS name on both server boots.
+case "$phase" in
+    nfs-lock-*-server) hostname rc0-nfs-server ;;
+    nfs-lock-*-client) hostname rc0-nfs-peer ;;
+esac
 case " $(cat /proc/cmdline) " in
     *' phantowd.smb_archive_rollback=1 '*) export PHANTOWD_RC0_SMB_ARCHIVE_ROLLBACK=1 ;;
     *' phantowd.samba-state-recovery=1 '*)

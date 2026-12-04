@@ -2479,8 +2479,8 @@ partial delivery and the end of NLM grace. The upstream notifier can
 resolve peer names from its queue and can end grace when the queue is empty.
 Linux declines ordinary unlock operations until grace expires.
 
-The boot-supervisor campaigns require the ARMv5 management API built with
-`-tags=rc0_nfs_recovery_fixture` on a compatible RC0 research image:
+The boot-supervisor campaigns use the ordinary ARMv5 management API on
+a compatible RC0 research image:
 
 ```sh
 sh support/qemu-rc0-management.sh "$images" "$go_binary" "$logs/nfs-boot" nfs-lock-recovery-boot
@@ -2494,7 +2494,9 @@ The original client reclaims its lock and releases it after grace. The
 second replaces only the restarted server's virtual link with an isolated
 socket pair. The original client stays alive on its old link. The
 supervisor refuses readiness, fences NFS ingress and preserves the
-unacknowledged attempt and original database. The test notifier refuses
-other machine, address, interface and kernel-grace configurations.
+unacknowledged attempt and original database. Both campaigns keep the
+server's UTS name fixed across boots and use a 45-second guest grace
+window. The notifier is bound to the approved link and numeric peer.
+The peer acknowledgement and kernel lock reclaim have separate checks.
 [Pinned nfs-utils notifier](https://raw.githubusercontent.com/linux-nfs/nfs-utils/nfs-utils-2-8-6/utils/statd/sm-notify.c) ·
 [Linux NLM unlock](https://raw.githubusercontent.com/gregkh/linux/v6.18.55/fs/lockd/svc4proc.c)

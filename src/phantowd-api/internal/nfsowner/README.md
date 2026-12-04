@@ -206,10 +206,19 @@ the bounded startup window before emitting readiness. A failed delivery
 triggers the retained owner's ingress quarantine and leaves the attempt
 and original database available for review.
 
-The tagged Versatile ARMv5 fixture supplies the notifier for its fixed
-test network. A normal build refuses this recovery grant. The remaining
-work covers production egress and final promotion of the fresh monitor,
-including settlement across boots.
+The ordinary RC0 notifier uses only the approved address and kernel
+interface in the boot network namespace. A peer must be a recorded
+unicast IPv4 address in that interface's directly connected subnet. The
+socket binds the selected interface and source address and disallows
+gateway routes. The notifier asks only that peer's port mapper for its
+UDP NSM port and sends one notification using the retained server name
+and next counter. It performs no DNS lookup. It requires a matching
+transaction and accepted reply from the connected peer. That legacy
+protocol acknowledges receipt without authenticating the remote host.
+The startup budget is shorter than the admitted kernel NLM grace
+window. Timeout or drift retains the journal and quarantine. Final
+promotion of the new monitor state and settlement across boots remain open.
+[Port mapper protocol](https://www.rfc-editor.org/rfc/rfc1833.html)
 [Linux NSM notification handling](https://raw.githubusercontent.com/linux-nfs/nfs-utils/nfs-utils-2-8-6/utils/statd/callback.c)
 [Linux unnamed inode publication](https://man7.org/linux/man-pages/man2/open.2.html)
 [Vendor record format](https://raw.githubusercontent.com/linux-nfs/nfs-utils/nfs-utils-2-8-6/support/nsm/file.c) ·

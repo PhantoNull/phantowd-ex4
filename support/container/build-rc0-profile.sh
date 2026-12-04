@@ -174,6 +174,10 @@ if ! tr -d '\r' < "$evidence/rc0-management.nfs-server.log" |
     echo 'RC0 requires the dirty NFS monitor state refusal proof' >&2
     exit 1
 fi
+for recovery in nfs-lock-recovery-boot nfs-lock-recovery-unreachable; do
+    sh "$external/support/qemu-rc0-management.sh" "$output/images" "$output/host/bin/go" \
+        "$evidence/rc0-management.$recovery" "$recovery"
+done
 
 if [ -n "$reports" ]; then
     comparison="$reports/comparison/rc0-armv5"

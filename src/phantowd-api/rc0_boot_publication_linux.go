@@ -72,7 +72,7 @@ func stageRC0BootGrant(ctx context.Context, root *os.File, plan rc0BootPlan, pol
 		return errRC0Review
 	}
 	if plan.NFSRecoverySHA256 != "" {
-		if _, _, err := validateRC0NFSRecoveryBoot(ctx, root, plan, approval, policy); err != nil {
+		if _, _, _, err := validateRC0NFSRecoveryBoot(ctx, root, plan, approval, policy); err != nil {
 			return err
 		}
 	}
