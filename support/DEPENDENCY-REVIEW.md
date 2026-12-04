@@ -3,6 +3,26 @@
 
 # Dependency review and update qualification
 
+## Linux 6.18.66 stable update (2026-12-04)
+
+The Linux 6.18.66 archive matches SHA-256
+`ec20b4abccab56c0656ae93aa869d650b3436edb6a88cf557b66fb44911811a9`.
+The detached release signature verified on the uncompressed tar stream
+against the pinned stable-signing fingerprint
+`647F28654894E3BD457199BE38DBBDC86092693E`. The GPL-2.0 text digest is
+unchanged. The RC0 LIO, Stage B3 thermal and EX4 reference device-tree
+patches dry-run against these sources with zero fuzz.
+[Stable change log](https://www.kernel.org/pub/linux/kernel/v6.x/ChangeLog-6.18.66) ·
+[Kernel release signature instructions](https://www.kernel.org/category/signatures.html)
+
+The six build profiles and their release metadata select the same kernel
+version. The matching Buildroot kernel and kernel-header hash entries cover
+both consumers of this archive. RC0 keeps NFSv3 and leaves NFSv4 disabled,
+outside the NFSv4.1/4.2 server scope recorded for CVE-2026-99362.
+Clean ARMv5 boots, reproducibility and Stage B3 compilation require new
+results for this source. Physical EX4 and release qualification are open.
+[Advisory scope](https://access.redhat.com/security/cve/cve-2026-99362)
+
 ## RC0 Go security maintenance (2026-11-29)
 
 The matched RC0 archive from [run 46213492716](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46213492716)
