@@ -184,9 +184,11 @@ func TestBuildReleaseManifestWithRC0Comparison(t *testing.T) {
 		t.Fatal(code, err)
 	}
 	var manifest releaseverify.Manifest
+	recordSHA256 := fmt.Sprintf("%x", sha256.Sum256([]byte(record)))
 	if err := json.Unmarshal(output.Bytes(), &manifest); err != nil ||
-		manifest.SourceCommit != commit || len(manifest.Artifacts) != 10 {
-		t.Fatal("builder did not use the comparison commit and roster", err)
+		manifest.SourceCommit != commit || len(manifest.Artifacts) != 10 ||
+		manifest.SchemaVersion != 2 || manifest.RC0ComparisonSHA256 != recordSHA256 {
+		t.Fatal("builder did not bind the exact build receipt", err)
 	}
 	signed := append([]byte(nil), output.Bytes()...)
 	manifestPath, signaturePath := filepath.Join(root, "manifest.json"), filepath.Join(root, "manifest.sig")
@@ -214,8 +216,8 @@ func TestBuildReleaseManifestWithRC0Comparison(t *testing.T) {
 		return report
 	}
 	report := readInspection(0, inspection...)
-	recordSHA256 := fmt.Sprintf("%x", sha256.Sum256([]byte(record)))
 	if !report.Valid || report.ExpectedRC0ComparisonSHA256 != recordSHA256 ||
+		report.SignedRC0ComparisonSHA256 != recordSHA256 || report.RC0ComparisonStatus != "matched" ||
 		report.SourceCommitStatus != "matched" || report.ArtifactChecksumsStatus != "matched" ||
 		report.InstallationAuthorized {
 		t.Fatal("receipt did not bind verified source and artifacts", report)
@@ -229,11 +231,17 @@ func TestBuildReleaseManifestWithRC0Comparison(t *testing.T) {
 	var plan releaseverify.InstallationPreview
 	if err := json.Unmarshal(output.Bytes(), &plan); err != nil || !plan.Verification.Valid ||
 		plan.Verification.ExpectedRC0ComparisonSHA256 != recordSHA256 || plan.StagingVerified == nil ||
+		plan.Verification.RC0ComparisonStatus != "matched" ||
 		!*plan.StagingVerified || plan.InstallationAuthorized || len(plan.WriteOperations) != 0 {
 		t.Fatal("receipt-bound staging preview differed", err, plan)
 	}
 
 	absent := append(append([]string(nil), inspection...), "--artifacts", filepath.Join(root, "absent"))
+	withoutReceipt := append(append([]string(nil), inspection[:len(inspection)-2]...), "--artifacts", filepath.Join(root, "absent"))
+	report = readInspection(2, withoutReceipt...)
+	if !report.SignatureValid || report.ArtifactsChecked || report.RC0ComparisonStatus != "required" {
+		t.Fatal("missing comparison receipt reached payload access", report)
+	}
 	putReceipt(strings.Replace(record, commit, strings.Repeat("a", 40), 1))
 	report = readInspection(2, absent...)
 	if !report.SignatureValid || report.ArtifactsChecked || report.SourceCommitStatus != "mismatch" {
@@ -276,8 +284,9 @@ func TestBuildReleaseManifestWithRC0Comparison(t *testing.T) {
 		t.Fatal("the signed inspection lost the receipt binding", report)
 	}
 	putReceipt(strings.Replace(record, "run_attempt=1", "run_attempt=2", 1))
-	if report := readInspection(0, inspection...); !report.Valid {
-		t.Fatal("the alternate attempt should still match signed payloads", report)
+	if report := readInspection(2, absent...); report.ArtifactsChecked ||
+		report.ArtifactChecksumsStatus != "matched" || report.RC0ComparisonStatus != "mismatch" {
+		t.Fatal("an alternate attempt reached payload access", report)
 	}
 	const mismatch = "--rc0-comparison-receipt differs from the independently recorded SHA-256"
 	refused(pinnedBuild, mismatch)
@@ -363,8 +372,17 @@ func TestBuildReleaseManifestWithRC0Comparison(t *testing.T) {
 	start := slices.Index(withSource, "--buildroot-version")
 	versionlessArgs := slices.Delete(slices.Clone(withSource), start, start+4)
 	output.Reset()
-	if code, err := run(versionlessArgs, &output); code != 0 || err != nil || !bytes.Equal(output.Bytes(), signed) {
+	expected := bytes.Replace(signed, []byte(fmt.Sprintf("%x", sha256.Sum256([]byte(combined)))),
+		[]byte(fmt.Sprintf("%x", sha256.Sum256([]byte(versioned)))), 1)
+	if code, err := run(versionlessArgs, &output); code != 0 || err != nil || !bytes.Equal(output.Bytes(), expected) {
 		t.Fatal("builder did not derive both versions from the verified receipt", code, err)
+	}
+	signed = bytes.Clone(output.Bytes())
+	if err := os.WriteFile(manifestPath, signed, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(signaturePath, ed25519.Sign(private, signed), 0600); err != nil {
+		t.Fatal(err)
 	}
 	refused(append(slices.Clone(versionlessArgs), "--buildroot-version", "2025.02.19"), "declared component versions differ")
 	refused(append(slices.Clone(versionlessArgs), "--kernel-version", "6.18.56"), "declared component versions differ")

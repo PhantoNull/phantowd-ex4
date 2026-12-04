@@ -26,6 +26,7 @@ const (
 	SignatureFilename    = "manifest.sig"
 	manifestFormat       = "phantowd-release-manifest"
 	manifestVersion      = 1
+	rc0ManifestVersion   = 2
 	maxManifestSize      = 64 * 1024
 	maxArtifacts         = 16
 	maxHardwareRevisions = 16
@@ -45,19 +46,20 @@ var (
 // Manifest is the versioned, signed metadata accompanying release assets.
 // The detached signature covers the exact bytes of the JSON file.
 type Manifest struct {
-	Format            string     `json:"format"`
-	SchemaVersion     int        `json:"schema_version"`
-	Product           string     `json:"product"`
-	ReleaseVersion    string     `json:"release_version"`
-	Channel           string     `json:"channel"`
-	ModelID           string     `json:"model_id"`
-	HardwareRevisions []string   `json:"hardware_revisions"`
-	SourceCommit      string     `json:"source_commit"`
-	BuildrootVersion  string     `json:"buildroot_version"`
-	KernelVersion     string     `json:"kernel_version"`
-	MinimumInstaller  string     `json:"minimum_installer"`
-	SigningKeyID      string     `json:"signing_key_id"`
-	Artifacts         []Artifact `json:"artifacts"`
+	Format              string     `json:"format"`
+	SchemaVersion       int        `json:"schema_version"`
+	Product             string     `json:"product"`
+	ReleaseVersion      string     `json:"release_version"`
+	Channel             string     `json:"channel"`
+	ModelID             string     `json:"model_id"`
+	HardwareRevisions   []string   `json:"hardware_revisions"`
+	SourceCommit        string     `json:"source_commit"`
+	BuildrootVersion    string     `json:"buildroot_version"`
+	KernelVersion       string     `json:"kernel_version"`
+	MinimumInstaller    string     `json:"minimum_installer"`
+	SigningKeyID        string     `json:"signing_key_id"`
+	RC0ComparisonSHA256 string     `json:"rc0_comparison_sha256,omitempty"`
+	Artifacts           []Artifact `json:"artifacts"`
 }
 
 // Artifact describes one file in the bundle directory.
@@ -103,6 +105,8 @@ type Report struct {
 	ArtifactChecksumsStatus         string             `json:"artifact_checksums_status,omitempty"`
 	ExpectedArtifactChecksumsSHA256 string             `json:"expected_artifact_checksums_sha256,omitempty"`
 	ExpectedRC0ComparisonSHA256     string             `json:"expected_rc0_comparison_sha256,omitempty"`
+	SignedRC0ComparisonSHA256       string             `json:"signed_rc0_comparison_sha256,omitempty"`
+	RC0ComparisonStatus             string             `json:"rc0_comparison_status,omitempty"`
 	ComponentVersions               *ComponentVersions `json:"component_versions,omitempty"`
 	ExpectedComponentVersions       *ComponentVersions `json:"expected_component_versions,omitempty"`
 	ComponentVersionsStatus         string             `json:"component_versions_status,omitempty"`
@@ -250,6 +254,11 @@ func ValidateSourceCommit(commit string) error {
 // InspectManifestForSource also checks an optional independently selected
 // source commit before returning a manifest capable of artifact verification.
 func InspectManifestForSource(manifestReader, signatureReader io.Reader, publicKey ed25519.PublicKey, modelID, hardwareRevision, channel, expectedSource string) (*VerifiedManifest, Report, error) {
+	return InspectManifestWithPrerequisites(manifestReader, signatureReader, publicKey,
+		modelID, hardwareRevision, channel, InspectionPrerequisites{ExpectedSourceCommit: expectedSource})
+}
+
+func inspectSignedManifest(manifestReader, signatureReader io.Reader, publicKey ed25519.PublicKey, modelID, hardwareRevision, channel, expectedSource string) (*VerifiedManifest, Report, error) {
 	report := Report{
 		Format:        "phantowd-release-verification",
 		SchemaVersion: 1,
@@ -338,6 +347,7 @@ func InspectManifestForSource(manifestReader, signatureReader io.Reader, publicK
 		return nil, report, nil
 	}
 	report.SourceCommit = manifest.SourceCommit
+	report.SignedRC0ComparisonSHA256 = manifest.RC0ComparisonSHA256
 	if expectedSource != "" {
 		if report.SourceCommit != expectedSource {
 			report.SourceCommitStatus = "mismatch"
@@ -464,7 +474,7 @@ func InspectWithPrerequisites(manifestReader, signatureReader io.Reader, publicK
 	if prerequisites.StagingLimitBytes != 0 {
 		return Report{}, errors.New("staging byte limit requires a staging rehearsal")
 	}
-	verified, report, err := inspectMetadataWithPrerequisites(manifestReader, signatureReader, publicKey,
+	verified, report, err := InspectManifestWithPrerequisites(manifestReader, signatureReader, publicKey,
 		modelID, hardwareRevision, channel, prerequisites)
 	if err != nil || verified == nil {
 		return report, err
@@ -475,12 +485,14 @@ func InspectWithPrerequisites(manifestReader, signatureReader io.Reader, publicK
 // InspectReleaseMetadata authenticates the signed manifest and checks the
 // requested prerequisites. The returned verdict applies only to metadata.
 func InspectReleaseMetadata(manifestReader, signatureReader io.Reader, publicKey ed25519.PublicKey, modelID, hardwareRevision, channel string, prerequisites InspectionPrerequisites) (Report, bool, error) {
-	verified, report, err := inspectMetadataWithPrerequisites(manifestReader, signatureReader, publicKey,
+	verified, report, err := InspectManifestWithPrerequisites(manifestReader, signatureReader, publicKey,
 		modelID, hardwareRevision, channel, prerequisites)
 	return report, verified != nil, err
 }
 
-func inspectMetadataWithPrerequisites(manifestReader, signatureReader io.Reader, publicKey ed25519.PublicKey, modelID, hardwareRevision, channel string, prerequisites InspectionPrerequisites) (*VerifiedManifest, Report, error) {
+// InspectManifestWithPrerequisites verifies the signed metadata and the
+// selected build before it returns a manifest capable of reading payloads.
+func InspectManifestWithPrerequisites(manifestReader, signatureReader io.Reader, publicKey ed25519.PublicKey, modelID, hardwareRevision, channel string, prerequisites InspectionPrerequisites) (*VerifiedManifest, Report, error) {
 	receipt := prerequisites.rc0Comparison
 	if receipt != nil && (receipt.checksums != prerequisites.ExpectedArtifactChecksums ||
 		receipt.commit != prerequisites.ExpectedSourceCommit || !rc0ResearchTarget(modelID, hardwareRevision, channel) ||
@@ -499,7 +511,7 @@ func inspectMetadataWithPrerequisites(manifestReader, signatureReader io.Reader,
 			return nil, Report{}, errors.New("installer version must use strict v-prefixed SemVer syntax")
 		}
 	}
-	verified, report, err := InspectManifestForSource(manifestReader, signatureReader, publicKey,
+	verified, report, err := inspectSignedManifest(manifestReader, signatureReader, publicKey,
 		modelID, hardwareRevision, channel, prerequisites.ExpectedSourceCommit)
 	if receipt != nil {
 		report.ExpectedRC0ComparisonSHA256 = receipt.SHA256()
@@ -515,6 +527,19 @@ func inspectMetadataWithPrerequisites(manifestReader, signatureReader io.Reader,
 	verified, report = verified.RequireComponentVersions(prerequisites.ExpectedComponentVersions)
 	if verified == nil {
 		return nil, report, nil
+	}
+	if report.SignedRC0ComparisonSHA256 != "" {
+		if receipt == nil {
+			report.RC0ComparisonStatus = "required"
+			report.Findings = append(report.Findings, "signed RC0 release requires its independently retained comparison receipt")
+			return nil, report, nil
+		}
+		if report.SignedRC0ComparisonSHA256 != report.ExpectedRC0ComparisonSHA256 {
+			report.RC0ComparisonStatus = "mismatch"
+			report.Findings = append(report.Findings, "signed RC0 comparison digest differs from the selected receipt")
+			return nil, report, nil
+		}
+		report.RC0ComparisonStatus = "matched"
 	}
 	if installerVersion != "" {
 		assessment := verified.AssessInstallerVersion(installerVersion)
@@ -586,8 +611,16 @@ func AssessUpgradeVersion(report Report, currentVersion string) Report {
 
 func validateManifest(manifest Manifest) error {
 	var problems []string
-	if manifest.Format != manifestFormat || manifest.SchemaVersion != manifestVersion {
+	if manifest.Format != manifestFormat ||
+		manifest.SchemaVersion != manifestVersion && manifest.SchemaVersion != rc0ManifestVersion {
 		problems = append(problems, "unsupported release manifest format or schema version")
+	}
+	if manifest.SchemaVersion == rc0ManifestVersion {
+		if manifest.ModelID != rc0ResearchModelID || !digestPattern.MatchString(manifest.RC0ComparisonSHA256) {
+			problems = append(problems, "schema 2 requires the nightly QEMU research target and an RC0 comparison digest")
+		}
+	} else if manifest.RC0ComparisonSHA256 != "" {
+		problems = append(problems, "an RC0 comparison digest requires manifest schema 2")
 	}
 	if manifest.Product != "phantowd" {
 		problems = append(problems, "product must be phantowd")

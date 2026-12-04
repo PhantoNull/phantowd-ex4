@@ -1237,6 +1237,13 @@ in the independent build evidence. Supply it with
 checking a signed bundle. This checks the recorded workflow attempt even
 when another receipt would match the same payloads.
 
+New manifests built with an RC0 receipt also carry that receipt's SHA-256 in
+the signed schema 2 metadata. Inspection requires the exact receipt and
+refuses missing or different bytes before opening, staging or downloading any
+payload. A successful inspection records `rc0_comparison_status=matched`.
+The original schema 1 release continues to use its independently checked
+signing key, source commit and payload roster.
+
 For a research bundle containing the ten compared files, pass the full receipt
 to `phantowd-lab build-release-manifest --rc0-comparison-receipt FILE` with an
 explicit payload list. The builder uses the receipt's source commit and checks

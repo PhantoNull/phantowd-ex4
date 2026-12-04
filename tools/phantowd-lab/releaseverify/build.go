@@ -13,7 +13,7 @@ import (
 	"strings"
 )
 
-// BuildSpec supplies declarations for an UNSIGNED schema1 manifest. Versions,
+// BuildSpec supplies declarations for an unsigned manifest. Versions,
 // source commit, target and hardware revisions are caller declarations, not
 // build provenance or qualified device identities.
 // RC0Comparison binds source and artifacts to a trusted image or research
@@ -34,7 +34,7 @@ type BuildSpec struct {
 type PayloadSpec struct{ Name, Role string }
 
 // BuildUnsignedManifest reads only the named regular files and emits complete
-// deterministic schema1 JSON, sorted by revision/name, or no bytes on error.
+// deterministic JSON, sorted by revision/name, or no bytes on error.
 // It signs nothing and creates no VerifiedManifest, file, trust or install grant.
 // Payload observations are point-in-time; a future signer/installer must own
 // immutable staging and independently reverify bytes and build provenance.
@@ -99,6 +99,10 @@ func BuildUnsignedManifest(spec BuildSpec, payloads []PayloadSpec, directory str
 		BuildrootVersion: spec.BuildrootVersion, KernelVersion: spec.KernelVersion,
 		MinimumInstaller: spec.MinimumInstaller, SigningKeyID: "sha256:" + digest(publicKey),
 		Artifacts: make([]Artifact, len(payloads)),
+	}
+	if comparison != nil {
+		manifest.SchemaVersion = rc0ManifestVersion
+		manifest.RC0ComparisonSHA256 = comparison.SHA256()
 	}
 	for i, payload := range payloads {
 		// Internal placeholders permit reuse of ALL existing semantic gates

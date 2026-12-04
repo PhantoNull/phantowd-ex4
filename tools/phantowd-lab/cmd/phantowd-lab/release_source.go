@@ -110,20 +110,20 @@ func bindReleaseBuildFlags(flags *flag.FlagSet) releaseBuildFlags {
 	}
 }
 
-func (flags releaseBuildFlags) read(model, revision, channel string) (releaseverify.InspectionPrerequisites, string, error) {
+func (flags releaseBuildFlags) read(model, revision, channel string) (releaseverify.InspectionPrerequisites, *releaseverify.RC0ComparisonReceipt, error) {
 	if flags.comparison.path != "" && (*flags.source != "" || *flags.checksums != "") {
-		return releaseverify.InspectionPrerequisites{}, "", errors.New("use either --rc0-comparison-receipt or separate source and checksum expectations")
+		return releaseverify.InspectionPrerequisites{}, nil, errors.New("use either --rc0-comparison-receipt or separate source and checksum expectations")
 	}
 	receipt, err := flags.comparison.read()
 	if err != nil {
-		return releaseverify.InspectionPrerequisites{}, "", err
+		return releaseverify.InspectionPrerequisites{}, nil, err
 	}
 	if receipt == nil {
 		checksums, err := readExpectedArtifactChecksums(*flags.checksums)
 		return releaseverify.InspectionPrerequisites{
 			ExpectedSourceCommit: *flags.source, ExpectedArtifactChecksums: checksums,
-		}, "", err
+		}, nil, err
 	}
 	prerequisites, err := receipt.InspectionPrerequisites(model, revision, channel)
-	return prerequisites, receipt.SHA256(), err
+	return prerequisites, receipt, err
 }

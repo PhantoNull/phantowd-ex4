@@ -352,27 +352,29 @@ func inspectGitHubRelease(args []string, output io.Writer) (int, error) {
 	if err != nil {
 		return 1, err
 	}
-	prerequisites, comparisonSHA256, err := buildFlags.read(*modelID, *revision, *channel)
+	prerequisites, comparison, err := buildFlags.read(*modelID, *revision, *channel)
 	if err != nil {
 		return 1, err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
-	result, err := githubrelease.Inspect(ctx, githubrelease.Options{
+	options := githubrelease.Options{
 		APIBase: githubrelease.DefaultAPIBase, Owner: githubrelease.ProjectOwner,
 		Repository: githubrelease.ProjectRepository, Tag: *tag, PublicKey: publicKey,
 		ModelID: *modelID, Revision: *revision, Channel: *channel, InstallerVersion: *installerVersion,
-		RequireUpgradeFrom: upgradeFrom, ExpectedSourceCommit: prerequisites.ExpectedSourceCommit,
-		ExpectedArtifactChecksums: prerequisites.ExpectedArtifactChecksums,
-		ExpectedComponentVersions: prerequisites.ExpectedComponentVersions,
-	})
+		RequireUpgradeFrom: upgradeFrom, RC0Comparison: comparison,
+	}
+	if comparison == nil {
+		options.ExpectedSourceCommit = prerequisites.ExpectedSourceCommit
+		options.ExpectedArtifactChecksums = prerequisites.ExpectedArtifactChecksums
+	}
+	result, err := githubrelease.Inspect(ctx, options)
 	if err != nil {
 		return 1, err
 	}
 	if *currentVersion != "" && (!*requireUpgrade || result.Verification.ArtifactsChecked) {
 		result.Verification = releaseverify.AssessUpgradeVersion(result.Verification, *currentVersion)
 	}
-	result.Verification.ExpectedRC0ComparisonSHA256 = comparisonSHA256
 	if err := writeJSON(output, result); err != nil {
 		return 1, err
 	}

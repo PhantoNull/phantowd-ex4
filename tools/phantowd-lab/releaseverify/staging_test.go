@@ -27,7 +27,7 @@ func TestPairedStageKeepsCandidateAndFallbackTogether(t *testing.T) {
 	fallback := makeBundle(t, "wd-my-cloud-ex4", []string{"board-r1"}, fallbackContent)
 	admit := func(manifest, signature []byte, key ed25519.PublicKey) *VerifiedManifest {
 		t.Helper()
-		verified, _, err := inspectMetadataWithPrerequisites(bytes.NewReader(manifest), bytes.NewReader(signature), key,
+		verified, _, err := InspectManifestWithPrerequisites(bytes.NewReader(manifest), bytes.NewReader(signature), key,
 			"wd-my-cloud-ex4", "board-r1", "nightly", InspectionPrerequisites{InstallerVersion: "v0.1.0"})
 		if err != nil || verified == nil {
 			t.Fatalf("test bundle was refused: %v", err)
