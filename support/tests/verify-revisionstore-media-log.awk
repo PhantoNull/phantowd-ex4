@@ -86,6 +86,9 @@ BEGIN {
     } else if (profile == "trial") {
         stage = "PHANTOWD_UPDATE_TRIAL_EXT4_PREPARED synthetic_ext4=true snapshot=true"
         done = "PHANTOWD_UPDATE_TRIAL_EXT4 status=verified short_write=verified enospc=verified intent=verified diagnostic=verified normal_unmount=true"
+        expected[++required] = "TestRetainUnpublishedFallbackKeepsCandidateReview"
+        split("incomplete_stage synced_intent stage_already_retained", unpublished, " ")
+        for (i = 1; i <= 3; i++) { expected[++required] = "TestRetainUnpublishedFallbackKeepsCandidateReview/" unpublished[i] }
         expected[++required] = "TestFallbackConfirmationRechecksBootAndHealthBeforeRetiringIntent"
         split("last_fresh_sample expired_readiness different_boot clock_moved_backward unavailable_clock", fallback, " ")
         for (i = 1; i <= 5; i++) { expected[++required] = "TestFallbackConfirmationRechecksBootAndHealthBeforeRetiringIntent/" fallback[i] }

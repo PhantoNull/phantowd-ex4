@@ -4521,7 +4521,12 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   the trial refuse pending evidence. A child short-write test and a disposable
   ARMv5 ext4 test exercise publication failure while preserving the current
   record. A synced publication intent remains until the replaced record is
-  durable. A process killed just after rename leaves review evidence, even
+  durable. If a fallback confirmation stops before rename, its independently
+  retained approval can identify the exact previous candidate review. Host
+  and ARMv5 ext4 tests preserve a partial stage, a synced stage and intent,
+  and a stage already moved before its intent. In every case the review
+  keeps its original revision and a new confirmation uses fresh health.
+  A process killed just after rename leaves review evidence, even
   when the pending file is gone. The trial journal preserves the intent and
   record for recovery. An explicit same-boot rehearsal now retains the exact
   approval outside the journal before publishing a fallback confirmation.

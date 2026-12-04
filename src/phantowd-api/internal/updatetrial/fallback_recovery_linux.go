@@ -12,6 +12,24 @@ import (
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/revisionstore"
 )
 
+// RetainUnpublishedFallback preserves a stage interrupted before the fallback
+// confirmation replaced the current record. The independently retained approval
+// must identify the exact candidate review still in the closed journal. The
+// owner holds the state-root lock and supplies a private same-filesystem
+// evidence directory and unused names for this attempt. A later confirmation
+// requires fresh boot and health evidence.
+func RetainUnpublishedFallback(ctx context.Context, directory, evidence *os.File, approved Record, binding Binding,
+	retainedStage, retainedIntent string) error {
+	if approved.Validate() != nil {
+		return ErrInvalid
+	}
+	if approved.Phase() != FallbackConfirmed || approved.data.Binding != binding {
+		return ErrTransition
+	}
+	return revisionstore.RetainUnpublishedStage(ctx, directory, evidence, journalCodec(), approved.reviewedCandidate(),
+		retainedStage, retainedIntent)
+}
+
 // ReconcilePublishedFallback completes an already published confirmation after
 // a writer interruption. The owner supplies the independently retained receipt,
 // verified trial binding, running fallback image and newly observed health. The

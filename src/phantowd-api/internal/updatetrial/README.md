@@ -91,6 +91,15 @@ the receipt, before updating the journal. Keep the independent receipt when
 the procedure needs to reconcile a late refusal. Fresh evidence from that
 fallback boot can complete the publication through reconciliation.
 
+If the writer stopped before renaming the stage, hold the state-root lock,
+close the journal and use `RetainUnpublishedFallback` with the independently
+retained approval and trial binding. The operation matches the exact previous
+candidate review, then saves the stage and any intent under unused
+attempt-specific names in a private directory on the same filesystem. A repeat
+can finish retention if interrupted. The original review remains at its
+existing revision. To confirm the fallback, start a new attempt with fresh
+kernel and health observations.
+
 If the writer exits after the replacement reached its final name, close the
 journal before calling `ReconcilePublishedFallback`. Supply the separately
 retained approval, the independently verified trial binding and running
