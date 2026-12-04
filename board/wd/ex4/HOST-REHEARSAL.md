@@ -387,6 +387,18 @@ digest was refused before guest startup.
 [Candidate comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46703826034) ·
 [Fallback comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46698480870)
 
+The exact promoted `develop` commit `bd83f7a` and previous `e906d397`
+passed an ext2 rehearsal with two disposable Ed25519 keys. Staging
+verified ten payloads from each archived build. The tested modes covered
+trial interruption and fallback approval, management rollback with
+authenticated HTTPS, and interruptions with active SMB and NFS clients.
+The fallback verified the saved file checkpoints and performed new writes.
+The separate verifier checked the two signatures again, the approved
+manifests, the pinned image receipts and all four guest log inventories.
+These results use the generic ARMv5 QEMU profile.
+[Candidate comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47225435396) ·
+[Fallback comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47177066262)
+
 ### Rehearse management access after a return to the previous image
 
 Use the archive runner above with `management-rollback` and the paired
