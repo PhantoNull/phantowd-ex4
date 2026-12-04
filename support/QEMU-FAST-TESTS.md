@@ -2467,6 +2467,8 @@ monitor with the next odd state counter. It first verifies that the old
 byte range is free, then runs the notifier on the copy during NLM grace.
 An acknowledged notification, a conflict on that byte range, release by
 the original client and successful local reacquisition are required. The
+owner persists the attempt before notifying and reopens the durable
+acknowledgement after the reply. A repeat notification is refused. The
 client uses only the isolated Ethernet socket pair. The runner compares
 the state and record digests between boots and requires clean service drain.
 

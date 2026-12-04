@@ -179,8 +179,27 @@ state requires review and keeps any saved copy. An existing intent fences
 ordinary startup and offline monitor provisioning. The QEMU campaign
 exercises a lost command response, no-replacement retry, preserved conflict,
 startup refusal with an empty queue, and persistence across a further
-abrupt guest stop and boot. The network delivery transaction and its
-recovery remain release work.
+abrupt guest stop and boot.
+
+The notification owner opens the exact canonical prepared intent in a
+retained private ext4 workspace. The journal binds its digest, peer
+ordering and next counter to the Linux boot ID. Each peer receives a
+synced, no-replacement attempt before the caller can send. Only the exact
+live attempt can record a separate acknowledgement after the notifier
+confirms the peer. Reopening preserves acknowledgements and uncertain
+attempts. Both states refuse a repeat send. A journal from another boot
+can be reviewed; a new notification round requires reconciliation with
+a new counter. Unexpected roles and acknowledgements without attempts
+require review.
+
+The live-client QEMU fixture supplies the recovery workspace and grace
+window and exercises this journal with the stock notifier. It requires
+the specific peer acknowledgement, lock contention after reclaim and
+ordinary release. A protocol acknowledgement reports receipt of the
+notification. Kernel lock reclaim is checked separately in that fixture.
+The production boot fence covers both intent and journal roles. Product
+recovery boot, admitted egress and settlement across boots remain open.
+[Linux NSM notification handling](https://raw.githubusercontent.com/linux-nfs/nfs-utils/nfs-utils-2-8-6/utils/statd/callback.c)
 [Linux unnamed inode publication](https://man7.org/linux/man-pages/man2/open.2.html)
 [Vendor record format](https://raw.githubusercontent.com/linux-nfs/nfs-utils/nfs-utils-2-8-6/support/nsm/file.c) ·
 [Linux NSM registration](https://raw.githubusercontent.com/gregkh/linux/v6.18.55/fs/lockd/mon.c)

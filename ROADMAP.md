@@ -1679,8 +1679,13 @@ original counter and peer files are retained. The candidate must settle the
 same intent after a lost response and refuse ordinary NFS startup while the
 intent exists, including with an empty monitor queue. The QEMU campaign
 reopens that intent after an abrupt guest termination and verifies the
-original data, counter and record. Product restart
-admission, notification outcomes and recovery after partial delivery remain open.
+original data, counter and record. The notification owner now binds a
+durable per-peer journal to the prepared intent and Linux boot ID. The
+live-client QEMU fixture persists the attempt before the notifier and
+reopens the acknowledgement after the exact peer replies. Uncertain
+attempts remain distinct from acknowledged peers and require review.
+Product recovery boot, notification egress and reconciliation across
+boot IDs remain open.
 [Monitor state contract](src/phantowd-api/internal/nfsowner/README.md)
 [Interruption fixture](support/QEMU-FAST-TESTS.md#managed-nfsv3-lock-interruption)
 

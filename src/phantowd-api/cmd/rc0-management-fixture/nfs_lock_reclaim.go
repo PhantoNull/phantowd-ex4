@@ -144,6 +144,10 @@ func rehearseNFSLockReclaim(ctx context.Context, policy, directory string, uid, 
 	if err := verifyNFSWritePayload(directory+"/"+nfsLockCheckpoint, nfsLockPayload, uid, gid); err != nil {
 		return err
 	}
+	intent, err := prepareFixtureNFSDelivery(ctx, policy)
+	if err != nil {
+		return err
+	}
 	next, err := stageNFSReclaimFixture(ctx)
 	if err != nil {
 		return err
@@ -171,15 +175,8 @@ func rehearseNFSLockReclaim(ctx context.Context, policy, directory string, uid, 
 
 	notifyCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	if err := nfsCommand(notifyCtx, "/usr/sbin/sm-notify", "-d", "-m", "1", "-P", nfsReclaimCopy); err != nil {
+	if err := notifyFixtureNFSRecovery(notifyCtx, intent, next); err != nil {
 		return err
-	}
-	copyState, err := os.ReadFile(nfsReclaimCopy + "/state")
-	if err != nil || !bytes.Equal(next, copyState) {
-		return errors.Join(errors.New("notifier used an unexpected state counter"), err)
-	}
-	if _, err := os.Lstat(nfsReclaimCopy + "/sm.bak/" + rc0NFSAllowed); !errors.Is(err, os.ErrNotExist) {
-		return errors.New("notifier did not retire the acknowledged peer")
 	}
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()

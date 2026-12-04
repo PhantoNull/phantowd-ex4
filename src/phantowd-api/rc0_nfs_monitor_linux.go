@@ -10,8 +10,13 @@ import (
 	"os"
 	"slices"
 
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/nfsowner"
 	"golang.org/x/sys/unix"
 )
+
+func rc0NFSRecoveryPending(root *os.File) bool {
+	return !rc0AbsentRole(root, rc0NFSRecoveryIntentRole) || !rc0AbsentRole(root, nfsowner.RecoveryDeliveryRole)
+}
 
 type rc0NFSMonitorState struct {
 	root, directory *os.File
@@ -23,7 +28,7 @@ type rc0NFSMonitorState struct {
 // database left behind by a crash requires a separate reboot-recovery
 // transaction before starting another monitor.
 func openRC0NFSMonitorState(ctx context.Context, root *os.File) (_ *rc0NFSMonitorState, result error) {
-	if !rc0AbsentRole(root, rc0NFSRecoveryIntentRole) {
+	if rc0NFSRecoveryPending(root) {
 		return nil, errRC0Review
 	}
 	state, err := openRC0NFSMonitorLayout(ctx, root)
@@ -114,7 +119,7 @@ func readRC0NFSStateNumber(directory *os.File) (_ uint32, stamp unix.Stat_t, res
 }
 
 func (s *rc0NFSMonitorState) check(ctx context.Context) error {
-	if !rc0AbsentRole(s.root, rc0NFSRecoveryIntentRole) {
+	if rc0NFSRecoveryPending(s.root) {
 		return errRC0Review
 	}
 	return s.checkLayout(ctx)

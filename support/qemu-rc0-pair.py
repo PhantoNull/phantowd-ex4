@@ -84,6 +84,7 @@ PAIRS = {
     },
     NFS_LOCK_RECLAIM: {
         "server": (
+            "PHANTOWD_RC0_NFS_DELIVERY attempt=durable acknowledgement=durable replay=refused",
             "PHANTOWD_RC0_NFS_LOCK_RECLAIM_SERVER before=free notification=acknowledged after=conflict",
             "PHANTOWD_RC0_NFS_LOCK_RECLAIM_DRAIN release=verified reacquire=verified drain=verified",
             "PHANTOWD_RC0_STATE_UNMOUNTED phase=nfs-lock-reclaim-server",

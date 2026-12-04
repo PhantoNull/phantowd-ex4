@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/nfsowner"
 )
 
 func TestRC0NFSRecoveryIntentPublication(t *testing.T) {
@@ -27,7 +29,7 @@ func TestRC0NFSRecoveryIntentPublication(t *testing.T) {
 	ctx := context.Background()
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
-	if err := linkRC0NFSRecoveryIntent(cancelled, root, []byte("cancelled")); !errors.Is(err, context.Canceled) {
+	if err := nfsowner.PublishRecoveryIntent(cancelled, root, []byte("cancelled")); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled publication returned %v", err)
 	}
 	if !rc0AbsentRole(root, rc0NFSRecoveryIntentRole) {
@@ -74,7 +76,7 @@ func TestRC0NFSRecoveryIntentPublication(t *testing.T) {
 	if err != nil || !os.SameFile(first, last) {
 		t.Fatalf("replayed preparation replaced the original: %v", err)
 	}
-	if err := linkRC0NFSRecoveryIntent(ctx, root, []byte("replace")); !errors.Is(err, os.ErrExist) {
+	if err := nfsowner.PublishRecoveryIntent(ctx, root, []byte("replace")); !errors.Is(err, os.ErrExist) {
 		t.Fatalf("competing no-replacement link = %v", err)
 	}
 	unchanged, err := os.ReadFile(intentPath)

@@ -16,12 +16,10 @@ import (
 	"os"
 	"strings"
 
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/nfsowner"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/nfsconfig"
 	"golang.org/x/sys/unix"
 )
-
-const rc0NFSRecoveryMaxPeers = 128
-const rc0NFSRecoveryMaxRecord = 4096
 
 type rc0NFSRecoveryReview struct {
 	SchemaVersion  int    `json:"schema_version"`
@@ -119,7 +117,7 @@ func inspectRC0NFSRecovery(ctx context.Context, root *os.File, policy nfsconfig.
 		if unix.Fstat(int(child.Fd()), &directoryStamps[i]) != nil {
 			return errRC0Review
 		}
-		names, err := listRC0InitialRoles(child, rc0NFSRecoveryMaxPeers-len(records))
+		names, err := listRC0InitialRoles(child, nfsowner.MaxRecoveryPeers-len(records))
 		if err != nil {
 			return err
 		}
@@ -216,7 +214,7 @@ func readRC0NFSRecoveryPeer(directory *os.File, role, name, hostname string, pre
 		return rc0NFSObservedPeer{}, errRC0Review
 	}
 	file, err := openRC0ValidatedFile(directory, name, func(st unix.Stat_t) bool {
-		return privateStartupFileSafe(st, rc0NFSMonitorOwner, rc0NFSRecoveryMaxRecord) &&
+		return privateStartupFileSafe(st, rc0NFSMonitorOwner, nfsowner.MaxRecoveryRecordBytes) &&
 			st.Gid == rc0NFSMonitorOwner && st.Mode == unix.S_IFREG|0600
 	})
 	if err != nil {
@@ -226,7 +224,7 @@ func readRC0NFSRecoveryPeer(directory *os.File, role, name, hostname string, pre
 	if _, err := unix.Fgetxattr(int(file.Fd()), "system.posix_acl_access", nil); !errors.Is(err, unix.ENODATA) && !errors.Is(err, unix.ENOTSUP) {
 		return rc0NFSObservedPeer{}, errRC0Review
 	}
-	data, stamp, err := readPrivateStartupFile(file, rc0NFSMonitorOwner, rc0NFSRecoveryMaxRecord)
+	data, stamp, err := readPrivateStartupFile(file, rc0NFSMonitorOwner, nfsowner.MaxRecoveryRecordBytes)
 	if err != nil || !validRC0NFSRecoveryPeer(data, name, hostname) {
 		clear(data)
 		return rc0NFSObservedPeer{}, errRC0Review
