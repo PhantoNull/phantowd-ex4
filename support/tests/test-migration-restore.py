@@ -815,6 +815,7 @@ def rehearse_lun_set(root, restored, expected_sha256):
         "format": "phantowd-lun-set-restore-check-v1", "verified": True, "manifest_sha256": pin,
         "luns_verified": 2, "ext4_filesystems_checked": 1, "allocation_check": "seek-hole",
     }, "the set command must verify both distinct LUNs and the independently approved ext4 UUID")
+    rehearse_raw_lun_backup_set(root, directory, manifest_path, pin, first, second, command, verified)
     if api := os.environ.get("PHANTOWD_RC0_ALLOCATION_API"):
         checked = command(pin, "--rc0-api", api)
         require(checked.returncode == 0 and json.loads(checked.stdout) == (
@@ -919,6 +920,75 @@ def rehearse_lun_set(root, restored, expected_sha256):
     require(mismatch.returncode == 1 and json.loads(mismatch.stdout) == {
         "format": "phantowd-lun-set-restore-check-v1", "verified": False, "reason": "digest", "lun": 2,
     }, "a verified first LUN must not hide a changed second LUN")
+
+
+def rehearse_raw_lun_backup_set(root, destination, manifest_path, pin, first, second, command, verified):
+    backup = root / "private-raw-backups"
+    backup.mkdir()
+    first_backup, second_backup = backup / first.name, backup / second.name
+    copy_lun(first, first_backup)
+    subprocess.run(["cp", "--reflink=never", "--sparse=always", second, second_backup], check=True, timeout=20)
+    with second_backup.open("rb") as sparse:
+        require(os.lseek(sparse.fileno(), 0, os.SEEK_HOLE) < LUN_CAPACITY,
+                "the backup-only fixture must include an actual sparse backup")
+
+    backup_only = subprocess.run([sys.executable, "-B", str(SUPPORT / "lun_restore_evidence.py"),
+                                  "--verify-backup-set", manifest_path, backup, "--manifest-sha256", pin],
+                                 capture_output=True, timeout=30)
+    require(backup_only.returncode == 0 and json.loads(backup_only.stdout) == {
+        "format": "phantowd-lun-set-backup-check-v1", "verified": True, "manifest_sha256": pin,
+        "backup_luns_verified": 2,
+    }, "backup-only must verify both sets of logical bytes even with sparse allocation")
+    combined = command(pin, "--backup-directory", backup)
+    require(combined.returncode == 0 and json.loads(combined.stdout) == (
+        json.loads(verified.stdout) | {"backup_luns_verified": 2}),
+        "the combined check must verify independent backups and all previous restore conditions")
+    if api := os.environ.get("PHANTOWD_RC0_ALLOCATION_API"):
+        combined = command(pin, "--backup-directory", backup, "--rc0-api", api)
+        require(combined.returncode == 0 and json.loads(combined.stdout) == (
+            json.loads(verified.stdout) | {"backup_luns_verified": 2, "allocation_check": "rc0-ext4-extents",
+                                          "allocation_verifier_sha256": digest(Path(api))}),
+            "sparse backups must be verified independently of the restored LUN extent checks")
+
+    aliased = command(pin, "--backup-directory", destination)
+    require(aliased.returncode == 1 and json.loads(aliased.stdout) == {
+        "format": "phantowd-lun-set-restore-check-v1", "verified": False,
+        "reason": "aliased-backup", "input": "restore",
+    }, "a destination cannot also serve as its own backup evidence")
+    with second_backup.open("r+b") as image:
+        value = image.read(1)
+        image.seek(0)
+        image.write(bytes((value[0] ^ 1,)))
+    bad = command(pin, "--backup-directory", backup, restored_directory=root / "unavailable-destination")
+    require(bad.returncode == 1 and json.loads(bad.stdout) == {
+        "format": "phantowd-lun-set-restore-check-v1", "verified": False,
+        "reason": "digest", "lun": 2, "input": "backup",
+    }, "a bad backup must prevent opening the destination")
+    second_backup.unlink()
+    copy_lun(second, second_backup)
+
+    real_hash = lun_restore_evidence.hash_exact_image
+    hashes = count(1)
+    replacement = root / "replacement-backup.raw"
+    copy_lun(first_backup, replacement)
+    before = first_backup.stat()
+
+    def replace_backup_after_restore_check(descriptor, capacity):
+        observed = real_hash(descriptor, capacity)
+        if next(hashes) == 3:
+            replacement.replace(first_backup)
+        return observed
+
+    with mock.patch.object(lun_restore_evidence, "hash_exact_image", side_effect=replace_backup_after_restore_check):
+        changed = lun_restore_evidence.verify_set(destination, manifest_path, pin, backup_directory=backup)
+    require(first_backup.stat().st_ino != before.st_ino and digest(first_backup) == digest(first),
+            "the replacement must have identical logical bytes on another inode")
+    require(changed == {"format": "phantowd-lun-set-restore-check-v1", "verified": False,
+                        "reason": "changed", "lun": 1, "input": "backup"},
+            "a backup pathname replacement during restore checking must invalidate the result")
+    require(command(pin, "--backup-directory", backup).returncode == 0,
+            "a fresh comparison must accept the identical backup at its new stable identity")
+    print("PHANTOWD_LUN_BACKUP_SET logical_bytes=verified sparse=accepted alias=refused replaced=refused")
 
 
 def rehearse_lun_restore(root):

@@ -3552,6 +3552,13 @@ not host/QEMU progress.
   For a preallocated RC0 LUN, the host verifier can also apply the runtime
   ext4 extent check to the same pinned read-only file after hashing. Reserved
   unwritten blocks pass the extent check and holes fail it.
+  The pinned LUN manifest can also qualify a set of raw backup files before
+  a restore. The combined check verifies the backups before opening the
+  restored set, rejects shared inodes and rechecks both sets before reporting
+  success. The Linux rehearsal passes with sparse raw backups and restored
+  ext4 files checked by the RC0 extent verifier. It refuses a damaged backup
+  and a byte-identical backup replacement during restore verification.
+  [Raw LUN backup and restore checks](STORAGE-COMPATIBILITY.md#verify-lun-data-and-configuration)
   The ARMv5 SMB fixture also publishes a synthetic share restored from a
   GNU tar archive. The previously built RC0 image denied the permitted
   read with Samba built without ACL support. RC0 now selects the Buildroot

@@ -46,6 +46,14 @@ class AllocationVerifierUnavailable(RuntimeError):
     pass
 
 
+class LUNSetFailure(Exception):
+    def __init__(self, role, reason, entry=None):
+        super().__init__(reason)
+        self.role = role
+        self.reason = reason
+        self.entry = entry
+
+
 @contextmanager
 def retained_allocation_verifier(api):
     if api is None:
@@ -228,73 +236,113 @@ def parse_lun_set(payload):
     return expected
 
 
-def check_lun_set_members(directory, expected, verifier):
+@contextmanager
+def retained_lun_set(directory, expected, role):
     directory = os.fsdecode(directory)
     if not directory:
-        return "unavailable", None
+        raise LUNSetFailure(role, "unavailable")
     directory = directory.rstrip("/") or "/"
     file_flags = os.O_PATH | os.O_NOFOLLOW
     root_flags = file_flags | os.O_DIRECTORY
-    with opened(directory, root_flags) as root, ExitStack() as held:
-        root_metadata, root_mount = stable_metadata(os.fstat(root)), mount_id(root)
-        members, identities = [], set()
-        for index, lun in enumerate(expected, 1):
+    with ExitStack() as held:
+        try:
+            root = held.enter_context(opened(directory, root_flags))
+            root_metadata, root_mount = stable_metadata(os.fstat(root)), mount_id(root)
+            members, identities = [], set()
+            for index, lun in enumerate(expected, 1):
+                try:
+                    pin = held.enter_context(opened(lun.name, file_flags, root))
+                except FileNotFoundError:
+                    raise LUNSetFailure(role, "missing", index) from None
+                info = os.fstat(pin)
+                if not stat.S_ISREG(info.st_mode):
+                    raise LUNSetFailure(role, "input-type", index)
+                if mount_id(pin) != root_mount:
+                    raise LUNSetFailure(role, "mount-crossing", index)
+                metadata = stable_metadata(info)
+                identity = metadata[:2]
+                if info.st_nlink != 1 or identity in identities:
+                    raise LUNSetFailure(role, "aliased-image", index)
+                if info.st_size != lun.capacity:
+                    raise LUNSetFailure(role, "capacity", index)
+                identities.add(identity)
+                members.append((lun, pin, metadata))
+        except (OSError, RuntimeError) as error:
+            raise LUNSetFailure(role, "unavailable") from error
+
+        def recheck():
             try:
-                pin = held.enter_context(opened(lun.name, file_flags, root))
-            except FileNotFoundError:
-                return "missing", index
-            info = os.fstat(pin)
-            if not stat.S_ISREG(info.st_mode):
-                return "input-type", index
-            if mount_id(pin) != root_mount:
-                return "mount-crossing", index
-            identity = (info.st_dev, info.st_ino)
-            if info.st_nlink != 1 or identity in identities:
-                return "aliased-image", index
-            if info.st_size != lun.capacity:
-                return "capacity", index
-            identities.add(identity)
-            members.append((lun, pin, stable_metadata(info)))
-        for index, (lun, pin, metadata) in enumerate(members, 1):
+                for index, (lun, pin, metadata) in enumerate(members, 1):
+                    try:
+                        with opened(lun.name, file_flags, root) as observed:
+                            if (stable_metadata(os.fstat(pin)) != metadata or
+                                    stable_metadata(os.fstat(observed)) != metadata or mount_id(observed) != root_mount):
+                                raise LUNSetFailure(role, "changed", index)
+                    except FileNotFoundError:
+                        raise LUNSetFailure(role, "changed", index) from None
+                with opened(directory, root_flags) as observed:
+                    if stable_metadata(os.fstat(observed)) != root_metadata or mount_id(observed) != root_mount:
+                        raise LUNSetFailure(role, "changed")
+            except (OSError, RuntimeError) as error:
+                raise LUNSetFailure(role, "unavailable") from error
+
+        yield root_metadata[:2], identities, members, recheck
+        recheck()
+
+
+def check_lun_set_members(members, role, verifier=None):
+    restored = role == "restore"
+    for index, (lun, pin, metadata) in enumerate(members, 1):
+        try:
             with opened(f"/proc/self/fd/{pin}", os.O_RDONLY) as descriptor:
                 if stable_metadata(os.fstat(descriptor)) != metadata:
-                    return "changed", index
-                failure = verify_descriptor(descriptor, lun.capacity, lun.sha256, True, verifier, lun.ext4_uuid)
+                    raise LUNSetFailure(role, "changed", index)
+                failure = verify_descriptor(descriptor, lun.capacity, lun.sha256, restored, verifier,
+                                            lun.ext4_uuid if restored else None)
                 if failure is not None:
-                    return failure, index
-        for index, (lun, pin, metadata) in enumerate(members, 1):
-            try:
-                with opened(lun.name, file_flags, root) as observed:
-                    if (stable_metadata(os.fstat(pin)) != metadata or
-                            stable_metadata(os.fstat(observed)) != metadata or mount_id(observed) != root_mount):
-                        return "changed", index
-            except FileNotFoundError:
-                return "changed", index
-        with opened(directory, root_flags) as observed:
-            if stable_metadata(os.fstat(observed)) != root_metadata or mount_id(observed) != root_mount:
-                return "changed", None
-    return None, None
+                    raise LUNSetFailure(role, failure, index)
+        except OSError as error:
+            raise LUNSetFailure(role, "unavailable", index) from error
 
 
-def verify_set(directory, manifest_path, manifest_sha256, *, rc0_api=None):
-    report = {"format": "phantowd-lun-set-restore-check-v1", "verified": False}
+def verify_set(directory, manifest_path, manifest_sha256, *, rc0_api=None, backup_directory=None):
+    backup_only = directory is None
+    format_name = "phantowd-lun-set-backup-check-v1" if backup_only else "phantowd-lun-set-restore-check-v1"
+    report = {"format": format_name, "verified": False}
+    if backup_only and (backup_directory is None or rc0_api is not None):
+        return report | {"reason": "unavailable"}
     try:
-        with verified_lun_set_manifest(manifest_path, manifest_sha256) as expected:
-            with retained_allocation_verifier(rc0_api) as verifier:
-                try:
-                    failure, entry = check_lun_set_members(directory, expected, verifier)
-                except (OSError, RuntimeError):
-                    return report | {"reason": "unavailable"}
+        with (verified_lun_set_manifest(manifest_path, manifest_sha256) as expected,
+              ExitStack() as verifier_hold, ExitStack() as held):
+            if backup_directory is not None:
+                backup_root, backup_ids, backups, recheck_backup = held.enter_context(
+                    retained_lun_set(backup_directory, expected, "backup"))
+                check_lun_set_members(backups, "backup")
+                recheck_backup()
+            if not backup_only:
+                restore_root, restore_ids, restored, _ = held.enter_context(
+                    retained_lun_set(directory, expected, "restore"))
+                if backup_directory is not None and (restore_root == backup_root or restore_ids & backup_ids):
+                    raise LUNSetFailure("restore", "aliased-backup")
+                verifier = verifier_hold.enter_context(retained_allocation_verifier(rc0_api))
+                check_lun_set_members(restored, "restore", verifier)
+    except LUNSetFailure as error:
+        report["reason"] = error.reason
+        if error.entry is not None:
+            report["lun"] = error.entry
+        if backup_directory is not None and not backup_only:
+            report["input"] = error.role
+        return report
     except AllocationVerifierUnavailable:
         return report | {"reason": "allocation-unavailable"}
     except (ValueError, OSError, RuntimeError):
         return report | {"reason": "manifest"}
-    if failure is not None:
-        report["reason"] = failure
-        if entry is not None:
-            report["lun"] = entry
+    report.update(verified=True, manifest_sha256=manifest_sha256)
+    if backup_directory is not None:
+        report["backup_luns_verified"] = len(expected)
+    if backup_only:
         return report
-    report.update(verified=True, manifest_sha256=manifest_sha256, luns_verified=len(expected),
+    report.update(luns_verified=len(expected),
                   ext4_filesystems_checked=sum(lun.ext4_uuid is not None for lun in expected))
     if verifier is None:
         return report | {"allocation_check": "seek-hole"}
@@ -306,22 +354,35 @@ def main():
     parser.add_argument("image", nargs="?", help="quiesced regular file holding the restored logical bytes")
     parser.add_argument("--capacity-bytes", type=int)
     parser.add_argument("--sha256", help="independently recorded SHA-256 of the source LUN")
-    parser.add_argument("--verify-set", nargs=2, metavar=("MANIFEST", "DIRECTORY"),
-                        help="verify the pinned roster of quiesced restored LUN files together")
+    set_modes = parser.add_mutually_exclusive_group()
+    set_modes.add_argument("--verify-set", nargs=2, metavar=("MANIFEST", "DIRECTORY"),
+                           help="verify the pinned roster of quiesced restored LUN files together")
+    set_modes.add_argument("--verify-backup-set", nargs=2, metavar=("MANIFEST", "DIRECTORY"),
+                           help="verify raw LUN backups before opening the restored files")
+    parser.add_argument("--backup-directory", help="verify raw backups alongside --verify-set")
     parser.add_argument("--manifest-sha256", help="independently recorded SHA-256 of the LUN set manifest")
     parser.add_argument("--rc0-api",
                         help="trusted host build of phantowd-api for the ext4 extent check")
     parser.add_argument("--ext4-uuid", help="also check the quiesced ext4 filesystem and its independently recorded UUID")
     args = parser.parse_args()
-    if args.verify_set is not None:
+    if args.verify_set is not None or args.verify_backup_set is not None:
         if args.manifest_sha256 is None or any(value is not None for value in
                                               (args.image, args.capacity_bytes, args.sha256, args.ext4_uuid)):
-            parser.error("--verify-set requires --manifest-sha256 and takes LUN expectations from the manifest")
-        manifest_path, directory = args.verify_set
-        report = verify_set(directory, manifest_path, args.manifest_sha256, rc0_api=args.rc0_api)
+            parser.error("set verification requires --manifest-sha256 and takes LUN expectations from the manifest")
+        if args.verify_backup_set is not None:
+            if args.backup_directory is not None or args.rc0_api is not None:
+                parser.error("--verify-backup-set verifies the supplied raw backups only")
+            manifest_path, backup_directory = args.verify_backup_set
+            directory = None
+        else:
+            manifest_path, directory = args.verify_set
+            backup_directory = args.backup_directory
+        report = verify_set(directory, manifest_path, args.manifest_sha256, rc0_api=args.rc0_api,
+                            backup_directory=backup_directory)
         print(json.dumps(report, sort_keys=True))
         return 0 if report["verified"] else 1
-    if args.image is None or args.capacity_bytes is None or args.sha256 is None or args.manifest_sha256 is not None:
+    if (args.image is None or args.capacity_bytes is None or args.sha256 is None or
+            args.manifest_sha256 is not None or args.backup_directory is not None):
         parser.error("single-image verification requires an image, --capacity-bytes and --sha256")
     try:
         failure, verifier_sha256 = inspect_image(args.image, args.capacity_bytes, args.sha256,

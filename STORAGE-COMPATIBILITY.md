@@ -427,13 +427,39 @@ whose ext4 filesystem starts at byte zero and has an independently recorded
 UUID. Use the exact restored filenames as distinct single path components.
 Verify up to 64 backing files together in one quiesced Linux directory.
 
+When the backups contain the raw logical bytes, keep them on separate
+storage using the same filenames recorded in the manifest. Verify the
+backup set before starting the restore.
+
+```bash
+python3 -B support/lun_restore_evidence.py \
+  --verify-backup-set "$SOURCE_LUN_MANIFEST" "$RAW_LUN_BACKUP_DIRECTORY" \
+  --manifest-sha256 "$SOURCE_LUN_MANIFEST_SHA256" \
+  > "$EVIDENCE_DIR/lun-set-backup.json"
+```
+
+This checks the exact length and SHA-256 of every raw backup. Sparse raw
+backups can pass when their logical bytes match. The backup report records
+the manifest digest and the number of verified files. Restored files still
+need allocation and filesystem checks before they can be offered as LUNs.
+
 ```bash
 python3 -B support/lun_restore_evidence.py \
   --verify-set "$SOURCE_LUN_MANIFEST" "$RESTORED_LUN_DIRECTORY" \
   --manifest-sha256 "$SOURCE_LUN_MANIFEST_SHA256" \
+  --backup-directory "$RAW_LUN_BACKUP_DIRECTORY" \
   --rc0-api "$HOST_PHANTOWD_API" \
   > "$EVIDENCE_DIR/lun-set-restore.json"
 ```
+
+Supply `--backup-directory` to bind the raw backups and restored set to
+one report. The verifier checks the backups before opening the restored
+directory. It refuses to use the same directory or backing inode for both
+roles, and rechecks the backup paths before emitting a successful report.
+The result includes `backup_luns_verified`. An input-specific refusal
+identifies the `backup` or `restore` role without disclosing paths. Omit
+this option to check the restored set alone when using another backup
+format or retaining backup evidence separately.
 
 The set check pins the approved manifest, the directory and all backing
 inodes during verification. It checks logical bytes and allocation for every
