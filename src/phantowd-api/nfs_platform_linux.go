@@ -80,6 +80,11 @@ func newLocalNFSRuntime(ctx context.Context, inputs *nfsowner.RetainedInputs, gr
 	if withFilter {
 		executables = append(executables, executableRole{"/usr/sbin/nft", &grants.NFTables})
 	}
+	if grants.Monitor != nil {
+		monitor := *grants.Monitor
+		grants.Monitor = &monitor
+		executables = append(executables, executableRole{"/usr/sbin/rpc.statd", &monitor.Executable})
+	}
 	for _, executable := range executables {
 		if *executable.file != nil {
 			return nil, nfsowner.ErrInvalid

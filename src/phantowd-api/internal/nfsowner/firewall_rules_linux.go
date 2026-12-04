@@ -40,8 +40,10 @@ func (r nfsFirewallRules) install() string {
 	fmt.Fprintf(&b, "add rule inet %s %s meta iifname \"lo\" ip saddr %s ip daddr %s tcp dport %s accept\n",
 		nfsTable, nfsInput, r.address, r.address, ingressPorts)
 	if r.guardLockd {
-		fmt.Fprintf(&b, "add rule inet %s %s meta iifname \"lo\" ip saddr %s ip daddr %s tcp dport %s accept\n",
-			nfsTable, nfsInput, nsmLoopback, nsmLoopback, nfsPortSet([]int{111, statdPort}))
+		for _, protocol := range []string{"tcp", "udp"} {
+			fmt.Fprintf(&b, "add rule inet %s %s meta iifname \"lo\" ip saddr %s ip daddr %s %s dport %s accept\n",
+				nfsTable, nfsInput, nsmLoopback, nsmLoopback, protocol, nfsPortSet([]int{111, statdPort}))
+		}
 	}
 	for _, source := range r.sources {
 		fmt.Fprintf(&b, "add rule inet %s %s meta iif %d ip saddr %s ip daddr %s tcp dport %s accept\n",
@@ -85,12 +87,12 @@ func nfsPortExpression(protocol string, ports []int) nftguard.Object {
 	return nftguard.Match(nftguard.Payload(protocol, "dport"), nftguard.Object{"set": values})
 }
 
-func nfsIngress(key, value string, source any, destination string, ports []int) []any {
+func nfsIngress(protocol, key, value string, source any, destination string, ports []int) []any {
 	return []any{
 		nftguard.Match(nftguard.Object{"meta": nftguard.Object{"key": key}}, value),
 		nftguard.Match(nftguard.Payload("ip", "saddr"), source),
 		nftguard.Match(nftguard.Payload("ip", "daddr"), destination),
-		nfsPortExpression("tcp", ports),
+		nfsPortExpression(protocol, ports),
 		nftguard.Object{"accept": nil},
 	}
 }
@@ -100,16 +102,18 @@ func (r nfsFirewallRules) snapshot(objects []nftguard.Object, quarantined bool) 
 	if !quarantined {
 		address := r.address.String()
 		peerPorts := r.peerPorts()
-		rules = append(rules, nfsIngress("iifname", "lo", address, address, peerPorts))
+		rules = append(rules, nfsIngress("tcp", "iifname", "lo", address, address, peerPorts))
 		if r.guardLockd {
-			rules = append(rules, nfsIngress("iifname", "lo", nsmLoopback, nsmLoopback, []int{111, statdPort}))
+			for _, protocol := range []string{"tcp", "udp"} {
+				rules = append(rules, nfsIngress(protocol, "iifname", "lo", nsmLoopback, nsmLoopback, []int{111, statdPort}))
+			}
 		}
 		for _, prefix := range r.sources {
 			var source any = prefix.Addr().String()
 			if prefix.Bits() != 32 {
 				source = nftguard.Object{"prefix": nftguard.Object{"addr": source, "len": json.Number(strconv.Itoa(prefix.Bits()))}}
 			}
-			rules = append(rules, nfsIngress("iif", r.name, source, address, peerPorts))
+			rules = append(rules, nfsIngress("tcp", "iif", r.name, source, address, peerPorts))
 		}
 	}
 	for _, protocol := range []string{"tcp", "udp"} {

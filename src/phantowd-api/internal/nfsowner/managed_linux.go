@@ -30,6 +30,7 @@ type LinuxServiceGrants struct {
 	Quiescent                       func(context.Context) error
 	VerifyStorage                   func(context.Context) error
 	GuardLockd                      bool
+	Monitor                         *LinuxMonitorGrants
 }
 
 type managedLinux struct {
@@ -78,6 +79,9 @@ func newManagedLinux(ctx context.Context, inputs *RetainedInputs, grants LinuxSe
 		return nil, ErrInvalid
 	}
 	useFirewall := grants.NFTables != nil && grants.IngressIndex > 0
+	if grants.Monitor != nil && (!useFirewall || !grants.GuardLockd) {
+		return nil, ErrInvalid
+	}
 	if !useFirewall && (!isolatedFixture || grants.NFTables != nil || grants.IngressIndex != 0 || grants.GuardLockd) {
 		return nil, ErrInvalid
 	}
@@ -136,7 +140,7 @@ func newManagedLinux(ctx context.Context, inputs *RetainedInputs, grants LinuxSe
 		return nil, fmt.Errorf("retain exportfs: %w", err)
 	}
 	m.rpc, err = newRPC(ctx, m.kernel, grants.Address, grants.RPCBind, grants.Mountd, grants.Info,
-		rpcLocal{state: m.state, legacy: isolatedFixture && !useFirewall})
+		rpcLocal{state: m.state, legacy: isolatedFixture && !useFirewall}, grants.Monitor)
 	if err != nil {
 		return nil, fmt.Errorf("retain RPC helpers: %w", err)
 	}
@@ -167,7 +171,7 @@ func (o *Owner) CheckManagedStorage(ctx context.Context) error {
 		return ErrState
 	}
 	sample, cancel := context.WithTimeout(ctx, 5*time.Second)
-	failure := backend.verifyStorage(sample)
+	failure := checked(sample, backend.verifyStorage, managed.rpc.checkRunningMonitor)
 	if failure == nil {
 		failure = sample.Err()
 	}
@@ -236,6 +240,7 @@ func (m *managedLinux) Start(ctx context.Context) error {
 		startupCheck{"check-lockd-profile", m.firewall.checkLockdProfile},
 		startupCheck{"start-firewall", startFirewall},
 		startupCheck{"start-rpcbind", m.rpc.StartBinder},
+		startupCheck{"start-state-monitor", m.rpc.StartMonitor},
 		startupCheck{"start-nfsd", startNFSD},
 		startupCheck{"recheck-volatile-state", m.state.check},
 		startupCheck{"start-mountd", m.rpc.StartMountd},

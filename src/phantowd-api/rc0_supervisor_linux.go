@@ -227,6 +227,16 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 			return errRC0Review
 		}
 		var nfs *registeredNFS
+		var monitor *rc0NFSMonitorState
+		if approval.NFS != nil {
+			monitor, err = openRC0NFSMonitorState(ctx, stateRoot)
+			if err != nil {
+				return rc0StartupFailure(rc0StartupNFSConfig, err)
+			}
+			if monitor != nil {
+				defer func() { result = errors.Join(result, monitor.close()) }()
+			}
+		}
 		var stopNFSWatch func()
 		var smb *registeredSamba
 		var iscsi *backingpin.NetworkTarget
@@ -246,7 +256,7 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 				}
 				control.stopSamba = smb.Stop
 			}
-			nfs, err = startRC0NFS(ctx, control, approval, owner, identities, storage)
+			nfs, err = startRC0NFS(ctx, control, approval, owner, identities, storage, monitor)
 			if err != nil {
 				return err
 			}

@@ -332,7 +332,7 @@ func mixedClient(ctx context.Context, loss mixedLoss) error {
 		return err
 	}
 	defer peer.Close()
-	if err := mountFixtureNFS(ctx, false); err != nil {
+	if err := mountFixtureNFS(ctx, false, false); err != nil {
 		return err
 	}
 	defer unix.Unmount(rc0NFSClientDir, 0)

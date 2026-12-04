@@ -77,16 +77,15 @@ before retiring the filter. Quarantine drops it with the other NFS ports.
 The fixture uses a `nolock` mount. Client locking and lock recovery still
 need separate qualification.
 
-The RC0 guard also reserves status-monitor port 20050. It permits TCP to
-ports 111 and 20050 from 127.0.0.1 to 127.0.0.1 through `lo` for the
-kernel's local NSM discovery and upcalls. Both admitted and unlisted network
-peers hit the terminal drops on port 20050. Quarantine removes the local
-exception along with the other allow rules. The isolated Linux packet
-fixture verifies the loopback allowance, peer drops and foreign-listener
-refusal. The ARMv5 RC0 fixture verifies local discovery of the managed
-binder and peer drops through its normal startup. Starting the monitor,
-retaining its database and reclaiming locks across reboot are separate work.
-[Linux 6.18.55 NSM transport](https://raw.githubusercontent.com/gregkh/linux/v6.18.55/fs/lockd/mon.c)
+The RC0 guard reserves status-monitor port 20050. It permits TCP and UDP to
+ports 111 and 20050 from 127.0.0.1 to 127.0.0.1 through `lo`. The kernel
+uses TCP for local NSM upcalls. The packaged daemon checks for a preceding
+monitor with a local UDP portmapper lookup before it can register. Admitted
+and unlisted network peers both hit the terminal drops on port 20050.
+Quarantine removes the local exceptions with the other allow rules. The
+normal ARMv5 fixture checks both local transports and peer denial.
+[Linux 6.18.55 NSM transport](https://raw.githubusercontent.com/gregkh/linux/v6.18.55/fs/lockd/mon.c) ·
+[nfs-utils 2.8.6 local statd probe](https://github.com/linux-nfs/nfs-utils/blob/nfs-utils-2-8-6/support/nfs/getport.c)
 
 The RC0 build selects libcap for the nfs-utils capability-reduction path.
 It requires the resolved option and linkage from both `rpc.statd` and
@@ -112,8 +111,30 @@ syncing. Publication uses a no-replace rename and a parent directory
 sync. Unexpected children, alternate mounts, symlinks, and populated
 stages or final databases require review and retain their contents.
 The normal ARMv5 boot fixture verifies these controls, and both clean
-RC0 lanes require its exact receipt. The supervisor still needs to
-consume this state and qualify notification and lock reclaim.
+RC0 lanes require its exact receipt.
+
+An admitted `nfs-status` directory opts this RC0 state root into managed
+NSM. The supervisor retains the original directory and both children.
+It refuses an interrupted stage or retained peer records before starting
+the helper. An empty database can contain the original, well-formed state
+counter from a clean drain. Unprovisioned RC0 state keeps its existing
+NFS service path.
+
+The RPC owner starts the pinned `rpc.statd` with its state descriptor
+after rpcbind and before NFSD. Binder access changes on its retained
+socket only, for the dedicated group during registration and deregistration.
+The owner verifies restoration of root-only access, the original PID file,
+the dedicated identity and capability sets, the owned transports and RPC
+program before publishing exports. The live watchdog checks the original
+monitor and directory and fences ingress on loss. After explicit client
+drain, kernel shutdown precedes stopping the monitor. The monitor exits
+and releases its pid file before the binder stops and the final port
+census runs.
+
+The ARMv5 fixture proves byte-range exclusion and reacquisition through
+the managed monitor, then normal drain and refusal of a dirty database.
+Reboot notifications and replay of locks held at interruption remain
+release work.
 
 The ordinary Linux constructor `NewManagedLinux` composes the controller, RPC
 helpers and export manager. It retains the explicit NFSD, namespace and

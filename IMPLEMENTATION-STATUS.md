@@ -37,7 +37,13 @@ publishes all three protected directories together. Explicit recovery
 completes an interrupted empty stage and preserves unexpected contents.
 The ARMv5 fixture checks the state lock, the published boot grant, malformed
 and populated stages, and continued NFS startup and clean drain.
-Managed database use and notification after reboot remain open.
+The supervisor can now use a provisioned clean database. The RPC owner
+starts the monitor before exports appear, restores root-only registration
+access and stops it after kernel drain. The ARMv5 overlay test exercised
+the full lifecycle with a capability-enabled Debian nfs-utils 2.8.3 helper
+on the archived RC0 kernel. Both clean RC0 builds must exercise the same
+case with the selected Buildroot nfs-utils 2.8.6. Recovery of locks after
+an interrupted boot remains open.
 [Monitor state contract](src/phantowd-api/internal/nfsowner/README.md)
 
 ## RC0 simultaneous file and block service smoke test

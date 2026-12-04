@@ -77,7 +77,7 @@ func (a *rc0BootStopAuthority) quiescent(ctx context.Context) error {
 }
 
 func startRC0NFS(ctx context.Context, control *rc0BootStopAuthority, approval *rc0StorageApproval,
-	policy *naspolicystore.Owner, identity *identityowner.Owner, storage *registeredStorage) (*registeredNFS, error) {
+	policy *naspolicystore.Owner, identity *identityowner.Owner, storage *registeredStorage, monitor *rc0NFSMonitorState) (*registeredNFS, error) {
 	if approval == nil || approval.NFS == nil {
 		return nil, nil
 	}
@@ -91,12 +91,18 @@ func startRC0NFS(ctx context.Context, control *rc0BootStopAuthority, approval *r
 	if len(document.FileServices.NFS.Exports) == 0 {
 		return nil, rc0StartupFailure(rc0StartupNFSConfig, errRC0Review)
 	}
+	runtime := nfsowner.LinuxServiceGrants{
+		Address: approval.NFS.Address, IngressIndex: approval.NFS.IngressIndex, Quiescent: control.quiescent,
+		GuardLockd: true,
+	}
+	if monitor != nil {
+		runtime.Monitor = &nfsowner.LinuxMonitorGrants{
+			Directory: monitor.directory, Identity: rc0NFSMonitorOwner, CheckState: monitor.check,
+		}
+	}
 	nfs, err := prepareLocalRegisteredNFS(ctx, registeredNFSGrants{
 		policy: policy, identity: identity, storage: storage, desired: document.Revision, rc0: true,
-		runtime: nfsowner.LinuxServiceGrants{
-			Address: approval.NFS.Address, IngressIndex: approval.NFS.IngressIndex, Quiescent: control.quiescent,
-			GuardLockd: true,
-		},
+		runtime: runtime,
 	})
 	if err != nil {
 		return nil, rc0StartupFailure(rc0StartupNFSConfig, err)

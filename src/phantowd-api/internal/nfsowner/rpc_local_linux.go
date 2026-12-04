@@ -97,6 +97,10 @@ func (l *rpcLocal) check(ctx context.Context, pid int) error {
 }
 
 func (l *rpcLocal) checkPaths() error {
+	return l.checkNodePaths(unix.S_IFSOCK|0600, 0)
+}
+
+func (l *rpcLocal) checkNodePaths(mode uint16, socketGroup uint32) error {
 	fd, mount, err := l.parent()
 	if err != nil {
 		return err
@@ -108,21 +112,54 @@ func (l *rpcLocal) checkPaths() error {
 		unix.Statx(fd, rpcLocalLock, unix.AT_SYMLINK_NOFOLLOW, rpcLocalMask, &lock) != nil {
 		return ErrState
 	}
-	mode := uint16(unix.S_IFSOCK | 0600)
-	if l.legacy && held.Mode == unix.S_IFSOCK|0666 {
+	if l.legacy && socketGroup == 0 && held.Mode == unix.S_IFSOCK|0666 {
 		mode = unix.S_IFSOCK | 0666
 	}
-	if !validRPCNode(held, mount, mode) || !validRPCNode(name, mount, mode) ||
-		name.Ino != held.Ino || !validRPCNode(heldLock, mount, unix.S_IFREG|0444) ||
-		!validRPCNode(lock, mount, unix.S_IFREG|0444) || lock.Ino != heldLock.Ino {
+	if !validRPCNode(held, mount, mode, socketGroup) || !validRPCNode(name, mount, mode, socketGroup) ||
+		name.Ino != held.Ino || !validRPCNode(heldLock, mount, unix.S_IFREG|0444, 0) ||
+		!validRPCNode(lock, mount, unix.S_IFREG|0444, 0) || lock.Ino != heldLock.Ino {
 		return ErrState
 	}
 	return nil
 }
 
-func validRPCNode(info unix.Statx_t, mount uint64, mode uint16) bool {
+func validRPCNode(info unix.Statx_t, mount uint64, mode uint16, group uint32) bool {
 	return info.Mask&rpcLocalMask == rpcLocalMask && info.Mnt_id == mount &&
-		info.Ino != 0 && info.Mode == mode && info.Uid == 0 && info.Gid == 0 && info.Nlink == 1
+		info.Ino != 0 && info.Mode == mode && info.Uid == 0 && info.Gid == group && info.Nlink == 1
+}
+
+// withMonitorRegistration scopes the dedicated monitor group's AF_UNIX
+// access to one operation. All writes address the pinned original socket.
+// Refresh neither the socket descriptor nor its pathname on failure.
+func (l *rpcLocal) withMonitorRegistration(ctx context.Context, pid int, group uint32, operation func() error) (result error) {
+	if l.legacy || group == 0 || operation == nil {
+		return ErrInvalid
+	}
+	if err := l.check(ctx, pid); err != nil {
+		return err
+	}
+	fd := int(l.socket.Fd())
+	defer func() {
+		modeErr := unix.Fchmodat(fd, "", 0600, unix.AT_EMPTY_PATH)
+		ownerErr := unix.Fchownat(fd, "", 0, 0, unix.AT_EMPTY_PATH)
+		restore := errors.Join(modeErr, ownerErr, l.checkPaths())
+		if restore != nil {
+			result = errors.Join(result, ErrReviewRequired, restore)
+		}
+	}()
+	if err := unix.Fchownat(fd, "", 0, int(group), unix.AT_EMPTY_PATH); err != nil {
+		return err
+	}
+	if err := unix.Fchmodat(fd, "", 0660, unix.AT_EMPTY_PATH); err != nil {
+		return err
+	}
+	if err := l.checkNodePaths(unix.S_IFSOCK|0660, group); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return operation()
 }
 
 func checkRPCBindPeer(ctx context.Context, pid int) (result error) {

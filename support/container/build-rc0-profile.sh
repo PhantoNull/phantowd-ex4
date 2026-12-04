@@ -164,6 +164,16 @@ if ! tr -d '\r' < "$evidence/rc0-management.nfs-server.log" |
     echo 'RC0 requires the ARMv5 NFS monitor state boot exclusion proof' >&2
     exit 1
 fi
+if ! tr -d '\r' < "$evidence/rc0-management.nfs-server.log" |
+    grep -Fxq 'PHANTOWD_RC0_NFS_LOCK_MONITOR conflict=verified acquire=verified release=verified supervised_drain=verified'; then
+    echo 'RC0 requires managed ARMv5 NFS byte-range locking and drain' >&2
+    exit 1
+fi
+if ! tr -d '\r' < "$evidence/rc0-management.nfs-server.log" |
+    grep -Fxq 'PHANTOWD_RC0_NSM_DIRTY_STATE start=refused peer=preserved monitor=absent'; then
+    echo 'RC0 requires the dirty NFS monitor state refusal proof' >&2
+    exit 1
+fi
 
 if [ -n "$reports" ]; then
     comparison="$reports/comparison/rc0-armv5"

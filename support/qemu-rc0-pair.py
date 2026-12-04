@@ -566,6 +566,8 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
                 log = Path(f"{output}.{protocol}-{role}.log")
                 capture = stack.enter_context(log.open("wb"))
                 fixture_args = f"phantowd.state={protocol}-{role}"
+                if protocol == "nfs":
+                    fixture_args += " lockd.nlm_grace_period=1 lockd.nlm_timeout=3"
                 if archive_rollback:
                     fixture_args += " phantowd.smb_archive_rollback=1"
                 if samba_state_recovery and role == "server":

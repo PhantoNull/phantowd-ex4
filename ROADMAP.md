@@ -1649,16 +1649,19 @@ retain access to the existing NFSv3 TCP endpoints. Both listed and unlisted
 network clients are denied on the reserved port. Host packet enforcement
 and ARMv5 RC0 startup exercise the same filter. An isolated three-guest
 experiment with temporary monitors demonstrated byte-range contention and
-reacquisition. Product monitor ownership, persistent peer state and reboot
-reclaim remain open.
+reacquisition. Reboot notification and lock reclaim remain open.
 [NFS owner contract](src/phantowd-api/internal/nfsowner/README.md)
 
 The offline RC0 monitor-state command now prepares a dedicated ext4
 layout under the admitted state root. ARMv5 verifies the fixed account,
 stopped-state exclusion, empty interrupted resumption and preservation
 of unexpected data. Both clean RC0 build lanes require the guest receipt.
-The managed monitor still needs to bind the original directory, verify
-its process and registration, and qualify lock reclaim after a restart.
+The RC0 supervisor now binds a provisioned clean directory to its
+owned monitor, verifies process and registration, and keeps it alive
+until NFSD has drained. The isolated locking fixture exercises the
+normal init path, stops with no reserved listener and refuses leftover
+peer records. Notification and lock reclaim after interruption remain
+open.
 [Monitor state contract](src/phantowd-api/internal/nfsowner/README.md)
 
 Local controlled-restart coverage now exercises two complete retained NFSD
