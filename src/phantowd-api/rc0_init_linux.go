@@ -48,6 +48,7 @@ type rc0BootGrants struct {
 	directory                    *os.File
 	state, plan, policy, storage *os.File
 	record                       rc0BootPlan
+	approval                     *rc0StorageApproval
 	timeout                      time.Duration
 }
 
@@ -209,6 +210,9 @@ func stoppedRC0StateReview(ctx context.Context, grants *rc0BootGrants) string {
 	if err != nil || samba != nil && samba.Close() != nil {
 		return "samba-state-unconfirmed"
 	}
+	if grants.approval != nil {
+		return reviewStoppedRC0Storage(ctx, root, grants.approval)
+	}
 	return ""
 }
 
@@ -319,6 +323,7 @@ func openRC0BootGrants() (_ *rc0BootGrants, result error) {
 		if err := errors.Join(err, decodeErr); err != nil {
 			return nil, err
 		}
+		grants.approval = &approval
 		grants.timeout = rc0BootReadinessTimeout(approval)
 	}
 	return grants, nil

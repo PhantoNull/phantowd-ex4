@@ -1333,13 +1333,18 @@ and refuses non-Versatile PB machines. See the
   | `iscsi-credentials-rotation-unconfirmed` | A replacement or journal from a CHAP rotation remains in the stopped vault. |
   | `iscsi-credentials-unconfirmed` | The published CHAP vault is unreadable, incomplete or invalid. |
   | `samba-state-unconfirmed` | The stopped grant found unfinished Samba state provisioning or could not confirm the layout of its published state. |
+  | `storage-registry-unconfirmed` | A stopped grant could not confirm the registry revision, volume IDs, and filesystem UUIDs against its approval. |
+  | `storage-target-unconfirmed` | A service mount target is unavailable or still mounted while the supervisor is stopped. |
+  | `storage-source-unconfirmed` | A source mount is unavailable or its mount identity could not be matched to the stopped grant. |
 
   A locked or unsafe lifecycle namespace causes a nonzero exit. Status
   leaves the handoff and running services intact. The stopped-state check
   reviews CHAP publication without syncing the vault or printing credential
   values. Withdraw the stopped grant before using
   `--review-rc0-iscsi-rotation` to distinguish a staged replacement from a
-  remaining publication intent. Readiness is the
+  remaining publication intent. The storage review observes existing mounts.
+  At startup the supervisor still checks backing disks and arrays before
+  attaching a service mount. Readiness is the
   supervisor's startup acknowledgement. Use the authenticated dashboard
   for current service and storage health.
   The startup stage is recorded in the volatile control directory. It

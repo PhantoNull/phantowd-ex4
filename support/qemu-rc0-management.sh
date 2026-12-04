@@ -1136,12 +1136,15 @@ done
 tr -d '\r' < "$log_prefix.seed.log" |
     grep -Fx 'PHANTOWD_RC0_INIT_REVIEW_REASON reason=supervisor-unconfirmed' >/dev/null
 for reason in boot-staging-unconfirmed boot-grant-unconfirmed control-directory-unconfirmed policy-confirmation-unavailable \
-    tls-identity-unconfirmed iscsi-credentials-staging-unconfirmed samba-state-unconfirmed; do
+    tls-identity-unconfirmed iscsi-credentials-staging-unconfirmed samba-state-unconfirmed \
+    storage-registry-unconfirmed storage-source-unconfirmed storage-target-unconfirmed; do
     tr -d '\r' < "$log_prefix.rotated.log" |
         grep -Fx "PHANTOWD_RC0_INIT_REVIEW_REASON reason=$reason" >/dev/null
 done
 tr -d '\r' < "$log_prefix.rotated.log" |
     grep -Fx 'PHANTOWD_RC0_STOPPED_STATE_REVIEW tls_changed=review tls_start=refused tls_staged=review chap_staged=review samba_staged=review evidence=retained restored=stopped' >/dev/null
+tr -d '\r' < "$log_prefix.rotated.log" |
+    grep -Fx 'PHANTOWD_RC0_STOPPED_STORAGE_REVIEW registry=review source=review source_start=refused target=review mounts=retained restored=stopped' >/dev/null
 tr -d '\r' < "$log_prefix.rotated.log" |
     grep -Fx 'PHANTOWD_RC0_BOOT_POLICY_DRIFT phase=stopped status=review start=refused state_media=available update_trial=observed evidence=retained' >/dev/null
 tr -d '\r' < "$log_prefix.rotated.log" |

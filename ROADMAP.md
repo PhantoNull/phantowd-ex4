@@ -1571,6 +1571,9 @@ are missing. **Depends on:** M1; M7 for hardware.
   from an intent without a pending file. It reports the observed revision
   and leaves every recorded file in place. Recovery still requires
   independent approval of the applicable registry bytes.
+  Stopped boot status now checks the registry against the grant and
+  distinguishes a mismatched source mount from a service target still
+  occupied after shutdown. The status command leaves both mounts intact.
   Each clean build retains both guest logs for the registry rehearsal.
   The [comparison check](support/REPRODUCIBILITY.md#check-volume-registry-recovery-across-two-boots)
   requires both lanes to record recovery on the same state disk across

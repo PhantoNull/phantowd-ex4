@@ -23,6 +23,7 @@ const (
 	rc0StartupEntropy          rc0StartupStage = "entropy"
 	rc0StartupAPI              rc0StartupStage = "management-api"
 	rc0StartupPolicy           rc0StartupStage = "policy-peer"
+	rc0StartupStorageAdmission rc0StartupStage = "storage-admission"
 	rc0StartupSMBConfig        rc0StartupStage = "smb-prepare"
 	rc0StartupSMBState         rc0StartupStage = "smb-state"
 	rc0StartupSMB              rc0StartupStage = "smb-start"
@@ -36,7 +37,7 @@ const (
 func (stage rc0StartupStage) valid() bool {
 	switch stage {
 	case rc0StartupGrant, rc0StartupSpawn, rc0StartupReadiness, rc0StartupAccounts,
-		rc0StartupTLS, rc0StartupEntropy, rc0StartupAPI, rc0StartupPolicy, rc0StartupSMBConfig,
+		rc0StartupTLS, rc0StartupEntropy, rc0StartupAPI, rc0StartupPolicy, rc0StartupStorageAdmission, rc0StartupSMBConfig,
 		rc0StartupSMBState, rc0StartupSMB, rc0StartupNFS, rc0StartupNFSConfig,
 		rc0StartupNFSRecover, rc0StartupISCSI, rc0StartupISCSICredentials:
 		return true

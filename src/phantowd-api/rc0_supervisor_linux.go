@@ -169,7 +169,7 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 		defer func() { result = errors.Join(result, storage.Close(context.WithoutCancel(ctx))) }()
 	}
 	if err != nil {
-		return err
+		return rc0StartupFailure(rc0StartupStorageAdmission, err)
 	}
 	listener, err := openRC0PolicyListener(gid)
 	if err != nil {
