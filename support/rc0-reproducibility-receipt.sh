@@ -15,7 +15,7 @@ case "${1:-}" in
         run_attempt=$3
         lane=$4
         ;;
-    --verify-candidate|--verify-trial|--verify-trial-post-reboot|--verify-trial-preparation-boot|--verify-trial-first-boot-deadline|--verify-trial-fallback-approval|--verify-mixed|--verify-cooling-hold|--verify-cooling-console|--verify-cooling-trial-history|--verify-cooling-runtime|--verify-cooling-runtime-iscsi|--verify-network-trial|--verify-initial-recovery|--verify-initial-recovery-console|--verify-tls-persistence|--verify-tls-and-boot-resumption|--verify-nas-restore|--verify-nas-restore-recovery|--verify-nas-restore-old-receipt|--verify-nas-restore-repeated-receipt|--verify-volume-registry|--verify-state-recovery)
+    --verify-candidate|--verify-trial|--verify-trial-post-reboot|--verify-trial-preparation-boot|--verify-trial-first-boot-deadline|--verify-trial-fallback-approval|--verify-mixed|--verify-cooling-hold|--verify-cooling-console|--verify-cooling-trial-history|--verify-cooling-runtime|--verify-cooling-runtime-iscsi|--verify-network-trial|--verify-initial-recovery|--verify-initial-recovery-console|--verify-tls-persistence|--verify-tls-and-boot-resumption|--verify-tls-repeated-media|--verify-nas-restore|--verify-nas-restore-recovery|--verify-nas-restore-old-receipt|--verify-nas-restore-repeated-receipt|--verify-nas-restore-repeated-unpublished|--verify-volume-registry|--verify-state-recovery|--verify-smb|--verify-smb-with-read-only|--verify-storage-read-only)
         if [ "$#" -ne 6 ] && { [ "$1" != --verify-state-recovery ] || [ "$#" -ne 7 ]; }; then
             echo "usage: $0 $1 EVIDENCE-DIRECTORY RECEIPT RUN-ID RUN-ATTEMPT {one|two} [STATE-RECOVERY-LAYOUT]" >&2
             exit 2
@@ -188,20 +188,26 @@ if [ "$mode" = verify-mixed ]; then
 fi
 
 case "$mode" in
-verify-cooling-hold|verify-cooling-console|verify-cooling-trial-history|verify-cooling-runtime|verify-cooling-runtime-iscsi|verify-network-trial|verify-initial-recovery|verify-initial-recovery-console|verify-tls-persistence|verify-tls-and-boot-resumption|verify-nas-restore|verify-nas-restore-recovery|verify-nas-restore-old-receipt|verify-nas-restore-repeated-receipt|verify-volume-registry|verify-state-recovery)
+verify-cooling-hold|verify-cooling-console|verify-cooling-trial-history|verify-cooling-runtime|verify-cooling-runtime-iscsi|verify-network-trial|verify-initial-recovery|verify-initial-recovery-console|verify-tls-persistence|verify-tls-and-boot-resumption|verify-tls-repeated-media|verify-nas-restore|verify-nas-restore-recovery|verify-nas-restore-old-receipt|verify-nas-restore-repeated-receipt|verify-nas-restore-repeated-unpublished|verify-volume-registry|verify-state-recovery|verify-smb|verify-smb-with-read-only|verify-storage-read-only)
     evidence_mode=${mode#verify-}
     case "$evidence_mode" in
         cooling-hold|cooling-console|cooling-trial-history) set -- rc0-management.cooling-hold.log ;;
         cooling-runtime|cooling-runtime-iscsi) set -- rc0-management.mixed-cooling-loss-server.log rc0-management.mixed-cooling-loss-client.log ;;
+        storage-read-only) set -- rc0-management.mixed-storage-read-only-server.log rc0-management.mixed-storage-read-only-client.log ;;
         network-trial) set -- rc0-network-trial.log ;;
         initial-recovery|initial-recovery-console) set -- rc0-management.initial-recovery-stage.log rc0-management.initial-recovery-resume.log ;;
-        tls-persistence|tls-and-boot-resumption) set -- rc0-management.seed.log rc0-management.verify.log rc0-management.rotated.log ;;
+        tls-persistence|tls-and-boot-resumption|tls-repeated-media) set -- rc0-management.seed.log rc0-management.verify.log rc0-management.rotated.log ;;
         volume-registry) set -- rc0-management.registry-seed.log rc0-management.registry-reopen.log ;;
+        smb|smb-with-read-only)
+            set -- rc0-management.smb-server.log rc0-management.smb-client.log
+            if [ "$evidence_mode" = smb-with-read-only ]; then
+                set -- "$@" rc0-management.smb-storage-read-only-server.log rc0-management.smb-storage-read-only-client.log
+            fi ;;
         state-recovery)
             files=$(sh "$script_dir/qemu-rc0-check-state-recovery.sh" --files "$state_recovery_layout")
             # Only the trusted checker supplies the fixed list of filenames.
             set -- $files ;;
-        nas-restore|nas-restore-recovery|nas-restore-old-receipt|nas-restore-repeated-receipt)
+        nas-restore|nas-restore-recovery|nas-restore-old-receipt|nas-restore-repeated-receipt|nas-restore-repeated-unpublished)
             set -- rc0-management.restore-seed.log rc0-management.restore-reopen.log
             if [ "$evidence_mode" != nas-restore ]; then
                 set -- "$@" rc0-management.restore-recovery.log
@@ -232,6 +238,12 @@ verify-cooling-hold|verify-cooling-console|verify-cooling-trial-history|verify-c
         fi
     done
     case "$evidence_mode" in
+        smb|smb-with-read-only)
+            python3 -B "$script_dir/qemu-rc0-pair.py" --smb-evidence "$left/$1" "$left/$2" >&2
+            if [ "$evidence_mode" = smb-with-read-only ]; then
+                python3 -B "$script_dir/qemu-rc0-pair.py" --smb-read-only-evidence "$left/$3" "$left/$4" >&2
+            fi
+            ;;
         cooling-hold|cooling-console|cooling-trial-history)
             set -- "$left/$1"
             case "$evidence_mode" in
@@ -252,13 +264,21 @@ verify-cooling-hold|verify-cooling-console|verify-cooling-trial-history|verify-c
         state-recovery)
             for name do
                 phase=${name#rc0-management.}
-                if ! sh "$script_dir/qemu-rc0-check-state-recovery.sh" "${phase%.log}" "$left/$name" >&2; then
+                phase=${phase%.log}
+                check_option=
+                case "$state_recovery_layout:$phase" in
+                    read-only-save:state-media|file-services-read-only-save:state-media)
+                        check_option=--require-repeated-full-media-save ;;
+                    file-services-read-only-save:state-media-read-only)
+                        check_option=--require-file-service-read-only-save ;;
+                esac
+                if ! sh "$script_dir/qemu-rc0-check-state-recovery.sh" ${check_option:+"$check_option"} "$phase" "$left/$name" >&2; then
                     echo "state-recovery evidence lacks an ordered result and shutdown in $name" >&2
                     exit 1
                 fi
             done
             case "$state_recovery_layout" in
-                admin-console|complete)
+                admin-console|complete|read-only-save|file-services-read-only-save)
                     if ! awk '
                         /^EXT4-fs \(sdb\): mounted filesystem / { disk[FILENAME] = $5 }
                         END { exit !(disk[ARGV[1]] != "" && disk[ARGV[1]] == disk[ARGV[2]]) }
@@ -274,6 +294,9 @@ verify-cooling-hold|verify-cooling-console|verify-cooling-trial-history|verify-c
                 set -- --require-held-iscsi-read "$@"
             fi
             python3 -B "$script_dir/qemu-rc0-pair.py" --mixed-cooling-loss-evidence "$@"
+            ;;
+        storage-read-only)
+            python3 -B "$script_dir/qemu-rc0-pair.py" --mixed-storage-read-only-evidence "$left/$1" "$left/$2"
             ;;
         network-trial)
             if ! awk -v profile=network-pair -f "$script_dir/tests/verify-revisionstore-media-log.awk" "$left/$1"; then
@@ -291,10 +314,13 @@ verify-cooling-hold|verify-cooling-console|verify-cooling-trial-history|verify-c
                 exit 1
             fi
             ;;
-        tls-persistence|tls-and-boot-resumption)
+        tls-persistence|tls-and-boot-resumption|tls-repeated-media)
             set -- "$left/$1" "$left/$2" "$left/$3"
             failure='TLS persistence evidence lacks ordered authenticated boots and matching certificate generations'
-            if [ "$evidence_mode" = tls-and-boot-resumption ]; then
+            if [ "$evidence_mode" = tls-repeated-media ]; then
+                set -- --repeated-full-media-boot-resumption "$@"
+                failure='TLS evidence lacks ordered repeated media recovery or matching certificate generations'
+            elif [ "$evidence_mode" = tls-and-boot-resumption ]; then
                 set -- --full-media-boot-resumption "$@"
                 failure='TLS and boot resumption evidence lacks ordered completion markers or matching certificate generations'
             elif grep -Eq '^PHANTOWD_RC0_TLS_(FULL_MEDIA |CERTIFICATE phase=full-media-recovery )' "$2"; then
@@ -305,11 +331,12 @@ verify-cooling-hold|verify-cooling-console|verify-cooling-trial-history|verify-c
                 exit 1
             fi
             ;;
-        nas-restore|nas-restore-recovery|nas-restore-old-receipt|nas-restore-repeated-receipt)
+        nas-restore|nas-restore-recovery|nas-restore-old-receipt|nas-restore-repeated-receipt|nas-restore-repeated-unpublished)
             set -- "$left/$1" "$left/$2" ${3:+"$left/$3"}
             case "$evidence_mode" in
                 nas-restore-old-receipt) set -- --require-old-receipt-recovery "$@" ;;
                 nas-restore-repeated-receipt) set -- --require-repeated-receipt-recovery "$@" ;;
+                nas-restore-repeated-unpublished) set -- --require-repeated-unpublished-recovery "$@" ;;
             esac
             if ! sh "$script_dir/qemu-rc0-check-nas-restore.sh" "$@" >&2; then
                 echo 'NAS restore evidence lacks ordered save, readback, unmount and reboot markers' >&2

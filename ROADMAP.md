@@ -943,8 +943,12 @@ and recovery do not. **Depends on:** M0 for tests; M7 for physical placement.
   the packaged provisioning command on its generated ext4 disk. It compares
   the original identity inode and bytes, checks the empty staged role, then
   verifies explicit retention and HTTPS with the original administrator
-  and certificate before a normal rotation. The three-boot verifier binds
-  the certificates to the order of those events.
+  and certificate before a normal rotation. Both attempts now run against
+  full ext4 media. Recovery retains the two original stage inodes in
+  separate bounded slots and authenticates with the original certificate.
+  Both clean build lanes require this evidence before publishing their
+  comparison receipt. The three-boot verifier also binds the certificates
+  to the order of those events.
   A separate ARMv5 boot uses a disposable ext4 state disk with a small inode
   count. It verifies authenticated management status during real inode
   exhaustion with blocks still available, after a read-only remount, and
@@ -1592,7 +1596,11 @@ are missing. **Depends on:** M1; M7 for hardware.
   the daemon in review while HTTPS and the backing data remain available to
   the supervisor. Returning the original source does not restart the service.
   The ARMv5 guest pair exercises a replaced source while the original bind and
-  an authenticated client remain live. NFSv3 also rechecks the original
+  an authenticated client remain live. A second SMB guest pair makes the
+  approved source read-only without changing its mount ID or its distinct
+  writable service bind. It verifies quarantine, retained writes and
+  authenticated management after restoring the source's write mode.
+  NFSv3 also rechecks the original
   registered sources during service. On storage failure its firewall drops
   the three RPC ports while retaining the original kernel and export lifetime
   for review. The guest pair verifies a mounted client's failed lookup,
@@ -1602,8 +1610,18 @@ are missing. **Depends on:** M1; M7 for hardware.
   lets the original packet filter quarantine the target even when a check
   exhausts its deadline. The paired ARMv5 source replacement test verifies
   preserved writes on both LUNs, blocked new and existing traffic and
-  retained review after the mount returns. Per-volume isolation and
-  hardware loss and recovery remain open.
+  retained review after the mount returns. A mixed ARMv5 guest pair now
+  runs SMB, NFSv3 and iSCSI from the same ext4 source and remounts it
+  read-only with the original mount ID and writable service bind intact.
+  It verifies that new connections to all three services are blocked,
+  an uncached lookup on the original NFS mount fails and a READ on the
+  original iSCSI socket times out without reconnecting. After the source
+  returns to writable, review stays latched, the original writes remain
+  intact, and authenticated HTTPS responds. Cooling reports healthy
+  throughout the storage fault. The check passed locally in QEMU using
+  the archived RC0 kernel and current API. Both clean CI lanes now require
+  these serial proofs before publishing a comparison receipt.
+  Per-volume isolation and hardware loss and recovery remain open.
   The group lease is not a production volume monitor or a per-service routing
   mechanism: dependent services are not yet owned, selectively withdrawn, or
   recovered by volume identity. M3.5 remains incomplete until production
@@ -2863,7 +2881,10 @@ milestone before enabling its controls; M1/M6 for deployment.
   reason appears alongside the service state. The private channel supplies
   bounded states and reasons without paths or raw errors.
   Active service and failure checks run over verified HTTPS in the ARMv5
-  fixtures. Persistent audit history and operator recovery remain open.
+  fixtures. A refusal from a protected snapshot read clears the displayed
+  data immediately and cancels its siblings. One session recheck can load
+  a fresh snapshot after authentication. Persistent audit history and
+  operator recovery remain open.
 
 **Start in:** `src/phantowd-api/http.go`, authentication handlers, `ui/`,
 component API contracts, `support/test-dashboard-ui.mjs`.
@@ -2979,6 +3000,9 @@ board network observations limited.
   result over HTTPS. The fixture uses one authenticated session to observe
   a temporary guest loopback address being added and removed. It requires the
   address count to rise by one and all counts to return to their baseline.
+  The sanitized support download can include those same eight counts and
+  their browser receipt time for the current snapshot. Refresh and session
+  retirement clear the observation. Export uses the already loaded data.
   Physical networking and recoverable network changes remain separate
   qualification work.
 - **M6.2 — Recoverable changes.** Apply changes as a trial with explicit confirmation
@@ -2987,7 +3011,10 @@ board network observations limited.
   A Linux journal retains both exact policies and the original boot identity.
   Only an observed candidate and a matching management confirmation before
   the deadline select the new policy. Restart or expiry selects the previous
-  policy.
+  policy. The owner checks the elapsed deadline again after syncing the
+  confirmation and before clearing its publication intent. If it expires
+  during that write, the journal keeps the previous policy and the owner
+  leaves the candidate lease unpromoted.
   A private Linux link rehearsal qualifies a single additive static IPv4
   alias on the same subnet. A client verifies the certificate, logs in to
   the normal RC0 management binary through both addresses and reads system
@@ -3030,9 +3057,11 @@ board network observations limited.
   an already named approved record. Both recovery actions require a
   separate exact copy of the approved current trial. The ARMv5 fixture
   preserves a would-be confirmation without selecting it, clears a separate
-  post-publication marker while keeping the current record, and verifies
-  over authenticated HTTPS that startup returns to the original address
-  after the finite candidate lease expires.
+  post-publication marker while keeping the approved applied record. A
+  named confirmation with an active intent now recovers the original policy.
+  The console preserves a partial recovery stage while the intent still
+  fences the confirmation. The fixture verifies over authenticated HTTPS
+  that startup selects the original address after the finite lease expires.
   The ARMv5 prepare guest verifies the same kernel lifetime distinction on
   an isolated virtual Ethernet hub and replays the confirmed lease.
   Status and startup replay check that the alias is secondary, has global
@@ -3049,6 +3078,10 @@ board network observations limited.
   A local replay matched both retained network records to the same attempt
   and independent image comparison.
   [Clean build and network records](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47048222808)
+  The dashboard releases its status control when the start or confirmation
+  deadline passes, including when the transport stays pending. It requires a
+  fresh status read before presenting another action. A late successful reply
+  cannot resolve the earlier outcome in the dashboard.
   Factory port identity, LAN address allocation, ongoing conflict handling,
   broader changes and physical testing remain open.
 - **M6.3 — Port modes.** Validate independent interfaces before choosing failover
@@ -3317,6 +3350,15 @@ not host/QEMU progress.
   The native and ARMv5 fixtures agreed on an exact fit and a one-byte
   shortfall for both metadata versions. The fixtures used the independent
   `dumpe2fs` counters from the synthetic ext4 reference.
+  Both RAID1 comparators now hash the single matching logical extent while
+  comparing members. They can check an independently recorded SHA-256 and
+  withhold the ext observation and recorded capacity when it differs. The
+  MD 1.0 fixture reads the Linux kernel's assembled virtual device before
+  stopping the array, then verifies that its byte count and hash match both
+  offline component views. For MD 1.2, an ARMv5 replay built a 16 MiB mirror
+  with different member offsets. The kernel, the ARMv5 tool, the native tool
+  and independent reads at both offsets agreed. A final-byte difference
+  withheld the common digest. Both rehearsals used disposable generic disks.
   The offline share identity review checks numeric file owners, owning groups
   and named access and default ACL entries against an independently pinned
   destination roster. It reports unresolved numeric IDs and additional system

@@ -27,48 +27,72 @@ func retainFixtureNASUnpublished(ctx context.Context, expected []byte, publish f
 	const retain = "--retain-rc0-nas-stage"
 	next := []byte(strings.NewReplacer(`"revision":2`, `"revision":3`,
 		`"volume_revision":2`, `"volume_revision":3`).Replace(string(expected)))
-	intentBytes, _, err := naspolicyevidence.EncodeOperation(install, "fa000000000000000000000000000000", expected, next)
+	if err := os.Remove(receipt); err != nil {
+		return err
+	}
+	type evidenceCheck struct {
+		retained string
+		contents []byte
+		stamp    os.FileInfo
+	}
+	current, err := os.Stat(restoreCurrentPolicy)
 	if err != nil {
 		return err
 	}
-	stageBytes := []byte("{")
-	if err := errors.Join(os.WriteFile(base, expected, 0600), os.WriteFile(intent, intentBytes, 0600),
-		os.Remove(receipt), os.WriteFile(stage, stageBytes, 0600)); err != nil {
-		return err
-	}
-	checks := []struct {
-		original, retained string
-		contents           []byte
-		stamp              os.FileInfo
-	}{
-		{stage, root + "/.nas-policy-retained-stage-2", stageBytes, nil},
-		{base, root + "/.nas-policy-retained-base-2", expected, nil},
-		{intent, root + "/.nas-policy-retained-intent-2", intentBytes, nil},
-		{restoreCurrentPolicy, restoreCurrentPolicy, expected, nil},
-	}
-	for i := range checks {
-		info, err := os.Stat(checks[i].original)
+	checks := []evidenceCheck{{restoreCurrentPolicy, expected, current}}
+	for i, operation := range []string{"fa000000000000000000000000000000", "fb000000000000000000000000000000"} {
+		intentBytes, _, err := naspolicyevidence.EncodeOperation(install, operation, expected, next)
 		if err != nil {
 			return err
 		}
-		checks[i].stamp = info
-	}
-	if !nasRestoreRefused(ctx, publish()) || !nasRestoreRefused(ctx, runFixtureNASPublicationAction(ctx, retain, base)) ||
-		!nasRestoreRefused(ctx, runFixtureNASPublicationAction(ctx, retain, "/run/rc0-restore-prior-policy.json")) ||
-		!nasRestoreRefused(ctx, confirmFixtureNASPublication(ctx, proof)) {
-		return errors.New("unpublished NAS policy admitted a boot, self-approval, stale approval or confirmation")
-	}
-	// Simulate a restart after preserving the pending inode but before
-	// retiring the two journal records. The remaining intent still blocks boot.
-	if err := os.Rename(stage, checks[0].retained); err != nil {
-		return err
-	}
-	if !nasRestoreRefused(ctx, publish()) {
-		return errors.New("partial NAS retention allowed boot before the intent was retired")
-	}
-	for range 2 {
-		if err := runFixtureNASPublicationAction(ctx, retain, proof); err != nil {
+		suffix := "-2"
+		var selection []string
+		if i == 1 {
+			suffix += "-2"
+			selection = []string{"--nas-unpublished-retention-attempt=2"}
+		}
+		for _, role := range []struct {
+			original, label string
+			contents        []byte
+		}{
+			{stage, "stage", bytes.Repeat([]byte{'{'}, i+1)},
+			{base, "base", expected},
+			{intent, "intent", intentBytes},
+		} {
+			if err := os.WriteFile(role.original, role.contents, 0600); err != nil {
+				return err
+			}
+			info, err := os.Stat(role.original)
+			if err != nil {
+				return err
+			}
+			checks = append(checks, evidenceCheck{root + "/.nas-policy-retained-" + role.label + suffix, role.contents, info})
+		}
+		if !nasRestoreRefused(ctx, publish()) {
+			return errors.New("unpublished NAS policy admitted a boot")
+		}
+		if i == 0 {
+			if !nasRestoreRefused(ctx, runFixtureNASPublicationAction(ctx, retain, base)) ||
+				!nasRestoreRefused(ctx, runFixtureNASPublicationAction(ctx, retain, "/run/rc0-restore-prior-policy.json")) ||
+				!nasRestoreRefused(ctx, confirmFixtureNASPublication(ctx, proof)) {
+				return errors.New("unpublished NAS policy admitted self-approval, stale approval or confirmation")
+			}
+		} else if !nasRestoreRefused(ctx, runFixtureNASPublicationAction(ctx, retain, proof)) ||
+			!nasRestoreRefused(ctx, runFixtureNASPublicationAction(ctx, retain, proof, "--nas-unpublished-retention-attempt=3")) {
+			return errors.New("repeated NAS interruption admitted a conflict with the first attempt or a gap")
+		}
+		// Interrupt the move after retaining the pending inode. The intent
+		// still blocks boot until the same attempt has been resumed.
+		if err := os.Rename(stage, checks[len(checks)-3].retained); err != nil {
 			return err
+		}
+		if !nasRestoreRefused(ctx, publish()) {
+			return errors.New("partial NAS retention allowed boot before the intent was retired")
+		}
+		for range 2 {
+			if err := runFixtureNASPublicationAction(ctx, retain, proof, selection...); err != nil {
+				return err
+			}
 		}
 	}
 	for _, check := range checks {
@@ -101,6 +125,7 @@ func retainFixtureNASUnpublished(ctx context.Context, expected []byte, publish f
 	if err := errors.Join(err, runInitHook(ctx, "stop"), runtimeAbsent(), checkBootStorage(false), withdrawInitGrant(ctx)); err != nil {
 		return err
 	}
+	fmt.Println("PHANTOWD_RC0_NAS_UNPUBLISHED_REPEATED attempts=2 originals=retained interrupted_move=resumed default_collision=refused revision=2")
 	fmt.Println("PHANTOWD_RC0_NAS_UNPUBLISHED_RETAINED prior=verified stage=retained interrupted_move=resumed original_inode=retained candidate=withheld https=verified revision=2")
 	if !nasRestoreRefused(ctx, publish()) {
 		return errors.New("boot after another save accepted the previous approval")

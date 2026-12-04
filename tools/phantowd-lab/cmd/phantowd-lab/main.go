@@ -462,7 +462,7 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 	if err != nil {
 		return 1, err
 	}
-	prerequisites, comparisonSHA256, err := buildFlags.read(*modelID, *revision, *channel)
+	prerequisites, _, err := buildFlags.read(*modelID, *revision, *channel)
 	if err != nil {
 		return 1, err
 	}
@@ -499,7 +499,6 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 		if err != nil {
 			return 1, err
 		}
-		plan.Verification.ExpectedRC0ComparisonSHA256 = comparisonSHA256
 		if err := writeJSON(output, plan); err != nil {
 			return 1, err
 		}
@@ -517,7 +516,6 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 		if err != nil {
 			return 1, err
 		}
-		report.ExpectedRC0ComparisonSHA256 = comparisonSHA256
 		result := struct {
 			releaseverify.Report
 			MetadataOnly  bool `json:"metadata_only"`
@@ -539,7 +537,6 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 	if *currentVersion != "" && (!*requireUpgrade || report.ArtifactsChecked) {
 		report = releaseverify.AssessUpgradeVersion(report, *currentVersion)
 	}
-	report.ExpectedRC0ComparisonSHA256 = comparisonSHA256
 	if err := writeJSON(output, report); err != nil {
 		return 1, err
 	}
@@ -885,6 +882,8 @@ func inspectMDV10ComponentSet(args []string, output io.Writer) (int, error) {
 	flags.SetOutput(io.Discard)
 	compareDataFlag := flags.Bool("compare-raid1-data", false, "")
 	inspectExt := flags.Bool("inspect-ext", false, "")
+	var expectedDataSHA256 string
+	bindRAID1DataDigest(flags, &expectedDataSHA256)
 	var requested *filesystemSpaceRequest
 	loadBudget := bindFilesystemByteRequest(flags, &requested)
 	var gptPartitions, dosPartitions []int
@@ -896,13 +895,16 @@ func inspectMDV10ComponentSet(args []string, output io.Writer) (int, error) {
 	compareData := *compareDataFlag
 	paths := flags.Args()
 	if len(paths) < 2 || len(paths) > maxStorageImageSetInputs {
-		return 1, errors.New("usage: phantowd-lab inspect-md-v1.0-component-set [--compare-raid1-data [--inspect-ext [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE [--restore-space-estimate-sha256 SHA256]]] [--gpt-partitions N,N[,N[,N]] | --dos-partitions N,N[,N[,N]]]] IMAGE-1 IMAGE-2 [IMAGE-3 [IMAGE-4]]")
+		return 1, errors.New("usage: phantowd-lab inspect-md-v1.0-component-set [--compare-raid1-data [--expected-raid1-data-sha256 SHA256] [--inspect-ext [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE [--restore-space-estimate-sha256 SHA256]]] [--gpt-partitions N,N[,N[,N]] | --dos-partitions N,N[,N[,N]]]] IMAGE-1 IMAGE-2 [IMAGE-3 [IMAGE-4]]")
 	}
 	if requested != nil && !*inspectExt {
 		return 1, errors.New(requested.flagName() + " requires --inspect-ext")
 	}
 	if *inspectExt && !compareData {
 		return 1, errors.New("--inspect-ext requires --compare-raid1-data")
+	}
+	if expectedDataSHA256 != "" && !compareData {
+		return 1, errors.New("--expected-raid1-data-sha256 requires --compare-raid1-data")
 	}
 	if gptPartitions != nil && dosPartitions != nil {
 		return 1, errors.New("--gpt-partitions and --dos-partitions must be supplied separately")
@@ -1024,7 +1026,7 @@ func inspectMDV10ComponentSet(args []string, output io.Writer) (int, error) {
 		result.Findings = append(result.Findings, "the supplied generic MD v1.0 components agree on selected metadata and cover active roles; WD compatibility and data synchronization remain unqualified")
 	}
 	if compareData {
-		result.RAID1Data, err = compareMDV10RAID1Data(opened, components, result.Comparison, *inspectExt)
+		result.RAID1Data, err = compareMDV10RAID1Data(opened, components, result.Comparison, *inspectExt, expectedDataSHA256)
 		if err != nil {
 			return 1, err
 		}

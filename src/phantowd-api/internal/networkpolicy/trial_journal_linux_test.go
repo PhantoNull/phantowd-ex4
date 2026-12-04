@@ -114,6 +114,205 @@ func TestProposalStatusBindsRetainedWindowAndPort(t *testing.T) {
 	}
 }
 
+func TestTrialConfirmationChecksElapsedTimeAfterSyncedReplacement(t *testing.T) {
+	const boot = "9db5149b-0ea4-493b-a659-756f3b0711a6"
+	const otherBoot = "43275851-b86f-4e51-8c28-60215435941c"
+	const deadline = 12 * time.Second
+	first := TrialClock{BootID: boot, Elapsed: 11 * time.Second}
+	for _, test := range []struct {
+		name     string
+		latest   TrialClock
+		clockErr error
+		want     TrialPhase
+	}{
+		{name: "within deadline", latest: TrialClock{boot, deadline - 1}, want: TrialConfirmed},
+		{name: "exact deadline", latest: TrialClock{boot, deadline}, want: TrialUsePrevious},
+		{name: "after deadline", latest: TrialClock{boot, deadline + 1}, want: TrialUsePrevious},
+		{name: "boot changed", latest: TrialClock{otherBoot, time.Second}, want: TrialUsePrevious},
+		{name: "clock moved back", latest: TrialClock{boot, first.Elapsed - 1}},
+		{name: "clock unavailable", clockErr: ErrTrial},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			path := t.TempDir()
+			if err := os.Chmod(path, 0700); err != nil {
+				t.Fatal(err)
+			}
+			journal := openTrialJournalAt(t, path)
+			previous, candidate := linkTrialPolicies()
+			start := TrialClock{BootID: boot, Elapsed: 10 * time.Second}
+			pending, err := NewTrial(previous, candidate, start, deadline-start.Elapsed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := journal.Begin(pending); err != nil {
+				t.Fatal(err)
+			}
+			_, digest, err := pending.Candidate()
+			if err != nil {
+				t.Fatal(err)
+			}
+			applied, err := pending.ObserveApplied(start, digest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := journal.Advance(pending.Revision(), applied); err != nil {
+				t.Fatal(err)
+			}
+			reads := 0
+			outcome, err := journal.publishIPv4Confirmation(applied, digest, func() (TrialClock, error) {
+				reads++
+				if reads == 1 {
+					return first, nil
+				}
+				// The named record is protected by the synced intent at this point.
+				if intent, err := os.Stat(filepath.Join(path, "network-trial.intent")); err != nil || !intent.Mode().IsRegular() {
+					t.Fatalf("clock recheck preceded the publication intent: %v", err)
+				}
+				return test.latest, test.clockErr
+			})
+			if outcome.Phase() != test.want || reads != 2 || (test.want == TrialConfirmed) != (err == nil) {
+				t.Fatalf("confirmation after %d clock reads returned %q, %v; want %q", reads, outcome.Phase(), err, test.want)
+			}
+			retained, err := journal.Load()
+			if test.want == "" {
+				if !errors.Is(err, revisionstore.ErrReview) {
+					t.Fatalf("unreliable clock did not preserve the publication intent: %v", err)
+				}
+				return
+			}
+			if err != nil || retained.Phase() != test.want || retained.Revision() != 3 {
+				t.Fatalf("retained confirmation returned %q, %v; want %q", retained.Phase(), err, test.want)
+			}
+			policy, err := retained.BootPolicy()
+			wantRevision := previous.Revision
+			if test.want == TrialConfirmed {
+				wantRevision = candidate.Revision
+			}
+			if err != nil || policy.Revision != wantRevision {
+				t.Fatalf("retained boot policy revision %d, %v; want %d", policy.Revision, err, wantRevision)
+			}
+		})
+	}
+}
+
+func TestInterruptedIPv4ConfirmationRecoversOriginalPolicy(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		partial   bool
+		replaced  bool
+		completed bool
+	}{
+		{name: "after confirmation rename"},
+		{name: "after interrupted recovery write", partial: true},
+		{name: "after recovery rename", replaced: true},
+		{name: "already confirmed without an intent", completed: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			parentPath := t.TempDir()
+			if err := os.Chmod(parentPath, 0700); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(parentPath, "trial")
+			if err := os.Mkdir(path, 0700); err != nil {
+				t.Fatal(err)
+			}
+			parent, err := os.Open(parentPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer parent.Close()
+			directory, err := os.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer directory.Close()
+
+			now := TrialClock{BootID: "9db5149b-0ea4-493b-a659-756f3b0711a6", Elapsed: time.Second}
+			previous, candidate := linkTrialPolicies()
+			pending, err := NewTrial(previous, candidate, now, time.Minute)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pending.doc.PortMAC = "52:54:00:12:34:01"
+			_, digest, err := pending.Candidate()
+			if err != nil {
+				t.Fatal(err)
+			}
+			applied, err := pending.ObserveApplied(now, digest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			confirmed, err := applied.Confirm(now, digest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			approved, err := json.Marshal(confirmed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			onDisk := approved
+			if test.replaced {
+				original := confirmed
+				original.doc.Phase = TrialUsePrevious
+				onDisk, err = json.Marshal(original)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(path, TrialCurrentName), onDisk, 0600); err != nil {
+				t.Fatal(err)
+			}
+			intent := filepath.Join(path, "network-trial.intent")
+			if !test.completed {
+				if err := os.WriteFile(intent, nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			const partial = "interrupted fallback stage"
+			if test.partial {
+				pendingPath := filepath.Join(path, "network-trial.pending")
+				if err := os.WriteFile(pendingPath, []byte(partial), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := ConfirmTrialPublication(t.Context(), directory, approved); !errors.Is(err, revisionstore.ErrReview) {
+					t.Fatalf("recovery skipped a partial stage: %v", err)
+				}
+				for range 2 {
+					if err := RetainTrialStage(t.Context(), directory, parent, approved); err != nil {
+						t.Fatal(err)
+					}
+				}
+				saved, err := os.ReadFile(filepath.Join(parentPath, ".network-trial-retained-3"))
+				if err != nil || string(saved) != partial {
+					t.Fatalf("interrupted stage was lost: %q, %v", saved, err)
+				}
+				if _, err := os.Stat(intent); err != nil {
+					t.Fatalf("retaining the stage retired the protection on the named confirmation: %v", err)
+				}
+			}
+			for range 2 {
+				if err := ConfirmTrialPublication(t.Context(), directory, approved); err != nil {
+					t.Fatal(err)
+				}
+			}
+			journal := openTrialJournalAt(t, path)
+			retained, err := journal.Load()
+			wantPhase, wantRevision := TrialUsePrevious, previous.Revision
+			if test.completed {
+				wantPhase, wantRevision = TrialConfirmed, candidate.Revision
+			}
+			if err != nil || retained.Phase() != wantPhase || retained.Revision() != confirmed.Revision() {
+				t.Fatalf("recovered journal phase %q revision %d, %v; want %q at revision %d",
+					retained.Phase(), retained.Revision(), err, wantPhase, confirmed.Revision())
+			}
+			policy, err := retained.BootPolicy()
+			if err != nil || policy.Revision != wantRevision {
+				t.Fatalf("recovered policy revision %d, %v; want %d", policy.Revision, err, wantRevision)
+			}
+		})
+	}
+}
+
 func TestNetworkTrialJournalRetainsTheLastConfirmedPolicy(t *testing.T) {
 	path := t.TempDir()
 	if err := os.Chmod(path, 0700); err != nil {

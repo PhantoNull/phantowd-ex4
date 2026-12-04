@@ -68,31 +68,47 @@ func configureInheritedRC0SambaAccount(ctx context.Context, action, id string, e
 	default:
 		return errRC0Review
 	}
+	var reject func(*os.File) bool
+	if needsRevision || action == rc0SetSambaPassword || action == rc0EnableSambaAccount {
+		reject = func(root *os.File) bool {
+			journal, err := inspectRC0SambaJournal(root, id)
+			return err == nil && sambaAccountRefusedByJournal(action, expected, journal)
+		}
+	}
 	if rotation {
 		return withWithdrawnRC0Boot(ctx, func() error {
 			stopped := func(ctx context.Context) bool { return ctx.Err() == nil && rc0BootServiceAbsent() }
-			reject := func(root *os.File) bool {
-				if !needsRevision {
-					return false
-				}
-				journal, err := inspectRC0SambaJournal(root, id)
-				return err == nil && sambaRotationRefusedByJournal(action, expected, journal)
-			}
 			return withRC0SambaAccount(ctx, stopped, reject, func(owner *identityowner.Owner) error {
 				return rotateRC0SambaAccount(ctx, owner, action, id, expected, secret, output)
 			})
 		})
 	}
-	return withRC0SambaAccount(ctx, nil, nil, func(owner *identityowner.Owner) error {
+	return withRC0SambaAccount(ctx, nil, reject, func(owner *identityowner.Owner) error {
 		return configureRC0SambaAccount(ctx, owner, action, id, secret)
 	})
 }
 
 // A stable journal can establish a mismatch. Matching and incomplete evidence
 // still goes through the normal owner and credential backend.
-func sambaRotationRefusedByJournal(action string, expected uint64, journal rc0SambaJournalReview) bool {
-	return journal.State == "journal-observed" && (journal.Revision != expected ||
-		(action == rc0ReplaceSambaPassword && journal.Phase != smbprovision.Disabled))
+func sambaAccountRefusedByJournal(action string, expected uint64, journal rc0SambaJournalReview) bool {
+	if journal.State == "not-provisioned" {
+		return action == rc0SetSambaPassword || action == rc0EnableSambaAccount
+	}
+	if journal.State != "journal-observed" {
+		return false
+	}
+	switch action {
+	case rc0SetSambaPassword:
+		return journal.Phase != smbprovision.DisabledNoPassword
+	case rc0EnableSambaAccount:
+		return journal.Phase != smbprovision.CredentialSetDisabled && journal.Phase != smbprovision.Enabled
+	case rc0ReplaceSambaPassword:
+		return journal.Revision != expected || journal.Phase != smbprovision.Disabled
+	case rc0DisableForRotation, rc0ReenableSambaAccount:
+		return journal.Revision != expected
+	default:
+		return false
+	}
 }
 
 func withRC0SambaAccount(ctx context.Context, stopped func(context.Context) bool, reject func(*os.File) bool,

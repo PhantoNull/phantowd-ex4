@@ -3,6 +3,7 @@
 # SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
 """Use generated Buildroot records and a real, tiny Git source archive."""
 
+from contextlib import redirect_stderr, redirect_stdout
 import gzip
 import hashlib
 import io
@@ -15,6 +16,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -450,6 +452,39 @@ class SourceEvidenceTests(unittest.TestCase):
         original_config, original_sums, original_receipt = (
             kernel.read_bytes(), image_sums.read_bytes(), receipt.read_bytes()
         )
+        # The source verifier reads metadata after the full-image check. A
+        # later, internally consistent copy must still match the approved receipt.
+        alternate_config = original_config + b"# alternate local configuration\n"
+        alternate_bundle = self.root / "alternate-source"
+        alternate_comparison = self.root / "alternate-comparison"
+        alternate_comparison.mkdir()
+        (alternate_comparison / kernel.name).write_bytes(alternate_config)
+        (alternate_comparison / "buildroot.config").write_bytes(self.inputs["buildroot.config"])
+        alternate = self.collect("--bundle", str(alternate_bundle), "--project-git", str(checkout),
+                                 "--commit", git(checkout, "rev-parse", "HEAD").decode().strip(),
+                                 "--tree", git(checkout, "rev-parse", "HEAD^{tree}").decode().strip(),
+                                 "--spdx-schema", str(self.bundle / "spdx.schema.json"),
+                                 comparison=alternate_comparison)
+        self.assertEqual(alternate.returncode, 0, alternate.stderr)
+        verify_source = runpy.run_path(str(COLLECT))["verify_retained_source"]
+        run_command = subprocess.run
+
+        def verify_then_change(command, *args, **kwargs):
+            result = run_command(command, *args, **kwargs)
+            if "--verify-candidate" in command and result.returncode == 0:
+                kernel.write_bytes(alternate_config)
+            return result
+
+        output, error = io.StringIO(), io.StringIO()
+        try:
+            with patch.object(subprocess, "run", side_effect=verify_then_change), redirect_stdout(output), redirect_stderr(error):
+                result = verify_source([str(alternate_bundle), str(self.build_archive), str(checkout), *flags])
+        finally:
+            kernel.write_bytes(original_config)
+        self.assertEqual(result, 1, output.getvalue())
+        self.assertEqual(output.getvalue(), "")
+        self.assertIn("linux.config differs from the verified comparison receipt", error.getvalue())
+
         kernel.write_bytes(original_config.replace(b"6.18.55", b"6.18.56"))
         other_kernel.write_bytes(kernel.read_bytes())
         self.write_image_checksums()

@@ -119,6 +119,25 @@ require_guest_marker 'PHANTOWD_MD_V10_M34_OWNER_READY metadata=1.0 raid1=true ca
 if grep -E 'PHANTOWD_MD_V10_ERROR|PHANTOWD_API_ERROR|Kernel panic' "$workspace/qemu.log" >/dev/null; then
     exit 1
 fi
+logical_data=$(awk '
+    /^PHANTOWD_MD_V10_LOGICAL_DATA / {
+        sub(/\r$/, "")
+        if (NF != 3 || $2 !~ /^bytes=[1-9][0-9]*$/ || $3 !~ /^sha256=[0-9a-f]+$/ || length($3) != 71)
+            exit 1
+        size = substr($2, 7)
+        digest = substr($3, 8)
+        seen++
+    }
+    END {
+        if (seen != 1) exit 1
+        print size, digest
+    }
+' "$workspace/qemu.log") || {
+    echo 'MD v1.0 guest omitted a unique logical extent digest' >&2
+    exit 1
+}
+logical_bytes=${logical_data%% *}
+logical_digest=${logical_data#* }
 [ "$(sha256sum "$images/rootfs.ext2" | awk '{print $1}')" = "$root_hash" ] || {
     echo 'MD v1.0 fixture changed its snapshot-protected root image' >&2
     exit 1
@@ -153,11 +172,13 @@ if [ "$image_set_status" -ne 2 ]; then
     exit 1
 fi
 if ! "$workspace/phantowd-lab" inspect-md-v1.0-component-set --compare-raid1-data \
+    --expected-raid1-data-sha256 "$logical_digest" \
     "$workspace/member-a-component.raw" "$workspace/member-b-component.raw" > "$workspace/component-set.json"; then
     cat "$workspace/component-set.json" >&2
     exit 1
 fi
-if ! "$workspace/phantowd-lab" inspect-md-v1.0-component-set --compare-raid1-data --gpt-partitions 1,1 \
+if ! "$workspace/phantowd-lab" inspect-md-v1.0-component-set --compare-raid1-data \
+    --expected-raid1-data-sha256 "$logical_digest" --gpt-partitions 1,1 \
     "$workspace/member-a.raw" "$workspace/member-b.raw" > "$workspace/gpt-component-set.json"; then
     cat "$workspace/gpt-component-set.json" >&2
     exit 1
@@ -179,7 +200,7 @@ fi
     exit 1
 }
 python3 - "$workspace/member-a.json" "$workspace/member-b.json" "$workspace/member-set.json" \
-    "$workspace/component-set.json" "$workspace/gpt-component-set.json" <<'PY'
+    "$workspace/component-set.json" "$workspace/gpt-component-set.json" "$logical_bytes" "$logical_digest" <<'PY'
 import json
 import sys
 
@@ -318,7 +339,9 @@ if (extracted_set.get("format") != "phantowd-md-v1.0-component-set-inspection"
         or extracted_arrays[0].get("missing_active_roles") != []
         or raid1_data.get("status") != "identical"
         or raid1_data.get("members") != 2
-        or raid1_data.get("extent_bytes_per_member", 0) <= 0
+        or raid1_data.get("extent_bytes_per_member") != int(sys.argv[6])
+        or raid1_data.get("data_sha256") != sys.argv[7]
+        or raid1_data.get("expected_data_sha256") != sys.argv[7]
         or raid1_data["extent_bytes_per_member"] != 512 * extracted_arrays[0]["array_size_sectors"]
         or sorted(item.get("report", {}).get("member_number") for item in extracted_components) != [0, 1]
         or sorted(item.get("report", {}).get("member_role") for item in extracted_components) != [0, 1]
@@ -348,6 +371,7 @@ for private_value in ("PHANTOWD-QEMU-MDV10-A", "PHANTOWD-QEMU-MDV10-B", "PHANTOW
     if private_value in serialized:
         raise SystemExit("host parser report leaked a QEMU-only VPD identity")
 PY
+echo 'PHANTOWD_MD_V10_LOGICAL_DATA_HOST source=kernel bytes=matched sha256=matched direct_gpt=verified extracted=verified' | tee -a "$log"
 echo 'PHANTOWD_MD_V10_MIRROR_BYTES status=identical extent=declared members=2 input_unchanged=true scope=tmpfs-qemu-only' | tee -a "$log"
 echo 'PHANTOWD_MD_V10_GPT_MIRROR_BYTES status=identical partitions=1,1 extracted_comparison=matched input_unchanged=true scope=tmpfs-qemu-only' | tee -a "$log"
 echo 'PHANTOWD_MD_V10_COMPONENT_SET_HOST_READY components=2 metadata=1.0 checksums=valid status=metadata-consistent active_roles=complete descriptor_readonly=true input_unchanged=true wd_compatibility=unqualified assembly=false mount=false scope=tmpfs-qemu-only' | tee -a "$log"

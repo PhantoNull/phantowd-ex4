@@ -94,16 +94,44 @@ func ReviewPublication[T any](ctx context.Context, directory *os.File, codec Cod
 // The caller must fence its own readers and verify the external authority for
 // expected before entering this operation.
 func ReconcilePublishedIntent[T any](ctx context.Context, directory *os.File, codec Codec[T], expected T) error {
-	return reconcileApprovedPublication(ctx, directory, codec, expected, true)
+	return reconcileApprovedPublication(ctx, directory, codec, expected, true, nil, nil)
+}
+
+// ReconcilePublishedIntentWithCheck rechecks external authority after the
+// approved record and directory have been synced. The check runs under the
+// journal lock and must not access the locked directory.
+func ReconcilePublishedIntentWithCheck[T any](ctx context.Context, directory *os.File, codec Codec[T], expected T, check func() error) error {
+	if check == nil {
+		return ErrInvalid
+	}
+	return reconcileApprovedPublication(ctx, directory, codec, expected, true, check, nil)
 }
 
 // ConfirmCurrentPublication confirms and syncs an exact approved document in
 // a directory whose publication has already finished.
 func ConfirmCurrentPublication[T any](ctx context.Context, directory *os.File, codec Codec[T], expected T) error {
-	return reconcileApprovedPublication(ctx, directory, codec, expected, false)
+	return reconcileApprovedPublication(ctx, directory, codec, expected, false, nil, nil)
 }
 
-func reconcileApprovedPublication[T any](ctx context.Context, directory *os.File, codec Codec[T], expected T, allowIntent bool) (result error) {
+// RecoverPublishedIntent replaces an interrupted approved publication with
+// a verified outcome at the same revision. The caller derives the recovery
+// outcome from its independent copy of the interrupted record. A repeat can
+// confirm that outcome after its rename. A current record with no active
+// intent is only checked and synced.
+func RecoverPublishedIntent[T any](ctx context.Context, directory *os.File, codec Codec[T], expected, recovery T) error {
+	if !codec.valid() || codec.Revision(recovery) != codec.Revision(expected) {
+		return ErrInvalid
+	}
+	replacement, err := prepareApprovedPublication(ctx, codec, recovery)
+	defer clear(replacement)
+	if err != nil {
+		return err
+	}
+	return reconcileApprovedPublication(ctx, directory, codec, expected, true, nil, replacement)
+}
+
+func reconcileApprovedPublication[T any](ctx context.Context, directory *os.File, codec Codec[T], expected T,
+	allowIntent bool, check func() error, replacement []byte) (result error) {
 	approved, err := prepareApprovedPublication(ctx, codec, expected)
 	defer clear(approved)
 	if err != nil {
@@ -116,7 +144,7 @@ func reconcileApprovedPublication[T any](ctx context.Context, directory *os.File
 	defer func() { result = errors.Join(result, root.Close()) }()
 	fd := int(root.Fd())
 	var intent unix.Stat_t
-	store := Store[T]{dir: fd, noAtime: true, codec: codec}
+	store := Store[T]{dir: fd, noAtime: true, io: systemOps(), codec: codec}
 	roles := []string{codec.CurrentName}
 	err = unix.Fstatat(fd, codec.IntentName, &intent, unix.AT_SYMLINK_NOFOLLOW|unix.AT_NO_AUTOMOUNT)
 	hasIntent := err == nil
@@ -136,12 +164,22 @@ func reconcileApprovedPublication[T any](ctx context.Context, directory *os.File
 		return err
 	}
 	file, current, err := store.openApprovedPublication(approved)
+	replace := hasIntent && replacement != nil
+	if err != nil && replacement != nil {
+		file, current, err = store.openApprovedPublication(replacement)
+		replace = false
+	}
 	if err != nil {
 		return err
 	}
 	defer func() { result = errors.Join(result, file.Close()) }()
 	if err := errors.Join(file.Sync(), root.Sync()); err != nil {
 		return ErrIO
+	}
+	if check != nil {
+		if err := check(); err != nil {
+			return err
+		}
 	}
 	var after unix.Stat_t
 	if unix.Fstat(fd, &after) != nil || after != dirStamp ||
@@ -151,6 +189,31 @@ func reconcileApprovedPublication[T any](ctx context.Context, directory *os.File
 	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if replace {
+		if err := store.writeStage(replacement); err != nil {
+			return err
+		}
+		if ctx.Err() != nil || !publicationRoleMatches(fd, codec.CurrentName, current) ||
+			!publicationRoleMatches(fd, codec.IntentName, intent) ||
+			store.checkDirectoryEntries(codec.CurrentName, codec.PendingName, codec.IntentName) != nil {
+			return ErrReview
+		}
+		if err := store.replaceStaged(false); err != nil {
+			return err
+		}
+		published, stamp, err := store.openApprovedPublication(replacement)
+		if err != nil {
+			return err
+		}
+		current = stamp
+		if err := published.Close(); err != nil {
+			return err
+		}
+		if !publicationRoleMatches(fd, codec.CurrentName, current) ||
+			!publicationRoleMatches(fd, codec.IntentName, intent) || ctx.Err() != nil {
+			return ErrReview
+		}
 	}
 	if hasIntent {
 		// Commit already replaced the current name. Its contents and directory

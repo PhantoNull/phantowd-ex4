@@ -169,8 +169,12 @@ class FixtureElement {
 }
 
 function jsonResponse(body, status = 200) {
-  const bytes = new TextEncoder().encode(JSON.stringify(body));
-  return { ok: status >= 200 && status < 300, status, json: async () => body,
+  return { ...jsonWireResponse(JSON.stringify(body), status), json: async () => body };
+}
+
+function jsonWireResponse(wire, status = 200) {
+  const bytes = new TextEncoder().encode(wire);
+  return { ok: status >= 200 && status < 300, status, json: async () => JSON.parse(wire),
     body: new ReadableStream({ start(controller) { controller.enqueue(bytes); controller.close(); } }) };
 }
 
@@ -387,6 +391,10 @@ async function testServiceRuntimeStatusClearsStaleValues() {
   await h.context.loadServiceRuntimeStatus();
   assert.equal(rows.children[3]?.textContent, "Cooling: Verification required");
   assert.match(message.textContent, /^Review required for cooling\./);
+  response = () => jsonResponse({ ...idle, cooling_gate: "admission_lost" });
+  await h.context.loadServiceRuntimeStatus();
+  assert.equal(rows.children[3]?.textContent, "Cooling: Verification lost during this boot");
+  assert.match(message.textContent, /^Review required for cooling\./);
   response = () => jsonResponse({ ...idle, cooling_gate: "qemu_research" });
   await h.context.loadServiceRuntimeStatus();
   assert.equal(rows.children[3]?.textContent, "Cooling: QEMU research");
@@ -434,14 +442,27 @@ async function testManualNetworkObservation() {
     rules: 2, unresolved_rules: 0, next_hop_objects: 0, unresolved_next_hop_objects: 0,
   } };
   let response = () => jsonResponse(valid);
+  let authResponse = () => jsonResponse({ authenticated: true });
   const h = await createHarness(async (request) => {
     if (request === path) return response();
-    if (request === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
+    if (request === "/api/v1/auth/status") return authResponse();
     return snapshotResponse(request);
   });
   const networkRequests = () => h.requests.filter(({ path: url }) => path === url);
   assert.equal(networkRequests().length, 0, "network observation requires an explicit action");
+  async function exportedNetwork() {
+    const before = h.requests.length;
+    const downloads = h.document.downloads.length;
+    h.context.exportSupportSnapshot();
+    assert.equal(h.requests.length, before, "export cannot trigger a new observation");
+    assert.equal(h.document.downloads.length, downloads + 1);
+    return JSON.parse(await h.document.blobs.at(-1).text()).observations.network;
+  }
+  assert.equal(await exportedNetwork(), undefined);
   await h.elements["network-observe"].listeners.get("click")();
+  const network = await exportedNetwork();
+  assert.ok(network && Number.isFinite(Date.parse(network.received_at)));
+  assert.deepEqual(network, { counts: valid.counts, received_at: network.received_at });
   const rows = h.elements["network-observation-counts"];
   assert.equal(networkRequests().length, 1);
   assert.equal(rows.hidden, false);
@@ -454,16 +475,29 @@ async function testManualNetworkObservation() {
   assert.equal(rows.hidden, true);
   assert.equal(rows.children.length, 0);
   assert.match(h.elements["network-observation-message"].textContent, /unavailable/);
+  assert.equal(await exportedNetwork(), undefined);
   let release;
   response = () => new Promise((resolve) => { release = resolve; });
   const pending = h.context.observeNetwork();
   await new Promise((resolve) => setImmediate(resolve));
-  h.context.clearSnapshot("Session ended");
+  await h.context.refreshSnapshot();
   release(jsonResponse(valid));
   await pending;
   assert.equal(networkRequests().at(-1).options.signal.aborted, true);
   assert.equal(rows.hidden, true);
   assert.equal(rows.children.length, 0);
+  assert.equal(await exportedNetwork(), undefined);
+
+  response = () => jsonResponse(null, 401);
+  authResponse = () => new Promise(resolve => { release = resolve; });
+  const refused = h.context.observeNetwork();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.elements["dashboard-content"].hidden, true);
+  assert.equal(h.elements["support-download"].disabled, true, "authentication refusal retires the previous report immediately");
+  release(jsonResponse({ authenticated: true }));
+  await refused;
+  assert.equal(h.elements["dashboard-content"].hidden, false);
+  assert.equal(await exportedNetwork(), undefined);
 }
 
 await testManualNetworkObservation();
@@ -640,6 +674,53 @@ async function testAuthFocusMovesOnlyWhenItsControlIsHidden() {
   }
 }
 
+async function testNewSessionViewRetiresEarlierStatusReads() {
+  let authenticated = false, finishStale;
+  let holdNext = false;
+  const h = await createHarness((path) => {
+    if (path === "/api/v1/auth/status") {
+      const observed = jsonResponse({ authenticated });
+      if (!holdNext) return observed;
+      holdNext = false;
+      return new Promise((resolve) => { finishStale = () => resolve(observed); });
+    }
+    if (path === "/api/v1/auth/login" || path === "/api/v1/auth/logout-all") {
+      authenticated = path.endsWith("/login");
+      return jsonResponse({});
+    }
+    if (path === "/api/v1/auth/session") return jsonResponse({ csrf_token: "x".repeat(43) });
+    return snapshotResponse(path);
+  });
+  const startOldStatus = () => {
+    holdNext = true;
+    const pending = h.context.updateAuthView();
+    assert.equal(holdNext, false);
+    return pending;
+  };
+  const dashboard = h.elements["dashboard-content"];
+  const form = h.elements["auth-form"];
+  const oldSignedOut = startOldStatus();
+  h.elements["auth-username"].value = "fixture-admin";
+  h.elements["auth-password"].value = "public fixture passphrase";
+  await form.listeners.get("submit")({ preventDefault() {} });
+  assert.equal(dashboard.hidden, false);
+  const status = h.elements["snapshot-status"].textContent;
+  finishStale();
+  await oldSignedOut;
+  assert.equal(dashboard.hidden, false, "status from before sign-in replaced the new session");
+  assert.equal(h.elements["snapshot-status"].textContent, status);
+
+  const oldAuthenticated = startOldStatus();
+  await h.elements["logout-all"].listeners.get("click")();
+  assert.equal(dashboard.hidden, true);
+  finishStale();
+  await oldAuthenticated;
+  assert.equal(dashboard.hidden, true, "status from before sign-out reopened the retired session");
+  assert.equal(h.elements["support-download"].disabled, true);
+  assert.equal(h.requests.filter(({ options }) => options.method === "POST").length, 2);
+}
+await testNewSessionViewRetiresEarlierStatusReads();
+
 async function testAuthFocusAfterPasswordChangeOrUncertainty() {
   for (const confirmed of [false, true]) {
     let authenticated = true;
@@ -777,6 +858,59 @@ async function testExpiredSessionReturnsToLogin() {
   assert.equal(elements["auth-panel"].hidden, false);
   assert.equal(elements["auth-form"].hidden, false);
   assert.match(elements["auth-error"].textContent, /session expired/i);
+}
+
+async function testFirstUnauthorizedSnapshotDomainRetiresTheWholeSnapshot() {
+  let phase = "initial";
+  let releaseOldSystem, releaseAuth;
+  const oldSystem = new Promise(resolve => { releaseOldSystem = resolve; });
+  const authStatus = new Promise(resolve => { releaseAuth = resolve; });
+  const h = await createHarness(path => {
+    if (path === "/api/v1/auth/status") {
+      return phase === "refused" ? authStatus : jsonResponse({ authenticated: true });
+    }
+    if (phase === "refused") {
+      if (path === "/api/v1/system") return oldSystem;
+      if (path === "/api/v1/storage") return jsonResponse({}, 401);
+    }
+    return snapshotResponse(path, phase === "fresh" ? "fresh-session-kernel" : "old-session-kernel");
+  });
+
+  assert.equal(h.elements["kernel-value"].textContent, "Linux old-session-kernel");
+  phase = "refused";
+  const refresh = h.context.refreshSnapshot();
+  await settleUI();
+  assert.equal(h.elements["dashboard-content"].hidden, true, "the first 401 must immediately retire the displayed snapshot");
+  assert.equal(h.elements["kernel-value"].textContent, "Unavailable");
+  assert.equal(h.elements["support-download"].disabled, true);
+  assert.equal(h.requests.filter(({ path }) => path === "/api/v1/auth/status").length, 2);
+  assert.equal(h.requests.filter(({ path }) => path === "/api/v1/system").at(-1).options.signal.aborted, true);
+  phase = "fresh";
+  releaseAuth(jsonResponse({ authenticated: true }));
+  await refresh;
+  assert.equal(h.elements["dashboard-content"].hidden, false);
+  assert.equal(h.elements["kernel-value"].textContent, "Linux fresh-session-kernel");
+  assert.equal(h.elements["support-download"].disabled, false);
+  releaseOldSystem(snapshotResponse("/api/v1/system", "late-retired-kernel"));
+  await settleUI();
+  assert.equal(h.elements["kernel-value"].textContent, "Linux fresh-session-kernel");
+}
+
+async function testSnapshotRefusalMakesOneAutomaticSessionRecheck() {
+  let refuse = false;
+  const h = await createHarness(path => {
+    if (path === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
+    if (refuse && path === "/api/v1/storage") return jsonResponse({}, 401);
+    return snapshotResponse(path);
+  });
+  refuse = true;
+  await h.context.refreshSnapshot();
+  assert.equal(h.requests.filter(({ path }) => path === "/api/v1/auth/status").length, 2);
+  assert.equal(h.requests.filter(({ path }) => path === "/api/v1/storage").length, 3,
+    "one replacement snapshot may follow the session check");
+  assert.equal(h.elements["dashboard-content"].hidden, true);
+  assert.equal(h.elements["support-download"].disabled, true);
+  assert.equal(h.elements["auth-retry"].hidden, false);
 }
 
 function snapshotResponse(path, kernel = "retired-session-kernel") {
@@ -1034,10 +1168,11 @@ async function testGPTObservationRunsOnlyOnExplicitClickAndUsesRedactedCSRFReque
     content_read: false, mount_performed: false, assembly_performed: false, import_performed: false,
     mutations_performed: false, limitations: ["one", "two", "three", "four", "five"],
   };
-  const { elements, requests } = await createHarness(async (path, options) => {
+  let observe = () => jsonResponse(summary);
+  const { context, elements, requests } = await createHarness(async (path, options) => {
     if (path === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
     if (path === "/api/v1/auth/session") return jsonResponse({ csrf_token: "x".repeat(43) });
-    if (path === "/api/v1/storage/gpt-observation") return jsonResponse(summary);
+    if (path === "/api/v1/storage/gpt-observation") return observe();
     if (path === "/api/v1/system") return jsonResponse(systemFixture());
     if (path === "/api/v1/storage") return jsonResponse(storageFixture());
     if (path === "/api/v1/arrays") return jsonResponse(arraysFixture());
@@ -1067,6 +1202,19 @@ async function testGPTObservationRunsOnlyOnExplicitClickAndUsesRedactedCSRFReque
   await elements["gpt-observe"].listeners.get("click")();
   assert.match(elements["gpt-observation-status"].textContent, /6 eligible candidates; 6 GPT disks; 1536 GPT partitions/,
     "the UI must accept the bounded six-device QEMU fixture without weakening validation");
+
+  let release;
+  const lateBody = new Promise(resolve => { release = resolve; });
+  observe = () => deferredJSONResponse(lateBody);
+  const held = context.observeGPTMetadata();
+  await settleUI();
+  context.showAuthUnavailable();
+  const unavailable = elements["gpt-observation-status"].textContent;
+  release(summary);
+  await held;
+  assert.equal(elements["gpt-observation-status"].textContent, unavailable);
+  assert.equal(requests.filter(({ path }) => path === "/api/v1/storage/gpt-observation").length, 3,
+    "retiring a diagnostic read must not resubmit it");
 }
 
 function policyFixture() {
@@ -1513,6 +1661,8 @@ await testPolicyFailuresAndStaleResponses();
 await testReadOnlySnapshotAndSafeRendering();
 await testUnavailableAuthIsVisibleAndRetryable();
 await testExpiredSessionReturnsToLogin();
+await testFirstUnauthorizedSnapshotDomainRetiresTheWholeSnapshot();
+await testSnapshotRefusalMakesOneAutomaticSessionRecheck();
 await testAuthFocusMovesOnlyWhenItsControlIsHidden();
 await testAuthFocusAfterPasswordChangeOrUncertainty();
 await testAuthFocusDoesNotFollowRetiredOrUnrelatedReads();
@@ -2320,7 +2470,7 @@ async function testSupportSupervisorReviewRetiresWithItsObservation() {
   const path = "/api/v1/nas-services/runtime-status";
   const status = { schema_version: 1, scope: "supervisor-lifecycle",
     services: { smb: "review_required", nfs: "review_required", iscsi: "inactive" },
-    review_reasons: { smb: "cooling_unverified", nfs: "storage_unverified" }, cooling_gate: "verification_required" };
+    review_reasons: { smb: "cooling_unverified", nfs: "storage_unverified" }, cooling_gate: "admission_lost" };
   let reply = () => jsonResponse({ ...status, update_trial: "publication_interrupted" });
   const h = await createHarness(async (request) => {
     if (request === path) return reply();
@@ -2350,7 +2500,7 @@ async function testSupportSupervisorReviewRetiresWithItsObservation() {
   assert.deepEqual(Object.keys(trial), ["status", "received_at"]);
   assert.equal(trial.status, "publication_interrupted");
   assert.ok(Number.isFinite(Date.parse(trial.received_at)));
-  assert.deepEqual(cooling, { status: "verification_required", received_at: trial.received_at });
+  assert.deepEqual(cooling, { status: "admission_lost", received_at: trial.received_at });
   assert.deepEqual(services, { services: status.services, review_reasons: status.review_reasons, received_at: trial.received_at });
   reply = () => jsonResponse({ ...status, update_trial: "candidate_boot_unrecorded" });
   await h.context.loadServiceRuntimeStatus();
@@ -2957,25 +3107,24 @@ async function testNASBackupRejectsInvalidAndSupportsBoundedDensity() {
 }
 await testNASBackupRejectsInvalidAndSupportsBoundedDensity();
 
-async function nasRestoreHarness(oldCapacity = "512", capacity = "9223372036854775296") {
+async function nasRestoreHarness(oldCapacity = "512", capacity = "9223372036854775296", timing) {
   const original = nasBackupFixture().configuration;
-  original.iscsi.backings[0].capacity_bytes = Number(oldCapacity);
-  const raw = (revision) => {
+  const raw = (revision, bytes = capacity) => {
     const c = structuredClone(original), f = c.file_services;
     c.revision = f.revision = f.shares.revision = f.nfs.revision = f.nfs.volume_revision = c.iscsi.revision = c.iscsi.volume_revision = revision;
     c.iscsi.backings[0].capacity_bytes = 512;
-    return JSON.stringify(c).replace('"capacity_bytes":512', '"capacity_bytes":' + capacity);
+    return JSON.stringify(c).replace('"capacity_bytes":512', '"capacity_bytes":' + bytes);
   };
-  const state = { committed: false, saveReply: "ok", recoveryReply: null, mutate: () => {} };
+  const state = { committed: false, saveReply: "ok", recoveryReply: null, savedCapacityText: null, mutate: () => {} };
   const h = await createHarness((path, options) => {
     if (path === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
     if (path === "/api/v1/auth/session") return jsonResponse({ csrf_token: "x".repeat(43) });
     if (path === "/api/v1/nas-services/configuration" && options.method === "GET") {
       if (state.recoveryReply) return jsonResponse(state.recoveryReply, 503);
-      return jsonResponse({ schema_version: 1,
-        scope: "stored-desired-nas-policy-only", revision: state.committed ? 5 : 4,
-        configuration: state.committed ? JSON.parse(raw(5)) : original,
-        backing_capacities: { lun: state.committed ? capacity : oldCapacity }, saved: false, applied: false, activation_available: false });
+      const revision = state.committed ? 5 : 4, savedCapacity = state.committed ? capacity : oldCapacity;
+      const reply = { schema_version: 1, scope: "stored-desired-nas-policy-only", revision, configuration: null,
+        backing_capacities: { lun: state.savedCapacityText ?? savedCapacity }, saved: false, applied: false, activation_available: false };
+      return jsonWireResponse(JSON.stringify(reply).replace('"configuration":null', `"configuration":${raw(revision, savedCapacity)}`));
     }
     if (path === "/api/v1/nas-services/restore-preview") {
       const expected = Number(options.headers["X-PhantoWD-Expected-Revision"]);
@@ -2992,11 +3141,12 @@ async function nasRestoreHarness(oldCapacity = "512", capacity = "92233720368547
         return jsonResponse(state.recoveryReply, 503);
       }
       state.committed = true;
+      if (state.holdSaveReply) return state.holdSaveReply();
       return state.saveReply === "lost" ? new Error("lost reply") : state.saveReply === "invalid" ? jsonResponse({}) : jsonResponse({ schema_version: 1,
         scope: "stored-desired-nas-policy-only", revision: 5, saved: true, applied: false, activation_available: false });
     }
     return snapshotResponse(path);
-  });
+  }, timing);
   const upload = '{"format":"phantowd-nas-policy-backup","schema_version":1,"configuration":' + raw(4) + '}';
   h.elements["nas-restore-file"].files = [backupFile(upload)];
   return { ...h, state, raw, upload };
@@ -3033,6 +3183,144 @@ async function testNASRestoreUncertainSaveRequiresExplicitReconciliation() {
   }
 }
 await testNASRestoreUncertainSaveRequiresExplicitReconciliation();
+
+async function testServiceHTTPDeadlineReleasesAStalledRead() {
+  let expire, finish, reads = 0;
+  const h = await createHarness((path) => {
+    if (path === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
+    if (path === "/api/v1/file-services/configuration") {
+      if (++reads === 1) return { ok: true, status: 200, json: () => new Promise((resolve) => { finish = resolve; }) };
+      return jsonResponse(serviceReply(null));
+    }
+    return snapshotResponse(path);
+  }, { setTimeout: (callback) => { expire = callback; return 1; }, clearTimeout() {} });
+  const operation = h.context.loadServicePolicy();
+  await settleUI();
+  assert.equal(typeof finish, "function");
+  expire();
+  assert.equal(await Promise.race([operation.then(() => true), settleUI().then(() => false)]), true,
+    "deadline must release the configuration read even when the response body stalls");
+  assert.equal(h.elements["service-load"].disabled, false);
+  assert.match(h.elements["service-status"].textContent, /timed out.*No save/);
+  await h.context.loadServicePolicy();
+  const status = h.elements["service-status"].textContent;
+  finish(serviceReply(savedFixture().configuration));
+  await settleUI();
+  assert.equal(h.elements["service-status"].textContent, status, "late reads must leave newer saved state alone");
+}
+await testServiceHTTPDeadlineReleasesAStalledRead();
+
+async function testFileServicesShowsTheRC0StateRefusal() {
+  for (const reason of ["read_only", "reconciliation_required"]) {
+    let recoverable = false;
+    const h = await serviceHarness(({ method }) => {
+      if (method === "PUT") return jsonResponse({ error: `nas_configuration_${reason}` }, 503);
+      if (recoverable && reason === "reconciliation_required") {
+        return jsonResponse({ error: "nas_configuration_reconciliation_required" }, 503);
+      }
+      return jsonResponse(serviceReply(null));
+    });
+    fillPolicy(h.elements);
+    await h.context.loadServicePolicy();
+    await h.context.prepareServiceAddition();
+    await h.context.saveServiceChange();
+    const status = h.elements["service-status"];
+    assert.match(status.textContent, reason === "read_only" ? /Save refused.*read-only.*root console/i :
+      /Save outcome is unconfirmed.*requires recovery.*root console/i);
+    assert.equal(h.elements["service-save"].disabled, true);
+    await h.context.saveServiceChange();
+    recoverable = true;
+    await h.context.loadServicePolicy();
+    if (reason === "reconciliation_required") {
+      assert.match(status.textContent, /Save outcome is unconfirmed.*requires recovery/i);
+      assert.equal(h.elements["service-current"].hidden, true);
+      recoverable = false;
+      await h.context.loadServicePolicy();
+    }
+    assert.match(status.textContent, /saved state differs.*not retried/i);
+    assert.equal(h.requests.filter(({ options }) => options.method === "PUT").length, 1);
+  }
+}
+await testFileServicesShowsTheRC0StateRefusal();
+
+async function testNetworkTrialDeadlineRequiresAnExplicitStatusCheck() {
+  const path = "/api/v1/network/trial";
+  const offer = { slot: "lan-1", previous: "192.0.2.10/24", candidate: "192.0.2.11/24",
+    candidate_sha256: "a".repeat(64), window_seconds: 60 };
+  for (const action of ["start", "confirm"]) {
+    const confirming = action === "confirm";
+    const result = confirming ? "confirmed" : "candidate-observed";
+    let phase = confirming ? "candidate-observed" : "available";
+    let deadline, finish;
+    const h = await createHarness((url, options) => {
+      if (url === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
+      if (url === "/api/v1/auth/session") return jsonResponse({ csrf_token: "t".repeat(43) });
+      if (url === path && options.method !== "POST") return jsonResponse({ ...offer, phase });
+      if (url === (confirming ? `${path}/confirmation` : path) && options.method === "POST") {
+        phase = result;
+        return new Promise((resolve) => { finish = resolve; });
+      }
+      return snapshotResponse(url);
+    }, { setTimeout: (callback, delay) => { deadline = { callback, delay }; return 1; }, clearTimeout() {} });
+    const load = h.elements["network-trial-load"];
+    const change = h.elements[`network-trial-${action}`];
+    const message = h.elements["network-trial-message"];
+    const choices = () => h.requests.filter(({ path: url }) => url.startsWith(path));
+    await load.listeners.get("click")();
+    change.focus();
+    const operation = change.listeners.get("click")();
+    await settleUI();
+    assert.equal(typeof finish, "function");
+    assert.equal(h.document.activeElement, load);
+    assert.equal(load.getAttribute("aria-busy"), "true");
+    assert.equal(deadline.delay, confirming ? 10000 : 20000);
+    deadline.callback();
+    assert.equal(await Promise.race([operation.then(() => true), settleUI().then(() => false)]), true,
+      `${action} must release the panel at the deadline even when fetch has not settled`);
+    assert.equal(load.getAttribute("aria-busy"), null);
+    assert.match(message.textContent, /outcome unavailable.*Check the current trial/);
+    assert.equal(h.elements["network-trial-start"].hidden, true);
+    assert.equal(h.elements["network-trial-confirm"].hidden, true);
+    await change.listeners.get("click")();
+    assert.equal(choices().length, 2);
+    finish(jsonResponse(confirming ? { confirmed: true } : { ...offer, phase }));
+    await settleUI();
+    assert.match(message.textContent, /outcome unavailable/);
+    assert.equal(h.document.activeElement, load);
+    await load.listeners.get("click")();
+    assert.match(message.textContent, confirming ? /Confirmation is recorded/ : /An unconfirmed address expires/);
+    assert.equal(choices().length, 3);
+    assert.equal(choices().filter(({ options }) => options.method === "POST").length, 1);
+  }
+}
+await testNetworkTrialDeadlineRequiresAnExplicitStatusCheck();
+
+async function testNASRestoreDeadlineKeepsAStalledSaveUnconfirmed() {
+  let expire, finish;
+  const h = await nasRestoreHarness(undefined, undefined,
+    { setTimeout: (callback) => { expire = callback; return 1; }, clearTimeout() {} });
+  h.state.holdSaveReply = () => new Promise((resolve) => { finish = resolve; });
+  await h.context.previewNASRestore();
+  const operation = h.context.saveNASRestore();
+  await settleUI();
+  assert.equal(typeof finish, "function");
+  expire();
+  assert.equal(await Promise.race([operation.then(() => true), settleUI().then(() => false)]), true,
+    "deadline must release the configuration write even when the connection stalls");
+  const status = h.elements["nas-restore-status"];
+  assert.match(status.textContent, /not confirmed.*no automatic retry/i);
+  assert.equal(h.elements["nas-restore-preview"].disabled, false);
+  assert.equal(h.elements["nas-restore-save"].disabled, true);
+  finish(jsonResponse({ schema_version: 1, scope: "stored-desired-nas-policy-only", revision: 5,
+    saved: true, applied: false, activation_available: false }));
+  await settleUI();
+  assert.match(status.textContent, /not confirmed.*no automatic retry/i);
+  await h.context.saveNASRestore();
+  await h.context.previewNASRestore();
+  assert.match(status.textContent, /definitions match.*does not confirm receipt.*Nothing was retried/);
+  assert.equal(h.requests.filter((r) => r.options.method === "PUT").length, 1);
+}
+await testNASRestoreDeadlineKeepsAStalledSaveUnconfirmed();
 
 async function testNASRestoreNamesConsoleRecoveryAndKeepsTheAttempt() {
   const h = await nasRestoreHarness();
@@ -3086,6 +3374,30 @@ async function testNASRestoreRejectsInconsistentExactComparison() {
   assert.equal(h.elements["nas-restore-review"].hidden, true);
 }
 await testNASRestoreRejectsInconsistentExactComparison();
+
+async function testNASRestoreChecksExactCapacityAgainstTheJSONSentForSave() {
+  const original = "9223372036854773760", candidate = "9223372036854774272";
+  assert.equal(Number(original), Number(candidate), "fixture capacities must collide as JavaScript numbers");
+  for (const where of ["current", "candidate"]) {
+    const h = where === "current" ? await nasRestoreHarness(original, "512") : await nasRestoreHarness("512", candidate);
+    if (where === "current") h.state.savedCapacityText = candidate;
+    else h.state.mutate = (reply) => { reply.backing_capacities.lun = original; };
+    await h.context.previewNASRestore();
+    assert.equal(h.elements["nas-restore-review"].hidden, true, `${where} capacity mismatch must prevent review`);
+    assert.equal(h.elements["nas-restore-save"].disabled, true);
+    await h.context.saveNASRestore();
+    assert.equal(h.requests.filter(({ options }) => options.method === "PUT").length, 0);
+  }
+  for (const capacity of ["1024", candidate]) {
+    const h = await nasRestoreHarness("512", capacity);
+    h.context.JSON = { stringify: JSON.stringify,
+      parse: (text, revive) => JSON.parse(text, revive && function (key, value) { return revive.call(this, key, value); }) };
+    await h.context.previewNASRestore();
+    assert.equal(h.elements["nas-restore-review"].hidden, capacity === candidate,
+      "without numeric source tokens, review accepts only safe integer capacities");
+  }
+}
+await testNASRestoreChecksExactCapacityAgainstTheJSONSentForSave();
 
 
 async function testNASRestorePresentationAndRefusals() {

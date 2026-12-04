@@ -53,9 +53,12 @@ func TestInspectExtFromComparedRAID1Extent(t *testing.T) {
 				{"beyond-array", "identical", diskimage.ExtStatusDamaged, true, 2, "1", "unobserved", 0},
 				{"absent", "identical", diskimage.ExtStatusNotFound, true, 2, "0", "unobserved", 0},
 				{"last-byte-differs", "different", "", false, 2, "1", "unobserved", 0},
+				{"expected-data-matches", "identical", diskimage.ExtStatusCandidate, false, 0, "1024", "recorded-at-least-requested", 0},
+				{"expected-data-differs", "expected-data-mismatch", "", false, 2, "1024", "unobserved", 0},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					paths := make([]string, 0, 2)
+					var firstMemberSHA256 string
 					for index, start := range profile.start {
 						image := profile.member(uint32(index), uint16(index), 5)
 						if index == 1 {
@@ -79,6 +82,9 @@ func TestInspectExtFromComparedRAID1Extent(t *testing.T) {
 							clear(ext)
 						case "last-byte-differs":
 							image[start+profile.extent-1] = byte(index)
+						}
+						if index == 0 {
+							firstMemberSHA256 = fmt.Sprintf("%x", sha256.Sum256(image[start:start+profile.extent]))
 						}
 						path := filepath.Join(t.TempDir(), "disk.raw")
 						if err := os.WriteFile(path, image, 0600); err != nil {
@@ -106,12 +112,29 @@ func TestInspectExtFromComparedRAID1Extent(t *testing.T) {
 					} else if tc.request != "" {
 						args = append(args, "--required-per-filesystem-bytes", tc.request)
 					}
+					var expectedDataSHA256 string
+					switch tc.name {
+					case "expected-data-matches", "last-byte-differs":
+						expectedDataSHA256 = firstMemberSHA256
+					case "expected-data-differs":
+						expectedDataSHA256 = strings.Repeat("0", 64)
+					}
+					if expectedDataSHA256 != "" {
+						args = append(args, "--expected-raid1-data-sha256", expectedDataSHA256)
+					}
 					code, err := run(append(args, paths...), &output)
 					var report struct {
 						Data raid1DataComparison `json:"raid1_data_comparison"`
 					}
 					if decodeErr := json.Unmarshal(output.Bytes(), &report); err != nil || decodeErr != nil || code != tc.exit || report.Data.Status != tc.mirror {
 						t.Fatalf("code=%d err=%v decoder=%v report=%s", code, err, decodeErr, output.String())
+					}
+					wantDataSHA256 := firstMemberSHA256
+					if tc.mirror == "different" {
+						wantDataSHA256 = ""
+					}
+					if report.Data.DataSHA256 != wantDataSHA256 || report.Data.ExpectedDataSHA256 != expectedDataSHA256 {
+						t.Fatalf("shared logical extent or approved digest differs: %s", output.String())
 					}
 					budget, requested := report.Data.ExtSpaceBudgetReview, report.Data.RequestedPerFilesystemBytes
 					if tc.request == "" {
@@ -175,6 +198,8 @@ func TestRAID1ByteRequestRejectsInvalidFlagsBeforeOpeningImages(t *testing.T) {
 			{[]string{"--required-per-filesystem-bytes", "0"}, "requires --inspect-ext"},
 			{[]string{"--inspect-ext", "--required-per-filesystem-bytes", "01"}, "invalid or repeated byte request"},
 			{[]string{"--inspect-ext", "--required-per-filesystem-bytes", "0", "--required-per-filesystem-bytes", "1"}, "invalid or repeated byte request"},
+			{[]string{"--expected-raid1-data-sha256", strings.Repeat("A", 64)}, "invalid or repeated RAID1 data SHA-256"},
+			{[]string{"--expected-raid1-data-sha256", strings.Repeat("a", 64), "--expected-raid1-data-sha256", strings.Repeat("b", 64)}, "invalid or repeated RAID1 data SHA-256"},
 		} {
 			args := append([]string{command, "--compare-raid1-data", "--gpt-partitions", "1,2"}, tc.flags...)
 			var output bytes.Buffer

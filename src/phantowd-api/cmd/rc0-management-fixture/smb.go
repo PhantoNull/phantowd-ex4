@@ -156,8 +156,12 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 		if err := seed(ctx, credentials, confirmed, false); err != nil {
 			return fmt.Errorf("SMB state preparation: %w", err)
 		}
+		enrollmentStarted := time.Now()
 		if err := seedSMBAccount(ctx, secret); err != nil {
 			return fmt.Errorf("SMB account preparation: %w", err)
+		}
+		if phase == "smb-server" {
+			fmt.Printf("PHANTOWD_RC0_SMB_ENROLLMENT_TIMING elapsed_us=%d\n", time.Since(enrollmentStarted).Microseconds())
 		}
 		if _, err := prepareFixtureSMBFolder(); err != nil {
 			return err
@@ -234,8 +238,8 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 	switch phase {
 	case "smb-loss-server":
 		return smbLossServer(ctx, credentials, peer)
-	case "smb-storage-loss-server":
-		return smbStorageLossServer(ctx, credentials, peer)
+	case "smb-storage-loss-server", "smb-storage-read-only-server":
+		return smbStorageLossServer(ctx, credentials, peer, phase == "smb-storage-read-only-server")
 	case "smb-upgrade-interrupt-server":
 		return awaitSMBUpgradeInterruption(ctx, credentials, dir, checkpoint)
 	}
@@ -550,7 +554,8 @@ func smbClient(ctx context.Context, phase string) error {
 		<-ctx.Done()
 		return errors.New("fixture controller did not interrupt the client guest")
 	}
-	if phase == "smb-loss-client" || phase == "smb-storage-loss-client" {
+	switch phase {
+	case "smb-loss-client", "smb-storage-loss-client", "smb-storage-read-only-client":
 		return smbLossClient(ctx, peer)
 	}
 	if err := readNFSTestMessage(peer, "fenced\n"); err != nil {

@@ -19,14 +19,28 @@ import (
 // The caller retains the original state-root lock and selects private,
 // revision-specific evidence names. A repeat can finish syncing both roles.
 func RetainUnpublishedStage[T any](ctx context.Context, directory, parent *os.File, codec Codec[T],
+	expected T, retainedStage, retainedIntent string) error {
+	if !validRetainedPublicationName(retainedIntent) {
+		return ErrInvalid
+	}
+	return retainUnpublishedStage(ctx, directory, parent, codec, expected, retainedStage, retainedIntent)
+}
+
+// RetainStageForPublicationReview preserves an interrupted stage and keeps
+// the active intent in the journal to fence the current record.
+func RetainStageForPublicationReview[T any](ctx context.Context, directory, parent *os.File, codec Codec[T],
+	expected T, retainedStage string) error {
+	return retainUnpublishedStage(ctx, directory, parent, codec, expected, retainedStage, "")
+}
+
+func retainUnpublishedStage[T any](ctx context.Context, directory, parent *os.File, codec Codec[T],
 	expected T, retainedStage, retainedIntent string) (result error) {
 	approved, err := prepareApprovedPublication(ctx, codec, expected)
 	defer clear(approved)
 	if err != nil {
 		return err
 	}
-	if !validRetainedPublicationName(retainedStage) || !validRetainedPublicationName(retainedIntent) ||
-		retainedStage == retainedIntent {
+	if !validRetainedPublicationName(retainedStage) || retainedStage == retainedIntent {
 		return ErrInvalid
 	}
 	root, directoryStamp, err := lockPublicationDirectory(directory)
@@ -65,6 +79,10 @@ func RetainUnpublishedStage[T any](ctx context.Context, directory, parent *os.Fi
 			return ErrReview
 		}
 	}
+	keepIntent := retainedIntent == ""
+	if keepIntent && (intent == nil || !intent.inSource) {
+		return ErrReview
+	}
 	store := Store[T]{dir: sourceFD, noAtime: true, codec: codec}
 	roles := []string{codec.CurrentName}
 	if stage.inSource {
@@ -90,15 +108,23 @@ func RetainUnpublishedStage[T any](ctx context.Context, directory, parent *os.Fi
 	if !publicationRoleMatches(sourceFD, codec.CurrentName, stamp) {
 		return ErrReview
 	}
-	if intent != nil {
+	remaining := []string{codec.CurrentName}
+	if keepIntent {
+		if !publicationRoleMatches(sourceFD, codec.IntentName, intent.stamp) {
+			return ErrReview
+		}
+		remaining = append(remaining, codec.IntentName)
+	} else if intent != nil {
 		if err := intent.retain(ctx, root, destination); err != nil {
 			return err
+		}
+		if !publicationRoleMatches(parentFD, intent.retained, intent.stamp) {
+			return ErrReview
 		}
 	}
 	if !publicationRoleMatches(sourceFD, codec.CurrentName, stamp) ||
 		!publicationRoleMatches(parentFD, stage.retained, stage.stamp) ||
-		(intent != nil && !publicationRoleMatches(parentFD, intent.retained, intent.stamp)) ||
-		store.checkDirectoryEntries(codec.CurrentName) != nil {
+		store.checkDirectoryEntries(remaining...) != nil {
 		return ErrReview
 	}
 	return nil
@@ -119,7 +145,10 @@ func openPublicationEvidence(sourceFD, parentFD int, source, retained string, di
 	flags := unix.AT_SYMLINK_NOFOLLOW | unix.AT_NO_AUTOMOUNT
 	var pending, saved unix.Stat_t
 	sourceErr := unix.Fstatat(sourceFD, source, &pending, flags)
-	retainedErr := unix.Fstatat(parentFD, retained, &saved, flags)
+	var retainedErr error = unix.ENOENT
+	if retained != "" {
+		retainedErr = unix.Fstatat(parentFD, retained, &saved, flags)
+	}
 	var fd int
 	var name string
 	var stamp unix.Stat_t

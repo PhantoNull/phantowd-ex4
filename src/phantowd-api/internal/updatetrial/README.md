@@ -34,6 +34,16 @@ from the retained revision. A different boot puts an observed trial in review
 even if the supplied health belongs to the original boot. Missing clock
 evidence leaves the record unchanged and still permits `MarkInterrupted`.
 
+Before making a saved first observation or confirmation visible, the journal
+checks the running boot again. Confirmation also checks readiness again. If
+the deadline expires during synchronization, the journal records deadline
+review. A changed boot records boot mismatch. Evidence that is unavailable,
+has moved backward in the boot clock, or has become stale records interruption.
+The final review retains the trial binding and any established candidate
+observation. Schema 4 also permits confirmation of the approved fallback after
+review without a recorded candidate boot. If saving the review fails, the
+durable intent keeps the journal in review.
+
 `NewPendingWithHealthDeadline` records a positive, owner-selected deadline in
 schema 2. It is measured from the candidate kernel boot using Linux
 `CLOCK_BOOTTIME`. The journal admits both the first boot observation and the
@@ -75,18 +85,23 @@ approved replacement outside the journal. The callback receives the proposed
 record before publication and runs under the journal's lifetime lock. It must
 return only after the external receipt is durable. A completed callback records
 approval. The journal separately rechecks the kernel boot and readiness
-freshness before publishing.
+freshness after retaining the receipt and again after syncing the replacement,
+before retiring the publication intent. A late refusal leaves the exact
+approved record and its intent for review. Fresh evidence from that fallback
+boot can complete the publication through reconciliation.
 
 If the writer exits after the replacement reached its final name, close the
 journal before calling `ReconcilePublishedFallback`. Supply the separately
 retained approval, the independently verified trial binding and running
 fallback image, and all four health observations from the original fallback
 boot. Their timestamps must be at or after the approved confirmation and
-within the freshness bound. Recovery compares the exact published bytes before
-syncing and retiring the intent. A pending stage, altered bytes or another
-kernel boot leaves the evidence for review. The stored confirmation keeps its
-original timestamp and revision. The dedicated EX4 still needs an independently
-qualified recovery route and a place to retain the approval receipt.
+within the freshness bound. Recovery compares and syncs the exact published
+bytes, then rechecks the kernel boot and readiness under the journal lock
+before retiring the intent. A pending stage, altered bytes, another kernel
+boot or expired readiness leaves the evidence for review. The stored
+confirmation keeps its original timestamp and revision. The dedicated EX4
+still needs an independently qualified recovery route and a place to retain
+the approval receipt.
 
 For a schema 2 trial, confirmation requires a recorded candidate boot in
 review. It writes schema 3 with the original candidate review, fallback boot ID

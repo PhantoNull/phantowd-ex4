@@ -387,6 +387,22 @@ digest was refused before guest startup.
 [Candidate comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46703826034) ·
 [Fallback comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46698480870)
 
+The exact promoted `develop` commit `bd83f7a` and previous `e906d397`
+passed all eight ext2 rehearsals with two disposable Ed25519 keys. Staging
+verified ten payloads from each archived build. The trial retained preparation,
+deadline expiry and fallback approval. The four management cases verified
+administrator and TLS continuity across clean rollback, interrupted publication
+and complete or incomplete staged writes. The SMB and NFS fallback verified
+both saved file checkpoints and new writes. The iSCSI fallback authenticated
+with the saved CHAP credentials, verified both LUNs and flushed new writes.
+The separate verifier reproduced the receipts and checked both signatures,
+the approved manifests and all eight guest log inventories. The combined
+receipt has SHA-256
+`86749494f2184a9a3918f32a398845ba6e34bac5a520e67553a354fa74870b14`.
+These results use the generic ARMv5 QEMU profile.
+[Candidate comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47225435396) ·
+[Fallback comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47177066262)
+
 ### Rehearse management access after a return to the previous image
 
 Use the archive runner above with `management-rollback` and the paired
@@ -581,6 +597,11 @@ In the manifest builder, pass this receipt as `--rc0-comparison-receipt`
 and supply the existing payloads plus `rootfs.squashfs` and the comparison
 named `rc0-xz-comparison.txt`. Verify and stage the resulting signed bundle
 with the same receipt. Pass that receipt as `CANDIDATE_RECEIPT` above.
+If the base comparison has no source export, pass `--buildroot-version`
+and `--kernel-version` explicitly when building the manifest. Check both
+values against `versions.env` on the exact checkout and the retained build
+configuration. With a verified source export, the receipt supplies those
+versions to the builder.
 
 To rehearse the update journal with these signed images, use
 `native-xz-trial-interruption` in both archive commands, omit the seed
@@ -787,6 +808,59 @@ payload files in each lane matched the historical test-signed manifest in
 size and SHA-256. The XZ comparison receipt carries the new build and guest
 evidence hashes. The historical signature remains bound to `01091c4`.
 [Exact develop build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47177066262)
+
+A fresh disposable Ed25519 key signed the native candidate from the exact
+`e906d397` build and its independently verified comparison receipts. The
+signed manifest declares `v0.1.1-e906d39.research`. The rehearsal verified
+and staged 12 payloads per side with the previously signed `a9b4071`
+fallback. The metadata verifier refused both attempts to pair a manifest
+with the other candidate's comparison. Both candidate builds used the same
+source tree.
+
+The exact signed pair passed all nine QEMU recovery cases. The journal test
+confirmed fallback with the retained approval and refused its reuse on the
+next boot. The TLS and administrator cases restored authenticated access.
+The SMB, NFS and iSCSI fallback checks retained the verified data and proved
+fresh writes. The offline replay matched both signatures and all nine
+evidence inventories. Its receipt SHA-256 is
+`19c93fc6c16cbb99f6b238901f7fb72e37b4b0aae41dd794c80dcc5aadf5e8a8`.
+
+The `229432a` native candidate used `e906d397` as its ext2 fallback. A
+separate test key signed the exact candidate build and staging verified
+12 payloads per side. The offline checks matched both approvals, signatures
+and comparison receipts. The journal reboot sequence confirmed the fallback
+with the retained approval and refused its reuse after reboot. The separate
+management rehearsal recovered the same state disk and served authenticated
+HTTPS with the replacement certificate after the candidate was interrupted.
+[Candidate build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47193499394) ·
+[Fallback build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47177066262)
+
+| Rehearsal | Verified evidence inventory SHA-256 |
+| --- | --- |
+| Update journal interruption | `3294093f113d040f98418758fb0d1f8497e451e513c28d6f217afadeb7d9eba1` |
+| Management interruption | `96b6a4a57f83b2344627c27c9fe60757da7be807632b0c705c6af799affc2a0f` |
+
+The same signed pair passed the complete nine-mode campaign. The fallback
+kept the saved SMB and NFS files and verified the restored NFS ACLs. The
+iSCSI fallback retained CHAP and policy, read the previous blocks and
+flushed a new write. The administrator and TLS publication cases recovered
+HTTPS with the expected credential and certificate for each interruption.
+The offline replay
+matched both detached signatures and all nine inventories. The campaign
+receipt SHA-256 is
+`9b21242b01ba2af16f8630464a199a99c110f59120c6e8726233a9ff4dba2539`.
+
+The exact promoted `develop` commit `bd83f7a` and the previous `e906d397`
+passed all nine modes with independently verified research signatures.
+Staging checked 14 candidate payloads, including the verified source
+archive and the native SquashFS/XZ image, and 10 ext2 fallback payloads.
+The fallback verified journal recovery, retained administrator and TLS
+state, and the original SMB, NFS and iSCSI data. It wrote and flushed new
+blocks on both iSCSI LUNs. An independent replay of the archived evidence
+reproduced the combined receipt with SHA-256
+`a571b0d3ff9deb6572a9b008242749c7a0b70b982d3cb4dcfe91d1503b2f8b1d`.
+[Exact candidate and source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47225569535) ·
+[Fallback comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47177066262)
 
 These receipts cover disposable ARMv5 QEMU guests. The physical recovery
 and installation requirements are recorded in the board matrix.

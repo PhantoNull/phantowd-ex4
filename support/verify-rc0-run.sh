@@ -80,11 +80,13 @@ initial_check=initial-recovery
 case "$workflow" in *'--verify-initial-recovery-console '*) initial_check=initial-recovery-console ;; esac
 restore_check=nas-restore
 case "$workflow" in
+    *'--verify-nas-restore-repeated-unpublished '*) restore_check=nas-restore-repeated-unpublished ;;
     *'--verify-nas-restore-repeated-receipt '*) restore_check=nas-restore-repeated-receipt ;;
     *'--verify-nas-restore-old-receipt '*) restore_check=nas-restore-old-receipt ;;
     *'--verify-nas-restore-recovery '*) restore_check=nas-restore-recovery ;;
 esac
 case "$workflow" in
+    *'--verify-tls-repeated-media '*) management_check=tls-repeated-media ;;
     *'--verify-tls-and-boot-resumption '*) management_check=tls-and-boot-resumption ;;
     *'--verify-tls-persistence '*) management_check=tls-persistence ;;
     *) echo 'The recorded RC0 workflow has no supported management boot comparison' >&2; exit 1 ;;
@@ -137,15 +139,31 @@ case "$workflow" in
     *'--verify-cooling-runtime '*) set -- "$@" cooling-runtime:cooling-runtime ;;
 esac
 case "$workflow" in
+    *'--verify-storage-read-only '*) set -- "$@" storage-read-only:storage-read-only ;;
+esac
+case "$workflow" in
     *'--verify-volume-registry '*) set -- "$@" volume-registry:volume-registry ;;
 esac
 case "$workflow" in
     *'--verify-state-recovery '*) set -- "$@" state-recovery:state-recovery ;;
 esac
+case "$workflow" in
+    *'--verify-smb-with-read-only '*) set -- "$@" smb-with-read-only:smb ;;
+    *'--verify-smb '*) set -- "$@" smb:smb ;;
+esac
+state_recovery_layout=complete
+case "$workflow" in
+    *'--files file-services-read-only-save)'*) state_recovery_layout=file-services-read-only-save ;;
+    *'--files read-only-save)'*) state_recovery_layout=read-only-save ;;
+esac
 for lane in one two; do
     for evidence do
+        evidence_layout=
+        if [ "$evidence" = state-recovery:state-recovery ]; then
+            evidence_layout=$state_recovery_layout
+        fi
         sh "$checker" "--verify-${evidence%%:*}" \
-            "$artifacts/phantowd-rc0-${evidence#*:}-$attempt-$lane" "$receipt" "$run_id" "$attempt" "$lane" >&2
+            "$artifacts/phantowd-rc0-${evidence#*:}-$attempt-$lane" "$receipt" "$run_id" "$attempt" "$lane" ${evidence_layout:+"$evidence_layout"} >&2
     done
 done
 

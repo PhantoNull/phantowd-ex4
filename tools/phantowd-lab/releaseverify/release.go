@@ -481,6 +481,12 @@ func InspectReleaseMetadata(manifestReader, signatureReader io.Reader, publicKey
 }
 
 func inspectMetadataWithPrerequisites(manifestReader, signatureReader io.Reader, publicKey ed25519.PublicKey, modelID, hardwareRevision, channel string, prerequisites InspectionPrerequisites) (*VerifiedManifest, Report, error) {
+	receipt := prerequisites.rc0Comparison
+	if receipt != nil && (receipt.checksums != prerequisites.ExpectedArtifactChecksums ||
+		receipt.commit != prerequisites.ExpectedSourceCommit || !rc0ResearchTarget(modelID, hardwareRevision, channel) ||
+		receipt.versions != nil && (prerequisites.ExpectedComponentVersions == nil || *receipt.versions != *prerequisites.ExpectedComponentVersions)) {
+		return nil, Report{}, errors.New("RC0 comparison prerequisites differ from the supplied receipt")
+	}
 	installerVersion := prerequisites.InstallerVersion
 	upgradeFrom := prerequisites.UpgradeFrom
 	if upgradeFrom != "" {
@@ -495,9 +501,13 @@ func inspectMetadataWithPrerequisites(manifestReader, signatureReader io.Reader,
 	}
 	verified, report, err := InspectManifestForSource(manifestReader, signatureReader, publicKey,
 		modelID, hardwareRevision, channel, prerequisites.ExpectedSourceCommit)
+	if receipt != nil {
+		report.ExpectedRC0ComparisonSHA256 = receipt.SHA256()
+	}
 	if err != nil || verified == nil {
 		return nil, report, err
 	}
+	verified.report = report
 	verified, report = verified.RequireArtifactChecksums(prerequisites.ExpectedArtifactChecksums)
 	if verified == nil {
 		return nil, report, nil

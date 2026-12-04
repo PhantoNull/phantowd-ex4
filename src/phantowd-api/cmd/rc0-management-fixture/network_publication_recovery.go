@@ -170,6 +170,9 @@ func proveNetworkPublicationRecovery(ctx context.Context, credentials []byte) er
 			return fmt.Errorf("recovered IPv4 journal retains active role %s", path)
 		}
 	}
+	if err := proveNetworkInterruptedConfirmation(ctx, directory, different, staged); err != nil {
+		return err
+	}
 	if err := waitFixtureNetworkLeaseExpiry(ctx, nic, previousAddr, candidateAddr); err != nil {
 		return err
 	}
@@ -218,6 +221,44 @@ func proveNetworkPublicationRecovery(ctx context.Context, credentials []byte) er
 	}
 	fmt.Println("PHANTOWD_RC0_NETWORK_OFFER_REVIEW first_offer=verified existing_alias=refused runtime_drift=review-required original_restored=verified journal=unchanged")
 	fmt.Println("PHANTOWD_RC0_NETWORK_PUBLICATION_RECOVERY review=observed proof=independent boot_grant=refused stage=retained intent=confirmed current=unchanged prior_address=selected candidate=absent https=authenticated")
+	return nil
+}
+
+func proveNetworkInterruptedConfirmation(ctx context.Context, directory, approved string, confirmation []byte) error {
+	current := directory + "/" + networkpolicy.TrialCurrentName
+	intent := directory + "/network-trial.intent"
+	pending := directory + "/network-trial.pending"
+	const partial = "interrupted fallback stage"
+	// Reproduce a named confirmation whose writer stopped before retiring its
+	// intent, followed by a failed write of the recovery outcome.
+	for path, data := range map[string][]byte{current: confirmation, intent: nil, pending: []byte(partial)} {
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			return err
+		}
+	}
+	for range 2 {
+		if _, err := runFixtureNetworkPublication(ctx, "retain", approved); err != nil {
+			return fmt.Errorf("retain the interrupted IPv4 recovery stage: %w", err)
+		}
+	}
+	if _, err := os.Stat(intent); err != nil {
+		return fmt.Errorf("the incomplete outcome became usable before recovery: %w", err)
+	}
+	saved, err := os.ReadFile(root + "/.network-trial-retained-3")
+	if err != nil || string(saved) != partial {
+		return fmt.Errorf("the interrupted IPv4 recovery stage was not preserved: %w", err)
+	}
+	for range 2 {
+		if _, err := runFixtureNetworkPublication(ctx, "confirm", approved); err != nil {
+			return fmt.Errorf("recover the original IPv4 policy after the interrupted confirmation: %w", err)
+		}
+	}
+	for _, path := range []string{pending, intent} {
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("the recovered IPv4 journal retains an active role: %s", path)
+		}
+	}
+	fmt.Println("PHANTOWD_RC0_NETWORK_INTERRUPTED_CONFIRMATION stage=preserved intent=held outcome=original retry=verified")
 	return nil
 }
 

@@ -53,9 +53,14 @@ allowlisted outputs, including the generic ARMv5 image and EX4 research DTB.
 On the earlier `develop` checkout `e906d397`, both lanes of
 [47177065611](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47177065611)
 still reached the same unset `rpcbind_source` failure just after creating the
-root filesystem. The correction is on the integration branch for PR #345.
-[47189893699](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47189893699)
-checks both clean phases on that branch's exact merge tree.
+root filesystem. Both clean builds and the independent comparison passed on the
+original PR #345 head `212bc2f`. The local replay verified both downloaded
+archive digests and matched all 11 allowlisted paths, including the generic
+ARMv5 filesystem and the EX4 research device tree. Both clean builds of
+the later `229432a` head and their comparison also passed. Local replay
+checked both archive digests and matched all 11 paths.
+[Original PR head](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47189893699) ·
+[Updated PR head](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47208876850)
 
 
 ## Toolchain ceiling evidence
@@ -153,6 +158,15 @@ and reproduced the hosted receipt byte for byte. The state log records
 two clean NFSv3 boots with verified writes and teardown, and two boots with
 the committed policy retained and stale writes refused.
 [ARMv5 baseline](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47025291840)
+
+On the exact promoted `develop` commit `bd83f7a`, the offline replay checked
+all four ZIP digests and reproduced the hosted baseline receipt. The generic
+QEMU payload inventory and the separate EX4 device-tree inventory both
+match the previously verified PR #345 checkout. The five guest logs are
+bound to this run's receipt, and the packaged API's Go modules match its
+SBOM. The replayed receipt has SHA-256
+`08da51542f925eefb0e6b6ccd53f87df20b46fa91f875c4f8990d3f4c431d80a`.
+[Exact develop baseline](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47225435128)
 
 ## Recheck a retained RC0 build
 
@@ -256,6 +270,14 @@ The command reproduces the hosted comparison byte for byte and invokes the
 checkout's own guest verifiers, including the management boot comparison
 specified by that checkout's workflow. It prints a run record after both
 lanes and all guest records pass.
+
+For workflows that collect the read-only save log, each lane's state
+recovery archive must prove a save refusal on a read-only filesystem,
+an explicit save after writes are restored and both out-of-space recoveries.
+Workflows with the repeated interrupted save check also require the NAS
+restore archive to show that both operations at the same revision were
+retained independently. The offline replay selects each check from the
+recorded checkout's workflow.
 
 Add `--with-sbom` to include both packaged API and package-license checks
 in the same replay. Supply the pinned host Go SDK and the SPDX schema whose
@@ -385,9 +407,11 @@ python3 -B support/container/rc0-license-coverage.py \
 ```
 
 The verifier first rechecks the complete image archive against the retained
-comparison receipt. It then verifies the source archive, Git tree, Buildroot
-and Linux configuration and legal files. It computes the compressed archive's
-SHA-256 while reading the same stream to check its members.
+comparison receipt. It then checks the exact configuration and license
+metadata bytes used for source verification against that same receipt.
+The source check matches the Git tree, Buildroot and Linux configurations
+and legal files. It computes the compressed archive's SHA-256 while reading
+the same stream to check its members.
 `--require-local-sources` also checks
 that the nested local API and code-hash archives carry every tracked source
 file from their exact Git trees. It compares file contents, executable bits
@@ -403,6 +427,27 @@ Source distribution and hardware qualification remain separate release steps.
 A local replay of [run 46698480870](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46698480870)
 matched 1,373 API files and two code-hash files to commit `7c8dc8d`. The
 combined research receipt matched the original workflow receipt byte for byte.
+
+For commit `2606af7`, the independent replay checked all 33 hosted ZIP
+sizes and digests, both ext2 and native image comparisons, 20 ext2 guest
+reports and both packaged SBOMs and license inventories. The source stream
+matched 398 legal files, 1,447 tracked API entries and two code-hash entries.
+The exact image and source research receipt has SHA-256
+`2f4f7a7c3165dc81622e70ca7c38859555eaa69c4f97a6d10fedf8973ecf0f68`.
+The native release receipt also reproduced byte for byte with SHA-256
+`f647fa2e3f6172e2011d5660f014c8bee015bba1e62fe1d4d490ddfec79cff75`.
+[Source export and independent builds](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47222842582)
+
+The source export on promoted `develop` commit `bd83f7a` passed both
+independent image builds. A replay using that exact checkout verified 33
+hosted ZIPs, 20 ext2 guest reports, the native test logs and both SBOMs and
+license inventories. The source stream matched 398 legal files and both
+tracked local package trees. The reconstructed research and native release
+receipts match the hosted bytes. The native receipt has SHA-256
+`702c0da120ee2076d42a58f573bad1741bfc62768b61f3e4872bfc25d949c6b7`.
+The ext2 and native image payloads match the separate standard run
+`47225435396` on the same commit.
+[Exact develop source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47225569535)
 
 With `--release-checksums`, the same verifier requires the full comparison
 receipt and the pinned SPDX schema. It writes one `sha256sum` inventory for
@@ -700,6 +745,31 @@ artifacts.
 The retained checksums identify the test inputs after the image archive
 expires. Rechecking the actual image bytes requires the image archive.
 
+The fallback health recheck at `5d82092` passed both independent lanes. The
+offline replay matched all 29 ZIP digests, both ext2 and native XZ comparisons,
+20 guest reports, both packaged SBOMs and both license inventories. Both
+trial logs kept the fallback decision as historical evidence after reboot.
+The comparison receipt has SHA-256
+`05a28d778e34f047b44a1d907f333d742c040e82eaf8f22997b3ab82a4ff049a`.
+[Independent builds](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47201567038)
+
+Both independent lanes at `7723503` passed the fallback publication check.
+The local replay verified all 29 ZIP digests, reconstructed the exact ext2 and
+native XZ comparisons, and checked 20 guest reports, both packaged API SBOMs
+and both license inventories. Both trial logs proved that the original fallback
+boot retained and completed its approval and that a later kernel boot refused
+to reuse it. The comparison receipt has SHA-256
+`b55561beee9659a057b089ee41431e1aab85f888457b69e2ec057885cad5657e`.
+[Independent builds](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47202923393)
+
+The successor `54b3be0` also passed both independent lanes. The offline replay
+matched all 29 ZIP digests, the ext2 and native XZ comparisons, 20 guest
+reports, both packaged SBOMs and both license inventories. Both authenticated
+status fixtures distinguished the expired candidate from current and previous
+fallback confirmations. The comparison receipt has SHA-256
+`40751898a8638325a1fd00b933105a67904d4e1c9d5aaf00930da2788a9a22c8`.
+[Independent builds](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47204222969)
+
 ## Check the RC0 network trial across two boots
 
 Each clean lane retains `phantowd-rc0-network-trial-ATTEMPT-LANE` for 30 days.
@@ -759,17 +829,18 @@ original certificate after a reboot, the explicit offline replacement, and
 the replacement certificate served on the next boot. Each boot must report
 authenticated HTTPS, a clean unmount and a reboot. The comparison job checks
 both archives before keeping the full receipt.
-The current guest suite also exhausts the disposable state volume before
-replacement. The middle log records the refused replacement, explicitly
-retained empty stage and authenticated HTTPS with the original certificate
-before the successful rotation. The verifier checks the recovered
-fingerprint against the first boot.
+The middle boot exhausts the disposable state volume during two separate
+TLS replacement attempts. It records both refused writes, preserves each
+empty stage under its original inode, repeats retention and returns to
+authenticated HTTPS with the original certificate. The verifier checks the
+recovered fingerprint against the first boot and requires the repeated
+recovery record before rotation.
 The comparison also requires exactly one completed publication recovery
 followed by one completed withdrawal recovery in the third boot, before
 the replacement certificate is reported.
 
 ```sh
-sh support/rc0-reproducibility-receipt.sh --verify-tls-and-boot-resumption \
+sh support/rc0-reproducibility-receipt.sh --verify-tls-repeated-media \
   "$TLS_PERSISTENCE_ARCHIVE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$BUILD_LANE"
 ```
 
@@ -798,6 +869,15 @@ sh support/rc0-reproducibility-receipt.sh --verify-nas-restore-recovery \
 Use the artifact `phantowd-rc0-nas-restore-ATTEMPT-LANE` for that run.
 Use `--verify-nas-restore` for older attempts that retained only two boots.
 The result covers the saved configuration on disposable QEMU state media.
+
+Both clean lanes of [run 47195233358](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47195233358)
+passed at `79421a9`. The local replay verified all 29 downloaded archive
+digests, both ext2 and native SquashFS/XZ comparisons, 20 ext2 guest reports
+and both API SBOMs and license inventories. The image comparison receipt
+has SHA-256 `8615fe306dd53532ace54f015232e08f53fa7269bc45a41b7802b78db0ba9073`.
+The newer `--verify-nas-restore-repeated-unpublished` check accepts both
+archived lanes. Each left the two original attempts on disk, resumed an
+interrupted move and retained authenticated HTTPS at the saved revision.
 
 ## Check volume registry recovery across two boots
 
@@ -846,7 +926,7 @@ The workflow and verifier use the same fixed list of required logs.
 
 ```sh
 sh support/rc0-reproducibility-receipt.sh --verify-state-recovery \
-  "$STATE_RECOVERY_EVIDENCE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE" complete
+  "$STATE_RECOVERY_EVIDENCE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE" file-services-read-only-save
 ```
 
 The state-media guest must exhaust inodes while blocks remain available,
@@ -864,14 +944,27 @@ exact result, both unmount markers on the original state filesystem and
 the final reboot. The kernel unmount and init markers may appear in
 either order. The check matches the log checksums, source identity,
 workflow attempt and build lane to the independent image comparison.
+The current layout also requires proof that both the complete NAS save and the
+SMB/NFS save were refused over authenticated HTTPS while state was read-only.
+The record places the refusal before the final policy check and shutdown.
 
 When checking a retained older attempt with the current verifier, choose the
 layout from that attempt's workflow. Use `legacy` for the first three
 logs, `boot-publication` when it added boot grant recovery,
 `network-publication` when it also added IPv4 publication recovery, or
-`admin-console` when it added both administrator console boots and
-excluded maintenance stop. List an exact layout with
+`admin-console` when it added both administrator console boots and excluded
+maintenance stop. Later layouts use `complete` for maintenance stop and
+`read-only-save` for the whole NAS save on read-only state. List an exact layout with
 `sh support/qemu-rc0-check-state-recovery.sh --files LAYOUT`.
+
+Both clean lanes of [run 47196173615](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47196173615)
+passed at `e025188`. Each lane refused a save on read-only state, kept the
+original NAS policy readable over authenticated HTTPS and accepted an
+explicit retry after write access returned. Both verified the two retained
+unpublished attempts as well. The local replay checked all 29 ZIP digests,
+20 guest reports, both packaged API SBOMs and both license inventories. The
+reproduced image comparison receipt has SHA-256
+`de2963b43193d0bb57a2f3ec4ac95ba765b40c0f40e4b2ce98472eaca636b59a`.
 
 ## Keep the mixed-load measurements
 
@@ -906,6 +999,32 @@ must be at least 96 MiB below both. The measured transfer window includes the
 disk and memory checks. Rechecking the actual image bytes requires the
 separate image archive.
 The physical resource limits require the dedicated EX4 campaign.
+
+## Recheck the Samba credential rotation
+
+Keep each `phantowd-rc0-smb-ATTEMPT-LANE` archive with the full comparison
+receipt from the same workflow attempt. The archive retains both ext2 guest
+serial logs, the lane identity, the image checksums and their evidence
+inventory for 30 days. Its server log records Samba state recovery,
+enrollment, first startup, drain, credential rotation and shutdown. Its
+client log confirms restored ACLs, rejection of the old credentials and
+authenticated readback after the second startup.
+
+Current archives also contain a separate server and client pair for the
+read-only source trial. The approved source keeps its mount ID while the
+distinct service bind stays writable. The verifier requires evidence that
+the original write survives, new SMB connections are dropped and the
+supervisor still reports storage review over HTTPS when the source becomes
+writable again.
+
+```sh
+sh support/rc0-reproducibility-receipt.sh --verify-smb-with-read-only \
+  "$SMB_ARTIFACT" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE"
+```
+
+The comparison job requires both records before publishing its full receipt.
+The offline run verifier also requires them when replaying a workflow that
+collected them. Use `--verify-smb` on older two-log Samba archives.
 
 ## Check the RC0 cooling startup hold
 
@@ -955,6 +1074,16 @@ The verifier matches the log checksums, source commit, run, attempt, lane and im
 inventory to the workflow evidence. The test exercises the generic ARMv5
 research profile. Physical qualification follows the EX4 cooling procedure above.
 
+Both clean builds of `8d33411` passed the cooling startup and runtime
+checks. Independent replay checked all 29 downloaded archive digests,
+reproduced the ext2 and native SquashFS/XZ comparisons and checked 20 ext2
+guest reports and both packaged SBOMs and license inventories. Both
+cooling pairs record the original iSCSI socket timing out after quarantine
+while authenticated HTTPS and the stored data stay available. The reproduced
+RC0 comparison receipt has SHA-256
+`e929b9727e58db1ada21ab3edd8dbe6741b93500cef781aea67490c0a06b5eb0`.
+[Clean cooling build pair](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47217819664)
+
 Run `47085183429` lane two, run `47087589362` lane one and both lanes of run
 `47088815441` and lane one of `47097434861` completed the cooling checks
 before failing during cleanup. Each client log recorded the
@@ -970,6 +1099,28 @@ boot hashes. The independent clean comparison remains required.
 [Second run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47087589362) ·
 [Third run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47088815441) ·
 [Fourth run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47097434861)
+
+## Check RC0 storage changing to read-only during active sessions
+
+Each build lane keeps its server and client serial logs for 30 days under
+`phantowd-rc0-storage-read-only-ATTEMPT-LANE`. Replay both lanes with the
+exact checkout and the same-attempt comparison receipt.
+
+```sh
+sh support/rc0-reproducibility-receipt.sh --verify-storage-read-only \
+  "$STORAGE_READ_ONLY_EVIDENCE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE"
+```
+
+The ARMv5 server remounts the approved source read-only with the same mount ID
+and a separate writable service bind. It checks that SMB, NFS and iSCSI
+quarantine ingress together while the board observation stays healthy. The
+client checks blocked new connections, an uncached lookup on the original NFS
+mount and a timed-out READ on the original iSCSI socket with reconnection
+disabled. The server verifies the original writes, retained review after the
+source returns to writable and authenticated HTTPS. The verifier binds the
+ordered logs to the lane, run, attempt and image inventory. The fixture uses
+disposable ext4 media under QEMU. Selective per-volume recovery and physical
+storage behavior still require their own qualification.
 
 ## Start the SMB rotation peer after server admission
 
@@ -994,6 +1145,63 @@ offline rotation and the second startup separately. The offline console
 refuses stale revisions and password replacements in the wrong phase
 from an already checked stable journal, before loading the credential
 backend. The original guest and pair deadlines still apply.
+
+The second lane of PR #345's [run 47181005549](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47181005549)
+also completed the first SMB transfer, ACL checks and drain. Its second
+HTTPS startup appeared at guest time 3:58, followed by a killed server
+process and EOF on the client control stream before the second SMB
+admission was verified. The first lane passed. A separate local replay
+matched the two compiled image manifests and reproduced the hosted
+kernel, DTB and ext2 checksum comparison. The full comparison job was
+skipped. The offline rotation preflight in `229432a` passed the normal
+two-guest fixture locally with the existing deadlines.
+
+In [run 47193499394](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47193499394),
+both `229432a` lanes completed SMB and the full RC0 comparison. Lane two
+recorded 37.87 seconds for offline rotation and 12.71 seconds for the second
+startup. The local replay checked all 29 downloaded archive digests, matched
+both ext2 and native SquashFS/XZ builds, verified 20 ext2 guest reports and
+checked both packaged API SBOMs and license inventories. The reproduced
+image comparison receipt has SHA-256
+`e53459cb6725ce67b83d0a50d04cc7a2ecd6290ad079efd91c8be2ad707113d5`.
+
+The PR checkout `6e89a9e` passed both independent lanes and the comparison.
+The replay checked the 29 archive digests, reproduced the ext2 and native
+XZ receipts and checked 20 ext2 guest reports, the retained native guest
+logs, both packaged SBOMs and both license inventories. Both ordinary Samba
+pairs also passed the independent rotation check. The promoted `bd83f7a`
+commit has the same tree. The verified image comparison receipt for the PR
+checkout has SHA-256
+`2b5b9edc0555f4b58f3a952e41e067ba571079a42ab7ebeb131848f246a06dc5`.
+[PR comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47208774571) ·
+[Promoted commit](https://github.com/PhantoNull/phantowd-ex4/commit/bd83f7a18698f62dc20508e1a411002b179d20ce)
+
+Both clean builds on the promoted `develop` commit `bd83f7a` also passed.
+Independent replay checked all 29 ZIP sizes and SHA-256 digests, reproduced
+both comparison receipts and verified 20 ext2 guest reports, the retained
+native guest logs, both packaged Go SBOM records and both license inventories.
+The ext2 image inventories and the native image, kernel, device tree and
+packing report match the audited PR checkout. The reproduced comparison
+receipt has SHA-256
+`78014d9963be29a56e9839b921f3c0289440b6a63d337d0d712b4f3991005e21`.
+[Exact develop comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47225435396)
+
+Initial account setup now records a separate interval. The offline console
+checks the stable journal for requests to set an initial password or enable
+an account before it prepares Samba. In one sequential local comparison with
+the same archived ARMv5 kernel, root filesystem and test harness, the
+enrollment interval went from 27.30 to 18.81 seconds. Each run used a
+separately compiled API in a private copy of that filesystem. The same guest
+and pair deadlines apply. The local timing is a sample from emulation.
+
+Both clean lanes of `eb79395` completed the revised initial enrollment,
+offline rotation and second startup. The independent replay matched all 29
+archive digests, the ext2 and native XZ comparisons, 20 guest reports and
+both packaged SBOMs and license inventories. Both Samba server and client
+records passed the ordinary lifecycle verifier, including retained account
+state before enrollment. The comparison receipt has SHA-256
+`37713fb176ee444c9273c9475f591a293317d7b637068d708ba38c1b30e09405`.
+[Independent builds](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47207151759)
 
 ## Match signed metadata to the retained build
 

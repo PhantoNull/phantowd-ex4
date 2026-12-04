@@ -24,6 +24,7 @@ type rc0TLSReview struct {
 	Current              rc0TLSRoleReview `json:"current"`
 	Staged               rc0TLSRoleReview `json:"staged"`
 	RetainedStagePresent bool             `json:"retained_stage_present"`
+	RetainedStageCount   int              `json:"retained_stage_count,omitempty"`
 }
 
 type rc0TLSRoleStamp struct {
@@ -37,12 +38,16 @@ const (
 	rc0TLSCurrentIndex = iota
 	rc0TLSStageIndex
 	rc0TLSRetainedIndex
-	rc0TLSRoleCount
 )
 
-type rc0TLSRoleStamps [rc0TLSRoleCount]rc0TLSRoleStamp
+var rc0TLSRoleNames = [...]string{
+	rc0TLSIdentity, rc0TLSStage, rc0TLSRetainedStage,
+	rc0TLSRetainedStage + ".2", rc0TLSRetainedStage + ".3", rc0TLSRetainedStage + ".4",
+	rc0TLSRetainedStage + ".5", rc0TLSRetainedStage + ".6", rc0TLSRetainedStage + ".7",
+	rc0TLSRetainedStage + ".8",
+}
 
-var rc0TLSRoleNames = [rc0TLSRoleCount]string{rc0TLSIdentity, rc0TLSStage, rc0TLSRetainedStage}
+type rc0TLSRoleStamps [len(rc0TLSRoleNames)]rc0TLSRoleStamp
 
 func lockInheritedRC0TLSRoot() (*os.File, error) {
 	if developmentBrowserEnrollment || os.Getuid() != 0 || os.Geteuid() != 0 {
@@ -112,8 +117,14 @@ func inspectRC0TLS(root *os.File, host string, now time.Time) (rc0TLSReview, rc0
 			status = "current-valid"
 		}
 	}
+	var retained int
+	for _, slot := range stamps[rc0TLSRetainedIndex:] {
+		if slot.present {
+			retained++
+		}
+	}
 	return rc0TLSReview{SchemaVersion: 1, Status: status, Current: current, Staged: staged,
-		RetainedStagePresent: stamps[rc0TLSRetainedIndex].present}, stamps, nil
+		RetainedStagePresent: retained > 0, RetainedStageCount: retained}, stamps, nil
 }
 
 func inspectRC0TLSRole(root *os.File, name string, stamp rc0TLSRoleStamp, host string, now time.Time) rc0TLSRoleReview {

@@ -49,6 +49,7 @@ type CoolingGate byte
 const (
 	CoolingVerificationRequired CoolingGate = iota + 1
 	CoolingQEMUResearch
+	CoolingAdmissionLost
 )
 
 func (g CoolingGate) Label() string {
@@ -57,6 +58,8 @@ func (g CoolingGate) Label() string {
 		return "verification_required"
 	case CoolingQEMUResearch:
 		return "qemu_research"
+	case CoolingAdmissionLost:
+		return "admission_lost"
 	default:
 		return ""
 	}

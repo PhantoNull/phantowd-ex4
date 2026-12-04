@@ -5,9 +5,9 @@ set -eu
 
 case "$#:${4:-}" in
     4:squashfs-persistence|4:native-xz-persistence|4:native-xz-mixed|4:native-xz-rollback|4:native-xz-interruption|4:native-xz-staged-interruption|4:native-xz-partial-interruption|4:native-xz-password-interruption|4:native-xz-nfs-interruption|4:native-xz-smb-interruption|4:native-xz-iscsi-interruption) ;;
-    3:|4:cooling-hold|4:state-media|4:state-media-read-only|4:network-boot-review|4:network-publication-recovery|4:chap-rotation-review|4:maintenance-stop|4:boot-publication-recovery|4:admin-console-recovery|4:initial-recovery|4:restore|4:registry-publication|4:admin-stage-recovery|4:admin-password-interruption|4:management-rollback|4:management-interruption|4:management-staged-interruption|4:management-partial-interruption|4:nfs|4:nfs-rollback|4:nfs-interruption|4:nfs-storage-loss|4:smb|4:smb-state-recovery|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:smb-upgrade|4:smb-rollback|4:smb-interruption|4:iscsi|4:iscsi-rollback|4:iscsi-interruption|4:iscsi-loss|4:iscsi-storage-loss|4:mixed|4:mixed-cooling-loss) ;;
+    3:|4:cooling-hold|4:state-media|4:state-media-read-only|4:network-boot-review|4:network-publication-recovery|4:chap-rotation-review|4:maintenance-stop|4:boot-publication-recovery|4:admin-console-recovery|4:initial-recovery|4:restore|4:registry-publication|4:admin-stage-recovery|4:admin-password-interruption|4:management-rollback|4:management-interruption|4:management-staged-interruption|4:management-partial-interruption|4:nfs|4:nfs-rollback|4:nfs-interruption|4:nfs-storage-loss|4:smb|4:smb-state-recovery|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:smb-storage-read-only|4:smb-upgrade|4:smb-rollback|4:smb-interruption|4:iscsi|4:iscsi-rollback|4:iscsi-interruption|4:iscsi-loss|4:iscsi-storage-loss|4:mixed|4:mixed-cooling-loss|4:mixed-storage-read-only) ;;
     *)
-        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [cooling-hold|state-media|state-media-read-only|network-boot-review|network-publication-recovery|chap-rotation-review|maintenance-stop|boot-publication-recovery|admin-console-recovery|initial-recovery|restore|registry-publication|admin-stage-recovery|admin-password-interruption|squashfs-persistence|native-xz-persistence|native-xz-mixed|native-xz-rollback|native-xz-interruption|native-xz-staged-interruption|native-xz-partial-interruption|native-xz-password-interruption|native-xz-nfs-interruption|native-xz-smb-interruption|native-xz-iscsi-interruption|management-rollback|management-interruption|management-staged-interruption|management-partial-interruption|nfs|nfs-rollback|nfs-interruption|nfs-storage-loss|smb|smb-state-recovery|smb-legacy|smb-loss|smb-storage-loss|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-rollback|iscsi-interruption|iscsi-loss|iscsi-storage-loss|mixed|mixed-cooling-loss]' >&2
+        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [cooling-hold|state-media|state-media-read-only|network-boot-review|network-publication-recovery|chap-rotation-review|maintenance-stop|boot-publication-recovery|admin-console-recovery|initial-recovery|restore|registry-publication|admin-stage-recovery|admin-password-interruption|squashfs-persistence|native-xz-persistence|native-xz-mixed|native-xz-rollback|native-xz-interruption|native-xz-staged-interruption|native-xz-partial-interruption|native-xz-password-interruption|native-xz-nfs-interruption|native-xz-smb-interruption|native-xz-iscsi-interruption|management-rollback|management-interruption|management-staged-interruption|management-partial-interruption|nfs|nfs-rollback|nfs-interruption|nfs-storage-loss|smb|smb-state-recovery|smb-legacy|smb-loss|smb-storage-loss|smb-storage-read-only|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-rollback|iscsi-interruption|iscsi-loss|iscsi-storage-loss|mixed|mixed-cooling-loss|mixed-storage-read-only]' >&2
         exit 2 ;;
 esac
 images=$1
@@ -72,7 +72,7 @@ esac
 initiator=${PHANTOWD_RC0_ISCSI_CLIENT:-}
 case "$mode:$initiator" in
     native-xz-persistence:?*|native-xz-rollback:?*|native-xz-interruption:?*|native-xz-staged-interruption:?*|native-xz-partial-interruption:?*|native-xz-password-interruption:?*) exit 2 ;;
-    iscsi:*|iscsi-*:*|native-xz-iscsi-interruption:*|mixed:*|mixed-cooling-loss:*|native-xz-mixed:*|*:?*)
+    iscsi:*|iscsi-*:*|native-xz-iscsi-interruption:*|mixed:*|mixed-cooling-loss:*|mixed-storage-read-only:*|native-xz-mixed:*|*:?*)
         [ -f "$initiator" ] && [ ! -L "$initiator" ] || exit 1 ;;
 esac
 qemu=${QEMU_SYSTEM_ARM:-qemu-system-arm}
@@ -178,6 +178,8 @@ case " $(cat /proc/cmdline) " in
     *' phantowd.state=smb-loss-client '*) phase=smb-loss-client ;;
     *' phantowd.state=smb-storage-loss-server '*) phase=smb-storage-loss-server ;;
     *' phantowd.state=smb-storage-loss-client '*) phase=smb-storage-loss-client ;;
+    *' phantowd.state=smb-storage-read-only-server '*) phase=smb-storage-read-only-server ;;
+    *' phantowd.state=smb-storage-read-only-client '*) phase=smb-storage-read-only-client ;;
     *' phantowd.state=smb-upgrade-seed-server '*) phase=smb-upgrade-seed-server ;;
     *' phantowd.state=smb-upgrade-seed-client '*) phase=smb-upgrade-seed-client ;;
     *' phantowd.state=smb-upgrade-reopen-server '*) phase=smb-upgrade-reopen-server ;;
@@ -204,6 +206,8 @@ case " $(cat /proc/cmdline) " in
     *' phantowd.state=mixed-client '*) phase=mixed-client ;;
     *' phantowd.state=mixed-cooling-loss-server '*) phase=mixed-cooling-loss-server ;;
     *' phantowd.state=mixed-cooling-loss-client '*) phase=mixed-cooling-loss-client ;;
+    *' phantowd.state=mixed-storage-read-only-server '*) phase=mixed-storage-read-only-server ;;
+    *' phantowd.state=mixed-storage-read-only-client '*) phase=mixed-storage-read-only-client ;;
     *) exit 1 ;;
 esac
 case " $(cat /proc/cmdline) " in
@@ -307,7 +311,7 @@ case "$phase" in
         mount -t ext4 /dev/sdd /run/phantowd-data-sources/second-data ;;
 esac
 case "$phase" in
-    maintenance-stop|nfs-server|nfs-storage-loss-server|nfs-archive-*-server|mixed-server|mixed-cooling-loss-server)
+    maintenance-stop|nfs-server|nfs-storage-loss-server|nfs-archive-*-server|mixed-server|mixed-cooling-loss-server|mixed-storage-read-only-server)
         mkdir /run/rpcbind
         mount -t nfsd nfsd /proc/fs/nfsd ;;
 esac
@@ -402,7 +406,7 @@ fi
 # The review fixtures retain storage and their firewall. The emulator
 # discards both disposable disks after the verified reboot.
 case "$phase" in
-    nfs-storage-loss-server|smb-legacy-server|smb-loss-server|smb-storage-loss-server|iscsi-loss-server|iscsi-storage-loss-server|mixed-cooling-loss-server)
+    nfs-storage-loss-server|smb-legacy-server|smb-loss-server|smb-storage-loss-server|smb-storage-read-only-server|iscsi-loss-server|iscsi-storage-loss-server|mixed-cooling-loss-server|mixed-storage-read-only-server)
         sync
         exec reboot -f ;;
 esac
@@ -466,7 +470,7 @@ run_pair() {
             python3 -B "$support/qemu-rc0-share-restore.py" "$scratch" smb 23000
             mkfs.ext4 -F -q -U 11111111-2222-3333-4444-555555555555 -d "$scratch/smb-share-volume" "$data" ;;
         nfs) prepare_nfs_volume "$image" "$data" ;;
-        iscsi|iscsi-loss|iscsi-storage-loss|mixed|mixed-cooling-loss) mkfs.ext4 -F -q -U 11111111-2222-3333-4444-555555555555 "$data" ;;
+        iscsi|iscsi-loss|iscsi-storage-loss|mixed|mixed-cooling-loss|mixed-storage-read-only) mkfs.ext4 -F -q -U 11111111-2222-3333-4444-555555555555 "$data" ;;
         *) mkfs.ext2 -F -q -U 11111111-2222-3333-4444-555555555555 "$data" ;;
     esac
     (umask 022; : > "$log_prefix.$protocol-server.log"; : > "$log_prefix.$protocol-client.log")
@@ -645,9 +649,10 @@ run_state_recovery() {
 
 check_state_recovery() {
     set -- "$1" "$log"
-    if [ "$1" = state-media ]; then
-        set -- --require-repeated-full-media-save "$@"
-    fi
+    case "$1" in
+        state-media) set -- --require-repeated-full-media-save "$@" ;;
+        state-media-read-only) set -- --require-file-service-read-only-save "$@" ;;
+    esac
     if ! sh "$support/qemu-rc0-check-state-recovery.sh" "$@"; then
         tail -n 25 "$log" >&2
         exit 1
@@ -671,7 +676,7 @@ run_restore() {
         run_boot "$phase" "$restore_disk" "$restore_volume"
     done
     set -- "$log_prefix.restore-seed.log" "$log_prefix.restore-reopen.log" "$log_prefix.restore-recovery.log"
-    if ! sh "$support/qemu-rc0-check-nas-restore.sh" --require-repeated-receipt-recovery "$@"; then
+    if ! sh "$support/qemu-rc0-check-nas-restore.sh" --require-repeated-unpublished-recovery "$@"; then
         tail -n 30 "$@" >&2
         exit 1
     fi
@@ -837,7 +842,7 @@ run_tls_boots() {
     done
     set -- "$log_prefix.seed.log" "$log_prefix.verify.log" "$log_prefix.rotated.log"
     case "$mode:$seed_fixture" in
-        all:*|squashfs-persistence:*|native-xz-persistence:*) set -- --full-media-boot-resumption "$@" ;;
+        all:*|squashfs-persistence:*|native-xz-persistence:*) set -- --repeated-full-media-boot-resumption "$@" ;;
         management-interruption:*) set -- --interrupted "$@" ;;
         management-staged-interruption:*) set -- --pending-publication "$@" ;;
         management-partial-interruption:*) set -- --incomplete-publication "$@" ;;
@@ -1032,11 +1037,13 @@ run_pair nfs-storage-loss
 run_pair smb
 run_pair smb-loss
 run_pair smb-storage-loss
+run_pair smb-storage-read-only
 if [ -n "$initiator" ]; then
     run_pair iscsi
     run_pair iscsi-loss
     run_pair iscsi-storage-loss
     run_pair mixed
     run_pair mixed-cooling-loss
+    run_pair mixed-storage-read-only
 fi
 sha256sum -c "$scratch/base.sha256"

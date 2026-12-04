@@ -4,6 +4,13 @@ The `phantowd-ex4-research` model is reserved for the single
 `qemu-armv5-only` revision on the `nightly` channel. The unsigned manifest
 builder and signed manifest verifier enforce that scope before reading payloads.
 
+`RC0ComparisonReceipt.InspectionPrerequisites` binds inspection and staging to
+the receipt's exact source commit, payload checksums and component versions
+when supplied. Callers can add installer, upgrade and staging constraints.
+Changing a requirement taken from the receipt stops inspection before manifest
+reads. Local verification and staging reports retain the exact receipt digest,
+including the separately approved fallback receipt in a paired rehearsal.
+
 ## Verify-only installation preview
 
 `PreviewInstallation` and the host `plan-install` command reuse signature,

@@ -154,7 +154,7 @@ func confirmFixtureNASPublication(ctx context.Context, approval string) error {
 	return runFixtureNASPublicationAction(ctx, "--confirm-rc0-nas-publication", approval)
 }
 
-func runFixtureNASPublicationAction(ctx context.Context, action, approval string) (result error) {
+func runFixtureNASPublicationAction(ctx context.Context, action, approval string, extra ...string) (result error) {
 	state, err := os.Open(root)
 	if err != nil {
 		return err
@@ -165,7 +165,7 @@ func runFixtureNASPublicationAction(ctx context.Context, action, approval string
 		return err
 	}
 	defer func() { result = errors.Join(result, confirmation.Close()) }()
-	cmd := exec.CommandContext(ctx, api, action, "--nas-installation-id", install)
+	cmd := exec.CommandContext(ctx, api, append([]string{action, "--nas-installation-id", install}, extra...)...)
 	cmd.ExtraFiles = []*os.File{state, confirmation}
 	cmd.Stderr = os.Stderr
 	return cmd.Run()

@@ -340,18 +340,15 @@ def pinned_spdx_schema(path, values):
     return data, expected
 
 
-def checked_build_versions(comparison, values):
+def checked_build_versions(buildroot_config, linux_config, values):
     syntax = r"[0-9]+\.[0-9]+\.[0-9]+"
     buildroot = checkout_version(values, "BUILDROOT_VERSION", syntax)
     kernel = checkout_version(values, "LINUX_VERSION", syntax)
     limit = 1024 * 1024
-    with regular(comparison / "buildroot.config").open("rb") as file:
-        config = file.read(limit + 1)
-    with regular(comparison / "linux.config").open("rb") as file:
-        kernel_header = file.read(512).split(b"\n", 3)
-    if len(config) > limit:
+    kernel_header = linux_config[:512].split(b"\n", 3)
+    if len(buildroot_config) > limit:
         raise ValueError("the resolved Buildroot configuration exceeds the version check limit")
-    lines = config.split(b"\n")
+    lines = buildroot_config.split(b"\n")
     if lines[2:3] != [f"# Buildroot {buildroot} Configuration".encode("ascii")]:
         raise ValueError("the resolved Buildroot version differs from the trusted Git checkout")
     option = b"BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="
@@ -361,7 +358,7 @@ def checked_build_versions(comparison, values):
     return buildroot, kernel
 
 
-def verify_bundle(source, build, checkout, comparison_hash=None, require_schema=False,
+def verify_bundle(source, build, checkout, comparison_receipt=None, require_schema=False,
                   require_build_versions=False, require_local_sources=False, diagnostics=sys.stdout):
     if source.is_symlink() or not source.is_dir():
         raise ValueError("expected a real source artifact directory")
@@ -398,8 +395,27 @@ def verify_bundle(source, build, checkout, comparison_hash=None, require_schema=
     comparison = build / "rc0-armv5"
     if comparison.is_symlink() or not comparison.is_dir():
         raise ValueError("expected a real RC0 image data directory")
-    versions = checked_build_versions(comparison, values) if require_build_versions else None
+    buildroot_config = regular(comparison / "buildroot.config").read_bytes()
+    linux_config = regular(comparison / "linux.config").read_bytes()
     receipt = regular(comparison / RECEIPT).read_bytes()
+    metadata = {
+        "buildroot.config": hashlib.sha256(buildroot_config).hexdigest(),
+        "linux.config": hashlib.sha256(linux_config).hexdigest(),
+        "license-manifest.csv": sha256(regular(comparison / "license-manifest.csv")),
+        "host-license-manifest.csv": sha256(regular(comparison / "host-license-manifest.csv")),
+        RECEIPT: hashlib.sha256(receipt).hexdigest(),
+    }
+    comparison_hash = None
+    if comparison_receipt is not None:
+        # Use the same receipt already checked against the complete image archive.
+        _, checksums = comparison_receipt.decode("ascii").split("\nsha256sums=\n", 1)
+        expected_metadata = {name: digest for digest, name in
+                             (row.split("  ", 1) for row in checksums.splitlines())}
+        for name, digest in metadata.items():
+            if expected_metadata.get(name) != digest:
+                raise ValueError(f"{name} differs from the verified comparison receipt")
+        comparison_hash = hashlib.sha256(comparison_receipt).hexdigest()
+    versions = checked_build_versions(buildroot_config, linux_config, values) if require_build_versions else None
     legal = parse_comparison_inventory(receipt)
     supplemental = f"{SUPPLEMENT}/buildroot-{version}.tar.xz"
     if legal.get(supplemental) != buildroot_hash or {
@@ -408,7 +424,7 @@ def verify_bundle(source, build, checkout, comparison_hash=None, require_schema=
         raise ValueError("retained legal-info inventory differs from the Buildroot pin")
     for package, exported in (("buildroot.config", "buildroot.config"), ("manifest.csv", "license-manifest.csv"),
                               ("host-manifest.csv", "host-license-manifest.csv")):
-        if sha256(regular(comparison / exported)) != legal.get(package):
+        if metadata[exported] != legal.get(package):
             raise ValueError(f"legal-info differs from the retained image metadata: {package}")
     for name in ("README", UPSTREAM_MANIFEST):
         if name not in legal:
@@ -418,12 +434,12 @@ def verify_bundle(source, build, checkout, comparison_hash=None, require_schema=
         project_hash = hashlib.file_digest(process.stdout, "sha256").hexdigest()
         if process.wait() != 0:
             raise ValueError("could not regenerate the trusted Git archive")
-    linux_hash = sha256(regular(comparison / "linux.config"))
+    linux_hash = metadata["linux.config"]
     expected = {
         "source.txt": hashlib.sha256(source_identity(commit, tree, project_hash, linux_hash)).hexdigest(),
         "phantowd-ex4.tar": project_hash,
         "linux.config": linux_hash,
-        RECEIPT: hashlib.sha256(receipt).hexdigest(),
+        RECEIPT: metadata[RECEIPT],
         **{f"legal-info/{name}": digest for name, digest in legal.items()},
     }
     directories = {"legal-info", *(f"legal-info/{name}" for name in BUILD_INPUT_DIRS)}
@@ -475,6 +491,7 @@ def verify_retained_source(arguments):
         parser.error("release evidence requires a full comparison receipt and lane identity")
     try:
         comparison_hash = None
+        comparison_bytes = None
         if args.comparison_receipt:
             receipt = regular(args.comparison_receipt).resolve()
             with receipt.open("rb") as file:
@@ -483,19 +500,22 @@ def verify_retained_source(arguments):
                 raise ValueError("full comparison receipt exceeds the receipt size limit")
             comparison_hash = hashlib.sha256(comparison_bytes).hexdigest()
             verifier = Path(__file__).resolve().parents[1] / "rc0-reproducibility-receipt.sh"
-            command = ["sh", str(verifier), "--verify-candidate",
-                       str(args.build_archive.absolute()), str(receipt),
-                       args.run_id, args.run_attempt, args.lane]
-            verified = subprocess.run(
-                command, cwd=args.project_git, stdout=subprocess.DEVNULL,
-                env=dict(os.environ, GIT_NO_REPLACE_OBJECTS="1"),
-            )
+            with tempfile.TemporaryDirectory(prefix="rc0-source-receipt-") as temporary:
+                snapshot = Path(temporary).resolve() / "comparison.txt"
+                snapshot.write_bytes(comparison_bytes)
+                command = ["sh", str(verifier), "--verify-candidate",
+                           str(args.build_archive.absolute()), str(snapshot),
+                           args.run_id, args.run_attempt, args.lane]
+                verified = subprocess.run(
+                    command, cwd=args.project_git, stdout=subprocess.DEVNULL,
+                    env=dict(os.environ, GIT_NO_REPLACE_OBJECTS="1"),
+                )
             if verified.returncode:
                 raise ValueError("the image archive does not match the full comparison receipt")
             if sha256(regular(receipt)) != comparison_hash:
                 raise ValueError("comparison receipt changed during verification")
         source_checksums, versions = verify_bundle(
-            args.source_artifact, args.build_archive, args.project_git, comparison_hash,
+            args.source_artifact, args.build_archive, args.project_git, comparison_bytes,
             require_schema=args.require_spdx_schema or release_output,
             require_build_versions=args.release_receipt,
             require_local_sources=args.require_local_sources,

@@ -56,7 +56,10 @@ func (c *Client) Snapshot(ctx context.Context) (naspolicy.Config, error) {
 		result = got
 		return true
 	})
-	return result, err
+	if err != nil {
+		return naspolicy.Config{}, err
+	}
+	return result, nil
 }
 
 func (c *Client) Commit(ctx context.Context, expected uint64, next naspolicy.Config) error {
@@ -109,7 +112,10 @@ func (c *Client) RuntimeStatus(ctx context.Context) (RuntimeObservation, error) 
 		result = observed
 		return true
 	})
-	return result, err
+	if err != nil {
+		return RuntimeObservation{}, err
+	}
+	return result, nil
 }
 
 func (c *Client) ConfirmIPv4Trial(ctx context.Context, local netip.Addr, digest [32]byte) (bool, error) {
@@ -224,7 +230,14 @@ func (c *Client) call(ctx context.Context, action byte, expected uint64, payload
 	if action == networkStart {
 		callBudget = networkStartBudget
 	}
-	op, cancel := context.WithTimeout(ctx, callBudget)
+	readOnly := action == policySnapshot || action == runtimeStatus || action == networkOffer
+	exchange := ctx
+	if readOnly {
+		// Once a read starts on this single stream, finish and validate its
+		// frame within the wire budget even if the caller stops waiting.
+		exchange = context.WithoutCancel(ctx)
+	}
+	op, cancel := context.WithTimeout(exchange, callBudget)
 	defer cancel()
 	deadline, _ := op.Deadline()
 	if c.conn.SetDeadline(deadline) != nil {
@@ -253,6 +266,9 @@ func (c *Client) call(ctx context.Context, action byte, expected uint64, payload
 	}
 	if !decode(r, reply[10:]) {
 		return fail()
+	}
+	if readOnly {
+		return ctx.Err()
 	}
 	return nil
 }

@@ -354,13 +354,13 @@ jobs:
           go-version: ${{ steps.host_go.outputs.version }}
           cache-dependency-path: tools/phantowd-lab/go.mod
 
-      - name: Verify retained NFS bindings on disposable Linux state
+      - name: Verify retained NAS state and supervisor channel
         working-directory: src/phantowd-api
         env:
           GOPROXY: off
           GOTOOLCHAIN: local
           GOFLAGS: -mod=vendor
-        run: go test -race -count=3 ./fileservice ./internal/revisionstore ./fileservicestore ./internal/naspolicystore ./internal/naspolicyevidence
+        run: go test -race -count=3 ./fileservice ./internal/revisionstore ./fileservicestore ./internal/naspolicystore ./internal/naspolicyevidence ./internal/naspolicyrpc
 
       - name: Replay synthetic EX4 cooling observations
         working-directory: src/phantowd-api

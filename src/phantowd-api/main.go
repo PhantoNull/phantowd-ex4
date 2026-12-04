@@ -36,6 +36,15 @@ func main() {
 	reviewRC0NASPublication := flag.Bool("review-rc0-nas-publication", false, "report NAS policy publication evidence from stopped RC0 state on FD 3")
 	confirmRC0NASPublication := flag.Bool("confirm-rc0-nas-publication", false, "confirm an already published NAS policy using the stopped RC0 state on FD 3 and approved policy on FD 4")
 	retainRC0NASStage := flag.Bool("retain-rc0-nas-stage", false, "preserve an unpublished NAS policy transaction using stopped RC0 state on FD 3 and approved previous policy on FD 4")
+	var retainRC0NASAttempt uint64
+	flag.Func("nas-unpublished-retention-attempt", "numbered retention attempt (1 through 32) for an unpublished RC0 NAS policy", func(value string) error {
+		attempt, err := strconv.ParseUint(value, 10, 8)
+		if err != nil || attempt == 0 || strconv.FormatUint(attempt, 10) != value {
+			return errors.New("expected a positive decimal retention attempt")
+		}
+		retainRC0NASAttempt = attempt
+		return nil
+	})
 	retainRC0NASReceipt := flag.Bool("retain-rc0-nas-receipt-stage", false, "preserve an interrupted NAS receipt write using stopped RC0 state on FD 3 and approved current policy on FD 4")
 	retainRC0NASBase := flag.Bool("retain-rc0-nas-base-stage", false, "preserve an interrupted first NAS policy write using stopped RC0 state on FD 3 and approved current policy on FD 4")
 	recoverRC0Network := flag.String("recover-rc0-network-publication", "", "review, retain or confirm the stopped RC0 IPv4 trial journal")
@@ -143,6 +152,9 @@ func main() {
 	}
 	if !*publishRC0 && *expectedRC0Storage != "" {
 		log.Fatal("RC0 storage approval fingerprint requires state publication mode")
+	}
+	if retainRC0NASAttempt != 0 && !*retainRC0NASStage {
+		log.Fatal("numbered NAS retention requires unpublished stage recovery mode")
 	}
 	if !*provisionNAS && !*provisionRC0 && !*resumeRC0 && !*provisionISCSI && !*resumeISCSIProvisioning && !*rotateISCSI && !*resumeISCSIRotation && !*publishRC0 && !*superviseRC0 && !*reviewRC0NASPublication && !*confirmRC0NASPublication && !*retainRC0NASStage && !*retainRC0NASReceipt && !*retainRC0NASBase && *nasInstallation != "" {
 		log.Fatal("NAS installation ID requires provisioning, publication or supervision mode")
@@ -282,7 +294,12 @@ func main() {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		recover := confirmInheritedRC0NASPublication
 		if *retainRC0NASStage {
-			recover = retainInheritedRC0NASStage
+			if retainRC0NASAttempt == 0 {
+				retainRC0NASAttempt = 1
+			}
+			recover = func(ctx context.Context, installation string) error {
+				return retainInheritedRC0NASStage(ctx, installation, retainRC0NASAttempt)
+			}
 		} else if *retainRC0NASReceipt {
 			recover = retainInheritedRC0NASReceiptStage
 		} else if *retainRC0NASBase {

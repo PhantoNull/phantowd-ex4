@@ -28,15 +28,13 @@ func (c *rc0RuntimeCooling) verify(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	valid := c.observe()
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if !valid {
+	// An observation already made is independent of the caller's lifetime.
+	// A canceled caller must not let other owners reuse disproved admission.
+	if !c.observe() {
 		c.lost.Store(true)
 	}
 	if c.lost.Load() {
 		return servicestatus.ErrCoolingUnverified
 	}
-	return nil
+	return ctx.Err()
 }

@@ -58,6 +58,41 @@ class RoutingTests(unittest.TestCase):
         self.assertIn('--compiled "$logs-one" "$logs-two"', compare)
         self.assertIn('"$RUNNER_TEMP/rc0-one" "$RUNNER_TEMP/rc0-two"', compare)
 
+    def test_rc0_recovery_archive_checks_match_the_collected_evidence(self):
+        workflow = (ROOT / ".github/workflows/rc0-reproducibility.yml").read_text()
+        build, compare = workflow.split("  compare-compiled:\n", 1)
+        self.assertIn("--files file-services-read-only-save)", build)
+        self.assertIn('"$GITHUB_RUN_ATTEMPT" "$lane" file-services-read-only-save', compare)
+        self.assertIn("--verify-nas-restore-repeated-unpublished ", compare)
+        replay = (ROOT / "support/verify-rc0-run.sh").read_text()
+        self.assertIn("--files file-services-read-only-save)", replay)
+        self.assertIn("--files read-only-save)", replay)
+        self.assertIn("--verify-nas-restore-repeated-unpublished ", replay)
+
+    def test_samba_rotation_evidence_is_required_in_both_current_replays(self):
+        workflow = (ROOT / ".github/workflows/rc0-reproducibility.yml").read_text()
+        build, compare = workflow.split("  compare-compiled:\n", 1)
+        self.assertIn("name: phantowd-rc0-smb-${{ github.run_attempt }}-${{ matrix.instance }}", build)
+        self.assertIn("pattern: phantowd-rc0-smb-${{ github.run_attempt }}-*", compare)
+        self.assertIn("--verify-smb-with-read-only ", compare)
+        self.assertLess(compare.index("--verify-smb-with-read-only "), compare.index("Keep the successful comparison receipt"))
+        replay = (ROOT / "support/verify-rc0-run.sh").read_text()
+        self.assertIn("*'--verify-smb '*)", replay)
+        self.assertIn("smb:smb ;;", replay)
+        self.assertIn("smb-with-read-only:smb ;;", replay)
+
+    def test_mixed_read_only_storage_evidence_is_required_in_both_current_replays(self):
+        workflow = (ROOT / ".github/workflows/rc0-reproducibility.yml").read_text()
+        build, compare = workflow.split("  compare-compiled:\n", 1)
+        self.assertIn("name: phantowd-rc0-storage-read-only-${{ github.run_attempt }}-${{ matrix.instance }}", build)
+        self.assertIn("pattern: phantowd-rc0-storage-read-only-${{ github.run_attempt }}-*", compare)
+        self.assertIn("--verify-storage-read-only ", compare)
+        receipt = compare.index("Keep the successful comparison receipt")
+        self.assertLess(compare.index("--verify-storage-read-only "), receipt)
+        replay = (ROOT / "support/verify-rc0-run.sh").read_text()
+        self.assertIn("*'--verify-storage-read-only '*)", replay)
+        self.assertIn("storage-read-only:storage-read-only ;;", replay)
+
     def test_light_promotion_check_covers_pr_and_main_push(self):
         text = (ROOT / '.github/workflows/promotion-tree.yml').read_text()
         self.assertIn('  pull_request:\n    branches: [main]', text)

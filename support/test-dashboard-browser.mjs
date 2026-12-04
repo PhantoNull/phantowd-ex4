@@ -264,7 +264,7 @@ try {
         window.releaseSupervisorStatus = () => resolve(Response.json({ schema_version: 1, scope: "supervisor-lifecycle",
           services: { smb: "review_required", nfs: "inactive", iscsi: "inactive" },
           review_reasons: { smb: "cooling_unverified" }, update_trial: "fallback_confirmation_historical",
-          state_media: "no_available_blocks" }));
+          state_media: "no_available_blocks", cooling_gate: "admission_lost" }));
       });
     };
     document.querySelector("#runtime-status-load").focus();
@@ -286,6 +286,8 @@ try {
     row => row.textContent === "Firmware update: Review required (fallback was confirmed on a previous boot)")`));
   assert(await evaluate(`Array.from(document.querySelectorAll("#runtime-status-services li")).some(
     row => row.textContent === "Management state: No space outside the filesystem reserve")`));
+  assert(await evaluate(`Array.from(document.querySelectorAll("#runtime-status-services li")).some(
+    row => row.textContent === "Cooling: Verification lost during this boot")`));
   assert.equal(await evaluate("document.activeElement.id"), "runtime-status-load");
   assert.equal(await evaluate('document.activeElement.getAttribute("aria-disabled")'), null);
   await evaluate("window.fetch = window.fixtureOriginalFetch; delete window.fixtureOriginalFetch;");
@@ -294,20 +296,26 @@ try {
   await evaluate(`(() => {
     window.fixtureOriginalFetch = window.fetch;
     window.trialReads = 0;
+    window.trialPosts = 0;
     window.trialNeedsReview = false;
+    window.trialRecorded = false;
     const offer = { slot: "lan-1", previous: "192.0.2.10/24", candidate: "192.0.2.11/24",
       candidate_sha256: "a".repeat(64), window_seconds: 60, phase: "candidate-observed" };
     window.fetch = (input, ...options) => {
       if (input === "/api/v1/network/trial") {
         window.trialReads++;
         return Promise.resolve(window.trialNeedsReview ?
-          Response.json({ error: "network_trial_reconciliation_required" }, { status: 503 }) : Response.json(offer));
+          Response.json({ error: "network_trial_reconciliation_required" }, { status: 503 }) :
+          Response.json({ ...offer, phase: window.trialRecorded ? "confirmed" : offer.phase }));
       }
       if (input === "/api/v1/network/trial/confirmation") {
+        window.trialPosts++;
         return new Promise(resolve => {
-          window.releaseTrialConfirmation = () => resolve(Response.json({
-            error: "network_trial_reconciliation_required",
-          }, { status: 503 }));
+          window.releaseTrialConfirmation = (confirmed = false) => {
+            window.trialRecorded = confirmed;
+            resolve(confirmed ? Response.json({ confirmed: true }) :
+              Response.json({ error: "network_trial_reconciliation_required" }, { status: 503 }));
+          };
         });
       }
       return window.fixtureOriginalFetch(input, ...options);
@@ -342,11 +350,31 @@ try {
     document.querySelector("#network-trial-start").hidden &&
     document.querySelector("#network-trial-confirm").hidden`));
   assert.equal(await evaluate("document.activeElement.id"), "network-trial-load");
+  await evaluate("window.trialNeedsReview = false; delete window.releaseTrialConfirmation;");
+  await pressEnter();
+  await until("the next reviewed offer did not render", () => evaluate('!document.querySelector("#network-trial-confirm").hidden'));
+  await pressTab();
+  await pressEnter();
+  await until("the second confirmation was not sent", () => evaluate("window.trialPosts === 2"));
+  await until("a stalled confirmation did not release its keyboard control at the request deadline", () => evaluate(`
+    document.activeElement.id === "network-trial-load" &&
+    document.activeElement.getAttribute("aria-busy") === null &&
+    document.querySelector("#network-trial-message").textContent.includes("Trial outcome unavailable")`));
+  assert.equal(await evaluate("window.trialReads"), 3);
+  await evaluate("window.releaseTrialConfirmation(true);");
+  await evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
+  assert.match(await evaluate('document.querySelector("#network-trial-message").textContent'), /Trial outcome unavailable/);
+  await pressEnter();
+  await until("an explicit read did not show the recorded address confirmation", () => evaluate(`
+    document.querySelector("#network-trial-message").textContent.includes("Confirmation is recorded")`));
+  assert.equal(await evaluate("window.trialReads"), 4);
+  assert.equal(await evaluate("window.trialPosts"), 2);
   await evaluate("window.fetch = window.fixtureOriginalFetch; delete window.fixtureOriginalFetch;");
 
   // The host daemon supplies HTTPS and the actual administrator session. Only
   // the retained NAS owner is simulated here, including its lost PUT reply.
-  const capacity = "9223372036854775296";
+  const capacity = "9223372036854774272", differentCapacity = "9223372036854773760";
+  assert.equal(Number(capacity), Number(differentCapacity));
   function restoreWire(revision, bytes) {
     const schema_version = 1;
     const policyRevision = { schema_version, revision };
@@ -370,7 +398,7 @@ try {
     const originals = [${JSON.stringify(restoreWire(4, "512"))}, ${JSON.stringify(restoreWire(5, capacity))}];
     const candidates = [${JSON.stringify(restoreWire(5, capacity))}, ${JSON.stringify(restoreWire(6, capacity))}];
     const originalFetch = window.fetch;
-    const trace = window.fixtureRestore = { reads: 0, previews: [], writes: [], committed: false };
+    const trace = window.fixtureRestore = { reads: 0, previews: [], writes: [], committed: false, mismatch: true };
     window.fixtureOriginalFetch = originalFetch;
     window.fetch = (input, options) => {
       const current = Number(trace.committed);
@@ -378,18 +406,22 @@ try {
         if (options.method === "GET") {
           trace.reads++;
           if (trace.recovery) return Promise.resolve(Response.json({ error: "nas_configuration_reconciliation_required" }, { status: 503 }));
-          return Promise.resolve(Response.json({ ...flags, scope: savedScope, revision: 4 + current,
-            configuration: JSON.parse(originals[current]), backing_capacities: { lun: current ? ${JSON.stringify(capacity)} : "512" } }));
+          const wire = JSON.stringify({ ...flags, scope: savedScope, revision: 4 + current,
+            configuration: null, backing_capacities: { lun: current ? ${JSON.stringify(capacity)} : "512" } });
+          return Promise.resolve(new Response(wire.replace('"configuration":null', '"configuration":' + originals[current]),
+            { headers: { "Content-Type": "application/json" } }));
         }
         trace.writes.push({ body: options.body, csrf: Boolean(options.headers["X-PhantoWD-CSRF"]) });
         trace.committed = true;
-        return new Promise((resolve, reject) => { trace.loseReply = () => reject(new TypeError("Response lost")); });
+        trace.saveSignal = options.signal;
+        const reply = Response.json({ ...flags, scope: savedScope, revision: 5, saved: true });
+        return new Promise(resolve => { trace.finishSaveReply = () => resolve(reply); });
       }
       if (input === "/api/v1/nas-services/restore-preview") {
         trace.previews.push({ body: options.body, expected: options.headers["X-PhantoWD-Expected-Revision"] });
         const reply = Response.json({ ...flags, scope: "nas-policy-restore-preview-only", runtime_validated: false,
           expected_revision: 4 + current, candidate_json: candidates[current], matches_current: trace.committed,
-          backing_capacities: { lun: ${JSON.stringify(capacity)} } });
+          backing_capacities: { lun: trace.mismatch ? ${JSON.stringify(differentCapacity)} : ${JSON.stringify(capacity)} } });
         if (trace.committed) return Promise.resolve(reply);
         return new Promise(resolve => { trace.finishReview = () => resolve(reply); });
       }
@@ -410,6 +442,14 @@ try {
   await pressEnter();
   assert.equal(await evaluate("fixtureRestore.previews.length"), 1);
   await evaluate("fixtureRestore.finishReview();");
+  await until("a mismatch between the exact candidate capacity and the display value did not block review", () => evaluate(`
+    document.querySelector("#nas-restore-review").hidden && document.querySelector("#nas-restore-save").disabled &&
+    document.querySelector("#nas-restore-status").textContent.includes("Complete NAS review is unavailable")`));
+  assert.equal(await evaluate("fixtureRestore.writes.length"), 0);
+  await evaluate("fixtureRestore.mismatch = false; delete fixtureRestore.finishReview;");
+  await pressEnter();
+  await until("the explicit retry of the backup review was not sent", () => evaluate('typeof fixtureRestore.finishReview === "function"'));
+  await evaluate("fixtureRestore.finishReview();");
   await until("the NAS review did not show the exact 64-bit capacity", () => evaluate(
     `!document.querySelector("#nas-restore-review").hidden && document.querySelector("#nas-restore-diff").textContent.includes(${JSON.stringify(capacity)})`));
   assert.equal(await evaluate("fixtureRestore.writes.length"), 0);
@@ -418,19 +458,22 @@ try {
   await pressTab();
   assert.equal(await evaluate("document.activeElement.id"), "nas-restore-save");
   await pressEnter();
-  await until("no explicit reviewed PUT was sent", () => evaluate('typeof fixtureRestore.loseReply === "function"'));
+  await until("no explicit reviewed PUT was sent", () => evaluate('typeof fixtureRestore.finishSaveReply === "function"'));
   assert.equal(await evaluate("document.activeElement.id"), "nas-restore-status", "saving lost its status focus");
   await pressEnter();
   assert.deepEqual(await evaluate("fixtureRestore.writes"), [{ body: restoreWire(5, capacity), csrf: true }]);
-  await evaluate("fixtureRestore.loseReply();");
-  await until("the lost reply did not offer reconciliation", () => evaluate(
+  await until("the stalled reply did not offer reconciliation after the deadline", () => evaluate(
     'document.querySelector("#nas-restore-status").textContent.includes("may have committed") && !document.querySelector("#nas-restore-preview").disabled'));
+  assert.equal(await evaluate("fixtureRestore.saveSignal.aborted"), true);
+  await evaluate("fixtureRestore.finishSaveReply();");
+  assert.match(await evaluate('document.querySelector("#nas-restore-status").textContent'), /may have committed/,
+    "a late reply cannot confirm a timed-out save");
   assert.equal(await evaluate("document.activeElement.id"), "nas-restore-preview", "the next recovery action did not receive focus");
   await evaluate("fixtureRestore.recovery = true;");
   await pressEnter();
   await until("the NAS recovery response did not explain console recovery", () => evaluate(
     'document.querySelector("#nas-restore-status").textContent.includes("root console") && document.querySelector("#nas-restore-save").disabled'));
-  assert.equal(await evaluate("fixtureRestore.previews.length"), 1);
+  assert.equal(await evaluate("fixtureRestore.previews.length"), 2);
   assert.equal(await evaluate("fixtureRestore.writes.length"), 1);
   assert.equal(await evaluate("document.activeElement.id"), "nas-restore-preview");
   await evaluate("fixtureRestore.recovery = false;");
@@ -439,11 +482,30 @@ try {
     'document.querySelector("#nas-restore-status").textContent.includes("definitions match the attempted backup")'));
   assert.equal(await evaluate("document.activeElement.id"), "nas-restore-file", "reconciliation did not return focus to the file field");
   assert.deepEqual(await evaluate("fixtureRestore.previews"), [
-    { body: restoreBackup, expected: "4" }, { body: restoreBackup, expected: "5" },
+    { body: restoreBackup, expected: "4" }, { body: restoreBackup, expected: "4" }, { body: restoreBackup, expected: "5" },
   ]);
-  assert.equal(await evaluate("fixtureRestore.reads"), 3);
+  assert.equal(await evaluate("fixtureRestore.reads"), 4);
   assert.equal(await evaluate("fixtureRestore.writes.length"), 1);
   await evaluate("window.fetch = window.fixtureOriginalFetch; delete window.fixtureOriginalFetch;");
+
+  const networkCounts = { interfaces: 2, addresses: 3, routes: 4, unresolved_routes: 1,
+    rules: 2, unresolved_rules: 0, next_hop_objects: 0, unresolved_next_hop_objects: 0 };
+  await evaluate(`(() => {
+    const originalFetch = window.fetch;
+    window.networkObservationReads = 0;
+    window.fetch = (input, ...options) => {
+      if (input !== "/api/v1/network/observation") return originalFetch(input, ...options);
+      window.networkObservationReads++;
+      return Promise.resolve(Response.json({ schema_version: 1, scope: "local-kernel-network",
+        counts: ${JSON.stringify(networkCounts)} }));
+    };
+    document.querySelector("#network-observation-panel").open = true;
+    document.querySelector("#network-observe").focus();
+  })()`);
+  assert.equal(await evaluate("window.networkObservationReads"), 0);
+  await pressEnter();
+  await until("network counts did not appear after the manual check", () => evaluate(
+    '!document.querySelector("#network-observation-counts").hidden && document.querySelector("#network-observation-counts").textContent.includes("Addresses: 3")'));
 
   const priorReport = await evaluate("JSON.parse(supportSnapshot.serialize(Date.now()))");
   const apiRequests = `performance.getEntriesByType("resource").filter(entry =>
@@ -460,12 +522,16 @@ try {
   await pressEnter();
   const downloaded = await readSupportDownload();
   assert.equal(downloaded.received_at, priorReport.received_at);
-  const { update_trial, service_runtime, state_media, ...snapshotObservations } = downloaded.observations;
+  const { update_trial, service_runtime, state_media, cooling_gate, network, ...snapshotObservations } = downloaded.observations;
+  assert.equal(await evaluate("window.networkObservationReads"), 1, "export used another network request");
+  assert(Number.isFinite(Date.parse(network.received_at)));
+  assert.deepEqual(network, { counts: networkCounts, received_at: network.received_at });
   assert.deepEqual(snapshotObservations, priorReport.observations);
   assert.deepEqual(Object.keys(update_trial), ["status", "received_at"]);
   assert.equal(update_trial.status, "fallback_confirmation_historical");
   assert(Number.isFinite(Date.parse(update_trial.received_at)));
   assert.deepEqual(state_media, { status: "no_available_blocks", received_at: update_trial.received_at });
+  assert.deepEqual(cooling_gate, { status: "admission_lost", received_at: update_trial.received_at });
   assert.deepEqual(service_runtime, {
     services: { smb: "review_required", nfs: "inactive", iscsi: "inactive" },
     review_reasons: { smb: "cooling_unverified" }, received_at: update_trial.received_at,
@@ -495,6 +561,44 @@ try {
   await evaluate("window.releaseSupervisorSessionCheck();");
   await until("the rechecked session did not load a fresh snapshot", currentSnapshot);
   assert.equal(await evaluate("document.activeElement.id"), "page-title");
+  assert(await evaluate('document.querySelector("#network-observation-counts").hidden && networkObservation === null'));
+  await evaluate("window.fetch = window.fixtureOriginalFetch; delete window.fixtureOriginalFetch;");
+
+  await evaluate(`(() => {
+    window.fixtureOriginalFetch = window.fetch;
+    let heldSnapshotSystem = false;
+    let refusedStorage = false;
+    let checks = 0;
+    window.fetch = async (input, ...options) => {
+      if (input === "/api/v1/system" && !heldSnapshotSystem) {
+        heldSnapshotSystem = true;
+        const response = window.fixtureOriginalFetch(input, { ...options[0], signal: undefined });
+        window.refusedSnapshotSystemSignal = options[0].signal;
+        await new Promise(resolve => { window.releaseRefusedSnapshotSystem = resolve; });
+        window.refusedSnapshotSystemReturned = true;
+        return response;
+      }
+      if (input === "/api/v1/storage" && !refusedStorage) {
+        refusedStorage = true;
+        return Response.json({ error: "authentication_required" }, { status: 401 });
+      }
+      const response = window.fixtureOriginalFetch(input, ...options);
+      if (input !== "/api/v1/auth/status" || ++checks !== 1) return response;
+      return new Promise(resolve => { window.releaseRefusedSnapshotAuth = () => resolve(response); });
+    };
+    document.querySelector("#refresh").focus();
+  })()`);
+  await pressEnter();
+  await until("the first refused snapshot domain did not retire the dashboard while system was pending", () => evaluate(
+    'typeof window.releaseRefusedSnapshotAuth === "function" && typeof window.releaseRefusedSnapshotSystem === "function"'));
+  assert(await evaluate(`document.querySelector("#dashboard-content").hidden &&
+    !${snapshot}.hasAttribute("datetime") && supportSnapshot === null && window.refusedSnapshotSystemSignal.aborted`));
+  assert.equal(await evaluate("document.activeElement.id"), "auth-title");
+  await evaluate("window.releaseRefusedSnapshotAuth();");
+  const freshAfterRefusal = await until("session recheck did not load a fresh snapshot", currentSnapshot);
+  await evaluate("window.releaseRefusedSnapshotSystem();");
+  await until("the retired system response was not returned", () => evaluate("window.refusedSnapshotSystemReturned"));
+  assert.equal(await currentSnapshot(), freshAfterRefusal, "the retired system reply replaced the fresh snapshot");
   await evaluate("window.fetch = window.fixtureOriginalFetch; delete window.fixtureOriginalFetch;");
 
   await internet(true);
@@ -616,7 +720,26 @@ try {
   await until("held status response was not processed", () => peerRead(
     'window.heldAuthResponseReturned && !document.querySelector("#auth-retry").hasAttribute("aria-disabled")'));
   assert(await peerRetired(), "a late authenticated status reopened the retired tab");
+
+  // Hold a real signed-out HTTP response from the primary tab across the next login.
+  await evaluate(`(() => {
+    window.fixtureOriginalFetch = window.fetch;
+    let hold = true;
+    window.fetch = async (...args) => {
+      const capture = hold && args[0] === "/api/v1/auth/status";
+      if (capture) hold = false;
+      const response = await window.fixtureOriginalFetch(...args);
+      if (capture) await new Promise(resolve => { window.releasePrimaryAuth = resolve; });
+      return response;
+    };
+    updateAuthView({ refresh: false }).then(() => { window.primaryAuthProcessed = true; });
+  })()`);
+  await until("the primary tab did not hold its signed-out status response", () => evaluate('typeof window.releasePrimaryAuth === "function"'));
   await signIn(nextPassword);
+  await evaluate("window.releasePrimaryAuth();");
+  await until("the primary tab did not process its earlier status response", () => evaluate("window.primaryAuthProcessed"));
+  assert(await currentSnapshot(), "an earlier signed-out response cleared the new authenticated snapshot");
+  await evaluate("window.fetch = window.fixtureOriginalFetch; delete window.fixtureOriginalFetch;");
   await verifyPeerSession();
 
   await evaluate(`(() => {

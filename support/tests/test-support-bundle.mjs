@@ -104,6 +104,39 @@ assert.equal(factory.runtimeObservation(runtimeValue, "PRIVATE-SENTINEL"), null)
 assert.equal(JSON.parse(report.serialize(trialTime)).observations.service_runtime, undefined,
   "the report must not retain an earlier exported supervisor observation");
 
+const network = { schema_version: 1, scope: "local-kernel-network", counts: {
+  interfaces: 64, addresses: 256, routes: 512, unresolved_routes: 512,
+  rules: 256, unresolved_rules: 256, next_hop_objects: 128, unresolved_next_hop_objects: 128,
+} };
+const originalCounts = { ...network.counts };
+const retainedNetwork = factory.networkObservation(network, trialTime);
+network.counts.addresses = 3;
+assert.ok(Object.isFrozen(retainedNetwork.value.counts));
+const combined = report.serialize(trialTime, factory.runtimeObservation({ ...runtimeValue,
+  update_trial: "fallback_confirmation_historical", state_media: "no_available_blocks", cooling_gate: "verification_required",
+}, trialTime), retainedNetwork);
+assert.deepEqual(JSON.parse(combined).observations.network, { counts: originalCounts, received_at: runtimeTime });
+assert.ok(new TextEncoder().encode(combined).byteLength <= 4096);
+const inheritedCounts = { ...originalCounts, substitute: 64 };
+delete inheritedCounts.interfaces;
+Object.setPrototypeOf(inheritedCounts, { interfaces: 64 });
+for (const value of [
+  { ...network, hostname: "PRIVATE-SENTINEL" },
+  { ...network, counts: { ...originalCounts, address: "PRIVATE-SENTINEL" } },
+  { ...network, counts: { ...originalCounts, interfaces: 65 } },
+  { ...network, counts: { ...originalCounts, routes: 0 } },
+  { ...network, counts: { ...originalCounts, addresses: "3" } },
+  { ...network, counts: { ...originalCounts, addresses: -1 } },
+  { ...network, counts: inheritedCounts },
+]) {
+  assert.equal(factory.networkObservation(value, trialTime), null);
+  const output = report.serialize(trialTime, null, { value, receivedAt: trialTime });
+  assert.equal(JSON.parse(output).observations.network, undefined);
+  assert.ok(!output.includes("PRIVATE-SENTINEL"));
+}
+assert.equal(factory.networkObservation(network, "PRIVATE-SENTINEL"), null);
+assert.equal(JSON.parse(report.serialize(trialTime)).observations.network, undefined);
+
 const projectedTemperature = (input) => JSON.parse(factory.create(input, received).serialize(received))
   .observations.system.soc_temperature;
 assert.equal(projectedTemperature(supportFixture()), undefined);

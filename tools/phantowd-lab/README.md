@@ -562,6 +562,18 @@ returns `2`. Invalid inputs and read errors return `1`. Use stable offline
 copies because the tool cannot lock or snapshot them. Time depends on the
 declared extent, and memory is bounded by the streaming buffers.
 
+Both RAID1 comparison commands include `data_sha256` for the one logical
+extent when all active members match. It covers the compared bytes in their
+logical order. Record the digest with the exact extent length and the offline
+capture provenance. Keep it with the private migration evidence.
+
+Pass `--expected-raid1-data-sha256 SHA256` with `--compare-raid1-data` to check
+an independently recorded digest of that extent. A syntactically valid but
+different pin returns `expected-data-mismatch` and exits `2`. The report
+retains the observed and expected digests and withholds the filesystem
+observation. Divergent members have no common digest. Invalid or repeated
+pins exit `1` before opening any member image.
+
 For MD 1.0 and 1.2 RAID1, add `--inspect-ext` to assess the ext-family
 superblock at the start of the logical mirror. After every supplied member
 matches, the tool uses the bytes captured during that comparison. The JSON
@@ -618,8 +630,8 @@ every byte in the declared MD 1.0 RAID1 array extent. Use stable offline
 copies. The command requires one metadata-consistent RAID1 with zero
 feature map, layout and component data offset, one distinct identified
 member per active slot, and sufficient space on each component. The report
-adds `raid1_data_comparison` with `identical`, `different`, or `unavailable`.
-The last two outcomes return exit `2`. Before returning a comparison, the
+adds `raid1_data_comparison` with `identical`, `different`, `unavailable` or
+`expected-data-mismatch`. The review outcomes return exit `2`. Before returning a comparison, the
 command checks that each path still identifies the original regular file with
 the same size, mode and modification time. A read error or a detected change
 returns exit `1`. The command reads the whole extent in bounded chunks and

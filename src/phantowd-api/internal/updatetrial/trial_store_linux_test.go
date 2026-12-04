@@ -58,7 +58,7 @@ func setFixtureJournalBoot(journal *Journal, boot *BootObservation) {
 }
 
 func TestFallbackPublicationRequiresDurableReceiptAndStillFreshHealth(t *testing.T) {
-	_, directory := testDirectory(t)
+	path, directory := testDirectory(t)
 	journal, err := OpenJournal(directory)
 	if err != nil {
 		t.Fatal(err)
@@ -104,6 +104,65 @@ func TestFallbackPublicationRequiresDurableReceiptAndStillFreshHealth(t *testing
 	if got, err := journal.Load(); err != nil || got != review {
 		t.Fatalf("refusal changed the reviewed journal: %+v, %v", got, err)
 	}
+
+	boot.At = health.Management.At
+	readinessReads := 0
+	journal.readBoot = func() (string, time.Duration, error) {
+		readinessReads++
+		if readinessReads == 3 {
+			// The receipt check passed, but time spent syncing the journal
+			// used the remainder of the readiness window.
+			boot.At += 2 * time.Second
+		}
+		return boot.BootID, boot.At, nil
+	}
+	receiptPath, receiptDir := testDirectory(t)
+	receiptPath = filepath.Join(receiptPath, "fallback-approval.json")
+	err = confirm(t.Context(), func(next Record) error {
+		data, err := json.Marshal(next)
+		if err != nil {
+			return err
+		}
+		receipt, err := os.OpenFile(receiptPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err != nil {
+			return err
+		}
+		_, err = receipt.Write(data)
+		return errors.Join(err, receipt.Sync(), receipt.Close(), receiptDir.Sync())
+	})
+	if !errors.Is(err, ErrHealthPending) || readinessReads != 3 {
+		t.Fatalf("publication exposed confirmation after readiness expired: reads=%d err=%v", readinessReads, err)
+	}
+	want, err := os.ReadFile(receiptPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approved, err := Decode(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	published, err := os.ReadFile(filepath.Join(path, currentName))
+	if err != nil || string(published) != string(want) {
+		t.Fatalf("refusal did not preserve the exact approved replacement: %v", err)
+	}
+	intentPath := filepath.Join(path, intentName)
+	if intent, err := os.Stat(intentPath); err != nil || !intent.Mode().IsRegular() || intent.Size() != 0 {
+		t.Fatalf("refusal retired or changed the intent: %v", err)
+	}
+	if _, err := journal.Load(); !errors.Is(err, revisionstore.ErrReview) {
+		t.Fatalf("expired confirmation remained visible through the journal: %v", err)
+	}
+	if err := journal.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := reconcilePublishedFallback(t.Context(), directory, approved, initial.data.Binding, boot.ImageSHA256,
+		readyHealth(boot.BootID, boot.At), time.Second, journal.readBoot); err != nil {
+		t.Fatalf("fresh evidence could not reconcile the retained approval: %v", err)
+	}
+	if _, err := os.Stat(intentPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("successful reconciliation did not retire the intent: %v", err)
+	}
+	t.Log("Expired readiness withheld publication until the approved fallback was reconciled with fresh evidence.")
 }
 
 func TestTrialRecordAfterProcessExit(t *testing.T) {

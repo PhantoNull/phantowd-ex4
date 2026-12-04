@@ -132,6 +132,82 @@ run_receipt "$rc0_a" "$rc0_b" 123456789 2 > "$temporary/receipt"
 cmp "$temporary/expected-receipt" "$temporary/receipt"
 full_receipt="$temporary/full-receipt"
 cp "$temporary/receipt" "$full_receipt"
+
+smb="$temporary/smb"
+mkdir "$smb"
+cp "$rc0_a/source.txt" "$rc0_a/rc0-armv5/SHA256SUMS" "$smb/"
+cat > "$smb/rc0-management.smb-server.log" <<'EOF'
+VFS: Mounted root (ext2 filesystem) readonly on device 8:0.
+PHANTOWD_RC0_SAMBA_STATE_RECOVERY ordinary=refused absent=refused unknown=retained nonempty=retained unsafe=refused published=original replay=refused
+PHANTOWD_RC0_SMB_ENROLLMENT cli=verified early_enable=refused replacement=refused live_state=refused
+PHANTOWD_RC0_SMB_LISTENING scope=qemu-armv5
+PHANTOWD_RC0_SMB_SERVER boot=init storage=approved busy_stop=refused https=preserved drain=verified release=verified
+PHANTOWD_RC0_SMB_ROTATION_SERVER live=refused stale=refused disabled=verified replacement_while_disabled=verified explicitly_enabled=verified boot=init https=preserved
+PHANTOWD_RC0_STATE_UNMOUNTED phase=smb-server
+reboot: Restarting system
+EOF
+cat > "$smb/rc0-management.smb-client.log" <<'EOF'
+VFS: Mounted root (ext2 filesystem) readonly on device 8:0.
+PHANTOWD_RC0_SMB_RESTORED_ACL read=verified denied=verified
+PHANTOWD_RC0_SMB_RESTORED_DEFAULT_ACL new_file=verified read=verified denied=verified
+PHANTOWD_RC0_SMB_ROTATION_CLIENT old_password=refused new_password=authenticated prior_file=verified acl=retained
+PHANTOWD_RC0_SMB_CLIENT read=verified write=verified authenticated=verified new_connection=dropped fenced_read=verified
+reboot: Restarting system
+EOF
+hash_smb() (
+    cd "$smb"
+    sha256sum rc0-management.smb-server.log rc0-management.smb-client.log source.txt SHA256SUMS > evidence.sha256
+)
+hash_smb
+run_receipt --verify-smb "$smb" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 smb evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+expect_no_receipt --verify-smb "$smb" "$full_receipt" 123456789 2 two
+expect_no_receipt --verify-smb "$smb" "$full_receipt" 123456789 3 one
+smb_client="$smb/rc0-management.smb-client.log"
+cp "$smb_client" "$temporary/smb-client-good"
+sed '/^PHANTOWD_RC0_SMB_ROTATION_CLIENT /d' "$temporary/smb-client-good" > "$smb_client"
+expect_no_receipt --verify-smb "$smb" "$full_receipt" 123456789 2 one
+hash_smb
+expect_no_receipt --verify-smb "$smb" "$full_receipt" 123456789 2 one
+awk '
+    /^PHANTOWD_RC0_SMB_ROTATION_CLIENT / { rotation=$0; next }
+    { print }
+    /^PHANTOWD_RC0_SMB_CLIENT / { print rotation }
+' "$temporary/smb-client-good" > "$smb_client"
+hash_smb
+expect_no_receipt --verify-smb "$smb" "$full_receipt" 123456789 2 one
+sed 's/(ext2 filesystem)/(squashfs filesystem)/' "$temporary/smb-client-good" > "$smb_client"
+hash_smb
+expect_no_receipt --verify-smb "$smb" "$full_receipt" 123456789 2 one
+
+cp "$temporary/smb-client-good" "$smb_client"
+expect_no_receipt --verify-smb-with-read-only "$smb" "$full_receipt" 123456789 2 one
+smb_read_only_server="$smb/rc0-management.smb-storage-read-only-server.log"
+cat > "$smb_read_only_server" <<'EOF'
+VFS: Mounted root (ext2 filesystem) readonly on device 8:0.
+PHANTOWD_RC0_SMB_ENROLLMENT cli=verified early_enable=refused replacement=refused live_state=refused
+PHANTOWD_RC0_STORAGE_REVIEW service=smb reason=storage_unverified
+PHANTOWD_RC0_SMB_STORAGE_READ_ONLY_SERVER boot=init approved_source=read-only same_mount=verified original_bind=writable leader=settled ingress=quarantined source_writable=review data=preserved https=preserved
+reboot: Restarting system
+EOF
+cat > "$smb/rc0-management.smb-storage-read-only-client.log" <<'EOF'
+VFS: Mounted root (ext2 filesystem) readonly on device 8:0.
+PHANTOWD_RC0_SMB_LOSS_CLIENT read=verified write=verified new_connection=dropped
+reboot: Restarting system
+EOF
+hash_smb_with_read_only() (
+    cd "$smb"
+    sha256sum rc0-management.smb-server.log rc0-management.smb-client.log \
+        rc0-management.smb-storage-read-only-server.log rc0-management.smb-storage-read-only-client.log \
+        source.txt SHA256SUMS > evidence.sha256
+)
+hash_smb_with_read_only
+run_receipt --verify-smb-with-read-only "$smb" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 smb-with-read-only evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+cp "$smb_read_only_server" "$temporary/smb-read-only-server-good"
+sed 's/same_mount=verified/same_mount=unknown/' "$temporary/smb-read-only-server-good" > "$smb_read_only_server"
+hash_smb_with_read_only
+expect_no_receipt --verify-smb-with-read-only "$smb" "$full_receipt" 123456789 2 one
 trial="$temporary/trial"
 mkdir "$trial"
 cp "$rc0_a/source.txt" "$rc0_a/rc0-armv5/SHA256SUMS" "$trial/"
@@ -480,6 +556,33 @@ cp "$trial/SHA256SUMS" "$runtime/SHA256SUMS"
 run_receipt --lane-source 123456789 2 two > "$runtime/source.txt"
 write_runtime_checksums
 run_receipt --verify-cooling-runtime "$runtime" "$full_receipt" 123456789 2 two >/dev/null
+storage="$temporary/storage-read-only"
+mkdir "$storage"
+cp "$trial/source.txt" "$trial/SHA256SUMS" "$storage/"
+storage_server=rc0-management.mixed-storage-read-only-server.log
+storage_client=rc0-management.mixed-storage-read-only-client.log
+printf '%s\r\n' "$ext2" \
+    'PHANTOWD_RC0_MIXED_LISTENING scope=qemu-armv5' \
+    'PHANTOWD_RC0_MIXED_STORAGE_SERVER admitted=smb,nfs,iscsi source=read-only same_mount=verified original_bind=writable source_restored=review cooling=verified ingress=quarantined data=preserved https=authenticated' \
+    'reboot: Restarting system' > "$storage/$storage_server"
+printf '%s\n' "$ext2" \
+    'PHANTOWD_RC0_MIXED_STORAGE_ISCSI_READ session=original request=sent result=timeout reconnect=disabled' \
+    'PHANTOWD_RC0_MIXED_STORAGE_CLIENT sessions=held original_writes=verified smb_new=dropped nfs_new=dropped nfs_mounted_io=blocked iscsi_new=dropped' \
+    'reboot: Restarting system' > "$temporary/storage-client.log"
+write_storage_checksums() (
+    cd "$storage"
+    sha256sum "$storage_server" "$storage_client" source.txt SHA256SUMS > evidence.sha256
+)
+cp "$temporary/storage-client.log" "$storage/$storage_client"
+write_storage_checksums
+run_receipt --verify-storage-read-only "$storage" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 storage-read-only evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+expect_no_receipt --verify-storage-read-only "$storage" "$full_receipt" 123456789 2 two
+for edit in '2d' '2{h;d;};3G' '2s/result=timeout/result=success/'; do
+    sed "$edit" "$temporary/storage-client.log" > "$storage/$storage_client"
+    write_storage_checksums
+    expect_no_receipt --verify-storage-read-only "$storage" "$full_receipt" 123456789 2 one
+done
 registry="$temporary/volume-registry"
 mkdir "$registry"
 cp "$trial/source.txt" "$trial/SHA256SUMS" "$registry/"
@@ -675,6 +778,45 @@ seal_recovery_layout "$@"
 mv "$state_recovery/$network_publication_log" "$temporary/network-publication-recovery.log"
 expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one complete
 grep -F 'state-recovery evidence requires a regular rc0-management.network-publication-recovery.log' "$temporary/receipt-error" >/dev/null
+cp "$temporary/network-publication-recovery.log" "$state_recovery/$network_publication_log"
+read_only_log=rc0-management.state-media-read-only.log
+expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one read-only-save
+grep -F "state-recovery evidence requires a regular $read_only_log" "$temporary/receipt-error" >/dev/null
+state_boot_log state-media-read-only "EXT4-fs (sdb): re-mounted $registry_uuid ro." \
+    "EXT4-fs (sdb): re-mounted $registry_uuid r/w." \
+    'PHANTOWD_RC0_NAS_READ_ONLY_SAVE save=refused reason=read_only https=authenticated policy=original stage=absent explicit_retry=verified revision=2' \
+    > "$temporary/state-read-only.log"
+cp "$temporary/state-read-only.log" "$state_recovery/$read_only_log"
+# The archive inserts read-only immediately after state-media.
+shift
+set -- "$media_log" "$read_only_log" "$@"
+seal_recovery_layout "$@"
+expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one read-only-save
+grep -F "state-recovery evidence lacks an ordered result and shutdown in $media_log" "$temporary/receipt-error" >/dev/null
+cp "$temporary/state-repeated-full-media.log" "$state_recovery/$media_log"
+seal_recovery_layout "$@"
+run_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one read-only-save >/dev/null
+sed 's/explicit_retry=verified/explicit_retry=skipped/' "$temporary/state-read-only.log" > "$state_recovery/$read_only_log"
+seal_recovery_layout "$@"
+expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one read-only-save
+grep -F "state-recovery evidence lacks an ordered result and shutdown in $read_only_log" "$temporary/receipt-error" >/dev/null
+
+cp "$temporary/state-read-only.log" "$state_recovery/$read_only_log"
+seal_recovery_layout "$@"
+run_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one read-only-save >/dev/null
+expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one file-services-read-only-save
+grep -F "state-recovery evidence lacks an ordered result and shutdown in $read_only_log" "$temporary/receipt-error" >/dev/null
+file_services_read_only='PHANTOWD_RC0_FILE_SERVICES_READ_ONLY_SAVE save=refused reason=read_only https=authenticated policy=original'
+awk -v report="$file_services_read_only" '/^PHANTOWD_RC0_NAS_READ_ONLY_SAVE / { print report } 1' \
+    "$temporary/state-read-only.log" > "$temporary/state-read-only-file-services.log"
+cp "$temporary/state-read-only-file-services.log" "$state_recovery/$read_only_log"
+seal_recovery_layout "$@"
+run_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one file-services-read-only-save >/dev/null
+awk -v report="$file_services_read_only" '1; /^PHANTOWD_RC0_NAS_READ_ONLY_SAVE / { print report }' \
+    "$temporary/state-read-only.log" > "$state_recovery/$read_only_log"
+seal_recovery_layout "$@"
+expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one file-services-read-only-save
+grep -F "state-recovery evidence lacks an ordered result and shutdown in $read_only_log" "$temporary/receipt-error" >/dev/null
 
 initial="$temporary/initial-recovery"
 mkdir "$initial"
@@ -814,6 +956,19 @@ cp "$temporary/tls-full-media.log" "$tls/rc0-management.verify.log"
 write_tls_checksums
 run_receipt --verify-tls-and-boot-resumption "$tls" "$full_receipt" 123456789 2 one > "$temporary/receipt"
 grep -Fx 'Verified RC0 tls-and-boot-resumption evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+expect_no_receipt --verify-tls-repeated-media "$tls" "$full_receipt" 123456789 2 one
+tls_repeated='PHANTOWD_RC0_TLS_FULL_MEDIA_REPEATED failures=2 original_inodes=retained retention_retry=verified https=restored'
+awk -v marker="$tls_repeated" '{ print } /^PHANTOWD_RC0_TLS_FULL_MEDIA / { print marker "\r" }' \
+    "$temporary/tls-full-media.log" > "$temporary/tls-repeated-media.log"
+cp "$temporary/tls-repeated-media.log" "$tls/rc0-management.verify.log"
+write_tls_checksums
+run_receipt --verify-tls-repeated-media "$tls" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 tls-repeated-media evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+for edit in '4p' '4{h;d;};5G' '4s/failures=2/failures=1/'; do
+    sed "$edit" "$temporary/tls-repeated-media.log" > "$tls/rc0-management.verify.log"
+    write_tls_checksums
+    expect_no_receipt --verify-tls-repeated-media "$tls" "$full_receipt" 123456789 2 one
+done
 restore="$temporary/nas-restore"
 mkdir "$restore"
 cp "$trial/source.txt" "$trial/SHA256SUMS" "$restore/"
@@ -899,6 +1054,18 @@ cp "$recovery_log" "$temporary/recovery-without-repeated-receipt"
 write_restore_recovery_checksums
 run_receipt --verify-nas-restore-repeated-receipt "$restore" "$full_receipt" 123456789 2 one > "$temporary/receipt"
 grep -Fx 'Verified RC0 nas-restore-repeated-receipt evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+expect_no_receipt --verify-nas-restore-repeated-unpublished "$restore" "$full_receipt" 123456789 2 one
+grep -F 'NAS restore evidence lacks ordered' "$temporary/receipt-error" >/dev/null
+repeated_unpublished='PHANTOWD_RC0_NAS_UNPUBLISHED_REPEATED attempts=2 originals=retained interrupted_move=resumed default_collision=refused revision=2'
+awk -v report="$repeated_unpublished" '1; NR == 1 { print report }' "$recovery_log" > "$temporary/recovery-with-unpublished"
+cp "$temporary/recovery-with-unpublished" "$recovery_log"
+write_restore_recovery_checksums
+run_receipt --verify-nas-restore-repeated-unpublished "$restore" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 nas-restore-repeated-unpublished evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+printf '%s\r\n' "$repeated_unpublished" >> "$recovery_log"
+write_restore_recovery_checksums
+expect_no_receipt --verify-nas-restore-repeated-unpublished "$restore" "$full_receipt" 123456789 2 one
+grep -F 'NAS restore evidence lacks ordered' "$temporary/receipt-error" >/dev/null
 awk -v report="$repeated_receipt" '1; /^PHANTOWD_RC0_NAS_OLD_RECEIPT_RETAINED / { print report }' \
     "$temporary/recovery-without-repeated-receipt" > "$recovery_log"
 write_restore_recovery_checksums
