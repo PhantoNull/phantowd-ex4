@@ -7,7 +7,7 @@ if [ "${1:-}" = --files ] && [ "$#" -eq 2 ]; then
     layout=$2
     set -- state-media
     case "$layout" in
-        file-services-read-only-save) layout=read-only-save ;;
+        file-services-read-only-save|file-services-staged-chap) layout=read-only-save ;;
     esac
     if [ "$layout" = read-only-save ]; then
         set -- "$@" state-media-read-only
@@ -35,7 +35,15 @@ fi
 require_full_media_save=0
 require_repeated_save=0
 require_file_service_save=0
+require_chap_stage=0
 case "${1:-}" in
+    --require-chap-stage)
+        require_chap_stage=1
+        shift
+        if [ "${1:-}" != chap-rotation-review ]; then
+            echo 'Staged CHAP publication applies only to the chap-rotation-review phase' >&2
+            exit 2
+        fi ;;
     --require-file-service-read-only-save)
         require_file_service_save=1
         shift
@@ -82,7 +90,8 @@ case "$phase" in
 esac
 
 awk -v phase="$phase" -v summary="$summary" -v require_full_media_save="$require_full_media_save" \
-    -v require_repeated_save="$require_repeated_save" -v require_file_service_save="$require_file_service_save" '
+    -v require_repeated_save="$require_repeated_save" -v require_file_service_save="$require_file_service_save" \
+    -v require_chap_stage="$require_chap_stage" '
     function valid_uuid(uuid, groups) {
         return uuid !~ /[^0-9a-f-]/ && split(uuid, groups, "-") == 5 &&
             length(groups[1]) == 8 && length(groups[2]) == 4 && length(groups[3]) == 4 &&
@@ -121,6 +130,11 @@ awk -v phase="$phase" -v summary="$summary" -v require_full_media_save="$require
     /^PHANTOWD_RC0_(STATE_MEDIA_ALLOCATIONS|NAS_READ_ONLY_SAVE|NETWORK_BOOT_REVIEW|NETWORK_PUBLICATION_RECOVERY|CHAP_ROTATION_REVIEW|MAINTENANCE_STOP|BOOT_PUBLICATION_RECOVERY|ADMIN_CONSOLE_RECOVERY|ADMIN_CONSOLE_REOPEN)( |$)/ {
         if (++step != 3 || $0 != summary) failed = 1
     }
+    /^PHANTOWD_RC0_CHAP_STAGE_PUBLICATION( |$)/ {
+        chap_stage_record = $0
+        if (++chap_stage != 1 || phase != "chap-rotation-review" || step != 3 ||
+            $0 != "PHANTOWD_RC0_CHAP_STAGE_PUBLICATION exact=verified mismatch=refused same_object=refused staged_inode=retained retry=verified confirmation=separate") failed = 1
+    }
     /^EXT4-fs \(sdb\): unmounting filesystem / {
         if ($5 != state_disk ".") failed = 1
         observe_unmount("kernel")
@@ -135,7 +149,8 @@ awk -v phase="$phase" -v summary="$summary" -v require_full_media_save="$require
     END {
         if (failed || step != 6 || ((phase == "state-media" || phase == "state-media-read-only") && remounts != 2) ||
             (require_full_media_save && full_media != 1) || (require_repeated_save && repeated != 1) ||
-            (require_file_service_save && file_service_save != 1)) exit 1
+            (require_file_service_save && file_service_save != 1) || (require_chap_stage && chap_stage != 1)) exit 1
         print summary
+        if (chap_stage) print chap_stage_record
     }
 ' "$2"

@@ -58,16 +58,46 @@ func runFixtureCHAPRotate(ctx context.Context, expected uint64) error {
 }
 
 func runFixtureCHAPRevision(ctx context.Context, mode string, expected uint64, secret string) error {
-	contents := fmt.Appendf(nil, `{"format":"phantowd-chap-credentials","schema_version":1,"revision":%d,"entries":[{"ref":"incoming","secret":%q}]}`, expected+1, secret)
+	contents := fixtureSingleCHAPRevision(expected+1, secret)
 	return runFixtureCHAPCommand(exec.CommandContext(ctx, api, mode,
 		"--nas-installation-id", install, "--expected-iscsi-credential-revision", fmt.Sprint(expected)),
 		proof, contents, "synthetic-chap-only-2026", secret)
 }
 
+func fixtureSingleCHAPRevision(revision uint64, secret string) []byte {
+	return fmt.Appendf(nil, `{"format":"phantowd-chap-credentials","schema_version":1,"revision":%d,"entries":[{"ref":"incoming","secret":%q}]}`, revision, secret)
+}
+
+func runFixtureCHAPStagePublication(ctx context.Context, base, replacement []byte, alias bool, private ...string) (result error) {
+	defer clear(base)
+	defer clear(replacement)
+	approvals, err := os.MkdirTemp("/run", ".chap-fixture-approval-")
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, os.RemoveAll(approvals)) }()
+	basePath, nextPath := approvals+"/base", approvals+"/successor"
+	if err := os.WriteFile(basePath, base, 0600); err != nil {
+		return err
+	}
+	if alias {
+		nextPath = chapRole + "/.chap-secrets.pending"
+	} else if err := os.WriteFile(nextPath, replacement, 0600); err != nil {
+		return err
+	}
+	cmd := exec.CommandContext(ctx, api, "--publish-rc0-iscsi-rotation-stage",
+		"--nas-installation-id", install, "--expected-iscsi-credential-revision", "1")
+	return runFixtureCHAPWithProofs(cmd, []string{root, proof, basePath, nextPath}, private...)
+}
+
 func runFixtureCHAPCommand(cmd *exec.Cmd, confirmation string, contents []byte, private ...string) (result error) {
 	defer clear(contents)
 	cmd.Stdin = bytes.NewReader(contents)
-	for _, path := range []string{root, confirmation} {
+	return runFixtureCHAPWithProofs(cmd, []string{root, confirmation}, private...)
+}
+
+func runFixtureCHAPWithProofs(cmd *exec.Cmd, proofs []string, private ...string) (result error) {
+	for _, path := range proofs {
 		file, err := os.Open(path)
 		if err != nil {
 			return err

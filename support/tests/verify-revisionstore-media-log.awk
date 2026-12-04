@@ -72,6 +72,8 @@ BEGIN {
         stage = "PHANTOWD_UPDATE_TRIAL_BOOT_REOPEN_PREPARED synthetic_ext4=true"
         done = "PHANTOWD_UPDATE_TRIAL_BOOT_REOPEN original_boot=retained replay=refused review=boot-mismatch fallback=confirmed normal_unmount=true"
         expected[++required] = "TestTrialAfterGuestResetRetainsOriginalBoot"
+        expected[++required] = "TestTrialAfterGuestResetRetainsOriginalBoot/retain-stage"
+        expected[++required] = "TestTrialAfterGuestResetRetainsOriginalBoot/restore-review"
     } else if (profile == "trial-boot-audit") {
         stage = "PHANTOWD_UPDATE_TRIAL_BOOT_AUDIT_PREPARED synthetic_ext4=true readonly=true"
         done = "PHANTOWD_UPDATE_TRIAL_BOOT_AUDIT fallback=retained current_boot=different review=required normal_unmount=true"
@@ -86,6 +88,13 @@ BEGIN {
     } else if (profile == "trial") {
         stage = "PHANTOWD_UPDATE_TRIAL_EXT4_PREPARED synthetic_ext4=true snapshot=true"
         done = "PHANTOWD_UPDATE_TRIAL_EXT4 status=verified short_write=verified enospc=verified intent=verified diagnostic=verified normal_unmount=true"
+        expected[++required] = "TestRetainUnpublishedFallbackKeepsCandidateReview"
+        split("incomplete_stage synced_intent stage_already_retained", unpublished, " ")
+        for (i = 1; i <= 3; i++) { expected[++required] = "TestRetainUnpublishedFallbackKeepsCandidateReview/" unpublished[i] }
+        expected[++required] = "TestRestoreUnconfirmedFallbackReviewRequiresIntentAndFreshNextAttempt"
+        expected[++required] = "TestFallbackConfirmationRechecksBootAndHealthBeforeRetiringIntent"
+        split("last_fresh_sample expired_readiness different_boot clock_moved_backward unavailable_clock", fallback, " ")
+        for (i = 1; i <= 5; i++) { expected[++required] = "TestFallbackConfirmationRechecksBootAndHealthBeforeRetiringIntent/" fallback[i] }
         expected[++required] = "TestFirstCandidateObservationIsCurrentWhenPublished"
         split("deadline new_boot clock_regression unavailable_clock still_in_time", firstObservation, " ")
         for (i = 1; i <= 5; i++) { expected[++required] = "TestFirstCandidateObservationIsCurrentWhenPublished/" firstObservation[i] }

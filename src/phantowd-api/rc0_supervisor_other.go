@@ -29,6 +29,10 @@ func writeUpdateTrialReview(context.Context, io.Writer, bool, bool, string, stri
 	return errors.New("update trial review requires Linux")
 }
 
+func recoverInheritedRC0FallbackPublication(context.Context, string, bool) error {
+	return errors.New("RC0 fallback publication recovery requires Linux")
+}
+
 func writeInheritedNASBackupReview(io.Writer) error {
 	return errors.New("NAS backup review requires Linux")
 }
@@ -97,6 +101,18 @@ func provisionInheritedRC0SambaState(context.Context, bool) error {
 	return errors.New("RC0 Samba state provisioning requires Linux")
 }
 
+func prepareInheritedRC0NFSRecovery(context.Context, string, string, io.Writer) error {
+	return errors.New("RC0 NFS lock recovery preparation requires Linux")
+}
+
+func writeInheritedRC0NFSRecoveryReview(context.Context, string, io.Writer) error {
+	return errors.New("RC0 NFS lock recovery review requires Linux")
+}
+
+func provisionInheritedRC0NFSState(context.Context, bool) error {
+	return errors.New("RC0 NFS state provisioning requires Linux")
+}
+
 func provisionInheritedRC0ISCSICredentials(context.Context, string, io.Reader) error {
 	return errors.New("RC0 iSCSI credential provisioning requires Linux")
 }
@@ -115,6 +131,10 @@ func rotateInheritedRC0ISCSICredentials(context.Context, string, uint64, io.Read
 
 func resumeInheritedRC0ISCSIRotation(context.Context, string, uint64, io.Reader) error {
 	return errors.New("RC0 iSCSI credential rotation recovery requires Linux")
+}
+
+func publishInheritedRC0ISCSIRotationStage(context.Context, string, uint64) error {
+	return errors.New("RC0 CHAP rotation stage publication requires Linux")
 }
 
 func writeInheritedRC0NASPublicationReview(context.Context, string, io.Writer) error {
@@ -147,6 +167,10 @@ func confirmInheritedRC0VolumePublication(context.Context) error {
 
 func retainInheritedRC0VolumeStage(context.Context) error {
 	return errors.New("RC0 registry stage retention requires Linux")
+}
+
+func resumeInheritedRC0VolumeStage(context.Context) error {
+	return errors.New("RC0 volume registry stage resumption requires Linux")
 }
 
 func configureInheritedRC0SambaAccount(context.Context, string, string, uint64, io.Reader, io.Writer) error {

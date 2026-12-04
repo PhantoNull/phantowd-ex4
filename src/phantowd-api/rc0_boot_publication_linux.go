@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/nfsowner"
 	"golang.org/x/sys/unix"
 )
 
@@ -51,9 +52,19 @@ func publishRC0BootGrant(ctx context.Context, completeInterrupted bool) error {
 	if err != nil {
 		return err
 	}
-	independent := independentRC0PolicyProof(policyDir, proofInfo)
-	if err := policyDir.Close(); err != nil || !independent {
+	defer policyDir.Close()
+	if !independentRC0PolicyProof(policyDir, proofInfo) {
 		return errRC0Review
+	}
+	if plan.NFSRecoverySHA256 != "" &&
+		(!rc0AbsentRole(root, rc0NFSRetryAdoptingRole) || !rc0AbsentRole(root, nfsowner.RecoveryRetryRole)) {
+		owner, err := admitRC0Policy(ctx, policyDir, plan.Installation, policy, proofInfo)
+		if owner != nil {
+			defer owner.Close()
+		}
+		if err != nil {
+			return err
+		}
 	}
 	tls, err := openRC0TLSIdentity(root)
 	if err != nil {
@@ -101,10 +112,22 @@ func stageRC0BootGrant(ctx context.Context, root *os.File, plan rc0BootPlan, pol
 	// The old staging name could also contain an interrupted withdrawal.
 	// Only the dedicated publication role is eligible for a retry.
 	resume := !rc0AbsentRole(run, rc0BootPublishingName)
-	if !resume {
-		if completeInterrupted {
+	if !resume && completeInterrupted {
+		return errRC0Review
+	}
+	if plan.NFSRecoverySHA256 != "" {
+		if resume && (!rc0AbsentRole(root, rc0NFSRetryAdoptingRole) || !rc0AbsentRole(root, nfsowner.RecoveryRetryRole)) {
 			return errRC0Review
 		}
+		plan, err = resolveRC0NFSRetryGrant(ctx, root, plan, approval, policy)
+		if err != nil {
+			return err
+		}
+		if _, _, _, err := validateRC0NFSRecoveryBoot(ctx, root, plan, approval, policy); err != nil {
+			return err
+		}
+	}
+	if !resume {
 		if err := unix.Mkdirat(int(run.Fd()), rc0BootPublishingName, 0700); err != nil {
 			return err
 		}

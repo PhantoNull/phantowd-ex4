@@ -123,10 +123,7 @@ function clockSynchronizationLabel(status) {
   }
 }
 
-function tlsCertificateDate(value) {
-  if (typeof value !== "string" || value.length !== 20 || !value.endsWith("Z")) return null;
-  const parsed = new Date(value);
-  if (!Number.isFinite(parsed.valueOf()) || parsed.toISOString() !== `${value.slice(0, -1)}.000Z`) return null;
+function formatCertificateDate(value) {
   return `${value.replace("T", " ").slice(0, -1)} UTC`;
 }
 
@@ -137,15 +134,18 @@ function setTLSCertificate(observation) {
     row.hidden = true;
     return;
   }
-  const start = tlsCertificateDate(observation?.not_before);
-  const end = tlsCertificateDate(observation?.not_after);
+  const certificate = PhantoWDSupportBundle.tlsCertificate(observation);
   let text = "HTTPS certificate validity unavailable";
-  if (start && end && observation.not_before <= observation.not_after) {
-    switch (observation.status) {
-      case "valid": text = `HTTPS certificate expires ${end}`; break;
-      case "expired": text = `HTTPS certificate expired ${end} per device clock`; break;
-      case "not-yet-valid": text = `HTTPS certificate starts ${start} per device clock`; break;
-    }
+  switch (certificate?.status) {
+    case "valid":
+      text = `HTTPS certificate expires ${formatCertificateDate(certificate.not_after)}`;
+      break;
+    case "expired":
+      text = `HTTPS certificate expired ${formatCertificateDate(certificate.not_after)} per device clock`;
+      break;
+    case "not-yet-valid":
+      text = `HTTPS certificate starts ${formatCertificateDate(certificate.not_before)} per device clock`;
+      break;
   }
   row.textContent = text;
   row.hidden = false;

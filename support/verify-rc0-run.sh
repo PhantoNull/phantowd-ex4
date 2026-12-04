@@ -6,26 +6,37 @@ export GIT_NO_REPLACE_OBJECTS=1
 
 usage() {
     echo "Usage: $0 [--with-source] [--with-sbom HOST-GO SPDX-SCHEMA] EXTRACTED-ARTIFACT-DIR EXACT-CHECKOUT RUN-ID RUN-ATTEMPT" >&2
+    echo "       $0 --list-artifacts [--with-source] EXACT-CHECKOUT RUN-ID RUN-ATTEMPT" >&2
     exit 2
 }
 
 with_source=false
+list_artifacts=false
+operands=4
+if [ "${1:-}" = --list-artifacts ]; then
+    list_artifacts=true
+    operands=3
+    shift
+fi
 sbom_go=
-while [ "$#" -gt 4 ]; do
+while [ "$#" -gt "$operands" ]; do
     case "$1" in
         --with-source)
             "$with_source" && usage
             with_source=true
             shift ;;
         --with-sbom)
-            [ -z "$sbom_go" ] && [ "$#" -ge 7 ] && [ -f "$2" ] && [ -x "$2" ] && [ -f "$3" ] || usage
+            ! "$list_artifacts" && [ -z "$sbom_go" ] && [ "$#" -ge 7 ] && [ -f "$2" ] && [ -x "$2" ] && [ -f "$3" ] || usage
             sbom_go=$(realpath -- "$2")
             sbom_schema=$(realpath -- "$3")
             shift 3 ;;
         *) usage ;;
     esac
 done
-[ "$#" -eq 4 ] || usage
+[ "$#" -eq "$operands" ] || usage
+if "$list_artifacts"; then
+    set -- "" "$@"
+fi
 for number in "$3" "$4"; do
     case "$number" in
         ''|0*|*[!0123456789]*) echo 'Run ID and attempt must be positive decimal integers' >&2; exit 2 ;;
@@ -33,11 +44,13 @@ for number in "$3" "$4"; do
 done
 run_id=$3
 attempt=$4
-if [ ! -d "$1" ] || [ -L "$1" ]; then
-    echo 'A regular directory of extracted RC0 artifacts is required' >&2
-    exit 1
+if ! "$list_artifacts"; then
+    if [ ! -d "$1" ] || [ -L "$1" ]; then
+        echo 'A regular directory of extracted RC0 artifacts is required' >&2
+        exit 1
+    fi
+    artifacts=$(realpath -- "$1")
 fi
-artifacts=$(realpath -- "$1")
 cd -- "$2"
 checkout=$(pwd -P)
 if [ "$(git rev-parse --show-toplevel)" != "$checkout" ]; then
@@ -77,7 +90,10 @@ case "$workflow" in
     *) echo 'The recorded RC0 workflow has no supported cooling comparison' >&2; exit 1 ;;
 esac
 initial_check=initial-recovery
-case "$workflow" in *'--verify-initial-recovery-console '*) initial_check=initial-recovery-console ;; esac
+case "$workflow" in
+    *'--verify-initial-recovery-repeated-retention '*) initial_check=initial-recovery-repeated-retention ;;
+    *'--verify-initial-recovery-console '*) initial_check=initial-recovery-console ;;
+esac
 restore_check=nas-restore
 case "$workflow" in
     *'--verify-nas-restore-repeated-unpublished '*) restore_check=nas-restore-repeated-unpublished ;;
@@ -91,6 +107,62 @@ case "$workflow" in
     *'--verify-tls-persistence '*) management_check=tls-persistence ;;
     *) echo 'The recorded RC0 workflow has no supported management boot comparison' >&2; exit 1 ;;
 esac
+
+set -- mixed:mixed-resources "$trial_check:update-trial" network-trial:network-trial \
+    "$cooling_check:cooling-hold" "$initial_check:initial-recovery" "$management_check:tls-persistence" "$restore_check:nas-restore"
+case "$workflow" in
+    *'--verify-cooling-runtime-iscsi '*) set -- "$@" cooling-runtime-iscsi:cooling-runtime ;;
+    *'--verify-cooling-runtime '*) set -- "$@" cooling-runtime:cooling-runtime ;;
+esac
+case "$workflow" in
+    *'--verify-storage-read-only '*) set -- "$@" storage-read-only:storage-read-only ;;
+esac
+case "$workflow" in
+    *'--verify-volume-registry-resume '*) set -- "$@" volume-registry-resume:volume-registry ;;
+    *'--verify-volume-registry '*) set -- "$@" volume-registry:volume-registry ;;
+esac
+case "$workflow" in
+    *'--verify-state-recovery '*) set -- "$@" state-recovery:state-recovery ;;
+esac
+case "$workflow" in
+    *'--verify-nfs-recovery '*) set -- "$@" nfs-recovery:nfs-recovery ;;
+esac
+case "$workflow" in
+    *'--verify-smb-with-read-only '*) set -- "$@" smb-with-read-only:smb ;;
+    *'--verify-smb '*) set -- "$@" smb:smb ;;
+esac
+state_recovery_layout=complete
+case "$workflow" in
+    *'--files file-services-staged-chap)'*) state_recovery_layout=file-services-staged-chap ;;
+    *'--files file-services-read-only-save)'*) state_recovery_layout=file-services-read-only-save ;;
+    *'--files read-only-save)'*) state_recovery_layout=read-only-save ;;
+esac
+
+with_xz=false
+case "$workflow" in *'support/compare-rc0-xz.py '*) with_xz=true ;; esac
+with_native_release=false
+case "$workflow" in *'--native-release '*) with_native_release=true ;; esac
+
+if "$list_artifacts"; then
+    printf '%s\n' "phantowd-rc0-images-$attempt-one" "phantowd-rc0-images-$attempt-two" \
+        "phantowd-rc0-reproducibility-$attempt"
+    if "$with_xz"; then
+        printf '%s\n' "phantowd-rc0-xz-$attempt-one" "phantowd-rc0-xz-$attempt-two" "phantowd-rc0-xz-comparison-$attempt"
+    fi
+    for lane in one two; do
+        for evidence do
+            printf '%s\n' "phantowd-rc0-${evidence#*:}-$attempt-$lane"
+        done
+    done
+    if "$with_source"; then
+        printf '%s\n' "phantowd-rc0-source-evidence-$attempt" "phantowd-rc0-research-release-$attempt" \
+            "phantowd-rc0-research-release-checksums-$attempt"
+        if "$with_native_release"; then
+            printf '%s\n' "phantowd-rc0-native-release-$attempt"
+        fi
+    fi
+    exit 0
+fi
 
 artifact_file() {
     directory="$artifacts/$1-$attempt"
@@ -110,52 +182,30 @@ if ! printf '%s\n' "$reproduced" | cmp -s -- "$receipt" -; then
     echo 'The locally reconstructed comparison differs from the hosted receipt' >&2
     exit 1
 fi
-xz_digest=
-case "$workflow" in
-    *'support/compare-rc0-xz.py '*)
-        hosted_xz=$(artifact_file phantowd-rc0-xz-comparison rc0-xz-comparison.txt)
-        xz="$artifacts/phantowd-rc0-xz-$attempt"
-        set --
-        case "$workflow" in
-            *'--require-persistence '*) set -- --require-persistence ;;
-        esac
-        case "$workflow" in
-            *'--require-mixed '*) set -- "$@" --require-mixed ;;
-        esac
-        reproduced_xz=$(python3 -B support/compare-rc0-xz.py --verify-filesystem "$@" \
-            "$images-one" "$xz-one" "$images-two" "$xz-two")
-        if ! printf '%s\n' "$reproduced_xz" | cmp -s -- "$hosted_xz" -; then
-            echo 'The locally reconstructed XZ comparison differs from the hosted receipt' >&2
-            exit 1
-        fi
-        xz_digest=$(printf '%s\n' "$reproduced_xz" | sha256sum)
-        ;;
-esac
+replay_xz() {
+    hosted_xz=$(artifact_file phantowd-rc0-xz-comparison rc0-xz-comparison.txt)
+    xz="$artifacts/phantowd-rc0-xz-$attempt"
+    set --
+    case "$workflow" in
+        *'--require-persistence '*) set -- --require-persistence ;;
+    esac
+    case "$workflow" in
+        *'--require-mixed '*) set -- "$@" --require-mixed ;;
+    esac
+    reproduced_xz=$(python3 -B support/compare-rc0-xz.py --verify-filesystem "$@" \
+        "$images-one" "$xz-one" "$images-two" "$xz-two")
+    if ! printf '%s\n' "$reproduced_xz" | cmp -s -- "$hosted_xz" -; then
+        echo 'The locally reconstructed XZ comparison differs from the hosted receipt' >&2
+        return 1
+    fi
+    xz_digest=$(printf '%s\n' "$reproduced_xz" | sha256sum)
+}
 
-set -- mixed:mixed-resources "$trial_check:update-trial" network-trial:network-trial \
-    "$cooling_check:cooling-hold" "$initial_check:initial-recovery" "$management_check:tls-persistence" "$restore_check:nas-restore"
-case "$workflow" in
-    *'--verify-cooling-runtime-iscsi '*) set -- "$@" cooling-runtime-iscsi:cooling-runtime ;;
-    *'--verify-cooling-runtime '*) set -- "$@" cooling-runtime:cooling-runtime ;;
-esac
-case "$workflow" in
-    *'--verify-storage-read-only '*) set -- "$@" storage-read-only:storage-read-only ;;
-esac
-case "$workflow" in
-    *'--verify-volume-registry '*) set -- "$@" volume-registry:volume-registry ;;
-esac
-case "$workflow" in
-    *'--verify-state-recovery '*) set -- "$@" state-recovery:state-recovery ;;
-esac
-case "$workflow" in
-    *'--verify-smb-with-read-only '*) set -- "$@" smb-with-read-only:smb ;;
-    *'--verify-smb '*) set -- "$@" smb:smb ;;
-esac
-state_recovery_layout=complete
-case "$workflow" in
-    *'--files file-services-read-only-save)'*) state_recovery_layout=file-services-read-only-save ;;
-    *'--files read-only-save)'*) state_recovery_layout=read-only-save ;;
-esac
+xz_digest=
+if "$with_xz"; then
+    replay_xz
+fi
+
 for lane in one two; do
     for evidence do
         evidence_layout=
@@ -201,17 +251,15 @@ if "$with_source"; then
     python3 -B support/container/rc0-license-coverage.py \
         "$images-one/rc0-armv5" "$buildroot_version" "$source/spdx.schema.json" --check-collected >&2
     research_digest=$(printf '%s\n' "$research" | sha256sum)
-    case "$workflow" in
-        *'--native-release '*)
-            hosted_native=$(artifact_file phantowd-rc0-native-release rc0-native-release.txt)
-            native=$(python3 -B support/verify-rc0-release-preview.py --native-release "$hosted_release" "$hosted_xz")
-            if ! printf '%s\n' "$native" | cmp -s -- "$hosted_native" -; then
-                echo 'The locally reconstructed native XZ release receipt differs from the hosted receipt' >&2
-                exit 1
-            fi
-            native_release_digest=$(printf '%s\n' "$native" | sha256sum)
-            ;;
-    esac
+    if "$with_native_release"; then
+        hosted_native=$(artifact_file phantowd-rc0-native-release rc0-native-release.txt)
+        native=$(python3 -B support/verify-rc0-release-preview.py --native-release "$hosted_release" "$hosted_xz")
+        if ! printf '%s\n' "$native" | cmp -s -- "$hosted_native" -; then
+            echo 'The locally reconstructed native XZ release receipt differs from the hosted receipt' >&2
+            exit 1
+        fi
+        native_release_digest=$(printf '%s\n' "$native" | sha256sum)
+    fi
 fi
 
 digest=$(printf '%s\n' "$reproduced" | sha256sum)

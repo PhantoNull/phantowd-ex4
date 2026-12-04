@@ -93,6 +93,15 @@ printf 'PHANTOWD_REVISIONSTORE_MEDIA_LOG_CONTROLS_DONE positive=2 negative=%s sc
 trial_stage='PHANTOWD_UPDATE_TRIAL_EXT4_PREPARED synthetic_ext4=true snapshot=true'
 trial_done='PHANTOWD_UPDATE_TRIAL_EXT4 status=verified short_write=verified enospc=verified intent=verified diagnostic=verified normal_unmount=true'
 trial_proof="$trial_stage"
+trial_proof+=$'\n--- PASS: TestRetainUnpublishedFallbackKeepsCandidateReview (0.01s)'
+for result in incomplete_stage synced_intent stage_already_retained; do
+    trial_proof+=$'\n'"    --- PASS: TestRetainUnpublishedFallbackKeepsCandidateReview/$result (0.01s)"
+done
+trial_proof+=$'\n--- PASS: TestRestoreUnconfirmedFallbackReviewRequiresIntentAndFreshNextAttempt (0.01s)'
+trial_proof+=$'\n--- PASS: TestFallbackConfirmationRechecksBootAndHealthBeforeRetiringIntent (0.01s)'
+for result in last_fresh_sample expired_readiness different_boot clock_moved_backward unavailable_clock; do
+    trial_proof+=$'\n'"    --- PASS: TestFallbackConfirmationRechecksBootAndHealthBeforeRetiringIntent/$result (0.01s)"
+done
 trial_proof+=$'\n--- PASS: TestFirstCandidateObservationIsCurrentWhenPublished (0.01s)'
 for result in deadline new_boot clock_regression unavailable_clock still_in_time; do
     trial_proof+=$'\n'"    --- PASS: TestFirstCandidateObservationIsCurrentWhenPublished/$result (0.01s)"
@@ -138,6 +147,7 @@ printf '%s\n' 'PHANTOWD_UPDATE_TRIAL_LOG_CONTROLS_DONE intent=verified diagnosti
 
 reboot_line='reboot: Restarting system'
 for phase in seed reopen audit; do
+    fallback_proof=
     case "$phase" in
         seed)
             stage='PHANTOWD_UPDATE_TRIAL_BOOT_SEED_PREPARED synthetic_ext4=true'
@@ -148,6 +158,7 @@ for phase in seed reopen audit; do
             stage='PHANTOWD_UPDATE_TRIAL_BOOT_REOPEN_PREPARED synthetic_ext4=true'
             done='PHANTOWD_UPDATE_TRIAL_BOOT_REOPEN original_boot=retained replay=refused review=boot-mismatch fallback=confirmed normal_unmount=true'
             expected=TestTrialAfterGuestResetRetainsOriginalBoot
+            fallback_proof=$'\n    --- PASS: TestTrialAfterGuestResetRetainsOriginalBoot/retain-stage (0.01s)\n    --- PASS: TestTrialAfterGuestResetRetainsOriginalBoot/restore-review (0.01s)'
             ;;
         audit)
             stage='PHANTOWD_UPDATE_TRIAL_BOOT_AUDIT_PREPARED synthetic_ext4=true readonly=true'
@@ -155,11 +166,11 @@ for phase in seed reopen audit; do
             expected=TestRetainedFallbackAfterAnotherBootRequiresReview
             ;;
     esac
-    proof="$stage"$'\n'"--- PASS: $expected (0.01s)"$'\nPASS\n'"$done"
+    proof="$stage"$'\n'"--- PASS: $expected (0.01s)$fallback_proof"$'\nPASS\n'"$done"
     invalid_reboot="$proof"$'\n'"$reboot_line"
     if [ "$phase" != seed ]; then
         proof="$invalid_reboot"
-        invalid_reboot="$stage"$'\n'"--- PASS: $expected (0.01s)"$'\nPASS\n'"$done"
+        invalid_reboot=${proof%$'\n'*}
     fi
     verify_boot() { awk -v profile="trial-boot-$phase" -f "$source/support/tests/verify-revisionstore-media-log.awk"; }
     printf '%s\n' "$proof" | verify_boot
@@ -170,6 +181,10 @@ for phase in seed reopen audit; do
             exit 1
         fi
     done
+    if [ "$phase" = reopen ] && printf '%s\n' "${proof/"$fallback_proof"/}" | verify_boot; then
+        echo 'Media verifier accepted reboot evidence without fallback interruption recovery' >&2
+        exit 1
+    fi
 done
 printf '%s\n' 'PHANTOWD_UPDATE_TRIAL_REBOOT_LOG_CONTROLS_DONE seed_requires_no_reboot=true reopen_requires_reboot=true audit_requires_reboot=true'
 

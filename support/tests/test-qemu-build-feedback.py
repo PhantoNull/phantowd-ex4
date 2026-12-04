@@ -17,6 +17,7 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
+import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 LOG_HELPER = ROOT / "support/container/save-qemu-failure-log.sh"
@@ -46,6 +47,122 @@ def make_target_position(script, target):
 
 
 class BuildFeedbackTests(unittest.TestCase):
+    def test_hosted_replay_stops_before_download_when_xz_tool_cannot_start(self):
+        verifier = runpy.run_path(str(ROOT / "support/verify-hosted-rc0-run.py"))["verify_run"]
+        args = mock.Mock(checkout=ROOT, run=42, attempt=1, with_source=False, with_sbom=None)
+        replies = ["a" * 40 + "\n", "phantowd-rc0-xz-comparison-1\n"]
+        failure = subprocess.CalledProcessError(127, ["unsquashfs", "-help"])
+        with mock.patch("subprocess.check_output", side_effect=replies), \
+                mock.patch("subprocess.run", side_effect=failure) as start:
+            with self.assertRaisesRegex(ValueError, "unsquashfs must be runnable"):
+                verifier(args)
+        start.assert_called_once_with(["unsquashfs", "-help"], stdout=subprocess.DEVNULL,
+                                      stderr=subprocess.DEVNULL, timeout=10, check=True)
+
+    def test_hosted_replay_requires_exact_attempt_and_archive_identity(self):
+        verifier = runpy.run_path(str(ROOT / "support/verify-hosted-rc0-run.py"))
+        head, merge = "a" * 40, "b" * 40
+        attempt = {"id": 42, "run_attempt": 2, "path": verifier["WORKFLOW"],
+                   "status": "completed", "conclusion": "success", "head_sha": head, "event": "pull_request"}
+        graph = f"tree {'c' * 40}\nparent {'d' * 40}\nparent {head}\n\nmerge\n"
+        with mock.patch("subprocess.check_output", return_value=graph) as parents:
+            self.assertEqual(verifier["match_attempt"](attempt, ROOT, merge, 42, 2), head)
+            parents.assert_called_once()
+            with self.assertRaisesRegex(ValueError, "source"):
+                verifier["match_attempt"]({**attempt, "event": "push"}, ROOT, merge, 42, 2)
+        with self.assertRaisesRegex(ValueError, "successful RC0"):
+            verifier["match_attempt"]({**attempt, "status": "in_progress"}, ROOT, head, 42, 2)
+
+        name = "phantowd-rc0-images-2-one"
+        item = {"id": 11, "name": name, "size_in_bytes": 64, "digest": "sha256:" + "e" * 64,
+                "expired": False, "workflow_run": {"id": 42, "head_sha": head}}
+        select = verifier["select_artifacts"]
+        self.assertEqual(select([{"artifacts": [item]}], [name], 42, head), {name: (11, 64, "e" * 64)})
+        for records in (
+            [item, item], [{**item, "expired": True}], [{**item, "digest": None}],
+            [{**item, "workflow_run": {"id": 43, "head_sha": head}}],
+        ):
+            with self.assertRaisesRegex(ValueError, "archive metadata"):
+                select([{"artifacts": records}], [name], 42, head)
+        with self.assertRaisesRegex(ValueError, "required workflow archives"):
+            select([{"artifacts": [{**item, "name": "phantowd-rc0-images-1-one"}]}], [name], 42, head)
+
+    def test_hosted_replay_download_refuses_wrong_size_or_digest(self):
+        verifier = runpy.run_path(str(ROOT / "support/verify-hosted-rc0-run.py"))
+        read = verifier["download_archive"]
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = pathlib.Path(temporary)
+            payload = folder / "payload"
+            body = b"bounded archive fixture"
+            payload.write_bytes(body)
+            digest = hashlib.sha256(body).hexdigest()
+            with mock.patch.dict(read.__globals__, {"gh_api": lambda *_: ["cat", payload]}):
+                read(folder / "exact.zip", 11, len(body), digest)
+                self.assertEqual((folder / "exact.zip").read_bytes(), body)
+                for i, (size, pin) in enumerate(((len(body) - 1, digest), (len(body) + 1, digest),
+                                                 (len(body), "a" * 64))):
+                    with self.assertRaisesRegex(ValueError, "size or SHA-256"):
+                        read(folder / f"refused-{i}.zip", 11, size, pin)
+
+    def test_hosted_replay_extracts_only_regular_archive_members(self):
+        verifier = runpy.run_path(str(ROOT / "support/verify-hosted-rc0-run.py"))
+        extract = verifier["extract_archive"]
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = pathlib.Path(temporary)
+            path = folder / "artifact.zip"
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("rc0-armv5/", "")
+                archive.writestr("rc0-armv5/SHA256SUMS", "sample")
+            extract(path, folder / "valid")
+            self.assertEqual((folder / "valid/rc0-armv5/SHA256SUMS").read_text(), "sample")
+            symlink = zipfile.ZipInfo("rc0-armv5/rootfs.ext2")
+            symlink.create_system = 3
+            symlink.external_attr = 0o120777 << 16
+            for name in ("rc0-armv5//source.txt", "rc0-armv5/./source.txt", symlink):
+                with zipfile.ZipFile(path, "w") as archive:
+                    archive.writestr(name, "sample")
+                with self.assertRaisesRegex(ValueError, "unsafe"):
+                    extract(path, folder / "refused")
+                self.assertFalse((folder / "refused").exists())
+
+    def test_partial_nfs_recovery_logs_are_readable_by_the_host_runner(self):
+        manager = (ROOT / "support/qemu-rc0-management.sh").read_text()
+        pair = ROOT / "support/qemu-rc0-pair.py"
+        capture_start = manager.index('    (\n        umask 022\n        case "$protocol" in',
+                                      manager.index("run_pair()"))
+        capture_end = manager.index('    set -- "$qemu"', capture_start)
+        capture = manager[capture_start:capture_end]
+        logs = subprocess.check_output(["python3", "-B", pair, "--nfs-recovery-files"], text=True).splitlines()
+        with tempfile.TemporaryDirectory() as directory:
+            for protocol in ("nfs-lock-recovery-boot", "nfs-lock-recovery-unreachable"):
+                with self.subTest(protocol=protocol):
+                    prefix = pathlib.Path(directory) / protocol
+                    subprocess.run(["sh", "-ec", "umask 077\n" + capture], check=True,
+                                   env={**os.environ, "protocol": protocol, "log_prefix": str(prefix)})
+                    for name in logs:
+                        beginning = "rc0-management." + protocol + "."
+                        if name.startswith(beginning) and not name.endswith(".driver.log"):
+                            suffix = name.removeprefix(beginning)
+                            self.assertEqual(prefix.with_suffix("." + suffix).stat().st_mode & 0o777, 0o644)
+
+    def test_nfs_retry_must_deliver_the_successor_of_the_fenced_counter(self):
+        verifier = runpy.run_path(str(ROOT / "support/qemu-rc0-pair.py"))
+        with tempfile.TemporaryDirectory() as directory:
+            server = pathlib.Path(directory) / "server.log"
+            client = pathlib.Path(directory) / "client.log"
+            result = ("PHANTOWD_RC0_NFS_RETRY_COMPLETE abandoned=5 delivered=7 "
+                      "reclaim=verified archives=verified republish=verified\n")
+            delivery = "rpc.statd: Received SM_NOTIFY from rc0-nfs-server, state: 7\n"
+            server.write_text(result)
+            client.write_text(delivery)
+            check = verifier["verify_nfs_retry_delivery"]
+            self.assertEqual(check(server, client, "5"), "7")
+            with self.assertRaisesRegex(RuntimeError, "exactly one later state"):
+                check(server, client, "3")
+            client.write_text(delivery.replace(": 7", ": 5") + delivery)
+            with self.assertRaisesRegex(RuntimeError, "receive exactly the approved counter"):
+                check(server, client, "5")
+
     def test_native_xz_artifact_collection_uses_a_runner_owned_directory(self):
         workflow = "rc0-reproducibility.yml"
         build = workflow_step("Build RC0 and boot the image in QEMU", workflow)
@@ -472,6 +589,8 @@ class BuildFeedbackTests(unittest.TestCase):
         replay = "EXT4-fs (sdb): recovery complete"
         retained = ("PHANTOWD_RC0_INITIAL_RETENTION_READY original_inode=retained partial_bytes=unchanged "
                     "no_replace=verified retry=verified renewed_provisioning=verified published_state=protected")
+        repeated = ("PHANTOWD_RC0_INITIAL_REPEATED_RETENTION retained=3 slots=contiguous originals=matched "
+                    "unavailable=refused full=refused renewed=verified")
         reviewed = ("PHANTOWD_RC0_INITIAL_REVIEW_READY busy=refused empty=verified incomplete=verified fifo=refused "
                     "conflict=flagged unknown=flagged published=verified")
         recovered = ("PHANTOWD_RC0_INITIAL_RECOVERY_READY mismatch=refused aliases=refused unknown=retained "
@@ -483,10 +602,12 @@ class BuildFeedbackTests(unittest.TestCase):
             stage_log = pathlib.Path(temporary) / "stage.log"
             recovery_log = pathlib.Path(temporary) / "recover.log"
 
-            def check(stage, recovery, expected, strict=True):
+            def check(stage, recovery, expected, strict=True, repeats=False):
                 stage_log.write_text("\n".join(stage) + "\n")
                 recovery_log.write_text("\n".join(recovery) + "\n")
                 arguments = ["--require-console"] if strict else []
+                if repeats:
+                    arguments.append("--require-repeated-retention")
                 result = subprocess.run(["sh", script, *arguments, stage_log, recovery_log],
                                         check=False, capture_output=True, text=True)
                 self.assertEqual(result.returncode, expected, result.stderr)
@@ -498,6 +619,15 @@ class BuildFeedbackTests(unittest.TestCase):
             check(stage_rows, (replay, resume, retained, reviewed, recovered, reboot), 1)
             check(stage_rows, (resume, replay, resume, retained, reviewed, recovered, reboot), 1)
             check(stage_rows, (replay, resume, resume, resume, retained, reviewed, recovered, reboot), 1)
+            ext2 = "VFS: Mounted root (ext2 filesystem) readonly on device 8:0."
+            mount = "EXT4-fs (sdb): mounted filesystem 11111111-2222-3333-4444-555555555555 r/w with ordered data mode."
+            stage_with_media = (ext2, mount, *stage_rows)
+            recovery_with_media = (ext2, replay, mount, resume, resume, retained, repeated, reviewed, recovered, reboot)
+            check(stage_with_media, recovery_with_media, 0, repeats=True)
+            check(stage_with_media, tuple(line for line in recovery_with_media if line != repeated), 1, repeats=True)
+            check(stage_with_media, (*recovery_with_media[:5], repeated, retained, reviewed, recovered, reboot), 1, repeats=True)
+            check(stage_with_media, (*recovery_with_media[:7], repeated, reviewed, recovered, reboot), 1, repeats=True)
+            check(stage_with_media, (ext2, replay, mount.replace("11111111", "22222222"), *recovery_with_media[3:]), 1, repeats=True)
 
     def test_archive_rehearsal_checks_preview_before_opening_images(self):
         script = ROOT / "support/qemu-rc0-archive-rollback.sh"
@@ -788,6 +918,21 @@ class BuildFeedbackTests(unittest.TestCase):
                     self.assertEqual(report["image_checksums_sha256"],
                                      hashlib.sha256(manifest).hexdigest())
                     self.assertFalse(report["installable"])
+                    with self.assertRaisesRegex(RuntimeError, "lacks the socket drain result"):
+                        pair.check_guest("mixed", "server", 0, server, require_socket_drain=True)
+                    for drain in (pair.MIXED_SOCKET_DRAIN, pair.MIXED_SOCKET_DRAIN + " extra"):
+                        server.write_text("\n".join((drain, *server_markers, observation, reboot)) + "\n")
+                        if drain == pair.MIXED_SOCKET_DRAIN:
+                            pair.check_guest("mixed", "server", 0, server, require_socket_drain=True)
+                        else:
+                            with self.assertRaisesRegex(RuntimeError, "lacks the socket drain result"):
+                                pair.check_guest("mixed", "server", 0, server)
+                    for misplaced in ((*server_markers, pair.MIXED_SOCKET_DRAIN),
+                                      (pair.MIXED_SOCKET_DRAIN, pair.MIXED_SOCKET_DRAIN, *server_markers)):
+                        server.write_text("\n".join((*misplaced, observation, reboot)) + "\n")
+                        with self.assertRaisesRegex(RuntimeError, "lacks the socket drain result"):
+                            pair.check_guest("mixed", "server", 0, server)
+                    server.write_text("\n".join((*server_markers, observation, reboot)) + "\n")
                     with self.assertRaisesRegex(RuntimeError, "lacks the guest memory pressure result"):
                         pair.check_guest("mixed", "server", 0, server, require_memory_pressure=True)
                     pressure = pair.MIXED_PRESSURE_PREFIX + (

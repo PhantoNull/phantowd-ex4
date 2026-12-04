@@ -3,6 +3,11 @@
 # SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
 set -eu
 
+resume=0
+if [ "${1:-}" = --require-resume ]; then
+    resume=1
+    shift
+fi
 if [ "$#" -ne 2 ]; then
     echo 'Volume registry seed and reopen logs are required' >&2
     exit 1
@@ -14,7 +19,7 @@ for log do
     fi
 done
 
-awk '
+awk -v resume="$resume" '
     function valid_uuid(uuid, groups) {
         return uuid !~ /[^0-9a-f-]/ && split(uuid, groups, "-") == 5 &&
             length(groups[1]) == 8 && length(groups[2]) == 4 && length(groups[3]) == 4 &&
@@ -30,6 +35,10 @@ awk '
         phases[ARGV[2]] = "registry-reopen"
         expected["registry-seed"] = "PHANTOWD_RC0_REGISTRY_SEED original=bound second=unclaimed live_commit=refused live_review=refused stage_review=verified pending=retained stage_and_intent=preserved base_boot=verified append=published intent=retained revision=2"
         expected["registry-reopen"] = "PHANTOWD_RC0_REGISTRY_REOPEN retained_evidence=verified intent_review=verified interrupted_boot=refused same_file=refused stale_grant=refused incomplete_grant=refused wrong_uuid=refused publication=confirmed inode=retained original=bound second=bound data=verified https=verified revision=2"
+        if (resume) {
+            sub("append=published", "append=resumed inode=retained absent_intent=refused alias=refused retry=verified", expected["registry-seed"])
+            sub("publication=confirmed inode=retained", "publication=confirmed stage_inode=retained", expected["registry-reopen"])
+        }
     }
     { sub(/\r$/, ""); phase = phases[FILENAME] }
     /^VFS: Mounted root / {

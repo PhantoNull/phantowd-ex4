@@ -1,0 +1,14 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
+set -eu
+
+case "${1:-}:$#" in
+    start:1)
+        # Pin the kernel's NFSv3 lock manager ports before managed NFS starts.
+        printf '%s\n' 20049 > /proc/sys/fs/nfs/nlm_tcpport
+        printf '%s\n' 20049 > /proc/sys/fs/nfs/nlm_udpport
+        ;;
+    stop:1) ;;
+    *) exit 2 ;;
+esac

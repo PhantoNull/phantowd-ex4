@@ -5,12 +5,69 @@ package updatetrial
 
 import (
 	"context"
+	"errors"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/bootidentity"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/revisionstore"
 )
+
+// RetainUnpublishedFallback preserves a stage interrupted before the fallback
+// confirmation replaced the current record. The independently retained approval
+// must identify the exact candidate review still in the closed journal. The
+// owner holds the state-root lock and supplies a private same-filesystem
+// evidence directory and unused names for this attempt. A later confirmation
+// requires fresh boot and health evidence.
+func RetainUnpublishedFallback(ctx context.Context, directory, evidence *os.File, approved Record, binding Binding,
+	retainedStage, retainedIntent string) error {
+	if approved.Validate() != nil {
+		return ErrInvalid
+	}
+	if approved.Phase() != FallbackConfirmed || approved.data.Binding != binding {
+		return ErrTransition
+	}
+	return revisionstore.RetainUnpublishedStage(ctx, directory, evidence, journalCodec(), approved.reviewedCandidate(),
+		retainedStage, retainedIntent)
+}
+
+// RestoreUnconfirmedFallbackReview abandons a named confirmation while its
+// publication intent still fences it. The owner holds the state-root lock and
+// supplies the independent approval. If restoring the review was itself
+// interrupted during staging, preserve that stage and repeat the restoration.
+func RestoreUnconfirmedFallbackReview(ctx context.Context, directory, evidence *os.File, approved Record, binding Binding,
+	retainedPrefix string) error {
+	if ctx == nil || evidence == nil || approved.Validate() != nil {
+		return ErrInvalid
+	}
+	if approved.Phase() != FallbackConfirmed || approved.Binding() != binding {
+		return ErrTransition
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// Retain the directory entries of any stage already moved by a prior call.
+	if err := evidence.Sync(); err != nil {
+		return err
+	}
+	codec, review := journalCodec(), approved.reviewedCandidate()
+	err := revisionstore.RestorePreviousPublication(ctx, directory, codec, approved, review)
+	if !errors.Is(err, revisionstore.ErrReview) {
+		return err
+	}
+	for slot := 1; slot <= 4; slot++ {
+		retained := retainedPrefix + strconv.Itoa(slot)
+		err = revisionstore.RetainStageForPublicationReview(ctx, directory, evidence, codec, approved, retained)
+		if err == nil {
+			return revisionstore.RestorePreviousPublication(ctx, directory, codec, approved, review)
+		}
+		if !errors.Is(err, revisionstore.ErrReview) {
+			return err
+		}
+	}
+	return err
+}
 
 // ReconcilePublishedFallback completes an already published confirmation after
 // a writer interruption. The owner supplies the independently retained receipt,

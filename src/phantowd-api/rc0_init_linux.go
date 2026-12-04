@@ -528,6 +528,7 @@ func receiveRC0BootRequests(ctx context.Context, listener *net.UnixListener, con
 				conn.Close()
 				continue
 			}
+			control.drained.Store(true)
 			stop <- conn
 			cancel()
 			return

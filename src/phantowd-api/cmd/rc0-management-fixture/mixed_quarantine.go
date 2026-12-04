@@ -139,7 +139,7 @@ func verifyMixedQuarantineClient(ctx context.Context, peer net.Conn, initiator *
 		return err
 	}
 	dialer := net.Dialer{Timeout: 800 * time.Millisecond}
-	for _, port := range []string{"445", "111", "2049", "20048", "3260"} {
+	for _, port := range append(fixtureNFSPorts(), "445", "3260") {
 		conn, err := dialer.DialContext(ctx, "tcp4", net.JoinHostPort(rc0NFSServer, port))
 		if err == nil {
 			conn.Close()

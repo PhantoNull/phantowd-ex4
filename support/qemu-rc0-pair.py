@@ -48,6 +48,9 @@ SMB_STOP = (
 )
 SMB_LISTENING = "PHANTOWD_RC0_SMB_LISTENING scope=qemu-armv5"
 MIXED_LISTENING = "PHANTOWD_RC0_MIXED_LISTENING scope=qemu-armv5"
+MIXED_SOCKET_DRAIN = (
+    "PHANTOWD_RC0_MIXED_SOCKET_DRAIN tcp_listeners=zero bound_udp=zero before_start=verified after_drain=verified"
+)
 DEFERRED_CLIENT_MARKERS = {
     "smb": SMB_LISTENING,
     "mixed": MIXED_LISTENING,
@@ -61,14 +64,80 @@ GUEST_REBOOT = re.compile(r"(?:\[\s*[0-9]+\.[0-9]+\]\s*)?" + re.escape(REBOOT))
 SMB_INTERRUPTION = "smb-upgrade-interrupt"
 ISCSI_INTERRUPTION = "iscsi-archive-interrupt"
 NFS_INTERRUPTION = "nfs-archive-interrupt"
-INTERRUPTIONS = {SMB_INTERRUPTION: "SMB_UPGRADE", ISCSI_INTERRUPTION: "ISCSI_ARCHIVE", NFS_INTERRUPTION: "NFS_ARCHIVE"}
+NFS_LOCK_INTERRUPTION = "nfs-lock-interrupt"
+NFS_LOCK_RECLAIM = "nfs-lock-live"
+NFS_BOOT_RECOVERY = "nfs-lock-recovery-boot"
+NFS_BOOT_UNREACHABLE = "nfs-lock-recovery-unreachable"
+NFS_BOOT_PROMOTED = "nfs-lock-boot-promoted"
+NFS_BOOT_RETRY_REVIEW = "nfs-lock-boot-retry-review"
+NFS_RECLAIM_PROTOCOLS = (NFS_LOCK_RECLAIM, NFS_BOOT_RECOVERY, NFS_BOOT_UNREACHABLE)
+NFS_SERVER_CUT = "PHANTOWD_RC0_NFS_LOCK_SERVER_INTERRUPTED signal=SIGKILL client=alive"
+NFS_PREPARATION_CUT = "PHANTOWD_RC0_NFS_PREPARATION_INTERRUPTED signal=SIGKILL journal=empty client=alive"
+NFS_PEER_UNREACHABLE = "PHANTOWD_RC0_NFS_LOCK_RECOVERY_UNREACHABLE_READY client=isolated ingress=fenced"
+NFS_LIVE_CLIENT = "PHANTOWD_RC0_NFS_LOCK_LIVE_CLIENT release=waiting"
+NFS_RECLAIM_DRAIN = "PHANTOWD_RC0_NFS_LOCK_RECLAIM_DRAIN release=verified reacquire=verified drain=verified"
+NFS_RECOVERY_PHASES = {
+    NFS_BOOT_RECOVERY: (
+        "driver", "nfs-lock-original-server", "nfs-lock-boot-preparation-server",
+        "nfs-lock-boot-recovery-server", NFS_BOOT_PROMOTED + "-server", NFS_BOOT_RECOVERY + "-client",
+    ),
+    NFS_BOOT_UNREACHABLE: (
+        "driver", "nfs-lock-original-server", "nfs-lock-boot-recovery-unreachable-server",
+        NFS_BOOT_RETRY_REVIEW + "-server", NFS_BOOT_UNREACHABLE + "-client",
+    ),
+}
+INTERRUPTIONS = {
+    SMB_INTERRUPTION: "SMB_UPGRADE", ISCSI_INTERRUPTION: "ISCSI_ARCHIVE",
+    NFS_INTERRUPTION: "NFS_ARCHIVE", NFS_LOCK_INTERRUPTION: "NFS_LOCK",
+}
 PAIRS = {
     "nfs": MARKERS,
+    NFS_LOCK_INTERRUPTION: {
+        "server": ("PHANTOWD_RC0_NFS_LOCK_INTERRUPT_SERVER lock=conflict state=fsynced data=verified",),
+        "client": ("PHANTOWD_RC0_NFS_LOCK_INTERRUPT_CLIENT lock=held data=fsynced",),
+    },
     NFS_INTERRUPTION: {
         "server": ("PHANTOWD_RC0_NFS_INTERRUPT_SERVER policy=retained ownership=verified "
                    "data=synced state=synced active=verified",),
         "client": ("PHANTOWD_RC0_NFS_INTERRUPT_CLIENT prior_files=verified new_write=fsynced "
                    "readback=verified mount=held",),
+    },
+    NFS_LOCK_RECLAIM: {
+        "server": (
+            "PHANTOWD_RC0_NFS_DELIVERY attempt=durable acknowledgement=durable replay=refused",
+            "PHANTOWD_RC0_NFS_LOCK_RECLAIM_SERVER before=free notification=acknowledged after=conflict",
+            NFS_RECLAIM_DRAIN,
+            "PHANTOWD_RC0_STATE_UNMOUNTED phase=nfs-lock-reclaim-server",
+        ),
+        "client": ("PHANTOWD_RC0_NFS_LOCK_RECLAIM_CLIENT original_descriptor=released mount=unmounted",),
+    },
+    NFS_BOOT_RECOVERY: {
+        "server": (
+            "PHANTOWD_RC0_NFS_BOOT_RECOVERY grant=matched stale=refused ordinary=refused reclaim=verified",
+            NFS_RECLAIM_DRAIN,
+            "PHANTOWD_RC0_NFS_BOOT_RECOVERY_END acknowledgement=retained originals=matched monitor=promoted",
+            "PHANTOWD_RC0_NFS_BOOT_PROMOTION_STAGED exchange=retained archive=pending synced=true",
+            "PHANTOWD_RC0_STATE_UNMOUNTED phase=nfs-lock-boot-recovery-server",
+        ),
+        "client": ("PHANTOWD_RC0_NFS_LOCK_RECLAIM_CLIENT original_descriptor=released mount=unmounted",),
+    },
+    NFS_BOOT_PROMOTED: {
+        "server": (
+            "PHANTOWD_RC0_NFS_BOOT_PROMOTED ordinary=admitted counter=matched archive=matched previous_boot=verified settlement=completed",
+            "PHANTOWD_RC0_STATE_UNMOUNTED phase=nfs-lock-boot-promoted-server",
+        ),
+    },
+    NFS_BOOT_RETRY_REVIEW: {
+        "server": (
+            "PHANTOWD_RC0_NFS_RETRY_PREPARED previous_boot=verified counter=advanced original=retained stale=refused ordinary=fenced",
+            NFS_RECLAIM_DRAIN,
+            "PHANTOWD_RC0_STATE_UNMOUNTED phase=nfs-lock-boot-retry-review-server",
+        ),
+        "client": ("PHANTOWD_RC0_NFS_LOCK_RECLAIM_CLIENT original_descriptor=released mount=unmounted",),
+    },
+    NFS_BOOT_UNREACHABLE: {
+        "server": ("PHANTOWD_RC0_NFS_BOOT_RECOVERY_FAILED delivery=uncertain ingress=fenced originals=matched",),
+        "client": (),
     },
     "nfs-storage-loss": {
         "server": (
@@ -177,6 +246,7 @@ PAIRS = {
             "protocol_writes=verified extents=verified",
             "PHANTOWD_RC0_ISCSI_ROTATION live=refused old_grant=refused stale=refused intent=retained retry=verified "
             "revision=2 original_luns=verified",
+            "PHANTOWD_RC0_ISCSI_ROTATION_STAGE approved=published original_inode=retained intent=preserved retry=verified",
             "PHANTOWD_RC0_ISCSI_ROTATION_RECOVERY pre_rename=refused mismatch=refused pending=refused "
             "published_inode=retained retry=verified",
             "PHANTOWD_RC0_STATE_UNMOUNTED phase=iscsi-server",
@@ -381,7 +451,7 @@ SAMBA_STATE_RECOVERY = (
 
 def check_guest(protocol, role, code, log, archive_rollback=False, squashfs=False,
                 *, require_full_volume=False, require_memory_pressure=False, require_cooling_iscsi_read=False,
-                require_samba_state_recovery=False, require_no_oom=False):
+                require_samba_state_recovery=False, require_no_oom=False, require_socket_drain=False):
     lines = log.read_text(errors="replace").splitlines()
     if code or not has_clean_guest_markers(protocol, role, lines, archive_rollback):
         print("\n".join(lines[-32:]), file=sys.stderr)
@@ -415,6 +485,10 @@ def check_guest(protocol, role, code, log, archive_rollback=False, squashfs=Fals
         terminal = PAIRS["mixed"]["server"][-2] if role == "server" else PAIRS["mixed"]["client"][0]
         check_mixed_oom(lines, terminal, required=require_no_oom)
     if protocol == "mixed" and role == "server":
+        drain = [line for line in lines if line.startswith("PHANTOWD_RC0_MIXED_SOCKET_DRAIN")]
+        if (require_socket_drain or drain) and (
+                drain != [MIXED_SOCKET_DRAIN] or lines.index(MIXED_SOCKET_DRAIN) >= lines.index(terminal)):
+            raise RuntimeError("RC0 mixed server lacks the socket drain result")
         observation = mixed_observation(lines)
         if observation is None:
             raise RuntimeError("RC0 mixed server resource observation is missing or invalid")
@@ -536,29 +610,198 @@ def interrupt_rehearsal(protocol, workers, deadline, squashfs):
     raise RuntimeError(f"RC0 {protocol} readiness deadline expired")
 
 
+def interrupt_nfs_server(workers, deadline):
+    server, server_log = workers["server"]
+    client, client_log = workers["client"]
+    while time.monotonic() < deadline:
+        if server.poll() is not None or client.poll() is not None:
+            raise RuntimeError("NFS lock reclaim guest exited before the checkpoint")
+        if (interruption_ready(NFS_LOCK_INTERRUPTION, "server", server_log)
+                and interruption_ready(NFS_LOCK_INTERRUPTION, "client", client_log)
+                and client_log.read_bytes().splitlines().count(NFS_LIVE_CLIENT.encode("ascii")) == 1):
+            server.kill()
+            if server.wait(timeout=10) != -signal.SIGKILL or client.poll() is not None:
+                raise RuntimeError("NFS reclaim did not preserve the original client")
+            print(NFS_SERVER_CUT, flush=True)
+            return
+        time.sleep(0.1)
+    raise RuntimeError("NFS lock reclaim checkpoint deadline expired")
+
+
+def nfs_preparation_checkpoints(log):
+    return re.findall(r"^PHANTOWD_RC0_NFS_BOOT_PREPARATION_CHECKPOINT "
+                      r"(monitor=[1-9][0-9]{0,19} journal=[1-9][0-9]{0,19})$",
+                      log.read_text(errors="replace"), re.MULTILINE)
+
+
+def interrupt_nfs_preparation(workers, deadline):
+    server, log = workers["server"]
+    client, _ = workers["client"]
+    while time.monotonic() < deadline:
+        if server.poll() is not None or client.poll() is not None:
+            raise RuntimeError("NFS preparation guest exited before the checkpoint")
+        matches = nfs_preparation_checkpoints(log)
+        if len(matches) == 1:
+            server.kill()
+            if server.wait(timeout=10) != -signal.SIGKILL or client.poll() is not None:
+                raise RuntimeError("NFS preparation cut did not preserve the original client")
+            print(NFS_PREPARATION_CUT)
+            return matches[0]
+        time.sleep(0.1)
+    raise RuntimeError("NFS preparation checkpoint deadline expired")
+
+
+def verify_nfs_reclaim_record(original, restarted):
+    captured = re.findall(r"^PHANTOWD_RC0_NFS_LOCK_FINGERPRINT peer=([a-f0-9]{64}) state=([a-f0-9]{64})$",
+                          original.read_text(errors="replace"), re.MULTILINE)
+    inputs = re.findall(r"^PHANTOWD_RC0_NFS_LOCK_RECLAIM_INPUT peer=([a-f0-9]{64}) "
+                        r"state=([a-f0-9]{64}) old_state=([0-9]{1,10}) new_state=([0-9]{1,10})$",
+                        restarted.read_text(errors="replace"), re.MULTILINE)
+    if len(captured) != 1 or len(inputs) != 1 or captured[0] != inputs[0][:2]:
+        raise RuntimeError("NFS reclaim did not use the exact retained peer record")
+    _, _, previous, new = inputs[0]
+    if int(previous) < 1 or int(previous) % 2 != 1 or int(new) != int(previous) + 2:
+        raise RuntimeError("NFS reclaim did not advance the exact retained state counter")
+    return new
+
+
+def verify_unreachable_nfs_recovery(workers, original, deadline):
+    server, server_log = workers["server"]
+    client, _ = workers["client"]
+    while time.monotonic() < deadline:
+        if client.poll() is not None:
+            raise RuntimeError("NFS unreachable-peer fixture lost the original client")
+        code = server.poll()
+        if code is not None:
+            check_guest(NFS_BOOT_UNREACHABLE, "server", code, server_log)
+            counter = verify_nfs_reclaim_record(original, server_log)
+            print(NFS_PEER_UNREACHABLE)
+            return counter
+        time.sleep(0.1)
+    raise RuntimeError("NFS unreachable-peer recovery deadline expired")
+
+
+def verify_nfs_retry_delivery(server, client, abandoned):
+    matches = re.findall(r"^PHANTOWD_RC0_NFS_RETRY_COMPLETE abandoned=([0-9]{1,10}) delivered=([0-9]{1,10}) "
+                         r"reclaim=verified archives=verified republish=verified$",
+                         server.read_text(errors="replace"), re.MULTILINE)
+    if len(matches) != 1 or matches[0][0] != abandoned or int(matches[0][1]) != int(abandoned) + 2:
+        raise RuntimeError("NFS retry did not deliver exactly one later state")
+    verify_nfs_client_notification(client, matches[0][1])
+    return matches[0][1]
+
+
+def verify_nfs_client_notification(client, expected):
+    peer = client.read_text(errors="replace")
+    deliveries = re.findall(r"^rpc.statd: Received SM_NOTIFY from rc0-nfs-server, state: ([0-9]+)$",
+                            peer, re.MULTILINE)
+    if deliveries != [expected]:
+        raise RuntimeError("The surviving NFS client did not receive exactly the approved counter")
+
+
+def nfs_recovery_files(campaign):
+    return [f"rc0-management.{campaign}.{phase}.log" for phase in NFS_RECOVERY_PHASES[campaign]]
+
+
+def require_nfs_log_order(log, *markers):
+    lines = log.read_text(errors="replace").splitlines()
+    observed = [REBOOT if GUEST_REBOOT.fullmatch(line) else line for line in lines]
+    if [line for line in observed if line in markers] != list(markers):
+        raise RuntimeError(f"NFS recovery observations are missing, repeated or out of order in {log.name}")
+
+
+def verify_nfs_recovery_evidence(directory):
+    for campaign in NFS_RECOVERY_PHASES:
+        driver, original, *servers, client = [directory / name for name in nfs_recovery_files(campaign)]
+        for log in (driver, original, *servers, client):
+            if log.is_symlink() or not log.is_file() or not 0 < log.stat().st_size <= 256 * 1024:
+                raise RuntimeError(f"NFS recovery requires a bounded regular {log.name}")
+        state_disks = set()
+        for log in (original, *servers, client):
+            lines = log.read_text(errors="replace").splitlines()
+            if lines.count(EXT2_ROOT) != 1 or SQUASHFS_ROOT in lines:
+                raise RuntimeError(f"NFS recovery requires the archived ext2 root in {log.name}")
+            state_mounts = re.findall(r"^EXT4-fs \(sdb\): mounted filesystem "
+                                      r"([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}) r/w ",
+                                      "\n".join(lines), re.MULTILINE)
+            if len(state_mounts) != int(log != client):
+                raise RuntimeError(f"NFS recovery has unexpected state media in {log.name}")
+            state_disks.update(state_mounts)
+        if len(state_disks) != 1:
+            raise RuntimeError(f"NFS {campaign} did not retain the same state disk")
+        if not interruption_ready(NFS_LOCK_INTERRUPTION, "server", original):
+            raise RuntimeError(f"NFS {campaign} lacks the original server cut checkpoint")
+
+        if campaign == NFS_BOOT_RECOVERY:
+            checkpoint, recovered, promoted = servers
+            require_nfs_log_order(driver, NFS_SERVER_CUT, NFS_PREPARATION_CUT,
+                                  "PHANTOWD_RC0_NFS_LOCK_RECOVERY_BOOT_READY guests=2 normal_init=true "
+                                  "nftables=true host_network=none")
+            prepared = nfs_preparation_checkpoints(checkpoint)
+            if len(prepared) != 1 or any(marker in checkpoint.read_text(errors="replace") for marker in (
+                    REBOOT, "Kernel panic", "PHANTOWD_RC0_SUPERVISOR_FAILED", "PHANTOWD_RC0_STATE_UNMOUNTED")):
+                raise RuntimeError("NFS recovery lacks a clean preparation cut checkpoint")
+            check_guest(campaign, "server", 0, recovered)
+            start, drain, end, staged, unmounted = PAIRS[campaign]["server"]
+            require_nfs_log_order(recovered, EXT2_ROOT, start, drain,
+                                  "PHANTOWD_RC0_NFS_BOOT_PREPARATION_RESUMED " + prepared[0],
+                                  end, staged, unmounted, REBOOT)
+            check_guest(NFS_BOOT_PROMOTED, "server", 0, promoted)
+            require_nfs_log_order(promoted, EXT2_ROOT, *PAIRS[NFS_BOOT_PROMOTED]["server"], REBOOT)
+            counter = verify_nfs_reclaim_record(original, recovered)
+            verify_nfs_client_notification(client, counter)
+            client_protocol = campaign
+        else:
+            unreachable, retry = servers
+            require_nfs_log_order(driver, NFS_SERVER_CUT, NFS_PEER_UNREACHABLE)
+            check_guest(campaign, "server", 0, unreachable)
+            require_nfs_log_order(unreachable, EXT2_ROOT, *PAIRS[campaign]["server"], REBOOT)
+            abandoned = verify_nfs_reclaim_record(original, unreachable)
+            check_guest(NFS_BOOT_RETRY_REVIEW, "server", 0, retry)
+            if verify_nfs_reclaim_record(original, retry) != abandoned:
+                raise RuntimeError("NFS retry did not retain the original uncertain state")
+            counter = verify_nfs_retry_delivery(retry, client, abandoned)
+            prepared, drain, unmounted = PAIRS[NFS_BOOT_RETRY_REVIEW]["server"]
+            require_nfs_log_order(retry, EXT2_ROOT, prepared, drain,
+                                  f"PHANTOWD_RC0_NFS_RETRY_COMPLETE abandoned={abandoned} delivered={counter} "
+                                  "reclaim=verified archives=verified republish=verified", unmounted, REBOOT)
+            client_protocol = NFS_BOOT_RETRY_REVIEW
+
+        check_guest(client_protocol, "client", 0, client)
+        require_nfs_log_order(client, EXT2_ROOT, *PAIRS[NFS_LOCK_INTERRUPTION]["client"], NFS_LIVE_CLIENT,
+                              f"rpc.statd: Received SM_NOTIFY from rc0-nfs-server, state: {counter}",
+                              *PAIRS[client_protocol]["client"], REBOOT)
+
+
 def run(qemu, kernel, root, state, data, output, protocol="nfs",
         archive_rollback=False, evaluation_kernel=None, native_fixture=None,
         *, samba_state_recovery=False):
     workers = {}
     squashfs = evaluation_kernel is not None or native_fixture is not None
     budget = 205
-    if protocol == "nfs" or protocol.startswith("nfs-archive-"):
+    if protocol in ("nfs", NFS_LOCK_INTERRUPTION) or protocol.startswith("nfs-archive-"):
         budget = 95
+    elif protocol in (NFS_BOOT_RECOVERY, NFS_BOOT_UNREACHABLE):
+        budget = 180
+    elif protocol in NFS_RECLAIM_PROTOCOLS:
+        budget = 120
     elif protocol == "smb":
         budget = 270  # One pair, including the second managed SMB startup.
     deadline = time.monotonic() + budget
     try:
         with ExitStack() as stack:
             endpoints = tuple(stack.enter_context(endpoint) for endpoint in socket.socketpair())
-            for index, (role, endpoint) in enumerate(zip(PAIRS[protocol], endpoints), 1):
-                # These servers can provision and admit their services before
-                # the client starts. Keep the peer socket open until then.
-                if role == "client" and protocol in DEFERRED_CLIENT_MARKERS:
-                    wait_for_peer_listener(*workers["server"], deadline, protocol)
+            def start_guest(role, index, endpoint, phase, log_name, resources):
                 fd = endpoint.fileno()
-                log = Path(f"{output}.{protocol}-{role}.log")
-                capture = stack.enter_context(log.open("wb"))
-                fixture_args = f"phantowd.state={protocol}-{role}"
+                log = Path(f"{output}.{log_name}.log")
+                capture = resources.enter_context(log.open("wb"))
+                fixture_args = f"phantowd.state={phase}"
+                if protocol in ("nfs", NFS_LOCK_INTERRUPTION, *NFS_RECLAIM_PROTOCOLS):
+                    grace = 45 if phase in (
+                        "nfs-lock-reclaim-server", "nfs-lock-boot-recovery-server",
+                        "nfs-lock-boot-recovery-unreachable-server", "nfs-lock-boot-retry-review-server",
+                    ) else 1
+                    fixture_args += f" lockd.nlm_grace_period={grace} lockd.nlm_timeout=3"
                 if archive_rollback:
                     fixture_args += " phantowd.smb_archive_rollback=1"
                 if samba_state_recovery and role == "server":
@@ -602,11 +845,44 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
                     init = (f'init=/bin/sh {fixture_args} -- -c '
                             f'"mount -t ext2 -o ro,nosuid,nodev {device} /media && exec /media/init"')
                 args.extend(["-append", "console=ttyAMA0 root=/dev/sda rootwait ro panic=-1 " + root_type + init])
-                workers[role] = (
-                    subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=capture,
-                                     stderr=subprocess.STDOUT, pass_fds=(fd,)),
-                    log,
-                )
+                return (subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=capture,
+                                         stderr=subprocess.STDOUT, pass_fds=(fd,)), log)
+
+            for index, (role, endpoint) in enumerate(zip(PAIRS[protocol], endpoints), 1):
+                if role == "client" and protocol in DEFERRED_CLIENT_MARKERS:
+                    wait_for_peer_listener(*workers["server"], deadline, protocol)
+                phase = log_name = f"{protocol}-{role}"
+                if protocol in NFS_RECLAIM_PROTOCOLS:
+                    if role == "server":
+                        phase, log_name = "nfs-lock-interrupt-server", "nfs-lock-original-server"
+                    else:
+                        phase = "nfs-lock-live-client"
+                workers[role] = start_guest(role, index, endpoint, phase, log_name, stack)
+            if protocol in NFS_RECLAIM_PROTOCOLS:
+                interrupt_nfs_server(workers, deadline)
+                # Keep the original cable connected to the client across the server cut.
+                if protocol == NFS_BOOT_UNREACHABLE:
+                    phase = "nfs-lock-boot-recovery-unreachable-server"
+                    isolated, _ = (stack.enter_context(endpoint) for endpoint in socket.socketpair())
+                    workers["server"] = start_guest("server", 1, isolated, phase, phase, stack)
+                    original = Path(f"{output}.nfs-lock-original-server.log")
+                    abandoned = verify_unreachable_nfs_recovery(workers, original, deadline)
+                    name = NFS_BOOT_RETRY_REVIEW + "-server"
+                    workers["server"] = start_guest("server", 1, endpoints[0], name, name, stack)
+                    for role, (worker, log) in workers.items():
+                        code = worker.wait(timeout=max(deadline - time.monotonic(), 0.1))
+                        check_guest(NFS_BOOT_RETRY_REVIEW, role, code, log)
+                    if verify_nfs_reclaim_record(original, workers["server"][1]) != abandoned:
+                        raise RuntimeError("NFS retry did not retain the original uncertain state")
+                    verify_nfs_retry_delivery(workers["server"][1], workers["client"][1], abandoned)
+                    return
+                if protocol == NFS_BOOT_RECOVERY:
+                    isolated, _ = (stack.enter_context(endpoint) for endpoint in socket.socketpair())
+                    checkpoint = "nfs-lock-boot-preparation-server"
+                    workers["server"] = start_guest("server", 1, isolated, checkpoint, checkpoint, stack)
+                    prepared = interrupt_nfs_preparation(workers, deadline)
+                phase = "nfs-lock-boot-recovery-server" if protocol == NFS_BOOT_RECOVERY else "nfs-lock-reclaim-server"
+                workers["server"] = start_guest("server", 1, endpoints[0], phase, phase, stack)
         if protocol in INTERRUPTIONS:
             interrupt_rehearsal(protocol, workers, deadline, squashfs)
             return
@@ -619,6 +895,7 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
                     check_guest(protocol, role, code, log, archive_rollback, squashfs=squashfs,
                                 require_full_volume=protocol == "mixed", require_memory_pressure=protocol == "mixed",
                                 require_no_oom=protocol == "mixed",
+                                require_socket_drain=protocol == "mixed",
                                 require_cooling_iscsi_read=protocol == "mixed-cooling-loss",
                                 require_samba_state_recovery=samba_state_recovery)
                     pending.remove(role)
@@ -626,6 +903,21 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
                 if time.monotonic() >= deadline:
                     raise RuntimeError(f"RC0 {protocol} guest deadline expired")
                 time.sleep(0.1)
+        if protocol in NFS_RECLAIM_PROTOCOLS:
+            counter = verify_nfs_reclaim_record(Path(f"{output}.nfs-lock-original-server.log"), workers["server"][1])
+        if protocol == NFS_BOOT_RECOVERY:
+            verify_nfs_client_notification(workers["client"][1], counter)
+            recovery_log = workers["server"][1].read_text(errors="replace")
+            marker = "PHANTOWD_RC0_NFS_BOOT_PREPARATION_RESUMED " + prepared
+            if recovery_log.splitlines().count(marker) != 1:
+                raise RuntimeError("NFS recovery failed to retain the staged monitor and journal after the cut")
+            with ExitStack() as reboot_resources:
+                solo, _ = (reboot_resources.enter_context(endpoint) for endpoint in socket.socketpair())
+                name = NFS_BOOT_PROMOTED + "-server"
+                workers["server"] = start_guest("server", 1, solo, name, name, reboot_resources)
+                server, log = workers["server"]
+                code = server.wait(timeout=max(deadline - time.monotonic(), 0.1))
+                check_guest(NFS_BOOT_PROMOTED, "server", code, log)
         prefix = protocol.replace("-", "_").upper()
         if protocol == "lio":
             print("PHANTOWD_LIO_NETWORK_READY guests=2 nftables=true host_network=none")
@@ -676,7 +968,14 @@ def run_compressed_mixed(qemu, images, root, state, data, output, evaluation_ker
 
 if __name__ == "__main__":
     try:
-        if sys.argv[1:2] == ["--mixed-evidence"]:
+        if sys.argv[1:] == ["--nfs-recovery-files"]:
+            for campaign in NFS_RECOVERY_PHASES:
+                print(*nfs_recovery_files(campaign), sep="\n")
+        elif sys.argv[1:2] == ["--nfs-recovery-evidence"]:
+            if len(sys.argv) != 3:
+                sys.exit("Usage: qemu-rc0-pair.py --nfs-recovery-evidence DIRECTORY")
+            verify_nfs_recovery_evidence(Path(sys.argv[2]))
+        elif sys.argv[1:2] == ["--mixed-evidence"]:
             if len(sys.argv) != 6:
                 sys.exit("Usage: qemu-rc0-pair.py --mixed-evidence "
                          "SERVER_LOG CLIENT_LOG SOURCE_RECORD IMAGE_CHECKSUMS")
@@ -715,7 +1014,7 @@ if __name__ == "__main__":
                 operands = operands[2:]
             executable, images, rootfs, state_disk, data_disk, logs, *mode = operands
             protocol = mode[0] if mode else "nfs"
-            if len(mode) > 1 or protocol not in PAIRS:
+            if len(mode) > 1 or protocol not in PAIRS or protocol in (NFS_BOOT_PROMOTED, NFS_BOOT_RETRY_REVIEW):
                 sys.exit("Invalid RC0 network fixture")
             archive_rollback = os.environ.get("PHANTOWD_RC0_SMB_ARCHIVE_ROLLBACK", "0")
             if archive_rollback not in ("0", "1") or (archive_rollback == "1" and protocol not in (
@@ -726,7 +1025,9 @@ if __name__ == "__main__":
             if samba_state_recovery not in ("0", "1") or (samba_state_recovery == "1" and protocol != "smb"):
                 sys.exit("Invalid RC0 Samba state recovery phase")
             evaluation_kernel = os.environ.get("PHANTOWD_RC0_MIXED_SQUASHFS_KERNEL")
-            if native_fixture is not None and (protocol not in ("mixed", *INTERRUPTIONS) or evaluation_kernel):
+            if native_fixture is not None and (
+                    protocol not in ("mixed", SMB_INTERRUPTION, ISCSI_INTERRUPTION, NFS_INTERRUPTION)
+                    or evaluation_kernel):
                 sys.exit("The native fixture requires a mixed or interruption profile and its Buildroot kernel")
             if evaluation_kernel:
                 if protocol != "mixed":

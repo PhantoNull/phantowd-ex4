@@ -1062,13 +1062,14 @@ and refuses non-Versatile PB machines. See the
   `--retain-incomplete-rc0-state` with the same private parent on FD 3 and
   management stopped. Recognized temporary policy, TLS and administrator
   files remain inside the original directory. The command syncs the objects
-  and renames the entire directory to `.rc0-state.retained` on the same
-  filesystem. With no published or active stage, repeating the command
-  confirms and syncs the retained evidence. Complete staging, unknown objects,
-  published state and a second stage beside the occupied slot require review.
-  Fresh provisioning can proceed beside the retained copy using the original
-  independently verified inputs. The read-only review reports when the
-  retention slot exists.
+  and renames the entire directory on the same filesystem to the next of
+  `.rc0-state.retained`, `.rc0-state.retained-2` and `.rc0-state.retained-3`.
+  With no published or active stage, repeating the command confirms and syncs
+  the last retained attempt. Complete staging, unknown objects, a gap in
+  the retained sequence, published state or a full roster require review
+  before moving an active stage. Fresh provisioning can proceed beside the
+  intact retained copies using the original independently verified inputs.
+  The read-only review reports the retained attempt count.
 - A trusted Linux root launcher can use `--publish-rc0-state` with the same
   admitted parent on FD 3 and a private read-only copy of the independently
   confirmed policy on FD 4. Supply `--nas-installation-id`,
@@ -1330,6 +1331,35 @@ and refuses non-Versatile PB machines. See the
   digests after `update-trial`, in that order, to check their roles. A report
   requests review if the supplied pair cannot be matched to a stable record.
   [Update trial review](internal/updatetrial/README.md#inspect-evidence-before-recovery)
+
+  <a id="rc0-fallback-stage-retention"></a>
+
+  For a fallback confirmation interrupted before publication, the stopped
+  RC0 console can retain the interrupted stage. Supply the original admitted
+  state directory on FD 3 and the independently retained fallback approval on
+  FD 4 after the maintenance stop has withdrawn the boot grant. Use the SHA-256
+  recorded when the approval was retained for the verified image pair.
+
+  ```sh
+  /etc/init.d/S51phantowd-management retain-update-trial-stage "$APPROVAL_SHA256" \
+      3<"$STATE_DIRECTORY" 4<"$FALLBACK_APPROVAL"
+  ```
+
+  The command keeps the candidate review at its original revision and moves
+  the stage and any intent to attempt-specific names in the private state
+  root. Repeat with the same approval to verify or complete retention.
+  When the interrupted confirmation already replaced the current name and
+  still has an active intent, restore the original review with the same
+  independent approval.
+
+  ```sh
+  /etc/init.d/S51phantowd-management restore-update-trial-review "$APPROVAL_SHA256" \
+      3<"$STATE_DIRECTORY" 4<"$FALLBACK_APPROVAL"
+  ```
+
+  This command refuses to revert a completed fallback confirmation. It can
+  preserve up to four interrupted restoration stages beside the journal.
+  After restoration a new fallback confirmation requires fresh health.
   The physical EX4 launcher that admits and mounts the medium needs separate
   qualification.
 - A trusted root launcher can publish those roles using
@@ -1397,6 +1427,15 @@ and refuses non-Versatile PB machines. See the
   after an interrupted move. Existing retained evidence blocks an attempt
   to move a new stage over it. Publish a new storage approval using the
   complete confirmed registry to resume normal startup.
+  When independent approval includes both the current registry and the
+  intended successor, `--resume-rc0-volume-stage` accepts the stopped RC0
+  state root on FD 3 and two distinct approved canonical files, the base
+  on FD 4 and its immediate successor on FD 5. The command requires an
+  existing publication intent and the exact staged successor. It preserves
+  the staged inode and keeps the intent active after publication. If the
+  same intent is still active, a repeat can verify the exact published
+  successor. Confirm the published registry separately before creating
+  the new boot grant.
 - The same digest-bound storage document can include an `nfs` object with
   `address` (one unicast IPv4 address) and `ingress_index` (the current
   interface index). The trusted platform configures that interface and mounts
@@ -1505,6 +1544,14 @@ and refuses non-Versatile PB machines. See the
   role is absent or staged, or returns the current revision when available
   with flags for a pending file and publication intent. The report omits
   credential references and values. The command leaves the vault unchanged.
+  If a complete replacement is still staged with its publication intent,
+  `--publish-rc0-iscsi-rotation-stage` accepts the same stopped state
+  and confirmed policy on FDs 3 and 4 and the approved previous and
+  replacement vaults on FDs 5 and 6. Keep these private approved files
+  distinct from either vault role. Supply the confirmed current revision
+  and installation ID. The command publishes the original staged file
+  with its intent still active. A repeat can recheck that publication.
+  Use the separate confirmation below before issuing a new boot grant.
   If the replacement already reached the current vault file and publication
   intent remains, use `--resume-rc0-iscsi-rotation` with the same stopped state,
   withdrawn grant, prior revision, policy descriptors and independently
@@ -1705,6 +1752,13 @@ of the loaded server leaf. Its `status` is `not-yet-valid`, `valid` or `expired`
 relative to the sample's device clock. The dashboard shows the expiry alongside
 the clock synchronization observation. Certificate contents, names and
 fingerprints are omitted. The field is absent on the development HTTP listener.
+
+The sanitized support download can include the loaded system snapshot's
+`clock_synchronization` and `tls_certificate_status` labels. Certificate
+dates stay in the dashboard and are omitted from the file. The report uses
+`unavailable` for invalid observations and omits fields absent from the
+snapshot. A failed refresh or retired session clears the previously loaded
+observations.
 
 `soc_temperature_millicelsius` is a kernel reading. The API includes it when
 the kernel device tree identifies the EX4 with a Kirkwood 88F6282 and a bounded

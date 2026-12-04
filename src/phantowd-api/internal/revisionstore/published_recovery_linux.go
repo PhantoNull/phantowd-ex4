@@ -127,11 +127,34 @@ func RecoverPublishedIntent[T any](ctx context.Context, directory *os.File, code
 	if err != nil {
 		return err
 	}
-	return reconcileApprovedPublication(ctx, directory, codec, expected, true, nil, replacement)
+	return reconcileApprovedPublication(ctx, directory, codec, expected, true, nil, &publicationRecovery{data: replacement})
+}
+
+// RestorePreviousPublication restores the exact predecessor of an attempted
+// update that is still fenced by its publication intent. Once the intent has
+// retired, only an exact already restored predecessor is accepted on retry.
+func RestorePreviousPublication[T any](ctx context.Context, directory *os.File, codec Codec[T], attempted, previous T) error {
+	if !codec.valid() || codec.ValidateTransition == nil || codec.Revision(attempted) <= 1 ||
+		codec.Revision(previous) != codec.Revision(attempted)-1 || codec.ValidateTransition(previous, attempted) != nil {
+		return ErrInvalid
+	}
+	data, err := prepareApprovedPublication(ctx, codec, previous)
+	defer clear(data)
+	if err != nil {
+		return err
+	}
+	return reconcileApprovedPublication(ctx, directory, codec, attempted, true, nil, &publicationRecovery{
+		data: data, previousRevision: true,
+	})
+}
+
+type publicationRecovery struct {
+	data             []byte
+	previousRevision bool
 }
 
 func reconcileApprovedPublication[T any](ctx context.Context, directory *os.File, codec Codec[T], expected T,
-	allowIntent bool, check func() error, replacement []byte) (result error) {
+	allowIntent bool, check func() error, replacement *publicationRecovery) (result error) {
 	approved, err := prepareApprovedPublication(ctx, codec, expected)
 	defer clear(approved)
 	if err != nil {
@@ -163,10 +186,14 @@ func reconcileApprovedPublication[T any](ctx context.Context, directory *os.File
 	if err := store.checkDirectoryEntries(roles...); err != nil {
 		return err
 	}
-	file, current, err := store.openApprovedPublication(approved)
+	want := approved
+	if replacement != nil && replacement.previousRevision && !hasIntent {
+		want = replacement.data
+	}
+	file, current, err := store.openApprovedPublication(want)
 	replace := hasIntent && replacement != nil
-	if err != nil && replacement != nil {
-		file, current, err = store.openApprovedPublication(replacement)
+	if err != nil && replacement != nil && (hasIntent || !replacement.previousRevision) {
+		file, current, err = store.openApprovedPublication(replacement.data)
 		replace = false
 	}
 	if err != nil {
@@ -191,7 +218,7 @@ func reconcileApprovedPublication[T any](ctx context.Context, directory *os.File
 		return err
 	}
 	if replace {
-		if err := store.writeStage(replacement); err != nil {
+		if err := store.writeStage(replacement.data); err != nil {
 			return err
 		}
 		if ctx.Err() != nil || !publicationRoleMatches(fd, codec.CurrentName, current) ||
@@ -202,7 +229,7 @@ func reconcileApprovedPublication[T any](ctx context.Context, directory *os.File
 		if err := store.replaceStaged(false); err != nil {
 			return err
 		}
-		published, stamp, err := store.openApprovedPublication(replacement)
+		published, stamp, err := store.openApprovedPublication(replacement.data)
 		if err != nil {
 			return err
 		}
@@ -270,16 +297,20 @@ func (s *Store[T]) openApprovedPublication(approved []byte) (*os.File, unix.Stat
 	if err != nil {
 		return nil, stamp, err
 	}
-	if unix.Fstat(int(file.Fd()), &stamp) != nil || stamp.Size != int64(len(approved)) {
-		return nil, stamp, errors.Join(ErrReview, file.Close())
-	}
-	observed, err := io.ReadAll(io.LimitReader(file, int64(len(approved))+1))
-	defer clear(observed)
-	if err != nil || !bytes.Equal(observed, approved) ||
+	if unix.Fstat(int(file.Fd()), &stamp) != nil || !readApprovedPublication(file, stamp, approved) ||
 		!publicationRoleMatches(s.dir, s.codec.CurrentName, stamp) {
 		return nil, stamp, errors.Join(ErrReview, file.Close())
 	}
 	return file, stamp, nil
+}
+
+func readApprovedPublication(file *os.File, stamp unix.Stat_t, approved []byte) bool {
+	if stamp.Size != int64(len(approved)) {
+		return false
+	}
+	observed, err := io.ReadAll(io.LimitReader(file, int64(len(approved))+1))
+	defer clear(observed)
+	return err == nil && bytes.Equal(observed, approved)
 }
 
 func publicationRoleMatches(fd int, name string, expected unix.Stat_t) bool {

@@ -66,6 +66,19 @@ func checkNFSArchiveWrites(directory string, count, uid, gid int) error {
 func nfsServer(ctx context.Context, credentials []byte, phase string) error {
 	archive := nfsArchiveIndex(phase)
 	storageLoss := phase == "nfs-storage-loss-server"
+	lockInterrupt := phase == "nfs-lock-interrupt-server"
+	lockReopen := phase == "nfs-lock-reopen-server"
+	lockReclaim := phase == "nfs-lock-reclaim-server"
+	lockIntentVerify := phase == "nfs-lock-intent-verify-server"
+	lockBootUnreachable := phase == "nfs-lock-boot-recovery-unreachable-server"
+	lockBootRecovery := phase == "nfs-lock-boot-recovery-server" || lockBootUnreachable
+	lockBootPreparation := phase == "nfs-lock-boot-preparation-server"
+	lockBootPromoted := phase == "nfs-lock-boot-promoted-server"
+	lockRetryReview := phase == "nfs-lock-boot-retry-review-server"
+	proveMonitorState := phase == "nfs-server" && fixtureLockdGuarded()
+	if (lockInterrupt || lockReopen || lockReclaim || lockIntentVerify || lockBootRecovery || lockBootPromoted || lockRetryReview || lockBootPreparation) && !fixtureLockdGuarded() {
+		return errors.New("NFS interruption requires the guarded lock manager")
+	}
 	nic, err := nfsInterface("52:54:00:12:34:01")
 	if err != nil {
 		return err
@@ -81,19 +94,26 @@ func nfsServer(ctx context.Context, credentials []byte, phase string) error {
 	confirmed := strings.Replace(policy, `"volumes":[]`, volume, 1)
 	confirmed = strings.Replace(confirmed, `"exports":[]`, fixtureNFSExport(uid, gid), 1)
 	dir := storageSource + "/" + rc0NFSExport
-	if archive <= 0 {
+	if archive <= 0 && !lockReopen && !lockReclaim && !lockIntentVerify && !lockBootRecovery && !lockBootPromoted && !lockRetryReview && !lockBootPreparation {
 		if err := seed(ctx, credentials, confirmed, false); err != nil {
 			return fmt.Errorf("NFS state provisioning: %w", err)
+		}
+		if proveMonitorState || lockInterrupt {
+			if err := proveNFSStateProvision(ctx); err != nil {
+				return fmt.Errorf("NFS monitor state: %w", err)
+			}
 		}
 		if _, err := prepareFixtureNFSFolder(uid, gid, !storageLoss); err != nil {
 			return err
 		}
 	}
-	if archive >= 0 {
+	if archive >= 0 || lockReopen || lockReclaim || lockIntentVerify || lockBootRecovery || lockBootPromoted || lockRetryReview || lockBootPreparation {
 		raw, err := os.ReadFile(root + "/nas-policy/nas-services.json")
 		if err != nil || string(raw) != confirmed {
 			return errors.Join(errors.New("retained NFS policy differs from the original confirmed bytes"), err)
 		}
+	}
+	if archive >= 0 {
 		if err := checkNFSArchiveWrites(dir, archive, uid, gid); err != nil {
 			return err
 		}
@@ -105,6 +125,32 @@ func nfsServer(ctx context.Context, credentials []byte, phase string) error {
 		return err
 	}
 
+	if lockReclaim {
+		return rehearseNFSLockReclaim(ctx, confirmed, dir, uid, gid)
+	}
+	if lockBootPreparation {
+		return checkpointNFSRecoveryPreparation(ctx, confirmed, dir, uid, gid)
+	}
+	if lockBootRecovery {
+		return rehearseNFSBootRecovery(ctx, confirmed, dir, uid, gid, lockBootUnreachable)
+	}
+	if lockBootPromoted {
+		return verifyPromotedNFSAfterReboot(ctx, confirmed, dir, uid, gid)
+	}
+	if lockRetryReview {
+		return verifyNFSRetryAfterReboot(ctx, confirmed, dir, uid, gid)
+	}
+	if lockIntentVerify {
+		if err := verifyNFSWritePayload(dir+"/"+nfsLockCheckpoint, nfsLockPayload, uid, gid); err != nil {
+			return err
+		}
+		return verifyNFSIntentAfterReboot(ctx, confirmed)
+	}
+	if lockReopen {
+		if err := proveNFSRecoveryReview(ctx, confirmed); err != nil {
+			return err
+		}
+	}
 	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.ParseIP(rc0NFSServer), Port: 30001})
 	if err != nil {
 		return err
@@ -114,17 +160,52 @@ func nfsServer(ctx context.Context, credentials []byte, phase string) error {
 	if err := listener.SetDeadline(deadline); err != nil {
 		return err
 	}
-	if err := publishInitGrant(ctx, proof, func(plan *bootPlan) {
-		plan.PolicySHA256 = fmt.Sprintf("%x", sha256.Sum256([]byte(confirmed)))
-	}); err != nil {
+	publishGrant := func() error {
+		return publishInitGrant(ctx, proof, func(plan *bootPlan) {
+			plan.PolicySHA256 = fmt.Sprintf("%x", sha256.Sum256([]byte(confirmed)))
+		})
+	}
+	if err := publishGrant(); err != nil {
 		return fmt.Errorf("publish NFS boot grant: %w", err)
 	}
 	fmt.Println("PHANTOWD_RC0_NFS_GRANT policy=confirmed storage=approved ingress=selected")
+	if lockReopen {
+		if err := verifyNFSReviewRefusal(ctx, proof); err != nil {
+			return fmt.Errorf("NFS review with published boot grant: %w", err)
+		}
+		if err := verifyNFSIntentBootFence(ctx); err != nil {
+			return err
+		}
+		return verifyInterruptedNFSLockState(ctx, dir, uid, gid)
+	}
+	if proveMonitorState {
+		var exit *exec.ExitError
+		resume := exec.CommandContext(ctx, api, "--resume-rc0-nfs-state")
+		if err := provision(ctx, resume, root, nil); !errors.As(err, &exit) || ctx.Err() != nil {
+			return fmt.Errorf("NFS state recovery with a published boot grant: %v", err)
+		}
+		fmt.Println("PHANTOWD_RC0_NFS_STATE_BOOT_FENCE published_grant=refused")
+		if err := proveDirtyMonitorStateRefusal(ctx); err != nil {
+			return err
+		}
+		if err := publishGrant(); err != nil {
+			return err
+		}
+	}
 	if err := runInitHook(ctx, "start"); err != nil {
 		return fmt.Errorf("RC0 NFS startup: %w", err)
 	}
 	if err := nfsCommand(ctx, "/usr/sbin/nft", "-j", "list", "table", "inet", "phantowd_nfs"); err != nil {
 		return err
+	}
+	if proveMonitorState {
+		if err := nfsCommand(ctx, "/usr/bin/rpcinfo", "-T", "tcp", "127.0.0.1", "100000", "4"); err != nil {
+			return fmt.Errorf("local NSM discovery transport: %w", err)
+		}
+		if err := nfsCommand(ctx, "/usr/bin/rpcinfo", "-T", "udp", "127.0.0.1", "100024", "1"); err != nil {
+			return fmt.Errorf("local NSM UDP transport: %w", err)
+		}
+		fmt.Println("PHANTOWD_RC0_NSM_INGRESS local_tcp_rpcbind=verified local_udp_statd=verified")
 	}
 	if err := errors.Join(checkBootStorage(true), checkPersistentServiceLocks(true)); err != nil {
 		return err
@@ -139,6 +220,11 @@ func nfsServer(ctx context.Context, credentials []byte, phase string) error {
 	defer client.Close()
 	if err := readNFSTestMessage(client, "mounted\n"); err != nil {
 		return err
+	}
+	if proveMonitorState || lockInterrupt {
+		if err := proveServerNFSLock(ctx, client, dir, uid, gid, lockInterrupt); err != nil {
+			return fmt.Errorf("managed NSM lock exchange: %w", err)
+		}
 	}
 	if storageLoss {
 		return nfsStorageLossServer(ctx, credentials, client, dir, uid, gid)
@@ -188,6 +274,12 @@ func nfsServer(ctx context.Context, credentials []byte, phase string) error {
 	}
 	if err := errors.Join(verifyNFSRelease(ctx), checkBootStorage(false), checkPersistentServiceLocks(false)); err != nil {
 		return err
+	}
+	if proveMonitorState {
+		if _, err := os.Lstat("/run/rpc.statd.pid"); !errors.Is(err, os.ErrNotExist) {
+			return errors.New("managed NSM pid file remained after drain")
+		}
+		fmt.Println("PHANTOWD_RC0_NFS_LOCK_MONITOR conflict=verified acquire=verified release=verified supervised_drain=verified")
 	}
 	if err := withdrawInitGrant(ctx); err != nil {
 		return err
@@ -274,9 +366,28 @@ func verifyNFSRelease(ctx context.Context) error {
 	return runtimeAbsent()
 }
 
+func fixtureLockdGuarded() bool {
+	_, err := os.Stat("/etc/init.d/S06phantowd-nfs-profile")
+	return err == nil
+}
+
+func fixtureNFSPorts() []string {
+	ports := []string{"111", "2049", "20048"}
+	if fixtureLockdGuarded() {
+		ports = append(ports, "20049", "20050")
+	}
+	return ports
+}
+
 func nfsClient(ctx context.Context, phase string) error {
 	archive := nfsArchiveIndex(phase)
 	storageLoss := phase == "nfs-storage-loss-client"
+	lockReclaim := phase == "nfs-lock-live-client"
+	lockInterrupt := phase == "nfs-lock-interrupt-client"
+	locking := (phase == "nfs-client" || lockInterrupt || lockReclaim) && fixtureLockdGuarded()
+	if (lockInterrupt || lockReclaim) && !locking {
+		return errors.New("NFS interruption requires lock support on the client")
+	}
 	nic, err := nfsInterface("52:54:00:12:34:02")
 	if err != nil {
 		return err
@@ -292,25 +403,50 @@ func nfsClient(ctx context.Context, phase string) error {
 		return err
 	}
 	dialer := net.Dialer{Timeout: 800 * time.Millisecond}
-	target := rc0NFSServer + ":2049"
-	nfs, err := dialer.DialContext(ctx, "tcp4", target)
-	if err == nil {
-		nfs.Close()
-		return errors.New("nftables admitted the unlisted peer")
+	probePorts := []string{"2049"}
+	if fixtureLockdGuarded() {
+		probePorts = append(probePorts, "20049")
+		if locking {
+			probePorts = append(probePorts, "20050")
+		}
 	}
-	var timedOut net.Error
-	if !errors.As(err, &timedOut) || !timedOut.Timeout() || ctx.Err() != nil {
-		return fmt.Errorf("unlisted peer did not receive a silent drop: %w", err)
+	for _, port := range probePorts {
+		if err := verifyNFSPeerDrop(ctx, dialer, port); err != nil {
+			return err
+		}
 	}
 	if err := setNFSIPv4(ctx, nic, rc0NFSAllowed); err != nil {
 		return err
+	}
+	if fixtureLockdGuarded() {
+		lockd, err := dialer.DialContext(ctx, "tcp4", net.JoinHostPort(rc0NFSServer, "20049"))
+		if err != nil {
+			return fmt.Errorf("listed peer could not reach the NFS lock manager over TCP: %w", err)
+		}
+		if err := lockd.Close(); err != nil {
+			return err
+		}
+		fmt.Println("PHANTOWD_RC0_LOCKD_INGRESS unlisted_tcp=dropped listed_tcp=connected")
+		if locking {
+			if err := verifyNFSPeerDrop(ctx, dialer, "20050"); err != nil {
+				return err
+			}
+			fmt.Println("PHANTOWD_RC0_NSM_INGRESS unlisted_tcp=dropped listed_tcp=dropped")
+		}
 	}
 	control, err := dialNFSTestPeer(ctx)
 	if err != nil {
 		return err
 	}
 	defer control.Close()
-	if err := mountFixtureNFS(ctx, storageLoss); err != nil {
+	if locking {
+		stopClientMonitor, err := startFixtureClientNSM(ctx, lockReclaim)
+		if err != nil {
+			return err
+		}
+		defer stopClientMonitor()
+	}
+	if err := mountFixtureNFS(ctx, storageLoss, locking); err != nil {
 		return err
 	}
 	if !storageLoss {
@@ -320,6 +456,12 @@ func nfsClient(ctx context.Context, phase string) error {
 	}
 	if _, err := io.WriteString(control, "mounted\n"); err != nil {
 		return err
+	}
+	if locking {
+		err := proveClientNFSLock(ctx, control, lockInterrupt, lockReclaim)
+		if err != nil || lockReclaim {
+			return err
+		}
 	}
 	if err := readNFSTestMessage(control, "write\n"); err != nil {
 		return err
@@ -373,8 +515,26 @@ func nfsClient(ctx context.Context, phase string) error {
 	return nil
 }
 
-func mountFixtureNFS(ctx context.Context, storageLoss bool) error {
-	options := "vers=3,proto=tcp,mountproto=tcp,nolock,soft,timeo=5,retrans=1"
+func verifyNFSPeerDrop(ctx context.Context, dialer net.Dialer, port string) error {
+	conn, err := dialer.DialContext(ctx, "tcp4", net.JoinHostPort(rc0NFSServer, port))
+	if err == nil {
+		conn.Close()
+		return fmt.Errorf("nftables admitted the peer on TCP port %s", port)
+	}
+	var timeout net.Error
+	if !errors.As(err, &timeout) || !timeout.Timeout() || ctx.Err() != nil {
+		return fmt.Errorf("peer did not receive a silent drop on TCP port %s: %w", port, err)
+	}
+	return nil
+}
+
+func mountFixtureNFS(ctx context.Context, storageLoss, locking bool) error {
+	options := "vers=3,proto=tcp,mountproto=tcp,soft,timeo=5,retrans=1"
+	if locking {
+		options += ",lock,local_lock=none"
+	} else {
+		options += ",nolock"
+	}
 	if storageLoss {
 		options += ",lookupcache=none,actimeo=0"
 	}

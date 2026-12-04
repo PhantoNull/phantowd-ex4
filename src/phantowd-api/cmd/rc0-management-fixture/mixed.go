@@ -81,6 +81,11 @@ func mixedServer(ctx context.Context, credentials, secret []byte, loss mixedLoss
 	}); err != nil {
 		return fmt.Errorf("mixed boot grant: %w", err)
 	}
+	if loss == mixedNoLoss {
+		if err := checkFixtureListeners(""); err != nil {
+			return fmt.Errorf("mixed sockets before startup: %w", err)
+		}
+	}
 	initStart := time.Now()
 	if err := runInitHook(ctx, "start"); err != nil {
 		return fmt.Errorf("mixed normal startup: %w", err)
@@ -104,6 +109,9 @@ func mixedServer(ctx context.Context, credentials, secret []byte, loss mixedLoss
 		return err
 	}
 	defer peer.Close()
+	if err := listener.Close(); err != nil {
+		return fmt.Errorf("close mixed rendezvous listener: %w", err)
+	}
 	if err := readNFSTestMessage(peer, "ready\n"); err != nil {
 		return err
 	}
@@ -244,6 +252,10 @@ func mixedServer(ctx context.Context, credentials, secret []byte, loss mixedLoss
 	if err := withdrawInitGrant(ctx); err != nil {
 		return err
 	}
+	if err := checkFixtureListeners(""); err != nil {
+		return fmt.Errorf("mixed sockets after drain: %w", err)
+	}
+	fmt.Println("PHANTOWD_RC0_MIXED_SOCKET_DRAIN tcp_listeners=zero bound_udp=zero before_start=verified after_drain=verified")
 	if err := checkMixedGuestOOM(); err != nil {
 		return fmt.Errorf("mixed server OOM observation: %w", err)
 	}
@@ -320,7 +332,7 @@ func mixedClient(ctx context.Context, loss mixedLoss) error {
 		return err
 	}
 	defer peer.Close()
-	if err := mountFixtureNFS(ctx, false); err != nil {
+	if err := mountFixtureNFS(ctx, false, false); err != nil {
 		return err
 	}
 	defer unix.Unmount(rc0NFSClientDir, 0)

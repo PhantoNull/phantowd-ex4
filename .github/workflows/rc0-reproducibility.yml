@@ -318,7 +318,7 @@ jobs:
           reports="$RUNNER_TEMP/phantowd-rc0"
           comparison="$RUNNER_TEMP/phantowd-rc0-comparison/rc0-armv5"
           evidence="$RUNNER_TEMP/rc0-state-recovery"
-          recovery_logs=$(sh support/qemu-rc0-check-state-recovery.sh --files file-services-read-only-save)
+          recovery_logs=$(sh support/qemu-rc0-check-state-recovery.sh --files file-services-staged-chap)
           set -- $recovery_logs
           mkdir "$evidence"
           for name do cp "$reports/$name" "$evidence/"; done
@@ -330,6 +330,26 @@ jobs:
         with:
           name: phantowd-rc0-state-recovery-${{ github.run_attempt }}-${{ matrix.instance }}
           path: ${{ runner.temp }}/rc0-state-recovery/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Record NFS lock recovery results
+        run: |
+          reports="$RUNNER_TEMP/phantowd-rc0"
+          comparison="$RUNNER_TEMP/phantowd-rc0-comparison/rc0-armv5"
+          evidence="$RUNNER_TEMP/rc0-nfs-recovery"
+          recovery_logs=$(python3 -B support/qemu-rc0-pair.py --nfs-recovery-files)
+          set -- $recovery_logs
+          mkdir "$evidence"
+          for name do cp "$reports/$name" "$evidence/"; done
+          cp "$reports/source.txt" "$comparison/SHA256SUMS" "$evidence/"
+          (cd "$evidence" && sha256sum "$@" source.txt SHA256SUMS > evidence.sha256)
+
+      - name: Keep the small NFS lock recovery evidence
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: phantowd-rc0-nfs-recovery-${{ github.run_attempt }}-${{ matrix.instance }}
+          path: ${{ runner.temp }}/rc0-nfs-recovery/
           if-no-files-found: error
           retention-days: 30
 
@@ -409,6 +429,7 @@ jobs:
             ${{ runner.temp }}/phantowd-rc0/rc0-management.nfs-client.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.nfs-storage-loss-server.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.nfs-storage-loss-client.log
+            ${{ runner.temp }}/phantowd-rc0/rc0-management.nfs-lock-recovery-*.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.smb-server.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.smb-client.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.smb-loss-server.log
@@ -671,7 +692,7 @@ jobs:
       - name: Verify both initial state recovery records against the comparison receipt
         run: |
           for lane in one two; do
-            sh support/rc0-reproducibility-receipt.sh --verify-initial-recovery-console \
+            sh support/rc0-reproducibility-receipt.sh --verify-initial-recovery-repeated-retention \
               "$RUNNER_TEMP/rc0-initial-recovery/phantowd-rc0-initial-recovery-$GITHUB_RUN_ATTEMPT-$lane" \
               "$RUNNER_TEMP/rc0-reproducibility.txt" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$lane"
           done
@@ -685,7 +706,7 @@ jobs:
       - name: Verify both volume registry recovery records against the comparison receipt
         run: |
           for lane in one two; do
-            sh support/rc0-reproducibility-receipt.sh --verify-volume-registry \
+            sh support/rc0-reproducibility-receipt.sh --verify-volume-registry-resume \
               "$RUNNER_TEMP/rc0-volume-registry/phantowd-rc0-volume-registry-$GITHUB_RUN_ATTEMPT-$lane" \
               "$RUNNER_TEMP/rc0-reproducibility.txt" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$lane"
           done
@@ -701,7 +722,21 @@ jobs:
           for lane in one two; do
             sh support/rc0-reproducibility-receipt.sh --verify-state-recovery \
               "$RUNNER_TEMP/rc0-state-recovery/phantowd-rc0-state-recovery-$GITHUB_RUN_ATTEMPT-$lane" \
-              "$RUNNER_TEMP/rc0-reproducibility.txt" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$lane" file-services-read-only-save
+              "$RUNNER_TEMP/rc0-reproducibility.txt" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$lane" file-services-staged-chap
+          done
+
+      - name: Download the two NFS lock recovery records
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: phantowd-rc0-nfs-recovery-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/rc0-nfs-recovery
+
+      - name: Verify both NFS lock recovery records against the comparison receipt
+        run: |
+          for lane in one two; do
+            sh support/rc0-reproducibility-receipt.sh --verify-nfs-recovery \
+              "$RUNNER_TEMP/rc0-nfs-recovery/phantowd-rc0-nfs-recovery-$GITHUB_RUN_ATTEMPT-$lane" \
+              "$RUNNER_TEMP/rc0-reproducibility.txt" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$lane"
           done
 
       - name: Download the two TLS persistence records

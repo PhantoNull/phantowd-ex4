@@ -80,6 +80,16 @@ func proveMaintenanceStop(ctx context.Context, credentials []byte) error {
 	if err := checkBootStorage(true); err != nil {
 		return err
 	}
+	fallback, err := stageFixtureFallbackConfirmation()
+	if err != nil {
+		return err
+	}
+	if err := fallback.refuse(ctx, fallback.proof, fallback.digest); err != nil {
+		return err
+	}
+	if err := fallback.check(false); err != nil {
+		return err
+	}
 	if err := runInitHook(ctx, "maintenance-stop-nfs-drained"); err != nil {
 		return err
 	}
@@ -93,6 +103,12 @@ func proveMaintenanceStop(ctx context.Context, credentials []byte) error {
 		return err
 	}
 	if err := errors.Join(checkInitStatus(ctx, "waiting-for-grant", ""), runtimeAbsent()); err != nil {
+		return err
+	}
+	if err := fallback.retain(ctx); err != nil {
+		return err
+	}
+	if err := fallback.restoreReview(ctx); err != nil {
 		return err
 	}
 	fmt.Println("PHANTOWD_RC0_MAINTENANCE_STOP nfs_unconfirmed=refused grant=retained https=authenticated drained=verified withdrawn=verified retry=verified stale_restart=withheld")

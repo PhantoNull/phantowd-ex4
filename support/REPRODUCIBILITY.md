@@ -271,6 +271,27 @@ checkout's own guest verifiers, including the management boot comparison
 specified by that checkout's workflow. It prints a run record after both
 lanes and all guest records pass.
 
+For an available successful GitHub Actions run, the hosted replay downloads
+the required archives by artifact ID, checks their size and SHA-256 against
+GitHub, and calls the same offline verifier in the exact checkout.
+Use Linux with an authenticated `gh`, Python 3, Git and GNU coreutils.
+For native XZ checks, provide runnable `unsquashfs` and `debugfs` on
+`PATH`. SBOM checks also require `debugfs`, the pinned host Go toolchain
+and the pinned SPDX schema. The replay checks filesystem tools before
+downloading.
+
+```sh
+python3 -B support/verify-hosted-rc0-run.py "$RC0_CHECKOUT" "$RUN_ID" "$RUN_ATTEMPT" \
+  --with-source --with-sbom "$HOST_GO" "$SPDX_SCHEMA"
+```
+
+Use `--with-source` for runs that exported corresponding-source evidence.
+The hosted replay validates the run attempt and its archive names before
+downloading. It extracts one verified ZIP at a time into a private directory
+under `TMPDIR` and removes the workspace when replay ends. The report adds the
+verified archive count and a digest over the ordered archive checksum list.
+Individual archive IDs, sizes and checksums are reported on stderr.
+
 For workflows that collect the read-only save log, each lane's state
 recovery archive must prove a save refusal on a read-only filesystem,
 an explicit save after writes are restored and both out-of-space recoveries.
@@ -278,6 +299,14 @@ Workflows with the repeated interrupted save check also require the NAS
 restore archive to show that both operations at the same revision were
 retained independently. The offline replay selects each check from the
 recorded checkout's workflow.
+
+For workflows that collect NFS lock recovery, keep both
+`phantowd-rc0-nfs-recovery-ATTEMPT-LANE` archives. The comparison and offline
+replay require the serial and controller logs from both ext2 campaigns per lane.
+They check the lane's commit, tree, run, attempt and payload checksums against
+the comparison receipt. The guest checks follow the retained state disk,
+preparation checkpoint and interrupted or retried notification through the
+surviving client and final shutdown.
 
 Add `--with-sbom` to include both packaged API and package-license checks
 in the same replay. Supply the pinned host Go SDK and the SPDX schema whose
@@ -801,13 +830,13 @@ EX4 campaign.
 Each clean RC0 build retains separate staging and recovery guest logs with
 its source record and image checksums. The staging log includes the synced
 state marker and the host's confirmed interruption. The recovery log must
-show ext4 journal replay before preserving the incomplete attempt, then review,
+show ext4 journal replay before checking the preserved incomplete attempts, then review,
 authenticated HTTPS and an unmounted reboot. The comparison job checks both
 archives before keeping the full receipt. Recheck one archived lane from the
 exact source checkout named by the receipt.
 
 ```sh
-sh support/rc0-reproducibility-receipt.sh --verify-initial-recovery-console \
+sh support/rc0-reproducibility-receipt.sh --verify-initial-recovery-repeated-retention \
   "$INITIAL_RECOVERY_ARCHIVE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$BUILD_LANE"
 ```
 
@@ -818,8 +847,12 @@ terminal before syncing state. The second boot
 must resume and retry through the same terminal interface. Each action
 checks the terminal settings before supplying credentials and after the
 command exits. The checker requires both console confirmations before the
-original-state and HTTPS recovery markers. Use `--verify-initial-recovery`
-for earlier runs whose recorded workflow used that option.
+original-state and HTTPS recovery markers. The repeated-retention record
+requires three original directories with their bytes intact and refusal
+when the retained sequence has a gap or all its slots are occupied.
+Both guests must boot the archived read-only ext2 root and mount the same
+ext4 state filesystem.
+Use the option selected by the exact checkout for older runs.
 
 ## Verify the management certificate across boots
 
@@ -887,7 +920,7 @@ same-attempt comparison receipt and use the exact checkout named there.
 Run the check for `one` and `two` with the corresponding archive directory.
 
 ```sh
-sh support/rc0-reproducibility-receipt.sh --verify-volume-registry \
+sh support/rc0-reproducibility-receipt.sh --verify-volume-registry-resume \
   "$REGISTRY_EVIDENCE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE"
 ```
 
@@ -896,12 +929,14 @@ with an ordered read-only ext2 root, registry result, state unmount and
 reboot. The kernel unmount message and the init completion marker must both
 appear once between the registry result and the reboot. They can arrive in
 either order because kernel console delivery can follow the init message.
-The first boot checks the interrupted stage and resumes the original
-volume. The second reviews the remaining publication intent, confirms the
-approved registry and verifies HTTPS and the data on both volumes. The
+The first boot checks retention of the incomplete stage, starts the original
+volume and resumes a separately approved complete stage. The second verifies
+the original stage inode, reviews the remaining publication intent, confirms
+the approved registry and verifies HTTPS and the data on both volumes. The
 comparison binds both logs to the workflow run, attempt, source, image
 checksums and build lane. The complete offline replay requires these
 archives when the recorded workflow checks them.
+For earlier runs use the option from the recorded workflow.
 
 In run `47109387958`, attempt 1, lane two recorded the same state UUID and
 completed both registry boots. The reopen boot printed the two unmount
@@ -926,15 +961,16 @@ The workflow and verifier use the same fixed list of required logs.
 
 ```sh
 sh support/rc0-reproducibility-receipt.sh --verify-state-recovery \
-  "$STATE_RECOVERY_EVIDENCE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE" file-services-read-only-save
+  "$STATE_RECOVERY_EVIDENCE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE" file-services-staged-chap
 ```
 
 The state-media guest must exhaust inodes while blocks remain available,
 observe the read-only state mount, refuse writes and restore the writable
 mount with authenticated management and the original policy. The IPv4
 guest must preserve policy and refuse to advance an interrupted trial.
-The CHAP guest must preserve the staged replacement before publication
-and complete a separately approved replacement after publication.
+The CHAP guest must publish the independently approved exact stage at its
+original inode while retaining the intent, refuse mismatched and aliased
+approvals, and complete the separate confirmation before restart.
 The complete archive also proves retention of an interrupted IPv4
 publication, recovery of the original boot grant, masked administrator
 password recovery and authentication across distinct boots on the same
@@ -1228,6 +1264,13 @@ in the independent build evidence. Supply it with
 `--rc0-comparison-receipt-sha256` when preparing unsigned metadata or
 checking a signed bundle. This checks the recorded workflow attempt even
 when another receipt would match the same payloads.
+
+New manifests built with an RC0 receipt also carry that receipt's SHA-256 in
+the signed schema 2 metadata. Inspection requires the exact receipt and
+refuses missing or different bytes before opening, staging or downloading any
+payload. A successful inspection records `rc0_comparison_status=matched`.
+The original schema 1 release continues to use its independently checked
+signing key, source commit and payload roster.
 
 For a research bundle containing the ten compared files, pass the full receipt
 to `phantowd-lab build-release-manifest --rc0-comparison-receipt FILE` with an

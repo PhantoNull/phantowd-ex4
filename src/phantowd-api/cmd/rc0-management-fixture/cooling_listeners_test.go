@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-func TestCoolingSocketTable(t *testing.T) {
+func TestFixtureSocketTable(t *testing.T) {
 	const (
 		header = "  sl  local_address rem_address st\n"
 		listen = "   0: 0100007F:480B 00000000:0000 0A\n"
@@ -39,9 +39,10 @@ func TestCoolingSocketTable(t *testing.T) {
 		{"missing table header", "", true, "", false},
 		{"truncated row", header + "0: 0100007F:480B\n", true, "", false},
 		{"malformed socket state", header + "0: 0100007F:480B 00000000:0000 YY\n", true, "", false},
+		{"too many rows", header + strings.Repeat(closed, 8193), true, "", false},
 	} {
 		t.Run(trial.name, func(t *testing.T) {
-			if err := checkCoolingSocketTable(strings.NewReader(trial.table), trial.tcp, trial.want); (err == nil) != trial.ok {
+			if err := checkFixtureSocketTable(strings.NewReader(trial.table), trial.tcp, trial.want); (err == nil) != trial.ok {
 				t.Fatalf("census success = %t, want %t (error: %v)", err == nil, trial.ok, err)
 			}
 		})

@@ -25,12 +25,29 @@ const recoverableFallbackDirectory = mediaMount + "/recoverable-fallback-trial"
 const independentFallbackReceipt = mediaMount + "/fallback-publication-receipt.json"
 const fallbackRecoveryFixture = "PHANTOWD_FALLBACK_PUBLICATION_RECOVERY_FIXTURE"
 
-func interruptFallbackPublication(t *testing.T, review Record, running BootObservation, recoverable bool) {
-	t.Helper()
-	path := interruptedFallbackDirectory
-	if recoverable {
-		path = recoverableFallbackDirectory
+const (
+	leaveFallbackIntent = "leave-intent"
+	finishFallback      = "finish"
+	retainFallbackStage = "retain-stage"
+	restoreTrialReview  = "restore-review"
+)
+
+func fallbackFixturePaths(mode string) (directory, approval string) {
+	switch mode {
+	case leaveFallbackIntent:
+		return interruptedFallbackDirectory, ""
+	case finishFallback:
+		return recoverableFallbackDirectory, independentFallbackReceipt
+	case retainFallbackStage, restoreTrialReview:
+		return mediaMount + "/fallback-" + mode, mediaMount + "/fallback-" + mode + "-approval.json"
+	default:
+		return "", ""
 	}
+}
+
+func interruptFallbackPublication(t *testing.T, review Record, running BootObservation, mode string) {
+	t.Helper()
+	path, receipt := fallbackFixturePaths(mode)
 	if err := os.Mkdir(path, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -62,9 +79,7 @@ func interruptFallbackPublication(t *testing.T, review Record, running BootObser
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestFallbackPublicationWriterForQEMU$")
-	if recoverable {
-		cmd.Env = append(os.Environ(), fallbackRecoveryFixture+"=1")
-	}
+	cmd.Env = append(os.Environ(), fallbackRecoveryFixture+"="+mode)
 	cmd.Stderr = os.Stderr
 	input, err := cmd.StdinPipe()
 	if err != nil {
@@ -88,7 +103,7 @@ func interruptFallbackPublication(t *testing.T, review Record, running BootObser
 	}()
 	var marker [1]byte
 	if _, err := io.ReadFull(output, marker[:]); err != nil || marker[0] != 'K' {
-		t.Fatalf("fallback writer did not reach the post-rename barrier: %v", err)
+		t.Fatalf("fallback writer did not reach the publication barrier for %s: %v", mode, err)
 	}
 	if err := cmd.Process.Kill(); err != nil {
 		t.Fatal(err)
@@ -108,20 +123,25 @@ func interruptFallbackPublication(t *testing.T, review Record, running BootObser
 		}
 		t.Fatalf("publication intent did not block reopening the journal: %v", err)
 	}
-	checkInterruptedFallbackPublication(t, path, review, running.BootID)
-	if recoverable {
-		recoverFallbackPublication(t, directory, path, review.data.Binding)
-	} else {
+	if mode != retainFallbackStage {
+		checkInterruptedFallbackPublication(t, path, review, running.BootID)
+	}
+	switch mode {
+	case finishFallback:
+		recoverFallbackPublication(t, directory, path, review.Binding())
+	case leaveFallbackIntent:
 		t.Log("Fallback publication interrupted after rename retained its intent and withheld confirmation.")
+	case retainFallbackStage, restoreTrialReview:
+		retryInterruptedFallback(t, directory, path, receipt, review, mode)
 	}
 }
 
 func TestFallbackPublicationWriterForQEMU(t *testing.T) {
 	_, running := syntheticRunningBoot(t, "reopen")
-	path := interruptedFallbackDirectory
-	recoverable := os.Getenv(fallbackRecoveryFixture) == "1"
-	if recoverable {
-		path = recoverableFallbackDirectory
+	mode := os.Getenv(fallbackRecoveryFixture)
+	path, receipt := fallbackFixturePaths(mode)
+	if path == "" {
+		t.Fatal("fallback writer requires a fixture mode")
 	}
 	directory, err := os.Open(path)
 	if err != nil {
@@ -137,16 +157,23 @@ func TestFallbackPublicationWriterForQEMU(t *testing.T) {
 	if err != nil || review.Phase() != ReviewRequired || review.data.FallbackSHA256 != running.ImageSHA256 {
 		t.Fatal("fallback writer did not reopen the reviewed trial", err)
 	}
-	journal.store.PauseAfterRenameForQEMU(func() {
+	hold := func() {
 		if _, err := os.Stdout.Write([]byte{'K'}); err != nil {
 			t.Fatal(err)
 		}
 		_, err := io.Copy(io.Discard, os.Stdin)
 		t.Fatalf("fallback writer resumed before termination: %v", err)
-	})
-	if recoverable {
+	}
+	if mode == retainFallbackStage {
+		journal.store.PauseBeforeRenameForQEMU(hold)
+	} else {
+		journal.store.PauseAfterRenameForQEMU(hold)
+	}
+	if receipt != "" {
 		_, err = journal.ConfirmFallbackWithReceipt(t.Context(), review.Revision(), running.TrialID, running.ImageSHA256,
-			readyHealth(running.BootID, running.At), time.Second, saveFallbackPublicationReceipt)
+			readyHealth(running.BootID, running.At), time.Second, func(approved Record) error {
+				return saveFallbackPublicationReceipt(receipt, approved)
+			})
 	} else {
 		_, err = journal.ConfirmFallback(review.Revision(), running.TrialID, running.ImageSHA256,
 			readyHealth(running.BootID, running.At), time.Second)
@@ -212,7 +239,7 @@ func checkInterruptedFallbackPublication(t *testing.T, path string, review Recor
 	}
 }
 
-func saveFallbackPublicationReceipt(approved Record) error {
+func saveFallbackPublicationReceipt(path string, approved Record) error {
 	encoded, err := json.Marshal(approved)
 	if err != nil {
 		return err
@@ -221,12 +248,78 @@ func saveFallbackPublicationReceipt(approved Record) error {
 	if err != nil {
 		return err
 	}
-	file, err := os.OpenFile(independentFallbackReceipt, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return errors.Join(err, parent.Close())
 	}
 	_, err = file.Write(encoded)
 	return errors.Join(err, file.Sync(), file.Close(), parent.Sync(), parent.Close())
+}
+
+func retryInterruptedFallback(t *testing.T, directory *os.File, path, receipt string, review Record, mode string) {
+	t.Helper()
+	encoded, err := os.ReadFile(receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	approved, err := Decode(encoded)
+	if err != nil || approved.Phase() != FallbackConfirmed || approved.reviewedCandidate() != review {
+		t.Fatalf("interrupted writer did not retain the approved fallback: %v", err)
+	}
+	approvalInfo, err := os.Stat(receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evidencePath, evidence := testDirectory(t)
+	currentPath := path + "/" + currentName
+	if mode == retainFallbackStage {
+		current, err := os.Stat(currentPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reviewBytes, err := json.Marshal(review)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stage, err := os.Stat(path + "/" + pendingName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		intent, err := os.Stat(path + "/" + intentName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := RetainUnpublishedFallback(t.Context(), directory, evidence, approved, review.Binding(), "fallback.stage", "fallback.intent"); err != nil {
+			t.Fatal(err)
+		}
+		checkTrialEvidence(t, currentPath, current, reviewBytes)
+		checkTrialEvidence(t, evidencePath+"/fallback.stage", stage, encoded)
+		checkTrialEvidence(t, evidencePath+"/fallback.intent", intent, nil)
+	} else {
+		published, err := os.ReadFile(currentPath)
+		if err != nil || string(published) != string(encoded) {
+			t.Fatalf("post-rename interruption did not leave the exact approval as the current record: %v", err)
+		}
+		if err := RestoreUnconfirmedFallbackReview(t.Context(), directory, evidence, approved, review.Binding(), "restore-"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	journal, err := OpenJournal(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	if current, err := journal.Load(); err != nil || current != review {
+		t.Fatalf("repair did not reopen the exact prior candidate review: %+v %v", current, err)
+	}
+	_, boot := syntheticRunningBoot(t, "reopen")
+	confirmed, err := journal.ConfirmFallback(review.Revision(), boot.TrialID, boot.ImageSHA256,
+		readyHealth(boot.BootID, boot.At), time.Second)
+	if err != nil || confirmed.Phase() != FallbackConfirmed || confirmed.reviewedCandidate() != review ||
+		confirmed.data.FallbackBootID != boot.BootID || confirmed.data.FallbackConfirmedAt <= approved.data.FallbackConfirmedAt {
+		t.Fatalf("a new confirmation did not record fresh fallback observations: %+v %v", confirmed, err)
+	}
+	checkTrialEvidence(t, receipt, approvalInfo, encoded)
 }
 
 func recoverFallbackPublication(t *testing.T, directory *os.File, path string, binding Binding) {

@@ -523,6 +523,41 @@ establish an unbrick route. No current operation may test these on the only EX4.
 | Power-loss and per-unit identity preservation | Requires sacrificial exact-model drills after G8 prerequisites |
 | Installer execution | Absent; host verify-only preview remains refused |
 
+### Dedicated EX4 recovery acceptance
+
+Use the [G8 decision](../../../ROADMAP.md#g8-qualifying-m10-while-preserving-the-only-ex4)
+and the [NAND qualification sequence](NAND-RECOVERY-RESEARCH.md#qualification-sequence-still-required)
+to determine when a physical drill can start. The written test plan must
+identify the independently reviewed recovery route, exact board and stock
+baseline, allowed test media, successful restore criteria and stop
+conditions. Use the dedicated EX4 with valuable disks disconnected. Use
+disposable media for any data, permissions or service checks.
+
+Demonstrate independent stock recovery before attempting a persistent PhantoWD
+installation. Each later drill starts from its recorded baseline and changes
+one condition at a time. Tie each interruption case to a stage of the reviewed
+transaction and retain evidence of the state reached before power loss. A
+cut around the expected time of a write leaves that boundary unverified.
+
+| Drill | Required observation |
+| --- | --- |
+| Enter stock recovery | With normal boot unavailable under the reviewed test conditions, reach the independently selected recovery environment. Record the observed boot route and confirm that it remains usable with the normal system and its writable state unavailable. |
+| Restore the stock baseline | Demonstrate a complete restore and a cold boot of the approved stock baseline. Check the restored image and stock management, both factory NIC identities, and applicable per-unit values against the private pre-test record. |
+| First installation and normal upgrade | From each supported starting version and layout, verify the approved manifest and exact hardware match. Cold-boot the intended image and verify the declared management, state, volume and service readiness criteria. Check retention of data, identities and permissions with the disposable fixtures. |
+| Interrupt installation or upgrade | Repeat at every durable boundary identified by the reviewed layout, including staging, activation, first-boot observation and confirmation where applicable. Record which image and state version actually boot. The observed outcome must match the declared previous image, bounded trial or independent recovery route for that boundary. |
+| Roll back after a failed trial | Record the failed or missing health evidence, the resulting boot selection and the cold boot of the approved fallback. Verify state compatibility, the expected identities and permissions, and the last confirmed data on the disposable media. |
+| Recover after an interrupted rollback or restore | Exercise each durable boundary declared by that procedure. Demonstrate that independent recovery remains available and that the approved target can be restored and cold-booted. Compare the resulting state and private identity evidence with the applicable baseline. |
+
+For each trial retain the source commit and tree, manifest and payload
+digests, board and bootloader revisions, layout and procedure revision,
+starting image and state versions, interruption point, observed boot path,
+and results of the post-boot checks. Keep raw captures and per-unit identifiers
+private. Record the outcome for each case as passed, failed, incomplete or
+pending. A missing boundary observation or a boot prompt without the required
+restore checks leaves that case incomplete. Use the
+[hardware qualification matrix](HARDWARE-QUALIFICATION.md#record-a-qualification-result)
+to record the evidence for each physical configuration claimed by the release.
+
 Next offline work may refine these contracts and test signed-input/refusal or
 synthetic state transitions. A writer must wait for a separately approved
 written design and the required recovery evidence. This document is neither

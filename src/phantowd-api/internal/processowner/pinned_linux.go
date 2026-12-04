@@ -53,6 +53,26 @@ func NewPinnedSet(specs []MemberSpec, executables []*os.File) (*PinnedSet, error
 	return s, nil
 }
 
+// NewPinnedDirectoryProcess retains one executable and one directory. The
+// trusted caller qualifies the directory and fixes the child's argv. The
+// child receives the executable at FD 3 and the directory at FD 4.
+func NewPinnedDirectoryProcess(member MemberSpec, executable, directory *os.File) (*PinnedSet, error) {
+	s, err := NewPinnedSet([]MemberSpec{member}, []*os.File{executable})
+	if err != nil {
+		return nil, err
+	}
+	dir, err := duplicateReadOnlyInput(directory, unix.S_IFDIR, "fixed-directory-input")
+	if err != nil {
+		return nil, errors.Join(err, s.Close())
+	}
+	program := s.pins[0]
+	s.pins = append(s.pins, dir)
+	s.set.members[0].owner.launch = func(spec Spec) (*managedProcess, error) {
+		return startPinnedProcessWithInputs(spec, program, []*os.File{dir})
+	}
+	return s, nil
+}
+
 func duplicateExecutable(source *os.File) (*os.File, error) {
 	pin, err := duplicateReadOnlyRegular(source)
 	if err != nil {
@@ -74,6 +94,10 @@ func RetainExecutable(source *os.File) (*os.File, error) {
 // Duplicates a regular O_RDONLY descriptor while holding the caller's file
 // reference. This is retention only; callers separately qualify code or input.
 func duplicateReadOnlyRegular(source *os.File) (*os.File, error) {
+	return duplicateReadOnlyInput(source, unix.S_IFREG, "fixed-readonly-regular-input")
+}
+
+func duplicateReadOnlyInput(source *os.File, kind uint32, description string) (*os.File, error) {
 	if source == nil {
 		return nil, ErrInvalid
 	}
@@ -87,11 +111,11 @@ func duplicateReadOnlyRegular(source *os.File) (*os.File, error) {
 	if err != nil || duplicateErr != nil || fd < 0 {
 		return nil, ErrInvalid
 	}
-	pin := os.NewFile(uintptr(fd), "fixed-readonly-regular-input")
+	pin := os.NewFile(uintptr(fd), description)
 	flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFL, 0)
 	var stat unix.Stat_t
 	if err != nil || flags&unix.O_ACCMODE != unix.O_RDONLY || flags&unix.O_PATH != 0 ||
-		unix.Fstat(fd, &stat) != nil || stat.Mode&unix.S_IFMT != unix.S_IFREG {
+		unix.Fstat(fd, &stat) != nil || uint32(stat.Mode)&unix.S_IFMT != kind {
 		_ = pin.Close()
 		return nil, ErrInvalid
 	}

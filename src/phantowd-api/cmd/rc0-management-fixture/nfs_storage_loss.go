@@ -14,6 +14,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -78,7 +79,7 @@ func nfsStorageLossClient(ctx context.Context, peer net.Conn) error {
 		return err
 	}
 	dialer := net.Dialer{Timeout: 800 * time.Millisecond}
-	for _, port := range []string{"111", "2049", "20048"} {
+	for _, port := range fixtureNFSPorts() {
 		conn, err := dialer.DialContext(ctx, "tcp4", net.JoinHostPort(rc0NFSServer, port))
 		if err == nil {
 			conn.Close()
@@ -108,10 +109,11 @@ func waitForNFSQuarantine(ctx context.Context) error {
 	defer cancel()
 	tick := time.NewTicker(150 * time.Millisecond)
 	defer tick.Stop()
+	ports := strings.Join(fixtureNFSPorts(), ", ")
 	for {
 		out, err := exec.CommandContext(ctx, "/usr/sbin/nft", "-n", "list", "table", "inet", "phantowd_nfs").Output()
-		if err == nil && bytes.Contains(out, []byte("tcp dport { 111, 2049, 20048 } drop")) &&
-			bytes.Contains(out, []byte("udp dport { 111, 2049, 20048 } drop")) &&
+		if err == nil && bytes.Contains(out, []byte("tcp dport { "+ports+" } drop")) &&
+			bytes.Contains(out, []byte("udp dport { "+ports+" } drop")) &&
 			!bytes.Contains(out, []byte("} accept")) {
 			return nil
 		}

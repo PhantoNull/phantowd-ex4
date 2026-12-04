@@ -5,9 +5,9 @@ set -eu
 
 case "$#:${4:-}" in
     4:squashfs-persistence|4:native-xz-persistence|4:native-xz-mixed|4:native-xz-rollback|4:native-xz-interruption|4:native-xz-staged-interruption|4:native-xz-partial-interruption|4:native-xz-password-interruption|4:native-xz-nfs-interruption|4:native-xz-smb-interruption|4:native-xz-iscsi-interruption) ;;
-    3:|4:cooling-hold|4:state-media|4:state-media-read-only|4:network-boot-review|4:network-publication-recovery|4:chap-rotation-review|4:maintenance-stop|4:boot-publication-recovery|4:admin-console-recovery|4:initial-recovery|4:restore|4:registry-publication|4:admin-stage-recovery|4:admin-password-interruption|4:management-rollback|4:management-interruption|4:management-staged-interruption|4:management-partial-interruption|4:nfs|4:nfs-rollback|4:nfs-interruption|4:nfs-storage-loss|4:smb|4:smb-state-recovery|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:smb-storage-read-only|4:smb-upgrade|4:smb-rollback|4:smb-interruption|4:iscsi|4:iscsi-rollback|4:iscsi-interruption|4:iscsi-loss|4:iscsi-storage-loss|4:mixed|4:mixed-cooling-loss|4:mixed-storage-read-only) ;;
+    3:|4:cooling-hold|4:state-media|4:state-media-read-only|4:network-boot-review|4:network-publication-recovery|4:chap-rotation-review|4:maintenance-stop|4:boot-publication-recovery|4:admin-console-recovery|4:initial-recovery|4:restore|4:registry-publication|4:admin-stage-recovery|4:admin-password-interruption|4:management-rollback|4:management-interruption|4:management-staged-interruption|4:management-partial-interruption|4:nfs|4:nfs-rollback|4:nfs-interruption|4:nfs-lock-interruption|4:nfs-lock-live|4:nfs-lock-recovery-boot|4:nfs-lock-recovery-unreachable|4:nfs-storage-loss|4:smb|4:smb-state-recovery|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:smb-storage-read-only|4:smb-upgrade|4:smb-rollback|4:smb-interruption|4:iscsi|4:iscsi-rollback|4:iscsi-interruption|4:iscsi-loss|4:iscsi-storage-loss|4:mixed|4:mixed-cooling-loss|4:mixed-storage-read-only) ;;
     *)
-        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [cooling-hold|state-media|state-media-read-only|network-boot-review|network-publication-recovery|chap-rotation-review|maintenance-stop|boot-publication-recovery|admin-console-recovery|initial-recovery|restore|registry-publication|admin-stage-recovery|admin-password-interruption|squashfs-persistence|native-xz-persistence|native-xz-mixed|native-xz-rollback|native-xz-interruption|native-xz-staged-interruption|native-xz-partial-interruption|native-xz-password-interruption|native-xz-nfs-interruption|native-xz-smb-interruption|native-xz-iscsi-interruption|management-rollback|management-interruption|management-staged-interruption|management-partial-interruption|nfs|nfs-rollback|nfs-interruption|nfs-storage-loss|smb|smb-state-recovery|smb-legacy|smb-loss|smb-storage-loss|smb-storage-read-only|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-rollback|iscsi-interruption|iscsi-loss|iscsi-storage-loss|mixed|mixed-cooling-loss|mixed-storage-read-only]' >&2
+        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [cooling-hold|state-media|state-media-read-only|network-boot-review|network-publication-recovery|chap-rotation-review|maintenance-stop|boot-publication-recovery|admin-console-recovery|initial-recovery|restore|registry-publication|admin-stage-recovery|admin-password-interruption|squashfs-persistence|native-xz-persistence|native-xz-mixed|native-xz-rollback|native-xz-interruption|native-xz-staged-interruption|native-xz-partial-interruption|native-xz-password-interruption|native-xz-nfs-interruption|native-xz-smb-interruption|native-xz-iscsi-interruption|management-rollback|management-interruption|management-staged-interruption|management-partial-interruption|nfs|nfs-rollback|nfs-interruption|nfs-lock-interruption|nfs-lock-live|nfs-lock-recovery-boot|nfs-lock-recovery-unreachable|nfs-storage-loss|smb|smb-state-recovery|smb-legacy|smb-loss|smb-storage-loss|smb-storage-read-only|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-rollback|iscsi-interruption|iscsi-loss|iscsi-storage-loss|mixed|mixed-cooling-loss|mixed-storage-read-only]' >&2
         exit 2 ;;
 esac
 images=$1
@@ -137,6 +137,12 @@ export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 fixture="${0%/*}"
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
+# This fixture enters through a private init and therefore runs the same
+# early RC0 profile explicitly when the archived image contains it.
+nfs_profile=/etc/init.d/S06phantowd-nfs-profile
+if [ -x "$nfs_profile" ]; then
+    "$nfs_profile" start
+fi
 case " $(cat /proc/cmdline) " in
     *' phantowd.state=seed '*) phase=seed ;;
     *' phantowd.state=verify '*) phase=verify ;;
@@ -160,6 +166,17 @@ case " $(cat /proc/cmdline) " in
     *' phantowd.state=registry-reopen '*) phase=registry-reopen ;;
     *' phantowd.state=nfs-server '*) phase=nfs-server ;;
     *' phantowd.state=nfs-client '*) phase=nfs-client ;;
+    *' phantowd.state=nfs-lock-interrupt-server '*) phase=nfs-lock-interrupt-server ;;
+    *' phantowd.state=nfs-lock-interrupt-client '*) phase=nfs-lock-interrupt-client ;;
+    *' phantowd.state=nfs-lock-reopen-server '*) phase=nfs-lock-reopen-server ;;
+    *' phantowd.state=nfs-lock-intent-verify-server '*) phase=nfs-lock-intent-verify-server ;;
+    *' phantowd.state=nfs-lock-live-client '*) phase=nfs-lock-live-client ;;
+    *' phantowd.state=nfs-lock-reclaim-server '*) phase=nfs-lock-reclaim-server ;;
+    *' phantowd.state=nfs-lock-boot-recovery-server '*) phase=nfs-lock-boot-recovery-server ;;
+    *' phantowd.state=nfs-lock-boot-preparation-server '*) phase=nfs-lock-boot-preparation-server ;;
+    *' phantowd.state=nfs-lock-boot-recovery-unreachable-server '*) phase=nfs-lock-boot-recovery-unreachable-server ;;
+    *' phantowd.state=nfs-lock-boot-promoted-server '*) phase=nfs-lock-boot-promoted-server ;;
+    *' phantowd.state=nfs-lock-boot-retry-review-server '*) phase=nfs-lock-boot-retry-review-server ;;
     *' phantowd.state=nfs-storage-loss-server '*) phase=nfs-storage-loss-server ;;
     *' phantowd.state=nfs-storage-loss-client '*) phase=nfs-storage-loss-client ;;
     *' phantowd.state=nfs-archive-seed-server '*) phase=nfs-archive-seed-server ;;
@@ -209,6 +226,11 @@ case " $(cat /proc/cmdline) " in
     *' phantowd.state=mixed-storage-read-only-server '*) phase=mixed-storage-read-only-server ;;
     *' phantowd.state=mixed-storage-read-only-client '*) phase=mixed-storage-read-only-client ;;
     *) exit 1 ;;
+esac
+# Retained NSM records include the real UTS name on both server boots.
+case "$phase" in
+    nfs-lock-*-server) hostname rc0-nfs-server ;;
+    nfs-lock-*-client) hostname rc0-nfs-peer ;;
 esac
 case " $(cat /proc/cmdline) " in
     *' phantowd.smb_archive_rollback=1 '*) export PHANTOWD_RC0_SMB_ARCHIVE_ROLLBACK=1 ;;
@@ -311,7 +333,7 @@ case "$phase" in
         mount -t ext4 /dev/sdd /run/phantowd-data-sources/second-data ;;
 esac
 case "$phase" in
-    maintenance-stop|nfs-server|nfs-storage-loss-server|nfs-archive-*-server|mixed-server|mixed-cooling-loss-server|mixed-storage-read-only-server)
+    maintenance-stop|nfs-server|nfs-storage-loss-server|nfs-lock-*-server|nfs-archive-*-server|mixed-server|mixed-cooling-loss-server|mixed-storage-read-only-server)
         mkdir /run/rpcbind
         mount -t nfsd nfsd /proc/fs/nfsd ;;
 esac
@@ -403,14 +425,19 @@ elif [ "$seed_fixture" = rollback ]; then
     esac
     echo "PHANTOWD_RC0_SEED_ROLLBACK phase=$phase verified=true"
 fi
+if [ "$phase" = nfs-lock-reopen-server ]; then
+    sync
+    echo 'PHANTOWD_RC0_NFS_INTENT_CUT_READY intent=synced originals=retained'
+    while :; do sleep 60; done
+fi
 # The review fixtures retain storage and their firewall. The emulator
 # discards both disposable disks after the verified reboot.
 case "$phase" in
-    nfs-storage-loss-server|smb-legacy-server|smb-loss-server|smb-storage-loss-server|smb-storage-read-only-server|iscsi-loss-server|iscsi-storage-loss-server|mixed-cooling-loss-server|mixed-storage-read-only-server)
+    nfs-lock-boot-recovery-unreachable-server|nfs-storage-loss-server|smb-legacy-server|smb-loss-server|smb-storage-loss-server|smb-storage-read-only-server|iscsi-loss-server|iscsi-storage-loss-server|mixed-cooling-loss-server|mixed-storage-read-only-server)
         sync
         exec reboot -f ;;
 esac
-case "$phase" in maintenance-stop|nfs-server|nfs-archive-*-server|mixed-server) umount /proc/fs/nfsd ;; esac
+case "$phase" in maintenance-stop|nfs-server|nfs-lock-*-server|nfs-archive-*-server|mixed-server) umount /proc/fs/nfsd ;; esac
 if [ "$phase" = admin-console-recovery ]; then umount /dev/pts; fi
 umount /srv
 case "$phase" in registry-*) umount /run/phantowd-data-sources/second-data ;; esac
@@ -469,11 +496,29 @@ run_pair() {
         smb)
             python3 -B "$support/qemu-rc0-share-restore.py" "$scratch" smb 23000
             mkfs.ext4 -F -q -U 11111111-2222-3333-4444-555555555555 -d "$scratch/smb-share-volume" "$data" ;;
-        nfs) prepare_nfs_volume "$image" "$data" ;;
+        nfs|nfs-lock-interrupt|nfs-lock-live|nfs-lock-recovery-boot|nfs-lock-recovery-unreachable) prepare_nfs_volume "$image" "$data" ;;
         iscsi|iscsi-loss|iscsi-storage-loss|mixed|mixed-cooling-loss|mixed-storage-read-only) mkfs.ext4 -F -q -U 11111111-2222-3333-4444-555555555555 "$data" ;;
         *) mkfs.ext2 -F -q -U 11111111-2222-3333-4444-555555555555 "$data" ;;
     esac
-    (umask 022; : > "$log_prefix.$protocol-server.log"; : > "$log_prefix.$protocol-client.log")
+    (
+        umask 022
+        case "$protocol" in
+            nfs-lock-live)
+                : > "$log_prefix.nfs-lock-original-server.log"
+                : > "$log_prefix.nfs-lock-reclaim-server.log" ;;
+            nfs-lock-recovery-boot)
+                : > "$log_prefix.nfs-lock-original-server.log"
+                : > "$log_prefix.nfs-lock-boot-preparation-server.log"
+                : > "$log_prefix.nfs-lock-boot-promoted-server.log"
+                : > "$log_prefix.nfs-lock-boot-recovery-server.log" ;;
+            nfs-lock-recovery-unreachable)
+                : > "$log_prefix.nfs-lock-original-server.log"
+                : > "$log_prefix.nfs-lock-boot-retry-review-server.log"
+                : > "$log_prefix.nfs-lock-boot-recovery-unreachable-server.log" ;;
+            *) : > "$log_prefix.$protocol-server.log" ;;
+        esac
+        : > "$log_prefix.$protocol-client.log"
+    )
     set -- "$qemu" "$images" "$image" "$state" "$data" "$log_prefix" "$protocol"
     if [ "$mode" = native-xz-mixed ]; then
         set -- --native-fixture "$fixture_disk" "$@"
@@ -525,6 +570,7 @@ run_boot() {
             cut_option=--admin-password ;;
         admin-password-interruption:rotated) fixture_arguments=' phantowd.admin-password-interruption=1' ;;
         native-xz-password-interruption:rotated) fixture_arguments=' phantowd.admin-password-interruption=rollback' ;;
+        nfs-lock-interruption:nfs-lock-reopen-server) cut_option=--nfs-recovery-intent ;;
     esac
     case "$seed_fixture:$boot_phase" in
         1:seed|1:verify|1:rotated|rollback:seed|rollback:verify|rollback:rotated)
@@ -549,7 +595,7 @@ run_boot() {
         -device scsi-hd,bus=scsi0.0,drive=datadisk,serial=PHANTOWD-RC0-FIXTURE-DATA,wwn=0x500f000000000003,device_id=PHANTOWD-RC0-DATA \
         -object rng-random,id=rng0,filename=/dev/urandom -device virtio-rng-pci,rng=rng0
     case "$boot_phase" in
-        network-boot-review|network-publication-recovery|maintenance-stop)
+        network-boot-review|network-publication-recovery|maintenance-stop|nfs-lock-reopen-server|nfs-lock-intent-verify-server)
             set -- "$@" -netdev hubport,id=trial,hubid=0 \
                 -device rtl8139,netdev=trial,mac=52:54:00:12:34:01,romfile= ;;
         registry-*)
@@ -583,6 +629,44 @@ run_boot() {
     fi
 }
 
+run_nfs_lock_interruption() {
+    run_pair nfs-lock-interrupt
+    run_boot nfs-lock-reopen-server "$state" "$data"
+    awk '
+        FNR == 1 { file++ }
+        { sub(/\r$/, "") }
+        /^PHANTOWD_RC0_NFS_LOCK_FINGERPRINT peer=[a-f0-9]+ state=[a-f0-9]+$/ &&
+            length($2) == 69 && length($3) == 70 { marker[file] = $0; count[file]++ }
+        $0 == "PHANTOWD_RC0_NFS_LOCK_REOPEN_SERVER start=refused runtime=absent state=preserved data=verified" { refused++ }
+        $0 == "PHANTOWD_RC0_NFS_RECOVERY_REVIEW active=matched retired=reported policy=checked bytes=preserved" { reviewed++ }
+        $0 == "PHANTOWD_RC0_NFS_INTENT_GUEST_INTERRUPTED guest=armv5 signal=SIGKILL synced=true" { cut++ }
+        /PHANTOWD_RC0_STATE_UNMOUNTED|reboot: Restarting system|PHANTOWD_RC0_SUPERVISOR_FAILED|Kernel panic/ { bad++ }
+        END {
+            exit !(file == 2 && count[1] == 1 && count[2] == 1 && marker[1] == marker[2] &&
+                   refused == 1 && reviewed == 1 && cut == 1 && !bad)
+        }
+    ' "$log_prefix.nfs-lock-interrupt-server.log" "$log"
+    prepared="$log"
+    run_boot nfs-lock-intent-verify-server "$state" "$data"
+    awk '
+        FNR == 1 { file++ }
+        { sub(/\r$/, "") }
+        file == 1 && /^PHANTOWD_RC0_NFS_INTENT evidence=[a-f0-9]+ exact_record=verified lost_reply=reconciled conflict=preserved$/ &&
+            length($2) == 73 { initial = $2; prepared++ }
+        file == 1 && $0 == "PHANTOWD_RC0_NFS_INTENT_FENCE queue=empty start=refused runtime=absent" { fenced++ }
+        file == 2 && /^PHANTOWD_RC0_NFS_INTENT_REBOOT evidence=[a-f0-9]+ counter=unchanged record=matched$/ &&
+            length($2) == 73 { confirmed = $2; verified++ }
+        file == 2 && $0 == "PHANTOWD_RC0_STATE_UNMOUNTED phase=nfs-lock-intent-verify-server" { unmounted++ }
+        /PHANTOWD_RC0_SUPERVISOR_FAILED|Kernel panic/ { bad++ }
+        END {
+            exit !(file == 2 && prepared == 1 && fenced == 1 && verified == 1 &&
+                   unmounted == 1 && initial == confirmed && !bad)
+        }
+    ' "$prepared" "$log"
+    echo 'PHANTOWD_RC0_NFS_LOCK_INTERRUPTION_READY peer=matched state=matched runtime=absent data=verified host_network=none'
+    echo 'PHANTOWD_RC0_NFS_INTENT_READY durable=verified lost_reply=reconciled boot_fence=verified'
+}
+
 run_initial_recovery() {
     recovery_disk="$scratch/initial-recovery-state.ext4"
     confirmation_disk="$scratch/initial-recovery-confirmation.ext4"
@@ -593,7 +677,7 @@ run_initial_recovery() {
     run_boot initial-recovery-stage "$recovery_disk" "$confirmation_disk"
     run_boot initial-recovery-resume "$recovery_disk" "$confirmation_disk"
     stage_log="$log_prefix.initial-recovery-stage.log"
-    set -- "$stage_log" "$log"
+    set -- --require-repeated-retention "$stage_log" "$log"
     if [ "$console_fixture" = 1 ]; then
         set -- --require-console "$@"
     fi
@@ -652,6 +736,7 @@ check_state_recovery() {
     case "$1" in
         state-media) set -- --require-repeated-full-media-save "$@" ;;
         state-media-read-only) set -- --require-file-service-read-only-save "$@" ;;
+        chap-rotation-review) set -- --require-chap-stage "$@" ;;
     esac
     if ! sh "$support/qemu-rc0-check-state-recovery.sh" "$@"; then
         tail -n 25 "$log" >&2
@@ -695,7 +780,7 @@ run_registry_publication() {
         run_boot "$phase" "$registry_state" "$registry_primary"
     done
     set -- "$log_prefix.registry-seed.log" "$log_prefix.registry-reopen.log"
-    if ! sh "$support/qemu-rc0-check-volume-registry.sh" "$@"; then
+    if ! sh "$support/qemu-rc0-check-volume-registry.sh" --require-resume "$@"; then
         tail -n 30 "$@" >&2
         exit 1
     fi
@@ -952,6 +1037,7 @@ if [ "$mode" != all ]; then
         admin-password-interruption) run_admin_password_interruption ;;
         management-rollback|management-interruption|management-staged-interruption|management-partial-interruption) run_management_rollback ;;
         nfs-rollback|nfs-interruption|iscsi-rollback|iscsi-interruption) run_archive_rollback ;;
+        nfs-lock-interruption) run_nfs_lock_interruption ;;
         smb-upgrade|smb-rollback|smb-interruption) run_smb_upgrade ;;
         smb-state-recovery) run_pair smb ;;
         *) run_pair "$mode" ;;

@@ -31,9 +31,10 @@ var (
 	ErrClosed      = errors.New("CHAP credential claim closed")
 )
 
-const maxBytes = 256 << 10
+const MaxInputBytes = 256 << 10
 const maxEntries = iscsipolicy.MaxTargets * iscsipolicy.MaxInitiators * 2
 const CurrentFile = "chap-secrets.json"
+const PendingFile = ".chap-secrets.pending"
 
 // Unlike web-login verifiers, this private disk document deliberately contains
 // recoverable plaintext. JSON encoding is only for the protected local store.
@@ -104,7 +105,7 @@ func validate(d document) error {
 }
 func decode(r io.Reader) (document, error) {
 	var d document
-	if r == nil || configjson.Decode(r, &d, maxBytes, 5, map[string]bool{
+	if r == nil || configjson.Decode(r, &d, MaxInputBytes, 5, map[string]bool{
 		"format": true, "schema_version": true, "revision": true, "entries": true, "ref": true, "secret": true,
 	}) != nil || validate(d) != nil {
 		return document{}, ErrInvalid
@@ -112,8 +113,8 @@ func decode(r io.Reader) (document, error) {
 	return d, nil
 }
 func codec() revisionstore.Codec[document] {
-	return revisionstore.Codec[document]{CurrentName: CurrentFile, PendingName: ".chap-secrets.pending",
-		IntentName: ".chap-secrets.intent", RefusePending: true, RefuseExtraEntries: true, MaxBytes: maxBytes,
+	return revisionstore.Codec[document]{CurrentName: CurrentFile, PendingName: PendingFile,
+		IntentName: ".chap-secrets.intent", RefusePending: true, RefuseExtraEntries: true, MaxBytes: MaxInputBytes,
 		Decode: decode, Validate: validate, Revision: func(d document) uint64 { return d.Revision }}
 }
 

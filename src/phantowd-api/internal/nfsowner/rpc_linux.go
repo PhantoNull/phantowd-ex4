@@ -28,6 +28,7 @@ type RPC struct {
 	sets                    [2]*processowner.PinnedSet
 	probe                   *os.File
 	local                   rpcLocal
+	monitor                 *nsmMonitor
 	started                 int
 	stopped, closed, review bool
 }
@@ -43,7 +44,8 @@ func (r *rpcConstructionReview) Unwrap() error { return r.cause }
 
 // newRPC borrows a controller, admitted runtime state and executable grants.
 // It starts no helper and keeps independent executable references.
-func newRPC(ctx context.Context, kernel *nfskernel.Controller, address netip.Addr, bind, mount, probe *os.File, local rpcLocal) (_ *RPC, result error) {
+func newRPC(ctx context.Context, kernel *nfskernel.Controller, address netip.Addr, bind, mount, probe *os.File,
+	local rpcLocal, monitor *LinuxMonitorGrants) (_ *RPC, result error) {
 	if err := kernel.CheckDomain(ctx, address); err != nil {
 		return nil, err
 	}
@@ -81,11 +83,76 @@ func newRPC(ctx context.Context, kernel *nfskernel.Controller, address netip.Add
 			return nil, err
 		}
 	}
+	if monitor != nil {
+		r.monitor, err = newNSMMonitor(local.state, *monitor, r.probeMonitor)
+		if err != nil {
+			return nil, err
+		}
+	}
 	return r, nil
 }
 
 func (r *RPC) StartBinder(ctx context.Context) error { return r.start(ctx, 0) }
 func (r *RPC) StartMountd(ctx context.Context) error { return r.start(ctx, 1) }
+
+func (r *RPC) StartMonitor(ctx context.Context) error {
+	if r == nil || ctx == nil {
+		return ErrInvalid
+	}
+	if r.monitor == nil {
+		return ctx.Err()
+	}
+	if err := r.enter(); err != nil {
+		return err
+	}
+	defer r.leave()
+	if r.review || r.stopped || r.started != 1 || r.monitor.attempted {
+		return ErrState
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if err := checked(ctx, r.kernel.CheckPrepared, r.monitor.checkState, func(context.Context) error {
+		return r.monitor.checkAbsent()
+	}); err != nil {
+		return err
+	}
+	err := r.withMonitorBinder(ctx, func() error {
+		r.monitor.attempted = true
+		current, err := r.monitor.process.Start(ctx)
+		if err != nil {
+			return err
+		}
+		pid, err := readyMonitorPID(current)
+		if err != nil {
+			return err
+		}
+		if err := r.monitor.pinPID(pid); err != nil {
+			return err
+		}
+		return r.monitor.verify(ctx, true)
+	})
+	if err != nil {
+		r.review = true
+		return errors.Join(ErrReviewRequired, err)
+	}
+	return nil
+}
+
+func (r *RPC) withMonitorBinder(ctx context.Context, operation func() error) error {
+	binder, err := r.sets[0].Observe(ctx)
+	if err != nil {
+		return err
+	}
+	pid, err := readyMonitorPID(binder)
+	if err != nil {
+		return err
+	}
+	if err := r.verifyLocalBind(ctx, binder, false); err != nil {
+		return err
+	}
+	err = r.local.withMonitorRegistration(ctx, pid, r.monitor.identity, operation)
+	return errors.Join(err, r.verifyLocalBind(context.WithoutCancel(ctx), binder, false))
+}
 
 func (r *RPC) start(ctx context.Context, role int) error {
 	if err := r.enter(); err != nil {
@@ -116,6 +183,11 @@ func (r *RPC) start(ctx context.Context, role int) error {
 		if err := checkMountTransport(ctx, 0); err != nil {
 			return err
 		}
+		if r.monitor != nil {
+			if err := r.monitor.verify(ctx, false); err != nil {
+				return err
+			}
+		}
 	}
 	snapshot, err := r.sets[role].Start(ctx)
 	if err != nil || snapshot.State != processowner.StateReady {
@@ -139,11 +211,19 @@ func (r *RPC) start(ctx context.Context, role int) error {
 }
 
 func (r *RPC) probeRole(ctx context.Context, role int) (bool, error) {
+	programs, versions := [2]string{"100000", "100005"}, [2]string{"4", "3"}
+	return r.probeTCP(ctx, r.address.String(), programs[role], versions[role])
+}
+
+func (r *RPC) probeMonitor(ctx context.Context) (bool, error) {
+	return r.probeTCP(ctx, nsmLoopback, "100024", "1")
+}
+
+func (r *RPC) probeTCP(ctx context.Context, address, program, version string) (bool, error) {
 	if err := r.kernel.CheckDomain(ctx, r.address); err != nil {
 		return false, err
 	}
-	programs, versions := [2]string{"100000", "100005"}, [2]string{"4", "3"}
-	command := exec.CommandContext(ctx, "/proc/self/fd/3", "-T", "tcp", r.address.String(), programs[role], versions[role])
+	command := exec.CommandContext(ctx, "/proc/self/fd/3", "-T", "tcp", address, program, version)
 	command.Args[0] = "/usr/bin/rpcinfo"
 	command.Dir = "/"
 	command.Env = []string{"LC_ALL=C"}
@@ -185,7 +265,31 @@ func (r *RPC) VerifyReady(ctx context.Context) error {
 			}
 		}
 	}
+	if r.monitor != nil {
+		if err := r.monitor.verify(ctx, true); err != nil {
+			r.review = true
+			return errors.Join(ErrReviewRequired, err)
+		}
+		if ready, err := r.probeMonitor(ctx); err != nil || !ready {
+			r.review = true
+			return errors.Join(ErrReviewRequired, err)
+		}
+	}
 	return nil
+}
+
+func (r *RPC) checkRunningMonitor(ctx context.Context) error {
+	if r.monitor == nil {
+		return ctx.Err()
+	}
+	if err := r.enter(); err != nil {
+		return err
+	}
+	defer r.leave()
+	if r.review || r.stopped {
+		return ErrReviewRequired
+	}
+	return r.monitor.verify(ctx, false)
 }
 
 func (r *RPC) verifyLocalBind(ctx context.Context, original processowner.SetSnapshot, pin bool) error {
@@ -239,7 +343,23 @@ func (r *RPC) Stop(ctx context.Context) error {
 		return ErrState
 	}
 	r.stopped = true
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	for i := len(r.sets) - 1; i >= 0; i-- {
+		// NFSD has already completed its unmonitor callbacks. Keep the
+		// original binder alive for statd's deregistration.
+		if i == 0 && r.monitor != nil && r.monitor.attempted {
+			if err := r.withMonitorBinder(ctx, func() error {
+				state, err := r.monitor.process.Stop(ctx)
+				if err != nil || state.State != processowner.StateStopped {
+					return errors.Join(ErrState, err)
+				}
+				return r.monitor.closePID()
+			}); err != nil {
+				r.review = true
+				return errors.Join(ErrReviewRequired, err)
+			}
+		}
 		state, err := r.sets[i].Stop(ctx)
 		if err != nil || state.State != processowner.StateStopped {
 			r.review = true
@@ -280,6 +400,15 @@ func (r *RPC) verifyStopped(ctx context.Context) error {
 	if err := r.local.requireAbsent(); err != nil {
 		return err
 	}
+	if r.monitor != nil {
+		current, err := r.monitor.process.Observe(ctx)
+		if err != nil || current.State != processowner.StateStopped {
+			return errors.Join(ErrReviewRequired, err)
+		}
+		if err := r.monitor.checkAbsent(); err != nil {
+			return err
+		}
+	}
 	return r.kernel.CheckDomain(ctx, r.address)
 }
 
@@ -300,6 +429,14 @@ func (r *RPC) Close(ctx context.Context) error {
 }
 
 func (r *RPC) release() error {
+	if r.monitor != nil {
+		if r.monitor.pid != nil {
+			return ErrState
+		}
+		if err := r.monitor.process.Close(); err != nil {
+			return err
+		}
+	}
 	for _, slot := range []**os.File{&r.local.socket, &r.local.lock} {
 		if *slot != nil {
 			if err := (*slot).Close(); err != nil {

@@ -43,6 +43,31 @@ func TestRestoreSpaceEstimateStrictInput(t *testing.T) {
 	}
 }
 
+func TestLUNRestoreSpaceEstimateStrictInput(t *testing.T) {
+	valid := fmt.Sprintf(`{"format":"phantowd-lun-restore-space-v1","source_manifest_sha256":%q,"destination_block_bytes":4096,"lun_count":2,"logical_lun_bytes":11097,"allocated_lun_bytes":16384,"additional_bytes":4096,"required_per_filesystem_bytes":20480,"additional_inodes":3,"required_per_filesystem_inodes":5}`, sourceRestoreDigest)
+	estimate, required, err := parseRestoreSpaceEstimate([]byte(valid))
+	if err != nil || estimate == nil || required != 20480 || estimate.SourceManifestSHA256 != sourceRestoreDigest ||
+		estimate.DestinationBlockBytes != 4096 || estimate.RequiredPerFilesystemInodes == nil || *estimate.RequiredPerFilesystemInodes != 5 {
+		t.Fatalf("LUN restore estimate lost its capacity or inode requirements: %+v %d %v", estimate, required, err)
+	}
+	for _, tc := range []struct{ name, input string }{
+		{"duplicate", strings.Replace(valid, `"lun_count":2`, `"lun_count":2,"lun_count":3`, 1)},
+		{"empty-set", strings.Replace(valid, `"lun_count":2`, `"lun_count":0`, 1)},
+		{"oversized-set", strings.Replace(valid, `"lun_count":2`, `"lun_count":65`, 1)},
+		{"missing-inodes", strings.Replace(valid, `,"required_per_filesystem_inodes":5`, ``, 1)},
+		{"wrong-inodes", strings.Replace(valid, `"required_per_filesystem_inodes":5`, `"required_per_filesystem_inodes":4`, 1)},
+		{"wrong-byte-sum", strings.Replace(valid, `"required_per_filesystem_bytes":20480`, `"required_per_filesystem_bytes":20481`, 1)},
+		{"excess-rounding", strings.Replace(valid, `"logical_lun_bytes":11097`, `"logical_lun_bytes":8192`, 1)},
+		{"sparse-alternative", strings.Replace(valid, `"allocated_lun_bytes":16384`, `"allocated_lun_bytes":16384,"allocated_bytes_if_sparse_preserved":4096`, 1)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if estimate, _, err := parseRestoreSpaceEstimate([]byte(tc.input)); err == nil || estimate != nil {
+				t.Fatal("accepted an invalid LUN restore estimate")
+			}
+		})
+	}
+}
+
 func TestInspectStorageImageSetRestoreSpaceEstimate(t *testing.T) {
 	for _, tc := range []struct {
 		name, relation string

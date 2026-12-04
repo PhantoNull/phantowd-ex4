@@ -10,10 +10,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 )
 
 const restoreSpaceEstimateLimit = 4096
+
+var errInvalidRestoreSpaceEstimate = errors.New("invalid restore-space estimate")
 
 type restoreSpaceEstimate struct {
 	ReportSHA256                string  `json:"report_sha256"`
@@ -57,87 +58,119 @@ func (r *filesystemSpaceRequest) load(pin string) error {
 }
 
 func parseRestoreSpaceEstimate(data []byte) (*restoreSpaceEstimate, uint64, error) {
-	invalid := errors.New("invalid share restore-space estimate")
+	fields, err := readRestoreSpaceFields(data)
+	if err != nil {
+		return nil, 0, err
+	}
+	invalid := errInvalidRestoreSpaceEstimate
 	var format string
-	var inodes, logical, sparse, dense, additional, required uint64
-	var directories, symlinks, extraInodes, requiredInodes uint64
+	var additional, required uint64
 	var estimate restoreSpaceEstimate
-	fields := map[string]any{
-		"format":                              &format,
-		"source_manifest_sha256":              &estimate.SourceManifestSHA256,
-		"destination_block_bytes":             &estimate.DestinationBlockBytes,
-		"regular_file_inodes":                 &inodes,
-		"logical_file_bytes":                  &logical,
-		"allocated_bytes_if_sparse_preserved": &sparse,
-		"allocated_bytes_if_dense":            &dense,
-		"additional_bytes":                    &additional,
-		"required_per_filesystem_bytes":       &required,
-	}
-
-	inodeFields := map[string]any{
-		"directory_inodes":               &directories,
-		"symlink_inodes":                 &symlinks,
-		"additional_inodes":              &extraInodes,
-		"required_per_filesystem_inodes": &requiredInodes,
-	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
-		return nil, 0, invalid
-	}
-	for decoder.More() {
-		token, err := decoder.Token()
-		key, ok := token.(string)
-		field, expected := fields[key]
-		if !expected {
-			field, expected = inodeFields[key]
-		}
-		if err != nil || !ok || !expected {
-			return nil, 0, invalid
-		}
-		var value json.RawMessage
-		if err := decoder.Decode(&value); err != nil || bytes.Equal(value, []byte("null")) || json.Unmarshal(value, field) != nil {
-			return nil, 0, invalid
-		}
-		delete(fields, key)
-		delete(inodeFields, key)
-	}
-	if token, err := decoder.Token(); err != nil || token != json.Delim('}') || len(fields) != 0 {
-		return nil, 0, invalid
-	}
-	if _, err := decoder.Token(); err != io.EOF {
+	if !takeRestoreSpaceFields(fields, map[string]any{
+		"format":                        &format,
+		"source_manifest_sha256":        &estimate.SourceManifestSHA256,
+		"destination_block_bytes":       &estimate.DestinationBlockBytes,
+		"additional_bytes":              &additional,
+		"required_per_filesystem_bytes": &required,
+	}) || !validSHA256(estimate.SourceManifestSHA256) {
 		return nil, 0, invalid
 	}
 	block := estimate.DestinationBlockBytes
-	if !validSHA256(estimate.SourceManifestSHA256) {
+	if block < 1024 || block > 65536 || block&(block-1) != 0 {
 		return nil, 0, invalid
 	}
-	if block < 1024 || block > 65536 || block&(block-1) != 0 ||
-		(inodes == 0 && logical != 0) || (logical == 0 && dense != 0) || logical > dense || sparse > dense || dense%block != 0 || sparse%block != 0 ||
-		dense > math.MaxUint64-additional || required != dense+additional {
-		return nil, 0, invalid
-	}
+	var allocated, requiredInodes uint64
 	switch format {
-	case "phantowd-share-restore-space-v1":
-		if len(inodeFields) != 4 {
+	case "phantowd-share-restore-space-v1", "phantowd-share-restore-space-v2":
+		var inodes, logical, sparse uint64
+		if !takeRestoreSpaceFields(fields, map[string]any{
+			"regular_file_inodes":                 &inodes,
+			"logical_file_bytes":                  &logical,
+			"allocated_bytes_if_sparse_preserved": &sparse,
+			"allocated_bytes_if_dense":            &allocated,
+		}) || (inodes == 0 && logical != 0) || (logical == 0 && allocated != 0) || logical > allocated ||
+			sparse > allocated || sparse%block != 0 {
 			return nil, 0, invalid
 		}
-	case "phantowd-share-restore-space-v2":
-		if len(inodeFields) != 0 {
-			return nil, 0, invalid
-		}
-		remaining := requiredInodes
-		for _, count := range []uint64{inodes, directories, symlinks, extraInodes} {
-			if count > remaining {
+		if format == "phantowd-share-restore-space-v2" {
+			var directories, symlinks, extraInodes uint64
+			if !takeRestoreSpaceFields(fields, map[string]any{
+				"directory_inodes":               &directories,
+				"symlink_inodes":                 &symlinks,
+				"additional_inodes":              &extraInodes,
+				"required_per_filesystem_inodes": &requiredInodes,
+			}) || !matchesRestoreSpaceTotal(requiredInodes, inodes, directories, symlinks, extraInodes) {
 				return nil, 0, invalid
 			}
-			remaining -= count
+			estimate.RequiredPerFilesystemInodes = &requiredInodes
 		}
-		if remaining != 0 {
+	case "phantowd-lun-restore-space-v1":
+		var luns, logical, extraInodes uint64
+		if !takeRestoreSpaceFields(fields, map[string]any{
+			"lun_count":                      &luns,
+			"logical_lun_bytes":              &logical,
+			"allocated_lun_bytes":            &allocated,
+			"additional_inodes":              &extraInodes,
+			"required_per_filesystem_inodes": &requiredInodes,
+		}) || luns == 0 || luns > 64 || logical < luns || allocated < luns*block || logical > allocated ||
+			allocated-logical > luns*(block-1) || !matchesRestoreSpaceTotal(requiredInodes, luns, extraInodes) {
 			return nil, 0, invalid
 		}
 		estimate.RequiredPerFilesystemInodes = &requiredInodes
 	default:
 		return nil, 0, invalid
 	}
+	if len(fields) != 0 || allocated%block != 0 || !matchesRestoreSpaceTotal(required, allocated, additional) {
+		return nil, 0, invalid
+	}
 	return &estimate, required, nil
+}
+
+func readRestoreSpaceFields(data []byte) (map[string]json.RawMessage, error) {
+	invalid := errInvalidRestoreSpaceEstimate
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
+		return nil, invalid
+	}
+	fields := make(map[string]json.RawMessage)
+	for decoder.More() {
+		token, err := decoder.Token()
+		key, ok := token.(string)
+		if err != nil || !ok || fields[key] != nil {
+			return nil, invalid
+		}
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil || bytes.Equal(value, []byte("null")) {
+			return nil, invalid
+		}
+		fields[key] = value
+	}
+	if token, err := decoder.Token(); err != nil || token != json.Delim('}') {
+		return nil, invalid
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return nil, invalid
+	}
+	return fields, nil
+}
+
+func takeRestoreSpaceFields(fields map[string]json.RawMessage, destinations map[string]any) bool {
+	for key, destination := range destinations {
+		value, ok := fields[key]
+		if !ok || json.Unmarshal(value, destination) != nil {
+			return false
+		}
+		delete(fields, key)
+	}
+	return true
+}
+
+func matchesRestoreSpaceTotal(total uint64, amounts ...uint64) bool {
+	for _, amount := range amounts {
+		if amount > total {
+			return false
+		}
+		total -= amount
+	}
+	return total == 0
 }

@@ -72,6 +72,7 @@ grep -Fx '# BR2_TARGET_ENABLE_ROOT_LOGIN is not set' "$output/.config" >/dev/nul
 grep -Fx '# BR2_TARGET_GENERIC_REMOUNT_ROOTFS_RW is not set' "$output/.config" >/dev/null
 grep -Fx 'BR2_TOOLCHAIN_GLIBC_GCONV_LIBS_LIST="IBM850"' "$output/.config" >/dev/null
 grep -Fx 'BR2_PACKAGE_NFS_UTILS_RPC_NFSD=y' "$output/.config" >/dev/null
+grep -Fx 'BR2_PACKAGE_LIBCAP=y' "$output/.config" >/dev/null
 grep -Fx 'BR2_PACKAGE_RPCBIND=y' "$output/.config" >/dev/null
 grep -Fx 'BR2_PACKAGE_SAMBA4=y' "$output/.config" >/dev/null
 grep -Fx 'BR2_PACKAGE_ACL=y' "$output/.config" >/dev/null
@@ -82,6 +83,13 @@ if grep -Fx 'BR2_PACKAGE_SAMBA4_AD_DC=y' "$output/.config" >/dev/null; then
     exit 1
 fi
 build all
+for program in rpc.statd sm-notify; do
+    elf_dynamic=$(LC_ALL=C readelf -d -- "$output/target/usr/sbin/$program")
+    if ! printf '%s\n' "$elf_dynamic" | grep -Eq '\(NEEDED\).*\[libcap\.so\.2\]$'; then
+        printf 'RC0 %s must include nfs-utils capability reduction\n' "$program" >&2
+        exit 1
+    fi
+done
 if [ -e "$output/target/etc/init.d/S01seedrng" ] || [ -L "$output/target/etc/init.d/S01seedrng" ]; then
     echo 'RC0 must refresh the random seed through admitted state' >&2
     exit 1
@@ -146,8 +154,42 @@ PHANTOWD_RC0_SEED_FIXTURE=1 PHANTOWD_RC0_CONSOLE_ENROLLMENT=1 \
     PHANTOWD_RC0_ISCSI_CLIENT="$iscsi_build/phantowd-iscsi-fixture-client" \
     sh "$external/support/qemu-rc0-management.sh" "$output/images" "$output/host/bin/go" \
     "$evidence/rc0-management"
+if ! tr -d '\r' < "$evidence/rc0-management.nfs-server.log" |
+    grep -Fxq 'PHANTOWD_RC0_NFS_STATE ext4=verified fixed_owner=verified duplicate=refused root_lock=verified stage_redirect=refused staged_data=preserved resume=verified final_data=preserved private_parent=verified'; then
+    echo 'RC0 requires the ARMv5 NFS monitor state provisioning and recovery proof' >&2
+    exit 1
+fi
+if ! tr -d '\r' < "$evidence/rc0-management.nfs-server.log" |
+    grep -Fxq 'PHANTOWD_RC0_NFS_STATE_BOOT_FENCE published_grant=refused'; then
+    echo 'RC0 requires the ARMv5 NFS monitor state boot exclusion proof' >&2
+    exit 1
+fi
+if ! tr -d '\r' < "$evidence/rc0-management.nfs-server.log" |
+    grep -Fxq 'PHANTOWD_RC0_NFS_LOCK_MONITOR conflict=verified acquire=verified release=verified supervised_drain=verified'; then
+    echo 'RC0 requires managed ARMv5 NFS byte-range locking and drain' >&2
+    exit 1
+fi
+if ! tr -d '\r' < "$evidence/rc0-management.nfs-server.log" |
+    grep -Fxq 'PHANTOWD_RC0_NSM_DIRTY_STATE start=refused peer=preserved monitor=absent'; then
+    echo 'RC0 requires the dirty NFS monitor state refusal proof' >&2
+    exit 1
+fi
+for recovery in nfs-lock-recovery-boot nfs-lock-recovery-unreachable; do
+    log="$evidence/rc0-management.$recovery.driver.log"
+    if ! sh "$external/support/qemu-rc0-management.sh" "$output/images" "$output/host/bin/go" \
+        "$evidence/rc0-management.$recovery" "$recovery" > "$log" 2>&1; then
+        cat "$log" >&2
+        exit 1
+    fi
+    cat "$log"
+done
+python3 -B "$external/support/qemu-rc0-pair.py" --nfs-recovery-evidence "$evidence"
 
 if [ -n "$reports" ]; then
+    recovery_logs=$(python3 -B "$external/support/qemu-rc0-pair.py" --nfs-recovery-files)
+    for name in $recovery_logs; do
+        chmod a+r "$reports/$name"
+    done
     comparison="$reports/comparison/rc0-armv5"
     mkdir -p -- "$comparison"
     for artifact in zImage versatile-pb.dtb rootfs.ext2; do

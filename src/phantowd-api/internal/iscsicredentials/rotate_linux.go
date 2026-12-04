@@ -6,6 +6,7 @@
 package iscsicredentials
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"maps"
@@ -15,6 +16,7 @@ import (
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicy"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicystore"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/revisionstore"
+	"golang.org/x/sys/unix"
 )
 
 // ReviewOfflineRotation observes publication evidence without opening a writer
@@ -76,7 +78,41 @@ func CompleteOfflineRotation(ctx context.Context, directory *os.File, policy *na
 	if err := policy.Verify(ctx); err != nil {
 		return ErrReview
 	}
-	if err := revisionstore.ReconcilePublishedIntent(ctx, directory, codec(), next); err != nil {
+	if err := revisionstore.ReconcilePublishedIntentWithCheck(ctx, directory, codec(), next, func() error {
+		return policy.Verify(ctx)
+	}); err != nil {
+		return mapError(err)
+	}
+	return mapError(policy.Verify(ctx))
+}
+
+// PublishOfflineRotationStage resumes only the approved replacement under the
+// existing publication intent. A separate confirmation retires the intent.
+func PublishOfflineRotationStage(ctx context.Context, directory *os.File, policy *naspolicystore.Lease, expected uint64,
+	baseBytes, nextBytes []byte, baseProof, nextProof unix.Stat_t) error {
+	next, confirmed, err := readRotationInput(ctx, policy, expected, bytes.NewReader(nextBytes))
+	if err != nil {
+		return err
+	}
+	base, err := readCredentialInput(bytes.NewReader(baseBytes))
+	if err != nil || base.Revision != expected {
+		return ErrInvalid
+	}
+	if count, err := matchPolicyCredentials(confirmed, credentialValues(base)); err != nil || count != len(base.Entries) {
+		return ErrInvalid
+	}
+	rotationCodec := codec()
+	rotationCodec.ValidateTransition = func(base, next document) error {
+		// Both documents already match the exact same confirmed references.
+		if maps.Equal(credentialValues(base), credentialValues(next)) {
+			return ErrInvalid
+		}
+		return nil
+	}
+	if err := policy.Verify(ctx); err != nil {
+		return ErrReview
+	}
+	if err := revisionstore.ResumeUnpublishedIntent(ctx, directory, rotationCodec, base, next, baseProof, nextProof); err != nil {
 		return mapError(err)
 	}
 	return mapError(policy.Verify(ctx))

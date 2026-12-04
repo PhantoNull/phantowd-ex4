@@ -42,6 +42,99 @@ func TestInspectDownloadsOnlySignedExactGitHubReleaseAssets(t *testing.T) {
 	}
 }
 
+func TestInspectRequiresTheExactSignedRC0ComparisonBeforePayloadRequests(t *testing.T) {
+	const base = "/repos/PhantoNull/phantowd-ex4/releases"
+	names := []string{"zImage", "versatile-pb.dtb", "rootfs.ext2", "buildroot.config", "linux.config",
+		"buildroot-show-info.json", "sbom.cdx.json", "license-manifest.csv", "host-license-manifest.csv", "legal-files.sha256"}
+	commit := strings.Repeat("a", 40)
+	text := "format=phantowd-rc0-reproducibility-v2\ncommit=" + commit + "\ntree=" + strings.Repeat("b", 40) +
+		"\nrun_id=42\nrun_attempt=1\nlanes=one,two\nflashable=no\ninstallable=no\ncomparison=byte-for-byte\nsha256sums=\n"
+	payloads := make([]releaseverify.PayloadSpec, 0, len(names))
+	dir := t.TempDir()
+	for _, name := range names {
+		data := []byte("fixture-" + name)
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		text += fmt.Sprintf("%x  %s\n", sha256.Sum256(data), name)
+		payloads = append(payloads, releaseverify.PayloadSpec{Name: name, Role: "research"})
+	}
+	readReceipt := func(content string) *releaseverify.RC0ComparisonReceipt {
+		t.Helper()
+		receipt, err := releaseverify.ReadRC0ComparisonReceipt(strings.NewReader(content))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return receipt
+	}
+	receipt := readReceipt(text)
+	alternate := readReceipt(strings.Replace(text, "run_attempt=1", "run_attempt=2", 1))
+	seed := sha256.Sum256([]byte("disposable GitHub RC0 manifest test key"))
+	key := ed25519.NewKeyFromSeed(seed[:])
+	public := key.Public().(ed25519.PublicKey)
+	spec := releaseverify.BuildSpec{ReleaseVersion: "v0.1.0", Channel: "nightly", ModelID: "phantowd-ex4-research",
+		HardwareRevisions: []string{"qemu-armv5-only"}, BuildrootVersion: "2025.02.18", KernelVersion: "6.18.66",
+		MinimumInstaller: "v0.1.0", RC0Comparison: receipt}
+	manifest, err := releaseverify.BuildUnsignedManifest(spec, payloads, dir, public)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := [][]byte{manifest, ed25519.Sign(key, manifest)}
+	files := append([]string{ManifestName, SignatureName}, names...)
+	for _, name := range names {
+		content = append(content, []byte("fixture-"+name))
+	}
+	var fetched atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == base+"/tags/v0.1.0" {
+			assets := make([]releaseAsset, len(files))
+			for i, name := range files {
+				assets[i] = releaseAsset{ID: int64(i + 1), Name: name, Size: int64(len(content[i])),
+					URL: "http://" + r.Host + fmt.Sprintf("%s/assets/%d", base, i+1), State: "uploaded"}
+			}
+			_ = json.NewEncoder(w).Encode(release{ID: 1, TagName: "v0.1.0", Prerelease: true, Immutable: true, Assets: assets})
+			return
+		}
+		for i, data := range content {
+			if r.URL.Path == fmt.Sprintf("%s/assets/%d", base, i+1) {
+				if i >= 2 {
+					fetched.Add(1)
+				}
+				writeBytes(w, data)
+				return
+			}
+		}
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+	options := Options{APIBase: server.URL, Owner: "PhantoNull", Repository: "phantowd-ex4",
+		Tag: "v0.1.0", PublicKey: public, ModelID: spec.ModelID, Revision: spec.HardwareRevisions[0], Channel: spec.Channel}
+	for _, tc := range []struct {
+		name, status string
+		input        *releaseverify.RC0ComparisonReceipt
+	}{
+		{"missing", "required", nil},
+		{"other attempt", "mismatch", alternate},
+		{"exact", "matched", receipt},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			options.RC0Comparison = tc.input
+			result, err := Inspect(context.Background(), options)
+			report := result.Verification
+			valid := tc.input == receipt
+			wantRequests := int32(0)
+			if valid {
+				wantRequests = int32(len(names))
+			}
+			if err != nil || !report.SignatureValid || report.Valid != valid || report.ArtifactsChecked != valid ||
+				report.RC0ComparisonStatus != tc.status || report.SignedRC0ComparisonSHA256 != receipt.SHA256() ||
+				report.InstallationAuthorized || fetched.Swap(0) != wantRequests {
+				t.Fatalf("unexpected receipt check: %+v, error %v", report, err)
+			}
+		})
+	}
+}
+
 func TestInspectAmbiguousImmutableMetadataNeverRequestsAssets(t *testing.T) {
 	fixture := newReleaseFixture(t, []byte("synthetic payload"))
 	fixture.metadataTransform = func(body string) string {

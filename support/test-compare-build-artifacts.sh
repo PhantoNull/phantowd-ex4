@@ -649,6 +649,16 @@ cp "$temporary/registry-reopen.log" "$registry/$registry_reopen"
 run_receipt --lane-source 123456789 2 two > "$registry/source.txt"
 seal_registry
 run_receipt --verify-volume-registry "$registry" "$full_receipt" 123456789 2 two >/dev/null
+expect_no_receipt --verify-volume-registry-resume "$registry" "$full_receipt" 123456789 2 two
+sed 's/append=published/append=resumed inode=retained absent_intent=refused alias=refused retry=verified/' \
+    "$temporary/registry-seed.log" > "$registry/$registry_seed"
+sed 's/publication=confirmed inode=retained/publication=confirmed stage_inode=retained/' \
+    "$temporary/registry-reopen.log" > "$registry/$registry_reopen"
+seal_registry
+run_receipt --verify-volume-registry-resume "$registry" "$full_receipt" 123456789 2 two >/dev/null
+cp "$temporary/registry-reopen.log" "$registry/$registry_reopen"
+seal_registry
+expect_no_receipt --verify-volume-registry-resume "$registry" "$full_receipt" 123456789 2 two
 
 state_recovery="$temporary/state-recovery"
 mkdir "$state_recovery"
@@ -817,6 +827,21 @@ awk -v report="$file_services_read_only" '1; /^PHANTOWD_RC0_NAS_READ_ONLY_SAVE /
 seal_recovery_layout "$@"
 expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one file-services-read-only-save
 grep -F "state-recovery evidence lacks an ordered result and shutdown in $read_only_log" "$temporary/receipt-error" >/dev/null
+
+cp "$temporary/state-read-only-file-services.log" "$state_recovery/$read_only_log"
+seal_recovery_layout "$@"
+expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one file-services-staged-chap
+grep -F "state-recovery evidence lacks an ordered result and shutdown in $chap_log" "$temporary/receipt-error" >/dev/null
+staged_chap='PHANTOWD_RC0_CHAP_STAGE_PUBLICATION exact=verified mismatch=refused same_object=refused staged_inode=retained retry=verified confirmation=separate'
+cp "$state_recovery/$chap_log" "$temporary/legacy-chap.log"
+awk -v report="$staged_chap" '1; /^PHANTOWD_RC0_CHAP_ROTATION_REVIEW / { print report }' \
+    "$temporary/legacy-chap.log" > "$state_recovery/$chap_log"
+seal_recovery_layout "$@"
+run_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one file-services-staged-chap >/dev/null
+awk -v report="$staged_chap" '/^PHANTOWD_RC0_CHAP_ROTATION_REVIEW / { print report } 1' \
+    "$temporary/legacy-chap.log" > "$state_recovery/$chap_log"
+seal_recovery_layout "$@"
+expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one file-services-staged-chap
 
 initial="$temporary/initial-recovery"
 mkdir "$initial"

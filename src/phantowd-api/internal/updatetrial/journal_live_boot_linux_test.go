@@ -13,7 +13,93 @@ import (
 	"time"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/bootidentity"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/revisionstore"
 )
+
+func TestFallbackConfirmationRechecksBootAndHealthBeforeRetiringIntent(t *testing.T) {
+	const maximumAge = time.Second
+	fallbackID := strings.Repeat("b", 32)
+	fallbackElapsed := 2 * time.Second
+	for _, check := range []struct {
+		name string
+		id   string
+		at   time.Duration
+		err  error
+		want error
+	}{
+		{name: "last fresh sample", id: fallbackID, at: fallbackElapsed + maximumAge},
+		{name: "expired readiness", id: fallbackID, at: fallbackElapsed + maximumAge + time.Nanosecond, want: ErrHealthPending},
+		{name: "different boot", id: strings.Repeat("c", 32), at: fallbackElapsed, want: ErrTransition},
+		{name: "clock moved backward", id: fallbackID, at: fallbackElapsed - time.Nanosecond, want: ErrTransition},
+		{name: "unavailable clock", err: errors.New("synthetic clock read failure"), want: ErrBootEvidenceUnavailable},
+	} {
+		t.Run(check.name, func(t *testing.T) {
+			path, directory := testDirectory(t)
+			journal, err := OpenJournal(directory)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer journal.Close()
+			initial, _, _ := newFixture(t)
+			binding := initial.data.Binding
+			journal.readBoot = func() (string, time.Duration, error) { return strings.Repeat("a", 32), 0, nil }
+			pending, err := journal.BeginFromRunningBoot(binding, time.Minute)
+			if err != nil {
+				t.Fatal(err)
+			}
+			review, err := journal.MarkInterrupted(pending.Revision())
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			reads := 0
+			intentPath, currentPath := filepath.Join(path, intentName), filepath.Join(path, currentName)
+			journal.readBoot = func() (string, time.Duration, error) {
+				reads++
+				if reads == 1 {
+					return fallbackID, fallbackElapsed, nil
+				}
+				return check.id, check.at, check.err
+			}
+			got, err := journal.ConfirmFallback(review.Revision(), binding.TrialID, binding.FallbackSHA256,
+				readyHealth(fallbackID, fallbackElapsed), maximumAge)
+			if !errors.Is(err, check.want) || reads != 2 {
+				t.Fatalf("fallback used stale publication evidence: reads=%d phase=%v err=%v", reads, got.Phase(), err)
+			}
+			current, err := journal.Load()
+			if check.want == nil {
+				if err != nil || current != got || current.Phase() != FallbackConfirmed || current.reviewedCandidate() != review {
+					t.Fatalf("fresh confirmation did not preserve the candidate review: %+v %v", current, err)
+				}
+				return
+			}
+			if !errors.Is(err, revisionstore.ErrReview) {
+				t.Fatalf("late refusal exposed a confirmation: %+v %v", current, err)
+			}
+			if info, err := os.Stat(intentPath); err != nil || !info.Mode().IsRegular() || info.Size() != 0 {
+				t.Fatalf("late refusal lost its publication intent: %v", err)
+			}
+			data, err := os.ReadFile(currentPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			attempt, err := Decode(data)
+			if err != nil || attempt.Phase() != FallbackConfirmed || attempt.reviewedCandidate() != review ||
+				attempt.data.FallbackBootID != fallbackID || attempt.data.FallbackConfirmedAt != fallbackElapsed {
+				t.Fatalf("late refusal lost the attempted confirmation or prior review: %+v %v", attempt, err)
+			}
+			if err := journal.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if reopened, err := OpenJournal(directory); !errors.Is(err, revisionstore.ErrReview) {
+				if err == nil {
+					reopened.Close()
+				}
+				t.Fatalf("reopen lost the publication review: %v", err)
+			}
+		})
+	}
+}
 
 func TestFallbackRecoveryChecksBootAndHealthBeforeRetiringIntent(t *testing.T) {
 	path, directory := testDirectory(t)

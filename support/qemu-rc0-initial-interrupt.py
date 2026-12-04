@@ -15,6 +15,8 @@ TLS_STAGE_READY = b"PHANTOWD_RC0_TLS_STAGE_READY previous=authenticated approved
 TLS_PARTIAL_READY = b"PHANTOWD_RC0_TLS_PARTIAL_READY previous=authenticated approved=separate-volume stage=synced publication=incomplete"
 ADMIN_READY = b"PHANTOWD_RC0_ADMIN_PASSWORD_CUT_READY https=verified rotation=committed other_session=revoked supervisor=live"
 ADMIN_INTERRUPTED = "PHANTOWD_RC0_ADMIN_PASSWORD_INTERRUPTED guest=armv5 signal=SIGKILL committed=true"
+NFS_INTENT_READY = b"PHANTOWD_RC0_NFS_INTENT_CUT_READY intent=synced originals=retained"
+NFS_INTENT_INTERRUPTED = "PHANTOWD_RC0_NFS_INTENT_GUEST_INTERRUPTED guest=armv5 signal=SIGKILL synced=true"
 
 
 def interrupt_guest(log, command, ready=STAGED):
@@ -50,6 +52,7 @@ def main():
         "--tls-staged-replacement": (TLS_STAGE_READY, TLS_INTERRUPTED),
         "--tls-incomplete-replacement": (TLS_PARTIAL_READY, TLS_INTERRUPTED),
         "--admin-password": (ADMIN_READY, ADMIN_INTERRUPTED),
+        "--nfs-recovery-intent": (NFS_INTENT_READY, NFS_INTENT_INTERRUPTED),
     }
     if arguments and arguments[0] in checkpoints:
         ready, interrupted = checkpoints[arguments.pop(0)]

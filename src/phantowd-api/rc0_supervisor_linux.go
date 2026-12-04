@@ -103,6 +103,9 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 	}
 	var runtimeOwners atomic.Pointer[rc0ServiceOwners]
 	approval, initialStatus := rc0StartupStorage(approval, rc0KernelVersatileResearchMachine())
+	if plan.NFSRecoverySHA256 != "" && (approval == nil || approval.NFS == nil || control == nil || started == nil) {
+		return rc0StartupFailure(rc0StartupNFSConfig, errRC0Review)
+	}
 	var cooling *rc0RuntimeCooling
 	if approval != nil {
 		cooling = &rc0RuntimeCooling{observe: rc0KernelVersatileResearchMachine}
@@ -227,6 +230,27 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 			return errRC0Review
 		}
 		var nfs *registeredNFS
+		var monitor *rc0NFSMonitorState
+		var recovery *rc0NFSRecoveryBoot
+		if plan.NFSRecoverySHA256 != "" {
+			recovery, err = openRC0NFSRecoveryBoot(ctx, stateRoot, plan, approval, known)
+			if err != nil {
+				return rc0StartupFailure(rc0StartupNFSConfig, err)
+			}
+			defer func() { result = errors.Join(result, recovery.close()) }()
+			monitor = recovery.monitor
+		} else if approval.NFS != nil {
+			if err := settleRC0NFSPromotion(ctx, stateRoot, plan.Installation, known); err != nil {
+				return rc0StartupFailure(rc0StartupNFSConfig, err)
+			}
+			monitor, err = openRC0NFSMonitorState(ctx, stateRoot)
+			if err != nil {
+				return rc0StartupFailure(rc0StartupNFSConfig, err)
+			}
+			if monitor != nil {
+				defer func() { result = errors.Join(result, monitor.close()) }()
+			}
+		}
 		var stopNFSWatch func()
 		var smb *registeredSamba
 		var iscsi *backingpin.NetworkTarget
@@ -246,9 +270,21 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 				}
 				control.stopSamba = smb.Stop
 			}
-			nfs, err = startRC0NFS(ctx, control, approval, owner, identities, storage)
+			startCtx := ctx
+			if recovery != nil {
+				var stop context.CancelFunc
+				startCtx, stop = context.WithTimeout(ctx, rc0NFSRecoveryStartupBudget)
+				defer stop()
+			}
+			nfs, err = startRC0NFS(startCtx, control, approval, owner, identities, storage, monitor)
 			if err != nil {
 				return err
+			}
+			if recovery != nil {
+				if err := recovery.notify(startCtx); err != nil {
+					recovery.failed.Store(true)
+					return rc0StartupFailure(rc0StartupNFS, errors.Join(err, nfs.checkManagedStorage(context.WithoutCancel(ctx))))
+				}
 			}
 			if nfs != nil {
 				control.checkNFS = nfs.checkManagedStorage
@@ -276,7 +312,16 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 				stopNFSWatch()
 			}
 			if nfs != nil {
-				result = errors.Join(result, nfs.Close(context.WithoutCancel(ctx)))
+				stopped := context.WithoutCancel(ctx)
+				result = errors.Join(result, nfs.Close(stopped))
+				if result == nil && recovery != nil && control.drained.Load() {
+					snapshot, err := owner.Snapshot(stopped)
+					if err != nil || snapshot.Revision != recovery.intent.PolicyRevision {
+						result = errors.Join(errRC0Review, err)
+					} else {
+						result = recovery.promote(stopped, known)
+					}
+				}
 			}
 			if smb != nil {
 				result = errors.Join(result, smb.Close())

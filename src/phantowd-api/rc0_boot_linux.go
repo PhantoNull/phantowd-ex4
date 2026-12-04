@@ -25,6 +25,7 @@ var rc0BootKeys = map[string]bool{
 	"format": true, "installation_id": true, "listen_address": true, "origin": true,
 	"state_mount_id": true, "state_root_inode": true, "policy_sha256": true, "tls_leaf_sha256": true,
 	"storage_sha256": true, "network_trial_slot": true, "network_trial_mac": true, "network_trial_proposal_sha256": true,
+	"nfs_recovery_sha256": true,
 }
 
 type rc0BootPlan struct {
@@ -37,6 +38,7 @@ type rc0BootPlan struct {
 	PolicySHA256               string `json:"policy_sha256"`
 	TLSLeafSHA256              string `json:"tls_leaf_sha256"`
 	StorageSHA256              string `json:"storage_sha256,omitempty"`
+	NFSRecoverySHA256          string `json:"nfs_recovery_sha256,omitempty"`
 	NetworkTrialSlot           string `json:"network_trial_slot,omitempty"`
 	NetworkTrialMAC            string `json:"network_trial_mac,omitempty"`
 	NetworkTrialProposalSHA256 string `json:"network_trial_proposal_sha256,omitempty"`
@@ -100,7 +102,9 @@ func decodeRC0BootPlan(data []byte) (rc0BootPlan, error) {
 		plan.Format != rc0BootFormat || plan.Installation == "" || !plan.validTransport() || !plan.validNetworkTrial() ||
 		plan.StateMountID == 0 || plan.StateRootInode == 0 ||
 		!validRC0SHA256(plan.PolicySHA256) || !validRC0SHA256(plan.TLSLeafSHA256) ||
-		plan.StorageSHA256 != "" && !validRC0SHA256(plan.StorageSHA256) {
+		plan.StorageSHA256 != "" && !validRC0SHA256(plan.StorageSHA256) ||
+		plan.NFSRecoverySHA256 != "" && (!validRC0SHA256(plan.NFSRecoverySHA256) ||
+			plan.StorageSHA256 == "" || plan.NetworkTrialSlot != "") {
 		return rc0BootPlan{}, errRC0Review
 	}
 	return plan, nil

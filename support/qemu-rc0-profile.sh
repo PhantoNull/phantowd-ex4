@@ -36,6 +36,7 @@ stat_path() {
 [ -n "$(stat_path /usr/sbin/nft)" ] || { echo 'Missing RC0 nftables executable' >&2; exit 1; }
 [ -n "$(stat_path /usr/bin/phantowd-api)" ]
 [ -n "$(stat_path /etc/init.d/S51phantowd-management)" ]
+[ -n "$(stat_path /etc/init.d/S06phantowd-nfs-profile)" ]
 for helper in /usr/sbin/rpcbind /usr/sbin/rpc.mountd /usr/sbin/rpc.nfsd /usr/sbin/exportfs /usr/bin/rpcinfo /sbin/mount.nfs; do
     [ -n "$(stat_path "$helper")" ] || { echo "Missing RC0 NFS helper: $helper" >&2; exit 1; }
 done
@@ -83,7 +84,7 @@ check_nfs() {
         [ -r "/proc/net/$family" ] || return 1
         for table in "/proc/net/$family" "/proc/net/${family}6"; do
             [ -e "$table" ] || continue
-            awk -v family="$family" 'NR > 1 && $2 ~ /:(006F|0801)$/ && (family == "udp" || $4 == "0A") { active=1 } END { exit active }' "$table" || return 1
+            awk -v family="$family" 'NR > 1 && $2 ~ /:(006F|0801|4E51)$/ && (family == "udp" || $4 == "0A") { active=1 } END { exit active }' "$table" || return 1
         done
     done
     mount -t nfsd -o ro nfsd /proc/fs/nfsd || return 1
@@ -97,6 +98,10 @@ if check_nfs; then
     echo 'PHANTOWD_RC0_NFS_DORMANT version=3 threads=0 rpc=absent listeners=absent exports=empty'
 else
     echo 'PHANTOWD_RC0_NFS_ERROR dormant NFSD/RPC verification failed'
+    exit 1
+fi
+if [ "$(cat /proc/sys/fs/nfs/nlm_tcpport)" != 20049 ] || [ "$(cat /proc/sys/fs/nfs/nlm_udpport)" != 20049 ]; then
+    echo 'PHANTOWD_RC0_NFS_ERROR lock manager ports are not pinned'
     exit 1
 fi
 if pidof smbd nmbd winbindd >/dev/null 2>&1; then

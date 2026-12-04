@@ -776,8 +776,12 @@ and recovery do not. **Depends on:** M0 for tests; M7 for physical placement.
   and role bytes through refused confirmations and a repeated resume, then
   separate boot admission and authentication using the original HTTPS identity.
   An explicit offline action can retain an incomplete first stage under a
-  fixed private name. Known partial roles are synced and moved as the original
-  directory. A complete stage stays available for independent resumption.
+  sequence of three fixed private names. Known partial roles are synced and
+  moved as the original directory. A complete stage stays available for
+  independent resumption. A missing earlier slot, unexpected retained state
+  or a full roster leaves the current stage available for review. The ARMv5
+  fixture verifies all three retained inodes and partial bytes across a
+  reboot, followed by authenticated HTTPS with the confirmed initial state.
   The root launcher can separately complete a volatile boot publication
   whose verified state clone survives and whose retained roles match the
   independent policy, boot record and storage proof. It creates only absent
@@ -1418,6 +1422,10 @@ are missing. **Depends on:** M1; M7 for hardware.
   vet/race, Windows and ARMv5 cross-compilation pass. The existing guest fixture
   now uses the writer; execution on this changed head remains pending. No product
   bootstrap, registration UI/CLI, adoption, physical identity or mount authority.
+  RC0 offline resumption accepts independent canonical approvals for the
+  current registry and its complete staged successor. It requires the existing
+  intent and retains the original staged inode through publication. A separate
+  confirmation keeps service startup fenced until the successor is approved.
 - **M3.3 — Gate compatibility and mounting.** Define a per-layout/filesystem
   allowlist with evidence. Inspect before assembly/mounting; journal replay and
   automatic MD actions can write even during a supposedly read-only assessment.
@@ -1642,6 +1650,83 @@ must map to exactly one object in complete sysfs inventory; an unmapped nonzero
 device fails closed. Major-zero pseudo-filesystems do not imply a block source.
 
 ## M4: Supervised SMB and NFS
+
+The RC0 ingress guard reserves port 20050 for NSM and permits its discovery
+and upcalls only through the kernel's IPv4 loopback path. Approved NFS clients
+retain access to the existing NFSv3 TCP endpoints. Both listed and unlisted
+network clients are denied on the reserved port. Host packet enforcement
+and ARMv5 RC0 startup exercise the same filter. An isolated three-guest
+experiment with temporary monitors demonstrated byte-range contention and
+reacquisition. Reboot notification and lock reclaim remain open.
+[NFS owner contract](src/phantowd-api/internal/nfsowner/README.md)
+
+The offline RC0 monitor-state command now prepares a dedicated ext4
+layout under the admitted state root. ARMv5 verifies the fixed account,
+stopped-state exclusion, empty interrupted resumption and preservation
+of unexpected data. Both clean RC0 build lanes require the guest receipt.
+The RC0 supervisor now binds a provisioned clean directory to its
+owned monitor, verifies process and registration, and keeps it alive
+until NFSD has drained. The isolated locking fixture exercises the
+normal init path, stops with no reserved listener and refuses leftover
+peer records. The optional interruption campaign checkpoints an actual
+client lock and write, terminates the virtual machines, and uses the same
+state and data disks for a fresh server boot. It requires the retained
+record and state counter to match both boots, the file data to survive,
+and the refused start to leave no NFS process or packet-filter authority.
+The live-client QEMU fixture restarts only the server, preserves the
+original peer record and notifies the still-mounted Linux client during
+lockd grace. It requires the same byte range to become occupied again and
+ties its subsequent release to the original client file descriptor. This
+uses an explicitly prepared guest fixture. The stopped-state recovery
+review now confirms independent policy bytes, reopens the exact monitor
+layout and matches each retained numeric peer to the admitted export policy.
+It reports the next state counter for an active roster and marks a retired
+queue for interruption review. Stopped-state preparation now atomically
+publishes a synced root-owned intent for the exact reviewed digest. The
+original counter and peer files are retained. The candidate must settle the
+same intent after a lost response and refuse ordinary NFS startup while the
+intent exists, including with an empty monitor queue. The QEMU campaign
+reopens that intent after an abrupt guest termination and verifies the
+original data, counter and record. The notification owner now binds a
+durable per-peer journal to the prepared intent and Linux boot ID. The
+live-client QEMU fixture persists the attempt before the notifier and
+reopens the acknowledgement after the exact peer replies. Uncertain
+attempts remain distinct from acknowledged peers and require review.
+The RC0 boot grant binds a separately approved NFS-only recovery to the
+exact intent. The supervisor prepares a fresh ext4 monitor workspace,
+retains the original database and waits for acknowledgements before
+publishing readiness. The ordinary API sends only to confirmed on-link
+IPv4 peers from the approved source address and interface. It checks the
+lockd grace budget, uses exact UDP RPC replies from the connected peer,
+and records uncertain outcomes without retransmission. Both normal-init
+ARMv5 campaigns use the ordinary API, with a surviving client and an
+unreachable peer. After confirmed drain and managed shutdown, RC0
+publishes an ext4 receipt and exchanges the monitors. It archives the
+original monitor, intent and delivery records under the original state
+counter. The ordinary startup resumes a captured post-exchange state
+across a kernel reboot using that exact receipt. Local ext4 tests cover
+each persisted rename boundary. For a recovery interrupted before drain,
+the stopped review now verifies both monitors and the previous-boot
+journal, and calculates a successor with a later counter and the union
+of admitted peers. Explicit confirmation retains that plan beside both
+originals. The isolated unreachable-peer campaign verifies this offline
+preparation across a real ARMv5 reboot. Publishing an NFS-only boot
+grant for that exact successor adopts its canonical monitor, retains
+the earlier monitors and journal in an archive and hands the supervisor
+the later intent. Native ext4 tests resume each relocation boundary.
+In QEMU the same client survives the interrupted and unreachable
+server boots, receives only the successor counter, reclaims its lock
+and releases it through the original descriptor. A first recovery can
+also resume an incomplete monitor setup with an absent or empty
+delivery journal under the same exact grant. Native ext4 tests cover
+the valid preparation boundaries and refuse inconsistent layouts.
+An interrupted ARMv5 guest reuses its prepared monitor and empty
+journal, and the original client receives the reserved counter exactly
+once. The clean RC0 comparison and offline replay require both campaigns
+from each lane and bind their logs to the lane identity and payload receipt.
+Physical EX4 qualification remains open.
+[Monitor state contract](src/phantowd-api/internal/nfsowner/README.md)
+[Interruption fixture](support/QEMU-FAST-TESTS.md#managed-nfsv3-lock-interruption)
 
 Local controlled-restart coverage now exercises two complete retained NFSD
 lifetimes with real NFSv3/TCP mounts, fsynced writes and previous-cycle byte
@@ -3552,6 +3637,20 @@ not host/QEMU progress.
   For a preallocated RC0 LUN, the host verifier can also apply the runtime
   ext4 extent check to the same pinned read-only file after hashing. Reserved
   unwritten blocks pass the extent check and holes fail it.
+  The pinned LUN manifest can also qualify a set of raw backup files before
+  a restore. The combined check verifies the backups before opening the
+  restored set, rejects shared inodes and rechecks both sets before reporting
+  success. The Linux rehearsal passes with sparse raw backups and restored
+  ext4 files checked by the RC0 extent verifier. It refuses a damaged backup
+  and a byte-identical backup replacement during restore verification.
+  [Raw LUN backup and restore checks](STORAGE-COMPATIBILITY.md#verify-lun-data-and-configuration)
+  The same pinned manifest can produce a destination budget for fully
+  allocated LUNs. It rounds each LUN to the selected ext block size and
+  reserves an inode for each file. A synthetic GPT/ext4 replay passed the
+  pinned comparison and separately detected a byte shortage, an inode
+  shortage and mismatched block geometry. The filesystem review still
+  applies when the counters meet both requirements.
+  [LUN restore budget](STORAGE-COMPATIBILITY.md#estimate-space-for-a-lun-restore)
   The ARMv5 SMB fixture also publishes a synthetic share restored from a
   GNU tar archive. The previously built RC0 image denied the permitted
   read with Samba built without ACL support. RC0 now selects the Buildroot
@@ -4067,6 +4166,10 @@ support per tested combination; refuse untested combinations without mutation.
   empty intent. The transaction test kills the writer after rename. The ARMv5
   pair verifies recovery of that role layout before authenticating to the
   original LUNs with the replacement.
+  The stopped console can publish a complete interrupted stage using distinct
+  approved copies of both vault revisions and the confirmed NAS policy.
+  It preserves the staged inode and keeps the original intent active until
+  the separate post-publication confirmation.
   The stopped RC0 console can review the current revision and distinguish a
   retained replacement stage from an intent awaiting completion. The report
   omits CHAP references and values and requires the boot grant to be withdrawn.
@@ -4457,6 +4560,11 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   role. The paired preview checks the entire signed roster and the locked
   component versions. The runner rechecks the embedded image comparison
   and stages only its verified kernel, device tree and root filesystem.
+  New receipt-bound manifests for the nightly QEMU target include the exact
+  receipt digest in the bytes covered by the signature. Local inspection,
+  staging and GitHub inspection require the same receipt before accessing any
+  payload, even when a different build attempt recorded identical images.
+  Existing schema 1 bundles remain verifiable.
 - **M10.3 — Target transaction.** Explicit preflight, staged, verified, installing,
   boot-pending, health-confirmed and recovery states. Journal durable boundaries;
   check space/power prerequisites. An ambiguous state must not restart installation
@@ -4481,8 +4589,14 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   and terminal review. After a reviewed candidate boot, the same journal
   can confirm the independently verified fallback using a distinct kernel
   boot and fresh readiness checks. It retains the original review reason and
-  candidate observation. Product boot observation, storage placement, layout
-  and rollback behavior require their own qualification.
+  candidate observation. Both fallback confirmation calls recheck the boot
+  and readiness after syncing the replacement and before retiring its intent.
+  An ARMv5 QEMU ext4 run confirmed that a fresh boundary sample passes and
+  that an expired sample, changed boot, regressed clock or unavailable clock
+  keeps the confirmation in review across reopen. An owner who retains an
+  independent approval can reconcile the attempted publication with fresh
+  evidence from that fallback boot. Product boot observation, storage placement,
+  layout and rollback behavior require their own qualification.
   The journal can also bind preparation to the running kernel boot. If the
   candidate stops before recording its boot, the recovery owner can retain
   interruption review and confirm the exact fallback from a distinct boot
@@ -4515,7 +4629,17 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   the trial refuse pending evidence. A child short-write test and a disposable
   ARMv5 ext4 test exercise publication failure while preserving the current
   record. A synced publication intent remains until the replaced record is
-  durable. A process killed just after rename leaves review evidence, even
+  durable. If a fallback confirmation stops before rename, its independently
+  retained approval can identify the exact previous candidate review. Host
+  and ARMv5 ext4 tests preserve a partial stage, a synced stage and intent,
+  and a stage already moved before its intent. In every case the review
+  keeps its original revision and a new confirmation uses fresh health.
+  The stopped RC0 console can retain this evidence using a private approval
+  descriptor and its independently recorded SHA-256. The ARMv5 maintenance
+  rehearsal refuses the operation with the grant active, a wrong hash or
+  the stage itself as the approval. After withdrawal it retains the stage
+  and intent and preserves the original review across a repeated request.
+  A process killed just after rename leaves review evidence, even
   when the pending file is gone. The trial journal preserves the intent and
   record for recovery. An explicit same-boot rehearsal now retains the exact
   approval outside the journal before publishing a fallback confirmation.
@@ -4523,8 +4647,17 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   observer verifies the original approved bytes, running fallback and fresh
   readiness. Recovery retires the intent and keeps the original inode,
   revision and candidate review. The previous approval cannot be reused on
-  a different kernel boot. The dedicated unit still needs a qualified place
-  to retain the approval and an independent physical recovery route.
+  a different kernel boot. The stopped console can instead restore the exact
+  prior candidate review while an intent still fences the attempted fallback.
+  ARMv5 ext4 tests preserve interrupted restoration evidence, refuse to
+  revert a completed fallback and require fresh health on a later boot.
+  The QEMU reboot rehearsal now also stops separate confirmation writers
+  immediately before and immediately after rename. The first case preserves
+  the synced stage and intent. The second restores the original review from
+  the independently retained approval. Both cases confirm the fallback only
+  after collecting fresh observations and preserve the original approvals.
+  The dedicated unit still needs a qualified place to retain the approval
+  and an independent physical recovery route.
   An unfamiliar entry alongside
   a valid record also blocks reopening, reads and updates while preserving
   both items for review. A two-boot ARMv5 test also kills the guest after
@@ -4745,6 +4878,15 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   Only authenticated HTTPS on IPv4 loopback may listen during the hold.
   The surrounding snapshots require zero TCP listeners and zero bound UDP sockets.
   This evidence covers the isolated cooling-hold boot grant and its shutdown.
+  The normal mixed QEMU case also requires zero TCP listeners and zero bound
+  UDP sockets before startup and after closing the fixture rendezvous and
+  draining all three data services. The RC0 boot profile pins the four
+  kernel NLM sockets to port 20049. The NFS owner includes that port in its
+  ingress policy and checks the sockets before publishing exports and
+  after stopping NFSD. The [NFS owner record](src/phantowd-api/internal/nfsowner/README.md)
+  documents the port-assignment evidence and remaining client-locking
+  qualification.
+
   The same authenticated status reports the supervisor's cooling startup
   decision separately from the service states. The dashboard can show the
   hold with no configured data services. The cooling-hold fixture checks
@@ -4847,6 +4989,9 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   and the project component's direct dependencies.
   The offline build replay can check both packaged APIs and both license
   inventories against the SPDX schema pinned by the exact build checkout.
+  The hosted replay also selects the required archives from a successful
+  run attempt, checks their GitHub sizes and digests before extraction,
+  and runs the same exact-checkout verification in a temporary directory.
   Run `47120013359` at `ce786e6` reproduced both comparison receipts and
   passed this check for each lane.
   [Independent build replay](support/REPRODUCIBILITY.md#recheck-a-retained-rc0-build)

@@ -2429,3 +2429,95 @@ never rebuilds an outdated image automatically.
 This changes the host environment, not the target configuration or validation
 ladder. Measure hosted timings rather than assuming a cache hit implies a
 fast build. Keep clean builds separate from reused local outputs.
+
+## Managed NFSv3 lock interruption
+
+Use the optional campaign with an RC0 image that includes the NFS lockd
+profile, the provisioned monitor identity, and nfs-utils built with libcap.
+Pass the image directory, the pinned host Go executable and a fresh log prefix.
+
+```sh
+sh support/qemu-rc0-management.sh "$images" "$go_binary" "$logs/nfs-lock" nfs-lock-interruption
+```
+
+The private ARMv5 client holds an NFSv3 TCP write lock while the server
+verifies contention and checks the client's fsynced data. The harness kills
+both guests at that boundary, then boots a fresh server with the same two
+state and data volumes. The second boot refuses ordinary startup and
+confirms there is no NFS runtime or packet filter left over. The harness
+matches the fingerprints of the real peer record and state counter across
+the first two boots. After stopped preparation, the runner interrupts the
+second server at the synced intent checkpoint. A third boot verifies the
+original record, counter and recovery intent and then unmounts both volumes.
+The preparation boot exercises a deliberately lost command response, retry,
+conflict and startup refusal with the peer queue temporarily empty. All operations use
+synthetic state owned by the fixture. The images remain read-only and the
+runner removes its disposable disks.
+
+A separate campaign retains the same client process, kernel, mount and
+file descriptor across an abrupt server restart.
+
+```sh
+sh support/qemu-rc0-management.sh "$images" "$go_binary" "$logs/nfs-live" nfs-lock-live
+```
+
+The second server retains the original monitor state and stages a copy
+of its single numeric peer record on tmpfs. The fixture starts the new
+monitor with the next odd state counter. It first verifies that the old
+byte range is free, then runs the notifier on the copy during NLM grace.
+An acknowledged notification, a conflict on that byte range, release by
+the original client and successful local reacquisition are required. The
+owner persists the attempt before notifying and reopens the durable
+acknowledgement after the reply. A repeat notification is refused. The
+client uses only the isolated Ethernet socket pair. The runner compares
+the state and record digests between boots and requires clean service drain.
+
+The fixture supplies the staged state and the notification order. RC0
+startup with retained peer records still requires review. A product
+transaction must handle peer admission, durable counter advancement,
+partial delivery and the end of NLM grace. The upstream notifier can
+resolve peer names from its queue and can end grace when the queue is empty.
+Linux declines ordinary unlock operations until grace expires.
+
+The boot-supervisor campaigns use the ordinary ARMv5 management API on
+a compatible RC0 research image:
+
+```sh
+sh support/qemu-rc0-management.sh "$images" "$go_binary" "$logs/nfs-boot" nfs-lock-recovery-boot
+sh support/qemu-rc0-management.sh "$images" "$go_binary" "$logs/nfs-unreachable" nfs-lock-recovery-unreachable
+```
+
+The first confirms that the standard init hook rejects an unrelated
+recovery digest and a grant for ordinary startup. Before starting the recovery, a disposable server prepares the new
+monitor and an empty journal. The runner interrupts that server while
+the original client stays alive. The exact grant on the next boot
+retains both prepared inodes and records the notification before
+readiness. The original client receives the reserved counter once,
+reclaims its lock and releases it after grace. A
+drained stop verifies exchange of the monitors and retained archive.
+The fixture then recreates the synced post-exchange, pre-archive layout.
+A new ARMv5 kernel boots the same disks through ordinary init, settles
+the interrupted publication and confirms the archived previous-boot
+journal and recovered counter. The second campaign replaces only the
+restarted server's virtual link with an isolated
+socket pair. The original client stays alive on its old link. The
+supervisor refuses readiness, fences NFS ingress and preserves the
+unacknowledged attempt and original database. A fresh kernel on those
+same disks then reviews and confirms a successor plan above the
+reserved counter. The test checks stale-digest refusal, retention of
+both monitor counters and the uncertain journal, idempotent confirmation
+and the ordinary boot fence. It returns the recovering server to the
+original link with the surviving client. The normal publisher adopts
+the successor and accepts republishing its exact digest. The client
+receives only the later notification, reacquires the lock and releases
+it through the original descriptor. Both campaigns keep the server's
+UTS name fixed across boots and use a 45-second recovery grace window. The notifier is bound to the approved link and numeric peer.
+The peer acknowledgement and kernel lock reclaim have separate checks.
+[Pinned nfs-utils notifier](https://raw.githubusercontent.com/linux-nfs/nfs-utils/nfs-utils-2-8-6/utils/statd/sm-notify.c) ·
+[Linux NLM unlock](https://raw.githubusercontent.com/gregkh/linux/v6.18.55/fs/lockd/svc4proc.c)
+
+The clean ext2 build keeps the driver and serial logs for both campaigns.
+The comparison and its offline replay require this evidence from each build
+lane. They recheck the retained state disk, preparation inodes, notification
+counters and shutdown sequence against the lane record and image checksums.
+[RC0 offline replay](REPRODUCIBILITY.md#recheck-a-retained-rc0-build)

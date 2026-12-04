@@ -3,6 +3,49 @@
 
 # Implementation status
 
+See the [first release evidence snapshot](board/wd/ex4/HARDWARE-QUALIFICATION.md#first-release-evidence-snapshot)
+for the current acceptance status of M0–M11. This file records component
+evidence and earlier engineering checkpoints.
+
+## RC0 local status-monitor ingress
+
+The managed NFS filter reserves TCP and UDP port 20050 and permits TCP
+discovery and upcalls through IPv4 loopback. Listed and unlisted clients
+both time out on the status-monitor port. A native Linux namespace test
+verifies an actual bound listener remains reachable locally and blocked
+from the peer namespace. An ARMv5 overlay on the retained Linux 6.18.55
+RC0 image confirms local rpcbind access, peer drops and ordinary NFS
+service drain. Monitor supervision and reboot recovery are open.
+[Retained RC0 build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47241886155)
+
+An isolated helper experiment used an inherited ext4 directory and a
+dedicated identity. The two clients' NSM records were written under that
+directory. The stock root-only rpcbind socket refused registration by the
+dedicated identity. A temporary group grant during the test isolated that
+boundary. The archived nfs-utils build also retained the full permitted
+capability mask after changing UID and GID. RC0 now selects libcap and
+checks the linkage of both NSM helpers before booting a newly built image.
+The host resolved-config check and archived negative control pass. A clean
+build and runtime privilege verification remain required.
+
+## RC0 offline NFS monitor-state preparation
+
+The normal RC0 API prepares the empty monitor database under the inherited
+ext4 state root while the boot grant is withdrawn. The image reserves the
+dedicated `phantowd-nsm` identity at UID and GID 465. The command syncs and
+publishes all three protected directories together. Explicit recovery
+completes an interrupted empty stage and preserves unexpected contents.
+The ARMv5 fixture checks the state lock, the published boot grant, malformed
+and populated stages, and continued NFS startup and clean drain.
+The supervisor can now use a provisioned clean database. The RPC owner
+starts the monitor before exports appear, restores root-only registration
+access and stops it after kernel drain. The ARMv5 overlay test exercised
+the full lifecycle with a capability-enabled Debian nfs-utils 2.8.3 helper
+on the archived RC0 kernel. Both clean RC0 builds must exercise the same
+case with the selected Buildroot nfs-utils 2.8.6. Recovery of locks after
+an interrupted boot remains open.
+[Monitor state contract](src/phantowd-api/internal/nfsowner/README.md)
+
 ## RC0 simultaneous file and block service smoke test
 
 The ARMv5 RC0 case opens SMB3, an NFSv3/TCP mount and a CHAP session with
@@ -6551,6 +6594,12 @@ Both 7.4/7.5 suites and the existing seven report projections/vet/race pass
 locally. Version-specific power JSON is checked explicitly; sentinel power
 exits are not treated as ordinary health bitmasks. No ARM runner, package,
 product parser or collector authority changes; this is characterization only.
+
+### Historical milestone estimates, 2–3 October 2026
+
+The bands below record the October planning snapshot. See the
+[first release evidence snapshot](board/wd/ex4/HARDWARE-QUALIFICATION.md#first-release-evidence-snapshot)
+for the current milestone evidence and open acceptance work.
 
 Percentages are **engineering planning estimates**, not measured test coverage,
 probabilities of success, release readiness, or a delivery-date promise. Credit
