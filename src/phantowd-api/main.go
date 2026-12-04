@@ -67,7 +67,7 @@ func main() {
 	resumeIdentities := flag.Bool("resume-rc0-service-identities", false, "complete a stopped RC0 service identity stage with the approved allocation range on stdin and state directory 3")
 	retainIdentities := flag.Bool("retain-incomplete-rc0-service-identities", false, "preserve an incomplete stopped RC0 service identity stage with the approved allocation range on stdin and state directory 3")
 	provisionSamba := flag.Bool("provision-rc0-samba-state", false, "initialize the Samba state roles in inherited RC0 state directory 3")
-	resumeSambaState := flag.Bool("resume-rc0-samba-state", false, "complete interrupted empty Samba state provisioning in inherited RC0 state directory 3")
+	resumeSambaState := flag.Bool("resume-rc0-samba-state", false, "complete or confirm empty Samba state provisioning in inherited RC0 state directory 3")
 	provisionNFSState := flag.Bool("provision-rc0-nfs-state", false, "initialize the NFS lock monitor directories in stopped RC0 state on FD 3")
 	resumeNFSState := flag.Bool("resume-rc0-nfs-state", false, "complete an interrupted empty NFS lock monitor provision in stopped RC0 state on FD 3")
 	reviewNFSState := flag.Bool("review-rc0-nfs-state", false, "review stopped NFS monitor state on FD 3 against independent NAS policy on FD 4")

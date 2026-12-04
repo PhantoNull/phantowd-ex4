@@ -21,10 +21,16 @@ func proveSambaStateRecovery(ctx context.Context) error {
 	resume := func() error {
 		return provision(ctx, exec.CommandContext(ctx, api, "--resume-rc0-samba-state"), root, nil)
 	}
-	refused := func(operation string, err error) error {
+	rejected := func(operation string, err error) error {
 		var exit *exec.ExitError
 		if !errors.As(err, &exit) || ctx.Err() != nil {
 			return fmt.Errorf("%s unexpectedly returned %v", operation, err)
+		}
+		return nil
+	}
+	refused := func(operation string, err error) error {
+		if err := rejected(operation, err); err != nil {
+			return err
 		}
 		for _, path := range []string{sambaRole, missing} {
 			if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
@@ -91,10 +97,46 @@ func proveSambaStateRecovery(ctx context.Context) error {
 	if _, err := os.Lstat(stage); !errors.Is(err, os.ErrNotExist) {
 		return errors.New("Samba recovery did not finish publication")
 	}
-	var exit *exec.ExitError
-	if err := resume(); !errors.As(err, &exit) || ctx.Err() != nil {
-		return fmt.Errorf("Samba recovery accepted already committed state: %v", err)
+	stateInfo, err := os.Stat(sambaRole + "/state")
+	if err != nil {
+		return err
 	}
-	fmt.Println("PHANTOWD_RC0_SAMBA_STATE_RECOVERY ordinary=refused absent=refused unknown=retained nonempty=retained unsafe=refused published=original replay=refused")
+	if err := resume(); err != nil {
+		return fmt.Errorf("Samba recovery could not confirm the published empty state: %w", err)
+	}
+	if err := rejected("ordinary provisioning of published state", provisionSambaState(ctx)); err != nil {
+		return err
+	}
+	for _, path := range []string{sambaRole + "/private/fixture.tdb", sambaRole + "/state/fixture.tdb"} {
+		if err := os.WriteFile(path, []byte(preserved), 0600); err != nil {
+			return err
+		}
+		if err := rejected("confirmation with committed Samba data", resume()); err != nil {
+			return err
+		}
+		if data, err := os.ReadFile(path); err != nil || string(data) != preserved {
+			return errors.New("Samba recovery changed committed data")
+		}
+		if err := os.Remove(path); err != nil {
+			return err
+		}
+	}
+	if err := os.Mkdir(stage, 0700); err != nil {
+		return err
+	}
+	if err := rejected("confirmation with both a stage and published state", resume()); err != nil {
+		return err
+	}
+	if err := os.Remove(stage); err != nil {
+		return errors.New("Samba recovery did not retain the conflicting stage")
+	}
+	for path, original := range map[string]os.FileInfo{
+		sambaRole: stageInfo, sambaRole + "/private": privateInfo, sambaRole + "/state": stateInfo,
+	} {
+		if current, err := os.Stat(path); err != nil || !os.SameFile(original, current) {
+			return errors.New("Samba recovery replaced an originally published directory")
+		}
+	}
+	fmt.Println("PHANTOWD_RC0_SAMBA_STATE_RECOVERY ordinary=refused absent=refused unknown=retained nonempty=retained unsafe=refused published=original retry=verified used=refused collision=refused")
 	return nil
 }

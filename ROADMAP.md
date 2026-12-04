@@ -1020,6 +1020,12 @@ The RC0 console can rotate one provisioned Samba credential after verifying
 management is stopped and the boot grant is withdrawn. The isolated worker
 performs a revision-checked disable, replacement while disabled and explicit
 re-enable. A stopped-only backend cannot stand in for live session revocation.
+Initial Samba provisioning can also be confirmed again after the empty
+directory has been published. The command keeps the original directories
+and refuses a boot grant, an additional stage or data in either Samba role.
+An ARMv5 ext4 rehearsal checks the original directory inodes across boots,
+then verifies refusal and the preserved contents after both roles hold data.
+[Samba state recovery](support/REPRODUCIBILITY.md#recheck-the-samba-credential-rotation)
 The stopped console can inspect a provisioned account's Samba journal
 against the identity registry and Unix journal. It reports an interrupted
 operation's phase and revision and any retained stage without opening the

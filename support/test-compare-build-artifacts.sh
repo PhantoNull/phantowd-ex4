@@ -138,7 +138,7 @@ mkdir "$smb"
 cp "$rc0_a/source.txt" "$rc0_a/rc0-armv5/SHA256SUMS" "$smb/"
 cat > "$smb/rc0-management.smb-server.log" <<'EOF'
 VFS: Mounted root (ext2 filesystem) readonly on device 8:0.
-PHANTOWD_RC0_SAMBA_STATE_RECOVERY ordinary=refused absent=refused unknown=retained nonempty=retained unsafe=refused published=original replay=refused
+PHANTOWD_RC0_SAMBA_STATE_RECOVERY ordinary=refused absent=refused unknown=retained nonempty=retained unsafe=refused published=original retry=verified used=refused collision=refused
 PHANTOWD_RC0_SMB_ENROLLMENT cli=verified early_enable=refused replacement=refused live_state=refused
 PHANTOWD_RC0_SMB_LISTENING scope=qemu-armv5
 PHANTOWD_RC0_SMB_SERVER boot=init storage=approved busy_stop=refused https=preserved drain=verified release=verified

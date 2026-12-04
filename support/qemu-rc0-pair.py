@@ -451,7 +451,7 @@ STORAGE_ISCSI_READ = (
 )
 SAMBA_STATE_RECOVERY = (
     "PHANTOWD_RC0_SAMBA_STATE_RECOVERY ordinary=refused absent=refused "
-    "unknown=retained nonempty=retained unsafe=refused published=original replay=refused"
+    "unknown=retained nonempty=retained unsafe=refused published=original retry=verified used=refused collision=refused"
 )
 
 

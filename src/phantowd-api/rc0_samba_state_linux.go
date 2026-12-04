@@ -35,7 +35,7 @@ func provisionInheritedRC0SambaState(ctx context.Context, resume bool) error {
 			if err != nil {
 				return err
 			}
-			return errors.Join(completeRC0SambaState(ctx, root), root.Close())
+			return errors.Join(resumeRC0SambaState(ctx, root), root.Close())
 		})
 	}
 	root, err := lockInheritedRC0StateRoot()
@@ -56,6 +56,27 @@ func provisionRC0SambaState(ctx context.Context, root *os.File) error {
 		return errRC0Review
 	}
 	return completeRC0SambaState(ctx, root)
+}
+
+// A retry after publication only confirms and syncs the same empty state.
+// The caller holds the state lock and keeps the boot grant withdrawn.
+func resumeRC0SambaState(ctx context.Context, root *os.File) (result error) {
+	if _, err := observeRC0PrivateStateDirectory(root); err != nil || ctx.Err() != nil {
+		return errRC0Review
+	}
+	if !rc0AbsentRole(root, rc0SambaStateStage) {
+		return completeRC0SambaState(ctx, root)
+	}
+	published, err := openRC0SambaState(root)
+	if err != nil || published == nil {
+		return errRC0Review
+	}
+	defer func() { result = errors.Join(result, published.Close()) }()
+	if syncEmptyRC0SambaState(ctx, root, rc0SambaStateRole, published) != nil ||
+		!rc0AbsentRole(root, rc0SambaStateStage) || root.Sync() != nil {
+		return errRC0Review
+	}
+	return nil
 }
 
 // Only an empty provisioning stage can be completed. Open role descriptors
@@ -106,18 +127,25 @@ func completeRC0SambaState(ctx context.Context, root *os.File) (result error) {
 		return err
 	}
 	defer func() { result = errors.Join(result, dirs.Close()) }()
-	for _, dir := range dirs.roles {
-		if err := checkEmptyRC0SambaRole(dir); err != nil || unix.Fsync(int(dir.Fd())) != nil {
-			return errRC0Review
-		}
-	}
-	if !sameRC0PrivateStateRole(root, rc0SambaStateStage, original) || dirs.check(root, rc0SambaStateStage) != nil ||
-		unix.Fsync(int(stage.Fd())) != nil || ctx.Err() != nil {
+	if syncEmptyRC0SambaState(ctx, root, rc0SambaStateStage, dirs) != nil ||
+		!sameRC0PrivateStateRole(root, rc0SambaStateStage, original) {
 		return errRC0Review
 	}
 	parentFD := int(root.Fd())
 	if unix.Renameat2(parentFD, rc0SambaStateStage, parentFD, rc0SambaStateRole, unix.RENAME_NOREPLACE) != nil ||
 		unix.Fsync(parentFD) != nil {
+		return errRC0Review
+	}
+	return nil
+}
+
+func syncEmptyRC0SambaState(ctx context.Context, root *os.File, name string, state *rc0SambaState) error {
+	for _, dir := range state.roles {
+		if ctx.Err() != nil || checkEmptyRC0SambaRole(dir) != nil || dir.Sync() != nil {
+			return errRC0Review
+		}
+	}
+	if state.check(root, name) != nil || state.dir.Sync() != nil || ctx.Err() != nil {
 		return errRC0Review
 	}
 	return nil

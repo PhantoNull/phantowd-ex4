@@ -1119,6 +1119,11 @@ enrollment, first startup, drain, credential rotation and shutdown. Its
 client log confirms restored ACLs, rejection of the old credentials and
 authenticated readback after the second startup.
 
+For the Samba provisioning retry, the server must confirm the same published
+empty directories, refuse data in either persistent role and refuse a
+second retained stage. Use the verifier from the checkout recorded in the
+receipt when replaying earlier comparisons.
+
 Current archives also contain a separate server and client pair for the
 read-only source trial. The approved source keeps its mount ID while the
 distinct service bind stays writable. The verifier requires evidence that

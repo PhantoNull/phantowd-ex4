@@ -1500,8 +1500,9 @@ and refuses non-Versatile PB machines. See the
   provisioning was interrupted, withdraw the boot grant and run
   `--resume-rc0-samba-state` with that same admitted directory on FD 3.
   The command completes an existing private stage with empty known roles
-  and publishes the original directory. Existing data, unfamiliar entries,
-  unsafe bindings and an already published Samba directory require review.
+  and publishes the original directory. A repeat can confirm and sync the
+  same published directory while both roles are empty. Existing data,
+  unfamiliar entries, unsafe bindings or a second retained stage require review.
   RC0 holds the committed directory and its two roles until shutdown.
   RC0 carries a separate code-only Samba root and its build-generated
   manifest. On a kernel read-only image, the root-only verifier
