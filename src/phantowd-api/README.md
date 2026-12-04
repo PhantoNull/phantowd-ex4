@@ -134,6 +134,8 @@ the retained mount descriptors and checks the full admitted set before and
 after measurement. An unverifiable set returns HTTP 503. An admitted empty
 set returns an empty list. The values describe the time of measurement and
 are cleared when the dashboard refreshes or the session changes.
+The dashboard keeps keyboard focus on the check button and announces how
+many volumes were checked and whether any need attention.
 
 The `cooling_gate` label reflects the supervisor's current admission basis.
 `verification_required` means no cooling basis was admitted at startup.

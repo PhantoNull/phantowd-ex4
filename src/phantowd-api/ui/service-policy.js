@@ -104,7 +104,15 @@ async function loadVolumeSpace() {
       return row;
     }));
     list.hidden = volumes.length === 0;
-    setText("volume-space-message", volumes.length ? `Checked at ${formatObservedTime(Date.now())}.` : "No admitted data volumes.");
+    if (volumes.length === 0) {
+      setText("volume-space-message", "No admitted data volumes.");
+    } else {
+      const needsAttention = volumes.filter(({ state }) => state !== "space_available").length;
+      const checked = volumes.length === 1 ? "1 volume checked" : `${volumes.length} volumes checked`;
+      const attention = needsAttention === 1 ? ", 1 needs attention" :
+        needsAttention > 1 ? `, ${needsAttention} need attention` : "";
+      setText("volume-space-message", `${checked} at ${formatObservedTime(Date.now())}${attention}.`);
+    }
   } catch (failure) {
     if (volumeSpaceRequest !== controller) return;
     if (failure?.status === 401) {

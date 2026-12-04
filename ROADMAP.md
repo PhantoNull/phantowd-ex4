@@ -2970,6 +2970,10 @@ milestone before enabling its controls; M1/M6 for deployment.
   descriptors. The ARMv5 registry-publication fixture compares the reported
   counts with ext4 before and after the second volume is admitted. The mounted
   volume awaiting admission is absent from the first report.
+  The HTTPS Chromium fixture exercises the volume check with the keyboard,
+  verifies the live status and list in the accessibility tree, and checks
+  that a 64-character volume ID fits a 390-pixel viewport. Refresh retires
+  the old volume result and cancels an outstanding check.
   Other browsers, screen-reader use and the remaining audit workflow are open.
   The authenticated RC0 dashboard now reports the original SMB, NFS and iSCSI
   supervisor states separately from the saved definitions. A mount failure

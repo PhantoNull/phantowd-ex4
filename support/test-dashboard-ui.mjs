@@ -461,7 +461,7 @@ async function testAdmittedDataVolumeSpace() {
   assert.deepEqual(rows.children.map((entry) => entry.textContent), [
     `data-a: Space available · ${(1n << 60n).toLocaleString()} bytes free outside reserve · 29 free file entries`,
   ]);
-  assert.match(message.textContent, /^Checked at /);
+  assert.match(message.textContent, /^1 volume checked at /);
   for (const volumes of [[row, row], [{ ...row, available_bytes: "0" }], [{ ...row, mount: "/private" }]]) {
     response = () => jsonResponse({ ...document, volumes });
     await h.context.loadVolumeSpace();
