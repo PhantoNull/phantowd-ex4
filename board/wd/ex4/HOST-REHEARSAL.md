@@ -787,6 +787,13 @@ The campaign matches both reports to their signed commit, tree, run and
 attempt, and to the exact image, XZ, corresponding-source and SPDX schema
 digests used for the signed pair.
 
+Keep the `archives.sha256` files from the same exports and pass
+`--hosted-archive-inventories "$CANDIDATE_ARCHIVES" "$FALLBACK_ARCHIVES"`
+to include them in the replay. The verifier matches each inventory to the
+digest in its pinned report, then checks the attempt, archive counts and
+matching guest evidence across both lanes. The resulting receipt records
+both inventory digests. This check can run after hosted ZIPs expire.
+
 For service recovery, use `native-xz-smb-interruption`,
 `native-xz-nfs-interruption` or `native-xz-iscsi-interruption` in both
 archive commands. Omit the seed options and supply the schema 3 preview,

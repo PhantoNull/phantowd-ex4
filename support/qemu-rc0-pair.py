@@ -451,7 +451,11 @@ STORAGE_ISCSI_READ = (
 )
 SAMBA_STATE_RECOVERY = (
     "PHANTOWD_RC0_SAMBA_STATE_RECOVERY ordinary=refused absent=refused "
-    "unknown=retained nonempty=retained unsafe=refused published=original replay=refused"
+    "unknown=retained nonempty=retained unsafe=refused published=original retry=verified used=refused collision=refused"
+)
+SAMBA_STATE_DIAGNOSTICS = (
+    "PHANTOWD_RC0_SAMBA_STATE_DIAGNOSTICS absent=verified partial=verified "
+    "published_empty=verified published_data=verified unsafe=reported collision=reported"
 )
 
 
@@ -465,7 +469,9 @@ def check_guest(protocol, role, code, log, archive_rollback=False, squashfs=Fals
     if squashfs and lines.count(SQUASHFS_ROOT) != 1:
         raise RuntimeError(f"RC0 {protocol} {role} did not confirm a read-only SquashFS root")
     if protocol == "smb" and role == "server" and require_samba_state_recovery:
-        if lines.count(SAMBA_STATE_RECOVERY) != 1 or lines.index(SAMBA_STATE_RECOVERY) > lines.index(SMB_ENROLLMENT):
+        recovery = (SAMBA_STATE_DIAGNOSTICS, SAMBA_STATE_RECOVERY, SMB_ENROLLMENT)
+        recovery_names = {marker.partition(" ")[0] for marker in recovery}
+        if [line for line in lines if line.partition(" ")[0] in recovery_names] != list(recovery):
             raise RuntimeError("RC0 Samba state recovery did not precede account enrollment")
     if protocol in ("mixed-cooling-loss", "mixed-storage-read-only"):
         read_only_source = protocol == "mixed-storage-read-only"
@@ -510,10 +516,12 @@ def verify_service_evidence(server, client, protocol):
         markers = PAIRS[protocol][role]
         if role == "server" and protocol == "smb":
             enrollment, *after_listening = markers
-            markers = (SAMBA_STATE_RECOVERY, enrollment, SMB_LISTENING, *after_listening)
+            markers = (SAMBA_STATE_DIAGNOSTICS, SAMBA_STATE_RECOVERY, enrollment, SMB_LISTENING, *after_listening)
         expected = [EXT2_ROOT, *markers, REBOOT]
         recognized = set(expected) | {SQUASHFS_ROOT}
         result_names = {marker.partition(" ")[0] for marker in markers} if protocol == "iscsi" else set()
+        if role == "server" and protocol == "smb":
+            result_names.update(marker.partition(" ")[0] for marker in (SAMBA_STATE_DIAGNOSTICS, SAMBA_STATE_RECOVERY))
         sequence = []
         for line in lines:
             if GUEST_REBOOT.fullmatch(line):

@@ -206,10 +206,11 @@ def check_image_file(path, capacity, expected_sha256, require_allocation, verifi
 
 
 @contextmanager
-def verified_lun_set_manifest(path, expected_sha256):
+def verified_lun_set_manifest(path, expected_sha256, *, excluded_device=None):
     if not SHA256.fullmatch(expected_sha256):
         raise ValueError("LUN set requires an independent lowercase SHA-256")
-    with retained_input_file(path, "LUN set manifest", max_bytes=MAX_MANIFEST_BYTES) as (pinned, size, recheck):
+    with retained_input_file(path, "LUN set manifest", max_bytes=MAX_MANIFEST_BYTES,
+                             excluded_device=excluded_device) as (pinned, size, recheck):
         with open(f"/proc/self/fd/{pinned}", "rb") as file:
             payload = file.read(size + 1)
         if len(payload) != size or hashlib.sha256(payload).hexdigest() != expected_sha256:
@@ -244,7 +245,7 @@ def parse_lun_set(payload):
 
 
 @contextmanager
-def retained_lun_set(directory, expected, role, required_mount=None):
+def retained_lun_set(directory, expected, role, required_mount=None, *, exact_roster=False, excluded_device=None):
     directory = os.fsdecode(directory)
     if not directory:
         raise LUNSetFailure(role, "unavailable")
@@ -257,6 +258,8 @@ def retained_lun_set(directory, expected, role, required_mount=None):
             root_metadata, root_mount = stable_metadata(os.fstat(root)), mount_id(root)
             if required_mount is not None and root_mount != required_mount:
                 raise LUNSetFailure(role, "mount-crossing")
+            if root_metadata[0] == excluded_device:
+                raise LUNSetFailure(role, "backup-on-destination")
             members, identities = [], set()
             for index, lun in enumerate(expected, 1):
                 try:
@@ -279,8 +282,16 @@ def retained_lun_set(directory, expected, role, required_mount=None):
         except (OSError, RuntimeError) as error:
             raise LUNSetFailure(role, "unavailable") from error
 
+        if exact_roster:
+            expected_names = {lun.name for lun in expected}
+
         def recheck():
             try:
+                if exact_roster:
+                    with (opened(f"/proc/self/fd/{root}", os.O_RDONLY | os.O_DIRECTORY) as view,
+                          os.scandir(view) as entries):
+                        if any(entry.name not in expected_names for entry in entries):
+                            raise LUNSetFailure(role, "unexpected-entry")
                 for index, (lun, pin, metadata) in enumerate(members, 1):
                     try:
                         with opened(lun.name, file_flags, root) as observed:
@@ -295,6 +306,8 @@ def retained_lun_set(directory, expected, role, required_mount=None):
             except (OSError, RuntimeError) as error:
                 raise LUNSetFailure(role, "unavailable") from error
 
+        if exact_roster:
+            recheck()
         yield root_metadata[:2], identities, members, recheck
         recheck()
 
@@ -316,24 +329,27 @@ def check_lun_set_members(members, role, verifier=None):
 
 @contextmanager
 def retained_verified_set(directory, manifest_path, manifest_sha256, *, rc0_api=None,
-                          backup_directory=None, required_restore_mount=None):
+                          backup_directory=None, required_restore_mount=None,
+                          exact_roster=False, excluded_backup_device=None):
     backup_only = directory is None
     format_name = "phantowd-lun-set-backup-check-v1" if backup_only else "phantowd-lun-set-restore-check-v1"
     report = {"format": format_name, "verified": True, "manifest_sha256": manifest_sha256}
     if backup_only and (backup_directory is None or rc0_api is not None):
         raise LUNSetFailure("backup", "unavailable")
 
-    with (verified_lun_set_manifest(manifest_path, manifest_sha256) as expected,
+    with (verified_lun_set_manifest(manifest_path, manifest_sha256,
+                                    excluded_device=excluded_backup_device) as expected,
           ExitStack() as verifier_hold, ExitStack() as held):
         if backup_directory is not None:
             backup_root, backup_ids, backups, recheck_backup = held.enter_context(
-                retained_lun_set(backup_directory, expected, "backup"))
+                retained_lun_set(backup_directory, expected, "backup", exact_roster=exact_roster,
+                                 excluded_device=excluded_backup_device))
             check_lun_set_members(backups, "backup")
             recheck_backup()
             report["backup_luns_verified"] = len(expected)
         if not backup_only:
             restore_root, restore_ids, restored, _ = held.enter_context(
-                retained_lun_set(directory, expected, "restore", required_restore_mount))
+                retained_lun_set(directory, expected, "restore", required_restore_mount, exact_roster=exact_roster))
             if backup_directory is not None and (restore_root == backup_root or restore_ids & backup_ids):
                 raise LUNSetFailure("restore", "aliased-backup")
             verifier = verifier_hold.enter_context(retained_allocation_verifier(rc0_api))

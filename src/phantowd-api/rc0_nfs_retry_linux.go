@@ -53,7 +53,7 @@ func reviewRC0NFSRetry(ctx context.Context, root *os.File, policy nfsconfig.Poli
 	if err != nil || !slices.Equal(roles, []string{rc0NFSStateRole}) {
 		return errRC0Review
 	}
-	plan, err := deriveRC0NFSRetry(ctx, root, root, work, policy, installation, report)
+	plan, err := deriveRC0NFSRetry(ctx, root, root, root, work, policy, installation, report)
 	if err != nil || !sameRC0PrivateStateRole(root, rc0NFSRecoveryActiveRole, held) {
 		return errors.Join(errRC0Review, err)
 	}
@@ -67,9 +67,9 @@ func reviewRC0NFSRetry(ctx context.Context, root *os.File, policy nfsconfig.Poli
 	return reconcileRC0NFSRetry(ctx, root, plan, expected, report)
 }
 
-func deriveRC0NFSRetry(ctx context.Context, originalRoot, journalRoot, shadow *os.File, policy nfsconfig.Policy,
+func deriveRC0NFSRetry(ctx context.Context, originalRoot, intentParent, journalParent, shadow *os.File, policy nfsconfig.Policy,
 	installation string, report *rc0NFSRecoveryReview) (retry rc0NFSRetry, result error) {
-	data, err := readRC0NFSRecoveryFile(journalRoot, nfsowner.RecoveryIntentRole, nfsowner.MaxRecoveryIntentBytes)
+	data, err := readRC0NFSRecoveryFile(intentParent, nfsowner.RecoveryIntentRole, nfsowner.MaxRecoveryIntentBytes)
 	defer clear(data)
 	var previous nfsowner.RecoveryIntent
 	if err != nil || json.Unmarshal(data, &previous) != nil || previous.Installation != installation ||
@@ -82,7 +82,7 @@ func deriveRC0NFSRetry(ctx context.Context, originalRoot, journalRoot, shadow *o
 	if err != nil || !bytes.Equal(canonical, data) {
 		return retry, errRC0Review
 	}
-	summary, journalDigest, err := nfsowner.InspectRecoveryDelivery(ctx, journalRoot, previous)
+	summary, journalDigest, err := nfsowner.InspectRecoveryDeliveryWithIntentParent(ctx, journalParent, intentParent, previous)
 	if err != nil || !summary.PreviousBoot {
 		return retry, errors.Join(errRC0Review, err)
 	}

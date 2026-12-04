@@ -92,12 +92,13 @@ schema. Components supplied by the Buildroot
 tree without their own source download are listed separately, alongside
 the Buildroot archive already collected above. The build also requires each
 declared license file and source archive in the verified legal inventory.
-Additional package downloads such as gettext are required there. There are
-two packaging differences to account for. Buildroot archives the local API
-and code-hash sources from the checkout. The Go compiler records its
-upstream source archive separately from its downloaded binary SDK. The two
-local packages require their expected source declaration and a completed
-Buildroot sync. Downloaded packages require the completed patch phase. The
+Additional package downloads such as gettext are required there. Packages that
+share a Buildroot download cache path must have matching collected source
+digests. Buildroot archives the local API and code-hash sources from the
+checkout. The Go compiler records its upstream source archive separately from
+its downloaded binary SDK. The local packages require their expected source
+declaration and a completed Buildroot sync. Downloaded packages require the
+completed patch phase. The
 check hashes each recorded patch and reconstructs the ordered `series`
 digest. This confirms that the collected package source
 directories carry the applied patch bytes and order. The original Buildroot
@@ -134,6 +135,9 @@ It refuses a missing, changed or repeated member even if the outer
 archive checksum was regenerated. For new source exports, the workflow checks
 the schema against the exact Git checkout and repeats the package and license
 metadata check from the retained image and source artifacts.
+The offline verifier also recomputes Buildroot's inner inventory and matches
+each host and target patch series to the patch files in its package directory.
+The original applied patch order remains bound to the compared series bytes.
 [Offline verification](support/REPRODUCIBILITY.md#check-the-retained-source-bundle-with-the-build-receipt)
 
 Preserve the source artifact, image archive and full comparison receipt

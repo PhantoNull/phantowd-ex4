@@ -138,6 +138,7 @@ func prepareLinuxOwner(grant LinuxVolumeGrant, target string) (*Owner, error) {
 		return nil, ErrRejected
 	}
 	expected := grant.Expected
+	expected.RequireReadOnly = !expected.RequireWritable
 	if !identity.MountRoot || identity.MountID != expected.MountID || identity.RootInode != expected.RootInode ||
 		identity.DeviceMajor != expected.DeviceMajor || identity.DeviceMinor != expected.DeviceMinor ||
 		identity.FilesystemType != expected.FilesystemType {
@@ -146,7 +147,7 @@ func prepareLinuxOwner(grant LinuxVolumeGrant, target string) (*Owner, error) {
 	openRoot := func(path string, expected mountguard.Expected) (rootGuard, error) {
 		return mountguard.Open(path, expected)
 	}
-	owner, err := newOwner(target, linuxBindDriver{target: target}, linuxObserver{}, openRoot)
+	owner, err := newOwner(target, linuxBindDriver{target: target, requireWritable: expected.RequireWritable}, linuxObserver{}, openRoot)
 	if err != nil {
 		return nil, err
 	}
@@ -263,7 +264,10 @@ type linuxRosterReview struct {
 func (r *linuxRosterReview) Error() string   { return r.cause.Error() }
 func (r *linuxRosterReview) Unwrap() []error { return []error{ErrReview, r.cause} }
 
-type linuxBindDriver struct{ target string }
+type linuxBindDriver struct {
+	target          string
+	requireWritable bool
+}
 
 func (d linuxBindDriver) MountBind(source, target *os.File) (result error) {
 	pinned, err := observeTargetFD(int(target.Fd()))
@@ -278,7 +282,19 @@ func (d linuxBindDriver) MountBind(source, target *os.File) (result error) {
 		return err
 	}
 	defer func() { result = errors.Join(result, unix.Close(tree)) }()
+	var filesystem unix.Statfs_t
+	if err := unix.Fstatfs(tree, &filesystem); err != nil {
+		return err
+	}
+	if writable := filesystem.Flags&unix.ST_RDONLY == 0; writable != d.requireWritable {
+		return ErrRejected
+	}
 	attr := &unix.MountAttr{Attr_set: unix.MOUNT_ATTR_NODEV | unix.MOUNT_ATTR_NOSUID | unix.MOUNT_ATTR_NOEXEC}
+	if !d.requireWritable {
+		// Preserve the approved mode even if the filesystem-wide flags
+		// change after publication.
+		attr.Attr_set |= unix.MOUNT_ATTR_RDONLY
+	}
 	if err := unix.MountSetattr(tree, "", unix.AT_EMPTY_PATH, attr); err != nil {
 		return err
 	}

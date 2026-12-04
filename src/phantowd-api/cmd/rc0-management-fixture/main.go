@@ -887,6 +887,11 @@ func serveFromInit(ctx context.Context, credentials []byte) (result error) {
 			return err
 		}
 	}
+	if os.Getenv("PHANTOWD_RC0_INIT_STATUS_FIXTURE") == "1" {
+		if err := proveStorageAccessModeAtInit(ctx); err != nil {
+			return err
+		}
+	}
 	if err := proveInitPublication(ctx); err != nil {
 		return err
 	}
@@ -901,6 +906,12 @@ func serveFromInit(ctx context.Context, credentials []byte) (result error) {
 	}
 	if os.Getenv("PHANTOWD_RC0_INIT_STATUS_FIXTURE") == "1" {
 		if err := proveBootPolicyDrift(ctx, credentials, false); err != nil {
+			return err
+		}
+		if err := proveStoppedStateReview(ctx); err != nil {
+			return err
+		}
+		if err := proveStoppedStorageMountReview(ctx); err != nil {
 			return err
 		}
 		for _, role := range []string{"policy.json", "storage.json"} {
@@ -1000,6 +1011,195 @@ func serveFromInit(ctx context.Context, credentials []byte) (result error) {
 	fmt.Println("PHANTOWD_RC0_INIT symlink=refused address_in_use=refused duplicate=refused immediate_stop=confirmed https=verified shutdown=confirmed")
 	fmt.Println("PHANTOWD_RC0_NFS_DRAIN management_only=refused https=preserved")
 	fmt.Printf("PHANTOWD_RC0_TLS_CERTIFICATE phase=rotated sha256=%s\n", fingerprint)
+	return nil
+}
+
+func proveStoppedStateReview(ctx context.Context) error {
+	pair, err := generateCertificate()
+	if err != nil {
+		return err
+	}
+	defer clear(pair)
+	retained := tlsRole + ".fixture-original"
+	if err := os.Rename(tlsRole, retained); err != nil {
+		return err
+	}
+	if err := func() (result error) {
+		defer func() { result = errors.Join(result, os.Rename(retained, tlsRole)) }()
+		if err := os.WriteFile(tlsRole, pair, 0600); err != nil {
+			return err
+		}
+		if err := expectInitStatus(ctx, "review-required", "tls-identity-unconfirmed"); err != nil {
+			return err
+		}
+		output, err := exec.CommandContext(ctx, initHook, "start").CombinedOutput()
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || ctx.Err() != nil ||
+			!bytes.Contains(output, []byte("stage=tls-identity reason=refused")) {
+			return fmt.Errorf("init did not report the TLS startup refusal: %q (%v)", output, err)
+		}
+		if err := runtimeAbsent(); err != nil {
+			return err
+		}
+		if current, err := os.ReadFile(tlsRole); err != nil || !bytes.Equal(current, pair) {
+			return errors.New("status changed the unconfirmed TLS identity")
+		}
+		return nil
+	}(); err != nil {
+		return err
+	}
+	if err := expectInitStatus(ctx, "stopped", ""); err != nil {
+		return err
+	}
+
+	for _, trial := range []struct{ name, reason string }{
+		{".management-tls.provisioning", "tls-identity-unconfirmed"},
+		{".iscsi-credentials.provisioning", "iscsi-credentials-staging-unconfirmed"},
+		{".samba-state.provisioning", "samba-state-unconfirmed"},
+		{"volume-registry/.volumes.intent", "storage-registry-unconfirmed"},
+	} {
+		path := filepath.Join(root, trial.name)
+		if err := func() (result error) {
+			// A fixed unsafe name suffices to test refusal, without staging any secrets.
+			f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+			if err != nil {
+				return err
+			}
+			defer func() { result = errors.Join(result, os.Remove(path)) }()
+			before, statErr := f.Stat()
+			if err := errors.Join(statErr, f.Close()); err != nil {
+				return err
+			}
+			if err := expectInitStatus(ctx, "review-required", trial.reason); err != nil {
+				return err
+			}
+			if after, err := os.Lstat(path); err != nil || !os.SameFile(before, after) ||
+				before.Mode() != after.Mode() || before.Size() != after.Size() {
+				return fmt.Errorf("status changed the staged fixture %s", trial.name)
+			}
+			return runtimeAbsent()
+		}(); err != nil {
+			return err
+		}
+		if err := expectInitStatus(ctx, "stopped", ""); err != nil {
+			return err
+		}
+	}
+	fmt.Println("PHANTOWD_RC0_STOPPED_STATE_REVIEW tls_changed=review tls_start=refused tls_staged=review chap_staged=review samba_staged=review evidence=retained restored=stopped")
+	return nil
+}
+
+func proveStorageAccessModeAtInit(ctx context.Context) (result error) {
+	original, err := os.ReadFile(storageProof)
+	if err != nil {
+		return err
+	}
+	readOnly := bytes.Replace(original, []byte(`"read_only":false`), []byte(`"read_only":true`), 1)
+	if bytes.Equal(original, readOnly) {
+		return errors.New("fixture storage approval was not writable")
+	}
+	if err := os.WriteFile(storageProof, readOnly, 0600); err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, os.WriteFile(storageProof, original, 0600)) }()
+	if err := func() (result error) {
+		if err := publishInitGrant(ctx, proof, nil); err != nil {
+			return err
+		}
+		defer func() { result = errors.Join(result, withdrawInitGrant(ctx)) }()
+		if err := expectInitStatus(ctx, "review-required", "storage-source-unconfirmed"); err != nil {
+			return err
+		}
+		output, err := exec.CommandContext(ctx, initHook, "start").CombinedOutput()
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || ctx.Err() != nil ||
+			!bytes.Contains(output, []byte("stage=storage-admission reason=refused")) {
+			return fmt.Errorf("init did not report the access mode startup refusal: %q (%v)", output, err)
+		}
+		return errors.Join(checkBootStorage(false), runtimeAbsent())
+	}(); err != nil {
+		return err
+	}
+
+	fd, err := unix.Open(storageSource, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, unix.Close(fd)) }()
+	if err := unix.MountSetattr(fd, "", unix.AT_EMPTY_PATH, &unix.MountAttr{Attr_set: unix.MOUNT_ATTR_RDONLY}); err != nil {
+		return err
+	}
+	defer func() {
+		result = errors.Join(result, unix.MountSetattr(fd, "", unix.AT_EMPTY_PATH, &unix.MountAttr{Attr_clr: unix.MOUNT_ATTR_RDONLY}))
+	}()
+	if err := func() (result error) {
+		if err := publishInitGrant(ctx, proof, nil); err != nil {
+			return err
+		}
+		defer func() { result = errors.Join(result, withdrawInitGrant(ctx)) }()
+		if err := expectInitStatus(ctx, "stopped", ""); err != nil {
+			return err
+		}
+		if err := runInitHook(ctx, "start"); err != nil {
+			return err
+		}
+		defer func() {
+			result = errors.Join(result, runInitHook(ctx, "stop"), checkBootStorage(false), runtimeAbsent())
+		}()
+		if err := checkBootStorage(true); err != nil {
+			return err
+		}
+		var target unix.Statfs_t
+		if unix.Statfs(storageTarget, &target) != nil || target.Flags&unix.ST_RDONLY == 0 {
+			return errors.New("service volume was not published read-only")
+		}
+		return nil
+	}(); err != nil {
+		return err
+	}
+	fmt.Println("PHANTOWD_RC0_STORAGE_ACCESS_MODE writable_source=review startup=refused target=unused readonly_source=accepted service_mount=readonly drain=verified")
+	return nil
+}
+
+func proveStoppedStorageMountReview(ctx context.Context) error {
+	for _, trial := range []struct{ path, reason string }{
+		{storageSource, "storage-source-unconfirmed"},
+		{storageTarget, "storage-target-unconfirmed"},
+	} {
+		if err := func() (result error) {
+			if err := unix.Mount(storageSource, trial.path, "", unix.MS_BIND, ""); err != nil {
+				return err
+			}
+			defer func() { result = errors.Join(result, unix.Unmount(trial.path, 0)) }()
+			before, err := storageMount(trial.path)
+			if err != nil {
+				return err
+			}
+			if err := expectInitStatus(ctx, "review-required", trial.reason); err != nil {
+				return err
+			}
+			if trial.path == storageSource {
+				output, err := exec.CommandContext(ctx, initHook, "start").CombinedOutput()
+				var exit *exec.ExitError
+				if !errors.As(err, &exit) || ctx.Err() != nil ||
+					!bytes.Contains(output, []byte("stage=storage-admission reason=refused")) {
+					return fmt.Errorf("init did not report the covered source startup refusal: %q (%v)", output, err)
+				}
+			}
+			after, err := storageMount(trial.path)
+			if err != nil || after.Mnt_id != before.Mnt_id || after.Ino != before.Ino ||
+				after.Attributes&unix.STATX_ATTR_MOUNT_ROOT == 0 {
+				return errors.New("storage review changed the retained fixture mount")
+			}
+			return runtimeAbsent()
+		}(); err != nil {
+			return err
+		}
+		if err := expectInitStatus(ctx, "stopped", ""); err != nil {
+			return err
+		}
+	}
+	fmt.Println("PHANTOWD_RC0_STOPPED_STORAGE_REVIEW registry=review source=review source_start=refused target=review mounts=retained restored=stopped")
 	return nil
 }
 

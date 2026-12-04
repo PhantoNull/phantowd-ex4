@@ -99,7 +99,8 @@ func resolveRC0NFSRetryGrant(ctx context.Context, root *os.File, boot rc0BootPla
 	}
 	sealed := work != nil && !rc0AbsentRole(work, nfsowner.RecoveryPromotionRole)
 	if !sealed {
-		if err := verifyRC0NFSRetrySources(ctx, root, root, root, desired.FileServices.NFS, boot, plan); err != nil {
+		sources := rc0NFSRetrySourceParents{originalRoot: root, intentParent: root, journalParent: root, shadowParent: root}
+		if err := verifyRC0NFSRetrySources(ctx, sources, desired.FileServices.NFS, boot, plan); err != nil {
 			return boot, err
 		}
 		if work == nil {
@@ -140,9 +141,13 @@ func resolveRC0NFSRetryGrant(ctx context.Context, root *os.File, boot rc0BootPla
 	return boot, nil
 }
 
-func verifyRC0NFSRetrySources(ctx context.Context, originalRoot, journalRoot, shadowParent *os.File, policy nfsconfig.Policy,
+type rc0NFSRetrySourceParents struct {
+	originalRoot, intentParent, journalParent, shadowParent *os.File
+}
+
+func verifyRC0NFSRetrySources(ctx context.Context, sources rc0NFSRetrySourceParents, policy nfsconfig.Policy,
 	boot rc0BootPlan, plan rc0NFSRetry) (result error) {
-	shadow, err := openRC0Role(shadowParent, rc0NFSRecoveryActiveRole, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOATIME)
+	shadow, err := openRC0Role(sources.shadowParent, rc0NFSRecoveryActiveRole, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOATIME)
 	if err != nil {
 		return err
 	}
@@ -150,11 +155,12 @@ func verifyRC0NFSRetrySources(ctx context.Context, originalRoot, journalRoot, sh
 	held, err := observeRC0PrivateStateDirectory(shadow)
 	roles, listErr := listRC0InitialRoles(shadow, 1)
 	if err != nil || listErr != nil || !slices.Equal(roles, []string{rc0NFSStateRole}) ||
-		!sameRC0PrivateStateRole(shadowParent, rc0NFSRecoveryActiveRole, held) {
+		!sameRC0PrivateStateRole(sources.shadowParent, rc0NFSRecoveryActiveRole, held) {
 		return errRC0Review
 	}
 	report := rc0NFSRecoveryReview{PolicyRevision: plan.Successor.PolicyRevision, PolicyDigest: boot.PolicySHA256}
-	derived, err := deriveRC0NFSRetry(ctx, originalRoot, journalRoot, shadow, policy, boot.Installation, &report)
+	derived, err := deriveRC0NFSRetry(ctx, sources.originalRoot, sources.intentParent, sources.journalParent,
+		shadow, policy, boot.Installation, &report)
 	if err != nil {
 		return err
 	}
@@ -275,12 +281,14 @@ func settleRC0NFSRetryAdoption(ctx context.Context, root, work *os.File, held un
 
 	roles := []string{rc0NFSRecoveryActiveRole, nfsowner.RecoveryIntentRole, nfsowner.RecoveryDeliveryRole}
 	expected := []string{nfsowner.RecoveryRetryRole, nfsowner.RecoveryPromotionRole, rc0NFSStateRole}
+	parents := make(map[string]*os.File, len(roles))
 	moved := 0
 	for i, role := range roles {
 		if rc0AbsentRole(work, role) {
 			if rc0AbsentRole(root, role) {
 				return errRC0Review
 			}
+			parents[role] = root
 			continue
 		}
 		// The prior intent has a new file at the root after publication of
@@ -289,6 +297,7 @@ func settleRC0NFSRetryAdoption(ctx context.Context, root, work *os.File, held un
 			return errRC0Review
 		}
 		expected = append(expected, role)
+		parents[role] = work
 		moved++
 	}
 	if swapped && moved != len(roles) {
@@ -318,6 +327,15 @@ func settleRC0NFSRetryAdoption(ctx context.Context, root, work *os.File, held un
 	if err := verifyRC0NFSIntentMonitor(ctx, candidateRoot, policy, plan.Successor); err != nil {
 		return err
 	}
+	// Verify the approved previous state at its persisted locations before
+	// moving anything that survived an earlier, partial adoption.
+	sources := rc0NFSRetrySourceParents{
+		originalRoot: originalRoot, intentParent: parents[nfsowner.RecoveryIntentRole],
+		journalParent: parents[nfsowner.RecoveryDeliveryRole], shadowParent: parents[rc0NFSRecoveryActiveRole],
+	}
+	if err := verifyRC0NFSRetrySources(ctx, sources, policy, boot, plan); err != nil {
+		return err
+	}
 	if err := syncRC0NFSPromotionDirs(root, work); err != nil {
 		return err
 	}
@@ -326,8 +344,11 @@ func settleRC0NFSRetryAdoption(ctx context.Context, root, work *os.File, held un
 			return err
 		}
 	}
-	if err := verifyRC0NFSRetrySources(ctx, originalRoot, work, work, policy, boot, plan); err != nil {
-		return err
+	if moved < len(roles) {
+		relocated := rc0NFSRetrySourceParents{originalRoot: originalRoot, intentParent: work, journalParent: work, shadowParent: work}
+		if err := verifyRC0NFSRetrySources(ctx, relocated, policy, boot, plan); err != nil {
+			return err
+		}
 	}
 	if !swapped {
 		if err := ctx.Err(); err != nil {

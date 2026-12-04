@@ -276,6 +276,7 @@ func (o *Owner) Mount(ctx context.Context) error {
 	// mount/device/root identity but do not independently report the UUID.
 	observed.FilesystemUUID = o.qualification.expected.FilesystemUUID
 	observed.RequireWritable = o.qualification.expected.RequireWritable
+	observed.RequireReadOnly = o.qualification.expected.RequireReadOnly
 	root, err := o.openRoot(o.target, observed)
 	if err != nil {
 		return o.reviewLocked()
@@ -667,7 +668,8 @@ func stateError(state State) error {
 
 func validExpected(expected mountguard.Expected) bool {
 	return expected.MountID != 0 && expected.RootInode != 0 && expected.FilesystemType != 0 &&
-		expected.DeviceMajor != 0 && validUUID(expected.FilesystemUUID)
+		expected.DeviceMajor != 0 && validUUID(expected.FilesystemUUID) &&
+		!(expected.RequireReadOnly && expected.RequireWritable)
 }
 
 func validUUID(value string) bool {

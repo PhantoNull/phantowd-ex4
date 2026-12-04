@@ -121,14 +121,11 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 		}
 		return status
 	}
-	identity, err := openRC0TLSIdentity(stateRoot)
+	identity, err := openRC0ApprovedTLSIdentity(stateRoot, plan)
 	if err != nil {
-		return err
+		return rc0StartupFailure(rc0StartupTLS, err)
 	}
 	defer func() { result = errors.Join(result, identity.Close()) }()
-	if plan.TLSLeafSHA256 != "" && !plan.matchesTLS(identity) {
-		return errRC0Review
-	}
 	if plan.StateMountID != 0 {
 		if err := prepareRC0Entropy(ctx, stateRoot); err != nil {
 			return rc0StartupFailure(rc0StartupEntropy, err)
@@ -136,7 +133,7 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 	}
 	chap, err := openRC0ISCSICredentials(ctx, stateRoot)
 	if err != nil {
-		return err
+		return rc0StartupFailure(rc0StartupISCSICredentials, err)
 	}
 	if chap != nil {
 		defer func() {
@@ -148,7 +145,7 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 		defer func() { result = errors.Join(result, samba.check(stateRoot, rc0SambaStateRole), samba.Close()) }()
 	}
 	if err != nil {
-		return err
+		return rc0StartupFailure(rc0StartupSMBState, err)
 	}
 	var identities *identityowner.Owner
 	var enrollment *runtimebundle.SambaConfiguration
@@ -172,7 +169,7 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 		defer func() { result = errors.Join(result, storage.Close(context.WithoutCancel(ctx))) }()
 	}
 	if err != nil {
-		return err
+		return rc0StartupFailure(rc0StartupStorageAdmission, err)
 	}
 	listener, err := openRC0PolicyListener(gid)
 	if err != nil {
@@ -377,6 +374,17 @@ func openRC0TLSIdentity(root *os.File) (*os.File, error) {
 		return nil, errRC0Review
 	}
 	return openRC0PrivateFile(root, rc0TLSIdentity, maxTLSIdentityBytes)
+}
+
+func openRC0ApprovedTLSIdentity(root *os.File, plan rc0BootPlan) (*os.File, error) {
+	identity, err := openRC0TLSIdentity(root)
+	if err != nil {
+		return nil, err
+	}
+	if plan.TLSLeafSHA256 != "" && !plan.matchesTLS(identity) {
+		return nil, errors.Join(errRC0Review, identity.Close())
+	}
+	return identity, nil
 }
 
 func openRC0PrivateFile(root *os.File, name string, limit int64) (*os.File, error) {

@@ -243,8 +243,10 @@ and renames the workspace to `nfs-recovery-archive-<original-counter>`.
 Both ext4 parents are synced after cross-directory renames. Ordinary
 startup can settle any persisted intermediate state using the same
 confirmed policy, original records and verified journal. Settlement
-sends no notification. A missing drain receipt or an uncertain
-delivery keeps the original startup refusal.
+sends no notification. If only the intent has moved, settlement checks the
+journal against that intent in its original location before moving it. A
+missing drain receipt or an uncertain delivery keeps the startup refusal and
+preserves the journal in its current directory.
 
 When the previous recovery boot stopped before this drain, withdraw
 the grant and run the same stopped review with independent confirmed
@@ -263,9 +265,12 @@ and both monitor trees remain intact during preparation.
 Publish an NFS-only boot grant with that confirmed retry digest in
 `nfs_recovery_sha256`. Publication rechecks the stopped policy and
 storage grants and normalizes the peer union at the reserved state
-counter. It seals both monitor inodes before moving the interrupted
-shadow, intent and journal, exchanges the normalized monitor into the
-original slot and publishes the successor intent. The archive
+counter. It seals both monitor inodes and rechecks the approved intent,
+journal and interrupted monitor at their current locations before relocating
+them. It checks the relocated copies before exchanging the normalized
+monitor into the original slot and publishing the successor intent. If a
+source has changed, adoption keeps the retained inputs in their current
+locations. The archive
 `nfs-recovery-retry-archive-<reserved-counter>` retains the displaced
 original monitor, the prior shadow, intent, journal and confirmation.
 The root stays fenced until the exchange and archive are durable.

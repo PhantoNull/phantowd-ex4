@@ -738,6 +738,7 @@ run_state_recovery() {
 }
 
 check_state_recovery() {
+    checked_phase=$1
     set -- "$1" "$log"
     case "$1" in
         state-media) set -- --require-repeated-full-media-save "$@" ;;
@@ -747,6 +748,10 @@ check_state_recovery() {
     if ! sh "$support/qemu-rc0-check-state-recovery.sh" "$@"; then
         tail -n 25 "$log" >&2
         exit 1
+    fi
+    if [ "$checked_phase" = chap-rotation-review ]; then
+        tr -d '\r' < "$log" |
+            grep -Fx 'PHANTOWD_RC0_CHAP_BOOT_STATUS published=stopped stage=review intent=review invalid=review evidence=retained recovery=stopped'
     fi
 }
 
@@ -1130,10 +1135,18 @@ for state in waiting-for-grant stopped ready review-required; do
 done
 tr -d '\r' < "$log_prefix.seed.log" |
     grep -Fx 'PHANTOWD_RC0_INIT_REVIEW_REASON reason=supervisor-unconfirmed' >/dev/null
-for reason in boot-staging-unconfirmed boot-grant-unconfirmed control-directory-unconfirmed policy-confirmation-unavailable; do
+for reason in boot-staging-unconfirmed boot-grant-unconfirmed control-directory-unconfirmed policy-confirmation-unavailable \
+    tls-identity-unconfirmed iscsi-credentials-staging-unconfirmed samba-state-unconfirmed \
+    storage-registry-unconfirmed storage-source-unconfirmed storage-target-unconfirmed; do
     tr -d '\r' < "$log_prefix.rotated.log" |
         grep -Fx "PHANTOWD_RC0_INIT_REVIEW_REASON reason=$reason" >/dev/null
 done
+tr -d '\r' < "$log_prefix.rotated.log" |
+    grep -Fx 'PHANTOWD_RC0_STOPPED_STATE_REVIEW tls_changed=review tls_start=refused tls_staged=review chap_staged=review samba_staged=review evidence=retained restored=stopped' >/dev/null
+tr -d '\r' < "$log_prefix.rotated.log" |
+    grep -Fx 'PHANTOWD_RC0_STOPPED_STORAGE_REVIEW registry=review source=review source_start=refused target=review mounts=retained restored=stopped' >/dev/null
+tr -d '\r' < "$log_prefix.rotated.log" |
+    grep -Fx 'PHANTOWD_RC0_STORAGE_ACCESS_MODE writable_source=review startup=refused target=unused readonly_source=accepted service_mount=readonly drain=verified' >/dev/null
 tr -d '\r' < "$log_prefix.rotated.log" |
     grep -Fx 'PHANTOWD_RC0_BOOT_POLICY_DRIFT phase=stopped status=review start=refused state_media=available update_trial=observed evidence=retained' >/dev/null
 tr -d '\r' < "$log_prefix.rotated.log" |

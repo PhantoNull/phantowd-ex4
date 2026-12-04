@@ -131,13 +131,10 @@ func settleRC0NFSPromotion(ctx context.Context, root *os.File, installation stri
 	if err := syncRC0NFSPromotionDirs(root, work); err != nil {
 		return err
 	}
-	// The receipt authorizes only settlement, including after a changed boot
-	// ID. Check the acknowledged journal before moving it when both roles
-	// are already together, then verify the installed journal again.
-	if intentAt == journalAt {
-		if err := verifyRC0NFSPromotionJournal(ctx, journalAt, intent); err != nil {
-			return err
-		}
+	// Check the journal in place even if an earlier settlement already moved
+	// its intent. Verify the journal again at its final location after a move.
+	if err := verifyRC0NFSPromotionJournal(ctx, journalAt, intentAt, intent); err != nil {
+		return err
 	}
 	if intentAt == root {
 		if err := moveRC0NFSPromotionRole(ctx, root, work, nfsowner.RecoveryIntentRole); err != nil {
@@ -150,7 +147,7 @@ func settleRC0NFSPromotion(ctx context.Context, root *os.File, installation stri
 		}
 	}
 	if journalAt != work {
-		if err := verifyRC0NFSPromotionJournal(ctx, work, intent); err != nil {
+		if err := verifyRC0NFSPromotionJournal(ctx, work, work, intent); err != nil {
 			return err
 		}
 	}
@@ -241,8 +238,8 @@ func (p rc0NFSPromotion) readIntent(parent *os.File, installation string) (nfsow
 	return intent, nil
 }
 
-func verifyRC0NFSPromotionJournal(ctx context.Context, work *os.File, intent nfsowner.RecoveryIntent) error {
-	summary, _, err := nfsowner.InspectRecoveryDelivery(ctx, work, intent)
+func verifyRC0NFSPromotionJournal(ctx context.Context, journalParent, intentParent *os.File, intent nfsowner.RecoveryIntent) error {
+	summary, _, err := nfsowner.InspectRecoveryDeliveryWithIntentParent(ctx, journalParent, intentParent, intent)
 	if err != nil || summary.Acknowledged != len(intent.Peers) || summary.Uncertain != 0 || summary.Unattempted != 0 {
 		return errors.Join(errRC0Review, err)
 	}

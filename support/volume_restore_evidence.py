@@ -35,16 +35,20 @@ def verify_volume(args):
     flags = os.O_PATH | os.O_NOFOLLOW | os.O_DIRECTORY
     root = args.volume.rstrip("/") or "/"
     archive = (args.share_backup_archive, args.share_backup_sha256)
-    with (opened(root, flags) as volume,
-          verified_entries(args.share_manifest, args.share_manifest_sha256) as original,
-          verified_backup_archive(archive) as share_backup):
+    with opened(root, flags) as volume:
         observed_mount = mount_id(volume)
-        metadata = stable_metadata(os.fstat(volume))
+        observed = os.fstat(volume)
+        metadata = stable_metadata(observed)
+        excluded_device = observed.st_dev if args.require_separate_backup_filesystems else None
         children = f"/proc/self/fd/{volume}"
-        with (retained_verified_set(f"{children}/{args.lun_directory}",
+        with (verified_entries(args.share_manifest, args.share_manifest_sha256,
+                               excluded_device=excluded_device) as original,
+              verified_backup_archive(archive, excluded_device=excluded_device) as share_backup,
+              retained_verified_set(f"{children}/{args.lun_directory}",
                                    args.lun_manifest, args.lun_manifest_sha256,
                                    backup_directory=args.raw_lun_backup_directory, rc0_api=args.rc0_api,
-                                   required_restore_mount=observed_mount) as luns,
+                                   required_restore_mount=observed_mount, exact_roster=True,
+                                   excluded_backup_device=excluded_device) as luns,
               retained_manifest(f"{children}/{args.share_directory}", observed_mount) as tree):
             share = {
                 "source_manifest_sha256": args.share_manifest_sha256,
@@ -54,7 +58,10 @@ def verify_volume(args):
         with opened(root, flags) as current:
             if stable_metadata(os.fstat(current)) != metadata or mount_id(current) != observed_mount:
                 raise ValueError("destination root changed during verification")
-    return {"format": FORMAT, "verified": share["verified"], "share": share, "lun_set": luns}
+    report = {"format": FORMAT, "verified": share["verified"], "share": share, "lun_set": luns}
+    if args.require_separate_backup_filesystems:
+        report["backup_filesystem_separation"] = "verified"
+    return report
 
 
 def parse_args(argv):
@@ -69,6 +76,8 @@ def parse_args(argv):
     parser.add_argument("--lun-manifest", required=True)
     parser.add_argument("--lun-manifest-sha256", required=True, type=sha256)
     parser.add_argument("--raw-lun-backup-directory", required=True)
+    parser.add_argument("--require-separate-backup-filesystems", action="store_true",
+                        help="require the manifests, share archive and raw LUN backups on other filesystems")
     parser.add_argument("--rc0-api", help="trusted native executable for RC0's ext4 allocation check")
     args = parser.parse_args(argv)
     if not args.volume:

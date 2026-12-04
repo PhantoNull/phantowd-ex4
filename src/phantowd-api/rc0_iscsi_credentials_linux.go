@@ -35,28 +35,36 @@ func writeInheritedRC0ISCSIRotationReview(ctx context.Context, output io.Writer)
 			report.State = "initial-stage-present"
 			return nil
 		}
-		dir, err := openRC0Role(root, iscsicredentials.InitialRole, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOATIME)
-		if errors.Is(err, unix.ENOENT) {
-			report.State = "missing-directory"
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		defer func() { result = errors.Join(result, dir.Close()) }()
-		if err := checkRC0ISCSICredentialDirectory(root, dir); err != nil {
-			return err
-		}
-		observed, err := iscsicredentials.ReviewOfflineRotation(ctx, dir)
-		if err != nil {
-			return err
-		}
-		report.observe(observed)
-		return checkRC0ISCSICredentialDirectory(root, dir)
+		report, err = reviewPublishedRC0ISCSIState(ctx, root)
+		return err
 	}); err != nil {
 		return err
 	}
 	return json.NewEncoder(output).Encode(report)
+}
+
+// The caller holds the state lock and keeps the supervisor stopped. The
+// publication review does not acquire a store writer or sync the vault.
+func reviewPublishedRC0ISCSIState(ctx context.Context, root *os.File) (_ rc0PublicationReview, result error) {
+	report := rc0PublicationReview{SchemaVersion: 1}
+	dir, err := openRC0Role(root, iscsicredentials.InitialRole, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOATIME)
+	if errors.Is(err, unix.ENOENT) && rc0AbsentRole(root, iscsicredentials.InitialStage) {
+		report.State = "missing-directory"
+		return report, nil
+	}
+	if err != nil {
+		return rc0PublicationReview{}, err
+	}
+	defer func() { result = errors.Join(result, dir.Close()) }()
+	if err := checkRC0ISCSICredentialDirectory(root, dir); err != nil {
+		return rc0PublicationReview{}, err
+	}
+	observed, err := iscsicredentials.ReviewOfflineRotation(ctx, dir)
+	if err != nil {
+		return rc0PublicationReview{}, err
+	}
+	report.observe(observed)
+	return report, checkRC0ISCSICredentialDirectory(root, dir)
 }
 
 func provisionInheritedRC0ISCSICredentials(ctx context.Context, installation string, input io.Reader) error {

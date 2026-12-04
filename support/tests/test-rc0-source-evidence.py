@@ -304,6 +304,7 @@ class SourceEvidenceTests(unittest.TestCase):
         result = self.verify(checkout)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("PHANTOWD_RC0_SOURCE_BUNDLE_VERIFIED", result.stdout)
+        self.assertIn("PHANTOWD_RC0_RETAINED_PATCH_SERIES_VERIFIED patches=1 series=1", result.stdout)
         self.assertIn("installable=no", result.stdout)
         self.assertEqual({path.name: path.read_bytes() for path in self.bundle.iterdir()}, before)
         (self.comparison / "host-license-manifest.csv").write_bytes(b"changed metadata")
@@ -311,6 +312,42 @@ class SourceEvidenceTests(unittest.TestCase):
         self.assertNotEqual(mismatch.returncode, 0)
         self.assertEqual(mismatch.stdout, "")
         self.assertIn("differs from the retained image metadata", mismatch.stderr)
+
+    def test_archive_rechecks_patch_series_and_inner_buildroot_inventory(self):
+        verifier = runpy.run_path(str(COLLECT))["verify_archive_members"]
+        series = "sources/busybox/series"
+        patch_path = "sources/busybox/package.patch"
+
+        def replay(legal_inputs, manifest_inputs):
+            manifest = "".join(f"{digest(data)}  {name}\n"
+                               for name, data in sorted(manifest_inputs.items())).encode()
+            files = {**legal_inputs, "legal-info.sha256": manifest}
+            legal = {name: digest(data) for name, data in files.items()}
+            expected = {f"legal-info/{name}": checksum for name, checksum in legal.items()}
+            bundle = io.BytesIO()
+            with tarfile.open(fileobj=bundle, mode="w:gz") as archive:
+                for name, data in files.items():
+                    member = tarfile.TarInfo(f"legal-info/{name}")
+                    member.size = len(data)
+                    archive.addfile(member, io.BytesIO(data))
+            bundle.seek(0)
+            return verifier(bundle, expected, set(), legal, {})
+
+        self.assertEqual(replay(self.inputs, self.inputs), (1, 1))
+        invalid_manifests = {**self.inputs, patch_path: b"another patch"}
+        with self.assertRaisesRegex(ValueError, "Buildroot legal-info manifest differs"):
+            replay(self.inputs, invalid_manifests)
+        for invalid_series in (b"other.patch\n", b"package.patch\npackage.patch\n", b"package.patch"):
+            with self.subTest(series=invalid_series):
+                inputs = {**self.inputs, series: invalid_series}
+                with self.assertRaisesRegex(ValueError, "collected patch series differs"):
+                    replay(inputs, inputs)
+        with self.assertRaisesRegex(ValueError, "collected patch series differs"):
+            inputs = {**self.inputs, "sources/busybox/extra.patch": b"retained but absent from series"}
+            replay(inputs, inputs)
+        with self.assertRaisesRegex(ValueError, "missing series"):
+            inputs = {name: data for name, data in self.inputs.items() if name != series}
+            replay(inputs, inputs)
 
     def test_strict_verification_checks_nested_local_sources_against_git(self):
         git_args = self.prepare_git(local_sources=True)

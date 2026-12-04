@@ -103,7 +103,7 @@ func (v rc0VolumeApproval) grant() (registeredStorageGrant, error) {
 		VolumeID: string(v.ID), SourcePath: filepath.Join(rc0StorageSourcesPath, string(v.ID)),
 		Expected: mountguard.Expected{MountID: v.MountID, RootInode: v.RootInode, DeviceMajor: v.DeviceMajor,
 			DeviceMinor: *v.DeviceMinor, FilesystemType: unix.EXT4_SUPER_MAGIC, FilesystemUUID: string(v.FilesystemUUID),
-			RequireWritable: !*v.ReadOnly},
+			RequireWritable: !*v.ReadOnly, RequireReadOnly: *v.ReadOnly},
 	}}
 	seenDisks := make(map[registeredDiskProof]bool, len(v.Disks))
 	for _, disk := range v.Disks {
@@ -197,6 +197,37 @@ func pinRC0StorageApproval(ctx context.Context, state *os.File, approval *rc0Sto
 		}
 	}
 	return reader, snapshot, nil
+}
+
+// A stopped grant can review its published roster and the named mount roles
+// without binding a target or claiming a source for the service lifetime.
+func reviewStoppedRC0Storage(ctx context.Context, state *os.File, approval *rc0StorageApproval) (reason string) {
+	reader, snapshot, err := pinRC0StorageApproval(ctx, state, approval)
+	if err != nil {
+		return "storage-registry-unconfirmed"
+	}
+	defer func() {
+		if err := reader.Close(); err != nil && reason == "" {
+			reason = "storage-registry-unconfirmed"
+		}
+	}()
+	if err := requireUnboundRC0Targets(approval.Volumes); err != nil {
+		return "storage-target-unconfirmed"
+	}
+	for _, volume := range approval.Volumes {
+		grant, err := volume.grant()
+		if err != nil {
+			return "storage-source-unconfirmed"
+		}
+		root, err := mountguard.Open(grant.mount.SourcePath, grant.mount.Expected)
+		if err != nil || root.Close() != nil {
+			return "storage-source-unconfirmed"
+		}
+	}
+	if err := reader.Recheck(ctx, snapshot); err != nil {
+		return "storage-registry-unconfirmed"
+	}
+	return ""
 }
 
 // The trusted platform has already mounted the sources beforehand. Boot opens

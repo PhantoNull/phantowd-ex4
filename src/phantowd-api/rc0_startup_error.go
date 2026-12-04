@@ -15,26 +15,31 @@ import (
 type rc0StartupStage string
 
 const (
-	rc0StartupGrant      rc0StartupStage = "boot-grant"
-	rc0StartupSpawn      rc0StartupStage = "supervisor-spawn"
-	rc0StartupReadiness  rc0StartupStage = "readiness"
-	rc0StartupAccounts   rc0StartupStage = "administrator-state"
-	rc0StartupEntropy    rc0StartupStage = "entropy"
-	rc0StartupAPI        rc0StartupStage = "management-api"
-	rc0StartupPolicy     rc0StartupStage = "policy-peer"
-	rc0StartupSMBConfig  rc0StartupStage = "smb-prepare"
-	rc0StartupSMB        rc0StartupStage = "smb-start"
-	rc0StartupNFS        rc0StartupStage = "nfs-start"
-	rc0StartupNFSConfig  rc0StartupStage = "nfs-prepare"
-	rc0StartupNFSRecover rc0StartupStage = "nfs-recovery"
-	rc0StartupISCSI      rc0StartupStage = "iscsi-start"
+	rc0StartupGrant            rc0StartupStage = "boot-grant"
+	rc0StartupSpawn            rc0StartupStage = "supervisor-spawn"
+	rc0StartupReadiness        rc0StartupStage = "readiness"
+	rc0StartupAccounts         rc0StartupStage = "administrator-state"
+	rc0StartupTLS              rc0StartupStage = "tls-identity"
+	rc0StartupEntropy          rc0StartupStage = "entropy"
+	rc0StartupAPI              rc0StartupStage = "management-api"
+	rc0StartupPolicy           rc0StartupStage = "policy-peer"
+	rc0StartupStorageAdmission rc0StartupStage = "storage-admission"
+	rc0StartupSMBConfig        rc0StartupStage = "smb-prepare"
+	rc0StartupSMBState         rc0StartupStage = "smb-state"
+	rc0StartupSMB              rc0StartupStage = "smb-start"
+	rc0StartupNFS              rc0StartupStage = "nfs-start"
+	rc0StartupNFSConfig        rc0StartupStage = "nfs-prepare"
+	rc0StartupNFSRecover       rc0StartupStage = "nfs-recovery"
+	rc0StartupISCSI            rc0StartupStage = "iscsi-start"
+	rc0StartupISCSICredentials rc0StartupStage = "iscsi-credentials"
 )
 
 func (stage rc0StartupStage) valid() bool {
 	switch stage {
 	case rc0StartupGrant, rc0StartupSpawn, rc0StartupReadiness, rc0StartupAccounts,
-		rc0StartupEntropy, rc0StartupAPI, rc0StartupPolicy, rc0StartupSMBConfig,
-		rc0StartupSMB, rc0StartupNFS, rc0StartupNFSConfig, rc0StartupNFSRecover, rc0StartupISCSI:
+		rc0StartupTLS, rc0StartupEntropy, rc0StartupAPI, rc0StartupPolicy, rc0StartupStorageAdmission, rc0StartupSMBConfig,
+		rc0StartupSMBState, rc0StartupSMB, rc0StartupNFS, rc0StartupNFSConfig,
+		rc0StartupNFSRecover, rc0StartupISCSI, rc0StartupISCSICredentials:
 		return true
 	default:
 		return false

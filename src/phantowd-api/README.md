@@ -1310,9 +1310,9 @@ and refuses non-Versatile PB machines. See the
   | Output | Observed boot state |
   | --- | --- |
   | `state=waiting-for-grant` | No published or staged boot handoff is visible. |
-  | `state=stopped` | The published grant, policy confirmation and administrator record pass review, and the supervisor control directory is absent. |
+  | `state=stopped` | The supervisor control directory is absent and the published grant, policy confirmation and stopped-state checks pass. |
   | `state=ready` | The published grant and policy confirmation match, and a ready root supervisor replies over its private Unix socket. |
-  | `state=review-required` | Boot staging, unreadable grant data or an unconfirmed control channel needs review. |
+  | `state=review-required` | The grant, persistent state or supervisor control needs review. |
 
   When review is required, the console writes one of these fixed diagnostics
   to stderr. Scripts reading just stdout still receive one state line.
@@ -1326,10 +1326,25 @@ and refuses non-Versatile PB machines. See the
   | `control-directory-unconfirmed` | The control directory is unverified, or it is absent while the management runtime directory remains. |
   | `supervisor-unconfirmed` | The expected root supervisor did not acknowledge readiness over its private socket. |
   | `startup-<stage>` | A failed startup retained its control directory and recorded a known stage. For example, `startup-nfs-recovery` means the recovery notification did not complete. |
+  | `state-root-unconfirmed` | The stopped grant's persistent state could not be opened and locked for review. |
   | `administrator-state-unconfirmed` | A stopped grant could not confirm a valid administrator record without pending evidence. Review the admitted state before starting management. |
+  | `tls-identity-unconfirmed` | The stopped grant could not confirm the published TLS identity against its recorded certificate fingerprint, or a TLS provisioning stage remains. |
+  | `iscsi-credentials-staging-unconfirmed` | The stopped grant could not confirm that initial CHAP credential staging was absent. |
+  | `iscsi-credentials-rotation-unconfirmed` | A replacement or journal from a CHAP rotation remains in the stopped vault. |
+  | `iscsi-credentials-unconfirmed` | The published CHAP vault is unreadable, incomplete or invalid. |
+  | `samba-state-unconfirmed` | The stopped grant found unfinished Samba state provisioning or could not confirm the layout of its published state. |
+  | `storage-registry-unconfirmed` | A stopped grant could not confirm the registry revision, volume IDs, and filesystem UUIDs against its approval. |
+  | `storage-target-unconfirmed` | A service mount target is unavailable or still mounted while the supervisor is stopped. |
+  | `storage-source-unconfirmed` | A source mount is unavailable or its mount identity or access mode differs from the stopped grant. |
 
   A locked or unsafe lifecycle namespace causes a nonzero exit. Status
-  leaves the handoff and running services intact. Readiness is the
+  leaves the handoff and running services intact. The stopped-state check
+  reviews CHAP publication without syncing the vault or printing credential
+  values. Withdraw the stopped grant before using
+  `--review-rc0-iscsi-rotation` to distinguish a staged replacement from a
+  remaining publication intent. The storage review observes existing mounts.
+  At startup the supervisor still checks backing disks and arrays before
+  attaching a service mount. Readiness is the
   supervisor's startup acknowledgement. Use the authenticated dashboard
   for current service and storage health.
   The startup stage is recorded in the volatile control directory. It
@@ -1500,8 +1515,19 @@ and refuses non-Versatile PB machines. See the
   provisioning was interrupted, withdraw the boot grant and run
   `--resume-rc0-samba-state` with that same admitted directory on FD 3.
   The command completes an existing private stage with empty known roles
-  and publishes the original directory. Existing data, unfamiliar entries,
-  unsafe bindings and an already published Samba directory require review.
+  and publishes the original directory. A repeat can confirm and sync the
+  same published directory while both roles are empty. Existing data,
+  unfamiliar entries, unsafe bindings or a second retained stage require review.
+  Run `--review-rc0-samba-state` with the boot grant withdrawn and the same
+  state directory on FD 3 to inspect first. Its JSON distinguishes
+  `unprovisioned`, `staged-empty`, `published-empty`, `published-data` and
+  `review-required`. The output describes the observed layouts and lists
+  missing fixed roles in the stage. Database filenames and contents stay private.
+  When the admitted ext4 mount is read-only, the report includes
+  `"state_read_only": true`. Provisioning and resumption still require writable
+  state.
+  A `published-data` result tells the operator to preserve the existing roles
+  and use the credential or service recovery appropriate to the situation.
   RC0 holds the committed directory and its two roles until shutdown.
   RC0 carries a separate code-only Samba root and its build-generated
   manifest. On a kernel read-only image, the root-only verifier

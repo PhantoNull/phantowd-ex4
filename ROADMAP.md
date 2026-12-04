@@ -804,6 +804,10 @@ and recovery do not. **Depends on:** M0 for tests; M7 for physical placement.
   report the startup stage from that boot. The unreachable NFS recovery
   campaign requires `startup-nfs-recovery`, fenced ingress and unchanged
   original NFS state before rehearsing the next-boot retry.
+  Stopped console status checks the published TLS fingerprint and Samba state
+  layout and detects unfinished CHAP provisioning or rotation. It reads
+  the published vault without opening its writer or syncing it, and retains the
+  evidence for explicit review and leaves startup admission in the supervisor.
   Physical power-interruption qualification remains separate.
   **M1.2a/M1.3a — protected policy observation (host/ARM tested, not admission):**
   a bounded read-only observer/fixed NAS adapter distinguishes empty directory,
@@ -1020,6 +1024,16 @@ The RC0 console can rotate one provisioned Samba credential after verifying
 management is stopped and the boot grant is withdrawn. The isolated worker
 performs a revision-checked disable, replacement while disabled and explicit
 re-enable. A stopped-only backend cannot stand in for live session revocation.
+Initial Samba provisioning can also be confirmed again after the empty
+directory has been published. The command keeps the original directories
+and refuses a boot grant, an additional stage or data in either Samba role.
+An ARMv5 ext4 rehearsal checks the original directory inodes across boots,
+then verifies refusal and the preserved contents after both roles hold data.
+The stopped console now identifies an absent, staged-empty, published-empty
+or populated layout before an operator attempts recovery. It also reports
+conflicting stages or unsafe role bindings for review. The inventory reads
+only the fixed layout and checks for the presence of entries in the roles.
+[Samba state recovery](support/REPRODUCIBILITY.md#recheck-the-samba-credential-rotation)
 The stopped console can inspect a provisioned account's Samba journal
 against the identity registry and Unix journal. It reports an interrupted
 operation's phase and revision and any retained stage without opening the
@@ -1557,6 +1571,12 @@ are missing. **Depends on:** M1; M7 for hardware.
   from an intent without a pending file. It reports the observed revision
   and leaves every recorded file in place. Recovery still requires
   independent approval of the applicable registry bytes.
+  Stopped boot status now checks the registry against the grant and
+  distinguishes a mismatched source mount from a service target still
+  occupied after shutdown. The status command leaves both mounts intact.
+  Stopped review and startup match the approved source access mode. The
+  mount owner verifies that mode on the detached copy before attaching it
+  and preserves read-only access on the service mount.
   Each clean build retains both guest logs for the registry rehearsal.
   The [comparison check](support/REPRODUCIBILITY.md#check-volume-registry-recovery-across-two-boots)
   requires both lanes to record recovery on the same state disk across
@@ -1720,7 +1740,12 @@ publishes an ext4 receipt and exchanges the monitors. It archives the
 original monitor, intent and delivery records under the original state
 counter. The ordinary startup resumes a captured post-exchange state
 across a kernel reboot using that exact receipt. Local ext4 tests cover
-each persisted rename boundary. For a recovery interrupted before drain,
+each persisted rename boundary. After a restart where only the intent has
+moved, settlement checks the journal at its original location against the
+moved intent before renaming the journal. An ARMv5 ext4 regression verifies
+that uncertain delivery leaves the split journal and both original monitor
+inodes in place, while acknowledged delivery still settles.
+For a recovery interrupted before drain,
 the stopped review now verifies both monitors and the previous-boot
 journal, and calculates a successor with a later counter and the union
 of admitted peers. Explicit confirmation retains that plan beside both
@@ -1729,6 +1754,11 @@ preparation across a real ARMv5 reboot. Publishing an NFS-only boot
 grant for that exact successor adopts its canonical monitor, retains
 the earlier monitors and journal in an archive and hands the supervisor
 the later intent. Native ext4 tests resume each relocation boundary.
+After a partial relocation, adoption rechecks the approved intent, journal
+and prior monitor at their current locations before moving any of them.
+It checks the relocated copies before exchanging the monitors. ARMv5 ext4
+tests refuse altered inputs at four intermediate states and preserve their
+locations, both monitor inodes and the ordinary startup fence.
 In QEMU the same client survives the interrupted and unreachable
 server boots, receives only the successor counter, reclaims its lock
 and releases it through the original descriptor. A first recovery can
@@ -4847,6 +4877,9 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   corresponding source, SPDX schema and both SBOM lanes to the exact
   signed receipts used in the five rehearsals. Swapped build reports,
   a different attempt or schema and a missing SBOM record each refuse.
+  The offline campaign also accepts the exported archive inventories.
+  It matches both digests to the independently pinned reports and checks
+  the attempt, archive counts and paired guest evidence.
   That source-inclusive pair now also covers administrator password recovery.
   All three boots used read-only native SquashFS and the same ext4 state
   disk. The older build recovered the journal after the confirmed HTTPS
@@ -5088,8 +5121,10 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   the package source archives and declared license copies. The check covers
   extra downloads, the local API source repack and the Go source archive.
   The collected package patch bytes and ordered series must also agree with
-  the applied-patch records from that lane. The wider corresponding-source
-  and distribution review remains open.
+  the applied-patch records from that lane. Offline source replay checks
+  Buildroot's nested inventory and matches the archived series to the
+  retained patch files. The wider corresponding-source and distribution
+  review remains open.
   See the [licensing policy](LICENSE-POLICY.md#development-source-collection).
   The shared QEMU and RC0 CycloneDX step now matches the image API to the
   installed Buildroot executable and checks the linked Go module identities

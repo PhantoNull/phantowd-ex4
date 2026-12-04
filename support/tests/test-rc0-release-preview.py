@@ -425,6 +425,44 @@ class ReleasePreviewTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "independently approved digest"):
             verifier(pins, receipts)
 
+    def test_hosted_archive_inventory_matches_attempt_lanes_and_counts(self):
+        verifier = runpy.run_path(str(RECOVERY_CHECKER))["verify_hosted_archive_inventory"]
+        path = self.candidate.with_suffix(".archives")
+        singleton = ("reproducibility", "xz-comparison", "source-evidence", "research-release",
+                     "research-release-checksums", "native-release")
+        paired = ("images", "xz", "mixed-resources", "update-trial", "network-trial", "cooling-hold",
+                  "initial-recovery", "tls-persistence", "nas-restore")
+        names = [f"{kind}-2" for kind in singleton] + [
+            f"{kind}-2-{lane}" for lane in ("one", "two") for kind in paired
+        ]
+        rows = [f"{hashlib.sha256(name.encode()).hexdigest()}  phantowd-rc0-{name}.zip\n".encode() for name in names]
+        fields = {"run_attempt": "2", "guest_reports_verified": "14", "hosted_archives_verified": "24"}
+
+        def verify(rows_to_check, **overrides):
+            payload = b"".join(rows_to_check)
+            path.write_bytes(payload)
+            pinned = {**fields, "hosted_archive_inventory_sha256": hashlib.sha256(payload).hexdigest(), **overrides}
+            return verifier(path, pinned, "fallback")
+
+        self.assertIn("fallback_hosted_archive_inventory_sha256=", verify(rows))
+        for label, changed, expected in (
+            ("duplicate entry", [*rows, rows[0]], "malformed or duplicate row"),
+            ("alternate attempt", [rows[0].replace(b"-2.zip", b"-1.zip"), *rows[1:]], "malformed or duplicate row"),
+            ("unpaired guest record", [*rows[:-1], rows[-1].replace(b"nas-restore", b"volume-registry")],
+             "roster differs"),
+            ("copied lane archive", [*rows[:-1], rows[-1 - len(paired)][:64] + rows[-1][64:]], "roster differs"),
+            ("different source archive", [*rows[:2], rows[2].replace(b"source-evidence", b"other-evidence"), *rows[3:]],
+             "roster differs"),
+        ):
+            with self.subTest(label=label), self.assertRaisesRegex(ValueError, expected):
+                verify(changed)
+        with self.assertRaisesRegex(ValueError, "roster differs"):
+            verify(rows, guest_reports_verified="16")
+        with self.assertRaisesRegex(ValueError, "roster differs"):
+            verify(rows, hosted_archives_verified="23")
+        with self.assertRaisesRegex(ValueError, "approved replay digest"):
+            verify(rows, hosted_archive_inventory_sha256="e" * 64)
+
     def test_staging_budget_matches_both_verified_payload_sets(self):
         candidate = self.plan["verification"]["artifacts"][0]
         candidate["expected_size_bytes"] = candidate["actual_size_bytes"] = 5

@@ -35,7 +35,7 @@ func provisionInheritedRC0SambaState(ctx context.Context, resume bool) error {
 			if err != nil {
 				return err
 			}
-			return errors.Join(completeRC0SambaState(ctx, root), root.Close())
+			return errors.Join(resumeRC0SambaState(ctx, root), root.Close())
 		})
 	}
 	root, err := lockInheritedRC0StateRoot()
@@ -58,6 +58,27 @@ func provisionRC0SambaState(ctx context.Context, root *os.File) error {
 	return completeRC0SambaState(ctx, root)
 }
 
+// A retry after publication only confirms and syncs the same empty state.
+// The caller holds the state lock and keeps the boot grant withdrawn.
+func resumeRC0SambaState(ctx context.Context, root *os.File) (result error) {
+	if _, err := observeRC0PrivateStateDirectory(root); err != nil || ctx.Err() != nil {
+		return errRC0Review
+	}
+	if !rc0AbsentRole(root, rc0SambaStateStage) {
+		return completeRC0SambaState(ctx, root)
+	}
+	published, err := openRC0SambaState(root)
+	if err != nil || published == nil {
+		return errRC0Review
+	}
+	defer func() { result = errors.Join(result, published.Close()) }()
+	if syncEmptyRC0SambaState(ctx, root, rc0SambaStateRole, published) != nil ||
+		!rc0AbsentRole(root, rc0SambaStateStage) || root.Sync() != nil {
+		return errRC0Review
+	}
+	return nil
+}
+
 // Only an empty provisioning stage can be completed. Open role descriptors
 // without crossing mounts and validate every existing role before creating one.
 func completeRC0SambaState(ctx context.Context, root *os.File) (result error) {
@@ -74,14 +95,11 @@ func completeRC0SambaState(ctx context.Context, root *os.File) (result error) {
 	if err != nil || !sameRC0PrivateStateRole(root, rc0SambaStateStage, original) {
 		return errRC0Review
 	}
-	names, err := stage.Readdirnames(len(rc0SambaPersistentRoles) + 1)
-	if err != nil && !errors.Is(err, io.EOF) || len(names) > len(rc0SambaPersistentRoles) {
-		return errRC0Review
+	names, err := readRC0SambaRoleNames(stage)
+	if err != nil {
+		return err
 	}
 	for _, name := range names {
-		if !slices.Contains(rc0SambaPersistentRoles[:], name) {
-			return errRC0Review
-		}
 		role, err := openRC0Role(stage, name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOATIME)
 		if err != nil {
 			return errRC0Review
@@ -106,13 +124,8 @@ func completeRC0SambaState(ctx context.Context, root *os.File) (result error) {
 		return err
 	}
 	defer func() { result = errors.Join(result, dirs.Close()) }()
-	for _, dir := range dirs.roles {
-		if err := checkEmptyRC0SambaRole(dir); err != nil || unix.Fsync(int(dir.Fd())) != nil {
-			return errRC0Review
-		}
-	}
-	if !sameRC0PrivateStateRole(root, rc0SambaStateStage, original) || dirs.check(root, rc0SambaStateStage) != nil ||
-		unix.Fsync(int(stage.Fd())) != nil || ctx.Err() != nil {
+	if syncEmptyRC0SambaState(ctx, root, rc0SambaStateStage, dirs) != nil ||
+		!sameRC0PrivateStateRole(root, rc0SambaStateStage, original) {
 		return errRC0Review
 	}
 	parentFD := int(root.Fd())
@@ -123,15 +136,52 @@ func completeRC0SambaState(ctx context.Context, root *os.File) (result error) {
 	return nil
 }
 
+func syncEmptyRC0SambaState(ctx context.Context, root *os.File, name string, state *rc0SambaState) error {
+	for _, dir := range state.roles {
+		if ctx.Err() != nil || checkEmptyRC0SambaRole(dir) != nil || dir.Sync() != nil {
+			return errRC0Review
+		}
+	}
+	if state.check(root, name) != nil || state.dir.Sync() != nil || ctx.Err() != nil {
+		return errRC0Review
+	}
+	return nil
+}
+
 func checkEmptyRC0SambaRole(role *os.File) error {
 	if _, err := observeRC0PrivateStateDirectory(role); err != nil {
 		return err
 	}
-	names, err := role.Readdirnames(1)
-	if len(names) != 0 || !errors.Is(err, io.EOF) {
+	empty, err := rc0SambaRoleEmpty(role)
+	if err != nil || !empty {
 		return errRC0Review
 	}
 	return nil
+}
+
+func rc0SambaRoleEmpty(role *os.File) (bool, error) {
+	names, err := role.Readdirnames(1)
+	switch {
+	case len(names) == 0 && errors.Is(err, io.EOF):
+		return true, nil
+	case len(names) == 1 && err == nil:
+		return false, nil
+	default:
+		return false, errRC0Review
+	}
+}
+
+func readRC0SambaRoleNames(dir *os.File) ([]string, error) {
+	names, err := dir.Readdirnames(len(rc0SambaPersistentRoles) + 1)
+	if err != nil && !errors.Is(err, io.EOF) || len(names) > len(rc0SambaPersistentRoles) {
+		return nil, errRC0Review
+	}
+	for _, name := range names {
+		if !slices.Contains(rc0SambaPersistentRoles[:], name) {
+			return nil, errRC0Review
+		}
+	}
+	return names, nil
 }
 
 func openRC0SambaState(root *os.File) (*rc0SambaState, error) {
@@ -159,8 +209,8 @@ func retainRC0SambaState(root *os.File, name string) (_ *rc0SambaState, result e
 	if err != nil || unix.Flock(int(dir.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil {
 		return nil, errRC0Review
 	}
-	names, err := dir.Readdirnames(len(rc0SambaPersistentRoles) + 1)
-	if err != nil && !errors.Is(err, io.EOF) || len(names) != len(rc0SambaPersistentRoles) {
+	names, err := readRC0SambaRoleNames(dir)
+	if err != nil || len(names) != len(rc0SambaPersistentRoles) {
 		return nil, errRC0Review
 	}
 	for i, role := range rc0SambaPersistentRoles {
@@ -197,24 +247,32 @@ func observeRC0PrivateStateDirectory(dir *os.File) (unix.Statx_t, error) {
 }
 
 func observeRC0StateDirectory(dir *os.File, owner uint32) (unix.Statx_t, error) {
+	st, readOnly, err := inspectRC0StateDirectory(dir, owner)
+	if err != nil || readOnly {
+		return st, errRC0Review
+	}
+	return st, nil
+}
+
+func inspectRC0StateDirectory(dir *os.File, owner uint32) (unix.Statx_t, bool, error) {
 	var st unix.Statx_t
 	var fs unix.Statfs_t
 	if dir == nil {
-		return st, errRC0Review
+		return st, false, errRC0Review
 	}
 	fd := int(dir.Fd())
 	if unix.Statx(fd, "", unix.AT_EMPTY_PATH|unix.AT_NO_AUTOMOUNT, rc0PrivateStateDirMask, &st) != nil ||
 		st.Mask&rc0PrivateStateDirMask != rc0PrivateStateDirMask || st.Mode != unix.S_IFDIR|0700 ||
 		st.Uid != owner || st.Gid != owner ||
-		unix.Fstatfs(fd, &fs) != nil || fs.Type != unix.EXT4_SUPER_MAGIC || fs.Flags&unix.ST_RDONLY != 0 {
-		return st, errRC0Review
+		unix.Fstatfs(fd, &fs) != nil || fs.Type != unix.EXT4_SUPER_MAGIC {
+		return st, false, errRC0Review
 	}
 	for _, acl := range []string{"system.posix_acl_access", "system.posix_acl_default"} {
 		if _, err := unix.Fgetxattr(fd, acl, nil); !errors.Is(err, unix.ENODATA) && !errors.Is(err, unix.ENOTSUP) {
-			return st, errRC0Review
+			return st, false, errRC0Review
 		}
 	}
-	return st, nil
+	return st, fs.Flags&unix.ST_RDONLY != 0, nil
 }
 
 func sameRC0PrivateStateRole(parent *os.File, name string, original unix.Statx_t) bool {

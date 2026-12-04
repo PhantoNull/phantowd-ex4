@@ -138,7 +138,8 @@ mkdir "$smb"
 cp "$rc0_a/source.txt" "$rc0_a/rc0-armv5/SHA256SUMS" "$smb/"
 cat > "$smb/rc0-management.smb-server.log" <<'EOF'
 VFS: Mounted root (ext2 filesystem) readonly on device 8:0.
-PHANTOWD_RC0_SAMBA_STATE_RECOVERY ordinary=refused absent=refused unknown=retained nonempty=retained unsafe=refused published=original replay=refused
+PHANTOWD_RC0_SAMBA_STATE_DIAGNOSTICS absent=verified partial=verified published_empty=verified published_data=verified unsafe=reported collision=reported
+PHANTOWD_RC0_SAMBA_STATE_RECOVERY ordinary=refused absent=refused unknown=retained nonempty=retained unsafe=refused published=original retry=verified used=refused collision=refused
 PHANTOWD_RC0_SMB_ENROLLMENT cli=verified early_enable=refused replacement=refused live_state=refused
 PHANTOWD_RC0_SMB_LISTENING scope=qemu-armv5
 PHANTOWD_RC0_SMB_SERVER boot=init storage=approved busy_stop=refused https=preserved drain=verified release=verified
@@ -163,6 +164,17 @@ run_receipt --verify-smb "$smb" "$full_receipt" 123456789 2 one > "$temporary/re
 grep -Fx 'Verified RC0 smb evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
 expect_no_receipt --verify-smb "$smb" "$full_receipt" 123456789 2 two
 expect_no_receipt --verify-smb "$smb" "$full_receipt" 123456789 3 one
+smb_server="$smb/rc0-management.smb-server.log"
+cp "$smb_server" "$temporary/smb-server-good"
+sed '/^PHANTOWD_RC0_SAMBA_STATE_DIAGNOSTICS /d' "$temporary/smb-server-good" > "$smb_server"
+hash_smb
+expect_no_receipt --verify-smb "$smb" "$full_receipt" 123456789 2 one
+awk '{ print } /^PHANTOWD_RC0_SAMBA_STATE_DIAGNOSTICS / { print $1 " invalid" }' \
+    "$temporary/smb-server-good" > "$smb_server"
+hash_smb
+expect_no_receipt --verify-smb "$smb" "$full_receipt" 123456789 2 one
+cp "$temporary/smb-server-good" "$smb_server"
+hash_smb
 smb_client="$smb/rc0-management.smb-client.log"
 cp "$smb_client" "$temporary/smb-client-good"
 sed '/^PHANTOWD_RC0_SMB_ROTATION_CLIENT /d' "$temporary/smb-client-good" > "$smb_client"
