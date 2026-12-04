@@ -381,6 +381,26 @@ for marker in 'interrupted after rename' 'from an independent receipt' 'retained
     expect_no_receipt --verify-trial-fallback-approval "$trial" "$full_receipt" 123456789 2 one
     grep -F 'update-trial evidence lacks ordered completion markers' "$temporary/receipt-error" >/dev/null
 done
+awk '
+    BEGIN { root = "VFS: Mounted root (squashfs filesystem) readonly on device 8:0." }
+    /^PHANTOWD_UPDATE_TRIAL_EXT4 / { print root; print; print root; next }
+    /^PHANTOWD_UPDATE_TRIAL_(GUEST_RESET |BOOT_REOPEN )/ { print; print root; next }
+    1
+' "$temporary/approved-trial-log" > "$temporary/native-fallback-trial-log"
+trial_checker="$script_dir/tests/verify-rc0-update-trial-log.awk"
+awk -v mode=verify-native-trial-native-fallback-approval -f "$trial_checker" "$temporary/native-fallback-trial-log"
+awk '/^VFS: Mounted root / && ++roots > 2 { sub(/squashfs filesystem/, "ext2 filesystem") } 1' \
+    "$temporary/native-fallback-trial-log" > "$temporary/ext2-fallback-trial-log"
+awk -v mode=verify-native-trial-fallback-approval -f "$trial_checker" "$temporary/ext2-fallback-trial-log"
+if awk -v mode=verify-native-trial-native-fallback-approval -f "$trial_checker" "$temporary/ext2-fallback-trial-log"; then
+    echo 'Native fallback accepted an ext2 fallback boot' >&2
+    exit 1
+fi
+awk '/^VFS: Mounted root / && ++roots == 4 { next } 1' "$temporary/native-fallback-trial-log" > "$temporary/missing-fallback-audit-log"
+if awk -v mode=verify-native-trial-native-fallback-approval -f "$trial_checker" "$temporary/missing-fallback-audit-log"; then
+    echo 'Native fallback accepted a missing audit boot' >&2
+    exit 1
+fi
 cp "$temporary/trial-log" "$trial/rc0-update-trial.log"
 write_trial_checksums
 network="$temporary/network-trial"

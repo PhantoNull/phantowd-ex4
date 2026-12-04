@@ -625,6 +625,32 @@ The archive runner and offline reviewer require the XZ comparison to
 match the exact receipt included in the signed payload roster. Ext2-only
 fallback and candidate receipts keep their existing independent checks.
 
+For the QEMU journal fixture with two native XZ releases, verify both
+independently reproduced image sets and their XZ comparison receipts.
+Put each `rootfs.squashfs` beside its companion ext2, kernel and DTB,
+and include all four files in that directory's `SHA256SUMS`. Extract
+`/usr/bin/phantowd-api` from the verified fallback SquashFS as a host file
+and compare it with the companion ext2 copy. The fixture uses that packaged
+reader to verify the retained fallback approval. Use an executable tmpfs
+for `TMPDIR` and direct the serial output to a new log.
+
+```sh
+PHANTOWD_RC0_TRIAL_NATIVE_XZ=1 PHANTOWD_RC0_TRIAL_FALLBACK_XZ=1 \
+  PHANTOWD_UPDATE_TRIAL_REVIEW_API="$FALLBACK_REVIEW_API" \
+  bash support/tests/test-revisionstore-media-qemu.sh \
+  "$CANDIDATE_IMAGES" "$HOST_TOOLS_OUTPUT" "$RC0_CHECKOUT" trial "$FALLBACK_IMAGES" \
+  > "$TRIAL_LOG" 2>&1
+
+awk -v mode=verify-native-trial-native-fallback-approval \
+  -f support/tests/verify-rc0-update-trial-log.awk "$TRIAL_LOG"
+```
+
+Match the two boot-set digests in the log against the kernel, DTB and
+SquashFS checksum rows from each approved XZ comparison. The checker
+requires all four boots to mount read-only SquashFS, including the
+fallback confirmation and the subsequent read-only audit. The journal
+must reject reuse of the approval on the later boot.
+
 For service recovery, use `native-xz-smb-interruption`,
 `native-xz-nfs-interruption` or `native-xz-iscsi-interruption` in both
 archive commands. Omit the seed options and supply the schema 3 preview,

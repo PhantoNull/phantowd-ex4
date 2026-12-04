@@ -2,9 +2,10 @@
 # SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
 
 BEGIN {
+    native_fallback = mode == "verify-native-trial-native-fallback-approval"
     native = mode == "verify-native-trial-preparation-boot" || mode == "verify-native-trial-first-boot-deadline" ||
-        mode == "verify-native-trial-fallback-approval"
-    approval = mode == "verify-trial-fallback-approval" || mode == "verify-native-trial-fallback-approval"
+        mode == "verify-native-trial-fallback-approval" || native_fallback
+    approval = mode == "verify-trial-fallback-approval" || mode == "verify-native-trial-fallback-approval" || native_fallback
     deadline = mode == "verify-trial-first-boot-deadline" || mode == "verify-native-trial-first-boot-deadline" || approval
     strict = mode == "verify-trial-preparation-boot" || deadline || native
     expected[1] = "PHANTOWD_UPDATE_TRIAL_EXT4 status=verified short_write=verified enospc=verified intent=verified diagnostic=verified normal_unmount=true"
@@ -41,7 +42,8 @@ BEGIN {
 }
 { sub(/\r$/, "") }
 native && /^VFS: Mounted root / {
-    filesystem = ++roots <= 2 ? "squashfs" : "ext2"
+    roots++
+    filesystem = roots <= 2 || native_fallback ? "squashfs" : "ext2"
     if ($0 != "VFS: Mounted root (" filesystem " filesystem) readonly on device 8:0." ||
         roots > 4 || seen != (roots <= 2 ? roots - 1 : roots == 3 ? 3 : 4)) refused = 1
 }

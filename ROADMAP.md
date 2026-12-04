@@ -4768,6 +4768,11 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   fallback record from its separately retained approval and verified that
   another kernel boot could not reuse it. The campaign replay now supports
   requiring those proofs in sequence alongside the first-boot deadline.
+  The QEMU journal fixture also supports a separately verified native
+  SquashFS fallback. It records both exact boot-set digests and requires
+  four read-only SquashFS boots. An interrupted update from `180984e5`
+  verified fallback confirmation and read-only journal audit on `117c789`.
+  [Native fallback journal fixture](board/wd/ex4/HOST-REHEARSAL.md#rehearse-a-return-from-the-native-xz-image)
   [Native campaign replay](board/wd/ex4/HOST-REHEARSAL.md#review-the-signed-native-xz-campaign)
   A separate password interruption mode binds the same read-only boot order
   to the signed archives. It requires a confirmed HTTPS password change and
