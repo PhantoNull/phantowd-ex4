@@ -108,6 +108,9 @@ func proveMaintenanceStop(ctx context.Context, credentials []byte) error {
 	if err := fallback.retain(ctx); err != nil {
 		return err
 	}
+	if err := fallback.restoreReview(ctx); err != nil {
+		return err
+	}
 	fmt.Println("PHANTOWD_RC0_MAINTENANCE_STOP nfs_unconfirmed=refused grant=retained https=authenticated drained=verified withdrawn=verified retry=verified stale_restart=withheld")
 	return nil
 }

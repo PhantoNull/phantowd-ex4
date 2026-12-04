@@ -91,6 +91,7 @@ func main() {
 	rc0BootService := flag.String("rc0-boot-service", "", "manage RC0 boot and report service or state media status")
 	reviewUpdateTrial := flag.Bool("review-update-trial", false, "report read-only update trial evidence")
 	retainUpdateTrialStage := flag.String("retain-rc0-update-trial-stage", "", "retain a stopped fallback stage using state on FD 3 and the independently pinned approval on FD 4")
+	restoreUpdateTrialReview := flag.String("restore-rc0-update-trial-review", "", "restore candidate review from an unconfirmed fallback using state on FD 3 and the independently pinned approval on FD 4")
 	reviewTrialFromBoot := flag.Bool("from-rc0-boot", false, "review the trial on the published RC0 management volume")
 	compareCurrentBoot := flag.Bool("compare-current-boot", false, "compare update trial evidence with this running Linux boot")
 	expectedTrialCandidate := flag.String("expected-trial-candidate", "", "independently verified candidate SHA-256 for update trial review")
@@ -114,18 +115,20 @@ func main() {
 	lioCredentialTest := flag.Bool("qemu-lio-credential-test", false, "fixed root credential installation fixture; disposable LIO QEMU only")
 	lioTargetTest := flag.Bool("qemu-lio-target-test", false, "fixed complete target lifetime fixture; disposable guarded LIO QEMU only")
 	flag.Parse()
-	var retainTrialRequested, trialComparisonRequested bool
+	var retainTrialRequested, restoreTrialRequested, trialComparisonRequested bool
 	flag.Visit(func(option *flag.Flag) {
 		switch option.Name {
 		case "retain-rc0-update-trial-stage":
 			retainTrialRequested = true
+		case "restore-rc0-update-trial-review":
+			restoreTrialRequested = true
 		case "expected-trial-candidate", "expected-trial-fallback":
 			trialComparisonRequested = true
 		}
 	})
 	modes := 0
 	for _, selected := range []bool{
-		*rc0BootService != "", *reviewUpdateTrial, retainTrialRequested, *reviewNASBackup, *verifyLUNAllocation, *verifySambaCode, *runSambaChild, *runSambaStatus, *sambaWorker != "", *configureSamba != "", *provisionISCSI, *resumeISCSIProvisioning, *rotateISCSI, *reviewISCSIRotation, *resumeISCSIRotation, *reviewRC0NASPublication, *confirmRC0NASPublication, *retainRC0NASStage, *retainRC0NASReceipt, *retainRC0NASBase, *recoverRC0Network != "",
+		*rc0BootService != "", *reviewUpdateTrial, retainTrialRequested, restoreTrialRequested, *reviewNASBackup, *verifyLUNAllocation, *verifySambaCode, *runSambaChild, *runSambaStatus, *sambaWorker != "", *configureSamba != "", *provisionISCSI, *resumeISCSIProvisioning, *rotateISCSI, *reviewISCSIRotation, *resumeISCSIRotation, *reviewRC0NASPublication, *confirmRC0NASPublication, *retainRC0NASStage, *retainRC0NASReceipt, *retainRC0NASBase, *recoverRC0Network != "",
 		*selfTest, *storageBroker, *registryCommit, *reviewRC0Volumes, *confirmRC0Volumes, *retainRC0VolumeStage, *provisionNAS, *provisionAdmin, *reviewAdmin, *reviewRC0Admin, *retainRC0AdminStage, *recoverRC0AdminPassword, *writeRC0AdminRecovery, *provisionRC0, *resumeRC0, *reviewRC0, *retainRC0, *publishRC0, *provisionTLS, *provisionIdentities, *provisionSamba, *resumeSambaState, *replaceTLS, *reviewTLS, *resumeTLS, *retainIncompleteTLS, *superviseRC0, *superviseRC0Boot, *nfsTest != "", *smbTest, *mountGuardTest,
 		*mdStackTest, *mdV10Fixture, *mdV10BrokerClient, *stateTest != "", *identityClient != "", *nasPolicyClient != "", *identityOwnerService, *nasOwnerService, *writableConsumer, *targetConsumer, *lioCredentialTest, *lioTargetTest,
 	} {
@@ -225,12 +228,16 @@ func main() {
 		}
 		return
 	}
-	if retainTrialRequested {
+	if retainTrialRequested || restoreTrialRequested {
+		approval := *retainUpdateTrialStage
+		if restoreTrialRequested {
+			approval = *restoreUpdateTrialReview
+		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		err := retainInheritedRC0FallbackStage(ctx, *retainUpdateTrialStage)
+		err := recoverInheritedRC0FallbackPublication(ctx, approval, restoreTrialRequested)
 		stop()
 		if err != nil {
-			log.Fatal("RC0 fallback stage retention refused or requires review")
+			log.Fatal("RC0 fallback publication recovery refused or requires review")
 		}
 		return
 	}

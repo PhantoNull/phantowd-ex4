@@ -89,6 +89,7 @@ BEGIN {
         expected[++required] = "TestRetainUnpublishedFallbackKeepsCandidateReview"
         split("incomplete_stage synced_intent stage_already_retained", unpublished, " ")
         for (i = 1; i <= 3; i++) { expected[++required] = "TestRetainUnpublishedFallbackKeepsCandidateReview/" unpublished[i] }
+        expected[++required] = "TestRestoreUnconfirmedFallbackReviewRequiresIntentAndFreshNextAttempt"
         expected[++required] = "TestFallbackConfirmationRechecksBootAndHealthBeforeRetiringIntent"
         split("last_fresh_sample expired_readiness different_boot clock_moved_backward unavailable_clock", fallback, " ")
         for (i = 1; i <= 5; i++) { expected[++required] = "TestFallbackConfirmationRechecksBootAndHealthBeforeRetiringIntent/" fallback[i] }

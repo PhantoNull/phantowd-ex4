@@ -97,6 +97,7 @@ trial_proof+=$'\n--- PASS: TestRetainUnpublishedFallbackKeepsCandidateReview (0.
 for result in incomplete_stage synced_intent stage_already_retained; do
     trial_proof+=$'\n'"    --- PASS: TestRetainUnpublishedFallbackKeepsCandidateReview/$result (0.01s)"
 done
+trial_proof+=$'\n--- PASS: TestRestoreUnconfirmedFallbackReviewRequiresIntentAndFreshNextAttempt (0.01s)'
 trial_proof+=$'\n--- PASS: TestFallbackConfirmationRechecksBootAndHealthBeforeRetiringIntent (0.01s)'
 for result in last_fresh_sample expired_readiness different_boot clock_moved_backward unavailable_clock; do
     trial_proof+=$'\n'"    --- PASS: TestFallbackConfirmationRechecksBootAndHealthBeforeRetiringIntent/$result (0.01s)"

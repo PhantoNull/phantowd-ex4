@@ -110,7 +110,7 @@ func (f fallbackStageFixture) retain(ctx context.Context) error {
 		return err
 	}
 	for range 2 {
-		if err := runFixtureTrialRetention(ctx, f.proof, f.digest); err != nil {
+		if err := runFixtureTrialRecovery(ctx, "retain-update-trial-stage", f.proof, f.digest); err != nil {
 			return fmt.Errorf("retain approved fallback stage: %w", err)
 		}
 	}
@@ -138,7 +138,7 @@ func (f fallbackStageFixture) retain(ctx context.Context) error {
 
 func (f fallbackStageFixture) refuse(ctx context.Context, approval, digest string) error {
 	var exit *exec.ExitError
-	if err := runFixtureTrialRetention(ctx, approval, digest); !errors.As(err, &exit) || ctx.Err() != nil {
+	if err := runFixtureTrialRecovery(ctx, "retain-update-trial-stage", approval, digest); !errors.As(err, &exit) || ctx.Err() != nil {
 		return fmt.Errorf("fallback retention did not refuse: %v", err)
 	}
 	return nil
@@ -165,7 +165,51 @@ func (f fallbackStageFixture) check(retained bool) error {
 	return nil
 }
 
-func runFixtureTrialRetention(ctx context.Context, approval, digest string) error {
+func (f fallbackStageFixture) restoreReview(ctx context.Context) error {
+	current, stage, intent := f.files[0], f.files[1], f.files[2]
+	if err := os.WriteFile(current.name, stage.data, 0600); err != nil {
+		return err
+	}
+	restore := func(proof string) error {
+		return runFixtureTrialRecovery(ctx, "restore-update-trial-review", proof, f.digest)
+	}
+	var exit *exec.ExitError
+	if err := restore(f.proof); !errors.As(err, &exit) || ctx.Err() != nil {
+		return fmt.Errorf("console allowed restoration of a completed fallback: %v", err)
+	}
+	if data, err := os.ReadFile(current.name); err != nil || !bytes.Equal(data, stage.data) {
+		return fmt.Errorf("console refusal changed a completed fallback: %v", err)
+	}
+	if err := os.WriteFile(intent.name, nil, 0600); err != nil {
+		return err
+	}
+	partial := current.data[:16]
+	if err := os.WriteFile(stage.name, partial, 0600); err != nil {
+		return err
+	}
+	if err := restore(current.name); !errors.As(err, &exit) || ctx.Err() != nil {
+		return fmt.Errorf("console allowed current record as independent approval: %v", err)
+	}
+	for range 2 {
+		if err := restore(f.proof); err != nil {
+			return fmt.Errorf("console could not restore the original review: %w", err)
+		}
+	}
+	if data, err := os.ReadFile(current.name); err != nil || !bytes.Equal(data, current.data) {
+		return fmt.Errorf("console did not restore the exact prior review: %v", err)
+	}
+	recoveredStage := strings.TrimSuffix(stage.retained, "-stage") + "-r1"
+	if data, err := os.ReadFile(recoveredStage); err != nil || !bytes.Equal(data, partial) {
+		return fmt.Errorf("console lost the interrupted restoration evidence: %v", err)
+	}
+	if _, err := os.Lstat(intent.name); !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("restored review is still fenced by intent: %v", err)
+	}
+	fmt.Println("PHANTOWD_RC0_FALLBACK_REVIEW_RESTORED completed=refused aliased_proof=refused interrupted_restore=retained review=original retry=verified")
+	return nil
+}
+
+func runFixtureTrialRecovery(ctx context.Context, action, approval, digest string) error {
 	state, err := os.Open(root)
 	if err != nil {
 		return err
@@ -174,7 +218,7 @@ func runFixtureTrialRetention(ctx context.Context, approval, digest string) erro
 	if err != nil {
 		return errors.Join(err, state.Close())
 	}
-	cmd := exec.CommandContext(ctx, initHook, "retain-update-trial-stage", digest)
+	cmd := exec.CommandContext(ctx, initHook, action, digest)
 	cmd.ExtraFiles = []*os.File{state, proof}
 	_, err = cmd.Output()
 	return errors.Join(err, closeBootGrants(cmd))

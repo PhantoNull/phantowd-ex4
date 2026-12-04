@@ -4539,8 +4539,12 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   observer verifies the original approved bytes, running fallback and fresh
   readiness. Recovery retires the intent and keeps the original inode,
   revision and candidate review. The previous approval cannot be reused on
-  a different kernel boot. The dedicated unit still needs a qualified place
-  to retain the approval and an independent physical recovery route.
+  a different kernel boot. The stopped console can instead restore the exact
+  prior candidate review while an intent still fences the attempted fallback.
+  ARMv5 ext4 tests preserve interrupted restoration evidence, refuse to
+  revert a completed fallback and require fresh health on a later boot.
+  The dedicated unit still needs a qualified place to retain the approval
+  and an independent physical recovery route.
   An unfamiliar entry alongside
   a valid record also blocks reopening, reads and updates while preserving
   both items for review. A two-boot ARMv5 test also kills the guest after

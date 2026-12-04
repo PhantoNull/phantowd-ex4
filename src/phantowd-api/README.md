@@ -1347,7 +1347,18 @@ and refuses non-Versatile PB machines. See the
   The command keeps the candidate review at its original revision and moves
   the stage and any intent to attempt-specific names in the private state
   root. Repeat with the same approval to verify or complete retention.
-  A new fallback confirmation requires a separate fresh health assessment.
+  When the interrupted confirmation already replaced the current name and
+  still has an active intent, restore the original review with the same
+  independent approval.
+
+  ```sh
+  /etc/init.d/S51phantowd-management restore-update-trial-review "$APPROVAL_SHA256" \
+      3<"$STATE_DIRECTORY" 4<"$FALLBACK_APPROVAL"
+  ```
+
+  This command refuses to revert a completed fallback confirmation. It can
+  preserve up to four interrupted restoration stages beside the journal.
+  After restoration a new fallback confirmation requires fresh health.
   The physical EX4 launcher that admits and mounts the medium needs separate
   qualification.
 - A trusted root launcher can publish those roles using

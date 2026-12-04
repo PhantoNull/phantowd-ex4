@@ -115,6 +115,15 @@ confirmation keeps its original timestamp and revision. The dedicated EX4
 still needs an independently qualified recovery route and a place to retain
 the approval receipt.
 
+After the original fallback boot has gone away, the owner can instead use
+`RestoreUnconfirmedFallbackReview` to abandon the attempted confirmation.
+It restores the exact candidate review derived from the independent approval
+while the intent still fences the attempted revision. The approval preserves
+the attempted bytes separately. If restoring the review was itself interrupted,
+the next call can retain the incomplete stage. Up to four retained stages are
+allowed per approval, with each slot preserved. The next confirmation uses a
+fresh boot observation and health check.
+
 For a schema 2 trial, confirmation requires a recorded candidate boot in
 review. It writes schema 3 with the original candidate review, fallback boot ID
 and elapsed confirmation time. The reviewer keeps an earlier or incomplete

@@ -15,7 +15,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func retainInheritedRC0FallbackStage(ctx context.Context, expected string) error {
+func recoverInheritedRC0FallbackPublication(ctx context.Context, expected string, restoreReview bool) error {
 	if !validRC0SHA256(expected) {
 		return errRC0Review
 	}
@@ -63,7 +63,12 @@ func retainInheritedRC0FallbackStage(ctx context.Context, expected string) error
 				return errRC0Review
 			}
 		}
-		if err := updatetrial.RetainUnpublishedFallback(ctx, role, root, approved, approved.Binding(), stage, intent); err != nil {
+		if restoreReview {
+			err = updatetrial.RestoreUnconfirmedFallbackReview(ctx, role, root, approved, approved.Binding(), prefix+"-r")
+		} else {
+			err = updatetrial.RetainUnpublishedFallback(ctx, role, root, approved, approved.Binding(), stage, intent)
+		}
+		if err != nil {
 			return err
 		}
 		if !sameRC0PrivateStateRole(root, rc0UpdateTrialStatusRole, identity) {
