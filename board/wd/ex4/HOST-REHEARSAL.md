@@ -703,6 +703,17 @@ authenticate with the replacement certificate and shut down cleanly.
 The verifier checks the same writable state UUID and read-only SquashFS
 across the three boots and matches their order to the signed boot sets.
 
+Use `native-xz-fallback-nfs-interruption` in both archive commands to
+rehearse NFS recovery with that same native pair. Provide a fresh evidence
+directory and its separately recorded inventory pin. The fixture
+preserves the original state and data disks across an initial NFS write,
+a synced candidate write followed by an abrupt stop, and a final write
+through the fallback.
+Use `--require-service-boot-sets --require-share-remap` when reviewing
+the evidence. The verifier checks the restored share ownership and
+permissions, read-only SquashFS on both guests, both writable ext4 UUIDs
+across the server boots and journal recovery on both disks.
+
 For service recovery, use `native-xz-smb-interruption`,
 `native-xz-nfs-interruption` or `native-xz-iscsi-interruption` in both
 archive commands. Omit the seed options and supply the schema 3 preview,

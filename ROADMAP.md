@@ -4780,6 +4780,9 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   The same native pair recovered management after an interrupted TLS
   certificate replacement. The fallback replayed the same ext4 journal
   and authenticated over HTTPS with the replacement certificate.
+  The NFS rehearsal with this pair also retains both ext4 disks and the
+  original share ownership and permissions after stopping the candidate
+  at a synced write checkpoint.
   [Native fallback journal fixture](board/wd/ex4/HOST-REHEARSAL.md#rehearse-a-return-from-the-native-xz-image)
   [Native campaign replay](board/wd/ex4/HOST-REHEARSAL.md#review-the-signed-native-xz-campaign)
   A separate password interruption mode binds the same read-only boot order

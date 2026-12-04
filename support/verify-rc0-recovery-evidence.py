@@ -30,7 +30,8 @@ NATIVE_TLS_PUBLICATION_MODES = ("native-xz-staged-interruption", "native-xz-part
 NATIVE_TRIAL_MODE = "native-xz-trial-interruption"
 NATIVE_FALLBACK_TRIAL_MODE = "native-xz-fallback-trial-interruption"
 NATIVE_FALLBACK_MANAGEMENT_MODE = "native-xz-fallback-interruption"
-NATIVE_FALLBACK_MODES = (NATIVE_FALLBACK_TRIAL_MODE, NATIVE_FALLBACK_MANAGEMENT_MODE)
+NATIVE_FALLBACK_NFS_MODE = "native-xz-fallback-nfs-interruption"
+NATIVE_FALLBACK_MODES = (NATIVE_FALLBACK_TRIAL_MODE, NATIVE_FALLBACK_MANAGEMENT_MODE, NATIVE_FALLBACK_NFS_MODE)
 NATIVE_PASSWORD_MODE = "native-xz-password-interruption"
 NATIVE_SERVICE_MODES = tuple(f"native-xz-{mode}" for mode in PHASES)
 SIGNED_NATIVE_MODES = (NATIVE_TRIAL_MODE, *NATIVE_FALLBACK_MODES, NATIVE_PASSWORD_MODE,
@@ -52,6 +53,10 @@ PASSWORD_READY = "PHANTOWD_RC0_ADMIN_PASSWORD_CUT_READY https=verified rotation=
 PASSWORD_CUT = "PHANTOWD_RC0_ADMIN_PASSWORD_INTERRUPTED guest=armv5 signal=SIGKILL committed=true"
 PASSWORD_STATE_MOUNT = re.compile(
     r"EXT4-fs \(sdb\): mounted filesystem ([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}) r/w .+"
+)
+NFS_ARCHIVE_MOUNT = re.compile(
+    r"^EXT4-fs \((sdb|sdc)\): mounted filesystem ([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}) r/w .+",
+    re.MULTILINE,
 )
 SHA256 = re.compile(r"[0-9a-f]{64}")
 KEY_ID = re.compile(r"sha256:[0-9a-f]{64}")
@@ -85,7 +90,7 @@ def read(path, limit=8192):
 
 
 def expected_files(mode):
-    service_mode = mode.removeprefix("native-xz-")
+    service_mode = mode.removeprefix("native-xz-").removeprefix("fallback-")
     names = {f"{role}-{suffix}" for role in ROLES for suffix in
              ("source.txt", "comparison.txt", "check.txt", "boot.sha256")}
     names.update(("release-preview.json", "runner.log"))
@@ -330,8 +335,9 @@ def check_runner(mode, content, boot, pair, require_preparation_boot=False, requ
                 raise ValueError("the trial log lacks the fallback reader preflight and ordered preparation evidence")
         return
 
-    native = mode in NATIVE_SERVICE_MODES
-    service_mode = mode.removeprefix("native-xz-")
+    native_fallback = mode == NATIVE_FALLBACK_NFS_MODE
+    native = mode in NATIVE_SERVICE_MODES or native_fallback
+    service_mode = mode.removeprefix("native-xz-").removeprefix("fallback-")
     seed, interrupt, fallback = PHASES[service_mode]
     ready = "guests=2 normal_init=true nftables=true host_network=none"
     prefix = pair["INTERRUPTIONS"][interrupt]
@@ -358,13 +364,28 @@ def check_runner(mode, content, boot, pair, require_preparation_boot=False, requ
             raise ValueError("the runner log lacks the ordered service boot sets and outcomes")
     elif seen != expected:
         raise ValueError("the service log lacks the ordered seed, interruption and fallback evidence")
+    if native_fallback:
+        original_mounts = None
+        for phase in (seed, interrupt, fallback):
+            server = guest_log(content, phase, "server")
+            mounts = sorted(NFS_ARCHIVE_MOUNT.findall(server))
+            if ([device for device, _ in mounts] != ["sdb", "sdc"] or mounts[0][1] == mounts[1][1]
+                    or (original_mounts is not None and mounts != original_mounts)):
+                raise ValueError("the NFS rehearsal lacks the same writable state and data disks across all boots")
+            original_mounts = mounts
+            if phase == fallback:
+                lines = server.splitlines()
+                if any(lines.count(f"EXT4-fs ({device}): recovery complete") != 1 for device, _ in mounts):
+                    raise ValueError("the native NFS fallback lacks journal recovery on both data and state disks")
     for role in ("server", "client"):
         if not pair["has_interruption_checkpoint"](interrupt, role, guest_log(content, interrupt, role),
                                                    squashfs=native):
             raise ValueError(f"the {role} log lacks the retained interruption checkpoint")
         for phase in (seed, fallback):
             guest_lines = guest_log(content, phase, role).splitlines()
-            if native and (guest_lines.count(pair["EXT2_ROOT"]) != 1 or pair["SQUASHFS_ROOT"] in guest_lines):
+            if native_fallback and (guest_lines.count(pair["SQUASHFS_ROOT"]) != 1 or pair["EXT2_ROOT"] in guest_lines):
+                raise ValueError(f"the {phase} {role} log lacks the read-only SquashFS fallback mount")
+            if native and not native_fallback and (guest_lines.count(pair["EXT2_ROOT"]) != 1 or pair["SQUASHFS_ROOT"] in guest_lines):
                 raise ValueError(f"the {phase} {role} log lacks the read-only ext2 fallback mount")
             if not pair["has_clean_guest_markers"](phase, role, guest_lines,
                                                    archive_rollback=service_mode == "smb-interruption"):
@@ -641,9 +662,9 @@ def main():
         parser.error("--require-password-interruption applies only to the native XZ campaign")
     if args.require_tls_publication_interruptions and args.mode != NATIVE_CAMPAIGN:
         parser.error("--require-tls-publication-interruptions applies only to the native XZ campaign")
-    if args.require_service_boot_sets and args.mode not in (*PHASES, *NATIVE_SERVICE_MODES, *CAMPAIGNS):
+    if args.require_service_boot_sets and args.mode not in (*PHASES, *NATIVE_SERVICE_MODES, NATIVE_FALLBACK_NFS_MODE, *CAMPAIGNS):
         parser.error("--require-service-boot-sets applies to service interruption and campaign modes")
-    if args.require_share_remap and args.mode.removeprefix("native-xz-") != SHARE_REMAP_MODE:
+    if args.require_share_remap and args.mode.removeprefix("native-xz-").removeprefix("fallback-") != SHARE_REMAP_MODE:
         parser.error("--require-share-remap applies to individual NFS interruption modes")
     if args.require_seed_rollback and args.mode not in ("management-rollback", "native-xz-rollback", *CAMPAIGNS):
         parser.error("--require-seed-rollback applies to management rollback and campaign modes")

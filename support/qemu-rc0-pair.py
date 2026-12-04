@@ -1037,9 +1037,10 @@ if __name__ == "__main__":
                 sys.exit("Invalid RC0 Samba state recovery phase")
             evaluation_kernel = os.environ.get("PHANTOWD_RC0_MIXED_SQUASHFS_KERNEL")
             if native_fixture is not None and (
-                    protocol not in ("mixed", SMB_INTERRUPTION, ISCSI_INTERRUPTION, NFS_INTERRUPTION)
+                    protocol not in ("mixed", SMB_INTERRUPTION, ISCSI_INTERRUPTION, NFS_INTERRUPTION,
+                                     "nfs-archive-seed", "nfs-archive-fallback")
                     or evaluation_kernel):
-                sys.exit("The native fixture requires a mixed or interruption profile and its Buildroot kernel")
+                sys.exit("The native fixture requires a mixed or recovery profile and its Buildroot kernel")
             if evaluation_kernel:
                 if protocol != "mixed":
                     sys.exit("The SquashFS evaluation kernel requires the mixed fixture")
