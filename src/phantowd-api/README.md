@@ -1735,6 +1735,13 @@ relative to the sample's device clock. The dashboard shows the expiry alongside
 the clock synchronization observation. Certificate contents, names and
 fingerprints are omitted. The field is absent on the development HTTP listener.
 
+The sanitized support download can include the loaded system snapshot's
+`clock_synchronization` and `tls_certificate_status` labels. Certificate
+dates stay in the dashboard and are omitted from the file. The report uses
+`unavailable` for invalid observations and omits fields absent from the
+snapshot. A failed refresh or retired session clears the previously loaded
+observations.
+
 `soc_temperature_millicelsius` is a kernel reading. The API includes it when
 the kernel device tree identifies the EX4 with a Kirkwood 88F6282 and a bounded
 sysfs census identifies one readable `kirkwood_thermal` zone. It reads type

@@ -527,6 +527,11 @@ try {
   assert(Number.isFinite(Date.parse(network.received_at)));
   assert.deepEqual(network, { counts: networkCounts, received_at: network.received_at });
   assert.deepEqual(snapshotObservations, priorReport.observations);
+  assert.equal(snapshotObservations.system.tls_certificate_status, "valid");
+  assert(["kernel-synchronized", "kernel-unsynchronized", "leap-adjustment", "unavailable"].includes(
+    snapshotObservations.system.clock_synchronization));
+  assert(!Object.hasOwn(snapshotObservations.system, "tls_certificate"));
+  assert(!JSON.stringify(snapshotObservations.system).includes(certificateExpiry.replace(" ", "T")));
   assert.deepEqual(Object.keys(update_trial), ["status", "received_at"]);
   assert.equal(update_trial.status, "fallback_confirmation_historical");
   assert(Number.isFinite(Date.parse(update_trial.received_at)));

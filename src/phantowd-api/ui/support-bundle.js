@@ -21,6 +21,8 @@ const PhantoWDSupportBundle = (() => {
     "candidate_confirmation_expired", "fallback_confirmation_historical"];
   const stateMediaStates = ["unavailable", "space_available", "no_available_blocks", "no_free_inodes", "read_only"];
   const coolingGateStates = ["verification_required", "qemu_research", "admission_lost"];
+  const clockSynchronizationStates = ["kernel-synchronized", "kernel-unsynchronized", "leap-adjustment", "unavailable"];
+  const certificateStates = ["valid", "expired", "not-yet-valid"];
   const networkCountLimits = {
     interfaces: 64, addresses: 256, routes: 512, unresolved_routes: 512,
     rules: 256, unresolved_rules: 256, next_hop_objects: 128, unresolved_next_hop_objects: 128,
@@ -46,6 +48,18 @@ const PhantoWDSupportBundle = (() => {
     }
   }
 
+  function certificateDate(value) {
+    if (typeof value !== "string" || value.length !== 20 || !value.endsWith("Z")) return false;
+    const parsed = new Date(value);
+    return Number.isFinite(parsed.valueOf()) && parsed.toISOString() === `${value.slice(0, -1)}.000Z`;
+  }
+
+  function tlsCertificate(value) {
+    if (!record(value) || !certificateStates.includes(value.status) ||
+        !certificateDate(value.not_before) || !certificateDate(value.not_after) || value.not_before > value.not_after) return null;
+    return { status: value.status, not_before: value.not_before, not_after: value.not_after };
+  }
+
   function system(value) {
     if (!record(value) || value.schema_version !== 1 || !record(value.memory) ||
         !integer(value.memory.total_bytes) || value.memory.total_bytes === 0 ||
@@ -64,6 +78,12 @@ const PhantoWDSupportBundle = (() => {
       hardware_validated: value.hardware_validated, uptime_seconds: Math.floor(value.uptime_seconds),
       memory: { total_bytes: value.memory.total_bytes, available_bytes: value.memory.available_bytes },
       ...(temperature ? { soc_temperature: temperature } : {}),
+      ...(Object.hasOwn(value, "clock_synchronization") ? {
+        clock_synchronization: pick(value.clock_synchronization, clockSynchronizationStates, "unavailable"),
+      } : {}),
+      ...(Object.hasOwn(value, "tls_certificate") ? {
+        tls_certificate_status: tlsCertificate(value.tls_certificate)?.status ?? "unavailable",
+      } : {}),
     };
   }
 
@@ -198,5 +218,5 @@ const PhantoWDSupportBundle = (() => {
     } });
   }
 
-  return Object.freeze({ create, socTemperature, runtimeObservation, networkObservation });
+  return Object.freeze({ create, socTemperature, tlsCertificate, runtimeObservation, networkObservation });
 })();

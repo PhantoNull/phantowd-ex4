@@ -44,6 +44,8 @@ assert.equal(parsed.atomic_snapshot, false);
 assert.equal(parsed.snapshot_age_seconds, 12);
 assert.equal(parsed.observations.system.kernel_base, "6.18.55");
 assert.equal(parsed.observations.system.uptime_seconds, 100);
+assert.equal(parsed.observations.system.clock_synchronization, undefined);
+assert.equal(parsed.observations.system.tls_certificate_status, undefined);
 assert.equal(parsed.observations.storage.block_count, 1);
 assert.equal(parsed.observations.storage.partition_count, 1);
 assert.equal(parsed.observations.storage.serial_status.ambiguous, 1);
@@ -56,6 +58,43 @@ for (const key of ["effective_uid", "hostname", "token", "serial", "wwn", "uuid"
   assert.ok(!text.includes(`"${key}":`), `private field ${key} leaked`);
 }
 assert.ok(new TextEncoder().encode(text).byteLength <= 4096);
+
+const certificateValidity = {
+  status: "expired",
+  not_before: "2025-01-03T08:00:00Z",
+  not_after: "2025-02-11T08:00:00Z",
+  subject: "PRIVATE-SENTINEL",
+};
+const withClockAndTLS = supportFixture();
+withClockAndTLS.system.clock_synchronization = "kernel-unsynchronized";
+withClockAndTLS.system.tls_certificate = { ...certificateValidity };
+const clockAndTLSReport = factory.create(withClockAndTLS, received);
+withClockAndTLS.system.clock_synchronization = "kernel-synchronized";
+withClockAndTLS.system.tls_certificate.status = "valid";
+const clockAndTLSText = clockAndTLSReport.serialize(received);
+const clockAndTLSObservation = JSON.parse(clockAndTLSText).observations.system;
+assert.equal(clockAndTLSObservation.clock_synchronization, "kernel-unsynchronized");
+assert.equal(clockAndTLSObservation.tls_certificate_status, "expired");
+assert.ok(!clockAndTLSText.includes("PRIVATE-SENTINEL") && !clockAndTLSText.includes(certificateValidity.not_after));
+assert.ok(!clockAndTLSText.includes(certificateValidity.not_before));
+
+for (const [clockStatus, certificate, expectedClock, expectedTLS] of [
+  ["kernel-synchronized", { ...certificateValidity, status: "valid" }, "kernel-synchronized", "valid"],
+  ["leap-adjustment", { ...certificateValidity, status: "not-yet-valid" }, "leap-adjustment", "not-yet-valid"],
+  ["unavailable", null, "unavailable", "unavailable"],
+  ["PRIVATE-SENTINEL", { ...certificateValidity, status: "PRIVATE-SENTINEL" }, "unavailable", "unavailable"],
+  [{ private: "PRIVATE-SENTINEL" }, { ...certificateValidity, not_after: "2025-02-31T08:00:00Z" }, "unavailable", "unavailable"],
+  ["kernel-synchronized", { ...certificateValidity, not_before: "2025-02-12T08:00:00Z" }, "kernel-synchronized", "unavailable"],
+]) {
+  const input = supportFixture();
+  input.system.clock_synchronization = clockStatus;
+  input.system.tls_certificate = certificate;
+  const exported = factory.create(input, received).serialize(received);
+  const observation = JSON.parse(exported).observations.system;
+  assert.equal(observation.clock_synchronization, expectedClock);
+  assert.equal(observation.tls_certificate_status, expectedTLS);
+  assert.ok(!exported.includes("PRIVATE-SENTINEL"));
+}
 
 const trialTime = received + 3000;
 const runtimeValue = { schema_version: 1, scope: "supervisor-lifecycle",
@@ -112,7 +151,7 @@ const originalCounts = { ...network.counts };
 const retainedNetwork = factory.networkObservation(network, trialTime);
 network.counts.addresses = 3;
 assert.ok(Object.isFrozen(retainedNetwork.value.counts));
-const combined = report.serialize(trialTime, factory.runtimeObservation({ ...runtimeValue,
+const combined = clockAndTLSReport.serialize(trialTime, factory.runtimeObservation({ ...runtimeValue,
   update_trial: "fallback_confirmation_historical", state_media: "no_available_blocks", cooling_gate: "verification_required",
 }, trialTime), retainedNetwork);
 assert.deepEqual(JSON.parse(combined).observations.network, { counts: originalCounts, received_at: runtimeTime });
