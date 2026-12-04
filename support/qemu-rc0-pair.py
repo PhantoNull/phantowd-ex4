@@ -65,6 +65,7 @@ SMB_INTERRUPTION = "smb-upgrade-interrupt"
 ISCSI_INTERRUPTION = "iscsi-archive-interrupt"
 NFS_INTERRUPTION = "nfs-archive-interrupt"
 NFS_LOCK_INTERRUPTION = "nfs-lock-interrupt"
+NFS_LOCK_RECLAIM = "nfs-lock-live"
 INTERRUPTIONS = {
     SMB_INTERRUPTION: "SMB_UPGRADE", ISCSI_INTERRUPTION: "ISCSI_ARCHIVE",
     NFS_INTERRUPTION: "NFS_ARCHIVE", NFS_LOCK_INTERRUPTION: "NFS_LOCK",
@@ -80,6 +81,14 @@ PAIRS = {
                    "data=synced state=synced active=verified",),
         "client": ("PHANTOWD_RC0_NFS_INTERRUPT_CLIENT prior_files=verified new_write=fsynced "
                    "readback=verified mount=held",),
+    },
+    NFS_LOCK_RECLAIM: {
+        "server": (
+            "PHANTOWD_RC0_NFS_LOCK_RECLAIM_SERVER before=free notification=acknowledged after=conflict",
+            "PHANTOWD_RC0_NFS_LOCK_RECLAIM_DRAIN release=verified reacquire=verified drain=verified",
+            "PHANTOWD_RC0_STATE_UNMOUNTED phase=nfs-lock-reclaim-server",
+        ),
+        "client": ("PHANTOWD_RC0_NFS_LOCK_RECLAIM_CLIENT original_descriptor=released mount=unmounted",),
     },
     "nfs-storage-loss": {
         "server": (
@@ -551,6 +560,38 @@ def interrupt_rehearsal(protocol, workers, deadline, squashfs):
     raise RuntimeError(f"RC0 {protocol} readiness deadline expired")
 
 
+def interrupt_nfs_server(workers, deadline):
+    server, server_log = workers["server"]
+    client, client_log = workers["client"]
+    while time.monotonic() < deadline:
+        if server.poll() is not None or client.poll() is not None:
+            raise RuntimeError("NFS lock reclaim guest exited before the checkpoint")
+        if (interruption_ready(NFS_LOCK_INTERRUPTION, "server", server_log)
+                and interruption_ready(NFS_LOCK_INTERRUPTION, "client", client_log)
+                and client_log.read_bytes().splitlines().count(
+                    b"PHANTOWD_RC0_NFS_LOCK_LIVE_CLIENT release=waiting") == 1):
+            server.kill()
+            if server.wait(timeout=10) != -signal.SIGKILL or client.poll() is not None:
+                raise RuntimeError("NFS reclaim did not preserve the original client")
+            print("PHANTOWD_RC0_NFS_LOCK_SERVER_INTERRUPTED signal=SIGKILL client=alive", flush=True)
+            return
+        time.sleep(0.1)
+    raise RuntimeError("NFS lock reclaim checkpoint deadline expired")
+
+
+def verify_nfs_reclaim_record(original, restarted):
+    captured = re.findall(r"^PHANTOWD_RC0_NFS_LOCK_FINGERPRINT peer=([a-f0-9]{64}) state=([a-f0-9]{64})$",
+                          original.read_text(errors="replace"), re.MULTILINE)
+    inputs = re.findall(r"^PHANTOWD_RC0_NFS_LOCK_RECLAIM_INPUT peer=([a-f0-9]{64}) "
+                        r"state=([a-f0-9]{64}) old_state=([0-9]{1,10}) new_state=([0-9]{1,10})$",
+                        restarted.read_text(errors="replace"), re.MULTILINE)
+    if len(captured) != 1 or len(inputs) != 1 or captured[0] != inputs[0][:2]:
+        raise RuntimeError("NFS reclaim did not use the exact retained peer record")
+    _, _, previous, new = inputs[0]
+    if int(previous) < 1 or int(previous) % 2 != 1 or int(new) != int(previous) + 2:
+        raise RuntimeError("NFS reclaim did not advance the exact retained state counter")
+
+
 def run(qemu, kernel, root, state, data, output, protocol="nfs",
         archive_rollback=False, evaluation_kernel=None, native_fixture=None,
         *, samba_state_recovery=False):
@@ -559,23 +600,22 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
     budget = 205
     if protocol in ("nfs", NFS_LOCK_INTERRUPTION) or protocol.startswith("nfs-archive-"):
         budget = 95
+    elif protocol == NFS_LOCK_RECLAIM:
+        budget = 120
     elif protocol == "smb":
         budget = 270  # One pair, including the second managed SMB startup.
     deadline = time.monotonic() + budget
     try:
         with ExitStack() as stack:
             endpoints = tuple(stack.enter_context(endpoint) for endpoint in socket.socketpair())
-            for index, (role, endpoint) in enumerate(zip(PAIRS[protocol], endpoints), 1):
-                # These servers can provision and admit their services before
-                # the client starts. Keep the peer socket open until then.
-                if role == "client" and protocol in DEFERRED_CLIENT_MARKERS:
-                    wait_for_peer_listener(*workers["server"], deadline, protocol)
+            def start_guest(role, index, endpoint, phase, log_name):
                 fd = endpoint.fileno()
-                log = Path(f"{output}.{protocol}-{role}.log")
+                log = Path(f"{output}.{log_name}.log")
                 capture = stack.enter_context(log.open("wb"))
-                fixture_args = f"phantowd.state={protocol}-{role}"
-                if protocol in ("nfs", NFS_LOCK_INTERRUPTION):
-                    fixture_args += " lockd.nlm_grace_period=1 lockd.nlm_timeout=3"
+                fixture_args = f"phantowd.state={phase}"
+                if protocol in ("nfs", NFS_LOCK_INTERRUPTION, NFS_LOCK_RECLAIM):
+                    grace = 45 if phase == "nfs-lock-reclaim-server" else 1
+                    fixture_args += f" lockd.nlm_grace_period={grace} lockd.nlm_timeout=3"
                 if archive_rollback:
                     fixture_args += " phantowd.smb_archive_rollback=1"
                 if samba_state_recovery and role == "server":
@@ -619,11 +659,21 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
                     init = (f'init=/bin/sh {fixture_args} -- -c '
                             f'"mount -t ext2 -o ro,nosuid,nodev {device} /media && exec /media/init"')
                 args.extend(["-append", "console=ttyAMA0 root=/dev/sda rootwait ro panic=-1 " + root_type + init])
-                workers[role] = (
-                    subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=capture,
-                                     stderr=subprocess.STDOUT, pass_fds=(fd,)),
-                    log,
-                )
+                return (subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=capture,
+                                         stderr=subprocess.STDOUT, pass_fds=(fd,)), log)
+
+            for index, (role, endpoint) in enumerate(zip(PAIRS[protocol], endpoints), 1):
+                if role == "client" and protocol in DEFERRED_CLIENT_MARKERS:
+                    wait_for_peer_listener(*workers["server"], deadline, protocol)
+                phase = log_name = f"{protocol}-{role}"
+                if protocol == NFS_LOCK_RECLAIM and role == "server":
+                    phase, log_name = "nfs-lock-interrupt-server", "nfs-lock-original-server"
+                workers[role] = start_guest(role, index, endpoint, phase, log_name)
+            if protocol == NFS_LOCK_RECLAIM:
+                interrupt_nfs_server(workers, deadline)
+                # Keep the original cable connected to the client across the server cut.
+                workers["server"] = start_guest("server", 1, endpoints[0],
+                                                "nfs-lock-reclaim-server", "nfs-lock-reclaim-server")
         if protocol in INTERRUPTIONS:
             interrupt_rehearsal(protocol, workers, deadline, squashfs)
             return
@@ -644,6 +694,8 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
                 if time.monotonic() >= deadline:
                     raise RuntimeError(f"RC0 {protocol} guest deadline expired")
                 time.sleep(0.1)
+        if protocol == NFS_LOCK_RECLAIM:
+            verify_nfs_reclaim_record(Path(f"{output}.nfs-lock-original-server.log"), workers["server"][1])
         prefix = protocol.replace("-", "_").upper()
         if protocol == "lio":
             print("PHANTOWD_LIO_NETWORK_READY guests=2 nftables=true host_network=none")

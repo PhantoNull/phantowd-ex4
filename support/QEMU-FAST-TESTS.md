@@ -2449,10 +2449,27 @@ matches the fingerprints of the real peer record and state counter across
 the two boots and requires the second boot to unmount both volumes.
 The images remain read-only and the runner removes its disposable disks.
 
-The reboot test exercises preservation and startup refusal. A client
-that survives the server crash and reclaims its existing lock requires
-a separate exercise with bounded notification during kernel grace. The
-pinned notifier reads the retired peer list, can resolve peer names, and
-may end grace when the list is empty. Future recovery needs explicit
-peer admission, state transition and grace checks before using that path.
-[Pinned nfs-utils notifier](https://raw.githubusercontent.com/linux-nfs/nfs-utils/nfs-utils-2-8-6/utils/statd/sm-notify.c)
+A separate campaign retains the same client process, kernel, mount and
+file descriptor across an abrupt server restart.
+
+```sh
+sh support/qemu-rc0-management.sh "$images" "$go_binary" "$logs/nfs-live" nfs-lock-live
+```
+
+The second server retains the original monitor state and stages a copy
+of its single numeric peer record on tmpfs. The fixture starts the new
+monitor with the next odd state counter. It first verifies that the old
+byte range is free, then runs the notifier on the copy during NLM grace.
+An acknowledged notification, a conflict on that byte range, release by
+the original client and successful local reacquisition are required. The
+client uses only the isolated Ethernet socket pair. The runner compares
+the state and record digests between boots and requires clean service drain.
+
+The fixture supplies the staged state and the notification order. RC0
+startup with retained peer records still requires review. A product
+transaction must handle peer admission, durable counter advancement,
+partial delivery and the end of NLM grace. The upstream notifier can
+resolve peer names from its queue and can end grace when the queue is empty.
+Linux declines ordinary unlock operations until grace expires.
+[Pinned nfs-utils notifier](https://raw.githubusercontent.com/linux-nfs/nfs-utils/nfs-utils-2-8-6/utils/statd/sm-notify.c) ·
+[Linux NLM unlock](https://raw.githubusercontent.com/gregkh/linux/v6.18.55/fs/lockd/svc4proc.c)

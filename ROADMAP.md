@@ -1665,7 +1665,12 @@ client lock and write, terminates the virtual machines, and uses the same
 state and data disks for a fresh server boot. It requires the retained
 record and state counter to match both boots, the file data to survive,
 and the refused start to leave no NFS process or packet-filter authority.
-Notification and live-client lock reclaim remain open.
+The live-client QEMU fixture restarts only the server, preserves the
+original peer record and notifies the still-mounted Linux client during
+lockd grace. It requires the same byte range to become occupied again and
+ties its subsequent release to the original client file descriptor. This
+uses an explicitly prepared guest fixture. Product restart admission,
+notification state, and recovery after partial notification remain open.
 [Monitor state contract](src/phantowd-api/internal/nfsowner/README.md)
 [Interruption fixture](support/QEMU-FAST-TESTS.md#managed-nfsv3-lock-interruption)
 

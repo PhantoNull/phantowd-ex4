@@ -136,8 +136,12 @@ the managed monitor, then normal drain and refusal of a dirty database.
 The [optional interruption campaign](../../../../support/QEMU-FAST-TESTS.md#managed-nfsv3-lock-interruption)
 uses an actual client lock and synced write. A fresh server using the
 same disks must preserve the real peer record, counter and data and
-leave the NFS runtime absent on refusal. Reboot notifications and live
-client lock reclaim remain release work.
+leave the NFS runtime absent on refusal. A second fixture keeps the original
+client mounted while restarting the server and proves that a bounded
+notification during grace reclaims its existing lock. The guest test
+supplies the separately prepared counter and one copied peer record.
+The product still needs a durable reconciliation and notification path
+before it can admit a restart with retained peers.
 
 The ordinary Linux constructor `NewManagedLinux` composes the controller, RPC
 helpers and export manager. It retains the explicit NFSD, namespace and

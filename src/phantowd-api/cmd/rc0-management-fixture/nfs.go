@@ -68,8 +68,9 @@ func nfsServer(ctx context.Context, credentials []byte, phase string) error {
 	storageLoss := phase == "nfs-storage-loss-server"
 	lockInterrupt := phase == "nfs-lock-interrupt-server"
 	lockReopen := phase == "nfs-lock-reopen-server"
+	lockReclaim := phase == "nfs-lock-reclaim-server"
 	proveMonitorState := phase == "nfs-server" && fixtureLockdGuarded()
-	if (lockInterrupt || lockReopen) && !fixtureLockdGuarded() {
+	if (lockInterrupt || lockReopen || lockReclaim) && !fixtureLockdGuarded() {
 		return errors.New("NFS interruption requires the guarded lock manager")
 	}
 	nic, err := nfsInterface("52:54:00:12:34:01")
@@ -87,7 +88,7 @@ func nfsServer(ctx context.Context, credentials []byte, phase string) error {
 	confirmed := strings.Replace(policy, `"volumes":[]`, volume, 1)
 	confirmed = strings.Replace(confirmed, `"exports":[]`, fixtureNFSExport(uid, gid), 1)
 	dir := storageSource + "/" + rc0NFSExport
-	if archive <= 0 && !lockReopen {
+	if archive <= 0 && !lockReopen && !lockReclaim {
 		if err := seed(ctx, credentials, confirmed, false); err != nil {
 			return fmt.Errorf("NFS state provisioning: %w", err)
 		}
@@ -100,7 +101,7 @@ func nfsServer(ctx context.Context, credentials []byte, phase string) error {
 			return err
 		}
 	}
-	if archive >= 0 || lockReopen {
+	if archive >= 0 || lockReopen || lockReclaim {
 		raw, err := os.ReadFile(root + "/nas-policy/nas-services.json")
 		if err != nil || string(raw) != confirmed {
 			return errors.Join(errors.New("retained NFS policy differs from the original confirmed bytes"), err)
@@ -118,6 +119,9 @@ func nfsServer(ctx context.Context, credentials []byte, phase string) error {
 		return err
 	}
 
+	if lockReclaim {
+		return rehearseNFSLockReclaim(ctx, confirmed, dir, uid, gid)
+	}
 	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.ParseIP(rc0NFSServer), Port: 30001})
 	if err != nil {
 		return err
@@ -343,9 +347,10 @@ func fixtureNFSPorts() []string {
 func nfsClient(ctx context.Context, phase string) error {
 	archive := nfsArchiveIndex(phase)
 	storageLoss := phase == "nfs-storage-loss-client"
+	lockReclaim := phase == "nfs-lock-live-client"
 	lockInterrupt := phase == "nfs-lock-interrupt-client"
-	locking := (phase == "nfs-client" || lockInterrupt) && fixtureLockdGuarded()
-	if lockInterrupt && !locking {
+	locking := (phase == "nfs-client" || lockInterrupt || lockReclaim) && fixtureLockdGuarded()
+	if (lockInterrupt || lockReclaim) && !locking {
 		return errors.New("NFS interruption requires lock support on the client")
 	}
 	nic, err := nfsInterface("52:54:00:12:34:02")
@@ -400,7 +405,7 @@ func nfsClient(ctx context.Context, phase string) error {
 	}
 	defer control.Close()
 	if locking {
-		stopClientMonitor, err := startFixtureClientNSM(ctx)
+		stopClientMonitor, err := startFixtureClientNSM(ctx, lockReclaim)
 		if err != nil {
 			return err
 		}
@@ -418,7 +423,8 @@ func nfsClient(ctx context.Context, phase string) error {
 		return err
 	}
 	if locking {
-		if err := proveClientNFSLock(ctx, control, lockInterrupt); err != nil {
+		err := proveClientNFSLock(ctx, control, lockInterrupt, lockReclaim)
+		if err != nil || lockReclaim {
 			return err
 		}
 	}

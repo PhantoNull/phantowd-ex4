@@ -45,7 +45,7 @@ func proveDirtyMonitorStateRefusal(ctx context.Context) error {
 	return nil
 }
 
-func startFixtureClientNSM(ctx context.Context) (stop func(), result error) {
+func startFixtureClientNSM(ctx context.Context, peerNotify bool) (stop func(), result error) {
 	const state = "/run/nfs-client-monitor"
 	for _, directory := range []string{state, state + "/sm", state + "/sm.bak"} {
 		if err := os.Mkdir(directory, 0700); err != nil {
@@ -73,13 +73,21 @@ func startFixtureClientNSM(ctx context.Context) (stop func(), result error) {
 		children = append(children, child)
 		return nil
 	}
-	if err := start("/usr/sbin/rpcbind", "-f", "-h", "127.0.0.1"); err != nil {
+	binder := []string{"-f", "-h", "127.0.0.1"}
+	if peerNotify {
+		binder = append(binder, "-h", rc0NFSAllowed)
+	}
+	if err := start("/usr/sbin/rpcbind", binder...); err != nil {
 		return nil, err
 	}
 	if err := waitFixtureLocalRPC(ctx, "100000", "4"); err != nil {
 		return nil, err
 	}
-	if err := start("/usr/sbin/rpc.statd", "-F", "-L", "-P", state, "-p", "20050"); err != nil {
+	args := []string{"-F", "-L", "-P", state, "-p", "20050"}
+	if peerNotify {
+		args = append(args, "-d")
+	}
+	if err := start("/usr/sbin/rpc.statd", args...); err != nil {
 		return nil, err
 	}
 	if err := waitFixtureLocalRPC(ctx, "100024", "1"); err != nil {
@@ -144,7 +152,7 @@ func proveServerNFSLock(ctx context.Context, conn net.Conn, directory string, ui
 	return fixtureUnlock(f)
 }
 
-func proveClientNFSLock(ctx context.Context, conn net.Conn, interrupt bool) error {
+func proveClientNFSLock(ctx context.Context, conn net.Conn, interrupt, reclaim bool) error {
 	if err := readNFSTestMessage(conn, "server-holds\n"); err != nil {
 		return err
 	}
@@ -161,6 +169,9 @@ func proveClientNFSLock(ctx context.Context, conn net.Conn, interrupt bool) erro
 	}
 	if err := fixtureWriteLock(f); err != nil {
 		return err
+	}
+	if reclaim {
+		return surviveNFSLockInterruption(ctx, conn, f)
 	}
 	if interrupt {
 		return holdInterruptedNFSLock(ctx, conn)
