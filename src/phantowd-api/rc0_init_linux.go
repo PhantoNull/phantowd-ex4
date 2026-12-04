@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/constructionreview"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/iscsicredentials"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicy"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicyrpc"
 	"golang.org/x/sys/unix"
@@ -152,8 +153,8 @@ func rc0BootServiceStatus(ctx context.Context) (state, reason string) {
 		if grants == nil {
 			return "waiting-for-grant", ""
 		}
-		if !stoppedRC0AdministratorReady(grants.state) {
-			return "review-required", "administrator-state-unconfirmed"
+		if reason := stoppedRC0StateReview(grants); reason != "" {
+			return "review-required", reason
 		}
 		return "stopped", ""
 	}
@@ -176,18 +177,34 @@ func rc0BootServiceStatus(ctx context.Context) (state, reason string) {
 	}
 }
 
-func stoppedRC0AdministratorReady(state *os.File) bool {
-	root, err := lockRC0StateRoot(state)
+func stoppedRC0StateReview(grants *rc0BootGrants) string {
+	root, err := lockRC0StateRoot(grants.state)
 	if err != nil {
-		return false
+		return "state-root-unconfirmed"
 	}
 	defer root.Close()
 	uid, gid, err := managementAPIIdentity()
 	if err != nil {
-		return false
+		return "administrator-state-unconfirmed"
 	}
 	accounts, err := checkRC0ProvisionedAdministrator(root, uid, gid)
-	return err == nil && accounts.Close() == nil
+	if err != nil || accounts.Close() != nil {
+		return "administrator-state-unconfirmed"
+	}
+	identity, err := openRC0ApprovedTLSIdentity(root, grants.record)
+	if err != nil || identity.Close() != nil {
+		return "tls-identity-unconfirmed"
+	}
+	// Opening the credential owner syncs its store. Status observes only
+	// an unfinished initial publication, without opening the vault.
+	if !rc0AbsentRole(root, iscsicredentials.InitialStage) {
+		return "iscsi-credentials-staging-unconfirmed"
+	}
+	samba, err := openRC0SambaState(root)
+	if err != nil || samba != nil && samba.Close() != nil {
+		return "samba-state-unconfirmed"
+	}
+	return ""
 }
 
 func rc0RuntimeAbsent() bool {

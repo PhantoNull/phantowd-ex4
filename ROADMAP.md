@@ -804,6 +804,9 @@ and recovery do not. **Depends on:** M0 for tests; M7 for physical placement.
   report the startup stage from that boot. The unreachable NFS recovery
   campaign requires `startup-nfs-recovery`, fenced ingress and unchanged
   original NFS state before rehearsing the next-boot retry.
+  Stopped console status checks the published TLS fingerprint and Samba state
+  layout and detects unfinished initial CHAP provisioning. It retains the
+  evidence for explicit review and leaves startup admission in the supervisor.
   Physical power-interruption qualification remains separate.
   **M1.2a/M1.3a — protected policy observation (host/ARM tested, not admission):**
   a bounded read-only observer/fixed NAS adapter distinguishes empty directory,

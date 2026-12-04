@@ -1310,9 +1310,9 @@ and refuses non-Versatile PB machines. See the
   | Output | Observed boot state |
   | --- | --- |
   | `state=waiting-for-grant` | No published or staged boot handoff is visible. |
-  | `state=stopped` | The published grant, policy confirmation and administrator record pass review, and the supervisor control directory is absent. |
+  | `state=stopped` | The supervisor control directory is absent and the published grant, policy confirmation and stopped-state checks pass. |
   | `state=ready` | The published grant and policy confirmation match, and a ready root supervisor replies over its private Unix socket. |
-  | `state=review-required` | Boot staging, unreadable grant data or an unconfirmed control channel needs review. |
+  | `state=review-required` | The grant, persistent state or supervisor control needs review. |
 
   When review is required, the console writes one of these fixed diagnostics
   to stderr. Scripts reading just stdout still receive one state line.
@@ -1326,10 +1326,15 @@ and refuses non-Versatile PB machines. See the
   | `control-directory-unconfirmed` | The control directory is unverified, or it is absent while the management runtime directory remains. |
   | `supervisor-unconfirmed` | The expected root supervisor did not acknowledge readiness over its private socket. |
   | `startup-<stage>` | A failed startup retained its control directory and recorded a known stage. For example, `startup-nfs-recovery` means the recovery notification did not complete. |
+  | `state-root-unconfirmed` | The stopped grant's persistent state could not be opened and locked for review. |
   | `administrator-state-unconfirmed` | A stopped grant could not confirm a valid administrator record without pending evidence. Review the admitted state before starting management. |
+  | `tls-identity-unconfirmed` | The stopped grant could not confirm the published TLS identity against its recorded certificate fingerprint, or a TLS provisioning stage remains. |
+  | `iscsi-credentials-staging-unconfirmed` | The stopped grant could not confirm that initial CHAP credential staging was absent. |
+  | `samba-state-unconfirmed` | The stopped grant found unfinished Samba state provisioning or could not confirm the layout of its published state. |
 
   A locked or unsafe lifecycle namespace causes a nonzero exit. Status
-  leaves the handoff and running services intact. Readiness is the
+  leaves the handoff and running services intact. The stopped-state check
+  leaves the CHAP vault closed. Readiness is the
   supervisor's startup acknowledgement. Use the authenticated dashboard
   for current service and storage health.
   The startup stage is recorded in the volatile control directory. It
