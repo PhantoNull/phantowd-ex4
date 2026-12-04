@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
-	"io"
 	"os"
 	"slices"
 
@@ -17,13 +16,37 @@ import (
 type rc0NFSMonitorState struct {
 	root, directory *os.File
 	children        [len(rc0NFSMonitorDirectories)]*os.File
+	hasCounter      bool
 }
 
 // The provisioning role opts this RC0 state root into managed NSM. A peer
 // database left behind by a crash requires a separate reboot-recovery
 // transaction before starting another monitor.
 func openRC0NFSMonitorState(ctx context.Context, root *os.File) (_ *rc0NFSMonitorState, result error) {
-	if !rc0AbsentRole(root, rc0NFSStateStage) {
+	state, err := openRC0NFSMonitorLayout(ctx, root)
+	if err != nil || state == nil {
+		return state, err
+	}
+	defer func() {
+		if result != nil {
+			result = errors.Join(result, state.close())
+		}
+	}()
+	for _, directory := range state.children {
+		if _, err := listRC0InitialRoles(directory, 0); err != nil {
+			return nil, err
+		}
+	}
+	if state.hasCounter {
+		if _, _, err := readRC0NFSStateNumber(state.directory); err != nil {
+			return nil, err
+		}
+	}
+	return state, state.check(ctx)
+}
+
+func openRC0NFSMonitorLayout(ctx context.Context, root *os.File) (_ *rc0NFSMonitorState, result error) {
+	if ctx.Err() != nil || !rc0AbsentRole(root, rc0NFSStateStage) {
 		return nil, errRC0Review
 	}
 	directory, err := openRC0Role(root, rc0NFSStateRole, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOATIME)
@@ -55,38 +78,36 @@ func openRC0NFSMonitorState(ctx context.Context, root *os.File) (_ *rc0NFSMonito
 		}
 	}
 	for i, child := range rc0NFSMonitorDirectories {
-		s.children[i], err = openEmptyRC0NFSStateChild(directory, child, false)
+		s.children[i], err = openRC0Role(directory, child, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOATIME)
 		if err != nil {
-			return nil, err
+			return nil, errRC0Review
 		}
 	}
-	if slices.Contains(names, "state") {
-		if err := checkRC0NFSStateNumber(directory); err != nil {
-			return nil, err
-		}
-	}
+	s.hasCounter = slices.Contains(names, "state")
 	return s, s.check(ctx)
 }
 
-func checkRC0NFSStateNumber(directory *os.File) (result error) {
-	file, err := openRC0Role(directory, "state", unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOATIME)
+func readRC0NFSStateNumber(directory *os.File) (_ uint32, stamp unix.Stat_t, result error) {
+	file, err := openRC0ValidatedFile(directory, "state", func(st unix.Stat_t) bool {
+		return st.Mode&unix.S_IFMT == unix.S_IFREG && st.Mode&07022 == 0 &&
+			st.Nlink == 1 && st.Uid == 0 && st.Gid == 0 && st.Size == 4
+	})
 	if err != nil {
-		return errRC0Review
+		return 0, stamp, errRC0Review
 	}
 	defer func() { result = errors.Join(result, file.Close()) }()
-	var st unix.Stat_t
-	if unix.Fstat(int(file.Fd()), &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFREG ||
-		st.Mode&07022 != 0 || st.Nlink != 1 || st.Uid != 0 || st.Gid != 0 || st.Size != 4 {
-		return errRC0Review
-	}
 	var number [4]byte
-	if _, err := io.ReadFull(file, number[:]); err != nil {
-		return errRC0Review
+	if unix.Fstat(int(file.Fd()), &stamp) != nil {
+		return 0, stamp, errRC0Review
 	}
-	if value := binary.NativeEndian.Uint32(number[:]); value&1 == 0 || value > 0x7ffffffd {
-		return errRC0Review
+	if _, err := file.ReadAt(number[:], 0); err != nil || !matchesRC0InitialStamp(directory, "state", stamp) {
+		return 0, stamp, errRC0Review
 	}
-	return nil
+	value := binary.NativeEndian.Uint32(number[:])
+	if value&1 == 0 || value > 0x7ffffffd {
+		return 0, stamp, errRC0Review
+	}
+	return value, stamp, nil
 }
 
 func (s *rc0NFSMonitorState) check(ctx context.Context) error {

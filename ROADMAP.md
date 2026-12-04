@@ -1669,8 +1669,12 @@ The live-client QEMU fixture restarts only the server, preserves the
 original peer record and notifies the still-mounted Linux client during
 lockd grace. It requires the same byte range to become occupied again and
 ties its subsequent release to the original client file descriptor. This
-uses an explicitly prepared guest fixture. Product restart admission,
-notification state, and recovery after partial notification remain open.
+uses an explicitly prepared guest fixture. The stopped-state recovery
+review now confirms independent policy bytes, reopens the exact monitor
+layout and matches each retained numeric peer to the admitted export policy.
+It reports the next state counter for an active roster and marks a retired
+queue for interruption review. Product restart admission, durable notification
+state, and recovery after partial notification remain open.
 [Monitor state contract](src/phantowd-api/internal/nfsowner/README.md)
 [Interruption fixture](support/QEMU-FAST-TESTS.md#managed-nfsv3-lock-interruption)
 

@@ -143,6 +143,28 @@ supplies the separately prepared counter and one copied peer record.
 The product still needs a durable reconciliation and notification path
 before it can admit a restart with retained peers.
 
+The stopped-state command `--review-rc0-nfs-state --nas-installation-id ID`
+uses the admitted ext4 state root on FD 3 and the independently confirmed
+NAS policy on FD 4. It keeps the boot, state and policy locks while
+inspecting the peer files. It checks the fixed UID and GID, original
+directory roles, file mode and link count, canonical IPv4 peer filename,
+Linux's loopback callback metadata and the peer's inclusion in the export
+policy. The digest covers the exact records, their source roles, the
+installation, policy revision, confirmed policy bytes and state counter.
+The report gives counts and a digest without exposing the peer addresses or
+NSM cookies. Identical reviews of the same state produce identical results.
+
+A confirmed active-only roster reports `recovery-required` and the next
+odd counter. A retained queue reports `notification-interrupted` and omits
+the next counter. An exhausted counter requires review. Hostnames,
+unexpected records, duplicate peers, changed policy and aliased state
+cause the inspection to fail. The bounded review accepts at most 128
+records on the managed ext4 layout. The QEMU interruption fixture verifies
+the real vendor-generated record, byte preservation, both queue states,
+independent approval and boot-grant exclusion.
+[Vendor record format](https://raw.githubusercontent.com/linux-nfs/nfs-utils/nfs-utils-2-8-6/support/nsm/file.c) ·
+[Linux NSM registration](https://raw.githubusercontent.com/gregkh/linux/v6.18.55/fs/lockd/mon.c)
+
 The ordinary Linux constructor `NewManagedLinux` composes the controller, RPC
 helpers and export manager. It retains the explicit NFSD, namespace and
 executable grants before startup, then sequences rpcbind, NFSD, mountd and

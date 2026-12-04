@@ -612,11 +612,12 @@ run_nfs_lock_interruption() {
         /^PHANTOWD_RC0_NFS_LOCK_FINGERPRINT peer=[a-f0-9]+ state=[a-f0-9]+$/ &&
             length($2) == 69 && length($3) == 70 { marker[file] = $0; count[file]++ }
         $0 == "PHANTOWD_RC0_NFS_LOCK_REOPEN_SERVER start=refused runtime=absent state=preserved data=verified" { refused++ }
+        $0 == "PHANTOWD_RC0_NFS_RECOVERY_REVIEW active=matched retired=reported policy=checked bytes=preserved" { reviewed++ }
         $0 == "PHANTOWD_RC0_STATE_UNMOUNTED phase=nfs-lock-reopen-server" { unmounted++ }
         /PHANTOWD_RC0_SUPERVISOR_FAILED|Kernel panic/ { bad++ }
         END {
             exit !(file == 2 && count[1] == 1 && count[2] == 1 && marker[1] == marker[2] &&
-                   refused == 1 && unmounted == 1 && !bad)
+                   refused == 1 && reviewed == 1 && unmounted == 1 && !bad)
         }
     ' "$log_prefix.nfs-lock-interrupt-server.log" "$log"
     echo 'PHANTOWD_RC0_NFS_LOCK_INTERRUPTION_READY peer=matched state=matched runtime=absent data=verified host_network=none'

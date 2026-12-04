@@ -101,6 +101,10 @@ func provisionInheritedRC0SambaState(context.Context, bool) error {
 	return errors.New("RC0 Samba state provisioning requires Linux")
 }
 
+func writeInheritedRC0NFSRecoveryReview(context.Context, string, io.Writer) error {
+	return errors.New("RC0 NFS lock recovery review requires Linux")
+}
+
 func provisionInheritedRC0NFSState(context.Context, bool) error {
 	return errors.New("RC0 NFS state provisioning requires Linux")
 }

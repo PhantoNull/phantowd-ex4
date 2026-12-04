@@ -122,6 +122,11 @@ func nfsServer(ctx context.Context, credentials []byte, phase string) error {
 	if lockReclaim {
 		return rehearseNFSLockReclaim(ctx, confirmed, dir, uid, gid)
 	}
+	if lockReopen {
+		if err := proveNFSRecoveryReview(ctx, confirmed); err != nil {
+			return err
+		}
+	}
 	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.ParseIP(rc0NFSServer), Port: 30001})
 	if err != nil {
 		return err
@@ -141,6 +146,9 @@ func nfsServer(ctx context.Context, credentials []byte, phase string) error {
 	}
 	fmt.Println("PHANTOWD_RC0_NFS_GRANT policy=confirmed storage=approved ingress=selected")
 	if lockReopen {
+		if err := verifyNFSReviewRefusal(ctx, proof); err != nil {
+			return fmt.Errorf("NFS review with published boot grant: %w", err)
+		}
 		return verifyInterruptedNFSLockState(ctx, dir, uid, gid)
 	}
 	if proveMonitorState {
