@@ -736,6 +736,17 @@ retain its original CHAP credentials and policy, verify the saved
 blocks and flush another write. The two guests communicate through
 a private QEMU socket.
 
+To review all five rehearsals together, use
+`native-xz-fallback-campaign` in the offline verifier command. Give it a
+directory containing one subdirectory named for each rehearsal mode.
+Include the journal trial, TLS recovery, NFS, SMB and iSCSI. Replace the
+single inventory pin with `--approved-inventories "$APPROVED_INVENTORIES"`.
+That file contains one mode and its independently recorded inventory
+SHA-256 per line. Supply both XZ comparison pins, both manifests and both
+detached signatures as above. The reviewer binds each rehearsal to the
+same signed pair, checks the journal's fallback approval and first-boot
+deadline, and requires the NFS identity remap evidence.
+
 For service recovery, use `native-xz-smb-interruption`,
 `native-xz-nfs-interruption` or `native-xz-iscsi-interruption` in both
 archive commands. Omit the seed options and supply the schema 3 preview,

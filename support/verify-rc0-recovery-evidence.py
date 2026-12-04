@@ -45,9 +45,12 @@ NATIVE_XZ_COMPARISON = "candidate-xz-comparison.txt"
 NATIVE_XZ_BOOT = "candidate-xz-boot.sha256"
 CAMPAIGN_MODES = ("trial-interruption", *MANAGEMENT_MODES, *PHASES)
 NATIVE_CAMPAIGN = "native-xz-campaign"
+NATIVE_FALLBACK_CAMPAIGN = "native-xz-fallback-campaign"
+NATIVE_CAMPAIGNS = (NATIVE_CAMPAIGN, NATIVE_FALLBACK_CAMPAIGN)
 CAMPAIGNS = {
     "campaign": CAMPAIGN_MODES,
     NATIVE_CAMPAIGN: (NATIVE_TRIAL_MODE, *NATIVE_MANAGEMENT_MODES, *NATIVE_SERVICE_MODES),
+    NATIVE_FALLBACK_CAMPAIGN: NATIVE_FALLBACK_MODES,
 }
 CAMPAIGN_PIN = re.compile(rb"([a-z-]+) ([0-9a-f]{64})\r?\n")
 TLS_PERSISTENCE = "PHANTOWD_RC0_TLS_PERSISTENCE initial=verified replacement=verified"
@@ -320,7 +323,9 @@ def check_runner(mode, content, boot, pair, require_preparation_boot=False, requ
         if seen != list(markers) or lines[-1:] != [TRIAL_MARKERS[-1]] or any(
                 line.startswith(("--- FAIL:", "--- SKIP:", "FAIL")) or "Kernel panic" in line for line in lines):
             raise ValueError("the trial log lacks the ordered interruption and fallback evidence")
-        if require_fallback_approval or require_first_boot_deadline or require_preparation_boot or mode == NATIVE_TRIAL_MODE:
+        # The schema 4 preview has already checked all four native boots and the full approval sequence.
+        if mode != NATIVE_FALLBACK_TRIAL_MODE and (
+                require_fallback_approval or require_first_boot_deadline or require_preparation_boot or mode == NATIVE_TRIAL_MODE):
             suffix = "first-boot-deadline" if require_first_boot_deadline else "preparation-boot"
             if require_fallback_approval:
                 suffix = "fallback-approval"
@@ -521,15 +526,16 @@ def verify_campaign(campaign, directory, candidate, fallback, preview_digest, ap
                     require_service_boot_sets=False, approved_manifests=None, require_seed_rollback=False,
                     approved_xz_sha256=None, *, require_first_boot_deadline=False, require_fallback_approval=False,
                     require_password_interruption=False, require_tls_publication_interruptions=False,
-                    signature_check=None):
+                    signature_check=None, approved_fallback_xz_sha256=None):
     modes = CAMPAIGNS[campaign]
-    native = campaign == NATIVE_CAMPAIGN
+    native = campaign in NATIVE_CAMPAIGNS
+    native_fallback = campaign == NATIVE_FALLBACK_CAMPAIGN
     if require_password_interruption:
-        if not native:
+        if campaign != NATIVE_CAMPAIGN:
             raise ValueError("password interruption applies only to the native XZ campaign")
         modes = (*modes, NATIVE_PASSWORD_MODE)
     if require_tls_publication_interruptions:
-        if not native:
+        if campaign != NATIVE_CAMPAIGN:
             raise ValueError("TLS publication interruptions apply only to the native XZ campaign")
         modes = (*modes, *NATIVE_TLS_PUBLICATION_MODES)
     approved = read_campaign_pins(approvals, modes)
@@ -548,6 +554,11 @@ def verify_campaign(campaign, directory, candidate, fallback, preview_digest, ap
             f"candidate_manifest_sha256={digest(approved_manifests[0])}",
             f"fallback_manifest_sha256={digest(approved_manifests[1])}",
         )
+    if native_fallback:
+        if signature_check is None or not SHA256.fullmatch(approved_fallback_xz_sha256 or ""):
+            raise ValueError("the native fallback campaign requires detached signature verification and the fallback XZ comparison pin")
+        require_fallback_approval = True
+        native_records += (f"native_fallback_xz_comparison_sha256={approved_fallback_xz_sha256}",)
     receipts = read(candidate), read(fallback)
     signatures = signature_check(receipts) if signature_check is not None else ()
     for mode in modes:
@@ -557,7 +568,9 @@ def verify_campaign(campaign, directory, candidate, fallback, preview_digest, ap
                                 require_preparation_boot, require_service_boot_sets, approved_manifests,
                                 require_seed_rollback, approved_xz_sha256, require_signed_native=native,
                                 require_first_boot_deadline=require_first_boot_deadline,
-                                require_fallback_approval=require_fallback_approval)
+                                require_fallback_approval=require_fallback_approval,
+                                require_share_remap=native_fallback and mode == NATIVE_FALLBACK_NFS_MODE,
+                                approved_fallback_xz_sha256=approved_fallback_xz_sha256)
         except (OSError, ValueError) as error:
             raise ValueError(f"{mode}: {error}") from error
     preparation = ("trial_preparation_evidence=verified",) if require_preparation_boot or require_first_boot_deadline or require_fallback_approval else ()
@@ -568,9 +581,13 @@ def verify_campaign(campaign, directory, candidate, fallback, preview_digest, ap
     service_boot_sets = ("service_boot_sets=verified",) if require_service_boot_sets else ()
     seed_rollback = ("seed_rollback=verified",) if require_seed_rollback else ()
     manifest_check = ("approved_manifests=matched",) if approved_manifests is not None else ()
+    format_version = {
+        "campaign": "phantowd-rc0-recovery-campaign-v1",
+        NATIVE_CAMPAIGN: "phantowd-rc0-native-xz-recovery-campaign-v1",
+        NATIVE_FALLBACK_CAMPAIGN: "phantowd-rc0-native-xz-fallback-campaign-v1",
+    }
     return (
-        ("format=phantowd-rc0-native-xz-recovery-campaign-v1" if native
-         else "format=phantowd-rc0-recovery-campaign-v1"),
+        f"format={format_version[campaign]}",
         "scope=qemu-armv5",
         f"candidate_comparison_sha256={digest(receipts[0])}",
         f"fallback_comparison_sha256={digest(receipts[1])}",
@@ -669,21 +686,23 @@ def main():
         parser.error("--require-service-boot-sets applies to service interruption and campaign modes")
     if args.require_share_remap and args.mode.removeprefix("native-xz-").removeprefix("fallback-") != SHARE_REMAP_MODE:
         parser.error("--require-share-remap applies to individual NFS interruption modes")
-    if args.require_seed_rollback and args.mode not in ("management-rollback", "native-xz-rollback", *CAMPAIGNS):
+    if args.require_seed_rollback and args.mode not in ("management-rollback", "native-xz-rollback", "campaign", NATIVE_CAMPAIGN):
         parser.error("--require-seed-rollback applies to management rollback and campaign modes")
-    if args.mode in (*NATIVE_MODES, NATIVE_CAMPAIGN):
+    if args.mode in (*NATIVE_MODES, *NATIVE_CAMPAIGNS):
         if not SHA256.fullmatch(args.approved_xz_sha256 or ""):
             parser.error("--approved-xz-sha256 is required for native XZ recovery")
     elif args.approved_xz_sha256 is not None:
         parser.error("--approved-xz-sha256 applies only to native XZ recovery")
-    if args.mode in NATIVE_FALLBACK_MODES:
+    if args.mode in (*NATIVE_FALLBACK_MODES, NATIVE_FALLBACK_CAMPAIGN):
         if not SHA256.fullmatch(args.approved_fallback_xz_sha256 or ""):
             parser.error("--approved-fallback-xz-sha256 is required for native XZ fallback")
     elif args.approved_fallback_xz_sha256 is not None:
         parser.error("--approved-fallback-xz-sha256 applies only to native XZ fallback")
-    if args.mode in (*SIGNED_NATIVE_MODES, NATIVE_CAMPAIGN) and args.approved_manifests is None:
+    if args.mode in (*SIGNED_NATIVE_MODES, *NATIVE_CAMPAIGNS) and args.approved_manifests is None:
         parser.error("--approved-manifests is required for the native XZ campaign and signed native interruption modes")
     signatures = args.candidate_signature, args.fallback_signature
+    if args.mode == NATIVE_FALLBACK_CAMPAIGN and args.verify_signatures_with is None:
+        parser.error("the native fallback campaign requires verification of both detached release signatures")
     if args.verify_signatures_with is not None or any(signatures):
         if args.verify_signatures_with is None or args.approved_manifests is None or not all(signatures):
             parser.error("signature verification requires --verify-signatures-with, --approved-manifests and both detached signatures")

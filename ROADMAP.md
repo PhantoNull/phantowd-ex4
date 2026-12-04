@@ -4794,6 +4794,12 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   checkpoints on LUNs 0 and 7 and flushed another write. Offline review
   matched both detached signatures and refused altered records without
   the retained CHAP credentials, saved blocks or recovered data journal.
+  The native fallback campaign verifies these five rehearsals together
+  under one preview and both detached signatures. The independent replay
+  checks the signed boot sets, the journal fallback approval and the
+  service interruptions against five separately retained inventories.
+  It rejected missing evidence, a different fallback comparison pin and
+  a changed fallback signature.
   [Native fallback journal fixture](board/wd/ex4/HOST-REHEARSAL.md#rehearse-a-return-from-the-native-xz-image)
   [Native campaign replay](board/wd/ex4/HOST-REHEARSAL.md#review-the-signed-native-xz-campaign)
   A separate password interruption mode binds the same read-only boot order
