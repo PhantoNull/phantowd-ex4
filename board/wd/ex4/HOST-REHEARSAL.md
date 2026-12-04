@@ -415,6 +415,19 @@ These results use the generic ARMv5 QEMU profile.
 [Candidate comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47225435396) ·
 [Fallback comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47177066262)
 
+Prospective merge `0280e1db` from PR #351 and fallback `9be648d9` from
+PR #350 passed the ext2 update journal, HTTPS and NFS interruption rehearsals.
+The paired preview verified ten payloads per side, the independently approved
+candidate manifest digest and both test signatures. The journal replay checked
+the preparation boot, first-boot deadline and independently recorded fallback
+approval. The HTTPS replay verified that the replacement certificate survived
+the return to the last image. NFS recovered both file checkpoints and verified
+a fresh write, including restored access and default ACLs. The detached
+signatures and each rehearsal inventory were checked again offline. These
+checks cover disposable ARMv5 QEMU guests.
+[Candidate comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47353124539) ·
+[Fallback comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47339166718)
+
 ### Rehearse management access after a return to the previous image
 
 Use the archive runner above with `management-rollback` and the paired
