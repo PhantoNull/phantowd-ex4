@@ -1653,6 +1653,14 @@ reacquisition. Product monitor ownership, persistent peer state and reboot
 reclaim remain open.
 [NFS owner contract](src/phantowd-api/internal/nfsowner/README.md)
 
+The offline RC0 monitor-state command now prepares a dedicated ext4
+layout under the admitted state root. ARMv5 verifies the fixed account,
+stopped-state exclusion, empty interrupted resumption and preservation
+of unexpected data. Both clean RC0 build lanes require the guest receipt.
+The managed monitor still needs to bind the original directory, verify
+its process and registration, and qualify lock reclaim after a restart.
+[Monitor state contract](src/phantowd-api/internal/nfsowner/README.md)
+
 Local controlled-restart coverage now exercises two complete retained NFSD
 lifetimes with real NFSv3/TCP mounts, fsynced writes and previous-cycle byte
 checks. Verified closure releases the original process reservation; old closed
@@ -4802,6 +4810,7 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   after stopping NFSD. The [NFS owner record](src/phantowd-api/internal/nfsowner/README.md)
   documents the port-assignment evidence and remaining client-locking
   qualification.
+
   The same authenticated status reports the supervisor's cooling startup
   decision separately from the service states. The dashboard can show the
   hold with no configured data services. The cooling-hold fixture checks

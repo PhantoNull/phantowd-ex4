@@ -101,6 +101,10 @@ func provisionInheritedRC0SambaState(context.Context, bool) error {
 	return errors.New("RC0 Samba state provisioning requires Linux")
 }
 
+func provisionInheritedRC0NFSState(context.Context, bool) error {
+	return errors.New("RC0 NFS state provisioning requires Linux")
+}
+
 func provisionInheritedRC0ISCSICredentials(context.Context, string, io.Reader) error {
 	return errors.New("RC0 iSCSI credential provisioning requires Linux")
 }

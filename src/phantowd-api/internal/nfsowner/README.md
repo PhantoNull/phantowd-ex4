@@ -97,6 +97,24 @@ runtime check with an admitted monitor identity.
 [Buildroot nfs-utils recipe](https://github.com/buildroot/buildroot/blob/2025.02.18/package/nfs-utils/nfs-utils.mk) ·
 [nfs-utils 2.8.6 credential handling](https://github.com/linux-nfs/nfs-utils/blob/nfs-utils-2-8-6/support/nsm/file.c)
 
+The RC0 command `--provision-rc0-nfs-state` creates the empty
+`nfs-status` directory and the fixed `sm` and `sm.bak` roles on the
+admitted ext4 state root inherited at FD 3. RC0 must be stopped with the
+boot grant withdrawn. The boot and state locks stay held throughout
+provisioning. The image reserves `phantowd-nsm` as UID and GID 465.
+All three directories are private to that identity and remain under
+the root-only state parent.
+
+`--resume-rc0-nfs-state` completes a known empty stage or confirms an
+already published empty layout after an uncertain rename. Preparation
+checks the exact directory identities, owner, mode and ACLs before
+syncing. Publication uses a no-replace rename and a parent directory
+sync. Unexpected children, alternate mounts, symlinks, and populated
+stages or final databases require review and retain their contents.
+The normal ARMv5 boot fixture verifies these controls, and both clean
+RC0 lanes require its exact receipt. The supervisor still needs to
+consume this state and qualify notification and lock reclaim.
+
 The ordinary Linux constructor `NewManagedLinux` composes the controller, RPC
 helpers and export manager. It retains the explicit NFSD, namespace and
 executable grants before startup, then sequences rpcbind, NFSD, mountd and

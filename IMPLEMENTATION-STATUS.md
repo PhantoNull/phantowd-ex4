@@ -28,6 +28,18 @@ checks the linkage of both NSM helpers before booting a newly built image.
 The host resolved-config check and archived negative control pass. A clean
 build and runtime privilege verification remain required.
 
+## RC0 offline NFS monitor-state preparation
+
+The normal RC0 API prepares the empty monitor database under the inherited
+ext4 state root while the boot grant is withdrawn. The image reserves the
+dedicated `phantowd-nsm` identity at UID and GID 465. The command syncs and
+publishes all three protected directories together. Explicit recovery
+completes an interrupted empty stage and preserves unexpected contents.
+The ARMv5 fixture checks the state lock, the published boot grant, malformed
+and populated stages, and continued NFS startup and clean drain.
+Managed database use and notification after reboot remain open.
+[Monitor state contract](src/phantowd-api/internal/nfsowner/README.md)
+
 ## RC0 simultaneous file and block service smoke test
 
 The ARMv5 RC0 case opens SMB3, an NFSv3/TCP mount and a CHAP session with

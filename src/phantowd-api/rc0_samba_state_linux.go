@@ -193,6 +193,10 @@ const rc0PrivateStateDirMask = unix.STATX_TYPE | unix.STATX_MODE | unix.STATX_UI
 	unix.STATX_INO | unix.STATX_MNT_ID_UNIQUE
 
 func observeRC0PrivateStateDirectory(dir *os.File) (unix.Statx_t, error) {
+	return observeRC0StateDirectory(dir, 0)
+}
+
+func observeRC0StateDirectory(dir *os.File, owner uint32) (unix.Statx_t, error) {
 	var st unix.Statx_t
 	var fs unix.Statfs_t
 	if dir == nil {
@@ -200,7 +204,8 @@ func observeRC0PrivateStateDirectory(dir *os.File) (unix.Statx_t, error) {
 	}
 	fd := int(dir.Fd())
 	if unix.Statx(fd, "", unix.AT_EMPTY_PATH|unix.AT_NO_AUTOMOUNT, rc0PrivateStateDirMask, &st) != nil ||
-		st.Mask&rc0PrivateStateDirMask != rc0PrivateStateDirMask || st.Mode != unix.S_IFDIR|0700 || st.Uid != 0 || st.Gid != 0 ||
+		st.Mask&rc0PrivateStateDirMask != rc0PrivateStateDirMask || st.Mode != unix.S_IFDIR|0700 ||
+		st.Uid != owner || st.Gid != owner ||
 		unix.Fstatfs(fd, &fs) != nil || fs.Type != unix.EXT4_SUPER_MAGIC || fs.Flags&unix.ST_RDONLY != 0 {
 		return st, errRC0Review
 	}

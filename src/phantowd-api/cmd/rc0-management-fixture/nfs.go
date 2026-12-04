@@ -66,6 +66,7 @@ func checkNFSArchiveWrites(directory string, count, uid, gid int) error {
 func nfsServer(ctx context.Context, credentials []byte, phase string) error {
 	archive := nfsArchiveIndex(phase)
 	storageLoss := phase == "nfs-storage-loss-server"
+	proveMonitorState := phase == "nfs-server" && fixtureLockdGuarded()
 	nic, err := nfsInterface("52:54:00:12:34:01")
 	if err != nil {
 		return err
@@ -84,6 +85,11 @@ func nfsServer(ctx context.Context, credentials []byte, phase string) error {
 	if archive <= 0 {
 		if err := seed(ctx, credentials, confirmed, false); err != nil {
 			return fmt.Errorf("NFS state provisioning: %w", err)
+		}
+		if proveMonitorState {
+			if err := proveNFSStateProvision(ctx); err != nil {
+				return fmt.Errorf("NFS monitor state: %w", err)
+			}
 		}
 		if _, err := prepareFixtureNFSFolder(uid, gid, !storageLoss); err != nil {
 			return err
@@ -120,6 +126,14 @@ func nfsServer(ctx context.Context, credentials []byte, phase string) error {
 		return fmt.Errorf("publish NFS boot grant: %w", err)
 	}
 	fmt.Println("PHANTOWD_RC0_NFS_GRANT policy=confirmed storage=approved ingress=selected")
+	if proveMonitorState {
+		var exit *exec.ExitError
+		resume := exec.CommandContext(ctx, api, "--resume-rc0-nfs-state")
+		if err := provision(ctx, resume, root, nil); !errors.As(err, &exit) || ctx.Err() != nil {
+			return fmt.Errorf("NFS state recovery with a published boot grant: %v", err)
+		}
+		fmt.Println("PHANTOWD_RC0_NFS_STATE_BOOT_FENCE published_grant=refused")
+	}
 	if err := runInitHook(ctx, "start"); err != nil {
 		return fmt.Errorf("RC0 NFS startup: %w", err)
 	}

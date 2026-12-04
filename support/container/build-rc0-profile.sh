@@ -154,6 +154,16 @@ PHANTOWD_RC0_SEED_FIXTURE=1 PHANTOWD_RC0_CONSOLE_ENROLLMENT=1 \
     PHANTOWD_RC0_ISCSI_CLIENT="$iscsi_build/phantowd-iscsi-fixture-client" \
     sh "$external/support/qemu-rc0-management.sh" "$output/images" "$output/host/bin/go" \
     "$evidence/rc0-management"
+if ! tr -d '\r' < "$evidence/rc0-management.nfs-server.log" |
+    grep -Fxq 'PHANTOWD_RC0_NFS_STATE ext4=verified fixed_owner=verified duplicate=refused root_lock=verified stage_redirect=refused staged_data=preserved resume=verified final_data=preserved private_parent=verified'; then
+    echo 'RC0 requires the ARMv5 NFS monitor state provisioning and recovery proof' >&2
+    exit 1
+fi
+if ! tr -d '\r' < "$evidence/rc0-management.nfs-server.log" |
+    grep -Fxq 'PHANTOWD_RC0_NFS_STATE_BOOT_FENCE published_grant=refused'; then
+    echo 'RC0 requires the ARMv5 NFS monitor state boot exclusion proof' >&2
+    exit 1
+fi
 
 if [ -n "$reports" ]; then
     comparison="$reports/comparison/rc0-armv5"
