@@ -19,7 +19,9 @@ const PhantoWDSupportBundle = (() => {
   const updateTrialStates = ["unavailable", "no_trial", "awaiting_confirmation", "candidate_confirmed",
     "fallback_confirmed", "review_required", "publication_interrupted", "candidate_boot_unrecorded",
     "candidate_confirmation_expired", "fallback_confirmation_historical"];
-  const stateMediaStates = ["unavailable", "space_available", "no_available_blocks", "no_free_inodes", "read_only"];
+  const volumeMediaStates = ["space_available", "no_available_blocks", "no_free_inodes", "read_only"];
+  const stateMediaStates = ["unavailable", ...volumeMediaStates];
+  const maximumDataVolumes = 16;
   const coolingGateStates = ["verification_required", "qemu_research", "admission_lost"];
   const clockSynchronizationStates = ["kernel-synchronized", "kernel-unsynchronized", "leap-adjustment", "unavailable"];
   const certificateStates = ["valid", "expired", "not-yet-valid"];
@@ -185,20 +187,32 @@ const PhantoWDSupportBundle = (() => {
     }) });
   }
 
-  function volumeCapacityObservation(value) {
-    if (!record(value) || Object.keys(value).length !== 3 || value.schema_version !== 1 ||
-        value.scope !== "admitted-data-volumes" || !Array.isArray(value.volumes) || value.volumes.length > 16) return null;
-    const result = [];
+  function volumeCapacityObservation(value, receivedAt) {
+    if (!clock(receivedAt) || !record(value) || Object.keys(value).length !== 3 || value.schema_version !== 1 ||
+        value.scope !== "admitted-data-volumes" || !Array.isArray(value.volumes) || value.volumes.length > maximumDataVolumes) return null;
+    const volumes = [];
+    const counts = histogram(volumeMediaStates);
     let previous = "";
     for (const row of value.volumes) {
       if (!record(row) || Object.keys(row).length !== 4 || typeof row.volume_id !== "string" ||
           !/^[a-z][a-z0-9-]{0,63}$/.test(row.volume_id) || row.volume_id <= previous) return null;
       const usage = stateMediaUsage({ available_bytes: row.available_bytes, free_inodes: row.free_inodes }, row.state);
       if (!usage) return null;
-      result.push({ volume_id: row.volume_id, state: row.state, usage });
+      volumes.push({ volume_id: row.volume_id, state: row.state, usage });
+      counts[row.state]++;
       previous = row.volume_id;
     }
-    return result;
+    return { volumes, summary: Object.freeze({ receivedAt, counts: Object.freeze(counts) }) };
+  }
+
+  function volumeCapacityReport(summary) {
+    if (!record(summary) || !clock(summary.receivedAt) || !record(summary.counts) ||
+        Object.keys(summary.counts).length !== volumeMediaStates.length) return null;
+    const counts = Object.fromEntries(volumeMediaStates.map((state) => [state, summary.counts[state]]));
+    const values = Object.values(counts);
+    if (values.some((count) => !integer(count) || count > maximumDataVolumes) ||
+        values.reduce((total, count) => total + count, 0) > maximumDataVolumes) return null;
+    return { counts, received_at: new Date(summary.receivedAt).toISOString() };
   }
 
   function networkObservation(value, receivedAt) {
@@ -223,7 +237,7 @@ const PhantoWDSupportBundle = (() => {
     // Only these new primitive-valued projections survive in the closure.
     const observations = { system: system(loaded.system), storage: storage(loaded.storage), arrays: arrays(loaded.arrays), mounts: mounts(loaded.mounts) };
     loaded = null;
-    return Object.freeze({ serialize(now, supervisor, network) {
+    return Object.freeze({ serialize(now, supervisor, network, volumeCapacity) {
       if (!clock(now)) throw new Error("invalid support export clock");
       const reportObservations = { ...observations };
       const runtime = record(supervisor) ? runtimeObservation(supervisor.value, supervisor.receivedAt) : null;
@@ -241,6 +255,8 @@ const PhantoWDSupportBundle = (() => {
           counts: localNetwork.value.counts, received_at: new Date(localNetwork.receivedAt).toISOString(),
         };
       }
+      const volumes = volumeCapacityReport(volumeCapacity);
+      if (volumes) reportObservations.data_volume_space = volumes;
       const text = JSON.stringify({
         format: "phantowd-sanitized-support", schema_version: 1,
         scope: "browser-loaded-read-only-snapshot", atomic_snapshot: false,

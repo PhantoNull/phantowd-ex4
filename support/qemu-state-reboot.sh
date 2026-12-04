@@ -31,9 +31,9 @@ for phase in seed verify; do
         -kernel "$images/zImage" -dtb "$images/versatile-pb.dtb" \
         -drive "file=$images/rootfs.ext2,if=none,id=rootdisk,format=raw,snapshot=on" \
         -device lsi53c895a,id=scsi0 \
-        -device scsi-hd,bus=scsi0.0,drive=rootdisk,serial=PHANTOWD-QEMU-SERIAL-01,wwn=0x500f000000000001 \
+        -device scsi-hd,bus=scsi0.0,drive=rootdisk,serial=PHANTOWD-QEMU-SERIAL-01,wwn=0x500f000000000001,device_id=PHANTOWD-ROOT \
         -drive "file=$workspace/state.ext2,if=none,id=statedisk,format=raw,cache=writethrough" \
-        -device scsi-hd,bus=scsi0.0,drive=statedisk,serial=PHANTOWD-QEMU-DATA-01,wwn=0x500f000000000002 \
+        -device scsi-hd,bus=scsi0.0,drive=statedisk,serial=PHANTOWD-QEMU-DATA-01,wwn=0x500f000000000002,device_id=PHANTOWD-DATA \
         -object rng-random,id=rng0,filename=/dev/urandom \
         -device virtio-rng-pci,rng=rng0 \
         -append "rootwait root=/dev/sda ro console=ttyAMA0,115200 init=/usr/lib/phantowd/qemu-state-init.sh phantowd.state=$phase" \

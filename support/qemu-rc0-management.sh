@@ -4,10 +4,10 @@
 set -eu
 
 case "$#:${4:-}" in
-    4:squashfs-persistence|4:native-xz-persistence|4:native-xz-mixed|4:native-xz-rollback|4:native-xz-interruption|4:native-xz-fallback-interruption|4:native-xz-staged-interruption|4:native-xz-partial-interruption|4:native-xz-password-interruption|4:native-xz-nfs-interruption|4:native-xz-fallback-nfs-interruption|4:native-xz-smb-interruption|4:native-xz-fallback-smb-interruption|4:native-xz-iscsi-interruption|4:native-xz-fallback-iscsi-interruption) ;;
+    4:squashfs-persistence|4:native-xz-persistence|4:native-xz-mixed|4:native-xz-rollback|4:native-xz-interruption|4:native-xz-fallback-interruption|4:native-xz-staged-interruption|4:native-xz-partial-interruption|4:native-xz-fallback-staged-interruption|4:native-xz-fallback-partial-interruption|4:native-xz-password-interruption|4:native-xz-fallback-password-interruption|4:native-xz-nfs-interruption|4:native-xz-fallback-nfs-interruption|4:native-xz-smb-interruption|4:native-xz-fallback-smb-interruption|4:native-xz-iscsi-interruption|4:native-xz-fallback-iscsi-interruption) ;;
     3:|4:cooling-hold|4:state-media|4:state-media-read-only|4:network-boot-review|4:network-publication-recovery|4:chap-rotation-review|4:maintenance-stop|4:boot-publication-recovery|4:admin-console-recovery|4:initial-recovery|4:restore|4:registry-publication|4:admin-stage-recovery|4:admin-password-interruption|4:management-rollback|4:management-interruption|4:management-staged-interruption|4:management-partial-interruption|4:nfs|4:nfs-rollback|4:nfs-interruption|4:nfs-lock-interruption|4:nfs-lock-live|4:nfs-lock-recovery-boot|4:nfs-lock-recovery-unreachable|4:nfs-storage-loss|4:smb|4:smb-state-recovery|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:smb-storage-read-only|4:smb-upgrade|4:smb-rollback|4:smb-interruption|4:iscsi|4:iscsi-rollback|4:iscsi-interruption|4:iscsi-loss|4:iscsi-storage-loss|4:mixed|4:mixed-cooling-loss|4:mixed-storage-read-only) ;;
     *)
-        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [cooling-hold|state-media|state-media-read-only|network-boot-review|network-publication-recovery|chap-rotation-review|maintenance-stop|boot-publication-recovery|admin-console-recovery|initial-recovery|restore|registry-publication|admin-stage-recovery|admin-password-interruption|squashfs-persistence|native-xz-persistence|native-xz-mixed|native-xz-rollback|native-xz-interruption|native-xz-fallback-interruption|native-xz-staged-interruption|native-xz-partial-interruption|native-xz-password-interruption|native-xz-nfs-interruption|native-xz-fallback-nfs-interruption|native-xz-smb-interruption|native-xz-fallback-smb-interruption|native-xz-iscsi-interruption|native-xz-fallback-iscsi-interruption|management-rollback|management-interruption|management-staged-interruption|management-partial-interruption|nfs|nfs-rollback|nfs-interruption|nfs-lock-interruption|nfs-lock-live|nfs-lock-recovery-boot|nfs-lock-recovery-unreachable|nfs-storage-loss|smb|smb-state-recovery|smb-legacy|smb-loss|smb-storage-loss|smb-storage-read-only|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-rollback|iscsi-interruption|iscsi-loss|iscsi-storage-loss|mixed|mixed-cooling-loss|mixed-storage-read-only]' >&2
+        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [cooling-hold|state-media|state-media-read-only|network-boot-review|network-publication-recovery|chap-rotation-review|maintenance-stop|boot-publication-recovery|admin-console-recovery|initial-recovery|restore|registry-publication|admin-stage-recovery|admin-password-interruption|squashfs-persistence|native-xz-persistence|native-xz-mixed|native-xz-rollback|native-xz-interruption|native-xz-fallback-interruption|native-xz-staged-interruption|native-xz-partial-interruption|native-xz-fallback-staged-interruption|native-xz-fallback-partial-interruption|native-xz-password-interruption|native-xz-fallback-password-interruption|native-xz-nfs-interruption|native-xz-fallback-nfs-interruption|native-xz-smb-interruption|native-xz-fallback-smb-interruption|native-xz-iscsi-interruption|native-xz-fallback-iscsi-interruption|management-rollback|management-interruption|management-staged-interruption|management-partial-interruption|nfs|nfs-rollback|nfs-interruption|nfs-lock-interruption|nfs-lock-live|nfs-lock-recovery-boot|nfs-lock-recovery-unreachable|nfs-storage-loss|smb|smb-state-recovery|smb-legacy|smb-loss|smb-storage-loss|smb-storage-read-only|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-rollback|iscsi-interruption|iscsi-loss|iscsi-storage-loss|mixed|mixed-cooling-loss|mixed-storage-read-only]' >&2
         exit 2 ;;
 esac
 images=$1
@@ -42,7 +42,7 @@ case "$mode:$persistence_kernel" in
         exit 2 ;;
 esac
 case "$mode" in
-    admin-stage-recovery|admin-password-interruption|squashfs-persistence|native-xz-persistence|native-xz-rollback|native-xz-interruption|native-xz-fallback-interruption|native-xz-staged-interruption|native-xz-partial-interruption|native-xz-password-interruption)
+    admin-stage-recovery|admin-password-interruption|squashfs-persistence|native-xz-persistence|native-xz-rollback|native-xz-interruption|native-xz-fallback-interruption|native-xz-staged-interruption|native-xz-partial-interruption|native-xz-fallback-staged-interruption|native-xz-fallback-partial-interruption|native-xz-password-interruption|native-xz-fallback-password-interruption)
         for phase in seed verify rotated; do
             if [ -e "$log_prefix.$phase.log" ] || [ -L "$log_prefix.$phase.log" ]; then
                 echo 'Choose a new log prefix for the SquashFS management fixture' >&2
@@ -71,7 +71,7 @@ case "$archive_rollback:$mode" in
 esac
 initiator=${PHANTOWD_RC0_ISCSI_CLIENT:-}
 case "$mode:$initiator" in
-    native-xz-persistence:?*|native-xz-rollback:?*|native-xz-interruption:?*|native-xz-fallback-interruption:?*|native-xz-staged-interruption:?*|native-xz-partial-interruption:?*|native-xz-password-interruption:?*) exit 2 ;;
+    native-xz-persistence:?*|native-xz-rollback:?*|native-xz-interruption:?*|native-xz-fallback-interruption:?*|native-xz-staged-interruption:?*|native-xz-fallback-staged-interruption:?*|native-xz-partial-interruption:?*|native-xz-fallback-partial-interruption:?*|native-xz-password-interruption:?*|native-xz-fallback-password-interruption:?*) exit 2 ;;
     iscsi:*|iscsi-*:*|native-xz-iscsi-interruption:*|native-xz-fallback-iscsi-interruption:*|mixed:*|mixed-cooling-loss:*|mixed-storage-read-only:*|native-xz-mixed:*|*:?*)
         [ -f "$initiator" ] && [ ! -L "$initiator" ] || exit 1 ;;
 esac
@@ -86,7 +86,7 @@ verify_original_images() {
 verify_original_images "$images"
 archive_service=
 case "$mode" in
-    management-rollback|management-interruption|management-staged-interruption|management-partial-interruption|native-xz-rollback|native-xz-interruption|native-xz-fallback-interruption|native-xz-staged-interruption|native-xz-partial-interruption|native-xz-password-interruption)
+    management-rollback|management-interruption|management-staged-interruption|management-partial-interruption|native-xz-rollback|native-xz-interruption|native-xz-fallback-interruption|native-xz-staged-interruption|native-xz-partial-interruption|native-xz-fallback-staged-interruption|native-xz-fallback-partial-interruption|native-xz-password-interruption|native-xz-fallback-password-interruption)
         archive_service=management
         archive_fallback=${PHANTOWD_RC0_MANAGEMENT_ROLLBACK_FROM:?set the directory of the retained management fallback image} ;;
     nfs-rollback|nfs-interruption|native-xz-nfs-interruption|native-xz-fallback-nfs-interruption)
@@ -542,7 +542,7 @@ run_boot() {
         squashfs-persistence:*)
             boot_kernel=$persistence_kernel
             root_arguments=' rootfstype=squashfs' ;;
-        native-xz-persistence:*|native-xz-fallback-interruption:*|native-xz-rollback:verify|native-xz-interruption:verify|native-xz-staged-interruption:verify|native-xz-partial-interruption:verify|native-xz-password-interruption:verify)
+        native-xz-persistence:*|native-xz-fallback-interruption:*|native-xz-fallback-staged-interruption:*|native-xz-fallback-partial-interruption:*|native-xz-fallback-password-interruption:*|native-xz-rollback:verify|native-xz-interruption:verify|native-xz-staged-interruption:verify|native-xz-partial-interruption:verify|native-xz-password-interruption:verify)
             native_boot=true
             root_arguments=' rootfstype=squashfs'
             init_arguments='init=/bin/sh' ;;
@@ -557,19 +557,19 @@ run_boot() {
         management-interruption:verify|native-xz-interruption:verify|native-xz-fallback-interruption:verify)
             fixture_arguments=' phantowd.tls-interruption=1'
             cut_option=--tls-replacement ;;
-        management-staged-interruption:verify|native-xz-staged-interruption:verify)
+        management-staged-interruption:verify|native-xz-staged-interruption:verify|native-xz-fallback-staged-interruption:verify)
             fixture_arguments=' phantowd.tls-pending=1'
             cut_option=--tls-staged-replacement ;;
-        management-staged-interruption:rotated|native-xz-staged-interruption:rotated) fixture_arguments=' phantowd.tls-pending=1' ;;
-        management-partial-interruption:verify|native-xz-partial-interruption:verify)
+        management-staged-interruption:rotated|native-xz-staged-interruption:rotated|native-xz-fallback-staged-interruption:rotated) fixture_arguments=' phantowd.tls-pending=1' ;;
+        management-partial-interruption:verify|native-xz-partial-interruption:verify|native-xz-fallback-partial-interruption:verify)
             fixture_arguments=' phantowd.tls-incomplete=1'
             cut_option=--tls-incomplete-replacement ;;
-        management-partial-interruption:rotated|native-xz-partial-interruption:rotated) fixture_arguments=' phantowd.tls-incomplete=1' ;;
-        admin-password-interruption:verify|native-xz-password-interruption:verify)
+        management-partial-interruption:rotated|native-xz-partial-interruption:rotated|native-xz-fallback-partial-interruption:rotated) fixture_arguments=' phantowd.tls-incomplete=1' ;;
+        admin-password-interruption:verify|native-xz-password-interruption:verify|native-xz-fallback-password-interruption:verify)
             fixture_arguments=' phantowd.admin-password-interruption=1'
             cut_option=--admin-password ;;
         admin-password-interruption:rotated) fixture_arguments=' phantowd.admin-password-interruption=1' ;;
-        native-xz-password-interruption:rotated) fixture_arguments=' phantowd.admin-password-interruption=rollback' ;;
+        native-xz-password-interruption:rotated|native-xz-fallback-password-interruption:rotated) fixture_arguments=' phantowd.admin-password-interruption=rollback' ;;
         nfs-lock-interruption:nfs-lock-reopen-server) cut_option=--nfs-recovery-intent ;;
     esac
     case "$seed_fixture:$boot_phase" in
@@ -702,15 +702,21 @@ run_admin_password_interruption() {
     password_candidate=$image
     password_fallback_root=${1:-}
     password_scope=ext2
+    password_fallback_name=rootfs.ext2
+    case "$mode" in
+        native-xz-password-interruption) password_scope=native-xz ;;
+        native-xz-fallback-password-interruption)
+            password_scope=native-xz-fallback
+            password_fallback_name=rootfs.squashfs ;;
+    esac
     for phase in seed verify rotated; do
         image=$password_candidate
         phase_source=$images
         if [ -n "$password_fallback_root" ]; then
-            password_scope=native-xz
             if [ "$phase" = verify ]; then
                 record_archive_boot ADMIN_PASSWORD "$phase" candidate "$images" rootfs.squashfs
             else
-                record_archive_boot ADMIN_PASSWORD "$phase" fallback "$archive_fallback" rootfs.ext2
+                record_archive_boot ADMIN_PASSWORD "$phase" fallback "$archive_fallback" "$password_fallback_name"
                 phase_source=$archive_fallback
                 image=$password_fallback_root
             fi
@@ -888,7 +894,7 @@ run_tls_boots() {
         if [ -n "$fallback_source" ]; then
             original_root=rootfs.ext2
             case "$mode:$role" in
-                native-xz-fallback-interruption:*|native-xz-*:candidate) original_root=rootfs.squashfs ;;
+                native-xz-fallback-interruption:*|native-xz-fallback-staged-interruption:*|native-xz-fallback-partial-interruption:*|native-xz-*:candidate) original_root=rootfs.squashfs ;;
             esac
             record_archive_boot TLS "$phase" "$role" "$phase_source" "$original_root"
         fi
@@ -902,7 +908,7 @@ run_tls_boots() {
             done
         fi
         case "$mode:$phase" in
-            management-interruption:verify|management-staged-interruption:verify|management-partial-interruption:verify|native-xz-interruption:verify|native-xz-fallback-interruption:verify|native-xz-staged-interruption:verify|native-xz-partial-interruption:verify)
+            management-interruption:verify|management-staged-interruption:verify|management-partial-interruption:verify|native-xz-interruption:verify|native-xz-fallback-interruption:verify|native-xz-staged-interruption:verify|native-xz-fallback-staged-interruption:verify|native-xz-partial-interruption:verify|native-xz-fallback-partial-interruption:verify)
                 continue ;;
         esac
         expected="PHANTOWD_RC0_SUPERVISOR_READY phase=$phase https_login=true tls=local_provisioned policy=confirmed same_file=refused wrong_bytes=refused synthetic_state=true clean_stop=true"
@@ -950,7 +956,9 @@ run_tls_boots() {
         native-xz-interruption:*) set -- --native-xz-interruption "$@" ;;
         native-xz-fallback-interruption:*) set -- --native-xz-fallback-interruption "$@" ;;
         native-xz-staged-interruption:*) set -- --native-xz-staged-interruption "$@" ;;
+        native-xz-fallback-staged-interruption:*) set -- --native-xz-fallback-staged-interruption "$@" ;;
         native-xz-partial-interruption:*) set -- --native-xz-partial-interruption "$@" ;;
+        native-xz-fallback-partial-interruption:*) set -- --native-xz-fallback-partial-interruption "$@" ;;
     esac
     if ! sh "$support/qemu-rc0-check-tls-persistence.sh" "$@"; then
         echo 'RC0 management boots did not meet the TLS and boot lifecycle evidence requirements' >&2
@@ -972,17 +980,18 @@ check_native_fallback() {
 run_management_rollback() {
     record_original_images "$archive_fallback"
     candidate_root=$image
-    if [ "$mode" = native-xz-fallback-interruption ]; then
-        fallback_root="$archive_fallback/rootfs.squashfs"
-        check_native_fallback "$archive_fallback"
-    else
-        fallback_root="$scratch/fallback-root.ext2"
-        image=$fallback_root
-        prepare_image "$archive_fallback/rootfs.ext2"
-        image=$candidate_root
-    fi
     case "$mode" in
-        native-xz-password-interruption) run_admin_password_interruption "$fallback_root" ;;
+        native-xz-fallback-interruption|native-xz-fallback-staged-interruption|native-xz-fallback-partial-interruption|native-xz-fallback-password-interruption)
+            fallback_root="$archive_fallback/rootfs.squashfs"
+            check_native_fallback "$archive_fallback" ;;
+        *)
+            fallback_root="$scratch/fallback-root.ext2"
+            image=$fallback_root
+            prepare_image "$archive_fallback/rootfs.ext2"
+            image=$candidate_root ;;
+    esac
+    case "$mode" in
+        native-xz-password-interruption|native-xz-fallback-password-interruption) run_admin_password_interruption "$fallback_root" ;;
         *) run_tls_boots "$archive_fallback" "$fallback_root" ;;
     esac
 }
@@ -1030,7 +1039,7 @@ prepare_native_fixture() {
 }
 
 case "$mode" in
-    native-xz-rollback|native-xz-interruption|native-xz-fallback-interruption|native-xz-staged-interruption|native-xz-partial-interruption|native-xz-password-interruption|native-xz-nfs-interruption|native-xz-fallback-nfs-interruption|native-xz-smb-interruption|native-xz-fallback-smb-interruption|native-xz-iscsi-interruption|native-xz-fallback-iscsi-interruption)
+    native-xz-rollback|native-xz-interruption|native-xz-fallback-interruption|native-xz-staged-interruption|native-xz-partial-interruption|native-xz-fallback-staged-interruption|native-xz-fallback-partial-interruption|native-xz-password-interruption|native-xz-fallback-password-interruption|native-xz-nfs-interruption|native-xz-fallback-nfs-interruption|native-xz-smb-interruption|native-xz-fallback-smb-interruption|native-xz-iscsi-interruption|native-xz-fallback-iscsi-interruption)
         python3 -B "$support/build-rc0-squashfs.py" --check-native "$images/rootfs.ext2" "$images/rootfs.squashfs"
         prepare_native_fixture
         case "$mode" in

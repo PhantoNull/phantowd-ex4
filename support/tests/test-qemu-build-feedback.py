@@ -126,6 +126,11 @@ class BuildFeedbackTests(unittest.TestCase):
                 verifier["match_attempt"]({**attempt, "event": "push"}, ROOT, merge, 42, 2)
         with self.assertRaisesRegex(ValueError, "successful RC0"):
             verifier["match_attempt"]({**attempt, "status": "in_progress"}, ROOT, head, 42, 2)
+        with self.assertRaisesRegex(ValueError, "successful EX4 Stage B3"):
+            verifier["match_attempt"](attempt, ROOT, head, 42, 2, verifier["STAGE_B3"])
+        baseline_path, _ = verifier["WORKFLOWS"][verifier["BASELINE"]]
+        self.assertEqual(verifier["match_attempt"](
+            {**attempt, "path": baseline_path, "event": "push"}, ROOT, head, 42, 2, verifier["BASELINE"]), head)
 
         name = "phantowd-rc0-images-2-one"
         item = {"id": 11, "name": name, "size_in_bytes": 64, "digest": "sha256:" + "e" * 64,
@@ -140,6 +145,19 @@ class BuildFeedbackTests(unittest.TestCase):
                 select([{"artifacts": records}], [name], 42, head)
         with self.assertRaisesRegex(ValueError, "required workflow archives"):
             select([{"artifacts": [{**item, "name": "phantowd-rc0-images-1-one"}]}], [name], 42, head)
+
+    def test_hosted_baseline_requires_a_byte_identical_reconstructed_receipt(self):
+        verifier = runpy.run_path(str(ROOT / "support/verify-hosted-rc0-run.py"))
+        with tempfile.TemporaryDirectory() as temporary, mock.patch("subprocess.check_output", return_value=b"receipt\n"):
+            root = pathlib.Path(temporary)
+            directory = root / verifier["BASELINE_ARTIFACTS"][-1]
+            directory.mkdir()
+            receipt = directory / "qemu-artifact-evidence.txt"
+            receipt.write_bytes(b"receipt\n")
+            self.assertEqual(verifier["replay_baseline"](ROOT, root, 42, 2), "receipt\n")
+            receipt.write_bytes(b"receipt\nextra")
+            with self.assertRaisesRegex(ValueError, "differs from the hosted receipt"):
+                verifier["replay_baseline"](ROOT, root, 42, 2)
 
     def test_hosted_replay_download_refuses_wrong_size_or_digest(self):
         verifier = runpy.run_path(str(ROOT / "support/verify-hosted-rc0-run.py"))
@@ -335,6 +353,7 @@ class BuildFeedbackTests(unittest.TestCase):
         pending_runner = [*cut_runner[:-1], cut_runner[-1] + " publication=reviewed"]
         pending_mode = "management-staged-interruption"
         check(pending, boot, pending_runner, pending_mode)
+        native_pending = pending.copy()
         with self.assertRaisesRegex(ValueError, "ordered authenticated TLS persistence"):
             check(cut, boot, pending_runner, pending_mode)
         pending[rotated] = pending[rotated].replace(recovery_review + b"\r\n", b"")
@@ -351,6 +370,7 @@ class BuildFeedbackTests(unittest.TestCase):
         partial_runner = [*cut_runner[:-1], verifier["TLS_INCOMPLETE"]]
         partial_mode = "management-partial-interruption"
         check(partial, boot, partial_runner, partial_mode)
+        native_partial = partial.copy()
         switched = partial.copy()
         switched[rotated] = partial[rotated].replace(original.encode(), replacement.encode())
         with self.assertRaisesRegex(ValueError, "ordered authenticated TLS persistence"):
@@ -358,6 +378,25 @@ class BuildFeedbackTests(unittest.TestCase):
         partial[rotated] = partial[rotated].replace(retained + b"\r\n", b"")
         with self.assertRaisesRegex(ValueError, "ordered authenticated TLS persistence"):
             check(partial, boot, partial_runner, partial_mode)
+
+        root = b"VFS: Mounted root (squashfs filesystem) readonly on device 8:0.\r\n"
+        seed = "rc0-management.seed.log"
+        uuid = b"513d803b-fb6b-4a58-b723-08bc7a510939"
+        mount = b"EXT4-fs (sdb): mounted filesystem " + uuid + b" r/w with ordered data mode.\r\n"
+        for mode, logs, events in zip(verifier["NATIVE_FALLBACK_TLS_PUBLICATION_MODES"],
+                                       (native_pending, native_partial), (pending_runner, partial_runner), strict=True):
+            with self.subTest(mode=mode):
+                logs[seed] = root + mount + logs[seed]
+                logs[candidate] = root + mount + logs[candidate]
+                logs[rotated] = root + logs[rotated].replace(recovery, recovery + mount, 1)
+                check(logs, boot, events, mode)
+                for phase, old, new in ((seed, b"squashfs", b"ext2"), (rotated, b"squashfs", b"ext2"),
+                                        (rotated, uuid, b"613d803b-fb6b-4a58-b723-08bc7a510939"),
+                                        (rotated, recovery, b"")):
+                    changed = {**logs, phase: logs[phase].replace(old, new, 1)}
+                    with self.subTest(phase=phase, old=old), self.assertRaisesRegex(
+                            ValueError, "ordered authenticated TLS persistence"):
+                        check(changed, boot, events, mode)
 
         cut[candidate] = cut[candidate].replace(interrupted.encode(), b"")
         with self.assertRaisesRegex(ValueError, "ordered authenticated TLS persistence"):
@@ -395,18 +434,24 @@ class BuildFeedbackTests(unittest.TestCase):
                 runner.append(verifier["PASSWORD_CUT"])
         runner.append("PHANTOWD_RC0_ADMIN_PASSWORD_RECOVERY cut=verified rollback=verified tls=retained scope=qemu-armv5")
         content["runner.log"] = lines(*runner)
-        mode = verifier["NATIVE_PASSWORD_MODE"]
         check = verifier["check_runner"]
-        check(mode, content, boot, pair)
-        with self.assertRaisesRegex(ValueError, "wrong fallback, candidate and fallback boot order"):
-            check(mode, content, boot[::-1], pair)
-        for name, old, new in ((candidate, native, root), (fallback, recovery, ""),
-                               (fallback, disk_uuid, "613d803b-fb6b-4a58-b723-08bc7a510939"),
-                               (fallback, fingerprint, "b" * 64), (fallback, outcome, outcome + "\n" + outcome),
-                               (fallback, "old=refused", "old=authenticated")):
-            broken = {**content, name: content[name].replace(old.encode(), new.encode())}
-            with self.subTest(name=name, old=old), self.assertRaises(ValueError):
-                check(mode, broken, boot, pair)
+        for mode, fallback_root in ((verifier["NATIVE_PASSWORD_MODE"], root),
+                                    (verifier["NATIVE_FALLBACK_PASSWORD_MODE"], native)):
+            with self.subTest(mode=mode):
+                logs = {**content, **{name: content[name].replace(root.encode(), fallback_root.encode())
+                                     for name in (seed, fallback)}}
+                check(mode, logs, boot, pair)
+                with self.assertRaisesRegex(ValueError, "wrong fallback, candidate and fallback boot order"):
+                    check(mode, logs, boot[::-1], pair)
+                other_root = root if fallback_root == native else native
+                for name, old, new in ((seed, fallback_root, other_root), (candidate, native, root),
+                                       (fallback, fallback_root, other_root), (fallback, recovery, ""),
+                                       (fallback, disk_uuid, "613d803b-fb6b-4a58-b723-08bc7a510939"),
+                                       (fallback, fingerprint, "b" * 64), (fallback, outcome, outcome + "\n" + outcome),
+                                       (fallback, "old=refused", "old=authenticated")):
+                    broken = {**logs, name: logs[name].replace(old.encode(), new.encode())}
+                    with self.subTest(name=name, old=old), self.assertRaises(ValueError):
+                        check(mode, broken, boot, pair)
 
     def test_service_recovery_binds_each_phase_to_the_expected_boot_set(self):
         verifier = runpy.run_path(str(ROOT / "support/verify-rc0-recovery-evidence.py"))

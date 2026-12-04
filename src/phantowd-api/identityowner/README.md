@@ -21,6 +21,40 @@ supervisor opens and holds the committed role before serving HTTPS and
 releases its lock after shutdown. Management-only state created before
 this role was added may still omit it.
 
+If initial identity provisioning stopped with a complete stage, withdraw
+the RC0 boot grant and use the exact allocation range recorded when the
+state root was provisioned. The root console passes the admitted ext4
+state directory on FD 3 and the approved range on standard input.
+
+```sh
+/usr/bin/phantowd-api --resume-rc0-service-identities \
+  3<"$ADMITTED_STATE_ROOT" <"$APPROVED_ID_RANGE_JSON"
+```
+
+The command checks the empty revision-one registry, native identity
+document, and operation directory. It syncs the original stage before
+publishing it without replacement. A retry can verify and sync the same
+pristine published role. A live boot grant, mismatched range, incomplete
+stage, unexpected entry, or a conflicting role requires review. The
+ordinary boot admission remains a separate step after recovery.
+
+If preparation stopped before the completion marker, the root console can
+retain the unfinished stage for review while the boot grant is withdrawn.
+Use the same admitted state directory and approved allocation range.
+
+```sh
+/usr/bin/phantowd-api --retain-incomplete-rc0-service-identities \
+  3<"$ADMITTED_STATE_ROOT" <"$APPROVED_ID_RANGE_JSON"
+```
+
+The command moves the original directory to
+`.service-identities.retained`. It keeps the original files, including
+bounded pending documents, and checks the approved range if the registry
+document was already written. A completed stage, unfamiliar files, an
+existing identity authority, or an occupied retention slot requires review.
+A retry can confirm the retained directory while the active role is still
+absent. Run normal initial provisioning to create the new ledger.
+
 This is the cooperative owner of one configured native-account reservation
 ledger, native creation journals and optional Samba-enrollment journals. It
 coordinates allocation and typed Unix/Samba operations under one lifetime

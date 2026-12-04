@@ -143,6 +143,13 @@ def sparse_holes(descriptor, size):
 
 def manifest(root):
     """Inspect one quiesced tree. The returned paths are relative to root."""
+    with retained_manifest(root) as entries:
+        return entries
+
+
+@contextmanager
+def retained_manifest(root, required_mount=None):
+    """Keep the tree anchored and recheck every entry before publishing evidence."""
     root = os.fspath(root)
     if not root:
         raise RuntimeError("a share root is required")
@@ -227,17 +234,20 @@ def manifest(root):
 
     with opened(root, os.O_PATH | os.O_NOFOLLOW | os.O_DIRECTORY) as descriptor:
         expected_mount = mount_id(descriptor)
+        if required_mount is not None and expected_mount != required_mount:
+            raise RuntimeError("share root is on a different mount")
         collect(descriptor, ".", expected_mount)
+        for group in link_groups.values():
+            if group.observed != group.link_count:
+                raise RuntimeError(f"hard-link group is incomplete inside the share at {group.anchor!r}")
+        yield result
         # A file can change after its directory has already been collected.
         observed = recheck(descriptor, ".", expected_mount)
         if observations:
             raise RuntimeError(f"entry changed during collection at {next(iter(observations))!r}")
-        if stable_metadata(os.stat(root, follow_symlinks=False)) != stable_metadata(observed):
-            raise RuntimeError("share root changed during collection")
-        for group in link_groups.values():
-            if group.observed != group.link_count:
-                raise RuntimeError(f"hard-link group is incomplete inside the share at {group.anchor!r}")
-    return result
+        with opened(root, os.O_PATH | os.O_NOFOLLOW | os.O_DIRECTORY) as current:
+            if stable_metadata(os.fstat(current)) != stable_metadata(observed) or mount_id(current) != expected_mount:
+                raise RuntimeError("share root changed during collection")
 
 
 def unique_object(pairs):
@@ -400,8 +410,12 @@ def compare_manifests(source, restored):
 
 
 def collect_entries(root):
+    return manifest_entries(manifest(root))
+
+
+def manifest_entries(tree):
     entries = {}
-    for path, entry in manifest(root).items():
+    for path, entry in tree.items():
         row = asdict(entry)
         row["attributes"] = {name: value.hex() for name, value in entry.attributes}
         if entry.sparse_holes is not None:

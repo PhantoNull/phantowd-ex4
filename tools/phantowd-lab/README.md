@@ -546,6 +546,14 @@ byte comparison. When the estimate includes `required_per_filesystem_inodes`,
 Known zero, an exact fit, a shortfall and unavailable counts remain distinct.
 An inode shortfall or unavailable counter requires review regardless of the
 byte result.
+For payloads sharing one destination, repeat
+`--combined-restore-space-input SHA256=FILE` for two to sixteen pinned
+[restore estimates](../../STORAGE-COMPATIBILITY.md#check-a-combined-share-and-lun-restore-budget).
+The estimates must cover distinct source manifests and use the same ext
+block size. Each must include an inode budget. The inspectors compare both
+totals against the recorded counters of each selected filesystem and
+include the input digests and counts in the result. Use the combined input
+option by itself for the budget.
 Inputs are not locked or snapshotted, so callers must use
 stable offline copies and prevent concurrent modification during inspection.
 

@@ -63,16 +63,22 @@ def retained_allocation_verifier(api):
     path = shutil.which(os.fspath(api))
     if path is None:
         raise AllocationVerifierUnavailable
-    try:
-        with retained_input_file(os.path.realpath(path), "RC0 allocation verifier") as (pin, size, recheck):
-            with opened(f"/proc/self/fd/{pin}", os.O_RDONLY) as binary:
-                checksum = hash_exact_image(binary, size)
-                if checksum is None:
-                    raise ValueError("could not hash the allocation verifier")
-                recheck()
-                yield AllocationVerifier(binary, checksum)
-    except (OSError, ValueError, RuntimeError) as error:
-        raise AllocationVerifierUnavailable from error
+    with ExitStack() as held:
+        try:
+            pin, size, recheck = held.enter_context(
+                retained_input_file(os.path.realpath(path), "RC0 allocation verifier"))
+            binary = held.enter_context(opened(f"/proc/self/fd/{pin}", os.O_RDONLY))
+            checksum = hash_exact_image(binary, size)
+            if checksum is None:
+                raise ValueError("could not hash the allocation verifier")
+            recheck()
+        except (OSError, ValueError, RuntimeError) as error:
+            raise AllocationVerifierUnavailable from error
+        yield AllocationVerifier(binary, checksum)
+        try:
+            held.close()
+        except (OSError, ValueError, RuntimeError) as error:
+            raise AllocationVerifierUnavailable from error
 
 
 def check_rc0_allocation(descriptor, verifier):
@@ -238,7 +244,7 @@ def parse_lun_set(payload):
 
 
 @contextmanager
-def retained_lun_set(directory, expected, role):
+def retained_lun_set(directory, expected, role, required_mount=None):
     directory = os.fsdecode(directory)
     if not directory:
         raise LUNSetFailure(role, "unavailable")
@@ -249,6 +255,8 @@ def retained_lun_set(directory, expected, role):
         try:
             root = held.enter_context(opened(directory, root_flags))
             root_metadata, root_mount = stable_metadata(os.fstat(root)), mount_id(root)
+            if required_mount is not None and root_mount != required_mount:
+                raise LUNSetFailure(role, "mount-crossing")
             members, identities = [], set()
             for index, lun in enumerate(expected, 1):
                 try:
@@ -306,27 +314,47 @@ def check_lun_set_members(members, role, verifier=None):
             raise LUNSetFailure(role, "unavailable", index) from error
 
 
+@contextmanager
+def retained_verified_set(directory, manifest_path, manifest_sha256, *, rc0_api=None,
+                          backup_directory=None, required_restore_mount=None):
+    backup_only = directory is None
+    format_name = "phantowd-lun-set-backup-check-v1" if backup_only else "phantowd-lun-set-restore-check-v1"
+    report = {"format": format_name, "verified": True, "manifest_sha256": manifest_sha256}
+    if backup_only and (backup_directory is None or rc0_api is not None):
+        raise LUNSetFailure("backup", "unavailable")
+
+    with (verified_lun_set_manifest(manifest_path, manifest_sha256) as expected,
+          ExitStack() as verifier_hold, ExitStack() as held):
+        if backup_directory is not None:
+            backup_root, backup_ids, backups, recheck_backup = held.enter_context(
+                retained_lun_set(backup_directory, expected, "backup"))
+            check_lun_set_members(backups, "backup")
+            recheck_backup()
+            report["backup_luns_verified"] = len(expected)
+        if not backup_only:
+            restore_root, restore_ids, restored, _ = held.enter_context(
+                retained_lun_set(directory, expected, "restore", required_restore_mount))
+            if backup_directory is not None and (restore_root == backup_root or restore_ids & backup_ids):
+                raise LUNSetFailure("restore", "aliased-backup")
+            verifier = verifier_hold.enter_context(retained_allocation_verifier(rc0_api))
+            check_lun_set_members(restored, "restore", verifier)
+            report.update(luns_verified=len(expected),
+                          ext4_filesystems_checked=sum(lun.ext4_uuid is not None for lun in expected))
+            if verifier is None:
+                report["allocation_check"] = "seek-hole"
+            else:
+                report.update(allocation_check="rc0-ext4-extents", allocation_verifier_sha256=verifier.sha256)
+        yield report
+
+
 def verify_set(directory, manifest_path, manifest_sha256, *, rc0_api=None, backup_directory=None):
     backup_only = directory is None
     format_name = "phantowd-lun-set-backup-check-v1" if backup_only else "phantowd-lun-set-restore-check-v1"
     report = {"format": format_name, "verified": False}
-    if backup_only and (backup_directory is None or rc0_api is not None):
-        return report | {"reason": "unavailable"}
     try:
-        with (verified_lun_set_manifest(manifest_path, manifest_sha256) as expected,
-              ExitStack() as verifier_hold, ExitStack() as held):
-            if backup_directory is not None:
-                backup_root, backup_ids, backups, recheck_backup = held.enter_context(
-                    retained_lun_set(backup_directory, expected, "backup"))
-                check_lun_set_members(backups, "backup")
-                recheck_backup()
-            if not backup_only:
-                restore_root, restore_ids, restored, _ = held.enter_context(
-                    retained_lun_set(directory, expected, "restore"))
-                if backup_directory is not None and (restore_root == backup_root or restore_ids & backup_ids):
-                    raise LUNSetFailure("restore", "aliased-backup")
-                verifier = verifier_hold.enter_context(retained_allocation_verifier(rc0_api))
-                check_lun_set_members(restored, "restore", verifier)
+        with retained_verified_set(directory, manifest_path, manifest_sha256, rc0_api=rc0_api,
+                                   backup_directory=backup_directory) as verified:
+            return verified
     except LUNSetFailure as error:
         report["reason"] = error.reason
         if error.entry is not None:
@@ -338,16 +366,6 @@ def verify_set(directory, manifest_path, manifest_sha256, *, rc0_api=None, backu
         return report | {"reason": "allocation-unavailable"}
     except (ValueError, OSError, RuntimeError):
         return report | {"reason": "manifest"}
-    report.update(verified=True, manifest_sha256=manifest_sha256)
-    if backup_directory is not None:
-        report["backup_luns_verified"] = len(expected)
-    if backup_only:
-        return report
-    report.update(luns_verified=len(expected),
-                  ext4_filesystems_checked=sum(lun.ext4_uuid is not None for lun in expected))
-    if verifier is None:
-        return report | {"allocation_check": "seek-hole"}
-    return report | {"allocation_check": "rc0-ext4-extents", "allocation_verifier_sha256": verifier.sha256}
 
 
 def estimate_restore_space(manifest_path, manifest_sha256, block_bytes, additional_bytes, additional_inodes):

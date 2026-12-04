@@ -270,6 +270,9 @@ python3 -B support/tests/test-migration-restore.py
 
 Use the [same manifest collector on quiesced source and restored shares](../../../STORAGE-COMPATIBILITY.md#backup-and-restore-qualification)
 to capture file and metadata evidence for a particular rehearsal.
+The host test also restores the share and a raw LUN to one destination
+mount. Use the [combined post-restore check](../../../STORAGE-COMPATIBILITY.md#verify-a-restored-share-and-luns-on-the-same-volume)
+when both payloads share a volume and the share retains its numeric owners.
 
 Keep independent backups of data, share configuration and each iSCSI LUN
 before an approved hardware trial. Follow the [storage restore requirements](../../../STORAGE-COMPATIBILITY.md#backup-and-restore-qualification)
@@ -736,7 +739,25 @@ retain its original CHAP credentials and policy, verify the saved
 blocks and flush another write. The two guests communicate through
 a private QEMU socket.
 
-To review all five rehearsals together, use
+Use `native-xz-fallback-password-interruption` in both archive commands to
+rehearse administrator password recovery with this same native pair.
+Give the run a fresh evidence directory and record its own inventory pin.
+The candidate rotates the administrator password over verified HTTPS and
+confirms revocation of a separate live session before the runner stops it.
+The fallback replays the ext4 journal, accepts the replacement password,
+rejects the previous one and presents the original TLS certificate.
+Both images boot from read-only SquashFS and use the same ext4 state disk.
+
+Use `native-xz-fallback-staged-interruption` and
+`native-xz-fallback-partial-interruption` to check two ways a TLS publication
+can be interrupted on the candidate. Give each run its own evidence directory
+and independently record its inventory pin. The native fallback resumes the
+complete stage with the separately approved certificate. It preserves an
+incomplete stage and serves the original certificate. Both cases verify
+authenticated HTTPS, journal recovery, the same state disk and read-only
+SquashFS on all three boots.
+
+To review the five base rehearsals together, use
 `native-xz-fallback-campaign` in the offline verifier command. Give it a
 directory containing one subdirectory named for each rehearsal mode.
 Include the journal trial, TLS recovery, NFS, SMB and iSCSI. Replace the
@@ -746,6 +767,25 @@ SHA-256 per line. Supply both XZ comparison pins, both manifests and both
 detached signatures as above. The reviewer binds each rehearsal to the
 same signed pair, checks the journal's fallback approval and first-boot
 deadline, and requires the NFS identity remap evidence.
+
+To include administrator password recovery as a sixth rehearsal, add the
+`native-xz-fallback-password-interruption` directory and its independently
+recorded inventory pin, then pass `--require-password-interruption`.
+
+To include the two TLS publication interruptions, add both directories and
+their independent inventory pins, then pass
+`--require-tls-publication-interruptions`. Both flags together require all
+eight rehearsals.
+
+For a source-inclusive pair, append
+`--approved-hosted-replays "$CANDIDATE_HOSTED_REPORT" "$CANDIDATE_HOSTED_SHA256" "$FALLBACK_HOSTED_REPORT" "$FALLBACK_HOSTED_SHA256"`.
+Use the `verified-run.txt` reports from the two
+[native release exports](../../../support/REPRODUCIBILITY.md#recheck-a-retained-rc0-build).
+Each export must also recheck both packaged SBOMs with `--with-sbom`.
+Record the report hashes independently of the rehearsal directories.
+The campaign matches both reports to their signed commit, tree, run and
+attempt, and to the exact image, XZ, corresponding-source and SPDX schema
+digests used for the signed pair.
 
 For service recovery, use `native-xz-smb-interruption`,
 `native-xz-nfs-interruption` or `native-xz-iscsi-interruption` in both

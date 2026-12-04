@@ -159,11 +159,42 @@ const originalCounts = { ...network.counts };
 const retainedNetwork = factory.networkObservation(network, trialTime);
 network.counts.addresses = 3;
 assert.ok(Object.isFrozen(retainedNetwork.value.counts));
+const volumeStates = ["space_available", "no_available_blocks", "no_free_inodes", "read_only"];
+const rawCapacity = { schema_version: 1, scope: "admitted-data-volumes", volumes:
+  Array.from({ length: 16 }, (_, index) => {
+    const state = volumeStates[index % volumeStates.length];
+    return { volume_id: `private-storage-${String(index).padStart(2, "0")}`, state,
+      available_bytes: state === "no_available_blocks" ? "0" : "1152921504606846976",
+      free_inodes: state === "no_free_inodes" ? "0" : "17" };
+  }),
+};
+const volumeSummary = factory.volumeCapacityObservation(rawCapacity, trialTime).summary;
+assert.ok(Object.isFrozen(volumeSummary) && Object.isFrozen(volumeSummary.counts));
+rawCapacity.volumes[0].state = "read_only";
 const combined = clockAndTLSReport.serialize(trialTime, factory.runtimeObservation({ ...runtimeValue,
   update_trial: "fallback_confirmation_historical", state_media: "no_available_blocks", cooling_gate: "verification_required",
-}, trialTime), retainedNetwork);
-assert.deepEqual(JSON.parse(combined).observations.network, { counts: originalCounts, received_at: runtimeTime });
+}, trialTime), retainedNetwork, volumeSummary);
+const combinedObservations = JSON.parse(combined).observations;
+assert.deepEqual(combinedObservations.network, { counts: originalCounts, received_at: runtimeTime });
+assert.deepEqual(combinedObservations.data_volume_space,
+  { counts: Object.fromEntries(volumeStates.map((state) => [state, 4])), received_at: runtimeTime });
+assert.ok(!/private-storage|1152921504606846976/.test(combined));
 assert.ok(new TextEncoder().encode(combined).byteLength <= 4096);
+const emptyVolumes = factory.volumeCapacityObservation({ ...rawCapacity, volumes: [] }, trialTime).summary;
+const exportedVolumes = (summary) => JSON.parse(report.serialize(trialTime, null, null, summary)).observations.data_volume_space;
+assert.deepEqual(exportedVolumes(emptyVolumes),
+  { counts: Object.fromEntries(volumeStates.map((state) => [state, 0])), received_at: runtimeTime });
+assert.equal(exportedVolumes(), undefined);
+for (const counts of [
+  { ...volumeSummary.counts, read_only: 17 },
+  { ...volumeSummary.counts, read_only: 5 },
+  { ...volumeSummary.counts, read_only: "PRIVATE-SENTINEL" },
+  { ...volumeSummary.counts, mount: "PRIVATE-SENTINEL" },
+]) {
+  assert.equal(exportedVolumes({ ...volumeSummary, counts }), undefined);
+}
+assert.equal(factory.volumeCapacityObservation(rawCapacity, "PRIVATE-SENTINEL"), null);
+assert.equal(factory.volumeCapacityObservation({ ...rawCapacity, volumes: [...rawCapacity.volumes, rawCapacity.volumes[0]] }, trialTime), null);
 const inheritedCounts = { ...originalCounts, substitute: 64 };
 delete inheritedCounts.interfaces;
 Object.setPrototypeOf(inheritedCounts, { interfaces: 64 });

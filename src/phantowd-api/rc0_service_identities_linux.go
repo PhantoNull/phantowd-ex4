@@ -37,7 +37,7 @@ func decodeRC0ServiceIdentityRange(input io.Reader) (rc0ServiceIdentityRange, er
 
 // The installer supplies the exact admitted state root and an independently
 // chosen allocation window. The existing boot lock excludes live consumers.
-func provisionInheritedRC0ServiceIdentities(ctx context.Context, input io.Reader) (result error) {
+func provisionInheritedRC0ServiceIdentities(ctx context.Context, input io.Reader, resume, retain bool) error {
 	if developmentBrowserEnrollment || ctx == nil || ctx.Err() != nil || os.Getuid() != 0 || os.Geteuid() != 0 {
 		return errRC0Review
 	}
@@ -45,17 +45,24 @@ func provisionInheritedRC0ServiceIdentities(ctx context.Context, input io.Reader
 	if err != nil {
 		return err
 	}
-	state, err := takeStartupFile(3, unix.S_IFDIR)
+	if resume || retain {
+		return withWithdrawnRC0Boot(ctx, func() error {
+			root, err := lockInheritedRC0StateRoot()
+			if err != nil {
+				return err
+			}
+			recoverInitial := identityowner.ResumeInitial
+			if retain {
+				recoverInitial = identityowner.RetainIncompleteInitial
+			}
+			return errors.Join(recoverInitial(ctx, root, allocation.First, allocation.Last), root.Close())
+		})
+	}
+	root, err := lockInheritedRC0StateRoot()
 	if err != nil {
 		return err
 	}
-	defer func() { result = errors.Join(result, state.Close()) }()
-	root, err := lockRC0StateRoot(state)
-	if err != nil {
-		return err
-	}
-	defer func() { result = errors.Join(result, root.Close()) }()
-	return identityowner.ProvisionInitial(ctx, root, allocation.First, allocation.Last)
+	return errors.Join(identityowner.ProvisionInitial(ctx, root, allocation.First, allocation.Last), root.Close())
 }
 
 // Older management-only state may omit this role. A pending stage or an

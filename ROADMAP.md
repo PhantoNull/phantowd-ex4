@@ -789,6 +789,17 @@ and recovery do not. **Depends on:** M0 for tests; M7 for physical placement.
   fixture checks held startup, proof independence, retention of unexpected
   entries and partial bytes, exact recovered roles, the original clone,
   authenticated HTTPS and clean withdrawal.
+  The stopped RC0 command can also resume a complete empty service-identity
+  stage using the previously approved native ID range. It preserves the
+  original directory and documents and supports retry after publication
+  while the role remains pristine. An ARMv5 ext4 rehearsal across two
+  boots verified the original bytes and inodes and refused a live boot
+  grant or a different allocation range. A separate stopped-state action
+  preserves an incomplete stage before its completion marker. Across two
+  ARMv5 boots, it kept the partial document's original bytes and inode,
+  refused a live grant and mismatched allocation, and released the staging
+  name for a verified fresh provisioning run.
+  [Service identity recovery](src/phantowd-api/identityowner/README.md)
   When failed startup retains its control directory, console status can
   report the startup stage from that boot. The unreachable NFS recovery
   campaign requires `startup-nfs-recovery`, fenced ingress and unchanged
@@ -2976,6 +2987,11 @@ milestone before enabling its controls; M1/M6 for deployment.
   verifies the live status and list in the accessibility tree, and checks
   that a 64-character volume ID fits a 390-pixel viewport. Refresh retires
   the old volume result and cancels an outstanding check.
+  The sanitized report includes data volume counts by allocation state
+  from a successful manual check, with its own browser receipt time.
+  It omits volume identifiers and individual counters. Chromium verified
+  keyboard download and retirement after refresh. A verified empty set
+  exports zero counts.
   Other browsers, screen-reader use and the remaining audit workflow are open.
   The authenticated RC0 dashboard now reports the original SMB, NFS and iSCSI
   supervisor states separately from the saved definitions. A mount failure
@@ -3486,6 +3502,20 @@ not host/QEMU progress.
   operation, replace/rebuild, resync, scrub and removal. Plan destructive extents
   before confirmation; reject wrong members and conflicting generations.
   Do not auto-assemble, reshape or repair unknown arrays.
+  The ARMv5 smoke exercises a disposable Linux MD 1.2 RAID1 after losing
+  one of its two members. It reads a prior checkpoint, syncs a new file
+  while degraded, adds the original member back as a spare, and waits
+  for the same array to report both mirrors active. It then removes the
+  original survivor and verifies both files after a fresh read-only
+  mount with only the rebuilt side present. The array UUID and filesystem
+  UUID remain the same. A separate four-boot ARMv5 test reopens the
+  degraded array after an abrupt stop, replays its ext4 journal and
+  rebuilds onto a blank disk with a different virtual identity. The
+  final boot verifies both checkpoints and the original array and
+  filesystem UUIDs with only the replacement available. The read-only
+  verification leaves the entire replacement copy byte-identical.
+  Physical rebuilds and operator RAID jobs still require qualification.
+  [RAID1 reboot fixture](support/QEMU-FAST-TESTS.md#raid1-rebuild-across-guest-restarts)
 - **M8.5 — SMART and health.** Bounded collection/history, stale/unsupported/error
   states, scheduled checks that respect standby, authorized extended tests,
   progress and deduplicated alerts. A SMART pass is not an integrity guarantee.
@@ -3669,6 +3699,18 @@ not host/QEMU progress.
   shortage and mismatched block geometry. The filesystem review still
   applies when the counters meet both requirements.
   [LUN restore budget](STORAGE-COMPATIBILITY.md#estimate-space-for-a-lun-restore)
+  For a share and a LUN targeting one ext filesystem, the host inspectors
+  can verify both pinned estimates and compare the combined byte and inode
+  requirements against that filesystem. Synthetic coverage exercises
+  exact fits and separate shortfalls, including combined shortfalls on
+  compared MD v1.0 and v1.2 RAID1 extents.
+  [Combined restore budget](STORAGE-COMPATIBILITY.md#check-a-combined-share-and-lun-restore-budget)
+  A shared-volume rehearsal restores the original share metadata and an ext4
+  LUN to sibling directories, then verifies them against the pinned backups
+  on the same destination mount. It checks application data in the LUN and
+  refuses a changed ACL-bearing file, a damaged backup, unexpected mount
+  identities and byte-identical LUN replacement during the share check.
+  [Shared-volume restore evidence](STORAGE-COMPATIBILITY.md#verify-a-restored-share-and-luns-on-the-same-volume)
   The ARMv5 SMB fixture also publishes a synthetic share restored from a
   GNU tar archive. The previously built RC0 image denied the permitted
   read with Samba built without ACL support. RC0 now selects the Buildroot
@@ -4800,6 +4842,28 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   service interruptions against five separately retained inventories.
   It rejected missing evidence, a different fallback comparison pin and
   a changed fallback signature.
+  The source-inclusive campaign can also require the two independent
+  hosted replay reports. It binds the candidate and fallback build,
+  corresponding source, SPDX schema and both SBOM lanes to the exact
+  signed receipts used in the five rehearsals. Swapped build reports,
+  a different attempt or schema and a missing SBOM record each refuse.
+  That source-inclusive pair now also covers administrator password recovery.
+  All three boots used read-only native SquashFS and the same ext4 state
+  disk. The older build recovered the journal after the confirmed HTTPS
+  rotation and session revocation, rejected the previous password and
+  authenticated the replacement with the original certificate and NAS
+  policy. Offline review passed all six independently pinned rehearsals
+  with both detached signatures and hosted source and SBOM records.
+  The six-mode review refused a missing password rehearsal. The existing
+  five-mode review reproduced its receipt byte for byte.
+  The same source-inclusive pair now covers interruption during complete
+  and incomplete TLS publication. The older native fallback replayed the
+  ext4 journal and resumed the complete stage after separate approval.
+  With an incomplete stage it retained the original directory and served
+  the original certificate. Both boots restored authenticated HTTPS.
+  Offline review checked all eight independently pinned records, both
+  detached signatures and hosted source and SBOM evidence. The earlier
+  five- and six-mode reviews reproduced their receipts byte for byte.
   [Native fallback journal fixture](board/wd/ex4/HOST-REHEARSAL.md#rehearse-a-return-from-the-native-xz-image)
   [Native campaign replay](board/wd/ex4/HOST-REHEARSAL.md#review-the-signed-native-xz-campaign)
   A separate password interruption mode binds the same read-only boot order

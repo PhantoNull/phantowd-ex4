@@ -573,7 +573,7 @@ func inspectExtPartition(args []string, output io.Writer) (int, error) {
 	var requested *filesystemSpaceRequest
 	loadBudget := bindFilesystemByteRequest(flags, &requested)
 	if err := flags.Parse(args); err != nil || len(flags.Args()) != 2 {
-		return 1, errors.New("usage: phantowd-lab inspect-ext-partition [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE [--restore-space-estimate-sha256 SHA256]] [--] IMAGE-FILE GPT-PARTITION-NUMBER")
+		return 1, errors.New("usage: phantowd-lab inspect-ext-partition " + filesystemBudgetUsage + " [--] IMAGE-FILE GPT-PARTITION-NUMBER")
 	}
 	args = flags.Args()
 	partitionNumber, err := strconv.ParseUint(args[1], 10, 32)
@@ -900,7 +900,7 @@ func inspectMDV10ComponentSet(args []string, output io.Writer) (int, error) {
 	compareData := *compareDataFlag
 	paths := flags.Args()
 	if len(paths) < 2 || len(paths) > maxStorageImageSetInputs {
-		return 1, errors.New("usage: phantowd-lab inspect-md-v1.0-component-set [--compare-raid1-data [--expected-raid1-data-sha256 SHA256] [--inspect-ext [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE [--restore-space-estimate-sha256 SHA256]]] [--gpt-partitions N,N[,N[,N]] | --dos-partitions N,N[,N[,N]]]] IMAGE-1 IMAGE-2 [IMAGE-3 [IMAGE-4]]")
+		return 1, errors.New("usage: phantowd-lab inspect-md-v1.0-component-set [--compare-raid1-data [--expected-raid1-data-sha256 SHA256] [--inspect-ext " + filesystemBudgetUsage + "] [--gpt-partitions N,N[,N[,N]] | --dos-partitions N,N[,N[,N]]]] IMAGE-1 IMAGE-2 [IMAGE-3 [IMAGE-4]]")
 	}
 	if requested != nil && !*inspectExt {
 		return 1, errors.New(requested.flagName() + " requires --inspect-ext")

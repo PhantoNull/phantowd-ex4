@@ -118,6 +118,18 @@ interruption failed, and a complete response with the wrong SHA-256 failed.
 
 ## Recheck a retained QEMU baseline
 
+For an available successful GitHub Actions run, replay the four hosted
+archives from an exact, clean checkout. Use an authenticated `gh`, Python 3,
+Git and GNU coreutils.
+
+```sh
+python3 -B support/verify-hosted-rc0-run.py --profile qemu-baseline \
+  "$QEMU_CHECKOUT" "$RUN_ID" "$RUN_ATTEMPT"
+```
+
+The command checks each archive's GitHub size and SHA-256, reconstructs the
+receipt, compares it byte for byte and removes the temporary downloads.
+
 For runs that publish `phantowd-qemu-artifact-evidence`, retain that archive,
 `phantowd-qemu-research-source`, `phantowd-qemu-armv5` and
 `phantowd-ex4-dtb-research` from the same successful run attempt. Use the exact
@@ -167,6 +179,22 @@ bound to this run's receipt, and the packaged API's Go modules match its
 SBOM. The replayed receipt has SHA-256
 `08da51542f925eefb0e6b6ccd53f87df20b46fa91f875c4f8990d3f4c431d80a`.
 [Exact develop baseline](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47225435128)
+
+## Recheck an EX4 Stage B3 build
+
+```sh
+python3 -B support/verify-hosted-rc0-run.py --profile ex4-stage-b3 \
+  "$EX4_CHECKOUT" "$RUN_ID" "$RUN_ATTEMPT"
+```
+
+With `fdtget` on `PATH`, the replay verifies the hosted archive and exact
+source record, audits the kernel configuration and compiled device tree,
+and matches the embedded configuration, initramfs and tracked overlay.
+The receipt binds the
+compile-only package to the GitHub attempt and its archive inventory.
+The eight Stage B3 payloads on promoted `develop` at `3b98b431` match the
+audited PR #347 merge tree, including the wrapped and appended images.
+[Exact develop Stage B3 build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47305919037)
 
 ## Recheck a retained RC0 build
 
@@ -727,6 +755,26 @@ also matched both resolved configurations, the package graph and the native
 packing report. Both roots reached the ordinary read-only ARMv5 QEMU boot
 and waited for admitted management state.
 [Native XZ source export and comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47042750656)
+
+A fresh offline build of `180984e5ca666447f935d95cb312462803dab8d0`
+used 62 verified cache files, a pinned Debian SDK and a read-only checkout.
+The build ran with only loopback networking at the same output path shape
+as CI. A minimal SDK needs `/dev/fd` linked to `/proc/self/fd` for
+Buildroot's account table generation. Adding that link let packaging resume
+from the independently compiled objects. Both the native XZ and baseline
+ARMv5 QEMU boots passed. The kernel, DTB, both root filesystems, both
+configurations, the resolved package graph and the native packing report
+matched the hosted build. The reproduced XZ root had SHA-256
+`108ba79aae3b1cdd9e3a8a336e07d524705f38d900af8e1dc060d24ae15a0b1a`.
+
+For the legal replay, seed `cyclonedx/spdx-1.6.schema.json` in the Buildroot
+download cache with the schema from the verified source evidence. Check it
+against `CYCLONEDX_SPDX_SCHEMA_SHA256` in the exact checkout before invoking
+the generator. The independently generated SBOM, target and host license
+manifests, and legal file inventory matched the hosted digests. The SBOM
+had SHA-256
+`2dcea91b9cd2394f10fbdaa14b8dc5d1e78b4f5f23cdc6babf43acd0e1b75bf4`.
+[Hosted build and source evidence](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47287762525)
 
 ## Replay the package patch inventory
 

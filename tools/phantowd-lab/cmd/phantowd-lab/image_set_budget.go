@@ -8,6 +8,7 @@ import (
 	"flag"
 	"io"
 	"strconv"
+	"strings"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-lab/diskimage"
 )
@@ -28,13 +29,19 @@ type extInodeBudgetReview struct {
 	RecordedShortfallInodes *uint64 `json:"recorded_shortfall_inodes"`
 }
 
+const filesystemBudgetUsage = "[--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE [--restore-space-estimate-sha256 SHA256] | --combined-restore-space-input SHA256=FILE --combined-restore-space-input SHA256=FILE ...]"
+
 type filesystemSpaceRequest struct {
-	bytes        uint64
-	estimatePath string
-	estimate     *restoreSpaceEstimate
+	bytes          uint64
+	estimatePath   string
+	combinedInputs []restoreSpaceInput
+	estimate       *restoreSpaceEstimate
 }
 
 func (r *filesystemSpaceRequest) flagName() string {
+	if len(r.combinedInputs) != 0 {
+		return "--combined-restore-space-input"
+	}
 	if r.estimatePath != "" {
 		return "--restore-space-estimate"
 	}
@@ -57,6 +64,21 @@ func bindFilesystemByteRequest(flags *flag.FlagSet, requested **filesystemSpaceR
 		*requested = &filesystemSpaceRequest{estimatePath: path}
 		return nil
 	})
+	flags.Func("combined-restore-space-input", "add one independently pinned estimate (SHA256=FILE) for the same destination filesystem", func(text string) error {
+		pin, path, ok := strings.Cut(text, "=")
+		if !ok || path == "" || !validSHA256(pin) {
+			return errors.New("combined restore-space input requires SHA256=FILE")
+		}
+		if *requested == nil {
+			*requested = &filesystemSpaceRequest{combinedInputs: []restoreSpaceInput{}}
+		}
+		request := *requested
+		if request.combinedInputs == nil || len(request.combinedInputs) >= maxCombinedRestoreSpaceInputs {
+			return errors.New("combined restore-space inputs must be used alone and within the input limit")
+		}
+		request.combinedInputs = append(request.combinedInputs, restoreSpaceInput{path: path, pin: pin})
+		return nil
+	})
 	var pin string
 	flags.Func("restore-space-estimate-sha256", "independently recorded SHA-256 of the exact estimate file", func(digest string) error {
 		if pin != "" || !validSHA256(digest) {
@@ -74,7 +96,7 @@ func parseStorageSpaceArgs(args []string) ([]string, *filesystemSpaceRequest, er
 	var requested *filesystemSpaceRequest
 	loadBudget := bindFilesystemByteRequest(f, &requested)
 	if err := f.Parse(args); err != nil || len(f.Args()) < 1 || len(f.Args()) > maxStorageImageSetInputs {
-		return nil, nil, errors.New("usage: phantowd-lab inspect-storage-image-set [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE [--restore-space-estimate-sha256 SHA256]] [--] DISK-IMAGE-1 [DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]]")
+		return nil, nil, errors.New("usage: phantowd-lab inspect-storage-image-set " + filesystemBudgetUsage + " [--] DISK-IMAGE-1 [DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]]")
 	}
 	if err := loadBudget(); err != nil {
 		return nil, nil, err

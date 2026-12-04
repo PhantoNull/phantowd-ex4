@@ -865,7 +865,7 @@ function exportSupportSnapshot() {
   button.disabled = true;
   let anchor, url;
   try {
-    const text = supportSnapshot.serialize(Date.now(), runtimeStatusState.observation, networkObservation);
+    const text = supportSnapshot.serialize(Date.now(), runtimeStatusState.observation, networkObservation, volumeSpaceSummary);
     url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
     anchor = document.createElement("a");
     anchor.href = url;

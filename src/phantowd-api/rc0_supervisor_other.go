@@ -93,7 +93,7 @@ func provisionInheritedRC0State(context.Context, io.Reader, string, string, bool
 	return errors.New("RC0 state provisioning requires Linux")
 }
 
-func provisionInheritedRC0ServiceIdentities(context.Context, io.Reader) error {
+func provisionInheritedRC0ServiceIdentities(context.Context, io.Reader, bool, bool) error {
 	return errors.New("RC0 service identity provisioning requires Linux")
 }
 

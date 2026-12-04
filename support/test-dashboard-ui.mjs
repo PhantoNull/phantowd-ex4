@@ -456,26 +456,42 @@ async function testAdmittedDataVolumeSpace() {
   });
   const rows = h.elements["volume-space-results"];
   const message = h.elements["volume-space-message"];
+  await new Promise((resolve) => setImmediate(resolve));
+  const exportedDataVolumeCounts = async () => {
+    const before = h.requests.length;
+    h.context.exportSupportSnapshot();
+    assert.equal(h.requests.length, before, "support export must not refresh volume space");
+    const text = await h.document.blobs.at(-1).text();
+    assert.ok(!text.includes(row.volume_id) && !text.includes(row.available_bytes));
+    return JSON.parse(text).observations.data_volume_space?.counts;
+  };
+  assert.equal(await exportedDataVolumeCounts(), undefined);
   await h.elements["volume-space-load"].listeners.get("click")();
   assert.equal(rows.hidden, false);
   assert.deepEqual(rows.children.map((entry) => entry.textContent), [
     `data-a: Space available · ${(1n << 60n).toLocaleString()} bytes free outside reserve · 29 free file entries`,
   ]);
   assert.match(message.textContent, /^1 volume checked at /);
+  assert.deepEqual(await exportedDataVolumeCounts(),
+    { space_available: 1, no_available_blocks: 0, no_free_inodes: 0, read_only: 0 });
   for (const volumes of [[row, row], [{ ...row, available_bytes: "0" }], [{ ...row, mount: "/private" }]]) {
     response = () => jsonResponse({ ...document, volumes });
     await h.context.loadVolumeSpace();
     assert.equal(rows.hidden, true);
     assert.equal(rows.children.length, 0);
     assert.equal(message.textContent, "Data volume space unavailable.");
+    assert.equal(await exportedDataVolumeCounts(), undefined);
   }
   response = () => jsonResponse({ ...document, volumes: [] });
   await h.context.loadVolumeSpace();
   assert.equal(message.textContent, "No admitted data volumes.");
+  assert.deepEqual(await exportedDataVolumeCounts(),
+    { space_available: 0, no_available_blocks: 0, no_free_inodes: 0, read_only: 0 });
   let release;
   response = () => new Promise((resolve) => { release = resolve; });
   const late = h.context.loadVolumeSpace();
   await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(await exportedDataVolumeCounts(), undefined, "a new check must withdraw the previous volume counts");
   h.context.clearServiceDiagnostics();
   release(jsonResponse(document));
   await late;
@@ -483,6 +499,7 @@ async function testAdmittedDataVolumeSpace() {
   assert.equal(rows.hidden, true);
   assert.equal(rows.children.length, 0);
   assert.equal(message.textContent, "");
+  assert.equal(await exportedDataVolumeCounts(), undefined, "late replies must not republish volume counts");
 }
 
 await testAdmittedDataVolumeSpace();

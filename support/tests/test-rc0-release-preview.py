@@ -373,6 +373,58 @@ class ReleasePreviewTests(unittest.TestCase):
         self.add_source_payloads(self.fallback, self.plan["fallback"]["verification"])
         self.check_preview(json.dumps(self.plan).encode(), 0)
 
+    def test_hosted_replays_require_exact_native_source_and_both_sbom_lanes(self):
+        verifier = runpy.run_path(str(RECOVERY_CHECKER))["verify_hosted_replays"]
+        pins, receipts = [], []
+        for base, plan in (
+            (self.candidate, self.plan["verification"]),
+            (self.fallback, self.plan["fallback"]["verification"]),
+        ):
+            image = self.add_source_payloads(base, plan)
+            research = base.read_bytes()
+            identity = b"".join(image.splitlines(keepends=True)[1:5])
+            boot_hash = plan["source_commit"][0] * 64
+            xz = (b"format=phantowd-rc0-native-xz-comparison-v1\ncomparison=byte-for-byte\n"
+                  b"read_only_qemu_boots=2\nflashable=no\ninstallable=no\nsquashfs_bytes=1\nverified_paths=1\n")
+            for name in ("kernel", "dtb", "ext2", "squashfs", "packing_report"):
+                xz += f"{name}_sha256={boot_hash}\n".encode()
+            for lane, serial in (("one", "1" * 64), ("two", "2" * 64)):
+                source = (b"format=phantowd-rc0-research-source-v2\n" + identity
+                          + f"lane={lane}\nflashable=no\ninstallable=no\n".encode())
+                xz += (f"lane_{lane}_source_sha256={hashlib.sha256(source).hexdigest()}\n"
+                       f"lane_{lane}_serial_sha256={serial}\n").encode()
+            native = (b"format=phantowd-rc0-native-release-v1\n"
+                      + f"base_receipt_sha256={hashlib.sha256(research).hexdigest()}\n"
+                        f"xz_comparison_sha256={hashlib.sha256(xz).hexdigest()}\n".encode()
+                      + b"base_receipt=\n" + research + b"xz_comparison=\n" + xz)
+            replay = base.with_suffix(".hosted")
+            replay.write_bytes(b"format=phantowd-rc0-verified-run-v1\n" + identity + (
+                "lanes=one,two\nflashable=no\ninstallable=no\nguest_reports_verified=26\n"
+                "hosted_archives_verified=36\nsbom_lanes_verified=one,two\n"
+                f"comparison_sha256={hashlib.sha256(image).hexdigest()}\n"
+                f"xz_comparison_sha256={hashlib.sha256(xz).hexdigest()}\n"
+                f"research_release_sha256={hashlib.sha256(research).hexdigest()}\n"
+                f"native_release_sha256={hashlib.sha256(native).hexdigest()}\n"
+                f"spdx_schema_sha256={'d' * 64}\nhosted_archive_inventory_sha256={'3' * 64}\n"
+            ).encode())
+            receipts.append(native)
+            pins.append((replay, hashlib.sha256(replay.read_bytes()).hexdigest()))
+        self.assertIn("source_and_sbom_replays=matched", verifier(pins, receipts))
+        with self.assertRaisesRegex(ValueError, "candidate hosted replay does not verify the exact signed build"):
+            verifier(pins[::-1], receipts)
+        path, _ = pins[1]
+        original = path.read_bytes()
+        for label, changed in (
+            ("missing SBOM lane", original.replace(b"sbom_lanes_verified=one,two", b"sbom_lanes_verified=one")),
+            ("duplicate digest", original + f"spdx_schema_sha256={'d' * 64}\n".encode()),
+        ):
+            with self.subTest(label=label):
+                path.write_bytes(changed)
+                with self.assertRaisesRegex(ValueError, "fallback hosted replay"):
+                    verifier((pins[0], (path, hashlib.sha256(changed).hexdigest())), receipts)
+        with self.assertRaisesRegex(ValueError, "independently approved digest"):
+            verifier(pins, receipts)
+
     def test_staging_budget_matches_both_verified_payload_sets(self):
         candidate = self.plan["verification"]["artifacts"][0]
         candidate["expected_size_bytes"] = candidate["actual_size_bytes"] = 5
