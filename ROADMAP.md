@@ -805,7 +805,8 @@ and recovery do not. **Depends on:** M0 for tests; M7 for physical placement.
   campaign requires `startup-nfs-recovery`, fenced ingress and unchanged
   original NFS state before rehearsing the next-boot retry.
   Stopped console status checks the published TLS fingerprint and Samba state
-  layout and detects unfinished initial CHAP provisioning. It retains the
+  layout and detects unfinished CHAP provisioning or rotation. It reads
+  the published vault without opening its writer or syncing it, and retains the
   evidence for explicit review and leaves startup admission in the supervisor.
   Physical power-interruption qualification remains separate.
   **M1.2a/M1.3a — protected policy observation (host/ARM tested, not admission):**

@@ -1330,11 +1330,16 @@ and refuses non-Versatile PB machines. See the
   | `administrator-state-unconfirmed` | A stopped grant could not confirm a valid administrator record without pending evidence. Review the admitted state before starting management. |
   | `tls-identity-unconfirmed` | The stopped grant could not confirm the published TLS identity against its recorded certificate fingerprint, or a TLS provisioning stage remains. |
   | `iscsi-credentials-staging-unconfirmed` | The stopped grant could not confirm that initial CHAP credential staging was absent. |
+  | `iscsi-credentials-rotation-unconfirmed` | A replacement or journal from a CHAP rotation remains in the stopped vault. |
+  | `iscsi-credentials-unconfirmed` | The published CHAP vault is unreadable, incomplete or invalid. |
   | `samba-state-unconfirmed` | The stopped grant found unfinished Samba state provisioning or could not confirm the layout of its published state. |
 
   A locked or unsafe lifecycle namespace causes a nonzero exit. Status
   leaves the handoff and running services intact. The stopped-state check
-  leaves the CHAP vault closed. Readiness is the
+  reviews CHAP publication without syncing the vault or printing credential
+  values. Withdraw the stopped grant before using
+  `--review-rc0-iscsi-rotation` to distinguish a staged replacement from a
+  remaining publication intent. Readiness is the
   supervisor's startup acknowledgement. Use the authenticated dashboard
   for current service and storage health.
   The startup stage is recorded in the volatile control directory. It

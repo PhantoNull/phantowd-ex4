@@ -69,6 +69,7 @@ func proveCHAPRotationReview(ctx context.Context, credentials, secret []byte) er
 	}
 	fmt.Println("PHANTOWD_RC0_CHAP_ROTATION_REVIEW missing=observed initial=observed before_rename=refused after_rename=observed stage=retained inode=retained resumed=verified live=refused https=authenticated")
 	fmt.Println("PHANTOWD_RC0_CHAP_STAGE_PUBLICATION exact=verified mismatch=refused same_object=refused staged_inode=retained retry=verified confirmation=separate")
+	fmt.Println("PHANTOWD_RC0_CHAP_BOOT_STATUS published=stopped stage=review intent=review invalid=review evidence=retained recovery=stopped")
 	return nil
 }
 
@@ -102,6 +103,9 @@ func proveCHAPReviewAndResume(ctx context.Context, secret []byte) error {
 	if err := expectCHAPReview(ctx, "stage-present", 1, true, true); err != nil {
 		return err
 	}
+	if err := checkStoppedCHAPStatus(ctx, "review-required", "iscsi-credentials-rotation-unconfirmed"); err != nil {
+		return err
+	}
 	var exit *exec.ExitError
 	if err := resume(); !errors.As(err, &exit) || ctx.Err() != nil {
 		return errors.New("CHAP resume accepted a replacement before rename")
@@ -129,6 +133,9 @@ func proveCHAPReviewAndResume(ctx context.Context, secret []byte) error {
 	if err := expectCHAPReview(ctx, "intent-present", 2, false, true); err != nil {
 		return err
 	}
+	if err := checkStoppedCHAPStatus(ctx, "review-required", "iscsi-credentials-rotation-unconfirmed"); err != nil {
+		return err
+	}
 	if unix.Stat(intent, &after) != nil || after != intentBefore {
 		return errors.New("CHAP review changed the retained intent")
 	}
@@ -140,6 +147,45 @@ func proveCHAPReviewAndResume(ctx context.Context, secret []byte) error {
 	}
 	if unix.Stat(current, &after) != nil || after != published || unix.Lstat(intent, &after) != unix.ENOENT {
 		return errors.New("CHAP recovery replaced the approved inode or left the intent")
+	}
+	if err := checkStoppedCHAPStatus(ctx, "stopped", ""); err != nil {
+		return err
+	}
+	if err := checkInvalidPublishedCHAPStatus(ctx, current); err != nil {
+		return err
+	}
+	return checkStoppedCHAPStatus(ctx, "stopped", "")
+}
+
+func checkStoppedCHAPStatus(ctx context.Context, state, reason string) (result error) {
+	if err := publishInitGrant(ctx, proof, nil); err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, withdrawInitGrant(ctx)) }()
+	if err := checkInitStatus(ctx, state, reason); err != nil {
+		return err
+	}
+	return runtimeAbsent()
+}
+
+func checkInvalidPublishedCHAPStatus(ctx context.Context, current string) (result error) {
+	const retained = root + "/.chap-fixture-original"
+	if err := os.Rename(current, retained); err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, os.Rename(retained, current)) }()
+	if err := os.WriteFile(current, nil, 0600); err != nil {
+		return err
+	}
+	var before, after unix.Stat_t
+	if err := unix.Lstat(current, &before); err != nil {
+		return err
+	}
+	if err := checkStoppedCHAPStatus(ctx, "review-required", "iscsi-credentials-unconfirmed"); err != nil {
+		return err
+	}
+	if unix.Lstat(current, &after) != nil || after != before {
+		return errors.New("CHAP boot status changed the invalid published record")
 	}
 	return nil
 }

@@ -738,6 +738,7 @@ run_state_recovery() {
 }
 
 check_state_recovery() {
+    checked_phase=$1
     set -- "$1" "$log"
     case "$1" in
         state-media) set -- --require-repeated-full-media-save "$@" ;;
@@ -747,6 +748,10 @@ check_state_recovery() {
     if ! sh "$support/qemu-rc0-check-state-recovery.sh" "$@"; then
         tail -n 25 "$log" >&2
         exit 1
+    fi
+    if [ "$checked_phase" = chap-rotation-review ]; then
+        tr -d '\r' < "$log" |
+            grep -Fx 'PHANTOWD_RC0_CHAP_BOOT_STATUS published=stopped stage=review intent=review invalid=review evidence=retained recovery=stopped'
     fi
 }
 

@@ -153,7 +153,7 @@ func rc0BootServiceStatus(ctx context.Context) (state, reason string) {
 		if grants == nil {
 			return "waiting-for-grant", ""
 		}
-		if reason := stoppedRC0StateReview(grants); reason != "" {
+		if reason := stoppedRC0StateReview(ctx, grants); reason != "" {
 			return "review-required", reason
 		}
 		return "stopped", ""
@@ -177,7 +177,7 @@ func rc0BootServiceStatus(ctx context.Context) (state, reason string) {
 	}
 }
 
-func stoppedRC0StateReview(grants *rc0BootGrants) string {
+func stoppedRC0StateReview(ctx context.Context, grants *rc0BootGrants) string {
 	root, err := lockRC0StateRoot(grants.state)
 	if err != nil {
 		return "state-root-unconfirmed"
@@ -195,10 +195,15 @@ func stoppedRC0StateReview(grants *rc0BootGrants) string {
 	if err != nil || identity.Close() != nil {
 		return "tls-identity-unconfirmed"
 	}
-	// Opening the credential owner syncs its store. Status observes only
-	// an unfinished initial publication, without opening the vault.
 	if !rc0AbsentRole(root, iscsicredentials.InitialStage) {
 		return "iscsi-credentials-staging-unconfirmed"
+	}
+	chap, err := reviewPublishedRC0ISCSIState(ctx, root)
+	if err != nil || chap.State == "uninitialized" {
+		return "iscsi-credentials-unconfirmed"
+	}
+	if chap.StagePresent || chap.IntentPresent {
+		return "iscsi-credentials-rotation-unconfirmed"
 	}
 	samba, err := openRC0SambaState(root)
 	if err != nil || samba != nil && samba.Close() != nil {
