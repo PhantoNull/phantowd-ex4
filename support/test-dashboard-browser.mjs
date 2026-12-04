@@ -239,6 +239,21 @@ try {
   await send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: downloads });
   await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 900, deviceScaleFactor: 1, mobile: false });
 
+  const supportPath = join(downloads, "phantowd-sanitized-support-v1.json");
+  async function readSupportDownload() {
+    const bytes = await until("the browser did not save the requested support file", () => {
+      try { return readFileSync(supportPath); }
+      catch (error) { if (error.code !== "ENOENT") throw error; }
+    });
+    unlinkSync(supportPath);
+    assert(bytes.byteLength <= 4096);
+    assert(!bytes.includes(credentials.username) && !bytes.includes(credentials.password));
+    const report = JSON.parse(bytes.toString("utf8"));
+    assert.equal(report.format, "phantowd-sanitized-support");
+    assert.equal(report.schema_version, 1);
+    return report;
+  }
+
   // The host fixture serves the exact embedded UI. Supply the separate
   // supervisor's volume reply, as exercised over real HTTPS by ARMv5 QEMU.
   await evaluate(`(() => {
@@ -295,6 +310,18 @@ try {
         "volume status is missing its polite live announcement");
     }
   }
+  await evaluate('document.querySelector("#support-panel").open = true; document.querySelector("#support-download").focus();');
+  await pressEnter();
+  const volumeReport = await readSupportDownload();
+  const dataVolumeSpace = volumeReport.observations.data_volume_space;
+  assert(Number.isFinite(Date.parse(dataVolumeSpace.received_at)));
+  assert.deepEqual(dataVolumeSpace, {
+    counts: { space_available: 1, no_available_blocks: 0, no_free_inodes: 0, read_only: 1 },
+    received_at: dataVolumeSpace.received_at,
+  });
+  assert(!JSON.stringify(volumeReport).includes("data-b") && !JSON.stringify(volumeReport).includes("1152921504606846976"));
+  assert.equal(await evaluate("window.volumeReads"), 1, "support export triggered another volume read");
+  await evaluate('document.querySelector("#support-panel").open = false; document.querySelector("#volume-space-load").focus();');
   await pressEnter();
   await until("second volume read did not start", () => evaluate("window.volumeReads === 2"));
   await evaluate('document.querySelector("#refresh").focus()');
@@ -306,20 +333,6 @@ try {
     document.querySelector("#volume-space-results").childElementCount === 0 &&
     document.querySelector("#volume-space-message").textContent === ""`), "a retired reply restored prior volume results");
 
-  const supportPath = join(downloads, "phantowd-sanitized-support-v1.json");
-  async function readSupportDownload() {
-    const bytes = await until("the browser did not save the requested support file", () => {
-      try { return readFileSync(supportPath); }
-      catch (error) { if (error.code !== "ENOENT") throw error; }
-    });
-    unlinkSync(supportPath);
-    assert(bytes.byteLength <= 4096);
-    assert(!bytes.includes(credentials.username) && !bytes.includes(credentials.password));
-    const report = JSON.parse(bytes.toString("utf8"));
-    assert.equal(report.format, "phantowd-sanitized-support");
-    assert.equal(report.schema_version, 1);
-    return report;
-  }
   // The host HTTPS fixture lacks the privileged RC0 supervisor. Supply only
   // that endpoint's bounded response to exercise the actual browser download.
   await evaluate(`(() => {
@@ -590,6 +603,7 @@ try {
   await pressEnter();
   const downloaded = await readSupportDownload();
   assert.equal(downloaded.received_at, priorReport.received_at);
+  assert.equal(downloaded.observations.data_volume_space, undefined, "a retired volume check appeared in the download");
   const { update_trial, service_runtime, state_media, cooling_gate, network, ...snapshotObservations } = downloaded.observations;
   assert.equal(await evaluate("window.networkObservationReads"), 1, "export used another network request");
   assert(Number.isFinite(Date.parse(network.received_at)));

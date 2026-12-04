@@ -2976,6 +2976,11 @@ milestone before enabling its controls; M1/M6 for deployment.
   verifies the live status and list in the accessibility tree, and checks
   that a 64-character volume ID fits a 390-pixel viewport. Refresh retires
   the old volume result and cancels an outstanding check.
+  The sanitized report includes data volume counts by allocation state
+  from a successful manual check, with its own browser receipt time.
+  It omits volume identifiers and individual counters. Chromium verified
+  keyboard download and retirement after refresh. A verified empty set
+  exports zero counts.
   Other browsers, screen-reader use and the remaining audit workflow are open.
   The authenticated RC0 dashboard now reports the original SMB, NFS and iSCSI
   supervisor states separately from the saved definitions. A mount failure

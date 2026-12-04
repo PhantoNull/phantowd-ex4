@@ -17,6 +17,7 @@ const nasSummaryFields = [
 
 const runtimeStatusState = { controller: null, observation: null };
 let volumeSpaceRequest = null;
+let volumeSpaceSummary = null;
 const runtimeStatusServices = [["smb", "SMB"], ["nfs", "NFSv3"], ["iscsi", "iSCSI"]];
 const runtimeStatusLabels = new Map([
   ["inactive", "Inactive"], ["starting", "Starting"], ["admitted", "Admitted for this boot"],
@@ -71,6 +72,7 @@ function describeVolumeUsage(usage) {
 function clearVolumeSpace() {
   volumeSpaceRequest?.abort();
   volumeSpaceRequest = null;
+  volumeSpaceSummary = null;
   setButtonBusy(byId("volume-space-load"), false);
   const list = byId("volume-space-results");
   list.replaceChildren();
@@ -95,8 +97,9 @@ async function loadVolumeSpace() {
   try {
     const { value } = await fetchDocument("/api/v1/nas-services/volume-capacity", { signal: controller.signal });
     if (volumeSpaceRequest !== controller) return;
-    const volumes = PhantoWDSupportBundle.volumeCapacityObservation(value);
-    if (!volumes) throw new Error("invalid volume space observation");
+    const observation = PhantoWDSupportBundle.volumeCapacityObservation(value, Date.now());
+    if (!observation) throw new Error("invalid volume space observation");
+    const { volumes, summary } = observation;
     const list = byId("volume-space-results");
     list.replaceChildren(...volumes.map(({ volume_id, state, usage }) => {
       const row = document.createElement("li");
@@ -107,12 +110,13 @@ async function loadVolumeSpace() {
     if (volumes.length === 0) {
       setText("volume-space-message", "No admitted data volumes.");
     } else {
-      const needsAttention = volumes.filter(({ state }) => state !== "space_available").length;
+      const needsAttention = volumes.length - summary.counts.space_available;
       const checked = volumes.length === 1 ? "1 volume checked" : `${volumes.length} volumes checked`;
       const attention = needsAttention === 1 ? ", 1 needs attention" :
         needsAttention > 1 ? `, ${needsAttention} need attention` : "";
-      setText("volume-space-message", `${checked} at ${formatObservedTime(Date.now())}${attention}.`);
+      setText("volume-space-message", `${checked} at ${formatObservedTime(summary.receivedAt)}${attention}.`);
     }
+    volumeSpaceSummary = summary;
   } catch (failure) {
     if (volumeSpaceRequest !== controller) return;
     if (failure?.status === 401) {

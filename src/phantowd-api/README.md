@@ -194,6 +194,12 @@ trial, management state filesystem and cooling startup labels appear in
 management-state observation also carries its available bytes and free inodes.
 These observations share the supervisor reply's browser receipt time.
 An absent, failed or retired supervisor check omits them.
+An explicit **Check volume space** adds `observations.data_volume_space`
+with counts of admitted data volumes by allocation state and the reply's
+browser receipt time. The report omits volume IDs and individual counters.
+A verified empty set reports zero counts. A new check, snapshot refresh
+or session change clears the previous result, and a delayed reply cannot
+restore it after cancellation.
 An explicit **Check network counts** adds `observations.network` with the
 eight aggregate kernel counts and that response's browser receipt time.
 A new check, snapshot refresh, session change or submitted IPv4 trial action
