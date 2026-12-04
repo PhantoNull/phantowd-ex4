@@ -101,6 +101,7 @@ type tlsPublicationReview struct {
 	Current              tlsPublicationRole `json:"current"`
 	Staged               tlsPublicationRole `json:"staged"`
 	RetainedStagePresent bool               `json:"retained_stage_present"`
+	RetainedStageCount   int                `json:"retained_stage_count"`
 }
 
 func checkTLSFixtureReview(ctx context.Context, want tlsPublicationReview) error {
@@ -116,7 +117,14 @@ func checkTLSFixtureReview(ctx context.Context, want tlsPublicationReview) error
 		return err
 	}
 	var report tlsPublicationReview
-	if json.Unmarshal(raw, &report) != nil || report != want {
+	if json.Unmarshal(raw, &report) != nil {
+		return errors.New("packaged TLS review could not be decoded")
+	}
+	if report.RetainedStagePresent && report.RetainedStageCount == 0 {
+		// Earlier fallback images only report the first retention slot.
+		report.RetainedStageCount = 1
+	}
+	if report != want {
 		return errors.New("packaged TLS review does not match the confirmed role state")
 	}
 	return nil
@@ -248,7 +256,7 @@ func retainTLSFixture(ctx context.Context) error {
 		return errors.New("retention changed the original TLS identity")
 	}
 	final := tlsPublicationReview{SchemaVersion: 1, Status: "current-valid", Current: current,
-		Staged: tlsPublicationRole{Status: "absent"}, RetainedStagePresent: true}
+		Staged: tlsPublicationRole{Status: "absent"}, RetainedStagePresent: true, RetainedStageCount: 1}
 	if err := checkTLSFixtureReview(ctx, final); err != nil {
 		return err
 	}

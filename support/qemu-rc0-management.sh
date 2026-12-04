@@ -842,7 +842,7 @@ run_tls_boots() {
     done
     set -- "$log_prefix.seed.log" "$log_prefix.verify.log" "$log_prefix.rotated.log"
     case "$mode:$seed_fixture" in
-        all:*|squashfs-persistence:*|native-xz-persistence:*) set -- --full-media-boot-resumption "$@" ;;
+        all:*|squashfs-persistence:*|native-xz-persistence:*) set -- --repeated-full-media-boot-resumption "$@" ;;
         management-interruption:*) set -- --interrupted "$@" ;;
         management-staged-interruption:*) set -- --pending-publication "$@" ;;
         management-partial-interruption:*) set -- --incomplete-publication "$@" ;;

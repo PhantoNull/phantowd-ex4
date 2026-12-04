@@ -943,8 +943,12 @@ and recovery do not. **Depends on:** M0 for tests; M7 for physical placement.
   the packaged provisioning command on its generated ext4 disk. It compares
   the original identity inode and bytes, checks the empty staged role, then
   verifies explicit retention and HTTPS with the original administrator
-  and certificate before a normal rotation. The three-boot verifier binds
-  the certificates to the order of those events.
+  and certificate before a normal rotation. Both attempts now run against
+  full ext4 media. Recovery retains the two original stage inodes in
+  separate bounded slots and authenticates with the original certificate.
+  Both clean build lanes require this evidence before publishing their
+  comparison receipt. The three-boot verifier also binds the certificates
+  to the order of those events.
   A separate ARMv5 boot uses a disposable ext4 state disk with a small inode
   count. It verifies authenticated management status during real inode
   exhaustion with blocks still available, after a read-only remount, and

@@ -713,7 +713,7 @@ jobs:
       - name: Verify TLS persistence and boot resumption against the comparison receipt
         run: |
           for lane in one two; do
-            sh support/rc0-reproducibility-receipt.sh --verify-tls-and-boot-resumption \
+            sh support/rc0-reproducibility-receipt.sh --verify-tls-repeated-media \
               "$RUNNER_TEMP/rc0-tls-persistence/phantowd-rc0-tls-persistence-$GITHUB_RUN_ATTEMPT-$lane" \
               "$RUNNER_TEMP/rc0-reproducibility.txt" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$lane"
           done

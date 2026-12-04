@@ -799,17 +799,18 @@ original certificate after a reboot, the explicit offline replacement, and
 the replacement certificate served on the next boot. Each boot must report
 authenticated HTTPS, a clean unmount and a reboot. The comparison job checks
 both archives before keeping the full receipt.
-The current guest suite also exhausts the disposable state volume before
-replacement. The middle log records the refused replacement, explicitly
-retained empty stage and authenticated HTTPS with the original certificate
-before the successful rotation. The verifier checks the recovered
-fingerprint against the first boot.
+The middle boot exhausts the disposable state volume during two separate
+TLS replacement attempts. It records both refused writes, preserves each
+empty stage under its original inode, repeats retention and returns to
+authenticated HTTPS with the original certificate. The verifier checks the
+recovered fingerprint against the first boot and requires the repeated
+recovery record before rotation.
 The comparison also requires exactly one completed publication recovery
 followed by one completed withdrawal recovery in the third boot, before
 the replacement certificate is reported.
 
 ```sh
-sh support/rc0-reproducibility-receipt.sh --verify-tls-and-boot-resumption \
+sh support/rc0-reproducibility-receipt.sh --verify-tls-repeated-media \
   "$TLS_PERSISTENCE_ARCHIVE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$BUILD_LANE"
 ```
 

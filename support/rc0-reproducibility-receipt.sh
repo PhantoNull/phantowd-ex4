@@ -15,7 +15,7 @@ case "${1:-}" in
         run_attempt=$3
         lane=$4
         ;;
-    --verify-candidate|--verify-trial|--verify-trial-post-reboot|--verify-trial-preparation-boot|--verify-trial-first-boot-deadline|--verify-trial-fallback-approval|--verify-mixed|--verify-cooling-hold|--verify-cooling-console|--verify-cooling-trial-history|--verify-cooling-runtime|--verify-cooling-runtime-iscsi|--verify-network-trial|--verify-initial-recovery|--verify-initial-recovery-console|--verify-tls-persistence|--verify-tls-and-boot-resumption|--verify-nas-restore|--verify-nas-restore-recovery|--verify-nas-restore-old-receipt|--verify-nas-restore-repeated-receipt|--verify-nas-restore-repeated-unpublished|--verify-volume-registry|--verify-state-recovery|--verify-smb|--verify-smb-with-read-only|--verify-storage-read-only)
+    --verify-candidate|--verify-trial|--verify-trial-post-reboot|--verify-trial-preparation-boot|--verify-trial-first-boot-deadline|--verify-trial-fallback-approval|--verify-mixed|--verify-cooling-hold|--verify-cooling-console|--verify-cooling-trial-history|--verify-cooling-runtime|--verify-cooling-runtime-iscsi|--verify-network-trial|--verify-initial-recovery|--verify-initial-recovery-console|--verify-tls-persistence|--verify-tls-and-boot-resumption|--verify-tls-repeated-media|--verify-nas-restore|--verify-nas-restore-recovery|--verify-nas-restore-old-receipt|--verify-nas-restore-repeated-receipt|--verify-nas-restore-repeated-unpublished|--verify-volume-registry|--verify-state-recovery|--verify-smb|--verify-smb-with-read-only|--verify-storage-read-only)
         if [ "$#" -ne 6 ] && { [ "$1" != --verify-state-recovery ] || [ "$#" -ne 7 ]; }; then
             echo "usage: $0 $1 EVIDENCE-DIRECTORY RECEIPT RUN-ID RUN-ATTEMPT {one|two} [STATE-RECOVERY-LAYOUT]" >&2
             exit 2
@@ -188,7 +188,7 @@ if [ "$mode" = verify-mixed ]; then
 fi
 
 case "$mode" in
-verify-cooling-hold|verify-cooling-console|verify-cooling-trial-history|verify-cooling-runtime|verify-cooling-runtime-iscsi|verify-network-trial|verify-initial-recovery|verify-initial-recovery-console|verify-tls-persistence|verify-tls-and-boot-resumption|verify-nas-restore|verify-nas-restore-recovery|verify-nas-restore-old-receipt|verify-nas-restore-repeated-receipt|verify-nas-restore-repeated-unpublished|verify-volume-registry|verify-state-recovery|verify-smb|verify-smb-with-read-only|verify-storage-read-only)
+verify-cooling-hold|verify-cooling-console|verify-cooling-trial-history|verify-cooling-runtime|verify-cooling-runtime-iscsi|verify-network-trial|verify-initial-recovery|verify-initial-recovery-console|verify-tls-persistence|verify-tls-and-boot-resumption|verify-tls-repeated-media|verify-nas-restore|verify-nas-restore-recovery|verify-nas-restore-old-receipt|verify-nas-restore-repeated-receipt|verify-nas-restore-repeated-unpublished|verify-volume-registry|verify-state-recovery|verify-smb|verify-smb-with-read-only|verify-storage-read-only)
     evidence_mode=${mode#verify-}
     case "$evidence_mode" in
         cooling-hold|cooling-console|cooling-trial-history) set -- rc0-management.cooling-hold.log ;;
@@ -196,7 +196,7 @@ verify-cooling-hold|verify-cooling-console|verify-cooling-trial-history|verify-c
         storage-read-only) set -- rc0-management.mixed-storage-read-only-server.log rc0-management.mixed-storage-read-only-client.log ;;
         network-trial) set -- rc0-network-trial.log ;;
         initial-recovery|initial-recovery-console) set -- rc0-management.initial-recovery-stage.log rc0-management.initial-recovery-resume.log ;;
-        tls-persistence|tls-and-boot-resumption) set -- rc0-management.seed.log rc0-management.verify.log rc0-management.rotated.log ;;
+        tls-persistence|tls-and-boot-resumption|tls-repeated-media) set -- rc0-management.seed.log rc0-management.verify.log rc0-management.rotated.log ;;
         volume-registry) set -- rc0-management.registry-seed.log rc0-management.registry-reopen.log ;;
         smb|smb-with-read-only)
             set -- rc0-management.smb-server.log rc0-management.smb-client.log
@@ -314,10 +314,13 @@ verify-cooling-hold|verify-cooling-console|verify-cooling-trial-history|verify-c
                 exit 1
             fi
             ;;
-        tls-persistence|tls-and-boot-resumption)
+        tls-persistence|tls-and-boot-resumption|tls-repeated-media)
             set -- "$left/$1" "$left/$2" "$left/$3"
             failure='TLS persistence evidence lacks ordered authenticated boots and matching certificate generations'
-            if [ "$evidence_mode" = tls-and-boot-resumption ]; then
+            if [ "$evidence_mode" = tls-repeated-media ]; then
+                set -- --repeated-full-media-boot-resumption "$@"
+                failure='TLS evidence lacks ordered repeated media recovery or matching certificate generations'
+            elif [ "$evidence_mode" = tls-and-boot-resumption ]; then
                 set -- --full-media-boot-resumption "$@"
                 failure='TLS and boot resumption evidence lacks ordered completion markers or matching certificate generations'
             elif grep -Eq '^PHANTOWD_RC0_TLS_(FULL_MEDIA |CERTIFICATE phase=full-media-recovery )' "$2"; then

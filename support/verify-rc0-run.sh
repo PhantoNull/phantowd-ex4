@@ -86,6 +86,7 @@ case "$workflow" in
     *'--verify-nas-restore-recovery '*) restore_check=nas-restore-recovery ;;
 esac
 case "$workflow" in
+    *'--verify-tls-repeated-media '*) management_check=tls-repeated-media ;;
     *'--verify-tls-and-boot-resumption '*) management_check=tls-and-boot-resumption ;;
     *'--verify-tls-persistence '*) management_check=tls-persistence ;;
     *) echo 'The recorded RC0 workflow has no supported management boot comparison' >&2; exit 1 ;;

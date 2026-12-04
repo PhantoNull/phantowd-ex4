@@ -934,13 +934,15 @@ and refuses non-Versatile PB machines. See the
     3<"$RC0_STATE_ROOT"
   ```
 
-  The command keeps the original file under `.management-tls.retained` and
-  leaves the current certificate unchanged. The review reports that the
-  retention slot exists without reading its contents. A retry recognizes an
-  incomplete retained file when the staging name is already free. A second
-  incomplete stage with the retention slot occupied requires separate review,
-  as do complete and unsafe stages. Keep the retained file in protected storage
-  because it may contain private key material. Once the staging name is free,
+  The first retained file keeps the original name `.management-tls.retained`.
+  Later interrupted attempts take the next numbered slot, from `.2` through
+  `.8`. Review reports the number of occupied slots without exposing their
+  contents. Retention preserves prior files and leaves the current certificate
+  unchanged. A retry syncs the latest retained file when the staging name is
+  already free. Complete or unsafe stages, a gap in the sequence or eight
+  occupied slots require separate review. Keep these files in protected
+  storage because they may contain private key material. Once the staging name
+  is free,
   a still-valid previous certificate can serve HTTPS. Use the existing first
   provisioning or replacement command if an approved certificate is needed.
 - Runs as the dedicated `phantowd` user; serving as root is rejected.

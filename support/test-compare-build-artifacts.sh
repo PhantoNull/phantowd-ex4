@@ -956,6 +956,19 @@ cp "$temporary/tls-full-media.log" "$tls/rc0-management.verify.log"
 write_tls_checksums
 run_receipt --verify-tls-and-boot-resumption "$tls" "$full_receipt" 123456789 2 one > "$temporary/receipt"
 grep -Fx 'Verified RC0 tls-and-boot-resumption evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+expect_no_receipt --verify-tls-repeated-media "$tls" "$full_receipt" 123456789 2 one
+tls_repeated='PHANTOWD_RC0_TLS_FULL_MEDIA_REPEATED failures=2 original_inodes=retained retention_retry=verified https=restored'
+awk -v marker="$tls_repeated" '{ print } /^PHANTOWD_RC0_TLS_FULL_MEDIA / { print marker "\r" }' \
+    "$temporary/tls-full-media.log" > "$temporary/tls-repeated-media.log"
+cp "$temporary/tls-repeated-media.log" "$tls/rc0-management.verify.log"
+write_tls_checksums
+run_receipt --verify-tls-repeated-media "$tls" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 tls-repeated-media evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+for edit in '4p' '4{h;d;};5G' '4s/failures=2/failures=1/'; do
+    sed "$edit" "$temporary/tls-repeated-media.log" > "$tls/rc0-management.verify.log"
+    write_tls_checksums
+    expect_no_receipt --verify-tls-repeated-media "$tls" "$full_receipt" 123456789 2 one
+done
 restore="$temporary/nas-restore"
 mkdir "$restore"
 cp "$trial/source.txt" "$trial/SHA256SUMS" "$restore/"
