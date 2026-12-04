@@ -850,6 +850,18 @@ matched both detached signatures and all nine inventories. The campaign
 receipt SHA-256 is
 `9b21242b01ba2af16f8630464a199a99c110f59120c6e8726233a9ff4dba2539`.
 
+The exact promoted `develop` commit `bd83f7a` and the previous `e906d397`
+passed all nine modes with independently verified research signatures.
+Staging checked 14 candidate payloads, including the verified source
+archive and the native SquashFS/XZ image, and 10 ext2 fallback payloads.
+The fallback verified journal recovery, retained administrator and TLS
+state, and the original SMB, NFS and iSCSI data. It wrote and flushed new
+blocks on both iSCSI LUNs. An independent replay of the archived evidence
+reproduced the combined receipt with SHA-256
+`a571b0d3ff9deb6572a9b008242749c7a0b70b982d3cb4dcfe91d1503b2f8b1d`.
+[Exact candidate and source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47225569535) ·
+[Fallback comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47177066262)
+
 These receipts cover disposable ARMv5 QEMU guests. The physical recovery
 and installation requirements are recorded in the board matrix.
 [Hardware qualification](HARDWARE-QUALIFICATION.md#physical-capability-matrix)
