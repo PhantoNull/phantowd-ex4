@@ -91,3 +91,22 @@ func checkRC0NFSRecoveryIntent(root *os.File, expected []byte) (stamp unix.Stat_
 	}
 	return stamp, nil
 }
+
+func readRC0NFSRecoveryFile(parent *os.File, name string, limit int64) (_ []byte, result error) {
+	file, err := openRC0ValidatedFile(parent, name, func(st unix.Stat_t) bool {
+		return privateStartupFileSafe(st, 0, limit) && st.Gid == 0 && st.Mode == unix.S_IFREG|0600
+	})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { result = errors.Join(result, file.Close()) }()
+	if _, err := unix.Fgetxattr(int(file.Fd()), "system.posix_acl_access", nil); !errors.Is(err, unix.ENODATA) && !errors.Is(err, unix.ENOTSUP) {
+		return nil, errRC0Review
+	}
+	data, stamp, err := readPrivateStartupFile(file, 0, limit)
+	if err != nil || !matchesRC0InitialStamp(parent, name, stamp) {
+		clear(data)
+		return nil, errRC0Review
+	}
+	return data, nil
+}

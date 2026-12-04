@@ -22,15 +22,17 @@ import (
 )
 
 type rc0NFSRecoveryReview struct {
-	SchemaVersion  int    `json:"schema_version"`
-	State          string `json:"state"`
-	PolicyRevision uint64 `json:"policy_revision"`
-	PolicyDigest   string `json:"policy_sha256"`
-	Counter        uint32 `json:"state_counter,omitempty"`
-	NextCounter    uint32 `json:"next_state_counter,omitempty"`
-	Active         int    `json:"active_peer_count"`
-	Retired        int    `json:"retired_peer_count"`
-	Evidence       string `json:"evidence_sha256,omitempty"`
+	SchemaVersion   int                  `json:"schema_version"`
+	State           string               `json:"state"`
+	PolicyRevision  uint64               `json:"policy_revision"`
+	PolicyDigest    string               `json:"policy_sha256"`
+	Counter         uint32               `json:"state_counter,omitempty"`
+	NextCounter     uint32               `json:"next_state_counter,omitempty"`
+	Active          int                  `json:"active_peer_count"`
+	Retired         int                  `json:"retired_peer_count"`
+	Evidence        string               `json:"evidence_sha256,omitempty"`
+	ReservedCounter uint32               `json:"reserved_state_counter,omitempty"`
+	Delivery        *rc0NFSRetryDelivery `json:"previous_delivery,omitempty"`
 }
 
 type rc0NFSObservedPeer struct {
@@ -62,7 +64,12 @@ func writeInheritedRC0NFSRecovery(ctx context.Context, installation, expected st
 		}
 		report.PolicyRevision = current.Revision
 		report.PolicyDigest = fmt.Sprintf("%x", sha256.Sum256(approved))
-		if err := inspectRC0NFSRecovery(ctx, root, current.FileServices.NFS, installation, expected, &report); err != nil {
+		if rc0AbsentRole(root, rc0NFSRecoveryActiveRole) {
+			err = inspectRC0NFSRecovery(ctx, root, current.FileServices.NFS, installation, expected, &report)
+		} else {
+			err = reviewRC0NFSRetry(ctx, root, current.FileServices.NFS, installation, expected, &report)
+		}
+		if err != nil {
 			return err
 		}
 		// The same policy authority must still cover the complete NFS census.
@@ -179,14 +186,18 @@ func censusRC0NFSRecovery(ctx context.Context, root *os.File, policy nfsconfig.P
 		report.State = "recovery-required"
 		report.NextCounter = report.Counter + 2
 	}
+	report.Evidence = rc0NFSRecoveryEvidence(installation, *report, records)
+	return visit(records)
+}
+
+func rc0NFSRecoveryEvidence(installation string, report rc0NFSRecoveryReview, records []rc0NFSObservedPeer) string {
 	evidence := sha256.New()
 	fmt.Fprintf(evidence, "phantowd-rc0-nfs-recovery-v1\n%s\n%d\n%s\n%d\n",
 		installation, report.PolicyRevision, report.PolicyDigest, report.Counter)
 	for _, record := range records {
 		fmt.Fprintf(evidence, "%s %s %x\n", record.role, record.peer, record.digest)
 	}
-	report.Evidence = hex.EncodeToString(evidence.Sum(nil))
-	return visit(records)
+	return hex.EncodeToString(evidence.Sum(nil))
 }
 
 func nfsRecoveryPrefixes(policy nfsconfig.Policy) ([]netip.Prefix, error) {

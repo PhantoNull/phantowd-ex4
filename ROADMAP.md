@@ -1697,8 +1697,13 @@ publishes an ext4 receipt and exchanges the monitors. It archives the
 original monitor, intent and delivery records under the original state
 counter. The ordinary startup resumes a captured post-exchange state
 across a kernel reboot using that exact receipt. Local ext4 tests cover
-each persisted rename boundary. Uncertain deliveries, recovery before a
-verified drain and physical EX4 qualification remain open.
+each persisted rename boundary. For a recovery interrupted before drain,
+the stopped review now verifies both monitors and the previous-boot
+journal, and calculates a successor with a later counter and the union
+of admitted peers. Explicit confirmation retains that plan beside both
+originals. The isolated unreachable-peer campaign verifies this offline
+preparation across a real ARMv5 reboot. Admission of the successor to a
+new NFS boot and physical EX4 qualification remain open.
 [Monitor state contract](src/phantowd-api/internal/nfsowner/README.md)
 [Interruption fixture](support/QEMU-FAST-TESTS.md#managed-nfsv3-lock-interruption)
 

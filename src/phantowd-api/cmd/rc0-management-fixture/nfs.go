@@ -73,8 +73,9 @@ func nfsServer(ctx context.Context, credentials []byte, phase string) error {
 	lockBootUnreachable := phase == "nfs-lock-boot-recovery-unreachable-server"
 	lockBootRecovery := phase == "nfs-lock-boot-recovery-server" || lockBootUnreachable
 	lockBootPromoted := phase == "nfs-lock-boot-promoted-server"
+	lockRetryReview := phase == "nfs-lock-boot-retry-review-server"
 	proveMonitorState := phase == "nfs-server" && fixtureLockdGuarded()
-	if (lockInterrupt || lockReopen || lockReclaim || lockIntentVerify || lockBootRecovery || lockBootPromoted) && !fixtureLockdGuarded() {
+	if (lockInterrupt || lockReopen || lockReclaim || lockIntentVerify || lockBootRecovery || lockBootPromoted || lockRetryReview) && !fixtureLockdGuarded() {
 		return errors.New("NFS interruption requires the guarded lock manager")
 	}
 	nic, err := nfsInterface("52:54:00:12:34:01")
@@ -92,7 +93,7 @@ func nfsServer(ctx context.Context, credentials []byte, phase string) error {
 	confirmed := strings.Replace(policy, `"volumes":[]`, volume, 1)
 	confirmed = strings.Replace(confirmed, `"exports":[]`, fixtureNFSExport(uid, gid), 1)
 	dir := storageSource + "/" + rc0NFSExport
-	if archive <= 0 && !lockReopen && !lockReclaim && !lockIntentVerify && !lockBootRecovery && !lockBootPromoted {
+	if archive <= 0 && !lockReopen && !lockReclaim && !lockIntentVerify && !lockBootRecovery && !lockBootPromoted && !lockRetryReview {
 		if err := seed(ctx, credentials, confirmed, false); err != nil {
 			return fmt.Errorf("NFS state provisioning: %w", err)
 		}
@@ -105,7 +106,7 @@ func nfsServer(ctx context.Context, credentials []byte, phase string) error {
 			return err
 		}
 	}
-	if archive >= 0 || lockReopen || lockReclaim || lockIntentVerify || lockBootRecovery || lockBootPromoted {
+	if archive >= 0 || lockReopen || lockReclaim || lockIntentVerify || lockBootRecovery || lockBootPromoted || lockRetryReview {
 		raw, err := os.ReadFile(root + "/nas-policy/nas-services.json")
 		if err != nil || string(raw) != confirmed {
 			return errors.Join(errors.New("retained NFS policy differs from the original confirmed bytes"), err)
@@ -131,6 +132,9 @@ func nfsServer(ctx context.Context, credentials []byte, phase string) error {
 	}
 	if lockBootPromoted {
 		return verifyPromotedNFSAfterReboot(ctx, confirmed, dir, uid, gid)
+	}
+	if lockRetryReview {
+		return verifyNFSRetryAfterReboot(ctx, confirmed, dir, uid, gid)
 	}
 	if lockIntentVerify {
 		if err := verifyNFSWritePayload(dir+"/"+nfsLockCheckpoint, nfsLockPayload, uid, gid); err != nil {

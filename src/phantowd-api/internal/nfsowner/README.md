@@ -236,6 +236,22 @@ confirmed policy, original records and verified journal. Settlement
 sends no notification. A missing drain receipt or an uncertain
 delivery keeps the original startup refusal.
 
+When the previous recovery boot stopped before this drain, withdraw
+the grant and run the same stopped review with independent confirmed
+policy bytes. The review requires the original intent, the original
+monitor, the temporary monitor at the reserved odd counter, and a
+valid delivery journal from a previous kernel boot. It returns
+`retry-required`, aggregate outcomes and a digest over the proposed
+successor. The successor covers both admitted peer sets, with the
+latest retained record when a numeric peer appears in both. Its
+counter advances past the reserved generation. Confirmation through
+`--prepare-rc0-nfs-recovery=<review-digest>` publishes the private
+`nfs-recovery-retry.json` role and returns `retry-prepared`. Repeating
+the exact confirmation settles the same file. The old intent, journal
+and both monitor trees remain intact. Successor boot admission is a
+separate open transition. A same-boot journal, missing binding,
+retired temporary queue or conflicting promotion requires review.
+
 The ordinary Linux constructor `NewManagedLinux` composes the controller, RPC
 helpers and export manager. It retains the explicit NFSD, namespace and
 executable grants before startup, then sequences rpcbind, NFSD, mountd and

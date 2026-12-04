@@ -91,7 +91,7 @@ func prepareNFSPromotionTest(t *testing.T, acknowledged bool) (root, work *os.Fi
 	if err := inspectRC0NFSRecovery(ctx, root, desired.FileServices.NFS, promotionTestInstallation, report.Evidence, &report); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := readRC0NFSPromotionFile(root, nfsowner.RecoveryIntentRole, nfsowner.MaxRecoveryIntentBytes)
+	raw, err := readRC0NFSRecoveryFile(root, nfsowner.RecoveryIntentRole, nfsowner.MaxRecoveryIntentBytes)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -75,6 +75,9 @@ func settleRC0NFSPromotion(ctx context.Context, root *os.File, installation stri
 	if rc0AbsentRole(root, rc0NFSRecoveryActiveRole) {
 		return nil
 	}
+	if !rc0AbsentRole(root, nfsowner.RecoveryRetryRole) {
+		return errRC0Review
+	}
 	work, err := openRC0Role(root, rc0NFSRecoveryActiveRole, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOATIME)
 	if err != nil {
 		return err
@@ -206,7 +209,7 @@ func syncRC0NFSPromotionDirs(root, work *os.File) error {
 
 func readRC0NFSPromotion(work *os.File) (rc0NFSPromotion, error) {
 	var proof rc0NFSPromotion
-	data, err := readRC0NFSPromotionFile(work, nfsowner.RecoveryPromotionRole, nfsowner.MaxRecoveryPromotionBytes)
+	data, err := readRC0NFSRecoveryFile(work, nfsowner.RecoveryPromotionRole, nfsowner.MaxRecoveryPromotionBytes)
 	if err != nil || json.Unmarshal(data, &proof) != nil || proof.Format != rc0NFSPromotionFormat ||
 		proof.Original == 0 || proof.Recovered == 0 || proof.Original == proof.Recovered {
 		return proof, errRC0Review
@@ -220,7 +223,7 @@ func readRC0NFSPromotion(work *os.File) (rc0NFSPromotion, error) {
 
 func (p rc0NFSPromotion) readIntent(parent *os.File, installation string) (nfsowner.RecoveryIntent, error) {
 	var intent nfsowner.RecoveryIntent
-	data, err := readRC0NFSPromotionFile(parent, nfsowner.RecoveryIntentRole, nfsowner.MaxRecoveryIntentBytes)
+	data, err := readRC0NFSRecoveryFile(parent, nfsowner.RecoveryIntentRole, nfsowner.MaxRecoveryIntentBytes)
 	defer clear(data)
 	if err != nil || fmt.Sprintf("%x", sha256.Sum256(data)) != p.IntentSHA256 ||
 		json.Unmarshal(data, &intent) != nil || intent.Installation != installation {
@@ -234,41 +237,8 @@ func (p rc0NFSPromotion) readIntent(parent *os.File, installation string) (nfsow
 	return intent, nil
 }
 
-func readRC0NFSPromotionFile(parent *os.File, name string, limit int64) (_ []byte, result error) {
-	file, err := openRC0ValidatedFile(parent, name, func(st unix.Stat_t) bool {
-		return privateStartupFileSafe(st, 0, limit) && st.Gid == 0 && st.Mode == unix.S_IFREG|0600
-	})
-	if err != nil {
-		return nil, err
-	}
-	defer func() { result = errors.Join(result, file.Close()) }()
-	if _, err := unix.Fgetxattr(int(file.Fd()), "system.posix_acl_access", nil); !errors.Is(err, unix.ENODATA) && !errors.Is(err, unix.ENOTSUP) {
-		return nil, errRC0Review
-	}
-	data, stamp, err := readPrivateStartupFile(file, 0, limit)
-	if err != nil || !matchesRC0InitialStamp(parent, name, stamp) {
-		clear(data)
-		return nil, errRC0Review
-	}
-	return data, nil
-}
-
-func verifyRC0NFSPromotionJournal(ctx context.Context, work *os.File, intent nfsowner.RecoveryIntent) (result error) {
-	// A promotion never creates or reinitializes the delivery journal.
-	dir, err := openRC0Role(work, nfsowner.RecoveryDeliveryRole, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOATIME)
-	if err != nil {
-		return err
-	}
-	names, readErr := listRC0InitialRoles(dir, 2*len(intent.Peers)+1)
-	if err := errors.Join(readErr, dir.Close()); err != nil || len(names) != 2*len(intent.Peers)+1 {
-		return errors.Join(errRC0Review, err)
-	}
-	journal, err := nfsowner.OpenRecoveryDelivery(ctx, work, intent)
-	if err != nil {
-		return err
-	}
-	defer func() { result = errors.Join(result, journal.Close()) }()
-	summary, err := journal.Summary(ctx)
+func verifyRC0NFSPromotionJournal(ctx context.Context, work *os.File, intent nfsowner.RecoveryIntent) error {
+	summary, _, err := nfsowner.InspectRecoveryDelivery(ctx, work, intent)
 	if err != nil || summary.Acknowledged != len(intent.Peers) || summary.Uncertain != 0 || summary.Unattempted != 0 {
 		return errors.Join(errRC0Review, err)
 	}

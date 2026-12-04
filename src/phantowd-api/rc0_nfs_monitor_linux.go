@@ -16,7 +16,7 @@ import (
 
 func rc0NFSRecoveryPending(root *os.File) bool {
 	return !rc0AbsentRole(root, rc0NFSRecoveryIntentRole) || !rc0AbsentRole(root, nfsowner.RecoveryDeliveryRole) ||
-		!rc0AbsentRole(root, rc0NFSRecoveryActiveRole)
+		!rc0AbsentRole(root, rc0NFSRecoveryActiveRole) || !rc0AbsentRole(root, nfsowner.RecoveryRetryRole)
 }
 
 type rc0NFSMonitorState struct {

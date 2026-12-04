@@ -35,7 +35,8 @@ func validateRC0NFSRecoveryBoot(ctx context.Context, root *os.File, plan rc0Boot
 	approval *rc0StorageApproval, policy []byte) (intent nfsowner.RecoveryIntent, stamp unix.Stat_t, backend rc0NFSRecoveryBackend, result error) {
 	if plan.NFSRecoverySHA256 == "" || approval == nil || approval.NFS == nil ||
 		approval.SMB != nil || approval.ISCSI != nil || !plan.matchesPolicy(policy) ||
-		!rc0AbsentRole(root, rc0NFSRecoveryActiveRole) || !rc0AbsentRole(root, nfsowner.RecoveryDeliveryRole) {
+		!rc0AbsentRole(root, rc0NFSRecoveryActiveRole) || !rc0AbsentRole(root, nfsowner.RecoveryDeliveryRole) ||
+		!rc0AbsentRole(root, nfsowner.RecoveryRetryRole) {
 		return intent, stamp, backend, errRC0Review
 	}
 	desired, err := naspolicy.Decode(bytes.NewReader(policy))

@@ -79,6 +79,18 @@ func PublishRecoveryIntent(ctx context.Context, root *os.File, data []byte) erro
 	return publishRecoveryFile(ctx, root, RecoveryIntentRole, data)
 }
 
+const RecoveryRetryRole = "nfs-recovery-retry.json"
+const MaxRecoveryRetryBytes = MaxRecoveryIntentBytes + 1024
+
+// PublishRecoveryRetry records a confirmed successor plan under the stopped
+// state lock without moving the monitors or the earlier delivery journal.
+func PublishRecoveryRetry(ctx context.Context, root *os.File, data []byte) error {
+	if ctx == nil || root == nil || len(data) == 0 || len(data) > MaxRecoveryRetryBytes {
+		return ErrInvalid
+	}
+	return publishRecoveryFile(ctx, root, RecoveryRetryRole, data)
+}
+
 const RecoveryPromotionRole = "promotion.json"
 const MaxRecoveryPromotionBytes = 1024
 

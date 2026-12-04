@@ -186,3 +186,42 @@ func TestRecoveryDeliveryRejectsForeignEvidence(t *testing.T) {
 		t.Fatalf("acknowledgement without attempt accepted: %v", err)
 	}
 }
+
+func TestInspectRecoveryDeliveryDoesNotArmAndBindsEachOutcome(t *testing.T) {
+	ctx := t.Context()
+	want := RecoveryDeliverySummary{PreviousBoot: true, Unattempted: 1, Uncertain: 1}
+	var earlier string
+	for index := range 2 {
+		work, intent := recoveryTestWorkspace(t)
+		if _, _, err := InspectRecoveryDelivery(ctx, work, intent); !errors.Is(err, ErrReviewRequired) {
+			t.Fatalf("missing journal inspection: %v", err)
+		}
+		if _, err := os.Lstat(filepath.Join(work.Name(), RecoveryDeliveryRole)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("inspection published a missing journal")
+		}
+		writer, err := openRecoveryDelivery(ctx, work, intent, recoveryTestBoot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := writer.Begin(ctx, intent.Peers[index].Address); err != nil {
+			writer.Close()
+			t.Fatal(err)
+		}
+		if _, _, err := InspectRecoveryDelivery(ctx, work, intent); !errors.Is(err, ErrReviewRequired) {
+			writer.Close()
+			t.Fatalf("inspection admitted a live writer: %v", err)
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		got, digest, err := InspectRecoveryDelivery(ctx, work, intent)
+		if err != nil || got != want || len(digest) != 64 || earlier == digest {
+			t.Fatalf("inspection ignored the earlier boot or swapped outcomes: %+v, %v", got, err)
+		}
+		stable, repeated, err := InspectRecoveryDelivery(ctx, work, intent)
+		if err != nil || stable != want || repeated != digest {
+			t.Fatal("inspection changed the retained outcome")
+		}
+		earlier = digest
+	}
+}

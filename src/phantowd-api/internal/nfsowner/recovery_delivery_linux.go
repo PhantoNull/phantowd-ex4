@@ -55,18 +55,50 @@ type RecoveryAttempt struct {
 // OpenRecoveryDelivery borrows a private ext4 workspace from the stopped
 // recovery authority. The published intent must match its exact canonical bytes.
 func OpenRecoveryDelivery(ctx context.Context, workspace *os.File, intent RecoveryIntent) (*RecoveryDelivery, error) {
-	var proc unix.Statfs_t
-	if unix.Statfs("/proc/sys/kernel/random/boot_id", &proc) != nil || proc.Type != unix.PROC_SUPER_MAGIC {
-		return nil, ErrReviewRequired
-	}
-	raw, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	boot, err := recoveryDeliveryCurrentBoot()
 	if err != nil {
 		return nil, err
 	}
-	return openRecoveryDelivery(ctx, workspace, intent, strings.TrimSuffix(string(raw), "\n"))
+	return openRecoveryDelivery(ctx, workspace, intent, boot)
 }
 
-func openRecoveryDelivery(ctx context.Context, workspace *os.File, intent RecoveryIntent, boot string) (_ *RecoveryDelivery, result error) {
+// InspectRecoveryDelivery checks an existing journal without creating it,
+// syncing it or granting authority to transmit. Its digest commits to the
+// canonical intent, original boot binding and ordered individual outcomes.
+func InspectRecoveryDelivery(ctx context.Context, workspace *os.File, intent RecoveryIntent) (summary RecoveryDeliverySummary, digest string, result error) {
+	boot, err := recoveryDeliveryCurrentBoot()
+	if err != nil {
+		return summary, "", err
+	}
+	journal, err := openRecoveryDeliveryMode(ctx, workspace, intent, boot, true)
+	if err != nil {
+		return summary, "", err
+	}
+	defer func() { result = errors.Join(result, journal.Close()) }()
+	states, summary, err := journal.census(ctx)
+	if err != nil {
+		return summary, "", err
+	}
+	h := sha256.New()
+	h.Write(journal.binding())
+	h.Write(states)
+	return summary, fmt.Sprintf("%x", h.Sum(nil)), nil
+}
+
+func recoveryDeliveryCurrentBoot() (string, error) {
+	var proc unix.Statfs_t
+	if unix.Statfs("/proc/sys/kernel/random/boot_id", &proc) != nil || proc.Type != unix.PROC_SUPER_MAGIC {
+		return "", ErrReviewRequired
+	}
+	raw, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	return strings.TrimSuffix(string(raw), "\n"), err
+}
+
+func openRecoveryDelivery(ctx context.Context, workspace *os.File, intent RecoveryIntent, boot string) (*RecoveryDelivery, error) {
+	return openRecoveryDeliveryMode(ctx, workspace, intent, boot, false)
+}
+
+func openRecoveryDeliveryMode(ctx context.Context, workspace *os.File, intent RecoveryIntent, boot string, inspect bool) (_ *RecoveryDelivery, result error) {
 	if ctx == nil || ctx.Err() != nil || workspace == nil || !validRecoveryBoot(boot) {
 		return nil, ErrReviewRequired
 	}
@@ -96,7 +128,7 @@ func openRecoveryDelivery(ctx context.Context, workspace *os.File, intent Recove
 		return nil, err
 	}
 	delivery.dir, err = openRecoveryDirectory(root, RecoveryDeliveryRole)
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, os.ErrNotExist) && !inspect {
 		if ctx.Err() != nil {
 			return nil, ErrReviewRequired
 		}
@@ -105,17 +137,26 @@ func openRecoveryDelivery(ctx context.Context, workspace *os.File, intent Recove
 		}
 		delivery.dir, err = openRecoveryDirectory(root, RecoveryDeliveryRole)
 	}
-	if err != nil || unix.Flock(int(delivery.dir.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil {
+	lock := unix.LOCK_EX
+	if inspect {
+		lock = unix.LOCK_SH
+	}
+	if err != nil || unix.Flock(int(delivery.dir.Fd()), lock|unix.LOCK_NB) != nil {
 		return nil, ErrReviewRequired
 	}
-	if err := unix.Fsync(int(root.Fd())); err != nil {
-		return nil, err
+	if !inspect {
+		if err := unix.Fsync(int(root.Fd())); err != nil {
+			return nil, err
+		}
 	}
 	names, err := delivery.names()
 	if err != nil {
 		return nil, err
 	}
 	if len(names) == 0 {
+		if inspect {
+			return nil, ErrReviewRequired
+		}
 		delivery.bindingBoot = boot
 		if err := publishRecoveryFile(ctx, delivery.dir, recoveryBootRole, delivery.binding()); err != nil {
 			return nil, err
@@ -135,8 +176,10 @@ func openRecoveryDelivery(ctx context.Context, workspace *os.File, intent Recove
 		}
 	}
 	// Settle a visible binding left by an interrupted directory sync.
-	if err := unix.Fsync(int(delivery.dir.Fd())); err != nil {
-		return nil, err
+	if !inspect {
+		if err := unix.Fsync(int(delivery.dir.Fd())); err != nil {
+			return nil, err
+		}
 	}
 	if _, _, err := delivery.census(ctx); err != nil {
 		return nil, err

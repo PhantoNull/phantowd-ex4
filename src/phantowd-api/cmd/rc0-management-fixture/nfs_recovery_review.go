@@ -28,6 +28,12 @@ type fixtureNFSRecoveryReview struct {
 	Active   int    `json:"active_peer_count"`
 	Retired  int    `json:"retired_peer_count"`
 	Evidence string `json:"evidence_sha256"`
+	Reserved uint32 `json:"reserved_state_counter"`
+	Delivery struct {
+		Unattempted  int `json:"unattempted"`
+		Uncertain    int `json:"uncertain"`
+		Acknowledged int `json:"acknowledged"`
+	} `json:"previous_delivery"`
 }
 
 func callNFSRecoveryReview(ctx context.Context, approval string) ([]byte, error) {
