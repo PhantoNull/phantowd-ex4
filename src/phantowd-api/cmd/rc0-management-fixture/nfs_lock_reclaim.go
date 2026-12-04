@@ -178,6 +178,14 @@ func rehearseNFSLockReclaim(ctx context.Context, policy, directory string, uid, 
 	if err := notifyFixtureNFSRecovery(notifyCtx, intent, next); err != nil {
 		return err
 	}
+	if err := waitFixtureNFSReclaim(notifyCtx, lock); err != nil {
+		return err
+	}
+	fmt.Println("PHANTOWD_RC0_NFS_LOCK_RECLAIM_SERVER before=free notification=acknowledged after=conflict")
+	return finishFixtureNFSReclaim(ctx, lock, root+"/nfs-status/state", next)
+}
+
+func waitFixtureNFSReclaim(ctx context.Context, lock *os.File) error {
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
 	for {
@@ -189,15 +197,17 @@ func rehearseNFSLockReclaim(ctx context.Context, policy, directory string, uid, 
 			if err := expectNFSLockConflict(lock); err != nil {
 				return err
 			}
-			break
+			return nil
 		}
 		select {
-		case <-notifyCtx.Done():
+		case <-ctx.Done():
 			return errors.New("surviving client did not reclaim the original byte range")
 		case <-tick.C:
 		}
 	}
-	fmt.Println("PHANTOWD_RC0_NFS_LOCK_RECLAIM_SERVER before=free notification=acknowledged after=conflict")
+}
+
+func finishFixtureNFSReclaim(ctx context.Context, lock *os.File, statePath string, next []byte) error {
 	dialer := net.Dialer{Timeout: 5 * time.Second, LocalAddr: &net.TCPAddr{IP: net.ParseIP(rc0NFSServer)}}
 	control, err := dialer.DialContext(ctx, "tcp4", net.JoinHostPort(rc0NFSAllowed, strconv.Itoa(nfsReclaimPort)))
 	if err != nil {
@@ -226,7 +236,7 @@ func rehearseNFSLockReclaim(ctx context.Context, policy, directory string, uid, 
 	if err := withdrawInitGrant(ctx); err != nil {
 		return err
 	}
-	persisted, err := os.ReadFile(root + "/nfs-status/state")
+	persisted, err := os.ReadFile(statePath)
 	if err != nil || !bytes.Equal(next, persisted) {
 		return errors.Join(errors.New("fresh monitor did not persist the new counter"), err)
 	}

@@ -5,6 +5,7 @@ package nfsowner
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -76,6 +77,17 @@ func PublishRecoveryIntent(ctx context.Context, root *os.File, data []byte) erro
 		return ErrInvalid
 	}
 	return publishRecoveryFile(ctx, root, RecoveryIntentRole, data)
+}
+
+// PublishRecoveryCounter initializes the fixed role on a fresh, admitted
+// monitor layout. The original stopped monitor is held elsewhere.
+func PublishRecoveryCounter(ctx context.Context, directory *os.File, counter uint32) error {
+	if ctx == nil || directory == nil || counter&1 == 0 || counter > 0x7ffffffd {
+		return ErrInvalid
+	}
+	var data [4]byte
+	binary.NativeEndian.PutUint32(data[:], counter)
+	return publishRecoveryFile(ctx, directory, "state", data[:])
 }
 
 // The unnamed file is discarded if interrupted before publication. Once

@@ -103,6 +103,9 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 	}
 	var runtimeOwners atomic.Pointer[rc0ServiceOwners]
 	approval, initialStatus := rc0StartupStorage(approval, rc0KernelVersatileResearchMachine())
+	if plan.NFSRecoverySHA256 != "" && (approval == nil || approval.NFS == nil || control == nil || started == nil) {
+		return rc0StartupFailure(rc0StartupNFSConfig, errRC0Review)
+	}
 	var cooling *rc0RuntimeCooling
 	if approval != nil {
 		cooling = &rc0RuntimeCooling{observe: rc0KernelVersatileResearchMachine}
@@ -228,7 +231,15 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 		}
 		var nfs *registeredNFS
 		var monitor *rc0NFSMonitorState
-		if approval.NFS != nil {
+		var recovery *rc0NFSRecoveryBoot
+		if plan.NFSRecoverySHA256 != "" {
+			recovery, err = openRC0NFSRecoveryBoot(ctx, stateRoot, plan, approval, known)
+			if err != nil {
+				return rc0StartupFailure(rc0StartupNFSConfig, err)
+			}
+			defer func() { result = errors.Join(result, recovery.close()) }()
+			monitor = recovery.monitor
+		} else if approval.NFS != nil {
 			monitor, err = openRC0NFSMonitorState(ctx, stateRoot)
 			if err != nil {
 				return rc0StartupFailure(rc0StartupNFSConfig, err)
@@ -256,9 +267,21 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 				}
 				control.stopSamba = smb.Stop
 			}
-			nfs, err = startRC0NFS(ctx, control, approval, owner, identities, storage, monitor)
+			startCtx := ctx
+			if recovery != nil {
+				var stop context.CancelFunc
+				startCtx, stop = context.WithTimeout(ctx, 15*time.Second)
+				defer stop()
+			}
+			nfs, err = startRC0NFS(startCtx, control, approval, owner, identities, storage, monitor)
 			if err != nil {
 				return err
+			}
+			if recovery != nil {
+				if err := recovery.notify(startCtx, approval.NFS); err != nil {
+					recovery.failed.Store(true)
+					return rc0StartupFailure(rc0StartupNFS, errors.Join(err, nfs.checkManagedStorage(context.WithoutCancel(ctx))))
+				}
 			}
 			if nfs != nil {
 				control.checkNFS = nfs.checkManagedStorage

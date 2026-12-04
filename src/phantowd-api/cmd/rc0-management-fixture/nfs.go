@@ -70,8 +70,10 @@ func nfsServer(ctx context.Context, credentials []byte, phase string) error {
 	lockReopen := phase == "nfs-lock-reopen-server"
 	lockReclaim := phase == "nfs-lock-reclaim-server"
 	lockIntentVerify := phase == "nfs-lock-intent-verify-server"
+	lockBootUnreachable := phase == "nfs-lock-boot-recovery-unreachable-server"
+	lockBootRecovery := phase == "nfs-lock-boot-recovery-server" || lockBootUnreachable
 	proveMonitorState := phase == "nfs-server" && fixtureLockdGuarded()
-	if (lockInterrupt || lockReopen || lockReclaim || lockIntentVerify) && !fixtureLockdGuarded() {
+	if (lockInterrupt || lockReopen || lockReclaim || lockIntentVerify || lockBootRecovery) && !fixtureLockdGuarded() {
 		return errors.New("NFS interruption requires the guarded lock manager")
 	}
 	nic, err := nfsInterface("52:54:00:12:34:01")
@@ -89,7 +91,7 @@ func nfsServer(ctx context.Context, credentials []byte, phase string) error {
 	confirmed := strings.Replace(policy, `"volumes":[]`, volume, 1)
 	confirmed = strings.Replace(confirmed, `"exports":[]`, fixtureNFSExport(uid, gid), 1)
 	dir := storageSource + "/" + rc0NFSExport
-	if archive <= 0 && !lockReopen && !lockReclaim && !lockIntentVerify {
+	if archive <= 0 && !lockReopen && !lockReclaim && !lockIntentVerify && !lockBootRecovery {
 		if err := seed(ctx, credentials, confirmed, false); err != nil {
 			return fmt.Errorf("NFS state provisioning: %w", err)
 		}
@@ -102,7 +104,7 @@ func nfsServer(ctx context.Context, credentials []byte, phase string) error {
 			return err
 		}
 	}
-	if archive >= 0 || lockReopen || lockReclaim || lockIntentVerify {
+	if archive >= 0 || lockReopen || lockReclaim || lockIntentVerify || lockBootRecovery {
 		raw, err := os.ReadFile(root + "/nas-policy/nas-services.json")
 		if err != nil || string(raw) != confirmed {
 			return errors.Join(errors.New("retained NFS policy differs from the original confirmed bytes"), err)
@@ -122,6 +124,9 @@ func nfsServer(ctx context.Context, credentials []byte, phase string) error {
 
 	if lockReclaim {
 		return rehearseNFSLockReclaim(ctx, confirmed, dir, uid, gid)
+	}
+	if lockBootRecovery {
+		return rehearseNFSBootRecovery(ctx, confirmed, dir, uid, gid, lockBootUnreachable)
 	}
 	if lockIntentVerify {
 		if err := verifyNFSWritePayload(dir+"/"+nfsLockCheckpoint, nfsLockPayload, uid, gid); err != nil {

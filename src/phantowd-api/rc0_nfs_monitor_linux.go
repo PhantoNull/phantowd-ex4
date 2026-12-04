@@ -15,13 +15,15 @@ import (
 )
 
 func rc0NFSRecoveryPending(root *os.File) bool {
-	return !rc0AbsentRole(root, rc0NFSRecoveryIntentRole) || !rc0AbsentRole(root, nfsowner.RecoveryDeliveryRole)
+	return !rc0AbsentRole(root, rc0NFSRecoveryIntentRole) || !rc0AbsentRole(root, nfsowner.RecoveryDeliveryRole) ||
+		!rc0AbsentRole(root, rc0NFSRecoveryActiveRole)
 }
 
 type rc0NFSMonitorState struct {
 	root, directory *os.File
 	children        [len(rc0NFSMonitorDirectories)]*os.File
 	hasCounter      bool
+	verifyRecovery  func(context.Context) error
 }
 
 // The provisioning role opts this RC0 state root into managed NSM. A peer
@@ -121,6 +123,11 @@ func readRC0NFSStateNumber(directory *os.File) (_ uint32, stamp unix.Stat_t, res
 func (s *rc0NFSMonitorState) check(ctx context.Context) error {
 	if rc0NFSRecoveryPending(s.root) {
 		return errRC0Review
+	}
+	if s.verifyRecovery != nil {
+		if err := s.verifyRecovery(ctx); err != nil {
+			return err
+		}
 	}
 	return s.checkLayout(ctx)
 }

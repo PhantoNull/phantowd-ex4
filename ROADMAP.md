@@ -1684,8 +1684,14 @@ durable per-peer journal to the prepared intent and Linux boot ID. The
 live-client QEMU fixture persists the attempt before the notifier and
 reopens the acknowledgement after the exact peer replies. Uncertain
 attempts remain distinct from acknowledged peers and require review.
-Product recovery boot, notification egress and reconciliation across
-boot IDs remain open.
+The RC0 boot grant now binds a separately approved NFS-only recovery
+to the exact intent. The supervisor prepares a fresh ext4 monitor
+workspace, retains the original database and waits for the journal
+before publishing readiness. The tagged ARMv5 fixture exercises this
+path with a surviving client and with an unreachable peer. The normal
+build refuses the recovery grant until the production notifier and
+its egress are qualified. Promotion of the recovered monitor state
+and reconciliation across boot IDs remain open.
 [Monitor state contract](src/phantowd-api/internal/nfsowner/README.md)
 [Interruption fixture](support/QEMU-FAST-TESTS.md#managed-nfsv3-lock-interruption)
 

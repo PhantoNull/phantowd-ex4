@@ -63,3 +63,29 @@ func TestRC0BootTrialRequiresQualifiedBinding(t *testing.T) {
 		})
 	}
 }
+
+func TestRC0BootRecoveryRequiresBoundStorageAndDigest(t *testing.T) {
+	digest := strings.Repeat("a", 64)
+	approval := strings.Repeat("b", 64)
+	recovery := strings.Repeat("c", 64)
+	valid := `{"format":"phantowd-rc0-boot-v1","installation_id":"c71c2ba76bd04d29816335c13c31a380",` +
+		`"listen_address":"0.0.0.0:8443","origin":"https://nas.example:8443","state_mount_id":6000000001,` +
+		`"state_root_inode":12,"policy_sha256":"` + digest + `","tls_leaf_sha256":"` + digest + `",` +
+		`"storage_sha256":"` + approval + `","nfs_recovery_sha256":"` + recovery + `"}`
+	plan, err := decodeRC0BootPlan([]byte(valid))
+	if err != nil || plan.NFSRecoverySHA256 != recovery || plan.StorageSHA256 != approval {
+		t.Fatalf("recovery boot handoff was refused: %v", err)
+	}
+	for name, input := range map[string]string{
+		"missing storage": strings.Replace(valid, `"storage_sha256":"`+approval+`",`, "", 1),
+		"bad digest":      strings.Replace(valid, recovery, "short", 1),
+		"duplicate scope": `{"nfs_recovery_sha256":"` + recovery + `",` + valid[1:],
+		"network trial":   strings.TrimSuffix(valid, "}") + `,"network_trial_slot":"lan-1","network_trial_mac":"02:00:00:00:00:01"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := decodeRC0BootPlan([]byte(input)); err == nil {
+				t.Fatal("unqualified NFS recovery boot handoff was accepted")
+			}
+		})
+	}
+}

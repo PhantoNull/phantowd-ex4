@@ -71,6 +71,11 @@ func stageRC0BootGrant(ctx context.Context, root *os.File, plan rc0BootPlan, pol
 	if !rc0BootServiceAbsent() || ctx.Err() != nil {
 		return errRC0Review
 	}
+	if plan.NFSRecoverySHA256 != "" {
+		if _, _, err := validateRC0NFSRecoveryBoot(ctx, root, plan, approval, policy); err != nil {
+			return err
+		}
+	}
 	var recheckRegistry func() error
 	if approval != nil {
 		reader, snapshot, err := pinRC0StorageApproval(ctx, root, approval)

@@ -66,6 +66,9 @@ ISCSI_INTERRUPTION = "iscsi-archive-interrupt"
 NFS_INTERRUPTION = "nfs-archive-interrupt"
 NFS_LOCK_INTERRUPTION = "nfs-lock-interrupt"
 NFS_LOCK_RECLAIM = "nfs-lock-live"
+NFS_BOOT_RECOVERY = "nfs-lock-recovery-boot"
+NFS_BOOT_UNREACHABLE = "nfs-lock-recovery-unreachable"
+NFS_RECLAIM_PROTOCOLS = (NFS_LOCK_RECLAIM, NFS_BOOT_RECOVERY, NFS_BOOT_UNREACHABLE)
 INTERRUPTIONS = {
     SMB_INTERRUPTION: "SMB_UPGRADE", ISCSI_INTERRUPTION: "ISCSI_ARCHIVE",
     NFS_INTERRUPTION: "NFS_ARCHIVE", NFS_LOCK_INTERRUPTION: "NFS_LOCK",
@@ -90,6 +93,19 @@ PAIRS = {
             "PHANTOWD_RC0_STATE_UNMOUNTED phase=nfs-lock-reclaim-server",
         ),
         "client": ("PHANTOWD_RC0_NFS_LOCK_RECLAIM_CLIENT original_descriptor=released mount=unmounted",),
+    },
+    NFS_BOOT_RECOVERY: {
+        "server": (
+            "PHANTOWD_RC0_NFS_BOOT_RECOVERY grant=matched stale=refused ordinary=refused reclaim=verified",
+            "PHANTOWD_RC0_NFS_BOOT_RECOVERY_END acknowledgement=retained originals=matched",
+            "PHANTOWD_RC0_NFS_LOCK_RECLAIM_DRAIN release=verified reacquire=verified drain=verified",
+            "PHANTOWD_RC0_STATE_UNMOUNTED phase=nfs-lock-boot-recovery-server",
+        ),
+        "client": ("PHANTOWD_RC0_NFS_LOCK_RECLAIM_CLIENT original_descriptor=released mount=unmounted",),
+    },
+    NFS_BOOT_UNREACHABLE: {
+        "server": ("PHANTOWD_RC0_NFS_BOOT_RECOVERY_FAILED delivery=uncertain ingress=fenced originals=matched",),
+        "client": (),
     },
     "nfs-storage-loss": {
         "server": (
@@ -593,6 +609,25 @@ def verify_nfs_reclaim_record(original, restarted):
         raise RuntimeError("NFS reclaim did not advance the exact retained state counter")
 
 
+def verify_unreachable_nfs_recovery(workers, original, deadline):
+    server, server_log = workers["server"]
+    client, _ = workers["client"]
+    while time.monotonic() < deadline:
+        if client.poll() is not None:
+            raise RuntimeError("NFS unreachable-peer fixture lost the original client")
+        code = server.poll()
+        if code is not None:
+            check_guest(NFS_BOOT_UNREACHABLE, "server", code, server_log)
+            verify_nfs_reclaim_record(original, server_log)
+            client.kill()
+            if client.wait(timeout=10) != -signal.SIGKILL:
+                raise RuntimeError("NFS unreachable-peer fixture could not interrupt the locked client")
+            print("PHANTOWD_RC0_NFS_LOCK_RECOVERY_UNREACHABLE_READY client=isolated ingress=fenced")
+            return
+        time.sleep(0.1)
+    raise RuntimeError("NFS unreachable-peer recovery deadline expired")
+
+
 def run(qemu, kernel, root, state, data, output, protocol="nfs",
         archive_rollback=False, evaluation_kernel=None, native_fixture=None,
         *, samba_state_recovery=False):
@@ -601,7 +636,7 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
     budget = 205
     if protocol in ("nfs", NFS_LOCK_INTERRUPTION) or protocol.startswith("nfs-archive-"):
         budget = 95
-    elif protocol == NFS_LOCK_RECLAIM:
+    elif protocol in NFS_RECLAIM_PROTOCOLS:
         budget = 120
     elif protocol == "smb":
         budget = 270  # One pair, including the second managed SMB startup.
@@ -614,8 +649,11 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
                 log = Path(f"{output}.{log_name}.log")
                 capture = stack.enter_context(log.open("wb"))
                 fixture_args = f"phantowd.state={phase}"
-                if protocol in ("nfs", NFS_LOCK_INTERRUPTION, NFS_LOCK_RECLAIM):
-                    grace = 45 if phase == "nfs-lock-reclaim-server" else 1
+                if protocol in ("nfs", NFS_LOCK_INTERRUPTION, *NFS_RECLAIM_PROTOCOLS):
+                    grace = 45 if phase in (
+                        "nfs-lock-reclaim-server", "nfs-lock-boot-recovery-server",
+                        "nfs-lock-boot-recovery-unreachable-server",
+                    ) else 1
                     fixture_args += f" lockd.nlm_grace_period={grace} lockd.nlm_timeout=3"
                 if archive_rollback:
                     fixture_args += " phantowd.smb_archive_rollback=1"
@@ -667,14 +705,24 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
                 if role == "client" and protocol in DEFERRED_CLIENT_MARKERS:
                     wait_for_peer_listener(*workers["server"], deadline, protocol)
                 phase = log_name = f"{protocol}-{role}"
-                if protocol == NFS_LOCK_RECLAIM and role == "server":
-                    phase, log_name = "nfs-lock-interrupt-server", "nfs-lock-original-server"
+                if protocol in NFS_RECLAIM_PROTOCOLS:
+                    if role == "server":
+                        phase, log_name = "nfs-lock-interrupt-server", "nfs-lock-original-server"
+                    else:
+                        phase = "nfs-lock-live-client"
                 workers[role] = start_guest(role, index, endpoint, phase, log_name)
-            if protocol == NFS_LOCK_RECLAIM:
+            if protocol in NFS_RECLAIM_PROTOCOLS:
                 interrupt_nfs_server(workers, deadline)
                 # Keep the original cable connected to the client across the server cut.
-                workers["server"] = start_guest("server", 1, endpoints[0],
-                                                "nfs-lock-reclaim-server", "nfs-lock-reclaim-server")
+                if protocol == NFS_BOOT_UNREACHABLE:
+                    phase = "nfs-lock-boot-recovery-unreachable-server"
+                    isolated, _ = (stack.enter_context(endpoint) for endpoint in socket.socketpair())
+                    workers["server"] = start_guest("server", 1, isolated, phase, phase)
+                    verify_unreachable_nfs_recovery(
+                        workers, Path(f"{output}.nfs-lock-original-server.log"), deadline)
+                    return
+                phase = "nfs-lock-boot-recovery-server" if protocol == NFS_BOOT_RECOVERY else "nfs-lock-reclaim-server"
+                workers["server"] = start_guest("server", 1, endpoints[0], phase, phase)
         if protocol in INTERRUPTIONS:
             interrupt_rehearsal(protocol, workers, deadline, squashfs)
             return
@@ -695,7 +743,7 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
                 if time.monotonic() >= deadline:
                     raise RuntimeError(f"RC0 {protocol} guest deadline expired")
                 time.sleep(0.1)
-        if protocol == NFS_LOCK_RECLAIM:
+        if protocol in NFS_RECLAIM_PROTOCOLS:
             verify_nfs_reclaim_record(Path(f"{output}.nfs-lock-original-server.log"), workers["server"][1])
         prefix = protocol.replace("-", "_").upper()
         if protocol == "lio":
