@@ -438,6 +438,17 @@ The native release receipt also reproduced byte for byte with SHA-256
 `f647fa2e3f6172e2011d5660f014c8bee015bba1e62fe1d4d490ddfec79cff75`.
 [Source export and independent builds](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47222842582)
 
+The source export on promoted `develop` commit `bd83f7a` passed both
+independent image builds. A replay using that exact checkout verified 33
+hosted ZIPs, 20 ext2 guest reports, the native test logs and both SBOMs and
+license inventories. The source stream matched 398 legal files and both
+tracked local package trees. The reconstructed research and native release
+receipts match the hosted bytes. The native receipt has SHA-256
+`702c0da120ee2076d42a58f573bad1741bfc62768b61f3e4872bfc25d949c6b7`.
+The ext2 and native image payloads match the separate standard run
+`47225435396` on the same commit.
+[Exact develop source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47225569535)
+
 With `--release-checksums`, the same verifier requires the full comparison
 receipt and the pinned SPDX schema. It writes one `sha256sum` inventory for
 the ten image and metadata artifacts, `rc0-source.tar.gz` and
