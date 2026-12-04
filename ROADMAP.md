@@ -3497,8 +3497,14 @@ not host/QEMU progress.
   for the same array to report both mirrors active. It then removes the
   original survivor and verifies both files after a fresh read-only
   mount with only the rebuilt side present. The array UUID and filesystem
-  UUID remain the same. Physical rebuilds and operator RAID jobs still
-  require qualification.
+  UUID remain the same. A separate four-boot ARMv5 test reopens the
+  degraded array after an abrupt stop, replays its ext4 journal and
+  rebuilds onto a blank disk with a different virtual identity. The
+  final boot verifies both checkpoints and the original array and
+  filesystem UUIDs with only the replacement available. The read-only
+  verification leaves the entire replacement copy byte-identical.
+  Physical rebuilds and operator RAID jobs still require qualification.
+  [RAID1 reboot fixture](support/QEMU-FAST-TESTS.md#raid1-rebuild-across-guest-restarts)
 - **M8.5 — SMART and health.** Bounded collection/history, stale/unsupported/error
   states, scheduled checks that respect standby, authorized extended tests,
   progress and deduplicated alerts. A SMART pass is not an integrity guarantee.

@@ -1654,6 +1654,31 @@ source inspection confirms its `mdadm` arguments request metadata 1.2. See the
 [version correction](../doc/sources/m33-m34-md-metadata-version-correction-2026-10-01.md)
 and [immutable run record](../doc/sources/m33-m34-mounted-storage-provider-local-qemu-2026-10-01.md).
 
+### RAID1 rebuild across guest restarts
+
+On a Linux host with QEMU ARM and e2fsprogs, pass a verified generic
+ARMv5 artifact directory and a new directory for the four serial logs.
+
+```sh
+sh support/qemu-md-reboot.sh "$QEMU_IMAGES" "$NEW_LOG_DIRECTORY"
+```
+
+The runner embeds the fixture init in a temporary copy of the archived
+root filesystem, then boots that copy read-only. The first boot creates
+an MD 1.2 RAID1 on two blank virtual disks, writes a checkpoint on ext4
+and stops the array cleanly. The second attaches only the surviving disk.
+It verifies the first checkpoint and syncs another while the array is
+degraded. The runner stops QEMU at that point with ext4 still mounted.
+
+The third boot attaches the survivor and a blank disk with a different
+synthetic identity. It replays the ext4 journal and verifies both
+checkpoints before rebuilding. The final boot attaches a copy of only the
+replacement and opens its array and ext4 filesystem read-only. It verifies
+both checkpoints and the original array and filesystem UUIDs. The runner
+compares that entire copy to the reconstructed member after the boot and
+checks the archived boot assets and the detached original for changes. The
+temporary copy and member disks are removed when the runner exits.
+
 ### MD v1.0 writer-to-host-parser fixture
 
 On Windows, run `support/test-qemu-md-v10.ps1` for a focused check of the
