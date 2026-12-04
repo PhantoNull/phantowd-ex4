@@ -38,6 +38,11 @@ awk -v console="$console" -v repeated="$repeated" '
     }
     { sub(/\r$/, "") }
     /PHANTOWD_RC0_SUPERVISOR_FAILED|Kernel panic/ { failed = 1 }
+    /^VFS: Mounted root \(ext2 filesystem\) readonly on device 8:0\.$/ { roots[FILENAME]++ }
+    /^EXT4-fs \(sdb\): mounted filesystem [0-9a-f-]+ r\/w / {
+        state_mounts[FILENAME]++
+        state_id[FILENAME] = $5
+    }
     FILENAME == ARGV[1] {
         if (($0 ~ /^PHANTOWD_RC0_INITIAL_/ || console && $0 ~ /^PHANTOWD_RC0_CONSOLE_ENROLLMENT/) &&
             $0 != stage[++staged]) failed = 1
@@ -52,6 +57,8 @@ awk -v console="$console" -v repeated="$repeated" '
     /reboot: Restarting system/ { if (++recovered != resume_count + 1) failed = 1 }
     END {
         if (failed || staged != stage_count || last_stage != stage[stage_count] || recovered != resume_count + 1) exit 1
+        if (repeated && (roots[ARGV[1]] != 1 || roots[ARGV[2]] != 1 ||
+            state_mounts[ARGV[1]] != 1 || state_mounts[ARGV[2]] != 1 || state_id[ARGV[1]] != state_id[ARGV[2]])) exit 1
         for (i = tail_start; i <= resume_count; i++) print resume[i]
     }
 ' "$1" "$2"

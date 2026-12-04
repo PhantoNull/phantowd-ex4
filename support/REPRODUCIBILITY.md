@@ -829,6 +829,8 @@ command exits. The checker requires both console confirmations before the
 original-state and HTTPS recovery markers. The repeated-retention record
 requires three original directories with their bytes intact and refusal
 when the retained sequence has a gap or all its slots are occupied.
+Both guests must boot the archived read-only ext2 root and mount the same
+ext4 state filesystem.
 Use the option selected by the exact checkout for older runs.
 
 ## Verify the management certificate across boots

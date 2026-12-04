@@ -520,11 +520,15 @@ class BuildFeedbackTests(unittest.TestCase):
             check(stage_rows, (replay, resume, retained, reviewed, recovered, reboot), 1)
             check(stage_rows, (resume, replay, resume, retained, reviewed, recovered, reboot), 1)
             check(stage_rows, (replay, resume, resume, resume, retained, reviewed, recovered, reboot), 1)
-            current = (replay, resume, resume, retained, repeated, reviewed, recovered, reboot)
-            check(stage_rows, current, 0, repeats=True)
-            check(stage_rows, recovery_rows, 1, repeats=True)
-            check(stage_rows, (replay, resume, resume, repeated, retained, reviewed, recovered, reboot), 1, repeats=True)
-            check(stage_rows, (replay, resume, resume, retained, repeated, repeated, reviewed, recovered, reboot), 1, repeats=True)
+            ext2 = "VFS: Mounted root (ext2 filesystem) readonly on device 8:0."
+            mount = "EXT4-fs (sdb): mounted filesystem 11111111-2222-3333-4444-555555555555 r/w with ordered data mode."
+            stage_with_media = (ext2, mount, *stage_rows)
+            recovery_with_media = (ext2, replay, mount, resume, resume, retained, repeated, reviewed, recovered, reboot)
+            check(stage_with_media, recovery_with_media, 0, repeats=True)
+            check(stage_with_media, tuple(line for line in recovery_with_media if line != repeated), 1, repeats=True)
+            check(stage_with_media, (*recovery_with_media[:5], repeated, retained, reviewed, recovered, reboot), 1, repeats=True)
+            check(stage_with_media, (*recovery_with_media[:7], repeated, reviewed, recovered, reboot), 1, repeats=True)
+            check(stage_with_media, (ext2, replay, mount.replace("11111111", "22222222"), *recovery_with_media[3:]), 1, repeats=True)
 
     def test_archive_rehearsal_checks_preview_before_opening_images(self):
         script = ROOT / "support/qemu-rc0-archive-rollback.sh"
