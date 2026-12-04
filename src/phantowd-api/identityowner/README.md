@@ -38,6 +38,23 @@ pristine published role. A live boot grant, mismatched range, incomplete
 stage, unexpected entry, or a conflicting role requires review. The
 ordinary boot admission remains a separate step after recovery.
 
+If preparation stopped before the completion marker, the root console can
+retain the unfinished stage for review while the boot grant is withdrawn.
+Use the same admitted state directory and approved allocation range.
+
+```sh
+/usr/bin/phantowd-api --retain-incomplete-rc0-service-identities \
+  3<"$ADMITTED_STATE_ROOT" <"$APPROVED_ID_RANGE_JSON"
+```
+
+The command moves the original directory to
+`.service-identities.retained`. It keeps the original files, including
+bounded pending documents, and checks the approved range if the registry
+document was already written. A completed stage, unfamiliar files, an
+existing identity authority, or an occupied retention slot requires review.
+A retry can confirm the retained directory while the active role is still
+absent. Run normal initial provisioning to create the new ledger.
+
 This is the cooperative owner of one configured native-account reservation
 ledger, native creation journals and optional Samba-enrollment journals. It
 coordinates allocation and typed Unix/Samba operations under one lifetime

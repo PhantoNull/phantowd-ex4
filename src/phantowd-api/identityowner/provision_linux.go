@@ -63,7 +63,7 @@ func ProvisionInitial(ctx context.Context, parent *os.File, first, last uint32) 
 	if unix.Flock(stage, unix.LOCK_EX|unix.LOCK_NB) != nil || initializeIdentityStage(stage, first, last) != nil {
 		return ErrReview
 	}
-	return publishInitialIdentityStage(ctx, root, original)
+	return renameInitialIdentityStage(ctx, root, original, stateDirectory)
 }
 
 // ResumeInitial publishes a complete interrupted initial stage with the
@@ -88,22 +88,16 @@ func ResumeInitial(ctx context.Context, parent *os.File, first, last uint32) (re
 	} else if !identityStateAbsent(root, stateDirectory) {
 		return ErrConflict
 	}
-	stage, original, err := openPrivateDirectoryAt(root, name)
+	stage, original, err := lockInitialIdentityRole(root, name)
 	if err != nil {
-		return ErrReview
+		return err
 	}
 	defer func() { result = errors.Join(result, unix.Close(stage)) }()
-	if err := unix.Flock(stage, unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		if errors.Is(err, unix.EWOULDBLOCK) {
-			return ErrBusy
-		}
-		return ErrReview
-	}
 	if err := verifyInitialIdentityStage(stage, first, last); err != nil {
 		return ErrReview
 	}
 	if name == stateStage {
-		return publishInitialIdentityStage(ctx, root, original)
+		return renameInitialIdentityStage(ctx, root, original, stateDirectory)
 	}
 	if ctx.Err() != nil || !identityStateAbsent(root, stateStage) ||
 		!sameInitialIdentityRole(root, name, original) || unix.Fsync(root) != nil {
@@ -112,9 +106,24 @@ func ResumeInitial(ctx context.Context, parent *os.File, first, last uint32) (re
 	return nil
 }
 
-func publishInitialIdentityStage(ctx context.Context, root int, original unix.Stat_t) error {
+func lockInitialIdentityRole(root int, name string) (int, unix.Stat_t, error) {
+	fd, original, err := openPrivateDirectoryAt(root, name)
+	if err != nil {
+		return -1, unix.Stat_t{}, ErrReview
+	}
+	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		reason := ErrReview
+		if errors.Is(err, unix.EWOULDBLOCK) {
+			reason = ErrBusy
+		}
+		return -1, unix.Stat_t{}, errors.Join(reason, unix.Close(fd))
+	}
+	return fd, original, nil
+}
+
+func renameInitialIdentityStage(ctx context.Context, root int, original unix.Stat_t, destination string) error {
 	if ctx.Err() != nil || !sameInitialIdentityRole(root, stateStage, original) ||
-		unix.Renameat2(root, stateStage, root, stateDirectory, unix.RENAME_NOREPLACE) != nil || unix.Fsync(root) != nil {
+		unix.Renameat2(root, stateStage, root, destination, unix.RENAME_NOREPLACE) != nil || unix.Fsync(root) != nil {
 		return ErrReview
 	}
 	return nil
@@ -185,23 +194,28 @@ func verifyInitialIdentityStage(stage int, first, last uint32) error {
 }
 
 func exactIdentityRoles(dir int, expected ...string) bool {
+	names, err := initialIdentityRoleNames(dir, expected...)
+	return err == nil && len(names) == len(expected)
+}
+
+func initialIdentityRoleNames(dir int, allowed ...string) ([]string, error) {
 	flags := unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOATIME | unix.O_CLOEXEC
 	fd, err := unix.Openat2(dir, ".", &unix.OpenHow{Flags: uint64(flags),
 		Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_XDEV | unix.RESOLVE_NO_SYMLINKS})
 	if err != nil {
-		return false
+		return nil, ErrReview
 	}
 	reader := os.NewFile(uintptr(fd), "identity-stage-census")
-	names, readErr := reader.Readdirnames(len(expected) + 1)
-	if reader.Close() != nil || readErr != nil && !errors.Is(readErr, io.EOF) || len(names) != len(expected) {
-		return false
+	names, readErr := reader.Readdirnames(len(allowed) + 1)
+	if reader.Close() != nil || readErr != nil && !errors.Is(readErr, io.EOF) || len(names) > len(allowed) {
+		return nil, ErrReview
 	}
 	for _, name := range names {
-		if !slices.Contains(expected, name) {
-			return false
+		if !slices.Contains(allowed, name) {
+			return nil, ErrReview
 		}
 	}
-	return true
+	return names, nil
 }
 
 func openInitialIdentityDocument(dir int, name string) (*os.File, error) {

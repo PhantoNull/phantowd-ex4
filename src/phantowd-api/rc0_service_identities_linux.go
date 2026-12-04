@@ -37,7 +37,7 @@ func decodeRC0ServiceIdentityRange(input io.Reader) (rc0ServiceIdentityRange, er
 
 // The installer supplies the exact admitted state root and an independently
 // chosen allocation window. The existing boot lock excludes live consumers.
-func provisionInheritedRC0ServiceIdentities(ctx context.Context, input io.Reader, resume bool) error {
+func provisionInheritedRC0ServiceIdentities(ctx context.Context, input io.Reader, resume, retain bool) error {
 	if developmentBrowserEnrollment || ctx == nil || ctx.Err() != nil || os.Getuid() != 0 || os.Geteuid() != 0 {
 		return errRC0Review
 	}
@@ -45,13 +45,17 @@ func provisionInheritedRC0ServiceIdentities(ctx context.Context, input io.Reader
 	if err != nil {
 		return err
 	}
-	if resume {
+	if resume || retain {
 		return withWithdrawnRC0Boot(ctx, func() error {
 			root, err := lockInheritedRC0StateRoot()
 			if err != nil {
 				return err
 			}
-			return errors.Join(identityowner.ResumeInitial(ctx, root, allocation.First, allocation.Last), root.Close())
+			recoverInitial := identityowner.ResumeInitial
+			if retain {
+				recoverInitial = identityowner.RetainIncompleteInitial
+			}
+			return errors.Join(recoverInitial(ctx, root, allocation.First, allocation.Last), root.Close())
 		})
 	}
 	root, err := lockInheritedRC0StateRoot()

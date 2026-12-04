@@ -794,7 +794,11 @@ and recovery do not. **Depends on:** M0 for tests; M7 for physical placement.
   original directory and documents and supports retry after publication
   while the role remains pristine. An ARMv5 ext4 rehearsal across two
   boots verified the original bytes and inodes and refused a live boot
-  grant or a different allocation range.
+  grant or a different allocation range. A separate stopped-state action
+  preserves an incomplete stage before its completion marker. Across two
+  ARMv5 boots, it kept the partial document's original bytes and inode,
+  refused a live grant and mismatched allocation, and released the staging
+  name for a verified fresh provisioning run.
   [Service identity recovery](src/phantowd-api/identityowner/README.md)
   When failed startup retains its control directory, console status can
   report the startup stage from that boot. The unreachable NFS recovery
