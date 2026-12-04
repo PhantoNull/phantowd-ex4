@@ -31,7 +31,9 @@ NATIVE_TRIAL_MODE = "native-xz-trial-interruption"
 NATIVE_FALLBACK_TRIAL_MODE = "native-xz-fallback-trial-interruption"
 NATIVE_FALLBACK_MANAGEMENT_MODE = "native-xz-fallback-interruption"
 NATIVE_FALLBACK_NFS_MODE = "native-xz-fallback-nfs-interruption"
-NATIVE_FALLBACK_MODES = (NATIVE_FALLBACK_TRIAL_MODE, NATIVE_FALLBACK_MANAGEMENT_MODE, NATIVE_FALLBACK_NFS_MODE)
+NATIVE_FALLBACK_SMB_MODE = "native-xz-fallback-smb-interruption"
+NATIVE_FALLBACK_SERVICE_MODES = (NATIVE_FALLBACK_NFS_MODE, NATIVE_FALLBACK_SMB_MODE)
+NATIVE_FALLBACK_MODES = (NATIVE_FALLBACK_TRIAL_MODE, NATIVE_FALLBACK_MANAGEMENT_MODE, *NATIVE_FALLBACK_SERVICE_MODES)
 NATIVE_PASSWORD_MODE = "native-xz-password-interruption"
 NATIVE_SERVICE_MODES = tuple(f"native-xz-{mode}" for mode in PHASES)
 SIGNED_NATIVE_MODES = (NATIVE_TRIAL_MODE, *NATIVE_FALLBACK_MODES, NATIVE_PASSWORD_MODE,
@@ -54,7 +56,7 @@ PASSWORD_CUT = "PHANTOWD_RC0_ADMIN_PASSWORD_INTERRUPTED guest=armv5 signal=SIGKI
 PASSWORD_STATE_MOUNT = re.compile(
     r"EXT4-fs \(sdb\): mounted filesystem ([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}) r/w .+"
 )
-NFS_ARCHIVE_MOUNT = re.compile(
+SERVICE_ARCHIVE_MOUNT = re.compile(
     r"^EXT4-fs \((sdb|sdc)\): mounted filesystem ([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}) r/w .+",
     re.MULTILINE,
 )
@@ -335,7 +337,7 @@ def check_runner(mode, content, boot, pair, require_preparation_boot=False, requ
                 raise ValueError("the trial log lacks the fallback reader preflight and ordered preparation evidence")
         return
 
-    native_fallback = mode == NATIVE_FALLBACK_NFS_MODE
+    native_fallback = mode in NATIVE_FALLBACK_SERVICE_MODES
     native = mode in NATIVE_SERVICE_MODES or native_fallback
     service_mode = mode.removeprefix("native-xz-").removeprefix("fallback-")
     seed, interrupt, fallback = PHASES[service_mode]
@@ -368,15 +370,15 @@ def check_runner(mode, content, boot, pair, require_preparation_boot=False, requ
         original_mounts = None
         for phase in (seed, interrupt, fallback):
             server = guest_log(content, phase, "server")
-            mounts = sorted(NFS_ARCHIVE_MOUNT.findall(server))
+            mounts = sorted(SERVICE_ARCHIVE_MOUNT.findall(server))
             if ([device for device, _ in mounts] != ["sdb", "sdc"] or mounts[0][1] == mounts[1][1]
                     or (original_mounts is not None and mounts != original_mounts)):
-                raise ValueError("the NFS rehearsal lacks the same writable state and data disks across all boots")
+                raise ValueError(f"the {service_mode} rehearsal lacks the same writable state and data disks across all boots")
             original_mounts = mounts
             if phase == fallback:
                 lines = server.splitlines()
                 if any(lines.count(f"EXT4-fs ({device}): recovery complete") != 1 for device, _ in mounts):
-                    raise ValueError("the native NFS fallback lacks journal recovery on both data and state disks")
+                    raise ValueError(f"the native fallback lacks journal recovery on both data and state disks for {service_mode}")
     for role in ("server", "client"):
         if not pair["has_interruption_checkpoint"](interrupt, role, guest_log(content, interrupt, role),
                                                    squashfs=native):
@@ -662,7 +664,7 @@ def main():
         parser.error("--require-password-interruption applies only to the native XZ campaign")
     if args.require_tls_publication_interruptions and args.mode != NATIVE_CAMPAIGN:
         parser.error("--require-tls-publication-interruptions applies only to the native XZ campaign")
-    if args.require_service_boot_sets and args.mode not in (*PHASES, *NATIVE_SERVICE_MODES, NATIVE_FALLBACK_NFS_MODE, *CAMPAIGNS):
+    if args.require_service_boot_sets and args.mode not in (*PHASES, *NATIVE_SERVICE_MODES, *NATIVE_FALLBACK_SERVICE_MODES, *CAMPAIGNS):
         parser.error("--require-service-boot-sets applies to service interruption and campaign modes")
     if args.require_share_remap and args.mode.removeprefix("native-xz-").removeprefix("fallback-") != SHARE_REMAP_MODE:
         parser.error("--require-share-remap applies to individual NFS interruption modes")

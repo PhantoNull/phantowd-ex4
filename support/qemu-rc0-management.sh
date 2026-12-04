@@ -4,10 +4,10 @@
 set -eu
 
 case "$#:${4:-}" in
-    4:squashfs-persistence|4:native-xz-persistence|4:native-xz-mixed|4:native-xz-rollback|4:native-xz-interruption|4:native-xz-fallback-interruption|4:native-xz-staged-interruption|4:native-xz-partial-interruption|4:native-xz-password-interruption|4:native-xz-nfs-interruption|4:native-xz-fallback-nfs-interruption|4:native-xz-smb-interruption|4:native-xz-iscsi-interruption) ;;
+    4:squashfs-persistence|4:native-xz-persistence|4:native-xz-mixed|4:native-xz-rollback|4:native-xz-interruption|4:native-xz-fallback-interruption|4:native-xz-staged-interruption|4:native-xz-partial-interruption|4:native-xz-password-interruption|4:native-xz-nfs-interruption|4:native-xz-fallback-nfs-interruption|4:native-xz-smb-interruption|4:native-xz-fallback-smb-interruption|4:native-xz-iscsi-interruption) ;;
     3:|4:cooling-hold|4:state-media|4:state-media-read-only|4:network-boot-review|4:network-publication-recovery|4:chap-rotation-review|4:maintenance-stop|4:boot-publication-recovery|4:admin-console-recovery|4:initial-recovery|4:restore|4:registry-publication|4:admin-stage-recovery|4:admin-password-interruption|4:management-rollback|4:management-interruption|4:management-staged-interruption|4:management-partial-interruption|4:nfs|4:nfs-rollback|4:nfs-interruption|4:nfs-lock-interruption|4:nfs-lock-live|4:nfs-lock-recovery-boot|4:nfs-lock-recovery-unreachable|4:nfs-storage-loss|4:smb|4:smb-state-recovery|4:smb-legacy|4:smb-loss|4:smb-storage-loss|4:smb-storage-read-only|4:smb-upgrade|4:smb-rollback|4:smb-interruption|4:iscsi|4:iscsi-rollback|4:iscsi-interruption|4:iscsi-loss|4:iscsi-storage-loss|4:mixed|4:mixed-cooling-loss|4:mixed-storage-read-only) ;;
     *)
-        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [cooling-hold|state-media|state-media-read-only|network-boot-review|network-publication-recovery|chap-rotation-review|maintenance-stop|boot-publication-recovery|admin-console-recovery|initial-recovery|restore|registry-publication|admin-stage-recovery|admin-password-interruption|squashfs-persistence|native-xz-persistence|native-xz-mixed|native-xz-rollback|native-xz-interruption|native-xz-fallback-interruption|native-xz-staged-interruption|native-xz-partial-interruption|native-xz-password-interruption|native-xz-nfs-interruption|native-xz-fallback-nfs-interruption|native-xz-smb-interruption|native-xz-iscsi-interruption|management-rollback|management-interruption|management-staged-interruption|management-partial-interruption|nfs|nfs-rollback|nfs-interruption|nfs-lock-interruption|nfs-lock-live|nfs-lock-recovery-boot|nfs-lock-recovery-unreachable|nfs-storage-loss|smb|smb-state-recovery|smb-legacy|smb-loss|smb-storage-loss|smb-storage-read-only|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-rollback|iscsi-interruption|iscsi-loss|iscsi-storage-loss|mixed|mixed-cooling-loss|mixed-storage-read-only]' >&2
+        echo 'Usage: qemu-rc0-management.sh IMAGES_DIR HOST_GO LOG_PREFIX [cooling-hold|state-media|state-media-read-only|network-boot-review|network-publication-recovery|chap-rotation-review|maintenance-stop|boot-publication-recovery|admin-console-recovery|initial-recovery|restore|registry-publication|admin-stage-recovery|admin-password-interruption|squashfs-persistence|native-xz-persistence|native-xz-mixed|native-xz-rollback|native-xz-interruption|native-xz-fallback-interruption|native-xz-staged-interruption|native-xz-partial-interruption|native-xz-password-interruption|native-xz-nfs-interruption|native-xz-fallback-nfs-interruption|native-xz-smb-interruption|native-xz-fallback-smb-interruption|native-xz-iscsi-interruption|management-rollback|management-interruption|management-staged-interruption|management-partial-interruption|nfs|nfs-rollback|nfs-interruption|nfs-lock-interruption|nfs-lock-live|nfs-lock-recovery-boot|nfs-lock-recovery-unreachable|nfs-storage-loss|smb|smb-state-recovery|smb-legacy|smb-loss|smb-storage-loss|smb-storage-read-only|smb-upgrade|smb-rollback|smb-interruption|iscsi|iscsi-rollback|iscsi-interruption|iscsi-loss|iscsi-storage-loss|mixed|mixed-cooling-loss|mixed-storage-read-only]' >&2
         exit 2 ;;
 esac
 images=$1
@@ -64,8 +64,8 @@ if [ -n "${PHANTOWD_RC0_MIXED_SQUASHFS_KERNEL:-}" ] && [ "$mode" != mixed ]; the
 fi
 archive_rollback=${PHANTOWD_RC0_SMB_ARCHIVE_ROLLBACK:-0}
 case "$archive_rollback:$mode" in
-    1:native-xz-smb-interruption|1:smb-rollback|1:smb-interruption) ;;
-    0:native-xz-smb-interruption) echo 'Native SMB interruption requires signed archive rollback' >&2; exit 2 ;;
+    1:native-xz-smb-interruption|1:native-xz-fallback-smb-interruption|1:smb-rollback|1:smb-interruption) ;;
+    0:native-xz-smb-interruption|0:native-xz-fallback-smb-interruption) echo 'Native SMB interruption requires signed archive rollback' >&2; exit 2 ;;
     0:*) ;;
     *) echo 'Archive rollback requires an SMB rollback or interruption mode' >&2; exit 2 ;;
 esac
@@ -798,7 +798,7 @@ run_archive_pair() {
     root_kind=rootfs.ext2
     set -- "$qemu" "$boot_images" "$image" "$data" "$volume" "$log_prefix" "$phase"
     case "$mode:$role" in
-        native-xz-fallback-nfs-interruption:*|native-xz-*:candidate)
+        native-xz-fallback-nfs-interruption:*|native-xz-fallback-smb-interruption:*|native-xz-*:candidate)
             root_kind=rootfs.squashfs
             set -- --native-fixture "$fixture_disk" "$@" ;;
     esac
@@ -817,13 +817,18 @@ run_smb_upgrade() {
     fi
     record_original_images "$old_images"
     new_image=$image
-    old_image="$scratch/old-rootfs.ext2"
-    image=$old_image
-    prepare_image "$old_images/rootfs.ext2"
+    if [ "$mode" = native-xz-fallback-smb-interruption ]; then
+        old_image="$old_images/rootfs.squashfs"
+        check_native_fallback "$old_images"
+    else
+        old_image="$scratch/old-rootfs.ext2"
+        image=$old_image
+        prepare_image "$old_images/rootfs.ext2"
+    fi
     set -- smb-upgrade-seed smb-upgrade-reopen
     case "$mode" in
         smb-rollback) set -- "$@" smb-upgrade-rollback ;;
-        smb-interruption|native-xz-smb-interruption)
+        smb-interruption|native-xz-smb-interruption|native-xz-fallback-smb-interruption)
             mkfs.ext4 -F -q -U 11111111-2222-3333-4444-555555555555 "$volume"
             set -- smb-upgrade-seed smb-upgrade-interrupt smb-upgrade-rollback
             ;;
@@ -842,7 +847,7 @@ run_archive_rollback() {
     new_image=$image
     if [ "$mode" = native-xz-fallback-nfs-interruption ]; then
         old_image="$archive_fallback/rootfs.squashfs"
-        check_native_fallback "$old_image"
+        check_native_fallback "$archive_fallback"
     else
         old_image="$scratch/fallback-root.ext2"
         image=$old_image
@@ -951,13 +956,14 @@ run_tls_boots() {
 }
 
 check_native_fallback() {
-    if [ ! -f "$1" ] || [ -L "$1" ] || [ ! -s "$1" ] ||
-        cmp -s -- "$images/rootfs.squashfs" "$1"; then
+    fallback_squashfs="$1/rootfs.squashfs"
+    if [ ! -f "$fallback_squashfs" ] || [ -L "$fallback_squashfs" ] || [ ! -s "$fallback_squashfs" ] ||
+        cmp -s -- "$images/rootfs.squashfs" "$fallback_squashfs"; then
         echo 'Rollback requires a different, regular native SquashFS fallback' >&2
         exit 1
     fi
-    python3 -B "$support/build-rc0-squashfs.py" --check-native "$archive_fallback/rootfs.ext2" "$1"
-    sha256sum -- "$1" >> "$scratch/base.sha256"
+    python3 -B "$support/build-rc0-squashfs.py" --check-native "$1/rootfs.ext2" "$fallback_squashfs"
+    sha256sum -- "$fallback_squashfs" >> "$scratch/base.sha256"
 }
 
 run_management_rollback() {
@@ -965,7 +971,7 @@ run_management_rollback() {
     candidate_root=$image
     if [ "$mode" = native-xz-fallback-interruption ]; then
         fallback_root="$archive_fallback/rootfs.squashfs"
-        check_native_fallback "$fallback_root"
+        check_native_fallback "$archive_fallback"
     else
         fallback_root="$scratch/fallback-root.ext2"
         image=$fallback_root
@@ -1021,12 +1027,12 @@ prepare_native_fixture() {
 }
 
 case "$mode" in
-    native-xz-rollback|native-xz-interruption|native-xz-fallback-interruption|native-xz-staged-interruption|native-xz-partial-interruption|native-xz-password-interruption|native-xz-nfs-interruption|native-xz-fallback-nfs-interruption|native-xz-smb-interruption|native-xz-iscsi-interruption)
+    native-xz-rollback|native-xz-interruption|native-xz-fallback-interruption|native-xz-staged-interruption|native-xz-partial-interruption|native-xz-password-interruption|native-xz-nfs-interruption|native-xz-fallback-nfs-interruption|native-xz-smb-interruption|native-xz-fallback-smb-interruption|native-xz-iscsi-interruption)
         python3 -B "$support/build-rc0-squashfs.py" --check-native "$images/rootfs.ext2" "$images/rootfs.squashfs"
         prepare_native_fixture
         case "$mode" in
             native-xz-nfs-interruption|native-xz-fallback-nfs-interruption|native-xz-iscsi-interruption) run_archive_rollback ;;
-            native-xz-smb-interruption) run_smb_upgrade ;;
+            native-xz-smb-interruption|native-xz-fallback-smb-interruption) run_smb_upgrade ;;
             *) run_management_rollback ;;
         esac
         sha256sum -c "$scratch/base.sha256"

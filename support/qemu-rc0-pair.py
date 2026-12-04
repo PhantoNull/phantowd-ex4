@@ -1036,10 +1036,11 @@ if __name__ == "__main__":
             if samba_state_recovery not in ("0", "1") or (samba_state_recovery == "1" and protocol != "smb"):
                 sys.exit("Invalid RC0 Samba state recovery phase")
             evaluation_kernel = os.environ.get("PHANTOWD_RC0_MIXED_SQUASHFS_KERNEL")
-            if native_fixture is not None and (
-                    protocol not in ("mixed", SMB_INTERRUPTION, ISCSI_INTERRUPTION, NFS_INTERRUPTION,
-                                     "nfs-archive-seed", "nfs-archive-fallback")
-                    or evaluation_kernel):
+            native_profiles = ("mixed", SMB_INTERRUPTION, ISCSI_INTERRUPTION, NFS_INTERRUPTION,
+                               "nfs-archive-seed", "nfs-archive-fallback")
+            if archive_rollback == "1":
+                native_profiles += ("smb-upgrade-seed", "smb-upgrade-rollback")
+            if native_fixture is not None and (evaluation_kernel or protocol not in native_profiles):
                 sys.exit("The native fixture requires a mixed or recovery profile and its Buildroot kernel")
             if evaluation_kernel:
                 if protocol != "mixed":

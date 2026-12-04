@@ -4783,6 +4783,12 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   The NFS rehearsal with this pair also retains both ext4 disks and the
   original share ownership and permissions after stopping the candidate
   at a synced write checkpoint.
+  The SMB rehearsal on the same pair recovered both ext4 journals after
+  the synced candidate write was interrupted. The fallback authenticated
+  with the original Samba account, checked the saved data and completed
+  another write. Offline review matched both detached signatures and
+  rejected rehearsals with a changed state UUID, missing data journal
+  recovery or a different fallback root filesystem.
   [Native fallback journal fixture](board/wd/ex4/HOST-REHEARSAL.md#rehearse-a-return-from-the-native-xz-image)
   [Native campaign replay](board/wd/ex4/HOST-REHEARSAL.md#review-the-signed-native-xz-campaign)
   A separate password interruption mode binds the same read-only boot order

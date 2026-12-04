@@ -714,6 +714,17 @@ the evidence. The verifier checks the restored share ownership and
 permissions, read-only SquashFS on both guests, both writable ext4 UUIDs
 across the server boots and journal recovery on both disks.
 
+Use `native-xz-fallback-smb-interruption` in both archive commands for
+SMB recovery with the same native pair. Give the run its own evidence
+directory and review it with `--require-service-boot-sets` and the
+independently recorded inventory pin. The fallback creates its Samba
+account database and an original file before the candidate boots. After
+the candidate syncs a write and the runner stops both guests, the
+fallback must replay both ext4 journals, keep the same state and data
+disks, authenticate the original account and complete another write.
+The verifier checks both signatures when supplied, the ordered boot-set
+digests and read-only SquashFS in all six guest logs.
+
 For service recovery, use `native-xz-smb-interruption`,
 `native-xz-nfs-interruption` or `native-xz-iscsi-interruption` in both
 archive commands. Omit the seed options and supply the schema 3 preview,
