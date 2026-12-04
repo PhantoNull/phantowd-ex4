@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import runpy
 import shutil
 import stat
 import subprocess
@@ -162,11 +163,75 @@ def require_host_tool(name, option):
         raise ValueError(f"{name} must be runnable on the host before downloading RC0 archives") from error
 
 
+def native_export_destination(path):
+    destination = path.parent.resolve(strict=True) / path.name
+    if not destination.parent.is_dir():
+        raise ValueError("the native release output parent must be an existing directory")
+    if os.path.lexists(destination):
+        raise FileExistsError(f"native release output already exists: {destination}")
+    return destination
+
+
+def export_native_release(root, destination, attempt, report, inventory):
+    checker = runpy.run_path(str(Path(__file__).with_name("verify-rc0-release-preview.py")))
+
+    def artifact(kind):
+        return root / f"phantowd-rc0-{kind}"
+
+    lane_one = artifact(f"images-{attempt}-one")
+    image = lane_one / "rc0-armv5"
+    source = artifact(f"source-evidence-{attempt}")
+    xz = artifact(f"xz-{attempt}-one")
+    comparison = artifact(f"xz-comparison-{attempt}") / "rc0-xz-comparison.txt"
+    native = checker["read_bounded"](artifact(f"native-release-{attempt}") / "rc0-native-release.txt", 8192)
+    if f"native_release_sha256={sha256(native).hexdigest()}" not in report.splitlines():
+        raise ValueError("the exported native receipt does not match the offline verification")
+    _, _, checksums, names, _, sizes = checker["parse_receipt"](native)
+    files = {name: image / name for name in checker["IMAGE_FILES"]}
+    files.update({name: source / name for name in checker["SOURCE_FILES"]})
+    files.update({"rootfs.squashfs": xz / "rootfs.squashfs", "rc0-xz-comparison.txt": comparison})
+    if set(names) != files.keys():
+        raise ValueError("the native release payload roster is incomplete")
+
+    stage = root / "export"
+    bundle = stage / "payloads"
+    bundle.mkdir(parents=True)
+    for row in checksums.decode("ascii").splitlines():
+        expected, name = row.split("  ", 1)
+        path = files[name]
+        info = path.lstat()
+        if (not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= checker["MAX_ARTIFACT_BYTES"]
+                or info.st_size != sizes.get(name, info.st_size)):
+            raise ValueError(f"the native release payload has an invalid size or type: {name}")
+        digest = sha256()
+        with path.open("rb") as stream:
+            for block in iter(lambda: stream.read(BLOCK_BYTES), b""):
+                digest.update(block)
+        if digest.hexdigest() != expected:
+            raise ValueError(f"the native release payload differs from the verified receipt: {name}")
+        os.link(path, bundle / name, follow_symlinks=False)
+
+    archive = stage / "archive"
+    (archive / "rc0-armv5").mkdir(parents=True)
+    for name in checker["IMAGE_FILES"]:
+        os.link(bundle / name, archive / "rc0-armv5" / name)
+    for name in ("source.txt", "source-commit.txt", "rc0-armv5/SHA256SUMS"):
+        os.link(lane_one / name, archive / name, follow_symlinks=False)
+    (stage / "rc0-native-release.txt").write_bytes(native)
+    (stage / "payloads.sha256").write_bytes(checksums)
+    (stage / "archives.sha256").write_text(inventory, encoding="ascii")
+    (stage / "verified-run.txt").write_text(report, encoding="ascii")
+    subprocess.run(["mv", "--no-clobber", "--no-target-directory", "--", stage, destination], check=True)
+    if stage.exists():
+        raise FileExistsError(f"native release output already exists: {destination}")
+
+
 def verify_run(args):
+    destination = native_export_destination(args.export_native_release) if args.export_native_release else None
     checkout = args.checkout.resolve(strict=True)
     commit = subprocess.check_output(["git", "-C", checkout, "rev-parse", "HEAD^{commit}"], text=True).strip()
     checkout_args = [str(checkout), str(args.run), str(args.attempt)]
-    source_flags = ["--with-source"] if args.with_source else []
+    source_flags = ["--with-source"] if args.with_source or destination else []
     sbom_flags = []
     if args.with_sbom:
         go, schema = [Path(path).resolve(strict=True) for path in args.with_sbom]
@@ -178,6 +243,8 @@ def verify_run(args):
     if not required or len(set(required)) != len(required) or any(
             re.fullmatch(r"phantowd-rc0-[a-z0-9-]+", name) is None for name in required):
         raise ValueError("the checkout requires an invalid archive roster")
+    if destination and f"phantowd-rc0-native-release-{args.attempt}" not in required:
+        raise ValueError("this workflow did not produce a native release receipt")
     with_xz = f"phantowd-rc0-xz-comparison-{args.attempt}" in required
     if with_xz:
         require_host_tool("unsquashfs", "-help")
@@ -186,8 +253,9 @@ def verify_run(args):
     metadata = github_json(f"actions/runs/{args.run}/attempts/{args.attempt}")
     artifact_head = match_attempt(metadata, checkout, commit, args.run, args.attempt)
     artifacts = select_artifacts(artifact_pages(args.run), required, args.run, artifact_head)
-    inventory = sha256()
-    with TemporaryDirectory(prefix="phantowd-hosted-rc0.") as temporary:
+    inventory = []
+    parent = destination.parent if destination else None
+    with TemporaryDirectory(prefix="phantowd-hosted-rc0.", dir=parent) as temporary:
         root = Path(temporary)
         archive = root / "download.zip"
         for name in required:
@@ -197,13 +265,17 @@ def verify_run(args):
             download_archive(archive, artifact_id, size, digest)
             extract_archive(archive, root / name)
             archive.unlink()
-            row = f"{digest}  {name}.zip\n"
-            inventory.update(row.encode("ascii"))
+            inventory.append(f"{digest}  {name}.zip\n")
             print(f"Verified GitHub archive {name} id={artifact_id} bytes={size} sha256={digest}", file=sys.stderr)
         receipt = subprocess.check_output([
             "sh", checkout / "support/verify-rc0-run.sh", *source_flags, *sbom_flags, root, *checkout_args,
         ], text=True)
-    return receipt, len(required), inventory.hexdigest()
+        archive_checksums = "".join(inventory)
+        digest = sha256(archive_checksums.encode("ascii")).hexdigest()
+        report = receipt + f"hosted_archives_verified={len(required)}\nhosted_archive_inventory_sha256={digest}\n"
+        if destination:
+            export_native_release(root, destination, args.attempt, report, archive_checksums)
+    return report
 
 
 def run_number(value):
@@ -219,18 +291,18 @@ def main():
     parser.add_argument("attempt", type=run_number)
     parser.add_argument("--with-source", action="store_true")
     parser.add_argument("--with-sbom", nargs=2, metavar=("HOST_GO", "SPDX_SCHEMA"))
+    parser.add_argument("--export-native-release", type=Path, metavar="NEW_DIRECTORY",
+                        help="retain the verified native XZ research payloads for signing and rehearsal")
     args = parser.parse_args()
     os.environ["GIT_NO_REPLACE_OBJECTS"] = "1"
     os.environ["GH_PROMPT_DISABLED"] = "1"
     os.environ["GH_NO_UPDATE_NOTIFIER"] = "1"
     os.umask(0o077)
     try:
-        receipt, count, inventory = verify_run(args)
+        report = verify_run(args)
     except (OSError, ValueError, KeyError, TypeError, BadZipFile, RuntimeError, subprocess.SubprocessError) as error:
         sys.exit(f"Hosted RC0 replay failed: {error}")
-    print(receipt, end="")
-    print(f"hosted_archives_verified={count}")
-    print(f"hosted_archive_inventory_sha256={inventory}")
+    print(report, end="")
 
 
 if __name__ == "__main__":

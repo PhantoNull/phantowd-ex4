@@ -283,6 +283,11 @@ receipt with source evidence. Check out the exact Git revision named in its
 image comparison. Pass the outer archives that contain `source.txt` and `rc0-armv5/`.
 [Verify retained images](../../../support/REPRODUCIBILITY.md#recheck-a-retained-rc0-build)
 
+For a verified native XZ export, point `CANDIDATE_ARCHIVE` at its
+`archive/` and `CANDIDATE_RECEIPT` at `rc0-native-release.txt`. Use the
+same receipt with `payloads/` when building the manifest for signing.
+[Export the verified native release](../../../support/REPRODUCIBILITY.md#recheck-a-retained-rc0-build)
+
 ```sh
 TMPDIR="$FIXTURE_SCRATCH" sh support/qemu-rc0-archive-rollback.sh \
   nfs-interruption "$HOST_GO" "$NEW_EVIDENCE_DIRECTORY" \

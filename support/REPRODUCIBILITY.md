@@ -292,6 +292,26 @@ under `TMPDIR` and removes the workspace when replay ends. The report adds the
 verified archive count and a digest over the ordered archive checksum list.
 Individual archive IDs, sizes and checksums are reported on stderr.
 
+For a native XZ research run with corresponding-source evidence, add
+`--export-native-release "$NEW_DIRECTORY"` to retain the verified inputs for
+signing and rollback rehearsal. The option enables source verification and
+requires an existing parent directory and an unused output name. The temporary
+downloads go into that parent so the verified payloads can be retained without
+copying large images or source archives. The output appears after all checks
+pass.
+
+The output includes `payloads/` for the manifest builder, `archive/` for the
+rollback runner and `rc0-native-release.txt` for both. The two directories
+share the common image files through hard links. Treat both views as read-only
+inputs. The run report and checksum inventories stay beside them.
+
+```sh
+(cd "$NEW_DIRECTORY/payloads" && sha256sum -c ../payloads.sha256)
+```
+
+[Match signed metadata to the retained build](#match-signed-metadata-to-the-retained-build)
+and [rehearse a rollback](../board/wd/ex4/HOST-REHEARSAL.md#record-a-rollback-rehearsal-with-verified-images).
+
 For workflows that collect the read-only save log, each lane's state
 recovery archive must prove a save refusal on a read-only filesystem,
 an explicit save after writes are restored and both out-of-space recoveries.
