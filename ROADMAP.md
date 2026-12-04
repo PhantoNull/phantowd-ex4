@@ -789,6 +789,10 @@ and recovery do not. **Depends on:** M0 for tests; M7 for physical placement.
   fixture checks held startup, proof independence, retention of unexpected
   entries and partial bytes, exact recovered roles, the original clone,
   authenticated HTTPS and clean withdrawal.
+  When failed startup retains its control directory, console status can
+  report the startup stage from that boot. The unreachable NFS recovery
+  campaign requires `startup-nfs-recovery`, fenced ingress and unchanged
+  original NFS state before rehearsing the next-boot retry.
   Physical power-interruption qualification remains separate.
   **M1.2a/M1.3a — protected policy observation (host/ARM tested, not admission):**
   a bounded read-only observer/fixed NAS adapter distinguishes empty directory,

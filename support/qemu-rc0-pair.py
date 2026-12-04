@@ -136,7 +136,10 @@ PAIRS = {
         "client": ("PHANTOWD_RC0_NFS_LOCK_RECLAIM_CLIENT original_descriptor=released mount=unmounted",),
     },
     NFS_BOOT_UNREACHABLE: {
-        "server": ("PHANTOWD_RC0_NFS_BOOT_RECOVERY_FAILED delivery=uncertain ingress=fenced originals=matched",),
+        "server": (
+            "PHANTOWD_RC0_INIT_REVIEW_REASON reason=startup-nfs-recovery",
+            "PHANTOWD_RC0_NFS_BOOT_RECOVERY_FAILED delivery=uncertain ingress=fenced originals=matched",
+        ),
         "client": (),
     },
     "nfs-storage-loss": {

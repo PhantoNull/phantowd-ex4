@@ -283,7 +283,7 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 			if recovery != nil {
 				if err := recovery.notify(startCtx); err != nil {
 					recovery.failed.Store(true)
-					return rc0StartupFailure(rc0StartupNFS, errors.Join(err, nfs.checkManagedStorage(context.WithoutCancel(ctx))))
+					return rc0StartupFailure(rc0StartupNFSRecover, errors.Join(err, nfs.checkManagedStorage(context.WithoutCancel(ctx))))
 				}
 			}
 			if nfs != nil {

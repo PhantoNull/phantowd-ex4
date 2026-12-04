@@ -92,6 +92,9 @@ func rehearseNFSBootRecovery(ctx context.Context, policy, directory string, uid,
 		if err := waitForNFSQuarantine(ctx); err != nil {
 			return err
 		}
+		if err := checkInitStatus(ctx, "review-required", "startup-nfs-recovery"); err != nil {
+			return err
+		}
 		if err := checkFixtureNFSRecoveryEnd(ctx, root, original, intent, nfsowner.RecoveryDeliverySummary{Uncertain: 1}); err != nil {
 			return err
 		}

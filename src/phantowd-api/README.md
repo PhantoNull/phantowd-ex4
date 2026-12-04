@@ -1298,12 +1298,17 @@ and refuses non-Versatile PB machines. See the
   | `policy-confirmation-unavailable` | The policy bytes could not be matched to the digest in the boot record. |
   | `control-directory-unconfirmed` | The control directory is unverified, or it is absent while the management runtime directory remains. |
   | `supervisor-unconfirmed` | The expected root supervisor did not acknowledge readiness over its private socket. |
+  | `startup-<stage>` | A failed startup retained its control directory and recorded a known stage. For example, `startup-nfs-recovery` means the recovery notification did not complete. |
   | `administrator-state-unconfirmed` | A stopped grant could not confirm a valid administrator record without pending evidence. Review the admitted state before starting management. |
 
   A locked or unsafe lifecycle namespace causes a nonzero exit. Status
   leaves the handoff and running services intact. Readiness is the
   supervisor's startup acknowledgement. Use the authenticated dashboard
   for current service and storage health.
+  The startup stage is recorded in the volatile control directory. It
+  identifies where startup failed and leaves the existing recovery
+  requirements in force. If the record is unavailable or invalid, status
+  reports `supervisor-unconfirmed`.
   Start checks the policy digest before spawning the supervisor. The
   supervisor checks it again before using the grant.
   Run `/etc/init.d/S51phantowd-management state-media` from the root console
