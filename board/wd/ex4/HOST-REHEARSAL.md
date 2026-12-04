@@ -388,13 +388,17 @@ digest was refused before guest startup.
 [Fallback comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46698480870)
 
 The exact promoted `develop` commit `bd83f7a` and previous `e906d397`
-passed an ext2 rehearsal with two disposable Ed25519 keys. Staging
-verified ten payloads from each archived build. The tested modes covered
-trial interruption and fallback approval, management rollback with
-authenticated HTTPS, and interruptions with active SMB and NFS clients.
-The fallback verified the saved file checkpoints and performed new writes.
-The separate verifier checked the two signatures again, the approved
-manifests, the pinned image receipts and all four guest log inventories.
+passed all eight ext2 rehearsals with two disposable Ed25519 keys. Staging
+verified ten payloads from each archived build. The trial retained preparation,
+deadline expiry and fallback approval. The four management cases verified
+administrator and TLS continuity across clean rollback, interrupted publication
+and complete or incomplete staged writes. The SMB and NFS fallback verified
+both saved file checkpoints and new writes. The iSCSI fallback authenticated
+with the saved CHAP credentials, verified both LUNs and flushed new writes.
+The separate verifier reproduced the receipts and checked both signatures,
+the approved manifests and all eight guest log inventories. The combined
+receipt has SHA-256
+`86749494f2184a9a3918f32a398845ba6e34bac5a520e67553a354fa74870b14`.
 These results use the generic ARMv5 QEMU profile.
 [Candidate comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47225435396) ·
 [Fallback comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47177066262)
