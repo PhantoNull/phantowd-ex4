@@ -126,6 +126,12 @@ func nfsServer(ctx context.Context, credentials []byte, phase string) error {
 	if err := nfsCommand(ctx, "/usr/sbin/nft", "-j", "list", "table", "inet", "phantowd_nfs"); err != nil {
 		return err
 	}
+	if phase == "nfs-server" && fixtureLockdGuarded() {
+		if err := nfsCommand(ctx, "/usr/bin/rpcinfo", "-T", "tcp", "127.0.0.1", "100000", "4"); err != nil {
+			return fmt.Errorf("local NSM discovery transport: %w", err)
+		}
+		fmt.Println("PHANTOWD_RC0_NSM_INGRESS local_tcp_rpcbind=verified")
+	}
 	if err := errors.Join(checkBootStorage(true), checkPersistentServiceLocks(true)); err != nil {
 		return err
 	}
@@ -282,7 +288,7 @@ func fixtureLockdGuarded() bool {
 func fixtureNFSPorts() []string {
 	ports := []string{"111", "2049", "20048"}
 	if fixtureLockdGuarded() {
-		ports = append(ports, "20049")
+		ports = append(ports, "20049", "20050")
 	}
 	return ports
 }
@@ -308,16 +314,13 @@ func nfsClient(ctx context.Context, phase string) error {
 	probePorts := []string{"2049"}
 	if fixtureLockdGuarded() {
 		probePorts = append(probePorts, "20049")
+		if phase == "nfs-client" {
+			probePorts = append(probePorts, "20050")
+		}
 	}
 	for _, port := range probePorts {
-		nfs, err := dialer.DialContext(ctx, "tcp4", net.JoinHostPort(rc0NFSServer, port))
-		if err == nil {
-			nfs.Close()
-			return fmt.Errorf("nftables admitted the unlisted peer on TCP port %s", port)
-		}
-		var timedOut net.Error
-		if !errors.As(err, &timedOut) || !timedOut.Timeout() || ctx.Err() != nil {
-			return fmt.Errorf("unlisted peer did not receive a silent drop on TCP port %s: %w", port, err)
+		if err := verifyNFSPeerDrop(ctx, dialer, port); err != nil {
+			return err
 		}
 	}
 	if err := setNFSIPv4(ctx, nic, rc0NFSAllowed); err != nil {
@@ -332,6 +335,12 @@ func nfsClient(ctx context.Context, phase string) error {
 			return err
 		}
 		fmt.Println("PHANTOWD_RC0_LOCKD_INGRESS unlisted_tcp=dropped listed_tcp=connected")
+		if phase == "nfs-client" {
+			if err := verifyNFSPeerDrop(ctx, dialer, "20050"); err != nil {
+				return err
+			}
+			fmt.Println("PHANTOWD_RC0_NSM_INGRESS unlisted_tcp=dropped listed_tcp=dropped")
+		}
 	}
 	control, err := dialNFSTestPeer(ctx)
 	if err != nil {
@@ -397,6 +406,19 @@ func nfsClient(ctx context.Context, phase string) error {
 	fmt.Println("PHANTOWD_RC0_NFS_CLIENT transport=nfs3-tcp unlisted=dropped read=verified fsync=verified unmount=verified")
 	if archive >= 0 {
 		fmt.Printf("PHANTOWD_RC0_NFS_ARCHIVE_CLIENT phase=%s prior=%d new_write=verified\n", phase, archive)
+	}
+	return nil
+}
+
+func verifyNFSPeerDrop(ctx context.Context, dialer net.Dialer, port string) error {
+	conn, err := dialer.DialContext(ctx, "tcp4", net.JoinHostPort(rc0NFSServer, port))
+	if err == nil {
+		conn.Close()
+		return fmt.Errorf("nftables admitted the peer on TCP port %s", port)
+	}
+	var timeout net.Error
+	if !errors.As(err, &timeout) || !timeout.Timeout() || ctx.Err() != nil {
+		return fmt.Errorf("peer did not receive a silent drop on TCP port %s: %w", port, err)
 	}
 	return nil
 }

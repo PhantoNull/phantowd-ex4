@@ -43,7 +43,7 @@ rechecks index, name and MAC during the service lifetime. The boot supervisor
 supplies the endpoint selection, NFSD mount and client-quiescence authority.
 The runtime builds its own nftables input table from the retained
 IPv4 export client prefixes. It installs the table before opening ports and
-checks all three ports for conflicts before and after table installation. It
+checks the reserved ports for conflicts before and after table installation. It
 checks the table, chain and ordered rules before publication and on health
 checks. It permits TCP to the selected address from the selected interface
 and sources, plus the local self-probes. It drops other TCP and all UDP on
@@ -76,6 +76,17 @@ retained binder before publishing exports. It verifies the port is free
 before retiring the filter. Quarantine drops it with the other NFS ports.
 The fixture uses a `nolock` mount. Client locking and lock recovery still
 need separate qualification.
+
+The RC0 guard also reserves status-monitor port 20050. It permits TCP to
+ports 111 and 20050 from 127.0.0.1 to 127.0.0.1 through `lo` for the
+kernel's local NSM discovery and upcalls. Both admitted and unlisted network
+peers hit the terminal drops on port 20050. Quarantine removes the local
+exception along with the other allow rules. The isolated Linux packet
+fixture verifies the loopback allowance, peer drops and foreign-listener
+refusal. The ARMv5 RC0 fixture verifies local discovery of the managed
+binder and peer drops through its normal startup. Starting the monitor,
+retaining its database and reclaiming locks across reboot are separate work.
+[Linux 6.18.55 NSM transport](https://raw.githubusercontent.com/gregkh/linux/v6.18.55/fs/lockd/mon.c)
 
 The ordinary Linux constructor `NewManagedLinux` composes the controller, RPC
 helpers and export manager. It retains the explicit NFSD, namespace and

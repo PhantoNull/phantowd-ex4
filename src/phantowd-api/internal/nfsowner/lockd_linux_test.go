@@ -45,11 +45,14 @@ func TestScanLockdSocket(t *testing.T) {
 
 func TestLockdFirewallPortSet(t *testing.T) {
 	guarded := nfsFirewallRules{guardLockd: true}
-	if got := guarded.portSet(); got != "{111, 2049, 20048, 20049}" {
-		t.Fatalf("guarded NFS ports = %s", got)
+	if got := nfsPortSet(guarded.peerPorts()); got != "{111, 2049, 20048, 20049}" {
+		t.Fatalf("guarded NFS peer ports = %s", got)
+	}
+	if got := nfsPortSet(guarded.ports()); got != "{111, 2049, 20048, 20049, 20050}" {
+		t.Fatalf("guarded NFS reserved ports = %s", got)
 	}
 	legacy := nfsFirewallRules{}
-	if got := legacy.portSet(); got != "{111, 2049, 20048}" {
+	if got := nfsPortSet(legacy.ports()); got != "{111, 2049, 20048}" {
 		t.Fatalf("legacy NFS ports = %s", got)
 	}
 }

@@ -18,6 +18,8 @@ const (
 	nfsTable    = "phantowd_nfs"
 	nfsInput    = "input"
 	nfsPriority = -10
+	statdPort   = 20050
+	nsmLoopback = "127.0.0.1"
 )
 
 type nfsFirewallRules struct {
@@ -31,22 +33,27 @@ type nfsFirewallRules struct {
 
 func (r nfsFirewallRules) install() string {
 	var b strings.Builder
-	ports := r.portSet()
+	ingressPorts := nfsPortSet(r.peerPorts())
+	dropPorts := nfsPortSet(r.ports())
 	fmt.Fprintf(&b, "create table inet %s { comment %q; }\n", nfsTable, r.token)
 	fmt.Fprintf(&b, "add chain inet %s %s { type filter hook input priority %d; policy accept; }\n", nfsTable, nfsInput, nfsPriority)
 	fmt.Fprintf(&b, "add rule inet %s %s meta iifname \"lo\" ip saddr %s ip daddr %s tcp dport %s accept\n",
-		nfsTable, nfsInput, r.address, r.address, ports)
+		nfsTable, nfsInput, r.address, r.address, ingressPorts)
+	if r.guardLockd {
+		fmt.Fprintf(&b, "add rule inet %s %s meta iifname \"lo\" ip saddr %s ip daddr %s tcp dport %s accept\n",
+			nfsTable, nfsInput, nsmLoopback, nsmLoopback, nfsPortSet([]int{111, statdPort}))
+	}
 	for _, source := range r.sources {
 		fmt.Fprintf(&b, "add rule inet %s %s meta iif %d ip saddr %s ip daddr %s tcp dport %s accept\n",
-			nfsTable, nfsInput, r.index, source, r.address, ports)
+			nfsTable, nfsInput, r.index, source, r.address, ingressPorts)
 	}
 	for _, protocol := range []string{"tcp", "udp"} {
-		fmt.Fprintf(&b, "add rule inet %s %s %s dport %s drop\n", nfsTable, nfsInput, protocol, ports)
+		fmt.Fprintf(&b, "add rule inet %s %s %s dport %s drop\n", nfsTable, nfsInput, protocol, dropPorts)
 	}
 	return b.String()
 }
 
-func (r nfsFirewallRules) ports() []int {
+func (r nfsFirewallRules) peerPorts() []int {
 	ports := []int{111, 2049, mountdPort}
 	if r.guardLockd {
 		ports = append(ports, lockdPort)
@@ -54,8 +61,15 @@ func (r nfsFirewallRules) ports() []int {
 	return ports
 }
 
-func (r nfsFirewallRules) portSet() string {
-	ports := r.ports()
+func (r nfsFirewallRules) ports() []int {
+	ports := r.peerPorts()
+	if r.guardLockd {
+		ports = append(ports, statdPort)
+	}
+	return ports
+}
+
+func nfsPortSet(ports []int) string {
 	names := make([]string, len(ports))
 	for i, port := range ports {
 		names[i] = strconv.Itoa(port)
@@ -63,8 +77,7 @@ func (r nfsFirewallRules) portSet() string {
 	return "{" + strings.Join(names, ", ") + "}"
 }
 
-func (r nfsFirewallRules) portExpression(protocol string) nftguard.Object {
-	ports := r.ports()
+func nfsPortExpression(protocol string, ports []int) nftguard.Object {
 	values := make([]any, len(ports))
 	for i, port := range ports {
 		values[i] = json.Number(strconv.Itoa(port))
@@ -72,12 +85,12 @@ func (r nfsFirewallRules) portExpression(protocol string) nftguard.Object {
 	return nftguard.Match(nftguard.Payload(protocol, "dport"), nftguard.Object{"set": values})
 }
 
-func (r nfsFirewallRules) ingress(key, value string, source any) []any {
+func nfsIngress(key, value string, source any, destination string, ports []int) []any {
 	return []any{
 		nftguard.Match(nftguard.Object{"meta": nftguard.Object{"key": key}}, value),
 		nftguard.Match(nftguard.Payload("ip", "saddr"), source),
-		nftguard.Match(nftguard.Payload("ip", "daddr"), r.address.String()),
-		r.portExpression("tcp"),
+		nftguard.Match(nftguard.Payload("ip", "daddr"), destination),
+		nfsPortExpression("tcp", ports),
 		nftguard.Object{"accept": nil},
 	}
 }
@@ -85,17 +98,22 @@ func (r nfsFirewallRules) ingress(key, value string, source any) []any {
 func (r nfsFirewallRules) snapshot(objects []nftguard.Object, quarantined bool) ([]uint64, error) {
 	var rules [][]any
 	if !quarantined {
-		rules = append(rules, r.ingress("iifname", "lo", r.address.String()))
+		address := r.address.String()
+		peerPorts := r.peerPorts()
+		rules = append(rules, nfsIngress("iifname", "lo", address, address, peerPorts))
+		if r.guardLockd {
+			rules = append(rules, nfsIngress("iifname", "lo", nsmLoopback, nsmLoopback, []int{111, statdPort}))
+		}
 		for _, prefix := range r.sources {
 			var source any = prefix.Addr().String()
 			if prefix.Bits() != 32 {
 				source = nftguard.Object{"prefix": nftguard.Object{"addr": source, "len": json.Number(strconv.Itoa(prefix.Bits()))}}
 			}
-			rules = append(rules, r.ingress("iif", r.name, source))
+			rules = append(rules, nfsIngress("iif", r.name, source, address, peerPorts))
 		}
 	}
 	for _, protocol := range []string{"tcp", "udp"} {
-		rules = append(rules, []any{r.portExpression(protocol), nftguard.Object{"drop": nil}})
+		rules = append(rules, []any{nfsPortExpression(protocol, r.ports()), nftguard.Object{"drop": nil}})
 	}
 	if len(objects) != 2+len(rules) {
 		return nil, ErrState

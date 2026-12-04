@@ -70,6 +70,22 @@ func TestNFSFirewallKernel(t *testing.T) {
 	if err := f.requireUnclaimed(ctx); err != nil {
 		t.Fatal(err)
 	}
+	statdAddress := net.JoinHostPort("192.0.2.1", strconv.Itoa(statdPort))
+	statd, err := net.Listen("tcp4", statdAddress)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer statd.Close()
+	if !errors.Is(f.requireUnclaimed(ctx), ErrState) {
+		t.Fatal("foreign statd listener passed reserved-port preflight")
+	}
+	for _, port := range []int{111, statdPort} {
+		listener, err := net.Listen("tcp4", net.JoinHostPort(nsmLoopback, strconv.Itoa(port)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer listener.Close()
+	}
 	for _, address := range []string{"192.0.2.1", "192.0.2.5"} {
 		for _, port := range []int{111, 2049, mountdPort, lockdPort, 30001} {
 			listener, err := net.Listen("tcp4", net.JoinHostPort(address, strconv.Itoa(port)))
@@ -102,6 +118,7 @@ func TestNFSFirewallKernel(t *testing.T) {
 
 	// Reachability before the filter distinguishes filtering from no route.
 	probe("192.0.2.3", "192.0.2.1:2049", "connected")
+	probe("192.0.2.2", statdAddress, "connected")
 	probe("192.0.2.2", "192.0.2.5:2049", "connected")
 	if err := f.start(ctx); err != nil {
 		t.Fatalf("install and read back real nftables: %v", err)
@@ -112,6 +129,15 @@ func TestNFSFirewallKernel(t *testing.T) {
 	for _, port := range []string{"111", "2049", "20048", strconv.Itoa(lockdPort)} {
 		probe("192.0.2.2", "192.0.2.1:"+port, "connected")
 		probe("192.0.2.3", "192.0.2.1:"+port, "blocked")
+	}
+	probe("192.0.2.2", statdAddress, "blocked")
+	probe("192.0.2.3", statdAddress, "blocked")
+	for _, port := range []int{111, statdPort} {
+		conn, err := net.DialTimeout("tcp4", net.JoinHostPort(nsmLoopback, strconv.Itoa(port)), time.Second)
+		if err != nil {
+			t.Fatalf("NSM loopback port %d was blocked: %v", port, err)
+		}
+		conn.Close()
 	}
 	probe("192.0.2.2", "192.0.2.5:2049", "blocked")
 	probe("192.0.2.3", "192.0.2.1:30001", "connected")
@@ -140,6 +166,7 @@ func TestNFSFirewallKernel(t *testing.T) {
 		t.Fatal(err)
 	}
 	probe("192.0.2.3", "192.0.2.1:2049", "connected")
+	probe("192.0.2.2", statdAddress, "connected")
 
 	f = newGuard()
 	if err := f.start(ctx); err != nil {

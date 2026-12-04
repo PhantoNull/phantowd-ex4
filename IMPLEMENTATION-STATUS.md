@@ -7,6 +7,17 @@ See the [first release evidence snapshot](board/wd/ex4/HARDWARE-QUALIFICATION.md
 for the current acceptance status of M0–M11. This file records component
 evidence and earlier engineering checkpoints.
 
+## RC0 local status-monitor ingress
+
+The managed NFS filter reserves TCP and UDP port 20050 and permits TCP
+discovery and upcalls through IPv4 loopback. Listed and unlisted clients
+both time out on the status-monitor port. A native Linux namespace test
+verifies an actual bound listener remains reachable locally and blocked
+from the peer namespace. An ARMv5 overlay on the retained Linux 6.18.55
+RC0 image confirms local rpcbind access, peer drops and ordinary NFS
+service drain. Monitor supervision and reboot recovery are open.
+[Retained RC0 build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47241886155)
+
 ## RC0 simultaneous file and block service smoke test
 
 The ARMv5 RC0 case opens SMB3, an NFSv3/TCP mount and a CHAP session with

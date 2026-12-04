@@ -1643,6 +1643,16 @@ device fails closed. Major-zero pseudo-filesystems do not imply a block source.
 
 ## M4: Supervised SMB and NFS
 
+The RC0 ingress guard reserves port 20050 for NSM and permits its discovery
+and upcalls only through the kernel's IPv4 loopback path. Approved NFS clients
+retain access to the existing NFSv3 TCP endpoints. Both listed and unlisted
+network clients are denied on the reserved port. Host packet enforcement
+and ARMv5 RC0 startup exercise the same filter. An isolated three-guest
+experiment with temporary monitors demonstrated byte-range contention and
+reacquisition. Product monitor ownership, persistent peer state and reboot
+reclaim remain open.
+[NFS owner contract](src/phantowd-api/internal/nfsowner/README.md)
+
 Local controlled-restart coverage now exercises two complete retained NFSD
 lifetimes with real NFSv3/TCP mounts, fsynced writes and previous-cycle byte
 checks. Verified closure releases the original process reservation; old closed
