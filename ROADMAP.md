@@ -4552,6 +4552,11 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   role. The paired preview checks the entire signed roster and the locked
   component versions. The runner rechecks the embedded image comparison
   and stages only its verified kernel, device tree and root filesystem.
+  New receipt-bound manifests for the nightly QEMU target include the exact
+  receipt digest in the bytes covered by the signature. Local inspection,
+  staging and GitHub inspection require the same receipt before accessing any
+  payload, even when a different build attempt recorded identical images.
+  Existing schema 1 bundles remain verifiable.
 - **M10.3 — Target transaction.** Explicit preflight, staged, verified, installing,
   boot-pending, health-confirmed and recovery states. Journal durable boundaries;
   check space/power prerequisites. An ambiguous state must not restart installation

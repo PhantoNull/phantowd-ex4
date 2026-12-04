@@ -418,12 +418,31 @@ class ReleasePreviewTests(unittest.TestCase):
                     for item in report["artifacts"]
                 ],
             }
+            if digit == "a":
+                report["signed_rc0_comparison_sha256"] = report["expected_rc0_comparison_sha256"]
+                report["rc0_comparison_status"] = "matched"
+                manifest["schema_version"] = 2
+                manifest["rc0_comparison_sha256"] = report["expected_rc0_comparison_sha256"]
             path.write_text(json.dumps(manifest), encoding="utf-8")
             report["manifest_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
             paths.append(path)
         self.plan["fallback"]["expected_manifest_sha256"] = reports[1]["manifest_sha256"]
         self.check_preview(json.dumps(self.plan).encode(), 0, approved_manifests=paths)
         self.check_preview(json.dumps(self.plan).encode(), 1, approved_manifests=paths[::-1])
+
+        altered = copy.deepcopy(self.plan)
+        changed = json.loads(paths[0].read_text())
+        changed["rc0_comparison_sha256"] = "c" * 64
+        paths[0].write_text(json.dumps(changed))
+        altered["verification"]["manifest_sha256"] = hashlib.sha256(paths[0].read_bytes()).hexdigest()
+        self.check_preview(json.dumps(altered).encode(), 1, approved_manifests=paths)
+        changed["rc0_comparison_sha256"] = reports[0]["expected_rc0_comparison_sha256"]
+        paths[0].write_text(json.dumps(changed))
+        self.assertEqual(hashlib.sha256(paths[0].read_bytes()).hexdigest(), reports[0]["manifest_sha256"])
+
+        altered = copy.deepcopy(self.plan)
+        del altered["verification"]["signed_rc0_comparison_sha256"]
+        self.check_preview(json.dumps(altered).encode(), 1)
 
         for edit in ("length", "role", "fallback digest", "signing key", "minimum installer"):
             altered = copy.deepcopy(self.plan)

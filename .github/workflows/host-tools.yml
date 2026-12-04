@@ -141,6 +141,8 @@ on:
       - 'support/verify-promotion-tree.py'
       - 'support/tests/test-promotion-tree.py'
       - 'support/tests/test-release-gate-routing.py'
+      - 'support/verify-rc0-release-preview.py'
+      - 'support/tests/test-rc0-release-preview.py'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
@@ -281,6 +283,8 @@ on:
       - 'support/verify-promotion-tree.py'
       - 'support/tests/test-promotion-tree.py'
       - 'support/tests/test-release-gate-routing.py'
+      - 'support/verify-rc0-release-preview.py'
+      - 'support/tests/test-rc0-release-preview.py'
   workflow_dispatch:
 
 permissions:
@@ -318,6 +322,9 @@ jobs:
         run: |
           python3 support/tests/test-release-gate-routing.py
           python3 support/tests/test-promotion-tree.py
+
+      - name: Verify the signed RC0 preview evidence
+        run: python3 -B support/tests/test-rc0-release-preview.py
 
       - name: Rehearse restoring a synthetic file share and LUN
         env:

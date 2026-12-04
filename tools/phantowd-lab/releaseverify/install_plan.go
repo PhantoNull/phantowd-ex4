@@ -93,7 +93,7 @@ func PreviewInstallationWithPrerequisites(manifestReader, signatureReader io.Rea
 	if limit < 0 || limit > 0 && !stage {
 		return InstallationPreview{}, errors.New("staging byte limit must be positive and requires a staging rehearsal")
 	}
-	verified, report, err := inspectMetadataWithPrerequisites(manifestReader, signatureReader, publicKey,
+	verified, report, err := InspectManifestWithPrerequisites(manifestReader, signatureReader, publicKey,
 		modelID, hardwareRevision, channel, prerequisites)
 	if err != nil {
 		return InstallationPreview{}, err
@@ -158,7 +158,7 @@ func PreviewUpgradeWithFallback(manifestReader, signatureReader io.Reader, publi
 	fallbackPrerequisites.InstallerVersion = prerequisites.InstallerVersion
 	candidateReceipt, fallbackReceipt := prerequisites.rc0Comparison, fallback.RC0ComparisonReceipt
 	pairedRC0 := candidateReceipt != nil && fallbackReceipt != nil
-	candidate, report, err := inspectMetadataWithPrerequisites(manifestReader, signatureReader, publicKey,
+	candidate, report, err := InspectManifestWithPrerequisites(manifestReader, signatureReader, publicKey,
 		modelID, hardwareRevision, channel, prerequisites)
 	if err != nil {
 		return InstallationPreview{}, err
@@ -167,7 +167,7 @@ func PreviewUpgradeWithFallback(manifestReader, signatureReader io.Reader, publi
 	var budget *StagingBudget
 	var trialImages *RC0TrialImages
 	if candidate != nil {
-		retained, fallbackReport, err := inspectMetadataWithPrerequisites(fallback.Manifest, fallback.Signature, fallbackKey,
+		retained, fallbackReport, err := InspectManifestWithPrerequisites(fallback.Manifest, fallback.Signature, fallbackKey,
 			modelID, hardwareRevision, channel, fallbackPrerequisites)
 		if err != nil {
 			return InstallationPreview{}, err

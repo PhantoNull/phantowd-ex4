@@ -75,7 +75,7 @@ observed, 2 damaged/unsupported input, 1 usage/I/O failure; WD compatibility,
 health, identity, import and migration remain unqualified. Firmware stays GPT-only.
 Layout reference: [Linux primary-entry declarations](https://github.com/torvalds/linux/blob/v6.6/include/linux/msdos_partition.h).
 
-`build-release-manifest` emits **unsigned** schema1 JSON on stdout. It accepts
+`build-release-manifest` emits **unsigned** manifest JSON on stdout. It accepts
 only a raw 32-byte public key, not a private key. Repeat `--artifact NAME:ROLE`
 and `--revision ID` for explicit lists (at most16 each); payload filenames must
 be flat and unique when compared without case. The manifest, signature and
@@ -109,6 +109,9 @@ in the receipt. With older receipts or separate checksum expectations, supply
 both versions explicitly. An incomplete receipt, a different declared payload
 roster or a changed digest prevents manifest output. Release version and role
 labels come from the caller. The resulting manifest is unsigned research metadata.
+With a comparison receipt the manifest uses schema 2 and includes
+`rc0_comparison_sha256` in the bytes submitted for signing. The general
+builder without a receipt emits schema 1.
 The native receipt also requires `rootfs.squashfs` and
 `rc0-xz-comparison.txt`, tied to both source lanes and the existing
 kernel, device tree and ext2 bytes.
@@ -253,6 +256,10 @@ receipt supplies the source commit and exact checksum roster. Use it alone or
 supply the source and checksum expectations as separate flags. A signed commit or roster mismatch
 precedes payload access. Reports include `expected_rc0_comparison_sha256` for
 the complete receipt alongside the individual match results.
+Schema 2 verification requires that receipt even when the signed payloads
+could match another run. A successful check reports
+`signed_rc0_comparison_sha256` and `rc0_comparison_status=matched`.
+Previously signed schema 1 bundles remain readable with the original options.
 The optional `--rc0-comparison-receipt-sha256` flag checks the exact receipt
 before opening a local manifest or fetching a GitHub release. When rehearsing
 a pair, `--fallback-rc0-comparison-receipt-sha256` independently checks the

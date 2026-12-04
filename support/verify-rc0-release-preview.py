@@ -179,6 +179,11 @@ def verified_payloads(report, receipt, parsed):
     ):
         return None
 
+    if "signed_rc0_comparison_sha256" in report or "rc0_comparison_status" in report:
+        if (report.get("rc0_comparison_status") != "matched"
+                or report.get("signed_rc0_comparison_sha256") != report["expected_rc0_comparison_sha256"]):
+            return None
+
     if versions is not None and (report.get("component_versions") != versions
                                  or report.get("expected_component_versions") != versions
                                  or report.get("component_versions_status") != "matched"):
@@ -261,14 +266,23 @@ def matches_approved_manifest(report, payloads, parsed_receipt, manifest_bytes):
         return False
 
     manifest = json.loads(manifest_bytes.decode("utf-8"), object_pairs_hook=unique_object)
+    schema = manifest["schema_version"]
     fields = ("source_commit", "model_id", "hardware_revisions", "channel", "release_version", "signing_key_id")
     policy = report["installer_policy"]
     if (manifest["format"] != "phantowd-release-manifest" or manifest["product"] != "phantowd"
-            or type(manifest["schema_version"]) is not int or manifest["schema_version"] != 1
+            or type(schema) is not int or schema not in (1, 2)
             or any(manifest[field] != report[field] for field in fields)
             or policy["evaluated"] is not True or policy["compatible"] is not True
             or policy["installation_authorized"] is not False
             or policy["minimum_installer"] != manifest["minimum_installer"]):
+        return False
+
+    if schema == 2:
+        if not (manifest.get("rc0_comparison_sha256") == report.get("signed_rc0_comparison_sha256")
+                == report["expected_rc0_comparison_sha256"] and report.get("rc0_comparison_status") == "matched"):
+            return False
+    elif ("rc0_comparison_sha256" in manifest or "signed_rc0_comparison_sha256" in report
+          or "rc0_comparison_status" in report):
         return False
 
     _, _, checksums, _, versions, _ = parsed_receipt

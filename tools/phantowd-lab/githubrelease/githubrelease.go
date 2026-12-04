@@ -56,6 +56,7 @@ type Options struct {
 	ExpectedSourceCommit      string
 	ExpectedArtifactChecksums *releaseverify.ArtifactChecksums
 	ExpectedComponentVersions *releaseverify.ComponentVersions
+	RC0Comparison             *releaseverify.RC0ComparisonReceipt
 }
 
 // Result contains verification evidence, never an install authorization.
@@ -118,6 +119,21 @@ func Inspect(ctx context.Context, options Options) (Result, error) {
 	if err := validateOptions(options); err != nil {
 		return result, err
 	}
+	prerequisites := releaseverify.InspectionPrerequisites{
+		ExpectedSourceCommit:      options.ExpectedSourceCommit,
+		ExpectedArtifactChecksums: options.ExpectedArtifactChecksums,
+		ExpectedComponentVersions: options.ExpectedComponentVersions,
+	}
+	if options.RC0Comparison != nil {
+		if options.ExpectedSourceCommit != "" || options.ExpectedArtifactChecksums != nil || options.ExpectedComponentVersions != nil {
+			return result, errors.New("use either the RC0 comparison receipt or separate build expectations")
+		}
+		bound, err := options.RC0Comparison.InspectionPrerequisites(options.ModelID, options.Revision, options.Channel)
+		if err != nil {
+			return result, err
+		}
+		prerequisites = bound
+	}
 	if options.APIBase == "" {
 		options.APIBase = DefaultAPIBase
 	}
@@ -177,8 +193,8 @@ func Inspect(ctx context.Context, options Options) (Result, error) {
 	if err != nil {
 		return result, fmt.Errorf("download detached release signature: %w", err)
 	}
-	verified, report, err := releaseverify.InspectManifestForSource(bytes.NewReader(manifestBytes), bytes.NewReader(signatureBytes),
-		options.PublicKey, options.ModelID, options.Revision, options.Channel, options.ExpectedSourceCommit)
+	verified, report, err := releaseverify.InspectManifestWithPrerequisites(bytes.NewReader(manifestBytes), bytes.NewReader(signatureBytes),
+		options.PublicKey, options.ModelID, options.Revision, options.Channel, prerequisites)
 	result.Verification = report
 	if err != nil {
 		return result, err
@@ -192,14 +208,6 @@ func Inspect(ctx context.Context, options Options) (Result, error) {
 	}
 	if verified.Channel() != options.Channel {
 		result.Verification.Findings = append(result.Verification.Findings, "signed channel does not match the requested channel")
-		return result, nil
-	}
-	verified, result.Verification = verified.RequireArtifactChecksums(options.ExpectedArtifactChecksums)
-	if verified == nil {
-		return result, nil
-	}
-	verified, result.Verification = verified.RequireComponentVersions(options.ExpectedComponentVersions)
-	if verified == nil {
 		return result, nil
 	}
 	var installerPolicy *releaseverify.InstallerPolicy

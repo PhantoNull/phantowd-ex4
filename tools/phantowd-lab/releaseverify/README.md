@@ -107,11 +107,17 @@ rollback policy, target transaction and recovery remain unimplemented.
 ## Unsigned metadata producer — M10.2c
 
 `BuildUnsignedManifest` and the host `build-release-manifest` command prepare
-deterministic existing schema1 JSON from explicit declarations, payload names/
+deterministic manifest JSON from explicit declarations, payload names/
 roles and a caller-supplied raw public key. They accept no private key, do not
 sign and create no VerifiedManifest or installation authority. Caller source
 commit, component versions, model and exact revisions are declarations, not
 provenance or qualified compatibility. No defaults infer board compatibility.
+
+The nightly QEMU research builder with an RC0 comparison emits schema 2.
+The signature covers the SHA-256 of the entire comparison receipt in addition
+to the source commit and artifact roster. Both local and GitHub admission
+require the supplied receipt to match that signed digest before payload I/O.
+Schema 1 remains available for releases using the original metadata.
 
 Reuse all semantic/structural validators and bounded regular-payload hashing.
 Admit at most16 explicit payloads/revisions, 1 GiB/member, 2 GiB/whole set and
