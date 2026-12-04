@@ -1072,6 +1072,21 @@ def rehearse_shared_volume(root, source, source_pin, archive, archive_pin, lun_b
             ext_tool("debugfs", "-R", "cat /checkpoint", restored_lun) == LUN_CONTENT,
             "the restored LUN must retain its allocation evidence and application data")
 
+    for role, directory in (("backup", backups), ("restore", luns)):
+        unexpected = directory / ".previous-restore.raw"
+        unexpected.write_bytes(b"retained from another restore")
+        refused = subprocess.run(command, capture_output=True, timeout=30)
+        require(refused.returncode == 2 and json.loads(refused.stdout) == {
+            "format": volume_restore_evidence.FORMAT, "verified": False,
+            "input": role, "reason": "unexpected-entry",
+        } and unexpected.read_bytes() == b"retained from another restore",
+                "combined verification must refuse an unlisted entry without changing it")
+        unexpected.unlink()
+    same_filesystem = subprocess.run([*command, "--require-separate-backup-filesystems"],
+                                    capture_output=True, timeout=30)
+    require(same_filesystem.returncode == 1 and not same_filesystem.stdout,
+            "same-filesystem backups must not produce evidence of filesystem separation")
+
     document = share / "data/document"
     permissions = stat.S_IMODE(document.stat().st_mode)
     document.chmod(permissions ^ stat.S_IWUSR)
@@ -1136,6 +1151,23 @@ def rehearse_shared_volume(root, source, source_pin, archive, archive_pin, lun_b
             digest(archive) == archive_pin and digest(raw_backup) == lun_pin,
             "the replacement must have identical bytes and the backups must stay intact")
 
+    late_entry = luns / "late-file"
+
+    def add_unlisted_lun_during_share_verification(tree):
+        late_entry.touch()
+        return original_entries(tree)
+
+    with mock.patch.object(volume_restore_evidence, "manifest_entries",
+                           side_effect=add_unlisted_lun_during_share_verification):
+        try:
+            volume_restore_evidence.verify_volume(args)
+        except lun_restore_evidence.LUNSetFailure as error:
+            require(error.role == "restore" and error.reason == "unexpected-entry",
+                    "the retained roster must identify a late extra entry")
+        else:
+            raise RuntimeError("the combined check accepted a late extra entry")
+    late_entry.unlink()
+
     def change_share_during_comparison(tree):
         document.chmod(permissions ^ stat.S_IWUSR)
         return original_entries(tree)
@@ -1150,7 +1182,8 @@ def rehearse_shared_volume(root, source, source_pin, archive, archive_pin, lun_b
             raise RuntimeError("the combined check accepted a late change to a share file")
     print("PHANTOWD_SHARED_VOLUME_RESTORE share=verified lun=verified mount=verified "
           "metadata_change=refused raw_backup_change=refused wrong_mount=refused "
-          "late_replacement=refused late_share_change=refused")
+          "late_replacement=refused late_share_change=refused extra_entries=refused "
+          "late_extra_entry=refused same_backup_filesystem=refused")
 
 
 def rehearse_lun_restore(root, share_source, share_pin, share_archive, archive_pin):
