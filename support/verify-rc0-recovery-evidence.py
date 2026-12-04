@@ -522,11 +522,47 @@ def verify_release_signatures(verifier, manifest_paths, manifests, receipt_paths
     return ("detached_release_signatures=verified", *key_ids)
 
 
+def verify_hosted_replays(inputs, receipts):
+    preview = runpy.run_path(str(SUPPORT / "verify-rc0-release-preview.py"))
+    records = []
+    for role, (path, pin), native_receipt in zip(ROLES, inputs, receipts, strict=True):
+        report = read(path)
+        if digest(report) != pin:
+            raise ValueError(f"the {role} hosted replay differs from its independently approved digest")
+        image, _, checksums, names, _, _ = preview["parse_receipt"](native_receipt)
+        research, xz = preview["split_native_release"](native_receipt)
+        if not xz or not set(preview["SOURCE_FILES"]).issubset(names):
+            raise ValueError(f"the {role} signed native receipt lacks corresponding-source evidence")
+        raw_rows = re.findall(rb"^([a-z0-9_]+)=([a-z0-9,-]+)\n", report, re.MULTILINE)
+        fields = {key.decode("ascii"): value.decode("ascii") for key, value in raw_rows}
+        if not report.endswith(b"\n") or len(fields) != len(raw_rows) or len(raw_rows) != len(report.splitlines()):
+            raise ValueError(f"the {role} hosted replay has missing, malformed or repeated fields")
+        payload_digests = {}
+        for row in checksums.decode("ascii").splitlines():
+            checksum, name = row.split("  ", 1)
+            payload_digests[name] = checksum
+        image_identity = (line.decode("ascii").split("=", 1) for line in image.splitlines()[1:5])
+        required = dict(image_identity)
+        required.update(
+            format="phantowd-rc0-verified-run-v1", lanes="one,two", flashable="no", installable="no",
+            comparison_sha256=digest(image), xz_comparison_sha256=digest(xz),
+            research_release_sha256=digest(research), native_release_sha256=digest(native_receipt),
+            sbom_lanes_verified="one,two", spdx_schema_sha256=payload_digests["spdx.schema.json"],
+        )
+        if (any(fields.get(key) != value for key, value in required.items())
+                or not SHA256.fullmatch(fields.get("hosted_archive_inventory_sha256", ""))
+                or any(not re.fullmatch(r"[1-9][0-9]*", fields.get(key, ""))
+                       for key in ("guest_reports_verified", "hosted_archives_verified"))):
+            raise ValueError(f"the {role} hosted replay does not verify the exact signed build, source and both SBOM lanes")
+        records.append(f"{role}_hosted_replay_sha256={pin}")
+    return (*records, "source_and_sbom_replays=matched")
+
+
 def verify_campaign(campaign, directory, candidate, fallback, preview_digest, approvals, require_preparation_boot=False,
                     require_service_boot_sets=False, approved_manifests=None, require_seed_rollback=False,
                     approved_xz_sha256=None, *, require_first_boot_deadline=False, require_fallback_approval=False,
                     require_password_interruption=False, require_tls_publication_interruptions=False,
-                    signature_check=None, approved_fallback_xz_sha256=None):
+                    signature_check=None, approved_fallback_xz_sha256=None, approved_hosted_replays=None):
     modes = CAMPAIGNS[campaign]
     native = campaign in NATIVE_CAMPAIGNS
     native_fallback = campaign == NATIVE_FALLBACK_CAMPAIGN
@@ -560,6 +596,8 @@ def verify_campaign(campaign, directory, candidate, fallback, preview_digest, ap
         require_fallback_approval = True
         native_records += (f"native_fallback_xz_comparison_sha256={approved_fallback_xz_sha256}",)
     receipts = read(candidate), read(fallback)
+    if approved_hosted_replays is not None:
+        native_records += verify_hosted_replays(approved_hosted_replays, receipts)
     signatures = signature_check(receipts) if signature_check is not None else ()
     for mode in modes:
         try:
@@ -662,6 +700,9 @@ def main():
                         help="independently approved comparison digest for native XZ recovery")
     parser.add_argument("--approved-fallback-xz-sha256",
                         help="independently approved fallback comparison digest for native XZ fallback")
+    parser.add_argument("--approved-hosted-replays", nargs=4,
+                        metavar=("CANDIDATE_REPORT", "CANDIDATE_SHA256", "FALLBACK_REPORT", "FALLBACK_SHA256"),
+                        help="independently pinned source and SBOM replay reports for the signed native fallback pair")
     pins = parser.add_mutually_exclusive_group()
     pins.add_argument("--expected-evidence-sha256", help="SHA-256 of evidence.sha256 recorded separately after the rehearsal")
     pins.add_argument("--approved-inventories", type=Path, help="file of independently approved MODE SHA256 rows for the campaign")
@@ -700,6 +741,9 @@ def main():
         parser.error("--approved-fallback-xz-sha256 applies only to native XZ fallback")
     if args.mode in (*SIGNED_NATIVE_MODES, *NATIVE_CAMPAIGNS) and args.approved_manifests is None:
         parser.error("--approved-manifests is required for the native XZ campaign and signed native interruption modes")
+    if args.approved_hosted_replays is not None:
+        if args.mode != NATIVE_FALLBACK_CAMPAIGN or not all(SHA256.fullmatch(pin) for pin in args.approved_hosted_replays[1::2]):
+            parser.error("--approved-hosted-replays requires the native fallback campaign and both SHA-256 pins")
     signatures = args.candidate_signature, args.fallback_signature
     if args.mode == NATIVE_FALLBACK_CAMPAIGN and args.verify_signatures_with is None:
         parser.error("the native fallback campaign requires verification of both detached release signatures")
@@ -716,6 +760,9 @@ def main():
         "require_seed_rollback": args.require_seed_rollback,
     }
     try:
+        if args.approved_hosted_replays is not None:
+            first, first_pin, second, second_pin = args.approved_hosted_replays
+            requirements["approved_hosted_replays"] = ((Path(first), first_pin), (Path(second), second_pin))
         if args.approved_xz_sha256:
             requirements["approved_xz_sha256"] = args.approved_xz_sha256
         if args.approved_fallback_xz_sha256:

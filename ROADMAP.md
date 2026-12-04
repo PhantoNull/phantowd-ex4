@@ -4800,6 +4800,11 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   service interruptions against five separately retained inventories.
   It rejected missing evidence, a different fallback comparison pin and
   a changed fallback signature.
+  The source-inclusive campaign can also require the two independent
+  hosted replay reports. It binds the candidate and fallback build,
+  corresponding source, SPDX schema and both SBOM lanes to the exact
+  signed receipts used in the five rehearsals. Swapped build reports,
+  a different attempt or schema and a missing SBOM record each refuse.
   [Native fallback journal fixture](board/wd/ex4/HOST-REHEARSAL.md#rehearse-a-return-from-the-native-xz-image)
   [Native campaign replay](board/wd/ex4/HOST-REHEARSAL.md#review-the-signed-native-xz-campaign)
   A separate password interruption mode binds the same read-only boot order

@@ -747,6 +747,16 @@ detached signatures as above. The reviewer binds each rehearsal to the
 same signed pair, checks the journal's fallback approval and first-boot
 deadline, and requires the NFS identity remap evidence.
 
+For a source-inclusive pair, append
+`--approved-hosted-replays "$CANDIDATE_HOSTED_REPORT" "$CANDIDATE_HOSTED_SHA256" "$FALLBACK_HOSTED_REPORT" "$FALLBACK_HOSTED_SHA256"`.
+Use the `verified-run.txt` reports from the two
+[native release exports](../../../support/REPRODUCIBILITY.md#recheck-a-retained-rc0-build).
+Each export must also recheck both packaged SBOMs with `--with-sbom`.
+Record the report hashes independently of the rehearsal directories.
+The campaign matches both reports to their signed commit, tree, run and
+attempt, and to the exact image, XZ, corresponding-source and SPDX schema
+digests used for the signed pair.
+
 For service recovery, use `native-xz-smb-interruption`,
 `native-xz-nfs-interruption` or `native-xz-iscsi-interruption` in both
 archive commands. Omit the seed options and supply the schema 3 preview,
