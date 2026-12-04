@@ -159,6 +159,15 @@ two clean NFSv3 boots with verified writes and teardown, and two boots with
 the committed policy retained and stale writes refused.
 [ARMv5 baseline](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47025291840)
 
+On the exact promoted `develop` commit `bd83f7a`, the offline replay checked
+all four ZIP digests and reproduced the hosted baseline receipt. The generic
+QEMU payload inventory and the separate EX4 device-tree inventory both
+match the previously verified PR #345 checkout. The five guest logs are
+bound to this run's receipt, and the packaged API's Go modules match its
+SBOM. The replayed receipt has SHA-256
+`08da51542f925eefb0e6b6ccd53f87df20b46fa91f875c4f8990d3f4c431d80a`.
+[Exact develop baseline](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47225435128)
+
 ## Recheck a retained RC0 build
 
 To recheck both lanes and their guest records together, download and
