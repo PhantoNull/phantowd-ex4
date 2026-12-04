@@ -1744,6 +1744,11 @@ preparation across a real ARMv5 reboot. Publishing an NFS-only boot
 grant for that exact successor adopts its canonical monitor, retains
 the earlier monitors and journal in an archive and hands the supervisor
 the later intent. Native ext4 tests resume each relocation boundary.
+After a partial relocation, adoption rechecks the approved intent, journal
+and prior monitor at their current locations before moving any of them.
+It checks the relocated copies before exchanging the monitors. ARMv5 ext4
+tests refuse altered inputs at four intermediate states and preserve their
+locations, both monitor inodes and the ordinary startup fence.
 In QEMU the same client survives the interrupted and unreachable
 server boots, receives only the successor counter, reclaims its lock
 and releases it through the original descriptor. A first recovery can
