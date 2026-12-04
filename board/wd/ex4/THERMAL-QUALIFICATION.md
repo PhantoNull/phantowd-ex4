@@ -76,9 +76,11 @@ issue names for each step based on the trial plan.
 
 Use an `expire` step without observations to replay a missed operating
 assessment. Enter the timer's actual dispatch time as `at_ns`. A timer
-check before the operating deadline needs no shutdown report. At or after
-the deadline the result names the expired freshness limit, expired cooling
-recovery limit or both. Preserve the observed protection time separately.
+expiry requires a pending operating deadline and a dispatch at or after it.
+The result records the deadline and supplied dispatch time under `expiry`
+and names the expired freshness limit, cooling recovery limit or both.
+Use `observe` to verify that an earlier shutdown stays latched. Preserve
+the observed protection time separately.
 An `observe` or `admit` step reveals a missed operating deadline even if
 the trace omits the timer step. At the deadline a complete assessment can
 renew admission only when every required reading stays fresh beyond that

@@ -172,9 +172,15 @@ func describe(decision thermalpolicy.Decision) (outcome, error) {
 }
 
 type result struct {
-	Step    int     `json:"step"`
-	Outcome outcome `json:"outcome"`
-	Matched bool    `json:"matched"`
+	Step    int             `json:"step"`
+	Outcome outcome         `json:"outcome"`
+	Matched bool            `json:"matched"`
+	Expiry  *deadlineExpiry `json:"expiry,omitempty"`
+}
+
+type deadlineExpiry struct {
+	DeadlineNS time.Duration `json:"deadline_ns"`
+	DispatchNS time.Duration `json:"dispatch_ns"`
 }
 
 func replay(input io.Reader, output io.Writer) (bool, error) {
@@ -208,6 +214,7 @@ func replay(input io.Reader, output io.Writer) (bool, error) {
 			return false, fmt.Errorf("step %d: %w", i+1, err)
 		}
 		var decision thermalpolicy.Decision
+		var expiry *deadlineExpiry
 		switch step.Operation {
 		case "observe":
 			decision = supervisor.Observe(*step.AtNS, snapshot)
@@ -217,11 +224,16 @@ func replay(input io.Reader, output io.Writer) (bool, error) {
 			if len(snapshot.Temperatures) != 0 || snapshot.Fan != nil || snapshot.Controller != nil {
 				return false, fmt.Errorf("step %d cannot supply observations during a deadline check", i+1)
 			}
+			deadline, scheduled := supervisor.AssessmentDeadline()
+			if !scheduled || *step.AtNS < deadline {
+				return false, fmt.Errorf("step %d does not reach a pending operating deadline", i+1)
+			}
 			var expired bool
 			decision, expired = supervisor.CheckAssessmentDeadline(*step.AtNS)
 			if !expired {
 				return false, fmt.Errorf("step %d does not reach an operating shutdown decision", i+1)
 			}
+			expiry = &deadlineExpiry{DeadlineNS: deadline, DispatchNS: *step.AtNS}
 		default:
 			return false, fmt.Errorf("step %d requires observe, admit or expire", i+1)
 		}
@@ -232,7 +244,7 @@ func replay(input io.Reader, output io.Writer) (bool, error) {
 		slices.Sort(step.Expected.Issues)
 		agreed := got.Action == step.Expected.Action && slices.Equal(got.Issues, step.Expected.Issues)
 		matched = matched && agreed
-		results = append(results, result{Step: i + 1, Outcome: got, Matched: agreed})
+		results = append(results, result{Step: i + 1, Outcome: got, Matched: agreed, Expiry: expiry})
 	}
 	return matched, json.NewEncoder(output).Encode(struct {
 		Format            string   `json:"format"`

@@ -91,6 +91,7 @@ func TestReplayCanCheckAnOperatingDeadlineWithoutNewReadings(t *testing.T) {
 	if err := json.Unmarshal(trace.Steps[2], &fresh); err != nil {
 		t.Fatal(err)
 	}
+	fresh["at_ns"] = 12 * time.Second
 	fresh["expected"] = expected
 	rawFresh, err := json.Marshal(fresh)
 	if err != nil {
@@ -113,7 +114,21 @@ func TestReplayCanCheckAnOperatingDeadlineWithoutNewReadings(t *testing.T) {
 		if ok == wantError || (err != nil) != wantError {
 			t.Fatalf("unexpected deadline replay outcome: %v, %v, %s", ok, err, output.Bytes())
 		}
+		if !wantError {
+			var report struct {
+				Results []result `json:"results"`
+			}
+			if err := json.Unmarshal(output.Bytes(), &report); err != nil {
+				t.Fatal(err)
+			}
+			want := deadlineExpiry{DeadlineNS: deadline, DispatchNS: expiry["at_ns"].(time.Duration)}
+			if len(report.Results) != 4 || report.Results[2].Expiry == nil || *report.Results[2].Expiry != want || report.Results[3].Expiry != nil {
+				t.Fatalf("unexpected expiry timing evidence: %s", output.Bytes())
+			}
+		}
 	}
+	check(false)
+	expiry["at_ns"] = deadline + time.Nanosecond
 	check(false)
 	expiry["at_ns"] = deadline - time.Nanosecond
 	check(true)
@@ -148,5 +163,29 @@ func TestReplayRejectsALateAssessmentWithoutAnExplicitExpiryStep(t *testing.T) {
 	var output bytes.Buffer
 	if ok, err := replay(bytes.NewReader(data), &output); err != nil || !ok {
 		t.Fatalf("replay did not report the missed deadline: %v, %v, %s", ok, err, output.Bytes())
+	}
+}
+
+func TestReplayDoesNotCountLatchedShutdownAsAnotherExpiry(t *testing.T) {
+	var trace struct {
+		Format  string            `json:"format"`
+		Profile json.RawMessage   `json:"profile"`
+		Steps   []json.RawMessage `json:"steps"`
+	}
+	if err := json.Unmarshal(syntheticTrace(t), &trace); err != nil {
+		t.Fatal(err)
+	}
+	trace.Steps = append(trace.Steps, json.RawMessage(`{
+		"at_ns": 16000000000,
+		"operation": "expire",
+		"expected": {"action": "shutdown_required", "issues": ["temperature_warning", "cooling_recovery_expired"]}
+	}`))
+	data, err := json.Marshal(trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	if ok, err := replay(bytes.NewReader(data), &output); ok || err == nil || output.Len() != 0 {
+		t.Fatalf("latched shutdown was reported as another expiry: %v, %v, %s", ok, err, output.Bytes())
 	}
 }
