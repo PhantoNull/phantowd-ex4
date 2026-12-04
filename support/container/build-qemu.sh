@@ -205,7 +205,7 @@ linux_gpl_hash_count="$(grep -F -c \
     "$linux_gpl_text_hash  LICENSES/preferred/GPL-2.0" "$linux_hash_file" || true)"
 if [ "$old_gpl_hash_count" -eq 1 ] && [ "$linux_gpl_hash_count" -eq 0 ]; then
     patch --directory "$buildroot_source" --strip=1 --fuzz=0 --forward \
-        < "$external_dir/support/buildroot-patches/$BUILDROOT_VERSION/0001-linux-gpl-text-hash-for-linux-6.18.55.patch"
+        < "$external_dir/support/buildroot-patches/$BUILDROOT_VERSION/0001-linux-gpl-text-hash-for-linux-$LINUX_VERSION.patch"
 elif [ "$old_gpl_hash_count" -ne 0 ] || [ "$linux_gpl_hash_count" -ne 1 ]; then
     echo "Unexpected GPL-2.0 license hash in $linux_hash_file" >&2
     exit 1
