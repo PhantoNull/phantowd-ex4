@@ -27,7 +27,7 @@ func inspectMDV12RAID1DataSet(args []string, output io.Writer) (int, error) {
 		return 1, err
 	}
 	if partitions == nil {
-		return 1, errors.New("usage: phantowd-lab inspect-md-v1.2-image-set --compare-raid1-data [--expected-raid1-data-sha256 SHA256] [--inspect-ext [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE [--restore-space-estimate-sha256 SHA256]]] --gpt-partitions N,N[,N[,N]] DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]")
+		return 1, errors.New("usage: phantowd-lab inspect-md-v1.2-image-set --compare-raid1-data [--expected-raid1-data-sha256 SHA256] [--inspect-ext " + filesystemBudgetUsage + "] --gpt-partitions N,N[,N[,N]] DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]")
 	}
 	if requested != nil && !*inspectExt {
 		return 1, errors.New(requested.flagName() + " requires --inspect-ext")

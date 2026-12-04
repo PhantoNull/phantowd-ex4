@@ -47,6 +47,7 @@ func TestInspectExtFromComparedRAID1Extent(t *testing.T) {
 				{"estimate-mismatched", "identical", diskimage.ExtStatusCandidate, false, 2, "4096", "destination-block-size-mismatch", 0},
 				{"explicit-zero", "identical", diskimage.ExtStatusCandidate, false, 0, "0", "recorded-at-least-requested", 0},
 				{"exact-fit", "identical", diskimage.ExtStatusCandidate, false, 0, "1024", "recorded-at-least-requested", 0},
+				{"combined-short", "identical", diskimage.ExtStatusCandidate, false, 2, "4096", "recorded-shortfall", 3072},
 				{"one-byte-short", "identical", diskimage.ExtStatusCandidate, false, 2, "1025", "recorded-shortfall", 1},
 				{"max-request", "identical", diskimage.ExtStatusCandidate, false, 2, "18446744073709551615", "recorded-shortfall", ^uint64(0) - 1024},
 				{"needs-journal", "identical", diskimage.ExtStatusCandidate, true, 2, "1024", "recorded-at-least-requested", 0},
@@ -94,7 +95,11 @@ func TestInspectExtFromComparedRAID1Extent(t *testing.T) {
 					}
 					var output bytes.Buffer
 					args := []string{profile.command, "--compare-raid1-data", "--inspect-ext", "--gpt-partitions", "1,2"}
-					if strings.HasPrefix(tc.name, "estimate-") {
+					if tc.name == "combined-short" {
+						share := pinnedRestoreInput(t, "share.json", restoreEstimateWithInodes(1024, 0, 0, 0, 1))
+						lun := pinnedRestoreInput(t, "lun.json", combinedLUNEstimate(1024))
+						args = append(args, "--combined-restore-space-input", share, "--combined-restore-space-input", lun)
+					} else if strings.HasPrefix(tc.name, "estimate-") {
 						block, err := strconv.ParseUint(tc.request, 10, 64)
 						if err != nil {
 							t.Fatal(err)

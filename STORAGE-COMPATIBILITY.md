@@ -304,6 +304,29 @@ The report contains counts and the source digest. It omits paths and file
 contents, and refuses an altered manifest or a byte count outside the
 inspectors' supported range.
 
+### Check a combined share and LUN restore budget
+
+When a share and a LUN will be restored to the same ext filesystem, use
+both saved estimates and their independently recorded SHA-256 digests in
+one comparison. Generate each estimate for the destination block size and
+include its inode budget. Each estimate must cover a distinct pinned source
+manifest. Include each payload and its allowances once.
+
+```bash
+phantowd-lab inspect-ext-partition \
+  --combined-restore-space-input "$SHARE_ESTIMATE_SHA256=$EVIDENCE_DIR/share-restore-space.json" \
+  --combined-restore-space-input "$LUN_ESTIMATE_SHA256=$EVIDENCE_DIR/lun-restore-space.json" \
+  "$DESTINATION_IMAGE" "$DESTINATION_PARTITION_NUMBER"
+```
+
+The tool verifies each estimate digest before opening the disk image, then
+compares the sum of required bytes and inodes with the recorded counters
+of the selected filesystem. The report lists each input's digests and
+requirements. For an ext filesystem inside a qualified RAID1 extent, pass
+the same input options to the MD inspector with `--compare-raid1-data`
+and `--inspect-ext`. Run a separate comparison for each destination and
+complete the filesystem and restore checks before approving a restore.
+
 ### Review ownership and ACL identities
 
 Prepare a private JSON roster of numeric destination IDs that have been

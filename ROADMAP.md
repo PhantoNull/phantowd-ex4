@@ -3699,6 +3699,12 @@ not host/QEMU progress.
   shortage and mismatched block geometry. The filesystem review still
   applies when the counters meet both requirements.
   [LUN restore budget](STORAGE-COMPATIBILITY.md#estimate-space-for-a-lun-restore)
+  For a share and a LUN targeting one ext filesystem, the host inspectors
+  can verify both pinned estimates and compare the combined byte and inode
+  requirements against that filesystem. Synthetic coverage exercises
+  exact fits and separate shortfalls, including combined shortfalls on
+  compared MD v1.0 and v1.2 RAID1 extents.
+  [Combined restore budget](STORAGE-COMPATIBILITY.md#check-a-combined-share-and-lun-restore-budget)
   The ARMv5 SMB fixture also publishes a synthetic share restored from a
   GNU tar archive. The previously built RC0 image denied the permitted
   read with Samba built without ACL support. RC0 now selects the Buildroot
