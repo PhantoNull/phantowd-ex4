@@ -3,6 +3,10 @@
 
 # Implementation status
 
+See the [first release evidence snapshot](board/wd/ex4/HARDWARE-QUALIFICATION.md#first-release-evidence-snapshot)
+for the current acceptance status of M0–M11. This file records component
+evidence and earlier engineering checkpoints.
+
 ## RC0 simultaneous file and block service smoke test
 
 The ARMv5 RC0 case opens SMB3, an NFSv3/TCP mount and a CHAP session with
@@ -6551,6 +6555,12 @@ Both 7.4/7.5 suites and the existing seven report projections/vet/race pass
 locally. Version-specific power JSON is checked explicitly; sentinel power
 exits are not treated as ordinary health bitmasks. No ARM runner, package,
 product parser or collector authority changes; this is characterization only.
+
+### Historical milestone estimates, 2–3 October 2026
+
+The bands below record the October planning snapshot. See the
+[first release evidence snapshot](board/wd/ex4/HARDWARE-QUALIFICATION.md#first-release-evidence-snapshot)
+for the current milestone evidence and open acceptance work.
 
 Percentages are **engineering planning estimates**, not measured test coverage,
 probabilities of success, release readiness, or a delivery-date promise. Credit
