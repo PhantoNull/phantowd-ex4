@@ -1036,6 +1036,23 @@ reproduced the combined receipt with SHA-256
 [Exact candidate and source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47225569535) ·
 [Fallback comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47177066262)
 
+The verified `9be648d9` native candidate and `a7da3e3a` ext2 fallback
+passed all nine modes. The candidate archives have the same source tree
+as promoted `develop` commit `85a959d9`. Two disposable test keys signed
+manifests bound to the exact comparison receipts and payloads. Staging
+checked 12 candidate payloads and 10 fallback payloads for a combined
+264,834,561 payload bytes. A budget short by one byte and a physical EX4
+target were refused before payload access.
+
+The fallback retained the management state and the last confirmed SMB, NFS
+and iSCSI data. It read both iSCSI LUNs and flushed fresh writes. Offline
+replay verified the two detached signatures and all nine ordered evidence
+inventories. It refused a signature from a different bundle. The campaign
+receipt SHA-256 is
+`fb3d8904d93b464e58ae3d50865f14a8d23882639664100b32b293d3b4c150ad`.
+[Candidate comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47339166718) ·
+[Fallback comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47325443686)
+
 These receipts cover disposable ARMv5 QEMU guests. The physical recovery
 and installation requirements are recorded in the board matrix.
 [Hardware qualification](HARDWARE-QUALIFICATION.md#physical-capability-matrix)
