@@ -1574,6 +1574,9 @@ are missing. **Depends on:** M1; M7 for hardware.
   Stopped boot status now checks the registry against the grant and
   distinguishes a mismatched source mount from a service target still
   occupied after shutdown. The status command leaves both mounts intact.
+  Stopped review and startup match the approved source access mode. The
+  mount owner verifies that mode on the detached copy before attaching it
+  and preserves read-only access on the service mount.
   Each clean build retains both guest logs for the registry rehearsal.
   The [comparison check](support/REPRODUCIBILITY.md#check-volume-registry-recovery-across-two-boots)
   requires both lanes to record recovery on the same state disk across

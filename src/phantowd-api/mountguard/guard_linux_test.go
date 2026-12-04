@@ -59,6 +59,16 @@ func TestIdentityContract(t *testing.T) {
 	if err := match(base, unix.Statfs_t{Type: unix.EXT4_SUPER_MAGIC, Flags: unix.ST_RDONLY}, expected, false); err != nil {
 		t.Fatal("readonly binding", err)
 	}
+	if err := match(base, unix.Statfs_t{Type: unix.EXT4_SUPER_MAGIC}, expected, false); err != nil {
+		t.Fatal("unrestricted writable binding", err)
+	}
+	expected.RequireReadOnly = true
+	if err := match(base, unix.Statfs_t{Type: unix.EXT4_SUPER_MAGIC, Flags: unix.ST_RDONLY}, expected, false); err != nil {
+		t.Fatal("required readonly binding", err)
+	}
+	if err := match(base, unix.Statfs_t{Type: unix.EXT4_SUPER_MAGIC}, expected, false); !errors.Is(err, ErrMismatch) {
+		t.Fatal("writable binding with readonly requirement", err)
+	}
 }
 
 func TestPathsAndUnavailableKernel(t *testing.T) {

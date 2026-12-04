@@ -1335,7 +1335,7 @@ and refuses non-Versatile PB machines. See the
   | `samba-state-unconfirmed` | The stopped grant found unfinished Samba state provisioning or could not confirm the layout of its published state. |
   | `storage-registry-unconfirmed` | A stopped grant could not confirm the registry revision, volume IDs, and filesystem UUIDs against its approval. |
   | `storage-target-unconfirmed` | A service mount target is unavailable or still mounted while the supervisor is stopped. |
-  | `storage-source-unconfirmed` | A source mount is unavailable or its mount identity could not be matched to the stopped grant. |
+  | `storage-source-unconfirmed` | A source mount is unavailable or its mount identity or access mode differs from the stopped grant. |
 
   A locked or unsafe lifecycle namespace causes a nonzero exit. Status
   leaves the handoff and running services intact. The stopped-state check

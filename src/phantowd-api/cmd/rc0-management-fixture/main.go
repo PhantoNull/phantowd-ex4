@@ -887,6 +887,11 @@ func serveFromInit(ctx context.Context, credentials []byte) (result error) {
 			return err
 		}
 	}
+	if os.Getenv("PHANTOWD_RC0_INIT_STATUS_FIXTURE") == "1" {
+		if err := proveStorageAccessModeAtInit(ctx); err != nil {
+			return err
+		}
+	}
 	if err := proveInitPublication(ctx); err != nil {
 		return err
 	}
@@ -1081,6 +1086,78 @@ func proveStoppedStateReview(ctx context.Context) error {
 		}
 	}
 	fmt.Println("PHANTOWD_RC0_STOPPED_STATE_REVIEW tls_changed=review tls_start=refused tls_staged=review chap_staged=review samba_staged=review evidence=retained restored=stopped")
+	return nil
+}
+
+func proveStorageAccessModeAtInit(ctx context.Context) (result error) {
+	original, err := os.ReadFile(storageProof)
+	if err != nil {
+		return err
+	}
+	readOnly := bytes.Replace(original, []byte(`"read_only":false`), []byte(`"read_only":true`), 1)
+	if bytes.Equal(original, readOnly) {
+		return errors.New("fixture storage approval was not writable")
+	}
+	if err := os.WriteFile(storageProof, readOnly, 0600); err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, os.WriteFile(storageProof, original, 0600)) }()
+	if err := func() (result error) {
+		if err := publishInitGrant(ctx, proof, nil); err != nil {
+			return err
+		}
+		defer func() { result = errors.Join(result, withdrawInitGrant(ctx)) }()
+		if err := expectInitStatus(ctx, "review-required", "storage-source-unconfirmed"); err != nil {
+			return err
+		}
+		output, err := exec.CommandContext(ctx, initHook, "start").CombinedOutput()
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || ctx.Err() != nil ||
+			!bytes.Contains(output, []byte("stage=storage-admission reason=refused")) {
+			return fmt.Errorf("init did not report the access mode startup refusal: %q (%v)", output, err)
+		}
+		return errors.Join(checkBootStorage(false), runtimeAbsent())
+	}(); err != nil {
+		return err
+	}
+
+	fd, err := unix.Open(storageSource, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, unix.Close(fd)) }()
+	if err := unix.MountSetattr(fd, "", unix.AT_EMPTY_PATH, &unix.MountAttr{Attr_set: unix.MOUNT_ATTR_RDONLY}); err != nil {
+		return err
+	}
+	defer func() {
+		result = errors.Join(result, unix.MountSetattr(fd, "", unix.AT_EMPTY_PATH, &unix.MountAttr{Attr_clr: unix.MOUNT_ATTR_RDONLY}))
+	}()
+	if err := func() (result error) {
+		if err := publishInitGrant(ctx, proof, nil); err != nil {
+			return err
+		}
+		defer func() { result = errors.Join(result, withdrawInitGrant(ctx)) }()
+		if err := expectInitStatus(ctx, "stopped", ""); err != nil {
+			return err
+		}
+		if err := runInitHook(ctx, "start"); err != nil {
+			return err
+		}
+		defer func() {
+			result = errors.Join(result, runInitHook(ctx, "stop"), checkBootStorage(false), runtimeAbsent())
+		}()
+		if err := checkBootStorage(true); err != nil {
+			return err
+		}
+		var target unix.Statfs_t
+		if unix.Statfs(storageTarget, &target) != nil || target.Flags&unix.ST_RDONLY == 0 {
+			return errors.New("service volume was not published read-only")
+		}
+		return nil
+	}(); err != nil {
+		return err
+	}
+	fmt.Println("PHANTOWD_RC0_STORAGE_ACCESS_MODE writable_source=review startup=refused target=unused readonly_source=accepted service_mount=readonly drain=verified")
 	return nil
 }
 

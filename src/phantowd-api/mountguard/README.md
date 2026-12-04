@@ -15,7 +15,8 @@ namespace/kernel. These values must not come from an HTTP client or simply be
 learned from whatever directory happens to occupy the desired path.
 `FilesystemUUID` must separately come from the intended volume in trusted
 desired policy: canonical lowercase, nonzero, 128-bit UUID text is required.
-`RequireWritable` additionally rejects read-only mounts. Filesystem magic is
+`RequireWritable` rejects read-only mounts, and `RequireReadOnly` rejects
+writable mounts. Leave both unset when either mode is acceptable. Filesystem magic is
 an identity comparison, not an approved-filesystem list or integrity check.
 
 The unique ID is `STATX_MNT_ID_UNIQUE`, not the recyclable mountinfo ID.

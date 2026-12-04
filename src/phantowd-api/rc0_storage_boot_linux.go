@@ -103,7 +103,7 @@ func (v rc0VolumeApproval) grant() (registeredStorageGrant, error) {
 		VolumeID: string(v.ID), SourcePath: filepath.Join(rc0StorageSourcesPath, string(v.ID)),
 		Expected: mountguard.Expected{MountID: v.MountID, RootInode: v.RootInode, DeviceMajor: v.DeviceMajor,
 			DeviceMinor: *v.DeviceMinor, FilesystemType: unix.EXT4_SUPER_MAGIC, FilesystemUUID: string(v.FilesystemUUID),
-			RequireWritable: !*v.ReadOnly},
+			RequireWritable: !*v.ReadOnly, RequireReadOnly: *v.ReadOnly},
 	}}
 	seenDisks := make(map[registeredDiskProof]bool, len(v.Disks))
 	for _, disk := range v.Disks {

@@ -41,6 +41,7 @@ type Expected struct {
 	FilesystemType  uint32
 	FilesystemUUID  string
 	RequireWritable bool
+	RequireReadOnly bool
 }
 
 // Root must not be copied. Close/Verify/OpenDirectory are serialized. Returned
@@ -58,7 +59,8 @@ type Root struct {
 // expected tuple and mount-root attribute. It creates nothing, follows no
 // symlinks and never substitutes an older/weaker syscall when unsupported.
 func Open(path string, expected Expected) (*Root, error) {
-	if !validAbsolute(path) || expected.MountID == 0 || expected.RootInode == 0 || expected.FilesystemType == 0 || !validUUID(expected.FilesystemUUID) {
+	if !validAbsolute(path) || expected.MountID == 0 || expected.RootInode == 0 || expected.FilesystemType == 0 ||
+		!validUUID(expected.FilesystemUUID) || expected.RequireWritable && expected.RequireReadOnly {
 		return nil, ErrUnsafe
 	}
 	fd, err := openPath(unix.AT_FDCWD, path, false)
@@ -196,7 +198,10 @@ func match(st unix.Statx_t, filesystem unix.Statfs_t, expected Expected, root bo
 	if st.Mask&required != required || (root && st.Attributes_mask&unix.STATX_ATTR_MOUNT_ROOT == 0) {
 		return ErrUnsupported
 	}
-	if st.Mode&unix.S_IFMT != unix.S_IFDIR || st.Mnt_id != expected.MountID || st.Dev_major != expected.DeviceMajor || st.Dev_minor != expected.DeviceMinor || uint32(filesystem.Type) != expected.FilesystemType || (expected.RequireWritable && filesystem.Flags&unix.ST_RDONLY != 0) {
+	readOnly := filesystem.Flags&unix.ST_RDONLY != 0
+	if st.Mode&unix.S_IFMT != unix.S_IFDIR || st.Mnt_id != expected.MountID || st.Dev_major != expected.DeviceMajor ||
+		st.Dev_minor != expected.DeviceMinor || uint32(filesystem.Type) != expected.FilesystemType ||
+		expected.RequireWritable && readOnly || expected.RequireReadOnly && !readOnly {
 		return ErrMismatch
 	}
 	if root && (st.Attributes&unix.STATX_ATTR_MOUNT_ROOT == 0 || st.Ino != expected.RootInode) {
