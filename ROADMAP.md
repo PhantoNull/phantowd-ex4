@@ -776,8 +776,12 @@ and recovery do not. **Depends on:** M0 for tests; M7 for physical placement.
   and role bytes through refused confirmations and a repeated resume, then
   separate boot admission and authentication using the original HTTPS identity.
   An explicit offline action can retain an incomplete first stage under a
-  fixed private name. Known partial roles are synced and moved as the original
-  directory. A complete stage stays available for independent resumption.
+  sequence of three fixed private names. Known partial roles are synced and
+  moved as the original directory. A complete stage stays available for
+  independent resumption. A missing earlier slot, unexpected retained state
+  or a full roster leaves the current stage available for review. The ARMv5
+  fixture verifies all three retained inodes and partial bytes across a
+  reboot, followed by authenticated HTTPS with the confirmed initial state.
   The root launcher can separately complete a volatile boot publication
   whose verified state clone survives and whose retained roles match the
   independent policy, boot record and storage proof. It creates only absent

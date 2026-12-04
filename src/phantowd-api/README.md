@@ -1062,13 +1062,14 @@ and refuses non-Versatile PB machines. See the
   `--retain-incomplete-rc0-state` with the same private parent on FD 3 and
   management stopped. Recognized temporary policy, TLS and administrator
   files remain inside the original directory. The command syncs the objects
-  and renames the entire directory to `.rc0-state.retained` on the same
-  filesystem. With no published or active stage, repeating the command
-  confirms and syncs the retained evidence. Complete staging, unknown objects,
-  published state and a second stage beside the occupied slot require review.
-  Fresh provisioning can proceed beside the retained copy using the original
-  independently verified inputs. The read-only review reports when the
-  retention slot exists.
+  and renames the entire directory on the same filesystem to the next of
+  `.rc0-state.retained`, `.rc0-state.retained-2` and `.rc0-state.retained-3`.
+  With no published or active stage, repeating the command confirms and syncs
+  the last retained attempt. Complete staging, unknown objects, a gap in
+  the retained sequence, published state or a full roster require review
+  before moving an active stage. Fresh provisioning can proceed beside the
+  intact retained copies using the original independently verified inputs.
+  The read-only review reports the retained attempt count.
 - A trusted Linux root launcher can use `--publish-rc0-state` with the same
   admitted parent on FD 3 and a private read-only copy of the independently
   confirmed policy on FD 4. Supply `--nas-installation-id`,

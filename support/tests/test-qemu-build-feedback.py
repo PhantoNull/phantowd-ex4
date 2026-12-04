@@ -490,6 +490,8 @@ class BuildFeedbackTests(unittest.TestCase):
         replay = "EXT4-fs (sdb): recovery complete"
         retained = ("PHANTOWD_RC0_INITIAL_RETENTION_READY original_inode=retained partial_bytes=unchanged "
                     "no_replace=verified retry=verified renewed_provisioning=verified published_state=protected")
+        repeated = ("PHANTOWD_RC0_INITIAL_REPEATED_RETENTION retained=3 slots=contiguous originals=matched "
+                    "unavailable=refused full=refused renewed=verified")
         reviewed = ("PHANTOWD_RC0_INITIAL_REVIEW_READY busy=refused empty=verified incomplete=verified fifo=refused "
                     "conflict=flagged unknown=flagged published=verified")
         recovered = ("PHANTOWD_RC0_INITIAL_RECOVERY_READY mismatch=refused aliases=refused unknown=retained "
@@ -501,10 +503,12 @@ class BuildFeedbackTests(unittest.TestCase):
             stage_log = pathlib.Path(temporary) / "stage.log"
             recovery_log = pathlib.Path(temporary) / "recover.log"
 
-            def check(stage, recovery, expected, strict=True):
+            def check(stage, recovery, expected, strict=True, repeats=False):
                 stage_log.write_text("\n".join(stage) + "\n")
                 recovery_log.write_text("\n".join(recovery) + "\n")
                 arguments = ["--require-console"] if strict else []
+                if repeats:
+                    arguments.append("--require-repeated-retention")
                 result = subprocess.run(["sh", script, *arguments, stage_log, recovery_log],
                                         check=False, capture_output=True, text=True)
                 self.assertEqual(result.returncode, expected, result.stderr)
@@ -516,6 +520,11 @@ class BuildFeedbackTests(unittest.TestCase):
             check(stage_rows, (replay, resume, retained, reviewed, recovered, reboot), 1)
             check(stage_rows, (resume, replay, resume, retained, reviewed, recovered, reboot), 1)
             check(stage_rows, (replay, resume, resume, resume, retained, reviewed, recovered, reboot), 1)
+            current = (replay, resume, resume, retained, repeated, reviewed, recovered, reboot)
+            check(stage_rows, current, 0, repeats=True)
+            check(stage_rows, recovery_rows, 1, repeats=True)
+            check(stage_rows, (replay, resume, resume, repeated, retained, reviewed, recovered, reboot), 1, repeats=True)
+            check(stage_rows, (replay, resume, resume, retained, repeated, repeated, reviewed, recovered, reboot), 1, repeats=True)
 
     def test_archive_rehearsal_checks_preview_before_opening_images(self):
         script = ROOT / "support/qemu-rc0-archive-rollback.sh"

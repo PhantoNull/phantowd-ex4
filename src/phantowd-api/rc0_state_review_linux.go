@@ -19,12 +19,13 @@ import (
 )
 
 type rc0StateReview struct {
-	SchemaVersion int      `json:"schema_version"`
-	Status        string   `json:"status"`
-	Published     string   `json:"published"`
-	Staged        string   `json:"staged"`
-	Retained      string   `json:"retained,omitempty"`
-	MissingRoles  []string `json:"missing_stage_roles,omitempty"`
+	SchemaVersion      int      `json:"schema_version"`
+	Status             string   `json:"status"`
+	Published          string   `json:"published"`
+	Staged             string   `json:"staged"`
+	Retained           string   `json:"retained,omitempty"`
+	RetainedStageCount int      `json:"retained_stage_count,omitempty"`
+	MissingRoles       []string `json:"missing_stage_roles,omitempty"`
 }
 
 func lockInheritedRC0StateRoot() (*os.File, error) {
@@ -68,12 +69,13 @@ func inspectRC0InitialState(root *os.File) (rc0StateReview, error) {
 	}
 	published, publishedStatus := openRC0ReviewDirectory(root, rc0StateName, 0)
 	stage, stageStatus := openRC0ReviewDirectory(root, rc0StateStage, 0)
-	retained, retainedStatus := openRC0ReviewDirectory(root, rc0StateRetained, 0)
 	report.Published, report.Staged = publishedStatus, stageStatus
-	if retainedStatus != "absent" {
-		report.Retained = retainedStatus
+	if _, count, err := inspectRC0RetainedStages(root); err != nil {
+		report.Retained = "unavailable"
+	} else if count > 0 {
+		report.Retained, report.RetainedStageCount = "present", count
 	}
-	for _, directory := range []*os.File{published, stage, retained} {
+	for _, directory := range []*os.File{published, stage} {
 		if directory != nil {
 			defer directory.Close()
 		}

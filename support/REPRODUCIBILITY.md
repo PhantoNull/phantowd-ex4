@@ -809,13 +809,13 @@ EX4 campaign.
 Each clean RC0 build retains separate staging and recovery guest logs with
 its source record and image checksums. The staging log includes the synced
 state marker and the host's confirmed interruption. The recovery log must
-show ext4 journal replay before preserving the incomplete attempt, then review,
+show ext4 journal replay before checking the preserved incomplete attempts, then review,
 authenticated HTTPS and an unmounted reboot. The comparison job checks both
 archives before keeping the full receipt. Recheck one archived lane from the
 exact source checkout named by the receipt.
 
 ```sh
-sh support/rc0-reproducibility-receipt.sh --verify-initial-recovery-console \
+sh support/rc0-reproducibility-receipt.sh --verify-initial-recovery-repeated-retention \
   "$INITIAL_RECOVERY_ARCHIVE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$BUILD_LANE"
 ```
 
@@ -826,8 +826,10 @@ terminal before syncing state. The second boot
 must resume and retry through the same terminal interface. Each action
 checks the terminal settings before supplying credentials and after the
 command exits. The checker requires both console confirmations before the
-original-state and HTTPS recovery markers. Use `--verify-initial-recovery`
-for earlier runs whose recorded workflow used that option.
+original-state and HTTPS recovery markers. The repeated-retention record
+requires three original directories with their bytes intact and refusal
+when the retained sequence has a gap or all its slots are occupied.
+Use the option selected by the exact checkout for older runs.
 
 ## Verify the management certificate across boots
 

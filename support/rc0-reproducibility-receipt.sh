@@ -15,7 +15,7 @@ case "${1:-}" in
         run_attempt=$3
         lane=$4
         ;;
-    --verify-candidate|--verify-trial|--verify-trial-post-reboot|--verify-trial-preparation-boot|--verify-trial-first-boot-deadline|--verify-trial-fallback-approval|--verify-mixed|--verify-cooling-hold|--verify-cooling-console|--verify-cooling-trial-history|--verify-cooling-runtime|--verify-cooling-runtime-iscsi|--verify-network-trial|--verify-initial-recovery|--verify-initial-recovery-console|--verify-tls-persistence|--verify-tls-and-boot-resumption|--verify-tls-repeated-media|--verify-nas-restore|--verify-nas-restore-recovery|--verify-nas-restore-old-receipt|--verify-nas-restore-repeated-receipt|--verify-nas-restore-repeated-unpublished|--verify-volume-registry|--verify-state-recovery|--verify-smb|--verify-smb-with-read-only|--verify-storage-read-only|--verify-nfs-recovery)
+    --verify-candidate|--verify-trial|--verify-trial-post-reboot|--verify-trial-preparation-boot|--verify-trial-first-boot-deadline|--verify-trial-fallback-approval|--verify-mixed|--verify-cooling-hold|--verify-cooling-console|--verify-cooling-trial-history|--verify-cooling-runtime|--verify-cooling-runtime-iscsi|--verify-network-trial|--verify-initial-recovery|--verify-initial-recovery-console|--verify-initial-recovery-repeated-retention|--verify-tls-persistence|--verify-tls-and-boot-resumption|--verify-tls-repeated-media|--verify-nas-restore|--verify-nas-restore-recovery|--verify-nas-restore-old-receipt|--verify-nas-restore-repeated-receipt|--verify-nas-restore-repeated-unpublished|--verify-volume-registry|--verify-state-recovery|--verify-smb|--verify-smb-with-read-only|--verify-storage-read-only|--verify-nfs-recovery)
         if [ "$#" -ne 6 ] && { [ "$1" != --verify-state-recovery ] || [ "$#" -ne 7 ]; }; then
             echo "usage: $0 $1 EVIDENCE-DIRECTORY RECEIPT RUN-ID RUN-ATTEMPT {one|two} [STATE-RECOVERY-LAYOUT]" >&2
             exit 2
@@ -188,14 +188,14 @@ if [ "$mode" = verify-mixed ]; then
 fi
 
 case "$mode" in
-verify-cooling-hold|verify-cooling-console|verify-cooling-trial-history|verify-cooling-runtime|verify-cooling-runtime-iscsi|verify-network-trial|verify-initial-recovery|verify-initial-recovery-console|verify-tls-persistence|verify-tls-and-boot-resumption|verify-tls-repeated-media|verify-nas-restore|verify-nas-restore-recovery|verify-nas-restore-old-receipt|verify-nas-restore-repeated-receipt|verify-nas-restore-repeated-unpublished|verify-volume-registry|verify-state-recovery|verify-smb|verify-smb-with-read-only|verify-storage-read-only|verify-nfs-recovery)
+verify-cooling-hold|verify-cooling-console|verify-cooling-trial-history|verify-cooling-runtime|verify-cooling-runtime-iscsi|verify-network-trial|verify-initial-recovery|verify-initial-recovery-console|verify-initial-recovery-repeated-retention|verify-tls-persistence|verify-tls-and-boot-resumption|verify-tls-repeated-media|verify-nas-restore|verify-nas-restore-recovery|verify-nas-restore-old-receipt|verify-nas-restore-repeated-receipt|verify-nas-restore-repeated-unpublished|verify-volume-registry|verify-state-recovery|verify-smb|verify-smb-with-read-only|verify-storage-read-only|verify-nfs-recovery)
     evidence_mode=${mode#verify-}
     case "$evidence_mode" in
         cooling-hold|cooling-console|cooling-trial-history) set -- rc0-management.cooling-hold.log ;;
         cooling-runtime|cooling-runtime-iscsi) set -- rc0-management.mixed-cooling-loss-server.log rc0-management.mixed-cooling-loss-client.log ;;
         storage-read-only) set -- rc0-management.mixed-storage-read-only-server.log rc0-management.mixed-storage-read-only-client.log ;;
         network-trial) set -- rc0-network-trial.log ;;
-        initial-recovery|initial-recovery-console) set -- rc0-management.initial-recovery-stage.log rc0-management.initial-recovery-resume.log ;;
+        initial-recovery|initial-recovery-console|initial-recovery-repeated-retention) set -- rc0-management.initial-recovery-stage.log rc0-management.initial-recovery-resume.log ;;
         tls-persistence|tls-and-boot-resumption|tls-repeated-media) set -- rc0-management.seed.log rc0-management.verify.log rc0-management.rotated.log ;;
         volume-registry) set -- rc0-management.registry-seed.log rc0-management.registry-reopen.log ;;
         smb|smb-with-read-only)
@@ -311,11 +311,12 @@ verify-cooling-hold|verify-cooling-console|verify-cooling-trial-history|verify-c
                 exit 1
             fi
             ;;
-        initial-recovery|initial-recovery-console)
+        initial-recovery|initial-recovery-console|initial-recovery-repeated-retention)
             set -- "$left/$1" "$left/$2"
-            if [ "$evidence_mode" = initial-recovery-console ]; then
-                set -- --require-console "$@"
-            fi
+            case "$evidence_mode" in
+                initial-recovery-console) set -- --require-console "$@" ;;
+                initial-recovery-repeated-retention) set -- --require-console --require-repeated-retention "$@" ;;
+            esac
             if ! sh "$script_dir/qemu-rc0-check-initial-recovery.sh" "$@" >&2; then
                 echo 'initial-recovery evidence lacks ordered staging, interruption, recovery and reboot markers' >&2
                 exit 1

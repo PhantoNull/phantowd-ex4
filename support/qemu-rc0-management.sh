@@ -674,7 +674,7 @@ run_initial_recovery() {
     run_boot initial-recovery-stage "$recovery_disk" "$confirmation_disk"
     run_boot initial-recovery-resume "$recovery_disk" "$confirmation_disk"
     stage_log="$log_prefix.initial-recovery-stage.log"
-    set -- "$stage_log" "$log"
+    set -- --require-repeated-retention "$stage_log" "$log"
     if [ "$console_fixture" = 1 ]; then
         set -- --require-console "$@"
     fi

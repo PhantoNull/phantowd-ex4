@@ -77,7 +77,10 @@ case "$workflow" in
     *) echo 'The recorded RC0 workflow has no supported cooling comparison' >&2; exit 1 ;;
 esac
 initial_check=initial-recovery
-case "$workflow" in *'--verify-initial-recovery-console '*) initial_check=initial-recovery-console ;; esac
+case "$workflow" in
+    *'--verify-initial-recovery-repeated-retention '*) initial_check=initial-recovery-repeated-retention ;;
+    *'--verify-initial-recovery-console '*) initial_check=initial-recovery-console ;;
+esac
 restore_check=nas-restore
 case "$workflow" in
     *'--verify-nas-restore-repeated-unpublished '*) restore_check=nas-restore-repeated-unpublished ;;

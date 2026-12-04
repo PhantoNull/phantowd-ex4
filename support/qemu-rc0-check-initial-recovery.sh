@@ -4,8 +4,13 @@
 set -eu
 
 console=0
+repeated=0
 if [ "${1:-}" = --require-console ]; then
     console=1
+    shift
+fi
+if [ "${1:-}" = --require-repeated-retention ]; then
+    repeated=1
     shift
 fi
 if [ "$#" -ne 2 ] || [ ! -f "$1" ] || [ -L "$1" ] || [ ! -f "$2" ] || [ -L "$2" ]; then
@@ -13,7 +18,7 @@ if [ "$#" -ne 2 ] || [ ! -f "$1" ] || [ -L "$1" ] || [ ! -f "$2" ] || [ -L "$2" 
     exit 1
 fi
 
-awk -v console="$console" '
+awk -v console="$console" -v repeated="$repeated" '
     BEGIN {
         resume_count = 1
         if (console) {
@@ -26,6 +31,8 @@ awk -v console="$console" '
         stage[++stage_count] = "PHANTOWD_RC0_INITIAL_RECOVERY_INTERRUPTED guest=armv5 signal=SIGKILL synced=true"
         tail_start = resume_count + 1
         resume[++resume_count] = "PHANTOWD_RC0_INITIAL_RETENTION_READY original_inode=retained partial_bytes=unchanged no_replace=verified retry=verified renewed_provisioning=verified published_state=protected"
+        if (repeated)
+            resume[++resume_count] = "PHANTOWD_RC0_INITIAL_REPEATED_RETENTION retained=3 slots=contiguous originals=matched unavailable=refused full=refused renewed=verified"
         resume[++resume_count] = "PHANTOWD_RC0_INITIAL_REVIEW_READY busy=refused empty=verified incomplete=verified fifo=refused conflict=flagged unknown=flagged published=verified"
         resume[++resume_count] = "PHANTOWD_RC0_INITIAL_RECOVERY_READY mismatch=refused aliases=refused unknown=retained roles=unchanged retry=verified https_admin=verified unmounted=true"
     }
