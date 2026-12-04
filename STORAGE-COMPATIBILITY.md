@@ -327,6 +327,36 @@ the same input options to the MD inspector with `--compare-raid1-data`
 and `--inspect-ext`. Run a separate comparison for each destination and
 complete the filesystem and restore checks before approving a restore.
 
+### Verify a restored share and LUNs on the same volume
+
+For an exact share restore with its original numeric ownership, place the
+restored share and the LUN backing files in two distinct direct child
+directories of the destination root. Quiesce both sets together. Keep the
+share archive, both source manifests, and the raw LUN backups on independent
+storage. Verify the destination capacity before restoring the data, then
+check the finished copies with the recorded pins.
+
+```bash
+python3 -B support/volume_restore_evidence.py "$RESTORED_VOLUME" \
+  --share-directory "$SHARE_DIRECTORY_NAME" \
+  --share-manifest "$SHARE_MANIFEST" --share-manifest-sha256 "$SHARE_MANIFEST_SHA256" \
+  --share-backup-archive "$SHARE_ARCHIVE" --share-backup-sha256 "$SHARE_ARCHIVE_SHA256" \
+  --lun-directory "$LUN_DIRECTORY_NAME" \
+  --lun-manifest "$LUN_MANIFEST" --lun-manifest-sha256 "$LUN_MANIFEST_SHA256" \
+  --raw-lun-backup-directory "$RAW_LUN_BACKUP_DIRECTORY" \
+  --rc0-api "$HOST_PHANTOWD_API" > "$EVIDENCE_DIR/volume-restore.json"
+```
+
+The verifier checks both children on the exact Linux mount of the given root
+and holds the backup and restored LUN objects through the share check. It
+rechecks the share tree and LUN files before emitting evidence without paths.
+It returns exit 0 only when both restored sets verify. Exit 2 reports a
+share mismatch or a LUN refusal. Invalid or changed inputs can return exit 1
+with a diagnostic on stderr. Omitting `--rc0-api` selects `SEEK_HOLE` for the
+allocation check. Application readback, client access, configuration and
+physical migration still require their own checks. For an identity migration,
+use the remapped share verification described below.
+
 ### Review ownership and ACL identities
 
 Prepare a private JSON roster of numeric destination IDs that have been

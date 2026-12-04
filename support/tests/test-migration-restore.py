@@ -24,6 +24,7 @@ sys.path.insert(0, str(SUPPORT))
 import lun_restore_evidence
 import share_identity_review
 import share_restore_evidence
+import volume_restore_evidence
 from share_restore_evidence import manifest
 
 
@@ -1025,7 +1026,134 @@ def rehearse_lun_restore_space(root):
     print("PHANTOWD_LUN_RESTORE_SPACE pin=verified rounding=per-lun inodes=verified geometry=verified overflow=refused")
 
 
-def rehearse_lun_restore(root):
+def rehearse_shared_volume(root, source, source_pin, archive, archive_pin, lun_backup, lun_pin):
+    volume = root / "shared-volume"
+    volume.mkdir()
+    share = volume / "share"
+    restore(archive, share)
+    luns = volume / "luns"
+    luns.mkdir()
+    backups = root / "raw-volume-backups"
+    backups.mkdir()
+    restored_lun = luns / "checkpoint.raw"
+    copy_lun(lun_backup, backups / restored_lun.name)
+    copy_lun(backups / restored_lun.name, restored_lun, preallocate=True)
+    lun_manifest = root / "volume-lun-manifest.json"
+    lun_manifest.write_text(json.dumps({
+        "format": lun_restore_evidence.LUN_SET_MANIFEST,
+        "luns": [{"file": restored_lun.name, "capacity_bytes": LUN_CAPACITY,
+                  "sha256": lun_pin, "ext4_uuid": LUN_FS_UUID}],
+    }), encoding="utf-8")
+    lun_manifest_pin = digest(lun_manifest)
+    argv = [
+        str(volume), "--share-directory", share.name, "--share-manifest", str(source),
+        "--share-manifest-sha256", source_pin, "--share-backup-archive", str(archive),
+        "--share-backup-sha256", archive_pin, "--lun-directory", luns.name,
+        "--lun-manifest", str(lun_manifest), "--lun-manifest-sha256", lun_manifest_pin,
+        "--raw-lun-backup-directory", str(backups),
+    ]
+    api = os.environ.get("PHANTOWD_RC0_ALLOCATION_API")
+    if api:
+        argv.extend(("--rc0-api", api))
+    command = [sys.executable, "-B", str(SUPPORT / "volume_restore_evidence.py"), *argv]
+    verified = subprocess.run(command, capture_output=True, timeout=30)
+    require(verified.returncode == 0, "the shared volume must verify both restored payloads")
+    report = json.loads(verified.stdout)
+    require(report["verified"] and report["share"]["verified"] and report["lun_set"]["verified"] and
+            report["share"]["source_manifest_sha256"] == source_pin and
+            report["share"]["backup_archive_sha256"] == archive_pin and
+            report["lun_set"]["manifest_sha256"] == lun_manifest_pin and
+            report["lun_set"]["luns_verified"] == report["lun_set"]["backup_luns_verified"] ==
+            report["lun_set"]["ext4_filesystems_checked"] == 1 and
+            os.fsencode(root) not in verified.stdout and os.fsencode(restored_lun.name) not in verified.stdout,
+            "combined evidence must agree with the independent pins and omit private paths")
+    require(report["lun_set"]["allocation_check"] == ("rc0-ext4-extents" if api else "seek-hole") and
+            (not api or report["lun_set"]["allocation_verifier_sha256"] == digest(Path(api))) and
+            ext_tool("debugfs", "-R", "cat /checkpoint", restored_lun) == LUN_CONTENT,
+            "the restored LUN must retain its allocation evidence and application data")
+
+    document = share / "data/document"
+    permissions = stat.S_IMODE(document.stat().st_mode)
+    document.chmod(permissions ^ stat.S_IWUSR)
+    mismatched = subprocess.run(command, capture_output=True, timeout=30)
+    require(mismatched.returncode == 2 and
+            json.loads(mismatched.stdout)["share"]["differences"]["permissions"] == 2,
+            "a metadata change on the restored share must fail the combined verification")
+    document.chmod(permissions)
+
+    raw_backup = backups / restored_lun.name
+    with raw_backup.open("r+b") as file:
+        original_byte = file.read(1)
+        file.seek(0)
+        file.write(bytes((original_byte[0] ^ 1,)))
+    refused = subprocess.run(command, capture_output=True, timeout=30)
+    require(refused.returncode == 2 and json.loads(refused.stdout) == {
+        "format": volume_restore_evidence.FORMAT, "verified": False,
+        "input": "backup", "reason": "digest", "lun": 1,
+    }, "a damaged raw backup must fail even when the restored files match")
+    with raw_backup.open("r+b") as file:
+        file.write(original_byte)
+
+    args = volume_restore_evidence.parse_args(argv)
+    original_mount_id = lun_restore_evidence.mount_id
+    with mock.patch.object(lun_restore_evidence, "mount_id", side_effect=lambda fd: original_mount_id(fd) + 1):
+        try:
+            volume_restore_evidence.verify_volume(args)
+        except lun_restore_evidence.LUNSetFailure as error:
+            require(error.role == "restore" and error.reason == "mount-crossing",
+                    "a valid LUN on a different mount must be refused")
+        else:
+            raise RuntimeError("the combined check accepted a LUN on another mount")
+    observed_mount = share_restore_evidence.mount_id
+    with mock.patch.object(share_restore_evidence, "mount_id", side_effect=lambda fd: observed_mount(fd) + 1):
+        try:
+            volume_restore_evidence.verify_volume(args)
+        except RuntimeError as error:
+            require(str(error) == "share root is on a different mount",
+                    "a valid share on a different mount must be refused")
+        else:
+            raise RuntimeError("the combined check accepted a share on another mount")
+
+    replacement = root / "late-lun-copy"
+    copy_lun(restored_lun, replacement, preallocate=True)
+    original_inode = restored_lun.stat().st_ino
+    original_entries = volume_restore_evidence.manifest_entries
+
+    def replace_lun_during_share_verification(tree):
+        replacement.replace(restored_lun)
+        return original_entries(tree)
+
+    with mock.patch.object(volume_restore_evidence, "manifest_entries",
+                           side_effect=replace_lun_during_share_verification):
+        try:
+            volume_restore_evidence.verify_volume(args)
+        except lun_restore_evidence.LUNSetFailure as error:
+            require(error.role == "restore" and error.reason == "changed",
+                    "late LUN replacement must identify the changed restored object")
+        else:
+            raise RuntimeError("the combined check accepted a late LUN replacement")
+    require(restored_lun.stat().st_ino != original_inode and digest(restored_lun) == lun_pin and
+            digest(archive) == archive_pin and digest(raw_backup) == lun_pin,
+            "the replacement must have identical bytes and the backups must stay intact")
+
+    def change_share_during_comparison(tree):
+        document.chmod(permissions ^ stat.S_IWUSR)
+        return original_entries(tree)
+
+    with mock.patch.object(volume_restore_evidence, "manifest_entries", side_effect=change_share_during_comparison):
+        try:
+            volume_restore_evidence.verify_volume(args)
+        except RuntimeError as error:
+            require("entry changed during collection" in str(error),
+                    "the share tree must still match its captured metadata at the end of the check")
+        else:
+            raise RuntimeError("the combined check accepted a late change to a share file")
+    print("PHANTOWD_SHARED_VOLUME_RESTORE share=verified lun=verified mount=verified "
+          "metadata_change=refused raw_backup_change=refused wrong_mount=refused "
+          "late_replacement=refused late_share_change=refused")
+
+
+def rehearse_lun_restore(root, share_source, share_pin, share_archive, archive_pin):
     filesystem = root / "lun-data"
     filesystem.mkdir(mode=0o700)
     (filesystem / "checkpoint").write_bytes(LUN_CONTENT)
@@ -1040,6 +1168,7 @@ def rehearse_lun_restore(root):
     copy_lun(source, backup)
     require(backup.stat().st_size == LUN_CAPACITY and digest(backup) == expected_sha256,
             "the separate LUN backup must contain the exact logical bytes")
+    rehearse_shared_volume(root, share_source, share_pin, share_archive, archive_pin, backup, expected_sha256)
     copy_lun(backup, restored, preallocate=True)
     require(check_lun_image(restored, expected_sha256) is None,
             "the restored LUN must match capacity, bytes and continuous allocation")
@@ -1236,7 +1365,7 @@ def main():
         require_collection_rechecks_earlier_directories(root)
         require_collection_reads_each_regular_inode_once(root)
         require_collection_does_not_follow_file_growth(root)
-        rehearse_lun_restore(root)
+        rehearse_lun_restore(root, pinned_source, source_pin, archive, archive_hash)
         if api := os.environ.get("PHANTOWD_RC0_ALLOCATION_API"):
             rehearse_rc0_extent_check(root, api)
     print("PHANTOWD_SHARE_RESTORE_COMPARISON exact=verified invalid=refused metadata_and_data=reported paths=withheld")

@@ -3705,6 +3705,12 @@ not host/QEMU progress.
   exact fits and separate shortfalls, including combined shortfalls on
   compared MD v1.0 and v1.2 RAID1 extents.
   [Combined restore budget](STORAGE-COMPATIBILITY.md#check-a-combined-share-and-lun-restore-budget)
+  A shared-volume rehearsal restores the original share metadata and an ext4
+  LUN to sibling directories, then verifies them against the pinned backups
+  on the same destination mount. It checks application data in the LUN and
+  refuses a changed ACL-bearing file, a damaged backup, unexpected mount
+  identities and byte-identical LUN replacement during the share check.
+  [Shared-volume restore evidence](STORAGE-COMPATIBILITY.md#verify-a-restored-share-and-luns-on-the-same-volume)
   The ARMv5 SMB fixture also publishes a synthetic share restored from a
   GNU tar archive. The previously built RC0 image denied the permitted
   read with Samba built without ACL support. RC0 now selects the Buildroot

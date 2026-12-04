@@ -270,6 +270,9 @@ python3 -B support/tests/test-migration-restore.py
 
 Use the [same manifest collector on quiesced source and restored shares](../../../STORAGE-COMPATIBILITY.md#backup-and-restore-qualification)
 to capture file and metadata evidence for a particular rehearsal.
+The host test also restores the share and a raw LUN to one destination
+mount. Use the [combined post-restore check](../../../STORAGE-COMPATIBILITY.md#verify-a-restored-share-and-luns-on-the-same-volume)
+when both payloads share a volume and the share retains its numeric owners.
 
 Keep independent backups of data, share configuration and each iSCSI LUN
 before an approved hardware trial. Follow the [storage restore requirements](../../../STORAGE-COMPATIBILITY.md#backup-and-restore-qualification)
