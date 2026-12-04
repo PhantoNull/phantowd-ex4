@@ -26,6 +26,8 @@ case "${1:-}" in
     --native-xz-fallback-interruption) native_xz=1; native_fallback=1; interrupted=1; shift ;;
     --native-xz-staged-interruption) native_xz=1; interrupted=1; pending=1; shift ;;
     --native-xz-partial-interruption) native_xz=1; interrupted=1; incomplete=1; shift ;;
+    --native-xz-fallback-staged-interruption) native_xz=1; native_fallback=1; interrupted=1; pending=1; shift ;;
+    --native-xz-fallback-partial-interruption) native_xz=1; native_fallback=1; interrupted=1; incomplete=1; shift ;;
 esac
 if [ "$#" -ne 3 ]; then
     echo 'Regular seed, verify and rotated guest logs are required' >&2

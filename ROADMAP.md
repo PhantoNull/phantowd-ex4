@@ -4833,6 +4833,14 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   with both detached signatures and hosted source and SBOM records.
   The six-mode review refused a missing password rehearsal. The existing
   five-mode review reproduced its receipt byte for byte.
+  The same source-inclusive pair now covers interruption during complete
+  and incomplete TLS publication. The older native fallback replayed the
+  ext4 journal and resumed the complete stage after separate approval.
+  With an incomplete stage it retained the original directory and served
+  the original certificate. Both boots restored authenticated HTTPS.
+  Offline review checked all eight independently pinned records, both
+  detached signatures and hosted source and SBOM evidence. The earlier
+  five- and six-mode reviews reproduced their receipts byte for byte.
   [Native fallback journal fixture](board/wd/ex4/HOST-REHEARSAL.md#rehearse-a-return-from-the-native-xz-image)
   [Native campaign replay](board/wd/ex4/HOST-REHEARSAL.md#review-the-signed-native-xz-campaign)
   A separate password interruption mode binds the same read-only boot order

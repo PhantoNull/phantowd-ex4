@@ -745,6 +745,15 @@ The fallback replays the ext4 journal, accepts the replacement password,
 rejects the previous one and presents the original TLS certificate.
 Both images boot from read-only SquashFS and use the same ext4 state disk.
 
+Use `native-xz-fallback-staged-interruption` and
+`native-xz-fallback-partial-interruption` to check two ways a TLS publication
+can be interrupted on the candidate. Give each run its own evidence directory
+and independently record its inventory pin. The native fallback resumes the
+complete stage with the separately approved certificate. It preserves an
+incomplete stage and serves the original certificate. Both cases verify
+authenticated HTTPS, journal recovery, the same state disk and read-only
+SquashFS on all three boots.
+
 To review the five base rehearsals together, use
 `native-xz-fallback-campaign` in the offline verifier command. Give it a
 directory containing one subdirectory named for each rehearsal mode.
@@ -759,6 +768,11 @@ deadline, and requires the NFS identity remap evidence.
 To include administrator password recovery as a sixth rehearsal, add the
 `native-xz-fallback-password-interruption` directory and its independently
 recorded inventory pin, then pass `--require-password-interruption`.
+
+To include the two TLS publication interruptions, add both directories and
+their independent inventory pins, then pass
+`--require-tls-publication-interruptions`. Both flags together require all
+eight rehearsals.
 
 For a source-inclusive pair, append
 `--approved-hosted-replays "$CANDIDATE_HOSTED_REPORT" "$CANDIDATE_HOSTED_SHA256" "$FALLBACK_HOSTED_REPORT" "$FALLBACK_HOSTED_SHA256"`.

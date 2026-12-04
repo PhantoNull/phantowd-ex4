@@ -353,6 +353,7 @@ class BuildFeedbackTests(unittest.TestCase):
         pending_runner = [*cut_runner[:-1], cut_runner[-1] + " publication=reviewed"]
         pending_mode = "management-staged-interruption"
         check(pending, boot, pending_runner, pending_mode)
+        native_pending = pending.copy()
         with self.assertRaisesRegex(ValueError, "ordered authenticated TLS persistence"):
             check(cut, boot, pending_runner, pending_mode)
         pending[rotated] = pending[rotated].replace(recovery_review + b"\r\n", b"")
@@ -369,6 +370,7 @@ class BuildFeedbackTests(unittest.TestCase):
         partial_runner = [*cut_runner[:-1], verifier["TLS_INCOMPLETE"]]
         partial_mode = "management-partial-interruption"
         check(partial, boot, partial_runner, partial_mode)
+        native_partial = partial.copy()
         switched = partial.copy()
         switched[rotated] = partial[rotated].replace(original.encode(), replacement.encode())
         with self.assertRaisesRegex(ValueError, "ordered authenticated TLS persistence"):
@@ -376,6 +378,25 @@ class BuildFeedbackTests(unittest.TestCase):
         partial[rotated] = partial[rotated].replace(retained + b"\r\n", b"")
         with self.assertRaisesRegex(ValueError, "ordered authenticated TLS persistence"):
             check(partial, boot, partial_runner, partial_mode)
+
+        root = b"VFS: Mounted root (squashfs filesystem) readonly on device 8:0.\r\n"
+        seed = "rc0-management.seed.log"
+        uuid = b"513d803b-fb6b-4a58-b723-08bc7a510939"
+        mount = b"EXT4-fs (sdb): mounted filesystem " + uuid + b" r/w with ordered data mode.\r\n"
+        for mode, logs, events in zip(verifier["NATIVE_FALLBACK_TLS_PUBLICATION_MODES"],
+                                       (native_pending, native_partial), (pending_runner, partial_runner), strict=True):
+            with self.subTest(mode=mode):
+                logs[seed] = root + mount + logs[seed]
+                logs[candidate] = root + mount + logs[candidate]
+                logs[rotated] = root + logs[rotated].replace(recovery, recovery + mount, 1)
+                check(logs, boot, events, mode)
+                for phase, old, new in ((seed, b"squashfs", b"ext2"), (rotated, b"squashfs", b"ext2"),
+                                        (rotated, uuid, b"613d803b-fb6b-4a58-b723-08bc7a510939"),
+                                        (rotated, recovery, b"")):
+                    changed = {**logs, phase: logs[phase].replace(old, new, 1)}
+                    with self.subTest(phase=phase, old=old), self.assertRaisesRegex(
+                            ValueError, "ordered authenticated TLS persistence"):
+                        check(changed, boot, events, mode)
 
         cut[candidate] = cut[candidate].replace(interrupted.encode(), b"")
         with self.assertRaisesRegex(ValueError, "ordered authenticated TLS persistence"):

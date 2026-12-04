@@ -35,9 +35,11 @@ NATIVE_FALLBACK_SMB_MODE = "native-xz-fallback-smb-interruption"
 NATIVE_FALLBACK_ISCSI_MODE = "native-xz-fallback-iscsi-interruption"
 NATIVE_FALLBACK_SERVICE_MODES = (NATIVE_FALLBACK_NFS_MODE, NATIVE_FALLBACK_SMB_MODE, NATIVE_FALLBACK_ISCSI_MODE)
 NATIVE_FALLBACK_CAMPAIGN_MODES = (NATIVE_FALLBACK_TRIAL_MODE, NATIVE_FALLBACK_MANAGEMENT_MODE, *NATIVE_FALLBACK_SERVICE_MODES)
+NATIVE_FALLBACK_TLS_PUBLICATION_MODES = ("native-xz-fallback-staged-interruption", "native-xz-fallback-partial-interruption")
+SIGNED_TLS_PUBLICATION_MODES = (*NATIVE_TLS_PUBLICATION_MODES, *NATIVE_FALLBACK_TLS_PUBLICATION_MODES)
 NATIVE_PASSWORD_MODE = "native-xz-password-interruption"
 NATIVE_FALLBACK_PASSWORD_MODE = "native-xz-fallback-password-interruption"
-NATIVE_FALLBACK_MODES = (*NATIVE_FALLBACK_CAMPAIGN_MODES, NATIVE_FALLBACK_PASSWORD_MODE)
+NATIVE_FALLBACK_MODES = (*NATIVE_FALLBACK_CAMPAIGN_MODES, NATIVE_FALLBACK_PASSWORD_MODE, *NATIVE_FALLBACK_TLS_PUBLICATION_MODES)
 NATIVE_PASSWORD_MODES = (NATIVE_PASSWORD_MODE, NATIVE_FALLBACK_PASSWORD_MODE)
 NATIVE_SERVICE_MODES = tuple(f"native-xz-{mode}" for mode in PHASES)
 SIGNED_NATIVE_MODES = (NATIVE_TRIAL_MODE, *NATIVE_FALLBACK_MODES, NATIVE_PASSWORD_MODE,
@@ -105,7 +107,7 @@ def expected_files(mode):
     names.update(("release-preview.json", "runner.log"))
     if mode in TRIAL_MODES:
         names.add("fallback-review-api.sha256")
-    elif mode in (*MANAGEMENT_MODES, *NATIVE_MANAGEMENT_MODES, *NATIVE_TLS_PUBLICATION_MODES,
+    elif mode in (*MANAGEMENT_MODES, *NATIVE_MANAGEMENT_MODES, *SIGNED_TLS_PUBLICATION_MODES,
                   *NATIVE_PASSWORD_MODES, NATIVE_FALLBACK_MANAGEMENT_MODE):
         names.update(f"rc0-management.{phase}.log" for phase, _ in MANAGEMENT_BOOTS)
     else:
@@ -217,11 +219,11 @@ def check_management_rollback(content, boot, lines, mode="management-rollback", 
     interrupted = mode not in ("management-rollback", "native-xz-rollback")
     if require_seed_rollback and interrupted:
         raise ValueError("seed rollback evidence requires a clean management rollback")
-    pending = mode in ("management-staged-interruption", "native-xz-staged-interruption")
-    incomplete = mode in ("management-partial-interruption", "native-xz-partial-interruption")
+    pending = mode.endswith("-staged-interruption")
+    incomplete = mode.endswith("-partial-interruption")
     with tempfile.TemporaryDirectory(prefix="phantowd-tls-evidence-") as directory:
         command = ["sh", SUPPORT / "qemu-rc0-check-tls-persistence.sh"]
-        if mode in NATIVE_TLS_PUBLICATION_MODES:
+        if mode in SIGNED_TLS_PUBLICATION_MODES:
             command.append(f"--{mode}")
         elif incomplete:
             command.append("--incomplete-publication")
@@ -318,7 +320,7 @@ def check_runner(mode, content, boot, pair, require_preparation_boot=False, requ
         if [line for line in lines if line.startswith("PHANTOWD_RC0_")] != [*expected, summary]:
             raise ValueError("the password rehearsal runner has the wrong fallback, candidate and fallback boot order")
         return
-    if mode in (*MANAGEMENT_MODES, *NATIVE_MANAGEMENT_MODES, *NATIVE_TLS_PUBLICATION_MODES, NATIVE_FALLBACK_MANAGEMENT_MODE):
+    if mode in (*MANAGEMENT_MODES, *NATIVE_MANAGEMENT_MODES, *SIGNED_TLS_PUBLICATION_MODES, NATIVE_FALLBACK_MANAGEMENT_MODE):
         return check_management_rollback(content, boot, lines, mode,
                                          require_seed_rollback and mode in ("management-rollback", "native-xz-rollback"))
     if mode in TRIAL_MODES:
@@ -578,9 +580,10 @@ def verify_campaign(campaign, directory, candidate, fallback, preview_digest, ap
         password_mode = NATIVE_FALLBACK_PASSWORD_MODE if native_fallback else NATIVE_PASSWORD_MODE
         modes = (*modes, password_mode)
     if require_tls_publication_interruptions:
-        if campaign != NATIVE_CAMPAIGN:
+        if not native:
             raise ValueError("TLS publication interruptions apply only to the native XZ campaign")
-        modes = (*modes, *NATIVE_TLS_PUBLICATION_MODES)
+        tls_modes = NATIVE_FALLBACK_TLS_PUBLICATION_MODES if native_fallback else NATIVE_TLS_PUBLICATION_MODES
+        modes = (*modes, *tls_modes)
     approved = read_campaign_pins(approvals, modes)
     if directory.is_symlink() or not directory.is_dir():
         raise ValueError("a recovery campaign evidence directory is required")
@@ -730,7 +733,7 @@ def main():
         parser.error("--require-fallback-approval applies to journal trial and campaign modes")
     if args.require_password_interruption and args.mode not in NATIVE_CAMPAIGNS:
         parser.error("--require-password-interruption applies only to the native XZ campaign")
-    if args.require_tls_publication_interruptions and args.mode != NATIVE_CAMPAIGN:
+    if args.require_tls_publication_interruptions and args.mode not in NATIVE_CAMPAIGNS:
         parser.error("--require-tls-publication-interruptions applies only to the native XZ campaign")
     if args.require_service_boot_sets and args.mode not in (*PHASES, *NATIVE_SERVICE_MODES, *NATIVE_FALLBACK_SERVICE_MODES, *CAMPAIGNS):
         parser.error("--require-service-boot-sets applies to service interruption and campaign modes")
