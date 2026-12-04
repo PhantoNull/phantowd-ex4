@@ -1146,6 +1146,16 @@ checkout has SHA-256
 [PR comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47208774571) ·
 [Promoted commit](https://github.com/PhantoNull/phantowd-ex4/commit/bd83f7a18698f62dc20508e1a411002b179d20ce)
 
+Both clean builds on the promoted `develop` commit `bd83f7a` also passed.
+Independent replay checked all 29 ZIP sizes and SHA-256 digests, reproduced
+both comparison receipts and verified 20 ext2 guest reports, the retained
+native guest logs, both packaged Go SBOM records and both license inventories.
+The ext2 image inventories and the native image, kernel, device tree and
+packing report match the audited PR checkout. The reproduced comparison
+receipt has SHA-256
+`78014d9963be29a56e9839b921f3c0289440b6a63d337d0d712b4f3991005e21`.
+[Exact develop comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47225435396)
+
 Initial account setup now records a separate interval. The offline console
 checks the stable journal for requests to set an initial password or enable
 an account before it prepares Samba. In one sequential local comparison with
