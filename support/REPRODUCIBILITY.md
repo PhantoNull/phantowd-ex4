@@ -275,8 +275,10 @@ For an available successful GitHub Actions run, the hosted replay downloads
 the required archives by artifact ID, checks their size and SHA-256 against
 GitHub, and calls the same offline verifier in the exact checkout.
 Use Linux with an authenticated `gh`, Python 3, Git and GNU coreutils.
-For native XZ and SBOM checks, also provide `debugfs` and the tools required
-by the exact checkout's verifier.
+For native XZ checks, provide runnable `unsquashfs` and `debugfs` on
+`PATH`. SBOM checks also require `debugfs`, the pinned host Go toolchain
+and the pinned SPDX schema. The replay checks filesystem tools before
+downloading.
 
 ```sh
 python3 -B support/verify-hosted-rc0-run.py "$RC0_CHECKOUT" "$RUN_ID" "$RUN_ATTEMPT" \

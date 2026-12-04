@@ -47,6 +47,18 @@ def make_target_position(script, target):
 
 
 class BuildFeedbackTests(unittest.TestCase):
+    def test_hosted_replay_stops_before_download_when_xz_tool_cannot_start(self):
+        verifier = runpy.run_path(str(ROOT / "support/verify-hosted-rc0-run.py"))["verify_run"]
+        args = mock.Mock(checkout=ROOT, run=42, attempt=1, with_source=False, with_sbom=None)
+        replies = ["a" * 40 + "\n", "phantowd-rc0-xz-comparison-1\n"]
+        failure = subprocess.CalledProcessError(127, ["unsquashfs", "-help"])
+        with mock.patch("subprocess.check_output", side_effect=replies), \
+                mock.patch("subprocess.run", side_effect=failure) as start:
+            with self.assertRaisesRegex(ValueError, "unsquashfs must be runnable"):
+                verifier(args)
+        start.assert_called_once_with(["unsquashfs", "-help"], stdout=subprocess.DEVNULL,
+                                      stderr=subprocess.DEVNULL, timeout=10, check=True)
+
     def test_hosted_replay_requires_exact_attempt_and_archive_identity(self):
         verifier = runpy.run_path(str(ROOT / "support/verify-hosted-rc0-run.py"))
         head, merge = "a" * 40, "b" * 40

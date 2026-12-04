@@ -154,6 +154,14 @@ def extract_archive(path, directory):
                         raise ValueError("extracted archive member differs from its declared size")
 
 
+def require_host_tool(name, option):
+    try:
+        subprocess.run([name, option], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       timeout=10, check=True)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ValueError(f"{name} must be runnable on the host before downloading RC0 archives") from error
+
+
 def verify_run(args):
     checkout = args.checkout.resolve(strict=True)
     commit = subprocess.check_output(["git", "-C", checkout, "rev-parse", "HEAD^{commit}"], text=True).strip()
@@ -170,6 +178,11 @@ def verify_run(args):
     if not required or len(set(required)) != len(required) or any(
             re.fullmatch(r"phantowd-rc0-[a-z0-9-]+", name) is None for name in required):
         raise ValueError("the checkout requires an invalid archive roster")
+    with_xz = f"phantowd-rc0-xz-comparison-{args.attempt}" in required
+    if with_xz:
+        require_host_tool("unsquashfs", "-help")
+    if with_xz or sbom_flags:
+        require_host_tool("debugfs", "-V")
     metadata = github_json(f"actions/runs/{args.run}/attempts/{args.attempt}")
     artifact_head = match_attempt(metadata, checkout, commit, args.run, args.attempt)
     artifacts = select_artifacts(artifact_pages(args.run), required, args.run, artifact_head)
