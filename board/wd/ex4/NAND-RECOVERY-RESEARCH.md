@@ -317,6 +317,41 @@ assessment. Equality establishes byte agreement for the supplied omission
 list. Actual bad-block identification, ECC correctness and restoration still
 need their independent evidence.
 
+To check the omission list against two independent surveys recorded for the
+same physical window, add their files and independently recorded digests to
+the raw and packed projection check.
+
+```text
+--bad-block-scan "$FIRST_SCAN" --bad-block-scan-sha256 "$FIRST_SCAN_SHA256"
+--repeat-bad-block-scan "$SECOND_SCAN" --repeat-bad-block-scan-sha256 "$SECOND_SCAN_SHA256"
+```
+
+Normalize each complete survey as ASCII in the following field order. The
+example uses a synthetic window and one observed bad block.
+
+```text
+format=phantowd-ex4-nand-bad-block-scan-v1
+chip_bytes=655360
+offset_bytes=131072
+window_bytes=393216
+page_bytes=2048
+oob_bytes=64
+erase_bytes=131072
+bad_block_offsets=
+262144
+```
+
+Use the capture geometry, a final newline, and one sorted absolute decimal
+erase-block offset per line. Leave the list empty after the header when the
+complete survey records no bad blocks. Both distinct files must match their
+own digests and name the same geometry and set of offsets. That set must
+match the omissions supplied to the projection. The report includes both
+digests and block counts and refuses changes during verification. Keep the
+independent acquisition methods, unit identity and scan inputs with the
+private record. The result establishes agreement of the recorded offsets.
+Qualification of bad-block identification requires evidence from the
+acquisition itself.
+
 To compare raw pages with the configuration described in
 [Stock Linux ECC path](#stock-linux-ecc-path), add
 `--reference-ecc linux-hamming-256` to the raw capture check. This mode requires

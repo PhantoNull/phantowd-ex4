@@ -5,7 +5,7 @@
 """Check an offline EX4 NAND capture and optional repeat and packed views."""
 
 import argparse
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import hashlib
 import json
 import os
@@ -16,7 +16,15 @@ import sys
 from ex4_hamming_ecc import OOB_BYTES, PAGE_BYTES, page_status
 from ex4_partition_maps import compare_maps
 from lun_restore_evidence import hash_exact_image, verify_image
-from share_restore_evidence import opened, stable_metadata
+from share_restore_evidence import opened, retained_input_file, stable_metadata
+
+
+BAD_BLOCK_SCAN_LIMIT = 65536
+BAD_BLOCK_GEOMETRY = ("chip_bytes", "offset_bytes", "window_bytes", "page_bytes", "oob_bytes", "erase_bytes")
+
+
+class BadBlockScanError(ValueError):
+    pass
 
 
 def expected_size(representation, *, chip_bytes, offset_bytes, window_bytes,
@@ -54,6 +62,65 @@ def validate_omissions(offsets, geometry):
     if (offsets != sorted(set(offsets))
             or any(block < offset or block >= end or block % erase for block in offsets)):
         raise ValueError("omitted offsets must be unique, sorted physical erase-block starts in the window")
+
+
+def bad_block_offsets(data, geometry):
+    fields = "".join(f"{field}={geometry[field]}\n" for field in BAD_BLOCK_GEOMETRY)
+    header = f"format=phantowd-ex4-nand-bad-block-scan-v1\n{fields}bad_block_offsets=\n".encode("ascii")
+    if not data.startswith(header) or not data.endswith(b"\n"):
+        raise ValueError("scan format or geometry differs")
+    body = data[len(header):]
+    rows = body[:-1].split(b"\n") if body else []
+    if any(re.fullmatch(rb"0|[1-9][0-9]{0,18}", row) is None for row in rows):
+        raise ValueError("scan offsets must be canonical decimal bytes")
+    offsets = [int(row) for row in rows]
+    validate_omissions(offsets, geometry)
+    return offsets
+
+
+@contextmanager
+def retained_bad_block_scan(path, digest, geometry, role):
+    try:
+        with retained_input_file(path, role, max_bytes=BAD_BLOCK_SCAN_LIMIT) as (pinned, size, recheck):
+            with opened(f"/proc/self/fd/{pinned}", os.O_RDONLY) as descriptor:
+                with os.fdopen(descriptor, "rb", closefd=False) as stream:
+                    data = stream.read(size + 1)
+            recheck()
+            if len(data) != size or hashlib.sha256(data).hexdigest() != digest:
+                raise BadBlockScanError(f"{role}-digest")
+            try:
+                offsets = bad_block_offsets(data, geometry)
+            except ValueError as error:
+                raise BadBlockScanError(f"{role}-format") from error
+            yield offsets, os.fstat(pinned)
+    except BadBlockScanError:
+        raise
+    except (OSError, ValueError, RuntimeError) as error:
+        raise BadBlockScanError(f"{role}-unavailable-or-changed") from error
+
+
+def compare_bad_block_scans(held, scans, geometry, omitted):
+    first, first_hash, repeat, repeat_hash = scans
+    left, first_stat = held.enter_context(retained_bad_block_scan(first, first_hash, geometry, "bad-block-scan"))
+    right, repeat_stat = held.enter_context(retained_bad_block_scan(repeat, repeat_hash, geometry, "repeat-bad-block-scan"))
+    if os.path.samestat(first_stat, repeat_stat):
+        raise BadBlockScanError("shared-bad-block-scan-input")
+    agreed = left == right
+    matched = agreed and left == omitted
+    report = {
+        "scope": "recorded-scan-offsets-only",
+        "first_sha256": first_hash,
+        "repeat_sha256": repeat_hash,
+        "first_bad_blocks": len(left),
+        "repeat_bad_blocks": len(right),
+        "scans_agree": agreed,
+        "packed_omissions_match": matched,
+    }
+    if not agreed:
+        return report, "bad-block-scan-disagreement"
+    if not matched:
+        return report, "bad-block-scan-omissions-mismatch"
+    return report, None
 
 
 def feed(stream, length, *hashes):
@@ -245,6 +312,10 @@ def main():
     parser.add_argument("--packed-sha256", help="independently retained packed capture SHA-256")
     parser.add_argument("--skip-block-offset", type=int, action="append", default=[],
                         help="absolute offset of a recorded omitted block; repeat in ascending order")
+    parser.add_argument("--bad-block-scan", help="independently recorded bad blocks in the capture window")
+    parser.add_argument("--bad-block-scan-sha256", help="independently retained SHA-256 of the scan record")
+    parser.add_argument("--repeat-bad-block-scan", help="second independently recorded bad-block scan")
+    parser.add_argument("--repeat-bad-block-scan-sha256", help="independently retained SHA-256 of the second scan")
     parser.add_argument("--bootloader-map", help="independently reviewed bootloader map")
     parser.add_argument("--linux-map", help="independently reviewed Linux map")
     parser.add_argument("--partition-role", help="role that must match the capture's exact window")
@@ -265,6 +336,8 @@ def main():
     packed_hash = args.pop("packed_sha256")
     omitted = args.pop("skip_block_offset")
     reference = args.pop("reference_ecc")
+    scans = tuple(args.pop(field) for field in (
+        "bad_block_scan", "bad_block_scan_sha256", "repeat_bad_block_scan", "repeat_bad_block_scan_sha256"))
     map_inputs = tuple(args.pop(field) for field in ("bootloader_map", "linux_map", "partition_role"))
     stream, stream_bytes, stream_hash, reserve = (
         args.pop(field) for field in ("stream_file", "stream_bytes", "stream_sha256", "reserve_erase_blocks")
@@ -273,12 +346,18 @@ def main():
     budget = None
     maps = None
     raw_diagnostics = None
+    bad_block_evidence = None
     try:
         length = expected_size(representation, **args)
         if any(value is not None for value in map_inputs) and not all(map_inputs):
             raise ValueError("partition binding requires both maps and one partition role")
         if packed is None and (packed_hash is not None or omitted):
             raise ValueError("projection options require a packed capture")
+        if any(value is not None for value in scans):
+            if not all(scans) or packed is None:
+                raise ValueError("bad-block scan comparison requires both scans, their digests and a packed projection")
+            if any(re.fullmatch(r"[0-9a-f]{64}", digest) is None for digest in scans[1::2]):
+                raise ValueError("independent lowercase SHA-256 values are required for both bad-block scans")
         if (repeat_raw is None) != (repeat_hash is None):
             raise ValueError("repeat-raw verification requires a file and its retained SHA-256")
         if reference and (args["page_bytes"], args["oob_bytes"]) != (PAGE_BYTES, OOB_BYTES):
@@ -312,12 +391,18 @@ def main():
         failure = None
         if all(map_inputs):
             maps, failure = partition_evidence(*map_inputs, args)
-        if failure is None:
-            if len(inputs) == 1 and reference is None:
-                failure = verify_image(
-                    capture, length, expected_hash, require_allocation=False)
-            else:
-                failure, raw_diagnostics = verify_raw_capture(inputs, args, omitted, reference is not None)
+        with ExitStack() as held:
+            if failure is None and all(scans):
+                bad_block_evidence, failure = compare_bad_block_scans(held, scans, args, omitted)
+            if failure is None:
+                if len(inputs) == 1 and reference is None:
+                    failure = verify_image(
+                        capture, length, expected_hash, require_allocation=False)
+                else:
+                    failure, raw_diagnostics = verify_raw_capture(inputs, args, omitted, reference is not None)
+    except BadBlockScanError as error:
+        failure = str(error)
+        bad_block_evidence = raw_diagnostics = None
     except ValueError as error:
         parser.error(str(error))
 
@@ -333,6 +418,8 @@ def main():
     }
     if maps is not None:
         report["partition_maps"] = maps
+    if bad_block_evidence is not None:
+        report["bad_block_scans"] = bad_block_evidence
     if raw_diagnostics is not None and "repeat_raw_differences" in raw_diagnostics:
         report["repeat_raw_differences"] = raw_diagnostics["repeat_raw_differences"]
     if page_counts is not None:
