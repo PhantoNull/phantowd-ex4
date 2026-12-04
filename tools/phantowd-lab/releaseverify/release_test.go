@@ -244,6 +244,57 @@ func TestHashRegularArtifactRejectsSymlink(t *testing.T) {
 	}
 }
 
+func TestLocalVerificationKeepsTheObservedPayloadThroughReadback(t *testing.T) {
+	for _, change := range []string{"before read", "after read"} {
+		t.Run(change, func(t *testing.T) {
+			payload := []byte("exact signed research payload")
+			fixture := makeBundle(t, "wd-my-cloud-ex4", []string{"board-r1"}, payload)
+			verified, _, err := InspectManifest(bytes.NewReader(fixture.manifest), bytes.NewReader(fixture.signature),
+				fixture.publicKey, "wd-my-cloud-ex4", "board-r1", "nightly")
+			if err != nil || verified == nil || !verified.VerifyArtifacts(fixture.directory).Valid {
+				t.Fatal("stable signed fixture did not verify", err)
+			}
+			original := filepath.Join(fixture.directory, "rootfs.swu")
+			replacement := filepath.Join(t.TempDir(), "rootfs.swu")
+			if err := os.WriteFile(replacement, payload, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			replace := func() {
+				t.Helper()
+				if err := os.Remove(original); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(replacement, original); err != nil {
+					t.Fatal(err)
+				}
+			}
+			report := verified.verifyLocalArtifacts(fixture.directory, func(artifact Artifact, observed os.FileInfo) (int64, string, error) {
+				if change == "before read" {
+					replace()
+				}
+				size, digest, err := hashRegularArtifactTo(fixture.directory, artifact.Name, artifact.SizeBytes, observed, nil)
+				if change == "after read" {
+					replace()
+				}
+				return size, digest, err
+			})
+			if report.Valid || report.ArtifactsValid || !report.ArtifactsChecked || len(report.Artifacts) != 1 ||
+				report.Artifacts[0].SHA256Match != (change == "after read") {
+				t.Fatalf("verification accepted a changed payload observation: %+v", report)
+			}
+			if change == "after read" && !strings.Contains(strings.Join(report.Findings, " "), localArtifactSetChanged) {
+				t.Fatalf("missing set-level finding after a previously successful read: %+v", report.Findings)
+			}
+			if change == "before read" && !strings.Contains(strings.Join(report.Findings, " "), "changed since the directory was observed") {
+				t.Fatalf("missing payload identity finding: %+v", report.Findings)
+			}
+			if !verified.VerifyArtifacts(fixture.directory).Valid {
+				t.Fatal("the stable replacement should pass a new check of the signed bytes")
+			}
+		})
+	}
+}
+
 type bundleFixture struct {
 	manifest   []byte
 	signature  []byte
