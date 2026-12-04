@@ -460,6 +460,12 @@ sys.exit(main())
             self.assertEqual(evidence["bootloader_sha256"], hashlib.sha256(boot_bytes).hexdigest())
             self.assertEqual(evidence["linux_sha256"], hashlib.sha256(linux_bytes).hexdigest())
 
+            pins = ["--bootloader-map-sha256", evidence["bootloader_sha256"],
+                    "--linux-map-sha256", evidence["linux_sha256"]]
+            result = self.invoke(raw, digest, "raw-page-oob", 0, args + pins)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(json.loads(result.stdout)["partition_maps"]["map_digests_verified"])
+
             def refused(arguments, reason, **geometry):
                 # Using an absent capture proves refusal before capture access.
                 result = self.invoke(root / "absent", digest, "raw-page-oob", 0,
@@ -476,6 +482,51 @@ sys.exit(main())
             self.assertTrue(evidence["maps_agree"])
             self.assertNotIn("role", evidence)
             refused(map_flags[:-1] + ["unknown"], "partition-window-mismatch")
+            evidence = refused(args + pins[:-1] + ["a" * 64], "partition-map-unverified")
+            self.assertEqual(evidence["source"], "linux")
+            self.assertEqual(evidence["reason"], "input-digest-mismatch")
+
+            replace_after_capture = """
+import runpy
+import sys
+from pathlib import Path
+sys.argv = sys.argv[1:]
+sys.path.insert(0, str(Path(sys.argv[0]).parent))
+main = runpy.run_path(sys.argv[0])["main"]
+original = main.__globals__["verify_raw_capture"]
+def replace_map(*args):
+    result = original(*args)
+    assert result[0] is None
+    path = Path(sys.argv[sys.argv.index("--linux-map") + 1])
+    replacement = path.with_suffix(".replacement")
+    replacement.write_bytes(path.read_bytes())
+    replacement.replace(path)
+    return result
+main.__globals__["verify_raw_capture"] = replace_map
+sys.exit(main())
+"""
+            result = self.invoke(raw, digest, "raw-page-oob", 0, args + pins,
+                                 launcher=("-c", replace_after_capture))
+            self.assertEqual(result.returncode, 1, result.stderr)
+            report = json.loads(result.stdout)
+            self.assertFalse(report["verified"])
+            self.assertFalse(report["recovery_qualified"])
+            self.assertEqual(report["reason"], "partition-map-unverified")
+            self.assertNotIn("reference_ecc", report)
+            evidence = report["partition_maps"]
+            self.assertFalse(evidence["maps_agree"])
+            self.assertEqual(evidence["source"], "linux")
+            self.assertEqual(evidence["reason"], "input-changed")
+            self.assertNotIn("role", evidence)
+            self.assertNotIn("map_digests_verified", evidence)
+            self.assertEqual(linux.read_bytes(), linux_bytes)
+            self.assertEqual(raw.read_bytes(), data)
+            without_pins = self.invoke(raw, digest, "raw-page-oob", 0, args,
+                                       launcher=("-c", replace_after_capture))
+            self.assertEqual(without_pins.returncode, 1, without_pins.stderr)
+            self.assertEqual(json.loads(without_pins.stdout)["partition_maps"]["reason"],
+                             "input-changed")
+
             linux.write_bytes(f"boot 0 {ERASE}\nrootfs {ERASE} {2 * ERASE}\n".encode())
             evidence = refused(args, "partition-map-unverified")
             self.assertEqual(evidence["differing_roles"], ["rootfs"])
@@ -485,6 +536,9 @@ sys.exit(main())
             self.assertEqual(evidence["reason"], "shared-input")
 
             result = self.invoke(root / "absent", digest, "raw-page-oob", 0, map_flags[:4])
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertEqual(result.stdout, b"")
+            result = self.invoke(root / "absent", digest, "raw-page-oob", 0, pins)
             self.assertEqual(result.returncode, 2, result.stderr)
             self.assertEqual(result.stdout, b"")
 

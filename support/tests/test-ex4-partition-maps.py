@@ -28,10 +28,10 @@ class EX4PartitionMaps(unittest.TestCase):
         self.boot.write_bytes(MAP)
         self.kernel.write_bytes(MAP)
 
-    def invoke(self, chip=1048576, erase=131072):
+    def invoke(self, chip=1048576, erase=131072, extra=()):
         return subprocess.run(
             [sys.executable, "-B", str(TOOL), self.boot, self.kernel,
-             "--chip-bytes", str(chip), "--erase-bytes", str(erase)],
+             "--chip-bytes", str(chip), "--erase-bytes", str(erase), *extra],
             capture_output=True, timeout=5,
         )
 
@@ -79,6 +79,25 @@ class EX4PartitionMaps(unittest.TestCase):
                 self.assertEqual(report["reason"], reason)
         self.assertEqual(self.invoke(erase=0).returncode, 2)
         self.assertEqual(self.invoke(chip=1048577).returncode, 2)
+
+    def test_pins_distinguish_equivalent_ranges_from_reviewed_map_bytes(self):
+        digest = hashlib.sha256(MAP).hexdigest()
+        pins = ("--bootloader-map-sha256", digest, "--linux-map-sha256", digest)
+        accepted = self.invoke(extra=pins)
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        self.assertTrue(json.loads(accepted.stdout)["map_digests_verified"])
+
+        self.kernel.write_bytes(b"\n".join(reversed(MAP.splitlines())) + b"\n")
+        self.assertTrue(self.report(0)["maps_agree"])
+        refused = self.invoke(extra=pins)
+        self.assertEqual(refused.returncode, 1, refused.stderr)
+        report = json.loads(refused.stdout)
+        self.assertFalse(report["maps_agree"])
+        self.assertEqual(report["source"], "linux")
+        self.assertEqual(report["reason"], "input-digest-mismatch")
+        self.assertNotIn("map_digests_verified", report)
+        self.assertEqual(self.invoke(extra=pins[:2]).returncode, 2)
+        self.assertEqual(self.invoke(extra=(*pins[:-1], digest.upper())).returncode, 2)
 
     def test_requires_separate_regular_files(self):
         self.kernel.unlink()

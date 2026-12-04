@@ -14,7 +14,7 @@ import stat
 import sys
 
 from ex4_hamming_ecc import OOB_BYTES, PAGE_BYTES, page_status
-from ex4_partition_maps import compare_maps
+from ex4_partition_maps import retained_map_comparison, validate_map_digests
 from lun_restore_evidence import hash_exact_image, verify_image
 from share_restore_evidence import opened, retained_input_file, stable_metadata
 
@@ -270,9 +270,9 @@ def verify_raw_capture(inputs, geometry, omitted, scan_reference):
         return "unavailable", None
 
 
-def partition_evidence(bootloader_map, linux_map, role, geometry):
-    report, ranges = compare_maps(bootloader_map, linux_map,
-                                  geometry["chip_bytes"], geometry["erase_bytes"])
+def partition_evidence(held, bootloader_map, linux_map, role, geometry, digests):
+    report, ranges = held.enter_context(retained_map_comparison(
+        bootloader_map, linux_map, geometry["chip_bytes"], geometry["erase_bytes"], digests=digests))
     if ranges is None:
         return report, "partition-map-unverified"
     if ranges.get(role) != (geometry["offset_bytes"], geometry["window_bytes"]):
@@ -318,6 +318,8 @@ def main():
     parser.add_argument("--repeat-bad-block-scan-sha256", help="independently retained SHA-256 of the second scan")
     parser.add_argument("--bootloader-map", help="independently reviewed bootloader map")
     parser.add_argument("--linux-map", help="independently reviewed Linux map")
+    parser.add_argument("--bootloader-map-sha256", help="independently retained bootloader map SHA-256")
+    parser.add_argument("--linux-map-sha256", help="independently retained Linux map SHA-256")
     parser.add_argument("--partition-role", help="role that must match the capture's exact window")
     parser.add_argument("--stream-file", help="existing regular file of the proposed packed data stream")
     parser.add_argument("--stream-bytes", type=int, help="independently recorded length of that stream")
@@ -339,6 +341,7 @@ def main():
     scans = tuple(args.pop(field) for field in (
         "bad_block_scan", "bad_block_scan_sha256", "repeat_bad_block_scan", "repeat_bad_block_scan_sha256"))
     map_inputs = tuple(args.pop(field) for field in ("bootloader_map", "linux_map", "partition_role"))
+    map_digests = (args.pop("bootloader_map_sha256"), args.pop("linux_map_sha256"))
     stream, stream_bytes, stream_hash, reserve = (
         args.pop(field) for field in ("stream_file", "stream_bytes", "stream_sha256", "reserve_erase_blocks")
     )
@@ -351,6 +354,9 @@ def main():
         length = expected_size(representation, **args)
         if any(value is not None for value in map_inputs) and not all(map_inputs):
             raise ValueError("partition binding requires both maps and one partition role")
+        validate_map_digests(map_digests)
+        if map_digests[0] is not None and not all(map_inputs):
+            raise ValueError("partition map digests require both maps and one partition role")
         if packed is None and (packed_hash is not None or omitted):
             raise ValueError("projection options require a packed capture")
         if any(value is not None for value in scans):
@@ -389,9 +395,9 @@ def main():
         if not all(re.fullmatch(r"[0-9a-f]{64}", digest or "") for _, _, digest in inputs.values()):
             raise ValueError("independent lowercase SHA-256 values are required for the captures")
         failure = None
-        if all(map_inputs):
-            maps, failure = partition_evidence(*map_inputs, args)
         with ExitStack() as held:
+            if all(map_inputs):
+                maps, failure = partition_evidence(held, *map_inputs, args, map_digests)
             if failure is None and all(scans):
                 bad_block_evidence, failure = compare_bad_block_scans(held, scans, args, omitted)
             if failure is None:
@@ -406,6 +412,10 @@ def main():
     except ValueError as error:
         parser.error(str(error))
 
+    if maps is not None and not maps["maps_agree"]:
+        maps.pop("role", None)
+        raw_diagnostics = None
+        failure = "partition-map-unverified"
     page_counts = (raw_diagnostics or {}).get("reference_ecc")
     if page_counts is not None and page_counts["different_pages"]:
         failure = "reference-ecc-mismatch"

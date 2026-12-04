@@ -379,7 +379,10 @@ For a capture of one complete named partition, add
 `--partition-role "$ROLE"` to the check. The independently reviewed maps
 must agree for every role. The selected role's physical offset and length
 must match the capture window exactly, including for a packed view.
-The JSON records the two reviewed map digests and the matched role.
+Add `--bootloader-map-sha256` and `--linux-map-sha256` together to compare
+the two files against their independently recorded digests. The JSON records
+the map digests and the matched role on success. A map that changes or is
+replaced during capture verification invalidates the combined result.
 Keep the maps and capture evidence together. The check still relies on
 the original unit identity and acquisition procedure.
 [Normalized map format](INSTALLATION-DESIGN.md#compare-observed-physical-ranges-offline)
