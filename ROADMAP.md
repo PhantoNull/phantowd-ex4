@@ -4818,6 +4818,15 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   corresponding source, SPDX schema and both SBOM lanes to the exact
   signed receipts used in the five rehearsals. Swapped build reports,
   a different attempt or schema and a missing SBOM record each refuse.
+  That source-inclusive pair now also covers administrator password recovery.
+  All three boots used read-only native SquashFS and the same ext4 state
+  disk. The older build recovered the journal after the confirmed HTTPS
+  rotation and session revocation, rejected the previous password and
+  authenticated the replacement with the original certificate and NAS
+  policy. Offline review passed all six independently pinned rehearsals
+  with both detached signatures and hosted source and SBOM records.
+  The six-mode review refused a missing password rehearsal. The existing
+  five-mode review reproduced its receipt byte for byte.
   [Native fallback journal fixture](board/wd/ex4/HOST-REHEARSAL.md#rehearse-a-return-from-the-native-xz-image)
   [Native campaign replay](board/wd/ex4/HOST-REHEARSAL.md#review-the-signed-native-xz-campaign)
   A separate password interruption mode binds the same read-only boot order

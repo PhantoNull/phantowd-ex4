@@ -413,18 +413,24 @@ class BuildFeedbackTests(unittest.TestCase):
                 runner.append(verifier["PASSWORD_CUT"])
         runner.append("PHANTOWD_RC0_ADMIN_PASSWORD_RECOVERY cut=verified rollback=verified tls=retained scope=qemu-armv5")
         content["runner.log"] = lines(*runner)
-        mode = verifier["NATIVE_PASSWORD_MODE"]
         check = verifier["check_runner"]
-        check(mode, content, boot, pair)
-        with self.assertRaisesRegex(ValueError, "wrong fallback, candidate and fallback boot order"):
-            check(mode, content, boot[::-1], pair)
-        for name, old, new in ((candidate, native, root), (fallback, recovery, ""),
-                               (fallback, disk_uuid, "613d803b-fb6b-4a58-b723-08bc7a510939"),
-                               (fallback, fingerprint, "b" * 64), (fallback, outcome, outcome + "\n" + outcome),
-                               (fallback, "old=refused", "old=authenticated")):
-            broken = {**content, name: content[name].replace(old.encode(), new.encode())}
-            with self.subTest(name=name, old=old), self.assertRaises(ValueError):
-                check(mode, broken, boot, pair)
+        for mode, fallback_root in ((verifier["NATIVE_PASSWORD_MODE"], root),
+                                    (verifier["NATIVE_FALLBACK_PASSWORD_MODE"], native)):
+            with self.subTest(mode=mode):
+                logs = {**content, **{name: content[name].replace(root.encode(), fallback_root.encode())
+                                     for name in (seed, fallback)}}
+                check(mode, logs, boot, pair)
+                with self.assertRaisesRegex(ValueError, "wrong fallback, candidate and fallback boot order"):
+                    check(mode, logs, boot[::-1], pair)
+                other_root = root if fallback_root == native else native
+                for name, old, new in ((seed, fallback_root, other_root), (candidate, native, root),
+                                       (fallback, fallback_root, other_root), (fallback, recovery, ""),
+                                       (fallback, disk_uuid, "613d803b-fb6b-4a58-b723-08bc7a510939"),
+                                       (fallback, fingerprint, "b" * 64), (fallback, outcome, outcome + "\n" + outcome),
+                                       (fallback, "old=refused", "old=authenticated")):
+                    broken = {**logs, name: logs[name].replace(old.encode(), new.encode())}
+                    with self.subTest(name=name, old=old), self.assertRaises(ValueError):
+                        check(mode, broken, boot, pair)
 
     def test_service_recovery_binds_each_phase_to_the_expected_boot_set(self):
         verifier = runpy.run_path(str(ROOT / "support/verify-rc0-recovery-evidence.py"))

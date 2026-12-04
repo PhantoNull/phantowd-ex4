@@ -736,7 +736,16 @@ retain its original CHAP credentials and policy, verify the saved
 blocks and flush another write. The two guests communicate through
 a private QEMU socket.
 
-To review all five rehearsals together, use
+Use `native-xz-fallback-password-interruption` in both archive commands to
+rehearse administrator password recovery with this same native pair.
+Give the run a fresh evidence directory and record its own inventory pin.
+The candidate rotates the administrator password over verified HTTPS and
+confirms revocation of a separate live session before the runner stops it.
+The fallback replays the ext4 journal, accepts the replacement password,
+rejects the previous one and presents the original TLS certificate.
+Both images boot from read-only SquashFS and use the same ext4 state disk.
+
+To review the five base rehearsals together, use
 `native-xz-fallback-campaign` in the offline verifier command. Give it a
 directory containing one subdirectory named for each rehearsal mode.
 Include the journal trial, TLS recovery, NFS, SMB and iSCSI. Replace the
@@ -746,6 +755,10 @@ SHA-256 per line. Supply both XZ comparison pins, both manifests and both
 detached signatures as above. The reviewer binds each rehearsal to the
 same signed pair, checks the journal's fallback approval and first-boot
 deadline, and requires the NFS identity remap evidence.
+
+To include administrator password recovery as a sixth rehearsal, add the
+`native-xz-fallback-password-interruption` directory and its independently
+recorded inventory pin, then pass `--require-password-interruption`.
 
 For a source-inclusive pair, append
 `--approved-hosted-replays "$CANDIDATE_HOSTED_REPORT" "$CANDIDATE_HOSTED_SHA256" "$FALLBACK_HOSTED_REPORT" "$FALLBACK_HOSTED_SHA256"`.

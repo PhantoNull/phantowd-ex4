@@ -34,8 +34,11 @@ NATIVE_FALLBACK_NFS_MODE = "native-xz-fallback-nfs-interruption"
 NATIVE_FALLBACK_SMB_MODE = "native-xz-fallback-smb-interruption"
 NATIVE_FALLBACK_ISCSI_MODE = "native-xz-fallback-iscsi-interruption"
 NATIVE_FALLBACK_SERVICE_MODES = (NATIVE_FALLBACK_NFS_MODE, NATIVE_FALLBACK_SMB_MODE, NATIVE_FALLBACK_ISCSI_MODE)
-NATIVE_FALLBACK_MODES = (NATIVE_FALLBACK_TRIAL_MODE, NATIVE_FALLBACK_MANAGEMENT_MODE, *NATIVE_FALLBACK_SERVICE_MODES)
+NATIVE_FALLBACK_CAMPAIGN_MODES = (NATIVE_FALLBACK_TRIAL_MODE, NATIVE_FALLBACK_MANAGEMENT_MODE, *NATIVE_FALLBACK_SERVICE_MODES)
 NATIVE_PASSWORD_MODE = "native-xz-password-interruption"
+NATIVE_FALLBACK_PASSWORD_MODE = "native-xz-fallback-password-interruption"
+NATIVE_FALLBACK_MODES = (*NATIVE_FALLBACK_CAMPAIGN_MODES, NATIVE_FALLBACK_PASSWORD_MODE)
+NATIVE_PASSWORD_MODES = (NATIVE_PASSWORD_MODE, NATIVE_FALLBACK_PASSWORD_MODE)
 NATIVE_SERVICE_MODES = tuple(f"native-xz-{mode}" for mode in PHASES)
 SIGNED_NATIVE_MODES = (NATIVE_TRIAL_MODE, *NATIVE_FALLBACK_MODES, NATIVE_PASSWORD_MODE,
                        *NATIVE_TLS_PUBLICATION_MODES, *NATIVE_SERVICE_MODES)
@@ -50,7 +53,7 @@ NATIVE_CAMPAIGNS = (NATIVE_CAMPAIGN, NATIVE_FALLBACK_CAMPAIGN)
 CAMPAIGNS = {
     "campaign": CAMPAIGN_MODES,
     NATIVE_CAMPAIGN: (NATIVE_TRIAL_MODE, *NATIVE_MANAGEMENT_MODES, *NATIVE_SERVICE_MODES),
-    NATIVE_FALLBACK_CAMPAIGN: NATIVE_FALLBACK_MODES,
+    NATIVE_FALLBACK_CAMPAIGN: NATIVE_FALLBACK_CAMPAIGN_MODES,
 }
 CAMPAIGN_PIN = re.compile(rb"([a-z-]+) ([0-9a-f]{64})\r?\n")
 TLS_PERSISTENCE = "PHANTOWD_RC0_TLS_PERSISTENCE initial=verified replacement=verified"
@@ -103,7 +106,7 @@ def expected_files(mode):
     if mode in TRIAL_MODES:
         names.add("fallback-review-api.sha256")
     elif mode in (*MANAGEMENT_MODES, *NATIVE_MANAGEMENT_MODES, *NATIVE_TLS_PUBLICATION_MODES,
-                  NATIVE_PASSWORD_MODE, NATIVE_FALLBACK_MANAGEMENT_MODE):
+                  *NATIVE_PASSWORD_MODES, NATIVE_FALLBACK_MANAGEMENT_MODE):
         names.update(f"rc0-management.{phase}.log" for phase, _ in MANAGEMENT_BOOTS)
     else:
         names.update(guest_log_name(phase, role) for phase in PHASES[service_mode] for role in ("server", "client"))
@@ -260,9 +263,11 @@ def check_management_rollback(content, boot, lines, mode="management-rollback", 
         raise ValueError("the management log differs from the verified fallback, candidate and fallback boot order")
 
 
-def check_password_logs(logs, pair, native):
+def check_password_logs(logs, pair, native, *, native_fallback=False):
     seed, candidate, fallback = (data.decode("utf-8", errors="replace").splitlines() for data in logs)
-    roots = (pair["EXT2_ROOT"], pair["SQUASHFS_ROOT"] if native else pair["EXT2_ROOT"], pair["EXT2_ROOT"])
+    candidate_root = pair["SQUASHFS_ROOT"] if native else pair["EXT2_ROOT"]
+    fallback_root = pair["SQUASHFS_ROOT"] if native_fallback else pair["EXT2_ROOT"]
+    roots = (fallback_root, candidate_root, fallback_root)
     certificate = "PHANTOWD_RC0_TLS_CERTIFICATE phase="
     seed_certificates = [line for line in seed if line.startswith(certificate)]
     original = re.fullmatch(certificate + r"seed sha256=([0-9a-f]{64})", seed_certificates[0]) if len(seed_certificates) == 1 else None
@@ -301,8 +306,9 @@ def check_runner(mode, content, boot, pair, require_preparation_boot=False, requ
                  require_seed_rollback=False, *, require_first_boot_deadline=False, require_fallback_approval=False,
                  require_share_remap=False):
     lines = content["runner.log"].decode("utf-8", errors="replace").splitlines()
-    if mode == NATIVE_PASSWORD_MODE:
-        summary = check_password_logs((content[f"rc0-management.{phase}.log"] for phase, _ in MANAGEMENT_BOOTS), pair, True)
+    if mode in NATIVE_PASSWORD_MODES:
+        logs = (content[f"rc0-management.{phase}.log"] for phase, _ in MANAGEMENT_BOOTS)
+        summary = check_password_logs(logs, pair, True, native_fallback=mode == NATIVE_FALLBACK_PASSWORD_MODE)
         expected = []
         for phase, role in MANAGEMENT_BOOTS:
             boot_set = digest(boot[ROLES.index(role)])
@@ -567,9 +573,10 @@ def verify_campaign(campaign, directory, candidate, fallback, preview_digest, ap
     native = campaign in NATIVE_CAMPAIGNS
     native_fallback = campaign == NATIVE_FALLBACK_CAMPAIGN
     if require_password_interruption:
-        if campaign != NATIVE_CAMPAIGN:
+        if not native:
             raise ValueError("password interruption applies only to the native XZ campaign")
-        modes = (*modes, NATIVE_PASSWORD_MODE)
+        password_mode = NATIVE_FALLBACK_PASSWORD_MODE if native_fallback else NATIVE_PASSWORD_MODE
+        modes = (*modes, password_mode)
     if require_tls_publication_interruptions:
         if campaign != NATIVE_CAMPAIGN:
             raise ValueError("TLS publication interruptions apply only to the native XZ campaign")
@@ -650,12 +657,14 @@ def verify_campaign(campaign, directory, candidate, fallback, preview_digest, ap
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     if sys.argv[1:2] == ["--admin-password-logs"]:
-        parser.add_argument("scope", choices=("ext2", "native-xz"))
+        parser.add_argument("scope", choices=("ext2", "native-xz", "native-xz-fallback"))
         parser.add_argument("logs", nargs=3, type=Path)
         args = parser.parse_args(sys.argv[2:])
         try:
             pair = runpy.run_path(str(SUPPORT / "qemu-rc0-pair.py"))
-            print(check_password_logs((read(path, 2 * 1024 * 1024) for path in args.logs), pair, args.scope == "native-xz"))
+            logs = (read(path, 2 * 1024 * 1024) for path in args.logs)
+            print(check_password_logs(logs, pair, args.scope != "ext2",
+                                      native_fallback=args.scope == "native-xz-fallback"))
         except (OSError, ValueError) as error:
             parser.exit(1, f"RC0 administrator password check failed: {error}\n")
         return
@@ -719,7 +728,7 @@ def main():
         parser.error("--require-first-boot-deadline applies to journal trial and campaign modes")
     if args.require_fallback_approval and args.mode not in (*TRIAL_MODES, *CAMPAIGNS):
         parser.error("--require-fallback-approval applies to journal trial and campaign modes")
-    if args.require_password_interruption and args.mode != NATIVE_CAMPAIGN:
+    if args.require_password_interruption and args.mode not in NATIVE_CAMPAIGNS:
         parser.error("--require-password-interruption applies only to the native XZ campaign")
     if args.require_tls_publication_interruptions and args.mode != NATIVE_CAMPAIGN:
         parser.error("--require-tls-publication-interruptions applies only to the native XZ campaign")
