@@ -345,7 +345,107 @@ func TestClientRejectsNonRootPeerBeforeIO(t *testing.T) {
 	}
 }
 
-func TestClientCanceledExchangeRefusesReuse(t *testing.T) {
+func TestClientCanceledReadConsumesReplyAndKeepsChannel(t *testing.T) {
+	status := servicestatus.Snapshot{
+		SMB: servicestatus.Admitted, NFS: servicestatus.Inactive, ISCSI: servicestatus.Inactive,
+	}
+	policyBody, err := json.Marshal(policy(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name    string
+		action  byte
+		reply   []byte
+		observe func(*Client, context.Context) (bool, error)
+	}{
+		{"policy", policySnapshot, message(0, 1, policyBody), func(c *Client, ctx context.Context) (bool, error) {
+			got, err := c.Snapshot(ctx)
+			return got.Revision == 0, err
+		}},
+		{"runtime", runtimeStatus, message(0, 0, []byte{byte(status.SMB), byte(status.NFS), byte(status.ISCSI), 0, 0, 0}),
+			func(c *Client, ctx context.Context) (bool, error) {
+				got, err := c.RuntimeStatus(ctx)
+				return got == (RuntimeObservation{}), err
+			}},
+		{"network-offer", networkOffer, message(0, 0, []byte{networkReconcile}), func(c *Client, ctx context.Context) (bool, error) {
+			got, err := c.IPv4TrialOffer(ctx)
+			return got == (networkpolicy.IPv4TrialOffer{}), err
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, peer := pair(t)
+			client := newClient(a)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if err := peer.SetDeadline(time.Now().Add(budget)); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() {
+				done <- func() error {
+					request, err := readFrame(peer)
+					if err != nil {
+						return err
+					}
+					if len(request) != 10 || request[1] != tc.action {
+						return errors.New("unexpected read on the retained channel")
+					}
+					// Cancellation happens after the peer receives the exact request,
+					// before it sends its response.
+					cancel()
+					if err := writeFrame(peer, tc.reply); err != nil {
+						return err
+					}
+					request, err = readFrame(peer)
+					if err != nil {
+						return err
+					}
+					if len(request) != 10 || request[1] != policySnapshot {
+						return errors.New("next read did not use the original channel")
+					}
+					return writeFrame(peer, message(0, 1, policyBody))
+				}()
+			}()
+			if empty, err := tc.observe(client, ctx); !errors.Is(err, context.Canceled) || !empty {
+				t.Fatal("canceled caller received an observation or channel review", err)
+			}
+			if got, err := client.Snapshot(t.Context()); err != nil || got.Revision != 1 {
+				t.Fatal("valid canceled read prevented the next read", got.Revision, err)
+			}
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestClientCanceledReadWithInvalidReplyRequiresReview(t *testing.T) {
+	a, peer := pair(t)
+	client := newClient(a)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		if _, err := readFrame(peer); err != nil {
+			done <- err
+			return
+		}
+		cancel()
+		done <- writeFrame(peer, message(0, 0, []byte{255}))
+	}()
+	if got, err := client.RuntimeStatus(ctx); !errors.Is(err, naspolicystore.ErrReview) || got != (RuntimeObservation{}) {
+		t.Fatal("cancellation concealed the invalid reply", got, err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Snapshot(t.Context()); !errors.Is(err, naspolicystore.ErrReview) {
+		t.Fatal("invalid reply left the channel usable", err)
+	}
+}
+
+func TestClientCanceledCommitRefusesReuse(t *testing.T) {
 	a, b := net.Pipe()
 	defer b.Close()
 	c := newClient(a)
@@ -354,11 +454,11 @@ func TestClientCanceledExchangeRefusesReuse(t *testing.T) {
 	defer cancel()
 	done := make(chan struct{})
 	go func() { _, _ = readFrame(b); cancel(); close(done) }()
-	if _, err := c.Snapshot(ctx); !errors.Is(err, naspolicystore.ErrReview) {
+	if err := c.Commit(ctx, 1, policy(2)); !errors.Is(err, naspolicystore.ErrReview) {
 		t.Fatal(err)
 	}
 	if _, err := c.Snapshot(context.Background()); !errors.Is(err, naspolicystore.ErrReview) {
-		t.Fatal("canceled exchange reused", err)
+		t.Fatal("canceled commit reused", err)
 	}
 	<-done
 }

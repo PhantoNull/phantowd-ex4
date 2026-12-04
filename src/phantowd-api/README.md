@@ -112,7 +112,12 @@ retain the unpublished base stage with the original policy approval. The
 fixture repeats the failed save after management restarts. It checks both
 original stage inodes and reopens the same approved policy and TLS identity
 with writable media after each recovery.
-An unexpected policy transport failure still leaves the boot in review.
+If the browser abandons a NAS policy, runtime status or IPv4 offer read after
+it reaches the private supervisor stream, the API consumes and validates the
+reply within the existing wire deadline. The canceled caller receives no
+observation. A complete valid reply allows the next authenticated read to
+use the same stream. A transport failure, malformed reply or uncertain
+transaction still requires review.
 The `cooling_gate` label reflects the supervisor's current admission basis.
 `verification_required` means no cooling basis was admitted at startup.
 `admission_lost` means the supervisor lost that basis during the current boot.
