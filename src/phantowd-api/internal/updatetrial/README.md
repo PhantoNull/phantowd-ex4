@@ -77,18 +77,19 @@ fallback, the journal owner can call `ConfirmFallback`. Supply the current
 revision, trial ID, independently verified fallback digest and fresh management,
 storage, identity and cooling checks from the running fallback. The kernel
 boot ID must differ from the recorded candidate boot. The checks use the
-fallback's elapsed clock and the same freshness rules. A failed or incomplete
-fallback leaves the candidate review available.
+fallback's elapsed clock and the same freshness rules. The journal checks
+them again after syncing the replacement and before retiring its intent.
+If the evidence expires, the clock fails or the boot changes during
+publication, the retained intent keeps the attempted confirmation in review.
 
 An owner can use `ConfirmFallbackWithReceipt` to durably retain the exact
 approved replacement outside the journal. The callback receives the proposed
 record before publication and runs under the journal's lifetime lock. It must
 return only after the external receipt is durable. A completed callback records
-approval. The journal separately rechecks the kernel boot and readiness
-freshness after retaining the receipt and again after syncing the replacement,
-before retiring the publication intent. A late refusal leaves the exact
-approved record and its intent for review. Fresh evidence from that fallback
-boot can complete the publication through reconciliation.
+approval. The journal also checks kernel boot and readiness after retaining
+the receipt, before updating the journal. Keep the independent receipt when
+the procedure needs to reconcile a late refusal. Fresh evidence from that
+fallback boot can complete the publication through reconciliation.
 
 If the writer exits after the replacement reached its final name, close the
 journal before calling `ReconcilePublishedFallback`. Supply the separately

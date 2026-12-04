@@ -4481,8 +4481,14 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   and terminal review. After a reviewed candidate boot, the same journal
   can confirm the independently verified fallback using a distinct kernel
   boot and fresh readiness checks. It retains the original review reason and
-  candidate observation. Product boot observation, storage placement, layout
-  and rollback behavior require their own qualification.
+  candidate observation. Both fallback confirmation calls recheck the boot
+  and readiness after syncing the replacement and before retiring its intent.
+  An ARMv5 QEMU ext4 run confirmed that a fresh boundary sample passes and
+  that an expired sample, changed boot, regressed clock or unavailable clock
+  keeps the confirmation in review across reopen. An owner who retains an
+  independent approval can reconcile the attempted publication with fresh
+  evidence from that fallback boot. Product boot observation, storage placement,
+  layout and rollback behavior require their own qualification.
   The journal can also bind preparation to the running kernel boot. If the
   candidate stops before recording its boot, the recovery owner can retain
   interruption review and confirm the exact fallback from a distinct boot

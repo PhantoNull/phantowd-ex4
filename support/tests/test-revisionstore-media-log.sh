@@ -93,6 +93,10 @@ printf 'PHANTOWD_REVISIONSTORE_MEDIA_LOG_CONTROLS_DONE positive=2 negative=%s sc
 trial_stage='PHANTOWD_UPDATE_TRIAL_EXT4_PREPARED synthetic_ext4=true snapshot=true'
 trial_done='PHANTOWD_UPDATE_TRIAL_EXT4 status=verified short_write=verified enospc=verified intent=verified diagnostic=verified normal_unmount=true'
 trial_proof="$trial_stage"
+trial_proof+=$'\n--- PASS: TestFallbackConfirmationRechecksBootAndHealthBeforeRetiringIntent (0.01s)'
+for result in last_fresh_sample expired_readiness different_boot clock_moved_backward unavailable_clock; do
+    trial_proof+=$'\n'"    --- PASS: TestFallbackConfirmationRechecksBootAndHealthBeforeRetiringIntent/$result (0.01s)"
+done
 trial_proof+=$'\n--- PASS: TestFirstCandidateObservationIsCurrentWhenPublished (0.01s)'
 for result in deadline new_boot clock_regression unavailable_clock still_in_time; do
     trial_proof+=$'\n'"    --- PASS: TestFirstCandidateObservationIsCurrentWhenPublished/$result (0.01s)"
