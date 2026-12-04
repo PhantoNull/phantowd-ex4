@@ -185,6 +185,22 @@ const PhantoWDSupportBundle = (() => {
     }) });
   }
 
+  function volumeCapacityObservation(value) {
+    if (!record(value) || Object.keys(value).length !== 3 || value.schema_version !== 1 ||
+        value.scope !== "admitted-data-volumes" || !Array.isArray(value.volumes) || value.volumes.length > 16) return null;
+    const result = [];
+    let previous = "";
+    for (const row of value.volumes) {
+      if (!record(row) || Object.keys(row).length !== 4 || typeof row.volume_id !== "string" ||
+          !/^[a-z][a-z0-9-]{0,63}$/.test(row.volume_id) || row.volume_id <= previous) return null;
+      const usage = stateMediaUsage({ available_bytes: row.available_bytes, free_inodes: row.free_inodes }, row.state);
+      if (!usage) return null;
+      result.push({ volume_id: row.volume_id, state: row.state, usage });
+      previous = row.volume_id;
+    }
+    return result;
+  }
+
   function networkObservation(value, receivedAt) {
     if (!record(value) || !clock(receivedAt) || value.schema_version !== 1 ||
         value.scope !== "local-kernel-network" || Object.keys(value).length !== 3 ||
@@ -240,5 +256,5 @@ const PhantoWDSupportBundle = (() => {
     } });
   }
 
-  return Object.freeze({ create, socTemperature, tlsCertificate, runtimeObservation, networkObservation });
+  return Object.freeze({ create, socTemperature, tlsCertificate, runtimeObservation, volumeCapacityObservation, networkObservation });
 })();

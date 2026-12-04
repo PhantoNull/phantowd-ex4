@@ -2965,6 +2965,11 @@ milestone before enabling its controls; M1/M6 for deployment.
   The ARMv5 fixture matches the counters to ext4 during inode exhaustion,
   block exhaustion and read-only operation. The counters expire with the
   existing supervisor observation.
+  An authenticated data volume space check reports the same allocation
+  counters by logical volume ID from the supervisor's admitted mount
+  descriptors. The ARMv5 registry-publication fixture compares the reported
+  counts with ext4 before and after the second volume is admitted. The mounted
+  volume awaiting admission is absent from the first report.
   Other browsers, screen-reader use and the remaining audit workflow are open.
   The authenticated RC0 dashboard now reports the original SMB, NFS and iSCSI
   supervisor states separately from the saved definitions. A mount failure

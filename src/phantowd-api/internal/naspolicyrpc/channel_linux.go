@@ -47,6 +47,7 @@ const (
 	networkConfirm byte = 4
 	networkOffer   byte = 5
 	networkStart   byte = 6
+	volumeCapacity byte = 7
 )
 
 const (
@@ -79,6 +80,7 @@ type channelActions struct {
 	trials      NetworkTrials
 	updateTrial func(context.Context) updatetrial.RuntimeStatus
 	stateMedia  func(context.Context) (StateMedia, *StateMediaUsage)
+	volumes     func(context.Context) ([]VolumeCapacity, error)
 }
 
 const policyReadOnlyReply byte = 6
@@ -116,17 +118,18 @@ func NewServerWithNetworkConfirmation(owner *naspolicystore.Owner, apiUID uint32
 
 func NewServerWithNetworkTrials(owner *naspolicystore.Owner, apiUID uint32,
 	status func() servicestatus.Snapshot, trials NetworkTrials) (*Server, error) {
-	return NewServerWithObservations(owner, apiUID, status, trials, nil, nil)
+	return NewServerWithObservations(owner, apiUID, status, trials, nil, nil, nil)
 }
 
 func NewServerWithObservations(owner *naspolicystore.Owner, apiUID uint32,
 	status func() servicestatus.Snapshot, trials NetworkTrials,
-	updateTrial func(context.Context) updatetrial.RuntimeStatus, stateMedia func(context.Context) (StateMedia, *StateMediaUsage)) (*Server, error) {
+	updateTrial func(context.Context) updatetrial.RuntimeStatus, stateMedia func(context.Context) (StateMedia, *StateMediaUsage),
+	volumes func(context.Context) ([]VolumeCapacity, error)) (*Server, error) {
 	if owner == nil || os.Getuid() != 0 || os.Geteuid() != 0 || apiUID == 0 || apiUID > 65534 {
 		return nil, naspolicystore.ErrInvalid
 	}
 	s := &Server{owner: owner, uid: apiUID, actions: channelActions{
-		status: status, trials: trials, updateTrial: updateTrial, stateMedia: stateMedia,
+		status: status, trials: trials, updateTrial: updateTrial, stateMedia: stateMedia, volumes: volumes,
 	}}
 	s.self = s
 	return s, nil
@@ -250,6 +253,17 @@ func dispatch(ctx context.Context, owner *naspolicystore.Owner, actions channelA
 						payload = binary.BigEndian.AppendUint64(payload, usage.FreeInodes)
 					}
 					return message(0, 0, payload), false
+				}
+			}
+		} else if request[1] == volumeCapacity && expected == 0 && len(request) == 10 {
+			err = naspolicystore.ErrBusy
+			if actions.volumes != nil && ctx.Err() == nil {
+				report, observeErr := actions.volumes(ctx)
+				if observeErr == nil && ctx.Err() == nil && ValidVolumeCapacities(report) {
+					encoded, encodeErr := json.Marshal(report)
+					if encodeErr == nil && len(encoded) <= maxVolumeCapacityBytes {
+						return message(0, 0, encoded), false
+					}
 				}
 			}
 		} else if request[1] == networkConfirm && expected == 0 && len(request) == 10+4+32 {

@@ -231,6 +231,13 @@
         <ul id="runtime-status-services" class="saved-shares" hidden></ul>
       </section>
 
+      <section class="policy-panel card" aria-labelledby="volume-space-title">
+        <h2 id="volume-space-title">Data volume space</h2>
+        <button id="volume-space-load" class="refresh-button" type="button">Check volume space</button>
+        <p id="volume-space-message" class="snapshot-status" role="status" aria-live="polite"></p>
+        <ul id="volume-space-results" class="saved-shares" hidden></ul>
+      </section>
+
       <section class="policy-panel card" aria-labelledby="nas-title">
         <h2 id="nas-title">Saved NAS configuration</h2>
         <p class="policy-help">One saved revision for SMB, NFS and iSCSI. Counts describe definitions, not running services, available disks or effective access.</p>

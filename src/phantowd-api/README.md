@@ -117,12 +117,24 @@ retain the unpublished base stage with the original policy approval. The
 fixture repeats the failed save after management restarts. It checks both
 original stage inodes and reopens the same approved policy and TLS identity
 with writable media after each recovery.
-If the browser abandons a NAS policy, runtime status or IPv4 offer read after
+If the browser abandons a NAS policy, runtime status, data volume space or IPv4 offer read after
 it reaches the private supervisor stream, the API consumes and validates the
 reply within the existing wire deadline. The canceled caller receives no
 observation. A complete valid reply allows the next authenticated read to
 use the same stream. A transport failure, malformed reply or uncertain
 transaction still requires review.
+
+The dashboard's **Data volume space** check uses an authenticated,
+same-origin `GET /api/v1/nas-services/volume-capacity` with no input. Schema
+version 1 uses scope `admitted-data-volumes` and lists the currently admitted
+data volumes in logical ID order. Each row provides a `volume_id`,
+allocation `state`, `available_bytes` outside the filesystem reserve and
+`free_inodes`. The two counters are decimal strings. The supervisor reads
+the retained mount descriptors and checks the full admitted set before and
+after measurement. An unverifiable set returns HTTP 503. An admitted empty
+set returns an empty list. The values describe the time of measurement and
+are cleared when the dashboard refreshes or the session changes.
+
 The `cooling_gate` label reflects the supervisor's current admission basis.
 `verification_required` means no cooling basis was admitted at startup.
 `admission_lost` means the supervisor lost that basis during the current boot.

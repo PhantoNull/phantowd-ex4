@@ -555,3 +555,44 @@ func TestMalformedRuntimeStatusCannotLeaveStreamUsable(t *testing.T) {
 		})
 	}
 }
+
+func TestVolumeCapacityWireSocket(t *testing.T) {
+	first := VolumeCapacity{VolumeID: "data-a", State: StateMediaSpaceAvailable, Usage: StateMediaUsage{AvailableBytes: 1 << 60, FreeInodes: 29}}
+	second := VolumeCapacity{VolumeID: "data-b", State: StateMediaNoAvailableBlocks, Usage: StateMediaUsage{FreeInodes: 42}}
+	reports := [][]VolumeCapacity{nil, {first, first}, {second, first}, {first, second}, {}}
+	a, b := net.Pipe()
+	ctx, cancel := context.WithCancel(context.Background())
+	c := newClient(a)
+	done := make(chan error, 1)
+	var next int
+	go func() {
+		done <- serve(ctx, b, nil, channelActions{
+			status: func() servicestatus.Snapshot {
+				return servicestatus.Snapshot{SMB: servicestatus.Inactive, NFS: servicestatus.Inactive, ISCSI: servicestatus.Inactive}
+			},
+			volumes: func(context.Context) ([]VolumeCapacity, error) {
+				report := reports[next]
+				next++
+				return report, nil
+			},
+		})
+	}()
+	defer func() {
+		cancel()
+		c.Close()
+		<-done
+	}()
+	for i, want := range reports {
+		got, err := c.VolumeCapacities(ctx)
+		if i < 3 {
+			if got != nil || !errors.Is(err, naspolicystore.ErrBusy) {
+				t.Fatal(i, got, err)
+			}
+		} else if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatal(i, got, err)
+		}
+	}
+	if status, err := c.RuntimeStatus(ctx); err != nil || status.Services.SMB != servicestatus.Inactive {
+		t.Fatal(status, err)
+	}
+}

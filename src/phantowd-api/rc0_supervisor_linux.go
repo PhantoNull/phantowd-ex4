@@ -205,7 +205,7 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 			return observeRC0UpdateTrialStatus(ctx, stateRoot)
 		}, func(ctx context.Context) (naspolicyrpc.StateMedia, *naspolicyrpc.StateMediaUsage) {
 			return observeRC0StateMediaUsage(ctx, stateRoot)
-		})
+		}, storage.Capacities)
 	if err != nil {
 		return err
 	}

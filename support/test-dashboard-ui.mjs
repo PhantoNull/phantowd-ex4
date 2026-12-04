@@ -268,6 +268,7 @@ async function createHarness(respond, timing = {}) {
     "observed-at", "device-count", "device-list", "array-count", "array-list", "mount-count", "mount-list",
     "gpt-observe", "gpt-observation-status",
     "runtime-status-load", "runtime-status-message", "runtime-status-services",
+    "volume-space-load", "volume-space-message", "volume-space-results",
     "network-observe", "network-observation-message", "network-observation-counts",
     ...["load", "start", "confirm", "message", "addresses"].map((name) => `network-trial-${name}`),
     "support-panel", "support-help", "support-download", "support-status",
@@ -442,6 +443,49 @@ async function testServiceRuntimeStatusClearsStaleValues() {
 }
 
 await testServiceRuntimeStatusClearsStaleValues();
+
+async function testAdmittedDataVolumeSpace() {
+  const path = "/api/v1/nas-services/volume-capacity";
+  const row = { volume_id: "data-a", state: "space_available", available_bytes: "1152921504606846976", free_inodes: "29" };
+  const document = { schema_version: 1, scope: "admitted-data-volumes", volumes: [row] };
+  let response = () => jsonResponse(document);
+  const h = await createHarness(async (request) => {
+    if (request === path) return response();
+    if (request === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
+    return snapshotResponse(request);
+  });
+  const rows = h.elements["volume-space-results"];
+  const message = h.elements["volume-space-message"];
+  await h.elements["volume-space-load"].listeners.get("click")();
+  assert.equal(rows.hidden, false);
+  assert.deepEqual(rows.children.map((entry) => entry.textContent), [
+    `data-a: Space available · ${(1n << 60n).toLocaleString()} bytes free outside reserve · 29 free file entries`,
+  ]);
+  assert.match(message.textContent, /^Checked at /);
+  for (const volumes of [[row, row], [{ ...row, available_bytes: "0" }], [{ ...row, mount: "/private" }]]) {
+    response = () => jsonResponse({ ...document, volumes });
+    await h.context.loadVolumeSpace();
+    assert.equal(rows.hidden, true);
+    assert.equal(rows.children.length, 0);
+    assert.equal(message.textContent, "Data volume space unavailable.");
+  }
+  response = () => jsonResponse({ ...document, volumes: [] });
+  await h.context.loadVolumeSpace();
+  assert.equal(message.textContent, "No admitted data volumes.");
+  let release;
+  response = () => new Promise((resolve) => { release = resolve; });
+  const late = h.context.loadVolumeSpace();
+  await new Promise((resolve) => setImmediate(resolve));
+  h.context.clearServiceDiagnostics();
+  release(jsonResponse(document));
+  await late;
+  assert.equal(h.requests.filter(({ path: url }) => url === path).at(-1).options.signal.aborted, true);
+  assert.equal(rows.hidden, true);
+  assert.equal(rows.children.length, 0);
+  assert.equal(message.textContent, "");
+}
+
+await testAdmittedDataVolumeSpace();
 
 async function testManualNetworkObservation() {
   const path = "/api/v1/network/observation";
@@ -2873,7 +2917,8 @@ async function testDiagnosticByteReaderBoundariesAndCleanup() {
   const base = JSON.stringify(systemFixture());
   const encoded = new TextEncoder().encode(base);
   for (const [path, cap] of [["/api/v1/auth/status", 16384], ["/api/v1/system", 16384],
-    ["/api/v1/storage", 65536], ["/api/v1/arrays", 524288], ["/api/v1/mounts", 4194304]]) {
+    ["/api/v1/storage", 65536], ["/api/v1/arrays", 524288], ["/api/v1/mounts", 4194304],
+    ["/api/v1/nas-services/volume-capacity", 4096]]) {
     const text = base + " ".repeat(cap - encoded.length);
     const bytes = new TextEncoder().encode(text);
     response = streamResponse([bytes.subarray(0, 4093), bytes.subarray(4093)]);
@@ -2943,7 +2988,7 @@ async function testDiagnosticByteReaderBoundariesAndCleanup() {
   h.context.fetch = async () => streamResponse(many, { close: false });
   try { await assert.rejects(h.context.fetchJSON("/api/v1/mounts"), /diagnostic body unavailable/); }
   finally { h.context.fetch = previousFetch; }
-  process.stdout.write("Diagnostic byte-reader controls passed: paths=5 inclusive-limits=true UTF8-split=true cancellation-locks=true no-fallback=true fragmentation=true.\n");
+  process.stdout.write("Diagnostic byte-reader controls passed: paths=6 inclusive-limits=true UTF8-split=true cancellation-locks=true no-fallback=true fragmentation=true.\n");
 }
 await testDiagnosticByteReaderBoundariesAndCleanup();
 

@@ -515,6 +515,7 @@ const diagnosticBodyLimits = Object.freeze({
   "/api/v1/nas-services/backup": 1024 * 1024,
   "/api/v1/nas-services/summary": 4096,
   "/api/v1/nas-services/runtime-status": 1024,
+  "/api/v1/nas-services/volume-capacity": 4096,
   "/api/v1/network/observation": 1024,
   "/api/v1/auth/status": 16 * 1024,
   "/api/v1/system": 16 * 1024,
@@ -886,7 +887,7 @@ function clearSnapshot(message) {
   snapshotController?.abort();
   snapshotController = null;
   clearSupportSnapshot();
-  clearServiceRuntimeStatus();
+  clearServiceDiagnostics();
   clearSystemObservation();
   clearStorageObservation();
   clearArrayObservation();
@@ -905,7 +906,7 @@ async function refreshSnapshot({ recheckSession = true } = {}) {
   const controller = new AbortController();
   snapshotController = controller;
   clearSupportSnapshot();
-  clearServiceRuntimeStatus();
+  clearServiceDiagnostics();
   clearNetworkObservation();
   const current = () => generation === snapshotGeneration;
   const timeout = setTimeout(() => controller.abort(), 10000);
@@ -1591,6 +1592,7 @@ byId("nas-restore-file").addEventListener("change", () => {
 });
 byId("nas-load").addEventListener("click", loadNASPolicySummary);
 byId("runtime-status-load").addEventListener("click", loadServiceRuntimeStatus);
+byId("volume-space-load").addEventListener("click", loadVolumeSpace);
 byId("nas-backup").addEventListener("click", exportNASPolicyBackup);
 byId("support-download").addEventListener("click", exportSupportSnapshot);
 byId("gpt-observe").addEventListener("click", observeGPTMetadata);
