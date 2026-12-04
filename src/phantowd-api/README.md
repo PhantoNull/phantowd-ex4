@@ -1330,6 +1330,24 @@ and refuses non-Versatile PB machines. See the
   digests after `update-trial`, in that order, to check their roles. A report
   requests review if the supplied pair cannot be matched to a stable record.
   [Update trial review](internal/updatetrial/README.md#inspect-evidence-before-recovery)
+
+  <a id="rc0-fallback-stage-retention"></a>
+
+  For a fallback confirmation interrupted before publication, the stopped
+  RC0 console can retain the interrupted stage. Supply the original admitted
+  state directory on FD 3 and the independently retained fallback approval on
+  FD 4 after the maintenance stop has withdrawn the boot grant. Use the SHA-256
+  recorded when the approval was retained for the verified image pair.
+
+  ```sh
+  /etc/init.d/S51phantowd-management retain-update-trial-stage "$APPROVAL_SHA256" \
+      3<"$STATE_DIRECTORY" 4<"$FALLBACK_APPROVAL"
+  ```
+
+  The command keeps the candidate review at its original revision and moves
+  the stage and any intent to attempt-specific names in the private state
+  root. Repeat with the same approval to verify or complete retention.
+  A new fallback confirmation requires a separate fresh health assessment.
   The physical EX4 launcher that admits and mounts the medium needs separate
   qualification.
 - A trusted root launcher can publish those roles using

@@ -99,6 +99,8 @@ attempt-specific names in a private directory on the same filesystem. A repeat
 can finish retention if interrupted. The original review remains at its
 existing revision. To confirm the fallback, start a new attempt with fresh
 kernel and health observations.
+The [stopped RC0 console](../../README.md#rc0-fallback-stage-retention) can retain an
+unpublished attempt using the independently pinned approval file.
 
 If the writer exits after the replacement reached its final name, close the
 journal before calling `ReconcilePublishedFallback`. Supply the separately

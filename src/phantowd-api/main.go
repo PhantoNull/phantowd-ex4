@@ -90,6 +90,7 @@ func main() {
 	superviseRC0Boot := flag.Bool("supervise-rc0-boot", false, "launch RC0 management from the trusted boot handoff")
 	rc0BootService := flag.String("rc0-boot-service", "", "manage RC0 boot and report service or state media status")
 	reviewUpdateTrial := flag.Bool("review-update-trial", false, "report read-only update trial evidence")
+	retainUpdateTrialStage := flag.String("retain-rc0-update-trial-stage", "", "retain a stopped fallback stage using state on FD 3 and the independently pinned approval on FD 4")
 	reviewTrialFromBoot := flag.Bool("from-rc0-boot", false, "review the trial on the published RC0 management volume")
 	compareCurrentBoot := flag.Bool("compare-current-boot", false, "compare update trial evidence with this running Linux boot")
 	expectedTrialCandidate := flag.String("expected-trial-candidate", "", "independently verified candidate SHA-256 for update trial review")
@@ -113,9 +114,18 @@ func main() {
 	lioCredentialTest := flag.Bool("qemu-lio-credential-test", false, "fixed root credential installation fixture; disposable LIO QEMU only")
 	lioTargetTest := flag.Bool("qemu-lio-target-test", false, "fixed complete target lifetime fixture; disposable guarded LIO QEMU only")
 	flag.Parse()
+	var retainTrialRequested, trialComparisonRequested bool
+	flag.Visit(func(option *flag.Flag) {
+		switch option.Name {
+		case "retain-rc0-update-trial-stage":
+			retainTrialRequested = true
+		case "expected-trial-candidate", "expected-trial-fallback":
+			trialComparisonRequested = true
+		}
+	})
 	modes := 0
 	for _, selected := range []bool{
-		*rc0BootService != "", *reviewUpdateTrial, *reviewNASBackup, *verifyLUNAllocation, *verifySambaCode, *runSambaChild, *runSambaStatus, *sambaWorker != "", *configureSamba != "", *provisionISCSI, *resumeISCSIProvisioning, *rotateISCSI, *reviewISCSIRotation, *resumeISCSIRotation, *reviewRC0NASPublication, *confirmRC0NASPublication, *retainRC0NASStage, *retainRC0NASReceipt, *retainRC0NASBase, *recoverRC0Network != "",
+		*rc0BootService != "", *reviewUpdateTrial, retainTrialRequested, *reviewNASBackup, *verifyLUNAllocation, *verifySambaCode, *runSambaChild, *runSambaStatus, *sambaWorker != "", *configureSamba != "", *provisionISCSI, *resumeISCSIProvisioning, *rotateISCSI, *reviewISCSIRotation, *resumeISCSIRotation, *reviewRC0NASPublication, *confirmRC0NASPublication, *retainRC0NASStage, *retainRC0NASReceipt, *retainRC0NASBase, *recoverRC0Network != "",
 		*selfTest, *storageBroker, *registryCommit, *reviewRC0Volumes, *confirmRC0Volumes, *retainRC0VolumeStage, *provisionNAS, *provisionAdmin, *reviewAdmin, *reviewRC0Admin, *retainRC0AdminStage, *recoverRC0AdminPassword, *writeRC0AdminRecovery, *provisionRC0, *resumeRC0, *reviewRC0, *retainRC0, *publishRC0, *provisionTLS, *provisionIdentities, *provisionSamba, *resumeSambaState, *replaceTLS, *reviewTLS, *resumeTLS, *retainIncompleteTLS, *superviseRC0, *superviseRC0Boot, *nfsTest != "", *smbTest, *mountGuardTest,
 		*mdStackTest, *mdV10Fixture, *mdV10BrokerClient, *stateTest != "", *identityClient != "", *nasPolicyClient != "", *identityOwnerService, *nasOwnerService, *writableConsumer, *targetConsumer, *lioCredentialTest, *lioTargetTest,
 	} {
@@ -168,12 +178,6 @@ func main() {
 	if *reviewTrialFromBoot && !*reviewUpdateTrial {
 		log.Fatal("RC0 boot source requires update trial review mode")
 	}
-	trialComparisonRequested := false
-	flag.Visit(func(option *flag.Flag) {
-		if option.Name == "expected-trial-candidate" || option.Name == "expected-trial-fallback" {
-			trialComparisonRequested = true
-		}
-	})
 	if trialComparisonRequested {
 		if !*reviewUpdateTrial {
 			log.Fatal("expected trial images require update trial review mode")
@@ -218,6 +222,15 @@ func main() {
 		stop()
 		if err != nil {
 			log.Fatal("update trial evidence unavailable")
+		}
+		return
+	}
+	if retainTrialRequested {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		err := retainInheritedRC0FallbackStage(ctx, *retainUpdateTrialStage)
+		stop()
+		if err != nil {
+			log.Fatal("RC0 fallback stage retention refused or requires review")
 		}
 		return
 	}

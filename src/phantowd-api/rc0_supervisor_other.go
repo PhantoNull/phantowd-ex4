@@ -29,6 +29,10 @@ func writeUpdateTrialReview(context.Context, io.Writer, bool, bool, string, stri
 	return errors.New("update trial review requires Linux")
 }
 
+func retainInheritedRC0FallbackStage(context.Context, string) error {
+	return errors.New("RC0 fallback stage retention requires Linux")
+}
+
 func writeInheritedNASBackupReview(io.Writer) error {
 	return errors.New("NAS backup review requires Linux")
 }

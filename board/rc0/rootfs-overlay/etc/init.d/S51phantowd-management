@@ -12,10 +12,12 @@ case "${1:-}:$#" in
         exec /usr/bin/phantowd-api --review-update-trial --from-rc0-boot \
             "--expected-trial-candidate=$2" "--expected-trial-fallback=$3"
         ;;
+    retain-update-trial-stage:2) exec /usr/bin/phantowd-api "--retain-rc0-update-trial-stage=$2" ;;
     *)
         echo 'Usage: S51phantowd-management {start|stop|stop-nfs-drained|status|state-media|cooling-status}' >&2
         echo '       S51phantowd-management {maintenance-stop|maintenance-stop-nfs-drained}' >&2
         echo '       S51phantowd-management update-trial [CANDIDATE_SHA256 FALLBACK_SHA256]' >&2
+        echo '       S51phantowd-management retain-update-trial-stage APPROVAL_SHA256 3<STATE_DIRECTORY 4<APPROVAL_FILE' >&2
         exit 2
         ;;
 esac

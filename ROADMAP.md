@@ -4526,6 +4526,11 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   and ARMv5 ext4 tests preserve a partial stage, a synced stage and intent,
   and a stage already moved before its intent. In every case the review
   keeps its original revision and a new confirmation uses fresh health.
+  The stopped RC0 console can retain this evidence using a private approval
+  descriptor and its independently recorded SHA-256. The ARMv5 maintenance
+  rehearsal refuses the operation with the grant active, a wrong hash or
+  the stage itself as the approval. After withdrawal it retains the stage
+  and intent and preserves the original review across a repeated request.
   A process killed just after rename leaves review evidence, even
   when the pending file is gone. The trial journal preserves the intent and
   record for recovery. An explicit same-boot rehearsal now retains the exact

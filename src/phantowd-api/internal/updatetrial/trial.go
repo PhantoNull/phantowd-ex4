@@ -126,6 +126,7 @@ func newPending(binding Binding, schema int, deadline time.Duration, initialBoot
 func (r Record) Phase() Phase         { return r.data.Phase }
 func (r Record) Revision() uint64     { return r.data.Revision }
 func (r Record) Reason() ReviewReason { return r.data.Reason }
+func (r Record) Binding() Binding     { return r.data.Binding }
 
 func (r Record) ObserveBoot(observation BootObservation) (Record, error) {
 	if r.Validate() != nil || !observation.valid() {
