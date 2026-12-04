@@ -367,6 +367,17 @@ with a diagnostic on stderr. Omitting `--rc0-api` selects `SEEK_HOLE` for the
 allocation check. Application readback, client access, configuration and
 physical migration still require their own checks.
 
+A disposable x86-64 QEMU guest ran the combined verifier with the RC0 ext4
+allocation check. Linux mounted the destination and an independent backup as
+ext4 filesystems on separate virtual disks. A backup on another partition of
+the destination disk failed the backing check even when only one archive,
+manifest, identity document or LUN backup directory came from that partition.
+The guest repeated the successful and shared-disk cases through read-only
+device-mapper linear volumes and refused tmpfs as unresolved backing. The
+checks used disposable media with successful unmounts and apply to the Linux
+restore verifier. EX4 SATA, stock layouts and physical fault domains remain
+covered by the [hardware qualification matrix](board/wd/ex4/HARDWARE-QUALIFICATION.md#physical-capability-matrix).
+
 For a share with migrated numeric IDs, add these options to the same
 combined command. Use the approved destination roster and explicit UID/GID
 map described under [remapped share verification](#verify-a-restored-share-with-remapped-identities).
