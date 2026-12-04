@@ -210,6 +210,15 @@ func stoppedRC0StateReview(ctx context.Context, grants *rc0BootGrants) string {
 	if err != nil || samba != nil && samba.Close() != nil {
 		return "samba-state-unconfirmed"
 	}
+	if grants.record.NetworkTrialSlot != "" {
+		network, err := reviewRC0NetworkState(ctx, root)
+		if err != nil || network.State == "missing-directory" {
+			return "network-trial-state-unconfirmed"
+		}
+		if network.StagePresent || network.IntentPresent {
+			return "network-trial-publication-unconfirmed"
+		}
+	}
 	if grants.approval != nil {
 		return reviewStoppedRC0Storage(ctx, root, grants.approval)
 	}
