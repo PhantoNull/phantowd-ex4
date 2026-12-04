@@ -394,6 +394,7 @@ def verify(directory, buildroot_version, spdx_schema, check_collected, build, do
     notices = {"host-licenses/buildroot/COPYING"}
     patches = {} if build is not None else None
     legal = retained_files(directory / "legal-files.sha256") if check_collected else None
+    downloads = []
     in_tree = []
     for reference, package in sorted(packages.items()):
         kind = package["type"]
@@ -417,8 +418,7 @@ def verify(directory, buildroot_version, spdx_schema, check_collected, build, do
             source_dir = f"{prefix}sources/{base}"
             archives = collected_archives(reference, package, row)
             sources.update(f"{source_dir}/{archive}" for archive in archives)
-            if download_plan is not None:
-                record_downloads(download_plan, reference, package, source_dir, archives, legal)
+            downloads.append((reference, package, source_dir, archives))
             if patches is not None:
                 patches.update(applied_patch_records(
                     build, reference, version, source_dir, archives,
@@ -428,8 +428,12 @@ def verify(directory, buildroot_version, spdx_schema, check_collected, build, do
     if any(rows.values()) or sbom or not all(counts.values()):
         raise ValueError("unmatched license or SBOM entries")
     check_dependency_graph(bom, packages, build_refs, component_refs)
-    collected = (check_collected_files(legal, sources, notices, patches)
-                 if check_collected else None)
+    collected = None
+    if check_collected:
+        collected = check_collected_files(legal, sources, notices, patches)
+        plan = download_plan if download_plan is not None else {}
+        for reference, package, source_dir, archives in downloads:
+            record_downloads(plan, reference, package, source_dir, archives, legal)
     return counts, in_tree, collected, patches
 
 

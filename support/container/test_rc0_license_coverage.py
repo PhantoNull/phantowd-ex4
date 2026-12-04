@@ -80,7 +80,7 @@ class LicenseCoverageTests(unittest.TestCase):
         return {
             "type": kind, "name": name, "version": version, "virtual": False,
             "licenses": licenses, "redistributable": True,
-            "package_dir": f"package/{name}", "dependencies": [],
+            "package_dir": f"package/{name}", "dl_dir": name, "dependencies": [],
             "license_files": ["LICENSE"] if version else [],
             "downloads": [{"source": f"{name}-{version}.tar.xz"}]
             if version else [],
@@ -167,6 +167,43 @@ class LicenseCoverageTests(unittest.TestCase):
                 self.assert_refused(f"{error}: {path}", "--check-collected")
         write_inventory(paths | {"host-licenses/tool-1.1/foreign-LICENSE"})
         self.assert_refused("unexpected collected license file", "--check-collected")
+
+    def test_collected_shared_downloads_must_match_by_cache_path(self):
+        for reference in ("tool", "host-tool"):
+            self.packages[reference]["downloads"].append({"source": "tables.tar.xz"})
+        target = "sources/tool-1.2/tables.tar.xz"
+        host = "host-sources/tool-1.1/tables.tar.xz"
+        inventory = {
+            path: "0" * 64 for path in (
+                "licenses/tool-1.2/LICENSE", "host-licenses/tool-1.1/LICENSE",
+                "host-licenses/buildroot/COPYING",
+                f"phantowd-build-inputs/buildroot-{VERSION}.tar.xz",
+                "sources/tool-1.2/tool-1.2.tar.xz", "host-sources/tool-1.1/tool-1.1.tar.xz",
+                target, host,
+            )
+        }
+
+        def write_inventory():
+            (self.root / "legal-files.sha256").write_text("".join(
+                f"{digest}  {path}\n" for path, digest in sorted(inventory.items())
+            ), encoding="ascii")
+
+        write_inventory()
+        result = self.check("--check-collected")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.check("--emit-download-plan")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["cache"]["tool/tables.tar.xz"]["sha256"], "0" * 64)
+
+        inventory[host] = "1" * 64
+        write_inventory()
+        for option in ("--check-collected", "--emit-download-plan"):
+            with self.subTest(option=option):
+                self.assert_refused("conflicting sources for download cache entry: tool/tables.tar.xz", option)
+
+        self.packages["host-tool"]["dl_dir"] = "host-tool"
+        result = self.check("--check-collected")
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_collected_patch_bytes_and_order_match_buildroot(self):
         build = self.root / "build"
