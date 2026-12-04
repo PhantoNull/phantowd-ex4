@@ -23,14 +23,14 @@ CHIP = 5 * ERASE
 
 
 class NANDCapture(unittest.TestCase):
-    def invoke(self, path, digest, representation, omitted, extra=(), **overrides):
+    def invoke(self, path, digest, representation, omitted, extra=(), *, launcher=(), **overrides):
         geometry = {
             "chip-bytes": CHIP, "offset-bytes": ERASE, "window-bytes": WINDOW,
             "page-bytes": PAGE, "oob-bytes": OOB, "erase-bytes": ERASE,
             "omitted-blocks": omitted,
         }
         geometry.update(overrides)
-        command = [sys.executable, "-B", str(TOOL), str(path),
+        command = [sys.executable, "-B", *launcher, str(TOOL), str(path),
                    "--sha256", digest, "--representation", representation]
         for field, value in geometry.items():
             command.extend(("--" + field, str(value)))
@@ -109,6 +109,118 @@ class NANDCapture(unittest.TestCase):
             packed.write_bytes(packed_data)
             self.assertEqual(raw.read_bytes(), raw_data)
             self.assertEqual(packed.read_bytes(), packed_data)
+
+    def test_packed_projection_is_bound_to_two_retained_bad_block_scans(self):
+        header = (
+            f"format=phantowd-ex4-nand-bad-block-scan-v1\nchip_bytes={CHIP}\n"
+            f"offset_bytes={ERASE}\nwindow_bytes={WINDOW}\npage_bytes={PAGE}\n"
+            f"oob_bytes={OOB}\nerase_bytes={ERASE}\nbad_block_offsets=\n"
+        ).encode("ascii")
+        first_record = header + f"{2 * ERASE}\n".encode("ascii")
+        first_pin = hashlib.sha256(first_record).hexdigest()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            raw, packed = root / "raw", root / "packed"
+            first, repeat = root / "first", root / "repeat"
+            raw_bytes = (b"p" * PAGE + b"o" * OOB) * (WINDOW // PAGE)
+            packed_bytes = b"p" * (2 * ERASE)
+            first.write_bytes(first_record)
+            repeat.write_bytes(first_record)
+            raw.write_bytes(raw_bytes)
+            packed.write_bytes(packed_bytes)
+            raw_pin = hashlib.sha256(raw_bytes).hexdigest()
+            packed_pin = hashlib.sha256(packed_bytes).hexdigest()
+            base = ["--packed-projection", str(packed), "--packed-sha256", packed_pin,
+                    "--bad-block-scan", str(first), "--bad-block-scan-sha256", first_pin,
+                    "--repeat-bad-block-scan", str(repeat)]
+
+            def invoke(expected, path=raw, repeat_pin=first_pin, offset=2 * ERASE, launcher=()):
+                result = self.invoke(path, raw_pin, "raw-page-oob", 0, (
+                    *base, "--repeat-bad-block-scan-sha256", repeat_pin,
+                    "--skip-block-offset", str(offset)), launcher=launcher)
+                self.assertEqual(result.returncode, expected, result.stderr)
+                report = json.loads(result.stdout)
+                self.assertFalse(report["recovery_qualified"])
+                return report
+
+            report = invoke(0)
+            self.assertTrue(report["verified"])
+            self.assertEqual(report["bad_block_scans"], {
+                "scope": "recorded-scan-offsets-only", "first_sha256": first_pin,
+                "repeat_sha256": first_pin, "first_bad_blocks": 1,
+                "repeat_bad_blocks": 1, "scans_agree": True, "packed_omissions_match": True,
+            })
+            report = invoke(1, raw, offset=ERASE)
+            self.assertEqual(report["reason"], "bad-block-scan-omissions-mismatch")
+            self.assertTrue(report["bad_block_scans"]["scans_agree"])
+            self.assertFalse(report["bad_block_scans"]["packed_omissions_match"])
+
+            different = header + f"{ERASE}\n".encode("ascii")
+            repeat.write_bytes(different)
+            report = invoke(1, root / "absent", hashlib.sha256(different).hexdigest())
+            self.assertEqual(report["reason"], "bad-block-scan-disagreement")
+            self.assertFalse(report["bad_block_scans"]["scans_agree"])
+            self.assertEqual(invoke(1, root / "absent")["reason"], "repeat-bad-block-scan-digest")
+
+            for record in (header + b"1\n", header + b"0262144\n", first_record + b"262144\n",
+                           first_record.replace(b"offset_bytes=131072", b"offset_bytes=0"),
+                           first_record.rstrip(b"\n")):
+                repeat.write_bytes(record)
+                report = invoke(1, root / "absent", hashlib.sha256(record).hexdigest())
+                self.assertEqual(report["reason"], "repeat-bad-block-scan-format")
+                self.assertNotIn("bad_block_scans", report)
+            repeat.unlink()
+            os.link(first, repeat)
+            self.assertEqual(invoke(1, root / "absent")["reason"], "shared-bad-block-scan-input")
+            repeat.unlink()
+            repeat.write_bytes(first_record)
+
+            # Replace a scan with identical bytes after the real capture comparison.
+            # Its digest is unchanged, so the retained file witness must reject it.
+            replace_after_capture = """
+import runpy
+import sys
+from pathlib import Path
+sys.argv = sys.argv[1:]
+sys.path.insert(0, str(Path(sys.argv[0]).parent))
+main = runpy.run_path(sys.argv[0])["main"]
+original = main.__globals__["verify_raw_capture"]
+def replace_scan(*args):
+    result = original(*args)
+    assert result[0] is None
+    scan = Path(sys.argv[sys.argv.index("--repeat-bad-block-scan") + 1])
+    replacement = scan.with_suffix(".replacement")
+    replacement.write_bytes(scan.read_bytes())
+    replacement.replace(scan)
+    return result
+main.__globals__["verify_raw_capture"] = replace_scan
+sys.exit(main())
+"""
+            report = invoke(1, launcher=("-c", replace_after_capture))
+            self.assertEqual(report["reason"], "repeat-bad-block-scan-unavailable-or-changed")
+            self.assertFalse(report["verified"])
+            self.assertNotIn("bad_block_scans", report)
+            self.assertEqual(first.read_bytes(), first_record)
+            self.assertEqual(repeat.read_bytes(), first_record)
+
+            result = self.invoke(root / "absent", raw_pin, "raw-page-oob", 0, base)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertFalse(result.stdout)
+
+            first.write_bytes(header)
+            repeat.write_bytes(header)
+            packed.write_bytes(b"p" * WINDOW)
+            empty_pin = hashlib.sha256(header).hexdigest()
+            result = self.invoke(raw, raw_pin, "raw-page-oob", 0, (
+                "--packed-projection", str(packed), "--packed-sha256", hashlib.sha256(packed.read_bytes()).hexdigest(),
+                "--bad-block-scan", str(first), "--bad-block-scan-sha256", empty_pin,
+                "--repeat-bad-block-scan", str(repeat), "--repeat-bad-block-scan-sha256", empty_pin,
+            ))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["skipped_blocks"], 0)
+            self.assertTrue(report["bad_block_scans"]["scans_agree"])
+            self.assertTrue(report["bad_block_scans"]["packed_omissions_match"])
 
     def test_repeat_raw_checks_both_files_including_oob(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -348,6 +460,12 @@ class NANDCapture(unittest.TestCase):
             self.assertEqual(evidence["bootloader_sha256"], hashlib.sha256(boot_bytes).hexdigest())
             self.assertEqual(evidence["linux_sha256"], hashlib.sha256(linux_bytes).hexdigest())
 
+            pins = ["--bootloader-map-sha256", evidence["bootloader_sha256"],
+                    "--linux-map-sha256", evidence["linux_sha256"]]
+            result = self.invoke(raw, digest, "raw-page-oob", 0, args + pins)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(json.loads(result.stdout)["partition_maps"]["map_digests_verified"])
+
             def refused(arguments, reason, **geometry):
                 # Using an absent capture proves refusal before capture access.
                 result = self.invoke(root / "absent", digest, "raw-page-oob", 0,
@@ -364,6 +482,51 @@ class NANDCapture(unittest.TestCase):
             self.assertTrue(evidence["maps_agree"])
             self.assertNotIn("role", evidence)
             refused(map_flags[:-1] + ["unknown"], "partition-window-mismatch")
+            evidence = refused(args + pins[:-1] + ["a" * 64], "partition-map-unverified")
+            self.assertEqual(evidence["source"], "linux")
+            self.assertEqual(evidence["reason"], "input-digest-mismatch")
+
+            replace_after_capture = """
+import runpy
+import sys
+from pathlib import Path
+sys.argv = sys.argv[1:]
+sys.path.insert(0, str(Path(sys.argv[0]).parent))
+main = runpy.run_path(sys.argv[0])["main"]
+original = main.__globals__["verify_raw_capture"]
+def replace_map(*args):
+    result = original(*args)
+    assert result[0] is None
+    path = Path(sys.argv[sys.argv.index("--linux-map") + 1])
+    replacement = path.with_suffix(".replacement")
+    replacement.write_bytes(path.read_bytes())
+    replacement.replace(path)
+    return result
+main.__globals__["verify_raw_capture"] = replace_map
+sys.exit(main())
+"""
+            result = self.invoke(raw, digest, "raw-page-oob", 0, args + pins,
+                                 launcher=("-c", replace_after_capture))
+            self.assertEqual(result.returncode, 1, result.stderr)
+            report = json.loads(result.stdout)
+            self.assertFalse(report["verified"])
+            self.assertFalse(report["recovery_qualified"])
+            self.assertEqual(report["reason"], "partition-map-unverified")
+            self.assertNotIn("reference_ecc", report)
+            evidence = report["partition_maps"]
+            self.assertFalse(evidence["maps_agree"])
+            self.assertEqual(evidence["source"], "linux")
+            self.assertEqual(evidence["reason"], "input-changed")
+            self.assertNotIn("role", evidence)
+            self.assertNotIn("map_digests_verified", evidence)
+            self.assertEqual(linux.read_bytes(), linux_bytes)
+            self.assertEqual(raw.read_bytes(), data)
+            without_pins = self.invoke(raw, digest, "raw-page-oob", 0, args,
+                                       launcher=("-c", replace_after_capture))
+            self.assertEqual(without_pins.returncode, 1, without_pins.stderr)
+            self.assertEqual(json.loads(without_pins.stdout)["partition_maps"]["reason"],
+                             "input-changed")
+
             linux.write_bytes(f"boot 0 {ERASE}\nrootfs {ERASE} {2 * ERASE}\n".encode())
             evidence = refused(args, "partition-map-unverified")
             self.assertEqual(evidence["differing_roles"], ["rootfs"])
@@ -373,6 +536,9 @@ class NANDCapture(unittest.TestCase):
             self.assertEqual(evidence["reason"], "shared-input")
 
             result = self.invoke(root / "absent", digest, "raw-page-oob", 0, map_flags[:4])
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertEqual(result.stdout, b"")
+            result = self.invoke(root / "absent", digest, "raw-page-oob", 0, pins)
             self.assertEqual(result.returncode, 2, result.stderr)
             self.assertEqual(result.stdout, b"")
 

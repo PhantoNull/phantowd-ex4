@@ -122,6 +122,8 @@ temporary path and matched the retained offline verification report.
 ## Rehearse a candidate and its signed fallback together
 
 Use the candidate's verification arguments in the same `args` array.
+Set `EXPECTED_CANDIDATE_MANIFEST_SHA256` from the independent approval
+record for the selected candidate.
 Set `CURRENT_RELEASE` to the exact version recorded for the approved
 fallback, `FALLBACK_BUNDLE` to its local bundle directory, and
 `EXPECTED_FALLBACK_MANIFEST_SHA256` to the manifest SHA-256 from its retained
@@ -145,12 +147,14 @@ payload sets unchecked.
 ```bash
 status=0
 "$lab" plan-install "${args[@]}" --current-version "$CURRENT_RELEASE" --verify-staging \
+  --expected-manifest-sha256 "$EXPECTED_CANDIDATE_MANIFEST_SHA256" \
   --fallback-bundle "$FALLBACK_BUNDLE" --expected-fallback-manifest "$EXPECTED_FALLBACK_MANIFEST_SHA256" \
   > "$evidence/upgrade-pair.json" || status=$?
 test "$status" -eq 3
 jq -e --arg fallback "$EXPECTED_FALLBACK_MANIFEST_SHA256" '
     .status == "refused" and .staging_verified
     and .verification.valid and .verification.upgrade_prerequisite.strictly_newer
+    and .verification.manifest_sha256_status == "matched"
     and .fallback.verification.valid and .fallback.verification.manifest_sha256 == $fallback
     and .installation_authorized == false and .write_operations == []' "$evidence/upgrade-pair.json"
 ```
@@ -410,6 +414,19 @@ receipt has SHA-256
 These results use the generic ARMv5 QEMU profile.
 [Candidate comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47225435396) ·
 [Fallback comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47177066262)
+
+Prospective merge `0280e1db` from PR #351 and fallback `9be648d9` from
+PR #350 passed the ext2 update journal, HTTPS and NFS interruption rehearsals.
+The paired preview verified ten payloads per side, the independently approved
+candidate manifest digest and both test signatures. The journal replay checked
+the preparation boot, first-boot deadline and independently recorded fallback
+approval. The HTTPS replay verified that the replacement certificate survived
+the return to the last image. NFS recovered both file checkpoints and verified
+a fresh write, including restored access and default ACLs. The detached
+signatures and each rehearsal inventory were checked again offline. These
+checks cover disposable ARMv5 QEMU guests.
+[Candidate comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47353124539) ·
+[Fallback comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47339166718)
 
 ### Rehearse management access after a return to the previous image
 
@@ -1035,6 +1052,32 @@ reproduced the combined receipt with SHA-256
 `a571b0d3ff9deb6572a9b008242749c7a0b70b982d3cb4dcfe91d1503b2f8b1d`.
 [Exact candidate and source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47225569535) ·
 [Fallback comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47177066262)
+
+The verified `9be648d9` native candidate and `a7da3e3a` ext2 fallback
+passed all nine modes. The candidate archives have the same source tree
+as promoted `develop` commit `85a959d9`. Two disposable test keys signed
+manifests bound to the exact comparison receipts and payloads. Staging
+checked 12 candidate payloads and 10 fallback payloads for a combined
+264,834,561 payload bytes. A budget short by one byte and a physical EX4
+target were refused before payload access.
+
+The fallback retained the management state and the last confirmed SMB, NFS
+and iSCSI data. It read both iSCSI LUNs and flushed fresh writes. Offline
+replay verified the two detached signatures and all nine ordered evidence
+inventories. It refused a signature from a different bundle. The campaign
+receipt SHA-256 is
+`fb3d8904d93b464e58ae3d50865f14a8d23882639664100b32b293d3b4c150ad`.
+[Candidate comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47339166718) ·
+[Fallback comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47325443686)
+
+An independent replay of the exact promoted fallback source `aec31d0f`
+verified 34 hosted archives, 28 guest reports and both packaged SBOMs.
+Its 10 image payload hashes match the `a7da3e3a` build used in the
+test-signed fallback. The SHA-256 of their common checksum inventory is
+`cfe1f92355ab20fc3ac12b8e47318b4b0d26f97c2852e646cb53ec820fa415db`.
+The two pinned comparison receipts retain their original source identities.
+The archived test signature remains bound to the `a7da3e3a` receipt.
+[Exact develop fallback build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47339091249)
 
 These receipts cover disposable ARMv5 QEMU guests. The physical recovery
 and installation requirements are recorded in the board matrix.

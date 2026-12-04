@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,86 @@ import (
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-lab/releaseverify"
 )
+
+func TestExpectedManifestSHA256ChecksExactSignedBytesBeforePayloads(t *testing.T) {
+	seed := sha256.Sum256([]byte("synthetic candidate manifest pin fixture"))
+	key := ed25519.NewKeyFromSeed(seed[:])
+	fixture := makeSignedResearchFixtureWithKey(t, "v0.1.0", key)
+	manifestPath := filepath.Join(fixture.dir, "manifest.json")
+	manifest, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pin := fmt.Sprintf("%x", sha256.Sum256(manifest))
+	other := append(bytes.Clone(manifest), '\n')
+	otherPin := fmt.Sprintf("%x", sha256.Sum256(other))
+	for _, command := range []string{"inspect-release", "plan-install"} {
+		t.Run(command, func(t *testing.T) {
+			args := append(fixture.args(command, fixture), "--expected-manifest-sha256", pin)
+			if command == "plan-install" {
+				args = append(args, "--installer-version", "v0.1.0", "--verify-staging")
+			}
+			for _, test := range []struct {
+				manifest []byte
+				digest   string
+				matched  bool
+			}{
+				{manifest, pin, true},
+				{other, otherPin, false},
+			} {
+				if err := os.WriteFile(manifestPath, test.manifest, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(fixture.dir, "manifest.sig"), ed25519.Sign(key, test.manifest), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				caseArgs := slices.Clone(args)
+				status, wantCode := "matched", 0
+				if command == "plan-install" {
+					wantCode = 3
+				}
+				if !test.matched {
+					caseArgs[slices.Index(caseArgs, "--artifacts")+1] = filepath.Join(fixture.dir, "absent")
+					status, wantCode = "mismatch", 2
+				}
+				var output bytes.Buffer
+				if code, err := run(caseArgs, &output); code != wantCode || err != nil {
+					t.Fatalf("exit=%d err=%v output=%s", code, err, &output)
+				}
+				var report releaseverify.Report
+				if command == "plan-install" {
+					var plan releaseverify.InstallationPreview
+					if err := json.Unmarshal(output.Bytes(), &plan); err != nil || plan.StagingVerified == nil ||
+						*plan.StagingVerified != test.matched || plan.InstallationAuthorized || len(plan.WriteOperations) != 0 {
+						t.Fatalf("unexpected staging preview: %+v, %v", plan, err)
+					}
+					report = plan.Verification
+				} else if err := json.Unmarshal(output.Bytes(), &report); err != nil {
+					t.Fatal(err)
+				}
+				if !report.SignatureValid || report.ArtifactsChecked != test.matched || report.Valid != test.matched ||
+					report.ManifestSHA256 != test.digest || report.ExpectedManifestSHA256 != pin || report.ManifestSHA256Status != status {
+					t.Fatalf("unexpected manifest pin result: %+v", report)
+				}
+			}
+		})
+	}
+}
+
+func TestMalformedManifestSHA256RejectedBeforeLocalInput(t *testing.T) {
+	fixture := makeSignedResearchFixture(t, "v0.1.0")
+	for _, pins := range [][]string{{""}, {strings.Repeat("B", 64)}, {strings.Repeat("a", 63)}, {strings.Repeat("a", 64), strings.Repeat("b", 64)}} {
+		args := fixture.args("inspect-release", fixture)
+		args[slices.Index(args, "--manifest")+1] = filepath.Join(fixture.dir, "absent")
+		for _, pin := range pins {
+			args = append(args, "--expected-manifest-sha256", pin)
+		}
+		var output bytes.Buffer
+		if code, err := run(args, &output); code != 1 || err == nil || !strings.HasPrefix(err.Error(), "usage:") || output.Len() != 0 {
+			t.Fatalf("malformed manifest pin reached the filesystem: exit=%d err=%v output=%s", code, err, &output)
+		}
+	}
+}
 
 func TestExpectedReleaseSourceBeforePayloadAccess(t *testing.T) {
 	fixture := makeSignedResearchFixture(t, "v0.1.0")

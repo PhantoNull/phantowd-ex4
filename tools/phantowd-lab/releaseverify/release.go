@@ -84,6 +84,8 @@ type Report struct {
 	InstallationAuthorized bool                 `json:"installation_authorized"`
 	HardwareQualified      bool                 `json:"hardware_qualified"`
 	ManifestSHA256         string               `json:"manifest_sha256,omitempty"`
+	ExpectedManifestSHA256 string               `json:"expected_manifest_sha256,omitempty"`
+	ManifestSHA256Status   string               `json:"manifest_sha256_status,omitempty"`
 	SigningKeyID           string               `json:"signing_key_id,omitempty"`
 	SourceCommit           string               `json:"source_commit,omitempty"`
 	ExpectedSourceCommit   string               `json:"expected_source_commit,omitempty"`
@@ -471,6 +473,7 @@ func InspectUpgrade(manifestReader, signatureReader io.Reader, publicKey ed25519
 
 // InspectionPrerequisites records optional host policy before payload access.
 type InspectionPrerequisites struct {
+	ExpectedManifestSHA256    string
 	ExpectedSourceCommit      string
 	ExpectedArtifactChecksums *ArtifactChecksums
 	ExpectedComponentVersions *ComponentVersions
@@ -478,6 +481,14 @@ type InspectionPrerequisites struct {
 	UpgradeFrom               string
 	StagingLimitBytes         int64 // Optional byte limit for installation previews that rehearse staging.
 	rc0Comparison             *RC0ComparisonReceipt
+}
+
+// ValidateManifestSHA256 checks the format of an independently recorded manifest digest.
+func ValidateManifestSHA256(value string) error {
+	if !digestPattern.MatchString(value) {
+		return errors.New("manifest SHA-256 must be 64 lowercase hexadecimal characters")
+	}
+	return nil
 }
 
 // InspectWithPrerequisites verifies local payloads only after the requested
@@ -505,6 +516,12 @@ func InspectReleaseMetadata(manifestReader, signatureReader io.Reader, publicKey
 // InspectManifestWithPrerequisites verifies the signed metadata and the
 // selected build before it returns a manifest capable of reading payloads.
 func InspectManifestWithPrerequisites(manifestReader, signatureReader io.Reader, publicKey ed25519.PublicKey, modelID, hardwareRevision, channel string, prerequisites InspectionPrerequisites) (*VerifiedManifest, Report, error) {
+	manifestPin := prerequisites.ExpectedManifestSHA256
+	if manifestPin != "" {
+		if err := ValidateManifestSHA256(manifestPin); err != nil {
+			return nil, Report{}, err
+		}
+	}
 	receipt := prerequisites.rc0Comparison
 	if receipt != nil && (receipt.checksums != prerequisites.ExpectedArtifactChecksums ||
 		receipt.commit != prerequisites.ExpectedSourceCommit || !rc0ResearchTarget(modelID, hardwareRevision, channel) ||
@@ -528,8 +545,17 @@ func InspectManifestWithPrerequisites(manifestReader, signatureReader io.Reader,
 	if receipt != nil {
 		report.ExpectedRC0ComparisonSHA256 = receipt.SHA256()
 	}
+	report.ExpectedManifestSHA256 = manifestPin
 	if err != nil || verified == nil {
 		return nil, report, err
+	}
+	if manifestPin != "" {
+		if report.ManifestSHA256 != manifestPin {
+			report.ManifestSHA256Status = "mismatch"
+			report.Findings = append(report.Findings, "signed manifest differs from the independently recorded SHA-256")
+			return nil, report, nil
+		}
+		report.ManifestSHA256Status = "matched"
 	}
 	verified.report = report
 	verified, report = verified.RequireArtifactChecksums(prerequisites.ExpectedArtifactChecksums)

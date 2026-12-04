@@ -99,13 +99,24 @@ func (input *rc0ReceiptInput) read() (*releaseverify.RC0ComparisonReceipt, error
 }
 
 type releaseBuildFlags struct {
-	source, checksums *string
-	comparison        *rc0ReceiptInput
+	manifest, source, checksums *string
+	comparison                  *rc0ReceiptInput
 }
 
 func bindReleaseBuildFlags(flags *flag.FlagSet) releaseBuildFlags {
+	manifest := new(string)
+	flags.Func("expected-manifest-sha256", "independently recorded SHA-256 of the signed manifest", func(value string) error {
+		if *manifest != "" {
+			return errors.New("--expected-manifest-sha256 may be supplied once")
+		}
+		if err := releaseverify.ValidateManifestSHA256(value); err != nil {
+			return err
+		}
+		*manifest = value
+		return nil
+	})
 	return releaseBuildFlags{
-		source: expectedReleaseSourceFlag(flags), checksums: expectedArtifactChecksumsFlag(flags),
+		manifest: manifest, source: expectedReleaseSourceFlag(flags), checksums: expectedArtifactChecksumsFlag(flags),
 		comparison: bindRC0ComparisonReceiptFlags(flags, "rc0-comparison-receipt"),
 	}
 }
@@ -121,9 +132,10 @@ func (flags releaseBuildFlags) read(model, revision, channel string) (releasever
 	if receipt == nil {
 		checksums, err := readExpectedArtifactChecksums(*flags.checksums)
 		return releaseverify.InspectionPrerequisites{
-			ExpectedSourceCommit: *flags.source, ExpectedArtifactChecksums: checksums,
+			ExpectedManifestSHA256: *flags.manifest, ExpectedSourceCommit: *flags.source, ExpectedArtifactChecksums: checksums,
 		}, nil, err
 	}
 	prerequisites, err := receipt.InspectionPrerequisites(model, revision, channel)
+	prerequisites.ExpectedManifestSHA256 = *flags.manifest
 	return prerequisites, receipt, err
 }
