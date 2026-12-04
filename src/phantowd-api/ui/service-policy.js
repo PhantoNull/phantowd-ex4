@@ -710,7 +710,9 @@ async function serviceOperation(action, nasRestore = false, errorTarget = "servi
       failure.status = response.status;
       const problem = await nasPolicyProblemResponse(path, response, controller.signal);
       failure.policyRecovery = problem === "nas_configuration_reconciliation_required";
-      failure.policyReadOnly = problem === "nas_configuration_read_only" && options.method === "PUT";
+      if (options.method === "PUT" && ["nas_configuration_read_only", "nas_configuration_no_free_inodes"].includes(problem)) {
+        failure.policyMediaRefusal = problem;
+      }
       throw failure;
     }
     let body;
@@ -742,9 +744,10 @@ async function serviceOperation(action, nasRestore = false, errorTarget = "servi
       const attempted = nasRestore ? nasRestoreState.attempted : serviceState.attempted;
       const save = attempted !== null ? "Save outcome is unconfirmed. " : "";
       setText(nasRestore ? "nas-restore-status" : errorTarget, save + nasPolicyRecoveryMessage);
-    } else if (failure?.policyReadOnly) {
+    } else if (failure?.policyMediaRefusal) {
+      const problem = failure.policyMediaRefusal === "nas_configuration_no_free_inodes" ? "has no free inodes" : "is read-only";
       setText(nasRestore ? "nas-restore-status" : errorTarget,
-        "Save refused because the management state volume is read-only. Check the volume at the root console, then reload saved configuration before trying again.");
+        `Save refused because the management state volume ${problem}. Check the volume at the root console, then reload saved configuration before trying again.`);
     } else if (nasRestore) {
       setText("nas-restore-status", nasRestoreState.attempted !== null ? "Save is not confirmed and may have committed. Reconcile saved configuration before another save; no automatic retry." :
         failure?.name === "AbortError" ? "Restore request timed out. No save was sent." : failure instanceof Error ? failure.message : "Restore request failed.");

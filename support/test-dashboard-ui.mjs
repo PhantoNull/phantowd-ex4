@@ -3281,7 +3281,7 @@ async function testServiceHTTPDeadlineReleasesAStalledRead() {
 await testServiceHTTPDeadlineReleasesAStalledRead();
 
 async function testFileServicesShowsTheRC0StateRefusal() {
-  for (const reason of ["read_only", "reconciliation_required"]) {
+  for (const reason of ["read_only", "no_free_inodes", "reconciliation_required"]) {
     let recoverable = false;
     const h = await serviceHarness(({ method }) => {
       if (method === "PUT") return jsonResponse({ error: `nas_configuration_${reason}` }, 503);
@@ -3295,8 +3295,12 @@ async function testFileServicesShowsTheRC0StateRefusal() {
     await h.context.prepareServiceAddition();
     await h.context.saveServiceChange();
     const status = h.elements["service-status"];
-    assert.match(status.textContent, reason === "read_only" ? /Save refused.*read-only.*root console/i :
-      /Save outcome is unconfirmed.*requires recovery.*root console/i);
+    const message = {
+      read_only: /Save refused.*read-only.*root console/i,
+      no_free_inodes: /Save refused.*no free inodes.*root console/i,
+      reconciliation_required: /Save outcome is unconfirmed.*requires recovery.*root console/i,
+    };
+    assert.match(status.textContent, message[reason]);
     assert.equal(h.elements["service-save"].disabled, true);
     await h.context.saveServiceChange();
     recoverable = true;

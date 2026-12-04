@@ -284,13 +284,15 @@ verify-cooling-hold|verify-cooling-console|verify-cooling-trial-history|verify-c
                 phase=${phase%.log}
                 check_option=
                 case "$state_recovery_layout:$phase" in
+                    state-inode-save:state-media)
+                        check_option=--require-state-inode-save ;;
                     read-only-save:state-media|file-services-read-only-save:state-media|file-services-staged-chap:state-media|stopped-network-review:state-media)
                         check_option=--require-repeated-full-media-save ;;
-                    file-services-read-only-save:state-media-read-only|file-services-staged-chap:state-media-read-only|stopped-network-review:state-media-read-only)
+                    file-services-read-only-save:state-media-read-only|file-services-staged-chap:state-media-read-only|stopped-network-review:state-media-read-only|state-inode-save:state-media-read-only)
                         check_option=--require-file-service-read-only-save ;;
-                    file-services-staged-chap:chap-rotation-review|stopped-network-review:chap-rotation-review)
+                    file-services-staged-chap:chap-rotation-review|stopped-network-review:chap-rotation-review|state-inode-save:chap-rotation-review)
                         check_option=--require-chap-stage ;;
-                    stopped-network-review:network-boot-review)
+                    stopped-network-review:network-boot-review|state-inode-save:network-boot-review)
                         check_option=--require-stopped-network-review ;;
                 esac
                 if ! sh "$script_dir/qemu-rc0-check-state-recovery.sh" ${check_option:+"$check_option"} "$phase" "$left/$name" >&2; then
@@ -299,7 +301,7 @@ verify-cooling-hold|verify-cooling-console|verify-cooling-trial-history|verify-c
                 fi
             done
             case "$state_recovery_layout" in
-                admin-console|complete|read-only-save|file-services-read-only-save|file-services-staged-chap|stopped-network-review)
+                admin-console|complete|read-only-save|file-services-read-only-save|file-services-staged-chap|stopped-network-review|state-inode-save)
                     if ! awk '
                         /^EXT4-fs \(sdb\): mounted filesystem / { disk[FILENAME] = $5 }
                         END { exit !(disk[ARGV[1]] != "" && disk[ARGV[1]] == disk[ARGV[2]]) }

@@ -84,10 +84,16 @@ type channelActions struct {
 }
 
 const policyReadOnlyReply byte = 6
+const policyNoFreeInodesReply byte = 7
 const runtimeStatusWithUsageSize = 9 + 2*8
 
 var statuses = [...]error{nil, naspolicystore.ErrBusy, naspolicystore.ErrConflict,
-	naspolicystore.ErrInvalid, naspolicystore.ErrReview, naspolicystore.ErrClosed, policyReadOnlyReply: naspolicystore.ErrReadOnly}
+	naspolicystore.ErrInvalid, naspolicystore.ErrReview, naspolicystore.ErrClosed,
+	policyReadOnlyReply: naspolicystore.ErrReadOnly, policyNoFreeInodesReply: naspolicystore.ErrNoFreeInodes}
+
+func policyPrewriteRefusal(status byte) bool {
+	return status == policyReadOnlyReply || status == policyNoFreeInodesReply
+}
 
 // ErrCommitReviewDelivered means the owner required reconciliation and the
 // server wrote the review reply to its peer before closing the policy channel.
@@ -185,7 +191,7 @@ func serve(ctx context.Context, conn net.Conn, owner *naspolicystore.Owner, acti
 		if commitReview && err == nil {
 			return ErrCommitReviewDelivered
 		}
-		if err != nil || (response[1] >= 4 && response[1] != policyReadOnlyReply) {
+		if err != nil || (response[1] >= 4 && !policyPrewriteRefusal(response[1])) {
 			return naspolicystore.ErrReview
 		}
 	}

@@ -1034,12 +1034,15 @@ The workflow and verifier use the same fixed list of required logs.
 
 ```sh
 sh support/rc0-reproducibility-receipt.sh --verify-state-recovery \
-  "$STATE_RECOVERY_EVIDENCE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE" stopped-network-review
+  "$STATE_RECOVERY_EVIDENCE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE" state-inode-save
 ```
 
 The state-media guest must exhaust inodes while blocks remain available,
 observe the read-only state mount, refuse writes and restore the writable
-mount with authenticated management and the original policy. The IPv4
+mount with authenticated management and the original policy. The current
+layout also requires both save refusals with no free inodes and no stage,
+and an explicit successful save after capacity and management recover.
+The IPv4
 guest must preserve policy and refuse to advance an interrupted trial.
 The current layout also requires the stopped IPv4 trial checks in order.
 The guest reports review for a missing journal, stopped for an empty journal,
@@ -1069,7 +1072,8 @@ logs, `boot-publication` when it added boot grant recovery,
 maintenance stop. Later layouts use `complete` for maintenance stop,
 `read-only-save` for the whole NAS save on read-only state,
 `file-services-read-only-save` when both saves were tested, and
-`file-services-staged-chap` when they also include staged CHAP publication. List an exact layout with
+`file-services-staged-chap` when they also include staged CHAP publication,
+and `stopped-network-review` for the additional stopped IPv4 checks. List an exact layout with
 `sh support/qemu-rc0-check-state-recovery.sh --files LAYOUT`.
 
 Both clean lanes of [run 47196173615](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47196173615)

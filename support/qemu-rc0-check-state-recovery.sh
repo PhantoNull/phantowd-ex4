@@ -7,7 +7,7 @@ if [ "${1:-}" = --files ] && [ "$#" -eq 2 ]; then
     layout=$2
     set -- state-media
     case "$layout" in
-        file-services-read-only-save|file-services-staged-chap|stopped-network-review) layout=read-only-save ;;
+        file-services-read-only-save|file-services-staged-chap|stopped-network-review|state-inode-save) layout=read-only-save ;;
     esac
     if [ "$layout" = read-only-save ]; then
         set -- "$@" state-media-read-only
@@ -37,7 +37,17 @@ require_repeated_save=0
 require_file_service_save=0
 require_chap_stage=0
 require_stopped_network_review=0
+require_inode_save=0
 case "${1:-}" in
+    --require-state-inode-save)
+        require_inode_save=1
+        require_full_media_save=1
+        require_repeated_save=1
+        shift
+        if [ "${1:-}" != state-media ]; then
+            echo 'The inode exhaustion save applies only to the state-media phase' >&2
+            exit 2
+        fi ;;
     --require-stopped-network-review)
         require_stopped_network_review=1
         shift
@@ -99,7 +109,8 @@ esac
 
 awk -v phase="$phase" -v summary="$summary" -v require_full_media_save="$require_full_media_save" \
     -v require_repeated_save="$require_repeated_save" -v require_file_service_save="$require_file_service_save" \
-    -v require_chap_stage="$require_chap_stage" -v require_stopped_network_review="$require_stopped_network_review" '
+    -v require_chap_stage="$require_chap_stage" -v require_stopped_network_review="$require_stopped_network_review" \
+    -v require_inode_save="$require_inode_save" '
     BEGIN {
         expected_status[1] = "PHANTOWD_RC0_INIT_STATUS state=review-required"
         expected_status[2] = "PHANTOWD_RC0_INIT_REVIEW_REASON reason=network-trial-state-unconfirmed"
@@ -109,6 +120,7 @@ awk -v phase="$phase" -v summary="$summary" -v require_full_media_save="$require
         expected_status[6] = expected_status[1]
         expected_status[7] = expected_status[5]
         expected_stopped_network = "PHANTOWD_RC0_STOPPED_NETWORK_REVIEW missing=review empty=stopped intent=review stage=review evidence=retained"
+        expected_inode_save = "PHANTOWD_RC0_NAS_INODE_SAVE_REFUSAL nas=refused file_services=refused no_stage=verified policy=original explicit_retry=verified"
     }
     function valid_uuid(uuid, groups) {
         return uuid !~ /[^0-9a-f-]/ && split(uuid, groups, "-") == 5 &&
@@ -136,6 +148,10 @@ awk -v phase="$phase" -v summary="$summary" -v require_full_media_save="$require
     /^PHANTOWD_RC0_NAS_FULL_MEDIA( |$)/ {
         if (++full_media != 1 || phase != "state-media" || step != 2 || remounts != 2 ||
             $0 != "PHANTOWD_RC0_NAS_FULL_MEDIA save=refused reason=enospc console=review pending=retained policy=original tls=original https=restored") failed = 1
+    }
+    /^PHANTOWD_RC0_NAS_INODE_SAVE_REFUSAL( |$)/ && require_inode_save {
+        if (++inode_save != 1 || phase != "state-media" || step != 2 || remounts != 2 || full_media ||
+            $0 != expected_inode_save) failed = 1
     }
     /^PHANTOWD_RC0_NAS_REPEATED_FULL_MEDIA( |$)/ {
         if (++repeated != 1 || phase != "state-media" || step != 2 || full_media != 1 ||
@@ -173,7 +189,9 @@ awk -v phase="$phase" -v summary="$summary" -v require_full_media_save="$require
     END {
         if (failed || step != 6 || ((phase == "state-media" || phase == "state-media-read-only") && remounts != 2) ||
             (require_full_media_save && full_media != 1) || (require_repeated_save && repeated != 1) ||
-            (require_file_service_save && file_service_save != 1) || (require_chap_stage && chap_stage != 1)) exit 1
+            (require_file_service_save && file_service_save != 1) || (require_chap_stage && chap_stage != 1) ||
+            (require_inode_save && inode_save != 1)) exit 1
+        if (require_inode_save) print expected_inode_save
         if (require_stopped_network_review) print expected_stopped_network
         print summary
         if (chap_stage) print chap_stage_record

@@ -286,6 +286,8 @@ func nasStateError(w http.ResponseWriter, err error) {
 		w.Header().Set("Retry-After", "1")
 	case errors.Is(err, naspolicystore.ErrReadOnly):
 		code = "nas_configuration_read_only"
+	case errors.Is(err, naspolicystore.ErrNoFreeInodes):
+		code = "nas_configuration_no_free_inodes"
 	case errors.Is(err, naspolicystore.ErrReview), errors.Is(err, naspolicystore.ErrUncertain):
 		code = "nas_configuration_reconciliation_required"
 	}

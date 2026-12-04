@@ -101,13 +101,17 @@ counters describe the retained management-state volume. A read-only
 observation may still report free space. If the counters cannot be measured,
 the supervisor returns the status label.
 If the confirmed NAS policy is still intact and its retained filesystem is
-read-only before a save begins, the save returns HTTP 503 with
-`nas_configuration_read_only`. The current policy and authenticated
-management remain available. Once the volume is writable, reload the saved
-configuration and submit the change explicitly. A failure during transaction
-publication still requires reconciliation.
+read-only or has no free inodes before a save begins, the save returns HTTP
+503 with `nas_configuration_read_only` or `nas_configuration_no_free_inodes`.
+The current policy and authenticated management remain available. Once the
+volume is writable and can allocate files, reload the saved configuration
+and submit the change explicitly. A failure during transaction publication
+still requires reconciliation.
 The `state-media` QEMU management fixture verifies inode exhaustion and a
-read-only ext4 remount through the normal authenticated endpoint. It also
+read-only ext4 remount through the normal authenticated endpoint. With no
+free inodes, both save routes refuse without leaving a policy stage or
+interrupting status and readback. The fixture later submits an explicit
+file-service save after allocation and management have recovered. It also
 fills the disposable state volume during an authenticated policy save. The
 save requests reconciliation and closes the private policy channel. The console
 reports `state=review-required` with reason `policy-reconciliation-required`.

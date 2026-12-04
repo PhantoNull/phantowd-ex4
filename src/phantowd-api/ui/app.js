@@ -603,7 +603,7 @@ async function nasPolicyProblemResponse(path, response, signal) {
     const problem = await readDiagnosticJSON(response, 1024, signal);
     if (Object.keys(problem).length !== 1) return "";
     if (problem.error === "nas_configuration_reconciliation_required" ||
-        (problem.error === "nas_configuration_read_only" &&
+        (["nas_configuration_read_only", "nas_configuration_no_free_inodes"].includes(problem.error) &&
          ["/api/v1/nas-services/configuration", "/api/v1/file-services/configuration"].includes(path))) return problem.error;
     return "";
   } catch (failure) {

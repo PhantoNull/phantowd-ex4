@@ -994,6 +994,27 @@ seal_recovery_layout "$@"
 expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one stopped-network-review
 grep -F "state-recovery evidence lacks an ordered result and shutdown in $ipv4_log" "$temporary/receipt-error" >/dev/null
 
+cp "$temporary/state-stopped-network.log" "$state_recovery/$ipv4_log"
+seal_recovery_layout "$@"
+run_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one stopped-network-review >/dev/null
+expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one state-inode-save
+grep -F "state-recovery evidence lacks an ordered result and shutdown in $media_log" "$temporary/receipt-error" >/dev/null
+inode_save='PHANTOWD_RC0_NAS_INODE_SAVE_REFUSAL nas=refused file_services=refused no_stage=verified policy=original explicit_retry=verified'
+awk -v report="$inode_save" '/^PHANTOWD_RC0_NAS_FULL_MEDIA / { print report } 1' \
+    "$temporary/state-repeated-full-media.log" > "$temporary/state-inode-save.log"
+cp "$temporary/state-inode-save.log" "$state_recovery/$media_log"
+seal_recovery_layout "$@"
+run_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one state-inode-save >/dev/null
+for edit in '/^PHANTOWD_RC0_NAS_INODE_SAVE_REFUSAL /p' 's/explicit_retry=verified/explicit_retry=missing/'; do
+    sed "$edit" "$temporary/state-inode-save.log" > "$state_recovery/$media_log"
+    seal_recovery_layout "$@"
+    expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one state-inode-save
+done
+awk -v report="$inode_save" '1; /^PHANTOWD_RC0_NAS_FULL_MEDIA / { print report }' \
+    "$temporary/state-repeated-full-media.log" > "$state_recovery/$media_log"
+seal_recovery_layout "$@"
+expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one state-inode-save
+
 initial="$temporary/initial-recovery"
 mkdir "$initial"
 cp "$trial/source.txt" "$trial/SHA256SUMS" "$initial/"
