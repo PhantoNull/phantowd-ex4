@@ -27,16 +27,76 @@ func (s runtimeStatusTestAuthority) RuntimeStatus(context.Context) (naspolicyrpc
 	return s.read()
 }
 
+type volumeCapacityTestAuthority struct {
+	nasStateAuthority
+	read func() ([]naspolicyrpc.VolumeCapacity, error)
+}
+
+func (s volumeCapacityTestAuthority) VolumeCapacities(context.Context) ([]naspolicyrpc.VolumeCapacity, error) {
+	return s.read()
+}
+
+func TestNASVolumeCapacityAuthAndRedaction(t *testing.T) {
+	auth, cookie := newTestAuth(t)
+	calls := 0
+	report := []naspolicyrpc.VolumeCapacity{{
+		VolumeID: "data-a", State: naspolicyrpc.StateMediaSpaceAvailable,
+		Usage: naspolicyrpc.StateMediaUsage{AvailableBytes: 1 << 60, FreeInodes: 29},
+	}}
+	state := volumeCapacityTestAuthority{read: func() ([]naspolicyrpc.VolumeCapacity, error) {
+		calls++
+		return report, nil
+	}}
+	h := newHandlerWithNASPolicy(nil, nil, nil, nil, auth, nil, nil, nil, newNASStateHandler(auth, state))
+	read := func(change func(*http.Request)) *httptest.ResponseRecorder {
+		r := shareReadRequest(cookie)
+		r.URL.Path = nasVolumeCapacityPath
+		if change != nil {
+			change(r)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	for _, tc := range []struct {
+		change func(*http.Request)
+		want   int
+	}{
+		{func(r *http.Request) { r.Header.Del("Cookie") }, 401},
+		{func(r *http.Request) { r.Method = http.MethodPost }, 405},
+		{func(r *http.Request) { r.URL.RawQuery = "device=anything" }, 400},
+		{func(r *http.Request) { r.Header.Set("Origin", "https://other.invalid") }, 403},
+	} {
+		if w := read(tc.change); w.Code != tc.want || calls != 0 {
+			t.Fatal(w.Code, w.Body.String(), calls)
+		}
+	}
+	w := read(nil)
+	var actual map[string]any
+	want := map[string]any{"schema_version": float64(1), "scope": "admitted-data-volumes",
+		"volumes": []any{map[string]any{"volume_id": "data-a", "state": "space_available",
+			"available_bytes": "1152921504606846976", "free_inodes": "29"}}}
+	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" ||
+		json.Unmarshal(w.Body.Bytes(), &actual) != nil || !reflect.DeepEqual(actual, want) {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	report = nil
+	if w := read(nil); w.Code != 503 || strings.TrimSpace(w.Body.String()) != `{"error":"volume_capacity_unavailable"}` {
+		t.Fatal(w.Code, w.Body.String())
+	}
+}
+
 func TestNASRuntimeStatusAuthAndRedaction(t *testing.T) {
 	auth, cookie := newTestAuth(t)
 	calls := 0
 	observation := servicestatus.Snapshot{SMB: servicestatus.ReviewRequired, NFS: servicestatus.Admitted, ISCSI: servicestatus.Inactive}
 	trial := updatetrial.StatusPublicationInterrupted
 	var media naspolicyrpc.StateMedia
+	var usage *naspolicyrpc.StateMediaUsage
 	var readErr error
 	state := runtimeStatusTestAuthority{read: func() (naspolicyrpc.RuntimeObservation, error) {
 		calls++
-		return naspolicyrpc.RuntimeObservation{Services: observation, UpdateTrial: trial, StateMedia: media}, readErr
+		return naspolicyrpc.RuntimeObservation{Services: observation, UpdateTrial: trial, StateMedia: media, StateMediaUsage: usage}, readErr
 	}}
 	h := newHandlerWithNASPolicy(nil, nil, nil, nil, auth, nil, nil, nil, newNASStateHandler(auth, state))
 	for _, tc := range []struct {
@@ -75,11 +135,13 @@ func TestNASRuntimeStatusAuthAndRedaction(t *testing.T) {
 	}
 	trial = updatetrial.StatusUnavailable
 	media = naspolicyrpc.StateMediaNoAvailableBlocks
+	usage = &naspolicyrpc.StateMediaUsage{FreeInodes: 42}
 	observation.Reasons.SMB = servicestatus.StorageUnverified
 	w = read()
 	want["review_reasons"] = map[string]any{"smb": "storage_unverified"}
 	want["update_trial"] = "unavailable"
 	want["state_media"] = "no_available_blocks"
+	want["state_media_usage"] = map[string]any{"available_bytes": "0", "free_inodes": "42"}
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &actual) != nil || !reflect.DeepEqual(actual, want) {
 		t.Fatal(w.Code, w.Body.String())
 	}

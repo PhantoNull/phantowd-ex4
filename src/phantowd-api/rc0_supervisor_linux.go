@@ -203,9 +203,9 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 	server, err := naspolicyrpc.NewServerWithObservations(owner, uid, serviceView, trials,
 		func(ctx context.Context) updatetrial.RuntimeStatus {
 			return observeRC0UpdateTrialStatus(ctx, stateRoot)
-		}, func(ctx context.Context) naspolicyrpc.StateMedia {
-			return observeRC0StateMedia(ctx, stateRoot)
-		})
+		}, func(ctx context.Context) (naspolicyrpc.StateMedia, *naspolicyrpc.StateMediaUsage) {
+			return observeRC0StateMediaUsage(ctx, stateRoot)
+		}, storage.Capacities)
 	if err != nil {
 		return err
 	}
@@ -283,7 +283,7 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 			if recovery != nil {
 				if err := recovery.notify(startCtx); err != nil {
 					recovery.failed.Store(true)
-					return rc0StartupFailure(rc0StartupNFS, errors.Join(err, nfs.checkManagedStorage(context.WithoutCancel(ctx))))
+					return rc0StartupFailure(rc0StartupNFSRecover, errors.Join(err, nfs.checkManagedStorage(context.WithoutCancel(ctx))))
 				}
 			}
 			if nfs != nil {

@@ -9,6 +9,7 @@ profile=${4:-policy}
 fallback=${5:-}
 review_api=${PHANTOWD_UPDATE_TRIAL_REVIEW_API:-}
 native_xz=${PHANTOWD_RC0_TRIAL_NATIVE_XZ:-0}
+fallback_xz=${PHANTOWD_RC0_TRIAL_FALLBACK_XZ:-0}
 [ "$#" -le 5 ] || exit 1
 if [ "$#" -eq 5 ] && { [ "$profile" != trial ] || [ -z "$fallback" ]; }; then
     echo 'A separate fallback archive requires the trial profile' >&2
@@ -17,6 +18,10 @@ fi
 case "$native_xz:$profile:$fallback" in
     0:*|1:trial:?*) ;;
     *) echo 'The native XZ trial requires a separate fallback archive' >&2; exit 1 ;;
+esac
+case "$fallback_xz:$native_xz" in
+    0:*|1:1) ;;
+    *) echo 'A native XZ fallback requires a native XZ candidate' >&2; exit 1 ;;
 esac
 compile_timeout=30
 case "$profile" in
@@ -54,16 +59,18 @@ boot_set_digest() {
     checksums=$(cd "$1" && sha256sum zImage versatile-pb.dtb "${2:-rootfs.ext2}") || return 1
     printf '%s\n' "$checksums" | sha256sum | cut -d ' ' -f 1
 }
-verify_candidate() {
-    if [ "$native_xz" = 1 ]; then
-        verify_base "$base" rootfs.squashfs
+verify_trial_image() {
+    if [ "$2" = rootfs.squashfs ]; then
+        verify_base "$1" rootfs.squashfs
     else
-        verify_base "$base"
+        verify_base "$1"
     fi
 }
 candidate_root_name=rootfs.ext2
 [ "$native_xz" = 0 ] || candidate_root_name=rootfs.squashfs
-verify_candidate
+fallback_root_name=rootfs.ext2
+[ "$fallback_xz" = 0 ] || fallback_root_name=rootfs.squashfs
+verify_trial_image "$base" "$candidate_root_name"
 base_hash=$(sha256sum "$base/rootfs.ext2" | cut -d ' ' -f 1)
 image_binding=
 base_boot_set=
@@ -71,14 +78,18 @@ fallback_boot_set=
 if [ -n "$fallback" ]; then
     case "$fallback" in /*) ;; *) exit 1 ;; esac
     case "$fallback" in *[!a-zA-Z0-9_./:-]*) exit 1 ;; esac
-    verify_base "$fallback"
+    verify_trial_image "$fallback" "$fallback_root_name"
     fallback_hash=$(sha256sum "$fallback/rootfs.ext2" | cut -d ' ' -f 1)
     if [ "$base_hash" = "$fallback_hash" ]; then
         echo 'A separate fallback archive must have a different root filesystem' >&2
         exit 1
     fi
+    if [ "$fallback_xz" = 1 ] && cmp -s -- "$base/$candidate_root_name" "$fallback/$fallback_root_name"; then
+        echo 'A native XZ fallback must differ from the native candidate root' >&2
+        exit 1
+    fi
     base_boot_set=$(boot_set_digest "$base" "$candidate_root_name")
-    fallback_boot_set=$(boot_set_digest "$fallback")
+    fallback_boot_set=$(boot_set_digest "$fallback" "$fallback_root_name")
     image_binding="phantowd_update_trial_images=$base_boot_set:$fallback_boot_set"
     printf 'RC0 trial boot sets candidate_sha256=%s fallback_sha256=%s\n' "$base_boot_set" "$fallback_boot_set"
 fi
@@ -142,7 +153,7 @@ prepare_fixture_disk() {
 if [ "$native_xz" = 1 ]; then
     candidate_root="$base/$candidate_root_name"
     fallback_base=$fallback
-    fallback_root="$fallback/rootfs.ext2"
+    fallback_root="$fallback/$fallback_root_name"
     prepare_fixture_disk "$scratch/candidate-fixture.ext2" "$base_boot_set"
     prepare_fixture_disk "$scratch/fallback-fixture.ext2" "$fallback_boot_set"
 else
@@ -166,7 +177,7 @@ run_guest() {
     args="console=ttyAMA0 root=/dev/sda rootwait ro panic=-1 $marker=1 $phase $image_binding $review_mode"
     drive="file=$root,format=raw,if=scsi,snapshot=on"
     if [ "$native_xz" = 1 ]; then
-        fstype=ext2
+        fstype=${fallback_root_name#rootfs.}
         role=fallback
         if [ "$root" = "$candidate_root" ]; then
             fstype=squashfs
@@ -273,8 +284,8 @@ fi
 [ "$(sha256sum "$base/rootfs.ext2" | cut -d ' ' -f 1)" = "$base_hash" ]
 if [ -n "$fallback" ]; then
     [ "$(boot_set_digest "$base" "$candidate_root_name")" = "$base_boot_set" ]
-    [ "$(boot_set_digest "$fallback")" = "$fallback_boot_set" ]
-    verify_candidate
-    verify_base "$fallback"
+    [ "$(boot_set_digest "$fallback" "$fallback_root_name")" = "$fallback_boot_set" ]
+    verify_trial_image "$base" "$candidate_root_name"
+    verify_trial_image "$fallback" "$fallback_root_name"
 fi
 echo 'PHANTOWD_REVISIONSTORE_MEDIA_COMPLETE base_unchanged=true authority=false scope=qemu-only'

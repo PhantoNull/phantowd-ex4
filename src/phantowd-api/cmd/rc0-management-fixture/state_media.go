@@ -54,7 +54,7 @@ func proveStateMediaAllocation(ctx context.Context, credentials []byte) error {
 		return fingerprint, errors.Join(err, runInitHook(ctx, "stop"), runtimeAbsent(), withdrawInitGrant(ctx))
 	}
 	first := func(client *http.Client) error {
-		check := func(want string) error { return expectHTTPSStateMedia(ctx, client, want) }
+		check := func(want string) error { return expectHTTPSStateMediaUsage(ctx, client, want) }
 		if err := check("space_available"); err != nil {
 			return err
 		}
@@ -73,7 +73,7 @@ func proveStateMediaAllocation(ctx context.Context, credentials []byte) error {
 		return refuseFixtureSaveOnFullMedia(ctx, client)
 	}
 	second := func(client *http.Client) error {
-		if err := expectHTTPSStateMedia(ctx, client, "space_available"); err != nil {
+		if err := expectHTTPSStateMediaUsage(ctx, client, "space_available"); err != nil {
 			return err
 		}
 		if err := checkFixtureRestoreReadback(ctx, client, responsePolicy, 1); err != nil {
@@ -96,7 +96,7 @@ func proveStateMediaAllocation(ctx context.Context, credentials []byte) error {
 		}
 	}
 	servedTLS, err := probeManagement(func(client *http.Client) error {
-		return errors.Join(expectHTTPSStateMedia(ctx, client, "space_available"),
+		return errors.Join(expectHTTPSStateMediaUsage(ctx, client, "space_available"),
 			checkFixtureRestoreReadback(ctx, client, responsePolicy, 1))
 	})
 	if err != nil {
@@ -120,6 +120,28 @@ func proveStateMediaAllocation(ctx context.Context, credentials []byte) error {
 	fmt.Println("PHANTOWD_RC0_NAS_FULL_MEDIA save=refused reason=enospc console=review pending=retained policy=original tls=original https=restored")
 	fmt.Println("PHANTOWD_RC0_NAS_REPEATED_FULL_MEDIA saves=2 enospc=verified originals=retained policy=original tls=original https=restored")
 	fmt.Println("PHANTOWD_RC0_STATE_MEDIA_ALLOCATIONS inodes=exhausted blocks=available read_only=observed writes=refused restored=available https=authenticated policy=unchanged")
+	fmt.Println("PHANTOWD_RC0_STATE_MEDIA_USAGE ext4=matched reserve=excluded inodes=matched https=authenticated")
+	return nil
+}
+
+func expectHTTPSStateMediaUsage(ctx context.Context, client *http.Client, want string) error {
+	reply, err := readFixtureRuntimeStatus(ctx, client)
+	var fs unix.Statfs_t
+	if err != nil {
+		return err
+	}
+	if err := unix.Statfs(initialStateParent, &fs); err != nil {
+		return err
+	}
+	size := fs.Frsize
+	if size == 0 {
+		size = fs.Bsize
+	}
+	usage := reply.StateMediaUsage
+	if reply.StateMedia != want || usage == nil || size <= 0 ||
+		usage.AvailableBytes != fs.Bavail*uint64(size) || usage.FreeInodes != fs.Ffree {
+		return fmt.Errorf("management media usage does not match the mounted filesystem for %s", want)
+	}
 	return nil
 }
 
@@ -140,7 +162,7 @@ func refuseFixtureSaveOnFullMedia(ctx context.Context, client *http.Client) erro
 		if err := unix.Statfs(initialStateParent, &fs); err != nil || fs.Bavail != 0 || fs.Ffree == 0 {
 			return errors.New("full media save requires no available blocks and free inodes")
 		}
-		if err := expectHTTPSStateMedia(ctx, client, "no_available_blocks"); err != nil {
+		if err := expectHTTPSStateMediaUsage(ctx, client, "no_available_blocks"); err != nil {
 			return err
 		}
 		reply, err := fixtureManagementRequest(ctx, client, http.MethodPut, configurationPath, []byte(request), auth.CSRF, http.StatusServiceUnavailable)

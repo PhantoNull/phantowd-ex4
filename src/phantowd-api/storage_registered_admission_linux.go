@@ -248,6 +248,10 @@ func registeredStorageCensusUnchanged(before, after trustedMountedExtCensus, evi
 func (s *registeredStorage) Volumes(ctx context.Context) (*mountowner.MountedVolumeSet, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.volumesLocked(ctx)
+}
+
+func (s *registeredStorage) volumesLocked(ctx context.Context) (*mountowner.MountedVolumeSet, error) {
 	if s.review != nil {
 		return nil, s.review
 	}

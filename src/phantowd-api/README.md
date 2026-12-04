@@ -94,7 +94,12 @@ state filesystem. It reports available allocation, no blocks outside the
 filesystem reserve, no free inodes, a read-only mount, or an unavailable
 observation. Available allocation describes the kernel counters at the
 time of the check. Individual operations still check their own admission.
-The dashboard displays this in the requested supervisor status.
+The dashboard displays this in the requested supervisor status. The same
+observation may include `state_media_usage`, with decimal strings for
+`available_bytes` outside the filesystem reserve and `free_inodes`. Both
+counters describe the retained management-state volume. A read-only
+observation may still report free space. If the counters cannot be measured,
+the supervisor returns the status label.
 If the confirmed NAS policy is still intact and its retained filesystem is
 read-only before a save begins, the save returns HTTP 503 with
 `nas_configuration_read_only`. The current policy and authenticated
@@ -112,12 +117,26 @@ retain the unpublished base stage with the original policy approval. The
 fixture repeats the failed save after management restarts. It checks both
 original stage inodes and reopens the same approved policy and TLS identity
 with writable media after each recovery.
-If the browser abandons a NAS policy, runtime status or IPv4 offer read after
+If the browser abandons a NAS policy, runtime status, data volume space or IPv4 offer read after
 it reaches the private supervisor stream, the API consumes and validates the
 reply within the existing wire deadline. The canceled caller receives no
 observation. A complete valid reply allows the next authenticated read to
 use the same stream. A transport failure, malformed reply or uncertain
 transaction still requires review.
+
+The dashboard's **Data volume space** check uses an authenticated,
+same-origin `GET /api/v1/nas-services/volume-capacity` with no input. Schema
+version 1 uses scope `admitted-data-volumes` and lists the currently admitted
+data volumes in logical ID order. Each row provides a `volume_id`,
+allocation `state`, `available_bytes` outside the filesystem reserve and
+`free_inodes`. The two counters are decimal strings. The supervisor reads
+the retained mount descriptors and checks the full admitted set before and
+after measurement. An unverifiable set returns HTTP 503. An admitted empty
+set returns an empty list. The values describe the time of measurement and
+are cleared when the dashboard refreshes or the session changes.
+The dashboard keeps keyboard focus on the check button and announces how
+many volumes were checked and whether any need attention.
+
 The `cooling_gate` label reflects the supervisor's current admission basis.
 `verification_required` means no cooling basis was admitted at startup.
 `admission_lost` means the supervisor lost that basis during the current boot.
@@ -171,8 +190,10 @@ same snapshot cycle, `observations.service_runtime` records the enumerated SMB,
 NFSv3 and iSCSI states and any storage or cooling review reasons. The firmware
 trial, management state filesystem and cooling startup labels appear in
 `observations.update_trial`, `observations.state_media` and
-`observations.cooling_gate` when reported by the supervisor. These observations share the supervisor reply's browser
-receipt time. An absent, failed or retired supervisor check omits them.
+`observations.cooling_gate` when reported by the supervisor. A measured
+management-state observation also carries its available bytes and free inodes.
+These observations share the supervisor reply's browser receipt time.
+An absent, failed or retired supervisor check omits them.
 An explicit **Check network counts** adds `observations.network` with the
 eight aggregate kernel counts and that response's browser receipt time.
 A new check, snapshot refresh, session change or submitted IPv4 trial action
@@ -1298,12 +1319,17 @@ and refuses non-Versatile PB machines. See the
   | `policy-confirmation-unavailable` | The policy bytes could not be matched to the digest in the boot record. |
   | `control-directory-unconfirmed` | The control directory is unverified, or it is absent while the management runtime directory remains. |
   | `supervisor-unconfirmed` | The expected root supervisor did not acknowledge readiness over its private socket. |
+  | `startup-<stage>` | A failed startup retained its control directory and recorded a known stage. For example, `startup-nfs-recovery` means the recovery notification did not complete. |
   | `administrator-state-unconfirmed` | A stopped grant could not confirm a valid administrator record without pending evidence. Review the admitted state before starting management. |
 
   A locked or unsafe lifecycle namespace causes a nonzero exit. Status
   leaves the handoff and running services intact. Readiness is the
   supervisor's startup acknowledgement. Use the authenticated dashboard
   for current service and storage health.
+  The startup stage is recorded in the volatile control directory. It
+  identifies where startup failed and leaves the existing recovery
+  requirements in force. If the record is unavailable or invalid, status
+  reports `supervisor-unconfirmed`.
   Start checks the policy digest before spawning the supervisor. The
   supervisor checks it again before using the grant.
   Run `/etc/init.d/S51phantowd-management state-media` from the root console

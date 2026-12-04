@@ -283,6 +283,11 @@ receipt with source evidence. Check out the exact Git revision named in its
 image comparison. Pass the outer archives that contain `source.txt` and `rc0-armv5/`.
 [Verify retained images](../../../support/REPRODUCIBILITY.md#recheck-a-retained-rc0-build)
 
+For a verified native XZ export, point `CANDIDATE_ARCHIVE` at its
+`archive/` and `CANDIDATE_RECEIPT` at `rc0-native-release.txt`. Use the
+same receipt with `payloads/` when building the manifest for signing.
+[Export the verified native release](../../../support/REPRODUCIBILITY.md#recheck-a-retained-rc0-build)
+
 ```sh
 TMPDIR="$FIXTURE_SCRATCH" sh support/qemu-rc0-archive-rollback.sh \
   nfs-interruption "$HOST_GO" "$NEW_EVIDENCE_DIRECTORY" \
@@ -619,6 +624,128 @@ fallback boot, and refusal to reuse that approval on the next boot.
 The archive runner and offline reviewer require the XZ comparison to
 match the exact receipt included in the signed payload roster. Ext2-only
 fallback and candidate receipts keep their existing independent checks.
+
+For the QEMU journal fixture with two native XZ releases, verify both
+independently reproduced image sets and their XZ comparison receipts.
+Put each `rootfs.squashfs` beside its companion ext2, kernel and DTB,
+and include all four files in that directory's `SHA256SUMS`. Extract
+`/usr/bin/phantowd-api` from the verified fallback SquashFS as a host file
+and compare it with the companion ext2 copy. The fixture uses that packaged
+reader to verify the retained fallback approval. Use an executable tmpfs
+for `TMPDIR` and direct the serial output to a new log.
+
+```sh
+PHANTOWD_RC0_TRIAL_NATIVE_XZ=1 PHANTOWD_RC0_TRIAL_FALLBACK_XZ=1 \
+  PHANTOWD_UPDATE_TRIAL_REVIEW_API="$FALLBACK_REVIEW_API" \
+  bash support/tests/test-revisionstore-media-qemu.sh \
+  "$CANDIDATE_IMAGES" "$HOST_TOOLS_OUTPUT" "$RC0_CHECKOUT" trial "$FALLBACK_IMAGES" \
+  > "$TRIAL_LOG" 2>&1
+
+awk -v mode=verify-native-trial-native-fallback-approval \
+  -f support/tests/verify-rc0-update-trial-log.awk "$TRIAL_LOG"
+```
+
+Match the two boot-set digests in the log against the kernel, DTB and
+SquashFS checksum rows from each approved XZ comparison. The checker
+requires all four boots to mount read-only SquashFS, including the
+fallback confirmation and the subsequent read-only audit. The journal
+must reject reuse of the approval on the later boot.
+
+For an independently signed pair, use `plan-install` as in the paired
+staging rehearsal with `--native-fallback` and both comparison SHA-256
+pins. Schema 4 identifies the two selected SquashFS boot sets. After the
+QEMU trial, use the same release receipts and approved manifests to match
+the serial log and both boot sets to the saved preview.
+
+```sh
+python3 -B support/verify-rc0-release-preview.py "$APPROVED_PREVIEW" \
+  "$CANDIDATE_NATIVE_RECEIPT" "$FALLBACK_NATIVE_RECEIPT" \
+  --approved-manifests "$SIGNED_CANDIDATE_MANIFEST" "$SIGNED_FALLBACK_MANIFEST" \
+  --native-fallback-trial --trial-log "$TRIAL_LOG"
+```
+
+The verifier checks the image binding in all four kernel command lines
+and requires the ordered fallback approval and audit markers.
+
+Use the archive runner to collect and pin the full rehearsal directory
+for an approved schema 4 pair. Provide the separately approved XZ
+comparison for each image. The runner verifies both archives and the
+preview before QEMU starts, compares the fallback readers from SquashFS
+and ext2, and checks both original images again after shutdown.
+
+```sh
+sh support/qemu-rc0-archive-rollback.sh \
+  --native-xz "$CANDIDATE_XZ_ROOT" "$CANDIDATE_XZ_COMPARISON" "$APPROVED_XZ_SHA256" \
+  --native-fallback-xz "$FALLBACK_XZ_ROOT" "$FALLBACK_XZ_COMPARISON" "$APPROVED_FALLBACK_XZ_SHA256" \
+  native-xz-fallback-trial-interruption "$HOST_GO" "$EVIDENCE_DIR" \
+  "$CANDIDATE_CHECKOUT" "$CANDIDATE_ARCHIVE" "$CANDIDATE_NATIVE_RECEIPT" \
+  "$FALLBACK_CHECKOUT" "$FALLBACK_ARCHIVE" "$FALLBACK_NATIVE_RECEIPT" \
+  --release-preview "$APPROVED_PREVIEW" \
+  --approved-manifests "$SIGNED_CANDIDATE_MANIFEST" "$SIGNED_FALLBACK_MANIFEST"
+
+python3 -B support/verify-rc0-recovery-evidence.py native-xz-fallback-trial-interruption \
+  "$EVIDENCE_DIR" "$CANDIDATE_NATIVE_RECEIPT" "$FALLBACK_NATIVE_RECEIPT" \
+  "$APPROVED_PREVIEW_SHA256" --expected-evidence-sha256 "$APPROVED_INVENTORY_SHA256" \
+  --approved-xz-sha256 "$APPROVED_XZ_SHA256" --approved-fallback-xz-sha256 "$APPROVED_FALLBACK_XZ_SHA256" \
+  --approved-manifests "$SIGNED_CANDIDATE_MANIFEST" "$SIGNED_FALLBACK_MANIFEST" \
+  --verify-signatures-with "$PHANTOWD_LAB" \
+  --candidate-signature "$CANDIDATE_SIGNATURE" "$CANDIDATE_PUBLIC_KEY" "$CANDIDATE_KEY_ID" \
+  --fallback-signature "$FALLBACK_SIGNATURE" "$FALLBACK_PUBLIC_KEY" "$FALLBACK_KEY_ID"
+```
+
+Use `native-xz-fallback-interruption` in both archive commands for
+the management recovery test with the same signed pair. Use a fresh
+evidence directory and record its own inventory pin. The runner first
+boots the fallback and verifies management over HTTPS. The candidate then
+authenticates with the replacement certificate and syncs its state before
+the runner stops the guest. The fallback must replay the ext4 journal,
+authenticate with the replacement certificate and shut down cleanly.
+The verifier checks the same writable state UUID and read-only SquashFS
+across the three boots and matches their order to the signed boot sets.
+
+Use `native-xz-fallback-nfs-interruption` in both archive commands to
+rehearse NFS recovery with that same native pair. Provide a fresh evidence
+directory and its separately recorded inventory pin. The fixture
+preserves the original state and data disks across an initial NFS write,
+a synced candidate write followed by an abrupt stop, and a final write
+through the fallback.
+Use `--require-service-boot-sets --require-share-remap` when reviewing
+the evidence. The verifier checks the restored share ownership and
+permissions, read-only SquashFS on both guests, both writable ext4 UUIDs
+across the server boots and journal recovery on both disks.
+
+Use `native-xz-fallback-smb-interruption` in both archive commands for
+SMB recovery with the same native pair. Give the run its own evidence
+directory and review it with `--require-service-boot-sets` and the
+independently recorded inventory pin. The fallback creates its Samba
+account database and an original file before the candidate boots. After
+the candidate syncs a write and the runner stops both guests, the
+fallback must replay both ext4 journals, keep the same state and data
+disks, authenticate the original account and complete another write.
+The verifier checks both signatures when supplied, the ordered boot-set
+digests and read-only SquashFS in all six guest logs.
+
+Use `native-xz-fallback-iscsi-interruption` in both archive commands for
+iSCSI recovery with the same native pair. Set
+`PHANTOWD_RC0_ISCSI_CLIENT` to the pinned ARMv5 test initiator built by
+`support/container/build-qemu-iscsi-client.sh`. Use a fresh evidence
+directory and review it with `--require-service-boot-sets` and its own
+inventory pin. The candidate must flush new LUN blocks before the
+runner stops both guests. The fallback must replay both ext4 journals,
+retain its original CHAP credentials and policy, verify the saved
+blocks and flush another write. The two guests communicate through
+a private QEMU socket.
+
+To review all five rehearsals together, use
+`native-xz-fallback-campaign` in the offline verifier command. Give it a
+directory containing one subdirectory named for each rehearsal mode.
+Include the journal trial, TLS recovery, NFS, SMB and iSCSI. Replace the
+single inventory pin with `--approved-inventories "$APPROVED_INVENTORIES"`.
+That file contains one mode and its independently recorded inventory
+SHA-256 per line. Supply both XZ comparison pins, both manifests and both
+detached signatures as above. The reviewer binds each rehearsal to the
+same signed pair, checks the journal's fallback approval and first-boot
+deadline, and requires the NFS identity remap evidence.
 
 For service recovery, use `native-xz-smb-interruption`,
 `native-xz-nfs-interruption` or `native-xz-iscsi-interruption` in both

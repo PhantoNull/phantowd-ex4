@@ -78,7 +78,8 @@ func (c *Client) Commit(ctx context.Context, expected uint64, next naspolicy.Con
 func (c *Client) RuntimeStatus(ctx context.Context) (RuntimeObservation, error) {
 	var result RuntimeObservation
 	err := c.call(ctx, runtimeStatus, 0, nil, func(revision uint64, payload []byte) bool {
-		if revision != 0 || len(payload) < 6 || len(payload) > 9 {
+		withUsage := len(payload) == runtimeStatusWithUsageSize
+		if revision != 0 || len(payload) < 6 || len(payload) > 9 && !withUsage {
 			return false
 		}
 		got := servicestatus.Snapshot{
@@ -103,11 +104,18 @@ func (c *Client) RuntimeStatus(ctx context.Context) (RuntimeObservation, error) 
 				return false
 			}
 		}
-		if len(payload) == 9 {
+		if len(payload) >= 9 {
 			observed.Services.CoolingGate = servicestatus.CoolingGate(payload[8])
-			if observed.Services.CoolingGate.Label() == "" {
+			if observed.Services.CoolingGate.Label() == "" && (!withUsage || observed.Services.CoolingGate != 0) {
 				return false
 			}
+		}
+		if withUsage {
+			usage := StateMediaUsage{AvailableBytes: binary.BigEndian.Uint64(payload[9:17]), FreeInodes: binary.BigEndian.Uint64(payload[17:25])}
+			if !usage.Valid(observed.StateMedia) {
+				return false
+			}
+			observed.StateMediaUsage = &usage
 		}
 		result = observed
 		return true
@@ -116,6 +124,22 @@ func (c *Client) RuntimeStatus(ctx context.Context) (RuntimeObservation, error) 
 		return RuntimeObservation{}, err
 	}
 	return result, nil
+}
+
+func (c *Client) VolumeCapacities(ctx context.Context) ([]VolumeCapacity, error) {
+	var report []VolumeCapacity
+	err := c.call(ctx, volumeCapacity, 0, nil, func(revision uint64, payload []byte) bool {
+		if revision != 0 || len(payload) > maxVolumeCapacityBytes ||
+			json.Unmarshal(payload, &report) != nil || !ValidVolumeCapacities(report) {
+			return false
+		}
+		canonical, err := json.Marshal(report)
+		return err == nil && bytes.Equal(canonical, payload)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return report, nil
 }
 
 func (c *Client) ConfirmIPv4Trial(ctx context.Context, local netip.Addr, digest [32]byte) (bool, error) {
@@ -230,7 +254,7 @@ func (c *Client) call(ctx context.Context, action byte, expected uint64, payload
 	if action == networkStart {
 		callBudget = networkStartBudget
 	}
-	readOnly := action == policySnapshot || action == runtimeStatus || action == networkOffer
+	readOnly := action == policySnapshot || action == runtimeStatus || action == networkOffer || action == volumeCapacity
 	exchange := ctx
 	if readOnly {
 		// Once a read starts on this single stream, finish and validate its

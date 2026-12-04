@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"strconv"
@@ -292,7 +293,9 @@ func rehearseFixtureRegistryPublication(ctx context.Context, credentials []byte,
 		if err := runInitHook(ctx, "start"); err != nil {
 			return err
 		}
-		if _, err := observeHTTPSAtRevision(ctx, credentials, 1, nil); err != nil {
+		if _, err := observeHTTPSAtRevision(ctx, credentials, 1, func(client *http.Client) error {
+			return checkFixtureVolumeCapacities(ctx, client, live)
+		}); err != nil {
 			return err
 		}
 		return checkFixtureRegistryBindings(live)
@@ -429,5 +432,45 @@ func rehearseFixtureRegistryPublication(ctx context.Context, credentials []byte,
 		return err
 	}
 	fmt.Println("PHANTOWD_RC0_REGISTRY_REOPEN retained_evidence=verified intent_review=verified interrupted_boot=refused same_file=refused stale_grant=refused incomplete_grant=refused wrong_uuid=refused publication=confirmed stage_inode=retained original=bound second=bound data=verified https=verified revision=2")
+	return nil
+}
+
+func checkFixtureVolumeCapacities(ctx context.Context, client *http.Client, live int) error {
+	body, err := fixtureManagementRequest(ctx, client, http.MethodGet, "/api/v1/nas-services/volume-capacity", nil, "", http.StatusOK)
+	if err != nil {
+		return err
+	}
+	var report struct {
+		SchemaVersion int    `json:"schema_version"`
+		Scope         string `json:"scope"`
+		Volumes       []struct {
+			ID             string `json:"volume_id"`
+			State          string `json:"state"`
+			AvailableBytes uint64 `json:"available_bytes,string"`
+			FreeInodes     uint64 `json:"free_inodes,string"`
+		} `json:"volumes"`
+	}
+	decode := json.NewDecoder(bytes.NewReader(body))
+	decode.DisallowUnknownFields()
+	if decode.Decode(&report) != nil || report.SchemaVersion != 1 || report.Scope != "admitted-data-volumes" ||
+		len(report.Volumes) != live {
+		return errors.New("volume capacity report differs from the admitted roster")
+	}
+	for i, row := range report.Volumes {
+		id := fixtureRegistryVolumes[i].id
+		var fs unix.Statfs_t
+		if err := unix.Statfs("/run/phantowd-data-sources/"+id, &fs); err != nil {
+			return err
+		}
+		size := fs.Frsize
+		if size == 0 {
+			size = fs.Bsize
+		}
+		if row.ID != id || row.State != "space_available" || size <= 0 ||
+			row.AvailableBytes != fs.Bavail*uint64(size) || row.FreeInodes != fs.Ffree {
+			return fmt.Errorf("capacity differs from the admitted ext4 volume %q", id)
+		}
+	}
+	fmt.Printf("PHANTOWD_RC0_DATA_VOLUME_CAPACITY admitted=%d ext4=matched https=authenticated\n", live)
 	return nil
 }

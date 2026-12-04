@@ -208,6 +208,55 @@ cp "$smb_read_only_server" "$temporary/smb-read-only-server-good"
 sed 's/same_mount=verified/same_mount=unknown/' "$temporary/smb-read-only-server-good" > "$smb_read_only_server"
 hash_smb_with_read_only
 expect_no_receipt --verify-smb-with-read-only "$smb" "$full_receipt" 123456789 2 one
+iscsi="$temporary/iscsi"
+mkdir "$iscsi"
+cp "$rc0_a/source.txt" "$rc0_a/rc0-armv5/SHA256SUMS" "$iscsi/"
+iscsi_server="$iscsi/rc0-management.iscsi-server.log"
+iscsi_client="$iscsi/rc0-management.iscsi-client.log"
+cat > "$iscsi_server" <<'EOF'
+VFS: Mounted root (ext2 filesystem) readonly on device 8:0.
+PHANTOWD_RC0_ISCSI_SERVER boot=init storage=approved chap=retained busy_stop=refused https=preserved write=verified release=verified
+PHANTOWD_RC0_ISCSI_RESTORE_SERVER backup=unchanged restored_checkpoints=retained protocol_writes=verified extents=verified
+PHANTOWD_RC0_ISCSI_ROTATION_STAGE approved=published original_inode=retained intent=preserved retry=verified
+PHANTOWD_RC0_ISCSI_ROTATION_RECOVERY pre_rename=refused mismatch=refused pending=refused published_inode=retained retry=verified
+PHANTOWD_RC0_ISCSI_ROTATION live=refused old_grant=refused stale=refused intent=retained retry=verified revision=2 original_luns=verified
+PHANTOWD_RC0_STATE_UNMOUNTED phase=iscsi-server
+reboot: Restarting system
+EOF
+cat > "$iscsi_client" <<'EOF'
+VFS: Mounted root (ext2 filesystem) readonly on device 8:0.
+PHANTOWD_RC0_ISCSI_ROTATION_CLIENT old_chap=refused new_chap=authenticated prior_blocks=verified logout=verified
+PHANTOWD_LIO_NETWORK_CLIENT unlisted=dropped chap=verified new_fenced=dropped original_io=verified logout=verified
+PHANTOWD_RC0_ISCSI_RESTORE_CLIENT lun_0=read lun_7=read before_write=true
+reboot: Restarting system
+EOF
+hash_iscsi() (
+    cd "$iscsi"
+    sha256sum rc0-management.iscsi-server.log rc0-management.iscsi-client.log source.txt SHA256SUMS > evidence.sha256
+)
+hash_iscsi
+run_receipt --verify-iscsi "$iscsi" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 iscsi evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+expect_no_receipt --verify-iscsi "$iscsi" "$full_receipt" 123456789 2 two
+expect_no_receipt --verify-iscsi "$iscsi" "$full_receipt" 123456789 3 one
+cp "$iscsi_server" "$temporary/iscsi-server-good"
+cp "$iscsi_client" "$temporary/iscsi-client-good"
+sed 's/prior_blocks=verified/prior_blocks=unknown/' "$temporary/iscsi-client-good" > "$iscsi_client"
+expect_no_receipt --verify-iscsi "$iscsi" "$full_receipt" 123456789 2 one
+hash_iscsi
+expect_no_receipt --verify-iscsi "$iscsi" "$full_receipt" 123456789 2 one
+cp "$temporary/iscsi-client-good" "$iscsi_client"
+awk '
+    /^PHANTOWD_RC0_ISCSI_ROTATION_STAGE / { stage=$0; next }
+    { print }
+    /^PHANTOWD_RC0_ISCSI_ROTATION_RECOVERY / { print stage }
+' "$temporary/iscsi-server-good" > "$iscsi_server"
+hash_iscsi
+expect_no_receipt --verify-iscsi "$iscsi" "$full_receipt" 123456789 2 one
+awk '1; /^PHANTOWD_RC0_ISCSI_ROTATION_STAGE / { sub(/approved=published/, "approved=unknown"); print }' \
+    "$temporary/iscsi-server-good" > "$iscsi_server"
+hash_iscsi
+expect_no_receipt --verify-iscsi "$iscsi" "$full_receipt" 123456789 2 one
 trial="$temporary/trial"
 mkdir "$trial"
 cp "$rc0_a/source.txt" "$rc0_a/rc0-armv5/SHA256SUMS" "$trial/"
@@ -332,6 +381,26 @@ for marker in 'interrupted after rename' 'from an independent receipt' 'retained
     expect_no_receipt --verify-trial-fallback-approval "$trial" "$full_receipt" 123456789 2 one
     grep -F 'update-trial evidence lacks ordered completion markers' "$temporary/receipt-error" >/dev/null
 done
+awk '
+    BEGIN { root = "VFS: Mounted root (squashfs filesystem) readonly on device 8:0." }
+    /^PHANTOWD_UPDATE_TRIAL_EXT4 / { print root; print; print root; next }
+    /^PHANTOWD_UPDATE_TRIAL_(GUEST_RESET |BOOT_REOPEN )/ { print; print root; next }
+    1
+' "$temporary/approved-trial-log" > "$temporary/native-fallback-trial-log"
+trial_checker="$script_dir/tests/verify-rc0-update-trial-log.awk"
+awk -v mode=verify-native-trial-native-fallback-approval -f "$trial_checker" "$temporary/native-fallback-trial-log"
+awk '/^VFS: Mounted root / && ++roots > 2 { sub(/squashfs filesystem/, "ext2 filesystem") } 1' \
+    "$temporary/native-fallback-trial-log" > "$temporary/ext2-fallback-trial-log"
+awk -v mode=verify-native-trial-fallback-approval -f "$trial_checker" "$temporary/ext2-fallback-trial-log"
+if awk -v mode=verify-native-trial-native-fallback-approval -f "$trial_checker" "$temporary/ext2-fallback-trial-log"; then
+    echo 'Native fallback accepted an ext2 fallback boot' >&2
+    exit 1
+fi
+awk '/^VFS: Mounted root / && ++roots == 4 { next } 1' "$temporary/native-fallback-trial-log" > "$temporary/missing-fallback-audit-log"
+if awk -v mode=verify-native-trial-native-fallback-approval -f "$trial_checker" "$temporary/missing-fallback-audit-log"; then
+    echo 'Native fallback accepted a missing audit boot' >&2
+    exit 1
+fi
 cp "$temporary/trial-log" "$trial/rc0-update-trial.log"
 write_trial_checksums
 network="$temporary/network-trial"
@@ -656,6 +725,39 @@ sed 's/publication=confirmed inode=retained/publication=confirmed stage_inode=re
     "$temporary/registry-reopen.log" > "$registry/$registry_reopen"
 seal_registry
 run_receipt --verify-volume-registry-resume "$registry" "$full_receipt" 123456789 2 two >/dev/null
+expect_no_receipt --verify-volume-registry-capacity "$registry" "$full_receipt" 123456789 2 two
+capacity_observation='PHANTOWD_RC0_DATA_VOLUME_CAPACITY admitted=1 ext4=matched https=authenticated'
+awk -v report="$capacity_observation" '/^PHANTOWD_RC0_REGISTRY_SEED / { print report; print report } 1' \
+    "$registry/$registry_seed" > "$temporary/registry-seed-capacity.log"
+awk -v report="$capacity_observation" '
+    /^PHANTOWD_RC0_REGISTRY_REOPEN / { sub(/admitted=1/, "admitted=2", report); print report }
+    1
+' "$registry/$registry_reopen" > "$temporary/registry-reopen-capacity.log"
+cp "$temporary/registry-seed-capacity.log" "$registry/$registry_seed"
+cp "$temporary/registry-reopen-capacity.log" "$registry/$registry_reopen"
+seal_registry
+run_receipt --verify-volume-registry-capacity "$registry" "$full_receipt" 123456789 2 two > "$temporary/receipt"
+grep -Fx 'Verified RC0 volume-registry-capacity evidence for run 123456789 attempt 2 lane two' "$temporary/receipt" >/dev/null
+for edit in 's/admitted=2/admitted=1/' 's/ext4=matched/ext4=unchecked/' \
+    's/https=authenticated/https=unavailable/' '/^PHANTOWD_RC0_DATA_VOLUME_CAPACITY /p'
+do
+    sed "$edit" "$temporary/registry-reopen-capacity.log" > "$registry/$registry_reopen"
+    seal_registry
+    expect_no_receipt --verify-volume-registry-capacity "$registry" "$full_receipt" 123456789 2 two
+done
+awk '/^PHANTOWD_RC0_DATA_VOLUME_CAPACITY / && !skipped++ { next } 1' \
+    "$temporary/registry-seed-capacity.log" > "$registry/$registry_seed"
+cp "$temporary/registry-reopen-capacity.log" "$registry/$registry_reopen"
+seal_registry
+expect_no_receipt --verify-volume-registry-capacity "$registry" "$full_receipt" 123456789 2 two
+cp "$temporary/registry-seed-capacity.log" "$registry/$registry_seed"
+awk '
+    /^PHANTOWD_RC0_DATA_VOLUME_CAPACITY / { report=$0; next }
+    { print }
+    /^PHANTOWD_RC0_REGISTRY_REOPEN / { print report }
+' "$temporary/registry-reopen-capacity.log" > "$registry/$registry_reopen"
+seal_registry
+expect_no_receipt --verify-volume-registry-capacity "$registry" "$full_receipt" 123456789 2 two
 cp "$temporary/registry-reopen.log" "$registry/$registry_reopen"
 seal_registry
 expect_no_receipt --verify-volume-registry-resume "$registry" "$full_receipt" 123456789 2 two

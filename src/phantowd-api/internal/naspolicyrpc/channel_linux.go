@@ -47,6 +47,7 @@ const (
 	networkConfirm byte = 4
 	networkOffer   byte = 5
 	networkStart   byte = 6
+	volumeCapacity byte = 7
 )
 
 const (
@@ -68,19 +69,22 @@ type NetworkTrials struct {
 }
 
 type RuntimeObservation struct {
-	Services    servicestatus.Snapshot
-	UpdateTrial updatetrial.RuntimeStatus
-	StateMedia  StateMedia
+	Services        servicestatus.Snapshot
+	UpdateTrial     updatetrial.RuntimeStatus
+	StateMedia      StateMedia
+	StateMediaUsage *StateMediaUsage
 }
 
 type channelActions struct {
 	status      func() servicestatus.Snapshot
 	trials      NetworkTrials
 	updateTrial func(context.Context) updatetrial.RuntimeStatus
-	stateMedia  func(context.Context) StateMedia
+	stateMedia  func(context.Context) (StateMedia, *StateMediaUsage)
+	volumes     func(context.Context) ([]VolumeCapacity, error)
 }
 
 const policyReadOnlyReply byte = 6
+const runtimeStatusWithUsageSize = 9 + 2*8
 
 var statuses = [...]error{nil, naspolicystore.ErrBusy, naspolicystore.ErrConflict,
 	naspolicystore.ErrInvalid, naspolicystore.ErrReview, naspolicystore.ErrClosed, policyReadOnlyReply: naspolicystore.ErrReadOnly}
@@ -114,17 +118,18 @@ func NewServerWithNetworkConfirmation(owner *naspolicystore.Owner, apiUID uint32
 
 func NewServerWithNetworkTrials(owner *naspolicystore.Owner, apiUID uint32,
 	status func() servicestatus.Snapshot, trials NetworkTrials) (*Server, error) {
-	return NewServerWithObservations(owner, apiUID, status, trials, nil, nil)
+	return NewServerWithObservations(owner, apiUID, status, trials, nil, nil, nil)
 }
 
 func NewServerWithObservations(owner *naspolicystore.Owner, apiUID uint32,
 	status func() servicestatus.Snapshot, trials NetworkTrials,
-	updateTrial func(context.Context) updatetrial.RuntimeStatus, stateMedia func(context.Context) StateMedia) (*Server, error) {
+	updateTrial func(context.Context) updatetrial.RuntimeStatus, stateMedia func(context.Context) (StateMedia, *StateMediaUsage),
+	volumes func(context.Context) ([]VolumeCapacity, error)) (*Server, error) {
 	if owner == nil || os.Getuid() != 0 || os.Geteuid() != 0 || apiUID == 0 || apiUID > 65534 {
 		return nil, naspolicystore.ErrInvalid
 	}
 	s := &Server{owner: owner, uid: apiUID, actions: channelActions{
-		status: status, trials: trials, updateTrial: updateTrial, stateMedia: stateMedia,
+		status: status, trials: trials, updateTrial: updateTrial, stateMedia: stateMedia, volumes: volumes,
 	}}
 	s.self = s
 	return s, nil
@@ -227,19 +232,38 @@ func dispatch(ctx context.Context, owner *naspolicystore.Owner, actions channelA
 					} else if actions.stateMedia != nil || observed.CoolingGate != 0 {
 						payload = append(payload, 0)
 					}
+					var usage *StateMediaUsage
 					if actions.stateMedia != nil {
-						state := actions.stateMedia(ctx)
+						state, measured := actions.stateMedia(ctx)
 						if state.Label() == "" {
 							state = StateMediaUnavailable
 						}
 						payload = append(payload, byte(state))
+						if measured != nil && measured.Valid(state) {
+							usage = measured
+						}
 					} else if observed.CoolingGate != 0 {
 						payload = append(payload, 0)
 					}
-					if observed.CoolingGate != 0 {
+					if observed.CoolingGate != 0 || usage != nil {
 						payload = append(payload, byte(observed.CoolingGate))
 					}
+					if usage != nil {
+						payload = binary.BigEndian.AppendUint64(payload, usage.AvailableBytes)
+						payload = binary.BigEndian.AppendUint64(payload, usage.FreeInodes)
+					}
 					return message(0, 0, payload), false
+				}
+			}
+		} else if request[1] == volumeCapacity && expected == 0 && len(request) == 10 {
+			err = naspolicystore.ErrBusy
+			if actions.volumes != nil && ctx.Err() == nil {
+				report, observeErr := actions.volumes(ctx)
+				if observeErr == nil && ctx.Err() == nil && ValidVolumeCapacities(report) {
+					encoded, encodeErr := json.Marshal(report)
+					if encodeErr == nil && len(encoded) <= maxVolumeCapacityBytes {
+						return message(0, 0, encoded), false
+					}
 				}
 			}
 		} else if request[1] == networkConfirm && expected == 0 && len(request) == 10+4+32 {

@@ -11,6 +11,7 @@ boot_resumption=0
 repeated_full_media=0
 seed_rollback=0
 native_xz=0
+native_fallback=0
 case "${1:-}" in
     --full-media) full_media=1; shift ;;
     --full-media-boot-resumption) full_media=1; boot_resumption=1; shift ;;
@@ -22,6 +23,7 @@ case "${1:-}" in
     --native-xz-rollback) native_xz=1; shift ;;
     --native-xz-seed-rollback) native_xz=1; seed_rollback=1; shift ;;
     --native-xz-interruption) native_xz=1; interrupted=1; shift ;;
+    --native-xz-fallback-interruption) native_xz=1; native_fallback=1; interrupted=1; shift ;;
     --native-xz-staged-interruption) native_xz=1; interrupted=1; pending=1; shift ;;
     --native-xz-partial-interruption) native_xz=1; interrupted=1; incomplete=1; shift ;;
 esac
@@ -35,7 +37,7 @@ done
 
 awk -v interrupted="$interrupted" -v pending="$pending" -v incomplete="$incomplete" \
     -v full_media="$full_media" -v boot_resumption="$boot_resumption" -v seed_rollback="$seed_rollback" \
-    -v native_xz="$native_xz" -v repeated_full_media="$repeated_full_media" '
+    -v native_xz="$native_xz" -v native_fallback="$native_fallback" -v repeated_full_media="$repeated_full_media" '
     function observe(event) {
         if (index(remaining[phase], event " ") != 1) failed = 1
         else remaining[phase] = substr(remaining[phase], length(event) + 2)
@@ -67,7 +69,7 @@ awk -v interrupted="$interrupted" -v pending="$pending" -v incomplete="$incomple
             remaining["verify"] = "verify partial_checkpoint interrupted "
             remaining["rotated"] = "journal retention rotated ready unmount reboot "
         }
-        check_state = native_xz && (pending || incomplete)
+        check_state = native_xz && (pending || incomplete || native_fallback)
         if (check_state) {
             remaining["seed"] = "state " remaining["seed"]
             remaining["verify"] = "state " remaining["verify"]
@@ -82,7 +84,7 @@ awk -v interrupted="$interrupted" -v pending="$pending" -v incomplete="$incomple
     }
     { sub(/\r$/, ""); phase = phases[FILENAME] }
     native_xz && /^VFS: Mounted root / {
-        filesystem = phase == "verify" ? "squashfs" : "ext2"
+        filesystem = phase == "verify" || native_fallback ? "squashfs" : "ext2"
         if ($0 != "VFS: Mounted root (" filesystem " filesystem) readonly on device 8:0.") failed = 1
         observe("root")
     }

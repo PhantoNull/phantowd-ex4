@@ -224,13 +224,17 @@ func readFixtureNetworkObservation(ctx context.Context, client *http.Client) (ne
 }
 
 type fixtureRuntimeStatus struct {
-	SchemaVersion int               `json:"schema_version"`
-	Scope         string            `json:"scope"`
-	Services      map[string]string `json:"services"`
-	ReviewReasons map[string]string `json:"review_reasons"`
-	UpdateTrial   string            `json:"update_trial"`
-	StateMedia    string            `json:"state_media"`
-	CoolingGate   string            `json:"cooling_gate"`
+	SchemaVersion   int               `json:"schema_version"`
+	Scope           string            `json:"scope"`
+	Services        map[string]string `json:"services"`
+	ReviewReasons   map[string]string `json:"review_reasons"`
+	UpdateTrial     string            `json:"update_trial"`
+	StateMedia      string            `json:"state_media"`
+	StateMediaUsage *struct {
+		AvailableBytes uint64 `json:"available_bytes,string"`
+		FreeInodes     uint64 `json:"free_inodes,string"`
+	} `json:"state_media_usage"`
+	CoolingGate string `json:"cooling_gate"`
 }
 
 func readFixtureRuntimeStatus(ctx context.Context, client *http.Client) (fixtureRuntimeStatus, error) {

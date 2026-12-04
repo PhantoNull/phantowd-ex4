@@ -16,6 +16,7 @@ const nasSummaryFields = [
 ];
 
 const runtimeStatusState = { controller: null, observation: null };
+let volumeSpaceRequest = null;
 const runtimeStatusServices = [["smb", "SMB"], ["nfs", "NFSv3"], ["iscsi", "iSCSI"]];
 const runtimeStatusLabels = new Map([
   ["inactive", "Inactive"], ["starting", "Starting"], ["admitted", "Admitted for this boot"],
@@ -61,6 +62,71 @@ function clearServiceRuntimeStatus() {
   setText("runtime-status-message", "Status has not been checked.");
 }
 
+function describeVolumeUsage(usage) {
+  const available = BigInt(usage.available_bytes).toLocaleString();
+  const inodes = BigInt(usage.free_inodes).toLocaleString();
+  return `${available} bytes free outside reserve · ${inodes} free file entries`;
+}
+
+function clearVolumeSpace() {
+  volumeSpaceRequest?.abort();
+  volumeSpaceRequest = null;
+  setButtonBusy(byId("volume-space-load"), false);
+  const list = byId("volume-space-results");
+  list.replaceChildren();
+  list.hidden = true;
+  setText("volume-space-message", "");
+}
+
+function clearServiceDiagnostics() {
+  clearServiceRuntimeStatus();
+  clearVolumeSpace();
+}
+
+async function loadVolumeSpace() {
+  if (volumeSpaceRequest || logoutBusy || passwordBusy || byId("dashboard-content").hidden) return;
+  clearVolumeSpace();
+  const controller = new AbortController();
+  volumeSpaceRequest = controller;
+  const button = byId("volume-space-load");
+  setButtonBusy(button, true);
+  setText("volume-space-message", "Checking volume space…");
+  const timer = setTimeout(() => controller.abort(), 10000);
+  try {
+    const { value } = await fetchDocument("/api/v1/nas-services/volume-capacity", { signal: controller.signal });
+    if (volumeSpaceRequest !== controller) return;
+    const volumes = PhantoWDSupportBundle.volumeCapacityObservation(value);
+    if (!volumes) throw new Error("invalid volume space observation");
+    const list = byId("volume-space-results");
+    list.replaceChildren(...volumes.map(({ volume_id, state, usage }) => {
+      const row = document.createElement("li");
+      row.textContent = `${volume_id}: ${stateMediaLabels.get(state)} · ${describeVolumeUsage(usage)}`;
+      return row;
+    }));
+    list.hidden = volumes.length === 0;
+    if (volumes.length === 0) {
+      setText("volume-space-message", "No admitted data volumes.");
+    } else {
+      const needsAttention = volumes.filter(({ state }) => state !== "space_available").length;
+      const checked = volumes.length === 1 ? "1 volume checked" : `${volumes.length} volumes checked`;
+      const attention = needsAttention === 1 ? ", 1 needs attention" :
+        needsAttention > 1 ? `, ${needsAttention} need attention` : "";
+      setText("volume-space-message", `${checked} at ${formatObservedTime(Date.now())}${attention}.`);
+    }
+  } catch (failure) {
+    if (volumeSpaceRequest !== controller) return;
+    if (failure?.status === 401) {
+      await recheckRefusedSession("Session expired. Sign in again to check volume space.");
+    } else setText("volume-space-message", "Data volume space unavailable.");
+  } finally {
+    clearTimeout(timer);
+    if (volumeSpaceRequest === controller) {
+      volumeSpaceRequest = null;
+      setButtonBusy(button, false);
+    }
+  }
+}
+
 async function loadServiceRuntimeStatus() {
   if (runtimeStatusState.controller || logoutBusy || passwordBusy || byId("dashboard-content").hidden) return;
   clearServiceRuntimeStatus();
@@ -76,7 +142,8 @@ async function loadServiceRuntimeStatus() {
     if (!current()) return;
     const observation = PhantoWDSupportBundle.runtimeObservation(value, Date.now());
     if (!observation) throw new Error("invalid runtime status");
-    const { services, review_reasons: reasons = {}, update_trial: trial, state_media: media, cooling_gate: cooling } = observation.value;
+    const { services, review_reasons: reasons = {}, update_trial: trial, state_media: media,
+      state_media_usage: usage, cooling_gate: cooling } = observation.value;
     const review = [];
     const rows = runtimeStatusServices.map(([id, label]) => {
       if (services[id] === "review_required") review.push(label);
@@ -95,6 +162,7 @@ async function loadServiceRuntimeStatus() {
       if (["no_available_blocks", "no_free_inodes", "read_only"].includes(media)) review.push("management state");
       const row = document.createElement("li");
       row.textContent = `Management state: ${stateMediaLabels.get(media)}`;
+      if (usage) row.textContent += ` · ${describeVolumeUsage(usage)}`;
       rows.push(row);
     }
     if (cooling !== undefined) {
@@ -232,7 +300,7 @@ function clearServicePolicy() {
   nasRestoreState.attempted = null; byId("nas-restore-file").value = "";
   setText("nas-restore-status", "Not loaded. An interrupted save may have committed; review saved state before another save.");
   clearNASPolicySummary();
-  clearServiceRuntimeStatus();
+  clearServiceDiagnostics();
   serviceState.generation++;
   serviceState.controller?.abort();
   Object.assign(serviceState, { baseline: undefined, candidate: null, attempted: null, busy: false, controller: null });

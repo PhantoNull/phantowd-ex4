@@ -789,6 +789,10 @@ and recovery do not. **Depends on:** M0 for tests; M7 for physical placement.
   fixture checks held startup, proof independence, retention of unexpected
   entries and partial bytes, exact recovered roles, the original clone,
   authenticated HTTPS and clean withdrawal.
+  When failed startup retains its control directory, console status can
+  report the startup stage from that boot. The unreachable NFS recovery
+  campaign requires `startup-nfs-recovery`, fenced ingress and unchanged
+  original NFS state before rehearsing the next-boot retry.
   Physical power-interruption qualification remains separate.
   **M1.2a/M1.3a — protected policy observation (host/ARM tested, not admission):**
   a bounded read-only observer/fixed NAS adapter distinguishes empty directory,
@@ -2956,8 +2960,22 @@ milestone before enabling its controls; M1/M6 for deployment.
   state filesystem allocation status. On generated ARMv5 ext4 media, a
   guest observes space available, exhausted ordinary data blocks and
   restored space in order through authenticated HTTPS after real ENOSPC.
-  The dashboard and sanitized report keep only the fixed label and use
-  the existing observation lifetime.
+  The dashboard and sanitized report carry the fixed label, bytes available
+  outside the filesystem reserve and free inodes from the same observation.
+  The ARMv5 fixture matches the counters to ext4 during inode exhaustion,
+  block exhaustion and read-only operation. The counters expire with the
+  existing supervisor observation.
+  An authenticated data volume space check reports the same allocation
+  counters by logical volume ID from the supervisor's admitted mount
+  descriptors. The ARMv5 registry-publication fixture compares the reported
+  counts with ext4 before and after the second volume is admitted. The mounted
+  volume awaiting admission is absent from the first report.
+  The clean-build comparison requires both one-volume seed checks and the
+  two-volume reopen check from each lane, before the final result of its boot.
+  The HTTPS Chromium fixture exercises the volume check with the keyboard,
+  verifies the live status and list in the accessibility tree, and checks
+  that a 64-character volume ID fits a 390-pixel viewport. Refresh retires
+  the old volume result and cancels an outstanding check.
   Other browsers, screen-reader use and the remaining audit workflow are open.
   The authenticated RC0 dashboard now reports the original SMB, NFS and iSCSI
   supervisor states separately from the saved definitions. A mount failure
@@ -4180,6 +4198,10 @@ support per tested combination; refuse untested combinations without mutation.
   record with the state-media and IPv4 recovery boots. The replay checks the
   exact results and the ordered root, state mount and shutdown evidence.
   [State recovery replay](support/REPRODUCIBILITY.md#check-the-state-recovery-records)
+  The release comparison also checks the separate iSCSI server and client
+  logs from both lanes. They prove ordered stage publication, authentication
+  with the replacement CHAP credential and readback of both original LUNs.
+  [Paired iSCSI replay](support/REPRODUCIBILITY.md#recheck-staged-iscsi-credential-recovery)
   **Desired preview:** authenticated caller-only projection, exact decimals and advisory path overlaps; no state access or target activation.
   Manual dashboard review preserves original input bytes and retires stale results.
   A guided disabled-target/LUN0 draft preserves existing definitions and validates
@@ -4746,6 +4768,39 @@ fields as verified. This written decision closes neither M7.6b nor M10.
   fallback record from its separately retained approval and verified that
   another kernel boot could not reuse it. The campaign replay now supports
   requiring those proofs in sequence alongside the first-boot deadline.
+  The QEMU journal fixture also supports a separately verified native
+  SquashFS fallback. It records both exact boot-set digests and requires
+  four read-only SquashFS boots. An interrupted update from `180984e5`
+  verified fallback confirmation and read-only journal audit on `117c789`.
+  The host preview matches both SquashFS roots to independently pinned
+  signed comparison receipts, stages both signed bundles and checks the
+  boot-set binding and journal evidence in the retained four-boot log.
+  The archive runner and offline reviewer bind the full QEMU rehearsal
+  to both approved native comparisons and the detached release signatures.
+  The same native pair recovered management after an interrupted TLS
+  certificate replacement. The fallback replayed the same ext4 journal
+  and authenticated over HTTPS with the replacement certificate.
+  The NFS rehearsal with this pair also retains both ext4 disks and the
+  original share ownership and permissions after stopping the candidate
+  at a synced write checkpoint.
+  The SMB rehearsal on the same pair recovered both ext4 journals after
+  the synced candidate write was interrupted. The fallback authenticated
+  with the original Samba account, checked the saved data and completed
+  another write. Offline review matched both detached signatures and
+  rejected rehearsals with a changed state UUID, missing data journal
+  recovery or a different fallback root filesystem.
+  The iSCSI rehearsal on the same pair recovered both ext4 journals,
+  kept the saved target policy and CHAP credentials, verified both
+  checkpoints on LUNs 0 and 7 and flushed another write. Offline review
+  matched both detached signatures and refused altered records without
+  the retained CHAP credentials, saved blocks or recovered data journal.
+  The native fallback campaign verifies these five rehearsals together
+  under one preview and both detached signatures. The independent replay
+  checks the signed boot sets, the journal fallback approval and the
+  service interruptions against five separately retained inventories.
+  It rejected missing evidence, a different fallback comparison pin and
+  a changed fallback signature.
+  [Native fallback journal fixture](board/wd/ex4/HOST-REHEARSAL.md#rehearse-a-return-from-the-native-xz-image)
   [Native campaign replay](board/wd/ex4/HOST-REHEARSAL.md#review-the-signed-native-xz-campaign)
   A separate password interruption mode binds the same read-only boot order
   to the signed archives. It requires a confirmed HTTPS password change and

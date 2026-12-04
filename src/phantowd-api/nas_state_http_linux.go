@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/fileservice"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicy"
@@ -40,8 +41,13 @@ type nasRuntimeStatusAuthority interface {
 	RuntimeStatus(context.Context) (naspolicyrpc.RuntimeObservation, error)
 }
 
+type nasVolumeCapacityAuthority interface {
+	VolumeCapacities(context.Context) ([]naspolicyrpc.VolumeCapacity, error)
+}
+
 func newNASStateHandler(auth *authController, state nasStateAuthority) http.HandlerFunc {
 	status, _ := state.(nasRuntimeStatusAuthority)
+	capacity, _ := state.(nasVolumeCapacityAuthority)
 	active := make(chan struct{}, 1)
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -51,11 +57,12 @@ func newNASStateHandler(auth *authController, state nasStateAuthority) http.Hand
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
 		summary := r.URL.Path == nasSummaryPath
 		runtimeStatus := r.URL.Path == nasRuntimeStatusPath
+		volumeCapacity := r.URL.Path == nasVolumeCapacityPath
 		backup := r.URL.Path == nasBackupPath
 		nasRestore := r.URL.Path == nasRestorePreviewPath
 		restore := r.URL.Path == serviceRestorePreviewPath
 		fileServices := r.URL.Path == serviceStatePath || r.URL.Path == serviceBackupPath || restore
-		readOnly := summary || runtimeStatus || backup || r.URL.Path == serviceBackupPath
+		readOnly := summary || runtimeStatus || volumeCapacity || backup || r.URL.Path == serviceBackupPath
 		if r.URL.Path != nasStatePath && !readOnly && !fileServices && !nasRestore {
 			writeJSON(w, 404, map[string]string{"error": "not_found"})
 			return
@@ -122,6 +129,10 @@ func newNASStateHandler(auth *authController, state nasStateAuthority) http.Hand
 		}
 		if runtimeStatus {
 			serveNASRuntimeStatus(w, r, auth, status)
+			return
+		}
+		if volumeCapacity {
+			serveNASVolumeCapacity(w, r, auth, capacity)
 			return
 		}
 		if nasRestore {
@@ -227,10 +238,42 @@ func serveNASRuntimeStatus(w http.ResponseWriter, r *http.Request, auth *authCon
 	if label := observed.StateMedia.Label(); label != "" {
 		reply["state_media"] = label
 	}
+	if usage := observed.StateMediaUsage; usage != nil && usage.Valid(observed.StateMedia) {
+		reply["state_media_usage"] = map[string]string{
+			"available_bytes": strconv.FormatUint(usage.AvailableBytes, 10),
+			"free_inodes":     strconv.FormatUint(usage.FreeInodes, 10),
+		}
+	}
 	if label := observed.Services.CoolingGate.Label(); label != "" {
 		reply["cooling_gate"] = label
 	}
 	writeJSON(w, http.StatusOK, reply)
+}
+
+func serveNASVolumeCapacity(w http.ResponseWriter, r *http.Request, auth *authController, capacity nasVolumeCapacityAuthority) {
+	unavailable := map[string]string{"error": "volume_capacity_unavailable"}
+	if capacity == nil {
+		writeJSON(w, http.StatusServiceUnavailable, unavailable)
+		return
+	}
+	report, err := capacity.VolumeCapacities(r.Context())
+	if err != nil || !naspolicyrpc.ValidVolumeCapacities(report) {
+		writeJSON(w, http.StatusServiceUnavailable, unavailable)
+		return
+	}
+	if !auth.authorize(r) {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication_required"})
+		return
+	}
+	volumes := make([]map[string]string, 0, len(report))
+	for _, row := range report {
+		volumes = append(volumes, map[string]string{
+			"volume_id": string(row.VolumeID), "state": row.State.Label(),
+			"available_bytes": strconv.FormatUint(row.Usage.AvailableBytes, 10),
+			"free_inodes":     strconv.FormatUint(row.Usage.FreeInodes, 10),
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"schema_version": 1, "scope": "admitted-data-volumes", "volumes": volumes})
 }
 
 func nasStateError(w http.ResponseWriter, err error) {

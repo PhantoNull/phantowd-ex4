@@ -49,7 +49,8 @@ def make_target_position(script, target):
 class BuildFeedbackTests(unittest.TestCase):
     def test_hosted_replay_stops_before_download_when_xz_tool_cannot_start(self):
         verifier = runpy.run_path(str(ROOT / "support/verify-hosted-rc0-run.py"))["verify_run"]
-        args = mock.Mock(checkout=ROOT, run=42, attempt=1, with_source=False, with_sbom=None)
+        args = mock.Mock(checkout=ROOT, run=42, attempt=1, with_source=False, with_sbom=None,
+                         export_native_release=None)
         replies = ["a" * 40 + "\n", "phantowd-rc0-xz-comparison-1\n"]
         failure = subprocess.CalledProcessError(127, ["unsquashfs", "-help"])
         with mock.patch("subprocess.check_output", side_effect=replies), \
@@ -58,6 +59,59 @@ class BuildFeedbackTests(unittest.TestCase):
                 verifier(args)
         start.assert_called_once_with(["unsquashfs", "-help"], stdout=subprocess.DEVNULL,
                                       stderr=subprocess.DEVNULL, timeout=10, check=True)
+
+    def test_native_export_keeps_verified_payloads_and_never_replaces_output(self):
+        verifier = runpy.run_path(str(ROOT / "support/verify-hosted-rc0-run.py"))
+        export = verifier["export_native_release"]
+        native = b"fixture receipt\n"
+        report = f"native_release_sha256={hashlib.sha256(native).hexdigest()}\n"
+        inventory = "a" * 64 + "  sample.zip\n"
+        locations = {
+            "rootfs.ext2": "images-1-one/rc0-armv5",
+            "spdx.schema.json": "source-evidence-1",
+            "rootfs.squashfs": "xz-1-one",
+            "rc0-xz-comparison.txt": "xz-comparison-1",
+        }
+        rows = "".join(f"{hashlib.sha256(name.encode()).hexdigest()}  {name}\n" for name in locations)
+        names = tuple(locations)
+        checker = {
+            "IMAGE_FILES": ("rootfs.ext2",), "SOURCE_FILES": ("spdx.schema.json",),
+            "MAX_ARTIFACT_BYTES": 1024, "read_bounded": lambda path, _: path.read_bytes(),
+            "parse_receipt": lambda _: (b"", "", rows.encode(), names, None, {"rootfs.squashfs": len("rootfs.squashfs")}),
+        }
+        with tempfile.TemporaryDirectory() as temporary, mock.patch.object(runpy, "run_path", return_value=checker):
+            folder = pathlib.Path(temporary)
+            for case in ("match", "changed-payload", "existing-destination"):
+                with self.subTest(case=case):
+                    root = folder / case
+                    for name, location in locations.items():
+                        path = root / f"phantowd-rc0-{location}" / name
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        path.write_text(name)
+                    for name in ("source.txt", "source-commit.txt", "rc0-armv5/SHA256SUMS"):
+                        (root / "phantowd-rc0-images-1-one" / name).write_text(name)
+                    receipt = root / "phantowd-rc0-native-release-1/rc0-native-release.txt"
+                    receipt.parent.mkdir()
+                    receipt.write_bytes(native)
+                    destination = folder / f"{case}-output"
+                    if case == "changed-payload":
+                        changed = root / "phantowd-rc0-source-evidence-1/spdx.schema.json"
+                        changed.write_text("changed")
+                        with self.assertRaisesRegex(ValueError, "differs from the verified receipt"):
+                            export(root, destination, 1, report, inventory)
+                        self.assertFalse(destination.exists())
+                    elif case == "existing-destination":
+                        destination.mkdir()
+                        with self.assertRaises(FileExistsError):
+                            export(root, destination, 1, report, inventory)
+                        self.assertEqual(list(destination.iterdir()), [])
+                    else:
+                        export(root, destination, 1, report, inventory)
+                        self.assertEqual({path.name for path in (destination / "payloads").iterdir()}, set(names))
+                        self.assertEqual((destination / "verified-run.txt").read_text(), report)
+                        self.assertEqual((destination / "archives.sha256").read_text(), inventory)
+                        self.assertTrue(os.path.samefile(destination / "payloads/rootfs.ext2",
+                                                         destination / "archive/rc0-armv5/rootfs.ext2"))
 
     def test_hosted_replay_requires_exact_attempt_and_archive_identity(self):
         verifier = runpy.run_path(str(ROOT / "support/verify-hosted-rc0-run.py"))

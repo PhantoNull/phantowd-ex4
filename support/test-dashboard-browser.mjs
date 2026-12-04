@@ -238,6 +238,74 @@ try {
   mkdirSync(downloads, { mode: 0o700 });
   await send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: downloads });
   await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 900, deviceScaleFactor: 1, mobile: false });
+
+  // The host fixture serves the exact embedded UI. Supply the separate
+  // supervisor's volume reply, as exercised over real HTTPS by ARMv5 QEMU.
+  await evaluate(`(() => {
+    window.fixtureOriginalFetch = window.fetch;
+    window.volumeReads = 0;
+    window.fetch = (input, options) => {
+      if (input !== "/api/v1/nas-services/volume-capacity") return window.fixtureOriginalFetch(input, options);
+      window.volumeReads++;
+      window.volumeSignal = options.signal;
+      return new Promise(resolve => {
+        window.releaseVolumeRead = () => resolve(Response.json({ schema_version: 1, scope: "admitted-data-volumes",
+          volumes: [
+            { volume_id: "a" + "x".repeat(63), state: "space_available", available_bytes: "1152921504606846976", free_inodes: "29" },
+            { volume_id: "data-b", state: "read_only", available_bytes: "512", free_inodes: "5" },
+          ] }));
+      });
+    };
+    document.querySelector("#volume-space-load").focus();
+  })()`);
+  await pressEnter();
+  await until("volume space read was not sent", () => evaluate("window.volumeReads === 1"));
+  await pressEnter();
+  assert.equal(await evaluate("window.volumeReads"), 1, "the pending volume check was sent twice");
+  assert(await evaluate(`document.activeElement.id === "volume-space-load" &&
+    document.activeElement.getAttribute("aria-disabled") === "true"`), "pending volume check lost focus or disabled state");
+  await evaluate("window.releaseVolumeRead()");
+  await until("volume space rows did not render", () => evaluate('document.querySelectorAll("#volume-space-results li").length === 2'));
+  const volumeUI = await evaluate(`({
+    focus: document.activeElement.id,
+    pending: document.querySelector("#volume-space-load").hasAttribute("aria-disabled"),
+    controls: document.querySelector("#volume-space-load").getAttribute("aria-controls"),
+    status: document.querySelector("#volume-space-message").textContent,
+    rows: [...document.querySelectorAll("#volume-space-results li")].map(row => row.textContent),
+    contentWidth: document.documentElement.clientWidth,
+    pageWidth: document.documentElement.scrollWidth,
+  })`);
+  assert.equal(volumeUI.focus, "volume-space-load");
+  assert.equal(volumeUI.pending, false);
+  assert.equal(volumeUI.controls, "volume-space-results");
+  assert.match(volumeUI.status, /^2 volumes checked at .+, 1 needs attention\.$/);
+  assert.deepEqual(volumeUI.rows, [
+    `${"a" + "x".repeat(63)}: Space available · ${(1n << 60n).toLocaleString()} bytes free outside reserve · 29 free file entries`,
+    "data-b: Read-only filesystem · 512 bytes free outside reserve · 5 free file entries",
+  ]);
+  assert.equal(volumeUI.pageWidth, volumeUI.contentWidth, "long volume ID caused horizontal scrolling");
+  const { root: volumeRoot } = await send("DOM.getDocument", { depth: 0 });
+  for (const [selector, role] of [["#volume-space-results", "list"], ["#volume-space-message", "status"]]) {
+    const { nodeId } = await send("DOM.querySelector", { nodeId: volumeRoot.nodeId, selector });
+    const { nodes: volumeNodes } = await send("Accessibility.getPartialAXTree", { nodeId, fetchRelatives: false });
+    const node = volumeNodes.find(entry => !entry.ignored && entry.role.value === role);
+    assert(node, `${role} missing from the accessibility tree`);
+    if (role === "status") {
+      assert(node.properties?.some(property => property.name === "live" && property.value.value === "polite"),
+        "volume status is missing its polite live announcement");
+    }
+  }
+  await pressEnter();
+  await until("second volume read did not start", () => evaluate("window.volumeReads === 2"));
+  await evaluate('document.querySelector("#refresh").focus()');
+  await pressEnter();
+  await until("refresh did not retire the pending volume read", () => evaluate("window.volumeSignal.aborted && snapshotController === null"));
+  await evaluate("window.releaseVolumeRead()");
+  await evaluate("window.fetch = window.fixtureOriginalFetch; delete window.fixtureOriginalFetch;");
+  assert(await evaluate(`document.querySelector("#volume-space-results").hidden &&
+    document.querySelector("#volume-space-results").childElementCount === 0 &&
+    document.querySelector("#volume-space-message").textContent === ""`), "a retired reply restored prior volume results");
+
   const supportPath = join(downloads, "phantowd-sanitized-support-v1.json");
   async function readSupportDownload() {
     const bytes = await until("the browser did not save the requested support file", () => {
@@ -768,7 +836,7 @@ try {
   await evaluate('document.querySelector("#auth-retry").click();');
   await signIn(recoveredPassword);
   assert.equal(await evaluate("window.passwordPosts"), 1, "the uncertain change was automatically retried");
-  console.log("dashboard Chromium HTTPS sign-in, supervisor session recovery, keyboard focus continuity, IPv4 trial reconciliation, NAS restore reconciliation, support download, 390/768/1280px layout, offline recovery and cross-tab session retirement passed");
+  console.log("dashboard Chromium HTTPS sign-in, supervisor session recovery, keyboard focus continuity, accessible volume space, IPv4 trial reconciliation, NAS restore reconciliation, support download, 390/768/1280px layout, offline recovery and cross-tab session retirement passed");
 } finally {
   for (const socket of sockets) socket.close();
   for (const { child } of children.reverse()) {

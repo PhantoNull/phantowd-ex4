@@ -26,7 +26,8 @@ const (
 	rc0BootPublishingName           = ".phantowd-boot.publishing"
 	rc0BootWithdrawingName          = ".phantowd-boot.withdrawing"
 	rc0BootRetiredName              = ".phantowd-boot.retired"
-	rc0BootControlDir               = "/run/phantowd-boot-control"
+	rc0BootControlName              = "phantowd-boot-control"
+	rc0BootControlDir               = "/run/" + rc0BootControlName
 	rc0BootControlSocket            = rc0BootControlDir + "/stop"
 	rc0BootStartTimeout             = 20 * time.Second
 	rc0BootExtendedServiceAllowance = 40 * time.Second
@@ -168,6 +169,9 @@ func rc0BootServiceStatus(ctx context.Context) (state, reason string) {
 	case rc0BootPolicyReviewReply:
 		return "review-required", "policy-reconciliation-required"
 	default:
+		if stage := observeRC0BootStartupStage(control); stage != "" {
+			return "review-required", "startup-" + string(stage)
+		}
 		return "review-required", "supervisor-unconfirmed"
 	}
 }
@@ -481,6 +485,9 @@ func runRC0BootService(ctx context.Context) error {
 	// unless an explicit stop completed successfully. A killed supervisor
 	// also leaves the directory behind.
 	if constructionreview.Contains(err) || (admitted || control.nfs.Load() || control.stopSamba != nil || control.stopISCSI != nil) && (err != nil || conn == nil) {
+		if !admitted {
+			err = errors.Join(err, retainRC0BootStartupStage(err))
+		}
 		return errors.Join(errRC0Review, err)
 	}
 	if err := errors.Join(err, os.Remove(rc0BootControlDir)); err != nil || conn == nil {

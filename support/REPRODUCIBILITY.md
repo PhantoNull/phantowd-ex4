@@ -292,6 +292,26 @@ under `TMPDIR` and removes the workspace when replay ends. The report adds the
 verified archive count and a digest over the ordered archive checksum list.
 Individual archive IDs, sizes and checksums are reported on stderr.
 
+For a native XZ research run with corresponding-source evidence, add
+`--export-native-release "$NEW_DIRECTORY"` to retain the verified inputs for
+signing and rollback rehearsal. The option enables source verification and
+requires an existing parent directory and an unused output name. The temporary
+downloads go into that parent so the verified payloads can be retained without
+copying large images or source archives. The output appears after all checks
+pass.
+
+The output includes `payloads/` for the manifest builder, `archive/` for the
+rollback runner and `rc0-native-release.txt` for both. The two directories
+share the common image files through hard links. Treat both views as read-only
+inputs. The run report and checksum inventories stay beside them.
+
+```sh
+(cd "$NEW_DIRECTORY/payloads" && sha256sum -c ../payloads.sha256)
+```
+
+[Match signed metadata to the retained build](#match-signed-metadata-to-the-retained-build)
+and [rehearse a rollback](../board/wd/ex4/HOST-REHEARSAL.md#record-a-rollback-rehearsal-with-verified-images).
+
 For workflows that collect the read-only save log, each lane's state
 recovery archive must prove a save refusal on a read-only filesystem,
 an explicit save after writes are restored and both out-of-space recoveries.
@@ -920,7 +940,7 @@ same-attempt comparison receipt and use the exact checkout named there.
 Run the check for `one` and `two` with the corresponding archive directory.
 
 ```sh
-sh support/rc0-reproducibility-receipt.sh --verify-volume-registry-resume \
+sh support/rc0-reproducibility-receipt.sh --verify-volume-registry-capacity \
   "$REGISTRY_EVIDENCE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE"
 ```
 
@@ -932,11 +952,16 @@ either order because kernel console delivery can follow the init message.
 The first boot checks retention of the incomplete stage, starts the original
 volume and resumes a separately approved complete stage. The second verifies
 the original stage inode, reviews the remaining publication intent, confirms
-the approved registry and verifies HTTPS and the data on both volumes. The
+the approved registry and verifies HTTPS and the data on both volumes.
+
+The two seed checks must each match the ext4 counters for one admitted
+volume over HTTPS. The reopen check must match the counters for both
+volumes. Each capacity check precedes the final result of its boot. The
 comparison binds both logs to the workflow run, attempt, source, image
 checksums and build lane. The complete offline replay requires these
 archives when the recorded workflow checks them.
-For earlier runs use the option from the recorded workflow.
+For earlier runs use `--verify-volume-registry-resume` or
+`--verify-volume-registry` according to the recorded workflow.
 
 In run `47109387958`, attempt 1, lane two recorded the same state UUID and
 completed both registry boots. The reopen boot printed the two unmount
@@ -1061,6 +1086,25 @@ sh support/rc0-reproducibility-receipt.sh --verify-smb-with-read-only \
 The comparison job requires both records before publishing its full receipt.
 The offline run verifier also requires them when replaying a workflow that
 collected them. Use `--verify-smb` on older two-log Samba archives.
+
+## Recheck staged iSCSI credential recovery
+
+Keep the `phantowd-rc0-iscsi-ATTEMPT-LANE` archive for each lane with
+the comparison receipt from the same run and attempt. The archive keeps
+both ext2 guest logs, source identity and image checksums for 30 days.
+The ordered evidence checks publication of the original staged inode,
+recovery while the intent is retained, and shutdown. The initiator must
+refuse the old CHAP value, authenticate with the replacement, read the
+previous checkpoints on both LUNs and log out.
+
+```sh
+sh support/rc0-reproducibility-receipt.sh --verify-iscsi \
+  "$ISCSI_ARTIFACT" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE"
+```
+
+The comparison requires the archive from each lane before publishing its
+receipt. The offline verifier follows the requirements of the exact
+workflow checkout when replaying current or earlier runs.
 
 ## Check the RC0 cooling startup hold
 

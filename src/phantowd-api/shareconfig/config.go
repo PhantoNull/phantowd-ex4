@@ -33,6 +33,8 @@ const (
 // the filesystem identity and has no authority to locate or mount a device.
 type VolumeID string
 
+func (id VolumeID) Valid() bool { return identifier(string(id)) }
+
 // FilesystemUUID is a lower-layer expected identity anchor, not proof of global
 // uniqueness, ownership, health, compatibility, or persistent adoption.
 type FilesystemUUID string
@@ -101,7 +103,7 @@ func (c Config) Validate() error {
 	}
 	volumes, uuids := map[VolumeID]bool{}, map[FilesystemUUID]bool{}
 	for i, volume := range c.Volumes {
-		if !identifier(string(volume.ID)) || volumes[volume.ID] ||
+		if !volume.ID.Valid() || volumes[volume.ID] ||
 			!filesystemUUID(string(volume.FilesystemUUID)) || uuids[volume.FilesystemUUID] {
 			return fmt.Errorf("invalid or duplicate volume at index %d", i)
 		}

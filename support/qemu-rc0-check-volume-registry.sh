@@ -4,10 +4,11 @@
 set -eu
 
 resume=0
-if [ "${1:-}" = --require-resume ]; then
-    resume=1
-    shift
-fi
+capacity=0
+case "${1:-}" in
+    --require-capacity) resume=1; capacity=1; shift ;;
+    --require-resume) resume=1; shift ;;
+esac
 if [ "$#" -ne 2 ]; then
     echo 'Volume registry seed and reopen logs are required' >&2
     exit 1
@@ -19,7 +20,7 @@ for log do
     fi
 done
 
-awk -v resume="$resume" '
+awk -v resume="$resume" -v capacity="$capacity" '
     function valid_uuid(uuid, groups) {
         return uuid !~ /[^0-9a-f-]/ && split(uuid, groups, "-") == 5 &&
             length(groups[1]) == 8 && length(groups[2]) == 4 && length(groups[3]) == 4 &&
@@ -33,6 +34,10 @@ awk -v resume="$resume" '
     BEGIN {
         phases[ARGV[1]] = "registry-seed"
         phases[ARGV[2]] = "registry-reopen"
+        admissions["registry-seed"] = 1
+        admissions["registry-reopen"] = 2
+        observations["registry-seed"] = 2
+        observations["registry-reopen"] = 1
         expected["registry-seed"] = "PHANTOWD_RC0_REGISTRY_SEED original=bound second=unclaimed live_commit=refused live_review=refused stage_review=verified pending=retained stage_and_intent=preserved base_boot=verified append=published intent=retained revision=2"
         expected["registry-reopen"] = "PHANTOWD_RC0_REGISTRY_REOPEN retained_evidence=verified intent_review=verified interrupted_boot=refused same_file=refused stale_grant=refused incomplete_grant=refused wrong_uuid=refused publication=confirmed inode=retained original=bound second=bound data=verified https=verified revision=2"
         if (resume) {
@@ -47,6 +52,10 @@ awk -v resume="$resume" '
     /^EXT4-fs \(sdb\): mounted filesystem / {
         if (++seen[phase] != 2 || $6 != "r/w" || !valid_uuid($5)) failed = 1
         state_disk[phase] = $5
+    }
+    /^PHANTOWD_RC0_DATA_VOLUME_CAPACITY([[:space:]]|$)/ && capacity {
+        report = "PHANTOWD_RC0_DATA_VOLUME_CAPACITY admitted=" admissions[phase] " ext4=matched https=authenticated"
+        if (seen[phase] != 2 || $0 != report || ++observed[phase] > observations[phase]) failed = 1
     }
     /^PHANTOWD_RC0_REGISTRY_/ {
         if (++seen[phase] != 3 || $0 != expected[phase]) failed = 1
@@ -67,6 +76,8 @@ awk -v resume="$resume" '
     END {
         if (failed || seen["registry-seed"] != 6 || seen["registry-reopen"] != 6 ||
             state_disk["registry-seed"] != state_disk["registry-reopen"]) exit 1
+        if (capacity && (observed["registry-seed"] != observations["registry-seed"] ||
+            observed["registry-reopen"] != observations["registry-reopen"])) exit 1
         print expected["registry-seed"]
         print expected["registry-reopen"]
     }

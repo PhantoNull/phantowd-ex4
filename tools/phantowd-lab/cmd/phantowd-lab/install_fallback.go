@@ -16,6 +16,7 @@ import (
 type fallbackFlags struct {
 	directory, pin, keyPath, keyID string
 	comparison                     *rc0ReceiptInput
+	nativeXZ                       bool
 }
 
 func (f *fallbackFlags) bind(flags *flag.FlagSet) {
@@ -45,18 +46,22 @@ func (f *fallbackFlags) bind(flags *flag.FlagSet) {
 	})
 	bindExpectedReleaseKeyID(flags, "expected-fallback-key-id", &f.keyID)
 	f.comparison = bindRC0ComparisonReceiptFlags(flags, "fallback-rc0-comparison-receipt")
+	flags.BoolVar(&f.nativeXZ, "native-fallback", false, "select the verified RC0 SquashFS fallback for the QEMU trial")
 }
 
 func (f fallbackFlags) validate(currentVersion string, stage bool) error {
 	if (f.keyPath == "") != (f.keyID == "") {
 		return errors.New("--fallback-public-key and --expected-fallback-key-id must be supplied together")
 	}
-	if f.directory == "" && f.pin == "" && f.keyPath == "" &&
+	if !f.nativeXZ && f.directory == "" && f.pin == "" && f.keyPath == "" &&
 		(f.comparison == nil || f.comparison.path == "" && f.comparison.pin == "") {
 		return nil
 	}
 	if f.directory == "" || f.pin == "" || currentVersion == "" || !stage {
 		return errors.New("fallback rehearsal requires --fallback-bundle, --expected-fallback-manifest, --current-version and --verify-staging")
+	}
+	if f.nativeXZ && (f.comparison == nil || f.comparison.path == "" || f.comparison.pin == "") {
+		return errors.New("--native-fallback requires a pinned fallback RC0 comparison receipt")
 	}
 	return nil
 }
@@ -82,5 +87,6 @@ func (f fallbackFlags) preview(manifest, signature io.Reader, key, fallbackKey e
 		releaseverify.FallbackInput{
 			Manifest: fallbackManifest, Signature: fallbackSignature, PublicKey: fallbackKey,
 			ArtifactDirectory: f.directory, ExpectedManifestSHA256: f.pin, RC0ComparisonReceipt: comparison,
+			NativeXZ: f.nativeXZ,
 		})
 }
