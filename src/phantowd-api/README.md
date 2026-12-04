@@ -1544,6 +1544,14 @@ and refuses non-Versatile PB machines. See the
   role is absent or staged, or returns the current revision when available
   with flags for a pending file and publication intent. The report omits
   credential references and values. The command leaves the vault unchanged.
+  If a complete replacement is still staged with its publication intent,
+  `--publish-rc0-iscsi-rotation-stage` accepts the same stopped state
+  and confirmed policy on FDs 3 and 4 and the approved previous and
+  replacement vaults on FDs 5 and 6. Keep these private approved files
+  distinct from either vault role. Supply the confirmed current revision
+  and installation ID. The command publishes the original staged file
+  with its intent still active. A repeat can recheck that publication.
+  Use the separate confirmation below before issuing a new boot grant.
   If the replacement already reached the current vault file and publication
   intent remains, use `--resume-rc0-iscsi-rotation` with the same stopped state,
   withdrawn grant, prior revision, policy descriptors and independently

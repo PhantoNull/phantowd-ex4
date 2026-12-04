@@ -4166,6 +4166,10 @@ support per tested combination; refuse untested combinations without mutation.
   empty intent. The transaction test kills the writer after rename. The ARMv5
   pair verifies recovery of that role layout before authenticating to the
   original LUNs with the replacement.
+  The stopped console can publish a complete interrupted stage using distinct
+  approved copies of both vault revisions and the confirmed NAS policy.
+  It preserves the staged inode and keeps the original intent active until
+  the separate post-publication confirmation.
   The stopped RC0 console can review the current revision and distinguish a
   retained replacement stage from an intent awaiting completion. The report
   omits CHAP references and values and requires the boot grant to be withdrawn.

@@ -133,6 +133,10 @@ func resumeInheritedRC0ISCSIRotation(context.Context, string, uint64, io.Reader)
 	return errors.New("RC0 iSCSI credential rotation recovery requires Linux")
 }
 
+func publishInheritedRC0ISCSIRotationStage(context.Context, string, uint64) error {
+	return errors.New("RC0 CHAP rotation stage publication requires Linux")
+}
+
 func writeInheritedRC0NASPublicationReview(context.Context, string, io.Writer) error {
 	return errors.New("RC0 policy publication review requires Linux")
 }

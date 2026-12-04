@@ -828,6 +828,21 @@ seal_recovery_layout "$@"
 expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one file-services-read-only-save
 grep -F "state-recovery evidence lacks an ordered result and shutdown in $read_only_log" "$temporary/receipt-error" >/dev/null
 
+cp "$temporary/state-read-only-file-services.log" "$state_recovery/$read_only_log"
+seal_recovery_layout "$@"
+expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one file-services-staged-chap
+grep -F "state-recovery evidence lacks an ordered result and shutdown in $chap_log" "$temporary/receipt-error" >/dev/null
+staged_chap='PHANTOWD_RC0_CHAP_STAGE_PUBLICATION exact=verified mismatch=refused same_object=refused staged_inode=retained retry=verified confirmation=separate'
+cp "$state_recovery/$chap_log" "$temporary/legacy-chap.log"
+awk -v report="$staged_chap" '1; /^PHANTOWD_RC0_CHAP_ROTATION_REVIEW / { print report }' \
+    "$temporary/legacy-chap.log" > "$state_recovery/$chap_log"
+seal_recovery_layout "$@"
+run_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one file-services-staged-chap >/dev/null
+awk -v report="$staged_chap" '/^PHANTOWD_RC0_CHAP_ROTATION_REVIEW / { print report } 1' \
+    "$temporary/legacy-chap.log" > "$state_recovery/$chap_log"
+seal_recovery_layout "$@"
+expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one file-services-staged-chap
+
 initial="$temporary/initial-recovery"
 mkdir "$initial"
 cp "$trial/source.txt" "$trial/SHA256SUMS" "$initial/"

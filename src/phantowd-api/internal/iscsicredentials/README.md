@@ -34,6 +34,11 @@ replacement under the same policy lease and filesystem exclusion. It
 matches the supplied replacement's canonical bytes against the current
 file, then makes the matching file and directory durable before removing
 the empty intent. A pending file or inconsistent evidence requires review.
+An offline staged publication can first move a complete replacement when two
+independently approved vaults match the previous revision and the intended
+successor. Both vaults must match the confirmed policy. The operation retains
+the original replacement inode and leaves the existing intent in place until
+the separate confirmation succeeds.
 
 The private document is versioned separately from desired NAS policy; policy
 contains only `SecretRef`. The wrapper never exposes the disk document or a

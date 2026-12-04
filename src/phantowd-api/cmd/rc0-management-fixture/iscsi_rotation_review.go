@@ -68,6 +68,7 @@ func proveCHAPRotationReview(ctx context.Context, credentials, secret []byte) er
 		return err
 	}
 	fmt.Println("PHANTOWD_RC0_CHAP_ROTATION_REVIEW missing=observed initial=observed before_rename=refused after_rename=observed stage=retained inode=retained resumed=verified live=refused https=authenticated")
+	fmt.Println("PHANTOWD_RC0_CHAP_STAGE_PUBLICATION exact=verified mismatch=refused same_object=refused staged_inode=retained retry=verified confirmation=separate")
 	return nil
 }
 
@@ -76,12 +77,17 @@ func proveCHAPReviewAndResume(ctx context.Context, secret []byte) error {
 	const intent = chapRole + "/.chap-secrets.intent"
 	const pending = chapRole + "/.chap-secrets.pending"
 	incoming, outgoing := fixtureCHAPValues(secret)
+	rotatedIn, rotatedOut := fixtureCHAPValues(append([]byte("rotation:"), secret...))
+	private := []string{incoming, outgoing, rotatedIn, rotatedOut}
+	base := func() []byte {
+		return fmt.Appendf(nil, `{"format":"phantowd-chap-credentials","schema_version":1,"revision":1,"entries":[{"ref":"incoming","secret":%q},{"ref":"outgoing","secret":%q}]}`, incoming, outgoing)
+	}
 	next := func() []byte {
-		return fmt.Appendf(nil, `{"format":"phantowd-chap-credentials","schema_version":1,"revision":2,"entries":[{"ref":"incoming","secret":%q},{"ref":"outgoing","secret":%q}]}`, outgoing, incoming)
+		return fmt.Appendf(nil, `{"format":"phantowd-chap-credentials","schema_version":1,"revision":2,"entries":[{"ref":"incoming","secret":%q},{"ref":"outgoing","secret":%q}]}`, rotatedIn, rotatedOut)
 	}
 	resume := func() error {
 		cmd := exec.CommandContext(ctx, api, "--resume-rc0-iscsi-rotation", "--nas-installation-id", install, "--expected-iscsi-credential-revision", "1")
-		return runFixtureCHAPCommand(cmd, proof, next(), incoming, outgoing)
+		return runFixtureCHAPCommand(cmd, proof, next(), private...)
 	}
 	if err := os.WriteFile(intent, nil, 0600); err != nil {
 		return err
@@ -103,12 +109,22 @@ func proveCHAPReviewAndResume(ctx context.Context, secret []byte) error {
 	if unix.Stat(pending, &after) != nil || after != stageBefore || unix.Stat(intent, &after) != nil || after != intentBefore {
 		return errors.New("CHAP review or refused resumption changed retained publication evidence")
 	}
-	if err := os.Rename(pending, current); err != nil {
-		return err
+	wrong := bytes.Replace(next(), []byte(rotatedIn), []byte(incoming), 1)
+	if !errors.As(runFixtureCHAPStagePublication(ctx, base(), wrong, false, private...), &exit) ||
+		!errors.As(runFixtureCHAPStagePublication(ctx, base(), next(), true, private...), &exit) || ctx.Err() != nil {
+		return errors.New("CHAP stage publication accepted different bytes or an aliased approval")
+	}
+	if unix.Stat(pending, &after) != nil || after != stageBefore || unix.Stat(intent, &after) != nil || after != intentBefore {
+		return errors.New("a refused CHAP stage publication changed retained evidence")
+	}
+	for range 2 {
+		if err := runFixtureCHAPStagePublication(ctx, base(), next(), false, private...); err != nil {
+			return err
+		}
 	}
 	var published unix.Stat_t
-	if err := unix.Stat(current, &published); err != nil {
-		return err
+	if err := unix.Stat(current, &published); err != nil || published.Dev != stageBefore.Dev || published.Ino != stageBefore.Ino {
+		return errors.New("CHAP stage publication replaced the original inode")
 	}
 	if err := expectCHAPReview(ctx, "intent-present", 2, false, true); err != nil {
 		return err

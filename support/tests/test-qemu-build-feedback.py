@@ -46,6 +46,26 @@ def make_target_position(script, target):
 
 
 class BuildFeedbackTests(unittest.TestCase):
+    def test_partial_nfs_recovery_logs_are_readable_by_the_host_runner(self):
+        manager = (ROOT / "support/qemu-rc0-management.sh").read_text()
+        pair = ROOT / "support/qemu-rc0-pair.py"
+        capture_start = manager.index('    (\n        umask 022\n        case "$protocol" in',
+                                      manager.index("run_pair()"))
+        capture_end = manager.index('    set -- "$qemu"', capture_start)
+        capture = manager[capture_start:capture_end]
+        logs = subprocess.check_output(["python3", "-B", pair, "--nfs-recovery-files"], text=True).splitlines()
+        with tempfile.TemporaryDirectory() as directory:
+            for protocol in ("nfs-lock-recovery-boot", "nfs-lock-recovery-unreachable"):
+                with self.subTest(protocol=protocol):
+                    prefix = pathlib.Path(directory) / protocol
+                    subprocess.run(["sh", "-ec", "umask 077\n" + capture], check=True,
+                                   env={**os.environ, "protocol": protocol, "log_prefix": str(prefix)})
+                    for name in logs:
+                        beginning = "rc0-management." + protocol + "."
+                        if name.startswith(beginning) and not name.endswith(".driver.log"):
+                            suffix = name.removeprefix(beginning)
+                            self.assertEqual(prefix.with_suffix("." + suffix).stat().st_mode & 0o777, 0o644)
+
     def test_nfs_retry_must_deliver_the_successor_of_the_fenced_counter(self):
         verifier = runpy.run_path(str(ROOT / "support/qemu-rc0-pair.py"))
         with tempfile.TemporaryDirectory() as directory:

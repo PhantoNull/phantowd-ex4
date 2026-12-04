@@ -940,15 +940,16 @@ The workflow and verifier use the same fixed list of required logs.
 
 ```sh
 sh support/rc0-reproducibility-receipt.sh --verify-state-recovery \
-  "$STATE_RECOVERY_EVIDENCE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE" file-services-read-only-save
+  "$STATE_RECOVERY_EVIDENCE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE" file-services-staged-chap
 ```
 
 The state-media guest must exhaust inodes while blocks remain available,
 observe the read-only state mount, refuse writes and restore the writable
 mount with authenticated management and the original policy. The IPv4
 guest must preserve policy and refuse to advance an interrupted trial.
-The CHAP guest must preserve the staged replacement before publication
-and complete a separately approved replacement after publication.
+The CHAP guest must publish the independently approved exact stage at its
+original inode while retaining the intent, refuse mismatched and aliased
+approvals, and complete the separate confirmation before restart.
 The complete archive also proves retention of an interrupted IPv4
 publication, recovery of the original boot grant, masked administrator
 password recovery and authentication across distinct boots on the same

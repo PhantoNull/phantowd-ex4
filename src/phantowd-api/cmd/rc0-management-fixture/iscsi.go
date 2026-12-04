@@ -246,17 +246,14 @@ func reopenFixtureWithRotatedCHAP(ctx context.Context, peer net.Conn, index int,
 	if err := unix.Stat(intent, &after); err != nil || after != before {
 		return errors.Join(errors.New("offline CHAP rotation changed retained intent"), err)
 	}
-	if err := os.Remove(intent); err != nil {
+	if err := publishFixtureISCSIStage(ctx, intent, before); err != nil {
 		return err
-	}
-	if err := runFixtureCHAPRotate(ctx, 1); err != nil {
-		return fmt.Errorf("offline CHAP rotation: %w", err)
-	}
-	if err := runFixtureCHAPRotate(ctx, 1); err != nil {
-		return fmt.Errorf("reconcile committed CHAP rotation: %w", err)
 	}
 	if err := recoverFixtureCommittedCHAP(ctx, intent); err != nil {
 		return err
+	}
+	if err := runFixtureCHAPRotate(ctx, 1); err != nil {
+		return fmt.Errorf("reconcile committed CHAP rotation: %w", err)
 	}
 	if err := prepareStorageApprovalAtRevision(index, 2, "iscsi"); err != nil {
 		return err
@@ -289,17 +286,41 @@ func reopenFixtureWithRotatedCHAP(ctx context.Context, peer net.Conn, index int,
 	return nil
 }
 
+func publishFixtureISCSIStage(ctx context.Context, intent string, intentBefore unix.Stat_t) error {
+	const old = "synthetic-chap-only-2026"
+	const next = "synthetic-rotated-only-2026"
+	pending := chapRole + "/.chap-secrets.pending"
+	current := chapRole + "/chap-secrets.json"
+	data := fixtureSingleCHAPRevision(2, next)
+	if err := os.WriteFile(pending, data, 0600); err != nil {
+		clear(data)
+		return err
+	}
+	clear(data)
+	var original, after unix.Stat_t
+	if err := unix.Lstat(pending, &original); err != nil {
+		return err
+	}
+	for range 2 {
+		if err := runFixtureCHAPStagePublication(ctx,
+			fixtureSingleCHAPRevision(1, old), fixtureSingleCHAPRevision(2, next), false, old, next); err != nil {
+			return fmt.Errorf("publish approved staged CHAP rotation: %w", err)
+		}
+		if unix.Lstat(current, &after) != nil || after.Dev != original.Dev || after.Ino != original.Ino ||
+			unix.Lstat(intent, &after) != nil || after != intentBefore {
+			return errors.New("CHAP stage publication changed the original inode or active intent")
+		}
+	}
+	fmt.Println("PHANTOWD_RC0_ISCSI_ROTATION_STAGE approved=published original_inode=retained intent=preserved retry=verified")
+	return nil
+}
+
 func recoverFixtureCommittedCHAP(ctx context.Context, intent string) error {
 	const mode = "--resume-rc0-iscsi-rotation"
 	const next = "synthetic-rotated-only-2026"
 	current := chapRole + "/chap-secrets.json"
 	var original, after unix.Stat_t
 	if err := unix.Stat(current, &original); err != nil {
-		return err
-	}
-	// Reproduce the on-disk role set after the replacement reached its
-	// current name but before removal of the publication barrier.
-	if err := os.WriteFile(intent, nil, 0600); err != nil {
 		return err
 	}
 	var before unix.Stat_t

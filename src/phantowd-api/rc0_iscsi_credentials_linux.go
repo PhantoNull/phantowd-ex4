@@ -86,6 +86,61 @@ func rotateInheritedRC0ISCSICredentials(ctx context.Context, installation string
 }
 
 func resumeInheritedRC0ISCSIRotation(ctx context.Context, installation string, expected uint64, input io.Reader) error {
+	return withStoppedRC0ISCSIVault(ctx, installation, func(dir *os.File, claim *naspolicystore.Lease) error {
+		return iscsicredentials.CompleteOfflineRotation(ctx, dir, claim, expected, input)
+	})
+}
+
+func publishInheritedRC0ISCSIRotationStage(ctx context.Context, installation string, expected uint64) error {
+	return withStoppedRC0ISCSIVault(ctx, installation, func(dir *os.File, claim *naspolicystore.Lease) (result error) {
+		base, err := takeStartupFile(5, unix.S_IFREG)
+		if err != nil {
+			return err
+		}
+		defer func() { result = errors.Join(result, base.Close()) }()
+		next, err := takeStartupFile(6, unix.S_IFREG)
+		if err != nil {
+			return err
+		}
+		defer func() { result = errors.Join(result, next.Close()) }()
+		if !independentRC0CHAPApproval(dir, base) || !independentRC0CHAPApproval(dir, next) {
+			return errRC0Review
+		}
+		oldBytes, oldProof, err := readPrivateStartupFile(base, 0, iscsicredentials.MaxInputBytes)
+		defer clear(oldBytes)
+		if err != nil {
+			return err
+		}
+		newBytes, newProof, err := readPrivateStartupFile(next, 0, iscsicredentials.MaxInputBytes)
+		defer clear(newBytes)
+		if err != nil {
+			return err
+		}
+		return iscsicredentials.PublishOfflineRotationStage(ctx, dir, claim, expected, oldBytes, newBytes, oldProof, newProof)
+	})
+}
+
+// Refuse a vault object before a read through an inherited descriptor can
+// change its access time. The publication transaction checks aliases again.
+func independentRC0CHAPApproval(directory, proof *os.File) bool {
+	var proofStamp unix.Stat_t
+	if unix.Fstat(int(proof.Fd()), &proofStamp) != nil {
+		return false
+	}
+	for _, name := range []string{iscsicredentials.CurrentFile, iscsicredentials.PendingFile} {
+		var role unix.Stat_t
+		err := unix.Fstatat(int(directory.Fd()), name, &role, unix.AT_SYMLINK_NOFOLLOW|unix.AT_NO_AUTOMOUNT)
+		if errors.Is(err, unix.ENOENT) && name == iscsicredentials.PendingFile {
+			continue
+		}
+		if err != nil || role.Dev == proofStamp.Dev && role.Ino == proofStamp.Ino {
+			return false
+		}
+	}
+	return true
+}
+
+func withStoppedRC0ISCSIVault(ctx context.Context, installation string, operation func(*os.File, *naspolicystore.Lease) error) error {
 	return withStoppedRC0ISCSICredentialState(ctx, installation, func(root *os.File, claim *naspolicystore.Lease) (result error) {
 		dir, err := openRC0Role(root, iscsicredentials.InitialRole, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOATIME)
 		if err != nil {
@@ -95,7 +150,7 @@ func resumeInheritedRC0ISCSIRotation(ctx context.Context, installation string, e
 		if err := checkRC0ISCSICredentialDirectory(root, dir); err != nil {
 			return err
 		}
-		if err := iscsicredentials.CompleteOfflineRotation(ctx, dir, claim, expected, input); err != nil {
+		if err := operation(dir, claim); err != nil {
 			return err
 		}
 		return checkRC0ISCSICredentialDirectory(root, dir)

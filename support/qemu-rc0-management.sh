@@ -508,9 +508,12 @@ run_pair() {
                 : > "$log_prefix.nfs-lock-reclaim-server.log" ;;
             nfs-lock-recovery-boot)
                 : > "$log_prefix.nfs-lock-original-server.log"
+                : > "$log_prefix.nfs-lock-boot-preparation-server.log"
+                : > "$log_prefix.nfs-lock-boot-promoted-server.log"
                 : > "$log_prefix.nfs-lock-boot-recovery-server.log" ;;
             nfs-lock-recovery-unreachable)
                 : > "$log_prefix.nfs-lock-original-server.log"
+                : > "$log_prefix.nfs-lock-boot-retry-review-server.log"
                 : > "$log_prefix.nfs-lock-boot-recovery-unreachable-server.log" ;;
             *) : > "$log_prefix.$protocol-server.log" ;;
         esac
@@ -733,6 +736,7 @@ check_state_recovery() {
     case "$1" in
         state-media) set -- --require-repeated-full-media-save "$@" ;;
         state-media-read-only) set -- --require-file-service-read-only-save "$@" ;;
+        chap-rotation-review) set -- --require-chap-stage "$@" ;;
     esac
     if ! sh "$support/qemu-rc0-check-state-recovery.sh" "$@"; then
         tail -n 25 "$log" >&2

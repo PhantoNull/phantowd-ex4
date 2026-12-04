@@ -186,9 +186,9 @@ func verifyInitialCredentialPublication(ctx context.Context, parent int, dir *os
 }
 
 func readCredentialInput(input io.Reader) (document, error) {
-	raw, err := io.ReadAll(io.LimitReader(input, maxBytes+1))
+	raw, err := io.ReadAll(io.LimitReader(input, MaxInputBytes+1))
 	defer clear(raw)
-	if err != nil || len(raw) > maxBytes {
+	if err != nil || len(raw) > MaxInputBytes {
 		return document{}, ErrInvalid
 	}
 	return decode(bytes.NewReader(raw))
