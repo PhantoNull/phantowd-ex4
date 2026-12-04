@@ -8,11 +8,13 @@ pending=0
 incomplete=0
 full_media=0
 boot_resumption=0
+repeated_full_media=0
 seed_rollback=0
 native_xz=0
 case "${1:-}" in
     --full-media) full_media=1; shift ;;
     --full-media-boot-resumption) full_media=1; boot_resumption=1; shift ;;
+    --repeated-full-media-boot-resumption) full_media=1; boot_resumption=1; repeated_full_media=1; shift ;;
     --interrupted) interrupted=1; shift ;;
     --pending-publication) interrupted=1; pending=1; shift ;;
     --incomplete-publication) interrupted=1; incomplete=1; shift ;;
@@ -33,7 +35,7 @@ done
 
 awk -v interrupted="$interrupted" -v pending="$pending" -v incomplete="$incomplete" \
     -v full_media="$full_media" -v boot_resumption="$boot_resumption" -v seed_rollback="$seed_rollback" \
-    -v native_xz="$native_xz" '
+    -v native_xz="$native_xz" -v repeated_full_media="$repeated_full_media" '
     function observe(event) {
         if (index(remaining[phase], event " ") != 1) failed = 1
         else remaining[phase] = substr(remaining[phase], length(event) + 2)
@@ -45,6 +47,7 @@ awk -v interrupted="$interrupted" -v pending="$pending" -v incomplete="$incomple
         remaining["seed"] = "seed ready unmount reboot "
         remaining["verify"] = "verify rotation replacement ready unmount reboot "
         if (full_media) remaining["verify"] = "verify full-media-recovery full_media rotation replacement ready unmount reboot "
+        if (repeated_full_media) sub(/full_media /, "full_media repeated_full_media ", remaining["verify"])
         remaining["rotated"] = "rotated ready unmount reboot "
         if (seed_rollback) {
             for (phase in remaining) sub(/ready unmount/, "ready seed-rollback unmount", remaining[phase])
@@ -108,6 +111,10 @@ awk -v interrupted="$interrupted" -v pending="$pending" -v incomplete="$incomple
     /^PHANTOWD_RC0_TLS_FULL_MEDIA / {
         if ($0 != "PHANTOWD_RC0_TLS_FULL_MEDIA replace=refused reason=enospc original=unchanged stage=retained https=restored") failed = 1
         observe("full_media")
+    }
+    repeated_full_media && /^PHANTOWD_RC0_TLS_FULL_MEDIA_REPEATED / {
+        if ($0 != "PHANTOWD_RC0_TLS_FULL_MEDIA_REPEATED failures=2 original_inodes=retained retention_retry=verified https=restored") failed = 1
+        observe("repeated_full_media")
     }
     boot_resumption && /^PHANTOWD_RC0_PUBLICATION_RESUME([[:space:]]|$)/ {
         if ($0 != "PHANTOWD_RC0_PUBLICATION_RESUME incomplete=refused changed=retained complete=resumed clone=original startup=held withdrawal=verified") failed = 1

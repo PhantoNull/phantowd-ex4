@@ -27,8 +27,39 @@ func proveTLSFullMedia(ctx context.Context, credentials []byte, previous string,
 	if err != nil {
 		return err
 	}
-	if err := refuseTLSReplaceOnFullMedia(ctx, previous, replacement); err != nil {
+	retentionPaths := [...]string{tlsRetained, tlsRetained + ".2"}
+	var stages [len(retentionPaths)]os.FileInfo
+	for index := range retentionPaths {
+		if err := refuseTLSReplaceOnFullMedia(ctx, previous, replacement); err != nil {
+			return err
+		}
+		stage, err := os.Stat(tlsStage)
+		if err != nil || stage.Size() != 0 || stage.Mode() != 0600 {
+			return errors.New("failed TLS replacement did not leave an empty private stage for review")
+		}
+		stages[index] = stage
+		wanted := tlsPublicationReview{SchemaVersion: 1, Status: "review-required",
+			Current: tlsPublicationRole{"valid", previous}, Staged: tlsPublicationRole{Status: "empty"},
+			RetainedStagePresent: index > 0, RetainedStageCount: index}
+		if err := checkTLSFixtureReview(ctx, wanted); err != nil {
+			return err
+		}
+		if err := expectRefusal(ctx, proof, nil); err != nil {
+			return err
+		}
+		if err := runTLSFixtureRecovery(ctx, "--retain-incomplete-rc0-tls", previous, ""); err != nil {
+			return err
+		}
+	}
+	if err := runTLSFixtureRecovery(ctx, "--retain-incomplete-rc0-tls", previous, ""); err != nil {
 		return err
+	}
+	for index, path := range retentionPaths {
+		retained, err := os.Stat(path)
+		stage := stages[index]
+		if err != nil || !os.SameFile(stage, retained) || retained.Size() != 0 || retained.Mode() != stage.Mode() {
+			return errors.New("TLS retention changed one of the original empty stages")
+		}
 	}
 	current, err := os.Stat(tlsRole)
 	if err != nil || !os.SameFile(original, current) || original.Mode() != current.Mode() {
@@ -39,24 +70,11 @@ func proveTLSFullMedia(ctx context.Context, credentials []byte, previous string,
 	if err != nil || !bytes.Equal(before, after) {
 		return errors.New("full TLS state volume changed the original identity bytes")
 	}
-	stage, err := os.Stat(tlsStage)
-	if err != nil || stage.Size() != 0 || stage.Mode() != 0600 {
-		return errors.New("failed TLS replacement did not leave an empty private stage for review")
-	}
-	wanted := tlsPublicationReview{SchemaVersion: 1, Status: "review-required",
-		Current: tlsPublicationRole{"valid", previous}, Staged: tlsPublicationRole{Status: "empty"}}
-	if err := checkTLSFixtureReview(ctx, wanted); err != nil {
+	want := tlsPublicationReview{SchemaVersion: 1, Status: "current-valid",
+		Current: tlsPublicationRole{"valid", previous}, Staged: tlsPublicationRole{Status: "absent"},
+		RetainedStagePresent: true, RetainedStageCount: len(stages)}
+	if err := checkTLSFixtureReview(ctx, want); err != nil {
 		return err
-	}
-	if err := expectRefusal(ctx, proof, nil); err != nil {
-		return err
-	}
-	if err := runTLSFixtureRecovery(ctx, "--retain-incomplete-rc0-tls", previous, ""); err != nil {
-		return err
-	}
-	retained, err := os.Stat(tlsRetained)
-	if err != nil || !os.SameFile(stage, retained) || retained.Size() != 0 || retained.Mode() != stage.Mode() {
-		return errors.New("TLS retention changed the original empty stage")
 	}
 	if err := serve(ctx, "full-media-recovery", credentials, func(fingerprint string) error {
 		if fingerprint != previous {
@@ -67,6 +85,7 @@ func proveTLSFullMedia(ctx context.Context, credentials []byte, previous string,
 		return err
 	}
 	fmt.Println("PHANTOWD_RC0_TLS_FULL_MEDIA replace=refused reason=enospc original=unchanged stage=retained https=restored")
+	fmt.Println("PHANTOWD_RC0_TLS_FULL_MEDIA_REPEATED failures=2 original_inodes=retained retention_retry=verified https=restored")
 	return nil
 }
 

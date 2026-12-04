@@ -112,10 +112,17 @@ retain the unpublished base stage with the original policy approval. The
 fixture repeats the failed save after management restarts. It checks both
 original stage inodes and reopens the same approved policy and TLS identity
 with writable media after each recovery.
-An unexpected policy transport failure still leaves the boot in review.
+If the browser abandons a NAS policy, runtime status or IPv4 offer read after
+it reaches the private supervisor stream, the API consumes and validates the
+reply within the existing wire deadline. The canceled caller receives no
+observation. A complete valid reply allows the next authenticated read to
+use the same stream. A transport failure, malformed reply or uncertain
+transaction still requires review.
 The `cooling_gate` label reflects the supervisor's current admission basis.
-`verification_required` means cooling evidence is unavailable or has been
-lost during operation. It is visible even with all three services inactive.
+`verification_required` means no cooling basis was admitted at startup.
+`admission_lost` means the supervisor lost that basis during the current boot.
+The recorded loss persists if the observation returns or the request that
+observed it is canceled. Both conditions remain visible with all services inactive.
 The exact Versatile PB research profile reports `qemu_research` while its
 board evidence remains available.
 The status message announces which service, firmware update, management
@@ -148,6 +155,11 @@ and on session teardown. The check button retains keyboard focus during the
 request. If the supervisor rejects authentication, the dashboard clears the
 previous diagnostics and policy data before rechecking the session. A valid
 session then receives a fresh snapshot through the standard refresh flow.
+The first authentication refusal during a refresh retires the whole snapshot
+and cancels its other reads immediately. The same session handling clears
+prior observations and drafts when a protected panel refuses authentication.
+One automatic session recheck can start a fresh read-only snapshot. A
+second refusal leaves the sign-in check available for an explicit retry.
 
 ## Sanitized browser diagnostic report
 
@@ -160,8 +172,12 @@ NFSv3 and iSCSI states and any storage or cooling review reasons. The firmware
 trial, management state filesystem and cooling startup labels appear in
 `observations.update_trial`, `observations.state_media` and
 `observations.cooling_gate` when reported by the supervisor. These observations share the supervisor reply's browser
-receipt time. An absent, failed or retired supervisor check omits them. The
-report omits unknown fields, names, paths, raw identifiers, addresses,
+receipt time. An absent, failed or retired supervisor check omits them.
+An explicit **Check network counts** adds `observations.network` with the
+eight aggregate kernel counts and that response's browser receipt time.
+A new check, snapshot refresh, session change or submitted IPv4 trial action
+retires the prior network observation.
+The report omits unknown fields, names, paths, raw identifiers, addresses,
 configuration, logs and credentials. Kernel build
 labels are stripped; filesystem types outside the fixed list become `other`.
 Absent, invalid, partial and unsupported sections stay explicit without stale
@@ -371,6 +387,10 @@ Shared keyboard outlines and system-color overrides cover the existing
 interactive elements. Pending authentication and snapshot buttons remain
 focusable and expose `aria-disabled` and `aria-busy`. The handlers check
 their in-flight state before accepting another activation.
+Starting an authentication transition or a new status read retires prior
+status reads. A delayed signed-out reply cannot clear the new session's
+snapshot, and a delayed authenticated reply cannot reopen a retired session.
+The dashboard still checks the current session through the local HTTPS API.
 
 Actual-source DOM tests model containment/focus retirement and reproduce the
 missing destination on the frozen prior JavaScript. Three regression groups
@@ -914,13 +934,15 @@ and refuses non-Versatile PB machines. See the
     3<"$RC0_STATE_ROOT"
   ```
 
-  The command keeps the original file under `.management-tls.retained` and
-  leaves the current certificate unchanged. The review reports that the
-  retention slot exists without reading its contents. A retry recognizes an
-  incomplete retained file when the staging name is already free. A second
-  incomplete stage with the retention slot occupied requires separate review,
-  as do complete and unsafe stages. Keep the retained file in protected storage
-  because it may contain private key material. Once the staging name is free,
+  The first retained file keeps the original name `.management-tls.retained`.
+  Later interrupted attempts take the next numbered slot, from `.2` through
+  `.8`. Review reports the number of occupied slots without exposing their
+  contents. Retention preserves prior files and leaves the current certificate
+  unchanged. A retry syncs the latest retained file when the staging name is
+  already free. Complete or unsafe stages, a gap in the sequence or eight
+  occupied slots require separate review. Keep these files in protected
+  storage because they may contain private key material. Once the staging name
+  is free,
   a still-valid previous certificate can serve HTTPS. Use the existing first
   provisioning or replacement command if an approved certificate is needed.
 - Runs as the dedicated `phantowd` user; serving as root is rejected.
@@ -1122,9 +1144,13 @@ and refuses non-Versatile PB machines. See the
   with distinct operation IDs and the pending filename absent from the journal.
   It keeps the current policy and moves the journal evidence and any pending
   file to `.nas-policy-retained-*` roles in the state root, suffixed with the
-  current revision. A repeat can finish an interrupted move using the same
-  approval. An absent or inconsistent base, conflicting records or an occupied
-  retention role with a second copy still in the journal requires review.
+  current revision. If another save is interrupted at the same revision, use
+  `--nas-unpublished-retention-attempt=2` to retain a separate set with the
+  additional suffix `-2`. Subsequent sets use consecutive attempts through
+  32, with the approved base verified in each earlier set. Record the attempt
+  and reuse it with the same approval to finish an interrupted move. An
+  absent or inconsistent base, a gap in attempts or conflicting roles
+  requires review.
   Publish a new boot grant for the verified previous policy to restart.
 - If a save stopped during its first write, before the new transaction's
   base was published, use `--retain-rc0-nas-base-stage --nas-installation-id ID`
@@ -1208,10 +1234,13 @@ and refuses non-Versatile PB machines. See the
   state root on FD 3. It reports the current revision and whether a stage
   or transaction marker exists. Supply an independent private read-only
   copy of the exact approved current trial record on FD 4 for the following
-  actions. With `retain`, the console preserves an unpublished stage and
-  any marker under revision-specific names in the state root. With `confirm`,
-  it finishes syncing the already published record and clears an empty
-  transaction marker. A stage blocks `confirm`. A missing current record or
+  actions. With `retain`, the console preserves an unpublished stage under a
+  revision-specific name in the state root. When a named confirmation still
+  has an active marker, `retain` keeps that marker in the journal. Otherwise
+  it preserves the marker beside the stage. With `confirm`, a named
+  confirmation under an active marker recovers the original IPv4 policy
+  before clearing the marker. Other approved current records are synced
+  in place. A stage blocks `confirm`. A missing current record or
   conflicting evidence requires review. Both actions leave the live addresses
   alone. Publish a new boot grant with the same approved network binding
   and start RC0 normally to reconcile the address selected by that record.
@@ -1415,9 +1444,10 @@ and refuses non-Versatile PB machines. See the
   create the disabled passdb record, `set-password` to assign its initial
   password from private stdin, and `enable` to enable the credential and
   its desired identity. Provide a UTF-8 password of 12 to 256 bytes without
-  control characters. The input may end with one newline. The initial
-  password operation refuses a replacement. An active supervisor holds the
-  state lock and prevents offline configuration.
+  control characters. The input may end with one newline. The command
+  checks the stable journal before preparing Samba and refuses an initial
+  password or enable request that is out of sequence. An active supervisor
+  holds the state lock and prevents offline configuration.
   To rotate an enrolled account, drain and stop management and withdraw the
   boot grant. With the same FD 3 and identity ID, use `review-rotation` to
   read the confirmed journal phase and revision. Use `disable-for-rotation`,
@@ -2393,13 +2423,22 @@ revision values; it does not acknowledge an earlier save or authorize retry.
 Preview validates retained NFS bindings and never commits, provisions or applies.
 The dashboard reviews complete replacements, including iSCSI access and declaration
 order, then explicitly submits the original candidate string. Saved reads and
-previews include `backing_capacities`: decimal strings keyed by backing ID, only
-for exact presentation/comparison. Canonical policy and backup formats are unchanged.
-Uncertain saves block further UI writes until explicit comparison of the complete
-current definitions; this never retries a PUT or acknowledges its earlier reply.
-When the NAS policy endpoints report that reconciliation is required, the
-dashboard directs the operator to check management status at the root console.
-It keeps an attempted save pending until an explicit comparison succeeds.
+previews include `backing_capacities`, decimal strings keyed by backing ID.
+The dashboard checks each display value against the original JSON number before
+review or reconciliation, including capacities beyond JavaScript's safe integer
+range. Review of those capacities requires access to the original numeric token.
+The backup and save paths retain the original wire bytes.
+The dashboard ends configuration requests at the client deadline even when
+the connection or response body stays pending. A timed-out save stays
+unconfirmed and blocks further writes until an explicit comparison of the
+complete current definitions. A late reply cannot confirm it. The comparison
+sends no replacement PUT.
+The complete NAS and SMB/NFS configuration views report the same retained
+policy authority. When it requires reconciliation, the dashboard directs the
+operator to check management status at the root console and keeps any uncertain
+save pending until an explicit comparison succeeds. A write refused because
+the state filesystem is read-only reports that refusal and asks the operator
+to reload saved configuration before trying again.
 Using the keyboard, activate **Review complete backup**, then tab to the
 change table before **Save reviewed NAS configuration**. A pending review
 keeps focus on Review. Save moves focus to the status message. If the reply
@@ -2408,9 +2447,10 @@ still has focus. Completing the comparison returns focus to the backup picker.
 The Chromium test exercises this flow at 390 pixels with real HTTPS sign-in
 and synthetic restore replies. It passed with both the host API and the
 ARMv5 API under QEMU user-mode emulation. The test checks the exact 64-bit
-capacity in the review, unchanged candidate bytes and one explicit PUT. After
-a lost reply, it checks that a blocked comparison shows the console recovery
-message and that a later successful comparison returns focus to the backup picker.
+capacity in the review, unchanged candidate bytes and one explicit PUT. It
+holds the save reply through the deadline and delivers it afterward. The
+blocked comparison shows the console recovery message and a later successful
+comparison returns focus to the backup picker.
 Closing the transport waits for its active RPC, prevents later RPCs and disposes
 the lookup descriptor once; it does not close the root Owner or stop its service.
 Filesystem operations remain cooperatively bounded. This is desired state only:

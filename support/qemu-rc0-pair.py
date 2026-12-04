@@ -52,6 +52,7 @@ DEFERRED_CLIENT_MARKERS = {
     "smb": SMB_LISTENING,
     "mixed": MIXED_LISTENING,
     "mixed-cooling-loss": MIXED_LISTENING,
+    "mixed-storage-read-only": MIXED_LISTENING,
 }
 SQUASHFS_ROOT = "VFS: Mounted root (squashfs filesystem) readonly on device 8:0."
 EXT2_ROOT = "VFS: Mounted root (ext2 filesystem) readonly on device 8:0."
@@ -86,10 +87,10 @@ PAIRS = {
             "PHANTOWD_RC0_STATE_UNMOUNTED phase=smb-server",
         ),
         "client": (
-            SMB_CLIENT,
             "PHANTOWD_RC0_SMB_RESTORED_ACL read=verified denied=verified",
             "PHANTOWD_RC0_SMB_RESTORED_DEFAULT_ACL new_file=verified read=verified denied=verified",
             "PHANTOWD_RC0_SMB_ROTATION_CLIENT old_password=refused new_password=authenticated prior_file=verified acl=retained",
+            SMB_CLIENT,
         ),
     },
     "smb-upgrade-seed": {
@@ -158,6 +159,16 @@ PAIRS = {
         ),
         "client": (SMB_LOSS_CLIENT,),
     },
+    "smb-storage-read-only": {
+        "server": (
+            SMB_ENROLLMENT,
+            "PHANTOWD_RC0_STORAGE_REVIEW service=smb reason=storage_unverified",
+            "PHANTOWD_RC0_SMB_STORAGE_READ_ONLY_SERVER boot=init approved_source=read-only "
+            "same_mount=verified original_bind=writable leader=settled ingress=quarantined "
+            "source_writable=review data=preserved https=preserved",
+        ),
+        "client": (SMB_LOSS_CLIENT,),
+    },
     "iscsi": {
         "server": (
             "PHANTOWD_RC0_ISCSI_SERVER boot=init storage=approved chap=retained "
@@ -212,6 +223,17 @@ PAIRS = {
         ),
         "client": (
             "PHANTOWD_RC0_MIXED_COOLING_CLIENT sessions=held original_writes=verified smb_new=dropped "
+            "nfs_new=dropped nfs_mounted_io=blocked iscsi_new=dropped",
+        ),
+    },
+    "mixed-storage-read-only": {
+        "server": (
+            MIXED_LISTENING,
+            "PHANTOWD_RC0_MIXED_STORAGE_SERVER admitted=smb,nfs,iscsi source=read-only same_mount=verified "
+            "original_bind=writable source_restored=review cooling=verified ingress=quarantined data=preserved https=authenticated",
+        ),
+        "client": (
+            "PHANTOWD_RC0_MIXED_STORAGE_CLIENT sessions=held original_writes=verified smb_new=dropped "
             "nfs_new=dropped nfs_mounted_io=blocked iscsi_new=dropped",
         ),
     },
@@ -348,6 +370,9 @@ def check_mixed_oom(lines, terminal, *, required):
 COOLING_ISCSI_READ = (
     "PHANTOWD_RC0_MIXED_COOLING_ISCSI_READ session=original request=sent result=timeout reconnect=disabled"
 )
+STORAGE_ISCSI_READ = (
+    "PHANTOWD_RC0_MIXED_STORAGE_ISCSI_READ session=original request=sent result=timeout reconnect=disabled"
+)
 SAMBA_STATE_RECOVERY = (
     "PHANTOWD_RC0_SAMBA_STATE_RECOVERY ordinary=refused absent=refused "
     "unknown=retained nonempty=retained unsafe=refused published=original replay=refused"
@@ -366,18 +391,21 @@ def check_guest(protocol, role, code, log, archive_rollback=False, squashfs=Fals
     if protocol == "smb" and role == "server" and require_samba_state_recovery:
         if lines.count(SAMBA_STATE_RECOVERY) != 1 or lines.index(SAMBA_STATE_RECOVERY) > lines.index(SMB_ENROLLMENT):
             raise RuntimeError("RC0 Samba state recovery did not precede account enrollment")
-    if protocol == "mixed-cooling-loss":
+    if protocol in ("mixed-cooling-loss", "mixed-storage-read-only"):
+        read_only_source = protocol == "mixed-storage-read-only"
+        prefix = "PHANTOWD_RC0_MIXED_STORAGE_" if read_only_source else "PHANTOWD_RC0_MIXED_COOLING_"
+        read_marker = STORAGE_ISCSI_READ if read_only_source else COOLING_ISCSI_READ
         sequence = []
         for line in lines:
-            if line in (EXT2_ROOT, SQUASHFS_ROOT, MIXED_LISTENING) or line.startswith("PHANTOWD_RC0_MIXED_COOLING_"):
+            if line in (EXT2_ROOT, SQUASHFS_ROOT, MIXED_LISTENING) or line.startswith(prefix):
                 sequence.append(line)
             elif GUEST_REBOOT.fullmatch(line):
                 sequence.append(REBOOT)
         expected = [EXT2_ROOT, *PAIRS[protocol][role], REBOOT]
-        if role == "client" and (require_cooling_iscsi_read or COOLING_ISCSI_READ in lines):
-            expected.insert(1, COOLING_ISCSI_READ)
+        if role == "client" and (read_only_source or require_cooling_iscsi_read or read_marker in lines):
+            expected.insert(1, read_marker)
         if sequence != expected:
-            raise RuntimeError(f"RC0 {protocol} {role} lacks the ordered ext2 boot, cooling and reboot markers")
+            raise RuntimeError(f"RC0 {protocol} {role} lacks the ordered ext2 boot, quarantine and reboot markers")
     if protocol == "mixed" and require_full_volume and lines.count(MIXED_FULL_VOLUME[role]) != 1:
         raise RuntimeError(f"RC0 mixed {role} lacks the full data volume result")
     if protocol == "mixed":
@@ -394,6 +422,25 @@ def check_guest(protocol, role, code, log, archive_rollback=False, squashfs=Fals
             raise RuntimeError("RC0 mixed server lacks the guest memory pressure result")
         return observation
     return None
+
+
+def verify_smb_evidence(server, client, protocol):
+    for role, log in (("server", server), ("client", client)):
+        lines = log.read_text(errors="replace").splitlines()
+        markers = PAIRS[protocol][role]
+        if role == "server" and protocol == "smb":
+            enrollment, *after_listening = markers
+            markers = (SAMBA_STATE_RECOVERY, enrollment, SMB_LISTENING, *after_listening)
+        expected = [EXT2_ROOT, *markers, REBOOT]
+        recognized = set(expected) | {SQUASHFS_ROOT}
+        sequence = []
+        for line in lines:
+            if GUEST_REBOOT.fullmatch(line):
+                sequence.append(REBOOT)
+            elif line in recognized:
+                sequence.append(line)
+        if sequence != expected or not has_clean_guest_markers(protocol, role, lines):
+            raise RuntimeError(f"RC0 {protocol} {role} lacks the ordered ext2 boot, service and reboot evidence")
 
 
 def report_mixed_observation(server, client, lane_source, checksums):
@@ -635,6 +682,17 @@ if __name__ == "__main__":
                          "SERVER_LOG CLIENT_LOG SOURCE_RECORD IMAGE_CHECKSUMS")
             print(json.dumps(report_mixed_observation(*map(Path, sys.argv[2:])),
                              sort_keys=True))
+        elif sys.argv[1:2] in (["--smb-evidence"], ["--smb-read-only-evidence"]):
+            if len(sys.argv) != 4:
+                sys.exit(f"Usage: qemu-rc0-pair.py {sys.argv[1]} SERVER_LOG CLIENT_LOG")
+            protocol = "smb" if sys.argv[1] == "--smb-evidence" else "smb-storage-read-only"
+            verify_smb_evidence(*map(Path, sys.argv[2:]), protocol)
+        elif sys.argv[1:2] == ["--mixed-storage-read-only-evidence"]:
+            if len(sys.argv) != 4:
+                sys.exit("Usage: qemu-rc0-pair.py --mixed-storage-read-only-evidence SERVER_LOG CLIENT_LOG")
+            server, client = map(Path, sys.argv[2:])
+            check_guest("mixed-storage-read-only", "server", 0, server)
+            check_guest("mixed-storage-read-only", "client", 0, client)
         elif sys.argv[1:2] == ["--mixed-cooling-loss-evidence"]:
             operands = sys.argv[2:]
             require_read = operands[:1] == ["--require-held-iscsi-read"]

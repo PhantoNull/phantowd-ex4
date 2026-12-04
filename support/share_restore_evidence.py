@@ -80,6 +80,25 @@ def stable_metadata(info):
             info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_nlink)
 
 
+@contextmanager
+def retained_input_file(path, role, *, max_bytes=None):
+    """Keep the input descriptor and check its pathname before emitting evidence."""
+    with opened(path, os.O_PATH | os.O_NOFOLLOW) as pinned:
+        before = os.fstat(pinned)
+        if not stat.S_ISREG(before.st_mode) or (max_bytes is not None and not 0 < before.st_size <= max_bytes):
+            raise ValueError(f"{role} must be a regular file of an accepted length")
+        expected, expected_mount = stable_metadata(before), mount_id(pinned)
+
+        def recheck():
+            with opened(path, os.O_PATH | os.O_NOFOLLOW) as observed:
+                if (stable_metadata(os.fstat(pinned)) != expected or
+                        stable_metadata(os.fstat(observed)) != expected or mount_id(observed) != expected_mount):
+                    raise ValueError(f"{role} changed during verification")
+
+        yield pinned, before.st_size, recheck
+        recheck()
+
+
 def require_metadata(info, expected, relative):
     if stable_metadata(info) != expected:
         raise RuntimeError(f"entry changed during collection at {relative!r}")
@@ -301,28 +320,32 @@ def complete_entries(report):
     return entries
 
 
-def load_entries(path, expected_sha256=None):
+@contextmanager
+def verified_entries(path, expected_sha256=None):
     # Inspect the object before opening it for input. The read is bounded
     # by its original length, and the pathname must still name that object.
-    with opened(path, os.O_PATH | os.O_NOFOLLOW) as descriptor:
-        before = os.fstat(descriptor)
-        if not stat.S_ISREG(before.st_mode):
-            raise ValueError("manifest must be a regular file")
+    with retained_input_file(path, "share manifest") as (descriptor, size, recheck):
         with open(f"/proc/self/fd/{descriptor}", "rb") as file:
             if expected_sha256 is not None:
                 # Check the independent pin in bounded chunks before allocating
                 # space for the JSON or walking the restored tree.
-                if hash_exact_file(file.fileno(), before.st_size) != expected_sha256:
+                if hash_exact_file(file.fileno(), size) != expected_sha256:
                     raise ValueError("source manifest SHA-256 differs")
                 file.seek(0)
-            payload = file.read(before.st_size + 1)
-        expected = stable_metadata(before)
-        if (len(payload) != before.st_size or stable_metadata(os.fstat(descriptor)) != expected or
-                stable_metadata(os.stat(path, follow_symlinks=False)) != expected):
+            payload = file.read(size + 1)
+        if len(payload) != size:
             raise ValueError("manifest changed while being read")
-    if expected_sha256 is not None and hashlib.sha256(payload).hexdigest() != expected_sha256:
-        raise ValueError("source manifest SHA-256 changed")
-    return complete_entries(json.loads(payload.decode("utf-8"), object_pairs_hook=unique_object))
+        if expected_sha256 is not None and hashlib.sha256(payload).hexdigest() != expected_sha256:
+            raise ValueError("source manifest SHA-256 changed")
+        recheck()
+        entries = complete_entries(json.loads(payload.decode("utf-8"), object_pairs_hook=unique_object))
+        del payload
+        yield entries
+
+
+def load_entries(path, expected_sha256=None):
+    with verified_entries(path, expected_sha256) as entries:
+        return entries
 
 
 def differences(before, after):
@@ -372,8 +395,8 @@ def compare_entries(before, after):
     }
 
 def compare_manifests(source, restored):
-    return {"format": "phantowd-share-restore-comparison-v1",
-            **compare_entries(load_entries(source), load_entries(restored))}
+    with verified_entries(source) as before, verified_entries(restored) as after:
+        return {"format": "phantowd-share-restore-comparison-v1", **compare_entries(before, after)}
 
 
 def collect_entries(root):
@@ -426,27 +449,18 @@ def verified_backup_archive(archive):
     path, expected_sha256 = archive
     if not DIGEST.fullmatch(expected_sha256):
         raise ValueError("backup archive SHA-256 must be lowercase hexadecimal")
-    with opened(path, os.O_PATH | os.O_NOFOLLOW) as pinned:
-        before = os.fstat(pinned)
-        if not stat.S_ISREG(before.st_mode):
-            raise ValueError("backup archive must be a regular file")
-        expected = stable_metadata(before)
+    with retained_input_file(path, "backup archive") as (pinned, size, recheck):
         with opened(f"/proc/self/fd/{pinned}", os.O_RDONLY) as descriptor:
-            if hash_exact_file(descriptor, before.st_size) != expected_sha256:
+            if hash_exact_file(descriptor, size) != expected_sha256:
                 raise ValueError("backup archive SHA-256 differs")
-        if stable_metadata(os.fstat(pinned)) != expected:
-            raise ValueError("backup archive changed while being read")
-        yield {"backup_archive_sha256": expected_sha256, "backup_archive_bytes": before.st_size}
-        if (stable_metadata(os.fstat(pinned)) != expected or
-                stable_metadata(os.stat(path, follow_symlinks=False)) != expected):
-            raise ValueError("backup archive changed during verification")
+        recheck()
+        yield {"backup_archive_sha256": expected_sha256, "backup_archive_bytes": size}
 
 
 def verify_restored_tree(source, restored, source_sha256, *, backup_archive=None):
     if not DIGEST.fullmatch(source_sha256):
         raise ValueError("source manifest SHA-256 must be lowercase hexadecimal")
-    before = load_entries(source, source_sha256)
-    with verified_backup_archive(backup_archive) as backup:
+    with verified_entries(source, source_sha256) as before, verified_backup_archive(backup_archive) as backup:
         return {
             "format": "phantowd-share-restore-verification-v1",
             "source_manifest_sha256": source_sha256,
@@ -568,8 +582,7 @@ def main():
         return 0
     if args.verify_backup is not None:
         try:
-            load_entries(args.verify_backup, args.source_sha256)
-            with verified_backup_archive(backup_archive) as backup:
+            with verified_entries(args.verify_backup, args.source_sha256), verified_backup_archive(backup_archive) as backup:
                 report = {
                     "format": "phantowd-share-backup-verification-v1",
                     "source_manifest_sha256": args.source_sha256,

@@ -7,8 +7,10 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"runtime"
@@ -89,6 +91,9 @@ func runQEMUMDV10Fixture() (result error) {
 	if err := verifyQEMUMDV10Array(); err != nil {
 		return errors.New("MD v1.0 array did not remain healthy after synthetic filesystem creation")
 	}
+	if err := recordQEMUMDV10LogicalDigest(); err != nil {
+		return err
+	}
 	if err := runQEMUStorageUtility("mdadm", 10*time.Second, qemuMDV10StopArguments()...); err != nil {
 		return err
 	}
@@ -107,6 +112,27 @@ func runQEMUMDV10Fixture() (result error) {
 	if err := runQEMUMDV10BrokerClientAsAPIUser(); err != nil {
 		return errors.New("non-root MD v1.0 broker client did not receive the expected redacted observation")
 	}
+	return nil
+}
+
+func recordQEMUMDV10LogicalDigest() error {
+	// Read the bounded virtual array through the kernel before checking the
+	// offline images. This observes the logical extent independently of the
+	// host parser's member offsets and claimed length.
+	array, err := os.OpenFile("/dev/md0", os.O_RDONLY|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return err
+	}
+	const maximumBytes = 32 * 1024 * 1024
+	digest := sha256.New()
+	size, err := io.Copy(digest, io.LimitReader(array, maximumBytes+1))
+	if err = errors.Join(err, array.Close()); err != nil {
+		return err
+	}
+	if size <= 0 || size > maximumBytes || size%512 != 0 {
+		return errors.New("unexpected logical size in the MD v1.0 fixture")
+	}
+	fmt.Printf("PHANTOWD_MD_V10_LOGICAL_DATA bytes=%d sha256=%x\n", size, digest.Sum(nil))
 	return nil
 }
 

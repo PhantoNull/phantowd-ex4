@@ -43,5 +43,14 @@ func reconcilePublishedFallback(ctx context.Context, directory *os.File, approve
 	if err := validateFallbackHealth(boot, health, approved.data.FallbackConfirmedAt, maximumAge); err != nil {
 		return err
 	}
-	return revisionstore.ReconcilePublishedIntent(ctx, directory, journalCodec(), approved)
+	return revisionstore.ReconcilePublishedIntentWithCheck(ctx, directory, journalCodec(), approved, func() error {
+		currentBoot, err := observeRunningBoot(readBoot, binding.TrialID, runningImageSHA256)
+		if err != nil {
+			return err
+		}
+		if currentBoot.BootID != boot.BootID || currentBoot.At < boot.At {
+			return ErrTransition
+		}
+		return validateFallbackHealth(currentBoot, health, approved.data.FallbackConfirmedAt, maximumAge)
+	})
 }

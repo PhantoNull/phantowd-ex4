@@ -4,13 +4,175 @@
 package updatetrial
 
 import (
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/bootidentity"
 )
+
+func TestFallbackRecoveryChecksBootAndHealthBeforeRetiringIntent(t *testing.T) {
+	path, directory := testDirectory(t)
+	initial, _, _ := newFixture(t)
+	binding := initial.data.Binding
+	pending, err := newPending(binding, initialBootSchema, time.Minute, strings.Repeat("a", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	review, err := pending.MarkInterrupted()
+	if err != nil {
+		t.Fatal(err)
+	}
+	boot := BootObservation{TrialID: binding.TrialID, ImageSHA256: binding.FallbackSHA256,
+		BootID: strings.Repeat("b", 32), At: 2 * time.Second}
+	health := readyHealth(boot.BootID, boot.At)
+	approved, err := review.ConfirmFallback(boot, health, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(approved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	currentPath, intentPath := filepath.Join(path, currentName), filepath.Join(path, intentName)
+	if err := os.WriteFile(currentPath, encoded, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(intentPath, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	originalIntent, err := os.Stat(intentPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, check := range []struct {
+		name string
+		id   string
+		at   time.Duration
+		want error
+	}{
+		{"expired readiness", boot.BootID, boot.At + time.Second + time.Nanosecond, ErrHealthPending},
+		{"different boot", strings.Repeat("c", 32), boot.At, ErrTransition},
+		{"elapsed clock moved backward", boot.BootID, boot.At - time.Nanosecond, ErrTransition},
+	} {
+		t.Run(check.name, func(t *testing.T) {
+			reads := 0
+			readBoot := func() (string, time.Duration, error) {
+				reads++
+				if reads == 1 {
+					return boot.BootID, boot.At, nil
+				}
+				return check.id, check.at, nil
+			}
+			err := reconcilePublishedFallback(t.Context(), directory, approved, binding, boot.ImageSHA256,
+				health, time.Second, readBoot)
+			if !errors.Is(err, check.want) || reads != 2 {
+				t.Fatalf("recovery retired intent without current evidence: reads=%d err=%v", reads, err)
+			}
+			intent, err := os.Stat(intentPath)
+			if err != nil || !os.SameFile(originalIntent, intent) {
+				t.Fatalf("refused recovery changed the intent: %v", err)
+			}
+			current, err := os.ReadFile(currentPath)
+			if err != nil || string(current) != string(encoded) {
+				t.Fatalf("refused recovery changed the approved record: %v", err)
+			}
+		})
+	}
+	readBoot := func() (string, time.Duration, error) { return boot.BootID, boot.At, nil }
+	if err := reconcilePublishedFallback(t.Context(), directory, approved, binding, boot.ImageSHA256, health, time.Second, readBoot); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(intentPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("fresh recovery did not retire the intent: %v", err)
+	}
+}
+
+func TestFirstCandidateObservationIsCurrentWhenPublished(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		late   time.Duration
+		bootID string
+		err    error
+		reason ReviewReason
+	}{
+		{name: "deadline", late: time.Second, reason: HealthDeadlineExpired},
+		{name: "new boot", bootID: strings.Repeat("d", 32), reason: BootMismatch},
+		{name: "clock regression", late: -time.Nanosecond, reason: Interrupted},
+		{name: "unavailable clock", err: errors.New("boot evidence unavailable"), reason: Interrupted},
+		{name: "still in time", late: time.Second - time.Nanosecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path, directory := testDirectory(t)
+			journal, err := OpenJournal(directory)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer journal.Close()
+			initial, boot, _ := newFixture(t)
+			preparationID := strings.Repeat("e", 32)
+			journal.readBoot = func() (string, time.Duration, error) { return preparationID, 0, nil }
+			pending, err := journal.BeginFromRunningBoot(initial.data.Binding, boot.At+time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reads := 0
+			journal.readBoot = func() (string, time.Duration, error) {
+				reads++
+				if reads == 1 {
+					return boot.BootID, boot.At, nil
+				}
+				if _, err := os.Stat(filepath.Join(path, intentName)); err != nil {
+					t.Fatalf("last check ran without a publication intent: %v", err)
+				}
+				if tc.bootID != "" {
+					return tc.bootID, 0, nil
+				}
+				return boot.BootID, boot.At + tc.late, tc.err
+			}
+			got, err := journal.ObserveBoot(pending.Revision(), boot.TrialID, boot.ImageSHA256)
+			if err != nil || reads != 2 || got.Revision() != pending.Revision()+1 || got.Reason() != tc.reason {
+				t.Fatalf("unexpected first observation: reads=%d phase=%s reason=%s err=%v", reads, got.Phase(), got.Reason(), err)
+			}
+			wantPhase := BootObserved
+			wantBootID, wantObservedAt := boot.BootID, boot.At
+			if tc.reason != "" {
+				wantPhase = ReviewRequired
+				wantBootID, wantObservedAt = "", 0
+				if tc.reason == HealthDeadlineExpired {
+					wantBootID, wantObservedAt = boot.BootID, boot.At+tc.late
+				}
+			}
+			if got.Phase() != wantPhase || got.data.BootID != wantBootID || got.data.ObservedAt != wantObservedAt {
+				t.Fatalf("unexpected stored observation: %+v", got.data)
+			}
+			if err := journal.Close(); err != nil {
+				t.Fatal(err)
+			}
+			reopened, err := OpenJournal(directory)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reopened.Close()
+			if retained, err := reopened.Load(); err != nil || retained != got {
+				t.Fatalf("result was not retained: %+v, %v", retained, err)
+			}
+			if wantPhase == ReviewRequired {
+				fallback := BootObservation{BootID: strings.Repeat("f", 32), At: time.Second}
+				setFixtureJournalBoot(reopened, &fallback)
+				confirmed, err := reopened.ConfirmFallback(got.Revision(), boot.TrialID, pending.data.FallbackSHA256,
+					readyHealth(fallback.BootID, fallback.At), time.Second)
+				if err != nil || confirmed.Phase() != FallbackConfirmed || confirmed.reviewedCandidate() != got {
+					t.Fatalf("fallback could not preserve review: %+v, %v", confirmed, err)
+				}
+			}
+		})
+	}
+}
 
 func TestJournalRefusesReplayedHealthFromDifferentKernelBoot(t *testing.T) {
 	_, directory := testDirectory(t)
@@ -44,6 +206,76 @@ func TestJournalRefusesReplayedHealthFromDifferentKernelBoot(t *testing.T) {
 	stored, err := journal.Load()
 	if err != nil || stored != want {
 		t.Fatalf("prior-boot review was not preserved: %+v, %v", stored, err)
+	}
+}
+
+func TestCandidateConfirmationRechecksDeadlineBeforePublishing(t *testing.T) {
+	for _, check := range []struct {
+		name string
+		id   string
+		at   time.Duration
+		want ReviewReason
+	}{
+		{"deadline at publication", strings.Repeat("4", 32), 10 * time.Second, HealthDeadlineExpired},
+		{"readiness expired", strings.Repeat("4", 32), 9*time.Second + 2*time.Millisecond, Interrupted},
+		{"boot changed", strings.Repeat("5", 32), 9 * time.Second, BootMismatch},
+		{"readiness still current", strings.Repeat("4", 32), 9 * time.Second, ""},
+	} {
+		t.Run(check.name, func(t *testing.T) {
+			_, directory := testDirectory(t)
+			journal, err := OpenJournal(directory)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer journal.Close()
+			initial, boot, _ := newFixture(t)
+			initial, err = NewPendingWithHealthDeadline(initial.data.Binding, 10*time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := journal.Begin(initial); err != nil {
+				t.Fatal(err)
+			}
+			setFixtureJournalBoot(journal, &boot)
+			observed, err := journal.ObserveBoot(initial.Revision(), boot.TrialID, boot.ImageSHA256)
+			if err != nil {
+				t.Fatal(err)
+			}
+			boot.At = 9 * time.Second
+			health := readyHealth(boot.BootID, boot.At)
+			reads := 0
+			journal.readBoot = func() (string, time.Duration, error) {
+				reads++
+				if reads == 1 {
+					return boot.BootID, boot.At, nil
+				}
+				return check.id, check.at, nil
+			}
+			wantPhase := ReviewRequired
+			if check.want == "" {
+				wantPhase = HealthConfirmed
+			}
+			result, err := journal.ConfirmHealth(observed.Revision(), boot.TrialID, boot.ImageSHA256, health, time.Millisecond)
+			if err != nil || result.Phase() != wantPhase || result.Reason() != check.want || reads != 2 {
+				t.Fatalf("publication used outdated candidate evidence: reads=%d phase=%v reason=%v err=%v",
+					reads, result.Phase(), result.Reason(), err)
+			}
+			loaded, err := journal.Load()
+			if err != nil || loaded != result || loaded.Revision() != observed.Revision()+1 ||
+				loaded.data.BootID != observed.data.BootID || loaded.data.Binding != observed.data.Binding {
+				t.Fatalf("confirmation did not leave the original binding and a stable result: %+v %v", loaded, err)
+			}
+			if wantPhase == ReviewRequired {
+				fallback := BootObservation{TrialID: boot.TrialID, ImageSHA256: initial.data.FallbackSHA256,
+					BootID: strings.Repeat("6", 32), At: 2 * time.Second}
+				setFixtureJournalBoot(journal, &fallback)
+				recovered, err := journal.ConfirmFallback(result.Revision(), fallback.TrialID, fallback.ImageSHA256,
+					readyHealth(fallback.BootID, fallback.At), time.Second)
+				if err != nil || recovered.Phase() != FallbackConfirmed || recovered.reviewedCandidate() != result {
+					t.Fatalf("late candidate review blocked fallback confirmation: %+v %v", recovered, err)
+				}
+			}
+		})
 	}
 }
 

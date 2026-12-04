@@ -22,6 +22,7 @@ from unittest import mock
 SUPPORT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SUPPORT))
 import lun_restore_evidence
+import share_identity_review
 import share_restore_evidence
 from share_restore_evidence import manifest
 
@@ -45,6 +46,29 @@ def require(condition, message):
 def digest(path):
     with path.open("rb") as file:
         return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def require_restore_inputs_retained(module, paths, verify):
+    collect = module.collect_entries
+    for path in paths:
+        original_digest = digest(path)
+        original_inode = path.stat().st_ino
+        replacement = path.with_name(path.name + ".replacement")
+        shutil.copyfile(path, replacement)
+
+        def replace_before_collection(tree):
+            replacement.replace(path)
+            return collect(tree)
+
+        with mock.patch.object(module, "collect_entries", side_effect=replace_before_collection):
+            try:
+                verify()
+            except ValueError:
+                pass
+            else:
+                raise RuntimeError("restore accepted a late replacement of approved input")
+        require(digest(path) == original_digest and path.stat().st_ino != original_inode,
+                "late replacement must have identical bytes on a different inode")
 
 
 def acl(named_uid, named_gid=None, *, extra_uid=None):
@@ -414,6 +438,18 @@ def check_share_identity_review(root, source, expected):
     check({**approved, "uids": [*approved["uids"], NAMED_UID]}, 1)
     check(approved, 1, manifest_pin="0" * 64)
     check(approved, 1, roster_pin="0" * 64)
+    for mismatched_permission in (stat.S_IWUSR, stat.S_IWGRP, stat.S_IROTH):
+        manifest_data = json.loads(source.read_text(encoding="utf-8"))
+        for path in ("data/document", "data/alias"):
+            manifest_data["entries"][path]["mode"] ^= mismatched_permission
+        changed.write_text(json.dumps(manifest_data), encoding="utf-8")
+        check(approved, 1, manifest_path=changed, manifest_pin=digest(changed))
+
+    manifest_data = json.loads(source.read_text(encoding="utf-8"))
+    manifest_data["entries"]["data"]["mode"] ^= stat.S_IWGRP
+    changed.write_text(json.dumps(manifest_data), encoding="utf-8")
+    check(approved, 0, manifest_path=changed, manifest_pin=digest(changed))
+
     manifest_data = json.loads(source.read_text(encoding="utf-8"))
     manifest_data["entries"]["."]["attributes"]["security.NTACL"] = "00"
     changed.write_text(json.dumps(manifest_data), encoding="utf-8")
@@ -425,7 +461,7 @@ def check_share_identity_review(root, source, expected):
     check(approved, 1, manifest_path=changed, manifest_pin=digest(changed))
     require(digest(source) == source_pin, "identity review changed the source evidence")
     print("PHANTOWD_SHARE_IDENTITY_REVIEW ownership=verified named_acl_uids=verified named_acl_gids=verified "
-          "unmapped=reported non_posix=review malformed=refused pins=verified")
+          "unmapped=reported non_posix=review malformed=refused mode_conflict=refused pins=verified")
 
 
 def check_remapped_share_restore(root, archive, source):
@@ -497,6 +533,12 @@ def check_remapped_share_restore(root, archive, source):
     require(pinned == {**matched, "backup_archive_sha256": approved_archive_pin,
                        "backup_archive_bytes": archive.stat().st_size},
             "mapped verification did not preserve the result with a pinned archive")
+    mapping_pin = digest(mapping)
+    require_restore_inputs_retained(
+        share_identity_review, (legacy, roster, mapping),
+        lambda: share_identity_review.verify_remapped(legacy, roster, restored, mapping, original_pin,
+                                                     roster_pin, mapping_pin),
+    )
     check(approved_map, 1, archive_options=("--backup-archive", archive, "--backup-sha256", "0" * 64))
     observed = manifest_command(restored)
     require(observed.returncode == 0 and not matched["differences"] and
@@ -507,6 +549,14 @@ def check_remapped_share_restore(root, archive, source):
     check({**approved_map, "gids": [*approved_map["gids"], approved_map["gids"][0]]}, 1)
     check({**approved_map, "uids": [[users[extra_uid], extra_uid + 100000], *approved_map["uids"][1:]]}, 1)
     check(approved_map, 1, map_pin="0" * 64)
+    inconsistent = root / "mapped-inconsistent-acl.json"
+    for path in ("data/document", "data/alias"):
+        target_rows["entries"][path]["mode"] ^= stat.S_IWGRP
+    inconsistent.write_text(json.dumps(target_rows), encoding="utf-8")
+    check(approved_map, 1, manifest_path=inconsistent)
+    for path in ("data/document", "data/alias"):
+        target_rows["entries"][path]["mode"] ^= stat.S_IWGRP
+
     target_rows["entries"]["."]["attributes"]["security.NTACL"] = "00"
     opaque = root / "mapped-opaque-source.json"
     opaque.write_text(json.dumps(target_rows), encoding="utf-8")
@@ -708,6 +758,7 @@ def rehearse_lun_filesystem_check(root, restored, expected_sha256):
             "format": "phantowd-lun-restore-check-v1", "verified": True,
             "capacity_bytes": LUN_CAPACITY, "sha256": expected_sha256,
             "allocation_check": "rc0-ext4-extents", "filesystem_check": "ext4-read-only",
+            "allocation_verifier_sha256": digest(Path(api)),
         }, "the same LUN must pass both RC0 allocation and ext4 consistency checks")
 
     wrong = lun_command(restored, expected_sha256, "--ext4-uuid", "11111111-2222-3333-4444-555555555555")
@@ -754,9 +805,9 @@ def rehearse_lun_set(root, restored, expected_sha256):
     manifest_path.write_text(json.dumps({"format": "phantowd-lun-restore-manifest-v1", "luns": entries}))
     pin = digest(manifest_path)
 
-    def command(expected_pin=pin, *options):
+    def command(expected_pin=pin, *options, restored_directory=directory):
         return subprocess.run([sys.executable, "-B", str(SUPPORT / "lun_restore_evidence.py"),
-                               "--verify-set", manifest_path, directory, "--manifest-sha256", expected_pin, *options],
+                               "--verify-set", manifest_path, restored_directory, "--manifest-sha256", expected_pin, *options],
                               capture_output=True, timeout=30)
 
     verified = command()
@@ -767,8 +818,29 @@ def rehearse_lun_set(root, restored, expected_sha256):
     if api := os.environ.get("PHANTOWD_RC0_ALLOCATION_API"):
         checked = command(pin, "--rc0-api", api)
         require(checked.returncode == 0 and json.loads(checked.stdout) == (
-            json.loads(verified.stdout) | {"allocation_check": "rc0-ext4-extents"}),
+            json.loads(verified.stdout) | {"allocation_check": "rc0-ext4-extents",
+                                          "allocation_verifier_sha256": digest(Path(api))}),
             "both restored files must pass the RC0 extent check together")
+        verifier, replacement = root / "rc0-allocation-api", root / "rc0-replacement-api"
+        shutil.copy2(api, verifier)
+        shutil.copy2(api, replacement)
+        initial_inode = verifier.stat().st_ino
+        run = subprocess.run
+
+        def replace_verifier_after_check(argv, *args, **kwargs):
+            result = run(argv, *args, **kwargs)
+            if argv[1] == "--verify-lun-allocation" and replacement.exists():
+                replacement.replace(verifier)
+            return result
+
+        with mock.patch.object(lun_restore_evidence.subprocess, "run", side_effect=replace_verifier_after_check):
+            report = lun_restore_evidence.verify_set(directory, manifest_path, pin, rc0_api=verifier)
+        require(verifier.stat().st_ino != initial_inode and digest(verifier) == digest(Path(api)),
+                "the allocation verifier replacement must have identical bytes on another inode")
+        require(report == {"format": "phantowd-lun-set-restore-check-v1", "verified": False,
+                           "reason": "allocation-unavailable"},
+                "a replaced allocation verifier must invalidate the set")
+        print("PHANTOWD_LUN_ALLOCATION_VERIFIER digest=verified replaced=refused")
     require(command("0" * 64).returncode == 1, "a different source manifest pin must be refused")
 
     original_manifest = manifest_path.read_bytes()
@@ -809,6 +881,36 @@ def rehearse_lun_set(root, restored, expected_sha256):
             "a replaced earlier LUN with identical bytes must invalidate the set")
     require(command().returncode == 0 and digest(restored) == expected_sha256,
             "a new quiesced verification must succeed with the separate restored objects and intact source")
+
+    replacement = root / "replacement-lun-manifest.json"
+    replacement.write_bytes(original_manifest)
+    original_inode = manifest_path.stat().st_ino
+    hashes = count(1)
+
+    def replace_manifest_after_second_hash(descriptor, capacity):
+        observed = real_hash(descriptor, capacity)
+        if next(hashes) == 2:
+            replacement.replace(manifest_path)
+        return observed
+
+    with mock.patch.object(lun_restore_evidence, "hash_exact_image", side_effect=replace_manifest_after_second_hash):
+        report = lun_restore_evidence.verify_set(directory, manifest_path, pin)
+    require(manifest_path.stat().st_ino != original_inode and digest(manifest_path) == pin,
+            "the replacement test must use a distinct manifest inode with the original bytes")
+    require(report == {"format": "phantowd-lun-set-restore-check-v1", "verified": False, "reason": "manifest"},
+            "a late replacement of the approved manifest must invalidate the set without exposing paths")
+    require(command().returncode == 0, "a fresh check must accept the identical manifest at its new stable identity")
+
+    directory_alias = root / "lun-set-directory-alias"
+    directory_alias.symlink_to(directory, target_is_directory=True)
+    for rejected_directory in (directory_alias, f"{directory_alias}/", ""):
+        rejected = command(restored_directory=rejected_directory)
+        require(rejected.returncode == 1 and json.loads(rejected.stdout) == {
+            "format": "phantowd-lun-set-restore-check-v1", "verified": False, "reason": "unavailable",
+        }, "a linked or empty restored directory must refuse verification")
+    require(command(restored_directory=f"{directory}/").returncode == 0,
+            "a trailing slash on the genuine directory must still work")
+
     with second.open("r+b") as image:
         byte = image.read(1)
         image.seek(0)
@@ -896,7 +998,7 @@ def rehearse_rc0_extent_check(root, api):
     require(result.returncode == 0 and json.loads(result.stdout) == {
         "format": "phantowd-lun-restore-check-v1", "verified": True,
         "capacity_bytes": LUN_CAPACITY, "sha256": zeros,
-        "allocation_check": "rc0-ext4-extents",
+        "allocation_check": "rc0-ext4-extents", "allocation_verifier_sha256": digest(Path(api)),
     }, "the RC0 predicate must accept allocated unwritten ext4 blocks")
     result = lun_command(sparse, zeros, "--rc0-api", api)
     require(result.returncode == 1 and json.loads(result.stdout)["reason"] == "allocation",
@@ -954,6 +1056,10 @@ def main():
         require(verified["restored_manifest_sha256"] == hashlib.sha256(restored_report.stdout).hexdigest() and
                 not verified["differences"], "fresh verification differs from the independently captured restore")
         verify_restored_report(pinned_source, restored, "0" * 64, 1)
+        require_restore_inputs_retained(
+            share_restore_evidence, (pinned_source,),
+            lambda: share_restore_evidence.verify_restored_tree(pinned_source, restored, source_pin),
+        )
         check_pinned_backup(root, pinned_source, restored, source_pin, archive, archive_hash)
         check_restore_space_budget(pinned_source, source_pin, expected)
         check_share_identity_review(root, pinned_source, expected)
@@ -1037,7 +1143,8 @@ def main():
           "sparse_copy=refused changed_bytes=refused truncated_copy=refused")
     print("PHANTOWD_LUN_EXT4_RESTORE read_only=verified identity=verified "
           "inconsistent=refused external_journal=refused recovery_required=refused missing_tool=refused")
-    print("PHANTOWD_LUN_SET_RESTORE distinct=verified pin=verified alias=refused late_replacement=refused")
+    print("PHANTOWD_LUN_SET_RESTORE distinct=verified pin=verified alias=refused late_replacement=refused "
+          "late_manifest_replacement=refused directory_alias=refused")
 
 
 if __name__ == "__main__":

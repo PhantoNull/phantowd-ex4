@@ -5,16 +5,16 @@
 """Review destination identities or verify a restored share with an approved numeric mapping."""
 
 import argparse
+from contextlib import ExitStack, contextmanager
 import hashlib
 import json
-import os
 import stat
 import struct
 import sys
 
 from share_restore_evidence import (
     ACL_NAMES, DIGEST, add_backup_archive_arguments, backup_archive_argument, collect_entries, compare_restored_entries,
-    load_entries, opened, stable_metadata, unique_object, verified_backup_archive,
+    retained_input_file, unique_object, verified_backup_archive, verified_entries,
 )
 
 
@@ -35,29 +35,25 @@ def valid_id(value):
     return type(value) is int and 0 <= value < UNDEFINED_ID
 
 
-def load_approved_identities(path, expected_sha256, expected_format):
+@contextmanager
+def verified_identity_document(path, expected_sha256, expected_format):
     if not DIGEST.fullmatch(expected_sha256):
         raise ValueError("the identity input requires a lowercase SHA-256 digest")
-    with opened(path, os.O_PATH | os.O_NOFOLLOW) as pinned:
-        before = os.fstat(pinned)
-        if not stat.S_ISREG(before.st_mode) or not 0 < before.st_size <= MAX_IDENTITY_BYTES:
-            raise ValueError("the identity input must be a bounded regular file")
+    with retained_input_file(path, "identity input", max_bytes=MAX_IDENTITY_BYTES) as (pinned, size, recheck):
         with open(f"/proc/self/fd/{pinned}", "rb") as stream:
-            payload = stream.read(before.st_size + 1)
-        expected = stable_metadata(before)
-        if (len(payload) != before.st_size or stable_metadata(os.fstat(pinned)) != expected or
-                stable_metadata(os.stat(path, follow_symlinks=False)) != expected or
-                hashlib.sha256(payload).hexdigest() != expected_sha256):
+            payload = stream.read(size + 1)
+        if len(payload) != size or hashlib.sha256(payload).hexdigest() != expected_sha256:
             raise ValueError("the identity input changed or has the wrong digest")
-    document = json.loads(payload.decode("utf-8"), object_pairs_hook=unique_object)
-    if (not isinstance(document, dict) or set(document) != {"format", "uids", "gids"}
-            or document["format"] != expected_format):
-        raise ValueError("invalid identity input format")
-    return document
+        recheck()
+        document = json.loads(payload.decode("utf-8"), object_pairs_hook=unique_object)
+        if (not isinstance(document, dict) or set(document) != {"format", "uids", "gids"}
+                or document["format"] != expected_format):
+            raise ValueError("invalid identity input format")
+        del payload
+        yield document
 
 
-def load_roster(path, expected_sha256):
-    roster = load_approved_identities(path, expected_sha256, ROSTER_FORMAT)
+def approved_roster(roster):
     approved = {}
     for kind in ("uids", "gids"):
         ids = roster[kind]
@@ -67,8 +63,7 @@ def load_roster(path, expected_sha256):
     return approved
 
 
-def load_mapping(path, expected_sha256, roster):
-    document = load_approved_identities(path, expected_sha256, MAPPING_FORMAT)
+def approved_mapping(document, roster):
     mapping = {}
     for kind in ("uids", "gids"):
         pairs = document[kind]
@@ -109,6 +104,14 @@ def acl_entries(encoded):
     return entries
 
 
+def access_acl_mode(entries):
+    """Project the ACL's owner, group class and other permission bits."""
+    permissions = {tag: value for tag, value, _ in entries
+                   if tag in (ACL_USER_OBJ, ACL_GROUP_OBJ, ACL_MASK, ACL_OTHER)}
+    group = permissions.get(ACL_MASK, permissions[ACL_GROUP_OBJ])
+    return (permissions[ACL_USER_OBJ] << 6) | (group << 3) | permissions[ACL_OTHER]
+
+
 def review_entries(entries, approved):
     owners, owning_groups, named_users, named_groups = set(), set(), set(), set()
     other_attributes = 0
@@ -124,6 +127,8 @@ def review_entries(entries, approved):
                 ):
                     raise ValueError("POSIX ACL is incompatible with the captured entry type")
                 acl = acl_entries(value)
+                if name == "system.posix_acl_access" and access_acl_mode(acl) != (row["mode"] & 0o777):
+                    raise ValueError("POSIX access ACL disagrees with the captured permission bits")
                 named_users.update(principal for tag, _, principal in acl if tag == ACL_USER)
                 named_groups.update(principal for tag, _, principal in acl if tag == ACL_GROUP)
             elif name.startswith(("security.", "system.", "trusted.")) or name.casefold() in (
@@ -147,13 +152,16 @@ def review_entries(entries, approved):
 def review(source, roster, source_sha256, roster_sha256):
     if not DIGEST.fullmatch(source_sha256):
         raise ValueError("the source manifest requires a lowercase SHA-256 digest")
-    approved = load_roster(roster, roster_sha256)
-    return {
-        "format": "phantowd-share-identity-review-v1",
-        "source_manifest_sha256": source_sha256,
-        "identity_roster_sha256": roster_sha256,
-        **review_entries(load_entries(source, source_sha256), approved),
-    }
+    with ExitStack() as retained:
+        roster_document = retained.enter_context(verified_identity_document(roster, roster_sha256, ROSTER_FORMAT))
+        approved = approved_roster(roster_document)
+        entries = retained.enter_context(verified_entries(source, source_sha256))
+        return {
+            "format": "phantowd-share-identity-review-v1",
+            "source_manifest_sha256": source_sha256,
+            "identity_roster_sha256": roster_sha256,
+            **review_entries(entries, approved),
+        }
 
 
 def remap_acl(encoded, users, groups):
@@ -169,18 +177,21 @@ def verify_remapped(source, roster, restored, mapping, source_sha256, roster_sha
                     backup_archive=None):
     if not DIGEST.fullmatch(source_sha256):
         raise ValueError("the source manifest requires a lowercase SHA-256 digest")
-    approved = load_roster(roster, roster_sha256)
-    maps = load_mapping(mapping, mapping_sha256, approved)
-    entries = load_entries(source, source_sha256)
-    if not review_entries(entries, {kind: set(pairs) for kind, pairs in maps.items()})["verified"]:
-        raise ValueError("source identities are unmapped or contain access metadata requiring review")
-    users, groups = maps["uids"], maps["gids"]
-    expected = {}
-    for path, row in entries.items():
-        attributes = {name: remap_acl(value, users, groups) if name in ACL_NAMES else value
-                      for name, value in row["attributes"].items()}
-        expected[path] = {**row, "uid": users[row["uid"]], "gid": groups[row["gid"]], "attributes": attributes}
-    with verified_backup_archive(backup_archive) as backup:
+    with ExitStack() as retained:
+        roster_document = retained.enter_context(verified_identity_document(roster, roster_sha256, ROSTER_FORMAT))
+        approved = approved_roster(roster_document)
+        mapping_document = retained.enter_context(verified_identity_document(mapping, mapping_sha256, MAPPING_FORMAT))
+        maps = approved_mapping(mapping_document, approved)
+        entries = retained.enter_context(verified_entries(source, source_sha256))
+        if not review_entries(entries, {kind: set(pairs) for kind, pairs in maps.items()})["verified"]:
+            raise ValueError("source identities are unmapped or contain access metadata requiring review")
+        users, groups = maps["uids"], maps["gids"]
+        expected = {}
+        for path, row in entries.items():
+            attributes = {name: remap_acl(value, users, groups) if name in ACL_NAMES else value
+                          for name, value in row["attributes"].items()}
+            expected[path] = {**row, "uid": users[row["uid"]], "gid": groups[row["gid"]], "attributes": attributes}
+        backup = retained.enter_context(verified_backup_archive(backup_archive))
         return {
             "format": "phantowd-share-remapped-restore-verification-v1",
             "source_manifest_sha256": source_sha256,

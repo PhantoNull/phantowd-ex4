@@ -93,11 +93,20 @@ printf 'PHANTOWD_REVISIONSTORE_MEDIA_LOG_CONTROLS_DONE positive=2 negative=%s sc
 trial_stage='PHANTOWD_UPDATE_TRIAL_EXT4_PREPARED synthetic_ext4=true snapshot=true'
 trial_done='PHANTOWD_UPDATE_TRIAL_EXT4 status=verified short_write=verified enospc=verified intent=verified diagnostic=verified normal_unmount=true'
 trial_proof="$trial_stage"
+trial_proof+=$'\n--- PASS: TestFirstCandidateObservationIsCurrentWhenPublished (0.01s)'
+for result in deadline new_boot clock_regression unavailable_clock still_in_time; do
+    trial_proof+=$'\n'"    --- PASS: TestFirstCandidateObservationIsCurrentWhenPublished/$result (0.01s)"
+done
+trial_proof+=$'\n--- PASS: TestCandidateConfirmationRechecksDeadlineBeforePublishing (0.01s)'
+for result in deadline_at_publication readiness_expired boot_changed readiness_still_current; do
+    trial_proof+=$'\n'"    --- PASS: TestCandidateConfirmationRechecksDeadlineBeforePublishing/$result (0.01s)"
+done
 trial_proof+=$'\n--- PASS: TestFullTrialMediaPreservesReview (0.01s)\n--- PASS: TestTrialDeadlineSurvivesReopeningOnExt4 (4.01s)\n--- PASS: TestInspectReviewClassifiesWithoutChangingEvidence (0.01s)'
 for result in empty terminal_record partial_stage intent_only intent_and_stage lone_intent invalid_record unfamiliar_evidence; do
     trial_proof+=$'\n'"    --- PASS: TestInspectReviewClassifiesWithoutChangingEvidence/$result (0.01s)"
 done
-for result in TestInspectReviewRefusesBusyAndUnsafeDirectory TestTrialRecordAfterProcessExit \
+for result in TestInspectReviewRefusesBusyAndUnsafeDirectory TestFallbackPublicationRequiresDurableReceiptAndStillFreshHealth \
+    TestTrialRecordAfterProcessExit \
     TestTrialRecordAfterProcessExit/same_boot_requires_new_confirmation \
     TestTrialRecordAfterProcessExit/different_boot_enters_review \
     TestInterruptedStageRequiresReview TestRetainedPublicationIntentRequiresTrialReview \

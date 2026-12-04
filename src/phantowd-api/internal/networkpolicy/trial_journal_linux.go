@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"strconv"
 
@@ -50,12 +51,18 @@ func ReviewTrialPublication(ctx context.Context, directory *os.File) (revisionst
 	return revisionstore.ReviewPublication(ctx, directory, trialCodec())
 }
 
-// ConfirmTrialPublication completes durability of an already named current
-// record. It leaves network application to the normal bound startup owner.
+// ConfirmTrialPublication reconciles an already named current record.
+// A confirmed record under an active intent lacks a completed deadline
+// check. Keep its original policy and leave network application to startup.
 func ConfirmTrialPublication(ctx context.Context, directory *os.File, approved []byte) error {
 	trial, err := decodeApprovedTrial(approved)
 	if err != nil {
 		return err
+	}
+	if trial.Phase() == TrialConfirmed {
+		original := trial
+		original.doc.Phase = TrialUsePrevious
+		return revisionstore.RecoverPublishedIntent(ctx, directory, trialCodec(), trial, original)
 	}
 	return revisionstore.ReconcilePublishedIntent(ctx, directory, trialCodec(), trial)
 }
@@ -68,8 +75,12 @@ func RetainTrialStage(ctx context.Context, directory, parent *os.File, approved 
 		return err
 	}
 	revision := strconv.FormatUint(trial.Revision(), 10)
-	return revisionstore.RetainUnpublishedStage(ctx, directory, parent, trialCodec(), trial,
-		".network-trial-retained-"+revision, ".network-trial-retained-intent-"+revision)
+	stage := ".network-trial-retained-" + revision
+	if trial.Phase() == TrialConfirmed {
+		return revisionstore.RetainStageForPublicationReview(ctx, directory, parent, trialCodec(), trial, stage)
+	}
+	return revisionstore.RetainUnpublishedStage(ctx, directory, parent, trialCodec(), trial, stage,
+		".network-trial-retained-intent-"+revision)
 }
 
 func decodeApprovedTrial(approved []byte) (Trial, error) {
@@ -96,6 +107,42 @@ func (j *TrialJournal) Advance(expected uint64, next Trial) error {
 		return ErrTrial
 	}
 	return j.store.Commit(expected, next)
+}
+
+func (j *TrialJournal) publishIPv4Confirmation(trial Trial, digest [32]byte, readClock func() (TrialClock, error)) (Trial, error) {
+	now, err := readClock()
+	if err != nil {
+		return Trial{}, err
+	}
+	confirmed, err := trial.Confirm(now, digest)
+	if err != nil {
+		return Trial{}, err
+	}
+	selected := confirmed
+	err = j.store.CommitWithPublicationDecision(trial.Revision(), confirmed, func() (*Trial, error) {
+		latest, err := readClock()
+		if err != nil {
+			return nil, err
+		}
+		if latest.BootID == now.BootID && latest.Elapsed < now.Elapsed {
+			return nil, revisionstore.ErrReview
+		}
+		recovery, err := trial.CheckRecovery(latest)
+		if err != nil || recovery.Phase() != TrialUsePrevious {
+			return nil, err
+		}
+		// The confirmation may have been renamed, but the publication
+		// intent protects it until the checked outcome is durable.
+		selected = recovery
+		return &recovery, nil
+	})
+	if err != nil {
+		return Trial{}, fmt.Errorf("record IPv4 trial confirmation: %w", err)
+	}
+	if selected.Phase() == TrialUsePrevious {
+		return selected, ErrTrial
+	}
+	return selected, nil
 }
 
 func (j *TrialJournal) Close() error { return j.store.Close() }

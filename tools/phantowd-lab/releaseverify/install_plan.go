@@ -148,21 +148,15 @@ func PreviewUpgradeWithFallback(manifestReader, signatureReader io.Reader, publi
 		return InstallationPreview{}, errors.New("trusted fallback public key must be exactly 32 bytes")
 	}
 	var fallbackPrerequisites InspectionPrerequisites
-	var fallbackComparisonSHA256 string
 	if receipt := fallback.RC0ComparisonReceipt; receipt != nil {
 		var err error
 		fallbackPrerequisites, err = receipt.InspectionPrerequisites(modelID, hardwareRevision, channel)
 		if err != nil {
 			return InstallationPreview{}, err
 		}
-		fallbackComparisonSHA256 = receipt.SHA256()
 	}
 	fallbackPrerequisites.InstallerVersion = prerequisites.InstallerVersion
 	candidateReceipt, fallbackReceipt := prerequisites.rc0Comparison, fallback.RC0ComparisonReceipt
-	if candidateReceipt != nil && (candidateReceipt.checksums != prerequisites.ExpectedArtifactChecksums ||
-		candidateReceipt.commit != prerequisites.ExpectedSourceCommit || !rc0ResearchTarget(modelID, hardwareRevision, channel)) {
-		return InstallationPreview{}, errors.New("candidate RC0 comparison prerequisites differ from the supplied receipt")
-	}
 	pairedRC0 := candidateReceipt != nil && fallbackReceipt != nil
 	candidate, report, err := inspectMetadataWithPrerequisites(manifestReader, signatureReader, publicKey,
 		modelID, hardwareRevision, channel, prerequisites)
@@ -198,7 +192,6 @@ func PreviewUpgradeWithFallback(manifestReader, signatureReader io.Reader, publi
 				}
 			}
 		}
-		fallbackReport.ExpectedRC0ComparisonSHA256 = fallbackComparisonSHA256
 		rehearsal.Verification = &fallbackReport
 	}
 	plan := installationPreview(report, prerequisites.UpgradeFrom, true, rehearsal, budget)

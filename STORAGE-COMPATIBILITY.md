@@ -101,6 +101,14 @@ with different partition numbers and offsets. A host control changed a reserved
 byte and kept the result identical. The host and ARMv5 runs both requested
 review for a change to the last byte in the declared extent. The parser
 preserved the input image checksums.
+The MD 1.0 and 1.2 comparisons also record the SHA-256 of the matching
+logical extent. To verify an offline replay against independently recorded
+data evidence, pass `--expected-raid1-data-sha256` with that digest. The digest
+covers the logical extent and excludes the partition table, member
+superblocks and unused tails. A different digest requests review and
+withholds the ext observation even when every supplied member agrees.
+Keep the digest, extent length and source provenance together.
+
 For either metadata version, `--inspect-ext` can also read the ext-family
 superblock from the bytes that matched on every active member. Record the
 filesystem's declared size, feature and recovery flags, and space counters
@@ -195,7 +203,8 @@ python3 -B support/share_restore_evidence.py \
 
 The report contains the two verified digests and the archive byte count.
 The verifier reads a pinned regular file without interpreting the archive
-format. It refuses a mismatched digest, path replacement or observed changes.
+format. It retains both inputs through the check and refuses a mismatched
+digest, path replacement or observed changes.
 Keep the archive quiesced and use the recorded backup tool to restore onto
 disposable media. Then verify the restored data and metadata against the
 source manifest.
@@ -212,6 +221,8 @@ python3 -B support/share_restore_evidence.py \
 ```
 
 The checker verifies the exact source file before walking the restored tree.
+Before emitting the comparison, it checks that the original file and mount
+still match the manifest path. A replacement with identical bytes also fails.
 Its path-free report includes the source manifest digest, the digest of the
 freshly collected restored manifest and the same mismatch counts. On a
 quiesced tree, a separately saved restored manifest has that same digest.
@@ -318,9 +329,12 @@ means the roster covers those identities and the check found no additional
 system, security, trusted or Samba ACL attributes requiring review. The
 report counts these attributes by manifest entry. Exit 2
 means that an ID or one of those attributes needs review. Invalid or
-changed inputs, including malformed POSIX ACLs, return exit 1 without a
-report. Keep the roster and report private. Effective SMB and NFS access
-and storage admission require their own checks.
+changed inputs return exit 1 without a report. An access ACL must agree with
+the recorded owner, group and other permission bits. For the group bits,
+use the ACL mask when present and the owning-group entry otherwise.
+A directory's default ACL governs inheritance. Keep the roster and report
+private. Effective SMB and NFS access and storage admission require their
+own checks.
 [Linux POSIX ACL format](https://github.com/torvalds/linux/blob/v6.18/include/uapi/linux/posix_acl_xattr.h)
 and [Linux ACL validation](https://raw.githubusercontent.com/torvalds/linux/v6.18/fs/posix_acl.c)
 
@@ -350,7 +364,9 @@ contents, timestamps, links, sparse ranges and other comparable metadata.
 Invalid pins, missing mappings, colliding IDs and opaque access metadata
 refuse before collection. Exit 2 reports a valid comparison with
 differences. The report binds the three approved inputs and the restored
-manifest hash. It contains aggregate counts. Establish identity equivalence
+manifest hash. The verifier retains and rechecks the approved source
+manifest, roster and identity map through the comparison. The report
+contains aggregate counts. Establish identity equivalence
 independently and check effective access using the intended SMB or NFS
 accounts before accepting a restore.
 The same `--backup-archive` and `--backup-sha256` options include the approved
@@ -395,7 +411,8 @@ For a preallocated file intended for RC0, add `--rc0-api "$HOST_PHANTOWD_API"`
 to the command. Use a trusted native Linux build from the same source as
 the candidate RC0 image. The verifier applies the same ext4 extent check
 as RC0 to the already pinned read-only file and reports
-`allocation_check: rc0-ext4-extents`. The check accepts reserved, unwritten
+`allocation_check: rc0-ext4-extents` with `allocation_verifier_sha256` for
+the exact executable used. The check accepts reserved, unwritten
 ext4 blocks and refuses holes and unsupported mappings. Host extents can
 change when a file is copied to another filesystem, so check the final
 restored copy. RC0 still performs its own storage admission at startup.
@@ -418,12 +435,16 @@ python3 -B support/lun_restore_evidence.py \
   > "$EVIDENCE_DIR/lun-set-restore.json"
 ```
 
-The set check pins the directory and all backing inodes through the complete
-verification. It checks logical bytes and allocation for every file, and runs
-the requested read-only ext4 checks before rechecking every pathname. A hard
-link, nested mount, replacement or mismatched file prevents verification of
-the set. Without `--rc0-api`, allocation is checked with `SEEK_HOLE`. The
-report records the manifest digest and counts on success. A file-specific
+The set check pins the approved manifest, the directory and all backing
+inodes during verification. It checks logical bytes and allocation for every
+file and runs the requested read-only ext4 checks before rechecking every
+pathname, including the manifest. Replacing the manifest with a different
+file invalidates the run even when the bytes match. A symbolic-link directory,
+hard link, nested mount, replacement or mismatched file prevents verification
+of the set. Without `--rc0-api`, allocation is checked with `SEEK_HOLE`. The
+verifier keeps one opened RC0 executable for the entire set when `--rc0-api`
+is supplied. Replacing that file invalidates the run. The report records
+the manifest digest and counts on success. A file-specific
 refusal identifies the entry by its one-based manifest position. Keep the
 private manifest with the report. Application recovery and physical admission
 remain separate checks.

@@ -48,6 +48,7 @@ const stateMediaLabels = new Map([
 const coolingGateLabels = new Map([
   ["verification_required", "Verification required"],
   ["qemu_research", "QEMU research"],
+  ["admission_lost", "Verification lost during this boot"],
 ]);
 
 function clearServiceRuntimeStatus() {
@@ -97,7 +98,7 @@ async function loadServiceRuntimeStatus() {
       rows.push(row);
     }
     if (cooling !== undefined) {
-      if (cooling === "verification_required") review.push("cooling");
+      if (cooling === "verification_required" || cooling === "admission_lost") review.push("cooling");
       const row = document.createElement("li");
       row.textContent = `Cooling: ${coolingGateLabels.get(cooling)}`;
       rows.push(row);
@@ -110,10 +111,7 @@ async function loadServiceRuntimeStatus() {
   } catch (failure) {
     if (!current()) return;
     if (failure?.status === 401) {
-      authViewGeneration++;
-      showAuthUnavailable();
-      try { await updateAuthView({ notice: "Session expired. Sign in again to check service status." }); }
-      catch { showAuthUnavailable(); }
+      await recheckRefusedSession("Session expired. Sign in again to check service status.");
     } else setText("runtime-status-message", "Supervisor status unavailable.");
   } finally {
     clearTimeout(timeout);
@@ -188,9 +186,7 @@ async function readNASPolicy(backup) {
   } catch (failure) {
     if (!current()) return;
     if (failure?.status === 401) {
-      clearNASPolicySummary(); byId("dashboard-content").hidden = true;
-      try { await updateAuthView({ refresh: false, notice: "Session expired. Sign in again to load NAS configuration." }); }
-      catch { showAuthUnavailable(); }
+      await recheckRefusedSession("Session expired. Sign in again to load NAS configuration.");
     } else setText("nas-status", failure?.policyRecovery ? nasPolicyRecoveryMessage :
       failure?.name === "AbortError" ? "NAS configuration read timed out. No previous values are shown." :
       failure?.status === 404 ? "Unified NAS configuration is not configured. No previous values are shown." :
@@ -621,14 +617,19 @@ async function serviceOperation(action, nasRestore = false, errorTarget = "servi
   const timeout = setTimeout(() => controller.abort(), 10000);
   syncServiceControls();
   const current = () => generation === serviceState.generation;
-  const request = async (path, options = {}) => {
+  const live = () => {
+    if (!current()) return false;
+    if (controller.signal.aborted) { const failure = new Error("Request timed out."); failure.name = "AbortError"; throw failure; }
+    return true;
+  };
+  const request = (path, options = {}) => untilRequestCanceled(controller.signal, async () => {
     let response;
     try { response = await fetch(path, { credentials: "same-origin", cache: "no-store", ...options, signal: controller.signal }); }
     catch (failure) {
       if (failure?.name === "AbortError") throw failure;
       throw new Error("Configuration service could not be reached.");
     }
-    if (!current()) throw new Error("superseded");
+    if (!live()) throw new Error("superseded");
     if (!response.ok) {
       const failure = new Error(response.status === 401 ? "Session expired. Sign in again." : response.status === 409 ?
         "The saved revision changed. Reload and review before another save." : response.status === 422 ?
@@ -641,33 +642,33 @@ async function serviceOperation(action, nasRestore = false, errorTarget = "servi
       throw failure;
     }
     let body;
-    try { body = path.startsWith("/api/v1/nas-services/") ?
-      (await readBoundedJSON(response, 2 * 1024 * 1024, controller.signal, 65536)).value : await response.json(); }
-    catch { throw new Error("Configuration service returned an unreadable response."); }
-    if (!current()) throw new Error("superseded");
+    try {
+      const parse = path === nasConfigurationPath && options.method === "GET" ? parseNASRestoreJSON : JSON.parse;
+      body = path.startsWith("/api/v1/nas-services/") ?
+        (await readBoundedJSON(response, 2 * 1024 * 1024, controller.signal, 65536, parse)).value : await response.json();
+    }
+    catch (failure) {
+      if (failure?.name === "AbortError") throw failure;
+      throw new Error("Configuration service returned an unreadable response.");
+    }
+    if (!live()) throw new Error("superseded");
     return body;
-  };
+  });
   const session = async () => {
     const s = await request("/api/v1/auth/session", { method: "GET", headers: { Accept: "application/json" } });
     if (typeof s.csrf_token !== "string" || !s.csrf_token) throw new Error("Session token unavailable.");
     return { Accept: "application/json", "Content-Type": "application/json", "X-PhantoWD-CSRF": s.csrf_token };
-  };
-  const live = () => {
-    if (!current()) return false;
-    if (controller.signal.aborted) { const failure = new Error("Request timed out."); failure.name = "AbortError"; throw failure; }
-    return true;
   };
   try { await action(request, session, live, controller.signal); }
   catch (failure) {
     if (!current()) return;
     invalidateServiceDraft();
     if (failure?.status === 401) {
-      clearServicePolicy(); byId("dashboard-content").hidden = true;
-      try { await updateAuthView({ refresh: false, notice: "Session expired. Reload saved state after signing in; a pending save may have committed." }); }
-      catch { showAuthUnavailable(); }
+      await recheckRefusedSession("Session expired. Reload saved state after signing in. A pending save may have committed.");
     } else if (failure?.policyRecovery) {
       clearNASPolicySummary();
-      const save = nasRestoreState.attempted !== null ? "Save outcome is unconfirmed. " : "";
+      const attempted = nasRestore ? nasRestoreState.attempted : serviceState.attempted;
+      const save = attempted !== null ? "Save outcome is unconfirmed. " : "";
       setText(nasRestore ? "nas-restore-status" : errorTarget, save + nasPolicyRecoveryMessage);
     } else if (failure?.policyReadOnly) {
       setText(nasRestore ? "nas-restore-status" : errorTarget,
@@ -869,6 +870,15 @@ function syncNASRestoreControls() {
   byId("iscsi-load").disabled = locked || nasRestoreState.attempted !== null || iscsiPreviewState.operation !== null;
   byId("iscsi-review-save").disabled = locked || nasRestoreState.attempted !== null || iscsiPreviewState.staged === null || iscsiPreviewState.operation !== null;
 }
+function parseNASRestoreJSON(text) {
+  return JSON.parse(text, (key, value, context) => {
+    if (key !== "capacity_bytes" || typeof value !== "number") return value;
+    const decimal = context?.source ?? (Number.isSafeInteger(value) ? String(value) : "");
+    if (!/^[1-9][0-9]{0,18}$/.test(decimal)) throw new Error("Unverifiable NAS backing capacity");
+    return Number.isSafeInteger(value) ? value : BigInt(decimal);
+  });
+}
+
 function nasRestoreEntries(c, capacities) {
   const invalid = () => { throw new Error("Complete NAS review is unavailable. Nothing was saved."); };
   const fields = (o, required, optional = []) => {
@@ -891,8 +901,10 @@ function nasRestoreEntries(c, capacities) {
   for (const b of i.backings) {
     fields(b, ["id", "volume_id", "relative_path", "capacity_bytes", "block_size", "allocation"]);
     const bytes = capacities[b.id];
-    if (typeof bytes !== "string" || !/^[1-9][0-9]{0,18}$/.test(bytes) || BigInt(bytes) > 9223372036854775807n ||
-        ![512, 4096].includes(b.block_size) || BigInt(bytes) % BigInt(b.block_size) !== 0n || Number(bytes) !== b.capacity_bytes || !["preallocated", "sparse"].includes(b.allocation)) invalid();
+    const capacity = b.capacity_bytes;
+    if ((!Number.isSafeInteger(capacity) && typeof capacity !== "bigint") || bytes !== String(capacity) ||
+        !/^[1-9][0-9]{0,18}$/.test(bytes) || BigInt(bytes) > 9223372036854775807n || ![512, 4096].includes(b.block_size) ||
+        BigInt(bytes) % BigInt(b.block_size) !== 0n || !["preallocated", "sparse"].includes(b.allocation)) invalid();
     put("iSCSI backing", [b.id], `Volume: ${text(b.volume_id)}\nFile: ${text(b.relative_path)}\nCapacity: ${bytes} bytes\nBlock size: ${b.block_size} bytes\nAllocation: ${b.allocation}`);
   }
   for (const t of i.targets) {
@@ -919,10 +931,10 @@ function nasRestoreEntries(c, capacities) {
   }
   return rows;
 }
-function comparableNASRestore(c, capacities) {
-  c = policyCopy(c); const f = c.file_services;
-  c.revision = f.revision = f.shares.revision = f.nfs.revision = f.nfs.volume_revision = c.iscsi.revision = c.iscsi.volume_revision = 0;
-  for (const b of c.iscsi.backings) b.capacity_bytes = capacities[b.id];
+function comparableNASRestore(c, ignoreRevision = true) {
+  c = JSON.parse(JSON.stringify(c, (key, value) => key === "capacity_bytes" ? String(value) : value));
+  const f = c.file_services;
+  if (ignoreRevision) c.revision = f.revision = f.shares.revision = f.nfs.revision = f.nfs.volume_revision = c.iscsi.revision = c.iscsi.volume_revision = 0;
   return c;
 }
 function nasRestoreOrder(c) {
@@ -958,7 +970,7 @@ async function previewNASRestoreSource(source) {
     if (!unchanged()) return;
     if (before?.schema_version !== 1 || before.scope !== "stored-desired-nas-policy-only" || before.saved !== false || before.applied !== false || before.activation_available !== false || before.revision !== before.configuration?.revision || !Number.isSafeInteger(before.revision + 1)) throw new Error("Saved NAS configuration is unavailable for restore.");
     const oldEntries = nasRestoreEntries(before.configuration, before.backing_capacities), expected = before.revision;
-    if (source && !sameServiceDocument(before.configuration, source.baseline)) throw new Error("Saved configuration changed since this draft began. Reload it and prepare the addition again. Nothing was saved.");
+    if (source && !sameServiceDocument(comparableNASRestore(before.configuration, false), comparableNASRestore(source.baseline, false))) throw new Error("Saved configuration changed since this draft began. Reload it and prepare the addition again. Nothing was saved.");
     const headers = await session(); headers["X-PhantoWD-Expected-Revision"] = String(expected);
     if (!unchanged()) return;
     const reply = await request("/api/v1/nas-services/restore-preview", { method: "POST", headers, body: backup });
@@ -966,14 +978,11 @@ async function previewNASRestoreSource(source) {
     if (reply?.schema_version !== 1 || reply.scope !== "nas-policy-restore-preview-only" || reply.expected_revision !== expected || typeof reply.candidate_json !== "string" ||
         new TextEncoder().encode(reply.candidate_json).length > 656128 || typeof reply.matches_current !== "boolean" || reply.saved !== false || reply.applied !== false || reply.runtime_validated !== false || reply.activation_available !== false) throw new Error("Unverified complete restore preview.");
     let candidate;
-    try { candidate = JSON.parse(reply.candidate_json); } catch { throw new Error("Unverified complete restore candidate. Nothing was saved."); }
+    try { candidate = parseNASRestoreJSON(reply.candidate_json); } catch { throw new Error("Unverified complete restore candidate. Nothing was saved."); }
     const entries = nasRestoreEntries(candidate, reply.backing_capacities);
-    if (source) {
-      const capacities = Object.fromEntries(source.candidate.iscsi.backings.map((b) => [b.id, String(b.capacity_bytes)]));
-      if (!sameServiceDocument(comparableNASRestore(candidate, reply.backing_capacities), comparableNASRestore(source.candidate, capacities))) throw new Error("Unverified iSCSI draft replacement. Nothing was saved.");
-    }
+    if (source && !sameServiceDocument(comparableNASRestore(candidate), comparableNASRestore(source.candidate))) throw new Error("Unverified iSCSI draft replacement. Nothing was saved.");
     if (candidate.revision !== expected + 1) throw new Error("Restore revision changed. Review again.");
-    if (reply.matches_current !== sameServiceDocument(comparableNASRestore(before.configuration, before.backing_capacities), comparableNASRestore(candidate, reply.backing_capacities))) throw new Error("Inconsistent complete-definition comparison. Nothing was saved.");
+    if (reply.matches_current !== sameServiceDocument(comparableNASRestore(before.configuration), comparableNASRestore(candidate))) throw new Error("Inconsistent complete-definition comparison. Nothing was saved.");
     serviceState.baseline = undefined; byId("service-current").hidden = true; setText("service-document", ""); setText("service-summary", ""); renderServiceTargets(null);
     if (pending) {
       nasRestoreState.attempted = null; byId("nas-restore-file").value = "";
