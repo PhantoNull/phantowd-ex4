@@ -271,6 +271,25 @@ checkout's own guest verifiers, including the management boot comparison
 specified by that checkout's workflow. It prints a run record after both
 lanes and all guest records pass.
 
+For an available successful GitHub Actions run, the hosted replay downloads
+the required archives by artifact ID, checks their size and SHA-256 against
+GitHub, and calls the same offline verifier in the exact checkout.
+Use Linux with an authenticated `gh`, Python 3, Git and GNU coreutils.
+For native XZ and SBOM checks, also provide `debugfs` and the tools required
+by the exact checkout's verifier.
+
+```sh
+python3 -B support/verify-hosted-rc0-run.py "$RC0_CHECKOUT" "$RUN_ID" "$RUN_ATTEMPT" \
+  --with-source --with-sbom "$HOST_GO" "$SPDX_SCHEMA"
+```
+
+Use `--with-source` for runs that exported corresponding-source evidence.
+The hosted replay validates the run attempt and its archive names before
+downloading. It extracts one verified ZIP at a time into a private directory
+under `TMPDIR` and removes the workspace when replay ends. The report adds the
+verified archive count and a digest over the ordered archive checksum list.
+Individual archive IDs, sizes and checksums are reported on stderr.
+
 For workflows that collect the read-only save log, each lane's state
 recovery archive must prove a save refusal on a read-only filesystem,
 an explicit save after writes are restored and both out-of-space recoveries.

@@ -17,6 +17,7 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
+import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 LOG_HELPER = ROOT / "support/container/save-qemu-failure-log.sh"
@@ -46,6 +47,72 @@ def make_target_position(script, target):
 
 
 class BuildFeedbackTests(unittest.TestCase):
+    def test_hosted_replay_requires_exact_attempt_and_archive_identity(self):
+        verifier = runpy.run_path(str(ROOT / "support/verify-hosted-rc0-run.py"))
+        head, merge = "a" * 40, "b" * 40
+        attempt = {"id": 42, "run_attempt": 2, "path": verifier["WORKFLOW"],
+                   "status": "completed", "conclusion": "success", "head_sha": head, "event": "pull_request"}
+        graph = f"tree {'c' * 40}\nparent {'d' * 40}\nparent {head}\n\nmerge\n"
+        with mock.patch("subprocess.check_output", return_value=graph) as parents:
+            self.assertEqual(verifier["match_attempt"](attempt, ROOT, merge, 42, 2), head)
+            parents.assert_called_once()
+            with self.assertRaisesRegex(ValueError, "source"):
+                verifier["match_attempt"]({**attempt, "event": "push"}, ROOT, merge, 42, 2)
+        with self.assertRaisesRegex(ValueError, "successful RC0"):
+            verifier["match_attempt"]({**attempt, "status": "in_progress"}, ROOT, head, 42, 2)
+
+        name = "phantowd-rc0-images-2-one"
+        item = {"id": 11, "name": name, "size_in_bytes": 64, "digest": "sha256:" + "e" * 64,
+                "expired": False, "workflow_run": {"id": 42, "head_sha": head}}
+        select = verifier["select_artifacts"]
+        self.assertEqual(select([{"artifacts": [item]}], [name], 42, head), {name: (11, 64, "e" * 64)})
+        for records in (
+            [item, item], [{**item, "expired": True}], [{**item, "digest": None}],
+            [{**item, "workflow_run": {"id": 43, "head_sha": head}}],
+        ):
+            with self.assertRaisesRegex(ValueError, "archive metadata"):
+                select([{"artifacts": records}], [name], 42, head)
+        with self.assertRaisesRegex(ValueError, "required workflow archives"):
+            select([{"artifacts": [{**item, "name": "phantowd-rc0-images-1-one"}]}], [name], 42, head)
+
+    def test_hosted_replay_download_refuses_wrong_size_or_digest(self):
+        verifier = runpy.run_path(str(ROOT / "support/verify-hosted-rc0-run.py"))
+        read = verifier["download_archive"]
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = pathlib.Path(temporary)
+            payload = folder / "payload"
+            body = b"bounded archive fixture"
+            payload.write_bytes(body)
+            digest = hashlib.sha256(body).hexdigest()
+            with mock.patch.dict(read.__globals__, {"gh_api": lambda *_: ["cat", payload]}):
+                read(folder / "exact.zip", 11, len(body), digest)
+                self.assertEqual((folder / "exact.zip").read_bytes(), body)
+                for i, (size, pin) in enumerate(((len(body) - 1, digest), (len(body) + 1, digest),
+                                                 (len(body), "a" * 64))):
+                    with self.assertRaisesRegex(ValueError, "size or SHA-256"):
+                        read(folder / f"refused-{i}.zip", 11, size, pin)
+
+    def test_hosted_replay_extracts_only_regular_archive_members(self):
+        verifier = runpy.run_path(str(ROOT / "support/verify-hosted-rc0-run.py"))
+        extract = verifier["extract_archive"]
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = pathlib.Path(temporary)
+            path = folder / "artifact.zip"
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("rc0-armv5/", "")
+                archive.writestr("rc0-armv5/SHA256SUMS", "sample")
+            extract(path, folder / "valid")
+            self.assertEqual((folder / "valid/rc0-armv5/SHA256SUMS").read_text(), "sample")
+            symlink = zipfile.ZipInfo("rc0-armv5/rootfs.ext2")
+            symlink.create_system = 3
+            symlink.external_attr = 0o120777 << 16
+            for name in ("rc0-armv5//source.txt", "rc0-armv5/./source.txt", symlink):
+                with zipfile.ZipFile(path, "w") as archive:
+                    archive.writestr(name, "sample")
+                with self.assertRaisesRegex(ValueError, "unsafe"):
+                    extract(path, folder / "refused")
+                self.assertFalse((folder / "refused").exists())
+
     def test_partial_nfs_recovery_logs_are_readable_by_the_host_runner(self):
         manager = (ROOT / "support/qemu-rc0-management.sh").read_text()
         pair = ROOT / "support/qemu-rc0-pair.py"

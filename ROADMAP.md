@@ -4989,6 +4989,9 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   and the project component's direct dependencies.
   The offline build replay can check both packaged APIs and both license
   inventories against the SPDX schema pinned by the exact build checkout.
+  The hosted replay also selects the required archives from a successful
+  run attempt, checks their GitHub sizes and digests before extraction,
+  and runs the same exact-checkout verification in a temporary directory.
   Run `47120013359` at `ce786e6` reproduced both comparison receipts and
   passed this check for each lane.
   [Independent build replay](support/REPRODUCIBILITY.md#recheck-a-retained-rc0-build)
