@@ -438,6 +438,28 @@ func runQEMUMDStackTest() (result error) {
 	}
 	fmt.Println("PHANTOWD_MD_FILESYSTEM_IDENTITY_READY filesystem_to_md=true md_uuid_internal=true members=2 readonly_mount=true conflict_free=true scope=disposable-qemu-only")
 
+	if err := exerciseQEMUMDRebuild(mountPoint, observedArray.arrayUUID, initialMembers["sdf"]); err != nil {
+		return err
+	}
+	if err := unix.Unmount(mountPoint, 0); err != nil {
+		return fmt.Errorf("unmount before rereading the rebuilt MD member: %w", err)
+	}
+	mounted = false
+	if err := unix.Mount("/dev/md0", mountPoint, "ext2", unix.MS_RDONLY|unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, ""); err != nil {
+		return fmt.Errorf("read-only mount of the rebuilt MD member: %w", err)
+	}
+	mounted = true
+	recovered, err := mountguard.ObserveMounted([]string{mountPoint})
+	if err != nil || len(recovered.Mounts) != 1 || len(recovered.ConflictingUUIDs) != 0 ||
+		recovered.Mounts[0].FilesystemUUID != qemuMDFilesystemUUID ||
+		recovered.Mounts[0].DeviceMajor != array.Major || recovered.Mounts[0].DeviceMinor != array.Minor {
+		return errors.New("the rebuilt MD member did not retain the original filesystem and array device")
+	}
+	if err := verifyQEMUMDCheckpoints(mountPoint); err != nil {
+		return err
+	}
+	fmt.Println("PHANTOWD_MD_REBUILD_READY degraded=true original_array=true degraded_write_synced=true healthy_after_readd=true rebuilt_member_only=true checkpoints=verified filesystem_uuid=retained scope=disposable-qemu-only")
+
 	if err := cleanup(); err != nil {
 		cleaned = true
 		return err
@@ -454,6 +476,89 @@ func runQEMUMDStackTest() (result error) {
 		}
 	}
 	fmt.Println("PHANTOWD_MOUNT_GRAPH_READY backing_members=2 actual_raid1=true readonly_mountinfo=true both_members_attributed=true unrelated_disk_clear=true cleanup=true scope=disposable-qemu-only")
+	return nil
+}
+
+const (
+	qemuMDInitialCheckpoint  = "written before member failure\n"
+	qemuMDDegradedCheckpoint = "written while only the original member was active\n"
+)
+
+func exerciseQEMUMDRebuild(mountPoint, uuid string, removedMember blockObservation) error {
+	if err := unix.Mount("/dev/md0", mountPoint, "ext2", unix.MS_REMOUNT|unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, ""); err != nil {
+		return fmt.Errorf("enable fixture checkpoint writes on the disposable MD mount: %w", err)
+	}
+	if err := writeQEMUStateFixture(mountPoint+"/initial-checkpoint", []byte(qemuMDInitialCheckpoint)); err != nil {
+		return fmt.Errorf("write the initial MD checkpoint: %w", err)
+	}
+	if err := syncQEMUStateDirectory(mountPoint); err != nil {
+		return fmt.Errorf("sync the initial MD checkpoint directory: %w", err)
+	}
+	if err := runQEMUStorageUtility("mdadm", 10*time.Second, "--manage", "/dev/md0", "--fail", "/dev/sdf", "--remove", "/dev/sdf"); err != nil {
+		return err
+	}
+	if err := waitForQEMUMDState(uuid, arrayHealthDegraded, []mdMemberObservation{{Name: "sde"}}, 5*time.Second); err != nil {
+		return err
+	}
+	if data, err := os.ReadFile(mountPoint + "/initial-checkpoint"); err != nil || string(data) != qemuMDInitialCheckpoint {
+		return errors.New("the original MD checkpoint was unavailable with the array degraded")
+	}
+	if err := writeQEMUStateFixture(mountPoint+"/degraded-checkpoint", []byte(qemuMDDegradedCheckpoint)); err != nil {
+		return fmt.Errorf("write the degraded MD checkpoint: %w", err)
+	}
+	if err := syncQEMUStateDirectory(mountPoint); err != nil {
+		return fmt.Errorf("sync the degraded MD checkpoint directory: %w", err)
+	}
+
+	sysfs := os.DirFS("/sys")
+	inventory, err := collectStorage(sysfs)
+	member, found := findWholeBlockObservation(inventory.Observations, "sdf")
+	if err != nil || !found || !sameBlockTopologyIdentity(member, removedMember) || member.SizeBytes != removedMember.SizeBytes ||
+		verifyQEMUBlockDevice(sysfs, "sdf", qemuMDMemberBSerial, qemuMDMemberBWWN) != nil {
+		return errors.New("the removed disposable MD member no longer has its original identity")
+	}
+	if err := runQEMUStorageUtility("mdadm", 10*time.Second, "--manage", "/dev/md0", "--add-spare", "/dev/sdf"); err != nil {
+		return err
+	}
+	if err := waitForQEMUMDState(uuid, arrayHealthHealthy, []mdMemberObservation{{Name: "sde"}, {Name: "sdf"}}, 30*time.Second); err != nil {
+		return err
+	}
+	if err := runQEMUStorageUtility("mdadm", 10*time.Second, "--manage", "/dev/md0", "--fail", "/dev/sde", "--remove", "/dev/sde"); err != nil {
+		return err
+	}
+	return waitForQEMUMDState(uuid, arrayHealthDegraded, []mdMemberObservation{{Name: "sdf"}}, 5*time.Second)
+}
+
+func waitForQEMUMDState(uuid string, health arrayHealth, members []mdMemberObservation, timeout time.Duration) error {
+	sysfs, proc := os.DirFS("/sys"), os.DirFS("/proc")
+	deadline := time.Now().Add(timeout)
+	var snapshot mdArraySnapshot
+	for time.Now().Before(deadline) {
+		snapshot = collectMDArrayInventory(proc, sysfs, time.Now())
+		if snapshot.Status == arrayInventoryAvailable && len(snapshot.Arrays) == 1 {
+			array := snapshot.Arrays[0]
+			if array.Name != "md0" || array.arrayUUID != uuid || array.Level != "raid1" || array.ExpectedDevices != 2 {
+				return errors.New("the disposable MD array identity changed during recovery")
+			}
+			if array.Health == health && array.SyncAction == "idle" && array.ActiveDevices == uint32(len(members)) &&
+				array.DegradedDevices == 2-array.ActiveDevices && sameMDMemberNames(array.Members, members) {
+				return nil
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return fmt.Errorf("the disposable MD array did not reach %s with %d active members: %s", health, len(members), formatMDArrayInventoryDiagnostic(snapshot))
+}
+
+func verifyQEMUMDCheckpoints(mountPoint string) error {
+	for _, checkpoint := range []struct {
+		name, contents string
+	}{{"initial-checkpoint", qemuMDInitialCheckpoint}, {"degraded-checkpoint", qemuMDDegradedCheckpoint}} {
+		data, err := os.ReadFile(mountPoint + "/" + checkpoint.name)
+		if err != nil || string(data) != checkpoint.contents {
+			return fmt.Errorf("the rebuilt MD member did not retain %s", checkpoint.name)
+		}
+	}
 	return nil
 }
 

@@ -1871,6 +1871,12 @@ see unmounted disks, and omits mount source strings, root paths, and raw
 options. These are on-demand kernel observations, not filesystem or
 data-integrity checks; no periodic sampling is implemented yet.
 
+The ARMv5 QEMU storage smoke tests the array observer over a real RAID1
+member failure, degraded write and reconstruction. It checks the original
+array identity and health through each phase, then remounts read-only
+with only the rebuilt member active and reads both saved checkpoints.
+Only the fixture's two snapshot-backed virtual disks participate.
+
 The server limits active handlers to eight, request headers to 8 KiB (Go's
 HTTP parser may permit implementation slop), and sets read/write/idle timeouts.
 Setup/login JSON is capped at 2 KiB, rejects duplicate/unknown fields and trailing

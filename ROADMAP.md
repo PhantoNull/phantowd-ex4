@@ -3486,6 +3486,14 @@ not host/QEMU progress.
   operation, replace/rebuild, resync, scrub and removal. Plan destructive extents
   before confirmation; reject wrong members and conflicting generations.
   Do not auto-assemble, reshape or repair unknown arrays.
+  The ARMv5 smoke exercises a disposable Linux MD 1.2 RAID1 after losing
+  one of its two members. It reads a prior checkpoint, syncs a new file
+  while degraded, adds the original member back as a spare, and waits
+  for the same array to report both mirrors active. It then removes the
+  original survivor and verifies both files after a fresh read-only
+  mount with only the rebuilt side present. The array UUID and filesystem
+  UUID remain the same. Physical rebuilds and operator RAID jobs still
+  require qualification.
 - **M8.5 — SMART and health.** Bounded collection/history, stale/unsupported/error
   states, scheduled checks that respect standby, authorized extended tests,
   progress and deduplicated alerts. A SMART pass is not an integrity guarantee.
