@@ -1015,6 +1015,35 @@ awk -v report="$inode_save" '1; /^PHANTOWD_RC0_NAS_FULL_MEDIA / { print report }
 seal_recovery_layout "$@"
 expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one state-inode-save
 
+cp "$temporary/state-inode-save.log" "$state_recovery/$media_log"
+seal_recovery_layout "$@"
+run_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one state-inode-save >/dev/null
+expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one stopped-nas-review
+grep -F "state-recovery evidence lacks an ordered result and shutdown in $media_log" "$temporary/receipt-error" >/dev/null
+awk '/^PHANTOWD_RC0_NAS_REPEATED_FULL_MEDIA / {
+        print "PHANTOWD_RC0_INIT_REVIEW_REASON reason=nas-policy-publication-unconfirmed"
+        print "PHANTOWD_RC0_INIT_REVIEW_REASON reason=nas-policy-publication-unconfirmed"
+        print "PHANTOWD_RC0_INIT_STATUS state=stopped"
+        print "PHANTOWD_RC0_INIT_REVIEW_REASON reason=nas-policy-confirmation-unavailable"
+        print "PHANTOWD_RC0_INIT_STATUS state=stopped"
+        print
+        print "PHANTOWD_RC0_STOPPED_NAS_POLICY pending=review evidence=retained recovered=stopped stale_grant=review confirmed_grant=stopped"
+        next
+    }
+    1' "$temporary/state-inode-save.log" > "$temporary/state-stopped-nas.log"
+cp "$temporary/state-stopped-nas.log" "$state_recovery/$media_log"
+seal_recovery_layout "$@"
+run_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one stopped-nas-review >/dev/null
+for edit in '/^PHANTOWD_RC0_INIT_STATUS state=stopped/d' \
+    '/^PHANTOWD_RC0_INIT_REVIEW_REASON reason=nas-policy-confirmation-unavailable/p' \
+    's/evidence=retained recovered=stopped/evidence=changed recovered=stopped/'
+do
+    sed "$edit" "$temporary/state-stopped-nas.log" > "$state_recovery/$media_log"
+    seal_recovery_layout "$@"
+    expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one stopped-nas-review
+    grep -F "state-recovery evidence lacks an ordered result and shutdown in $media_log" "$temporary/receipt-error" >/dev/null
+done
+
 initial="$temporary/initial-recovery"
 mkdir "$initial"
 cp "$trial/source.txt" "$trial/SHA256SUMS" "$initial/"

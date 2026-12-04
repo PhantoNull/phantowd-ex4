@@ -1332,6 +1332,9 @@ and refuses non-Versatile PB machines. See the
   | `startup-<stage>` | A failed startup retained its control directory and recorded a known stage. For example, `startup-nfs-recovery` means the recovery notification did not complete. |
   | `state-root-unconfirmed` | The stopped grant's persistent state could not be opened and locked for review. |
   | `administrator-state-unconfirmed` | A stopped grant could not confirm a valid administrator record without pending evidence. Review the admitted state before starting management. |
+  | `nas-policy-state-unconfirmed` | The stopped grant could not read or validate the current NAS policy on its admitted state volume. |
+  | `nas-policy-publication-unconfirmed` | The stopped NAS policy has a retained stage or incomplete publication. Use the existing offline NAS publication review. |
+  | `nas-policy-confirmation-unavailable` | The locally published NAS policy differs from the policy approved in the stopped boot grant. |
   | `tls-identity-unconfirmed` | The stopped grant could not confirm the published TLS identity against its recorded certificate fingerprint, or a TLS provisioning stage remains. |
   | `iscsi-credentials-staging-unconfirmed` | The stopped grant could not confirm that initial CHAP credential staging was absent. |
   | `iscsi-credentials-rotation-unconfirmed` | A replacement or journal from a CHAP rotation remains in the stopped vault. |

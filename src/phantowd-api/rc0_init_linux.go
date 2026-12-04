@@ -192,6 +192,9 @@ func stoppedRC0StateReview(ctx context.Context, grants *rc0BootGrants) string {
 	if err != nil || accounts.Close() != nil {
 		return "administrator-state-unconfirmed"
 	}
+	if reason := reviewStoppedRC0NASPolicy(ctx, root, grants.record); reason != "" {
+		return reason
+	}
 	identity, err := openRC0ApprovedTLSIdentity(root, grants.record)
 	if err != nil || identity.Close() != nil {
 		return "tls-identity-unconfirmed"

@@ -91,6 +91,47 @@ type rc0NASPublicationReview struct {
 	StagePresent    bool   `json:"stage_present"`
 }
 
+// The caller keeps the supervisor stopped and holds the original state lock.
+func reviewRC0NASState(ctx context.Context, root *os.File, installation, confirmedSHA256 string) (_ revisionstore.NASEvidenceObservation, _ bool, result error) {
+	const role = "nas-policy"
+	policy, err := openRC0Role(root, role, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOATIME)
+	if err != nil {
+		return revisionstore.NASEvidenceObservation{}, false, err
+	}
+	defer func() { result = errors.Join(result, policy.Close()) }()
+	original, err := observeRC0PrivateStateDirectory(policy)
+	if err != nil || !sameRC0PrivateStateRole(root, role, original) {
+		return revisionstore.NASEvidenceObservation{}, false, errRC0Review
+	}
+	var observed revisionstore.NASEvidenceObservation
+	var matched bool
+	if confirmedSHA256 == "" {
+		observed, err = naspolicystore.ReviewPublication(ctx, policy, installation)
+	} else {
+		observed, matched, err = naspolicystore.ReviewPublicationAgainst(ctx, policy, installation, confirmedSHA256)
+	}
+	if err != nil || !sameRC0PrivateStateRole(root, role, original) {
+		return revisionstore.NASEvidenceObservation{}, false, errRC0Review
+	}
+	return observed, matched, nil
+}
+
+func reviewStoppedRC0NASPolicy(ctx context.Context, root *os.File, plan rc0BootPlan) string {
+	observed, matched, err := reviewRC0NASState(ctx, root, plan.Installation, plan.PolicySHA256)
+	if err != nil || observed.CurrentRevision == 0 {
+		return "nas-policy-state-unconfirmed"
+	}
+	complete := observed.Kind == naspolicyevidence.NoRecordedOperation && observed.Roles == 2 ||
+		observed.Kind == naspolicyevidence.MatchingLocalRecords && observed.Roles == 5
+	if !complete || observed.Pending {
+		return "nas-policy-publication-unconfirmed"
+	}
+	if !matched {
+		return "nas-policy-confirmation-unavailable"
+	}
+	return ""
+}
+
 func writeInheritedRC0NASPublicationReview(ctx context.Context, installation string, output io.Writer) error {
 	report := rc0NASPublicationReview{SchemaVersion: 1}
 	if installation == "" {
@@ -105,19 +146,9 @@ func writeInheritedRC0NASPublicationReview(ctx context.Context, installation str
 		if _, err := observeRC0PrivateStateDirectory(root); err != nil {
 			return err
 		}
-		const role = "nas-policy"
-		policy, err := openRC0Role(root, role, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOATIME)
+		observed, _, err := reviewRC0NASState(ctx, root, installation, "")
 		if err != nil {
 			return err
-		}
-		defer func() { result = errors.Join(result, policy.Close()) }()
-		original, err := observeRC0PrivateStateDirectory(policy)
-		if err != nil || !sameRC0PrivateStateRole(root, role, original) {
-			return errRC0Review
-		}
-		observed, err := naspolicystore.ReviewPublication(ctx, policy, installation)
-		if err != nil || !sameRC0PrivateStateRole(root, role, original) {
-			return errRC0Review
 		}
 		report.CurrentRevision = observed.CurrentRevision
 		report.BasePresent = observed.BasePresent

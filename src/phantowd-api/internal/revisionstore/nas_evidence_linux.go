@@ -51,7 +51,22 @@ func OpenNASEvidenceAuthority(ctx context.Context, directory, installation strin
 
 // ReviewNASPublication observes the protected policy directory through a trusted
 // descriptor, while the caller retains the stopped-state boundary.
-func ReviewNASPublication(ctx context.Context, directory *os.File, installation string) (observed NASEvidenceObservation, result error) {
+func ReviewNASPublication(ctx context.Context, directory *os.File, installation string) (NASEvidenceObservation, error) {
+	return reviewNASPublication(ctx, directory, installation, nil)
+}
+
+// ReviewNASPublicationAgainst compares the observed current policy with an
+// independent digest while retaining the same protected directory observation.
+func ReviewNASPublicationAgainst(ctx context.Context, directory *os.File, installation, confirmedSHA256 string) (NASEvidenceObservation, bool, error) {
+	matched := false
+	observed, err := reviewNASPublication(ctx, directory, installation, func(current []byte) {
+		digest := sha256.Sum256(current)
+		matched = hex.EncodeToString(digest[:]) == confirmedSHA256
+	})
+	return observed, err == nil && matched, err
+}
+
+func reviewNASPublication(ctx context.Context, directory *os.File, installation string, compare func([]byte)) (observed NASEvidenceObservation, result error) {
 	authority, err := openNASEvidenceAuthorityFromDirectory(ctx, directory, installation)
 	if authority != nil {
 		defer func() {
@@ -63,7 +78,7 @@ func ReviewNASPublication(ctx context.Context, directory *os.File, installation 
 	if err != nil {
 		return NASEvidenceObservation{}, err
 	}
-	return authority.Observe(ctx)
+	return authority.observe(ctx, compare)
 }
 
 func openNASEvidenceAuthorityFromDirectory(ctx context.Context, directory *os.File, installation string) (*NASEvidenceAuthority, error) {
@@ -90,7 +105,11 @@ func openNASEvidenceAuthority(installation string, open func() (*BootstrapAuthor
 
 func (a *NASEvidenceAuthority) valid() bool { return a != nil && a.self == a && a.root != nil }
 
-func (a *NASEvidenceAuthority) Observe(ctx context.Context) (value NASEvidenceObservation, result error) {
+func (a *NASEvidenceAuthority) Observe(ctx context.Context) (NASEvidenceObservation, error) {
+	return a.observe(ctx, nil)
+}
+
+func (a *NASEvidenceAuthority) observe(ctx context.Context, compare func([]byte)) (value NASEvidenceObservation, result error) {
 	if !a.valid() || ctx == nil {
 		return value, ErrInvalid
 	}
@@ -132,10 +151,14 @@ func (a *NASEvidenceAuthority) Observe(ctx context.Context) (value NASEvidenceOb
 	if !unchanged(fd) {
 		return value, fmt.Errorf("%w: cursor_close_failed=%t", ErrReview, cursor.Close() != nil)
 	}
-	value, err = collectNASEvidence(ctx, cursor, r.initial, a.installation)
+	set, err := collectNASEvidenceSet(ctx, cursor, r.initial, a.installation)
+	value = set.observation
 	closeErr := cursor.Close()
 	if err != nil || closeErr != nil {
 		return value, errors.Join(err, ErrIO)
+	}
+	if compare != nil && value.CurrentRevision != 0 {
+		compare(set.files["nas-services.json"].data)
 	}
 	if !unchanged(int(r.root.Fd())) || !r.quietLocked() {
 		return value, ErrReview
@@ -147,11 +170,6 @@ func (a *NASEvidenceAuthority) Observe(ctx context.Context) (value NASEvidenceOb
 		r.review = true
 	}
 	return value, nil
-}
-
-func collectNASEvidence(ctx context.Context, cursor *os.File, root unix.Stat_t, installation string) (NASEvidenceObservation, error) {
-	set, err := collectNASEvidenceSet(ctx, cursor, root, installation)
-	return set.observation, err
 }
 
 type nasEvidenceFile struct {

@@ -61,10 +61,11 @@ class RoutingTests(unittest.TestCase):
     def test_rc0_recovery_archive_checks_match_the_collected_evidence(self):
         workflow = (ROOT / ".github/workflows/rc0-reproducibility.yml").read_text()
         build, compare = workflow.split("  compare-compiled:\n", 1)
-        self.assertIn("--files state-inode-save)", build)
-        self.assertIn('"$GITHUB_RUN_ATTEMPT" "$lane" state-inode-save', compare)
+        self.assertIn("--files stopped-nas-review)", build)
+        self.assertIn('"$GITHUB_RUN_ATTEMPT" "$lane" stopped-nas-review', compare)
         self.assertIn("--verify-nas-restore-repeated-unpublished ", compare)
         replay = (ROOT / "support/verify-rc0-run.sh").read_text()
+        self.assertIn("--files stopped-nas-review)", replay)
         self.assertIn("--files state-inode-save)", replay)
         self.assertIn("--files stopped-network-review)", replay)
         self.assertIn("--files file-services-staged-chap)", replay)

@@ -137,6 +137,7 @@ case "$workflow" in
 esac
 state_recovery_layout=complete
 case "$workflow" in
+    *'--files stopped-nas-review)'*) state_recovery_layout=stopped-nas-review ;;
     *'--files state-inode-save)'*) state_recovery_layout=state-inode-save ;;
     *'--files stopped-network-review)'*) state_recovery_layout=stopped-network-review ;;
     *'--files file-services-staged-chap)'*) state_recovery_layout=file-services-staged-chap ;;

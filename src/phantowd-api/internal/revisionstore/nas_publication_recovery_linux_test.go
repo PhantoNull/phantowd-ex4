@@ -8,7 +8,9 @@ package revisionstore
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -353,22 +355,31 @@ func TestReviewNASPublicationThroughTrustedDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	currentBytes, err := os.ReadFile(pathCurrent)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Remove(filepath.Join(path, ".nas-services.receipt")); err != nil {
 		t.Fatal(err)
 	}
-	observed, err := ReviewNASPublication(ctx, directory, evidenceInstallation)
-	if err != nil || observed.Kind != naspolicyevidence.UnconfirmedPublication || observed.CurrentRevision != 2 || !observed.BasePresent || observed.Pending {
+	currentDigest := fmt.Sprintf("%x", sha256.Sum256(currentBytes))
+	observed, matched, err := ReviewNASPublicationAgainst(ctx, directory, evidenceInstallation, currentDigest)
+	if err != nil || !matched || observed.Kind != naspolicyevidence.UnconfirmedPublication || observed.CurrentRevision != 2 || !observed.BasePresent || observed.Pending {
 		t.Fatalf("unconfirmed publication observation = %+v, %v", observed, err)
 	}
 	prior, err := os.ReadFile(filepath.Join(path, ".nas-services.base"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	priorDigest := fmt.Sprintf("%x", sha256.Sum256(prior))
+	if _, matched, err := ReviewNASPublicationAgainst(ctx, directory, evidenceInstallation, priorDigest); err != nil || matched {
+		t.Fatalf("publication review accepted the previous policy digest: match=%t error=%v", matched, err)
+	}
 	if err := os.WriteFile(pathCurrent, prior, 0600); err != nil {
 		t.Fatal(err)
 	}
-	observed, err = ReviewNASPublication(ctx, directory, evidenceInstallation)
-	if err != nil || observed.Kind != naspolicyevidence.UnconfirmedBase || observed.CurrentRevision != 1 || !observed.BasePresent || observed.Pending {
+	observed, matched, err = ReviewNASPublicationAgainst(ctx, directory, evidenceInstallation, priorDigest)
+	if err != nil || !matched || observed.Kind != naspolicyevidence.UnconfirmedBase || observed.CurrentRevision != 1 || !observed.BasePresent || observed.Pending {
 		t.Fatalf("unconfirmed base observation = %+v, %v", observed, err)
 	}
 	if after, err := os.Stat(pathCurrent); err != nil || !os.SameFile(current, after) {

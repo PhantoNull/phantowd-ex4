@@ -71,6 +71,11 @@ func ReviewPublication(ctx context.Context, directory *os.File, installation str
 	return revisionstore.ReviewNASPublication(ctx, directory, installation)
 }
 
+// ReviewPublicationAgainst also checks the observed policy against the approved digest.
+func ReviewPublicationAgainst(ctx context.Context, directory *os.File, installation, confirmedSHA256 string) (revisionstore.NASEvidenceObservation, bool, error) {
+	return revisionstore.ReviewNASPublicationAgainst(ctx, directory, installation, confirmedSHA256)
+}
+
 // ConfirmPublished writes only the missing local receipt for an independently
 // confirmed policy whose bytes are already published.
 func ConfirmPublished(ctx context.Context, directory *os.File, installation string, approved []byte) error {

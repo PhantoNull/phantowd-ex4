@@ -279,13 +279,20 @@ verify-cooling-hold|verify-cooling-console|verify-cooling-trial-history|verify-c
             fi
             ;;
         state-recovery)
+            state_recovery_checks=$state_recovery_layout
+            if [ "$state_recovery_checks" = stopped-nas-review ]; then
+                state_recovery_checks=state-inode-save
+            fi
             for name do
                 phase=${name#rc0-management.}
                 phase=${phase%.log}
                 check_option=
-                case "$state_recovery_layout:$phase" in
+                case "$state_recovery_checks:$phase" in
                     state-inode-save:state-media)
-                        check_option=--require-state-inode-save ;;
+                        check_option=--require-state-inode-save
+                        if [ "$state_recovery_layout" = stopped-nas-review ]; then
+                            check_option=--require-stopped-nas-review
+                        fi ;;
                     read-only-save:state-media|file-services-read-only-save:state-media|file-services-staged-chap:state-media|stopped-network-review:state-media)
                         check_option=--require-repeated-full-media-save ;;
                     file-services-read-only-save:state-media-read-only|file-services-staged-chap:state-media-read-only|stopped-network-review:state-media-read-only|state-inode-save:state-media-read-only)
@@ -300,7 +307,7 @@ verify-cooling-hold|verify-cooling-console|verify-cooling-trial-history|verify-c
                     exit 1
                 fi
             done
-            case "$state_recovery_layout" in
+            case "$state_recovery_checks" in
                 admin-console|complete|read-only-save|file-services-read-only-save|file-services-staged-chap|stopped-network-review|state-inode-save)
                     if ! awk '
                         /^EXT4-fs \(sdb\): mounted filesystem / { disk[FILENAME] = $5 }
