@@ -724,7 +724,7 @@ jobs:
       - name: Verify both volume registry recovery records against the comparison receipt
         run: |
           for lane in one two; do
-            sh support/rc0-reproducibility-receipt.sh --verify-volume-registry-resume \
+            sh support/rc0-reproducibility-receipt.sh --verify-volume-registry-capacity \
               "$RUNNER_TEMP/rc0-volume-registry/phantowd-rc0-volume-registry-$GITHUB_RUN_ATTEMPT-$lane" \
               "$RUNNER_TEMP/rc0-reproducibility.txt" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$lane"
           done

@@ -780,7 +780,7 @@ run_registry_publication() {
         run_boot "$phase" "$registry_state" "$registry_primary"
     done
     set -- "$log_prefix.registry-seed.log" "$log_prefix.registry-reopen.log"
-    if ! sh "$support/qemu-rc0-check-volume-registry.sh" --require-resume "$@"; then
+    if ! sh "$support/qemu-rc0-check-volume-registry.sh" --require-capacity "$@"; then
         tail -n 30 "$@" >&2
         exit 1
     fi

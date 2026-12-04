@@ -705,6 +705,39 @@ sed 's/publication=confirmed inode=retained/publication=confirmed stage_inode=re
     "$temporary/registry-reopen.log" > "$registry/$registry_reopen"
 seal_registry
 run_receipt --verify-volume-registry-resume "$registry" "$full_receipt" 123456789 2 two >/dev/null
+expect_no_receipt --verify-volume-registry-capacity "$registry" "$full_receipt" 123456789 2 two
+capacity_observation='PHANTOWD_RC0_DATA_VOLUME_CAPACITY admitted=1 ext4=matched https=authenticated'
+awk -v report="$capacity_observation" '/^PHANTOWD_RC0_REGISTRY_SEED / { print report; print report } 1' \
+    "$registry/$registry_seed" > "$temporary/registry-seed-capacity.log"
+awk -v report="$capacity_observation" '
+    /^PHANTOWD_RC0_REGISTRY_REOPEN / { sub(/admitted=1/, "admitted=2", report); print report }
+    1
+' "$registry/$registry_reopen" > "$temporary/registry-reopen-capacity.log"
+cp "$temporary/registry-seed-capacity.log" "$registry/$registry_seed"
+cp "$temporary/registry-reopen-capacity.log" "$registry/$registry_reopen"
+seal_registry
+run_receipt --verify-volume-registry-capacity "$registry" "$full_receipt" 123456789 2 two > "$temporary/receipt"
+grep -Fx 'Verified RC0 volume-registry-capacity evidence for run 123456789 attempt 2 lane two' "$temporary/receipt" >/dev/null
+for edit in 's/admitted=2/admitted=1/' 's/ext4=matched/ext4=unchecked/' \
+    's/https=authenticated/https=unavailable/' '/^PHANTOWD_RC0_DATA_VOLUME_CAPACITY /p'
+do
+    sed "$edit" "$temporary/registry-reopen-capacity.log" > "$registry/$registry_reopen"
+    seal_registry
+    expect_no_receipt --verify-volume-registry-capacity "$registry" "$full_receipt" 123456789 2 two
+done
+awk '/^PHANTOWD_RC0_DATA_VOLUME_CAPACITY / && !skipped++ { next } 1' \
+    "$temporary/registry-seed-capacity.log" > "$registry/$registry_seed"
+cp "$temporary/registry-reopen-capacity.log" "$registry/$registry_reopen"
+seal_registry
+expect_no_receipt --verify-volume-registry-capacity "$registry" "$full_receipt" 123456789 2 two
+cp "$temporary/registry-seed-capacity.log" "$registry/$registry_seed"
+awk '
+    /^PHANTOWD_RC0_DATA_VOLUME_CAPACITY / { report=$0; next }
+    { print }
+    /^PHANTOWD_RC0_REGISTRY_REOPEN / { print report }
+' "$temporary/registry-reopen-capacity.log" > "$registry/$registry_reopen"
+seal_registry
+expect_no_receipt --verify-volume-registry-capacity "$registry" "$full_receipt" 123456789 2 two
 cp "$temporary/registry-reopen.log" "$registry/$registry_reopen"
 seal_registry
 expect_no_receipt --verify-volume-registry-resume "$registry" "$full_receipt" 123456789 2 two

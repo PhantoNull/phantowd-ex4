@@ -94,6 +94,16 @@ class RoutingTests(unittest.TestCase):
         self.assertIn("*'--verify-iscsi '*)", replay)
         self.assertIn("iscsi:iscsi ;;", replay)
 
+    def test_volume_capacity_evidence_is_required_in_both_current_replays(self):
+        workflow = (ROOT / ".github/workflows/rc0-reproducibility.yml").read_text()
+        compare = workflow.split("  compare-compiled:\n", 1)[1]
+        self.assertIn("--verify-volume-registry-capacity ", compare)
+        self.assertLess(compare.index("--verify-volume-registry-capacity "),
+                        compare.index("Keep the successful comparison receipt"))
+        replay = (ROOT / "support/verify-rc0-run.sh").read_text()
+        self.assertIn("volume-registry-capacity:volume-registry ;;", replay)
+        self.assertIn("volume-registry-resume:volume-registry ;;", replay)
+
     def test_mixed_read_only_storage_evidence_is_required_in_both_current_replays(self):
         workflow = (ROOT / ".github/workflows/rc0-reproducibility.yml").read_text()
         build, compare = workflow.split("  compare-compiled:\n", 1)

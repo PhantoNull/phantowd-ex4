@@ -2970,6 +2970,8 @@ milestone before enabling its controls; M1/M6 for deployment.
   descriptors. The ARMv5 registry-publication fixture compares the reported
   counts with ext4 before and after the second volume is admitted. The mounted
   volume awaiting admission is absent from the first report.
+  The clean-build comparison requires both one-volume seed checks and the
+  two-volume reopen check from each lane, before the final result of its boot.
   The HTTPS Chromium fixture exercises the volume check with the keyboard,
   verifies the live status and list in the accessibility tree, and checks
   that a 64-character volume ID fits a 390-pixel viewport. Refresh retires

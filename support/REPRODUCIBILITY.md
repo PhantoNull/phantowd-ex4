@@ -940,7 +940,7 @@ same-attempt comparison receipt and use the exact checkout named there.
 Run the check for `one` and `two` with the corresponding archive directory.
 
 ```sh
-sh support/rc0-reproducibility-receipt.sh --verify-volume-registry-resume \
+sh support/rc0-reproducibility-receipt.sh --verify-volume-registry-capacity \
   "$REGISTRY_EVIDENCE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE"
 ```
 
@@ -952,11 +952,16 @@ either order because kernel console delivery can follow the init message.
 The first boot checks retention of the incomplete stage, starts the original
 volume and resumes a separately approved complete stage. The second verifies
 the original stage inode, reviews the remaining publication intent, confirms
-the approved registry and verifies HTTPS and the data on both volumes. The
+the approved registry and verifies HTTPS and the data on both volumes.
+
+The two seed checks must each match the ext4 counters for one admitted
+volume over HTTPS. The reopen check must match the counters for both
+volumes. Each capacity check precedes the final result of its boot. The
 comparison binds both logs to the workflow run, attempt, source, image
 checksums and build lane. The complete offline replay requires these
 archives when the recorded workflow checks them.
-For earlier runs use the option from the recorded workflow.
+For earlier runs use `--verify-volume-registry-resume` or
+`--verify-volume-registry` according to the recorded workflow.
 
 In run `47109387958`, attempt 1, lane two recorded the same state UUID and
 completed both registry boots. The reopen boot printed the two unmount
