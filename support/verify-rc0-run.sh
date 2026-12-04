@@ -148,6 +148,9 @@ case "$workflow" in
     *'--verify-state-recovery '*) set -- "$@" state-recovery:state-recovery ;;
 esac
 case "$workflow" in
+    *'--verify-nfs-recovery '*) set -- "$@" nfs-recovery:nfs-recovery ;;
+esac
+case "$workflow" in
     *'--verify-smb-with-read-only '*) set -- "$@" smb-with-read-only:smb ;;
     *'--verify-smb '*) set -- "$@" smb:smb ;;
 esac

@@ -71,6 +71,21 @@ NFS_BOOT_UNREACHABLE = "nfs-lock-recovery-unreachable"
 NFS_BOOT_PROMOTED = "nfs-lock-boot-promoted"
 NFS_BOOT_RETRY_REVIEW = "nfs-lock-boot-retry-review"
 NFS_RECLAIM_PROTOCOLS = (NFS_LOCK_RECLAIM, NFS_BOOT_RECOVERY, NFS_BOOT_UNREACHABLE)
+NFS_SERVER_CUT = "PHANTOWD_RC0_NFS_LOCK_SERVER_INTERRUPTED signal=SIGKILL client=alive"
+NFS_PREPARATION_CUT = "PHANTOWD_RC0_NFS_PREPARATION_INTERRUPTED signal=SIGKILL journal=empty client=alive"
+NFS_PEER_UNREACHABLE = "PHANTOWD_RC0_NFS_LOCK_RECOVERY_UNREACHABLE_READY client=isolated ingress=fenced"
+NFS_LIVE_CLIENT = "PHANTOWD_RC0_NFS_LOCK_LIVE_CLIENT release=waiting"
+NFS_RECLAIM_DRAIN = "PHANTOWD_RC0_NFS_LOCK_RECLAIM_DRAIN release=verified reacquire=verified drain=verified"
+NFS_RECOVERY_PHASES = {
+    NFS_BOOT_RECOVERY: (
+        "driver", "nfs-lock-original-server", "nfs-lock-boot-preparation-server",
+        "nfs-lock-boot-recovery-server", NFS_BOOT_PROMOTED + "-server", NFS_BOOT_RECOVERY + "-client",
+    ),
+    NFS_BOOT_UNREACHABLE: (
+        "driver", "nfs-lock-original-server", "nfs-lock-boot-recovery-unreachable-server",
+        NFS_BOOT_RETRY_REVIEW + "-server", NFS_BOOT_UNREACHABLE + "-client",
+    ),
+}
 INTERRUPTIONS = {
     SMB_INTERRUPTION: "SMB_UPGRADE", ISCSI_INTERRUPTION: "ISCSI_ARCHIVE",
     NFS_INTERRUPTION: "NFS_ARCHIVE", NFS_LOCK_INTERRUPTION: "NFS_LOCK",
@@ -91,7 +106,7 @@ PAIRS = {
         "server": (
             "PHANTOWD_RC0_NFS_DELIVERY attempt=durable acknowledgement=durable replay=refused",
             "PHANTOWD_RC0_NFS_LOCK_RECLAIM_SERVER before=free notification=acknowledged after=conflict",
-            "PHANTOWD_RC0_NFS_LOCK_RECLAIM_DRAIN release=verified reacquire=verified drain=verified",
+            NFS_RECLAIM_DRAIN,
             "PHANTOWD_RC0_STATE_UNMOUNTED phase=nfs-lock-reclaim-server",
         ),
         "client": ("PHANTOWD_RC0_NFS_LOCK_RECLAIM_CLIENT original_descriptor=released mount=unmounted",),
@@ -99,9 +114,9 @@ PAIRS = {
     NFS_BOOT_RECOVERY: {
         "server": (
             "PHANTOWD_RC0_NFS_BOOT_RECOVERY grant=matched stale=refused ordinary=refused reclaim=verified",
+            NFS_RECLAIM_DRAIN,
             "PHANTOWD_RC0_NFS_BOOT_RECOVERY_END acknowledgement=retained originals=matched monitor=promoted",
             "PHANTOWD_RC0_NFS_BOOT_PROMOTION_STAGED exchange=retained archive=pending synced=true",
-            "PHANTOWD_RC0_NFS_LOCK_RECLAIM_DRAIN release=verified reacquire=verified drain=verified",
             "PHANTOWD_RC0_STATE_UNMOUNTED phase=nfs-lock-boot-recovery-server",
         ),
         "client": ("PHANTOWD_RC0_NFS_LOCK_RECLAIM_CLIENT original_descriptor=released mount=unmounted",),
@@ -115,6 +130,7 @@ PAIRS = {
     NFS_BOOT_RETRY_REVIEW: {
         "server": (
             "PHANTOWD_RC0_NFS_RETRY_PREPARED previous_boot=verified counter=advanced original=retained stale=refused ordinary=fenced",
+            NFS_RECLAIM_DRAIN,
             "PHANTOWD_RC0_STATE_UNMOUNTED phase=nfs-lock-boot-retry-review-server",
         ),
         "client": ("PHANTOWD_RC0_NFS_LOCK_RECLAIM_CLIENT original_descriptor=released mount=unmounted",),
@@ -601,15 +617,20 @@ def interrupt_nfs_server(workers, deadline):
             raise RuntimeError("NFS lock reclaim guest exited before the checkpoint")
         if (interruption_ready(NFS_LOCK_INTERRUPTION, "server", server_log)
                 and interruption_ready(NFS_LOCK_INTERRUPTION, "client", client_log)
-                and client_log.read_bytes().splitlines().count(
-                    b"PHANTOWD_RC0_NFS_LOCK_LIVE_CLIENT release=waiting") == 1):
+                and client_log.read_bytes().splitlines().count(NFS_LIVE_CLIENT.encode("ascii")) == 1):
             server.kill()
             if server.wait(timeout=10) != -signal.SIGKILL or client.poll() is not None:
                 raise RuntimeError("NFS reclaim did not preserve the original client")
-            print("PHANTOWD_RC0_NFS_LOCK_SERVER_INTERRUPTED signal=SIGKILL client=alive", flush=True)
+            print(NFS_SERVER_CUT, flush=True)
             return
         time.sleep(0.1)
     raise RuntimeError("NFS lock reclaim checkpoint deadline expired")
+
+
+def nfs_preparation_checkpoints(log):
+    return re.findall(r"^PHANTOWD_RC0_NFS_BOOT_PREPARATION_CHECKPOINT "
+                      r"(monitor=[1-9][0-9]{0,19} journal=[1-9][0-9]{0,19})$",
+                      log.read_text(errors="replace"), re.MULTILINE)
 
 
 def interrupt_nfs_preparation(workers, deadline):
@@ -618,13 +639,12 @@ def interrupt_nfs_preparation(workers, deadline):
     while time.monotonic() < deadline:
         if server.poll() is not None or client.poll() is not None:
             raise RuntimeError("NFS preparation guest exited before the checkpoint")
-        matches = re.findall(r"^PHANTOWD_RC0_NFS_BOOT_PREPARATION_CHECKPOINT (monitor=[0-9]+ journal=[0-9]+)$",
-                             log.read_text(errors="replace"), re.MULTILINE)
+        matches = nfs_preparation_checkpoints(log)
         if len(matches) == 1:
             server.kill()
             if server.wait(timeout=10) != -signal.SIGKILL or client.poll() is not None:
                 raise RuntimeError("NFS preparation cut did not preserve the original client")
-            print("PHANTOWD_RC0_NFS_PREPARATION_INTERRUPTED signal=SIGKILL journal=empty client=alive")
+            print(NFS_PREPARATION_CUT)
             return matches[0]
         time.sleep(0.1)
     raise RuntimeError("NFS preparation checkpoint deadline expired")
@@ -653,20 +673,21 @@ def verify_unreachable_nfs_recovery(workers, original, deadline):
         code = server.poll()
         if code is not None:
             check_guest(NFS_BOOT_UNREACHABLE, "server", code, server_log)
-            verify_nfs_reclaim_record(original, server_log)
-            print("PHANTOWD_RC0_NFS_LOCK_RECOVERY_UNREACHABLE_READY client=isolated ingress=fenced")
-            return
+            counter = verify_nfs_reclaim_record(original, server_log)
+            print(NFS_PEER_UNREACHABLE)
+            return counter
         time.sleep(0.1)
     raise RuntimeError("NFS unreachable-peer recovery deadline expired")
 
 
-def verify_nfs_retry_delivery(server, client):
-    matches = re.findall(r"^PHANTOWD_RC0_NFS_RETRY_COMPLETE abandoned=([0-9]+) delivered=([0-9]+) "
+def verify_nfs_retry_delivery(server, client, abandoned):
+    matches = re.findall(r"^PHANTOWD_RC0_NFS_RETRY_COMPLETE abandoned=([0-9]{1,10}) delivered=([0-9]{1,10}) "
                          r"reclaim=verified archives=verified republish=verified$",
                          server.read_text(errors="replace"), re.MULTILINE)
-    if len(matches) != 1 or int(matches[0][1]) != int(matches[0][0]) + 2:
+    if len(matches) != 1 or matches[0][0] != abandoned or int(matches[0][1]) != int(abandoned) + 2:
         raise RuntimeError("NFS retry did not deliver exactly one later state")
     verify_nfs_client_notification(client, matches[0][1])
+    return matches[0][1]
 
 
 def verify_nfs_client_notification(client, expected):
@@ -675,6 +696,80 @@ def verify_nfs_client_notification(client, expected):
                             peer, re.MULTILINE)
     if deliveries != [expected]:
         raise RuntimeError("The surviving NFS client did not receive exactly the approved counter")
+
+
+def nfs_recovery_files(campaign):
+    return [f"rc0-management.{campaign}.{phase}.log" for phase in NFS_RECOVERY_PHASES[campaign]]
+
+
+def require_nfs_log_order(log, *markers):
+    lines = log.read_text(errors="replace").splitlines()
+    observed = [REBOOT if GUEST_REBOOT.fullmatch(line) else line for line in lines]
+    if [line for line in observed if line in markers] != list(markers):
+        raise RuntimeError(f"NFS recovery observations are missing, repeated or out of order in {log.name}")
+
+
+def verify_nfs_recovery_evidence(directory):
+    for campaign in NFS_RECOVERY_PHASES:
+        driver, original, *servers, client = [directory / name for name in nfs_recovery_files(campaign)]
+        for log in (driver, original, *servers, client):
+            if log.is_symlink() or not log.is_file() or not 0 < log.stat().st_size <= 256 * 1024:
+                raise RuntimeError(f"NFS recovery requires a bounded regular {log.name}")
+        state_disks = set()
+        for log in (original, *servers, client):
+            lines = log.read_text(errors="replace").splitlines()
+            if lines.count(EXT2_ROOT) != 1 or SQUASHFS_ROOT in lines:
+                raise RuntimeError(f"NFS recovery requires the archived ext2 root in {log.name}")
+            state_mounts = re.findall(r"^EXT4-fs \(sdb\): mounted filesystem "
+                                      r"([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}) r/w ",
+                                      "\n".join(lines), re.MULTILINE)
+            if len(state_mounts) != int(log != client):
+                raise RuntimeError(f"NFS recovery has unexpected state media in {log.name}")
+            state_disks.update(state_mounts)
+        if len(state_disks) != 1:
+            raise RuntimeError(f"NFS {campaign} did not retain the same state disk")
+        if not interruption_ready(NFS_LOCK_INTERRUPTION, "server", original):
+            raise RuntimeError(f"NFS {campaign} lacks the original server cut checkpoint")
+
+        if campaign == NFS_BOOT_RECOVERY:
+            checkpoint, recovered, promoted = servers
+            require_nfs_log_order(driver, NFS_SERVER_CUT, NFS_PREPARATION_CUT,
+                                  "PHANTOWD_RC0_NFS_LOCK_RECOVERY_BOOT_READY guests=2 normal_init=true "
+                                  "nftables=true host_network=none")
+            prepared = nfs_preparation_checkpoints(checkpoint)
+            if len(prepared) != 1 or any(marker in checkpoint.read_text(errors="replace") for marker in (
+                    REBOOT, "Kernel panic", "PHANTOWD_RC0_SUPERVISOR_FAILED", "PHANTOWD_RC0_STATE_UNMOUNTED")):
+                raise RuntimeError("NFS recovery lacks a clean preparation cut checkpoint")
+            check_guest(campaign, "server", 0, recovered)
+            start, drain, end, staged, unmounted = PAIRS[campaign]["server"]
+            require_nfs_log_order(recovered, EXT2_ROOT, start, drain,
+                                  "PHANTOWD_RC0_NFS_BOOT_PREPARATION_RESUMED " + prepared[0],
+                                  end, staged, unmounted, REBOOT)
+            check_guest(NFS_BOOT_PROMOTED, "server", 0, promoted)
+            require_nfs_log_order(promoted, EXT2_ROOT, *PAIRS[NFS_BOOT_PROMOTED]["server"], REBOOT)
+            counter = verify_nfs_reclaim_record(original, recovered)
+            verify_nfs_client_notification(client, counter)
+            client_protocol = campaign
+        else:
+            unreachable, retry = servers
+            require_nfs_log_order(driver, NFS_SERVER_CUT, NFS_PEER_UNREACHABLE)
+            check_guest(campaign, "server", 0, unreachable)
+            require_nfs_log_order(unreachable, EXT2_ROOT, *PAIRS[campaign]["server"], REBOOT)
+            abandoned = verify_nfs_reclaim_record(original, unreachable)
+            check_guest(NFS_BOOT_RETRY_REVIEW, "server", 0, retry)
+            if verify_nfs_reclaim_record(original, retry) != abandoned:
+                raise RuntimeError("NFS retry did not retain the original uncertain state")
+            counter = verify_nfs_retry_delivery(retry, client, abandoned)
+            prepared, drain, unmounted = PAIRS[NFS_BOOT_RETRY_REVIEW]["server"]
+            require_nfs_log_order(retry, EXT2_ROOT, prepared, drain,
+                                  f"PHANTOWD_RC0_NFS_RETRY_COMPLETE abandoned={abandoned} delivered={counter} "
+                                  "reclaim=verified archives=verified republish=verified", unmounted, REBOOT)
+            client_protocol = NFS_BOOT_RETRY_REVIEW
+
+        check_guest(client_protocol, "client", 0, client)
+        require_nfs_log_order(client, EXT2_ROOT, *PAIRS[NFS_LOCK_INTERRUPTION]["client"], NFS_LIVE_CLIENT,
+                              f"rpc.statd: Received SM_NOTIFY from rc0-nfs-server, state: {counter}",
+                              *PAIRS[client_protocol]["client"], REBOOT)
 
 
 def run(qemu, kernel, root, state, data, output, protocol="nfs",
@@ -770,14 +865,15 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
                     isolated, _ = (stack.enter_context(endpoint) for endpoint in socket.socketpair())
                     workers["server"] = start_guest("server", 1, isolated, phase, phase, stack)
                     original = Path(f"{output}.nfs-lock-original-server.log")
-                    verify_unreachable_nfs_recovery(workers, original, deadline)
+                    abandoned = verify_unreachable_nfs_recovery(workers, original, deadline)
                     name = NFS_BOOT_RETRY_REVIEW + "-server"
                     workers["server"] = start_guest("server", 1, endpoints[0], name, name, stack)
                     for role, (worker, log) in workers.items():
                         code = worker.wait(timeout=max(deadline - time.monotonic(), 0.1))
                         check_guest(NFS_BOOT_RETRY_REVIEW, role, code, log)
-                    verify_nfs_reclaim_record(original, workers["server"][1])
-                    verify_nfs_retry_delivery(workers["server"][1], workers["client"][1])
+                    if verify_nfs_reclaim_record(original, workers["server"][1]) != abandoned:
+                        raise RuntimeError("NFS retry did not retain the original uncertain state")
+                    verify_nfs_retry_delivery(workers["server"][1], workers["client"][1], abandoned)
                     return
                 if protocol == NFS_BOOT_RECOVERY:
                     isolated, _ = (stack.enter_context(endpoint) for endpoint in socket.socketpair())
@@ -871,7 +967,14 @@ def run_compressed_mixed(qemu, images, root, state, data, output, evaluation_ker
 
 if __name__ == "__main__":
     try:
-        if sys.argv[1:2] == ["--mixed-evidence"]:
+        if sys.argv[1:] == ["--nfs-recovery-files"]:
+            for campaign in NFS_RECOVERY_PHASES:
+                print(*nfs_recovery_files(campaign), sep="\n")
+        elif sys.argv[1:2] == ["--nfs-recovery-evidence"]:
+            if len(sys.argv) != 3:
+                sys.exit("Usage: qemu-rc0-pair.py --nfs-recovery-evidence DIRECTORY")
+            verify_nfs_recovery_evidence(Path(sys.argv[2]))
+        elif sys.argv[1:2] == ["--mixed-evidence"]:
             if len(sys.argv) != 6:
                 sys.exit("Usage: qemu-rc0-pair.py --mixed-evidence "
                          "SERVER_LOG CLIENT_LOG SOURCE_RECORD IMAGE_CHECKSUMS")

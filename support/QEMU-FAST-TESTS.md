@@ -2515,3 +2515,9 @@ UTS name fixed across boots and use a 45-second recovery grace window. The notif
 The peer acknowledgement and kernel lock reclaim have separate checks.
 [Pinned nfs-utils notifier](https://raw.githubusercontent.com/linux-nfs/nfs-utils/nfs-utils-2-8-6/utils/statd/sm-notify.c) ·
 [Linux NLM unlock](https://raw.githubusercontent.com/gregkh/linux/v6.18.55/fs/lockd/svc4proc.c)
+
+The clean ext2 build keeps the driver and serial logs for both campaigns.
+The comparison and its offline replay require this evidence from each build
+lane. They recheck the retained state disk, preparation inodes, notification
+counters and shutdown sequence against the lane record and image checksums.
+[RC0 offline replay](REPRODUCIBILITY.md#recheck-a-retained-rc0-build)

@@ -175,11 +175,21 @@ if ! tr -d '\r' < "$evidence/rc0-management.nfs-server.log" |
     exit 1
 fi
 for recovery in nfs-lock-recovery-boot nfs-lock-recovery-unreachable; do
-    sh "$external/support/qemu-rc0-management.sh" "$output/images" "$output/host/bin/go" \
-        "$evidence/rc0-management.$recovery" "$recovery"
+    log="$evidence/rc0-management.$recovery.driver.log"
+    if ! sh "$external/support/qemu-rc0-management.sh" "$output/images" "$output/host/bin/go" \
+        "$evidence/rc0-management.$recovery" "$recovery" > "$log" 2>&1; then
+        cat "$log" >&2
+        exit 1
+    fi
+    cat "$log"
 done
+python3 -B "$external/support/qemu-rc0-pair.py" --nfs-recovery-evidence "$evidence"
 
 if [ -n "$reports" ]; then
+    recovery_logs=$(python3 -B "$external/support/qemu-rc0-pair.py" --nfs-recovery-files)
+    for name in $recovery_logs; do
+        chmod a+r "$reports/$name"
+    done
     comparison="$reports/comparison/rc0-armv5"
     mkdir -p -- "$comparison"
     for artifact in zImage versatile-pb.dtb rootfs.ext2; do

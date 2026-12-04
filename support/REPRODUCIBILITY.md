@@ -279,6 +279,14 @@ restore archive to show that both operations at the same revision were
 retained independently. The offline replay selects each check from the
 recorded checkout's workflow.
 
+For workflows that collect NFS lock recovery, keep both
+`phantowd-rc0-nfs-recovery-ATTEMPT-LANE` archives. The comparison and offline
+replay require the serial and controller logs from both ext2 campaigns per lane.
+They check the lane's commit, tree, run, attempt and payload checksums against
+the comparison receipt. The guest checks follow the retained state disk,
+preparation checkpoint and interrupted or retried notification through the
+surviving client and final shutdown.
+
 Add `--with-sbom` to include both packaged API and package-license checks
 in the same replay. Supply the pinned host Go SDK and the SPDX schema whose
 SHA-256 is recorded in the exact checkout's `versions.env`. Include

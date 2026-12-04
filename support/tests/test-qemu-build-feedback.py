@@ -46,6 +46,24 @@ def make_target_position(script, target):
 
 
 class BuildFeedbackTests(unittest.TestCase):
+    def test_nfs_retry_must_deliver_the_successor_of_the_fenced_counter(self):
+        verifier = runpy.run_path(str(ROOT / "support/qemu-rc0-pair.py"))
+        with tempfile.TemporaryDirectory() as directory:
+            server = pathlib.Path(directory) / "server.log"
+            client = pathlib.Path(directory) / "client.log"
+            result = ("PHANTOWD_RC0_NFS_RETRY_COMPLETE abandoned=5 delivered=7 "
+                      "reclaim=verified archives=verified republish=verified\n")
+            delivery = "rpc.statd: Received SM_NOTIFY from rc0-nfs-server, state: 7\n"
+            server.write_text(result)
+            client.write_text(delivery)
+            check = verifier["verify_nfs_retry_delivery"]
+            self.assertEqual(check(server, client, "5"), "7")
+            with self.assertRaisesRegex(RuntimeError, "exactly one later state"):
+                check(server, client, "3")
+            client.write_text(delivery.replace(": 7", ": 5") + delivery)
+            with self.assertRaisesRegex(RuntimeError, "receive exactly the approved counter"):
+                check(server, client, "5")
+
     def test_native_xz_artifact_collection_uses_a_runner_owned_directory(self):
         workflow = "rc0-reproducibility.yml"
         build = workflow_step("Build RC0 and boot the image in QEMU", workflow)

@@ -1714,7 +1714,9 @@ delivery journal under the same exact grant. Native ext4 tests cover
 the valid preparation boundaries and refuse inconsistent layouts.
 An interrupted ARMv5 guest reuses its prepared monitor and empty
 journal, and the original client receives the reserved counter exactly
-once. Physical EX4 qualification remains open.
+once. The clean RC0 comparison and offline replay require both campaigns
+from each lane and bind their logs to the lane identity and payload receipt.
+Physical EX4 qualification remains open.
 [Monitor state contract](src/phantowd-api/internal/nfsowner/README.md)
 [Interruption fixture](support/QEMU-FAST-TESTS.md#managed-nfsv3-lock-interruption)
 
