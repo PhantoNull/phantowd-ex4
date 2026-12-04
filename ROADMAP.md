@@ -2960,8 +2960,11 @@ milestone before enabling its controls; M1/M6 for deployment.
   state filesystem allocation status. On generated ARMv5 ext4 media, a
   guest observes space available, exhausted ordinary data blocks and
   restored space in order through authenticated HTTPS after real ENOSPC.
-  The dashboard and sanitized report keep only the fixed label and use
-  the existing observation lifetime.
+  The dashboard and sanitized report carry the fixed label, bytes available
+  outside the filesystem reserve and free inodes from the same observation.
+  The ARMv5 fixture matches the counters to ext4 during inode exhaustion,
+  block exhaustion and read-only operation. The counters expire with the
+  existing supervisor observation.
   Other browsers, screen-reader use and the remaining audit workflow are open.
   The authenticated RC0 dashboard now reports the original SMB, NFS and iSCSI
   supervisor states separately from the saved definitions. A mount failure

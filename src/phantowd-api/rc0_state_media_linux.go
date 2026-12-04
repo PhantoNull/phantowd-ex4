@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"math"
 	"os"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicyrpc"
@@ -12,11 +13,29 @@ import (
 )
 
 func observeRC0StateMedia(ctx context.Context, state *os.File) naspolicyrpc.StateMedia {
+	status, _ := observeRC0StateMediaUsage(ctx, state)
+	return status
+}
+
+func observeRC0StateMediaUsage(ctx context.Context, state *os.File) (naspolicyrpc.StateMedia, *naspolicyrpc.StateMediaUsage) {
 	var fs unix.Statfs_t
 	if ctx.Err() != nil || unix.Fstatfs(int(state.Fd()), &fs) != nil || ctx.Err() != nil {
-		return naspolicyrpc.StateMediaUnavailable
+		return naspolicyrpc.StateMediaUnavailable, nil
 	}
-	return classifyRC0StateMedia(fs)
+	status := classifyRC0StateMedia(fs)
+	return status, stateMediaUsage(fs, status)
+}
+
+func stateMediaUsage(fs unix.Statfs_t, status naspolicyrpc.StateMedia) *naspolicyrpc.StateMediaUsage {
+	size := fs.Frsize
+	if size == 0 {
+		size = fs.Bsize
+	}
+	if status == naspolicyrpc.StateMediaUnavailable || size <= 0 ||
+		fs.Bavail > math.MaxUint64/uint64(size) {
+		return nil
+	}
+	return &naspolicyrpc.StateMediaUsage{AvailableBytes: fs.Bavail * uint64(size), FreeInodes: fs.Ffree}
 }
 
 func classifyRC0StateMedia(fs unix.Statfs_t) naspolicyrpc.StateMedia {

@@ -94,7 +94,12 @@ state filesystem. It reports available allocation, no blocks outside the
 filesystem reserve, no free inodes, a read-only mount, or an unavailable
 observation. Available allocation describes the kernel counters at the
 time of the check. Individual operations still check their own admission.
-The dashboard displays this in the requested supervisor status.
+The dashboard displays this in the requested supervisor status. The same
+observation may include `state_media_usage`, with decimal strings for
+`available_bytes` outside the filesystem reserve and `free_inodes`. Both
+counters describe the retained management-state volume. A read-only
+observation may still report free space. If the counters cannot be measured,
+the supervisor returns the status label.
 If the confirmed NAS policy is still intact and its retained filesystem is
 read-only before a save begins, the save returns HTTP 503 with
 `nas_configuration_read_only`. The current policy and authenticated
@@ -171,8 +176,10 @@ same snapshot cycle, `observations.service_runtime` records the enumerated SMB,
 NFSv3 and iSCSI states and any storage or cooling review reasons. The firmware
 trial, management state filesystem and cooling startup labels appear in
 `observations.update_trial`, `observations.state_media` and
-`observations.cooling_gate` when reported by the supervisor. These observations share the supervisor reply's browser
-receipt time. An absent, failed or retired supervisor check omits them.
+`observations.cooling_gate` when reported by the supervisor. A measured
+management-state observation also carries its available bytes and free inodes.
+These observations share the supervisor reply's browser receipt time.
+An absent, failed or retired supervisor check omits them.
 An explicit **Check network counts** adds `observations.network` with the
 eight aggregate kernel counts and that response's browser receipt time.
 A new check, snapshot refresh, session change or submitted IPv4 trial action

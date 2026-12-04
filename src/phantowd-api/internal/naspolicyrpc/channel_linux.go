@@ -68,19 +68,21 @@ type NetworkTrials struct {
 }
 
 type RuntimeObservation struct {
-	Services    servicestatus.Snapshot
-	UpdateTrial updatetrial.RuntimeStatus
-	StateMedia  StateMedia
+	Services        servicestatus.Snapshot
+	UpdateTrial     updatetrial.RuntimeStatus
+	StateMedia      StateMedia
+	StateMediaUsage *StateMediaUsage
 }
 
 type channelActions struct {
 	status      func() servicestatus.Snapshot
 	trials      NetworkTrials
 	updateTrial func(context.Context) updatetrial.RuntimeStatus
-	stateMedia  func(context.Context) StateMedia
+	stateMedia  func(context.Context) (StateMedia, *StateMediaUsage)
 }
 
 const policyReadOnlyReply byte = 6
+const runtimeStatusWithUsageSize = 9 + 2*8
 
 var statuses = [...]error{nil, naspolicystore.ErrBusy, naspolicystore.ErrConflict,
 	naspolicystore.ErrInvalid, naspolicystore.ErrReview, naspolicystore.ErrClosed, policyReadOnlyReply: naspolicystore.ErrReadOnly}
@@ -119,7 +121,7 @@ func NewServerWithNetworkTrials(owner *naspolicystore.Owner, apiUID uint32,
 
 func NewServerWithObservations(owner *naspolicystore.Owner, apiUID uint32,
 	status func() servicestatus.Snapshot, trials NetworkTrials,
-	updateTrial func(context.Context) updatetrial.RuntimeStatus, stateMedia func(context.Context) StateMedia) (*Server, error) {
+	updateTrial func(context.Context) updatetrial.RuntimeStatus, stateMedia func(context.Context) (StateMedia, *StateMediaUsage)) (*Server, error) {
 	if owner == nil || os.Getuid() != 0 || os.Geteuid() != 0 || apiUID == 0 || apiUID > 65534 {
 		return nil, naspolicystore.ErrInvalid
 	}
@@ -227,17 +229,25 @@ func dispatch(ctx context.Context, owner *naspolicystore.Owner, actions channelA
 					} else if actions.stateMedia != nil || observed.CoolingGate != 0 {
 						payload = append(payload, 0)
 					}
+					var usage *StateMediaUsage
 					if actions.stateMedia != nil {
-						state := actions.stateMedia(ctx)
+						state, measured := actions.stateMedia(ctx)
 						if state.Label() == "" {
 							state = StateMediaUnavailable
 						}
 						payload = append(payload, byte(state))
+						if measured != nil && measured.Valid(state) {
+							usage = measured
+						}
 					} else if observed.CoolingGate != 0 {
 						payload = append(payload, 0)
 					}
-					if observed.CoolingGate != 0 {
+					if observed.CoolingGate != 0 || usage != nil {
 						payload = append(payload, byte(observed.CoolingGate))
+					}
+					if usage != nil {
+						payload = binary.BigEndian.AppendUint64(payload, usage.AvailableBytes)
+						payload = binary.BigEndian.AppendUint64(payload, usage.FreeInodes)
 					}
 					return message(0, 0, payload), false
 				}

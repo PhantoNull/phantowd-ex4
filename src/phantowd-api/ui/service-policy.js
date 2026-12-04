@@ -76,7 +76,8 @@ async function loadServiceRuntimeStatus() {
     if (!current()) return;
     const observation = PhantoWDSupportBundle.runtimeObservation(value, Date.now());
     if (!observation) throw new Error("invalid runtime status");
-    const { services, review_reasons: reasons = {}, update_trial: trial, state_media: media, cooling_gate: cooling } = observation.value;
+    const { services, review_reasons: reasons = {}, update_trial: trial, state_media: media,
+      state_media_usage: usage, cooling_gate: cooling } = observation.value;
     const review = [];
     const rows = runtimeStatusServices.map(([id, label]) => {
       if (services[id] === "review_required") review.push(label);
@@ -95,6 +96,11 @@ async function loadServiceRuntimeStatus() {
       if (["no_available_blocks", "no_free_inodes", "read_only"].includes(media)) review.push("management state");
       const row = document.createElement("li");
       row.textContent = `Management state: ${stateMediaLabels.get(media)}`;
+      if (usage) {
+        const available = BigInt(usage.available_bytes).toLocaleString();
+        const inodes = BigInt(usage.free_inodes).toLocaleString();
+        row.textContent += ` · ${available} bytes free outside reserve · ${inodes} free file entries`;
+      }
       rows.push(row);
     }
     if (cooling !== undefined) {

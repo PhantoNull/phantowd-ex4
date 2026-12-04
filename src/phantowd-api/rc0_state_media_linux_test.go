@@ -38,3 +38,24 @@ func TestClassifyRC0StateMedia(t *testing.T) {
 		})
 	}
 }
+
+func TestStateMediaUsageUsesAllocationSizeAndAvailableBlocks(t *testing.T) {
+	fs := unix.Statfs_t{
+		Type: unix.EXT4_SUPER_MAGIC, Bsize: 4096, Frsize: 1024, Blocks: 100, Bfree: 20, Bavail: 10, Files: 50, Ffree: 20,
+	}
+	status := classifyRC0StateMedia(fs)
+	usage := stateMediaUsage(fs, status)
+	if usage == nil || usage.AvailableBytes != 10240 || usage.FreeInodes != 20 || !usage.Valid(status) {
+		t.Fatal(status, usage)
+	}
+	fs.Ffree = 0
+	status = classifyRC0StateMedia(fs)
+	usage = stateMediaUsage(fs, status)
+	if usage == nil || usage.AvailableBytes != 10240 || usage.FreeInodes != 0 || !usage.Valid(status) {
+		t.Fatal(status, usage)
+	}
+	fs.Blocks, fs.Bfree, fs.Bavail = ^uint64(0), ^uint64(0), ^uint64(0)
+	if usage := stateMediaUsage(fs, classifyRC0StateMedia(fs)); usage != nil {
+		t.Fatal("overflowing allocation observation was accepted", usage)
+	}
+}

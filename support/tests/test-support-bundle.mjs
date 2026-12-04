@@ -126,9 +126,17 @@ for (const state of ["unavailable", "space_available", "no_available_blocks", "n
   assert.deepEqual(JSON.parse(mediaText).observations.state_media, { status: state, received_at: runtimeTime });
   assert.ok(new TextEncoder().encode(mediaText).byteLength <= 4096);
 }
+const capacityValue = { ...runtimeValue, state_media: "no_free_inodes",
+  state_media_usage: { available_bytes: "18446744073709551615", free_inodes: "0" } };
+const capacity = factory.runtimeObservation(capacityValue, trialTime);
+assert.deepEqual(JSON.parse(report.serialize(trialTime, capacity)).observations.state_media,
+  { status: "no_free_inodes", available_bytes: "18446744073709551615", free_inodes: "0", received_at: runtimeTime });
 for (const invalid of [null, { ...runtimeValue, update_trial: "__proto__" },
   { ...runtimeValue, update_trial: { raw: "PRIVATE-SENTINEL" } },
   { ...runtimeValue, state_media: { status: "read_only", path: "PRIVATE-SENTINEL" } },
+  { ...capacityValue, state_media: "unavailable" },
+  { ...capacityValue, state_media_usage: { ...capacityValue.state_media_usage, free_inodes: "1" } },
+  { ...capacityValue, state_media_usage: { ...capacityValue.state_media_usage, path: "PRIVATE-SENTINEL" } },
   { ...runtimeValue, boot_id: "PRIVATE-SENTINEL" },
   { ...runtimeValue, services: { ...runtimeValue.services, unknown: "inactive" } },
   { ...runtimeValue, review_reasons: { iscsi: "cooling_unverified" } },

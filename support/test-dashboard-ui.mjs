@@ -383,6 +383,14 @@ async function testServiceRuntimeStatusClearsStaleValues() {
   await h.context.loadServiceRuntimeStatus();
   assert.equal(rows.children[4].textContent, "Management state: No space outside the filesystem reserve");
   assert.match(message.textContent, /^Review required for SMB, firmware update, management state\. Supervisor status checked at .+\.$/);
+  response = () => jsonResponse({ ...valid, state_media: "no_free_inodes",
+    state_media_usage: { available_bytes: "512", free_inodes: "0" } });
+  await h.context.loadServiceRuntimeStatus();
+  assert.equal(rows.children[3].textContent, "Management state: No free file entries · 512 bytes free outside reserve · 0 free file entries");
+  response = () => jsonResponse({ ...valid, state_media: "space_available",
+    state_media_usage: { available_bytes: "18446744073709551616", free_inodes: "1" } });
+  await h.context.loadServiceRuntimeStatus();
+  assert.equal(rows.hidden, true);
   response = () => jsonResponse({ ...valid, services: { ...valid.services, smb: "admitted" }, state_media: "space_available" });
   await h.context.loadServiceRuntimeStatus();
   assert.match(message.textContent, /^Supervisor status checked at .+\.$/);

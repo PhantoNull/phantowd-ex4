@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"syscall"
 	"testing"
 	"time"
@@ -471,18 +472,20 @@ func TestRuntimeStatusWireSocket(t *testing.T) {
 		trial   updatetrial.RuntimeStatus
 		media   StateMedia
 		cooling servicestatus.CoolingGate
+		usage   *StateMediaUsage
 	}{
-		{"services", 0, 0, 0},
-		{"trial-without-media", updatetrial.StatusPublicationInterrupted, 0, 0},
-		{"unrecorded-candidate", updatetrial.StatusCandidateBootUnrecorded, StateMediaReadOnly, 0},
-		{"expired-candidate", updatetrial.StatusCandidateConfirmationExpired, 0, 0},
-		{"historical-fallback", updatetrial.StatusFallbackConfirmationHistorical, StateMediaReadOnly, servicestatus.CoolingQEMUResearch},
-		{"media-without-trial", 0, StateMediaReadOnly, 0},
-		{"trial-and-media", updatetrial.StatusPublicationInterrupted, StateMediaNoFreeInodes, 0},
-		{"cooling-only", 0, 0, servicestatus.CoolingVerificationRequired},
-		{"cooling-lost", 0, StateMediaSpaceAvailable, servicestatus.CoolingAdmissionLost},
-		{"cooling-without-trial", 0, StateMediaReadOnly, servicestatus.CoolingVerificationRequired},
-		{"all-observations", updatetrial.StatusPublicationInterrupted, StateMediaNoFreeInodes, servicestatus.CoolingQEMUResearch},
+		{"services", 0, 0, 0, nil},
+		{"trial-without-media", updatetrial.StatusPublicationInterrupted, 0, 0, nil},
+		{"unrecorded-candidate", updatetrial.StatusCandidateBootUnrecorded, StateMediaReadOnly, 0, nil},
+		{"expired-candidate", updatetrial.StatusCandidateConfirmationExpired, 0, 0, nil},
+		{"historical-fallback", updatetrial.StatusFallbackConfirmationHistorical, StateMediaReadOnly, servicestatus.CoolingQEMUResearch, nil},
+		{"media-without-trial", 0, StateMediaReadOnly, 0, nil},
+		{"trial-and-media", updatetrial.StatusPublicationInterrupted, StateMediaNoFreeInodes, 0, nil},
+		{"cooling-only", 0, 0, servicestatus.CoolingVerificationRequired, nil},
+		{"cooling-lost", 0, StateMediaSpaceAvailable, servicestatus.CoolingAdmissionLost, nil},
+		{"cooling-without-trial", 0, StateMediaReadOnly, servicestatus.CoolingVerificationRequired, nil},
+		{"all-observations", updatetrial.StatusPublicationInterrupted, StateMediaNoFreeInodes, servicestatus.CoolingQEMUResearch, &StateMediaUsage{AvailableBytes: 49152}},
+		{"usage-without-trial-or-cooling", 0, StateMediaSpaceAvailable, 0, &StateMediaUsage{AvailableBytes: 1 << 60, FreeInodes: 29}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			a, b := net.Pipe()
@@ -497,12 +500,12 @@ func TestRuntimeStatusWireSocket(t *testing.T) {
 				actions.updateTrial = func(context.Context) updatetrial.RuntimeStatus { return test.trial }
 			}
 			if test.media != 0 {
-				actions.stateMedia = func(context.Context) StateMedia { return test.media }
+				actions.stateMedia = func(context.Context) (StateMedia, *StateMediaUsage) { return test.media, test.usage }
 			}
 			done := make(chan error, 1)
 			go func() { done <- serve(ctx, b, nil, actions) }()
-			expected := RuntimeObservation{Services: services, UpdateTrial: test.trial, StateMedia: test.media}
-			if got, err := c.RuntimeStatus(ctx); err != nil || got != expected {
+			expected := RuntimeObservation{Services: services, UpdateTrial: test.trial, StateMedia: test.media, StateMediaUsage: test.usage}
+			if got, err := c.RuntimeStatus(ctx); err != nil || !reflect.DeepEqual(got, expected) {
 				t.Fatal(got, err)
 			}
 			cancel()
@@ -524,6 +527,8 @@ func TestMalformedRuntimeStatusCannotLeaveStreamUsable(t *testing.T) {
 		"unknown-cooling":            {1, 2, 1, 0, 0, 0, 0, 0, 255},
 		"zero-cooling":               {1, 2, 1, 0, 0, 0, 0, 0, 0},
 		"unknown-media-with-cooling": {1, 2, 1, 0, 0, 0, 0, 255, 1},
+		"usage-without-media":        append([]byte{1, 2, 1, 0, 0, 0, 0, 0, 0}, make([]byte, 16)...),
+		"contradictory-usage":        append([]byte{1, 2, 1, 0, 0, 0, 0, byte(StateMediaSpaceAvailable), 0}, make([]byte, 16)...),
 	} {
 		t.Run(name, func(t *testing.T) {
 			a, b := net.Pipe()

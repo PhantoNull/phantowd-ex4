@@ -137,21 +137,42 @@ const PhantoWDSupportBundle = (() => {
     return summary;
   }
 
+  function uint64Decimal(value) {
+    return typeof value === "string" && /^(?:0|[1-9][0-9]{0,19})$/.test(value) &&
+      (value.length < 20 || value <= "18446744073709551615");
+  }
+
+  function stateMediaUsage(value, state) {
+    if (!record(value) || Object.keys(value).length !== 2 ||
+        !Object.hasOwn(value, "available_bytes") || !Object.hasOwn(value, "free_inodes") ||
+        !uint64Decimal(value.available_bytes) || !uint64Decimal(value.free_inodes)) return null;
+    const bytes = value.available_bytes !== "0";
+    const inodes = value.free_inodes !== "0";
+    if (!(state === "space_available" && bytes && inodes ||
+          state === "no_available_blocks" && !bytes && inodes ||
+          state === "no_free_inodes" && !inodes || state === "read_only")) return null;
+    return Object.freeze({ available_bytes: value.available_bytes, free_inodes: value.free_inodes });
+  }
+
   function runtimeObservation(value, receivedAt) {
     if (!record(value) || !clock(receivedAt) || value.schema_version !== 1 || value.scope !== "supervisor-lifecycle") return null;
     const hasReasons = Object.hasOwn(value, "review_reasons");
     const hasTrial = Object.hasOwn(value, "update_trial");
     const hasMedia = Object.hasOwn(value, "state_media");
+    const hasUsage = Object.hasOwn(value, "state_media_usage");
     const hasCooling = Object.hasOwn(value, "cooling_gate");
     const services = value.services;
     const reasons = hasReasons ? value.review_reasons : {};
-    if (Object.keys(value).length !== 3 + Number(hasReasons) + Number(hasTrial) + Number(hasMedia) + Number(hasCooling) ||
+    const usage = hasUsage ? stateMediaUsage(value.state_media_usage, value.state_media) : null;
+    if (Object.keys(value).length !== 3 + Number(hasReasons) + Number(hasTrial) + Number(hasMedia) +
+        Number(hasUsage) + Number(hasCooling) ||
         !record(services) || Object.keys(services).length !== serviceNames.length ||
         serviceNames.some((name) => !Object.hasOwn(services, name) || !serviceStates.includes(services[name])) ||
         !record(reasons) || Object.entries(reasons).some(([name, reason]) =>
           !serviceNames.includes(name) || services[name] !== "review_required" || !serviceReviewReasons.includes(reason)) ||
         (hasTrial && !updateTrialStates.includes(value.update_trial)) ||
         (hasMedia && !stateMediaStates.includes(value.state_media)) ||
+        (hasUsage && (!hasMedia || !usage)) ||
         (hasCooling && !coolingGateStates.includes(value.cooling_gate))) return null;
     return Object.freeze({ receivedAt, value: Object.freeze({
       schema_version: 1, scope: "supervisor-lifecycle",
@@ -159,6 +180,7 @@ const PhantoWDSupportBundle = (() => {
       ...(hasReasons ? { review_reasons: Object.freeze({ ...reasons }) } : {}),
       ...(hasTrial ? { update_trial: value.update_trial } : {}),
       ...(hasMedia ? { state_media: value.state_media } : {}),
+      ...(usage ? { state_media_usage: usage } : {}),
       ...(hasCooling ? { cooling_gate: value.cooling_gate } : {}),
     }) });
   }
@@ -190,11 +212,11 @@ const PhantoWDSupportBundle = (() => {
       const reportObservations = { ...observations };
       const runtime = record(supervisor) ? runtimeObservation(supervisor.value, supervisor.receivedAt) : null;
       if (runtime) {
-        const { services, review_reasons, update_trial, state_media, cooling_gate } = runtime.value;
+        const { services, review_reasons, update_trial, state_media, state_media_usage, cooling_gate } = runtime.value;
         const received_at = new Date(runtime.receivedAt).toISOString();
         reportObservations.service_runtime = { services, ...(review_reasons ? { review_reasons } : {}), received_at };
         if (update_trial !== undefined) reportObservations.update_trial = { status: update_trial, received_at };
-        if (state_media !== undefined) reportObservations.state_media = { status: state_media, received_at };
+        if (state_media !== undefined) reportObservations.state_media = { status: state_media, ...state_media_usage, received_at };
         if (cooling_gate !== undefined) reportObservations.cooling_gate = { status: cooling_gate, received_at };
       }
       const localNetwork = record(network) ? networkObservation(network.value, network.receivedAt) : null;

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/fileservice"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicy"
@@ -226,6 +227,12 @@ func serveNASRuntimeStatus(w http.ResponseWriter, r *http.Request, auth *authCon
 	}
 	if label := observed.StateMedia.Label(); label != "" {
 		reply["state_media"] = label
+	}
+	if usage := observed.StateMediaUsage; usage != nil && usage.Valid(observed.StateMedia) {
+		reply["state_media_usage"] = map[string]string{
+			"available_bytes": strconv.FormatUint(usage.AvailableBytes, 10),
+			"free_inodes":     strconv.FormatUint(usage.FreeInodes, 10),
+		}
 	}
 	if label := observed.Services.CoolingGate.Label(); label != "" {
 		reply["cooling_gate"] = label
