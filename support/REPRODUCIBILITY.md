@@ -419,6 +419,16 @@ A local replay of [run 46698480870](https://github.com/PhantoNull/phantowd-ex4/a
 matched 1,373 API files and two code-hash files to commit `7c8dc8d`. The
 combined research receipt matched the original workflow receipt byte for byte.
 
+For commit `2606af7`, the independent replay checked all 33 hosted ZIP
+sizes and digests, both ext2 and native image comparisons, 20 ext2 guest
+reports and both packaged SBOMs and license inventories. The source stream
+matched 398 legal files, 1,447 tracked API entries and two code-hash entries.
+The exact image and source research receipt has SHA-256
+`2f4f7a7c3165dc81622e70ca7c38859555eaa69c4f97a6d10fedf8973ecf0f68`.
+The native release receipt also reproduced byte for byte with SHA-256
+`f647fa2e3f6172e2011d5660f014c8bee015bba1e62fe1d4d490ddfec79cff75`.
+[Source export and independent builds](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47222842582)
+
 With `--release-checksums`, the same verifier requires the full comparison
 receipt and the pinned SPDX schema. It writes one `sha256sum` inventory for
 the ten image and metadata artifacts, `rc0-source.tar.gz` and
