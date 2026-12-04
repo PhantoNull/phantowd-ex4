@@ -117,6 +117,7 @@ PAIRS = {
             "PHANTOWD_RC0_NFS_RETRY_PREPARED previous_boot=verified counter=advanced original=retained stale=refused ordinary=fenced",
             "PHANTOWD_RC0_STATE_UNMOUNTED phase=nfs-lock-boot-retry-review-server",
         ),
+        "client": ("PHANTOWD_RC0_NFS_LOCK_RECLAIM_CLIENT original_descriptor=released mount=unmounted",),
     },
     NFS_BOOT_UNREACHABLE: {
         "server": ("PHANTOWD_RC0_NFS_BOOT_RECOVERY_FAILED delivery=uncertain ingress=fenced originals=matched",),
@@ -634,13 +635,23 @@ def verify_unreachable_nfs_recovery(workers, original, deadline):
         if code is not None:
             check_guest(NFS_BOOT_UNREACHABLE, "server", code, server_log)
             verify_nfs_reclaim_record(original, server_log)
-            client.kill()
-            if client.wait(timeout=10) != -signal.SIGKILL:
-                raise RuntimeError("NFS unreachable-peer fixture could not interrupt the locked client")
             print("PHANTOWD_RC0_NFS_LOCK_RECOVERY_UNREACHABLE_READY client=isolated ingress=fenced")
             return
         time.sleep(0.1)
     raise RuntimeError("NFS unreachable-peer recovery deadline expired")
+
+
+def verify_nfs_retry_delivery(server, client):
+    matches = re.findall(r"^PHANTOWD_RC0_NFS_RETRY_COMPLETE abandoned=([0-9]+) delivered=([0-9]+) "
+                         r"reclaim=verified archives=verified republish=verified$",
+                         server.read_text(errors="replace"), re.MULTILINE)
+    if len(matches) != 1 or int(matches[0][1]) != int(matches[0][0]) + 2:
+        raise RuntimeError("NFS retry did not deliver exactly one later state")
+    peer = client.read_text(errors="replace")
+    deliveries = re.findall(r"^rpc.statd: Received SM_NOTIFY from rc0-nfs-server, state: ([0-9]+)$",
+                            peer, re.MULTILINE)
+    if deliveries != [matches[0][1]]:
+        raise RuntimeError("The surviving NFS client did not receive exactly the successor counter")
 
 
 def run(qemu, kernel, root, state, data, output, protocol="nfs",
@@ -651,8 +662,8 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
     budget = 205
     if protocol in ("nfs", NFS_LOCK_INTERRUPTION) or protocol.startswith("nfs-archive-"):
         budget = 95
-    elif protocol == NFS_BOOT_RECOVERY:
-        budget = 165
+    elif protocol in (NFS_BOOT_RECOVERY, NFS_BOOT_UNREACHABLE):
+        budget = 180
     elif protocol in NFS_RECLAIM_PROTOCOLS:
         budget = 120
     elif protocol == "smb":
@@ -669,7 +680,7 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
                 if protocol in ("nfs", NFS_LOCK_INTERRUPTION, *NFS_RECLAIM_PROTOCOLS):
                     grace = 45 if phase in (
                         "nfs-lock-reclaim-server", "nfs-lock-boot-recovery-server",
-                        "nfs-lock-boot-recovery-unreachable-server",
+                        "nfs-lock-boot-recovery-unreachable-server", "nfs-lock-boot-retry-review-server",
                     ) else 1
                     fixture_args += f" lockd.nlm_grace_period={grace} lockd.nlm_timeout=3"
                 if archive_rollback:
@@ -737,13 +748,13 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
                     workers["server"] = start_guest("server", 1, isolated, phase, phase, stack)
                     original = Path(f"{output}.nfs-lock-original-server.log")
                     verify_unreachable_nfs_recovery(workers, original, deadline)
-                    solo, _ = (stack.enter_context(endpoint) for endpoint in socket.socketpair())
                     name = NFS_BOOT_RETRY_REVIEW + "-server"
-                    workers["server"] = start_guest("server", 1, solo, name, name, stack)
-                    server, log = workers["server"]
-                    code = server.wait(timeout=max(deadline - time.monotonic(), 0.1))
-                    check_guest(NFS_BOOT_RETRY_REVIEW, "server", code, log)
-                    verify_nfs_reclaim_record(original, log)
+                    workers["server"] = start_guest("server", 1, endpoints[0], name, name, stack)
+                    for role, (worker, log) in workers.items():
+                        code = worker.wait(timeout=max(deadline - time.monotonic(), 0.1))
+                        check_guest(NFS_BOOT_RETRY_REVIEW, role, code, log)
+                    verify_nfs_reclaim_record(original, workers["server"][1])
+                    verify_nfs_retry_delivery(workers["server"][1], workers["client"][1])
                     return
                 phase = "nfs-lock-boot-recovery-server" if protocol == NFS_BOOT_RECOVERY else "nfs-lock-reclaim-server"
                 workers["server"] = start_guest("server", 1, endpoints[0], phase, phase, stack)

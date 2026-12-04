@@ -2503,8 +2503,12 @@ unacknowledged attempt and original database. A fresh kernel on those
 same disks then reviews and confirms a successor plan above the
 reserved counter. The test checks stale-digest refusal, retention of
 both monitor counters and the uncertain journal, idempotent confirmation
-and the ordinary boot fence. Both campaigns keep the server's UTS name
-fixed across boots and use a 45-second recovery grace window. The notifier is bound to the approved link and numeric peer.
+and the ordinary boot fence. It returns the recovering server to the
+original link with the surviving client. The normal publisher adopts
+the successor and accepts republishing its exact digest. The client
+receives only the later notification, reacquires the lock and releases
+it through the original descriptor. Both campaigns keep the server's
+UTS name fixed across boots and use a 45-second recovery grace window. The notifier is bound to the approved link and numeric peer.
 The peer acknowledgement and kernel lock reclaim have separate checks.
 [Pinned nfs-utils notifier](https://raw.githubusercontent.com/linux-nfs/nfs-utils/nfs-utils-2-8-6/utils/statd/sm-notify.c) ·
 [Linux NLM unlock](https://raw.githubusercontent.com/gregkh/linux/v6.18.55/fs/lockd/svc4proc.c)

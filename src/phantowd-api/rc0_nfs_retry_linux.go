@@ -53,53 +53,50 @@ func reviewRC0NFSRetry(ctx context.Context, root *os.File, policy nfsconfig.Poli
 	if err != nil || !slices.Equal(roles, []string{rc0NFSStateRole}) {
 		return errRC0Review
 	}
-	data, err := readRC0NFSRecoveryFile(root, nfsowner.RecoveryIntentRole, nfsowner.MaxRecoveryIntentBytes)
+	plan, err := deriveRC0NFSRetry(ctx, root, root, work, policy, installation, report)
+	if err != nil || !sameRC0PrivateStateRole(root, rc0NFSRecoveryActiveRole, held) {
+		return errors.Join(errRC0Review, err)
+	}
+	if plan.Format == "" {
+		if expected != "" || !rc0AbsentRole(root, nfsowner.RecoveryRetryRole) {
+			return errRC0Review
+		}
+		return nil
+	}
+	defer clearRC0NFSRetryPeers(plan.Successor.Peers)
+	return reconcileRC0NFSRetry(ctx, root, plan, expected, report)
+}
+
+func deriveRC0NFSRetry(ctx context.Context, originalRoot, journalRoot, shadow *os.File, policy nfsconfig.Policy,
+	installation string, report *rc0NFSRecoveryReview) (retry rc0NFSRetry, result error) {
+	data, err := readRC0NFSRecoveryFile(journalRoot, nfsowner.RecoveryIntentRole, nfsowner.MaxRecoveryIntentBytes)
 	defer clear(data)
 	var previous nfsowner.RecoveryIntent
 	if err != nil || json.Unmarshal(data, &previous) != nil || previous.Installation != installation ||
 		previous.PolicyRevision != report.PolicyRevision || previous.PolicyDigest != report.PolicyDigest {
-		return errRC0Review
+		return retry, errRC0Review
 	}
 	defer clearRC0NFSRetryPeers(previous.Peers)
 	canonical, err := nfsowner.EncodeRecoveryIntent(previous)
 	defer clear(canonical)
 	if err != nil || !bytes.Equal(canonical, data) {
-		return errRC0Review
+		return retry, errRC0Review
 	}
-	summary, journalDigest, err := nfsowner.InspectRecoveryDelivery(ctx, root, previous)
+	summary, journalDigest, err := nfsowner.InspectRecoveryDelivery(ctx, journalRoot, previous)
 	if err != nil || !summary.PreviousBoot {
-		return errors.Join(errRC0Review, err)
+		return retry, errors.Join(errRC0Review, err)
 	}
-
-	original := rc0NFSRecoveryReview{PolicyRevision: report.PolicyRevision, PolicyDigest: report.PolicyDigest}
-	err = censusRC0NFSRecovery(ctx, root, policy, installation, &original, func(records []rc0NFSObservedPeer) error {
-		if original.State != "recovery-required" || original.Counter != previous.Counter ||
-			original.NextCounter != previous.NextCounter || original.Evidence != previous.Evidence ||
-			len(records) != len(previous.Peers) {
-			return errRC0Review
-		}
-		for i, peer := range records {
-			if peer.peer != previous.Peers[i].Address || !bytes.Equal(peer.contents, previous.Peers[i].Record) {
-				return errRC0Review
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return err
+	if err := verifyRC0NFSIntentMonitor(ctx, originalRoot, policy, previous); err != nil {
+		return retry, err
 	}
 	current := rc0NFSRecoveryReview{PolicyRevision: report.PolicyRevision, PolicyDigest: report.PolicyDigest}
-	err = censusRC0NFSRecovery(ctx, work, policy, installation, &current, func(records []rc0NFSObservedPeer) error {
-		if current.Counter != previous.NextCounter || current.Retired != 0 ||
-			!sameRC0PrivateStateRole(root, rc0NFSRecoveryActiveRole, held) {
+	err = censusRC0NFSRecovery(ctx, shadow, policy, installation, &current, func(records []rc0NFSObservedPeer) error {
+		if current.Counter != previous.NextCounter || current.Retired != 0 {
 			return errRC0Review
 		}
 		report.Counter, report.ReservedCounter = previous.Counter, current.Counter
 		report.Delivery = &rc0NFSRetryDelivery{summary.Unattempted, summary.Uncertain, summary.Acknowledged}
 		if current.Counter == 0x7ffffffd {
-			if expected != "" || !rc0AbsentRole(root, nfsowner.RecoveryRetryRole) {
-				return errRC0Review
-			}
 			report.State = "retry-counter-exhausted"
 			return nil
 		}
@@ -107,16 +104,36 @@ func reviewRC0NFSRetry(ctx context.Context, root *os.File, policy nfsconfig.Poli
 		if err != nil {
 			return err
 		}
-		defer clearRC0NFSRetryPeers(successor.Peers)
-		plan := rc0NFSRetry{
+		retry = rc0NFSRetry{
 			Format: rc0NFSRetryFormat, PreviousIntent: fmt.Sprintf("%x", sha256.Sum256(data)),
 			PreviousMonitor: current.Evidence, PreviousJournal: journalDigest, Successor: successor,
 		}
 		report.Active = len(successor.Peers)
 		report.NextCounter = successor.NextCounter
-		return reconcileRC0NFSRetry(ctx, root, plan, expected, report)
+		return nil
 	})
-	return err
+	if err != nil {
+		clearRC0NFSRetryPeers(retry.Successor.Peers)
+		return rc0NFSRetry{}, err
+	}
+	return retry, nil
+}
+
+func verifyRC0NFSIntentMonitor(ctx context.Context, parent *os.File, policy nfsconfig.Policy, intent nfsowner.RecoveryIntent) error {
+	report := rc0NFSRecoveryReview{PolicyRevision: intent.PolicyRevision, PolicyDigest: intent.PolicyDigest}
+	return censusRC0NFSRecovery(ctx, parent, policy, intent.Installation, &report, func(records []rc0NFSObservedPeer) error {
+		if report.State != "recovery-required" || report.Counter != intent.Counter ||
+			report.NextCounter != intent.NextCounter || report.Evidence != intent.Evidence ||
+			len(records) != len(intent.Peers) {
+			return errRC0Review
+		}
+		for i, peer := range records {
+			if peer.peer != intent.Peers[i].Address || !bytes.Equal(peer.contents, intent.Peers[i].Record) {
+				return errRC0Review
+			}
+		}
+		return nil
+	})
 }
 
 func makeRC0NFSRetrySuccessor(previous nfsowner.RecoveryIntent, current []rc0NFSObservedPeer) (nfsowner.RecoveryIntent, error) {

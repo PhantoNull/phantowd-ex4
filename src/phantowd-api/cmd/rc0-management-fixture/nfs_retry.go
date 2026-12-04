@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/nfsowner"
 )
@@ -127,5 +128,71 @@ func verifyNFSRetryAfterReboot(ctx context.Context, policy, directory string, ui
 	}
 	fmt.Printf("PHANTOWD_RC0_NFS_LOCK_RECLAIM_INPUT %s old_state=%d new_state=%d\n", original, prior.Counter, prior.NextCounter)
 	fmt.Println("PHANTOWD_RC0_NFS_RETRY_PREPARED previous_boot=verified counter=advanced original=retained stale=refused ordinary=fenced")
+	return startNFSFixtureRetry(ctx, policy, directory, original, report.Evidence, prior, retry.Successor)
+}
+
+func startNFSFixtureRetry(ctx context.Context, policy, directory, original, retryDigest string, prior, successor nfsowner.RecoveryIntent) error {
+	publish := func(digest string) error {
+		return publishInitGrant(ctx, proof, func(plan *bootPlan) {
+			plan.PolicySHA256 = fmt.Sprintf("%x", sha256.Sum256([]byte(policy)))
+			plan.NFSRecoverySHA256 = digest
+		})
+	}
+	if err := publish(retryDigest); err != nil {
+		return fmt.Errorf("publish successor NFS grant: %w", err)
+	}
+	history := fmt.Sprintf("%s/nfs-recovery-retry-archive-%d", root, successor.Counter)
+	if err := checkFixtureNFSRecoveryEnd(ctx, history, original, prior, nfsowner.RecoveryDeliverySummary{
+		PreviousBoot: true, Uncertain: 1,
+	}); err != nil {
+		return err
+	}
+	shadow, err := os.ReadFile(history + "/nfs-recovery-active/nfs-status/state")
+	if err != nil || len(shadow) != 4 || binary.NativeEndian.Uint32(shadow) != prior.NextCounter {
+		return errors.Join(errors.New("previous shadow monitor not archived"), err)
+	}
+	normalized, err := nfsLockFingerprint(root)
+	if err != nil || normalized == original {
+		return errors.Join(errors.New("successor monitor was not installed"), err)
+	}
+	if err := withdrawInitGrant(ctx); err != nil {
+		return err
+	}
+	var exit *exec.ExitError
+	if err := publish(prior.Evidence); !errors.As(err, &exit) || ctx.Err() != nil {
+		return fmt.Errorf("retired recovery digest published a new grant: %v", err)
+	}
+	if err := publish(retryDigest); err != nil {
+		return fmt.Errorf("republish adopted successor grant: %w", err)
+	}
+	if err := runInitHook(ctx, "start"); err != nil {
+		return err
+	}
+	lock, err := os.OpenFile(directory+"/"+fixtureLockFile, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	reclaim, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := waitFixtureNFSReclaim(reclaim, lock); err != nil {
+		return err
+	}
+	var next [4]byte
+	binary.NativeEndian.PutUint32(next[:], successor.NextCounter)
+	if err := finishFixtureNFSReclaim(ctx, lock, root+"/nfs-status/state", next[:]); err != nil {
+		return err
+	}
+	archive := fmt.Sprintf("%s/nfs-recovery-archive-%d", root, successor.Counter)
+	if err := checkFixtureNFSRecoveryEnd(ctx, archive, normalized, successor, nfsowner.RecoveryDeliverySummary{Acknowledged: 1}); err != nil {
+		return err
+	}
+	if err := checkFixtureNFSRecoveryEnd(ctx, history, original, prior, nfsowner.RecoveryDeliverySummary{
+		PreviousBoot: true, Uncertain: 1,
+	}); err != nil {
+		return err
+	}
+	fmt.Printf("PHANTOWD_RC0_NFS_RETRY_COMPLETE abandoned=%d delivered=%d reclaim=verified archives=verified republish=verified\n",
+		prior.NextCounter, successor.NextCounter)
 	return nil
 }

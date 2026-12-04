@@ -1702,8 +1702,14 @@ the stopped review now verifies both monitors and the previous-boot
 journal, and calculates a successor with a later counter and the union
 of admitted peers. Explicit confirmation retains that plan beside both
 originals. The isolated unreachable-peer campaign verifies this offline
-preparation across a real ARMv5 reboot. Admission of the successor to a
-new NFS boot and physical EX4 qualification remain open.
+preparation across a real ARMv5 reboot. Publishing an NFS-only boot
+grant for that exact successor adopts its canonical monitor, retains
+the earlier monitors and journal in an archive and hands the supervisor
+the later intent. Native ext4 tests resume each relocation boundary.
+In QEMU the same client survives the interrupted and unreachable
+server boots, receives only the successor counter, reclaims its lock
+and releases it through the original descriptor. Physical EX4
+qualification and review of incomplete unbound workspaces remain open.
 [Monitor state contract](src/phantowd-api/internal/nfsowner/README.md)
 [Interruption fixture](support/QEMU-FAST-TESTS.md#managed-nfsv3-lock-interruption)
 

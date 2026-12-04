@@ -75,7 +75,7 @@ func settleRC0NFSPromotion(ctx context.Context, root *os.File, installation stri
 	if rc0AbsentRole(root, rc0NFSRecoveryActiveRole) {
 		return nil
 	}
-	if !rc0AbsentRole(root, nfsowner.RecoveryRetryRole) {
+	if !rc0AbsentRole(root, nfsowner.RecoveryRetryRole) || !rc0AbsentRole(root, rc0NFSRetryAdoptingRole) {
 		return errRC0Review
 	}
 	work, err := openRC0Role(root, rc0NFSRecoveryActiveRole, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOATIME)
@@ -208,9 +208,13 @@ func syncRC0NFSPromotionDirs(root, work *os.File) error {
 }
 
 func readRC0NFSPromotion(work *os.File) (rc0NFSPromotion, error) {
+	return readRC0NFSExchangeProof(work, rc0NFSPromotionFormat)
+}
+
+func readRC0NFSExchangeProof(work *os.File, format string) (rc0NFSPromotion, error) {
 	var proof rc0NFSPromotion
 	data, err := readRC0NFSRecoveryFile(work, nfsowner.RecoveryPromotionRole, nfsowner.MaxRecoveryPromotionBytes)
-	if err != nil || json.Unmarshal(data, &proof) != nil || proof.Format != rc0NFSPromotionFormat ||
+	if err != nil || json.Unmarshal(data, &proof) != nil || proof.Format != format ||
 		proof.Original == 0 || proof.Recovered == 0 || proof.Original == proof.Recovered {
 		return proof, errRC0Review
 	}

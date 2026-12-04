@@ -29,14 +29,18 @@ type rc0NFSRecoveryBoot struct {
 	failed    atomic.Bool
 }
 
+func rc0NFSRecoveryGrantAllowed(plan rc0BootPlan, approval *rc0StorageApproval, policy []byte) bool {
+	return plan.NFSRecoverySHA256 != "" && approval != nil && approval.NFS != nil &&
+		approval.SMB == nil && approval.ISCSI == nil && plan.matchesPolicy(policy)
+}
+
 // This reuses the stopped review's full record and policy binding. It must
 // run under the state lock at publication and again in the boot supervisor.
 func validateRC0NFSRecoveryBoot(ctx context.Context, root *os.File, plan rc0BootPlan,
 	approval *rc0StorageApproval, policy []byte) (intent nfsowner.RecoveryIntent, stamp unix.Stat_t, backend rc0NFSRecoveryBackend, result error) {
-	if plan.NFSRecoverySHA256 == "" || approval == nil || approval.NFS == nil ||
-		approval.SMB != nil || approval.ISCSI != nil || !plan.matchesPolicy(policy) ||
+	if !rc0NFSRecoveryGrantAllowed(plan, approval, policy) ||
 		!rc0AbsentRole(root, rc0NFSRecoveryActiveRole) || !rc0AbsentRole(root, nfsowner.RecoveryDeliveryRole) ||
-		!rc0AbsentRole(root, nfsowner.RecoveryRetryRole) {
+		!rc0AbsentRole(root, nfsowner.RecoveryRetryRole) || !rc0AbsentRole(root, rc0NFSRetryAdoptingRole) {
 		return intent, stamp, backend, errRC0Review
 	}
 	desired, err := naspolicy.Decode(bytes.NewReader(policy))

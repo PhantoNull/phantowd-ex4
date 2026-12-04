@@ -114,9 +114,23 @@ func PublishRecoveryCounter(ctx context.Context, directory *os.File, counter uin
 	return publishRecoveryFile(ctx, directory, "state", data[:])
 }
 
+// PublishRecoveryPeer installs one validated record in a stopped, admitted
+// monitor layout. The caller supplies the qualified monitor UID and GID.
+func PublishRecoveryPeer(ctx context.Context, directory *os.File, peer RecoveryIntentPeer, owner uint32) error {
+	if ctx == nil || directory == nil || owner == 0 || !peer.Address.Is4() || !peer.Address.IsGlobalUnicast() ||
+		len(peer.Record) == 0 || len(peer.Record) > MaxRecoveryRecordBytes {
+		return ErrInvalid
+	}
+	return publishRecoveryFileOwned(ctx, directory, peer.Address.String(), peer.Record, owner)
+}
+
 // The unnamed file is discarded if interrupted before publication. Once
 // linked, settle the parent even if cancellation arrives after the link.
-func publishRecoveryFile(ctx context.Context, root *os.File, name string, data []byte) (result error) {
+func publishRecoveryFile(ctx context.Context, root *os.File, name string, data []byte) error {
+	return publishRecoveryFileOwned(ctx, root, name, data, 0)
+}
+
+func publishRecoveryFileOwned(ctx context.Context, root *os.File, name string, data []byte, owner uint32) (result error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -127,11 +141,16 @@ func publishRecoveryFile(ctx context.Context, root *os.File, name string, data [
 	}
 	file := os.NewFile(uintptr(fd), "rc0-nfs-recovery-file")
 	defer func() { result = errors.Join(result, file.Close()) }()
+	if owner != 0 {
+		if err := unix.Fchown(fd, int(owner), int(owner)); err != nil {
+			return err
+		}
+	}
 	if err := unix.Fchmod(fd, 0600); err != nil {
 		return err
 	}
 	var info unix.Stat_t
-	if unix.Fstat(fd, &info) != nil || info.Mode != unix.S_IFREG|0600 || info.Uid != 0 || info.Gid != 0 ||
+	if unix.Fstat(fd, &info) != nil || info.Mode != unix.S_IFREG|0600 || info.Uid != owner || info.Gid != owner ||
 		info.Nlink != 0 || info.Size != 0 {
 		return ErrReviewRequired
 	}

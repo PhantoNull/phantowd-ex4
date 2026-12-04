@@ -248,9 +248,22 @@ counter advances past the reserved generation. Confirmation through
 `--prepare-rc0-nfs-recovery=<review-digest>` publishes the private
 `nfs-recovery-retry.json` role and returns `retry-prepared`. Repeating
 the exact confirmation settles the same file. The old intent, journal
-and both monitor trees remain intact. Successor boot admission is a
-separate open transition. A same-boot journal, missing binding,
-retired temporary queue or conflicting promotion requires review.
+and both monitor trees remain intact during preparation.
+
+Publish an NFS-only boot grant with that confirmed retry digest in
+`nfs_recovery_sha256`. Publication rechecks the stopped policy and
+storage grants and normalizes the peer union at the reserved state
+counter. It seals both monitor inodes before moving the interrupted
+shadow, intent and journal, exchanges the normalized monitor into the
+original slot and publishes the successor intent. The archive
+`nfs-recovery-retry-archive-<reserved-counter>` retains the displaced
+original monitor, the prior shadow, intent, journal and confirmation.
+The root stays fenced until the exchange and archive are durable.
+The exact grant digest can resume the intermediate rename sequence or
+reopen the same pending successor from its archive. Init then uses
+the existing notifier, journal and drain at the later state number.
+A same-boot journal, missing binding, retired temporary queue or
+conflicting promotion requires review.
 
 The ordinary Linux constructor `NewManagedLinux` composes the controller, RPC
 helpers and export manager. It retains the explicit NFSD, namespace and

@@ -102,7 +102,10 @@ func check() error {
 	}
 	if phase == "nfs-lock-live-client" || phase == "nfs-lock-reclaim-server" || phase == "nfs-lock-boot-recovery-server" || phase == "nfs-lock-boot-recovery-unreachable-server" {
 		// These guests keep the lock through the server restart and its NLM grace period.
-		budget = 95 * time.Second
+		budget = 150 * time.Second
+	}
+	if phase == "nfs-lock-boot-retry-review-server" {
+		budget = 100 * time.Second
 	}
 	if phase == "smb-server" || phase == "smb-client" {
 		// The normal SMB fixture includes a second managed startup after the
