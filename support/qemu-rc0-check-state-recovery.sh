@@ -7,7 +7,7 @@ if [ "${1:-}" = --files ] && [ "$#" -eq 2 ]; then
     layout=$2
     set -- state-media
     case "$layout" in
-        file-services-read-only-save|file-services-staged-chap|stopped-network-review|state-inode-save|stopped-nas-review) layout=read-only-save ;;
+        file-services-read-only-save|file-services-staged-chap|stopped-network-review|state-inode-save|stopped-nas-review|state-block-save) layout=read-only-save ;;
     esac
     if [ "$layout" = read-only-save ]; then
         set -- "$@" state-media-read-only
@@ -39,12 +39,14 @@ require_chap_stage=0
 require_stopped_network_review=0
 require_inode_save=0
 require_stopped_nas_review=0
+require_block_save=0
 case "${1:-}" in
-    --require-state-inode-save|--require-stopped-nas-review)
+    --require-state-inode-save|--require-stopped-nas-review|--require-state-block-save)
         require_inode_save=1
         require_full_media_save=1
         require_repeated_save=1
-        [ "$1" != --require-stopped-nas-review ] || require_stopped_nas_review=1
+        [ "$1" = --require-state-inode-save ] || require_stopped_nas_review=1
+        [ "$1" != --require-state-block-save ] || require_block_save=1
         shift
         if [ "${1:-}" != state-media ]; then
             echo 'The inode exhaustion save applies only to the state-media phase' >&2
@@ -112,7 +114,7 @@ esac
 awk -v phase="$phase" -v summary="$summary" -v require_full_media_save="$require_full_media_save" \
     -v require_repeated_save="$require_repeated_save" -v require_file_service_save="$require_file_service_save" \
     -v require_chap_stage="$require_chap_stage" -v require_stopped_network_review="$require_stopped_network_review" \
-    -v require_inode_save="$require_inode_save" -v require_stopped_nas_review="$require_stopped_nas_review" '
+    -v require_inode_save="$require_inode_save" -v require_stopped_nas_review="$require_stopped_nas_review" -v require_block_save="$require_block_save" '
     BEGIN {
         expected_status[1] = "PHANTOWD_RC0_INIT_STATUS state=review-required"
         expected_status[2] = "PHANTOWD_RC0_INIT_REVIEW_REASON reason=network-trial-state-unconfirmed"
@@ -123,6 +125,7 @@ awk -v phase="$phase" -v summary="$summary" -v require_full_media_save="$require
         expected_status[7] = expected_status[5]
         expected_stopped_network = "PHANTOWD_RC0_STOPPED_NETWORK_REVIEW missing=review empty=stopped intent=review stage=review evidence=retained"
         expected_inode_save = "PHANTOWD_RC0_NAS_INODE_SAVE_REFUSAL nas=refused file_services=refused no_stage=verified policy=original explicit_retry=verified"
+        expected_block_save = "PHANTOWD_RC0_NAS_BLOCK_SAVE_REFUSAL nas=refused file_services=refused no_stage=verified policy=original explicit_retry=verified"
         expected_stopped_nas = "PHANTOWD_RC0_STOPPED_NAS_POLICY pending=review evidence=retained recovered=stopped stale_grant=review confirmed_grant=stopped"
         expected_nas_status[1] = "PHANTOWD_RC0_INIT_REVIEW_REASON reason=nas-policy-publication-unconfirmed"
         expected_nas_status[2] = expected_nas_status[1]
@@ -154,12 +157,16 @@ awk -v phase="$phase" -v summary="$summary" -v require_full_media_save="$require
         if ((phase != "state-media" && phase != "state-media-read-only") || step < 2 || unmount["kernel"] || $4 != state_disk || $5 != mode) failed = 1
     }
     /^PHANTOWD_RC0_NAS_FULL_MEDIA( |$)/ {
-        if (++full_media != 1 || phase != "state-media" || step != 2 || remounts != 2 ||
+        if (++full_media != 1 || phase != "state-media" || step != 2 || remounts != 2 || (require_block_save && block_save != 1) ||
             $0 != "PHANTOWD_RC0_NAS_FULL_MEDIA save=refused reason=enospc console=review pending=retained policy=original tls=original https=restored") failed = 1
     }
     /^PHANTOWD_RC0_NAS_INODE_SAVE_REFUSAL( |$)/ && require_inode_save {
         if (++inode_save != 1 || phase != "state-media" || step != 2 || remounts != 2 || full_media ||
             $0 != expected_inode_save) failed = 1
+    }
+    /^PHANTOWD_RC0_NAS_BLOCK_SAVE_REFUSAL( |$)/ && require_block_save {
+        if (++block_save != 1 || phase != "state-media" || step != 2 || inode_save != 1 || full_media ||
+            $0 != expected_block_save) failed = 1
     }
     /^PHANTOWD_RC0_NAS_REPEATED_FULL_MEDIA( |$)/ {
         if (++repeated != 1 || phase != "state-media" || step != 2 || full_media != 1 ||

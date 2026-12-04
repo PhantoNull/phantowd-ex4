@@ -336,7 +336,7 @@ jobs:
           reports="$RUNNER_TEMP/phantowd-rc0"
           comparison="$RUNNER_TEMP/phantowd-rc0-comparison/rc0-armv5"
           evidence="$RUNNER_TEMP/rc0-state-recovery"
-          recovery_logs=$(sh support/qemu-rc0-check-state-recovery.sh --files stopped-nas-review)
+          recovery_logs=$(sh support/qemu-rc0-check-state-recovery.sh --files state-block-save)
           set -- $recovery_logs
           mkdir "$evidence"
           for name do cp "$reports/$name" "$evidence/"; done
@@ -740,7 +740,7 @@ jobs:
           for lane in one two; do
             sh support/rc0-reproducibility-receipt.sh --verify-state-recovery \
               "$RUNNER_TEMP/rc0-state-recovery/phantowd-rc0-state-recovery-$GITHUB_RUN_ATTEMPT-$lane" \
-              "$RUNNER_TEMP/rc0-reproducibility.txt" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$lane" stopped-nas-review
+              "$RUNNER_TEMP/rc0-reproducibility.txt" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$lane" state-block-save
           done
 
       - name: Download the two NFS lock recovery records
