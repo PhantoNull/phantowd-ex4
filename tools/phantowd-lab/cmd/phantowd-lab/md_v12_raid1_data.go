@@ -17,6 +17,8 @@ func inspectMDV12RAID1DataSet(args []string, output io.Writer) (int, error) {
 	flags := flag.NewFlagSet("inspect-md-v1.2-image-set", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	inspectExt := flags.Bool("inspect-ext", false, "")
+	var expectedDataSHA256 string
+	bindRAID1DataDigest(flags, &expectedDataSHA256)
 	var requested *filesystemSpaceRequest
 	loadBudget := bindFilesystemByteRequest(flags, &requested)
 	var partitions []int
@@ -25,7 +27,7 @@ func inspectMDV12RAID1DataSet(args []string, output io.Writer) (int, error) {
 		return 1, err
 	}
 	if partitions == nil {
-		return 1, errors.New("usage: phantowd-lab inspect-md-v1.2-image-set --compare-raid1-data [--inspect-ext [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE [--restore-space-estimate-sha256 SHA256]]] --gpt-partitions N,N[,N[,N]] DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]")
+		return 1, errors.New("usage: phantowd-lab inspect-md-v1.2-image-set --compare-raid1-data [--expected-raid1-data-sha256 SHA256] [--inspect-ext [--required-per-filesystem-bytes UINT64 | --restore-space-estimate FILE [--restore-space-estimate-sha256 SHA256]]] --gpt-partitions N,N[,N[,N]] DISK-IMAGE-1 DISK-IMAGE-2 [DISK-IMAGE-3 [DISK-IMAGE-4]]")
 	}
 	if requested != nil && !*inspectExt {
 		return 1, errors.New(requested.flagName() + " requires --inspect-ext")
@@ -87,7 +89,7 @@ func inspectMDV12RAID1DataSet(args []string, output io.Writer) (int, error) {
 	if err != nil {
 		return 1, err
 	}
-	result.RAID1Data, err = compareMDV12RAID1Data(inputs, components, result.Comparison, *inspectExt)
+	result.RAID1Data, err = compareMDV12RAID1Data(inputs, components, result.Comparison, *inspectExt, expectedDataSHA256)
 	if err != nil {
 		return 1, err
 	}
@@ -102,10 +104,11 @@ func inspectMDV12RAID1DataSet(args []string, output io.Writer) (int, error) {
 }
 
 func compareMDV12RAID1Data(inputs []raid1DataInput, components []diskimage.MDV12ImageComponent,
-	set diskimage.MDV12ImageSetReport, inspectExt bool) (*raid1DataComparison, error) {
+	set diskimage.MDV12ImageSetReport, inspectExt bool, expected string) (*raid1DataComparison, error) {
 	result := &raid1DataComparison{
-		Status:  "unavailable",
-		Finding: "data comparison requires one metadata-consistent MD v1.2 RAID1 array with exactly its active members",
+		Status:             "unavailable",
+		ExpectedDataSHA256: expected,
+		Finding:            "data comparison requires one metadata-consistent MD v1.2 RAID1 array with exactly its active members",
 	}
 	if set.UnqualifiedComponents != 0 || set.UnidentifiedCandidateComponents != 0 || len(set.Arrays) != 1 {
 		return result, nil
@@ -128,5 +131,5 @@ func compareMDV12RAID1Data(inputs []raid1DataInput, components []diskimage.MDV12
 		inputs[index].data = io.NewSectionReader(inputs[index].data, int64(md.ComponentDataOffsetSectors*logicalSector),
 			int64(array.ArraySizeSectors*logicalSector))
 	}
-	return compareRAID1Extent(inputs, int64(array.ArraySizeSectors*logicalSector), inspectExt)
+	return compareRAID1Extent(inputs, int64(array.ArraySizeSectors*logicalSector), inspectExt, expected)
 }

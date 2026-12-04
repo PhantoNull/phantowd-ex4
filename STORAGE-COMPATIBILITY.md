@@ -101,6 +101,14 @@ with different partition numbers and offsets. A host control changed a reserved
 byte and kept the result identical. The host and ARMv5 runs both requested
 review for a change to the last byte in the declared extent. The parser
 preserved the input image checksums.
+The MD 1.0 and 1.2 comparisons also record the SHA-256 of the matching
+logical extent. To verify an offline replay against independently recorded
+data evidence, pass `--expected-raid1-data-sha256` with that digest. The digest
+covers the logical extent and excludes the partition table, member
+superblocks and unused tails. A different digest requests review and
+withholds the ext observation even when every supplied member agrees.
+Keep the digest, extent length and source provenance together.
+
 For either metadata version, `--inspect-ext` can also read the ext-family
 superblock from the bytes that matched on every active member. Record the
 filesystem's declared size, feature and recovery flags, and space counters

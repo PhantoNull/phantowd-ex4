@@ -3346,6 +3346,15 @@ not host/QEMU progress.
   The native and ARMv5 fixtures agreed on an exact fit and a one-byte
   shortfall for both metadata versions. The fixtures used the independent
   `dumpe2fs` counters from the synthetic ext4 reference.
+  Both RAID1 comparators now hash the single matching logical extent while
+  comparing members. They can check an independently recorded SHA-256 and
+  withhold the ext observation and recorded capacity when it differs. The
+  MD 1.0 fixture reads the Linux kernel's assembled virtual device before
+  stopping the array, then verifies that its byte count and hash match both
+  offline component views. For MD 1.2, an ARMv5 replay built a 16 MiB mirror
+  with different member offsets. The kernel, the ARMv5 tool, the native tool
+  and independent reads at both offsets agreed. A final-byte difference
+  withheld the common digest. Both rehearsals used disposable generic disks.
   The offline share identity review checks numeric file owners, owning groups
   and named access and default ACL entries against an independently pinned
   destination roster. It reports unresolved numeric IDs and additional system
