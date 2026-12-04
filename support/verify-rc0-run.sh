@@ -131,6 +131,9 @@ case "$workflow" in
     *'--verify-smb-with-read-only '*) set -- "$@" smb-with-read-only:smb ;;
     *'--verify-smb '*) set -- "$@" smb:smb ;;
 esac
+case "$workflow" in
+    *'--verify-iscsi '*) set -- "$@" iscsi:iscsi ;;
+esac
 state_recovery_layout=complete
 case "$workflow" in
     *'--files file-services-staged-chap)'*) state_recovery_layout=file-services-staged-chap ;;

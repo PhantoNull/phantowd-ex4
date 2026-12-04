@@ -38,6 +38,10 @@ SMB_CLIENT = (
 )
 SMB_LOSS_CLIENT = "PHANTOWD_RC0_SMB_LOSS_CLIENT read=verified write=verified new_connection=dropped"
 ISCSI_LOSS_CLIENT = "PHANTOWD_RC0_ISCSI_LOSS_CLIENT original_io=verified new=dropped established=dropped"
+ISCSI_CLIENT = (
+    "PHANTOWD_LIO_NETWORK_CLIENT unlisted=dropped chap=verified "
+    "new_fenced=dropped original_io=verified logout=verified"
+)
 SMB_ENROLLMENT = (
     "PHANTOWD_RC0_SMB_ENROLLMENT cli=verified early_enable=refused "
     "replacement=refused live_state=refused"
@@ -247,17 +251,16 @@ PAIRS = {
             "busy_stop=refused https=preserved write=verified release=verified",
             "PHANTOWD_RC0_ISCSI_RESTORE_SERVER backup=unchanged restored_checkpoints=retained "
             "protocol_writes=verified extents=verified",
-            "PHANTOWD_RC0_ISCSI_ROTATION live=refused old_grant=refused stale=refused intent=retained retry=verified "
-            "revision=2 original_luns=verified",
             "PHANTOWD_RC0_ISCSI_ROTATION_STAGE approved=published original_inode=retained intent=preserved retry=verified",
             "PHANTOWD_RC0_ISCSI_ROTATION_RECOVERY pre_rename=refused mismatch=refused pending=refused "
             "published_inode=retained retry=verified",
+            "PHANTOWD_RC0_ISCSI_ROTATION live=refused old_grant=refused stale=refused intent=retained retry=verified "
+            "revision=2 original_luns=verified",
             "PHANTOWD_RC0_STATE_UNMOUNTED phase=iscsi-server",
         ),
-        "client": ("PHANTOWD_LIO_NETWORK_CLIENT unlisted=dropped chap=verified "
-                   "new_fenced=dropped original_io=verified logout=verified",
-                   "PHANTOWD_RC0_ISCSI_ROTATION_CLIENT old_chap=refused new_chap=authenticated "
+        "client": ("PHANTOWD_RC0_ISCSI_ROTATION_CLIENT old_chap=refused new_chap=authenticated "
                    "prior_blocks=verified logout=verified",
+                   ISCSI_CLIENT,
                    "PHANTOWD_RC0_ISCSI_RESTORE_CLIENT lun_0=read lun_7=read before_write=true"),
     },
     "iscsi-loss": {
@@ -348,7 +351,7 @@ for index, stage in enumerate(("seed", "candidate", "fallback")):
             f"PHANTOWD_RC0_STATE_UNMOUNTED phase={protocol}-server",
         ),
         "client": (
-            PAIRS["iscsi"]["client"][0],
+            ISCSI_CLIENT,
             f"PHANTOWD_RC0_ISCSI_ARCHIVE_CLIENT phase={protocol}-client stage={index} "
             "prior_blocks=verified new_blocks=flushed",
         ),
@@ -501,7 +504,7 @@ def check_guest(protocol, role, code, log, archive_rollback=False, squashfs=Fals
     return None
 
 
-def verify_smb_evidence(server, client, protocol):
+def verify_service_evidence(server, client, protocol):
     for role, log in (("server", server), ("client", client)):
         lines = log.read_text(errors="replace").splitlines()
         markers = PAIRS[protocol][role]
@@ -510,11 +513,12 @@ def verify_smb_evidence(server, client, protocol):
             markers = (SAMBA_STATE_RECOVERY, enrollment, SMB_LISTENING, *after_listening)
         expected = [EXT2_ROOT, *markers, REBOOT]
         recognized = set(expected) | {SQUASHFS_ROOT}
+        result_names = {marker.partition(" ")[0] for marker in markers} if protocol == "iscsi" else set()
         sequence = []
         for line in lines:
             if GUEST_REBOOT.fullmatch(line):
                 sequence.append(REBOOT)
-            elif line in recognized:
+            elif line in recognized or line.partition(" ")[0] in result_names:
                 sequence.append(line)
         if sequence != expected or not has_clean_guest_markers(protocol, role, lines):
             raise RuntimeError(f"RC0 {protocol} {role} lacks the ordered ext2 boot, service and reboot evidence")
@@ -984,11 +988,15 @@ if __name__ == "__main__":
                          "SERVER_LOG CLIENT_LOG SOURCE_RECORD IMAGE_CHECKSUMS")
             print(json.dumps(report_mixed_observation(*map(Path, sys.argv[2:])),
                              sort_keys=True))
-        elif sys.argv[1:2] in (["--smb-evidence"], ["--smb-read-only-evidence"]):
+        elif sys.argv[1:2] in (["--smb-evidence"], ["--smb-read-only-evidence"], ["--iscsi-evidence"]):
             if len(sys.argv) != 4:
                 sys.exit(f"Usage: qemu-rc0-pair.py {sys.argv[1]} SERVER_LOG CLIENT_LOG")
-            protocol = "smb" if sys.argv[1] == "--smb-evidence" else "smb-storage-read-only"
-            verify_smb_evidence(*map(Path, sys.argv[2:]), protocol)
+            protocol = {
+                "--smb-evidence": "smb",
+                "--smb-read-only-evidence": "smb-storage-read-only",
+                "--iscsi-evidence": "iscsi",
+            }[sys.argv[1]]
+            verify_service_evidence(*map(Path, sys.argv[2:]), protocol)
         elif sys.argv[1:2] == ["--mixed-storage-read-only-evidence"]:
             if len(sys.argv) != 4:
                 sys.exit("Usage: qemu-rc0-pair.py --mixed-storage-read-only-evidence SERVER_LOG CLIENT_LOG")

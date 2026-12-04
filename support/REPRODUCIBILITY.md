@@ -1082,6 +1082,25 @@ The comparison job requires both records before publishing its full receipt.
 The offline run verifier also requires them when replaying a workflow that
 collected them. Use `--verify-smb` on older two-log Samba archives.
 
+## Recheck staged iSCSI credential recovery
+
+Keep the `phantowd-rc0-iscsi-ATTEMPT-LANE` archive for each lane with
+the comparison receipt from the same run and attempt. The archive keeps
+both ext2 guest logs, source identity and image checksums for 30 days.
+The ordered evidence checks publication of the original staged inode,
+recovery while the intent is retained, and shutdown. The initiator must
+refuse the old CHAP value, authenticate with the replacement, read the
+previous checkpoints on both LUNs and log out.
+
+```sh
+sh support/rc0-reproducibility-receipt.sh --verify-iscsi \
+  "$ISCSI_ARTIFACT" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE"
+```
+
+The comparison requires the archive from each lane before publishing its
+receipt. The offline verifier follows the requirements of the exact
+workflow checkout when replaying current or earlier runs.
+
 ## Check the RC0 cooling startup hold
 
 The independent builds retain a serial log under

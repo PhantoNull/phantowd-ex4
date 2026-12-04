@@ -82,6 +82,18 @@ class RoutingTests(unittest.TestCase):
         self.assertIn("smb:smb ;;", replay)
         self.assertIn("smb-with-read-only:smb ;;", replay)
 
+    def test_iscsi_rotation_evidence_is_required_in_both_current_replays(self):
+        workflow = (ROOT / ".github/workflows/rc0-reproducibility.yml").read_text()
+        build, compare = workflow.split("  compare-compiled:\n", 1)
+        self.assertIn("name: phantowd-rc0-iscsi-${{ github.run_attempt }}-${{ matrix.instance }}", build)
+        self.assertIn("set -- rc0-management.iscsi-server.log rc0-management.iscsi-client.log", build)
+        self.assertIn("pattern: phantowd-rc0-iscsi-${{ github.run_attempt }}-*", compare)
+        self.assertIn("--verify-iscsi ", compare)
+        self.assertLess(compare.index("--verify-iscsi "), compare.index("Keep the successful comparison receipt"))
+        replay = (ROOT / "support/verify-rc0-run.sh").read_text()
+        self.assertIn("*'--verify-iscsi '*)", replay)
+        self.assertIn("iscsi:iscsi ;;", replay)
+
     def test_mixed_read_only_storage_evidence_is_required_in_both_current_replays(self):
         workflow = (ROOT / ".github/workflows/rc0-reproducibility.yml").read_text()
         build, compare = workflow.split("  compare-compiled:\n", 1)

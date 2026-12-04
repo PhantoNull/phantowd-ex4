@@ -183,6 +183,24 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Record staged iSCSI CHAP recovery and the original LUNs
+        run: |
+          reports="$RUNNER_TEMP/phantowd-rc0"
+          comparison="$RUNNER_TEMP/phantowd-rc0-comparison/rc0-armv5"
+          evidence="$RUNNER_TEMP/rc0-iscsi"
+          set -- rc0-management.iscsi-server.log rc0-management.iscsi-client.log
+          mkdir "$evidence"
+          cp "$reports/$1" "$reports/$2" "$reports/source.txt" "$comparison/SHA256SUMS" "$evidence/"
+          (cd "$evidence" && sha256sum "$@" source.txt SHA256SUMS > evidence.sha256)
+
+      - name: Keep the small iSCSI recovery evidence
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: phantowd-rc0-iscsi-${{ github.run_attempt }}-${{ matrix.instance }}
+          path: ${{ runner.temp }}/rc0-iscsi/
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Record the successful update trial
         run: |
           reports="$RUNNER_TEMP/phantowd-rc0"
@@ -778,6 +796,20 @@ jobs:
           for lane in one two; do
             sh support/rc0-reproducibility-receipt.sh --verify-smb-with-read-only \
               "$RUNNER_TEMP/rc0-smb/phantowd-rc0-smb-$GITHUB_RUN_ATTEMPT-$lane" \
+              "$RUNNER_TEMP/rc0-reproducibility.txt" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$lane"
+          done
+
+      - name: Download the two iSCSI recovery records
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: phantowd-rc0-iscsi-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/rc0-iscsi
+
+      - name: Verify iSCSI recovery and LUN readback against both builds
+        run: |
+          for lane in one two; do
+            sh support/rc0-reproducibility-receipt.sh --verify-iscsi \
+              "$RUNNER_TEMP/rc0-iscsi/phantowd-rc0-iscsi-$GITHUB_RUN_ATTEMPT-$lane" \
               "$RUNNER_TEMP/rc0-reproducibility.txt" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$lane"
           done
 
