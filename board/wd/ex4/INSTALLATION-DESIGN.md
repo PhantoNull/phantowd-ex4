@@ -50,7 +50,9 @@ evidence before doing the comparison. Record any unassigned gaps separately.
 ```sh
 python3 -B support/compare-ex4-partition-maps.py \
   "$BOOTLOADER_MAP" "$LINUX_MAP" \
-  --chip-bytes "$CHIP_DATA_BYTES" --erase-bytes "$ERASE_BLOCK_BYTES"
+  --chip-bytes "$CHIP_DATA_BYTES" --erase-bytes "$ERASE_BLOCK_BYTES" \
+  --bootloader-map-sha256 "$BOOTLOADER_MAP_SHA256" \
+  --linux-map-sha256 "$LINUX_MAP_SHA256"
 ```
 
 Exit 0 reports matching ranges. Exit 1 reports a difference or an invalid
@@ -58,6 +60,8 @@ source file. Exit 2 reports invalid arguments or geometry. Both maps must
 be regular files of up to 16 KiB with distinct file identities. Each role
 is unique within its map and must be aligned, non-overlapping and inside
 the chip.
+The optional digest arguments are a pair. Use the SHA-256 values retained in
+the independent review records to bind the comparison to those exact files.
 The report gives the file digests and names the differing roles. Retain the
 input files and the original source records. Agreement is evidence of the
 reported ranges. Per-unit identity, enumeration, bad-block reserves and
@@ -66,7 +70,9 @@ boot recovery still require the independent checks below.
 The capture checker can also verify the complete window for one named role
 in the two maps. Supply both reviewed files and the role alongside the normal
 size and digest arguments. A disagreement, aliased map input or mismatched
-range stops the check before it opens the capture.
+digest or range stops the check before it opens the capture. The checker holds
+both inputs through capture validation and refuses replacement before reporting
+the result, including replacement with identical bytes.
 [Check an existing capture on the host](NAND-RECOVERY-RESEARCH.md#check-an-existing-capture-on-the-host)
 
 ## Candidate layouts — no default selected
