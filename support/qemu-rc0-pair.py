@@ -48,6 +48,9 @@ SMB_STOP = (
 )
 SMB_LISTENING = "PHANTOWD_RC0_SMB_LISTENING scope=qemu-armv5"
 MIXED_LISTENING = "PHANTOWD_RC0_MIXED_LISTENING scope=qemu-armv5"
+MIXED_SOCKET_DRAIN = (
+    "PHANTOWD_RC0_MIXED_SOCKET_DRAIN tcp_listeners=zero bound_udp=zero before_start=verified after_drain=verified"
+)
 DEFERRED_CLIENT_MARKERS = {
     "smb": SMB_LISTENING,
     "mixed": MIXED_LISTENING,
@@ -381,7 +384,7 @@ SAMBA_STATE_RECOVERY = (
 
 def check_guest(protocol, role, code, log, archive_rollback=False, squashfs=False,
                 *, require_full_volume=False, require_memory_pressure=False, require_cooling_iscsi_read=False,
-                require_samba_state_recovery=False, require_no_oom=False):
+                require_samba_state_recovery=False, require_no_oom=False, require_socket_drain=False):
     lines = log.read_text(errors="replace").splitlines()
     if code or not has_clean_guest_markers(protocol, role, lines, archive_rollback):
         print("\n".join(lines[-32:]), file=sys.stderr)
@@ -415,6 +418,10 @@ def check_guest(protocol, role, code, log, archive_rollback=False, squashfs=Fals
         terminal = PAIRS["mixed"]["server"][-2] if role == "server" else PAIRS["mixed"]["client"][0]
         check_mixed_oom(lines, terminal, required=require_no_oom)
     if protocol == "mixed" and role == "server":
+        drain = [line for line in lines if line.startswith("PHANTOWD_RC0_MIXED_SOCKET_DRAIN")]
+        if (require_socket_drain or drain) and (
+                drain != [MIXED_SOCKET_DRAIN] or lines.index(MIXED_SOCKET_DRAIN) >= lines.index(terminal)):
+            raise RuntimeError("RC0 mixed server lacks the socket drain result")
         observation = mixed_observation(lines)
         if observation is None:
             raise RuntimeError("RC0 mixed server resource observation is missing or invalid")
@@ -619,6 +626,7 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
                     check_guest(protocol, role, code, log, archive_rollback, squashfs=squashfs,
                                 require_full_volume=protocol == "mixed", require_memory_pressure=protocol == "mixed",
                                 require_no_oom=protocol == "mixed",
+                                require_socket_drain=protocol == "mixed",
                                 require_cooling_iscsi_read=protocol == "mixed-cooling-loss",
                                 require_samba_state_recovery=samba_state_recovery)
                     pending.remove(role)

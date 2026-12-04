@@ -788,6 +788,21 @@ class BuildFeedbackTests(unittest.TestCase):
                     self.assertEqual(report["image_checksums_sha256"],
                                      hashlib.sha256(manifest).hexdigest())
                     self.assertFalse(report["installable"])
+                    with self.assertRaisesRegex(RuntimeError, "lacks the socket drain result"):
+                        pair.check_guest("mixed", "server", 0, server, require_socket_drain=True)
+                    for drain in (pair.MIXED_SOCKET_DRAIN, pair.MIXED_SOCKET_DRAIN + " extra"):
+                        server.write_text("\n".join((drain, *server_markers, observation, reboot)) + "\n")
+                        if drain == pair.MIXED_SOCKET_DRAIN:
+                            pair.check_guest("mixed", "server", 0, server, require_socket_drain=True)
+                        else:
+                            with self.assertRaisesRegex(RuntimeError, "lacks the socket drain result"):
+                                pair.check_guest("mixed", "server", 0, server)
+                    for misplaced in ((*server_markers, pair.MIXED_SOCKET_DRAIN),
+                                      (pair.MIXED_SOCKET_DRAIN, pair.MIXED_SOCKET_DRAIN, *server_markers)):
+                        server.write_text("\n".join((*misplaced, observation, reboot)) + "\n")
+                        with self.assertRaisesRegex(RuntimeError, "lacks the socket drain result"):
+                            pair.check_guest("mixed", "server", 0, server)
+                    server.write_text("\n".join((*server_markers, observation, reboot)) + "\n")
                     with self.assertRaisesRegex(RuntimeError, "lacks the guest memory pressure result"):
                         pair.check_guest("mixed", "server", 0, server, require_memory_pressure=True)
                     pressure = pair.MIXED_PRESSURE_PREFIX + (

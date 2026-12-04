@@ -4784,6 +4784,12 @@ and failed-update recovery demonstrated beyond merely reaching a boot prompt.
   Only authenticated HTTPS on IPv4 loopback may listen during the hold.
   The surrounding snapshots require zero TCP listeners and zero bound UDP sockets.
   This evidence covers the isolated cooling-hold boot grant and its shutdown.
+  The normal mixed QEMU case also requires zero TCP listeners and zero bound
+  UDP sockets before startup and after closing the fixture rendezvous and
+  draining all three data services. While NFSv3 is active, the kernel adds
+  four NLM sockets outside the current three-port ingress policy. The
+  [NFS owner record](src/phantowd-api/internal/nfsowner/README.md) documents
+  the isolated port-assignment control and the remaining NLM qualification.
   The same authenticated status reports the supervisor's cooling startup
   decision separately from the service states. The dashboard can show the
   hold with no configured data services. The cooling-hold fixture checks

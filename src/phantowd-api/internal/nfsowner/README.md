@@ -58,6 +58,25 @@ The full ARMv5 peer runner opens the shipped nft binary and calls
 peer to time out on all three TCP ports, the admitted peer to connect,
 and a UDP packet to be dropped before the admitted NFS mount and write.
 The legacy-base peer mode reports its export-policy scope separately.
+
+The NFSv3 kernel also starts the Network Lock Manager (NLM) with NFSD.
+In an isolated RC0 ARMv5 mixed-service boot, the four NLM sockets bound
+dynamic ports for IPv4 and IPv6 TCP and UDP. The current three-port filter
+covers rpcbind, mountd and NFSD. Qualification of NLM exposure is open.
+A separate guest using boot-time lockd port assignments showed that all
+four sockets used the assigned port, and rpcbind confirmed program 100021
+on the assigned IPv4 TCP and UDP port. The mixed peer uses a
+`nolock` mount, so its successful I/O does not exercise NLM locking.
+[Linux 6.18.55 NFSD startup](https://raw.githubusercontent.com/gregkh/linux/v6.18.55/fs/nfsd/nfssvc.c) ·
+[Linux 6.18.55 lockd listener setup](https://raw.githubusercontent.com/gregkh/linux/v6.18.55/fs/lockd/svc.c)
+
+Before qualifying a release configuration, verify which NLM transports it
+supports, bind any required transport to a reviewed port, and apply the
+admitted interface and source policy before NFSD starts. Verify the policy
+with an authorized client and a refused client, through startup, quarantine
+and drain. Any advertised NFS locking support needs independent client
+locking and recovery tests.
+
 The ordinary Linux constructor `NewManagedLinux` composes the controller, RPC
 helpers and export manager. It retains the explicit NFSD, namespace and
 executable grants before startup, then sequences rpcbind, NFSD, mountd and
