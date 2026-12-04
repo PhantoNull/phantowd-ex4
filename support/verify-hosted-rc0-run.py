@@ -221,9 +221,12 @@ def export_native_release(root, destination, attempt, report, inventory):
     (stage / "payloads.sha256").write_bytes(checksums)
     (stage / "archives.sha256").write_text(inventory, encoding="ascii")
     (stage / "verified-run.txt").write_text(report, encoding="ascii")
-    subprocess.run(["mv", "--no-clobber", "--no-target-directory", "--", stage, destination], check=True)
-    if stage.exists():
+    move = subprocess.run(["mv", "--no-clobber", "--no-target-directory", "--", stage, destination], check=False)
+    if stage.exists() and os.path.lexists(destination):
         raise FileExistsError(f"native release output already exists: {destination}")
+    move.check_returncode()
+    if stage.exists():
+        raise ValueError("the verified native release could not be published")
 
 
 def verify_run(args):
