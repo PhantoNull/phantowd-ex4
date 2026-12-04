@@ -28,6 +28,7 @@ func proveNetworkPublicationRecovery(ctx context.Context, credentials []byte) er
 	const intent = directory + "/network-trial.intent"
 	const approved = "/run/rc0-fixture-network-current.json"
 	const different = "/run/rc0-fixture-network-candidate.json"
+	const proposalFile = root + "/network-ipv4-proposal.json"
 	const previousAddr = "198.18.0.10/24"
 	const candidateAddr = "198.18.0.11/24"
 	const mac = "52:54:00:12:34:01"
@@ -116,7 +117,7 @@ func proveNetworkPublicationRecovery(ctx context.Context, credentials []byte) er
 		return errors.New("network recovery accepted a staged confirmation or an unapproved current record")
 	}
 	if err := errors.Join(
-		os.WriteFile(root+"/network-ipv4-proposal.json", proposal, 0600),
+		os.WriteFile(proposalFile, proposal, 0600),
 		os.WriteFile(proof, []byte(managementPolicy), 0600),
 		prepareStorageApproval(0),
 	); err != nil {
@@ -179,6 +180,9 @@ func proveNetworkPublicationRecovery(ctx context.Context, credentials []byte) er
 	if err := publish(); err != nil {
 		return err
 	}
+	if err := checkStoppedNetworkProposal(ctx, proposalFile, proposal); err != nil {
+		return err
+	}
 	if err := runInitHook(ctx, "start"); err != nil {
 		return err
 	}
@@ -221,6 +225,47 @@ func proveNetworkPublicationRecovery(ctx context.Context, credentials []byte) er
 	}
 	fmt.Println("PHANTOWD_RC0_NETWORK_OFFER_REVIEW first_offer=verified existing_alias=refused runtime_drift=review-required original_restored=verified journal=unchanged")
 	fmt.Println("PHANTOWD_RC0_NETWORK_PUBLICATION_RECOVERY review=observed proof=independent boot_grant=refused stage=retained intent=confirmed current=unchanged prior_address=selected candidate=absent https=authenticated")
+	return nil
+}
+
+func checkStoppedNetworkProposal(ctx context.Context, path string, approved []byte) error {
+	if err := checkInitStatus(ctx, "stopped", ""); err != nil {
+		return err
+	}
+	original, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	// Retain the original inode alongside the fixture's altered copy.
+	retained := path + ".fixture-retained"
+	if err := os.Rename(path, retained); err != nil {
+		return err
+	}
+	const reason = "network-trial-proposal-unconfirmed"
+	if err := checkInitStatus(ctx, "review-required", reason); err != nil {
+		return fmt.Errorf("missing network proposal: %w", err)
+	}
+	altered := append(bytes.Clone(approved), '\n')
+	if err := os.WriteFile(path, altered, 0600); err != nil {
+		return err
+	}
+	before, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if err := checkInitStatus(ctx, "review-required", reason); err != nil {
+		return fmt.Errorf("changed network proposal: %w", err)
+	}
+	if err := checkFixtureNetworkEvidence(path, before, altered); err != nil {
+		return err
+	}
+	if err := os.Rename(retained, path); err != nil {
+		return err
+	}
+	if err := errors.Join(checkFixtureNetworkEvidence(path, original, approved), checkInitStatus(ctx, "stopped", ""), runtimeAbsent()); err != nil {
+		return err
+	}
+	fmt.Println("PHANTOWD_RC0_STOPPED_NETWORK_PROPOSAL exact=stopped missing=review changed=review restored=stopped evidence=retained")
 	return nil
 }
 

@@ -1342,6 +1342,7 @@ and refuses non-Versatile PB machines. See the
   | `samba-state-unconfirmed` | The stopped grant found unfinished Samba state provisioning or could not confirm the layout of its published state. |
   | `network-trial-state-unconfirmed` | The grant enables an IPv4 trial, and its stopped journal directory is missing or could not be verified. An existing, verified empty journal is ready for first use. |
   | `network-trial-publication-unconfirmed` | The stopped IPv4 trial journal still has a staged record or publication intent. Use the existing offline journal review before reconciling publication. |
+  | `network-trial-proposal-unconfirmed` | The stopped grant names an IPv4 trial proposal that could not be verified against its approved digest and port slot. Check the original proposal and its approval before starting management. |
   | `storage-registry-unconfirmed` | A stopped grant could not confirm the registry revision, volume IDs, and filesystem UUIDs against its approval. |
   | `storage-target-unconfirmed` | A service mount target is unavailable or still mounted while the supervisor is stopped. |
   | `storage-source-unconfirmed` | A source mount is unavailable or its mount identity or access mode differs from the stopped grant. |

@@ -221,6 +221,11 @@ func stoppedRC0StateReview(ctx context.Context, grants *rc0BootGrants) string {
 		if network.StagePresent || network.IntentPresent {
 			return "network-trial-publication-unconfirmed"
 		}
+		if grants.record.NetworkTrialProposalSHA256 != "" {
+			if _, err := readRC0IPv4TrialProposal(root, grants.record); err != nil {
+				return "network-trial-proposal-unconfirmed"
+			}
+		}
 	}
 	if grants.approval != nil {
 		return reviewStoppedRC0Storage(ctx, root, grants.approval)
