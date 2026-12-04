@@ -118,6 +118,18 @@ interruption failed, and a complete response with the wrong SHA-256 failed.
 
 ## Recheck a retained QEMU baseline
 
+For an available successful GitHub Actions run, replay the four hosted
+archives from an exact, clean checkout. Use an authenticated `gh`, Python 3,
+Git and GNU coreutils.
+
+```sh
+python3 -B support/verify-hosted-rc0-run.py --profile qemu-baseline \
+  "$QEMU_CHECKOUT" "$RUN_ID" "$RUN_ATTEMPT"
+```
+
+The command checks each archive's GitHub size and SHA-256, reconstructs the
+receipt, compares it byte for byte and removes the temporary downloads.
+
 For runs that publish `phantowd-qemu-artifact-evidence`, retain that archive,
 `phantowd-qemu-research-source`, `phantowd-qemu-armv5` and
 `phantowd-ex4-dtb-research` from the same successful run attempt. Use the exact
@@ -167,6 +179,22 @@ bound to this run's receipt, and the packaged API's Go modules match its
 SBOM. The replayed receipt has SHA-256
 `08da51542f925eefb0e6b6ccd53f87df20b46fa91f875c4f8990d3f4c431d80a`.
 [Exact develop baseline](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47225435128)
+
+## Recheck an EX4 Stage B3 build
+
+```sh
+python3 -B support/verify-hosted-rc0-run.py --profile ex4-stage-b3 \
+  "$EX4_CHECKOUT" "$RUN_ID" "$RUN_ATTEMPT"
+```
+
+With `fdtget` on `PATH`, the replay verifies the hosted archive and exact
+source record, audits the kernel configuration and compiled device tree,
+and matches the embedded configuration, initramfs and tracked overlay.
+The receipt binds the
+compile-only package to the GitHub attempt and its archive inventory.
+The eight Stage B3 payloads on promoted `develop` at `3b98b431` match the
+audited PR #347 merge tree, including the wrapped and appended images.
+[Exact develop Stage B3 build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47305919037)
 
 ## Recheck a retained RC0 build
 

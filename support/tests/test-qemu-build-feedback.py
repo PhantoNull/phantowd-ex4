@@ -126,6 +126,11 @@ class BuildFeedbackTests(unittest.TestCase):
                 verifier["match_attempt"]({**attempt, "event": "push"}, ROOT, merge, 42, 2)
         with self.assertRaisesRegex(ValueError, "successful RC0"):
             verifier["match_attempt"]({**attempt, "status": "in_progress"}, ROOT, head, 42, 2)
+        with self.assertRaisesRegex(ValueError, "successful EX4 Stage B3"):
+            verifier["match_attempt"](attempt, ROOT, head, 42, 2, verifier["STAGE_B3"])
+        baseline_path, _ = verifier["WORKFLOWS"][verifier["BASELINE"]]
+        self.assertEqual(verifier["match_attempt"](
+            {**attempt, "path": baseline_path, "event": "push"}, ROOT, head, 42, 2, verifier["BASELINE"]), head)
 
         name = "phantowd-rc0-images-2-one"
         item = {"id": 11, "name": name, "size_in_bytes": 64, "digest": "sha256:" + "e" * 64,
@@ -140,6 +145,19 @@ class BuildFeedbackTests(unittest.TestCase):
                 select([{"artifacts": records}], [name], 42, head)
         with self.assertRaisesRegex(ValueError, "required workflow archives"):
             select([{"artifacts": [{**item, "name": "phantowd-rc0-images-1-one"}]}], [name], 42, head)
+
+    def test_hosted_baseline_requires_a_byte_identical_reconstructed_receipt(self):
+        verifier = runpy.run_path(str(ROOT / "support/verify-hosted-rc0-run.py"))
+        with tempfile.TemporaryDirectory() as temporary, mock.patch("subprocess.check_output", return_value=b"receipt\n"):
+            root = pathlib.Path(temporary)
+            directory = root / verifier["BASELINE_ARTIFACTS"][-1]
+            directory.mkdir()
+            receipt = directory / "qemu-artifact-evidence.txt"
+            receipt.write_bytes(b"receipt\n")
+            self.assertEqual(verifier["replay_baseline"](ROOT, root, 42, 2), "receipt\n")
+            receipt.write_bytes(b"receipt\nextra")
+            with self.assertRaisesRegex(ValueError, "differs from the hosted receipt"):
+                verifier["replay_baseline"](ROOT, root, 42, 2)
 
     def test_hosted_replay_download_refuses_wrong_size_or_digest(self):
         verifier = runpy.run_path(str(ROOT / "support/verify-hosted-rc0-run.py"))

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
 
-"""Download the exact RC0 workflow archives and replay their verification."""
+"""Download exact hosted RC0, ARMv5 baseline or EX4 Stage B3 evidence."""
 
 import argparse
 from hashlib import sha256
@@ -21,6 +21,16 @@ from zipfile import BadZipFile, ZipFile
 
 REPOSITORY = "PhantoNull/phantowd-ex4"
 WORKFLOW = ".github/workflows/rc0-reproducibility.yml"
+BASELINE = "qemu-baseline"
+STAGE_B3 = "ex4-stage-b3"
+WORKFLOWS = {
+    "rc0": (WORKFLOW, "RC0 reproducibility run"),
+    BASELINE: (".github/workflows/qemu-armv5.yml", "ARMv5 baseline run"),
+    STAGE_B3: (".github/workflows/ex4-stage-b3.yml", "EX4 Stage B3 run"),
+}
+BASELINE_ARTIFACTS = ("phantowd-qemu-armv5", "phantowd-ex4-dtb-research",
+                      "phantowd-qemu-research-source", "phantowd-qemu-artifact-evidence")
+STAGE_B3_ARTIFACT = "phantowd-ex4-stage-b3-compile-only"
 MAX_ARCHIVE_BYTES = 2 << 30
 MAX_METADATA_BYTES = 8 << 20
 MAX_ARCHIVE_ENTRIES = 1024
@@ -51,10 +61,11 @@ def artifact_pages(run):
         yield response
 
 
-def match_attempt(metadata, checkout, commit, run, attempt):
+def match_attempt(metadata, checkout, commit, run, attempt, profile="rc0"):
+    workflow, label = WORKFLOWS[profile]
     if not isinstance(metadata, dict) or (metadata.get("id"), metadata.get("run_attempt"), metadata.get("path"),
-            metadata.get("status"), metadata.get("conclusion")) != (run, attempt, WORKFLOW, "completed", "success"):
-        raise ValueError("the requested attempt must be a successful RC0 reproducibility run")
+            metadata.get("status"), metadata.get("conclusion")) != (run, attempt, workflow, "completed", "success"):
+        raise ValueError(f"the requested attempt must be a successful {label}")
     head = metadata.get("head_sha")
     if not isinstance(head, str) or re.fullmatch(r"[a-f0-9]{40}", head) is None:
         raise ValueError("the workflow attempt has an invalid source commit")
@@ -153,6 +164,21 @@ def extract_archive(path, directory):
                     shutil.copyfileobj(source, output, BLOCK_BYTES)
                     if output.tell() != entry.file_size:
                         raise ValueError("extracted archive member differs from its declared size")
+
+
+def download_artifacts(root, required, artifacts):
+    rows = []
+    archive = root / "download.zip"
+    for name in required:
+        artifact_id, size, checksum = artifacts[name]
+        if size > shutil.disk_usage(root).free:
+            raise ValueError(f"temporary storage is too small to download {name}")
+        download_archive(archive, artifact_id, size, checksum)
+        extract_archive(archive, root / name)
+        archive.unlink()
+        rows.append(f"{checksum}  {name}.zip\n")
+        print(f"Verified GitHub archive {name} id={artifact_id} bytes={size} sha256={checksum}", file=sys.stderr)
+    return "".join(rows)
 
 
 def require_host_tool(name, option):
@@ -256,29 +282,68 @@ def verify_run(args):
     metadata = github_json(f"actions/runs/{args.run}/attempts/{args.attempt}")
     artifact_head = match_attempt(metadata, checkout, commit, args.run, args.attempt)
     artifacts = select_artifacts(artifact_pages(args.run), required, args.run, artifact_head)
-    inventory = []
     parent = destination.parent if destination else None
     with TemporaryDirectory(prefix="phantowd-hosted-rc0.", dir=parent) as temporary:
         root = Path(temporary)
-        archive = root / "download.zip"
-        for name in required:
-            artifact_id, size, digest = artifacts[name]
-            if size > shutil.disk_usage(root).free:
-                raise ValueError(f"temporary storage is too small to download {name}")
-            download_archive(archive, artifact_id, size, digest)
-            extract_archive(archive, root / name)
-            archive.unlink()
-            inventory.append(f"{digest}  {name}.zip\n")
-            print(f"Verified GitHub archive {name} id={artifact_id} bytes={size} sha256={digest}", file=sys.stderr)
+        archive_checksums = download_artifacts(root, required, artifacts)
         receipt = subprocess.check_output([
             "sh", checkout / "support/verify-rc0-run.sh", *source_flags, *sbom_flags, root, *checkout_args,
         ], text=True)
-        archive_checksums = "".join(inventory)
         digest = sha256(archive_checksums.encode("ascii")).hexdigest()
         report = receipt + f"hosted_archives_verified={len(required)}\nhosted_archive_inventory_sha256={digest}\n"
         if destination:
             export_native_release(root, destination, args.attempt, report, archive_checksums)
     return report
+
+
+def replay_baseline(checkout, root, run, attempt):
+    qemu, dtb, source, evidence = (root / name for name in BASELINE_ARTIFACTS)
+    computed = subprocess.check_output([
+        sys.executable, "-B", checkout / "support/qemu-artifact-evidence.py", checkout, qemu, dtb,
+        source, str(run), str(attempt),
+    ])
+    with (evidence / "qemu-artifact-evidence.txt").open("rb") as retained:
+        if retained.read(len(computed) + 1) != computed:
+            raise ValueError("the reconstructed ARMv5 baseline receipt differs from the hosted receipt")
+    return computed.decode("ascii")
+
+
+def replay_stage_b3(checkout, root, run, attempt):
+    archive = root / STAGE_B3_ARTIFACT
+    subprocess.run([
+        "sh", checkout / "support/container/audit-ex4-stage-b-kernel-config.sh", "b3", archive / "linux.config",
+    ], cwd=checkout, stdout=sys.stderr, check=True)
+    subprocess.run([
+        sys.executable, "-B", checkout / "support/verify-ex4-stage-b3-artifact.py", archive,
+        "--verify-initramfs", "--verify-kernel-config", "--require-source", str(run), str(attempt),
+    ], cwd=checkout, stdout=sys.stderr, check=True)
+    subprocess.run([
+        sys.executable, "-B", checkout / "support/container/audit-ex4-stage-b-device-tree.py",
+        "b3", "fdtget", archive / "kirkwood-wd-mycloud-ex4-stage-b3.dtb",
+    ], cwd=checkout, stdout=sys.stderr, check=True)
+    return (archive / "source.txt").read_text(encoding="ascii")
+
+
+def verify_board_run(args):
+    checkout = args.checkout.resolve(strict=True)
+    if subprocess.check_output(["git", "-C", checkout, "status", "--porcelain", "--untracked-files=no"]):
+        raise ValueError("the exact board checkout has tracked changes")
+    commit = subprocess.check_output(["git", "-C", checkout, "rev-parse", "HEAD^{commit}"], text=True).strip()
+    if args.profile == BASELINE:
+        required, replay = BASELINE_ARTIFACTS, replay_baseline
+    else:
+        required, replay = (STAGE_B3_ARTIFACT,), replay_stage_b3
+    metadata = github_json(f"actions/runs/{args.run}/attempts/{args.attempt}")
+    head = match_attempt(metadata, checkout, commit, args.run, args.attempt, args.profile)
+    if args.profile == STAGE_B3:
+        require_host_tool("fdtget", "-V")
+    artifacts = select_artifacts(artifact_pages(args.run), required, args.run, head)
+    with TemporaryDirectory(prefix="phantowd-hosted-board.") as temporary:
+        root = Path(temporary)
+        archive_checksums = download_artifacts(root, required, artifacts)
+        receipt = replay(checkout, root, args.run, args.attempt)
+    digest = sha256(archive_checksums.encode("ascii")).hexdigest()
+    return receipt + f"hosted_archives_verified={len(required)}\nhosted_archive_inventory_sha256={digest}\n"
 
 
 def run_number(value):
@@ -292,19 +357,24 @@ def main():
     parser.add_argument("checkout", type=Path)
     parser.add_argument("run", type=run_number)
     parser.add_argument("attempt", type=run_number)
+    parser.add_argument("--profile", choices=WORKFLOWS, default="rc0",
+                        help="select the RC0, ARMv5 baseline or EX4 Stage B3 workflow")
     parser.add_argument("--with-source", action="store_true")
     parser.add_argument("--with-sbom", nargs=2, metavar=("HOST_GO", "SPDX_SCHEMA"))
     parser.add_argument("--export-native-release", type=Path, metavar="NEW_DIRECTORY",
                         help="retain the verified native XZ research payloads for signing and rehearsal")
     args = parser.parse_args()
+    if args.profile != "rc0" and (args.with_source or args.with_sbom or args.export_native_release):
+        parser.error("--with-source, --with-sbom and --export-native-release apply only to the rc0 profile")
     os.environ["GIT_NO_REPLACE_OBJECTS"] = "1"
     os.environ["GH_PROMPT_DISABLED"] = "1"
     os.environ["GH_NO_UPDATE_NOTIFIER"] = "1"
     os.umask(0o077)
     try:
-        report = verify_run(args)
+        report = verify_run(args) if args.profile == "rc0" else verify_board_run(args)
     except (OSError, ValueError, KeyError, TypeError, BadZipFile, RuntimeError, subprocess.SubprocessError) as error:
-        sys.exit(f"Hosted RC0 replay failed: {error}")
+        label = "RC0" if args.profile == "rc0" else args.profile
+        sys.exit(f"Hosted {label} replay failed: {error}")
     print(report, end="")
 
 
