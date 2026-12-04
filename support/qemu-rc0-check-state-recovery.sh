@@ -7,7 +7,7 @@ if [ "${1:-}" = --files ] && [ "$#" -eq 2 ]; then
     layout=$2
     set -- state-media
     case "$layout" in
-        file-services-read-only-save|file-services-staged-chap) layout=read-only-save ;;
+        file-services-read-only-save|file-services-staged-chap|stopped-network-review) layout=read-only-save ;;
     esac
     if [ "$layout" = read-only-save ]; then
         set -- "$@" state-media-read-only
@@ -36,7 +36,15 @@ require_full_media_save=0
 require_repeated_save=0
 require_file_service_save=0
 require_chap_stage=0
+require_stopped_network_review=0
 case "${1:-}" in
+    --require-stopped-network-review)
+        require_stopped_network_review=1
+        shift
+        if [ "${1:-}" != network-boot-review ]; then
+            echo 'Stopped IPv4 trial evidence applies only to the network-boot-review phase' >&2
+            exit 2
+        fi ;;
     --require-chap-stage)
         require_chap_stage=1
         shift
@@ -91,7 +99,17 @@ esac
 
 awk -v phase="$phase" -v summary="$summary" -v require_full_media_save="$require_full_media_save" \
     -v require_repeated_save="$require_repeated_save" -v require_file_service_save="$require_file_service_save" \
-    -v require_chap_stage="$require_chap_stage" '
+    -v require_chap_stage="$require_chap_stage" -v require_stopped_network_review="$require_stopped_network_review" '
+    BEGIN {
+        expected_status[1] = "PHANTOWD_RC0_INIT_STATUS state=review-required"
+        expected_status[2] = "PHANTOWD_RC0_INIT_REVIEW_REASON reason=network-trial-state-unconfirmed"
+        expected_status[3] = "PHANTOWD_RC0_INIT_STATUS state=stopped"
+        expected_status[4] = expected_status[1]
+        expected_status[5] = "PHANTOWD_RC0_INIT_REVIEW_REASON reason=network-trial-publication-unconfirmed"
+        expected_status[6] = expected_status[1]
+        expected_status[7] = expected_status[5]
+        expected_stopped_network = "PHANTOWD_RC0_STOPPED_NETWORK_REVIEW missing=review empty=stopped intent=review stage=review evidence=retained"
+    }
     function valid_uuid(uuid, groups) {
         return uuid !~ /[^0-9a-f-]/ && split(uuid, groups, "-") == 5 &&
             length(groups[1]) == 8 && length(groups[2]) == 4 && length(groups[3]) == 4 &&
@@ -127,8 +145,14 @@ awk -v phase="$phase" -v summary="$summary" -v require_full_media_save="$require
         if (++file_service_save != 1 || phase != "state-media-read-only" || step != 2 || remounts != 2 ||
             $0 != "PHANTOWD_RC0_FILE_SERVICES_READ_ONLY_SAVE save=refused reason=read_only https=authenticated policy=original") failed = 1
     }
+    /^PHANTOWD_RC0_INIT_(STATUS|REVIEW_REASON)( |$)/ && require_stopped_network_review {
+        if (step != 2 || stopped_network || $0 != expected_status[++network_status]) failed = 1
+    }
+    /^PHANTOWD_RC0_STOPPED_NETWORK_REVIEW( |$)/ && require_stopped_network_review {
+        if (step != 2 || ++stopped_network != 1 || network_status != 7 || $0 != expected_stopped_network) failed = 1
+    }
     /^PHANTOWD_RC0_(STATE_MEDIA_ALLOCATIONS|NAS_READ_ONLY_SAVE|NETWORK_BOOT_REVIEW|NETWORK_PUBLICATION_RECOVERY|CHAP_ROTATION_REVIEW|MAINTENANCE_STOP|BOOT_PUBLICATION_RECOVERY|ADMIN_CONSOLE_RECOVERY|ADMIN_CONSOLE_REOPEN)( |$)/ {
-        if (++step != 3 || $0 != summary) failed = 1
+        if (++step != 3 || $0 != summary || (require_stopped_network_review && stopped_network != 1)) failed = 1
     }
     /^PHANTOWD_RC0_CHAP_STAGE_PUBLICATION( |$)/ {
         chap_stage_record = $0
@@ -150,6 +174,7 @@ awk -v phase="$phase" -v summary="$summary" -v require_full_media_save="$require
         if (failed || step != 6 || ((phase == "state-media" || phase == "state-media-read-only") && remounts != 2) ||
             (require_full_media_save && full_media != 1) || (require_repeated_save && repeated != 1) ||
             (require_file_service_save && file_service_save != 1) || (require_chap_stage && chap_stage != 1)) exit 1
+        if (require_stopped_network_review) print expected_stopped_network
         print summary
         if (chap_stage) print chap_stage_record
     }

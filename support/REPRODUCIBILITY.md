@@ -1034,13 +1034,17 @@ The workflow and verifier use the same fixed list of required logs.
 
 ```sh
 sh support/rc0-reproducibility-receipt.sh --verify-state-recovery \
-  "$STATE_RECOVERY_EVIDENCE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE" file-services-staged-chap
+  "$STATE_RECOVERY_EVIDENCE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE" stopped-network-review
 ```
 
 The state-media guest must exhaust inodes while blocks remain available,
 observe the read-only state mount, refuse writes and restore the writable
 mount with authenticated management and the original policy. The IPv4
 guest must preserve policy and refuse to advance an interrupted trial.
+The current layout also requires the stopped IPv4 trial checks in order.
+The guest reports review for a missing journal, stopped for an empty journal,
+and review for an intent or stage. The status and reason lines precede the
+retention result and the authenticated HTTPS rehearsal result.
 The CHAP guest must publish the independently approved exact stage at its
 original inode while retaining the intent, refuse mismatched and aliased
 approvals, and complete the separate confirmation before restart.
@@ -1062,8 +1066,10 @@ layout from that attempt's workflow. Use `legacy` for the first three
 logs, `boot-publication` when it added boot grant recovery,
 `network-publication` when it also added IPv4 publication recovery, or
 `admin-console` when it added both administrator console boots and excluded
-maintenance stop. Later layouts use `complete` for maintenance stop and
-`read-only-save` for the whole NAS save on read-only state. List an exact layout with
+maintenance stop. Later layouts use `complete` for maintenance stop,
+`read-only-save` for the whole NAS save on read-only state,
+`file-services-read-only-save` when both saves were tested, and
+`file-services-staged-chap` when they also include staged CHAP publication. List an exact layout with
 `sh support/qemu-rc0-check-state-recovery.sh --files LAYOUT`.
 
 Both clean lanes of [run 47196173615](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47196173615)
