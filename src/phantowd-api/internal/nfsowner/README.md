@@ -243,8 +243,10 @@ and renames the workspace to `nfs-recovery-archive-<original-counter>`.
 Both ext4 parents are synced after cross-directory renames. Ordinary
 startup can settle any persisted intermediate state using the same
 confirmed policy, original records and verified journal. Settlement
-sends no notification. A missing drain receipt or an uncertain
-delivery keeps the original startup refusal.
+sends no notification. If only the intent has moved, settlement checks the
+journal against that intent in its original location before moving it. A
+missing drain receipt or an uncertain delivery keeps the startup refusal and
+preserves the journal in its current directory.
 
 When the previous recovery boot stopped before this drain, withdraw
 the grant and run the same stopped review with independent confirmed

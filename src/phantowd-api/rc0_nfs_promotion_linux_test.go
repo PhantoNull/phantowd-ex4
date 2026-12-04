@@ -207,3 +207,40 @@ func TestRC0NFSPromotionFencesUncertainDeliveryAndMissingDrain(t *testing.T) {
 		})
 	}
 }
+
+func TestRC0NFSPromotionKeepsUncertainSplitJournalInPlace(t *testing.T) {
+	ctx := t.Context()
+	root, work, proof := prepareNFSPromotionTest(t, false)
+	raw, err := json.Marshal(proof)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := nfsowner.PublishRecoveryPromotion(ctx, work, raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := moveRC0NFSPromotionRole(ctx, root, work, nfsowner.RecoveryIntentRole); err != nil {
+		t.Fatal(err)
+	}
+	journalAtRoot := filepath.Join(root.Name(), nfsowner.RecoveryDeliveryRole)
+	original, err := os.Stat(journalAtRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := settleRC0NFSPromotion(ctx, root, promotionTestInstallation, []byte(promotionTestPolicy)); err == nil {
+		t.Fatal("an uncertain delivery was accepted after the intent moved")
+	}
+	retained, err := os.Stat(journalAtRoot)
+	if err != nil || !os.SameFile(retained, original) || !rc0AbsentRole(work, nfsowner.RecoveryDeliveryRole) {
+		t.Fatal("refusal moved the uncertain delivery journal")
+	}
+	intent, err := proof.readIntent(work, promotionTestInstallation)
+	if err != nil || intent.Counter != 3 || !rc0AbsentRole(root, nfsowner.RecoveryIntentRole) {
+		t.Fatal("refusal changed the already moved intent")
+	}
+	primary, err := rc0NFSMonitorInode(root)
+	secondary, otherErr := rc0NFSMonitorInode(work)
+	if errors.Join(err, otherErr) != nil || primary != proof.Original || secondary != proof.Recovered ||
+		!rc0NFSRecoveryPending(root) || !rc0AbsentRole(root, rc0NFSRecoveryArchivePrefix+"3") {
+		t.Fatal("refusal changed either monitor or cleared the boot fence")
+	}
+}

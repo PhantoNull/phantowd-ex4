@@ -34,16 +34,16 @@ type RecoveryDeliverySummary struct {
 // RecoveryDelivery retains a journal lock for one admitted intent. It records
 // outcomes. The caller still owns notifier, source interface and grace authority.
 type RecoveryDelivery struct {
-	mu          sync.Mutex
-	self        *RecoveryDelivery
-	root, dir   *os.File
-	intentHash  [sha256.Size]byte
-	state       uint32
-	peers       []netip.Addr
-	seen        []uint8
-	writeFailed bool
-	boot        string
-	bindingBoot string
+	mu                    sync.Mutex
+	self                  *RecoveryDelivery
+	root, intentRoot, dir *os.File
+	intentHash            [sha256.Size]byte
+	state                 uint32
+	peers                 []netip.Addr
+	seen                  []uint8
+	writeFailed           bool
+	boot                  string
+	bindingBoot           string
 }
 
 type RecoveryAttempt struct {
@@ -68,7 +68,7 @@ func StartRecoveryDelivery(ctx context.Context, workspace *os.File, intent Recov
 	if err != nil {
 		return nil, err
 	}
-	return openRecoveryDeliveryMode(ctx, workspace, intent, boot, recoveryDeliveryStart)
+	return openRecoveryDeliveryMode(ctx, workspace, workspace, intent, boot, recoveryDeliveryStart)
 }
 
 // OpenRecoveryDelivery borrows a private ext4 workspace from the stopped
@@ -85,11 +85,19 @@ func OpenRecoveryDelivery(ctx context.Context, workspace *os.File, intent Recove
 // syncing it or granting authority to transmit. Its digest commits to the
 // canonical intent, original boot binding and ordered individual outcomes.
 func InspectRecoveryDelivery(ctx context.Context, workspace *os.File, intent RecoveryIntent) (summary RecoveryDeliverySummary, digest string, result error) {
+	return InspectRecoveryDeliveryWithIntentParent(ctx, workspace, workspace, intent)
+}
+
+// InspectRecoveryDeliveryWithIntentParent verifies a split publication after
+// the intent has moved. Both parents are borrowed from the stopped recovery
+// authority. Inspection leaves both entries in place.
+func InspectRecoveryDeliveryWithIntentParent(ctx context.Context, workspace, intentParent *os.File,
+	intent RecoveryIntent) (summary RecoveryDeliverySummary, digest string, result error) {
 	boot, err := recoveryDeliveryCurrentBoot()
 	if err != nil {
 		return summary, "", err
 	}
-	journal, err := openRecoveryDeliveryMode(ctx, workspace, intent, boot, recoveryDeliveryInspect)
+	journal, err := openRecoveryDeliveryMode(ctx, workspace, intentParent, intent, boot, recoveryDeliveryInspect)
 	if err != nil {
 		return summary, "", err
 	}
@@ -114,12 +122,14 @@ func recoveryDeliveryCurrentBoot() (string, error) {
 }
 
 func openRecoveryDelivery(ctx context.Context, workspace *os.File, intent RecoveryIntent, boot string) (*RecoveryDelivery, error) {
-	return openRecoveryDeliveryMode(ctx, workspace, intent, boot, recoveryDeliveryOpen)
+	return openRecoveryDeliveryMode(ctx, workspace, workspace, intent, boot, recoveryDeliveryOpen)
 }
 
-func openRecoveryDeliveryMode(ctx context.Context, workspace *os.File, intent RecoveryIntent, boot string, access recoveryDeliveryAccess) (_ *RecoveryDelivery, result error) {
+func openRecoveryDeliveryMode(ctx context.Context, workspace, intentParent *os.File, intent RecoveryIntent,
+	boot string, access recoveryDeliveryAccess) (_ *RecoveryDelivery, result error) {
 	inspect := access == recoveryDeliveryInspect
-	if ctx == nil || ctx.Err() != nil || workspace == nil || !validRecoveryBoot(boot) {
+	if ctx == nil || ctx.Err() != nil || workspace == nil || intentParent == nil ||
+		(!inspect && intentParent != workspace) || !validRecoveryBoot(boot) {
 		return nil, ErrReviewRequired
 	}
 	expected, err := EncodeRecoveryIntent(intent)
@@ -132,7 +142,7 @@ func openRecoveryDeliveryMode(ctx context.Context, workspace *os.File, intent Re
 		return nil, err
 	}
 	delivery := &RecoveryDelivery{
-		root: root, state: intent.NextCounter, boot: boot, intentHash: sha256.Sum256(expected),
+		root: root, intentRoot: root, state: intent.NextCounter, boot: boot, intentHash: sha256.Sum256(expected),
 		seen: make([]uint8, len(intent.Peers)),
 	}
 	delivery.self = delivery
@@ -141,6 +151,13 @@ func openRecoveryDeliveryMode(ctx context.Context, workspace *os.File, intent Re
 			result = errors.Join(result, delivery.Close())
 		}
 	}()
+	if intentParent != workspace {
+		pinned, err := openRecoveryDirectory(intentParent, ".")
+		if err != nil {
+			return nil, err
+		}
+		delivery.intentRoot = pinned
+	}
 	for _, peer := range intent.Peers {
 		delivery.peers = append(delivery.peers, peer.Address)
 	}
@@ -220,7 +237,7 @@ func (d *RecoveryDelivery) receipt(index int, phase string) []byte {
 }
 
 func (d *RecoveryDelivery) checkIntent() error {
-	current, err := readRecoveryFile(d.root, RecoveryIntentRole, MaxRecoveryIntentBytes)
+	current, err := readRecoveryFile(d.intentRoot, RecoveryIntentRole, MaxRecoveryIntentBytes)
 	defer clear(current)
 	if err != nil || sha256.Sum256(current) != d.intentHash {
 		return ErrReviewRequired
@@ -393,6 +410,10 @@ func (d *RecoveryDelivery) Close() error {
 		result = d.dir.Close()
 		d.dir = nil
 	}
+	if d.intentRoot != nil && d.intentRoot != d.root {
+		result = errors.Join(result, d.intentRoot.Close())
+	}
+	d.intentRoot = nil
 	if d.root != nil {
 		result = errors.Join(result, d.root.Close())
 		d.root = nil

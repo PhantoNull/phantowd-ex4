@@ -1730,7 +1730,12 @@ publishes an ext4 receipt and exchanges the monitors. It archives the
 original monitor, intent and delivery records under the original state
 counter. The ordinary startup resumes a captured post-exchange state
 across a kernel reboot using that exact receipt. Local ext4 tests cover
-each persisted rename boundary. For a recovery interrupted before drain,
+each persisted rename boundary. After a restart where only the intent has
+moved, settlement checks the journal at its original location against the
+moved intent before renaming the journal. An ARMv5 ext4 regression verifies
+that uncertain delivery leaves the split journal and both original monitor
+inodes in place, while acknowledged delivery still settles.
+For a recovery interrupted before drain,
 the stopped review now verifies both monitors and the previous-boot
 journal, and calculates a successor with a later counter and the union
 of admitted peers. Explicit confirmation retains that plan beside both
