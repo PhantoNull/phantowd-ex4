@@ -1044,6 +1044,25 @@ do
     grep -F "state-recovery evidence lacks an ordered result and shutdown in $media_log" "$temporary/receipt-error" >/dev/null
 done
 
+cp "$temporary/state-stopped-nas.log" "$state_recovery/$media_log"
+seal_recovery_layout "$@"
+expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one state-block-save
+grep -F "state-recovery evidence lacks an ordered result and shutdown in $media_log" "$temporary/receipt-error" >/dev/null
+block_save='PHANTOWD_RC0_NAS_BLOCK_SAVE_REFUSAL nas=refused file_services=refused no_stage=verified policy=original explicit_retry=verified'
+awk -v report="$block_save" '1; /^PHANTOWD_RC0_NAS_INODE_SAVE_REFUSAL / { print report }' \
+    "$temporary/state-stopped-nas.log" > "$temporary/state-block-save.log"
+cp "$temporary/state-block-save.log" "$state_recovery/$media_log"
+seal_recovery_layout "$@"
+run_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one state-block-save >/dev/null
+for edit in '/^PHANTOWD_RC0_NAS_BLOCK_SAVE_REFUSAL /p' \
+    '/^PHANTOWD_RC0_NAS_BLOCK_SAVE_REFUSAL /s/no_stage=verified/no_stage=changed/'
+do
+    sed "$edit" "$temporary/state-block-save.log" > "$state_recovery/$media_log"
+    seal_recovery_layout "$@"
+    expect_no_receipt --verify-state-recovery "$state_recovery" "$full_receipt" 123456789 2 one state-block-save
+    grep -F "state-recovery evidence lacks an ordered result and shutdown in $media_log" "$temporary/receipt-error" >/dev/null
+done
+
 initial="$temporary/initial-recovery"
 mkdir "$initial"
 cp "$trial/source.txt" "$trial/SHA256SUMS" "$initial/"

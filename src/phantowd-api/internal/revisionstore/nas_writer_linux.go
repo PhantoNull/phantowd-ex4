@@ -26,6 +26,9 @@ var ErrNASReadOnly = errors.New("NAS configuration storage is read-only")
 // ErrNASNoFreeInodes reports a refusal before creating a transaction file.
 var ErrNASNoFreeInodes = errors.New("NAS configuration storage has no free inodes")
 
+// ErrNASNoAvailableBlocks reports a refusal before using filesystem reserve.
+var ErrNASNoAvailableBlocks = errors.New("NAS configuration storage has no available blocks")
+
 type nasWriterBackend struct {
 	io     fileOps
 	random func([]byte) (int, error)
@@ -169,6 +172,9 @@ func (w *nasWriter) Commit(ctx context.Context, base, next []byte) (result error
 	}
 	if fs.Files != 0 && fs.Ffree == 0 {
 		return ErrNASNoFreeInodes
+	}
+	if fs.Bavail == 0 {
+		return ErrNASNoAvailableBlocks
 	}
 	var id [16]byte
 	n, err := w.backend.random(id[:])

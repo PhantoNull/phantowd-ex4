@@ -794,6 +794,24 @@ their independent inventory pins, then pass
 `--require-tls-publication-interruptions`. Both flags together require all
 eight rehearsals.
 
+The signed SquashFS/XZ pair `0280e1db` and `9be648d9` passed all eight
+rehearsals. Their source trees match the promoted `develop` commits
+`d2381510` and `85a959d9`, respectively. The schema 4 preview verified
+12 payloads per side and staged 284,169,614 payload bytes. The host refused
+the physical EX4 destination, a budget short by one byte and a different
+candidate manifest digest before opening the payloads.
+
+The ARMv5 QEMU fallback recovered the trial journal after the first-boot
+deadline and verified saved data and fresh writes over SMB, NFS and iSCSI.
+The HTTPS checks covered certificate replacement, administrator password
+rotation and complete and incomplete certificate publication stages. The
+offline verifier matched both detached test signatures and all eight
+evidence inventories. It rejected the candidate signature when supplied
+as the fallback signature. The campaign receipt SHA-256 is
+`5be202f527bb00838f495e42ac0762bddbb2957434405f4e2310e6029ca83751`.
+[Candidate comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47353124539) ·
+[Fallback comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47339166718)
+
 For a source-inclusive pair, append
 `--approved-hosted-replays "$CANDIDATE_HOSTED_REPORT" "$CANDIDATE_HOSTED_SHA256" "$FALLBACK_HOSTED_REPORT" "$FALLBACK_HOSTED_SHA256"`.
 Use the `verified-run.txt` reports from the two

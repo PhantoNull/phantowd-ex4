@@ -710,7 +710,7 @@ async function serviceOperation(action, nasRestore = false, errorTarget = "servi
       failure.status = response.status;
       const problem = await nasPolicyProblemResponse(path, response, controller.signal);
       failure.policyRecovery = problem === "nas_configuration_reconciliation_required";
-      if (options.method === "PUT" && ["nas_configuration_read_only", "nas_configuration_no_free_inodes"].includes(problem)) {
+      if (options.method === "PUT" && nasPolicyMediaProblems.has(problem)) {
         failure.policyMediaRefusal = problem;
       }
       throw failure;
@@ -745,7 +745,7 @@ async function serviceOperation(action, nasRestore = false, errorTarget = "servi
       const save = attempted !== null ? "Save outcome is unconfirmed. " : "";
       setText(nasRestore ? "nas-restore-status" : errorTarget, save + nasPolicyRecoveryMessage);
     } else if (failure?.policyMediaRefusal) {
-      const problem = failure.policyMediaRefusal === "nas_configuration_no_free_inodes" ? "has no free inodes" : "is read-only";
+      const problem = nasPolicyMediaProblems.get(failure.policyMediaRefusal);
       setText(nasRestore ? "nas-restore-status" : errorTarget,
         `Save refused because the management state volume ${problem}. Check the volume at the root console, then reload saved configuration before trying again.`);
     } else if (nasRestore) {
