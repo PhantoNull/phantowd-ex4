@@ -37,17 +37,44 @@ func RestoreCandidate(data []byte, expected uint64) (Config, error) {
 
 // DecodeBackup validates the original backup and preserves its saved revision.
 func DecodeBackup(data []byte) (Config, error) {
+	c, _, err := decodeBackup(data)
+	return c, err
+}
+
+// SavedConfirmation extracts the exact canonical configuration from a backup
+// taken after a managed save. Revision one retains its original provisioned bytes.
+func SavedConfirmation(data []byte, revision uint64) ([]byte, error) {
+	if revision < 2 {
+		return nil, ErrInvalid
+	}
+	c, policy, err := decodeBackup(data)
+	if err != nil || c.Revision != revision {
+		return nil, ErrInvalid
+	}
+	encoded, err := json.Marshal(c)
+	if err != nil || !bytes.Equal(policy, encoded) {
+		return nil, ErrInvalid
+	}
+	return policy, nil
+}
+
+func decodeBackup(data []byte) (Config, []byte, error) {
 	fields, err := configjson.DecodeEnvelope(data, MaxBackupBytes, 12, "format", "schema_version", "configuration")
 	if err != nil {
-		return Config{}, ErrInvalid
+		return Config{}, nil, ErrInvalid
 	}
 	var format string
 	var version int
 	if json.Unmarshal(fields["format"], &format) != nil || format != BackupFormat ||
 		json.Unmarshal(fields["schema_version"], &version) != nil || version != 1 {
-		return Config{}, ErrInvalid
+		return Config{}, nil, ErrInvalid
 	}
-	return Decode(bytes.NewReader(fields["configuration"]))
+	policy := fields["configuration"]
+	c, err := Decode(bytes.NewReader(policy))
+	if err != nil {
+		return Config{}, nil, err
+	}
+	return c, policy, nil
 }
 
 // SameDefinitions ignores only coherent revisions, never uint64 values or array

@@ -106,6 +106,8 @@ func main() {
 	expectedTrialCandidate := flag.String("expected-trial-candidate", "", "independently verified candidate SHA-256 for update trial review")
 	expectedTrialFallback := flag.String("expected-trial-fallback", "", "independently verified fallback SHA-256 for update trial review")
 	reviewNASBackup := flag.Bool("review-nas-backup", false, "review a current NAS backup on FD 3 and a proposed backup on FD 4")
+	extractNASBackupRevision := flag.String("extract-nas-backup-policy", "", "write the exact saved policy at this revision from a private backup on FD 3")
+	expectedNASBackupDigest := flag.String("expected-nas-backup-sha256", "", "independently recorded SHA-256 of the approved NAS backup")
 	verifyLUNAllocation := flag.Bool("verify-lun-allocation", false, "verify RC0-compatible ext4 allocation of a regular file on read-only stdin")
 	nasInstallation := flag.String("nas-installation-id", "", "trusted installation ID for NAS policy provisioning")
 	nfsTest := flag.String("qemu-nfs-test", "", "fixed NFS integration fixture; QEMU only")
@@ -125,9 +127,13 @@ func main() {
 	lioTargetTest := flag.Bool("qemu-lio-target-test", false, "fixed complete target lifetime fixture; disposable guarded LIO QEMU only")
 	flag.Parse()
 	var retainTrialRequested, restoreTrialRequested, trialComparisonRequested bool
-	var prepareNFSRecoveryRequested bool
+	var prepareNFSRecoveryRequested, extractNASBackupRequested, backupPinRequested bool
 	flag.Visit(func(option *flag.Flag) {
 		switch option.Name {
+		case "extract-nas-backup-policy":
+			extractNASBackupRequested = true
+		case "expected-nas-backup-sha256":
+			backupPinRequested = true
 		case "prepare-rc0-nfs-recovery":
 			prepareNFSRecoveryRequested = true
 		case "retain-rc0-update-trial-stage":
@@ -140,7 +146,7 @@ func main() {
 	})
 	modes := 0
 	for _, selected := range []bool{
-		*rc0BootService != "", *reviewUpdateTrial, retainTrialRequested, restoreTrialRequested, *reviewNASBackup, *verifyLUNAllocation, *verifySambaCode, *runSambaChild, *runSambaStatus, *sambaWorker != "", *configureSamba != "", *provisionISCSI, *resumeISCSIProvisioning, *rotateISCSI, *reviewISCSIRotation, *resumeISCSIRotation, *publishISCSIRotationStage, *reviewRC0NASPublication, *confirmRC0NASPublication, *retainRC0NASStage, *retainRC0NASReceipt, *retainRC0NASBase, *recoverRC0Network != "",
+		*rc0BootService != "", *reviewUpdateTrial, retainTrialRequested, restoreTrialRequested, *reviewNASBackup, extractNASBackupRequested, *verifyLUNAllocation, *verifySambaCode, *runSambaChild, *runSambaStatus, *sambaWorker != "", *configureSamba != "", *provisionISCSI, *resumeISCSIProvisioning, *rotateISCSI, *reviewISCSIRotation, *resumeISCSIRotation, *publishISCSIRotationStage, *reviewRC0NASPublication, *confirmRC0NASPublication, *retainRC0NASStage, *retainRC0NASReceipt, *retainRC0NASBase, *recoverRC0Network != "",
 		*selfTest, *storageBroker, *registryCommit, *reviewRC0Volumes, *confirmRC0Volumes, *retainRC0VolumeStage, *resumeRC0VolumeStage, *provisionNAS, *provisionAdmin, *reviewAdmin, *reviewRC0Admin, *retainRC0AdminStage, *recoverRC0AdminPassword, *writeRC0AdminRecovery, *provisionRC0, *resumeRC0, *reviewRC0, *retainRC0, *publishRC0, *provisionTLS, *provisionIdentities, *resumeIdentities, *retainIdentities, *provisionSamba, *resumeSambaState, *replaceTLS, *reviewTLS, *resumeTLS, *retainIncompleteTLS, *superviseRC0, *superviseRC0Boot, *nfsTest != "", *smbTest, *mountGuardTest,
 		*mdStackTest, *mdV10Fixture, *mdV10BrokerClient, *stateTest != "", *identityClient != "", *nasPolicyClient != "", *identityOwnerService, *nasOwnerService, *writableConsumer, *targetConsumer, *lioCredentialTest, *lioTargetTest,
 		*reviewSambaState, *provisionNFSState, *resumeNFSState, *reviewNFSState, prepareNFSRecoveryRequested,
@@ -151,6 +157,9 @@ func main() {
 	}
 	if flag.NArg() != 0 || modes > 1 {
 		log.Fatal("unexpected arguments")
+	}
+	if extractNASBackupRequested != backupPinRequested {
+		log.Fatal("NAS backup policy extraction requires an approved backup digest")
 	}
 	if !*registryCommit && *registryExpected != "" {
 		log.Fatal("registry revision requires commit mode")
@@ -257,6 +266,12 @@ func main() {
 	if *reviewNASBackup {
 		if err := writeInheritedNASBackupReview(os.Stdout); err != nil {
 			log.Fatal("NAS backup review refused or unavailable")
+		}
+		return
+	}
+	if extractNASBackupRequested {
+		if err := writeInheritedNASBackupPolicy(os.Stdout, *extractNASBackupRevision, *expectedNASBackupDigest); err != nil {
+			log.Fatal("NAS backup policy extraction refused or unavailable")
 		}
 		return
 	}

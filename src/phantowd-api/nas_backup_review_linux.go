@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"strconv"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/fileservice"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicy"
@@ -60,6 +61,31 @@ func writeInheritedNASBackupReview(output io.Writer) error {
 		CurrentBackupSHA256: backupDigest(current), ProposedBackupSHA256: backupDigest(proposed),
 		CandidatePolicySHA256: backupDigest(wire), MatchesCurrent: naspolicy.SameDefinitions(baseline, candidate),
 	})
+}
+
+func writeInheritedNASBackupPolicy(output io.Writer, expectedRevision, expectedDigest string) error {
+	revision, err := strconv.ParseUint(expectedRevision, 10, 64)
+	if err != nil || strconv.FormatUint(revision, 10) != expectedRevision || revision < 2 || !validRC0SHA256(expectedDigest) {
+		return naspolicy.ErrInvalid
+	}
+	backup, err := readNASBackupFile(3)
+	if err != nil {
+		return err
+	}
+	defer clear(backup)
+	if backupDigest(backup) != expectedDigest {
+		return naspolicy.ErrInvalid
+	}
+	policy, err := naspolicy.SavedConfirmation(backup, revision)
+	if err != nil {
+		return err
+	}
+	defer clear(policy)
+	n, err := output.Write(policy)
+	if err == nil && n != len(policy) {
+		return io.ErrShortWrite
+	}
+	return err
 }
 
 func readNASBackupFile(descriptor int) ([]byte, error) {

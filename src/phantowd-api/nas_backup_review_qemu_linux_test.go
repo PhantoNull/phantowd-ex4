@@ -128,3 +128,88 @@ func TestOfflineNASBackupReview(t *testing.T) {
 		})
 	}
 }
+
+func TestExtractNASBackupPolicy(t *testing.T) {
+	const child = "PHANTOWD_TEST_EXTRACT_NAS_BACKUP"
+	if os.Getenv(child) == "1" {
+		for i, arg := range os.Args {
+			if arg == "--" {
+				os.Args = append([]string{"phantowd-api"}, os.Args[i+1:]...)
+				break
+			}
+		}
+		flag.CommandLine = flag.NewFlagSet("phantowd-api", flag.ExitOnError)
+		main()
+		os.Exit(0)
+	}
+
+	policy := nasRestoreRevision(qemuPersistentNASPolicy(1), 2)
+	wire, err := json.Marshal(policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backup := func(config []byte) []byte {
+		data, err := json.Marshal(map[string]any{
+			"format": naspolicy.BackupFormat, "schema_version": 1, "configuration": json.RawMessage(config),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return append(data, '\n')
+	}
+	canonical := backup(wire)
+	var spaced bytes.Buffer
+	if err := json.Indent(&spaced, canonical, "", "  "); err != nil {
+		t.Fatal(err)
+	}
+	revisionOne, err := json.Marshal(qemuPersistentNASPolicy(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, revision string
+		backup         []byte
+		pin            string
+		mode           os.FileMode
+		wantSuccess    bool
+	}{
+		{"exact bytes", "2", canonical, backupDigest(canonical), 0600, true},
+		{"wrong pin", "2", canonical, backupDigest([]byte("other backup")), 0600, false},
+		{"noncanonical configuration", "2", spaced.Bytes(), backupDigest(spaced.Bytes()), 0600, false},
+		{"stale revision", "3", canonical, backupDigest(canonical), 0600, false},
+		{"provisioned revision", "1", backup(revisionOne), backupDigest(backup(revisionOne)), 0600, false},
+		{"nonprivate file", "2", canonical, backupDigest(canonical), 0644, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "backup.json")
+			if err := os.WriteFile(path, tc.backup, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(path, tc.mode); err != nil {
+				t.Fatal(err)
+			}
+			file, err := os.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestExtractNASBackupPolicy$", "--",
+				"--extract-nas-backup-policy="+tc.revision, "--expected-nas-backup-sha256="+tc.pin)
+			cmd.Env = append(os.Environ(), child+"=1")
+			cmd.ExtraFiles = []*os.File{file}
+			out, err := cmd.Output()
+			if tc.wantSuccess {
+				if err != nil || !bytes.Equal(out, wire) {
+					t.Fatalf("extracted policy differs: %v", err)
+				}
+			} else if err == nil || len(out) != 0 {
+				t.Fatalf("refused input had an accepted result: %v", err)
+			}
+			if unchanged, err := os.ReadFile(path); err != nil || !bytes.Equal(unchanged, tc.backup) {
+				t.Fatalf("backup changed: %v", err)
+			}
+		})
+	}
+}
