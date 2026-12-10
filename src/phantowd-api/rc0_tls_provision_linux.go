@@ -100,13 +100,24 @@ func reviewRC0TLSBundle(bundle []byte, host string, now time.Time) rc0TLSRoleRev
 	if err != nil {
 		return invalid
 	}
-	for _, der := range pair.Certificate {
+	leaf, err := x509.ParseCertificate(pair.Certificate[0])
+	if err != nil {
+		return invalid
+	}
+	for _, der := range pair.Certificate[1:] {
 		if _, err := x509.ParseCertificate(der); err != nil {
 			return invalid
 		}
 	}
-	observed := rc0TLSRoleReview{Status: "valid", CertificateSHA256: tlsLeafFingerprint(pair.Certificate[0])}
-	if validateTLSLeaf(&pair, host, now) != nil {
+	validity := observeTLSCertificate(leaf, now)
+	hostMatches := leaf.VerifyHostname(host) == nil
+	observed := rc0TLSRoleReview{
+		Status:              "valid",
+		CertificateSHA256:   tlsLeafFingerprint(pair.Certificate[0]),
+		CertificateValidity: &validity,
+		OriginHostnameMatch: &hostMatches,
+	}
+	if validity.Status != "valid" || !hostMatches {
 		observed.Status = "not-valid-for-origin"
 	}
 	return observed

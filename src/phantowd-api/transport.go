@@ -41,6 +41,17 @@ type tlsCertificateObservation struct {
 	NotAfter  time.Time `json:"not_after"`
 }
 
+func observeTLSCertificate(leaf *x509.Certificate, now time.Time) tlsCertificateObservation {
+	observation := tlsCertificateObservation{Status: "valid", NotBefore: leaf.NotBefore.UTC(), NotAfter: leaf.NotAfter.UTC()}
+	switch {
+	case now.Before(observation.NotBefore):
+		observation.Status = "not-yet-valid"
+	case now.After(observation.NotAfter):
+		observation.Status = "expired"
+	}
+	return observation
+}
+
 func (config apiTransportConfig) withTLSCertificateObservation(collect collector) collector {
 	if config.TLSConfig == nil || len(config.TLSConfig.Certificates) != 1 {
 		return collect
@@ -49,20 +60,13 @@ func (config apiTransportConfig) withTLSCertificateObservation(collect collector
 	if leaf == nil {
 		return collect
 	}
-	notBefore, notAfter := leaf.NotBefore.UTC(), leaf.NotAfter.UTC()
 	return func() (systemSnapshot, error) {
 		snapshot, err := collect()
 		if err != nil {
 			return snapshot, err
 		}
-		status := "valid"
-		switch {
-		case snapshot.ObservedAt.Before(notBefore):
-			status = "not-yet-valid"
-		case snapshot.ObservedAt.After(notAfter):
-			status = "expired"
-		}
-		snapshot.TLSCertificate = &tlsCertificateObservation{Status: status, NotBefore: notBefore, NotAfter: notAfter}
+		observation := observeTLSCertificate(leaf, snapshot.ObservedAt)
+		snapshot.TLSCertificate = &observation
 		return snapshot, nil
 	}
 }
@@ -157,7 +161,7 @@ func validateTLSLeaf(pair *tls.Certificate, host string, now time.Time) error {
 	if err != nil {
 		return errors.New("TLS leaf certificate could not be parsed")
 	}
-	if now.Before(leaf.NotBefore) || now.After(leaf.NotAfter) {
+	if observeTLSCertificate(leaf, now).Status != "valid" {
 		return errors.New("TLS leaf certificate is outside its validity period")
 	}
 	if err := leaf.VerifyHostname(host); err != nil {

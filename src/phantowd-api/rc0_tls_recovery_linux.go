@@ -14,8 +14,10 @@ import (
 )
 
 type rc0TLSRoleReview struct {
-	Status            string `json:"status"`
-	CertificateSHA256 string `json:"certificate_sha256,omitempty"`
+	Status              string                     `json:"status"`
+	CertificateSHA256   string                     `json:"certificate_sha256,omitempty"`
+	CertificateValidity *tlsCertificateObservation `json:"certificate_validity,omitempty"`
+	OriginHostnameMatch *bool                      `json:"origin_hostname_match,omitempty"`
 }
 
 type rc0TLSReview struct {
