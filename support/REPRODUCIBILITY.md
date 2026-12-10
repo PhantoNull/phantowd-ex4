@@ -34,6 +34,8 @@ leaves diagnostic margin rather than treating that single observation as a
 performance guarantee. It is not a change to any individual guest deadline.
 The ordinary QEMU lane runs the build in a single invocation. Check the
 separate clean-build workflow on the candidate tree before promotion.
+Changes to the generic smoke, state-reboot or MD v1.0 entrypoint also start
+the clean comparison when they reach `develop`.
 
 Run [47148479398](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47148479398)
 generated both root filesystems at `a9b4071`. Both separate `rootfs` invocations
@@ -348,6 +350,13 @@ python3 -B support/verify-hosted-rc0-run.py "$RC0_CHECKOUT" "$RUN_ID" "$RUN_ATTE
 The host artifact evidence suite covers changes to the offline replay commands.
 The firmware workflows still compare new images and verify guest reports before
 publishing their build receipts.
+
+On the current `2d1d34f5` and `f859f870` research checkouts, the report-only
+replay reproduced the full replay's comparison digest and verified all 28
+guest reports per run. Each replay downloaded less than 450 KiB, compared
+with about 118 MiB for the full check with images and SBOMs.
+[Develop comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48433848545)
+· [PR #354 comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48434885369)
 
 For a native XZ research run with corresponding-source evidence, add
 `--export-native-release "$NEW_DIRECTORY"` to retain the verified inputs for
