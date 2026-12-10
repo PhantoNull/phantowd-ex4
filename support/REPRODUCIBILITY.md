@@ -62,6 +62,17 @@ checked both archive digests and matched all 11 paths.
 [Original PR head](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47189893699) ·
 [Updated PR head](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47208876850)
 
+On `develop` at `2d1d34f5`, the first clean lane stopped in the smoke guest
+during RAID1 rebuild after a tagged SCSI reselection stall. The second clean
+lane finished. Its downloaded archive matched all 11 allowlisted files from
+the successful ordinary ARMv5 baseline at the same commit, including the
+image, SBOM and EX4 research device tree. This comparison checks the one
+successful clean lane against the ordinary baseline. The independent-build
+workflow still records a failure because its first lane did not finish and
+the two-lane comparison was skipped.
+[Independent workflow](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48433848629) ·
+[Ordinary baseline](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48433848551)
+
 
 ## Toolchain ceiling evidence
 
