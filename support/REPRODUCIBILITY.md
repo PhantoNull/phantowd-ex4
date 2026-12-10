@@ -684,60 +684,32 @@ smaller refused before payload access. Both previews refused installation.
 ## Replay the Buildroot download cache without network access
 
 Start with the exact source checkout, a [verified source bundle](#check-the-retained-source-bundle-with-the-build-receipt)
-and its matched image lane. Generate a cache plan from those records. The plan
-maps Buildroot download paths to regular members of the source archive and
-their SHA-256 values. Host and target packages can share a cache path when
-their retained copies have the same digest.
+and its matched image lane. Record the verified source archive SHA-256
+independently. Prepare Buildroot with the RC0 maintenance patches so its
+`package/go/go.hash` supplies the exact Go source and binary SDK pins.
+Use a new private cache path.
 
 ```sh
 python3 -B support/container/rc0-license-coverage.py \
   "$IMAGE_LANE/rc0-armv5" "$BUILDROOT_VERSION" "$SOURCE_ARTIFACT/spdx.schema.json" \
-  --emit-download-plan > "$SCRATCH/download-plan.json"
-```
-
-Use a fresh private staging directory and cache. Extract only the selected
-members from the verified archive, check each digest, and copy it to the
-matching cache path. The following commands use GNU tar, jq, and coreutils.
-
-```sh
-set -eu
-mkdir "$SCRATCH/selected" "$SCRATCH/cache"
-jq -r '.cache[] | .member // empty' "$SCRATCH/download-plan.json" > "$SCRATCH/members"
-tar -xzf "$SOURCE_ARTIFACT/rc0-source.tar.gz" -C "$SCRATCH/selected" -T "$SCRATCH/members"
-jq -r '.cache | to_entries[] | select(.value.member != null) |
-       [.key, .value.member, .value.sha256] | @tsv' \
-  "$SCRATCH/download-plan.json" > "$SCRATCH/cache-inputs"
-while IFS="$(printf '\t')" read -r destination member digest; do
-  printf '%s  %s\n' "$digest" "$SCRATCH/selected/$member" | sha256sum -c || exit 1
-  install -D -m 0644 "$SCRATCH/selected/$member" "$SCRATCH/cache/$destination" || exit 1
-done < "$SCRATCH/cache-inputs"
-```
-
-A `null` member identifies a separately supplied input. For RC0 on the amd64
-SDK, authenticate the Go binary SDK with the checksum in the selected
-Buildroot `package/go/go.hash` after applying the RC0 maintenance patches.
-Place the checked SDK at the reported cache path. The full `make source`
-target also requires the Go source archive, which the plan restores from the
-source bundle. Buildroot uses the project checkout directly for the local API
-and code-hash packages.
-
-After preparing Buildroot from the verified archive and exact checkout,
-check the staged cache before the first Buildroot invocation.
-
-```sh
-python3 -B support/container/rc0-license-coverage.py \
-  "$IMAGE_LANE/rc0-armv5" "$BUILDROOT_VERSION" "$SOURCE_ARTIFACT/spdx.schema.json" \
-  --verify-download-cache "$SCRATCH/cache" \
+  --materialize-download-cache "$SCRATCH/cache" \
+  --source-archive "$SOURCE_ARTIFACT/rc0-source.tar.gz" \
+  --source-archive-sha256 "$VERIFIED_SOURCE_ARCHIVE_SHA256" \
+  --go-sdk "$GO_BINARY_SDK_ARCHIVE" \
   --go-sdk-hash-file "$PREPARED_BUILDROOT/package/go/go.hash"
 ```
 
-The checker reconstructs the plan from the retained image metadata. It
-requires every planned file, refuses extra entries and symlinks, and hashes
-the cache files in sorted path order. The Go source pin in the prepared
-recipe must match the retained source archive digest before the checker
-accepts the separate binary SDK pin. Keep the emitted inventory digest
-with the offline build record. Check a fresh cache, since Buildroot can
-add bookkeeping entries during its run.
+The command reconstructs the download plan from the retained image. It checks
+the source archive against the independent pin, copies only the planned regular
+members, then checks every staged file and its destination before publishing
+the cache. The Go source pin in the prepared recipe must match the retained
+Go source archive before the checker accepts the separate binary SDK pin.
+Keep the emitted cache inventory digest with the offline build record. Buildroot
+uses the project checkout directly for the local API and code-hash packages.
+
+For an already staged cache, run the same checker with `--verify-download-cache`
+and `--go-sdk-hash-file`. Run this check before Buildroot adds bookkeeping
+entries to the cache. Use `--emit-download-plan` to review the input mapping.
 
 Use the retained Buildroot archive and the patch order from the RC0 build
 recipe, including the Linux license hash and OpenSSL changes applied by the
@@ -789,6 +761,15 @@ This replay covers the compiled research images and baseline boot. The outer
 wrapper's signing and optional fixture inputs and the corresponding-source
 distribution review remain separate.
 [Hosted comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46698480870)
+
+The materialization command replayed run `48436883102` from `6eaa6b2c`.
+It staged 62 files, including the separately pinned Go SDK. An independent
+cache check reproduced its inventory digest. Buildroot completed `make source`
+in a loopback-only network namespace and all 62 cache digests still matched.
+Selecting the retained `host-tar` dependency reproduced all 96 package-graph
+entries after normalizing the checkout path. This replay covers source
+preparation and the package graph.
+[Verified RC0 source run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48436883102)
 
 A clean offline replay of `7dc6c1a93da8d98dc8bf2b94d55dbbfa37379d4d`
 used the source export from run `47042750656`, its 60 verified download

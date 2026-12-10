@@ -4,12 +4,19 @@
 """Cross-check the RC0 package graph, SBOM and legal evidence."""
 
 import argparse
+from contextlib import contextmanager
 import csv
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
+import shutil
+import stat
 import sys
+import tarfile
+import tempfile
+import zlib
 
 
 MANIFEST_COLUMNS = [
@@ -317,6 +324,75 @@ def verify_download_cache(cache, plan, recipe_hash):
     return inventory.hexdigest()
 
 
+@contextmanager
+def open_regular_input(path):
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    with os.fdopen(descriptor, "rb") as payload:
+        before = os.fstat(descriptor)
+        if not stat.S_ISREG(before.st_mode):
+            raise ValueError("a regular archive file is required")
+        yield payload
+        after = os.fstat(descriptor)
+        if (before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (
+                after.st_size, after.st_mtime_ns, after.st_ctime_ns):
+            raise ValueError("archive changed while staging the download cache")
+
+
+def source_members(plan, stage):
+    members = {}
+    for destination, row in plan.items():
+        path = stage / destination
+        path.parent.mkdir(exist_ok=True)
+        if row["member"] is not None:
+            members.setdefault(row["member"], []).append(path)
+    return members
+
+
+def stage_source_members(source, source_sha256, members):
+    seen = set()
+    with open_regular_input(source) as payload:
+        if hashlib.file_digest(payload, "sha256").hexdigest() != source_sha256:
+            raise ValueError("source archive differs from its recorded SHA-256")
+        payload.seek(0)
+        with tarfile.open(fileobj=payload, mode="r|gz") as archive:
+            for member in archive:
+                paths = members.get(member.name)
+                if paths is None:
+                    continue
+                if member.name in seen or member.type not in (tarfile.REGTYPE, tarfile.AREGTYPE):
+                    raise ValueError(f"ambiguous or non-regular source member: {member.name}")
+                seen.add(member.name)
+                original, *copies = paths
+                with archive.extractfile(member) as contents, original.open("xb") as output:
+                    shutil.copyfileobj(contents, output)
+                for copy in copies:
+                    shutil.copyfile(original, copy)
+        if seen != members.keys():
+            raise ValueError("the source archive lacks a planned download cache member")
+
+
+def materialize_download_cache(cache, plan, recipe_hash, source, source_sha256, go_sdk):
+    if cache.exists() or cache.is_symlink():
+        raise ValueError("the download cache destination already exists")
+    sdk, _ = go_sdk_pin(plan, recipe_hash)
+    with tempfile.TemporaryDirectory(prefix=".rc0-cache-", dir=cache.parent) as temporary:
+        stage = Path(temporary) / "cache"
+        stage.mkdir(mode=0o700)
+        stage_source_members(source, source_sha256, source_members(plan, stage))
+        with open_regular_input(go_sdk) as payload, (stage / sdk).open("xb") as output:
+            shutil.copyfileobj(payload, output)
+        inventory = verify_download_cache(stage, plan, recipe_hash)
+        # Reserve the name so concurrent materializations cannot replace each
+        # other's cache. Only publish complete, independently checked inputs.
+        cache.mkdir(mode=0o700)
+        try:
+            stage.rename(cache)
+        except OSError:
+            cache.rmdir()
+            raise
+    return inventory
+
+
 def applied_patch_records(build, reference, version, source_dir, archives):
     if (not re.fullmatch(r"[a-z0-9_.-]+", reference)
             or not re.fullmatch(r"[A-Za-z0-9_.+~-]+", version)):
@@ -451,22 +527,39 @@ def main():
                           help="report Buildroot download cache inputs as JSON on stdout")
     download.add_argument("--verify-download-cache", type=Path, metavar="CACHE_DIR",
                           help="check all staged cache inputs before an offline Buildroot run")
+    download.add_argument("--materialize-download-cache", type=Path, metavar="NEW_CACHE_DIR",
+                          help="stage and verify the downloads in a new directory")
+    parser.add_argument("--source-archive", type=Path, help="verified RC0 source tar archive")
+    parser.add_argument("--source-archive-sha256", help="independently recorded SHA-256 of that archive")
+    parser.add_argument("--go-sdk", type=Path, help="the separately supplied Go binary SDK archive")
     parser.add_argument("--go-sdk-hash-file", type=Path, metavar="GO_HASH",
                         help="package/go/go.hash from the independently prepared Buildroot checkout")
     args = parser.parse_args()
-    if (args.verify_download_cache is None) != (args.go_sdk_hash_file is None):
-        parser.error("--verify-download-cache and --go-sdk-hash-file must be supplied together")
-    plan = {} if args.emit_download_plan or args.verify_download_cache is not None else None
+    materialize = args.materialize_download_cache is not None
+    check_cache = materialize or args.verify_download_cache is not None
+    if check_cache != (args.go_sdk_hash_file is not None):
+        parser.error("cache verification and materialization require --go-sdk-hash-file")
+    source_inputs = (args.source_archive, args.source_archive_sha256, args.go_sdk)
+    if (materialize and not all(source_inputs)) or (not materialize and any(source_inputs)):
+        parser.error("--source-archive, --source-archive-sha256 and --go-sdk are required together for materialization")
+    if materialize and not re.fullmatch(r"[0-9a-f]{64}", args.source_archive_sha256):
+        parser.error("--source-archive-sha256 requires a lowercase SHA-256")
+    plan = {} if args.emit_download_plan or check_cache else None
     try:
         counts, in_tree, collected, patches = verify(
             args.comparison, args.buildroot_version, args.spdx_schema,
             args.check_collected or args.applied_patches is not None or plan is not None,
             args.applied_patches, plan,
         )
-        if args.verify_download_cache is not None:
+        if materialize:
+            inventory_sha256 = materialize_download_cache(
+                args.materialize_download_cache, plan, args.go_sdk_hash_file,
+                args.source_archive, args.source_archive_sha256, args.go_sdk,
+            )
+        elif check_cache:
             inventory_sha256 = verify_download_cache(args.verify_download_cache, plan, args.go_sdk_hash_file)
     except (OSError, TypeError, AttributeError, KeyError,
-            ValueError, csv.Error) as error:
+            ValueError, csv.Error, EOFError, tarfile.TarError, zlib.error) as error:
         print(f"RC0 license metadata check failed: {error}", file=sys.stderr)
         return 1
     in_tree_report = ",".join(in_tree) or "none"
@@ -484,7 +577,7 @@ def main():
     if args.emit_download_plan:
         print(json.dumps({"format": "phantowd-rc0-download-plan-v1", "cache": plan},
                          indent=2, sort_keys=True))
-    if args.verify_download_cache is not None:
+    if check_cache:
         print("PHANTOWD_RC0_DOWNLOAD_CACHE_VERIFIED", f"files={len(plan)}",
               f"inventory_sha256={inventory_sha256}")
     return 0
