@@ -815,6 +815,53 @@ async function testAuthFocusAfterPasswordChangeOrUncertainty() {
   }
 }
 
+async function testAccountWritesReportTheObservedOutcome() {
+  for (const action of ["logout", "logout-all", "password"]) for (const stage of ["before-submit", "after-confirmation"]) {
+    let active = false;
+    const h = await createHarness(async (path) => {
+      if (path === "/api/v1/auth/status") {
+        if (active) throw new TypeError("fixture disconnected during status check");
+        return jsonResponse({ authenticated: true });
+      }
+      if (path === "/api/v1/auth/session") {
+        if (stage === "before-submit") throw new TypeError("fixture disconnected during session check");
+        return jsonResponse({ csrf_token: "x".repeat(43) });
+      }
+      if (path === `/api/v1/auth/${action}`) {
+        return action === "password" ?
+          jsonResponse({ password_changed: true, reauthentication_required: true, all_panel_sessions_revoked: true }) :
+          jsonResponse({ signed_out: true });
+      }
+      return snapshotResponse(path);
+    });
+    active = true;
+    if (action === "password") {
+      h.elements["password-current"].value = "old public fixture passphrase";
+      h.elements["password-new"].value = "new public fixture passphrase";
+      h.elements["password-confirm"].value = h.elements["password-new"].value;
+      h.elements["password-submit"].focus();
+      await h.elements["password-form"].listeners.get("submit")({ preventDefault() {} });
+      for (const field of ["current", "new", "confirm"]) assert.equal(h.elements[`password-${field}`].value, "");
+    } else {
+      h.elements[action].focus();
+      await h.elements[action].listeners.get("click")();
+    }
+    const attempted = h.requests.filter(({ options }) => options?.method === "POST").length;
+    assert.equal(h.elements["auth-title"], h.document.activeElement);
+    assert.equal(h.elements["dashboard-content"].hidden, true);
+    assert.equal(h.elements["auth-retry"].hidden, false);
+    const message = h.elements["auth-error"].textContent;
+    if (stage === "before-submit") {
+      assert.equal(attempted, 0);
+      assert.match(message, /Session check failed before/);
+    } else {
+      assert.equal(attempted, 1);
+      assert.match(message, action === "password" ? /^Password changed\./ :
+        action === "logout-all" ? /^All panel sessions ended\./ : /^Signed out\./);
+    }
+  }
+}
+
 async function testAuthFocusDoesNotFollowRetiredOrUnrelatedReads() {
   let pending = false;
   let release;
@@ -1734,6 +1781,7 @@ await testFirstUnauthorizedSnapshotDomainRetiresTheWholeSnapshot();
 await testSnapshotRefusalMakesOneAutomaticSessionRecheck();
 await testAuthFocusMovesOnlyWhenItsControlIsHidden();
 await testAuthFocusAfterPasswordChangeOrUncertainty();
+await testAccountWritesReportTheObservedOutcome();
 await testAuthFocusDoesNotFollowRetiredOrUnrelatedReads();
 await testSnapshotLateSuccessCannotSurviveAuthBoundary();
 await testSnapshotLateErrorsDoNotChangeUnavailableAuth();

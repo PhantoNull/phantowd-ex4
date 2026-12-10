@@ -828,9 +828,43 @@ try {
     await pressEnter();
   }
   const nextPassword = randomBytes(24).toString("base64url");
+  await evaluate(`(() => {
+    window.fixtureOriginalFetch = window.fetch;
+    window.passwordPosts = 0;
+    window.fetch = (...args) => {
+      if (args[0] === "/api/v1/auth/session") throw new TypeError("fixture interrupted the session check");
+      if (args[0] === "/api/v1/auth/password") window.passwordPosts++;
+      return window.fixtureOriginalFetch(...args);
+    };
+  })()`);
+  await changePassword(credentials.password, nextPassword);
+  await until("failed session check did not explain where the change stopped", () => evaluate(
+    'document.querySelector("#auth-error").textContent.includes("Session check failed before password submission")'));
+  assert.equal(await evaluate("window.passwordPosts"), 0);
+  assert(await peerSnapshot(), "a change that was never submitted retired the other tab's session");
+  await evaluate(`window.fetch = window.fixtureOriginalFetch;
+    document.querySelector("#auth-retry").click();`);
+  await until("session check did not restore the preserved session", currentSnapshot);
+  await evaluate(`(() => {
+    let confirmed = false;
+    window.fetch = async (...args) => {
+      if (confirmed && args[0] === "/api/v1/auth/status") throw new TypeError("fixture interrupted the status check");
+      const response = await window.fixtureOriginalFetch(...args);
+      if (args[0] === "/api/v1/auth/password") {
+        window.passwordPosts++;
+        confirmed = response.ok;
+      }
+      return response;
+    };
+  })()`);
   await changePassword(credentials.password, nextPassword);
   await until("password change left private data visible in the second tab", peerRetired);
+  await until("a follow-up status failure hid the confirmed password change", () => evaluate(
+    'document.querySelector("#auth-error").textContent.startsWith("Password changed.")'));
   await until("password change lost its focus destination", () => evaluate('document.activeElement.id === "auth-title"'));
+  assert.equal(await evaluate("window.passwordPosts"), 1);
+  await evaluate(`window.fetch = window.fixtureOriginalFetch; delete window.fixtureOriginalFetch;
+    document.querySelector("#auth-retry").click();`);
   await signIn(nextPassword);
 
   await peerRead(`(() => {

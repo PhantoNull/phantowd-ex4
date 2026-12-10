@@ -437,6 +437,11 @@ conformance, current ARMv5 execution or new complete image qualification.
 The [Chromium HTTPS fixture](../../support/test-dashboard-browser.mjs) also
 checks focus during a pending refresh, after success or a failed connection,
 and across sign-in, sign-out, session recheck and password change.
+After a connection failure during sign-out or a password change, the dashboard
+shows how far the request got. A failed session check leaves the write
+unsent. A lost write reply calls for verifying the current sign-in before
+trying again. A confirmed write stays confirmed if the following status check
+fails. The browser hides previous diagnostics until it verifies the session.
 
 ## M5.5c secondary text palette guard
 
