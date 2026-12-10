@@ -1303,6 +1303,29 @@ ordered logs to the lane, run, attempt and image inventory. The fixture uses
 disposable ext4 media under QEMU. Selective per-volume recovery and physical
 storage behavior still require their own qualification.
 
+## Check RC0 after detaching a data disk
+
+Each lane keeps the two ARMv5 serial logs and the checkpoint records from a
+read-only `debugfs` pass over the stopped guest's disposable ext4 image. The
+record lists the SHA-256 digest, file size, starting byte and byte count for
+the synchronized SMB and NFS files and the written extent in each iSCSI LUN.
+The virtual disk itself is discarded after the test.
+
+The `phantowd-rc0-storage-detach-ATTEMPT-LANE` archive includes the lane's
+source record and image checksums. The comparison replays both lanes before
+publishing its receipt. To replay a retained lane with the recorded checkout,
+run the following command.
+
+```sh
+sh support/rc0-reproducibility-receipt.sh --verify-storage-detach \
+  "$STORAGE_DETACH_EVIDENCE" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE"
+```
+
+Replay checks the order of the guest observations, the checkpoint digests
+and the run, attempt and lane identifiers against the comparison image
+inventory. The checkpoint records come from the original QEMU run. They
+cover the disposable disk fixture under ARMv5 emulation.
+
 ## Start the SMB rotation peer after server admission
 
 Lane two of `47098606554` and lane one of `47100664431` both completed the

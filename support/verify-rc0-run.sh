@@ -126,6 +126,9 @@ case "$workflow" in
     *'--verify-storage-read-only '*) set -- "$@" storage-read-only:storage-read-only ;;
 esac
 case "$workflow" in
+    *'--verify-storage-detach '*) set -- "$@" storage-detach:storage-detach ;;
+esac
+case "$workflow" in
     *'--verify-volume-registry-capacity '*) set -- "$@" volume-registry-capacity:volume-registry ;;
     *'--verify-volume-registry-resume '*) set -- "$@" volume-registry-resume:volume-registry ;;
     *'--verify-volume-registry '*) set -- "$@" volume-registry:volume-registry ;;

@@ -959,7 +959,7 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
                 code = server.wait(timeout=max(deadline - time.monotonic(), 0.1))
                 check_guest(NFS_BOOT_PROMOTED, "server", code, log)
         if protocol == "mixed-disk-detach":
-            verify_detached_disk_data(data)
+            verify_detached_disk_data(data, Path(f"{output}.mixed-disk-detach-checkpoints.txt"))
         prefix = protocol.replace("-", "_").upper()
         if protocol == "lio":
             print("PHANTOWD_LIO_NETWORK_READY guests=2 nftables=true host_network=none")
@@ -972,19 +972,41 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
             worker.wait(timeout=10)
 
 
-def verify_detached_disk_data(data):
-    def read(name):
-        return subprocess.run(["debugfs", "-R", f"cat {name}", str(data)], capture_output=True,
-                              check=True, timeout=15).stdout
+MIXED_DISK_PAYLOAD = b"RC0 concurrent transfer round-1\n"
+MIXED_DISK_CHECKPOINTS = (
+    ("/documents/round-1", len(MIXED_DISK_PAYLOAD), 0, MIXED_DISK_PAYLOAD),
+    ("/fixture-export/round-1", len(MIXED_DISK_PAYLOAD), 0, MIXED_DISK_PAYLOAD),
+    ("/iscsi/first", 4096, 512, b"Z" * 512),
+    ("/iscsi/second", 8192, 4096, b"W" * 4096),
+)
 
-    for name in ("/documents/round-1", "/fixture-export/round-1"):
-        if read(name) != b"RC0 concurrent transfer round-1\n":
-            raise RuntimeError(f"RC0 disk detach did not preserve the synchronized file {name}")
-    for name, length, offset, pattern in (("first", 4096, 512, b"Z"), ("second", 8192, 4096, b"W")):
-        body = read("/iscsi/" + name)
-        if len(body) != length or body[offset:2 * offset] != pattern * offset:
-            raise RuntimeError(f"RC0 disk detach did not preserve the synchronized LUN {name}")
+
+def disk_checkpoint_row(name, size, offset, content):
+    return f"{hashlib.sha256(content).hexdigest()} {size} {offset} {len(content)} {name}\n"
+
+
+def verify_detached_disk_data(data, report_path):
+    rows = []
+    for name, size, offset, expected in MIXED_DISK_CHECKPOINTS:
+        body = subprocess.run(["debugfs", "-R", f"cat {name}", str(data)], capture_output=True,
+                              check=True, timeout=15).stdout
+        content = body[offset:offset + len(expected)]
+        if len(body) != size or content != expected:
+            raise RuntimeError(f"RC0 disk detach did not preserve the synchronized data at {name}")
+        rows.append(disk_checkpoint_row(name, len(body), offset, content))
+    with report_path.open("x", encoding="ascii") as record:
+        record.writelines(rows)
+        os.fchmod(record.fileno(), 0o644)
     print("PHANTOWD_RC0_MIXED_DISK_DATA offline=smb,nfs,iscsi synced_writes=verified")
+
+
+def verify_disk_detach_evidence(server, client, report):
+    check_guest("mixed-disk-detach", "server", 0, server)
+    check_guest("mixed-disk-detach", "client", 0, client)
+    expected = "".join(disk_checkpoint_row(*checkpoint) for checkpoint in MIXED_DISK_CHECKPOINTS)
+    with report.open("rb") as record:
+        if record.read(len(expected) + 1) != expected.encode("ascii"):
+            raise RuntimeError("RC0 disk detach checkpoint hashes or ranges differ")
 
 
 def run_compressed_mixed(qemu, images, root, state, data, output, evaluation_kernel):
@@ -1053,6 +1075,10 @@ if __name__ == "__main__":
             server, client = map(Path, sys.argv[2:])
             check_guest("mixed-storage-read-only", "server", 0, server)
             check_guest("mixed-storage-read-only", "client", 0, client)
+        elif sys.argv[1:2] == ["--mixed-disk-detach-evidence"]:
+            if len(sys.argv) != 5:
+                sys.exit("Usage: qemu-rc0-pair.py --mixed-disk-detach-evidence SERVER_LOG CLIENT_LOG CHECKPOINTS")
+            verify_disk_detach_evidence(*map(Path, sys.argv[2:]))
         elif sys.argv[1:2] == ["--mixed-cooling-loss-evidence"]:
             operands = sys.argv[2:]
             require_read = operands[:1] == ["--require-held-iscsi-read"]

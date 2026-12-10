@@ -664,6 +664,51 @@ for edit in '2d' '2{h;d;};3G' '2s/result=timeout/result=success/'; do
     write_storage_checksums
     expect_no_receipt --verify-storage-read-only "$storage" "$full_receipt" 123456789 2 one
 done
+detach="$temporary/storage-detach"
+mkdir "$detach"
+cp "$trial/source.txt" "$trial/SHA256SUMS" "$detach/"
+detach_server=rc0-management.mixed-disk-detach-server.log
+detach_client=rc0-management.mixed-disk-detach-client.log
+detach_checkpoints=rc0-management.mixed-disk-detach-checkpoints.txt
+printf '%s\r\n' "$ext2" \
+    'PHANTOWD_RC0_MIXED_LISTENING scope=qemu-armv5' \
+    'PHANTOWD_RC0_FIXTURE_DISK_DETACHED device=absent mount_id=unchanged prior_io=synced' \
+    'PHANTOWD_RC0_MIXED_DISK_SERVER admitted=smb,nfs,iscsi device=detached mounts=retained ingress=quarantined https=authenticated' \
+    'reboot: Restarting system' > "$temporary/detach-server.log"
+cp "$temporary/detach-server.log" "$detach/$detach_server"
+printf '%s\n' "$ext2" \
+    'PHANTOWD_RC0_MIXED_DISK_ISCSI_READ session=original request=sent result=timeout reconnect=disabled' \
+    'PHANTOWD_RC0_MIXED_DISK_CLIENT sessions=held original_writes=verified smb_new=dropped nfs_new=dropped nfs_mounted_io=blocked iscsi_new=dropped' \
+    'reboot: Restarting system' > "$detach/$detach_client"
+python3 -B - <<'PYTHON' > "$temporary/detach-checkpoints.txt"
+from hashlib import sha256
+
+payload = b"RC0 concurrent transfer round-1\n"
+for path, size, offset, content in (
+        ("/documents/round-1", 32, 0, payload), ("/fixture-export/round-1", 32, 0, payload),
+        ("/iscsi/first", 4096, 512, b"Z" * 512), ("/iscsi/second", 8192, 4096, b"W" * 4096)):
+    print(sha256(content).hexdigest(), size, offset, len(content), path)
+PYTHON
+cp "$temporary/detach-checkpoints.txt" "$detach/$detach_checkpoints"
+write_detach_checksums() (
+    cd "$detach"
+    sha256sum "$detach_server" "$detach_client" "$detach_checkpoints" source.txt SHA256SUMS > evidence.sha256
+)
+write_detach_checksums
+run_receipt --verify-storage-detach "$detach" "$full_receipt" 123456789 2 one > "$temporary/receipt"
+grep -Fx 'Verified RC0 storage-detach evidence for run 123456789 attempt 2 lane one' "$temporary/receipt" >/dev/null
+expect_no_receipt --verify-storage-detach "$detach" "$full_receipt" 123456789 2 two
+sed '3s/ 512 512 / 0 512 /' "$temporary/detach-checkpoints.txt" > "$detach/$detach_checkpoints"
+write_detach_checksums
+expect_no_receipt --verify-storage-detach "$detach" "$full_receipt" 123456789 2 one
+printf '\n' >> "$temporary/detach-checkpoints.txt"
+cp "$temporary/detach-checkpoints.txt" "$detach/$detach_checkpoints"
+write_detach_checksums
+expect_no_receipt --verify-storage-detach "$detach" "$full_receipt" 123456789 2 one
+sed '$d' "$temporary/detach-checkpoints.txt" > "$detach/$detach_checkpoints"
+sed '3d' "$temporary/detach-server.log" > "$detach/$detach_server"
+write_detach_checksums
+expect_no_receipt --verify-storage-detach "$detach" "$full_receipt" 123456789 2 one
 registry="$temporary/volume-registry"
 mkdir "$registry"
 cp "$trial/source.txt" "$trial/SHA256SUMS" "$registry/"
