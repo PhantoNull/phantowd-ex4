@@ -60,6 +60,7 @@ DEFERRED_CLIENT_MARKERS = {
     "mixed": MIXED_LISTENING,
     "mixed-cooling-loss": MIXED_LISTENING,
     "mixed-storage-read-only": MIXED_LISTENING,
+    "mixed-disk-detach": MIXED_LISTENING,
 }
 SQUASHFS_ROOT = "VFS: Mounted root (squashfs filesystem) readonly on device 8:0."
 EXT2_ROOT = "VFS: Mounted root (ext2 filesystem) readonly on device 8:0."
@@ -313,6 +314,19 @@ PAIRS = {
             "nfs_new=dropped nfs_mounted_io=blocked iscsi_new=dropped",
         ),
     },
+    "mixed-disk-detach": {
+        "server": (
+            MIXED_LISTENING,
+            "PHANTOWD_RC0_FIXTURE_DISK_DETACHED device=absent mount_id=unchanged prior_io=synced",
+            "PHANTOWD_RC0_MIXED_DISK_SERVER admitted=smb,nfs,iscsi device=detached mounts=retained "
+            "ingress=quarantined https=authenticated",
+        ),
+        "client": (
+            "PHANTOWD_RC0_MIXED_DISK_ISCSI_READ session=original request=sent result=timeout reconnect=disabled",
+            "PHANTOWD_RC0_MIXED_DISK_CLIENT sessions=held original_writes=verified smb_new=dropped "
+            "nfs_new=dropped nfs_mounted_io=blocked iscsi_new=dropped",
+        ),
+    },
     "lio": {
         "server": (
             "PHANTOWD_LIO_PLATFORM_READY occupied=preserved foreign=preserved mounted=owned roles=released anchor=restored",
@@ -488,6 +502,17 @@ def check_guest(protocol, role, code, log, archive_rollback=False, squashfs=Fals
             expected.insert(1, read_marker)
         if sequence != expected:
             raise RuntimeError(f"RC0 {protocol} {role} lacks the ordered ext2 boot, quarantine and reboot markers")
+    if protocol == "mixed-disk-detach":
+        expected = [EXT2_ROOT, *PAIRS[protocol][role], REBOOT]
+        sequence = []
+        for line in lines:
+            if line in (EXT2_ROOT, SQUASHFS_ROOT, MIXED_LISTENING) or line.startswith(
+                    ("PHANTOWD_RC0_MIXED_DISK_", "PHANTOWD_RC0_FIXTURE_DISK_DETACHED")):
+                sequence.append(line)
+            elif GUEST_REBOOT.fullmatch(line):
+                sequence.append(REBOOT)
+        if sequence != expected:
+            raise RuntimeError(f"RC0 disk detach {role} lacks the ordered quarantine evidence")
     if protocol == "mixed" and require_full_volume and lines.count(MIXED_FULL_VOLUME[role]) != 1:
         raise RuntimeError(f"RC0 mixed {role} lacks the full data volume result")
     if protocol == "mixed":
@@ -933,6 +958,8 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
                 server, log = workers["server"]
                 code = server.wait(timeout=max(deadline - time.monotonic(), 0.1))
                 check_guest(NFS_BOOT_PROMOTED, "server", code, log)
+        if protocol == "mixed-disk-detach":
+            verify_detached_disk_data(data)
         prefix = protocol.replace("-", "_").upper()
         if protocol == "lio":
             print("PHANTOWD_LIO_NETWORK_READY guests=2 nftables=true host_network=none")
@@ -943,6 +970,21 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
             if worker.poll() is None:
                 worker.kill()
             worker.wait(timeout=10)
+
+
+def verify_detached_disk_data(data):
+    def read(name):
+        return subprocess.run(["debugfs", "-R", f"cat {name}", str(data)], capture_output=True,
+                              check=True, timeout=15).stdout
+
+    for name in ("/documents/round-1", "/fixture-export/round-1"):
+        if read(name) != b"RC0 concurrent transfer round-1\n":
+            raise RuntimeError(f"RC0 disk detach did not preserve the synchronized file {name}")
+    for name, length, offset, pattern in (("first", 4096, 512, b"Z"), ("second", 8192, 4096, b"W")):
+        body = read("/iscsi/" + name)
+        if len(body) != length or body[offset:2 * offset] != pattern * offset:
+            raise RuntimeError(f"RC0 disk detach did not preserve the synchronized LUN {name}")
+    print("PHANTOWD_RC0_MIXED_DISK_DATA offline=smb,nfs,iscsi synced_writes=verified")
 
 
 def run_compressed_mixed(qemu, images, root, state, data, output, evaluation_kernel):

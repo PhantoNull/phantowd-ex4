@@ -467,6 +467,8 @@ jobs:
             ${{ runner.temp }}/phantowd-rc0/rc0-management.mixed-cooling-loss-client.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.mixed-storage-read-only-server.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.mixed-storage-read-only-client.log
+            ${{ runner.temp }}/phantowd-rc0/rc0-management.mixed-disk-detach-server.log
+            ${{ runner.temp }}/phantowd-rc0/rc0-management.mixed-disk-detach-client.log
           if-no-files-found: ignore
           retention-days: 1
 

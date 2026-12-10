@@ -27,12 +27,16 @@ const (
 	mixedNoLoss mixedLoss = iota
 	mixedCoolingLoss
 	mixedStorageReadOnly
+	mixedDiskDetach
 )
 
 func proveMixedQuarantine(ctx context.Context, credentials []byte, peer net.Conn, smbDir, nfsDir, backing string, uid, gid int, loss mixedLoss) error {
 	change, reason, gate := withUnverifiedCoolingModel, "cooling_unverified", "admission_lost"
-	if loss == mixedStorageReadOnly {
+	switch loss {
+	case mixedStorageReadOnly:
 		change, reason, gate = withReadOnlyFixtureSource, storageReviewReason, "qemu_research"
+	case mixedDiskDetach:
+		change, reason, gate = detachFixtureDataDisk, storageReviewReason, "qemu_research"
 	}
 	name, payload := mixedRoundFile(0)
 	verifyData := func() error {
@@ -80,7 +84,11 @@ func proveMixedQuarantine(ctx context.Context, credentials []byte, peer net.Conn
 		if err := awaitMixedQuarantineStatus(ctx, client, review, reasons, gate); err != nil {
 			return err
 		}
-		return errors.Join(verifyData(), checkBootStorage(true), waitForSMBQuarantine(ctx),
+		var dataErr error
+		if loss != mixedDiskDetach {
+			dataErr = verifyData()
+		}
+		return errors.Join(dataErr, checkBootStorage(true), waitForSMBQuarantine(ctx),
 			waitForNFSQuarantine(ctx), waitForISCSIQuarantine(ctx))
 	})
 	if err != nil {
@@ -89,9 +97,12 @@ func proveMixedQuarantine(ctx context.Context, credentials []byte, peer net.Conn
 	if _, err := io.WriteString(peer, "verified\n"); err != nil {
 		return err
 	}
-	if loss == mixedStorageReadOnly {
+	switch loss {
+	case mixedDiskDetach:
+		fmt.Println("PHANTOWD_RC0_MIXED_DISK_SERVER admitted=smb,nfs,iscsi device=detached mounts=retained ingress=quarantined https=authenticated")
+	case mixedStorageReadOnly:
 		fmt.Println("PHANTOWD_RC0_MIXED_STORAGE_SERVER admitted=smb,nfs,iscsi source=read-only same_mount=verified original_bind=writable source_restored=review cooling=verified ingress=quarantined data=preserved https=authenticated")
-	} else {
+	default:
 		fmt.Println("PHANTOWD_RC0_MIXED_COOLING_SERVER admitted=smb,nfs,iscsi runtime_loss=latched model_restored=verified ingress=quarantined data=preserved https=authenticated")
 	}
 	return nil
@@ -160,8 +171,11 @@ func verifyMixedQuarantineClient(ctx context.Context, peer net.Conn, initiator *
 		return errors.Join(errors.New("original iSCSI session did not prove a blocked read"), output.Err())
 	}
 	proof := "PHANTOWD_RC0_MIXED_COOLING"
-	if loss == mixedStorageReadOnly {
+	switch loss {
+	case mixedStorageReadOnly:
 		proof = "PHANTOWD_RC0_MIXED_STORAGE"
+	case mixedDiskDetach:
+		proof = "PHANTOWD_RC0_MIXED_DISK"
 	}
 	fmt.Printf("%s_ISCSI_READ session=original request=sent result=timeout reconnect=disabled\n", proof)
 	if _, err := io.WriteString(peer, "blocked\n"); err != nil {

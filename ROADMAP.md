@@ -1664,7 +1664,15 @@ are missing. **Depends on:** M1; M7 for hardware.
   throughout the storage fault. The check passed locally in QEMU using
   the archived RC0 kernel and current API. Both clean CI lanes now require
   these serial proofs before publishing a comparison receipt.
-  Per-volume isolation and hardware loss and recovery remain open.
+  The registered runtime records the kernel generation of each approved whole
+  disk at admission. It checks those generations before reading the registered
+  source and service mounts. A missing disk or a different generation at the
+  same kernel name requires review. The separate `mixed-disk-detach` pair
+  synchronizes the data, removes the disposable SCSI disk while both mounts
+  retain their IDs, and checks quarantine and authenticated management. Its
+  host runner reads the stopped guest's ext4 image and verifies the SMB and
+  NFS files and both iSCSI backing files. Physical connector behavior,
+  per-volume isolation and array recovery still require qualification.
   The group lease is not a production volume monitor or a per-service routing
   mechanism: dependent services are not yet owned, selectively withdrawn, or
   recovered by volume identity. M3.5 remains incomplete until production
