@@ -3,21 +3,24 @@
 
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { createHash, randomBytes, X509Certificate } from "node:crypto";
-import { closeSync, mkdtempSync, mkdirSync, openSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { randomBytes, X509Certificate } from "node:crypto";
+import { closeSync, mkdtempSync, mkdirSync, openSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { get } from "node:https";
 import { createServer } from "node:net";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 
 const [api, browser = "chromium"] = process.argv.slice(2);
 assert(api && process.argv.length <= 4, "usage: node support/test-dashboard-browser.mjs API_BINARY [CHROMIUM]");
 assert(process.getuid?.() > 0, "run the fixture and Chromium sandbox as an ordinary Linux user");
+const legacyTrust = statSync(join(homedir(), ".pki", "nssdb"), { throwIfNoEntry: false });
+assert(!legacyTrust?.isDirectory(), "use a test account without a legacy Chromium NSS database");
 
 function command(file, args, options = {}) {
   const result = spawnSync(file, args, { ...options, timeout: 10000 });
   assert.equal(result.status, 0, result.error?.message ?? String(result.stderr));
+  return String(result.stdout);
 }
 
 async function until(description, read) {
@@ -38,6 +41,8 @@ async function freePort() {
   return port;
 }
 
+const version = command(browser, ["--version"]).match(/(?:Chromium|Chrome) (\d+)\./);
+assert(version && Number(version[1]) >= 146, "Chromium 146 or later is required for the private NSS database");
 const scratch = mkdtempSync(join(tmpdir(), "phantowd-browser-"));
 const children = [];
 const sockets = [];
@@ -45,7 +50,12 @@ try {
   const state = join(scratch, "state");
   const cert = join(scratch, "cert.pem");
   const key = join(scratch, "key.pem");
-  const profile = join(scratch, "profile");
+  const issuer = join(scratch, "issuer.pem");
+  const issuerKey = join(scratch, "issuer-key.pem");
+  const request = join(scratch, "leaf.csr");
+  const extensions = join(scratch, "leaf.cnf");
+  const browserData = join(scratch, "browser-data");
+  const nss = join(browserData, "pki", "nssdb");
   const credentials = { username: "browser-admin", password: randomBytes(24).toString("base64url") };
   mkdirSync(state, { mode: 0o700 });
   const stateFD = openSync(state, "r");
@@ -56,14 +66,22 @@ try {
   } finally {
     closeSync(stateFD);
   }
-  command("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
-    "-nodes", "-days", "1", "-subj",
-    "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1", "-keyout", key, "-out", cert]);
-  const ca = readFileSync(cert);
-  const certificate = new X509Certificate(ca);
-  const spki = certificate.publicKey.export({ type: "spki", format: "der" });
+  const ecKey = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes"];
+  command("openssl", ["req", "-x509", ...ecKey, "-days", "1", "-subj", "/CN=PhantoWD HTTPS fixture",
+    "-addext", "basicConstraints=critical,CA:TRUE,pathlen:0", "-addext", "keyUsage=critical,keyCertSign",
+    "-keyout", issuerKey, "-out", issuer]);
+  command("openssl", ["req", "-new", ...ecKey, "-subj", "/CN=127.0.0.1", "-keyout", key, "-out", request]);
+  writeFileSync(extensions, "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\n" +
+    "extendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1\n");
+  command("openssl", ["x509", "-req", "-in", request, "-CA", issuer, "-CAkey", issuerKey, "-set_serial", "1",
+    "-days", "1", "-extfile", extensions, "-out", cert]);
+  unlinkSync(issuerKey);
+  const ca = readFileSync(issuer);
+  const certificate = new X509Certificate(readFileSync(cert));
   const certificateExpiry = new Date(certificate.validTo).toISOString().slice(0, 19).replace("T", " ");
-  const pin = createHash("sha256").update(spki).digest("base64");
+  mkdirSync(nss, { recursive: true, mode: 0o700 });
+  const database = ["-d", `sql:${nss}`];
+  command("certutil", ["-N", ...database, "--empty-password"]);
   const listen = `127.0.0.1:${await freePort()}`;
   const origin = `https://${listen}`;
 
@@ -89,18 +107,6 @@ try {
     }).on("error", () => ready(false)).on("timeout", function () { this.destroy(); });
   }));
 
-  const chromium = start(browser, ["--headless=new", "--remote-debugging-port=0",
-    `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check",
-    "--disable-background-networking", "--disable-component-update", "--disable-sync",
-    "--no-proxy-server", `--ignore-certificate-errors-spki-list=${pin}`, "about:blank"],
-  { env: { ...process.env, TMPDIR: scratch } });
-  const debugFile = join(profile, "DevToolsActivePort");
-  const debugPort = await until("Chromium did not open its local DevTools endpoint", () => {
-    assert.equal(chromium.exitCode, null, "Chromium exited");
-    try { return readFileSync(debugFile, "utf8").split("\n")[0]; }
-    catch (error) { if (error.code !== "ENOENT") throw error; }
-  });
-  const targets = await (await fetch(`http://127.0.0.1:${debugPort}/json/list`, { signal: AbortSignal.timeout(4000) })).json();
   async function connectDevTools(url) {
     const socket = new WebSocket(url);
     sockets.push(socket);
@@ -132,7 +138,32 @@ try {
       }
     };
   }
-  const send = await connectDevTools(targets.find(target => target.type === "page").webSocketDebuggerUrl);
+  async function openBrowser(label) {
+    const profile = join(scratch, label);
+    const chromium = start(browser, ["--headless=new", "--remote-debugging-port=0",
+      `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check",
+      "--disable-background-networking", "--disable-component-update", "--disable-sync", "--no-proxy-server",
+      "about:blank"], { env: { ...process.env, TMPDIR: scratch, XDG_DATA_HOME: browserData,
+        XDG_CACHE_HOME: join(browserData, "cache"), XDG_CONFIG_HOME: join(browserData, "config") } });
+    const debugPort = await until("Chromium did not open its local DevTools endpoint", () => {
+      assert.equal(chromium.exitCode, null, "Chromium exited");
+      try { return readFileSync(join(profile, "DevToolsActivePort"), "utf8").split("\n")[0]; }
+      catch (error) { if (error.code !== "ENOENT") throw error; }
+    });
+    const targets = await (await fetch(`http://127.0.0.1:${debugPort}/json/list`, { signal: AbortSignal.timeout(4000) })).json();
+    const send = await connectDevTools(targets.find(target => target.type === "page").webSocketDebuggerUrl);
+    return { chromium, debugPort, send };
+  }
+  const untrusted = await openBrowser("untrusted");
+  const unknownIssuer = await untrusted.send("Page.navigate", { url: origin });
+  assert.equal(unknownIssuer.errorText, "net::ERR_CERT_AUTHORITY_INVALID", "unknown issuer reached management");
+  process.kill(-untrusted.chromium.pid, "SIGTERM");
+  await until("untrusted Chromium did not exit", () =>
+    untrusted.chromium.exitCode !== null || untrusted.chromium.signalCode !== null);
+  command("certutil", ["-A", ...database, "-t", "C,,", "-n", "PhantoWD HTTPS fixture", "-i", issuer]);
+  const { debugPort, send } = await openBrowser("trusted");
+  const wrongName = await send("Page.navigate", { url: `https://localhost:${listen.split(":")[1]}` });
+  assert.equal(wrongName.errorText, "net::ERR_CERT_COMMON_NAME_INVALID", "certificate accepted for the wrong name");
   async function evaluate(expression, target = send) {
     const result = await target("Runtime.evaluate", { expression, returnByValue: true });
     assert(!result.exceptionDetails, result.exceptionDetails?.exception?.description);
@@ -163,6 +194,7 @@ try {
   await until("initial sign-in form is missing", () => evaluate(
     `document.querySelector("#auth-form")?.dataset.mode === "login" && document.querySelector("#dashboard-content").hidden`));
   assert(await evaluate("window.isSecureContext"));
+  console.log("Chromium refused an unknown issuer and a wrong host, then reached management using the approved issuer");
   assert(await evaluate(`(() => {
     const username = document.querySelector("#auth-username");
     username.value = "invalid / username";

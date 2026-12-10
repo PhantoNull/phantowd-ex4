@@ -2948,9 +2948,16 @@ milestone before enabling its controls; M1/M6 for deployment.
   verified server/kernel stop. See the component contract before extending it.
 - **M5.5g — Signed-in browser reconnect (partial; Chromium host-tested).** Run
   `node support/test-dashboard-browser.mjs /path/to/phantowd-api` as a non-root
-  Linux user with Node.js 24+, Chromium and OpenSSL. The ordinary API uses
-  loopback HTTPS with a per-run ECDSA P-256 identity and a locally provisioned
-  administrator. The browser checks username constraints, keyboard activation,
+  Linux user with Node.js 24+, Chromium 146+, OpenSSL and NSS `certutil`.
+  Use a test account without a legacy Chromium NSS database so the fixture can
+  isolate its trust store with `XDG_DATA_HOME`.
+  The ordinary API uses loopback HTTPS with a per-run ECDSA P-256 issuer and
+  server certificate and a locally provisioned administrator. Chromium refuses
+  the untrusted issuer from an empty trust store and refuses a hostname that
+  differs from the certificate after the issuer is installed. On the approved
+  origin, sign-in and the dashboard load with ordinary certificate validation.
+  [Chromium trust store documentation](https://chromium.googlesource.com/chromium/src.git/+/refs/heads/main/docs/linux/cert_management.md)
+  The browser checks username constraints, keyboard activation,
   the accessible refresh label and live status, and the dashboard's viewport
   at 390, 768 and 1280 CSS pixels. Refreshing while disconnected clears stale
   diagnostic values and displays an unavailable status. Refreshing after
