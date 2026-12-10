@@ -2956,6 +2956,10 @@ milestone before enabling its controls; M1/M6 for deployment.
   the untrusted issuer from an empty trust store and refuses a hostname that
   differs from the certificate after the issuer is installed. On the approved
   origin, sign-in and the dashboard load with ordinary certificate validation.
+  After the host daemon restarts with a new key and certificate from the same
+  issuer, the same browser loads the original origin with its existing trust
+  store. The old session retires, the retained administrator can sign in
+  again, and the dashboard shows the replacement certificate expiration.
   [Chromium trust store documentation](https://chromium.googlesource.com/chromium/src.git/+/refs/heads/main/docs/linux/cert_management.md)
   The browser checks username constraints, keyboard activation,
   the accessible refresh label and live status, and the dashboard's viewport

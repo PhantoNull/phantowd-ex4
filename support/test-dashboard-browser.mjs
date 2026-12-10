@@ -50,6 +50,8 @@ try {
   const state = join(scratch, "state");
   const cert = join(scratch, "cert.pem");
   const key = join(scratch, "key.pem");
+  const replacementCert = join(scratch, "replacement-cert.pem");
+  const replacementKey = join(scratch, "replacement-key.pem");
   const issuer = join(scratch, "issuer.pem");
   const issuerKey = join(scratch, "issuer-key.pem");
   const request = join(scratch, "leaf.csr");
@@ -70,15 +72,21 @@ try {
   command("openssl", ["req", "-x509", ...ecKey, "-days", "1", "-subj", "/CN=PhantoWD HTTPS fixture",
     "-addext", "basicConstraints=critical,CA:TRUE,pathlen:0", "-addext", "keyUsage=critical,keyCertSign",
     "-keyout", issuerKey, "-out", issuer]);
-  command("openssl", ["req", "-new", ...ecKey, "-subj", "/CN=127.0.0.1", "-keyout", key, "-out", request]);
   writeFileSync(extensions, "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\n" +
     "extendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1\n");
-  command("openssl", ["x509", "-req", "-in", request, "-CA", issuer, "-CAkey", issuerKey, "-set_serial", "1",
-    "-days", "1", "-extfile", extensions, "-out", cert]);
+  function issueCertificate(certFile, keyFile, serial, days) {
+    command("openssl", ["req", "-new", ...ecKey, "-subj", "/CN=127.0.0.1", "-keyout", keyFile, "-out", request]);
+    command("openssl", ["x509", "-req", "-in", request, "-CA", issuer, "-CAkey", issuerKey, "-set_serial", serial,
+      "-days", days, "-extfile", extensions, "-out", certFile]);
+    return new X509Certificate(readFileSync(certFile));
+  }
+  const certificate = issueCertificate(cert, key, "1", "1");
+  const replacement = issueCertificate(replacementCert, replacementKey, "2", "2");
+  assert.notDeepEqual(certificate.publicKey.export({ type: "spki", format: "der" }),
+    replacement.publicKey.export({ type: "spki", format: "der" }), "replacement certificate reused the key");
   unlinkSync(issuerKey);
   const ca = readFileSync(issuer);
-  const certificate = new X509Certificate(readFileSync(cert));
-  const certificateExpiry = new Date(certificate.validTo).toISOString().slice(0, 19).replace("T", " ");
+  const expiry = identity => new Date(identity.validTo).toISOString().slice(0, 19).replace("T", " ");
   mkdirSync(nss, { recursive: true, mode: 0o700 });
   const database = ["-d", `sql:${nss}`];
   command("certutil", ["-N", ...database, "--empty-password"]);
@@ -95,17 +103,22 @@ try {
     return child;
   }
 
-  const server = start(resolve(api), [], { env: {
-    PATH: process.env.PATH, PHANTOWD_STATE_DIR: state, PHANTOWD_LISTEN_ADDR: listen,
-    PHANTOWD_PUBLIC_ORIGIN: origin, PHANTOWD_TLS_CERT_FILE: cert, PHANTOWD_TLS_KEY_FILE: key,
-  } });
-  await until("management HTTPS endpoint did not become first-party TLS-ready", () => new Promise(ready => {
-    assert.equal(server.exitCode, null, "management process exited");
-    get(`${origin}/healthz`, { ca, timeout: 750 }, response => {
-      response.resume();
-      ready(response.statusCode === 200 && response.socket.authorized);
-    }).on("error", () => ready(false)).on("timeout", function () { this.destroy(); });
-  }));
+  async function startManagement(certFile, keyFile, identity) {
+    const server = start(resolve(api), [], { env: {
+      PATH: process.env.PATH, PHANTOWD_STATE_DIR: state, PHANTOWD_LISTEN_ADDR: listen,
+      PHANTOWD_PUBLIC_ORIGIN: origin, PHANTOWD_TLS_CERT_FILE: certFile, PHANTOWD_TLS_KEY_FILE: keyFile,
+    } });
+    await until("management HTTPS did not serve the expected certificate", () => new Promise(ready => {
+      assert.equal(server.exitCode, null, "management process exited");
+      get(`${origin}/healthz`, { ca, agent: false, timeout: 750 }, response => {
+        response.resume();
+        ready(response.statusCode === 200 && response.socket.authorized &&
+          response.socket.getPeerCertificate().fingerprint256 === identity.fingerprint256);
+      }).on("error", () => ready(false)).on("timeout", function () { this.destroy(); });
+    }));
+    return server;
+  }
+  const server = await startManagement(cert, key, certificate);
 
   async function connectDevTools(url) {
     const socket = new WebSocket(url);
@@ -216,7 +229,7 @@ try {
   });
   assert.equal(await evaluate("document.activeElement.id"), "page-title", "keyboard sign-in lost its focus destination");
   assert.equal(await evaluate('document.querySelector("#tls-certificate-value").textContent'),
-    `HTTPS certificate expires ${certificateExpiry} UTC`, "the dashboard did not show the HTTPS certificate expiration");
+    `HTTPS certificate expires ${expiry(certificate)} UTC`, "the dashboard did not show the HTTPS certificate expiration");
   const availableStatus = await evaluate(`${status}.textContent`);
   const temperature = await evaluate(`(() => {
     const element = document.querySelector("#soc-temperature-value");
@@ -645,7 +658,7 @@ try {
   assert(["kernel-synchronized", "kernel-unsynchronized", "leap-adjustment", "unavailable"].includes(
     snapshotObservations.system.clock_synchronization));
   assert(!Object.hasOwn(snapshotObservations.system, "tls_certificate"));
-  assert(!JSON.stringify(snapshotObservations.system).includes(certificateExpiry.replace(" ", "T")));
+  assert(!JSON.stringify(snapshotObservations.system).includes(expiry(certificate).replace(" ", "T")));
   assert.deepEqual(Object.keys(update_trial), ["status", "received_at"]);
   assert.equal(update_trial.status, "fallback_confirmation_historical");
   assert(Number.isFinite(Date.parse(update_trial.received_at)));
@@ -882,6 +895,27 @@ try {
   await evaluate('document.querySelector("#auth-retry").click();');
   await signIn(recoveredPassword);
   assert.equal(await evaluate("window.passwordPosts"), 1, "the uncertain change was automatically retried");
+
+  process.kill(-server.pid, "SIGTERM");
+  await until("management did not exit before certificate replacement", () =>
+    server.exitCode !== null || server.signalCode !== null);
+  await startManagement(replacementCert, replacementKey, replacement);
+  const restartedPage = await send("Page.navigate", { url: origin });
+  assert(!restartedPage.errorText, restartedPage.errorText);
+  await until("the old session did not retire after management restarted", () => evaluate(
+    `document.querySelector("#auth-form")?.dataset.mode === "login" && document.querySelector("#dashboard-content").hidden`));
+  assert(await evaluate("window.isSecureContext"));
+  const restartedStatus = await send("Runtime.evaluate", { awaitPromise: true, returnByValue: true, expression: `(async () => {
+    const response = await fetch("/api/v1/auth/status", { cache: "no-store" });
+    const status = await response.json();
+    return { ok: response.ok, authenticated: status.authenticated, setupRequired: status.setup_required };
+  })()` });
+  assert(!restartedStatus.exceptionDetails, restartedStatus.exceptionDetails?.exception?.description);
+  assert.deepEqual(restartedStatus.result.value, { ok: true, authenticated: false, setupRequired: false });
+  await signIn(recoveredPassword);
+  assert.equal(await evaluate('document.querySelector("#tls-certificate-value").textContent'),
+    `HTTPS certificate expires ${expiry(replacement)} UTC`, "the dashboard did not show the replacement certificate expiration");
+  console.log("Chromium trusted the replacement key under the same issuer, retired the old session and signed in with the retained account");
   console.log("dashboard Chromium HTTPS sign-in, supervisor session recovery, keyboard focus continuity, accessible volume space, IPv4 trial reconciliation, NAS restore reconciliation, support download, 390/768/1280px layout, offline recovery and cross-tab session retirement passed");
 } finally {
   for (const socket of sockets) socket.close();
