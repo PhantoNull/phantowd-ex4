@@ -1207,13 +1207,13 @@ async function signOut(all = false) {
   setButtonBusy(byId("logout-all"), true);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 10000);
-  let sessionMayHaveChanged = false;
+  let outcome = "before-submit";
   try {
     const sessionResponse = await fetch("/api/v1/auth/session", { credentials: "same-origin", cache: "no-store", signal: controller.signal });
     if (!sessionResponse.ok) throw new Error("Session unavailable");
     const session = await sessionResponse.json();
     if (typeof session.csrf_token !== "string" || session.csrf_token.length !== 43) throw new Error("Session unavailable");
-    sessionMayHaveChanged = true;
+    outcome = "submitted";
     const response = await fetch(all ? "/api/v1/auth/logout-all" : "/api/v1/auth/logout", {
       method: "POST",
       headers: { Accept: "application/json", "X-PhantoWD-CSRF": session.csrf_token },
@@ -1222,13 +1222,19 @@ async function signOut(all = false) {
       signal: controller.signal,
     });
     if (!response.ok) throw new Error("Could not safely end the session.");
-    sessionMayHaveChanged = false;
+    outcome = "confirmed";
     announcePanelSessionChange();
     await updateAuthView();
   } catch {
-    if (sessionMayHaveChanged) announcePanelSessionChange();
+    if (outcome === "submitted") announcePanelSessionChange();
     showAuthUnavailable();
-    setAuthError("Sign-out outcome could not be confirmed. Check connection status before signing in again; the request was not retried.");
+    if (outcome === "confirmed") {
+      setAuthError(`${all ? "All panel sessions ended." : "Signed out."} Reconnect to check sign-in status.`);
+    } else if (outcome === "before-submit") {
+      setAuthError("Session check failed before sign-out. Reconnect and verify your sign-in.");
+    } else {
+      setAuthError("Sign-out outcome could not be confirmed. Reconnect and check sign-in status before trying again.");
+    }
   } finally {
     clearTimeout(timeout);
     setButtonBusy(logout, false);
@@ -1267,13 +1273,14 @@ byId("password-form").addEventListener("submit", async (event) => {
   setText("password-status", "Verifying and saving the new password…");
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 10000);
-  let sessionMayHaveChanged = false;
+  let outcome = "before-submit";
+  const confirmedNotice = "Password changed. All panel sessions ended. Sign in with the new password.";
   try {
     const sessionResponse = await fetch("/api/v1/auth/session", { credentials: "same-origin", cache: "no-store", signal: controller.signal });
     if (!sessionResponse.ok) throw new Error("Session unavailable");
     const session = await sessionResponse.json();
     if (typeof session.csrf_token !== "string" || session.csrf_token.length !== 43) throw new Error("Session unavailable");
-    sessionMayHaveChanged = true;
+    outcome = "submitted";
     const response = await fetch("/api/v1/auth/password", {
       method: "POST", headers: { Accept: "application/json", "Content-Type": "application/json", "X-PhantoWD-CSRF": session.csrf_token },
       credentials: "same-origin", cache: "no-store", signal: controller.signal,
@@ -1285,7 +1292,6 @@ byId("password-form").addEventListener("submit", async (event) => {
         response.status === 422 && result.error === "new_password_invalid" ? "The new password does not meet the requirements. No password was changed." :
           response.status === 429 && result.error === "password_change_rate_limited" ? "Too many attempts. Wait one minute before trying again." : "";
       if (message) {
-        sessionMayHaveChanged = false;
         setText("password-status", message);
         return;
       }
@@ -1294,13 +1300,19 @@ byId("password-form").addEventListener("submit", async (event) => {
     if (result.password_changed !== true || result.reauthentication_required !== true || result.all_panel_sessions_revoked !== true) {
       throw new Error("Invalid confirmation");
     }
-    sessionMayHaveChanged = false;
+    outcome = "confirmed";
     announcePanelSessionChange();
-    await updateAuthView({ refresh: false, notice: "Password changed. All panel sessions ended. Sign in with the new password." });
+    await updateAuthView({ refresh: false, notice: confirmedNotice });
   } catch {
-    if (sessionMayHaveChanged) announcePanelSessionChange();
+    if (outcome === "submitted") announcePanelSessionChange();
     showAuthUnavailable();
-    setAuthError("Password-change outcome could not be confirmed. Do not repeat it automatically: reconnect and check sign-in with the new password first. If account storage is unavailable, stop and reconcile it. The request was not retried.");
+    if (outcome === "confirmed") {
+      setAuthError(confirmedNotice);
+    } else if (outcome === "before-submit") {
+      setAuthError("Session check failed before password submission. Reconnect and verify your sign-in.");
+    } else {
+      setAuthError("Password-change outcome could not be confirmed. Reconnect and try signing in with the new password before changing it again. If account storage is unavailable, stop and reconcile it.");
+    }
   } finally {
     clearTimeout(timeout);
     clearPasswordFields();

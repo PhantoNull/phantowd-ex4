@@ -274,6 +274,13 @@ for path in 'support/test-api-linux.ps1' 'support/tests/test-api-linux-wrapper.p
     require_ignored_path "$stage_b3_workflow" "$path"
 done
 
+# Replay of completed runs is covered by the host artifact evidence suite.
+for path in 'support/verify-hosted-rc0-run.py' 'support/verify-rc0-run.sh' 'support/tests/test-qemu-artifact-evidence.py'; do
+    require_triggered_path "$host_workflow" "$path"
+    require_ignored_path "$qemu_workflow" "$path"
+    require_ignored_path "$stage_b3_workflow" "$path"
+done
+
 # Internal launcher tests must not rebuild EX4 research profiles, but must
 # retain the one QEMU lane and cheap native host refusals.
 for path in 'src/phantowd-service-launcher/**' \

@@ -398,15 +398,16 @@ async function testServiceRuntimeStatusClearsStaleValues() {
   const idle = { ...valid, services: { smb: "inactive", nfs: "inactive", iscsi: "inactive" } };
   response = () => jsonResponse({ ...idle, cooling_gate: "verification_required" });
   await h.context.loadServiceRuntimeStatus();
-  assert.equal(rows.children[3]?.textContent, "Cooling: Verification required");
+  assert.equal(rows.children[3]?.textContent, "Cooling: Startup verification required before data services can start");
   assert.match(message.textContent, /^Review required for cooling\./);
   response = () => jsonResponse({ ...idle, cooling_gate: "admission_lost" });
   await h.context.loadServiceRuntimeStatus();
-  assert.equal(rows.children[3]?.textContent, "Cooling: Verification lost during this boot");
+  assert.equal(rows.children[3]?.textContent,
+    "Cooling: Verification lost. Data service admission remains blocked for this boot even if readings return.");
   assert.match(message.textContent, /^Review required for cooling\./);
   response = () => jsonResponse({ ...idle, cooling_gate: "qemu_research" });
   await h.context.loadServiceRuntimeStatus();
-  assert.equal(rows.children[3]?.textContent, "Cooling: QEMU research");
+  assert.equal(rows.children[3]?.textContent, "Cooling: QEMU research profile");
   response = () => jsonResponse({ ...idle, cooling_gate: { status: "verification_required", path: "private" } });
   await h.context.loadServiceRuntimeStatus();
   assert.equal(rows.hidden, true);
@@ -812,6 +813,53 @@ async function testAuthFocusAfterPasswordChangeOrUncertainty() {
     assert.ok(h.document.activeElement === h.elements["auth-title"], "confirmed or uncertain credential boundary must have a visible focus destination");
     assert.equal(h.elements["auth-form"].hidden, !confirmed);
     assert.equal(h.requests.filter((r) => r.options?.method === "POST").length, 1, "focus handling must not retry password change");
+  }
+}
+
+async function testAccountWritesReportTheObservedOutcome() {
+  for (const action of ["logout", "logout-all", "password"]) for (const stage of ["before-submit", "after-confirmation"]) {
+    let active = false;
+    const h = await createHarness(async (path) => {
+      if (path === "/api/v1/auth/status") {
+        if (active) throw new TypeError("fixture disconnected during status check");
+        return jsonResponse({ authenticated: true });
+      }
+      if (path === "/api/v1/auth/session") {
+        if (stage === "before-submit") throw new TypeError("fixture disconnected during session check");
+        return jsonResponse({ csrf_token: "x".repeat(43) });
+      }
+      if (path === `/api/v1/auth/${action}`) {
+        return action === "password" ?
+          jsonResponse({ password_changed: true, reauthentication_required: true, all_panel_sessions_revoked: true }) :
+          jsonResponse({ signed_out: true });
+      }
+      return snapshotResponse(path);
+    });
+    active = true;
+    if (action === "password") {
+      h.elements["password-current"].value = "old public fixture passphrase";
+      h.elements["password-new"].value = "new public fixture passphrase";
+      h.elements["password-confirm"].value = h.elements["password-new"].value;
+      h.elements["password-submit"].focus();
+      await h.elements["password-form"].listeners.get("submit")({ preventDefault() {} });
+      for (const field of ["current", "new", "confirm"]) assert.equal(h.elements[`password-${field}`].value, "");
+    } else {
+      h.elements[action].focus();
+      await h.elements[action].listeners.get("click")();
+    }
+    const attempted = h.requests.filter(({ options }) => options?.method === "POST").length;
+    assert.equal(h.elements["auth-title"], h.document.activeElement);
+    assert.equal(h.elements["dashboard-content"].hidden, true);
+    assert.equal(h.elements["auth-retry"].hidden, false);
+    const message = h.elements["auth-error"].textContent;
+    if (stage === "before-submit") {
+      assert.equal(attempted, 0);
+      assert.match(message, /Session check failed before/);
+    } else {
+      assert.equal(attempted, 1);
+      assert.match(message, action === "password" ? /^Password changed\./ :
+        action === "logout-all" ? /^All panel sessions ended\./ : /^Signed out\./);
+    }
   }
 }
 
@@ -1734,6 +1782,7 @@ await testFirstUnauthorizedSnapshotDomainRetiresTheWholeSnapshot();
 await testSnapshotRefusalMakesOneAutomaticSessionRecheck();
 await testAuthFocusMovesOnlyWhenItsControlIsHidden();
 await testAuthFocusAfterPasswordChangeOrUncertainty();
+await testAccountWritesReportTheObservedOutcome();
 await testAuthFocusDoesNotFollowRetiredOrUnrelatedReads();
 await testSnapshotLateSuccessCannotSurviveAuthBoundary();
 await testSnapshotLateErrorsDoNotChangeUnavailableAuth();

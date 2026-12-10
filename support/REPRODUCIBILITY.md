@@ -34,6 +34,8 @@ leaves diagnostic margin rather than treating that single observation as a
 performance guarantee. It is not a change to any individual guest deadline.
 The ordinary QEMU lane runs the build in a single invocation. Check the
 separate clean-build workflow on the candidate tree before promotion.
+Changes to the generic smoke, state-reboot or MD v1.0 entrypoint also start
+the clean comparison when they reach `develop`.
 
 Run [47148479398](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47148479398)
 generated both root filesystems at `a9b4071`. Both separate `rootfs` invocations
@@ -61,6 +63,25 @@ the later `229432a` head and their comparison also passed. Local replay
 checked both archive digests and matched all 11 paths.
 [Original PR head](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47189893699) ·
 [Updated PR head](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47208876850)
+
+On `develop` at `2d1d34f5`, the first clean lane stopped in the smoke guest
+during RAID1 rebuild after a tagged SCSI reselection stall. The second clean
+lane finished. Its downloaded archive matched all 11 allowlisted files from
+the successful ordinary ARMv5 baseline at the same commit, including the
+image, SBOM and EX4 research device tree. This comparison checks the one
+successful clean lane against the ordinary baseline. The independent-build
+workflow still records a failure because its first lane did not finish and
+the two-lane comparison was skipped.
+[Independent workflow](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48433848629) ·
+[Ordinary baseline](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48433848551)
+
+PR #355 disabled tagged SCSI commands in the generic smoke guest. Its
+hosted run completed RAID1 rebuild and readback after re-adding the member.
+A local replay matched all four archive digests and the hosted receipt.
+The packaged API, ext2 image and SBOM hashes matched the prior baseline.
+The promoted `d6144f9f` commit has the tested merge's tree and parents.
+[PR #355](https://github.com/PhantoNull/phantowd-ex4/pull/355) ·
+[Verified ARMv5 baseline](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48441408255)
 
 
 ## Toolchain ceiling evidence
@@ -319,6 +340,31 @@ downloading. It extracts one verified ZIP at a time into a private directory
 under `TMPDIR` and removes the workspace when replay ends. The report adds the
 verified archive count and a digest over the ordered archive checksum list.
 Individual archive IDs, sizes and checksums are reported on stderr.
+
+After the image archives expire, use `--guest-reports-only` to validate the
+retained ext2 QEMU reports against the original hosted comparison. Every guest
+report from both lanes and the comparison archive must still be available.
+The exact checkout's report verifiers check the recorded source, lane,
+checksums and assertions. The command emits a separate
+`phantowd-rc0-verified-guest-reports-v1` record with
+`image_payloads_verified=no`. Full image, native XZ and SBOM verification
+still require their respective binaries and the normal replay.
+
+```sh
+python3 -B support/verify-hosted-rc0-run.py "$RC0_CHECKOUT" "$RUN_ID" "$RUN_ATTEMPT" \
+  --guest-reports-only
+```
+
+The host artifact evidence suite covers changes to the offline replay commands.
+The firmware workflows still compare new images and verify guest reports before
+publishing their build receipts.
+
+On the current `2d1d34f5` and `f859f870` research checkouts, the report-only
+replay reproduced the full replay's comparison digest and verified all 28
+guest reports per run. Each replay downloaded less than 450 KiB, compared
+with about 118 MiB for the full check with images and SBOMs.
+[Develop comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48433848545)
+· [PR #354 comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48434885369)
 
 For a native XZ research run with corresponding-source evidence, add
 `--export-native-release "$NEW_DIRECTORY"` to retain the verified inputs for

@@ -39,7 +39,6 @@ on:
       - 'support/build-rc0-squashfs.py'
       - 'support/compare-rc0-xz.py'
       - 'support/qemu-rc0-compressed-boot.py'
-      - 'support/verify-rc0-run.sh'
       - 'support/rc0-reproducibility-receipt.sh'
       - 'support/test-compare-build-artifacts.sh'
       - 'support/qemu-rc0-*.sh'

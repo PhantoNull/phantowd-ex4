@@ -2799,7 +2799,10 @@ milestone before enabling its controls; M1/M6 for deployment.
   leaf fingerprint and the exclusive state-root lock. The QEMU gate compares
   both identities actually served before and after separate guest boot cycles.
   The local TLS review reports current and staged role states and readable
-  leaf fingerprints under that lock. An operator can resume a complete stage
+  leaf fingerprints under that lock. It reports validity dates relative to
+  the device clock and the origin name match separately, so an operator can
+  distinguish a date problem from an origin mismatch while management is stopped.
+  An operator can resume a complete stage
   using the previously recorded current identity and the independently approved
   staged identity. An already published match is reconciled without replacing
   it. An explicit offline command preserves a private incomplete stage in one
@@ -2948,9 +2951,20 @@ milestone before enabling its controls; M1/M6 for deployment.
   verified server/kernel stop. See the component contract before extending it.
 - **M5.5g — Signed-in browser reconnect (partial; Chromium host-tested).** Run
   `node support/test-dashboard-browser.mjs /path/to/phantowd-api` as a non-root
-  Linux user with Node.js 24+, Chromium and OpenSSL. The ordinary API uses
-  loopback HTTPS with a per-run ECDSA P-256 identity and a locally provisioned
-  administrator. The browser checks username constraints, keyboard activation,
+  Linux user with Node.js 24+, Chromium 146+, OpenSSL and NSS `certutil`.
+  Use a test account without a legacy Chromium NSS database so the fixture can
+  isolate its trust store with `XDG_DATA_HOME`.
+  The ordinary API uses loopback HTTPS with a per-run ECDSA P-256 issuer and
+  server certificate and a locally provisioned administrator. Chromium refuses
+  the untrusted issuer from an empty trust store and refuses a hostname that
+  differs from the certificate after the issuer is installed. On the approved
+  origin, sign-in and the dashboard load with ordinary certificate validation.
+  After the host daemon restarts with a new key and certificate from the same
+  issuer, the same browser loads the original origin with its existing trust
+  store. The old session retires, the retained administrator can sign in
+  again, and the dashboard shows the replacement certificate expiration.
+  [Chromium trust store documentation](https://chromium.googlesource.com/chromium/src.git/+/refs/heads/main/docs/linux/cert_management.md)
+  The browser checks username constraints, keyboard activation,
   the accessible refresh label and live status, and the dashboard's viewport
   at 390, 768 and 1280 CSS pixels. Refreshing while disconnected clears stale
   diagnostic values and displays an unavailable status. Refreshing after

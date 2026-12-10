@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
 """Declarative regression guards for the two release workflow entry points."""
+from fnmatch import fnmatchcase
 from pathlib import Path
 import re
 import unittest
@@ -14,8 +15,16 @@ class RoutingTests(unittest.TestCase):
         self.assertIn("cron: '17 3 * * 1'", text)
         push = text.split('  push:\n', 1)[1].split('  workflow_dispatch:', 1)[0]
         self.assertIn('branches: [develop]', push)
-        for path in ('.github/workflows/reproducibility.yml', 'versions.env', 'configs/**', 'package/**', 'support/docker/**', 'support/container/build-qemu*', 'external.*'):
-            self.assertIn("'"+path+"'", push)
+        paths = re.findall(r"^      - '([^']+)'$", push, re.M)
+        for path in (
+            '.github/workflows/reproducibility.yml', 'versions.env', 'configs/**',
+            'package/**', 'support/docker/**', 'support/container/build-qemu*',
+            'external.*', 'support/qemu-smoke.sh', 'support/qemu-state-reboot.sh',
+            'support/qemu-md-v10-fixture.sh',
+        ):
+            self.assertIn(path, paths)
+        for path in ('support/verify-hosted-rc0-run.py', 'support/verify-rc0-run.sh'):
+            self.assertFalse(any(fnmatchcase(path, pattern) for pattern in paths if not pattern.startswith('!')), path)
         self.assertIn('  workflow_dispatch:', text)
         self.assertIn('timeout-minutes: 150', text)
         self.assertIn('PHANTOWD_REPRO_COMPARE_FAILED', text)
@@ -40,8 +49,13 @@ class RoutingTests(unittest.TestCase):
             "support/container/**", "support/docker/**", "support/qemu-rc0-pair.py", "support/qemu-rc0-*.sh",
             "support/tests/test-revisionstore-media-qemu.sh", "support/tests/revisionstore-media-init.sh",
             "support/tests/verify-revisionstore-media-log.awk", "support/tests/test-revisionstore-media-log.sh",
+            "support/rc0-reproducibility-receipt.sh", "support/tests/test-qemu-build-feedback.py",
         ):
             self.assertIn(path, entries)
+        for path in (
+            "support/verify-hosted-rc0-run.py", "support/verify-rc0-run.sh", "support/tests/test-qemu-artifact-evidence.py",
+        ):
+            self.assertNotIn(path, entries)
 
     def test_rc0_comparison_carries_lane_identity_in_both_paths(self):
         text = (ROOT / ".github/workflows/rc0-reproducibility.yml").read_text()

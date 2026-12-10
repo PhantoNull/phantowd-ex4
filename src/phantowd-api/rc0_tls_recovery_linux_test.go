@@ -4,29 +4,63 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 )
 
-func TestRC0TLSReviewRetainsFingerprintForExpiredPair(t *testing.T) {
+func TestRC0TLSReviewReportsValidityAndOriginMatch(t *testing.T) {
 	const host = "nas.example"
 	bundle := rc0RecoveryTestBundle(t, host)
 	now := time.Now()
 	valid := reviewRC0TLSBundle(bundle, host, now)
-	if valid.Status != "valid" || !validRC0SHA256(valid.CertificateSHA256) {
+	if valid.Status != "valid" || !validRC0SHA256(valid.CertificateSHA256) ||
+		valid.CertificateValidity == nil || valid.OriginHostnameMatch == nil || !*valid.OriginHostnameMatch {
 		t.Fatalf("valid identity was not recognized: %+v", valid)
 	}
-	for _, wrong := range []struct {
-		host string
-		now  time.Time
-	}{{host, now.Add(48 * time.Hour)}, {"other.example", now}} {
-		observed := reviewRC0TLSBundle(bundle, wrong.host, wrong.now)
-		if observed.Status != "not-valid-for-origin" || observed.CertificateSHA256 != valid.CertificateSHA256 {
-			t.Fatalf("paired certificate identity was lost in review: %+v", observed)
-		}
+	notBefore, notAfter := valid.CertificateValidity.NotBefore, valid.CertificateValidity.NotAfter
+	if notBefore.Location() != time.UTC || notAfter.Location() != time.UTC || !notBefore.Before(notAfter) {
+		t.Fatal("review did not record UTC certificate dates")
+	}
+	for _, entry := range []struct {
+		name        string
+		host        string
+		now         time.Time
+		roleStatus  string
+		validity    string
+		hostMatches bool
+	}{
+		{"first valid instant", host, notBefore, "valid", "valid", true},
+		{"last valid instant", host, notAfter, "valid", "valid", true},
+		{"clock too early", host, notBefore.Add(-time.Nanosecond), "not-valid-for-origin", "not-yet-valid", true},
+		{"expired", host, notAfter.Add(time.Nanosecond), "not-valid-for-origin", "expired", true},
+		{"wrong origin", "other.example", now, "not-valid-for-origin", "valid", false},
+		{"wrong origin and expired", "other.example", notAfter.Add(time.Hour), "not-valid-for-origin", "expired", false},
+	} {
+		t.Run(entry.name, func(t *testing.T) {
+			observed := reviewRC0TLSBundle(bundle, entry.host, entry.now)
+			if observed.Status != entry.roleStatus || observed.CertificateSHA256 != valid.CertificateSHA256 ||
+				observed.CertificateValidity == nil || observed.OriginHostnameMatch == nil {
+				t.Fatalf("paired certificate identity was lost in review: %+v", observed)
+			}
+			wantValidity := tlsCertificateObservation{Status: entry.validity, NotBefore: notBefore, NotAfter: notAfter}
+			if *observed.CertificateValidity != wantValidity || *observed.OriginHostnameMatch != entry.hostMatches {
+				t.Fatalf("certificate validity or origin mismatch: %+v, %v", *observed.CertificateValidity, *observed.OriginHostnameMatch)
+			}
+			report, err := json.Marshal(observed)
+			if err != nil || strings.Contains(string(report), host) || strings.Contains(string(report), "other.example") ||
+				!strings.Contains(string(report), `"origin_hostname_match":`+strconv.FormatBool(entry.hostMatches)) {
+				t.Fatalf("unexpected TLS review JSON: %s, %v", report, err)
+			}
+		})
+	}
+	invalid, err := json.Marshal(reviewRC0TLSBundle([]byte("incomplete certificate"), host, now))
+	if err != nil || string(invalid) != `{"status":"invalid-bundle"}` {
+		t.Fatalf("an invalid pair returned certificate details: %s, %v", invalid, err)
 	}
 }
 

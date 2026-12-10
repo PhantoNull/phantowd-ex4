@@ -211,7 +211,7 @@ def audit_package(directory, has_source=False):
                           "approved_boot_command=no", "")).encode("ascii")
     if manifest_data != manifest:
         raise ValueError("Stage B3 manifest differs from the observed compile-only payload and wrapper")
-    return hashlib.sha256(checksums).hexdigest(), hashes
+    return hashlib.sha256(checksums).hexdigest(), hashes, len(wrapped)
 
 
 def source_receipt(run_id, attempt, inventory):
@@ -243,7 +243,8 @@ def main():
     if args.verify_kernel_config and not args.verify_initramfs:
         parser.error("--verify-kernel-config requires --verify-initramfs")
     try:
-        inventory, package_hashes = audit_package(args.artifact, has_source=args.require_source is not None)
+        inventory, package_hashes, wrapped_bytes = audit_package(
+            args.artifact, has_source=args.require_source is not None)
         initramfs = (audit_initramfs(args.artifact, package_hashes, args.verify_kernel_config)
                      if args.verify_initramfs else None)
         identity = args.record_source or args.require_source
@@ -258,6 +259,7 @@ def main():
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Stage B3 artifact check failed: {error}\n")
     print(f"Stage B3 package verified checksums_sha256={inventory} scope=compile-only")
+    print(f"Stage B3 wrapper verified bytes={wrapped_bytes} sha256={package_hashes[WRAPPED]}")
     if initramfs is not None:
         print(f"Stage B3 initramfs verified sha256={initramfs} overlay_files={len(OVERLAY_FILES)}")
     if args.verify_kernel_config:

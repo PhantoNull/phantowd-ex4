@@ -3,21 +3,24 @@
 
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { createHash, randomBytes, X509Certificate } from "node:crypto";
-import { closeSync, mkdtempSync, mkdirSync, openSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { randomBytes, X509Certificate } from "node:crypto";
+import { closeSync, mkdtempSync, mkdirSync, openSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { get } from "node:https";
 import { createServer } from "node:net";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 
 const [api, browser = "chromium"] = process.argv.slice(2);
 assert(api && process.argv.length <= 4, "usage: node support/test-dashboard-browser.mjs API_BINARY [CHROMIUM]");
 assert(process.getuid?.() > 0, "run the fixture and Chromium sandbox as an ordinary Linux user");
+const legacyTrust = statSync(join(homedir(), ".pki", "nssdb"), { throwIfNoEntry: false });
+assert(!legacyTrust?.isDirectory(), "use a test account without a legacy Chromium NSS database");
 
 function command(file, args, options = {}) {
   const result = spawnSync(file, args, { ...options, timeout: 10000 });
   assert.equal(result.status, 0, result.error?.message ?? String(result.stderr));
+  return String(result.stdout);
 }
 
 async function until(description, read) {
@@ -38,6 +41,8 @@ async function freePort() {
   return port;
 }
 
+const version = command(browser, ["--version"]).match(/(?:Chromium|Chrome) (\d+)\./);
+assert(version && Number(version[1]) >= 146, "Chromium 146 or later is required for the private NSS database");
 const scratch = mkdtempSync(join(tmpdir(), "phantowd-browser-"));
 const children = [];
 const sockets = [];
@@ -45,7 +50,14 @@ try {
   const state = join(scratch, "state");
   const cert = join(scratch, "cert.pem");
   const key = join(scratch, "key.pem");
-  const profile = join(scratch, "profile");
+  const replacementCert = join(scratch, "replacement-cert.pem");
+  const replacementKey = join(scratch, "replacement-key.pem");
+  const issuer = join(scratch, "issuer.pem");
+  const issuerKey = join(scratch, "issuer-key.pem");
+  const request = join(scratch, "leaf.csr");
+  const extensions = join(scratch, "leaf.cnf");
+  const browserData = join(scratch, "browser-data");
+  const nss = join(browserData, "pki", "nssdb");
   const credentials = { username: "browser-admin", password: randomBytes(24).toString("base64url") };
   mkdirSync(state, { mode: 0o700 });
   const stateFD = openSync(state, "r");
@@ -56,14 +68,28 @@ try {
   } finally {
     closeSync(stateFD);
   }
-  command("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
-    "-nodes", "-days", "1", "-subj",
-    "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1", "-keyout", key, "-out", cert]);
-  const ca = readFileSync(cert);
-  const certificate = new X509Certificate(ca);
-  const spki = certificate.publicKey.export({ type: "spki", format: "der" });
-  const certificateExpiry = new Date(certificate.validTo).toISOString().slice(0, 19).replace("T", " ");
-  const pin = createHash("sha256").update(spki).digest("base64");
+  const ecKey = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes"];
+  command("openssl", ["req", "-x509", ...ecKey, "-days", "1", "-subj", "/CN=PhantoWD HTTPS fixture",
+    "-addext", "basicConstraints=critical,CA:TRUE,pathlen:0", "-addext", "keyUsage=critical,keyCertSign",
+    "-keyout", issuerKey, "-out", issuer]);
+  writeFileSync(extensions, "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\n" +
+    "extendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1\n");
+  function issueCertificate(certFile, keyFile, serial, days) {
+    command("openssl", ["req", "-new", ...ecKey, "-subj", "/CN=127.0.0.1", "-keyout", keyFile, "-out", request]);
+    command("openssl", ["x509", "-req", "-in", request, "-CA", issuer, "-CAkey", issuerKey, "-set_serial", serial,
+      "-days", days, "-extfile", extensions, "-out", certFile]);
+    return new X509Certificate(readFileSync(certFile));
+  }
+  const certificate = issueCertificate(cert, key, "1", "1");
+  const replacement = issueCertificate(replacementCert, replacementKey, "2", "2");
+  assert.notDeepEqual(certificate.publicKey.export({ type: "spki", format: "der" }),
+    replacement.publicKey.export({ type: "spki", format: "der" }), "replacement certificate reused the key");
+  unlinkSync(issuerKey);
+  const ca = readFileSync(issuer);
+  const expiry = identity => new Date(identity.validTo).toISOString().slice(0, 19).replace("T", " ");
+  mkdirSync(nss, { recursive: true, mode: 0o700 });
+  const database = ["-d", `sql:${nss}`];
+  command("certutil", ["-N", ...database, "--empty-password"]);
   const listen = `127.0.0.1:${await freePort()}`;
   const origin = `https://${listen}`;
 
@@ -77,30 +103,23 @@ try {
     return child;
   }
 
-  const server = start(resolve(api), [], { env: {
-    PATH: process.env.PATH, PHANTOWD_STATE_DIR: state, PHANTOWD_LISTEN_ADDR: listen,
-    PHANTOWD_PUBLIC_ORIGIN: origin, PHANTOWD_TLS_CERT_FILE: cert, PHANTOWD_TLS_KEY_FILE: key,
-  } });
-  await until("management HTTPS endpoint did not become first-party TLS-ready", () => new Promise(ready => {
-    assert.equal(server.exitCode, null, "management process exited");
-    get(`${origin}/healthz`, { ca, timeout: 750 }, response => {
-      response.resume();
-      ready(response.statusCode === 200 && response.socket.authorized);
-    }).on("error", () => ready(false)).on("timeout", function () { this.destroy(); });
-  }));
+  async function startManagement(certFile, keyFile, identity) {
+    const server = start(resolve(api), [], { env: {
+      PATH: process.env.PATH, PHANTOWD_STATE_DIR: state, PHANTOWD_LISTEN_ADDR: listen,
+      PHANTOWD_PUBLIC_ORIGIN: origin, PHANTOWD_TLS_CERT_FILE: certFile, PHANTOWD_TLS_KEY_FILE: keyFile,
+    } });
+    await until("management HTTPS did not serve the expected certificate", () => new Promise(ready => {
+      assert.equal(server.exitCode, null, "management process exited");
+      get(`${origin}/healthz`, { ca, agent: false, timeout: 750 }, response => {
+        response.resume();
+        ready(response.statusCode === 200 && response.socket.authorized &&
+          response.socket.getPeerCertificate().fingerprint256 === identity.fingerprint256);
+      }).on("error", () => ready(false)).on("timeout", function () { this.destroy(); });
+    }));
+    return server;
+  }
+  const server = await startManagement(cert, key, certificate);
 
-  const chromium = start(browser, ["--headless=new", "--remote-debugging-port=0",
-    `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check",
-    "--disable-background-networking", "--disable-component-update", "--disable-sync",
-    "--no-proxy-server", `--ignore-certificate-errors-spki-list=${pin}`, "about:blank"],
-  { env: { ...process.env, TMPDIR: scratch } });
-  const debugFile = join(profile, "DevToolsActivePort");
-  const debugPort = await until("Chromium did not open its local DevTools endpoint", () => {
-    assert.equal(chromium.exitCode, null, "Chromium exited");
-    try { return readFileSync(debugFile, "utf8").split("\n")[0]; }
-    catch (error) { if (error.code !== "ENOENT") throw error; }
-  });
-  const targets = await (await fetch(`http://127.0.0.1:${debugPort}/json/list`, { signal: AbortSignal.timeout(4000) })).json();
   async function connectDevTools(url) {
     const socket = new WebSocket(url);
     sockets.push(socket);
@@ -132,7 +151,32 @@ try {
       }
     };
   }
-  const send = await connectDevTools(targets.find(target => target.type === "page").webSocketDebuggerUrl);
+  async function openBrowser(label) {
+    const profile = join(scratch, label);
+    const chromium = start(browser, ["--headless=new", "--remote-debugging-port=0",
+      `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check",
+      "--disable-background-networking", "--disable-component-update", "--disable-sync", "--no-proxy-server",
+      "about:blank"], { env: { ...process.env, TMPDIR: scratch, XDG_DATA_HOME: browserData,
+        XDG_CACHE_HOME: join(browserData, "cache"), XDG_CONFIG_HOME: join(browserData, "config") } });
+    const debugPort = await until("Chromium did not open its local DevTools endpoint", () => {
+      assert.equal(chromium.exitCode, null, "Chromium exited");
+      try { return readFileSync(join(profile, "DevToolsActivePort"), "utf8").split("\n")[0]; }
+      catch (error) { if (error.code !== "ENOENT") throw error; }
+    });
+    const targets = await (await fetch(`http://127.0.0.1:${debugPort}/json/list`, { signal: AbortSignal.timeout(4000) })).json();
+    const send = await connectDevTools(targets.find(target => target.type === "page").webSocketDebuggerUrl);
+    return { chromium, debugPort, send };
+  }
+  const untrusted = await openBrowser("untrusted");
+  const unknownIssuer = await untrusted.send("Page.navigate", { url: origin });
+  assert.equal(unknownIssuer.errorText, "net::ERR_CERT_AUTHORITY_INVALID", "unknown issuer reached management");
+  process.kill(-untrusted.chromium.pid, "SIGTERM");
+  await until("untrusted Chromium did not exit", () =>
+    untrusted.chromium.exitCode !== null || untrusted.chromium.signalCode !== null);
+  command("certutil", ["-A", ...database, "-t", "C,,", "-n", "PhantoWD HTTPS fixture", "-i", issuer]);
+  const { debugPort, send } = await openBrowser("trusted");
+  const wrongName = await send("Page.navigate", { url: `https://localhost:${listen.split(":")[1]}` });
+  assert.equal(wrongName.errorText, "net::ERR_CERT_COMMON_NAME_INVALID", "certificate accepted for the wrong name");
   async function evaluate(expression, target = send) {
     const result = await target("Runtime.evaluate", { expression, returnByValue: true });
     assert(!result.exceptionDetails, result.exceptionDetails?.exception?.description);
@@ -163,6 +207,7 @@ try {
   await until("initial sign-in form is missing", () => evaluate(
     `document.querySelector("#auth-form")?.dataset.mode === "login" && document.querySelector("#dashboard-content").hidden`));
   assert(await evaluate("window.isSecureContext"));
+  console.log("Chromium refused an unknown issuer and a wrong host, then reached management using the approved issuer");
   assert(await evaluate(`(() => {
     const username = document.querySelector("#auth-username");
     username.value = "invalid / username";
@@ -184,7 +229,7 @@ try {
   });
   assert.equal(await evaluate("document.activeElement.id"), "page-title", "keyboard sign-in lost its focus destination");
   assert.equal(await evaluate('document.querySelector("#tls-certificate-value").textContent'),
-    `HTTPS certificate expires ${certificateExpiry} UTC`, "the dashboard did not show the HTTPS certificate expiration");
+    `HTTPS certificate expires ${expiry(certificate)} UTC`, "the dashboard did not show the HTTPS certificate expiration");
   const availableStatus = await evaluate(`${status}.textContent`);
   const temperature = await evaluate(`(() => {
     const element = document.querySelector("#soc-temperature-value");
@@ -241,12 +286,18 @@ try {
 
   const supportPath = join(downloads, "phantowd-sanitized-support-v1.json");
   async function readSupportDownload() {
-    const bytes = await until("the browser did not save the requested support file", () => {
-      try { return readFileSync(supportPath); }
-      catch (error) { if (error.code !== "ENOENT") throw error; }
+    const bytes = await until("the browser did not finish saving the requested support file", () => {
+      try {
+        const partial = readFileSync(supportPath);
+        assert(partial.byteLength <= 4096);
+        // Chromium may create the final pathname before copying the blob.
+        // The dashboard ends the pretty-printed JSON with an unindented brace.
+        if (partial.subarray(-3).equals(Buffer.from("\n}\n"))) return partial;
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+      }
     });
     unlinkSync(supportPath);
-    assert(bytes.byteLength <= 4096);
     assert(!bytes.includes(credentials.username) && !bytes.includes(credentials.password));
     const report = JSON.parse(bytes.toString("utf8"));
     assert.equal(report.format, "phantowd-sanitized-support");
@@ -368,7 +419,7 @@ try {
   assert(await evaluate(`Array.from(document.querySelectorAll("#runtime-status-services li")).some(
     row => row.textContent === "Management state: No space outside the filesystem reserve")`));
   assert(await evaluate(`Array.from(document.querySelectorAll("#runtime-status-services li")).some(
-    row => row.textContent === "Cooling: Verification lost during this boot")`));
+    row => row.textContent === "Cooling: Verification lost. Data service admission remains blocked for this boot even if readings return.")`));
   assert.equal(await evaluate("document.activeElement.id"), "runtime-status-load");
   assert.equal(await evaluate('document.activeElement.getAttribute("aria-disabled")'), null);
   await evaluate("window.fetch = window.fixtureOriginalFetch; delete window.fixtureOriginalFetch;");
@@ -613,7 +664,7 @@ try {
   assert(["kernel-synchronized", "kernel-unsynchronized", "leap-adjustment", "unavailable"].includes(
     snapshotObservations.system.clock_synchronization));
   assert(!Object.hasOwn(snapshotObservations.system, "tls_certificate"));
-  assert(!JSON.stringify(snapshotObservations.system).includes(certificateExpiry.replace(" ", "T")));
+  assert(!JSON.stringify(snapshotObservations.system).includes(expiry(certificate).replace(" ", "T")));
   assert.deepEqual(Object.keys(update_trial), ["status", "received_at"]);
   assert.equal(update_trial.status, "fallback_confirmation_historical");
   assert(Number.isFinite(Date.parse(update_trial.received_at)));
@@ -783,9 +834,43 @@ try {
     await pressEnter();
   }
   const nextPassword = randomBytes(24).toString("base64url");
+  await evaluate(`(() => {
+    window.fixtureOriginalFetch = window.fetch;
+    window.passwordPosts = 0;
+    window.fetch = (...args) => {
+      if (args[0] === "/api/v1/auth/session") throw new TypeError("fixture interrupted the session check");
+      if (args[0] === "/api/v1/auth/password") window.passwordPosts++;
+      return window.fixtureOriginalFetch(...args);
+    };
+  })()`);
+  await changePassword(credentials.password, nextPassword);
+  await until("failed session check did not explain where the change stopped", () => evaluate(
+    'document.querySelector("#auth-error").textContent.includes("Session check failed before password submission")'));
+  assert.equal(await evaluate("window.passwordPosts"), 0);
+  assert(await peerSnapshot(), "a change that was never submitted retired the other tab's session");
+  await evaluate(`window.fetch = window.fixtureOriginalFetch;
+    document.querySelector("#auth-retry").click();`);
+  await until("session check did not restore the preserved session", currentSnapshot);
+  await evaluate(`(() => {
+    let confirmed = false;
+    window.fetch = async (...args) => {
+      if (confirmed && args[0] === "/api/v1/auth/status") throw new TypeError("fixture interrupted the status check");
+      const response = await window.fixtureOriginalFetch(...args);
+      if (args[0] === "/api/v1/auth/password") {
+        window.passwordPosts++;
+        confirmed = response.ok;
+      }
+      return response;
+    };
+  })()`);
   await changePassword(credentials.password, nextPassword);
   await until("password change left private data visible in the second tab", peerRetired);
+  await until("a follow-up status failure hid the confirmed password change", () => evaluate(
+    'document.querySelector("#auth-error").textContent.startsWith("Password changed.")'));
   await until("password change lost its focus destination", () => evaluate('document.activeElement.id === "auth-title"'));
+  assert.equal(await evaluate("window.passwordPosts"), 1);
+  await evaluate(`window.fetch = window.fixtureOriginalFetch; delete window.fixtureOriginalFetch;
+    document.querySelector("#auth-retry").click();`);
   await signIn(nextPassword);
 
   await peerRead(`(() => {
@@ -850,6 +935,27 @@ try {
   await evaluate('document.querySelector("#auth-retry").click();');
   await signIn(recoveredPassword);
   assert.equal(await evaluate("window.passwordPosts"), 1, "the uncertain change was automatically retried");
+
+  process.kill(-server.pid, "SIGTERM");
+  await until("management did not exit before certificate replacement", () =>
+    server.exitCode !== null || server.signalCode !== null);
+  await startManagement(replacementCert, replacementKey, replacement);
+  const restartedPage = await send("Page.navigate", { url: origin });
+  assert(!restartedPage.errorText, restartedPage.errorText);
+  await until("the old session did not retire after management restarted", () => evaluate(
+    `document.querySelector("#auth-form")?.dataset.mode === "login" && document.querySelector("#dashboard-content").hidden`));
+  assert(await evaluate("window.isSecureContext"));
+  const restartedStatus = await send("Runtime.evaluate", { awaitPromise: true, returnByValue: true, expression: `(async () => {
+    const response = await fetch("/api/v1/auth/status", { cache: "no-store" });
+    const status = await response.json();
+    return { ok: response.ok, authenticated: status.authenticated, setupRequired: status.setup_required };
+  })()` });
+  assert(!restartedStatus.exceptionDetails, restartedStatus.exceptionDetails?.exception?.description);
+  assert.deepEqual(restartedStatus.result.value, { ok: true, authenticated: false, setupRequired: false });
+  await signIn(recoveredPassword);
+  assert.equal(await evaluate('document.querySelector("#tls-certificate-value").textContent'),
+    `HTTPS certificate expires ${expiry(replacement)} UTC`, "the dashboard did not show the replacement certificate expiration");
+  console.log("Chromium trusted the replacement key under the same issuer, retired the old session and signed in with the retained account");
   console.log("dashboard Chromium HTTPS sign-in, supervisor session recovery, keyboard focus continuity, accessible volume space, IPv4 trial reconciliation, NAS restore reconciliation, support download, 390/768/1280px layout, offline recovery and cross-tab session retirement passed");
 } finally {
   for (const socket of sockets) socket.close();
