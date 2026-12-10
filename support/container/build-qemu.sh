@@ -48,6 +48,7 @@ if [ "$repro_phase" = all ] || [ "$repro_phase" = toolchain ]; then
 buildroot_url="https://buildroot.org/downloads/$buildroot_archive"
 buildroot_signature="$buildroot_archive.sign"
 key_file="$external_dir/support/container/keys/buildroot-release.asc"
+linux_key_file="$external_dir/support/container/keys/linux-stable-release.asc"
 source_fetch="$external_dir/support/container/fetch-firmware-source.sh"
 
 mkdir -p "$workspace_dir" "$download_dir/linux" "$download_dir/cyclonedx"
@@ -131,6 +132,8 @@ python3 "$external_dir/support/test-volume-probe-build.py"
 
 [ -f "$key_file" ] && [ ! -L "$key_file" ]
 printf '%s  %s\n' "$BUILDROOT_SIGNING_KEY_SHA256" "$key_file" | sha256sum --check --status
+[ -f "$linux_key_file" ] && [ ! -L "$linux_key_file" ]
+printf '%s  %s\n' "$LINUX_SIGNING_KEY_SHA256" "$linux_key_file" | sha256sum --check --status
 sh "$source_fetch" "$buildroot_url.sign" "$workspace_dir/$buildroot_signature"
 
 gnupg_dir="$(mktemp -d /tmp/phantowd-build-gnupg.XXXXXX)"
@@ -159,12 +162,12 @@ sh "$source_fetch" \
 linux_signature="$download_dir/linux/linux-$LINUX_VERSION.tar.sign"
 sh "$source_fetch" "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$LINUX_VERSION.tar.sign" "$linux_signature"
 
-# Kernel.org signs the uncompressed tar stream. Pin and verify the stable
-# release signing key in addition to the compressed archive's SHA-256.
-GNUPGHOME="$gnupg_dir" gpg --batch --keyserver-options timeout=30 \
-    --locate-keys "$LINUX_SIGNING_KEY_EMAIL" >/dev/null
+# Kernel.org signs the uncompressed tar stream. Import the verified local
+# release key into the disposable keyring before checking the fingerprint.
+GNUPGHOME="$gnupg_dir" gpg --batch --quiet --import "$linux_key_file"
 GNUPGHOME="$gnupg_dir" gpg --batch --with-colons --fingerprint --list-keys |
-    grep -F "$LINUX_SIGNING_KEY_FINGERPRINT" >/dev/null
+    awk -F: -v expected="$LINUX_SIGNING_KEY_FINGERPRINT" \
+        '$1 == "fpr" && $10 == expected { found = 1 } END { exit !found }'
 linux_signature_status="$(xz --decompress --stdout "$download_dir/linux/$linux_archive" |
     GNUPGHOME="$gnupg_dir" gpg --batch --status-fd=1 \
         --verify "$linux_signature" - 2>/dev/null)"
