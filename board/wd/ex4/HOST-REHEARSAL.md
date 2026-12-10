@@ -284,6 +284,13 @@ for verified media, ownership, metadata and protocol-level access checks.
 
 ## Record a rollback rehearsal with verified images
 
+When management is reachable after a boot, open **System** and record the
+management executable SHA-256 if the candidate exposes it. Compare it with the
+hash of `usr/bin/phantowd-api` from the verified root filesystem for the image
+expected to boot. A mismatch requires review before accepting the management
+result. The executable hash covers one payload and supplements the boot and
+image checks recorded below.
+
 Keep one verified receipt and an extracted image archive for each role.
 The receipt can be the full image comparison or the combined research release
 receipt with source evidence. Check out the exact Git revision named in its

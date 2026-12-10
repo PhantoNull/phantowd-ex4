@@ -116,6 +116,7 @@ h2 { margin-bottom: 0; font-size: 22px; letter-spacing: -.035em; font-weight: 65
 .card-label { color: var(--muted); font-size: 12px; font-weight: 560; }
 .primary-value { overflow: hidden; margin-bottom: 7px; font-size: 24px; font-weight: 640; letter-spacing: -.04em; text-overflow: ellipsis; white-space: nowrap; }
 .secondary-value { min-height: 18px; margin-bottom: 18px; color: var(--muted); font-size: 11px; line-height: 1.55; }
+.firmware-checksum { overflow-wrap: anywhere; }
 .pill { display: inline-flex; align-items: center; min-height: 23px; padding: 0 9px; border-radius: 20px; font-size: 10px; font-weight: 670; letter-spacing: .02em; }
 .pill-neutral { color: #cbc2f3; background: rgb(184 163 255 / 11%); }
 .pill-warning { color: #f4ca88; background: rgb(245 199 126 / 11%); }

@@ -4,6 +4,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -43,6 +44,7 @@ type systemSnapshot struct {
 	Architecture         string                     `json:"architecture"`
 	GOARM                string                     `json:"goarm"`
 	Kernel               string                     `json:"kernel"`
+	ManagementSHA256     string                     `json:"management_executable_sha256,omitempty"`
 	UptimeSeconds        float64                    `json:"uptime_seconds"`
 	Memory               memoryInfo                 `json:"memory"`
 	EffectiveUID         int                        `json:"effective_uid"`
@@ -50,6 +52,30 @@ type systemSnapshot struct {
 	TLSCertificate       *tlsCertificateObservation `json:"tls_certificate,omitempty"`
 	SoCTemperatureStatus socTemperatureStatus       `json:"soc_temperature_status,omitempty"`
 	SoCTemperatureMilliC *int32                     `json:"soc_temperature_millicelsius,omitempty"`
+}
+
+// Read the kernel's reference to this process's executable once. The result
+// identifies the executable independently of the name used to launch it.
+func runningManagementExecutableSHA256() string {
+	const maxExecutableBytes = 32 * 1024 * 1024
+	if runtime.GOOS != "linux" {
+		return ""
+	}
+	file, err := os.Open("/proc/self/exe")
+	if err != nil {
+		return ""
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() < 1 || info.Size() > maxExecutableBytes {
+		return ""
+	}
+	digest := sha256.New()
+	size, err := io.Copy(digest, io.LimitReader(file, info.Size()+1))
+	if err != nil || size != info.Size() {
+		return ""
+	}
+	return fmt.Sprintf("%x", digest.Sum(nil))
 }
 
 func collectLiveSystem() (systemSnapshot, error) {

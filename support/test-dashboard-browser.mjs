@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { randomBytes, X509Certificate } from "node:crypto";
+import { createHash, randomBytes, X509Certificate } from "node:crypto";
 import { closeSync, mkdtempSync, mkdirSync, openSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { get } from "node:https";
 import { createServer } from "node:net";
@@ -230,6 +230,9 @@ try {
   assert.equal(await evaluate("document.activeElement.id"), "page-title", "keyboard sign-in lost its focus destination");
   assert.equal(await evaluate('document.querySelector("#tls-certificate-value").textContent'),
     `HTTPS certificate expires ${expiry(certificate)} UTC`, "the dashboard did not show the HTTPS certificate expiration");
+  const executableSHA256 = createHash("sha256").update(readFileSync(resolve(api))).digest("hex");
+  assert.equal(await evaluate('document.querySelector("#management-executable-value").textContent'),
+    `Management executable SHA-256 ${executableSHA256}`);
   const availableStatus = await evaluate(`${status}.textContent`);
   const temperature = await evaluate(`(() => {
     const element = document.querySelector("#soc-temperature-value");
@@ -664,6 +667,7 @@ try {
   assert(["kernel-synchronized", "kernel-unsynchronized", "leap-adjustment", "unavailable"].includes(
     snapshotObservations.system.clock_synchronization));
   assert(!Object.hasOwn(snapshotObservations.system, "tls_certificate"));
+  assert(!JSON.stringify(snapshotObservations.system).includes(executableSHA256));
   assert(!JSON.stringify(snapshotObservations.system).includes(expiry(certificate).replace(" ", "T")));
   assert.deepEqual(Object.keys(update_trial), ["status", "received_at"]);
   assert.equal(update_trial.status, "fallback_confirmation_historical");
@@ -746,6 +750,7 @@ try {
     `${status}.textContent.includes("Current values were cleared") &&
     !${snapshot}.hasAttribute("datetime") &&
     document.querySelector("#kernel-value").textContent === "Unavailable" &&
+    document.querySelector("#management-executable-value").hidden &&
     document.querySelector("#soc-temperature-value").hidden &&
     document.querySelector("#tls-certificate-value").hidden &&
     !document.querySelector("#error-banner").hidden`));

@@ -263,7 +263,7 @@ async function createHarness(respond, timing = {}) {
     ...["panel", "form", "current", "new", "confirm", "submit", "status"].map((id) => `password-${id}`),
     "service-status-dot", "build-label", "kernel-value", "runtime-value", "clock-sync-value", "tls-certificate-value",
     "soc-temperature-value", "target-value",
-    "memory-value", "memory-detail", "memory-meter", "firmware-value", "firmware-detail",
+    "memory-value", "memory-detail", "memory-meter", "firmware-value", "firmware-detail", "management-executable-value",
     "profile-notice-title", "profile-notice-copy", "profile-notice-mark",
     "observed-at", "device-count", "device-list", "array-count", "array-list", "mount-count", "mount-list",
     "gpt-observe", "gpt-observation-status",
