@@ -3224,6 +3224,9 @@ board network observations limited.
   The authenticated status check compares the journal with both addresses
   and the candidate's live kernel lifetime. A missing address, a lease extending
   past the trial deadline, or a finite lease after confirmation requires review.
+  For an active unconfirmed trial, the status reports the remaining whole
+  seconds at observation using the shorter of the journal and kernel lifetimes.
+  The dashboard displays that sample alongside the confirmation instructions.
   A private-link HTTPS test checks these cases and confirms that startup
   restores the approved address while preserving the original HTTPS endpoint.
   When startup finds an interrupted trial journal, the ordinary init service

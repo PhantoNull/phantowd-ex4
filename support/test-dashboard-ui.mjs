@@ -3482,6 +3482,41 @@ async function testNetworkTrialDeadlineRequiresAnExplicitStatusCheck() {
 }
 await testNetworkTrialDeadlineRequiresAnExplicitStatusCheck();
 
+async function testNetworkTrialShowsTheObservedLease() {
+  const path = "/api/v1/network/trial";
+  const offer = { slot: "lan-1", previous: "192.0.2.10/24", candidate: "192.0.2.11/24",
+    candidate_sha256: "a".repeat(64), window_seconds: 60, phase: "candidate-observed" };
+  let observed = { ...offer, remaining_seconds: 7 };
+  const h = await createHarness((request) => {
+    if (request === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
+    if (request === "/api/v1/auth/session") return jsonResponse({ csrf_token: "a".repeat(43) });
+    if (request === path) return jsonResponse(observed);
+    if (request === `${path}/confirmation`) return jsonResponse({ confirmed: true });
+    return snapshotResponse(request);
+  });
+  const message = h.elements["network-trial-message"];
+  await h.context.manageNetworkTrial("load");
+  assert.match(message.textContent, /7 whole seconds remained at the last check/);
+  assert.doesNotMatch(message.textContent, /60 whole seconds/);
+  await h.context.manageNetworkTrial("confirm");
+  assert.match(message.textContent, /Confirmation is recorded/);
+  assert.doesNotMatch(message.textContent, /remained at the last check/);
+  observed = { ...offer, remaining_seconds: 0 };
+  await h.context.manageNetworkTrial("load");
+  assert.match(message.textContent, /Less than one second remained at the last check/);
+  for (const invalid of [{ ...offer, remaining_seconds: 61 }, { ...offer, remaining_seconds: -1 },
+    { ...offer, remaining_seconds: null }, { ...offer, phase: "confirmed", remaining_seconds: 7 }]) {
+    observed = invalid;
+    await h.context.manageNetworkTrial("load");
+    assert.match(message.textContent, /address trial is unavailable/);
+    assert.equal(h.elements["network-trial-confirm"].hidden, true);
+  }
+  observed = offer;
+  await h.context.manageNetworkTrial("load");
+  assert.match(message.textContent, /An unconfirmed address expires/);
+}
+await testNetworkTrialShowsTheObservedLease();
+
 async function testNASRestoreDeadlineKeepsAStalledSaveUnconfirmed() {
   let expire, finish;
   const h = await nasRestoreHarness(undefined, undefined,

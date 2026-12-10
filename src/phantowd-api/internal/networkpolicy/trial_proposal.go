@@ -19,12 +19,13 @@ const ipv4TrialProposalFormat = "phantowd-ipv4-trial-proposal-v1"
 
 // IPv4TrialOffer is the bounded view an administrator reviews before starting.
 type IPv4TrialOffer struct {
-	Slot            string       `json:"slot"`
-	Previous        netip.Prefix `json:"previous"`
-	Candidate       netip.Prefix `json:"candidate"`
-	CandidateSHA256 string       `json:"candidate_sha256"`
-	WindowSeconds   uint16       `json:"window_seconds"`
-	Phase           TrialPhase   `json:"phase"`
+	Slot             string       `json:"slot"`
+	Previous         netip.Prefix `json:"previous"`
+	Candidate        netip.Prefix `json:"candidate"`
+	CandidateSHA256  string       `json:"candidate_sha256"`
+	WindowSeconds    uint16       `json:"window_seconds"`
+	RemainingSeconds *uint16      `json:"remaining_seconds,omitempty"`
+	Phase            TrialPhase   `json:"phase"`
 }
 
 const TrialAvailable TrialPhase = "available"
@@ -38,6 +39,9 @@ func (o IPv4TrialOffer) Valid() bool {
 		return false
 	}
 	if _, ok := ParseTrialDigest(o.CandidateSHA256); !ok {
+		return false
+	}
+	if o.RemainingSeconds != nil && (o.Phase != TrialApplied || *o.RemainingSeconds > o.WindowSeconds) {
 		return false
 	}
 	switch o.Phase {

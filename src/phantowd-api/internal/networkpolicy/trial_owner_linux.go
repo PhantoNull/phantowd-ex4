@@ -94,8 +94,12 @@ func (j *TrialJournal) ProposalStatus(p IPv4TrialProposal, port IPv4TrialPort) (
 			return IPv4TrialOffer{}, errors.Join(ErrIPv4TrialReconciliation, err)
 		}
 	case TrialApplied, TrialConfirmed:
-		if err := trial.observeIPv4Lease(port, alias); err != nil {
+		remaining, err := trial.observeIPv4Lease(port, alias)
+		if err != nil {
 			return IPv4TrialOffer{}, ErrIPv4TrialReconciliation
+		}
+		if trial.Phase() == TrialApplied {
+			offer.RemainingSeconds = &remaining
 		}
 	}
 	offer.Phase = trial.Phase()
@@ -176,7 +180,7 @@ func (j *TrialJournal) StageIPv4Alias(ctx context.Context, previous, candidate P
 	if err := updateIPv4Alias(trial, port.IfIndex, alias.Added, true); err != nil {
 		return Trial{}, fmt.Errorf("apply IPv4 trial lease: %w", err)
 	}
-	if err := trial.observeIPv4Lease(port, alias); err != nil {
+	if _, err := trial.observeIPv4Lease(port, alias); err != nil {
 		return Trial{}, err
 	}
 	_, digest, err := trial.Candidate()
@@ -220,20 +224,21 @@ func (j *TrialJournal) ConfirmIPv4Alias(port IPv4TrialPort, local netip.Addr, di
 		trial.doc.PortMAC != net.HardwareAddr(port.MAC[:]).String() {
 		return Trial{}, ErrTrial
 	}
-	if err := trial.observeIPv4Lease(port, alias); err != nil {
+	if _, err := trial.observeIPv4Lease(port, alias); err != nil {
 		return Trial{}, err
 	}
 	confirmed, err := j.publishIPv4Confirmation(trial, digest, ReadTrialClock)
 	if err != nil {
 		return confirmed, err
 	}
-	if err := trial.observeIPv4Lease(port, alias); err != nil {
+	if _, err := trial.observeIPv4Lease(port, alias); err != nil {
 		return confirmed, err
 	}
 	if err := updateIPv4Alias(confirmed, port.IfIndex, alias.Added, false); err != nil {
 		return confirmed, fmt.Errorf("promote confirmed IPv4 trial: %w", err)
 	}
-	return confirmed, confirmed.observeIPv4Lease(port, alias)
+	_, err = confirmed.observeIPv4Lease(port, alias)
+	return confirmed, err
 }
 
 // RecoverIPv4Alias reconciles a trusted startup binding with the durable trial.
@@ -305,7 +310,8 @@ func (j *TrialJournal) RecoverIPv4Alias(ctx context.Context, port IPv4TrialPort)
 		if err := updateIPv4Alias(trial, port.IfIndex, alias.Added, !present); err != nil {
 			return fmt.Errorf("replay confirmed IPv4 trial: %w", err)
 		}
-		return trial.observeIPv4Lease(port, alias)
+		_, err = trial.observeIPv4Lease(port, alias)
+		return err
 	default:
 		return ErrTrial
 	}
@@ -389,31 +395,34 @@ func portMACMatches(link net.Interface, expected [6]byte) bool {
 	return len(link.HardwareAddr) == len(expected) && [6]byte(link.HardwareAddr) == expected
 }
 
-func (t Trial) observeIPv4Lease(port IPv4TrialPort, alias IPv4Alias) error {
+func (t Trial) observeIPv4Lease(port IPv4TrialPort, alias IPv4Alias) (uint16, error) {
 	var remaining time.Duration
 	if t.Phase() != TrialConfirmed {
 		now, err := ReadTrialClock()
 		if err != nil || now.BootID != t.doc.BootID || now.Elapsed < max(t.doc.Started, t.doc.Applied) || now.Elapsed >= t.doc.Deadline {
-			return ErrTrial
+			return 0, ErrTrial
 		}
 		remaining = t.doc.Deadline - now.Elapsed
 	}
 	if err := observeIPv4Alias(port, alias, true); err != nil {
-		return err
+		return 0, err
 	}
 	lifetime, err := ipv4AliasLifetime(port.IfIndex, alias.Added)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if t.Phase() == TrialConfirmed {
 		if lifetime != permanentIPv4Lifetime {
-			return ErrTrial
+			return 0, ErrTrial
 		}
-	} else if lifetime == 0 || time.Duration(lifetime)*time.Second > remaining+time.Second {
-		// Netlink reports whole seconds while the journal uses an elapsed clock.
-		return ErrTrial
+		return 0, nil
 	}
-	return nil
+	kernelRemaining := time.Duration(lifetime) * time.Second
+	if lifetime == 0 || kernelRemaining > remaining+time.Second {
+		// Netlink reports whole seconds while the journal uses an elapsed clock.
+		return 0, ErrTrial
+	}
+	return uint16(min(remaining, kernelRemaining) / time.Second), nil
 }
 
 func ipv4AliasLifetime(index uint32, prefix netip.Prefix) (uint32, error) {
