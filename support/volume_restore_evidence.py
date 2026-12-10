@@ -6,11 +6,16 @@
 
 import argparse
 from contextlib import nullcontext
+import hashlib
 import json
 import os
+import subprocess
 import sys
+from uuid import UUID
 
-from lun_restore_evidence import AllocationVerifierUnavailable, LUNSetFailure, retained_verified_set
+from lun_restore_evidence import (
+    EXT4_UUID, AllocationVerifierUnavailable, LUNSetFailure, retained_allocation_verifier, retained_verified_set,
+)
 from restore_block_devices import BackupBlockDevices, BackupDeviceReview
 from share_identity_review import retained_remapped_entries
 from share_restore_evidence import (
@@ -34,11 +39,37 @@ def sha256(value):
     return value
 
 
+class DestinationIdentityReview(ValueError):
+    pass
+
+
+def filesystem_uuid(value):
+    if not EXT4_UUID.fullmatch(value) or UUID(value).int == 0:
+        raise argparse.ArgumentTypeError("expected a nonzero lowercase canonical filesystem UUID")
+    return value
+
+
+def check_destination_uuid(descriptor, verifier, uuid):
+    try:
+        result = subprocess.run(
+            [f"/proc/self/fd/{verifier.descriptor}", "--verify-restore-destination-uuid", uuid],
+            stdin=descriptor, pass_fds=(verifier.descriptor,), stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, timeout=15,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise DestinationIdentityReview("Destination filesystem UUID could not be verified") from error
+    if result.returncode != 0 or result.stdout != b"PHANTOWD_RC0_RESTORE_DESTINATION_VERIFIED\n":
+        raise DestinationIdentityReview("Destination filesystem UUID could not be verified")
+
+
 def verify_volume(args):
     flags = os.O_PATH | os.O_NOFOLLOW | os.O_DIRECTORY
     root = args.volume.rstrip("/") or "/"
     archive = (args.share_backup_archive, args.share_backup_sha256)
-    with opened(root, flags) as volume:
+    with (opened(root, flags) as volume,
+          retained_allocation_verifier(args.rc0_api if args.destination_filesystem_uuid else None) as destination_verifier):
+        if destination_verifier is not None:
+            check_destination_uuid(volume, destination_verifier, args.destination_filesystem_uuid)
         observed_mount = mount_id(volume)
         observed = os.fstat(volume)
         metadata = stable_metadata(observed)
@@ -57,6 +88,7 @@ def verify_volume(args):
               retained_verified_set(f"{children}/{args.lun_directory}",
                                    args.lun_manifest, args.lun_manifest_sha256,
                                    backup_directory=args.raw_lun_backup_directory, rc0_api=args.rc0_api,
+                                   pinned_verifier=destination_verifier,
                                    required_restore_mount=observed_mount, exact_roster=True,
                                    excluded_backup_device=excluded_device, check_backup_device=check_device) as luns,
               retained_manifest(f"{children}/{args.share_directory}", observed_mount) as tree):
@@ -67,12 +99,16 @@ def verify_volume(args):
             }
         if args.identity_map:
             share.update(identity_roster_sha256=args.roster_sha256, identity_mapping_sha256=args.identity_map_sha256)
+        if destination_verifier is not None:
+            check_destination_uuid(volume, destination_verifier, args.destination_filesystem_uuid)
         with opened(root, flags) as current:
             if stable_metadata(os.fstat(current)) != metadata or mount_id(current) != observed_mount:
                 raise ValueError("destination root changed during verification")
         if devices is not None:
             devices.recheck()
     report = {"format": FORMAT, "verified": share["verified"], "share": share, "lun_set": luns}
+    if args.destination_filesystem_uuid:
+        report["destination_filesystem_uuid_sha256"] = hashlib.sha256(args.destination_filesystem_uuid.encode("ascii")).hexdigest()
     if separate_filesystems:
         report["backup_filesystem_separation"] = "verified"
     if devices is not None:
@@ -100,10 +136,14 @@ def parse_args(argv):
                         help="require the manifests, share archive and raw LUN backups on other filesystems")
     parser.add_argument("--require-separate-backup-devices", action="store_true",
                         help="require different backing disks in the Linux block topology for all backup inputs")
+    parser.add_argument("--destination-filesystem-uuid", type=filesystem_uuid,
+                        help="require an already mounted ext-family root with this independently approved UUID")
     parser.add_argument("--rc0-api", help="trusted native executable for RC0's ext4 allocation check")
     args = parser.parse_args(argv)
     if not args.volume:
         parser.error("a destination root is required")
+    if args.destination_filesystem_uuid and not args.rc0_api:
+        parser.error("--destination-filesystem-uuid requires --rc0-api")
     if args.share_directory == args.lun_directory:
         parser.error("the restored share and LUN directories must be distinct")
     identity_options = (args.identity_roster, args.roster_sha256, args.identity_map, args.identity_map_sha256)
@@ -124,7 +164,7 @@ def main(argv=None):
     except AllocationVerifierUnavailable:
         print("The RC0 allocation check could not be completed", file=sys.stderr)
         return 1
-    except BackupDeviceReview as error:
+    except (BackupDeviceReview, DestinationIdentityReview) as error:
         print(error, file=sys.stderr)
         return 1
     except (OSError, ValueError, RuntimeError, OverflowError):

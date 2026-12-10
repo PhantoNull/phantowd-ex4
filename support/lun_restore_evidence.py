@@ -331,13 +331,13 @@ def check_lun_set_members(members, role, verifier=None):
 
 
 @contextmanager
-def retained_verified_set(directory, manifest_path, manifest_sha256, *, rc0_api=None,
+def retained_verified_set(directory, manifest_path, manifest_sha256, *, rc0_api=None, pinned_verifier=None,
                           backup_directory=None, required_restore_mount=None,
                           exact_roster=False, excluded_backup_device=None, check_backup_device=None):
     backup_only = directory is None
     format_name = "phantowd-lun-set-backup-check-v1" if backup_only else "phantowd-lun-set-restore-check-v1"
     report = {"format": format_name, "verified": True, "manifest_sha256": manifest_sha256}
-    if backup_only and (backup_directory is None or rc0_api is not None):
+    if backup_only and (backup_directory is None or rc0_api is not None or pinned_verifier is not None):
         raise LUNSetFailure("backup", "unavailable")
 
     with (verified_lun_set_manifest(manifest_path, manifest_sha256,
@@ -355,7 +355,9 @@ def retained_verified_set(directory, manifest_path, manifest_sha256, *, rc0_api=
                 retained_lun_set(directory, expected, "restore", required_restore_mount, exact_roster=exact_roster))
             if backup_directory is not None and (restore_root == backup_root or restore_ids & backup_ids):
                 raise LUNSetFailure("restore", "aliased-backup")
-            verifier = verifier_hold.enter_context(retained_allocation_verifier(rc0_api))
+            verifier = pinned_verifier
+            if verifier is None:
+                verifier = verifier_hold.enter_context(retained_allocation_verifier(rc0_api))
             check_lun_set_members(restored, "restore", verifier)
             report.update(luns_verified=len(expected),
                           ext4_filesystems_checked=sum(lun.ext4_uuid is not None for lun in expected))

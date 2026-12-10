@@ -1164,6 +1164,24 @@ def rehearse_shared_volume(root, source, source_pin, archive, archive_pin, lun_b
             ext_tool("debugfs", "-R", "cat /checkpoint", restored_lun) == LUN_CONTENT,
             "the restored LUN must retain its allocation evidence and application data")
 
+    uuid_options = ("--destination-filesystem-uuid", LUN_FS_UUID)
+    unavailable = subprocess.run([*command, *uuid_options], capture_output=True, timeout=30)
+    require(unavailable.returncode == (1 if api else 2) and not unavailable.stdout,
+            "a destination UUID needs a native verifier and an ext-family mount root")
+    if api:
+        args = volume_restore_evidence.parse_args([*argv, *uuid_options])
+        refuse = volume_restore_evidence.DestinationIdentityReview
+        with mock.patch.object(volume_restore_evidence, "check_destination_uuid",
+                               side_effect=[None, refuse("destination changed")]) as check:
+            try:
+                volume_restore_evidence.verify_volume(args)
+            except refuse as error:
+                require(str(error) == "destination changed" and len(check.call_args_list) == 2 and
+                        check.call_args_list[0] == check.call_args_list[1],
+                        "a final UUID refusal must use the original destination and native verifier")
+            else:
+                raise RuntimeError("restore verification ignored the final destination UUID check")
+
     for role, directory in (("backup", backups), ("restore", luns)):
         unexpected = directory / ".previous-restore.raw"
         unexpected.write_bytes(b"retained from another restore")

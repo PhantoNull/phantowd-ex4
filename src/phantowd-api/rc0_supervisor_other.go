@@ -41,6 +41,10 @@ func writeInheritedNASBackupPolicy(io.Writer, string, string) error {
 	return errors.New("NAS backup review requires Linux")
 }
 
+func writeRestoreDestinationReview(io.Writer, string) error {
+	return errors.New("restore destination review requires Linux")
+}
+
 func writeLUNAllocationReview(context.Context, io.Writer) error {
 	return errors.New("LUN allocation review requires Linux")
 }

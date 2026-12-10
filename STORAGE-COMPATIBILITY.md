@@ -333,11 +333,13 @@ For an exact share restore with its original numeric ownership, place the
 restored share and the LUN backing files in two distinct direct child
 directories of the destination root. Quiesce both sets together. Keep the
 share archive, both source manifests, and the raw LUN backups on independent
-storage. Verify the destination capacity before restoring the data, then
-check the finished copies with the recorded pins.
+storage. Verify the destination capacity before restoring the data. Record its
+filesystem UUID from the approved restore plan, then check the finished copies
+with that UUID and the recorded backup pins.
 
 ```bash
 python3 -B support/volume_restore_evidence.py "$RESTORED_VOLUME" \
+  --destination-filesystem-uuid "$DESTINATION_FILESYSTEM_UUID" \
   --share-directory "$SHARE_DIRECTORY_NAME" \
   --share-manifest "$SHARE_MANIFEST" --share-manifest-sha256 "$SHARE_MANIFEST_SHA256" \
   --share-backup-archive "$SHARE_ARCHIVE" --share-backup-sha256 "$SHARE_ARCHIVE_SHA256" \
@@ -351,6 +353,13 @@ python3 -B support/volume_restore_evidence.py "$RESTORED_VOLUME" \
 The verifier checks both children on the exact Linux mount of the given root
 and holds the backup and restored LUN objects through the share check. It
 rechecks the share tree and LUN files before emitting evidence without paths.
+With `--destination-filesystem-uuid`, the trusted native `--rc0-api` checks the
+pinned ext-family mount root before and after the restore verification. It uses
+the kernel's read-only filesystem UUID query and the same retained executable
+as the LUN allocation check. The report stores the SHA-256 of the approved UUID
+in lowercase canonical text, with no trailing newline. Use an account that can
+open the mounted root without updating access times. Cloned UUIDs require
+independent media identification.
 Both LUN directories must contain only the names in the pinned manifest.
 With `--require-separate-backup-devices`, the archive, manifests and raw LUN
 backups must be on other filesystems backed by a disjoint set of disks in the
