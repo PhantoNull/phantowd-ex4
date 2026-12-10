@@ -108,15 +108,19 @@ class StageB3ArtifactTests(unittest.TestCase):
                                 cwd=self.root, capture_output=True, text=True, check=False)
         self.assertEqual(result.returncode, status, result.stderr)
         self.assertIn(message, result.stderr)
+        return result.stdout
 
     def test_legacy_and_source_checks(self):
-        self.run_check()
+        wrapped = self.payloads[WRAPPED]
+        measurement = f"Stage B3 wrapper verified bytes={len(wrapped)} sha256={sha(wrapped)}"
+        self.assertIn(measurement, self.run_check().splitlines())
         receipt = self.artifact / "source.txt"
         self.assertFalse(receipt.exists())
         self.run_check("--record-source", "1234", "2")
         original = receipt.read_bytes()
         self.run_check("--require-source", "1234", "2")
-        self.run_check("--require-source", "1234", "1", status=1, message="receipt differs")
+        self.assertEqual(self.run_check("--require-source", "1234", "1", status=1,
+                                        message="receipt differs"), "")
         self.run_check("--record-source", "1234", "2", status=1, message="artifact roster")
         self.tracked.write_text("modified\n")
         self.run_check("--require-source", "1234", "2", status=1, message="tracked changes")
