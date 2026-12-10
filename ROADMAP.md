@@ -1671,8 +1671,16 @@ are missing. **Depends on:** M1; M7 for hardware.
   synchronizes the data, removes the disposable SCSI disk while both mounts
   retain their IDs, and checks quarantine and authenticated management. Its
   host runner reads the stopped guest's ext4 image and verifies the SMB and
-  NFS files and both iSCSI backing files. Physical connector behavior,
-  per-volume isolation and array recovery still require qualification.
+  NFS files and both iSCSI backing files. For an approved Linux MD array, the
+  runtime also pins the array generation, UUID, level, direct member set and
+  configured device count. Redundant levels recheck the original degraded
+  count. A faulted member can retain its original block identity while Linux
+  serves the existing filesystem from the healthy replica. A disposable ARMv5
+  RAID1 test verified the normal registered-volume handoff, faulted a member
+  without removing its block device, and observed sticky storage review. The
+  original mount and synchronized checkpoint remained available after the
+  fault and after removal of the member from the array. Physical connector
+  behavior, per-volume isolation and array recovery still require qualification.
   The group lease is not a production volume monitor or a per-service routing
   mechanism: dependent services are not yet owned, selectively withdrawn, or
   recovered by volume identity. M3.5 remains incomplete until production
