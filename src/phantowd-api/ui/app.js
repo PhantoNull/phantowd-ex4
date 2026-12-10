@@ -897,7 +897,7 @@ function exportSupportSnapshot() {
   }
 }
 
-function clearSnapshot(message) {
+function clearDiagnosticSnapshot(message) {
   snapshotGeneration++;
   snapshotController?.abort();
   snapshotController = null;
@@ -908,11 +908,15 @@ function clearSnapshot(message) {
   clearArrayObservation();
   clearMountObservation();
   clearNetworkObservation();
-  clearNetworkTrial();
   setButtonBusy(byId("refresh"), false);
   setText("refresh-label", "Refresh snapshot");
   setText("snapshot-status", message);
   byId("error-banner").hidden = true;
+}
+
+function clearSnapshot(message) {
+  clearDiagnosticSnapshot(message);
+  clearNetworkTrial();
 }
 
 async function refreshSnapshot({ recheckSession = true } = {}) {
@@ -1607,6 +1611,11 @@ byId("policy-form").addEventListener("input", () => { invalidatePolicyPreview();
 byId("policy-form").addEventListener("change", () => { invalidatePolicyPreview(); syncPolicyNFS(); });
 byId("policy-clear").addEventListener("click", clearPolicyDraft);
 byId("refresh").addEventListener("click", refreshSnapshot);
+window.addEventListener("offline", () => {
+  if (byId("dashboard-content").hidden || logoutBusy || passwordBusy) return;
+  clearDiagnosticSnapshot("The browser reported a network interruption. Refresh the snapshot to check the NAS.");
+  setConnectionState("Refresh required", "unavailable");
+});
 byId("nas-restore-preview").addEventListener("click", previewNASRestore);
 byId("nas-restore-save").addEventListener("click", saveNASRestore);
 byId("nas-restore-file").addEventListener("change", () => {

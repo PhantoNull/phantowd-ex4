@@ -221,7 +221,10 @@ review the file before sharing it.
 Export makes no new API/authentication request, device query, state write or
 file-content read. Refresh, sign-out, credential changes and unavailable auth
 retire the retained sanitized projection; late responses cannot restore a
-retired session's report. Download anchors and Blob URLs are disposed. Source
+retired session's report. A browser offline event also clears the displayed
+diagnostic samples and withdraws the support report immediately. It cancels
+pending diagnostic reads and prompts the operator to refresh the snapshot
+explicitly. Download anchors and Blob URLs are disposed. Source
 objects are not retained or serialized. The report is not trusted device
 attestation, an atomic inventory, a health/migration decision, an operation audit,
 SMART history, a configuration backup or a substitute for data backups.
@@ -229,8 +232,9 @@ The host HTTP and ARM HTTP/HTTPS checks cover the static asset. Projection and
 DOM checks cover privacy, bounds, clocks, lifecycle and unavailable domains.
 The Chromium fixture in `support/test-dashboard-browser.mjs` also downloads
 the browser-generated file after signing in through the ordinary HTTPS API.
-It checks the accessible button name, keyboard focus, the current report, and
-an unavailable report after a disconnected refresh. Other browsers,
+It checks the accessible button name, keyboard focus, the current report,
+prompt withdrawal on a browser offline event, and an unavailable report after
+an explicit disconnected refresh. Other browsers,
 assistive-technology output and product deployment still need qualification.
 
 ## M9.1b existing backing metadata prerequisite

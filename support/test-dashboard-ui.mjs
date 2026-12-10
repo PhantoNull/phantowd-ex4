@@ -309,6 +309,7 @@ async function createHarness(respond, timing = {}) {
   };
   const context = createContext({
     document,
+    window: new FixtureElement(),
     fetch,
     Intl,
     Date,
@@ -2659,6 +2660,68 @@ async function testSupportSupervisorReviewRetiresWithItsObservation() {
 await testSanitizedSupportExportLifecycle();
 await testSanitizedSupportDownloadFailure();
 await testSupportSupervisorReviewRetiresWithItsObservation();
+
+async function testOfflineRetiresDiagnosticObservations() {
+  const runtimePath = "/api/v1/nas-services/runtime-status";
+  const volumePath = "/api/v1/nas-services/volume-capacity";
+  const volume = { schema_version: 1, scope: "admitted-data-volumes",
+    volumes: [{ volume_id: "data-a", state: "space_available", available_bytes: "1024", free_inodes: "29" }] };
+  let holdVolume = false;
+  let releaseVolume;
+  let releaseSystem;
+  let holdSystem = false;
+  const h = await createHarness(async (path) => {
+    if (path === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
+    if (path === runtimePath) return jsonResponse({ schema_version: 1, scope: "supervisor-lifecycle",
+      services: { smb: "admitted", nfs: "inactive", iscsi: "inactive" } });
+    if (path === volumePath) {
+      return holdVolume ? new Promise(resolve => { releaseVolume = resolve; }) : jsonResponse(volume);
+    }
+    if (path === "/api/v1/system" && holdSystem) return new Promise(resolve => { releaseSystem = resolve; });
+    return snapshotResponse(path, "current-kernel");
+  });
+  const offline = () => h.context.window.listeners.get("offline")?.();
+  await settleUI();
+  await h.context.loadServiceRuntimeStatus();
+  await h.context.loadVolumeSpace();
+  assert.equal(h.elements["kernel-value"].textContent, "Linux current-kernel");
+  assert.equal(h.elements["runtime-status-services"].hidden, false);
+  assert.equal(h.elements["volume-space-results"].hidden, false);
+  assert.equal(h.elements["support-download"].disabled, false);
+
+  h.elements["volume-space-load"].focus();
+  const count = h.requests.length;
+  offline();
+  assert.equal(h.elements["kernel-value"].textContent, "Unavailable");
+  assert.equal(h.elements["runtime-status-services"].hidden, true);
+  assert.equal(h.elements["volume-space-results"].hidden, true);
+  assert.equal(h.elements["support-download"].disabled, true);
+  assert.equal(h.elements["dashboard-content"].hidden, false);
+  assert.equal(h.document.activeElement, h.elements["volume-space-load"]);
+  assert.match(h.elements["snapshot-status"].textContent, /reported a network interruption/);
+  assert.equal(h.requests.length, count);
+
+  holdSystem = true;
+  holdVolume = true;
+  const pendingSnapshot = h.context.refreshSnapshot();
+  const pendingVolume = h.context.loadVolumeSpace();
+  await settleUI();
+  const snapshotSignal = h.requests.findLast(({ path }) => path === "/api/v1/system").options.signal;
+  const volumeSignal = h.requests.findLast(({ path }) => path === volumePath).options.signal;
+  offline();
+  assert.equal(snapshotSignal.aborted, true);
+  assert.equal(volumeSignal.aborted, true);
+  holdSystem = false;
+  await h.context.refreshSnapshot();
+  releaseSystem(snapshotResponse("/api/v1/system", "retired-kernel"));
+  releaseVolume(jsonResponse(volume));
+  await Promise.all([pendingSnapshot, pendingVolume]);
+  assert.equal(h.elements["kernel-value"].textContent, "Linux current-kernel");
+  assert.equal(h.elements["volume-space-results"].hidden, true);
+  assert.equal(h.elements["support-download"].disabled, false);
+}
+
+await testOfflineRetiresDiagnosticObservations();
 
 async function testMissingArrayListIsNotAnEmptyCurrentInventory() {
   let arrays = arraysFixture();
