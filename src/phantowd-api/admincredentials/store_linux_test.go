@@ -345,7 +345,9 @@ func TestUnsafeCredentialEntriesAndStaging(t *testing.T) {
 			case "directory":
 				err = os.Mkdir(path, 0700)
 			case "public":
-				err = os.WriteFile(path, legacyDocument(), 0644)
+				if err = os.WriteFile(path, legacyDocument(), 0600); err == nil {
+					err = os.Chmod(path, 0644)
+				}
 			case "oversized":
 				err = os.WriteFile(path, bytes.Repeat([]byte("x"), MaxBytes+1), 0600)
 			}

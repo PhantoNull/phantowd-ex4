@@ -246,7 +246,10 @@ func TestBootstrapRefusesUnsafeNamedObjectsWithoutOpeningTheirData(t *testing.T)
 						t.Fatal(err)
 					}
 				case "permissions":
-					if err := os.WriteFile(name, []byte("wrong permissions"), 0644); err != nil {
+					if err := os.WriteFile(name, []byte("wrong permissions"), 0600); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Chmod(name, 0644); err != nil {
 						t.Fatal(err)
 					}
 				}
