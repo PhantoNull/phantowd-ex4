@@ -48,9 +48,9 @@ const stateMediaLabels = new Map([
 ]);
 
 const coolingGateLabels = new Map([
-  ["verification_required", "Verification required"],
-  ["qemu_research", "QEMU research"],
-  ["admission_lost", "Verification lost during this boot"],
+  ["verification_required", "Startup verification required before data services can start"],
+  ["qemu_research", "QEMU research profile"],
+  ["admission_lost", "Verification lost. Data service admission remains blocked for this boot even if readings return."],
 ]);
 
 function clearServiceRuntimeStatus() {

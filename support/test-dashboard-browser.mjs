@@ -419,7 +419,7 @@ try {
   assert(await evaluate(`Array.from(document.querySelectorAll("#runtime-status-services li")).some(
     row => row.textContent === "Management state: No space outside the filesystem reserve")`));
   assert(await evaluate(`Array.from(document.querySelectorAll("#runtime-status-services li")).some(
-    row => row.textContent === "Cooling: Verification lost during this boot")`));
+    row => row.textContent === "Cooling: Verification lost. Data service admission remains blocked for this boot even if readings return.")`));
   assert.equal(await evaluate("document.activeElement.id"), "runtime-status-load");
   assert.equal(await evaluate('document.activeElement.getAttribute("aria-disabled")'), null);
   await evaluate("window.fetch = window.fixtureOriginalFetch; delete window.fixtureOriginalFetch;");
