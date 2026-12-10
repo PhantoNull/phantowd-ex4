@@ -369,7 +369,40 @@ func saveFixtureRestore(ctx context.Context, client *http.Client, proposed, expe
 	if _, err := fixtureManagementRequest(ctx, client, http.MethodPut, configurationPath, []byte(candidate.Candidate), auth.CSRF, 409); err != nil {
 		return err
 	}
-	return checkFixtureRestoreReadback(ctx, client, expected, 2)
+	if err := checkFixtureRestoreReadback(ctx, client, expected, 2); err != nil {
+		return err
+	}
+	savedBackup, err := get("/api/v1/nas-services/backup")
+	if err != nil {
+		return err
+	}
+	return checkFixtureBackupConfirmation(ctx, savedBackup, expected)
+}
+
+func checkFixtureBackupConfirmation(ctx context.Context, backup, expected []byte) (result error) {
+	file, err := os.CreateTemp("/run", "rc0-nas-backup.*")
+	if err != nil {
+		return err
+	}
+	name := file.Name()
+	defer func() { result = errors.Join(result, os.Remove(name)) }()
+	_, writeErr := file.Write(backup)
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		return err
+	}
+	readOnly, err := os.Open(name)
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, readOnly.Close()) }()
+	cmd := exec.CommandContext(ctx, api, "--extract-nas-backup-policy=2",
+		"--expected-nas-backup-sha256="+fmt.Sprintf("%x", sha256.Sum256(backup)))
+	cmd.ExtraFiles = []*os.File{readOnly}
+	approval, err := cmd.Output()
+	if err != nil || !bytes.Equal(approval, expected) {
+		return errors.New("saved NAS backup did not yield the independently expected confirmation")
+	}
+	return nil
 }
 
 func checkFixtureRestoreReadback(ctx context.Context, client *http.Client, expected []byte, revision uint64) error {

@@ -1133,6 +1133,26 @@ and refuses non-Versatile PB machines. See the
   changed. The mode relies on the launcher for state-medium admission and
   first-use authorization. Management reads and desired configuration are available while SMB,
   NFS and iSCSI activation remains outside this supervisor's authority.
+- After a confirmed save, retain the authenticated NAS policy backup from
+  `GET /api/v1/nas-services/backup` and record its SHA-256 and approved
+  revision separately. To recover the exact saved policy from that approved
+  backup, use the Linux API binary on the host. Open the private backup
+  read-only on FD 3 and write the result to a new private file.
+
+  ```sh
+  (umask 077
+   set -C
+   phantowd-api --extract-nas-backup-policy "$APPROVED_REVISION" \
+     --expected-nas-backup-sha256 "$APPROVED_BACKUP_SHA256" \
+     3< "$APPROVED_BACKUP" > "$EXTRACTED_POLICY")
+  ```
+
+  Use the output only after exit status zero. The command checks the backup
+  digest, revision and canonical bytes before emitting the exact policy
+  without a trailing newline. Revision one requires the original provisioned
+  policy. For a save interrupted before confirmation, use the separately
+  approved candidate from the save attempt. State and boot admission still
+  verify the extracted bytes against the original published policy.
 - To review a stopped NAS policy publication, withdraw the boot grant and
   run `--review-rc0-nas-publication --nas-installation-id ID` as root using
   the admitted state directory on FD 3. The report gives the observed policy
