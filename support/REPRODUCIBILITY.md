@@ -510,6 +510,28 @@ comparison byte for byte. The packaged ARMv5 API matched both SBOMs and
 the legal inventory in each archive recorded 71 source and 125 license
 entries. [RC0 build comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47025291813)
 
+## Rebuild the packaged RC0 management executable
+
+Use the extracted `phantowd-rc0-images-ATTEMPT-LANE` archive, the full
+comparison receipt from the same attempt, and a checkout at the receipt's
+commit. Provide the Linux Go SDK version pinned in that checkout, an ARM
+GNU `strip` executable, and `debugfs` on `PATH`.
+
+```sh
+cd "$RC0_CHECKOUT"
+sh "$VERIFIER_CHECKOUT/support/verify-rc0-api-rebuild.sh" \
+  "$RC0_LANE_DIRECTORY" "$RC0_COMPARISON" "$RUN_ID" "$RUN_ATTEMPT" "$LANE" \
+  "$HOST_GO" "$ARM_STRIP"
+```
+
+The verifier checks the lane against the comparison receipt, builds the API
+from the commit's vendored sources with a fresh Go cache, applies Buildroot's
+strip flags, and compares the executable byte for byte with the one in ext2.
+The resulting record includes the commit, run, attempt, lane and SHA-256.
+Go downloads are disabled. The verifier can run in a network-isolated Linux
+environment after the inputs and tools have been staged. This check covers
+the packaged management executable.
+
 ## Check the retained source bundle with the build receipt
 
 The workflow runs this check when source export is enabled. To repeat it,
