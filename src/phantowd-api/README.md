@@ -930,9 +930,13 @@ and refuses non-Versatile PB machines. See the
   roles under the existing exclusive state-root lock. Supply the root on FD 3
   and set `PHANTOWD_PUBLIC_ORIGIN` to the intended HTTPS origin. The JSON
   result contains fixed role states and the SHA-256 of any readable, parsed
-  leaf from a matching key pair. `not-valid-for-origin` includes expiry and
-  hostname mismatch. An unreadable or unsafe role remains unavailable. The
-  report contains no PEM material, certificate names, paths or private keys.
+  leaf from a matching key pair. For those leaves, `certificate_validity`
+  reports the UTC validity dates and whether the device clock puts the
+  certificate before, within or after that interval. `origin_hostname_match`
+  reports the name check independently. Compare the validity dates against
+  a trusted clock if the device time is uncertain. An unreadable or unsafe
+  role remains unavailable. The report contains no PEM material, certificate
+  names, paths or private keys.
   A successful exit confirms that the report was read. Check its `status`
   and both role results before selecting an action.
 - To resume a complete stage after interruption, compare the review with the

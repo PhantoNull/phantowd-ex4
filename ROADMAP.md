@@ -2799,7 +2799,10 @@ milestone before enabling its controls; M1/M6 for deployment.
   leaf fingerprint and the exclusive state-root lock. The QEMU gate compares
   both identities actually served before and after separate guest boot cycles.
   The local TLS review reports current and staged role states and readable
-  leaf fingerprints under that lock. An operator can resume a complete stage
+  leaf fingerprints under that lock. It reports validity dates relative to
+  the device clock and the origin name match separately, so an operator can
+  distinguish a date problem from an origin mismatch while management is stopped.
+  An operator can resume a complete stage
   using the previously recorded current identity and the independently approved
   staged identity. An already published match is reconciled without replacing
   it. An explicit offline command preserves a private incomplete stage in one
