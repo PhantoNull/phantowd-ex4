@@ -564,6 +564,41 @@ restore checks leaves that case incomplete. Use the
 [hardware qualification matrix](HARDWARE-QUALIFICATION.md#record-a-qualification-result)
 to record the evidence for each physical configuration claimed by the release.
 
+### Physical recovery evidence worksheet
+
+Copy this worksheet into the private record for one dedicated unit and one
+proposed release configuration. Retain the SHA-256 of every referenced
+evidence file alongside its private location. Record the stock restoration
+result before opening an installation or upgrade trial.
+
+| Record | Evidence to enter |
+| --- | --- |
+| Trial and reviewers | Date, trial reference, operator, independent reviewer and the Git revision of the test plan and procedures. |
+| Unit and layout | Exact EX4 model and board revision, private unit reference, bootloader and controller revisions, reviewed layout identifier and matching bootloader and Linux partition evidence. |
+| Stock baseline and rescue | Approved stock package digest, observed stock boot and management checks, independent stock recovery entry and restore records, and the private inventory used to compare both factory network identities and other per-unit values. |
+| Candidate and fallback | For each image, source commit and tree, release version, signed manifest SHA-256, verification report and boot payload digests. Record the measured identity of the booted image separately. |
+| Starting state and checks | Starting firmware and state versions, disposable media layout, pre-trial data and permission inventory, and the expected management, storage, service and cooling results from the reviewed plan. |
+
+For each trial, use one row per starting configuration and observed durable
+boundary. Record the observed boot route and image identity after a cold
+boot. For interrupted transitions, retain the evidence that the planned
+boundary was reached, the last confirmed state and the actual restart
+outcome. Compare data, permissions and device identity against the relevant
+pre-trial inventory before recording a pass.
+
+| Drill and starting configuration | Expected image and state | Boundary evidence | Observed boot and post-boot checks | Outcome |
+| --- | --- | --- | --- | --- |
+| Independent stock recovery entry and restoration | | | | Pending |
+| First installation or normal upgrade | | | | Pending |
+| Interrupted installation or upgrade | | | | Pending |
+| Rollback after a failed trial | | | | Pending |
+| Interrupted rollback or stock restoration | | | | Pending |
+
+Use pending for an unattempted trial, incomplete when an observation or
+required check is missing, failed for an observed mismatch, and passed only
+when the reviewed criteria have evidence. Carry the exact tested combination
+and redacted references into the [hardware matrix](HARDWARE-QUALIFICATION.md#record-a-qualification-result).
+
 Next offline work may refine these contracts and test signed-input/refusal or
 synthetic state transitions. A writer must wait for a separately approved
 written design and the required recovery evidence. This document is neither
