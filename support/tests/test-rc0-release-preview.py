@@ -4,6 +4,7 @@
 import copy
 import hashlib
 import json
+import os
 from pathlib import Path
 import runpy
 import subprocess
@@ -86,6 +87,16 @@ class ReleasePreviewTests(unittest.TestCase):
         self.check_preview(payload, 1, (self.fallback, self.candidate))
         self.fallback.write_bytes(self.fallback.read_bytes() + b"\n")
         self.check_preview(payload, 1)
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "FIFO support is required")
+    def test_receipt_fifo_is_refused_without_waiting_for_a_writer(self):
+        fifo = self.preview.with_name("candidate.fifo")
+        os.mkfifo(fifo)
+        result = subprocess.run([sys.executable, "-B", CHECKER, "--image-receipt", fifo],
+                                capture_output=True, timeout=2, check=False)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout, b"")
+        self.assertIn(b"evidence must be a regular file", result.stderr)
 
     def test_native_xz_boot_pin_matches_the_approved_source_and_boot_files(self):
         source = self.candidate.parent / "source.txt"
