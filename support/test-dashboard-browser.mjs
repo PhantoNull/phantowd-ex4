@@ -286,12 +286,18 @@ try {
 
   const supportPath = join(downloads, "phantowd-sanitized-support-v1.json");
   async function readSupportDownload() {
-    const bytes = await until("the browser did not save the requested support file", () => {
-      try { return readFileSync(supportPath); }
-      catch (error) { if (error.code !== "ENOENT") throw error; }
+    const bytes = await until("the browser did not finish saving the requested support file", () => {
+      try {
+        const partial = readFileSync(supportPath);
+        assert(partial.byteLength <= 4096);
+        // Chromium may create the final pathname before copying the blob.
+        // The dashboard ends the pretty-printed JSON with an unindented brace.
+        if (partial.subarray(-3).equals(Buffer.from("\n}\n"))) return partial;
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+      }
     });
     unlinkSync(supportPath);
-    assert(bytes.byteLength <= 4096);
     assert(!bytes.includes(credentials.username) && !bytes.includes(credentials.password));
     const report = JSON.parse(bytes.toString("utf8"));
     assert.equal(report.format, "phantowd-sanitized-support");
