@@ -130,6 +130,10 @@ including its 64-byte legacy header. Its eight file digests, both legacy CRCs,
 kernel/DTB concatenation and Stage B3 configuration passed offline checks.
 The wrapper exceeds the GPL board-table's 2 MiB fallback `uImage` range by
 **1,461,484 bytes**, before applying any erase-block or reserve overhead.
+The [Stage B3 build at `2d1d34f5`](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48433848627)
+produced a **3,586,596-byte** wrapper, **1,489,444 bytes** over the same
+fallback range. The offline package verifier records the byte count and SHA-256
+of the checked wrapper along with the source and artifact verification.
 The WD GPL archive's own `uImage` exceeds that same fallback range by
 **1,362,080 bytes**. Admission of a product layout requires the dedicated
 unit's active map and measured usable capacity.

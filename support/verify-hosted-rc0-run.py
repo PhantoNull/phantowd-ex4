@@ -261,6 +261,7 @@ def verify_run(args):
     commit = subprocess.check_output(["git", "-C", checkout, "rev-parse", "HEAD^{commit}"], text=True).strip()
     checkout_args = [str(checkout), str(args.run), str(args.attempt)]
     source_flags = ["--with-source"] if args.with_source or destination else []
+    guest_flags = ["--guest-reports-only"] if args.guest_reports_only else []
     sbom_flags = []
     if args.with_sbom:
         go, schema = [Path(path).resolve(strict=True) for path in args.with_sbom]
@@ -268,7 +269,9 @@ def verify_run(args):
             raise ValueError("SBOM replay requires a host Go executable and a schema file")
         sbom_flags = ["--with-sbom", str(go), str(schema)]
     planner = Path(__file__).with_name("verify-rc0-run.sh")
-    required = subprocess.check_output(["sh", planner, "--list-artifacts", *source_flags, *checkout_args], text=True).splitlines()
+    required = subprocess.check_output([
+        "sh", planner, "--list-artifacts", *guest_flags, *source_flags, *checkout_args,
+    ], text=True).splitlines()
     if not required or len(set(required)) != len(required) or any(
             re.fullmatch(r"phantowd-rc0-[a-z0-9-]+", name) is None for name in required):
         raise ValueError("the checkout requires an invalid archive roster")
@@ -286,8 +289,9 @@ def verify_run(args):
     with TemporaryDirectory(prefix="phantowd-hosted-rc0.", dir=parent) as temporary:
         root = Path(temporary)
         archive_checksums = download_artifacts(root, required, artifacts)
+        verifier = planner if args.guest_reports_only else checkout / "support/verify-rc0-run.sh"
         receipt = subprocess.check_output([
-            "sh", checkout / "support/verify-rc0-run.sh", *source_flags, *sbom_flags, root, *checkout_args,
+            "sh", verifier, *guest_flags, *source_flags, *sbom_flags, root, *checkout_args,
         ], text=True)
         digest = sha256(archive_checksums.encode("ascii")).hexdigest()
         report = receipt + f"hosted_archives_verified={len(required)}\nhosted_archive_inventory_sha256={digest}\n"
@@ -359,13 +363,18 @@ def main():
     parser.add_argument("attempt", type=run_number)
     parser.add_argument("--profile", choices=WORKFLOWS, default="rc0",
                         help="select the RC0, ARMv5 baseline or EX4 Stage B3 workflow")
+    parser.add_argument("--guest-reports-only", action="store_true",
+                        help="verify retained RC0 guest reports against the hosted comparison receipt")
     parser.add_argument("--with-source", action="store_true")
     parser.add_argument("--with-sbom", nargs=2, metavar=("HOST_GO", "SPDX_SCHEMA"))
     parser.add_argument("--export-native-release", type=Path, metavar="NEW_DIRECTORY",
                         help="retain the verified native XZ research payloads for signing and rehearsal")
     args = parser.parse_args()
-    if args.profile != "rc0" and (args.with_source or args.with_sbom or args.export_native_release):
-        parser.error("--with-source, --with-sbom and --export-native-release apply only to the rc0 profile")
+    needs_images = args.with_source or args.with_sbom or args.export_native_release
+    if args.profile != "rc0" and (args.guest_reports_only or needs_images):
+        parser.error("guest report, source, SBOM and native export options apply only to the rc0 profile")
+    if args.guest_reports_only and needs_images:
+        parser.error("--guest-reports-only requires a separate run from source, SBOM or native export verification")
     os.environ["GIT_NO_REPLACE_OBJECTS"] = "1"
     os.environ["GH_PROMPT_DISABLED"] = "1"
     os.environ["GH_NO_UPDATE_NOTIFIER"] = "1"
