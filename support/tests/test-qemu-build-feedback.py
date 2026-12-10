@@ -50,7 +50,7 @@ class BuildFeedbackTests(unittest.TestCase):
     def test_hosted_replay_stops_before_download_when_xz_tool_cannot_start(self):
         verifier = runpy.run_path(str(ROOT / "support/verify-hosted-rc0-run.py"))["verify_run"]
         args = mock.Mock(checkout=ROOT, run=42, attempt=1, with_source=False, with_sbom=None,
-                         export_native_release=None)
+                         export_native_release=None, guest_reports_only=False)
         replies = ["a" * 40 + "\n", "phantowd-rc0-xz-comparison-1\n"]
         failure = subprocess.CalledProcessError(127, ["unsquashfs", "-help"])
         with mock.patch("subprocess.check_output", side_effect=replies), \
@@ -59,6 +59,44 @@ class BuildFeedbackTests(unittest.TestCase):
                 verifier(args)
         start.assert_called_once_with(["unsquashfs", "-help"], stdout=subprocess.DEVNULL,
                                       stderr=subprocess.DEVNULL, timeout=10, check=True)
+
+    def test_guest_report_replay_excludes_payload_and_native_archives(self):
+        verifier = runpy.run_path(str(ROOT / "support/verify-hosted-rc0-run.py"))["verify_run"]
+        args = mock.Mock(checkout=ROOT, run=42, attempt=1, with_source=False, with_sbom=None,
+                         export_native_release=None, guest_reports_only=True)
+        comparison = "phantowd-rc0-reproducibility-1"
+        guest = "phantowd-rc0-state-recovery-1-one"
+        planner = ROOT / "support/verify-rc0-run.sh"
+        replies = ["a" * 40 + "\n", f"{comparison}\n{guest}\n",
+                   "format=phantowd-rc0-verified-guest-reports-v1\nimage_payloads_verified=no\n"]
+        download = mock.Mock(return_value="")
+        with mock.patch.dict(verifier.__globals__, {
+            "github_json": mock.Mock(),
+            "match_attempt": mock.Mock(),
+            "artifact_pages": mock.Mock(),
+            "select_artifacts": mock.Mock(return_value={}),
+            "download_artifacts": download,
+        }), mock.patch("subprocess.check_output", side_effect=replies) as run, \
+                mock.patch("subprocess.run") as start:
+            report = verifier(args)
+        self.assertEqual(download.call_args.args[1], [comparison, guest])
+        self.assertIn("image_payloads_verified=no\n", report)
+        self.assertIn("hosted_archives_verified=2\n", report)
+        self.assertEqual(run.call_args_list[1].args[0][:4],
+                         ["sh", planner, "--list-artifacts", "--guest-reports-only"])
+        self.assertEqual(run.call_args_list[2].args[0][:3], ["sh", planner, "--guest-reports-only"])
+        start.assert_not_called()
+
+    def test_guest_report_replay_rejects_full_image_options(self):
+        python_cli = [sys.executable, "-B", ROOT / "support/verify-hosted-rc0-run.py", ROOT, "42", "1"]
+        for option in (["--with-source"], ["--with-sbom", "go", "schema"],
+                       ["--export-native-release", "output"], ["--profile", "qemu-baseline"]):
+            with self.subTest(option=option):
+                result = subprocess.run([*python_cli, "--guest-reports-only", *option],
+                                        check=False, text=True, capture_output=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("apply only to the rc0 profile" if option[0] == "--profile"
+                              else "requires a separate run", result.stderr)
 
     def test_native_export_keeps_verified_payloads_and_never_replaces_output(self):
         verifier = runpy.run_path(str(ROOT / "support/verify-hosted-rc0-run.py"))

@@ -320,6 +320,20 @@ under `TMPDIR` and removes the workspace when replay ends. The report adds the
 verified archive count and a digest over the ordered archive checksum list.
 Individual archive IDs, sizes and checksums are reported on stderr.
 
+After the image archives expire, use `--guest-reports-only` to validate the
+retained ext2 QEMU reports against the original hosted comparison. Every guest
+report from both lanes and the comparison archive must still be available.
+The exact checkout's report verifiers check the recorded source, lane,
+checksums and assertions. The command emits a separate
+`phantowd-rc0-verified-guest-reports-v1` record with
+`image_payloads_verified=no`. Full image, native XZ and SBOM verification
+still require their respective binaries and the normal replay.
+
+```sh
+python3 -B support/verify-hosted-rc0-run.py "$RC0_CHECKOUT" "$RUN_ID" "$RUN_ATTEMPT" \
+  --guest-reports-only
+```
+
 For a native XZ research run with corresponding-source evidence, add
 `--export-native-release "$NEW_DIRECTORY"` to retain the verified inputs for
 signing and rollback rehearsal. The option enables source verification and

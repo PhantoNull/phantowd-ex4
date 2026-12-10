@@ -5,12 +5,13 @@ set -eu
 export GIT_NO_REPLACE_OBJECTS=1
 
 usage() {
-    echo "Usage: $0 [--with-source] [--with-sbom HOST-GO SPDX-SCHEMA] EXTRACTED-ARTIFACT-DIR EXACT-CHECKOUT RUN-ID RUN-ATTEMPT" >&2
-    echo "       $0 --list-artifacts [--with-source] EXACT-CHECKOUT RUN-ID RUN-ATTEMPT" >&2
+    echo "Usage: $0 [--guest-reports-only | --with-source] [--with-sbom HOST-GO SPDX-SCHEMA] EXTRACTED-ARTIFACT-DIR EXACT-CHECKOUT RUN-ID RUN-ATTEMPT" >&2
+    echo "       $0 --list-artifacts [--guest-reports-only | --with-source] EXACT-CHECKOUT RUN-ID RUN-ATTEMPT" >&2
     exit 2
 }
 
 with_source=false
+guest_reports_only=false
 list_artifacts=false
 operands=4
 if [ "${1:-}" = --list-artifacts ]; then
@@ -21,6 +22,10 @@ fi
 sbom_go=
 while [ "$#" -gt "$operands" ]; do
     case "$1" in
+        --guest-reports-only)
+            "$guest_reports_only" && usage
+            guest_reports_only=true
+            shift ;;
         --with-source)
             "$with_source" && usage
             with_source=true
@@ -34,6 +39,9 @@ while [ "$#" -gt "$operands" ]; do
     esac
 done
 [ "$#" -eq "$operands" ] || usage
+if "$guest_reports_only" && { "$with_source" || [ -n "$sbom_go" ]; }; then
+    usage
+fi
 if "$list_artifacts"; then
     set -- "" "$@"
 fi
@@ -152,10 +160,14 @@ with_native_release=false
 case "$workflow" in *'--native-release '*) with_native_release=true ;; esac
 
 if "$list_artifacts"; then
-    printf '%s\n' "phantowd-rc0-images-$attempt-one" "phantowd-rc0-images-$attempt-two" \
-        "phantowd-rc0-reproducibility-$attempt"
-    if "$with_xz"; then
-        printf '%s\n' "phantowd-rc0-xz-$attempt-one" "phantowd-rc0-xz-$attempt-two" "phantowd-rc0-xz-comparison-$attempt"
+    if "$guest_reports_only"; then
+        printf '%s\n' "phantowd-rc0-reproducibility-$attempt"
+    else
+        printf '%s\n' "phantowd-rc0-images-$attempt-one" "phantowd-rc0-images-$attempt-two" \
+            "phantowd-rc0-reproducibility-$attempt"
+        if "$with_xz"; then
+            printf '%s\n' "phantowd-rc0-xz-$attempt-one" "phantowd-rc0-xz-$attempt-two" "phantowd-rc0-xz-comparison-$attempt"
+        fi
     fi
     for lane in one two; do
         for evidence do
@@ -185,10 +197,12 @@ artifact_file() {
 checker=support/rc0-reproducibility-receipt.sh
 receipt=$(artifact_file phantowd-rc0-reproducibility rc0-reproducibility.txt)
 images="$artifacts/phantowd-rc0-images-$attempt"
-reproduced=$(sh "$checker" "$images-one" "$images-two" "$run_id" "$attempt")
-if ! printf '%s\n' "$reproduced" | cmp -s -- "$receipt" -; then
-    echo 'The locally reconstructed comparison differs from the hosted receipt' >&2
-    exit 1
+if ! "$guest_reports_only"; then
+    reproduced=$(sh "$checker" "$images-one" "$images-two" "$run_id" "$attempt")
+    if ! printf '%s\n' "$reproduced" | cmp -s -- "$receipt" -; then
+        echo 'The locally reconstructed comparison differs from the hosted receipt' >&2
+        exit 1
+    fi
 fi
 replay_xz() {
     hosted_xz=$(artifact_file phantowd-rc0-xz-comparison rc0-xz-comparison.txt)
@@ -210,7 +224,7 @@ replay_xz() {
 }
 
 xz_digest=
-if "$with_xz"; then
+if "$with_xz" && ! "$guest_reports_only"; then
     replay_xz
 fi
 
@@ -224,6 +238,14 @@ for lane in one two; do
             "$artifacts/phantowd-rc0-${evidence#*:}-$attempt-$lane" "$receipt" "$run_id" "$attempt" "$lane" ${evidence_layout:+"$evidence_layout"} >&2
     done
 done
+
+if "$guest_reports_only"; then
+    digest=$(sha256sum < "$receipt")
+    printf '%s\n' format=phantowd-rc0-verified-guest-reports-v1 "commit=$commit" "tree=$tree" \
+        "run_id=$run_id" "run_attempt=$attempt" lanes=one,two "hosted_comparison_sha256=${digest%% *}" \
+        "guest_reports_verified=$(($# * 2))" image_payloads_verified=no flashable=no installable=no
+    exit 0
+fi
 
 if [ -n "$sbom_go" ]; then
     for lane in one two; do
