@@ -350,9 +350,10 @@ python3 -B support/volume_restore_evidence.py "$RESTORED_VOLUME" \
   --rc0-api "$HOST_PHANTOWD_API" > "$EVIDENCE_DIR/volume-restore.json"
 ```
 
-The verifier checks both children on the exact Linux mount of the given root
-and holds the backup and restored LUN objects through the share check. It
-rechecks the share tree and LUN files before emitting evidence without paths.
+The verifier checks both children on the exact Linux mount of the given root.
+It holds the backup and restored objects through the final filesystem UUID
+and backing-device checks. Before emitting evidence without paths, it rechecks
+the share tree, LUN files and current destination root path.
 With `--destination-filesystem-uuid`, the trusted native `--rc0-api` checks the
 pinned ext-family mount root before and after the restore verification. It uses
 the kernel's read-only filesystem UUID query and the same retained executable

@@ -97,15 +97,15 @@ def verify_volume(args):
                 **share_backup,
                 **compare_restored_entries(expected, manifest_entries(tree)),
             }
+            if destination_verifier is not None:
+                check_destination_uuid(volume, destination_verifier, args.destination_filesystem_uuid)
+            if devices is not None:
+                devices.recheck()
         if args.identity_map:
             share.update(identity_roster_sha256=args.roster_sha256, identity_mapping_sha256=args.identity_map_sha256)
-        if destination_verifier is not None:
-            check_destination_uuid(volume, destination_verifier, args.destination_filesystem_uuid)
         with opened(root, flags) as current:
             if stable_metadata(os.fstat(current)) != metadata or mount_id(current) != observed_mount:
                 raise ValueError("destination root changed during verification")
-        if devices is not None:
-            devices.recheck()
     report = {"format": FORMAT, "verified": share["verified"], "share": share, "lun_set": luns}
     if args.destination_filesystem_uuid:
         report["destination_filesystem_uuid_sha256"] = hashlib.sha256(args.destination_filesystem_uuid.encode("ascii")).hexdigest()
