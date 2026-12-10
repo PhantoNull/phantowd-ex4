@@ -1381,3 +1381,5 @@ artifact digest, candidate and fallback boot outcomes, behavior after an
 interrupted update, and preservation of configuration, device identity
 and user data. Release the physical procedure only after an independent
 operator reproduces installation and recovery on that revision.
+Use the [physical recovery evidence worksheet](INSTALLATION-DESIGN.md#physical-recovery-evidence-worksheet)
+to bind each result to the dedicated unit, signed artifacts and observed boot.
