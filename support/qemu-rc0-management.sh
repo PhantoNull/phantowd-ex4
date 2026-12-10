@@ -754,10 +754,30 @@ check_state_recovery() {
         tail -n 25 "$log" >&2
         exit 1
     fi
-    if [ "$checked_phase" = chap-rotation-review ]; then
-        tr -d '\r' < "$log" |
-            grep -Fx 'PHANTOWD_RC0_CHAP_BOOT_STATUS published=stopped stage=review intent=review invalid=review evidence=retained recovery=stopped'
-    fi
+    case "$checked_phase" in
+        chap-rotation-review)
+            tr -d '\r' < "$log" |
+                grep -Fx 'PHANTOWD_RC0_CHAP_BOOT_STATUS published=stopped stage=review intent=review invalid=review evidence=retained recovery=stopped' ;;
+        maintenance-stop)
+            debugfs -R "dump /usr/bin/phantowd-api $scratch/installed-api" "$images/rootfs.ext2"
+            if [ ! -s "$scratch/installed-api" ]; then
+                echo 'The RC0 root filesystem did not supply the installed management executable' >&2
+                exit 1
+            fi
+            packaged=$(sha256sum < "$scratch/installed-api")
+            if ! awk -v packaged="${packaged%% *}" '
+                { sub(/\r$/, "") }
+                /^PHANTOWD_RC0_MANAGEMENT_EXECUTABLE / {
+                    observations++
+                    if ($0 == "PHANTOWD_RC0_MANAGEMENT_EXECUTABLE https=authenticated sha256=" packaged) matches++
+                }
+                END { exit !(observations == 1 && matches == 1) }
+            ' "$log"; then
+                echo 'Authenticated management executable observation differs from the RC0 root filesystem' >&2
+                exit 1
+            fi
+            printf 'PHANTOWD_RC0_MANAGEMENT_EXECUTABLE_CHECK image=original https=authenticated sha256=%s\n' "${packaged%% *}" ;;
+    esac
 }
 
 run_admin_console_recovery() {

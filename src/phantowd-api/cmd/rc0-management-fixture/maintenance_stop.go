@@ -8,6 +8,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -71,6 +72,11 @@ func proveMaintenanceStop(ctx context.Context, credentials []byte) error {
 			return errors.New("HTTPS management certificate validity is missing or unexpected")
 		}
 		fmt.Println("PHANTOWD_RC0_TLS_VALIDITY https=authenticated certificate=matched dates=verified status=valid")
+		digest, err := hex.DecodeString(observed.ManagementSHA256)
+		if err != nil || len(digest) != sha256.Size || hex.EncodeToString(digest) != observed.ManagementSHA256 {
+			return errors.New("management executable observation is missing or invalid")
+		}
+		fmt.Printf("PHANTOWD_RC0_MANAGEMENT_EXECUTABLE https=authenticated sha256=%s\n", observed.ManagementSHA256)
 		status, cancel := context.WithTimeout(ctx, fixtureRuntimeStatusTimeout)
 		defer cancel()
 		return awaitFixtureRuntimeStatus(status, client, map[string]string{"smb": "inactive", "nfs": "admitted", "iscsi": "inactive"}, nil)
