@@ -579,20 +579,25 @@ result before opening an installation or upgrade trial.
 | Candidate and fallback | For each image, source commit and tree, release version, signed manifest SHA-256, verification report and boot payload digests. Record the measured identity of the booted image separately. |
 | Starting state and checks | Starting firmware and state versions, disposable media layout, pre-trial data and permission inventory, and the expected management, storage, service and cooling results from the reviewed plan. |
 
-For each trial, use one row per starting configuration and observed durable
-boundary. Record the observed boot route and image identity after a cold
-boot. For interrupted transitions, retain the evidence that the planned
-boundary was reached, the last confirmed state and the actual restart
-outcome. Compare data, permissions and device identity against the relevant
-pre-trial inventory before recording a pass.
+Use a separate row for each applicable drill, starting configuration and
+durable boundary in the reviewed plan. Record the observed boot route and
+image identity after a cold boot where the drill requires one. For interrupted
+transitions, retain the evidence that the planned boundary was reached, the
+last confirmed state and the actual restart outcome. Compare data, permissions
+and device identity against the relevant pre-trial inventory before recording a
+pass.
 
 | Drill and starting configuration | Expected image and state | Boundary evidence | Observed boot and post-boot checks | Outcome |
 | --- | --- | --- | --- | --- |
-| Independent stock recovery entry and restoration | | | | Pending |
-| First installation or normal upgrade | | | | Pending |
-| Interrupted installation or upgrade | | | | Pending |
+| Independent stock recovery entry | | | | Pending |
+| Restore and cold-boot the stock baseline | | | | Pending |
+| First installation from stock | | | | Pending |
+| Normal upgrade from a supported version | | | | Pending |
+| Interrupted first installation | | | | Pending |
+| Interrupted upgrade | | | | Pending |
 | Rollback after a failed trial | | | | Pending |
-| Interrupted rollback or stock restoration | | | | Pending |
+| Interrupted rollback | | | | Pending |
+| Interrupted stock restoration | | | | Pending |
 
 Use pending for an unattempted trial, incomplete when an observation or
 required check is missing, failed for an observed mismatch, and passed only
