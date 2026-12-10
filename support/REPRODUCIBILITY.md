@@ -75,6 +75,14 @@ the two-lane comparison was skipped.
 [Independent workflow](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48433848629) ·
 [Ordinary baseline](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48433848551)
 
+PR #355 disabled tagged SCSI commands in the generic smoke guest. Its
+hosted run completed RAID1 rebuild and readback after re-adding the member.
+A local replay matched all four archive digests and the hosted receipt.
+The packaged API, ext2 image and SBOM hashes matched the prior baseline.
+The promoted `d6144f9f` commit has the tested merge's tree and parents.
+[PR #355](https://github.com/PhantoNull/phantowd-ex4/pull/355) ·
+[Verified ARMv5 baseline](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48441408255)
+
 
 ## Toolchain ceiling evidence
 
