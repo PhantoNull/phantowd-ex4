@@ -72,6 +72,8 @@ truncate -s 32M "$fixture_dir/md-member-a.raw" "$fixture_dir/md-member-b.raw"
 
 # Set short inquiry identifiers separately from the long synthetic serials.
 # The root and collision disks deliberately retain identical VPD identities.
+# Use untagged commands on the emulated LSI bus. Tagged reselection stalled
+# this fixture while the kernel was rebuilding the disposable RAID1 mirror.
 : > "$log_file"
 "$qemu_binary" \
     -M versatilepb \
@@ -97,7 +99,7 @@ truncate -s 32M "$fixture_dir/md-member-a.raw" "$fixture_dir/md-member-b.raw"
     -object rng-random,id=rng0,filename=/dev/urandom \
     -device virtio-rng-pci,rng=rng0 \
     -snapshot \
-    -append "rootwait root=/dev/sda console=ttyAMA0,115200 phantowd_nfs_kernel_smoke=1" \
+    -append "rootwait root=/dev/sda console=ttyAMA0,115200 phantowd_nfs_kernel_smoke=1 sym53c8xx.cmd_per_lun=0" \
     -display none \
     -serial stdio \
     -monitor none \
