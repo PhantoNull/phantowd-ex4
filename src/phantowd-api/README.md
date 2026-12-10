@@ -1846,6 +1846,16 @@ is returned. The live system snapshot also queries Linux with
 keeps the rest of the system snapshot usable. Clock-source trust and RTC
 accuracy require separate evidence. [Linux clock query](https://man7.org/linux/man-pages/man2/adjtimex.2.html)
 
+On Linux, `management_executable_sha256` reports the SHA-256 of the management
+process's executable as opened through `/proc/self/exe` at startup. The API
+omits the field if it cannot read the complete executable. The dashboard shows
+the digest under Firmware state and clears it when a system refresh fails or
+the current session is retired. The sanitized support download omits it. Compare it with the SHA-256
+of `usr/bin/phantowd-api` extracted from the verified candidate or fallback
+root filesystem. The comparison identifies the management executable only.
+Kernel, root filesystem and boot identity still follow the
+[signed rollback rehearsal](../../board/wd/ex4/HOST-REHEARSAL.md#record-a-rollback-rehearsal-with-verified-images).
+
 On the HTTPS listener, `tls_certificate` reports the UTC start and end dates
 of the loaded server leaf. Its `status` is `not-yet-valid`, `valid` or `expired`
 relative to the sample's device clock. The dashboard shows the expiry alongside

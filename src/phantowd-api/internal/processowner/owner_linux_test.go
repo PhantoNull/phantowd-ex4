@@ -17,6 +17,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/testfixture"
 )
 
 func TestOwnedForegroundProcessStartsOnlyAfterReadinessAndStopsItsGroup(t *testing.T) {
@@ -27,10 +29,11 @@ func TestOwnedForegroundProcessStartsOnlyAfterReadinessAndStopsItsGroup(t *testi
 
 	owner := New()
 	ctx := context.Background()
+	executable := testfixture.Executable(t)
 	readyAfter := time.Now().Add(80 * time.Millisecond)
 	probedBeforeReady := false
 	started, err := owner.Start(ctx, Spec{
-		Executable: os.Args[0],
+		Executable: executable,
 		Args:       []string{"-test.run=^TestOwnedForegroundProcessStartsOnlyAfterReadinessAndStopsItsGroup$", "--", "wait"},
 		Ready: func(context.Context) (bool, error) {
 			if time.Now().Before(readyAfter) {
@@ -76,7 +79,7 @@ func TestUnexpectedExitObservedAfterReadinessRequiresReview(t *testing.T) {
 	releasePath := filepath.Join(t.TempDir(), "release")
 	exitedPath := filepath.Join(t.TempDir(), "exited")
 	started, err := owner.Start(context.Background(), Spec{
-		Executable: os.Args[0],
+		Executable: testfixture.Executable(t),
 		Args: []string{"-test.run=^TestUnexpectedExitObservedAfterReadinessRequiresReview$", "--", "ready-exit",
 			readyPath, releasePath, exitedPath},
 		Ready: func(context.Context) (bool, error) {
@@ -130,10 +133,7 @@ func TestOwnerRejectsSymlinkExecutableWithoutStartingAnything(t *testing.T) {
 		runProcessOwnerChild(t, mode)
 		return
 	}
-	target, err := os.Executable()
-	if err != nil {
-		t.Fatal("locate test executable:", err)
-	}
+	target := testfixture.Executable(t)
 	link := t.TempDir() + "/service"
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatal("create test symlink:", err)
@@ -155,7 +155,7 @@ func TestReadinessTimeoutStopsCandidateWithoutAdvancingGeneration(t *testing.T) 
 	}
 	owner := New()
 	started, err := owner.Start(context.Background(), Spec{
-		Executable:   os.Args[0],
+		Executable:   testfixture.Executable(t),
 		Args:         []string{"-test.run=^TestReadinessTimeoutStopsCandidateWithoutAdvancingGeneration$", "--", "wait"},
 		Ready:        func(context.Context) (bool, error) { return false, nil },
 		ReadyTimeout: 80 * time.Millisecond, ProbeInterval: 10 * time.Millisecond,
@@ -173,7 +173,7 @@ func TestStopCompletesBoundedCleanupEvenIfCallerContextWasCanceled(t *testing.T)
 	}
 	owner := New()
 	_, err := owner.Start(context.Background(), Spec{
-		Executable:   os.Args[0],
+		Executable:   testfixture.Executable(t),
 		Args:         []string{"-test.run=^TestStopCompletesBoundedCleanupEvenIfCallerContextWasCanceled$", "--", "wait"},
 		Ready:        func(context.Context) (bool, error) { return true, nil },
 		ReadyTimeout: time.Second, ProbeInterval: 10 * time.Millisecond, StopTimeout: time.Second,
@@ -200,7 +200,7 @@ func TestUnexpectedExitRequiresReviewAndBlocksRestart(t *testing.T) {
 	releasePath := filepath.Join(directory, "release")
 	exitedPath := filepath.Join(directory, "exited")
 	started, err := owner.Start(context.Background(), Spec{
-		Executable: os.Args[0],
+		Executable: testfixture.Executable(t),
 		Args: []string{"-test.run=^TestUnexpectedExitRequiresReviewAndBlocksRestart$", "--", "ready-exit",
 			readyPath, releasePath, exitedPath},
 		Ready: func(context.Context) (bool, error) {
@@ -247,7 +247,7 @@ func TestForcedTerminationCleansChildButRequiresReview(t *testing.T) {
 	}
 	owner := New()
 	_, err := owner.Start(context.Background(), Spec{
-		Executable: os.Args[0],
+		Executable: testfixture.Executable(t),
 		Args:       []string{"-test.run=^TestForcedTerminationCleansChildButRequiresReview$", "--", "ignore-term"},
 		Ready: func(context.Context) (bool, error) {
 			return strings.Contains(string(owner.Diagnostics()), "PROCESS_OWNER_CHILD_IGNORES_TERM"), nil
@@ -274,7 +274,7 @@ func TestFailedStartForcedCleanupCannotClearReview(t *testing.T) {
 	}
 	owner := New()
 	started, err := owner.Start(context.Background(), Spec{
-		Executable:   os.Args[0],
+		Executable:   testfixture.Executable(t),
 		Args:         []string{"-test.run=^TestFailedStartForcedCleanupCannotClearReview$", "--", "ignore-term"},
 		Ready:        func(context.Context) (bool, error) { return false, nil },
 		ReadyTimeout: 100 * time.Millisecond, ProbeInterval: 10 * time.Millisecond,
@@ -304,7 +304,7 @@ func TestExpiredReadinessCannotAdmitAnAffirmativeProbe(t *testing.T) {
 	}
 	owner := New()
 	started, err := owner.Start(t.Context(), Spec{
-		Executable: os.Args[0],
+		Executable: testfixture.Executable(t),
 		Args:       []string{"-test.run=^TestExpiredReadinessCannotAdmitAnAffirmativeProbe$", "--", "wait"},
 		Ready: func(ctx context.Context) (bool, error) {
 			<-ctx.Done()
@@ -326,7 +326,7 @@ func TestReadinessFailureRetainsOnlyBoundedPrivateDiagnostics(t *testing.T) {
 	}
 	owner := New()
 	started, err := owner.Start(context.Background(), Spec{
-		Executable:   os.Args[0],
+		Executable:   testfixture.Executable(t),
 		Args:         []string{"-test.run=^TestReadinessFailureRetainsOnlyBoundedPrivateDiagnostics$", "--", "noisy"},
 		Ready:        func(context.Context) (bool, error) { return false, nil },
 		ReadyTimeout: time.Second, ProbeInterval: 10 * time.Millisecond, StopTimeout: time.Second,
@@ -351,9 +351,10 @@ func TestConcurrentLifecycleRequestFailsFastWhileReadinessIsInProgress(t *testin
 	releaseReady := make(chan struct{})
 	var once sync.Once
 	result := make(chan error, 1)
+	executable := testfixture.Executable(t)
 	go func() {
 		_, err := owner.Start(context.Background(), Spec{
-			Executable: os.Args[0],
+			Executable: executable,
 			Args:       []string{"-test.run=^TestConcurrentLifecycleRequestFailsFastWhileReadinessIsInProgress$", "--", "wait"},
 			Ready: func(ctx context.Context) (bool, error) {
 				once.Do(func() { close(readyCalled) })

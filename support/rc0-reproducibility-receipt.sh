@@ -15,7 +15,7 @@ case "${1:-}" in
         run_attempt=$3
         lane=$4
         ;;
-    --verify-candidate|--verify-trial|--verify-trial-post-reboot|--verify-trial-preparation-boot|--verify-trial-first-boot-deadline|--verify-trial-fallback-approval|--verify-mixed|--verify-cooling-hold|--verify-cooling-console|--verify-cooling-trial-history|--verify-cooling-runtime|--verify-cooling-runtime-iscsi|--verify-network-trial|--verify-initial-recovery|--verify-initial-recovery-console|--verify-initial-recovery-repeated-retention|--verify-tls-persistence|--verify-tls-and-boot-resumption|--verify-tls-repeated-media|--verify-nas-restore|--verify-nas-restore-recovery|--verify-nas-restore-old-receipt|--verify-nas-restore-repeated-receipt|--verify-nas-restore-repeated-unpublished|--verify-volume-registry|--verify-volume-registry-resume|--verify-volume-registry-capacity|--verify-state-recovery|--verify-smb|--verify-smb-with-read-only|--verify-storage-read-only|--verify-iscsi|--verify-nfs-recovery)
+    --verify-candidate|--verify-trial|--verify-trial-post-reboot|--verify-trial-preparation-boot|--verify-trial-first-boot-deadline|--verify-trial-fallback-approval|--verify-mixed|--verify-cooling-hold|--verify-cooling-console|--verify-cooling-trial-history|--verify-cooling-runtime|--verify-cooling-runtime-iscsi|--verify-network-trial|--verify-initial-recovery|--verify-initial-recovery-console|--verify-initial-recovery-repeated-retention|--verify-tls-persistence|--verify-tls-and-boot-resumption|--verify-tls-repeated-media|--verify-nas-restore|--verify-nas-restore-recovery|--verify-nas-restore-old-receipt|--verify-nas-restore-repeated-receipt|--verify-nas-restore-repeated-unpublished|--verify-volume-registry|--verify-volume-registry-resume|--verify-volume-registry-capacity|--verify-state-recovery|--verify-smb|--verify-smb-with-read-only|--verify-storage-read-only|--verify-storage-detach|--verify-iscsi|--verify-nfs-recovery)
         if [ "$#" -ne 6 ] && { [ "$1" != --verify-state-recovery ] || [ "$#" -ne 7 ]; }; then
             echo "usage: $0 $1 EVIDENCE-DIRECTORY RECEIPT RUN-ID RUN-ATTEMPT {one|two} [STATE-RECOVERY-LAYOUT]" >&2
             exit 2
@@ -188,12 +188,15 @@ if [ "$mode" = verify-mixed ]; then
 fi
 
 case "$mode" in
-verify-cooling-hold|verify-cooling-console|verify-cooling-trial-history|verify-cooling-runtime|verify-cooling-runtime-iscsi|verify-network-trial|verify-initial-recovery|verify-initial-recovery-console|verify-initial-recovery-repeated-retention|verify-tls-persistence|verify-tls-and-boot-resumption|verify-tls-repeated-media|verify-nas-restore|verify-nas-restore-recovery|verify-nas-restore-old-receipt|verify-nas-restore-repeated-receipt|verify-nas-restore-repeated-unpublished|verify-volume-registry|verify-volume-registry-resume|verify-volume-registry-capacity|verify-state-recovery|verify-smb|verify-smb-with-read-only|verify-storage-read-only|verify-iscsi|verify-nfs-recovery)
+verify-cooling-hold|verify-cooling-console|verify-cooling-trial-history|verify-cooling-runtime|verify-cooling-runtime-iscsi|verify-network-trial|verify-initial-recovery|verify-initial-recovery-console|verify-initial-recovery-repeated-retention|verify-tls-persistence|verify-tls-and-boot-resumption|verify-tls-repeated-media|verify-nas-restore|verify-nas-restore-recovery|verify-nas-restore-old-receipt|verify-nas-restore-repeated-receipt|verify-nas-restore-repeated-unpublished|verify-volume-registry|verify-volume-registry-resume|verify-volume-registry-capacity|verify-state-recovery|verify-smb|verify-smb-with-read-only|verify-storage-read-only|verify-storage-detach|verify-iscsi|verify-nfs-recovery)
     evidence_mode=${mode#verify-}
     case "$evidence_mode" in
         cooling-hold|cooling-console|cooling-trial-history) set -- rc0-management.cooling-hold.log ;;
         cooling-runtime|cooling-runtime-iscsi) set -- rc0-management.mixed-cooling-loss-server.log rc0-management.mixed-cooling-loss-client.log ;;
         storage-read-only) set -- rc0-management.mixed-storage-read-only-server.log rc0-management.mixed-storage-read-only-client.log ;;
+        storage-detach)
+            set -- rc0-management.mixed-disk-detach-server.log rc0-management.mixed-disk-detach-client.log \
+                rc0-management.mixed-disk-detach-checkpoints.txt ;;
         network-trial) set -- rc0-network-trial.log ;;
         initial-recovery|initial-recovery-console|initial-recovery-repeated-retention) set -- rc0-management.initial-recovery-stage.log rc0-management.initial-recovery-resume.log ;;
         tls-persistence|tls-and-boot-resumption|tls-repeated-media) set -- rc0-management.seed.log rc0-management.verify.log rc0-management.rotated.log ;;
@@ -331,6 +334,9 @@ verify-cooling-hold|verify-cooling-console|verify-cooling-trial-history|verify-c
             ;;
         storage-read-only)
             python3 -B "$script_dir/qemu-rc0-pair.py" --mixed-storage-read-only-evidence "$left/$1" "$left/$2"
+            ;;
+        storage-detach)
+            python3 -B "$script_dir/qemu-rc0-pair.py" --mixed-disk-detach-evidence "$left/$1" "$left/$2" "$left/$3"
             ;;
         network-trial)
             if ! awk -v profile=network-pair -f "$script_dir/tests/verify-revisionstore-media-log.awk" "$left/$1"; then

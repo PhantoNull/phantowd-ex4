@@ -102,6 +102,7 @@ func fixtureRuntimeStatusCanSettle(got, want map[string]string) bool {
 }
 
 type fixtureSystemObservation struct {
+	ManagementSHA256     string `json:"management_executable_sha256"`
 	SchemaVersion        int    `json:"schema_version"`
 	EffectiveUID         int    `json:"effective_uid"`
 	ClockSynchronization string `json:"clock_synchronization"`

@@ -127,11 +127,13 @@ func check() error {
 		return mixedClient(ctx, mixedCoolingLoss)
 	case "mixed-storage-read-only-client":
 		return mixedClient(ctx, mixedStorageReadOnly)
+	case "mixed-disk-detach-client":
+		return mixedClient(ctx, mixedDiskDetach)
 	case "iscsi-client", "iscsi-loss-client", "iscsi-storage-loss-client",
 		"iscsi-archive-seed-client", "iscsi-archive-candidate-client", "iscsi-archive-fallback-client", "iscsi-archive-interrupt-client":
 		return iscsiClient(phase)
 	case "maintenance-stop", "boot-publication-recovery", "seed", "verify", "rotated", "cooling-hold", "state-media", "state-media-read-only", "network-boot-review", "network-publication-recovery", "chap-rotation-review", "admin-console-recovery", "admin-console-reopen", "initial-recovery-stage", "initial-recovery-resume", "restore-seed", "restore-reopen", "restore-recovery", "registry-seed", "registry-reopen", "nfs-server", "smb-server", "smb-legacy-server", "smb-loss-server",
-		"nfs-storage-loss-server", "nfs-lock-interrupt-server", "nfs-lock-reopen-server", "nfs-lock-reclaim-server", "nfs-lock-boot-recovery-server", "nfs-lock-boot-preparation-server", "nfs-lock-boot-recovery-unreachable-server", "nfs-lock-boot-promoted-server", "nfs-lock-boot-retry-review-server", "nfs-lock-intent-verify-server", "smb-storage-loss-server", "smb-storage-read-only-server", "iscsi-server", "iscsi-loss-server", "iscsi-storage-loss-server", "mixed-server", "mixed-cooling-loss-server", "mixed-storage-read-only-server",
+		"nfs-storage-loss-server", "nfs-lock-interrupt-server", "nfs-lock-reopen-server", "nfs-lock-reclaim-server", "nfs-lock-boot-recovery-server", "nfs-lock-boot-preparation-server", "nfs-lock-boot-recovery-unreachable-server", "nfs-lock-boot-promoted-server", "nfs-lock-boot-retry-review-server", "nfs-lock-intent-verify-server", "smb-storage-loss-server", "smb-storage-read-only-server", "iscsi-server", "iscsi-loss-server", "iscsi-storage-loss-server", "mixed-server", "mixed-cooling-loss-server", "mixed-storage-read-only-server", "mixed-disk-detach-server",
 		"smb-upgrade-seed-server", "smb-upgrade-reopen-server", "smb-upgrade-rollback-server", "smb-upgrade-interrupt-server",
 		"nfs-archive-seed-server", "nfs-archive-candidate-server", "nfs-archive-interrupt-server", "nfs-archive-fallback-server",
 		"iscsi-archive-seed-server", "iscsi-archive-candidate-server", "iscsi-archive-fallback-server", "iscsi-archive-interrupt-server":
@@ -184,6 +186,8 @@ func check() error {
 		return mixedServer(ctx, credentials, bytes.TrimSpace(secret), mixedCoolingLoss)
 	case "mixed-storage-read-only-server":
 		return mixedServer(ctx, credentials, bytes.TrimSpace(secret), mixedStorageReadOnly)
+	case "mixed-disk-detach-server":
+		return mixedServer(ctx, credentials, bytes.TrimSpace(secret), mixedDiskDetach)
 	}
 	if strings.HasPrefix(phase, "restore-") {
 		return rehearseNASRestore(ctx, credentials, phase)

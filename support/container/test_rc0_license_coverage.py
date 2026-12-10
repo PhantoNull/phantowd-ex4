@@ -5,10 +5,13 @@
 
 import csv
 import hashlib
+import io
 import json
 from pathlib import Path
+import runpy
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 
@@ -425,6 +428,83 @@ class LicenseCoverageTests(unittest.TestCase):
     def test_refuses_incomplete_project_edges(self):
         self.dependencies[ROOT].remove("host-tool")
         self.assert_refused("Buildroot SBOM project dependencies differ")
+
+
+class DownloadCacheMaterializationTests(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        self.cache = self.root / "cache"
+        self.source = self.root / "source.tar.gz"
+        self.go_sdk = self.root / "go-sdk.tar.gz"
+        self.go_hash = self.root / "go.hash"
+        code = runpy.run_path(str(CHECKER))
+        self.materialize_cache = code["materialize_download_cache"]
+        self.verify_cache = code["verify_download_cache"]
+        name = "go1.26.11.src.tar.gz"
+        self.sdk_name = "go1.26.11.linux-amd64.tar.gz"
+        self.member = f"legal-info/host-sources/go-bin-1.26.11/{name}"
+        self.plan = {
+            f"go/{name}": {"package": "host-go-bin", "member": self.member, "sha256": self.digest(b"source")},
+            f"go/{self.sdk_name}": {"package": "host-go-bin", "member": None, "sha256": None},
+        }
+        self.go_sdk.write_bytes(b"sdk")
+        self.go_hash.write_text(f"sha256  {self.digest(b'source')}  {name}\n"
+                                f"sha256  {self.digest(b'sdk')}  {self.sdk_name}\n", encoding="ascii")
+
+    @staticmethod
+    def digest(data):
+        return hashlib.sha256(data).hexdigest()
+
+    def archive(self, entries):
+        with tarfile.open(self.source, "w:gz") as archive:
+            for name, contents in entries:
+                member = tarfile.TarInfo(name)
+                if contents is None:
+                    member.type = tarfile.SYMTYPE
+                    member.linkname = "elsewhere"
+                    archive.addfile(member)
+                else:
+                    member.size = len(contents)
+                    archive.addfile(member, io.BytesIO(contents))
+        return self.digest(self.source.read_bytes())
+
+    def materialize(self, source_sha256):
+        return self.materialize_cache(self.cache, self.plan, self.go_hash,
+                                      self.source, source_sha256, self.go_sdk)
+
+    def test_selects_inputs_and_preserves_a_completed_cache(self):
+        pin = self.archive([(self.member, b"source"), ("unrelated", b"extra")])
+        receipt = self.materialize(pin)
+        self.assertEqual(receipt, self.verify_cache(self.cache, self.plan, self.go_hash))
+        self.assertEqual((self.cache / f"go/{self.sdk_name}").read_bytes(), b"sdk")
+        self.assertFalse((self.cache / "unrelated").exists())
+        with self.assertRaisesRegex(ValueError, "destination already exists"):
+            self.materialize(pin)
+        self.assertEqual(receipt, self.verify_cache(self.cache, self.plan, self.go_hash))
+
+    def test_input_refusals_leave_no_cache_or_staging_directory(self):
+        for entries, error in (
+            ([], "lacks a planned"),
+            ([(self.member, None)], "non-regular source member"),
+            ([(self.member, b"source")] * 2, "ambiguous or non-regular"),
+            ([(self.member, b"different")], "differs from its pin"),
+        ):
+            with self.subTest(error=error):
+                pin = self.archive(entries)
+                with self.assertRaisesRegex(ValueError, error):
+                    self.materialize(pin)
+                self.assertFalse(self.cache.exists())
+                self.assertEqual(list(self.root.glob(".rc0-cache-*")), [])
+        pin = self.archive([(self.member, b"source")])
+        with self.assertRaisesRegex(ValueError, "archive differs from its recorded SHA-256"):
+            self.materialize("0" * 64)
+        self.go_sdk.write_bytes(b"different sdk")
+        with self.assertRaisesRegex(ValueError, "differs from its pin"):
+            self.materialize(pin)
+        self.assertFalse(self.cache.exists())
+        self.assertEqual(list(self.root.glob(".rc0-cache-*")), [])
 
 
 if __name__ == "__main__":

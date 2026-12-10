@@ -6,16 +6,18 @@
 package main
 
 import (
+	"crypto/rand"
 	"net"
 	"os/exec"
-	"path/filepath"
 	"testing"
 
 	"golang.org/x/sys/unix"
 )
 
 func TestNASBootPendingConnectionCannotLookQuiet(t *testing.T) {
-	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(t.TempDir(), "channel"), Net: "unix"})
+	// A short abstract address keeps the listener independent of the test directory.
+	addr := &net.UnixAddr{Name: "@phantowd-qemu-nas-" + rand.Text(), Net: "unix"}
+	l, err := net.ListenUnix("unix", addr)
 	if err != nil {
 		t.Fatal(err)
 	}

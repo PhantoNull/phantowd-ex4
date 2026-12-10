@@ -36,7 +36,7 @@ func TestMatchRegisteredStorageRequiresExactClaimsAndBacking(t *testing.T) {
 	}, disks: []registeredDiskProof{{serial: disk.serialEvidence, wwn: disk.wwnEvidence}}}
 	// This exercises census reconciliation only. The Linux mount owner validates
 	// the real descriptor after the match and before the first bind.
-	if grants, err := matchRegisteredStorage(snapshot, census, []registeredStorageGrant{valid}); err != nil || len(grants) != 1 || grants[0] != valid.mount {
+	if grants, err := matchRegisteredStorage(snapshot, census, []registeredStorageGrant{valid}); err != nil || len(grants) != 1 || grants[0].mount != valid.mount || len(grants[0].disks) != 1 || grants[0].disks[0] != disk {
 		t.Fatal("independent matching grant was not passed through", err)
 	}
 	for name, change := range map[string]func(*registeredStorageGrant){
@@ -71,5 +71,22 @@ func TestMatchRegisteredStorageRequiresExactClaimsAndBacking(t *testing.T) {
 	}
 	if !registeredStorageCensusUnchanged(census, census, nil) || registeredStorageCensusUnchanged(census, aliased, nil) {
 		t.Fatal("post-bind reconciliation accepted an undeclared mount")
+	}
+}
+
+func TestVerifyRegisteredDiskGenerations(t *testing.T) {
+	disks := []mountedPhysicalDiskIdentity{{diskName: "sda", diskSequence: 11}, {diskName: "sdb", diskSequence: 12}}
+	const left, right = "class/block/sda/diskseq", "class/block/sdb/diskseq"
+	sysfs := fstest.MapFS{left: {Data: []byte("11\n")}, right: {Data: []byte("12\n")}}
+	if err := verifyRegisteredDiskGenerations(sysfs, disks); err != nil {
+		t.Fatal(err)
+	}
+	delete(sysfs, right)
+	if err := verifyRegisteredDiskGenerations(sysfs, disks); err == nil {
+		t.Fatal("an absent original disk passed")
+	}
+	sysfs[right] = &fstest.MapFile{Data: []byte("17\n")}
+	if err := verifyRegisteredDiskGenerations(sysfs, disks); err == nil {
+		t.Fatal("a replacement with the same kernel name passed")
 	}
 }

@@ -105,6 +105,7 @@ function renderSystem(system) {
     byId("memory-meter").parentElement.setAttribute("aria-label", "Memory availability unavailable");
   }
   setText("firmware-value", system.mode || "Mode unspecified");
+  setManagementExecutable(system.management_executable_sha256);
   const yesNoUnknown = (value) => value === true ? "yes" : value === false ? "no" : "unknown";
   setText("firmware-detail", `Flashable: ${yesNoUnknown(system.flashable)} · Hardware validated: ${yesNoUnknown(system.hardware_validated)}`);
   const observedAt = byId("observed-at");
@@ -112,6 +113,13 @@ function renderSystem(system) {
   observedAt.textContent = formattedTime ? `Last observed ${formattedTime}` : "Observation time unavailable";
   if (formattedTime) observedAt.dateTime = new Date(system.observed_at).toISOString();
   else observedAt.removeAttribute("datetime");
+}
+
+function setManagementExecutable(sha256) {
+  const row = byId("management-executable-value");
+  const valid = typeof sha256 === "string" && sha256.length === 64 && /^[0-9a-f]+$/.test(sha256);
+  row.hidden = !valid;
+  row.textContent = valid ? `Management executable SHA-256 ${sha256}` : "";
 }
 
 function clockSynchronizationLabel(status) {
@@ -380,6 +388,7 @@ function clearSystemObservation() {
   byId("memory-meter").parentElement.setAttribute("aria-valuenow", "0");
   byId("memory-meter").parentElement.setAttribute("aria-label", "Memory availability unavailable");
   setText("firmware-value", "Unavailable");
+  setManagementExecutable();
   setText("firmware-detail", "Current hardware and flashability state unavailable");
   setText("observed-at", "No current system observation");
   byId("observed-at").removeAttribute("datetime");

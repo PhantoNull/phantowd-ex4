@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"sync"
 
@@ -58,8 +59,28 @@ func (s *registeredStorage) verifyServiceVolumes(ctx context.Context, expected *
 }
 
 type registeredStorageSource struct {
-	id   string
-	root *mountguard.Root
+	id     string
+	root   *mountguard.Root
+	disks  []mountedPhysicalDiskIdentity
+	arrays []registeredMDBacking
+}
+
+type matchedRegisteredVolume struct {
+	mount  mountowner.LinuxVolumeGrant
+	disks  []mountedPhysicalDiskIdentity
+	arrays []mdArrayStorageIdentity
+}
+
+// A filesystem can keep its mount identity when its block device disappears.
+// Compare the kernel's registration generation of each admitted whole disk.
+func verifyRegisteredDiskGenerations(sysfs fs.FS, disks []mountedPhysicalDiskIdentity) error {
+	for _, disk := range disks {
+		current, err := readBlockDiskSequence(sysfs, "class/block/"+disk.diskName+"/diskseq")
+		if err != nil || current != disk.diskSequence {
+			return volumeregistry.ErrObservation
+		}
+	}
+	return nil
 }
 
 // admitRegisteredStorage reconciles an independently approved complete roster
@@ -94,16 +115,25 @@ func admitRegisteredStorage(ctx context.Context, directory *os.File, revision ui
 	if err != nil {
 		return fail(fmt.Errorf("observe original storage scope: %w", err))
 	}
-	grants, err := matchRegisteredStorage(lifetime.snapshot, before, approved)
+	matches, err := matchRegisteredStorage(lifetime.snapshot, before, approved)
 	if err != nil {
 		return fail(fmt.Errorf("reconcile registry and storage approval: %w", err))
 	}
-	for _, grant := range grants {
+	grants := make([]mountowner.LinuxVolumeGrant, 0, len(matches))
+	for _, match := range matches {
+		grant := match.mount
+		arrays, err := captureRegisteredMDBackings(sysfs, match.arrays)
+		if err != nil {
+			return fail(fmt.Errorf("retain approved array state for %q: %w", grant.VolumeID, err))
+		}
 		root, err := mountguard.Open(grant.SourcePath, grant.Expected)
 		if err != nil {
 			return fail(fmt.Errorf("retain approved source for %q: %w", grant.VolumeID, err))
 		}
-		lifetime.sources = append(lifetime.sources, registeredStorageSource{id: grant.VolumeID, root: root})
+		grants = append(grants, grant)
+		lifetime.sources = append(lifetime.sources, registeredStorageSource{
+			id: grant.VolumeID, root: root, disks: match.disks, arrays: arrays,
+		})
 	}
 	var evidence []mountowner.MountedVolumeEvidence
 	if len(grants) != 0 {
@@ -127,7 +157,7 @@ func admitRegisteredStorage(ctx context.Context, directory *os.File, revision ui
 	return lifetime, nil
 }
 
-func matchRegisteredStorage(snapshot volumeregistry.Snapshot, census trustedMountedExtCensus, approved []registeredStorageGrant) ([]mountowner.LinuxVolumeGrant, error) {
+func matchRegisteredStorage(snapshot volumeregistry.Snapshot, census trustedMountedExtCensus, approved []registeredStorageGrant) ([]matchedRegisteredVolume, error) {
 	review, err := reviewRegisteredMountedVolumes(snapshot, census)
 	if err != nil || len(review.volumes) != len(approved) {
 		return nil, volumeregistry.ErrObservation
@@ -150,7 +180,7 @@ func matchRegisteredStorage(snapshot volumeregistry.Snapshot, census trustedMoun
 	for _, identity := range census.identities {
 		byAnchor[identity.anchor] = identity
 	}
-	grants := make([]mountowner.LinuxVolumeGrant, 0, len(approved))
+	matches := make([]matchedRegisteredVolume, 0, len(approved))
 	for _, volume := range review.volumes {
 		grant := byID[string(volume.volumeID)]
 		identity := byAnchor[grant.mount.SourcePath]
@@ -161,9 +191,11 @@ func matchRegisteredStorage(snapshot volumeregistry.Snapshot, census trustedMoun
 			identity.sourceMinor != expected.DeviceMinor || !matchesRegisteredBacking(identity, grant) {
 			return nil, volumeregistry.ErrObservation
 		}
-		grants = append(grants, grant.mount)
+		matches = append(matches, matchedRegisteredVolume{
+			mount: grant.mount, disks: identity.physicalDisks, arrays: identity.arrays,
+		})
 	}
-	return grants, nil
+	return matches, nil
 }
 
 func matchesRegisteredBacking(identity mountedStorageIdentity, grant registeredStorageGrant) bool {
@@ -242,7 +274,7 @@ func registeredStorageCensusUnchanged(before, after trustedMountedExtCensus, evi
 	return len(bound) == 0 && sameMountSnapshot(before.mounts, mounts) && sameMountedCensusRoots(before.roots, roots)
 }
 
-// Volumes rechecks both the independently approved source mounts and their
+// Volumes rechecks the approved disk and array backing, source mounts and
 // service binds. A nil set with no error is an explicitly empty registry.
 // Clients stop dependent lifetimes before Close.
 func (s *registeredStorage) Volumes(ctx context.Context) (*mountowner.MountedVolumeSet, error) {
@@ -258,9 +290,20 @@ func (s *registeredStorage) volumesLocked(ctx context.Context) (*mountowner.Moun
 	if s.closed || s.reader.Recheck(ctx, s.snapshot) != nil {
 		return nil, volumeregistry.ErrObservation
 	}
+	sysfs := os.DirFS("/sys")
 	for _, source := range s.sources {
 		if err := ctx.Err(); err != nil {
 			return nil, err
+		}
+		if err := verifyRegisteredDiskGenerations(sysfs, source.disks); err != nil {
+			s.review = &registeredStorageReviewError{lifetime: s,
+				cause: fmt.Errorf("approved backing disk for %q disappeared or changed: %w", source.id, err)}
+			return nil, s.review
+		}
+		if err := verifyRegisteredMDBackings(sysfs, source.arrays); err != nil {
+			s.review = &registeredStorageReviewError{lifetime: s,
+				cause: fmt.Errorf("approved array backing for %q changed: %w", source.id, err)}
+			return nil, s.review
 		}
 		if err := source.root.Verify(); err != nil {
 			s.review = &registeredStorageReviewError{lifetime: s,
