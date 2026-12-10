@@ -40,8 +40,13 @@ class RoutingTests(unittest.TestCase):
             "support/container/**", "support/docker/**", "support/qemu-rc0-pair.py", "support/qemu-rc0-*.sh",
             "support/tests/test-revisionstore-media-qemu.sh", "support/tests/revisionstore-media-init.sh",
             "support/tests/verify-revisionstore-media-log.awk", "support/tests/test-revisionstore-media-log.sh",
+            "support/rc0-reproducibility-receipt.sh", "support/tests/test-qemu-build-feedback.py",
         ):
             self.assertIn(path, entries)
+        for path in (
+            "support/verify-hosted-rc0-run.py", "support/verify-rc0-run.sh", "support/tests/test-qemu-artifact-evidence.py",
+        ):
+            self.assertNotIn(path, entries)
 
     def test_rc0_comparison_carries_lane_identity_in_both_paths(self):
         text = (ROOT / ".github/workflows/rc0-reproducibility.yml").read_text()

@@ -334,6 +334,10 @@ python3 -B support/verify-hosted-rc0-run.py "$RC0_CHECKOUT" "$RUN_ID" "$RUN_ATTE
   --guest-reports-only
 ```
 
+The host artifact evidence suite covers changes to the offline replay commands.
+The firmware workflows still compare new images and verify guest reports before
+publishing their build receipts.
+
 For a native XZ research run with corresponding-source evidence, add
 `--export-native-release "$NEW_DIRECTORY"` to retain the verified inputs for
 signing and rollback rehearsal. The option enables source verification and
