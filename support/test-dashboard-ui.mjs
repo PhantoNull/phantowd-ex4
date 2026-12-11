@@ -309,6 +309,7 @@ async function createHarness(respond, timing = {}) {
   };
   const context = createContext({
     document,
+    window: new FixtureElement(),
     fetch,
     Intl,
     Date,
@@ -2660,6 +2661,68 @@ await testSanitizedSupportExportLifecycle();
 await testSanitizedSupportDownloadFailure();
 await testSupportSupervisorReviewRetiresWithItsObservation();
 
+async function testOfflineRetiresDiagnosticObservations() {
+  const runtimePath = "/api/v1/nas-services/runtime-status";
+  const volumePath = "/api/v1/nas-services/volume-capacity";
+  const volume = { schema_version: 1, scope: "admitted-data-volumes",
+    volumes: [{ volume_id: "data-a", state: "space_available", available_bytes: "1024", free_inodes: "29" }] };
+  let holdVolume = false;
+  let releaseVolume;
+  let releaseSystem;
+  let holdSystem = false;
+  const h = await createHarness(async (path) => {
+    if (path === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
+    if (path === runtimePath) return jsonResponse({ schema_version: 1, scope: "supervisor-lifecycle",
+      services: { smb: "admitted", nfs: "inactive", iscsi: "inactive" } });
+    if (path === volumePath) {
+      return holdVolume ? new Promise(resolve => { releaseVolume = resolve; }) : jsonResponse(volume);
+    }
+    if (path === "/api/v1/system" && holdSystem) return new Promise(resolve => { releaseSystem = resolve; });
+    return snapshotResponse(path, "current-kernel");
+  });
+  const offline = () => h.context.window.listeners.get("offline")?.();
+  await settleUI();
+  await h.context.loadServiceRuntimeStatus();
+  await h.context.loadVolumeSpace();
+  assert.equal(h.elements["kernel-value"].textContent, "Linux current-kernel");
+  assert.equal(h.elements["runtime-status-services"].hidden, false);
+  assert.equal(h.elements["volume-space-results"].hidden, false);
+  assert.equal(h.elements["support-download"].disabled, false);
+
+  h.elements["volume-space-load"].focus();
+  const count = h.requests.length;
+  offline();
+  assert.equal(h.elements["kernel-value"].textContent, "Unavailable");
+  assert.equal(h.elements["runtime-status-services"].hidden, true);
+  assert.equal(h.elements["volume-space-results"].hidden, true);
+  assert.equal(h.elements["support-download"].disabled, true);
+  assert.equal(h.elements["dashboard-content"].hidden, false);
+  assert.equal(h.document.activeElement, h.elements["volume-space-load"]);
+  assert.match(h.elements["snapshot-status"].textContent, /reported a network interruption/);
+  assert.equal(h.requests.length, count);
+
+  holdSystem = true;
+  holdVolume = true;
+  const pendingSnapshot = h.context.refreshSnapshot();
+  const pendingVolume = h.context.loadVolumeSpace();
+  await settleUI();
+  const snapshotSignal = h.requests.findLast(({ path }) => path === "/api/v1/system").options.signal;
+  const volumeSignal = h.requests.findLast(({ path }) => path === volumePath).options.signal;
+  offline();
+  assert.equal(snapshotSignal.aborted, true);
+  assert.equal(volumeSignal.aborted, true);
+  holdSystem = false;
+  await h.context.refreshSnapshot();
+  releaseSystem(snapshotResponse("/api/v1/system", "retired-kernel"));
+  releaseVolume(jsonResponse(volume));
+  await Promise.all([pendingSnapshot, pendingVolume]);
+  assert.equal(h.elements["kernel-value"].textContent, "Linux current-kernel");
+  assert.equal(h.elements["volume-space-results"].hidden, true);
+  assert.equal(h.elements["support-download"].disabled, false);
+}
+
+await testOfflineRetiresDiagnosticObservations();
+
 async function testMissingArrayListIsNotAnEmptyCurrentInventory() {
   let arrays = arraysFixture();
   const h = await createHarness(async (path) => path === "/api/v1/auth/status" ? jsonResponse({ authenticated: true }) :
@@ -3418,6 +3481,41 @@ async function testNetworkTrialDeadlineRequiresAnExplicitStatusCheck() {
   }
 }
 await testNetworkTrialDeadlineRequiresAnExplicitStatusCheck();
+
+async function testNetworkTrialShowsTheObservedLease() {
+  const path = "/api/v1/network/trial";
+  const offer = { slot: "lan-1", previous: "192.0.2.10/24", candidate: "192.0.2.11/24",
+    candidate_sha256: "a".repeat(64), window_seconds: 60, phase: "candidate-observed" };
+  let observed = { ...offer, remaining_seconds: 7 };
+  const h = await createHarness((request) => {
+    if (request === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
+    if (request === "/api/v1/auth/session") return jsonResponse({ csrf_token: "a".repeat(43) });
+    if (request === path) return jsonResponse(observed);
+    if (request === `${path}/confirmation`) return jsonResponse({ confirmed: true });
+    return snapshotResponse(request);
+  });
+  const message = h.elements["network-trial-message"];
+  await h.context.manageNetworkTrial("load");
+  assert.match(message.textContent, /7 whole seconds remained at the last check/);
+  assert.doesNotMatch(message.textContent, /60 whole seconds/);
+  await h.context.manageNetworkTrial("confirm");
+  assert.match(message.textContent, /Confirmation is recorded/);
+  assert.doesNotMatch(message.textContent, /remained at the last check/);
+  observed = { ...offer, remaining_seconds: 0 };
+  await h.context.manageNetworkTrial("load");
+  assert.match(message.textContent, /Less than one second remained at the last check/);
+  for (const invalid of [{ ...offer, remaining_seconds: 61 }, { ...offer, remaining_seconds: -1 },
+    { ...offer, remaining_seconds: null }, { ...offer, phase: "confirmed", remaining_seconds: 7 }]) {
+    observed = invalid;
+    await h.context.manageNetworkTrial("load");
+    assert.match(message.textContent, /address trial is unavailable/);
+    assert.equal(h.elements["network-trial-confirm"].hidden, true);
+  }
+  observed = offer;
+  await h.context.manageNetworkTrial("load");
+  assert.match(message.textContent, /An unconfirmed address expires/);
+}
+await testNetworkTrialShowsTheObservedLease();
 
 async function testNASRestoreDeadlineKeepsAStalledSaveUnconfirmed() {
   let expire, finish;

@@ -37,6 +37,15 @@ separate clean-build workflow on the candidate tree before promotion.
 Changes to the generic smoke, state-reboot or MD v1.0 entrypoint also start
 the clean comparison when they reach `develop`.
 
+Linux source verification uses the stable release public key in
+`support/container/keys/linux-stable-release.asc`. Its fingerprint is published
+in the [Kernel.org release-signature guide](https://www.kernel.org/signature.html).
+The build checks both the key file SHA-256 and the fingerprint, then verifies
+the detached signature over the uncompressed Linux archive. The compressed
+archive also has its own SHA-256 pin. A key rotation requires matching changes
+to the public key file and `versions.env` and verification of the pinned release
+signature with the replacement key.
+
 Run [47148479398](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47148479398)
 generated both root filesystems at `a9b4071`. Both separate `rootfs` invocations
 then exited 2 before metadata export because the `rpcbind_source` path had

@@ -746,7 +746,9 @@ function validNetworkTrial(offer) {
     typeof offer.candidate === "string" && prefix.test(offer.candidate) && offer.previous !== offer.candidate &&
     typeof offer.candidate_sha256 === "string" && /^[a-f0-9]{64}$/.test(offer.candidate_sha256) &&
     Number.isInteger(offer.window_seconds) && offer.window_seconds >= 15 && offer.window_seconds <= 300 &&
-    ["available", "pending", "candidate-observed", "confirmed", "restore-previous"].includes(offer.phase);
+    ["available", "pending", "candidate-observed", "confirmed", "restore-previous"].includes(offer.phase) &&
+    (offer.remaining_seconds === undefined || (offer.phase === "candidate-observed" &&
+      Number.isInteger(offer.remaining_seconds) && offer.remaining_seconds >= 0 && offer.remaining_seconds <= offer.window_seconds));
 }
 
 function showNetworkTrial(offer, message) {
@@ -756,10 +758,16 @@ function showNetworkTrial(offer, message) {
   addresses.textContent = offer ? `${offer.slot} · Original ${offer.previous} · Candidate ${offer.candidate}` : "";
   byId("network-trial-start").hidden = offer?.phase !== "available";
   byId("network-trial-confirm").hidden = offer?.phase !== "candidate-observed";
+  const remaining = offer?.remaining_seconds;
+  let leaseStatus = "";
+  if (remaining !== undefined) {
+    leaseStatus = remaining === 0 ? " Less than one second remained at the last check." :
+      ` ${remaining} whole second${remaining === 1 ? "" : "s"} remained at the last check.`;
+  }
   const statuses = {
     available: `Start a ${offer?.window_seconds}-second trial. The original address stays available.`,
     pending: "Trial setup is incomplete. Check again before continuing.",
-    "candidate-observed": "Use the configured HTTPS management name through the candidate address to confirm. An unconfirmed address expires.",
+    "candidate-observed": `Use the configured HTTPS management name through the candidate address to confirm. An unconfirmed address expires.${leaseStatus}`,
     confirmed: "Confirmation is recorded. Check that the candidate address is reachable before relying on it.",
     "restore-previous": "The trial ended. The original address remains selected.",
   };
@@ -820,7 +828,7 @@ async function manageNetworkTrial(action) {
       const result = await request(path, { method: "POST",
         headers: { Accept: "application/json", "Content-Type": "application/json", "X-PhantoWD-CSRF": session.csrf_token },
         body: JSON.stringify({ candidate_sha256: reviewed.candidate_sha256 }) });
-      offer = action === "confirm" && result?.confirmed === true ? { ...reviewed, phase: "confirmed" } : result;
+      offer = action === "confirm" && result?.confirmed === true ? { ...reviewed, phase: "confirmed", remaining_seconds: undefined } : result;
       if (offer?.candidate_sha256 !== reviewed.candidate_sha256 ||
           offer.phase !== (action === "start" ? "candidate-observed" : "confirmed")) throw new Error("unexpected trial result");
     }
@@ -834,7 +842,7 @@ async function manageNetworkTrial(action) {
     } else if (action === "start" && failure?.code === "network_trial_address_in_use") {
       showNetworkTrial(null, "The candidate address is already in use on this link. The original address is still selected.");
     } else if (action === "confirm" && failure?.code === "network_trial_reconciliation_required") {
-      showNetworkTrial({ ...reviewed, phase: "confirmed" },
+      showNetworkTrial({ ...reviewed, phase: "confirmed", remaining_seconds: undefined },
         "Confirmation is recorded. The live address change could not be verified. Reconnect using the original address.");
     } else if (failure?.code === "network_trial_reconciliation_required") {
       showNetworkTrial(null, "The network trial needs review. Reconnect using the original address and check the trial again.");
@@ -897,7 +905,7 @@ function exportSupportSnapshot() {
   }
 }
 
-function clearSnapshot(message) {
+function clearDiagnosticSnapshot(message) {
   snapshotGeneration++;
   snapshotController?.abort();
   snapshotController = null;
@@ -908,11 +916,15 @@ function clearSnapshot(message) {
   clearArrayObservation();
   clearMountObservation();
   clearNetworkObservation();
-  clearNetworkTrial();
   setButtonBusy(byId("refresh"), false);
   setText("refresh-label", "Refresh snapshot");
   setText("snapshot-status", message);
   byId("error-banner").hidden = true;
+}
+
+function clearSnapshot(message) {
+  clearDiagnosticSnapshot(message);
+  clearNetworkTrial();
 }
 
 async function refreshSnapshot({ recheckSession = true } = {}) {
@@ -1607,6 +1619,11 @@ byId("policy-form").addEventListener("input", () => { invalidatePolicyPreview();
 byId("policy-form").addEventListener("change", () => { invalidatePolicyPreview(); syncPolicyNFS(); });
 byId("policy-clear").addEventListener("click", clearPolicyDraft);
 byId("refresh").addEventListener("click", refreshSnapshot);
+window.addEventListener("offline", () => {
+  if (byId("dashboard-content").hidden || logoutBusy || passwordBusy) return;
+  clearDiagnosticSnapshot("The browser reported a network interruption. Refresh the snapshot to check the NAS.");
+  setConnectionState("Refresh required", "unavailable");
+});
 byId("nas-restore-preview").addEventListener("click", previewNASRestore);
 byId("nas-restore-save").addEventListener("click", saveNASRestore);
 byId("nas-restore-file").addEventListener("change", () => {

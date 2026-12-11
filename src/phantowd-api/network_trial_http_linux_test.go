@@ -245,8 +245,9 @@ func TestIPv4TrialConfirmationHTTPS(t *testing.T) {
 	request(newClient, http.MethodPost, networkTrialConfirmationPath, "https://other.example.com", body, csrf, http.StatusForbidden)
 	request(oldClient, http.MethodPost, networkTrialConfirmationPath, auth.allowedOrigin, body, csrf, http.StatusConflict)
 	request(newClient, http.MethodPost, networkTrialConfirmationPath, auth.allowedOrigin, wrongBody, csrf, http.StatusConflict)
-	if live := request(oldClient, http.MethodGet, networkTrialPath, auth.allowedOrigin, "", "", http.StatusOK); live.Phase != networkpolicy.TrialApplied {
-		t.Fatal("live finite lease did not match the applied trial")
+	if live := request(oldClient, http.MethodGet, networkTrialPath, auth.allowedOrigin, "", "", http.StatusOK); live.Phase != networkpolicy.TrialApplied ||
+		live.RemainingSeconds == nil || *live.RemainingSeconds == 0 || *live.RemainingSeconds > offer.WindowSeconds {
+		t.Fatal("live finite lease did not report the remaining time for the applied trial")
 	}
 	configureCandidate("change", "valid_lft", "forever", "preferred_lft", "forever", "noprefixroute")
 	requireLiveReview()
@@ -255,6 +256,9 @@ func TestIPv4TrialConfirmationHTTPS(t *testing.T) {
 	requireLiveReview()
 	request(newClient, http.MethodPost, networkTrialConfirmationPath, auth.allowedOrigin, body, csrf, http.StatusConflict)
 	configureCandidate("change", "valid_lft", "8", "preferred_lft", "8", "noprefixroute")
+	if live := request(oldClient, http.MethodGet, networkTrialPath, auth.allowedOrigin, "", "", http.StatusOK); live.RemainingSeconds == nil || *live.RemainingSeconds > 8 {
+		t.Fatal("live status did not account for the shorter kernel lease")
+	}
 	if stored, err := journal.Load(); err != nil || stored.Phase() != networkpolicy.TrialApplied {
 		t.Fatal("rejected requests advanced the journal", err)
 	}
@@ -268,7 +272,7 @@ func TestIPv4TrialConfirmationHTTPS(t *testing.T) {
 	if selectedPolicy, err := selected.BootPolicy(); err != nil || selectedPolicy.Revision != 2 {
 		t.Fatal("confirmed policy was not selected on restart", err)
 	}
-	if live := request(oldClient, http.MethodGet, networkTrialPath, auth.allowedOrigin, "", "", http.StatusOK); live.Phase != networkpolicy.TrialConfirmed {
+	if live := request(oldClient, http.MethodGet, networkTrialPath, auth.allowedOrigin, "", "", http.StatusOK); live.Phase != networkpolicy.TrialConfirmed || live.RemainingSeconds != nil {
 		t.Fatal("permanent address did not match the confirmed trial")
 	}
 	configureCandidate("change", "valid_lft", "5", "preferred_lft", "5", "noprefixroute")

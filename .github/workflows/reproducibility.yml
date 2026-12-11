@@ -22,6 +22,7 @@ on:
       - 'support/qemu-md-v10-fixture.sh'
       - 'support/container/fetch-firmware-source.sh'
       - 'support/container/keys/buildroot-release.asc'
+      - 'support/container/keys/linux-stable-release.asc'
       - 'support/tests/test-firmware-source-fetch.py'
       - 'support/compare-build-artifacts.sh'
       - 'support/test-compare-build-artifacts.sh'

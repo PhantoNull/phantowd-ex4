@@ -112,7 +112,10 @@ func TestNetworkTrialAcrossGuestBoots(t *testing.T) {
 		exerciseNetworkTrialPublicationDeadline(t, expired, port)
 		pending, _ := startNetworkGuestTrial(t, path, port)
 		applied, err := pending.Load()
-		if err != nil || applied.Phase() != TrialApplied || applied.observeIPv4Lease(port, alias) != nil {
+		if err != nil || applied.Phase() != TrialApplied {
+			t.Fatal("expected a live finite address before reboot", err)
+		}
+		if _, err := applied.observeIPv4Lease(port, alias); err != nil {
 			t.Fatal("expected a live finite address before reboot", err)
 		}
 		writer := seedNetworkTrialFixture(t, interrupted)
@@ -279,8 +282,16 @@ func exerciseNetworkTrialLease(t *testing.T, path string, port IPv4TrialPort) IP
 	}
 	assertPhase := func(phase TrialPhase) {
 		t.Helper()
-		if got, err := journal.ProposalStatus(proposal, port); err != nil || got.Phase != phase {
+		got, err := journal.ProposalStatus(proposal, port)
+		if err != nil || got.Phase != phase {
 			t.Fatalf("live address status %q, want %q: %v", got.Phase, phase, err)
+		}
+		if phase == TrialApplied {
+			if got.RemainingSeconds == nil || *got.RemainingSeconds > got.WindowSeconds {
+				t.Fatal("an applied address must report a bounded lease sample")
+			}
+		} else if got.RemainingSeconds != nil {
+			t.Fatal("a lease sample is only valid for an applied trial")
 		}
 	}
 	assertReview := func() {
@@ -366,7 +377,7 @@ func replayConfirmedGuestAddress(t *testing.T, path string, port IPv4TrialPort, 
 	if err := journal.RecoverIPv4Alias(t.Context(), port); err != nil {
 		t.Fatal("replay did not restore the confirmed address on the reindexed port", err)
 	}
-	if err := confirmed.observeIPv4Lease(port, alias); err != nil {
+	if _, err := confirmed.observeIPv4Lease(port, alias); err != nil {
 		t.Fatal("replay did not retain the original address and restore the permanent route-neutral alias", err)
 	}
 	saved, err := journal.Load()

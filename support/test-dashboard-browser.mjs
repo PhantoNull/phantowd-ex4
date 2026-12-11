@@ -743,8 +743,14 @@ try {
   assert.equal(await currentSnapshot(), freshAfterRefusal, "the retired system reply replaced the fresh snapshot");
   await evaluate("window.fetch = window.fixtureOriginalFetch; delete window.fixtureOriginalFetch;");
 
-  await internet(true);
   await evaluate('document.querySelector("#refresh").focus();');
+  const beforeInterruption = await evaluate(apiRequests);
+  await internet(true);
+  await until("a browser offline event left stale diagnostics visible", () => evaluate(
+    `${status}.textContent.includes("reported a network interruption") &&
+    !${snapshot}.hasAttribute("datetime") && document.querySelector("#support-download").disabled`));
+  assert.equal(await evaluate(apiRequests), beforeInterruption, "an offline event triggered a request");
+  assert.equal(await evaluate("document.activeElement.id"), "refresh", "offline event lost keyboard focus");
   await pressEnter();
   await until("offline refresh left stale values visible", () => evaluate(
     `${status}.textContent.includes("Current values were cleared") &&

@@ -4,6 +4,7 @@
 
 """Rehearse restoring a generated share and LUN in disposable Linux storage."""
 
+from contextlib import nullcontext
 from dataclasses import replace
 import errno
 import hashlib
@@ -1181,6 +1182,36 @@ def rehearse_shared_volume(root, source, source_pin, archive, archive_pin, lun_b
                         "a final UUID refusal must use the original destination and native verifier")
             else:
                 raise RuntimeError("restore verification ignored the final destination UUID check")
+
+    final_argv = [*argv, *uuid_options]
+    allocation = nullcontext()
+    if not api:
+        # Isolate verifier ordering in the default host suite.
+        final_argv.extend(("--rc0-api", sys.executable))
+        allocation = mock.patch.object(lun_restore_evidence, "check_rc0_allocation", return_value=None)
+    final_args = volume_restore_evidence.parse_args(final_argv)
+    candidate = root / "final-uuid-lun-copy"
+    copy_lun(restored_lun, candidate, preallocate=True)
+    original_inode = restored_lun.stat().st_ino
+    uuid_checks = 0
+
+    def recheck_uuid(*_):
+        nonlocal uuid_checks
+        uuid_checks += 1
+        if uuid_checks == 2:
+            candidate.replace(restored_lun)
+
+    with allocation, mock.patch.object(volume_restore_evidence, "check_destination_uuid", side_effect=recheck_uuid):
+        try:
+            volume_restore_evidence.verify_volume(final_args)
+        except lun_restore_evidence.LUNSetFailure as error:
+            require(error.role == "restore" and error.reason == "changed" and error.entry == 1,
+                    "the final destination check must keep the original restored LUN pinned")
+        else:
+            raise RuntimeError("restore verification accepted a LUN changed during the final UUID check")
+    require(uuid_checks == 2 and restored_lun.stat().st_ino != original_inode and
+            digest(restored_lun) == lun_pin, "the final UUID test must replace the inode with identical bytes")
+    print("PHANTOWD_SHARED_VOLUME_FINAL_UUID retained_lun=verified changed_inode=refused")
 
     for role, directory in (("backup", backups), ("restore", luns)):
         unexpected = directory / ".previous-restore.raw"
