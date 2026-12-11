@@ -3,6 +3,22 @@
 
 # Dependency review and update qualification
 
+## Samba 4.25.3 maintenance (2026-12-11)
+
+Samba 4.25.3 includes upstream SMB session and signing fixes. The downloaded
+source matches SHA-256
+`c16093f019b82c36b18e261d7719e6ccb3a9cbe4c86da3c94f2474f7629f0f34`.
+Its detached signature verifies against the existing distribution fingerprint
+`81F5E2832BD2545A1897B713AA99442FB680B620` and its `COPYING` text matches the
+Buildroot license hash. [Samba 4.25.3 release notes](https://www.samba.org/samba/history/samba-4.25.3.html)
+· [Distribution key fingerprint](https://lists.samba.org/archive/samba-announce/2021/000553.html)
+
+Both fresh and cached Buildroot recipes converge to the same 4.25.3 inputs.
+The Buildroot and PhantoWD patches apply in order to the signed source with
+zero fuzz. The management API retains the existing complete-census checks
+for the newly selected version. Clean ARMv5 boots, an actual Samba census and
+the archived 4.25.1 fallback rehearsal remain part of qualification.
+
 ## Go 1.26.12 maintenance (2026-12-11)
 
 Go 1.26.12 includes upstream HTTP and MIME fixes. The Buildroot recipe uses
