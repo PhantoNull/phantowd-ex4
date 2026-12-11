@@ -838,6 +838,14 @@ digest in its pinned report, then checks the attempt, archive counts and
 matching guest evidence across both lanes. The resulting receipt records
 both inventory digests. This check can run after hosted ZIPs expire.
 
+The source-backed campaign used `5c6ffa42` as the candidate and `6eaa6b2c`
+as the fallback. It verified all 14 payloads per image, both detached test
+signatures and the records from all eight ARMv5 QEMU rehearsals. The campaign
+receipt SHA-256 is
+`8d6f5da7d99692461cd6265b06accd760003138c515c1829666d20fa436c545d`.
+[Candidate source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48889969147) ·
+[Fallback source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48436883102)
+
 For service recovery, use `native-xz-smb-interruption`,
 `native-xz-nfs-interruption` or `native-xz-iscsi-interruption` in both
 archive commands. Omit the seed options and supply the schema 3 preview,
