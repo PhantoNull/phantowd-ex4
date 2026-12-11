@@ -49,7 +49,8 @@ cp -a -- "$workspace/buildroot-$BUILDROOT_VERSION" "$buildroot"
 mkdir -- "$output"
 sh "$external/support/container/apply-buildroot-go-maintenance.sh" "$buildroot" \
     "$external/support/buildroot-patches/$BUILDROOT_VERSION/0004-go-1.26.8-maintenance.patch" \
-    "$external/support/buildroot-patches/$BUILDROOT_VERSION/0006-go-1.26.11-security.patch"
+    "$external/support/buildroot-patches/$BUILDROOT_VERSION/0006-go-1.26.11-security.patch" \
+    "$external/support/buildroot-patches/$BUILDROOT_VERSION/0008-go-1.26.12-maintenance.patch"
 sh "$external/support/tests/test-buildroot-samba-maintenance.sh" "$buildroot"
 sh "$external/support/container/apply-buildroot-samba-maintenance.sh" "$buildroot" \
     "$external/support/buildroot-patches/$BUILDROOT_VERSION/0007-samba4-4.25.1-maintenance.patch"

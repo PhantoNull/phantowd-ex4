@@ -3,6 +3,21 @@
 
 # Dependency review and update qualification
 
+## Go 1.26.12 maintenance (2026-12-11)
+
+Go 1.26.12 includes upstream HTTP and MIME fixes. The Buildroot recipe uses
+the official hashes for the source archive and six Linux SDK variants. The
+downloaded source and Linux/amd64 SDK match their published hashes and carry
+the same license text as the previous recipe. [Go release history](https://go.dev/doc/devel/release#go1.26.minor)
+· [Official archive hashes](https://go.dev/dl/?mode=json&include=all)
+
+The upstream recipe, the cached Go 1.26.8 recipe and the cached Go 1.26.11
+recipe converge to the same checked Go 1.26.12 recipe. The checks reject mixed
+inputs before modifying them. The new SDK passes the host API and toolkit
+tests and produces the normal Linux ARMv5 API. Its embedded build information
+reports Go 1.26.12 and `GOARM=5`. Clean image builds and QEMU boot checks
+remain required for this toolchain update.
+
 ## Linux 6.18.66 stable update (2026-12-04)
 
 The Linux 6.18.66 archive matches SHA-256
