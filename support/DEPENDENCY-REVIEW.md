@@ -3,6 +3,36 @@
 
 # Dependency review and update qualification
 
+## Linux 6.18.67 stable update (2026-12-11)
+
+The upstream archive matches SHA-256
+`5101aecb9198c8153f6915b5f5186333b8e5f01b7f19ae465f39c14dc3a0a54c`.
+Its detached signature verifies over the uncompressed tar stream with the
+existing stable-release key. The GPL-2.0 text digest is unchanged. The RC0
+LIO, EX4 reference device-tree and Stage B3 thermal patches pass a dry run
+with zero fuzz against the signed source. [Stable release changelog](https://cdn.kernel.org/pub/linux/kernel/v6.x/ChangeLog-6.18.67)
+· [Kernel signature verification](https://www.kernel.org/category/signatures.html)
+
+All six profile and release-version locks match 6.18.67. Both the kernel and
+kernel-header recipes expect the same archive digest. Full RC0 builds, ARMv5
+boots and the EX4 Stage B3 compile check remain required for this source.
+
+## Host OpenSSL 3.5.10 maintenance (2026-12-11)
+
+The signed 3.5.10 archive matches the published SHA-256
+`809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03`.
+The detached signature verifies against the published OpenSSL release
+certificate. The four pinned Buildroot patches apply with zero fuzz and
+`LICENSE.txt` keeps its previous digest. [OpenSSL 3.5 release notes](https://openssl-library.org/news/openssl-3.5-notes/)
+· [Release archive and signing certificate](https://openssl-library.org/source/)
+
+Pristine Buildroot and the cached 3.5.9 recipe converge to the same 3.5.10
+inputs. Mixed recipe files and changes to the upstream patch roster are
+refused before patching. A standalone shared-library host build passes the
+CLI and loaded-library version check and reproduces the license digest
+with the installed SHA-256 command. The clean Buildroot runs exercise the
+packaged host dependency in the full build.
+
 ## Samba 4.25.3 maintenance (2026-12-11)
 
 Samba 4.25.3 includes upstream SMB session and signing fixes. The downloaded

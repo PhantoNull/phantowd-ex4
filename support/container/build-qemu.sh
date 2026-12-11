@@ -195,8 +195,8 @@ python3 -B -m flake8 "$external_dir/support/tests/test-volume-probe-license.py"
 # text shipped in Linux 6.18.55. The archive itself is separately SHA-256 and
 # PGP verified above; update only that expected license-text hash, fail closed
 # if the pinned Buildroot source no longer matches either known state.
-if [ "$BUILDROOT_VERSION" != "2025.02.18" ] || [ "$LINUX_VERSION" != "6.18.66" ]; then
-    echo "The Buildroot GPL-2.0 hash refresh expects Buildroot 2025.02.18 and Linux 6.18.66" >&2
+if [ "$BUILDROOT_VERSION" != "2025.02.18" ] || [ "$LINUX_VERSION" != "6.18.67" ]; then
+    echo "The Buildroot GPL-2.0 hash refresh expects Buildroot 2025.02.18 and Linux 6.18.67" >&2
     exit 1
 fi
 linux_hash_file="$buildroot_source/linux/linux.hash"
@@ -217,8 +217,8 @@ fi
 # Host OpenSSL is shared by QEMU and the board-only kernel research builds.
 # Apply this before PREPARE_ONLY returns; package stamps cannot substitute for
 # the installed CLI/library check after the actual host package is built.
-if [ "$OPENSSL_VERSION" != 3.5.9 ] || \
-    [ "$OPENSSL_ARCHIVE_SHA256" != 603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a ]; then
+if [ "$OPENSSL_VERSION" != 3.5.10 ] || \
+    [ "$OPENSSL_ARCHIVE_SHA256" != 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03 ]; then
     echo 'Selected OpenSSL pins do not match the versioned maintenance patch' >&2
     exit 1
 fi
@@ -226,7 +226,8 @@ sh "$external_dir/support/tests/test-buildroot-openssl-maintenance.sh" "$buildro
 sh "$external_dir/support/tests/test-buildroot-openssl-tool.sh"
 sh "$external_dir/support/container/apply-buildroot-openssl-maintenance.sh" \
     "$buildroot_source" \
-    "$external_dir/support/buildroot-patches/$BUILDROOT_VERSION/0005-libopenssl-3.5.9-maintenance.patch"
+    "$external_dir/support/buildroot-patches/$BUILDROOT_VERSION/0005-libopenssl-3.5.9-maintenance.patch" \
+    "$external_dir/support/buildroot-patches/$BUILDROOT_VERSION/0010-libopenssl-3.5.10-maintenance.patch"
 grep -Fx "LIBOPENSSL_VERSION = $OPENSSL_VERSION" \
     "$buildroot_source/package/libopenssl/libopenssl.mk" >/dev/null
 grep -Fx "sha256  $OPENSSL_ARCHIVE_SHA256  openssl-$OPENSSL_VERSION.tar.gz" \
