@@ -194,6 +194,15 @@ disk, authenticated over HTTPS, recovered the staged administrator change and
 verified TLS certificate rotation. The ext2, XZ, kernel and device-tree hashes
 matched before and after the replay. [Integrated RC0 lane two](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48903615179/job/150400713830)
 
+A separate local QEMU replay booted `5c6ffa42`, then `6ccfa97b`, then
+`5c6ffa42` again from verified native SquashFS images. The candidate guest
+was stopped after authenticating the replacement TLS certificate and
+syncing the state disk. The previous image mounted the same ext4 state
+and authenticated HTTPS with the replacement certificate. The independent
+log check rejected a stale certificate, a different state disk and a
+missing interruption record. This replay covers the raw QEMU images.
+[Candidate build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48903615179) · [Fallback source build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48889969147)
+
 | Checkpoint | Scope of the verified evidence |
 | --- | --- |
 | RC0 promotion for PR #360 | The tested merge `525ecc31` and integrated `6ccfa97b` have the same tree and ordered parents. Both clean RC0 builds reproduced ext2 and native SquashFS/XZ. The local replay verified 36 build archives, 30 guest reports, both packaged SBOMs and two archives with authenticated management session logs. The independently built Go 1.26.12 executable matched both packaged images and the measurements from both guests. Four generic QEMU archives cover the ARMv5 boot, RAID1 rebuild and research device tree. The Stage B3 archive passed its compile-only checks. [PR RC0 build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48892708042) · [Generic QEMU baseline](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48892707981) · [Stage B3](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48892708195) |
