@@ -150,7 +150,8 @@ async function disableSambaAccess(event) {
   setButtonBusy(byId("samba-disable-submit"), true);
   byId("samba-disable-cancel").disabled = true;
   setText("samba-disable-result", "Disabling Samba access…");
-  const timer = setTimeout(() => controller.abort(), 30000);
+  // Allow the supervisor budget, HTTP reply and initial session request.
+  const timer = setTimeout(() => controller.abort(), 44000);
   const request = (path, options = {}) => untilRequestCanceled(controller.signal, async () => {
     const response = await fetch(path, { ...options, credentials: "same-origin", cache: "no-store", signal: controller.signal });
     if (!response.ok) {
