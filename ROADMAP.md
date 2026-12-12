@@ -1191,6 +1191,12 @@ The client also checks allowed and denied reads under the retained ACLs.
   Incomplete or ambiguous evidence reports unavailable. The counts
   describe recorded sessions, including any disconnected records.
 
+  The same ARMv5 pair verified a generation-qualified Samba control ping
+  through the admitted daemon's private messaging socket before and during
+  rotation. The supervisor matched the kernel lock owner, socket and reply
+  to the retained daemon. This establishes the control path needed by the
+  future live revocation coordinator.
+
   RC0 can reopen the original Samba policy during a stopped password
   rotation when the settled journal and retained passdb agree that the
   account is disabled. A disposable ARMv5 pair used the normal init hook,
