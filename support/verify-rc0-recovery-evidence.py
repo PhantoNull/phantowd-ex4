@@ -4,6 +4,8 @@
 """Recheck retained RC0 recovery evidence against two trusted receipts."""
 
 import argparse
+import csv
+import io
 from functools import partial
 import hashlib
 import json
@@ -76,6 +78,8 @@ SERVICE_BOOT = "PHANTOWD_RC0_SERVICE_ARCHIVE_BOOT"
 SHARE_REMAP = "PHANTOWD_RC0_SHARE_REMAP"
 SHARE_REMAP_MODE = "nfs-interruption"
 APPROVED_MANIFESTS_RECORD = "approved-manifests.sha256"
+SAMBA_LICENSE_RECORDS = tuple(f"{role}-samba-license.csv" for role in ROLES)
+SAMBA_RECOVERY_MODES = ("smb-interruption", "native-xz-smb-interruption", NATIVE_FALLBACK_SMB_MODE)
 HOSTED_SINGLE_ARCHIVES = {
     "reproducibility", "xz-comparison", "source-evidence", "research-release",
     "research-release-checksums", "native-release",
@@ -128,6 +132,25 @@ def expected_files(mode):
     if mode in NATIVE_FALLBACK_MODES:
         names.update(("fallback-xz-comparison.txt", "fallback-xz-boot.sha256"))
     return names
+
+
+def signed_samba_version(receipt, payload, preview):
+    _, _, checksums, _, _, _ = preview["parse_receipt"](receipt)
+    expected = f"{digest(payload)}  license-manifest.csv".encode("ascii")
+    if checksums.splitlines().count(expected) != 1:
+        raise ValueError("the Samba license inventory differs from the approved release")
+    entries = csv.reader(io.StringIO(payload.decode("utf-8"), newline=""), strict=True)
+    try:
+        if next(entries, [])[:2] != ["PACKAGE", "VERSION"]:
+            raise ValueError("invalid Buildroot license inventory header")
+        rows = [row for row in entries if row and row[0] == "samba4"]
+    except csv.Error as error:
+        raise ValueError("invalid Buildroot license inventory CSV") from error
+    if (len(rows) != 1 or len(rows[0]) < 5
+            or not re.fullmatch(r"[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}", rows[0][1])
+            or rows[0][4] != f"samba-{rows[0][1]}.tar.gz"):
+        raise ValueError("the approved license inventory needs one canonical Samba package")
+    return rows[0][1]
 
 
 def guest_log_name(phase, role):
@@ -315,7 +338,7 @@ def check_password_logs(logs, pair, native, *, native_fallback=False):
 
 def check_runner(mode, content, boot, pair, require_preparation_boot=False, require_service_boot_sets=False,
                  require_seed_rollback=False, *, require_first_boot_deadline=False, require_fallback_approval=False,
-                 require_share_remap=False):
+                 require_share_remap=False, samba_versions=None):
     lines = content["runner.log"].decode("utf-8", errors="replace").splitlines()
     if mode in NATIVE_PASSWORD_MODES:
         logs = (content[f"rc0-management.{phase}.log"] for phase, _ in MANAGEMENT_BOOTS)
@@ -402,9 +425,10 @@ def check_runner(mode, content, boot, pair, require_preparation_boot=False, requ
                 lines = server.splitlines()
                 if any(lines.count(f"EXT4-fs ({device}): recovery complete") != 1 for device, _ in mounts):
                     raise ValueError(f"the native fallback lacks journal recovery on both data and state disks for {service_mode}")
+    candidate_samba, fallback_samba = samba_versions or (None, None)
     for role in ("server", "client"):
         if not pair["has_interruption_checkpoint"](interrupt, role, guest_log(content, interrupt, role),
-                                                   squashfs=native):
+                                                   squashfs=native, samba_version=candidate_samba):
             raise ValueError(f"the {role} log lacks the retained interruption checkpoint")
         for phase in (seed, fallback):
             guest_lines = guest_log(content, phase, role).splitlines()
@@ -413,7 +437,8 @@ def check_runner(mode, content, boot, pair, require_preparation_boot=False, requ
             if native and not native_fallback and (guest_lines.count(pair["EXT2_ROOT"]) != 1 or pair["SQUASHFS_ROOT"] in guest_lines):
                 raise ValueError(f"the {phase} {role} log lacks the read-only ext2 fallback mount")
             if not pair["has_clean_guest_markers"](phase, role, guest_lines,
-                                                   archive_rollback=service_mode == "smb-interruption"):
+                                                   archive_rollback=service_mode == "smb-interruption",
+                                                   samba_version=fallback_samba):
                 raise ValueError(f"the {phase} {role} log lacks clean completion evidence")
 
 
@@ -422,6 +447,8 @@ def load_mode_evidence(mode, directory, expected_evidence_digest):
         raise ValueError("unexpected files in the recovery evidence directory")
     present = {item.name for item in directory.iterdir()}
     names = expected_files(mode) | (present & {APPROVED_MANIFESTS_RECORD})
+    if mode in SAMBA_RECOVERY_MODES and present.intersection(SAMBA_LICENSE_RECORDS):
+        names.update(SAMBA_LICENSE_RECORDS)
     if present != names | {"evidence.sha256", "rehearsal.txt"}:
         raise ValueError("unexpected files in the recovery evidence directory")
     return verify_manifest(directory, mode, names, expected_evidence_digest)
@@ -474,9 +501,14 @@ def verify_mode_records(mode, content, receipts, preview_digest, require_prepara
             raise ValueError("the native fallback rehearsal requires a schema 4 preview")
         if mode == NATIVE_FALLBACK_TRIAL_MODE and not preview["matches_native_fallback_log"](plan, content["runner.log"]):
             raise ValueError("the trial log lacks the approved native fallback boot binding and journal evidence")
+    samba_versions = None
+    if mode in SAMBA_RECOVERY_MODES and all(name in content for name in SAMBA_LICENSE_RECORDS):
+        samba_versions = tuple(signed_samba_version(receipt, content[name], preview)
+                               for receipt, name in zip(receipts, SAMBA_LICENSE_RECORDS, strict=True))
     check_runner(mode, content, boot, pair, require_preparation_boot, require_service_boot_sets,
                  require_seed_rollback, require_first_boot_deadline=require_first_boot_deadline,
-                 require_fallback_approval=require_fallback_approval, require_share_remap=require_share_remap)
+                 require_fallback_approval=require_fallback_approval, require_share_remap=require_share_remap,
+                 samba_versions=samba_versions)
 
 
 def verify(mode, directory, candidate, fallback, preview_digest, expected_evidence_digest=None,
@@ -716,6 +748,16 @@ def main():
                                       native_fallback=args.scope == "native-xz-fallback"))
         except (OSError, ValueError) as error:
             parser.exit(1, f"RC0 administrator password check failed: {error}\n")
+        return
+    if sys.argv[1:2] == ["--samba-version"]:
+        parser.add_argument("receipt", type=Path)
+        parser.add_argument("license_inventory", type=Path)
+        args = parser.parse_args(sys.argv[2:])
+        try:
+            preview = runpy.run_path(str(SUPPORT / "verify-rc0-release-preview.py"))
+            print(signed_samba_version(read(args.receipt), read(args.license_inventory, 65536), preview))
+        except (OSError, ValueError) as error:
+            parser.exit(1, f"RC0 Samba package check failed: {error}\n")
         return
     if sys.argv[1:2] == ["--native-xz-input"]:
         for name in ("comparison", "approved_sha256", "source", "boot"):

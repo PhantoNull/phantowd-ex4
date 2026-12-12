@@ -607,7 +607,7 @@ class BuildFeedbackTests(unittest.TestCase):
             scripts = root / "scripts"
             scripts.mkdir()
             for name in ("qemu-rc0-archive-rollback.sh", "rc0-reproducibility-receipt.sh", "compare-build-artifacts.sh",
-                         "verify-rc0-release-preview.py"):
+                         "verify-rc0-release-preview.py", "verify-rc0-recovery-evidence.py"):
                 shutil.copyfile(ROOT / "support" / name, scripts / name)
             (scripts / "qemu-rc0-management.sh").write_text(
                 'set -eu\n'
@@ -615,7 +615,8 @@ class BuildFeedbackTests(unittest.TestCase):
                 'case "$4" in\n'
                 '    management-rollback|management-interruption|management-staged-interruption|management-partial-interruption) fallback=$PHANTOWD_RC0_MANAGEMENT_ROLLBACK_FROM ;;\n'
                 '    nfs-interruption) fallback=$PHANTOWD_RC0_NFS_ROLLBACK_FROM ;;\n'
-                '    smb-interruption) fallback=$PHANTOWD_RC0_SMB_UPGRADE_FROM; test "$PHANTOWD_RC0_SMB_ARCHIVE_ROLLBACK" = 1 ;;\n'
+                '    smb-interruption) fallback=$PHANTOWD_RC0_SMB_UPGRADE_FROM; test "$PHANTOWD_RC0_SMB_ARCHIVE_ROLLBACK" = 1; '
+                'test "$PHANTOWD_RC0_SAMBA_CANDIDATE_VERSION:$PHANTOWD_RC0_SAMBA_FALLBACK_VERSION" = 4.25.3:4.25.3 ;;\n'
                 '    iscsi-interruption) fallback=$PHANTOWD_RC0_ISCSI_ROLLBACK_FROM; test "$(cat "$PHANTOWD_RC0_ISCSI_CLIENT")" = "test initiator" ;;\n'
                 '    *) exit 2 ;;\n'
                 'esac\n'
@@ -692,7 +693,7 @@ class BuildFeedbackTests(unittest.TestCase):
             for role, run in (("candidate", 10), ("fallback", 20)):
                 checkout = root / f"{role}-checkout"
                 subprocess.run(["git", "init", "-q", "--initial-branch=fixture", checkout], check=True)
-                (checkout / "versions.env").write_text("GO_VERSION=1.26.11\n")
+                (checkout / "versions.env").write_text("GO_VERSION=1.26.11\nRC0_SAMBA_VERSION=4.25.3\n")
                 subprocess.run(["git", "add", "versions.env"], cwd=checkout, check=True)
                 subprocess.run(
                     ["git", "-c", "user.name=PhantoWD fixture", "-c", "user.email=fixture@example.invalid",
@@ -715,6 +716,10 @@ class BuildFeedbackTests(unittest.TestCase):
                 for name in names:
                     (images / name).write_text(f"{role} {name}\n")
                 (images / "host-license-manifest.csv").write_text('"e2fsprogs","1.47.2"\n')
+                (images / "license-manifest.csv").write_text(
+                    '"PACKAGE","VERSION","LICENSE","LICENSE FILES","SOURCE ARCHIVE"\n'
+                    '"samba4","4.25.3","GPL-3.0+","COPYING","samba-4.25.3.tar.gz"\n',
+                )
                 checksums = subprocess.check_output(["sha256sum", *names], cwd=images, text=True)
                 (images / "SHA256SUMS").write_text(checksums)
                 receipt = root / f"{role}-receipt"
@@ -783,6 +788,11 @@ class BuildFeedbackTests(unittest.TestCase):
                     self.assertIn("evidence_sha256=" + hashlib.sha256(manifest.read_bytes()).hexdigest(),
                                   (verified / "rehearsal.txt").read_text())
                     self.assertEqual((verified / "fallback-comparison.txt").read_bytes(), inputs[-1].read_bytes())
+                    if mode == "smb-interruption":
+                        for role in ("candidate", "fallback"):
+                            name = f"{role}-samba-license.csv"
+                            self.assertIn(name, manifest.read_text())
+                            self.assertIn('"samba4","4.25.3"', (verified / name).read_text())
                     if mode == "iscsi-interruption":
                         self.assertEqual((verified / "initiator.sha256").read_text(),
                                          f"{hashlib.sha256(initiator.read_bytes()).hexdigest()}  iscsi-initiator\n")

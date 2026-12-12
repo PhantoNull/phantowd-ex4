@@ -117,6 +117,18 @@ stage_archive() (
     GIT_NO_REPLACE_OBJECTS=1 sh "$support/rc0-reproducibility-receipt.sh" --verify-candidate \
         "$archive" "$scratch/$role-image.txt" "$run" "$attempt" "$lane" > "$scratch/$role-check.txt"
     cmp -- "$source" "$scratch/$role-source.txt"
+    if [ "$smb_archive" = 1 ]; then
+        license="$scratch/$role-samba-license.csv"
+        retain_metadata "$archive/rc0-armv5/license-manifest.csv" "$license" 65536
+        version=$(python3 -B "$support/verify-rc0-recovery-evidence.py" --samba-version \
+            "$scratch/$role-comparison.txt" "$license")
+        locked=$(GIT_NO_REPLACE_OBJECTS=1 git show HEAD:versions.env | sed -n 's/^RC0_SAMBA_VERSION=//p')
+        if [ -n "$locked" ] && [ "$version" != "$locked" ]; then
+            echo "The $role Samba package differs from the verified checkout" >&2
+            exit 1
+        fi
+        printf '%s\n' "$version" > "$scratch/$role-samba-version.txt"
+    fi
 
     destination="$scratch/$role"
     mkdir -- "$destination"
@@ -255,6 +267,13 @@ case "$mode" in
 esac
 
 mkdir -- "$evidence"
+candidate_samba=
+fallback_samba=
+if [ "$smb_archive" = 1 ]; then
+    candidate_samba=$(cat "$scratch/candidate-samba-version.txt")
+    fallback_samba=$(cat "$scratch/fallback-samba-version.txt")
+    cp -- "$scratch/candidate-samba-license.csv" "$scratch/fallback-samba-license.csv" "$evidence/"
+fi
 for role in candidate fallback; do
     cp -- "$scratch/$role-source.txt" "$scratch/$role-comparison.txt" \
         "$scratch/$role-check.txt" "$scratch/$role-boot.sha256" "$evidence/"
@@ -311,6 +330,7 @@ else
     PHANTOWD_RC0_NFS_ROLLBACK_FROM="$scratch/fallback" PHANTOWD_RC0_ISCSI_ROLLBACK_FROM="$scratch/fallback" \
         PHANTOWD_RC0_MANAGEMENT_ROLLBACK_FROM="$scratch/fallback" \
         PHANTOWD_RC0_SMB_UPGRADE_FROM="$scratch/fallback" PHANTOWD_RC0_SMB_ARCHIVE_ROLLBACK="$smb_archive" \
+        PHANTOWD_RC0_SAMBA_CANDIDATE_VERSION="$candidate_samba" PHANTOWD_RC0_SAMBA_FALLBACK_VERSION="$fallback_samba" \
         PHANTOWD_RC0_ISCSI_CLIENT="$initiator" sh "$support/qemu-rc0-management.sh" \
         "$scratch/candidate" "$host_go" "$evidence/rc0-management" "$mode" > "$evidence/runner.log" 2>&1
 fi
@@ -341,6 +361,9 @@ if [ -n "$release_preview" ]; then
 fi
 if "$with_manifests"; then
     set -- "$@" approved-manifests.sha256
+fi
+if [ "$smb_archive" = 1 ]; then
+    set -- "$@" candidate-samba-license.csv fallback-samba-license.csv
 fi
 sha256sum -- ./*-source.txt ./*-comparison.txt ./*-check.txt ./*-boot.sha256 ./*.log "$@" > evidence.sha256
 digest=$(sha256sum < evidence.sha256)
