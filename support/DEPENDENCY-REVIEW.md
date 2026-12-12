@@ -62,7 +62,17 @@ recipe converge to the same checked Go 1.26.12 recipe. The checks reject mixed
 inputs before modifying them. The new SDK passes the host API and toolkit
 tests and produces the normal Linux ARMv5 API. Its embedded build information
 reports Go 1.26.12 and `GOARM=5`. Clean image builds and QEMU boot checks
-remain required for this toolchain update.
+passed for the #360 candidate. [RC0 build comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48892708042)
+
+An offline source scan of `6ccfa97b` used `govulncheck` 1.11.0, vendored
+dependencies and the Go database snapshot modified at 21:51:05 UTC on
+2026-12-11. The production API scan used Linux/ARM, `GOARM=5` and disabled
+cgo. On the same source, Go 1.26.11 reported five standard-library advisories,
+including one at symbol level. Go 1.26.12 cleared all five. The remaining
+module-level report concerns OpenPGP, whose affected packages are absent from
+the production import graph. The Linux/amd64 host toolkit scan reported zero
+advisories with Go 1.26.12. [Go vulnerability database](https://go.dev/doc/security/vuln/database)
+· [OpenPGP advisory](https://pkg.go.dev/vuln/GO-2026-5932)
 
 ## Linux 6.18.66 stable update (2026-12-04)
 
