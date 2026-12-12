@@ -14,8 +14,12 @@ with zero fuzz against the signed source. [Stable release changelog](https://cdn
 · [Kernel signature verification](https://www.kernel.org/category/signatures.html)
 
 All six profile and release-version locks match 6.18.67. Both the kernel and
-kernel-header recipes expect the same archive digest. Full RC0 builds, ARMv5
-boots and the EX4 Stage B3 compile check remain required for this source.
+kernel-header recipes expect the same archive digest. The #360 candidate
+booted Linux 6.18.67 in ARMv5 QEMU. The retained configuration passed the
+RC0 kernel audit, and the package graph and SBOM agree on the kernel and
+headers. Its EX4 Stage B3 archive passed the separate compile-only checks.
+[RC0 ARMv5 comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48892708042) ·
+[Stage B3 audit](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48892708195)
 
 ## Host OpenSSL 3.5.10 maintenance (2026-12-11)
 
@@ -31,7 +35,9 @@ inputs. Mixed recipe files and changes to the upstream patch roster are
 refused before patching. A standalone shared-library host build passes the
 CLI and loaded-library version check and reproduces the license digest
 with the installed SHA-256 command. The clean Buildroot runs exercise the
-packaged host dependency in the full build.
+packaged host dependency in the full build. The verified #360 RC0 package
+graph and SBOM both record OpenSSL 3.5.10 as a host tool. The target package
+graph and SBOM omit OpenSSL. [RC0 ARMv5 comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48892708042)
 
 ## Samba 4.25.3 maintenance (2026-12-11)
 
@@ -46,8 +52,11 @@ Buildroot license hash. [Samba 4.25.3 release notes](https://www.samba.org/samba
 Both fresh and cached Buildroot recipes converge to the same 4.25.3 inputs.
 The Buildroot and PhantoWD patches apply in order to the signed source with
 zero fuzz. The management API retains the existing complete-census checks
-for the newly selected version. Clean ARMv5 boots, an actual Samba census and
-the archived 4.25.1 fallback rehearsal remain part of qualification.
+for the newly selected version. The verified #360 RC0 SBOM and package graph
+both record Samba 4.25.3. The inspected ext2 image contains `smbd`. The AD
+domain controller is disabled in the resolved build configuration, and the
+image omits the `samba` daemon and `samba-tool`. The archived 4.25.1 fallback
+rehearsal remains part of qualification. [RC0 ARMv5 comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48892708042)
 
 ## Go 1.26.12 maintenance (2026-12-11)
 
@@ -62,7 +71,29 @@ recipe converge to the same checked Go 1.26.12 recipe. The checks reject mixed
 inputs before modifying them. The new SDK passes the host API and toolkit
 tests and produces the normal Linux ARMv5 API. Its embedded build information
 reports Go 1.26.12 and `GOARM=5`. Clean image builds and QEMU boot checks
-remain required for this toolchain update.
+passed for the #360 candidate. [RC0 build comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48892708042)
+
+An offline source scan of `6ccfa97b` used `govulncheck` 1.11.0, vendored
+dependencies and the Go database snapshot modified at 21:51:05 UTC on
+2026-12-11. The production API scan used Linux/ARM, `GOARM=5` and disabled
+cgo. On the same source, Go 1.26.11 reported five standard-library advisories,
+including one at symbol level. Go 1.26.12 cleared all five. The remaining
+module-level report concerns OpenPGP, whose affected packages are absent from
+the production import graph. The Linux/amd64 host toolkit scan reported zero
+advisories with Go 1.26.12. [Go vulnerability database](https://go.dev/doc/security/vuln/database)
+· [OpenPGP advisory](https://pkg.go.dev/vuln/GO-2026-5932)
+
+## Corresponding source and license inventory at `6ccfa97b`
+
+The exact `develop` export contains declarations for 46 host and 31 target
+packages. Compared with `5c6ffa42`, the declared license expressions and
+license-file lists match for every package. The 138 collected license files
+have identical hashes after normalizing package-version directory names.
+The upstream Buildroot source warning remains in the archive and the
+supplemental Buildroot tarball matches its separate lock. The corresponding
+sources for Go, Linux, Samba, OpenSSL and the in-tree toolchain also match
+their pins. The packaged API source at both checkpoints matches the
+respective Git tree file for file. [Integrated source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48903619785) · [Previous source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48889969147)
 
 ## Linux 6.18.66 stable update (2026-12-04)
 

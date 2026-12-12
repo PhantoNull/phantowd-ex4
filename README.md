@@ -12,24 +12,36 @@ and recoverable updates.
 
 ## Status
 
-**Research only: compile-only, `flashable=no`. Not installable on an EX4.**
-The [research release](https://github.com/PhantoNull/phantowd-ex4/releases/tag/v0.1.0-research.1)
-contains signed research artifacts, not a WD dashboard update or supported
-installation procedure. Do not flash them or attach valuable disks to an
-experimental image.
+**Research firmware (`flashable=no`). The WD My Cloud EX4 has zero
+release-qualified board revisions.** Keep research images off the physical EX4
+and use disposable media for ARMv5 emulation and recovery rehearsals.
+[Signed research release](https://github.com/PhantoNull/phantowd-ex4/releases/tag/v0.1.0-research.1)
 
 | Area | Current scope |
 | --- | --- |
-| Software | ARMv5/QEMU tests cover storage discovery, identities, configuration and concurrent SMB, NFS and iSCSI sessions. |
-| Web management | Development dashboard and RC0 console diagnostics for interrupted management startup. Complete appliance setup and live service management remain unfinished. |
-| EX4 hardware | Board research; storage, sustained networking, fan, LEDs/display and recovery are not product-qualified. |
-| Installation | Host-side release verification and planning only; no supported device installation or disk migration. |
+| Software in QEMU | RC0 exercises persistent settings, mounted-volume checks and concurrent SMB, NFS and iSCSI sessions. |
+| Web management in QEMU | RC0 exercises authenticated HTTPS, certificate persistence and replacement, and NAS configuration restore. The console reports interrupted management startup. |
+| EX4 hardware | Stage B3 is a compile-only board build with historical diskless observations. The physical storage, network, cooling and recovery tests require a dedicated EX4. |
+| Installation and migration | The host tools verify signed research images and rehearse staging, rollback and restores with disposable media. Physical installation and disk migration require release qualification. |
 
 See [implementation status](IMPLEMENTATION-STATUS.md) for component evidence,
 [hardware qualification](board/wd/ex4/HARDWARE-QUALIFICATION.md) for the physical revision and capability matrix,
 [storage compatibility](STORAGE-COMPATIBILITY.md) for disk-layout limits and
-[the roadmap](ROADMAP.md) for remaining work. QEMU emulates generic ARMv5,
-not the EX4 peripherals; passing it does not qualify physical hardware.
+[the roadmap](ROADMAP.md) for remaining work.
+
+## Verify the research artifacts
+
+Start with the exact source commit and run attempt named by the artifact.
+Recheck the comparison receipts, the images and both build lanes' SBOMs.
+For a source export, verify the corresponding source archive with the image
+receipt. [Build and source verification](support/REPRODUCIBILITY.md#recheck-a-retained-rc0-build)
+· [Source export checks](support/REPRODUCIBILITY.md#check-the-retained-source-bundle-with-the-build-receipt)
+
+Verify a signed bundle on Linux using an independently trusted research key.
+Use the paired candidate and fallback procedure for QEMU rollback rehearsals.
+Physical installation and recovery qualification follow the dedicated-unit
+procedure in G8. [Host verification and rollback](board/wd/ex4/HOST-REHEARSAL.md)
+· [G8 hardware gate](ROADMAP.md#g8-qualifying-m10-while-preserving-the-only-ex4)
 
 ## Development
 

@@ -118,6 +118,11 @@ Retain the GitHub release ID with both reports. The command checks each
 payload as it streams and needs no temporary payload directory.
 The host replay verified all 13 signed assets of this tag with an unusable
 temporary path and matched the retained offline verification report.
+The documented verification, staging and same-version refusal commands also
+passed with the host tool built from `6ccfa97b`. The replay matched all 15
+downloads to the retained asset inventory for immutable release `437755559`.
+Offering the signed research bundle for `wd-mycloud-ex4` failed the target
+check before any payload was read. [Research release](https://github.com/PhantoNull/phantowd-ex4/releases/tag/v0.1.0-research.1)
 
 ## Rehearse a candidate and its signed fallback together
 
@@ -248,6 +253,8 @@ GOTOOLCHAIN=local GOPROXY=off go -C tools/phantowd-lab test -v \
   ./cmd/phantowd-lab
 ```
 
+Both key replacement tests passed on `6ccfa97b` with Go 1.26.12.
+
 For an authorized replacement, obtain the replacement key and its confirmed
 fingerprint through the project’s trusted channel and set both inputs in the
 verification commands. Use the exact replacement version and retain its
@@ -271,6 +278,11 @@ the share and one for the LUN.
 ```bash
 python3 -B support/tests/test-migration-restore.py
 ```
+
+The host replay on `6ccfa97b` exercised a distinct group and the native RC0
+allocation verifier. The combined restore preserved remapped owners, access
+and default ACLs, and the ext4 LUN's data and allocated extents. It refused a
+sparse copy and a replacement LUN inode even when the file bytes matched.
 
 Use the [same manifest collector on quiesced source and restored shares](../../../STORAGE-COMPATIBILITY.md#backup-and-restore-qualification)
 to capture file and metadata evidence for a particular rehearsal.
@@ -837,6 +849,28 @@ to include them in the replay. The verifier matches each inventory to the
 digest in its pinned report, then checks the attempt, archive counts and
 matching guest evidence across both lanes. The resulting receipt records
 both inventory digests. This check can run after hosted ZIPs expire.
+
+The source-backed campaign used `5c6ffa42` as the candidate and `6eaa6b2c`
+as the fallback. It verified all 14 payloads per image, both detached test
+signatures and the records from all eight ARMv5 QEMU rehearsals. The campaign
+receipt SHA-256 is
+`8d6f5da7d99692461cd6265b06accd760003138c515c1829666d20fa436c545d`.
+[Candidate source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48889969147) ·
+[Fallback source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48436883102)
+
+The next source-backed campaign used `6ccfa97b` as the candidate and
+`5c6ffa42` as the fallback. All eight native ARMv5 QEMU rehearsals passed
+with matching source, SBOM, hosted archive and boot-set records. After
+cleanup, an independent replay reproduced the campaign receipt SHA-256
+`3d84d3709c6e991430747d71f40c53b117a1540de71afc814437b50061427a08`.
+OpenSSL verified both detached test signatures and refused each signature
+when offered for the other manifest. During the SMB test, the candidate
+ran Samba 4.25.3 and synced both checkpoints with an authenticated
+session active. The Samba 4.25.1 fallback retained the account database,
+ownership and both file checkpoints, and an authenticated client read
+and wrote files after rollback.
+[Candidate source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48903619785) ·
+[Fallback source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48889969147)
 
 For service recovery, use `native-xz-smb-interruption`,
 `native-xz-nfs-interruption` or `native-xz-iscsi-interruption` in both

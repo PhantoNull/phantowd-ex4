@@ -394,7 +394,7 @@ missing, build the read-only interface/fixture and record the unresolved decisio
 | Board behavior | Static configuration audit first, then a separately approved bounded EX4 test with explicit stop conditions |
 | Installer/release | Independent reproducibility, license/SBOM review, device compatibility, security and recovery qualification |
 
-Use [host wrappers](README.md#fast-checks), the pinned Linux test scripts in
+Use [host wrappers](CONTRIBUTING.md#tests-and-handoff), the pinned Linux test scripts in
 `support/container/`, and [QEMU fast-lane instructions](support/QEMU-FAST-TESTS.md).
 Do not launch all historical Stage A/B/B2/B3 targets for an unrelated API edit.
 Use the latest relevant board probe; historical targets remain reference tools.
@@ -1117,9 +1117,13 @@ The client also checks allowed and denied reads under the retained ACLs.
   only for `review-required` operations. It verifies the current Unix identity
   under the Owner lock, reads a validated redacted Samba observation through
   the bound backend, never invokes recovery or a mutator, and leaves quarantine
-  unchanged. Linux-host tests cover the phase gate, identity gate, lock,
-  redaction and unchanged journal; ARMv5 QEMU-tagged tests cross-compile but
-  this new method has not yet run in guest QEMU. No RPC/HTTP path exposes it.
+  unchanged. On `6ccfa97b`, a disposable ARMv5 QEMU ext4 guest ran 17
+  identity Owner, review and snapshot tests on the kernel built at that same
+  commit. With a modeled Samba backend, the tests verified the phase and
+  identity gates, lock, redaction, unchanged journal, and retained quarantine
+  after process restart. The operator-facing authorization and recovery
+  workflow remains open.
+  [Verified ARMv5 kernel build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48903615047)
   RC0 can explicitly resume interrupted first provisioning of its empty,
   root-private Samba directory while the boot grant is withdrawn. The
   standard ARMv5 SMB pair requires recovery of the original directory before
@@ -2985,8 +2989,35 @@ milestone before enabling its controls; M1/M6 for deployment.
   at 390, 768 and 1280 CSS pixels. Refreshing while disconnected clears stale
   diagnostic values and displays an unavailable status. Refreshing after
   reconnect restores a current sample with the same authenticated session.
-  Screen-reader output, other browsers and physical appliance performance
-  still need qualification.
+  A headless Firefox ESR 153.9 check at `6ccfa97b` used the ordinary API on
+  loopback with a private browser profile. Firefox refused both the untrusted
+  issuer and the wrong hostname. Keyboard sign-in and refresh preserved the
+  expected focus, and the dashboard fit at 390, 768 and 1280 CSS pixels.
+  Signing out cleared both tabs. After a management restart, Firefox trusted
+  the replacement certificate under the same issuer, retired the old session
+  and authenticated the retained administrator.
+  The [PR #361](https://github.com/PhantoNull/phantowd-ex4/pull/361) follow-up
+  uses a polite, atomic live section for the snapshot result. Before the
+  change, Orca discarded the completion event during a burst of inventory
+  updates and read the mount rows aloud. Two Linux replays with Firefox ESR
+  153.9 and Orca 48.1 announced the credential labels, authentication controls,
+  dashboard heading, partial refresh result and return to sign-in. Both used
+  native keyboard input, verified HTTPS and synthesized speech. An independent
+  ARMv5 build of the prospective merge `1609c7ec` reproduced the `develop`
+  reference executable before building the changed dashboard. The candidate
+  ran under QEMU user-mode ARM926 emulation, served six source-identical
+  dashboard resources over verified HTTPS, and reported its own matching
+  executable hash after sign-in. Both clean RC0 builds of `1609c7ec`
+  reproduced the ext2 and native SquashFS/XZ images. The replay verified 36
+  archives, 30 guest reports and both packaged SBOMs. The independently built
+  executable matched the installed binary and authenticated measurements from
+  both ARMv5 guests. The ordinary QEMU replay verified four build archives,
+  including the RAID1 rebuild result and the unchanged EX4 research DTB.
+  GitHub integrated the tested tree and its ordered parents as
+  `12027c7b`. The wider operator workflows and physical appliance performance
+  need qualification.
+  [PR #361 RC0 comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48909975275) ·
+  [ARMv5 baseline](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48909975285)
   In a second same-origin tab, a sign-out or password change clears the
   displayed observations and derived support report. This also applies if
   a submitted change has an uncertain outcome. The browser sends a fixed

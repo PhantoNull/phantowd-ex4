@@ -226,6 +226,18 @@ The eight Stage B3 payloads on promoted `develop` at `3b98b431` match the
 audited PR #347 merge tree, including the wrapped and appended images.
 [Exact develop Stage B3 build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47305919037)
 
+## Read the hosted RC0 build duration
+
+The hosted RC0 build step includes root filesystem generation and the
+guest campaign. Use the job timestamps and serial milestones to locate
+the elapsed time. The lane-one job for PR #361 reached ext2 generation
+after about 54 minutes and spent about 30 more minutes after the
+first authenticated guest result. The integrated `6ccfa97b` pair reached
+ext2 generation in 48 to 73 minutes, with 26 to 36 minutes after the
+first authenticated result. These samples describe hosted wall-clock
+time. [PR #361 lane one](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48909975275/job/150422540078) ·
+[Integrated RC0 build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48903615179)
+
 ## Recheck a retained RC0 build
 
 To recheck both lanes and their guest records together, download and
@@ -801,6 +813,39 @@ Selecting the retained `host-tar` dependency reproduced all 96 package-graph
 entries after normalizing the checkout path. This replay covers source
 preparation and the package graph.
 [Verified RC0 source run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48436883102)
+
+The source export for `5c6ffa42` also replayed `make source` in a loopback-only
+network namespace. All 62 staged cache digests matched after the run. The
+replayed graph matched all 96 retained entries after normalizing the checkout
+path. The source inventory records the original Buildroot archive, Binutils,
+GCC, glibc, Linux headers and the Go source. The build configuration selects
+the internal Buildroot toolchain with glibc. The exported `legal-info/README`
+retains the upstream warning about Buildroot's source, and the separately
+verified archive supplies that input. The Go binary bootstrap is checked
+against the prepared recipe alongside the Go source. [RC0 source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48889969147)
+
+An independent preflight of `6ccfa97b` rebuilt the download cache from that
+verified source export and the pinned Linux, Samba, OpenSSL and Go inputs.
+Buildroot completed `make source` in a loopback-only namespace and all 62 cache
+files retained their expected hashes. The 96-entry package graph matched the
+verified integrated lane-two graph byte for byte after normalizing the checkout
+path. [Integrated RC0 lane two](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48903615179/job/150400713830)
+
+The subsequent source-inclusive replay for exact commit `6ccfa97b` verified
+40 hosted archives, 30 guest reports, both packaged SBOMs and all 14 native
+bundle payloads. The corresponding-source SHA-256 is
+`f47d647b32212abe8979e484efd2120111c6ab431a42208afec1b63441a6afca`.
+The ordinary push build and this source-inclusive build both reproduced the ten
+compared payloads and seven stable XZ fields from the tested PR #360 merge.
+[Integrated RC0 build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48903615179) · [Integrated source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48903619785)
+
+A second offline replay materialized the cache directly from the exported
+`6ccfa97b` source bundle with the separately pinned Go SDK. Buildroot
+`make source` succeeded in a loopback-only namespace. All 62 download
+hashes still matched, and the 96-entry package graph matched the shipped
+graph after normalizing checkout paths. The API source archive contained
+1,501 files, all byte-identical to the files at the exact Git checkout.
+[Integrated source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48903619785)
 
 A clean offline replay of `7dc6c1a93da8d98dc8bf2b94d55dbbfa37379d4d`
 used the source export from run `47042750656`, its 60 verified download
