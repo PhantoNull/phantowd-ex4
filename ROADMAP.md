@@ -1194,8 +1194,16 @@ The client also checks allowed and denied reads under the retained ACLs.
   The same ARMv5 pair verified a generation-qualified Samba control ping
   through the admitted daemon's private messaging socket before and during
   rotation. The supervisor matched the kernel lock owner, socket and reply
-  to the retained daemon. This establishes the control path needed by the
-  future live revocation coordinator.
+  to the retained daemon.
+
+  The root console can disconnect the active sessions of one admitted
+  account at the expected identity registry revision. In the ARMv5 replay
+  of source `70a67aca`, Samba removed both target sessions, preserved the
+  original peer session and file access, and accepted a fresh login for
+  the target. Stale revisions and unknown account IDs were refused. The
+  Samba account journal kept its revision. Combining logoff with a
+  recoverable account disable and adding the authenticated web operation
+  remain open.
 
   RC0 can reopen the original Samba policy during a stopped password
   rotation when the settled journal and retained passdb agree that the
