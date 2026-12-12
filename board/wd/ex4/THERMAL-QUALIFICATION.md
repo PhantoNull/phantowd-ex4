@@ -104,8 +104,13 @@ critical readings on each channel, a controller fault, and retained shutdown
 decisions. One trace checked that a late timer dispatch reports both expired
 deadlines and records the intended deadline separately from the dispatch time.
 The host was Linux amd64 and the ARMv5 executable ran under QEMU user-mode
-ARM926 emulation. Measurement and protection trials remain part of the EX4
-bench qualification.
+ARM926 emulation. A separate system guest ran 28 policy and runtime tests
+from `6ccfa97b` on the verified Linux 6.18.66 kernel from `5c6ffa42`. With a
+disposable ext4 disk and networking disabled, it killed the supervision owner
+before and after fault publication and verified the retained shutdown decision.
+The guest also checked that the owner stays closed to workload admission when
+an observation returns or cancellation follows a detected loss. Measurement
+and protection trials remain part of the EX4 bench qualification.
 
 ## Exercise and review
 
