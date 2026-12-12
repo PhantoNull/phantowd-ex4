@@ -187,6 +187,13 @@ for that checkout.
 Subsequent checks retain their own build and harness revisions. Match the
 source tree, workflow attempt and artifact digests before reusing a result.
 
+A local ARMv5 QEMU replay used the lane-two images from `6ccfa97b`. The
+unmodified XZ image booted read-only and reached login with management waiting
+for admitted state. Three further read-only boots reused a disposable state
+disk, authenticated over HTTPS, recovered the staged administrator change and
+verified TLS certificate rotation. The ext2, XZ, kernel and device-tree hashes
+matched before and after the replay. [Integrated RC0 lane two](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48903615179/job/150400713830)
+
 | Checkpoint | Scope of the verified evidence |
 | --- | --- |
 | RC0 promotion for PR #360 | The tested merge `525ecc31` and integrated `6ccfa97b` have the same tree and ordered parents. Both clean RC0 builds reproduced ext2 and native SquashFS/XZ. The local replay verified 36 build archives, 30 guest reports, both packaged SBOMs and two archives with authenticated management session logs. The independently built Go 1.26.12 executable matched both packaged images and the measurements from both guests. Four generic QEMU archives cover the ARMv5 boot, RAID1 rebuild and research device tree. The Stage B3 archive passed its compile-only checks. [PR RC0 build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48892708042) · [Generic QEMU baseline](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48892707981) · [Stage B3](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48892708195) |
