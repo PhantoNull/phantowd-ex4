@@ -859,6 +859,17 @@ against the exact integrated image build.
 [Dependency source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48903619785)
 · [PR #365 build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48950187953)
 
+A full offline rebuild of the same PR #365 checkout used the pinned Debian
+SDK with 270 matching package versions and the same 62 verified download
+inputs. Buildroot ran as an unprivileged user in a loopback-only network
+namespace at the same output path as CI. The resolved Buildroot and Linux
+configurations, the package graph, and the native packing report matched.
+The kernel, DTB, ext2 root and SquashFS/XZ root matched the verified lane-two
+image archive byte for byte. Both roots reached a read-only ARMv5 QEMU login
+with management waiting for admitted state. The integrated commit `8bcd80e5`
+has the tested checkout’s tree and ordered parents.
+[PR #365 RC0 comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48950187953)
+
 A clean offline replay of `7dc6c1a93da8d98dc8bf2b94d55dbbfa37379d4d`
 used the source export from run `47042750656`, its 60 verified download
 inputs and the pinned Debian SDK. Buildroot ran as an unprivileged user in

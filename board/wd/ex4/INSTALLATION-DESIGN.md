@@ -140,6 +140,12 @@ unit's active map and measured usable capacity.
 [Published stock component measurements](NAND-RECOVERY-RESEARCH.md#published-kernel-and-ramdisk-boundaries) and
 [Stage B3 CI artifact](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46648892781).
 
+The [integrated Stage B3 build at `8bcd80e5`](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48959346858)
+matched all eight payload hashes from PR #365. Its wrapper is **3,587,452
+bytes**, **1,490,300 bytes** over the GPL fallback `uImage` range before
+any alignment or reserve overhead. Usable capacity still requires the
+active map and measurements from the dedicated EX4.
+
 ### RC0 root filesystem size experiment
 
 Both clean builds of the RC0 PR test merge
