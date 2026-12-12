@@ -59,6 +59,16 @@ func (o *Owner) NativeLookupSnapshot(ctx context.Context) (NativeLookupSnapshot,
 // derivation only. inspect must not re-enter the Owner, perform I/O, wait for
 // processes or activate services. Staging/retention needs a separate constructor.
 func (o *Owner) WithNativeLookupSnapshot(ctx context.Context, inspect func(NativeLookupSnapshot) error) error {
+	return o.withNativeLookupSnapshot(ctx, false, inspect)
+}
+
+// WithSambaReviewLookupSnapshot permits a retained review journal when
+// deriving lookup data for a stopped credential observation.
+func (o *Owner) WithSambaReviewLookupSnapshot(ctx context.Context, inspect func(NativeLookupSnapshot) error) error {
+	return o.withNativeLookupSnapshot(ctx, true, inspect)
+}
+
+func (o *Owner) withNativeLookupSnapshot(ctx context.Context, review bool, inspect func(NativeLookupSnapshot) error) error {
 	if inspect == nil {
 		return ErrUnavailable
 	}
@@ -66,7 +76,7 @@ func (o *Owner) WithNativeLookupSnapshot(ctx context.Context, inspect func(Nativ
 		return err
 	}
 	defer o.mu.Unlock()
-	snapshot, err := o.nativeLookupSnapshotLocked(ctx)
+	snapshot, err := o.lookupSnapshotLocked(ctx, review)
 	if err != nil {
 		return err
 	}
@@ -80,20 +90,28 @@ func (o *Owner) WithNativeLookupSnapshot(ctx context.Context, inspect func(Nativ
 }
 
 func (o *Owner) nativeLookupSnapshotLocked(ctx context.Context) (NativeLookupSnapshot, error) {
-	registry, native, samba, reserved, err := o.nativeEvidenceLocked(ctx)
+	return o.lookupSnapshotLocked(ctx, false)
+}
+
+func (o *Owner) lookupSnapshotLocked(ctx context.Context, review bool) (NativeLookupSnapshot, error) {
+	registry, native, samba, reserved, err := o.nativeEvidenceLocked(ctx, review)
 	if err != nil {
 		return NativeLookupSnapshot{}, err
 	}
 	snapshot := NativeLookupSnapshot{Registry: registry, Native: native, Samba: samba,
 		UIDs: reserved.UIDs, GIDs: reserved.GIDs, Names: reserved.Names}
-	snapshot.Fingerprint, err = fingerprintNativeLookup(snapshot)
+	format := nativeLookupFormat
+	if review {
+		format = "phantowd-stopped-samba-review-lookup-v1"
+	}
+	snapshot.Fingerprint, err = fingerprintNativeLookup(snapshot, format)
 	if err != nil || ctx.Err() != nil {
 		return NativeLookupSnapshot{}, ErrUnavailable
 	}
 	return snapshot, nil
 }
 
-func fingerprintNativeLookup(snapshot NativeLookupSnapshot) ([32]byte, error) {
+func fingerprintNativeLookup(snapshot NativeLookupSnapshot, format string) ([32]byte, error) {
 	encoded, err := json.Marshal(struct {
 		Format   string
 		Registry serviceaccounts.Registry
@@ -102,7 +120,7 @@ func fingerprintNativeLookup(snapshot NativeLookupSnapshot) ([32]byte, error) {
 		UIDs     []uint32
 		GIDs     []uint32
 		Names    []string
-	}{nativeLookupFormat, snapshot.Registry, snapshot.Native, snapshot.Samba, snapshot.UIDs, snapshot.GIDs, snapshot.Names})
+	}{format, snapshot.Registry, snapshot.Native, snapshot.Samba, snapshot.UIDs, snapshot.GIDs, snapshot.Names})
 	if err != nil {
 		return [32]byte{}, ErrUnavailable
 	}
@@ -114,8 +132,11 @@ func fingerprintNativeLookup(snapshot NativeLookupSnapshot) ([32]byte, error) {
 // nativeEvidenceLocked is shared with the stronger file-service observation.
 // Keep the complete known-journal and current Unix checks identical; the native
 // lookup must not use ordinary snapshot's SMB recovery path as a shortcut.
-func (o *Owner) nativeEvidenceLocked(ctx context.Context) (serviceaccounts.Registry, []identityprovision.Journal, []smbprovision.Journal, serviceaccounts.Reservations, error) {
-	registry, native, samba, err := o.scanSnapshot(false)
+func (o *Owner) nativeEvidenceLocked(ctx context.Context, review bool) (serviceaccounts.Registry, []identityprovision.Journal, []smbprovision.Journal, serviceaccounts.Reservations, error) {
+	if review != o.deps.reviewOnly {
+		return serviceaccounts.Registry{}, nil, nil, serviceaccounts.Reservations{}, ErrReview
+	}
+	registry, native, samba, err := o.scanSnapshot(loadedSnapshot)
 	var sambaReview bool
 	if err == nil {
 		seen := make(map[string]bool, len(samba))
@@ -126,8 +147,12 @@ func (o *Owner) nativeEvidenceLocked(ctx context.Context) (serviceaccounts.Regis
 			}
 			seen[journal.Account.ID] = true
 			switch journal.Phase {
-			case smbprovision.CreateIntent, smbprovision.PasswordIntent,
-				smbprovision.EnableIntent, smbprovision.DisableIntent, smbprovision.ReviewRequired:
+			case smbprovision.CreateIntent, smbprovision.PasswordIntent, smbprovision.EnableIntent, smbprovision.DisableIntent:
+				if review {
+					return serviceaccounts.Registry{}, nil, nil, serviceaccounts.Reservations{}, ErrReview
+				}
+				sambaReview = true
+			case smbprovision.ReviewRequired:
 				sambaReview = true
 			}
 		}
@@ -136,7 +161,7 @@ func (o *Owner) nativeEvidenceLocked(ctx context.Context) (serviceaccounts.Regis
 	if err == nil {
 		reserved, err = o.observeConfirmedNativeLocked(ctx, registry, native)
 	}
-	if err == nil && sambaReview {
+	if err == nil && sambaReview && !review {
 		err = ErrSambaJournalReview
 	}
 	if err != nil {

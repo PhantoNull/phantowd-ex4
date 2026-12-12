@@ -152,6 +152,7 @@ PHANTOWD_RC0_SAMBA_OWNED_LOGOFF target_before=2 target_after=0 peer_before=1 pee
 PHANTOWD_RC0_SAMBA_MANAGED_DISABLE target_before=2 target_after=0 peer_before=1 peer_after=1 anonymous=refused csrf=refused stale=refused unknown=refused journal=15 replay=refused
 PHANTOWD_RC0_SMB_ROTATION_SERVER live=refused stale=refused disabled=verified replacement_while_disabled=verified explicitly_enabled=verified boot=init https=preserved
 PHANTOWD_RC0_SMB_REVIEW_BOOT boot=init https=authenticated anonymous=refused account=review-required service=withheld storage=unbound passdb=unchanged journal_revision=9
+PHANTOWD_RC0_SMB_PASSDB_REVIEW boot=withdrawn enabled=observed disabled=observed stale=refused journals=unchanged passdb=unchanged
 PHANTOWD_RC0_STATE_UNMOUNTED phase=smb-server
 reboot: Restarting system
 EOF

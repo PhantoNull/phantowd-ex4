@@ -183,6 +183,8 @@ PAIRS = {
             "replacement_while_disabled=verified explicitly_enabled=verified boot=init https=preserved",
             "PHANTOWD_RC0_SMB_REVIEW_BOOT boot=init https=authenticated anonymous=refused "
             "account=review-required service=withheld storage=unbound passdb=unchanged journal_revision=9",
+            "PHANTOWD_RC0_SMB_PASSDB_REVIEW boot=withdrawn enabled=observed disabled=observed "
+            "stale=refused journals=unchanged passdb=unchanged",
             "PHANTOWD_RC0_STATE_UNMOUNTED phase=smb-server",
         ),
         "client": (

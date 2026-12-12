@@ -45,6 +45,35 @@ func SambaEnrollmentLookupFromOwner(ctx context.Context, owner *identityowner.Ow
 }
 
 func sambaEnrollmentFromEvidence(evidence identityowner.NativeLookupSnapshot) (SambaEnrollmentLookup, error) {
+	return sambaLookupFromEvidence(evidence, false)
+}
+
+// SambaReviewLookupFromOwner derives lookup-only data for a stopped passdb
+// observation and returns the exact review journal selected by the operator.
+func SambaReviewLookupFromOwner(ctx context.Context, owner *identityowner.Owner, id string, revision uint64) (SambaEnrollmentLookup, smbprovision.Journal, error) {
+	if ctx == nil || owner == nil || id == "" || revision == 0 {
+		return SambaEnrollmentLookup{}, smbprovision.Journal{}, ErrNotReady
+	}
+	var lookup SambaEnrollmentLookup
+	var journal smbprovision.Journal
+	err := owner.WithSambaReviewLookupSnapshot(ctx, func(evidence identityowner.NativeLookupSnapshot) error {
+		for _, current := range evidence.Samba {
+			if current.Account.ID == id && current.Revision == revision && current.Phase == smbprovision.ReviewRequired {
+				journal = current
+				var err error
+				lookup, err = sambaLookupFromEvidence(evidence, true)
+				return err
+			}
+		}
+		return ErrNotReady
+	})
+	if err != nil {
+		return SambaEnrollmentLookup{}, smbprovision.Journal{}, err
+	}
+	return lookup, journal, nil
+}
+
+func sambaLookupFromEvidence(evidence identityowner.NativeLookupSnapshot, review bool) (SambaEnrollmentLookup, error) {
 	if evidence.Registry.Validate() != nil || evidence.Fingerprint == [32]byte{} ||
 		evidence.Native == nil || evidence.Samba == nil || evidence.UIDs == nil || evidence.GIDs == nil || evidence.Names == nil ||
 		len(evidence.Native) != len(evidence.Registry.Accounts) || len(evidence.Registry.Accounts) > serviceaccounts.MaxLive ||
@@ -71,6 +100,10 @@ func sambaEnrollmentFromEvidence(evidence identityowner.NativeLookupSnapshot) (S
 		switch journal.Phase {
 		case smbprovision.Reserved, smbprovision.DisabledNoPassword, smbprovision.CredentialSetDisabled,
 			smbprovision.Enabled, smbprovision.Disabled:
+		case smbprovision.ReviewRequired:
+			if !review {
+				return SambaEnrollmentLookup{}, ErrNotReady
+			}
 		default:
 			return SambaEnrollmentLookup{}, ErrNotReady
 		}

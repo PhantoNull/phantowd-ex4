@@ -272,6 +272,15 @@ func OpenProvisioned(parent *os.File, inventory Inventory) (*Owner, error) {
 	return openProvisioned(parent, ownerDependencies(inventory))
 }
 
+// OpenProvisionedForSambaReview binds the original stores without recovering
+// their operations. The returned Owner carries no credential backend and
+// refuses ordinary identity operations.
+func OpenProvisionedForSambaReview(parent *os.File, inventory Inventory) (*Owner, error) {
+	deps := ownerDependencies(inventory)
+	deps.reviewOnly = true
+	return openProvisioned(parent, deps)
+}
+
 // OpenProvisionedWithSMBBackend binds a trusted isolated backend to the
 // original provisioned descriptor. The backend transfers on entry and is
 // closed if the authority cannot open.

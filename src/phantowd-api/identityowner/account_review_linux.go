@@ -80,7 +80,7 @@ func (o *Owner) ReviewAccounts(ctx context.Context) (AccountsReview, error) {
 		return AccountsReview{}, err
 	}
 	defer o.mu.Unlock()
-	registry, native, samba, err := o.scanSnapshot(false)
+	registry, native, samba, err := o.scanSnapshot(loadedSnapshot)
 	if err != nil {
 		return AccountsReview{}, err
 	}

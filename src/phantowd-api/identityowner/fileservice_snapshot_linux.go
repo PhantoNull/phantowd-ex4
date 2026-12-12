@@ -95,7 +95,7 @@ func (o *Owner) WithFileServiceSnapshot(ctx context.Context, inspect func(FileSe
 }
 
 func (o *Owner) fileServiceSnapshotLocked(ctx context.Context) (FileServiceSnapshot, error) {
-	registry, native, sambaJournals, reservations, err := o.nativeEvidenceLocked(ctx)
+	registry, native, sambaJournals, reservations, err := o.nativeEvidenceLocked(ctx, false)
 	if err != nil {
 		return FileServiceSnapshot{}, err
 	}
@@ -151,7 +151,7 @@ func (o *Owner) fileServiceSnapshotLocked(ctx context.Context) (FileServiceSnaps
 	snapshot.nativeFingerprint, err = fingerprintNativeLookup(NativeLookupSnapshot{
 		Registry: registry, Native: native, Samba: sambaJournals,
 		UIDs: reservations.UIDs, GIDs: reservations.GIDs, Names: reservations.Names,
-	})
+	}, nativeLookupFormat)
 	if err != nil {
 		return FileServiceSnapshot{}, err
 	}

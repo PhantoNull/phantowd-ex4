@@ -167,6 +167,16 @@ storage admission. Runtime status reports `samba_journal_unresolved` for
 those services. The dashboard reads the stored journal without retrying
 the operation or contacting the Samba credential database.
 
+For an account already marked for review, the stopped root console accepts
+`--configure-rc0-samba-account=review-passdb` with
+`--rc0-samba-identity-id` and `--expected-samba-revision`. Stop management
+and withdraw the boot grant first. The command reports whether the entry
+with the journal's recorded identity is currently enabled, disabled or
+absent. A present entry without the same recorded SID is refused. The
+report omits the SID, Unix identifiers and credentials. The command
+preserves the account journal and the passdb setting. An observation
+alone leaves the review open.
+
 **Check recorded Samba sessions** uses an authenticated, same-origin
 `GET /api/v1/nas-services/samba-session-counts` with no input. Schema
 version 1 uses scope `recorded-samba-sessions` and returns the admitted

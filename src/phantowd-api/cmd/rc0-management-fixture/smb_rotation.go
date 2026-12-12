@@ -465,7 +465,61 @@ func proveFixtureSambaReviewBoot(ctx context.Context, credentials []byte, confir
 		return errors.Join(errors.New("management-only startup changed the Samba passdb"), err)
 	}
 	fmt.Println("PHANTOWD_RC0_SMB_REVIEW_BOOT boot=init https=authenticated anonymous=refused account=review-required service=withheld storage=unbound passdb=unchanged journal_revision=9")
-	return nil
+	return proveFixtureStoppedPassdbReview(ctx, passdbPath, passdb, journalPath, recovered)
+}
+
+func proveFixtureStoppedPassdbReview(ctx context.Context, passdbPath string, passdb []byte, peerPath string, peerJournal []byte) error {
+	const writerPath = identityRole + "/operations/" + smbID + "/smb/smb-operation.json"
+	data, err := os.ReadFile(writerPath)
+	if err != nil {
+		return err
+	}
+	writer, err := smbprovision.Decode(bytes.NewReader(data))
+	if err != nil || writer.Phase != smbprovision.Disabled || writer.Revision != 15 {
+		return errors.Join(errors.New("fixture writer is not at the expected disabled revision"), err)
+	}
+	// Model an unresolved record with the same already-disabled passdb entry.
+	writer.Phase = smbprovision.ReviewRequired
+	writerJournal, err := json.Marshal(writer)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(writerPath, writerJournal, 0600); err != nil {
+		return err
+	}
+	observe := func(id, revision string) ([]byte, error) {
+		var output bytes.Buffer
+		cmd := exec.CommandContext(ctx, api, "--configure-rc0-samba-account=review-passdb",
+			"--rc0-samba-identity-id="+id, "--expected-samba-revision="+revision)
+		cmd.Stdout = &output
+		err := provision(ctx, cmd, root, nil)
+		return bytes.TrimSpace(output.Bytes()), err
+	}
+	if raw, err := observe(smbID, "14"); len(raw) != 0 || !fixtureSMBMutationRefused(ctx, err) {
+		return errors.New("passdb review accepted a stale journal revision")
+	}
+	for _, control := range []struct{ id, revision, state string }{
+		{fixturePeerSMBID, "9", "enabled"}, {smbID, "15", "disabled"},
+	} {
+		raw, err := observe(control.id, control.revision)
+		want := fmt.Sprintf(`{"schema_version":1,"journal_revision":%s,"observation":%q}`, control.revision, control.state)
+		if err != nil || string(raw) != want {
+			return errors.Join(errors.New("stopped passdb observation differs from its fixture"), err)
+		}
+	}
+	for _, original := range []struct {
+		path string
+		data []byte
+	}{{passdbPath, passdb}, {peerPath, peerJournal}, {writerPath, writerJournal}} {
+		actual, err := os.ReadFile(original.path)
+		match := bytes.Equal(actual, original.data)
+		clear(actual)
+		if err != nil || !match {
+			return errors.Join(errors.New("stopped passdb review changed the source evidence"), err)
+		}
+	}
+	fmt.Println("PHANTOWD_RC0_SMB_PASSDB_REVIEW boot=withdrawn enabled=observed disabled=observed stale=refused journals=unchanged passdb=unchanged")
+	return checkPersistentServiceLocks(false)
 }
 
 func verifyFixtureSMBRotation(ctx context.Context) error {

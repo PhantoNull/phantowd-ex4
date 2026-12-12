@@ -1200,6 +1200,25 @@ func TestOwnerReopensInterruptedSMBIntentAsReviewWithoutRetry(t *testing.T) {
 	m.groups[account.ID] = account
 	m.users[account.ID] = account
 	deps := m.dependencies()
+	deps.reviewOnly = true
+	review, err := open(dir, deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := review.ReviewAccounts(ctx)
+	if err != nil || len(view.Accounts) != 1 || view.Accounts[0].SambaRevision != 2 || view.Accounts[0].SambaStatus != accountReviewRequired {
+		t.Fatal("stopped observation changed the original intent:", view, err)
+	}
+	if err := review.WithSambaReviewLookupSnapshot(ctx, func(NativeLookupSnapshot) error {
+		t.Fatal("an unresolved intent supplied passdb lookup data")
+		return nil
+	}); !errors.Is(err, ErrReview) {
+		t.Fatal("an unresolved intent must be inspected before the owner can derive a passdb lookup:", err)
+	}
+	if err := review.Close(); err != nil {
+		t.Fatal(err)
+	}
+	deps.reviewOnly = false
 	deps.smbBackend = backend
 	reopened, err := open(dir, deps)
 	if err != nil {
