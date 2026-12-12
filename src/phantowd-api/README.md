@@ -181,6 +181,20 @@ the process identity and reports a successful check only when the
 original daemon replies. Session counts remain useful if the control
 probe is unavailable.
 
+When Samba is admitted, the dashboard offers **Disable Samba access** for
+an enabled account after the administrator reviews and confirms the action.
+The same-origin, CSRF-protected `POST /api/v1/nas-services/samba-disable`
+requires the account ID and the observed registry and Samba journal
+revisions, each revision as a decimal string. The supervisor records intent,
+disables the retained passdb entry, confirms that change, then disconnects
+the account's existing sessions and verifies two complete observations
+without them. Existing transfers for that account may be interrupted.
+The reply confirms the new journal revision after these checks. A stale
+revision or unknown account is refused. After an uncertain reply, use
+**Load accounts** to review the journal before taking another action.
+The dashboard sends one request per confirmation. The account's desired
+Unix identity and the saved share grants are preserved.
+
 The root console can disconnect the existing Samba sessions of one
 account using `--logoff-rc0-samba-account` with the account ID and
 `--expected-samba-registry-revision` with the current revision from
