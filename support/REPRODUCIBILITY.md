@@ -802,6 +802,16 @@ entries after normalizing the checkout path. This replay covers source
 preparation and the package graph.
 [Verified RC0 source run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48436883102)
 
+The source export for `5c6ffa42` also replayed `make source` in a loopback-only
+network namespace. All 62 staged cache digests matched after the run. The
+replayed graph matched all 96 retained entries after normalizing the checkout
+path. The source inventory records the original Buildroot archive, Binutils,
+GCC, glibc, Linux headers and the Go source. The build configuration selects
+the internal Buildroot toolchain with glibc. The exported `legal-info/README`
+retains the upstream warning about Buildroot's source, and the separately
+verified archive supplies that input. The Go binary bootstrap is checked
+against the prepared recipe alongside the Go source. [RC0 source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48889969147)
+
 A clean offline replay of `7dc6c1a93da8d98dc8bf2b94d55dbbfa37379d4d`
 used the source export from run `47042750656`, its 60 verified download
 inputs and the pinned Debian SDK. Buildroot ran as an unprivileged user in
