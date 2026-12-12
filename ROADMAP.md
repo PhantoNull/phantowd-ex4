@@ -2991,8 +2991,15 @@ milestone before enabling its controls; M1/M6 for deployment.
   expected focus, and the dashboard fit at 390, 768 and 1280 CSS pixels.
   Signing out cleared both tabs. After a management restart, Firefox trusted
   the replacement certificate under the same issuer, retired the old session
-  and authenticated the retained administrator. Screen-reader output and
-  physical appliance performance still need qualification.
+  and authenticated the retained administrator.
+  The [PR #361](https://github.com/PhantoNull/phantowd-ex4/pull/361) follow-up
+  uses a polite, atomic live section for the snapshot result. Before the
+  change, Orca discarded the completion event during a burst of inventory
+  updates and read the mount rows aloud. Two Linux replays with Firefox ESR
+  153.9 and Orca 48.1 announced the credential labels, authentication controls,
+  dashboard heading, partial refresh result and return to sign-in. Both used
+  native keyboard input, verified HTTPS and synthesized speech. The wider
+  operator workflows and physical appliance performance need qualification.
   In a second same-origin tab, a sign-out or password change clears the
   displayed observations and derived support report. This also applies if
   a submitted change has an uncertain outcome. The browser sends a fixed
