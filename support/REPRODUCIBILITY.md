@@ -812,6 +812,14 @@ retains the upstream warning about Buildroot's source, and the separately
 verified archive supplies that input. The Go binary bootstrap is checked
 against the prepared recipe alongside the Go source. [RC0 source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48889969147)
 
+An independent preflight of `6ccfa97b` rebuilt the download cache from that
+verified source export and the pinned Linux, Samba, OpenSSL and Go inputs.
+Buildroot completed `make source` in a loopback-only namespace and all 62 cache
+files retained their expected hashes. The 96-entry package graph matched the
+verified integrated lane-two graph byte for byte after normalizing the checkout
+path. Verification of the corresponding-source archive for `6ccfa97b` uses
+the separate source-export run. [Integrated RC0 lane two](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48903615179/job/150400713830) · [Integrated source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48903619785)
+
 A clean offline replay of `7dc6c1a93da8d98dc8bf2b94d55dbbfa37379d4d`
 used the source export from run `47042750656`, its 60 verified download
 inputs and the pinned Debian SDK. Buildroot ran as an unprivileged user in
