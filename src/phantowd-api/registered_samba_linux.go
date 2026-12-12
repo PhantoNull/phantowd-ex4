@@ -327,14 +327,38 @@ func (s *registeredSamba) revokeDisabledAccount(ctx context.Context, account ser
 }
 
 func (s *registeredSamba) disableAccount(ctx context.Context, registry, journal uint64, id string) error {
-	if s == nil || ctx.Err() != nil || !s.mu.TryLock() {
+	if s == nil || ctx.Err() != nil {
 		return naspolicystore.ErrBusy
+	}
+	if s.accounts.Revision != registry || !slices.ContainsFunc(s.accounts.Accounts, func(account serviceaccounts.Account) bool {
+		return account.ID == id && account.State == serviceaccounts.Enabled
+	}) {
+		return naspolicystore.ErrConflict
+	}
+	// The storage watcher can be sampling the original media. Wait briefly
+	// at admission without retrying any account operation.
+	admission, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+	defer cancel()
+	retry := time.NewTicker(50 * time.Millisecond)
+	defer retry.Stop()
+	for !s.mu.TryLock() {
+		select {
+		case <-admission.Done():
+			return naspolicystore.ErrBusy
+		case <-retry.C:
+		}
 	}
 	defer s.mu.Unlock()
-	if !s.started || s.stopped || s.closed || s.review != nil {
+	if !s.started || s.stopped || s.closed || s.review != nil || ctx.Err() != nil {
 		return naspolicystore.ErrBusy
 	}
-	if s.accounts.Revision != registry {
+	review, err := s.identities.ReviewAccounts(ctx)
+	if err != nil {
+		return naspolicystore.ErrBusy
+	}
+	if review.RegistryRevision != registry || !slices.ContainsFunc(review.Accounts, func(account identityowner.AccountReview) bool {
+		return account.ID == id && account.SambaStatus == smbprovision.Enabled && account.SambaRevision == journal
+	}) {
 		return naspolicystore.ErrConflict
 	}
 	if err := s.check(ctx); err != nil {

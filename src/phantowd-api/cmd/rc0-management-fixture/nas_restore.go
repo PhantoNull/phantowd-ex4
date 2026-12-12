@@ -422,10 +422,15 @@ func checkFixtureRestoreReadback(ctx context.Context, client *http.Client, expec
 type fixtureManagementStatusError struct {
 	method, path string
 	got, want    int
+	problem      string
 }
 
 func (e fixtureManagementStatusError) Error() string {
-	return fmt.Sprintf("management fixture %s %s returned %d, want %d", e.method, e.path, e.got, e.want)
+	status := fmt.Sprintf("management fixture %s %s returned %d, want %d", e.method, e.path, e.got, e.want)
+	if e.problem != "" {
+		status += " (" + e.problem + ")"
+	}
+	return status
 }
 
 func fixtureManagementRequest(ctx context.Context, client *http.Client, method, path string, data []byte, csrf string, status int) ([]byte, error) {
@@ -457,7 +462,20 @@ func fixtureManagementRequest(ctx context.Context, client *http.Client, method, 
 		return nil, errors.New("management fixture response exceeds the size limit")
 	}
 	if response.StatusCode != status {
-		return nil, fixtureManagementStatusError{method, path, response.StatusCode, status}
+		mismatch := fixtureManagementStatusError{method: method, path: path, got: response.StatusCode, want: status}
+		if path == "/api/v1/nas-services/samba-disable" {
+			var problem struct {
+				Error string `json:"error"`
+			}
+			if json.Unmarshal(body, &problem) == nil {
+				switch problem.Error {
+				case "samba_disable_unavailable", "samba_disable_review_required", "samba_disable_revision_conflict",
+					"nas_configuration_busy", "samba_disable_invalid":
+					mismatch.problem = problem.Error
+				}
+			}
+		}
+		return nil, mismatch
 	}
 	return body, nil
 }

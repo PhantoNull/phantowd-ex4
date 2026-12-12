@@ -94,9 +94,14 @@ func proveFixtureManagedSambaDisable(ctx context.Context, conn net.Conn, client 
 	if _, err := fixtureManagementRequest(ctx, client, http.MethodPost, path, confirmed, "", http.StatusForbidden); err != nil {
 		return err
 	}
-	for _, request := range [][]byte{body(smbID, "4", "13"), body(smbID, "5", "12"), body("unknown-account", "5", "13")} {
-		if _, err := fixtureManagementRequest(ctx, &mutation, http.MethodPost, path, request, auth.CSRF, http.StatusConflict); err != nil {
-			return err
+	refused := []struct{ id, registry, journal, reason string }{
+		{smbID, "4", "13", "stale registry"}, {smbID, "5", "12", "stale journal"},
+		{"unknown-account", "5", "13", "unknown account"},
+	}
+	for _, request := range refused {
+		if _, err := fixtureManagementRequest(ctx, &mutation, http.MethodPost, path,
+			body(request.id, request.registry, request.journal), auth.CSRF, http.StatusConflict); err != nil {
+			return fmt.Errorf("managed disable did not refuse %s: %w", request.reason, err)
 		}
 	}
 	if err := awaitFixtureLogoffSessionCounts(ctx, client, 2, 1); err != nil {
