@@ -552,6 +552,11 @@ func receiveRC0BootRequests(ctx context.Context, listener *net.UnixListener, con
 			return
 		}
 		request, ok := readRC0BootRequest(conn)
+		if ok && request == rc0SambaLogoffRequest {
+			receiveRC0SambaLogoff(ctx, conn, control)
+			conn.Close()
+			continue
+		}
 		if ok && request == rc0BootStatusRequest {
 			if ctx.Err() == nil && control.ready.Load() &&
 				conn.SetWriteDeadline(time.Now().Add(rc0BootStatusTimeout)) == nil {

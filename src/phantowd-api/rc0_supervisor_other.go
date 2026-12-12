@@ -197,8 +197,12 @@ func runRC0SambaChild(context.Context) error {
 	return errors.New("RC0 Samba runtime requires Linux")
 }
 
-func runRC0SambaStatus() (int, error) {
+func runRC0SambaStatus(string, string) (int, error) {
 	return 64, errors.New("RC0 Samba status requires Linux")
+}
+
+func logoffRC0SambaAccount(context.Context, string, string) error {
+	return errors.New("RC0 Samba session logoff requires Linux")
 }
 
 func runRC0SambaWorker(context.Context, string, string) error {

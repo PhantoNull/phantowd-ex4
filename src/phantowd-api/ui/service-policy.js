@@ -3,8 +3,7 @@
 
 "use strict";
 
-// Desired-state transactions only. No activation, automatic PUT retry, browser
-// persistence or implicit import from the older share-only store.
+// Desired-state editing and authenticated service diagnostics and controls.
 const servicePath = "/api/v1/file-services/configuration";
 const nasPolicyRecoveryMessage = "NAS configuration requires recovery. Check management status at the root console, then reconcile the saved configuration.";
 const nasSummaryState = { generation: 0, controller: null, busy: false };
@@ -18,6 +17,17 @@ const nasSummaryFields = [
 const runtimeStatusState = { controller: null, observation: null };
 let volumeSpaceRequest = null;
 let volumeSpaceSummary = null;
+let accountReviewRequest = null;
+let sambaDisableSelection = null;
+let sambaDisableRequest = null;
+let sambaSessionsRequest = null;
+const desiredAccountLabels = new Map([["disabled", "Disabled"], ["enabled", "Enabled"]]);
+const nativeAccountLabels = new Map([
+  ["pending", "Pending"], ["confirmed", "Confirmed"], ["review-required", "Review required"],
+]);
+const sambaAccountLabels = new Map([
+  ...desiredAccountLabels, ["not-enrolled", "No journal"], ["pending", "Pending"], ["review-required", "Review required"],
+]);
 const runtimeStatusServices = [["smb", "SMB"], ["nfs", "NFSv3"], ["iscsi", "iSCSI"]];
 const runtimeStatusLabels = new Map([
   ["inactive", "Inactive"], ["starting", "Starting"], ["admitted", "Admitted for this boot"],
@@ -83,6 +93,251 @@ function clearVolumeSpace() {
 function clearServiceDiagnostics() {
   clearServiceRuntimeStatus();
   clearVolumeSpace();
+  clearAccountReview();
+  clearSambaSessions();
+}
+
+function clearAccountReview() {
+  accountReviewRequest?.abort();
+  accountReviewRequest = null;
+  setButtonBusy(byId("account-review-load"), false);
+  sambaDisableRequest?.abort();
+  sambaDisableRequest = null;
+  hideSambaDisable();
+  setText("samba-disable-result", "");
+  byId("account-review-rows").replaceChildren();
+  byId("account-review-results").hidden = true;
+  setText("account-review-message", "Accounts have not been loaded.");
+}
+
+function hideSambaDisable() {
+  sambaDisableSelection = null;
+  byId("samba-disable-form").hidden = true;
+  byId("samba-disable-cancel").disabled = false;
+  setButtonBusy(byId("samba-disable-submit"), false);
+  setText("samba-disable-confirmation", "");
+}
+
+function cancelSambaDisable() {
+  if (sambaDisableRequest || !sambaDisableSelection) return;
+  const trigger = sambaDisableSelection.trigger;
+  hideSambaDisable();
+  trigger.focus();
+}
+
+function showSambaDisable(trigger, account, registryRevision) {
+  if (sambaDisableRequest || accountReviewRequest || logoutBusy || passwordBusy ||
+      byId("dashboard-content").hidden) return;
+  sambaDisableSelection = { trigger, account, registryRevision };
+  setText("samba-disable-result", "");
+  setText("samba-disable-confirmation",
+    `Disable Samba access for ${account.name}? Their current file transfers may be interrupted.`);
+  byId("samba-disable-form").hidden = false;
+  byId("samba-disable-cancel").focus();
+}
+
+async function disableSambaAccess(event) {
+  event.preventDefault();
+  if (sambaDisableRequest || !sambaDisableSelection || logoutBusy || passwordBusy ||
+      byId("dashboard-content").hidden) return;
+  const { account, registryRevision } = sambaDisableSelection;
+  const controller = new AbortController();
+  sambaDisableRequest = controller;
+  const current = () => sambaDisableRequest === controller;
+  const load = byId("account-review-load");
+  setButtonBusy(load, true);
+  setButtonBusy(byId("samba-disable-submit"), true);
+  byId("samba-disable-cancel").disabled = true;
+  setText("samba-disable-result", "Disabling Samba access…");
+  const timer = setTimeout(() => controller.abort(), 30000);
+  const request = (path, options = {}) => untilRequestCanceled(controller.signal, async () => {
+    const response = await fetch(path, { ...options, credentials: "same-origin", cache: "no-store", signal: controller.signal });
+    if (!response.ok) {
+      const failure = Object.assign(new Error("Samba request unavailable"), { status: response.status });
+      try { Promise.resolve(response.body?.cancel()).catch(() => {}); } catch { /* preserve HTTP status */ }
+      throw failure;
+    }
+    return readDiagnosticJSON(response, 1024, controller.signal);
+  });
+  let message = "Disable outcome unavailable. Load accounts to verify the current state.";
+  try {
+    const session = await request("/api/v1/auth/session");
+    if (!current() || controller.signal.aborted || logoutBusy || passwordBusy) return;
+    if (typeof session.csrf_token !== "string" || session.csrf_token.length !== 43) throw new Error("session unavailable");
+    const result = await request("/api/v1/nas-services/samba-disable", {
+      method: "POST",
+      headers: { Accept: "application/json", "Content-Type": "application/json", "X-PhantoWD-CSRF": session.csrf_token },
+      body: JSON.stringify({ account_id: account.id, registry_revision: registryRevision, journal_revision: account.samba_revision }),
+    });
+    if (result?.account_id !== account.id || result.registry_revision !== registryRevision || result.status !== "disabled" ||
+        result.journal_revision !== String(BigInt(account.samba_revision) + 2n)) throw new Error("unexpected disable outcome");
+    message = `Samba access disabled for ${account.name}. Load accounts to see the current state.`;
+  } catch (failure) {
+    if (!current()) return;
+    if (failure?.status === 401) {
+      await recheckRefusedSession("Session expired. Sign in again to check the Samba account.");
+    } else if (failure?.status === 409) {
+      message = "Account state changed. Load accounts before choosing an action.";
+    }
+  } finally {
+    clearTimeout(timer);
+    if (current()) {
+      sambaDisableRequest = null;
+      clearAccountReview();
+      clearSambaSessions();
+      setText("samba-disable-result", message);
+      load.focus();
+    }
+  }
+}
+
+function validAccountRevision(value) {
+  return typeof value === "string" && /^[1-9][0-9]{0,19}$/.test(value) && BigInt(value) <= 18446744073709551615n;
+}
+
+function validAccountReview(review) {
+  if (review?.schema_version !== 1 || review.scope !== "stored-account-journals" ||
+      !Array.isArray(review.accounts) || review.accounts.length > 128 ||
+      !validAccountRevision(review.registry_revision) || BigInt(review.registry_revision) <= BigInt(review.accounts.length)) return false;
+  const ids = new Set(), names = new Set();
+  for (const account of review.accounts) {
+    if (!account || typeof account.id !== "string" || !/^[a-z][a-z0-9-]{0,63}$/.test(account.id) ||
+        typeof account.name !== "string" || !/^[a-z][a-z0-9_-]{0,31}$/.test(account.name) ||
+        ids.has(account.id) || names.has(account.name) ||
+        !desiredAccountLabels.has(account.desired_state) || !nativeAccountLabels.has(account.native_status) ||
+        !sambaAccountLabels.has(account.samba_status)) return false;
+    if (account.samba_status === "not-enrolled") {
+      if (account.samba_revision !== undefined) return false;
+    } else if (account.native_status !== "confirmed" || !validAccountRevision(account.samba_revision)) return false;
+    ids.add(account.id);
+    names.add(account.name);
+  }
+  return true;
+}
+
+function clearSambaSessions() {
+  sambaSessionsRequest?.abort();
+  sambaSessionsRequest = null;
+  setButtonBusy(byId("samba-sessions-load"), false);
+  const rows = byId("samba-sessions-results");
+  rows.replaceChildren();
+  rows.hidden = true;
+  setText("samba-sessions-message", "");
+}
+
+async function loadSambaSessions() {
+  if (sambaSessionsRequest || logoutBusy || passwordBusy || byId("dashboard-content").hidden) return;
+  clearSambaSessions();
+  const controller = new AbortController();
+  sambaSessionsRequest = controller;
+  const button = byId("samba-sessions-load");
+  setButtonBusy(button, true);
+  setText("samba-sessions-message", "Checking recorded Samba sessions…");
+  const timer = setTimeout(() => controller.abort(), 10000);
+  try {
+    const report = await fetchJSON("/api/v1/nas-services/samba-session-counts", { signal: controller.signal });
+    if (sambaSessionsRequest !== controller) return;
+    if (report?.schema_version !== 1 || report.scope !== "recorded-samba-sessions" ||
+        !Array.isArray(report.accounts) || report.accounts.length > 128 ||
+        !validAccountRevision(report.registry_revision) ||
+        BigInt(report.registry_revision) <= BigInt(report.accounts.length)) throw new Error("invalid session report");
+    const ids = new Set();
+    const rows = report.accounts.map((account) => {
+      if (!account || typeof account.id !== "string" || !/^[a-z][a-z0-9-]{0,63}$/.test(account.id) ||
+          ids.has(account.id) || !Number.isSafeInteger(account.recorded_sessions) ||
+          account.recorded_sessions < 0 || account.recorded_sessions > 1048576) throw new Error("invalid session account");
+      ids.add(account.id);
+      const row = document.createElement("li");
+      const count = account.recorded_sessions;
+      row.textContent = `${account.id} · ${count} recorded ${count === 1 ? "session" : "sessions"}`;
+      return row;
+    });
+    const list = byId("samba-sessions-results");
+    list.replaceChildren(...rows);
+    list.hidden = rows.length === 0;
+    setText("samba-sessions-message", rows.length === 0 ? "No managed Samba accounts." :
+      `Registry revision ${report.registry_revision}. Counts may include disconnected sessions.`);
+  } catch (failure) {
+    if (sambaSessionsRequest !== controller) return;
+    if (failure?.status === 401) {
+      await recheckRefusedSession("Session expired. Sign in again to check Samba sessions.");
+    } else setText("samba-sessions-message", "Samba session counts unavailable.");
+  } finally {
+    clearTimeout(timer);
+    if (sambaSessionsRequest === controller) {
+      sambaSessionsRequest = null;
+      setButtonBusy(button, false);
+    }
+  }
+}
+
+async function loadAccountReview() {
+  if (accountReviewRequest || sambaDisableRequest || logoutBusy || passwordBusy || byId("dashboard-content").hidden) return;
+  clearAccountReview();
+  const controller = new AbortController();
+  accountReviewRequest = controller;
+  const button = byId("account-review-load");
+  setButtonBusy(button, true);
+  setText("account-review-message", "Loading accounts…");
+  const timer = setTimeout(() => controller.abort(), 10000);
+  try {
+    const review = await fetchJSON("/api/v1/nas-services/account-review", { signal: controller.signal });
+    if (accountReviewRequest !== controller) return;
+    if (!validAccountReview(review)) throw new Error("invalid account review");
+    const canDisable = (account) => account.desired_state === "enabled" && account.samba_status === "enabled";
+    let liveSamba = false;
+    if (review.accounts.some(canDisable)) {
+      try {
+        const status = await fetchJSON("/api/v1/nas-services/runtime-status", { signal: controller.signal });
+        const observation = PhantoWDSupportBundle.runtimeObservation(status, Date.now());
+        liveSamba = observation?.value.services.smb === "admitted";
+      } catch (failure) {
+        if (failure?.status === 401) throw failure;
+      }
+    }
+    if (accountReviewRequest !== controller || controller.signal.aborted) return;
+    const rows = review.accounts.map((account) => {
+      const row = document.createElement("tr");
+      const name = document.createElement("th");
+      name.scope = "row";
+      name.textContent = account.name;
+      row.append(name);
+      for (const value of [account.id, desiredAccountLabels.get(account.desired_state),
+        nativeAccountLabels.get(account.native_status), sambaAccountLabels.get(account.samba_status)]) {
+        const cell = document.createElement("td");
+        cell.textContent = value;
+        row.append(cell);
+      }
+      const actions = document.createElement("td");
+      if (liveSamba && canDisable(account)) {
+        const disable = document.createElement("button");
+        disable.type = "button";
+        disable.className = "refresh-button";
+        disable.textContent = "Disable…";
+        disable.setAttribute("aria-label", `Disable Samba access for ${account.name}`);
+        disable.setAttribute("aria-controls", "samba-disable-form");
+        disable.addEventListener("click", () => showSambaDisable(disable, account, review.registry_revision));
+        actions.append(disable);
+      }
+      row.append(actions);
+      return row;
+    });
+    byId("account-review-rows").replaceChildren(...rows);
+    byId("account-review-results").hidden = rows.length === 0;
+    setText("account-review-message", rows.length === 0 ? "No managed file service accounts." :
+      `Registry revision ${review.registry_revision} · ${rows.length} ${rows.length === 1 ? "account" : "accounts"}.`);
+  } catch (failure) {
+    if (accountReviewRequest !== controller) return;
+    if (failure?.status === 401) {
+      await recheckRefusedSession("Session expired. Sign in again to check accounts.");
+    } else setText("account-review-message", "Account review unavailable.");
+  } finally {
+    clearTimeout(timer);
+    if (accountReviewRequest === controller) {
+      accountReviewRequest = null;
+      setButtonBusy(button, false);
+    }
+  }
 }
 
 async function loadVolumeSpace() {

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/identityowner"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicyrpc"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/servicestatus"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/updatetrial"
@@ -34,6 +35,62 @@ type volumeCapacityTestAuthority struct {
 
 func (s volumeCapacityTestAuthority) VolumeCapacities(context.Context) ([]naspolicyrpc.VolumeCapacity, error) {
 	return s.read()
+}
+
+type accountReviewTestAuthority struct {
+	nasStateAuthority
+	read func() (identityowner.AccountsReview, error)
+}
+
+func (s accountReviewTestAuthority) ReviewAccounts(context.Context) (identityowner.AccountsReview, error) {
+	return s.read()
+}
+
+func TestNASAccountReviewAuthAndRedaction(t *testing.T) {
+	auth, cookie := newTestAuth(t)
+	calls := 0
+	view := identityowner.AccountsReview{
+		RegistryRevision: 9007199254740993,
+		Accounts: []identityowner.AccountReview{{ID: "writer", Name: "localwriter", DesiredState: "disabled",
+			NativeStatus: "confirmed", SambaStatus: "review-required", SambaRevision: 8}},
+	}
+	state := accountReviewTestAuthority{read: func() (identityowner.AccountsReview, error) {
+		calls++
+		return view, nil
+	}}
+	router := newHandlerWithNASPolicy(nil, nil, nil, nil, auth, nil, nil, nil, newNASStateHandler(auth, state))
+	read := func(change func(*http.Request)) *httptest.ResponseRecorder {
+		r := shareReadRequest(cookie)
+		r.URL.Path = nasAccountReviewPath
+		if change != nil {
+			change(r)
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		return w
+	}
+	for _, tc := range []struct {
+		change func(*http.Request)
+		want   int
+	}{
+		{func(r *http.Request) { r.Header.Del("Cookie") }, 401},
+		{func(r *http.Request) { r.Method = http.MethodPut }, 405},
+		{func(r *http.Request) { r.URL.RawQuery = "id=writer" }, 400},
+		{func(r *http.Request) { r.Header.Set("Origin", "https://other.invalid") }, 403},
+	} {
+		if w := read(tc.change); w.Code != tc.want || calls != 0 {
+			t.Fatal(w.Code, w.Body.String(), calls)
+		}
+	}
+	w := read(nil)
+	want := `{"schema_version":1,"scope":"stored-account-journals","registry_revision":"9007199254740993","accounts":[{"id":"writer","name":"localwriter","desired_state":"disabled","native_status":"confirmed","samba_status":"review-required","samba_revision":"8"}]}`
+	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || strings.TrimSpace(w.Body.String()) != want || calls != 1 {
+		t.Fatal(w.Code, w.Header(), w.Body.String(), calls)
+	}
+	view.Accounts[0].SambaRevision = 0
+	if w := read(nil); w.Code != 503 || strings.TrimSpace(w.Body.String()) != `{"error":"account_review_unavailable"}` {
+		t.Fatal(w.Code, w.Body.String())
+	}
 }
 
 func TestNASVolumeCapacityAuthAndRedaction(t *testing.T) {

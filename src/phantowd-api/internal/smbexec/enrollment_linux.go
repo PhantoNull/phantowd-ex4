@@ -25,6 +25,7 @@ type EnrollmentBackend struct {
 	*enrollmentCore
 	runner  *enrollmentRunner
 	stopped func(context.Context) bool
+	revoke  func(context.Context, serviceaccounts.Account) error
 }
 
 type enrollmentRunner struct {
@@ -41,7 +42,18 @@ type enrollmentRunner struct {
 // before transferring it to the provisioned identity Owner.
 func NewEnrollmentBackend(ctx context.Context, configuration *runtimebundle.SambaConfiguration,
 	private, state *os.File) (*EnrollmentBackend, error) {
-	return newEnrollmentBackend(ctx, configuration, private, state, nil)
+	return newEnrollmentBackend(ctx, configuration, private, state, nil, nil)
+}
+
+// NewManagedEnrollmentBackend binds the owner to the supervisor's live Samba
+// revoker for its lifetime. The worker disables the same passdb used by that
+// daemon before the revoker is allowed to disconnect the account.
+func NewManagedEnrollmentBackend(ctx context.Context, configuration *runtimebundle.SambaConfiguration,
+	private, state *os.File, revoke func(context.Context, serviceaccounts.Account) error) (*EnrollmentBackend, error) {
+	if revoke == nil {
+		return nil, ErrInvalid
+	}
+	return newEnrollmentBackend(ctx, configuration, private, state, nil, revoke)
 }
 
 // NewStoppedEnrollmentBackend requires the caller to hold service exclusion
@@ -52,11 +64,12 @@ func NewStoppedEnrollmentBackend(ctx context.Context, configuration *runtimebund
 	if ctx == nil || ctx.Err() != nil || stopped == nil || !stopped(ctx) {
 		return nil, ErrInvalid
 	}
-	return newEnrollmentBackend(ctx, configuration, private, state, stopped)
+	return newEnrollmentBackend(ctx, configuration, private, state, stopped, nil)
 }
 
 func newEnrollmentBackend(ctx context.Context, configuration *runtimebundle.SambaConfiguration,
-	private, state *os.File, stopped func(context.Context) bool) (outputBackend *EnrollmentBackend, result error) {
+	private, state *os.File, stopped func(context.Context) bool,
+	revoke func(context.Context, serviceaccounts.Account) error) (outputBackend *EnrollmentBackend, result error) {
 	if ctx == nil || ctx.Err() != nil || private == nil || state == nil || os.Getuid() != 0 || os.Geteuid() != 0 {
 		return nil, ErrInvalid
 	}
@@ -65,7 +78,7 @@ func newEnrollmentBackend(ctx context.Context, configuration *runtimebundle.Samb
 		return nil, err
 	}
 	runner := &enrollmentRunner{configuration: configuration}
-	backend := &EnrollmentBackend{enrollmentCore: &Backend{config: config, runner: runner}, runner: runner, stopped: stopped}
+	backend := &EnrollmentBackend{enrollmentCore: &Backend{config: config, runner: runner}, runner: runner, stopped: stopped, revoke: revoke}
 	defer func() {
 		if result != nil {
 			if err := backend.Close(); err != nil {
@@ -99,20 +112,39 @@ func newEnrollmentBackend(ctx context.Context, configuration *runtimebundle.Samb
 	return backend, nil
 }
 
-// Disable is reserved for the session-aware service lifecycle. It must not
-// change the passdb from the offline enrollment profile.
-func (*EnrollmentBackend) Disable(context.Context, serviceaccounts.Account) error {
-	return ErrUnavailable
+// Disable blocks new authentications before revoking existing sessions.
+func (b *EnrollmentBackend) Disable(ctx context.Context, account serviceaccounts.Account) error {
+	if ctx == nil || !b.CanRevokeSMBSessions() {
+		return ErrUnavailable
+	}
+	if err := b.disablePassdb(ctx, account); err != nil {
+		return err
+	}
+	observed, err := b.Observe(ctx, account)
+	if err != nil || !observed.Present || !observed.Disabled {
+		return ErrUnavailable
+	}
+	return b.revoke(ctx, account)
 }
 
-func (*EnrollmentBackend) CanRevokeSMBSessions() bool { return false }
+func (b *EnrollmentBackend) CanRevokeSMBSessions() bool { return b != nil && b.revoke != nil }
 
 func (b *EnrollmentBackend) CanDisableOffline(ctx context.Context) bool {
 	return b != nil && ctx != nil && ctx.Err() == nil && b.stopped != nil && b.stopped(ctx)
 }
 
 func (b *EnrollmentBackend) DisableOffline(ctx context.Context, account serviceaccounts.Account) error {
-	if !b.CanDisableOffline(ctx) || !validAccount(account) {
+	if !b.CanDisableOffline(ctx) {
+		return ErrUnavailable
+	}
+	if err := b.disablePassdb(ctx, account); err != nil || !b.CanDisableOffline(ctx) {
+		return ErrUnavailable
+	}
+	return nil
+}
+
+func (b *EnrollmentBackend) disablePassdb(ctx context.Context, account serviceaccounts.Account) error {
+	if ctx.Err() != nil || !validAccount(account) {
 		return ErrUnavailable
 	}
 	b.mu.RLock()
@@ -122,10 +154,7 @@ func (b *EnrollmentBackend) DisableOffline(ctx context.Context, account servicea
 	}
 	output, err := b.runner.execute(ctx, b.config, smbprovision.WorkerDisable, account.Name, nil)
 	clear(output)
-	if err != nil || !b.CanDisableOffline(ctx) {
-		return ErrUnavailable
-	}
-	return nil
+	return err
 }
 
 func (b *EnrollmentBackend) Close() error {

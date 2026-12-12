@@ -23,6 +23,7 @@ import (
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicystore"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/networkpolicy"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/servicestatus"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/smbprovision"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/updatetrial"
 )
 
@@ -385,6 +386,16 @@ func TestClientCanceledReadConsumesReplyAndKeepsChannel(t *testing.T) {
 			got, err := c.IPv4TrialOffer(ctx)
 			return got == (networkpolicy.IPv4TrialOffer{}), err
 		}},
+		{"account-review", accountReview, message(0, 5, []byte(`{"registry_revision":"5","accounts":[]}`)),
+			func(c *Client, ctx context.Context) (bool, error) {
+				got, err := c.ReviewAccounts(ctx)
+				return got.RegistryRevision == 0 && got.Accounts == nil, err
+			}},
+		{"samba-session-counts", sambaCounts, message(0, 5, []byte(`{"registry_revision":"5","accounts":[]}`)),
+			func(c *Client, ctx context.Context) (bool, error) {
+				got, err := c.SambaSessionCounts(ctx)
+				return got.RegistryRevision == 0 && got.Accounts == nil, err
+			}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, peer := pair(t)
@@ -605,6 +616,79 @@ func TestVolumeCapacityWireSocket(t *testing.T) {
 		}
 	}
 	if status, err := c.RuntimeStatus(ctx); err != nil || status.Services.SMB != servicestatus.Inactive {
+		t.Fatal(status, err)
+	}
+}
+
+func TestUnavailableSambaCensusKeepsManagementChannel(t *testing.T) {
+	api, supervisor := pair(t)
+	client := newClient(api)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		done <- serve(ctx, supervisor, nil, channelActions{
+			status: func() servicestatus.Snapshot {
+				return servicestatus.Snapshot{SMB: servicestatus.Admitted, NFS: servicestatus.Inactive, ISCSI: servicestatus.Inactive}
+			},
+			sessions: func(context.Context) (smbprovision.SessionCounts, error) {
+				return smbprovision.SessionCounts{}, smbprovision.ErrObservation
+			},
+		})
+	}()
+	defer func() {
+		cancel()
+		client.Close()
+		<-done
+	}()
+	if report, err := client.SambaSessionCounts(ctx); !errors.Is(err, naspolicystore.ErrBusy) || report.Accounts != nil {
+		t.Fatal(report, err)
+	}
+	if status, err := client.RuntimeStatus(ctx); err != nil || status.Services.SMB != servicestatus.Admitted {
+		t.Fatal(status, err)
+	}
+}
+
+func TestSambaDisableOutcomePreservesReadAfterHTTPDisconnect(t *testing.T) {
+	api, supervisor := pair(t)
+	client := newClient(api)
+	ctx, cancel := context.WithCancel(t.Context())
+	requestCtx, disconnect := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	calls := make(chan SambaDisableRequest, 1)
+	go func() {
+		done <- serve(ctx, supervisor, nil, channelActions{
+			status: func() servicestatus.Snapshot {
+				return servicestatus.Snapshot{SMB: servicestatus.ReviewRequired, NFS: servicestatus.Inactive, ISCSI: servicestatus.Inactive}
+			},
+			disableSMB: func(run context.Context, request SambaDisableRequest) error {
+				disconnect()
+				if run.Err() != nil {
+					return naspolicystore.ErrBusy
+				}
+				calls <- request
+				return errors.New("Samba journal requires review")
+			},
+		})
+	}()
+	defer func() {
+		disconnect()
+		cancel()
+		client.Close()
+		<-done
+	}()
+	want := SambaDisableRequest{RegistryRevision: 9007199254740993, JournalRevision: 13, AccountID: "writer"}
+	if err := client.DisableSambaAccount(requestCtx, want); !errors.Is(err, naspolicystore.ErrReview) {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-calls:
+		if got != want {
+			t.Fatal(got)
+		}
+	default:
+		t.Fatal("the typed request did not reach the supervisor")
+	}
+	if status, err := client.RuntimeStatus(ctx); err != nil || status.Services.SMB != servicestatus.ReviewRequired {
 		t.Fatal(status, err)
 	}
 }

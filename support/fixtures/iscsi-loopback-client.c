@@ -431,7 +431,25 @@ static const char *owned_session(struct iscsi_context *ctx, int repeated, int ar
         if (stage != NULL)
             return stage;
     }
-    if (fgets(command, sizeof(command), stdin) == NULL || strcmp(command, "L\n"))
+    if (fgets(command, sizeof(command), stdin) == NULL)
+        return "owned-session-logout-command";
+    if (repeated && !cooling && !strcmp(command, "U\n")) {
+        static const unsigned char after_disable[2] = {'J', 'K'};
+        const char *stage;
+        uint64_t cookie;
+        if (!socket_cookie(iscsi_get_fd(ctx), &cookie) || cookie != original_cookie)
+            return "samba-disable-original-socket";
+        stage = advance_owned_checkpoint(ctx, first, second, after_disable, 1);
+        if (stage != NULL)
+            return stage;
+        if (!socket_cookie(iscsi_get_fd(ctx), &cookie) || cookie != original_cookie)
+            return "samba-disable-replaced-socket";
+        if (puts("PHANTOWD_LIO_HELD_AFTER_SAMBA_DISABLE_FLUSHED") == EOF || fflush(stdout) != 0)
+            return "samba-disable-report";
+        if (fgets(command, sizeof(command), stdin) == NULL)
+            return "owned-session-logout-command";
+    }
+    if (strcmp(command, "L\n"))
         return "owned-session-logout-command";
     return NULL;
 }

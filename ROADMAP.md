@@ -1161,7 +1161,7 @@ The client also checks allowed and denied reads under the retained ACLs.
   account-scoped logoff operation below; its intermediate new-login-only
   behavior is not the current contract.
 
-  **Current account-scoped operation (local QEMU passed 2026-09-29):** the
+  **Account-scoped backend fixture (local QEMU passed 2026-09-29):** the
   trusted backend disables the passdb entry, reads a complete JSON session
   inventory, sends one `smbcontrol smbd logoff-user <unix-name>` if any target
   sessions remain, then requires two complete inventories without that user
@@ -1170,12 +1170,60 @@ The client also checks allowed and denied reads under the retained ACLs.
   `review-required` and is never replayed. Only read-only status verification
   may poll. QEMU verified two target sessions disappear, a new login is denied
   and a same-IP peer remains usable; the pre-disable active write was confirmed.
-  Disabling can interrupt in-flight transfers. Product startup/configuration,
-  review UX, EX4 state placement, open-handle and durable-reconnect semantics
-  remain unqualified; no HTTP route exists.
+  Disabling can interrupt in-flight transfers. EX4 state placement, open-handle
+  and durable-reconnect semantics remain unqualified.
 - **M2.6 — Add account API/UI only after the backend.** Authorize typed account
   IDs and revisions; reject caller-selected UIDs, paths, shells and executables.
   Read status after uncertain replies rather than resubmitting mutations.
+  The RC0 dashboard and authenticated HTTPS account review show the desired
+  registry and the last Unix and Samba journal decisions. The read uses the
+  supervisor's admitted identity Owner and surfaces interrupted intents for
+  review. Two disposable ARMv5 guests exercised real SMB traffic and verified
+  the dashboard endpoint before and after stopped password rotation. Both
+  reads matched the recorded revisions and refused anonymous access.
+
+  The authenticated Samba session census uses the admitted daemon's status
+  worker and matches every recorded session to the admitted Unix identity.
+  The ARMv5 pair observed one writer session and zero peer sessions, then
+  zero writer sessions and one peer session with the writer disabled.
+  Incomplete or ambiguous evidence reports unavailable. The counts
+  describe recorded sessions, including any disconnected records.
+
+  The same ARMv5 pair verified a generation-qualified Samba control ping
+  through the admitted daemon's private messaging socket before and during
+  rotation. The supervisor matched the kernel lock owner, socket and reply
+  to the retained daemon.
+
+  The root console can disconnect the active sessions of one admitted
+  account at the expected identity registry revision. In the ARMv5 replay
+  of source `70a67aca`, Samba removed both target sessions, preserved the
+  original peer session and file access, and accepted a fresh login for
+  the target. Stale revisions and unknown account IDs were refused. The
+  Samba account journal kept its revision.
+
+  The dashboard can now disable Samba access through the admitted
+  supervisor. The operation records intent, blocks new authentication,
+  revokes existing sessions and confirms the journal after checking the
+  original daemon and complete post-operation account evidence. In the
+  ARMv5 replay of source `4f96ce13`, both target sessions closed, fresh
+  target authentication was refused, and a peer from the same IP read
+  again on its original session. The journal reached revision 15.
+  Anonymous requests, missing CSRF, stale revisions, unknown account IDs
+  and replay of the original request were refused. A host test preserved
+  the NFS identity proof across the verified journal change, and another
+  kept management reads available after an interrupted HTTP exchange.
+  Source `c407f3e1` also passed a live disable in the ARMv5 mixed fixture.
+  The original NFS mount performed another fsynced write, and the original
+  iSCSI socket wrote, flushed and read both LUNs after the Samba account was
+  disabled. The supervisor still reported all three services admitted,
+  verified the stored data and released the original resources on drain.
+  Exact EX4 qualification remains open.
+
+  RC0 can reopen the original Samba policy during a stopped password
+  rotation when the settled journal and retained passdb agree that the
+  account is disabled. A disposable ARMv5 pair used the normal init hook,
+  confirmed both the previous and replacement passwords were refused,
+  and read the original file from an unrelated account's share.
 
 **Start in:** [serviceaccounts](src/phantowd-api/serviceaccounts/README.md),
 [unixidentity](src/phantowd-api/unixidentity/README.md),

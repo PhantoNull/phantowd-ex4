@@ -393,11 +393,18 @@ func validateSMBAccounts(policy shareconfig.Config, snapshot IdentitySnapshot) e
 	for _, account := range bound.Accounts {
 		identity, ok := byID[account.ID]
 		if !slices.Contains(snapshot.UnixUIDs, account.UID) || !slices.Contains(snapshot.UnixGIDs, account.GID) ||
-			!ok || identity.Journal.Phase != smbprovision.Enabled ||
-			!sameAccountIdentity(identity.Journal.Account, account) || identity.Observation.Present == false ||
-			identity.Observation.Disabled || identity.Observation.Name != account.Name ||
-			identity.Observation.UID != account.UID || identity.Observation.GID != account.GID ||
-			identity.Observation.SID == "" || identity.Observation.SID != identity.Journal.SID {
+			!ok || !sameAccountIdentity(identity.Journal.Account, account) {
+			return ErrNotReady
+		}
+		// A stopped rotation can leave an enrolled account disabled across
+		// boot. Keep the saved grants and Unix identity while the verified
+		// passdb blocks authentication. Other journal phases need settlement.
+		switch identity.Journal.Phase {
+		case smbprovision.Enabled, smbprovision.Disabled, smbprovision.CredentialSetDisabled:
+		default:
+			return ErrNotReady
+		}
+		if identity.Journal.ValidateObservation(identity.Observation) != nil {
 			return ErrNotReady
 		}
 	}

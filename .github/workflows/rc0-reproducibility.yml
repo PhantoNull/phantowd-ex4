@@ -182,6 +182,25 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Record live Samba disable with NFS and iSCSI active
+        run: |
+          reports="$RUNNER_TEMP/phantowd-rc0"
+          comparison="$RUNNER_TEMP/phantowd-rc0-comparison/rc0-armv5"
+          evidence="$RUNNER_TEMP/rc0-mixed-samba-disable"
+          server=rc0-management.mixed-samba-disable-server.log
+          client=rc0-management.mixed-samba-disable-client.log
+          mkdir "$evidence"
+          cp "$reports/$server" "$reports/$client" "$reports/source.txt" "$comparison/SHA256SUMS" "$evidence/"
+          (cd "$evidence" && sha256sum "$server" "$client" source.txt SHA256SUMS > evidence.sha256)
+
+      - name: Keep the small mixed Samba disable evidence
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: phantowd-rc0-mixed-samba-disable-${{ github.run_attempt }}-${{ matrix.instance }}
+          path: ${{ runner.temp }}/rc0-mixed-samba-disable/
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Record staged iSCSI CHAP recovery and the original LUNs
         run: |
           reports="$RUNNER_TEMP/phantowd-rc0"
@@ -484,6 +503,8 @@ jobs:
             ${{ runner.temp }}/phantowd-rc0/rc0-management.iscsi-storage-loss-client.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.mixed-server.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.mixed-client.log
+            ${{ runner.temp }}/phantowd-rc0/rc0-management.mixed-samba-disable-server.log
+            ${{ runner.temp }}/phantowd-rc0/rc0-management.mixed-samba-disable-client.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.mixed-cooling-loss-server.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.mixed-cooling-loss-client.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.mixed-storage-read-only-server.log
@@ -833,6 +854,20 @@ jobs:
           for lane in one two; do
             sh support/rc0-reproducibility-receipt.sh --verify-smb-with-read-only \
               "$RUNNER_TEMP/rc0-smb/phantowd-rc0-smb-$GITHUB_RUN_ATTEMPT-$lane" \
+              "$RUNNER_TEMP/rc0-reproducibility.txt" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$lane"
+          done
+
+      - name: Download the two mixed Samba disable records
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: phantowd-rc0-mixed-samba-disable-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/rc0-mixed-samba-disable
+
+      - name: Verify the two mixed Samba disable records against the comparison receipt
+        run: |
+          for lane in one two; do
+            sh support/rc0-reproducibility-receipt.sh --verify-mixed-samba-disable \
+              "$RUNNER_TEMP/rc0-mixed-samba-disable/phantowd-rc0-mixed-samba-disable-$GITHUB_RUN_ATTEMPT-$lane" \
               "$RUNNER_TEMP/rc0-reproducibility.txt" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$lane"
           done
 

@@ -20,32 +20,41 @@ type Activity struct {
 }
 
 func ParseActivity(output []byte) (Activity, error) {
+	activity, _, err := parseStatusActivity(output)
+	return activity, err
+}
+
+func parseStatusActivity(output []byte) (Activity, map[string]json.RawMessage, error) {
 	if err := ValidateStatusJSON(output); err != nil {
-		return Activity{}, err
+		return Activity{}, nil, err
 	}
 	var root map[string]json.RawMessage
 	if err := json.Unmarshal(output, &root); err != nil || root == nil {
-		return Activity{}, ErrInvalid
+		return Activity{}, nil, ErrInvalid
 	}
 	var version, config string
 	if json.Unmarshal(root["version"], &version) != nil ||
 		json.Unmarshal(root["smb_conf"], &config) != nil || config != "/etc/samba/smb.conf" {
-		return Activity{}, ErrInvalid
+		return Activity{}, nil, ErrInvalid
 	}
 	switch version {
 	case "4.22.11", "4.25.1", "4.25.3":
 	default:
-		return Activity{}, ErrInvalid
+		return Activity{}, nil, ErrInvalid
 	}
 	var result Activity
+	var sessions map[string]json.RawMessage
 	for key, count := range map[string]*int{
 		"sessions": &result.Sessions, "tcons": &result.Trees, "open_files": &result.OpenFiles,
 	} {
 		var rows map[string]json.RawMessage
 		if err := json.Unmarshal(root[key], &rows); err != nil || rows == nil {
-			return Activity{}, ErrInvalid
+			return Activity{}, nil, ErrInvalid
 		}
 		*count = len(rows)
+		if key == "sessions" {
+			sessions = rows
+		}
 	}
 	if raw, present := root["phantowd_complete"]; present {
 		switch string(raw) {
@@ -53,10 +62,10 @@ func ParseActivity(output []byte) (Activity, error) {
 			result.Complete = true
 		case "false":
 		default:
-			return Activity{}, ErrInvalid
+			return Activity{}, nil, ErrInvalid
 		}
 	}
-	return result, nil
+	return result, sessions, nil
 }
 
 // ValidateStatusJSON rejects duplicate keys, excessive nesting and trailing input.

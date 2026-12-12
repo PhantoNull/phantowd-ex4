@@ -8,18 +8,92 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/smbprovision"
 )
 
-const fixtureRotatedSMBPassword = "rc0-test-password-after-explicit-rotation"
+const (
+	fixtureRotatedSMBPassword = "rc0-test-password-after-explicit-rotation"
+	fixturePeerSMBPassword    = "rc0-test-unrelated-peer-password"
+	fixturePeerSMBName        = "rc0peer"
+	fixturePeerSMBID          = "fixture-peer"
+	fixturePeerSMBShare       = "RCPeer"
+	fixturePeerSMBDir         = "peer-data"
+	fixturePeerSMBMarker      = "RC0 independent peer file\n"
+)
+
+func proveFixtureSambaAccountHTTPS(ctx context.Context, credentials []byte, status string, revision uint64) error {
+	_, err := observeHTTPSWithProbe(ctx, credentials, func(client *http.Client) error {
+		return inspectFixtureSambaAccountHTTPS(ctx, client, status, revision)
+	})
+	if err != nil {
+		return fmt.Errorf("review admitted Samba account: %w", err)
+	}
+	fmt.Printf("PHANTOWD_RC0_SAMBA_ACCOUNT_HTTPS samba_revision=%d registry_revision=5 https=authenticated anonymous=refused fields=matched\n", revision)
+	return nil
+}
+
+func inspectFixtureSambaAccountHTTPS(ctx context.Context, client *http.Client, status string, revision uint64) error {
+	const path = "/api/v1/nas-services/account-review"
+	raw, err := readFixtureSambaDiagnostic(ctx, client, path)
+	if err != nil {
+		return err
+	}
+	const header = `{"schema_version":1,"scope":"stored-account-journals","registry_revision":"5","accounts":[`
+	const row = `{"id":%q,"name":%q,"desired_state":"enabled","native_status":"confirmed","samba_status":%q,"samba_revision":"%d"}`
+	want := header + fmt.Sprintf(row, smbID, smbName, status, revision) + "," +
+		fmt.Sprintf(row, fixturePeerSMBID, fixturePeerSMBName, "enabled", 7) + "]}"
+	if !bytes.Equal(bytes.TrimSpace(raw), []byte(want)) {
+		return errors.New("authenticated account review differs from the fixture journal")
+	}
+	return nil
+}
+
+func proveFixtureSambaSessionCounts(ctx context.Context, credentials []byte, writer, peer int) error {
+	_, err := observeHTTPSWithProbe(ctx, credentials, func(client *http.Client) error {
+		return inspectFixtureSambaSessionCounts(ctx, client, writer, peer)
+	})
+	if err != nil {
+		return fmt.Errorf("observe admitted Samba sessions: %w", err)
+	}
+	fmt.Printf("PHANTOWD_RC0_SAMBA_SESSION_COUNTS writer=%d peer=%d complete=verified https=authenticated anonymous=refused fields=matched\n", writer, peer)
+	fmt.Printf("PHANTOWD_RC0_SAMBA_CONTROL_PING writer=%d peer=%d owned_pid=verified generation=qualified reply=confirmed\n", writer, peer)
+	return nil
+}
+
+func inspectFixtureSambaSessionCounts(ctx context.Context, client *http.Client, writer, peer int) error {
+	const path = "/api/v1/nas-services/samba-session-counts"
+	raw, err := readFixtureSambaDiagnostic(ctx, client, path)
+	if err != nil {
+		return err
+	}
+	want := fmt.Sprintf(`{"schema_version":1,"scope":"recorded-samba-sessions","registry_revision":"5","accounts":[{"id":%q,"recorded_sessions":%d},{"id":%q,"recorded_sessions":%d}],"control_verified":true}`,
+		smbID, writer, fixturePeerSMBID, peer)
+	if !bytes.Equal(bytes.TrimSpace(raw), []byte(want)) {
+		return errors.New("Samba session census differs from the original client account")
+	}
+	return nil
+}
+
+func readFixtureSambaDiagnostic(ctx context.Context, client *http.Client, path string) ([]byte, error) {
+	anonymous := &http.Client{Transport: client.Transport, Timeout: client.Timeout}
+	if _, err := fixtureManagementRequest(ctx, anonymous, http.MethodGet, path, nil, "", http.StatusUnauthorized); err != nil {
+		return nil, err
+	}
+	return fixtureManagementRequest(ctx, client, http.MethodGet, path, nil, "", http.StatusOK)
+}
 
 type sambaRotationStatus struct {
 	Revision uint64 `json:"revision"`
@@ -56,7 +130,7 @@ func fixtureSMBMutationRefused(ctx context.Context, err error) bool {
 	return errors.As(err, &exit) && exit.ExitCode() == 1 && ctx.Err() == nil
 }
 
-func rotateFixtureSMBAccount(ctx context.Context) error {
+func rotateFixtureSMBAccount(ctx context.Context, verifyDisabledBoot func() error) error {
 	const initialRevision = 7
 	if err := proveFixtureSambaJournalReview(ctx, initialRevision); err != nil {
 		return err
@@ -82,6 +156,9 @@ func rotateFixtureSMBAccount(ctx context.Context) error {
 	if err := expectSMBRotationStatus(ctx, initialRevision+4, smbprovision.CredentialSetDisabled); err != nil {
 		return err
 	}
+	if err := verifyDisabledBoot(); err != nil {
+		return err
+	}
 	if !fixtureSMBMutationRefused(ctx, runFixtureSMBRotation(ctx, "reenable", initialRevision+2, nil, nil)) {
 		return errors.New("Samba accepted a stale re-enable")
 	}
@@ -89,6 +166,139 @@ func rotateFixtureSMBAccount(ctx context.Context) error {
 		return fmt.Errorf("re-enable rotated Samba account: %w", err)
 	}
 	return expectSMBRotationStatus(ctx, initialRevision+6, smbprovision.Enabled)
+}
+
+func fixtureSMBPolicyWithRotationPeer(users, shares string) (string, string) {
+	return strings.TrimSuffix(users, "]") + fmt.Sprintf(`,{"id":%q,"name":%q}]`, fixturePeerSMBID, fixturePeerSMBName),
+		strings.TrimSuffix(shares, "]") + fmt.Sprintf(`,{"id":"rc0-peer","name":%q,"volume_id":"boot-data","relative_path":%q,"grants":[{"user_id":%q,"access":"ro"}]}]`,
+			fixturePeerSMBShare, fixturePeerSMBDir, fixturePeerSMBID)
+}
+
+func seedFixtureSMBRotationPeer(ctx context.Context) error {
+	const uid = 23001
+	if err := seedSMBUnixIdentity(ctx, fixturePeerSMBID, fixturePeerSMBName, 3, uid); err != nil {
+		return err
+	}
+	secret := []byte(fixturePeerSMBPassword)
+	defer clear(secret)
+	if err := configureSMBAccount(ctx, fixturePeerSMBID, "create-disabled", nil); err != nil {
+		return err
+	}
+	if err := configureSMBAccount(ctx, fixturePeerSMBID, "set-password", secret); err != nil {
+		return err
+	}
+	if err := configureSMBAccount(ctx, fixturePeerSMBID, "enable", nil); err != nil {
+		return err
+	}
+	directory := filepath.Join(storageSource, fixturePeerSMBDir)
+	if err := os.Mkdir(directory, 0700); err != nil {
+		return err
+	}
+	if err := os.Chown(directory, uid, uid); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(directory, "marker"), []byte(fixturePeerSMBMarker), 0644)
+}
+
+func proveFixtureDisabledSMBBoot(ctx context.Context, peer net.Conn, credentials []byte, policy string) error {
+	if err := publishInitGrant(ctx, proof, func(plan *bootPlan) {
+		plan.PolicySHA256 = fmt.Sprintf("%x", sha256.Sum256([]byte(policy)))
+	}); err != nil {
+		return fmt.Errorf("publish grant with the replacement disabled: %w", err)
+	}
+	if err := runInitHook(ctx, "start"); err != nil {
+		return fmt.Errorf("start SMB with the replacement disabled: %w", err)
+	}
+	if _, err := observeServiceStatus(ctx, credentials, "smb", "admitted"); err != nil {
+		return err
+	}
+	if err := proveFixtureSambaAccountHTTPS(ctx, credentials, "disabled", 11); err != nil {
+		return err
+	}
+	if _, err := io.WriteString(peer, "replacement-disabled\n"); err != nil {
+		return err
+	}
+	if err := readNFSTestMessage(peer, "rotation-peer-held\n"); err != nil {
+		return err
+	}
+	if err := proveFixtureSambaSessionCounts(ctx, credentials, 0, 1); err != nil {
+		return err
+	}
+	if _, err := io.WriteString(peer, "release-rotation-peer\n"); err != nil {
+		return err
+	}
+	if err := readNFSTestMessage(peer, "disabled-verified\n"); err != nil {
+		return err
+	}
+	if err := runInitHook(ctx, "stop"); err != nil {
+		return err
+	}
+	if err := errors.Join(checkBootStorage(false), checkPersistentServiceLocks(false), runtimeAbsent(), withdrawInitGrant(ctx)); err != nil {
+		return err
+	}
+	fmt.Println("PHANTOWD_RC0_SMB_DISABLED_BOOT boot=init registry_revision=5 samba_revision=11 policy=original peer=verified drain=verified")
+	return nil
+}
+
+func proveFixtureDisabledSMBClient(ctx context.Context, control net.Conn) error {
+	const candidateAuth = "/run/rc0-smb-candidate-auth"
+	const peerAuth = "/run/rc0-smb-peer-auth"
+	const downloaded = "/run/rc0-smb-peer-original"
+	defer os.Remove(candidateAuth)
+	defer os.Remove(peerAuth)
+	candidate := fmt.Appendf(nil, "username = %s\npassword = %s\n", smbName, fixtureRotatedSMBPassword)
+	defer clear(candidate)
+	if err := os.WriteFile(candidateAuth, candidate, 0600); err != nil {
+		return err
+	}
+	for _, path := range []string{smbAuthPath, candidateAuth} {
+		output, err := exec.CommandContext(ctx, "/usr/bin/smbclient", "-A", path, "-m", "SMB3",
+			"//"+rc0NFSServer+"/"+smbShare, "-c", "ls").CombinedOutput()
+		if !fixtureSMBMutationRefused(ctx, err) ||
+			!bytes.Contains(output, []byte("NT_STATUS_ACCOUNT_DISABLED")) &&
+				!bytes.Contains(output, []byte("NT_STATUS_LOGON_FAILURE")) {
+			return errors.New("disabled Samba account did not receive an authentication refusal")
+		}
+	}
+	peer := fmt.Appendf(nil, "username = %s\npassword = %s\n", fixturePeerSMBName, fixturePeerSMBPassword)
+	defer clear(peer)
+	if err := os.WriteFile(peerAuth, peer, 0600); err != nil {
+		return err
+	}
+	client := exec.CommandContext(ctx, "/usr/bin/smbclient", "-A", peerAuth, "-m", "SMB3",
+		"//"+rc0NFSServer+"/"+fixturePeerSMBShare)
+	input, err := client.StdinPipe()
+	if err != nil {
+		return err
+	}
+	defer input.Close()
+	if err := client.Start(); err != nil {
+		return fmt.Errorf("independent peer lost its share while the writer was disabled: %w", err)
+	}
+	defer func() {
+		_ = client.Process.Kill()
+		_ = client.Wait()
+	}()
+	if _, err := fmt.Fprintf(input, "get marker %s\n", downloaded); err != nil {
+		return err
+	}
+	if err := waitSMBContents(ctx, downloaded, fixturePeerSMBMarker); err != nil {
+		return err
+	}
+	if _, err := io.WriteString(control, "rotation-peer-held\n"); err != nil {
+		return err
+	}
+	if err := readNFSTestMessage(control, "release-rotation-peer\n"); err != nil {
+		return err
+	}
+	if _, err := io.WriteString(input, "quit\n"); err != nil {
+		return err
+	}
+	if err := errors.Join(input.Close(), client.Wait()); err != nil {
+		return err
+	}
+	fmt.Println("PHANTOWD_RC0_SMB_DISABLED_CLIENT previous_password=refused replacement_password=refused peer=authenticated peer_file=verified")
+	return nil
 }
 
 func proveFixtureSambaJournalReview(ctx context.Context, revision uint64) (result error) {

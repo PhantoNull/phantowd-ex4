@@ -1231,6 +1231,24 @@ disk and memory checks. Rechecking the actual image bytes requires the
 separate image archive.
 The physical resource limits require the dedicated EX4 campaign.
 
+## Recheck live Samba disable during mixed service I/O
+
+Keep each `phantowd-rc0-mixed-samba-disable-ATTEMPT-LANE` archive with the
+full comparison receipt from the same run and attempt. The archive holds
+both ext2 guest logs and their checksums, the source record and the image
+checksum inventory. Both the comparison job and the hosted replay check
+the two reports against the exact source tree and lane.
+
+```sh
+sh support/rc0-reproducibility-receipt.sh --verify-mixed-samba-disable \
+  "$MIXED_DISABLE_ARTIFACT" "$RC0_RECEIPT" "$RUN_ID" "$RUN_ATTEMPT" "$LANE"
+```
+
+The pair verifies the drop from one Samba session to zero, refusal of a
+fresh login, preservation of the old SMB file, a successful NFS fsync on
+the original mount and writes to both LUNs on the original iSCSI socket.
+Both reports must show the expected completion before drain and reboot.
+
 ## Recheck the Samba credential rotation
 
 Keep each `phantowd-rc0-smb-ATTEMPT-LANE` archive with the full comparison

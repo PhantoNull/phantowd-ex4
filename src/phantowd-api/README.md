@@ -123,7 +123,7 @@ fixture repeats the failed save after management restarts. It checks both
 original stage inodes and their retained bytes, then reopens the same approved
 policy and TLS identity. The fixture submits an explicit file-service save
 with writable media after both recoveries.
-If the browser abandons a NAS policy, runtime status, data volume space or IPv4 offer read after
+If the browser abandons a NAS policy, runtime status, data volume space, account review or IPv4 offer read after
 it reaches the private supervisor stream, the API consumes and validates the
 reply within the existing wire deadline. The canceled caller receives no
 observation. A complete valid reply allows the next authenticated read to
@@ -142,6 +142,68 @@ set returns an empty list. The values describe the time of measurement and
 are cleared when the dashboard refreshes or the session changes.
 The dashboard keeps keyboard focus on the check button and announces how
 many volumes were checked and whether any need attention.
+
+The dashboard's **File service accounts** panel uses an authenticated,
+same-origin `GET /api/v1/nas-services/account-review` with no input. Schema
+version 1 uses scope `stored-account-journals`. The admitted identity Owner
+reads the registry and its Unix and Samba journals under its operation lock.
+Each row contains the account ID and login name, desired state, and
+the last recorded Unix and Samba status. Registry and Samba journal
+revisions are decimal strings. **Review required** identifies an interrupted
+or already quarantined operation. **No journal** identifies an account
+without a Samba journal. An empty list means the admitted registry is
+empty. An unavailable or inconsistent authority returns HTTP 503.
+
+The view reports persisted state. Check supervisor status and client access
+separately for the effective service. The route performs no passdb queries,
+account changes or recovery. It omits local numeric identity assignments,
+Samba SIDs and credential data. The dashboard clears the table on refresh
+and session change. Account names are excluded from the support report.
+
+**Check recorded Samba sessions** uses an authenticated, same-origin
+`GET /api/v1/nas-services/samba-session-counts` with no input. Schema
+version 1 uses scope `recorded-samba-sessions` and returns the admitted
+registry revision and a count for each account ID. The supervisor uses the
+same isolated status worker as graceful Samba shutdown. Each record must
+match the admitted Unix identity and have a qualified server generation.
+An inactive service, a partial census or an unrecognized row returns
+HTTP 503. Usernames, numeric Unix identities, session identifiers and
+connection details stay inside the supervisor. Counts may include
+disconnected records and describe one observation. Verifying revocation or
+stopped I/O requires its own lifecycle checks.
+
+The optional `control_verified` field records a reply to a bounded
+Samba messaging probe. The supervisor obtains the destination from the
+original daemon's private socket and generation lock, then confirms the
+same lock ownership, generation and socket around the probe. The
+isolated worker emits a single read-only ping. The API response omits
+the process identity and reports a successful check only when the
+original daemon replies. Session counts remain useful if the control
+probe is unavailable.
+
+When Samba is admitted, the dashboard offers **Disable Samba access** for
+an enabled account after the administrator reviews and confirms the action.
+The same-origin, CSRF-protected `POST /api/v1/nas-services/samba-disable`
+requires the account ID and the observed registry and Samba journal
+revisions, each revision as a decimal string. The supervisor records intent,
+disables the retained passdb entry, confirms that change, then disconnects
+the account's existing sessions and verifies two complete observations
+without them. Existing transfers for that account may be interrupted.
+The reply confirms the new journal revision after these checks. A stale
+revision or unknown account is refused. After an uncertain reply, use
+**Load accounts** to review the journal before taking another action.
+The dashboard sends one request per confirmation. The account's desired
+Unix identity and the saved share grants are preserved.
+
+The root console can disconnect the existing Samba sessions of one
+account using `--logoff-rc0-samba-account` with the account ID and
+`--expected-samba-registry-revision` with the current revision from
+account review. The admitted supervisor resolves the ID and directs one
+logoff to the generation-qualified Samba daemon. Success requires two
+complete observations with no records for the account. In-flight file
+operations may be interrupted. The account and its credentials are
+preserved, so future authentication remains available. On a review
+result, check the current census before deciding on another operation.
 
 The `cooling_gate` label reflects the supervisor's current admission basis.
 `verification_required` means no cooling basis was admitted at startup.
@@ -1601,7 +1663,12 @@ and refuses non-Versatile PB machines. See the
   credential database checks. The rotation preserves the Unix identity,
   desired account and shares. If maintenance ends after disable, a separate
   `reenable` can restore the retained credential. A confirmed replacement
-  stays disabled until explicit re-enable. When an interrupted journal
+  stays disabled until explicit re-enable. If management starts normally
+  between these steps, RC0 checks the original Unix identity and requires the
+  settled journal and retained Samba database to agree that the account is
+  disabled. The original share definitions remain in use and that account
+  cannot authenticate. To continue rotation, stop management and withdraw
+  the grant again. When an interrupted journal
   requires review, keep the state. Use `review-accounts` with the same FD 3
   to list registry IDs, desired states and readable Samba journal summaries.
   Omit the identity ID and expected revision. A `null` journal means the

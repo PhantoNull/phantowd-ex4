@@ -26,7 +26,9 @@ import (
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/runtimebundle"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/servicestatus"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/smbexec"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/smbprovision"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/updatetrial"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/serviceaccounts"
 	"golang.org/x/sys/unix"
 )
 
@@ -151,7 +153,14 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 	var enrollment *runtimebundle.SambaConfiguration
 	var smbBackend *smbexec.EnrollmentBackend
 	if approval != nil && approval.SMB != nil {
-		identities, enrollment, smbBackend, err = openRC0SambaIdentities(ctx, stateRoot, samba, nil)
+		identities, enrollment, smbBackend, err = openRC0SambaIdentityBackend(ctx, stateRoot, samba, nil,
+			func(ctx context.Context, account serviceaccounts.Account) error {
+				services := runtimeOwners.Load()
+				if services == nil || services.smb == nil {
+					return errRC0Review
+				}
+				return services.smb.revokeDisabledAccount(ctx, account)
+			})
 	} else {
 		identities, err = openRC0ServiceIdentities(stateRoot)
 	}
@@ -202,7 +211,18 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 			return observeRC0UpdateTrialStatus(ctx, stateRoot)
 		}, func(ctx context.Context) (naspolicyrpc.StateMedia, *naspolicyrpc.StateMediaUsage) {
 			return observeRC0StateMediaUsage(ctx, stateRoot)
-		}, storage.Capacities)
+		}, storage.Capacities, identities.ReviewAccounts, func(ctx context.Context) (smbprovision.SessionCounts, error) {
+			if services := runtimeOwners.Load(); services != nil {
+				return services.smb.sessionCounts(ctx)
+			}
+			return smbprovision.SessionCounts{}, errRC0Review
+		}, func(ctx context.Context, request naspolicyrpc.SambaDisableRequest) error {
+			services := runtimeOwners.Load()
+			if services == nil || control == nil || !control.ready.Load() || control.stopping.Load() {
+				return naspolicystore.ErrBusy
+			}
+			return services.smb.disableAccount(ctx, request.RegistryRevision, request.JournalRevision, request.AccountID)
+		})
 	if err != nil {
 		return err
 	}
@@ -266,6 +286,7 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 					return rc0StartupFailure(rc0StartupSMB, err)
 				}
 				control.stopSamba = smb.Stop
+				control.logoffSamba = smb.logoffAccount
 			}
 			startCtx := ctx
 			if recovery != nil {

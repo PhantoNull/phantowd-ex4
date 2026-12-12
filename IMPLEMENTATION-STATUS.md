@@ -68,8 +68,21 @@ case locally using the normal ARMv5 API on a private copy of the
 [archived RC0 kernel and userspace](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46212415784).
 The original archive hashes were verified before and afterward.
 The clean-image workflow runs this case in both independent builds.
-Physical load, temperatures, throughput and power interruption remain
-qualification work.
+
+A separate mixed case disables the active SMB account through authenticated
+HTTPS after both transfer rounds. Source `c407f3e1` passed that case on the
+verified RC0 ARMv5 kernel and userspace from `6ccfa97b` using an independently
+built management executable and test initiator. The guest refused fresh SMB
+authentication and preserved the original SMB file. The same NFS mount
+fsynced a new file, and the same iSCSI socket flushed and read back distinct
+blocks on both LUNs. The server independently checked the original backing
+files and the three admitted services before the ordinary drain. The
+clean-image workflow runs the dedicated case in addition to the baseline.
+The diagnostic mixed replay confirmed the Samba journal but exhausted the
+operation budget during final authority verification. The supervisor now
+relies on the journaled owner's full identity check during mutation and
+allows a longer bound for this operation. Physical load, temperatures,
+throughput and power interruption remain qualification work.
 
 ## RC0 isolated Samba child
 

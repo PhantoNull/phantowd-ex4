@@ -55,9 +55,17 @@ MIXED_LISTENING = "PHANTOWD_RC0_MIXED_LISTENING scope=qemu-armv5"
 MIXED_SOCKET_DRAIN = (
     "PHANTOWD_RC0_MIXED_SOCKET_DRAIN tcp_listeners=zero bound_udp=zero before_start=verified after_drain=verified"
 )
+MIXED_SAMBA_DISABLE = "mixed-samba-disable"
+MIXED_SAMBA_DISABLE_RESULT = {
+    "server": ("PHANTOWD_RC0_MIXED_SAMBA_DISABLE_SERVER target_before=1 target_after=0 "
+               "journal=9 smb_data=retained nfs_backing=verified iscsi_luns=2 https=admitted"),
+    "client": ("PHANTOWD_RC0_MIXED_SAMBA_DISABLE_CLIENT smb_fresh=refused original_nfs_mount=fsynced "
+               "original_iscsi_socket=flushed luns=2"),
+}
 DEFERRED_CLIENT_MARKERS = {
     "smb": SMB_LISTENING,
     "mixed": MIXED_LISTENING,
+    MIXED_SAMBA_DISABLE: MIXED_LISTENING,
     "mixed-cooling-loss": MIXED_LISTENING,
     "mixed-storage-read-only": MIXED_LISTENING,
     "mixed-disk-detach": MIXED_LISTENING,
@@ -158,7 +166,19 @@ PAIRS = {
     "smb": {
         "server": (
             SMB_ENROLLMENT,
+            "PHANTOWD_RC0_SAMBA_SESSION_COUNTS writer=1 peer=0 complete=verified "
+            "https=authenticated anonymous=refused fields=matched",
+            "PHANTOWD_RC0_SAMBA_CONTROL_PING writer=1 peer=0 owned_pid=verified generation=qualified reply=confirmed",
             SMB_STOP,
+            "PHANTOWD_RC0_SAMBA_SESSION_COUNTS writer=0 peer=1 complete=verified "
+            "https=authenticated anonymous=refused fields=matched",
+            "PHANTOWD_RC0_SAMBA_CONTROL_PING writer=0 peer=1 owned_pid=verified generation=qualified reply=confirmed",
+            "PHANTOWD_RC0_SMB_DISABLED_BOOT boot=init registry_revision=5 samba_revision=11 "
+            "policy=original peer=verified drain=verified",
+            "PHANTOWD_RC0_SAMBA_OWNED_LOGOFF target_before=2 target_after=0 peer_before=1 peer_after=1 "
+            "stale=refused unknown=refused journal=unchanged",
+            "PHANTOWD_RC0_SAMBA_MANAGED_DISABLE target_before=2 target_after=0 peer_before=1 peer_after=1 "
+            "anonymous=refused csrf=refused stale=refused unknown=refused journal=15 replay=refused",
             "PHANTOWD_RC0_SMB_ROTATION_SERVER live=refused stale=refused disabled=verified "
             "replacement_while_disabled=verified explicitly_enabled=verified boot=init https=preserved",
             "PHANTOWD_RC0_STATE_UNMOUNTED phase=smb-server",
@@ -166,7 +186,11 @@ PAIRS = {
         "client": (
             "PHANTOWD_RC0_SMB_RESTORED_ACL read=verified denied=verified",
             "PHANTOWD_RC0_SMB_RESTORED_DEFAULT_ACL new_file=verified read=verified denied=verified",
+            "PHANTOWD_RC0_SMB_DISABLED_CLIENT previous_password=refused replacement_password=refused "
+            "peer=authenticated peer_file=verified",
             "PHANTOWD_RC0_SMB_ROTATION_CLIENT old_password=refused new_password=authenticated prior_file=verified acl=retained",
+            "PHANTOWD_RC0_SAMBA_OWNED_LOGOFF_CLIENT original_peer_read=verified fresh_writer_login=verified",
+            "PHANTOWD_RC0_SAMBA_MANAGED_DISABLE_CLIENT original_peer_read=verified fresh_writer_login=refused",
             SMB_CLIENT,
         ),
     },
@@ -342,6 +366,12 @@ PAIRS = {
     },
 }
 
+PAIRS[MIXED_SAMBA_DISABLE] = {
+    "server": (*PAIRS["mixed"]["server"][:-1], MIXED_SAMBA_DISABLE_RESULT["server"],
+               f"PHANTOWD_RC0_STATE_UNMOUNTED phase={MIXED_SAMBA_DISABLE}-server"),
+    "client": (*PAIRS["mixed"]["client"], MIXED_SAMBA_DISABLE_RESULT["client"]),
+}
+
 for index, stage in enumerate(("seed", "candidate", "fallback")):
     protocol = f"nfs-archive-{stage}"
     PAIRS[protocol] = {
@@ -513,15 +543,20 @@ def check_guest(protocol, role, code, log, archive_rollback=False, squashfs=Fals
                 sequence.append(REBOOT)
         if sequence != expected:
             raise RuntimeError(f"RC0 disk detach {role} lacks the ordered quarantine evidence")
-    if protocol == "mixed" and require_full_volume and lines.count(MIXED_FULL_VOLUME[role]) != 1:
+    mixed_workload = protocol in ("mixed", MIXED_SAMBA_DISABLE)
+    if mixed_workload and require_full_volume and lines.count(MIXED_FULL_VOLUME[role]) != 1:
         raise RuntimeError(f"RC0 mixed {role} lacks the full data volume result")
-    if protocol == "mixed":
+    if mixed_workload:
         iscsi = [line for line in lines if line.startswith("PHANTOWD_RC0_MIXED_FULL_ISCSI_")]
         if (require_full_volume or iscsi) and iscsi != [MIXED_FULL_ISCSI[role]]:
             raise RuntimeError(f"RC0 mixed {role} lacks the full-volume iSCSI result")
         terminal = PAIRS["mixed"]["server"][-2] if role == "server" else PAIRS["mixed"]["client"][0]
         check_mixed_oom(lines, terminal, required=require_no_oom)
-    if protocol == "mixed" and role == "server":
+        if protocol == MIXED_SAMBA_DISABLE:
+            end = MIXED_SOCKET_DRAIN if role == "server" else terminal
+            if end not in lines or lines.index(MIXED_SAMBA_DISABLE_RESULT[role]) >= lines.index(end):
+                raise RuntimeError(f"RC0 mixed {role} did not verify Samba disable before drain")
+    if mixed_workload and role == "server":
         drain = [line for line in lines if line.startswith("PHANTOWD_RC0_MIXED_SOCKET_DRAIN")]
         if (require_socket_drain or drain) and (
                 drain != [MIXED_SOCKET_DRAIN] or lines.index(MIXED_SOCKET_DRAIN) >= lines.index(terminal)):
@@ -932,10 +967,10 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
                 worker, log = workers[role]
                 code = worker.poll()
                 if code is not None:
+                    mixed_workload = protocol in ("mixed", MIXED_SAMBA_DISABLE)
                     check_guest(protocol, role, code, log, archive_rollback, squashfs=squashfs,
-                                require_full_volume=protocol == "mixed", require_memory_pressure=protocol == "mixed",
-                                require_no_oom=protocol == "mixed",
-                                require_socket_drain=protocol == "mixed",
+                                require_full_volume=mixed_workload, require_memory_pressure=mixed_workload,
+                                require_no_oom=mixed_workload, require_socket_drain=mixed_workload,
                                 require_cooling_iscsi_read=protocol == "mixed-cooling-loss",
                                 require_samba_state_recovery=samba_state_recovery)
                     pending.remove(role)
@@ -1069,6 +1104,15 @@ if __name__ == "__main__":
                 "--iscsi-evidence": "iscsi",
             }[sys.argv[1]]
             verify_service_evidence(*map(Path, sys.argv[2:]), protocol)
+        elif sys.argv[1:2] == ["--mixed-samba-disable-evidence"]:
+            if len(sys.argv) != 4:
+                sys.exit("Usage: qemu-rc0-pair.py --mixed-samba-disable-evidence SERVER_LOG CLIENT_LOG")
+            for role, log in zip(("server", "client"), map(Path, sys.argv[2:]), strict=True):
+                lines = log.read_text(errors="replace").splitlines()
+                if lines.count(EXT2_ROOT) != 1 or SQUASHFS_ROOT in lines:
+                    raise RuntimeError(f"RC0 mixed Samba disable {role} lacks the ext2 boot")
+                check_guest(MIXED_SAMBA_DISABLE, role, 0, log, require_full_volume=True,
+                            require_memory_pressure=True, require_no_oom=True, require_socket_drain=True)
         elif sys.argv[1:2] == ["--mixed-storage-read-only-evidence"]:
             if len(sys.argv) != 4:
                 sys.exit("Usage: qemu-rc0-pair.py --mixed-storage-read-only-evidence SERVER_LOG CLIENT_LOG")

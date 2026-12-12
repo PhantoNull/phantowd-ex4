@@ -60,7 +60,7 @@ func smbCheckpointIndex(phase string) int {
 	}
 }
 
-func seedSMBUnixIdentity(ctx context.Context) (result error) {
+func seedSMBUnixIdentity(ctx context.Context, id, name string, revision uint64, number uint32) (result error) {
 	inventory := func(context.Context) (serviceaccounts.Reservations, error) {
 		return serviceaccounts.Reservations{UIDs: []uint32{}, GIDs: []uint32{}, Names: []string{}}, nil
 	}
@@ -74,14 +74,14 @@ func seedSMBUnixIdentity(ctx context.Context) (result error) {
 		return err
 	}
 	defer func() { result = errors.Join(result, native.Close()) }()
-	account, err := native.Reserve(ctx, 1, smbID, smbName)
+	account, err := native.Reserve(ctx, revision, id, name)
 	if err != nil {
 		return err
 	}
-	if account.UID != 23000 || account.GID != 23000 {
+	if account.UID != number || account.GID != number {
 		return errors.New("fixture Unix identity differs")
 	}
-	operation := native.Operation(smbID)
+	operation := native.Operation(id)
 	for attempt := 0; attempt < 2; attempt++ {
 		journal, err := operation.Load(ctx)
 		if err != nil {
@@ -94,28 +94,28 @@ func seedSMBUnixIdentity(ctx context.Context) (result error) {
 	return nil
 }
 
-func configureSMBAccount(ctx context.Context, action string, secret []byte) error {
-	cmd := exec.CommandContext(ctx, api, "--configure-rc0-samba-account="+action, "--rc0-samba-identity-id="+smbID)
+func configureSMBAccount(ctx context.Context, id, action string, secret []byte) error {
+	cmd := exec.CommandContext(ctx, api, "--configure-rc0-samba-account="+action, "--rc0-samba-identity-id="+id)
 	return provision(ctx, cmd, root, secret)
 }
 
 func seedSMBAccount(ctx context.Context, secret []byte) error {
-	if err := seedSMBUnixIdentity(ctx); err != nil {
+	if err := seedSMBUnixIdentity(ctx, smbID, smbName, 1, 23000); err != nil {
 		return err
 	}
-	if err := configureSMBAccount(ctx, "enable", nil); err == nil || ctx.Err() != nil {
+	if err := configureSMBAccount(ctx, smbID, "enable", nil); err == nil || ctx.Err() != nil {
 		return errors.New("Samba enabled an account before credential setup")
 	}
-	if err := configureSMBAccount(ctx, "create-disabled", nil); err != nil {
+	if err := configureSMBAccount(ctx, smbID, "create-disabled", nil); err != nil {
 		return fmt.Errorf("create disabled account: %w", err)
 	}
-	if err := configureSMBAccount(ctx, "set-password", secret); err != nil {
+	if err := configureSMBAccount(ctx, smbID, "set-password", secret); err != nil {
 		return fmt.Errorf("set initial password: %w", err)
 	}
-	if err := configureSMBAccount(ctx, "set-password", []byte("unexpected replacement password")); err == nil || ctx.Err() != nil {
+	if err := configureSMBAccount(ctx, smbID, "set-password", []byte("unexpected replacement password")); err == nil || ctx.Err() != nil {
 		return errors.New("initial Samba password action accepted a replacement")
 	}
-	if err := configureSMBAccount(ctx, "enable", nil); err != nil {
+	if err := configureSMBAccount(ctx, smbID, "enable", nil); err != nil {
 		return fmt.Errorf("enable provisioned account: %w", err)
 	}
 	return nil
@@ -131,6 +131,9 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 	}
 	volumes := fmt.Sprintf(`"volumes":[{"id":"boot-data","filesystem_uuid":%q}]`, storageUUID)
 	users, shares := fixtureSMBPolicy()
+	if phase == "smb-server" {
+		users, shares = fixtureSMBPolicyWithRotationPeer(users, shares)
+	}
 	confirmed := strings.NewReplacer(`"volumes":[]`, volumes, `"users":[]`, users, `"shares":[]`, shares).Replace(policy)
 	step := smbCheckpointIndex(phase)
 	reopen := step > 0
@@ -172,6 +175,9 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 		if err := prepareSMBRestoredFiles(dir); err != nil {
 			return fmt.Errorf("attach restored SMB files: %w", err)
 		}
+		if err := seedFixtureSMBRotationPeer(ctx); err != nil {
+			return fmt.Errorf("prepare independent Samba peer: %w", err)
+		}
 	}
 	if err := errors.Join(os.WriteFile(proof, []byte(confirmed), 0600), prepareNetworkStorageApproval("smb", nic.Index)); err != nil {
 		return err
@@ -193,7 +199,7 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 	if err := runInitHook(ctx, "start"); err != nil {
 		return fmt.Errorf("SMB normal startup: %w", err)
 	}
-	if err := configureSMBAccount(ctx, "enable", nil); err == nil || ctx.Err() != nil {
+	if err := configureSMBAccount(ctx, smbID, "enable", nil); err == nil || ctx.Err() != nil {
 		return errors.New("offline Samba configuration accepted a live state mount")
 	}
 	if phase == "smb-server" {
@@ -250,6 +256,14 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 	if _, err := observeServiceStatus(ctx, credentials, "smb", "admitted"); err != nil {
 		return fmt.Errorf("HTTPS after SMB drain refusal: %w", err)
 	}
+	if phase == "smb-server" {
+		if err := proveFixtureSambaAccountHTTPS(ctx, credentials, "enabled", 7); err != nil {
+			return err
+		}
+		if err := proveFixtureSambaSessionCounts(ctx, credentials, 1, 0); err != nil {
+			return err
+		}
+	}
 	if _, err := io.WriteString(peer, "fenced\n"); err != nil {
 		return err
 	}
@@ -282,7 +296,9 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 	}
 	if phase == "smb-server" {
 		rotationStarted := time.Now()
-		if err := rotateFixtureSMBAccount(ctx); err != nil {
+		if err := rotateFixtureSMBAccount(ctx, func() error {
+			return proveFixtureDisabledSMBBoot(ctx, peer, credentials, confirmed)
+		}); err != nil {
 			return fmt.Errorf("offline SMB rotation: %w", err)
 		}
 		fmt.Printf("PHANTOWD_RC0_SMB_ROTATION_TIMING phase=offline elapsed_us=%d\n", time.Since(rotationStarted).Microseconds())
@@ -298,11 +314,17 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 		if _, err := observeServiceStatus(ctx, credentials, "smb", "admitted"); err != nil {
 			return fmt.Errorf("confirm SMB ready after rotation: %w", err)
 		}
+		if err := proveFixtureSambaAccountHTTPS(ctx, credentials, "enabled", 13); err != nil {
+			return err
+		}
 		fmt.Printf("PHANTOWD_RC0_SMB_ROTATION_TIMING phase=restart elapsed_us=%d\n", time.Since(restartStarted).Microseconds())
 		if _, err := io.WriteString(peer, "rotated\n"); err != nil {
 			return err
 		}
 		if err := readNFSTestMessage(peer, "rotation-verified\n"); err != nil {
+			return err
+		}
+		if err := proveFixtureSambaLogoff(ctx, peer, credentials); err != nil {
 			return err
 		}
 		if err := runInitHook(ctx, "stop"); err != nil {
@@ -581,6 +603,15 @@ func smbClient(ctx context.Context, phase string) error {
 		return err
 	}
 	if phase == "smb-client" {
+		if err := readNFSTestMessage(peer, "replacement-disabled\n"); err != nil {
+			return err
+		}
+		if err := proveFixtureDisabledSMBClient(ctx, peer); err != nil {
+			return err
+		}
+		if _, err := io.WriteString(peer, "disabled-verified\n"); err != nil {
+			return err
+		}
 		if err := readNFSTestMessage(peer, "rotated\n"); err != nil {
 			return err
 		}
@@ -588,6 +619,9 @@ func smbClient(ctx context.Context, phase string) error {
 			return err
 		}
 		if _, err := io.WriteString(peer, "rotation-verified\n"); err != nil {
+			return err
+		}
+		if err := proveFixtureSambaLogoffClient(ctx, peer); err != nil {
 			return err
 		}
 	}

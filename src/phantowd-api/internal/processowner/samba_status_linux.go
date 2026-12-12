@@ -130,24 +130,37 @@ func (d *SambaDaemon) sambaStatusIdentity(proc, root *os.File) ([5]sambaDirector
 }
 
 func (d *SambaDaemon) observeActivity(ctx context.Context) (smbprovision.Activity, error) {
-	var empty smbprovision.Activity
+	var activity smbprovision.Activity
+	err := d.captureStatus(ctx, nil, func(data []byte) error {
+		var err error
+		activity, err = smbprovision.ParseActivity(data)
+		return err
+	})
+	return activity, err
+}
+
+type sambaControlRequest struct {
+	accountName string // empty selects the read-only ping
+}
+
+func (d *SambaDaemon) captureStatus(ctx context.Context, request *sambaControlRequest, decode func([]byte) error) error {
 	if ctx.Err() != nil || d.status != nil || !d.sambaProcessAlive() {
-		return empty, errors.Join(ErrUnavailable, ctx.Err())
+		return errors.Join(ErrUnavailable, ctx.Err())
 	}
 	fd, err := unix.Open("/proc/"+strconv.Itoa(d.owner.current.pid),
 		unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return empty, ErrUnavailable
+		return ErrUnavailable
 	}
 	proc := os.NewFile(uintptr(fd), "owned-samba-proc-directory")
 	defer proc.Close()
 	var fs unix.Statfs_t
 	if unix.Fstatfs(fd, &fs) != nil || fs.Type != unix.PROC_SUPER_MAGIC {
-		return empty, ErrReviewRequired
+		return ErrReviewRequired
 	}
 	root, err := viaProcDirectory(proc, "root", unix.O_DIRECTORY)
 	if err != nil {
-		return empty, err
+		return err
 	}
 	defer root.Close()
 	bound, err := d.sambaStatusIdentity(proc, root)
@@ -155,28 +168,48 @@ func (d *SambaDaemon) observeActivity(ctx context.Context) (smbprovision.Activit
 		if errors.Is(err, ErrReviewRequired) {
 			d.review = true
 		}
-		return empty, fmt.Errorf("verify owned Samba status root: %w", err)
+		return fmt.Errorf("verify owned Samba status root: %w", err)
+	}
+	args := []string{"--run-rc0-samba-status"}
+	var target smbprovision.ControlTarget
+	if request != nil {
+		target, err = smbprovision.ReadControlTarget(root, d.owner.current.pid)
+		if err != nil {
+			return fmt.Errorf("verify owned Samba messaging target: %w", err)
+		}
+		if request.accountName == "" {
+			args[0] = "--run-rc0-samba-control-ping=" + target.Destination()
+		} else {
+			args = []string{"--run-rc0-samba-control-logoff=" + target.Destination(), "--rc0-samba-control-account=" + request.accountName}
+		}
 	}
 	input, err := smbprovision.SealWorkerInput(nil)
 	if err != nil {
-		return empty, err
+		return err
 	}
 	defer input.Close()
 	capture, err := NewCapture(CaptureSpec{
-		ExecutableLabel: "/usr/bin/phantowd-api", Args: []string{"--run-rc0-samba-status"},
+		ExecutableLabel: "/usr/bin/phantowd-api", Args: args,
 		RunAs: &Credentials{}, Timeout: 15 * time.Second, StopTimeout: time.Second,
 	}, d.files[len(d.files)-1], input)
 	if err != nil {
-		return empty, err
+		return err
 	}
 	retained, err := unix.FcntlInt(root.Fd(), unix.F_DUPFD_CLOEXEC, 0)
 	if err != nil {
-		return empty, errors.Join(err, capture.Close(context.Background()))
+		return errors.Join(err, capture.Close(context.Background()))
 	}
 	capture.fixtureInputs = []*os.File{os.NewFile(uintptr(retained), "owned-samba-status-root")}
 	capture.fixtureInputsValid = func() bool {
 		current, err := d.sambaStatusIdentity(proc, capture.fixtureInputs[0])
-		return err == nil && current == bound
+		if err != nil || current != bound {
+			return false
+		}
+		if request == nil {
+			return true
+		}
+		retainedTarget, err := smbprovision.ReadControlTarget(capture.fixtureInputs[0], d.owner.current.pid)
+		return err == nil && retainedTarget == target
 	}
 	capture.stdoutLimit = smbprovision.MaxStatusBytes
 	capture.dieWithParent = true
@@ -186,30 +219,38 @@ func (d *SambaDaemon) observeActivity(ctx context.Context) (smbprovision.Activit
 	defer clear(output.Stderr)
 	if err := capture.Close(context.Background()); err != nil {
 		d.review = true
-		return empty, ErrReviewRequired
+		return ErrReviewRequired
 	}
 	d.status = nil
 	if errors.Is(captureErr, ErrReviewRequired) {
 		d.review = true
-		return empty, ErrReviewRequired
+		return ErrReviewRequired
 	}
 	if captureErr != nil {
-		return empty, fmt.Errorf("capture owned Samba status: %w", captureErr)
+		return fmt.Errorf("capture owned Samba status: %w", captureErr)
 	}
 	// Samba probes the interfaces named in the service configuration. The
 	// disconnected status namespace intentionally has none of those links.
 	const isolatedNetworkNotice = "WARNING: no network interfaces found\n"
 	expectedDiagnostics := len(output.Stderr) == 0 || string(output.Stderr) == isolatedNetworkNotice
 	if output.Kind != CaptureExited || output.ExitCode != 0 || !expectedDiagnostics {
-		return empty, fmt.Errorf("Samba status worker outcome %d, exit %d, diagnostics %d bytes: %w",
+		return fmt.Errorf("Samba status worker outcome %d, exit %d, diagnostics %d bytes: %w",
 			output.Kind, output.ExitCode, len(output.Stderr), ErrUnavailable)
 	}
 	if !d.sambaProcessAlive() {
-		return empty, ErrUnavailable
+		return ErrUnavailable
 	}
-	result, err := smbprovision.ParseActivity(output.Stdout)
-	if err != nil {
-		return empty, fmt.Errorf("Samba status output does not match the admitted census: %w", ErrUnavailable)
+	if request != nil {
+		if request.accountName == "" && !target.AcceptsPingReply(string(output.Stdout)) {
+			return fmt.Errorf("Samba did not reply from the owned process: %w", ErrUnavailable)
+		}
+		if request.accountName != "" && len(output.Stdout) != 0 {
+			return fmt.Errorf("unexpected Samba logoff worker output: %w", ErrUnavailable)
+		}
+		return nil
 	}
-	return result, nil
+	if err := decode(output.Stdout); err != nil {
+		return fmt.Errorf("Samba status output does not match the admitted census: %w", ErrUnavailable)
+	}
+	return nil
 }

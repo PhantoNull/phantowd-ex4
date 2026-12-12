@@ -14,10 +14,12 @@ import (
 	"net/netip"
 	"sync"
 
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/identityowner"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicy"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicystore"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/networkpolicy"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/servicestatus"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/smbprovision"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/updatetrial"
 )
 
@@ -142,6 +144,44 @@ func (c *Client) VolumeCapacities(ctx context.Context) ([]VolumeCapacity, error)
 	return report, nil
 }
 
+// Account review is small enough to fit one bounded reply at the registry's
+// current live-user limit, including maximum-length IDs and names.
+const maxAccountReviewBytes = 64 << 10
+
+func (c *Client) ReviewAccounts(ctx context.Context) (identityowner.AccountsReview, error) {
+	var report identityowner.AccountsReview
+	err := c.call(ctx, accountReview, 0, nil, func(revision uint64, payload []byte) bool {
+		if len(payload) > maxAccountReviewBytes || json.Unmarshal(payload, &report) != nil ||
+			revision != report.RegistryRevision || !report.Valid() {
+			return false
+		}
+		canonical, err := json.Marshal(report)
+		return err == nil && bytes.Equal(canonical, payload)
+	})
+	if err != nil {
+		return identityowner.AccountsReview{}, err
+	}
+	return report, nil
+}
+
+const maxSambaCountsBytes = 16 << 10
+
+func (c *Client) SambaSessionCounts(ctx context.Context) (smbprovision.SessionCounts, error) {
+	var report smbprovision.SessionCounts
+	err := c.call(ctx, sambaCounts, 0, nil, func(revision uint64, payload []byte) bool {
+		if len(payload) > maxSambaCountsBytes || json.Unmarshal(payload, &report) != nil ||
+			revision != report.RegistryRevision || !report.Valid() {
+			return false
+		}
+		canonical, err := json.Marshal(report)
+		return err == nil && bytes.Equal(canonical, payload)
+	})
+	if err != nil {
+		return smbprovision.SessionCounts{}, err
+	}
+	return report, nil
+}
+
 func (c *Client) ConfirmIPv4Trial(ctx context.Context, local netip.Addr, digest [32]byte) (bool, error) {
 	if !local.Is4() || !local.IsGlobalUnicast() {
 		return false, networkpolicy.ErrTrial
@@ -253,12 +293,16 @@ func (c *Client) call(ctx context.Context, action byte, expected uint64, payload
 	callBudget := budget
 	if action == networkStart {
 		callBudget = networkStartBudget
+	} else if action == sambaDisable {
+		callBudget = sambaDisableWireBudget
 	}
-	readOnly := action == policySnapshot || action == runtimeStatus || action == networkOffer || action == volumeCapacity
+	readOnly := action == policySnapshot || action == runtimeStatus || action == networkOffer ||
+		action == volumeCapacity || action == accountReview || action == sambaCounts
 	exchange := ctx
-	if readOnly {
-		// Once a read starts on this single stream, finish and validate its
-		// frame within the wire budget even if the caller stops waiting.
+	if readOnly || action == sambaDisable {
+		// Finish the admitted exchange within its wire budget if HTTP goes
+		// away. For disable this preserves the journal outcome and keeps
+		// account review available after the caller reconnects.
 		exchange = context.WithoutCancel(ctx)
 	}
 	op, cancel := context.WithTimeout(exchange, callBudget)

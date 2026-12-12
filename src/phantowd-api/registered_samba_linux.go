@@ -7,9 +7,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sync"
 	"time"
 
@@ -23,6 +25,7 @@ import (
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/runtimebundle"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/servicestatus"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/smbprovision"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/serviceaccounts"
 	"golang.org/x/sys/unix"
 )
 
@@ -32,6 +35,8 @@ type registeredSamba struct {
 	volumes       *mountowner.MountedVolumeSet
 	policy        *naspolicystore.Lease
 	identity      *identityowner.FileServiceLease
+	identities    *identityowner.Owner
+	accounts      serviceaccounts.Registry
 	candidate     fileserviceplan.SambaIsolatedCandidate
 	verifyState   func() error
 	network       *os.File
@@ -75,7 +80,7 @@ func prepareRegisteredSamba(ctx context.Context, g registeredSambaGrants) (_ *re
 	if len(document.FileServices.Shares.Shares) == 0 {
 		return nil, errRC0Review
 	}
-	s := &registeredSamba{storage: g.storage, verifyState: g.verifyState}
+	s := &registeredSamba{storage: g.storage, identities: g.identity, verifyState: g.verifyState}
 	defer func() {
 		cause, retained := constructionreview.Rollback(result, s.release)
 		if retained {
@@ -94,6 +99,7 @@ func prepareRegisteredSamba(ctx context.Context, g registeredSambaGrants) (_ *re
 	if err != nil {
 		return nil, err
 	}
+	s.accounts = identity.Registry
 	s.volumes, err = s.storage.Volumes(ctx)
 	if err != nil {
 		return nil, err
@@ -250,17 +256,37 @@ func (s *registeredSamba) openIngress(ctx context.Context, endpoint rc0ServiceEn
 }
 
 func (s *registeredSamba) check(ctx context.Context) error {
-	info, err := os.Lstat(s.privatePath)
-	if err != nil || info.Mode() != os.ModeDir|0700 || !os.SameFile(s.privateInfo, info) {
-		return errRC0Review
-	}
-	if err := s.checkStorage(ctx); err != nil {
+	if err := s.checkPlacement(ctx); err != nil {
 		return err
 	}
 	plan, err := fileserviceplan.BuildFromLeasedNASOwners(ctx, s.policy, 0, s.identity, s.volumes)
 	if err != nil || !s.candidate.FreshAgainst(plan.Freshness()) {
 		return errors.Join(errRC0Review, err)
 	}
+	return s.verifyPrepared(ctx)
+}
+
+func (s *registeredSamba) checkPlacement(ctx context.Context) error {
+	info, err := os.Lstat(s.privatePath)
+	if err != nil || info.Mode() != os.ModeDir|0700 || !os.SameFile(s.privateInfo, info) {
+		return errRC0Review
+	}
+	return s.checkStorage(ctx)
+}
+
+func (s *registeredSamba) checkDisableInputs(ctx context.Context) error {
+	if err := s.checkPlacement(ctx); err != nil {
+		return err
+	}
+	if err := s.policy.Verify(ctx); err != nil {
+		return err
+	}
+	// DisableForFileService re-observes the complete identity and passdb
+	// against the retained fingerprint under its mutation lock.
+	return s.verifyPrepared(ctx)
+}
+
+func (s *registeredSamba) verifyPrepared(ctx context.Context) error {
 	config, err := s.configuration.DuplicateRoot(ctx)
 	if err != nil {
 		return err
@@ -270,6 +296,123 @@ func (s *registeredSamba) check(ctx context.Context) error {
 
 func (s *registeredSamba) checkStorage(ctx context.Context) error {
 	return s.storage.verifyServiceVolumes(ctx, s.volumes)
+}
+
+func (s *registeredSamba) sessionCounts(ctx context.Context) (smbprovision.SessionCounts, error) {
+	if s == nil || ctx == nil || ctx.Err() != nil || !s.mu.TryLock() {
+		return smbprovision.SessionCounts{}, errRC0Review
+	}
+	defer s.mu.Unlock()
+	if !s.started || s.stopped || s.closed || s.review != nil {
+		return smbprovision.SessionCounts{}, errRC0Review
+	}
+	// Management cannot change the registry during this owner lifetime. The
+	// census uses the roster retained by the same admission as this daemon.
+	// Leave time for the status worker to settle and the shared channel to
+	// return an unavailable report before its operation deadline.
+	sample, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	return s.daemon.ObserveSessionCounts(sample, s.accounts)
+}
+
+func (s *registeredSamba) logoffAccount(ctx context.Context, expected uint64, id string) error {
+	if s == nil || ctx.Err() != nil || !s.mu.TryLock() {
+		return errRC0LogoffRefused
+	}
+	defer s.mu.Unlock()
+	if !s.started || s.stopped || s.closed || s.review != nil || s.accounts.Revision != expected {
+		return errRC0LogoffRefused
+	}
+	err := s.daemon.LogoffAccount(ctx, s.accounts, id)
+	if errors.Is(err, processowner.ErrInvalid) && !errors.Is(err, processowner.ErrReviewRequired) {
+		return errRC0LogoffRefused
+	}
+	return err
+}
+
+// revokeDisabledAccount is bound at boot to the identity backend. The only
+// caller of its Disable operation holds s.mu while the identity owner records
+// the intent and verifies the successor; taking either lock here would reenter.
+func (s *registeredSamba) revokeDisabledAccount(ctx context.Context, account serviceaccounts.Account) error {
+	if !slices.ContainsFunc(s.accounts.Accounts, func(admitted serviceaccounts.Account) bool {
+		return admitted.ID == account.ID && admitted.Name == account.Name &&
+			admitted.UID == account.UID && admitted.GID == account.GID && admitted.State != serviceaccounts.Retired
+	}) {
+		return errRC0Review
+	}
+	return s.daemon.LogoffAccount(ctx, s.accounts, account.ID)
+}
+
+func (s *registeredSamba) disableAccount(ctx context.Context, registry, journal uint64, id string) error {
+	if s == nil || ctx.Err() != nil {
+		return naspolicystore.ErrBusy
+	}
+	if s.accounts.Revision != registry || !slices.ContainsFunc(s.accounts.Accounts, func(account serviceaccounts.Account) bool {
+		return account.ID == id && account.State == serviceaccounts.Enabled
+	}) {
+		return naspolicystore.ErrConflict
+	}
+	// The storage watcher can be sampling the original media. Wait briefly
+	// at admission without retrying any account operation.
+	admission, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+	defer cancel()
+	retry := time.NewTicker(50 * time.Millisecond)
+	defer retry.Stop()
+	for !s.mu.TryLock() {
+		select {
+		case <-admission.Done():
+			return naspolicystore.ErrBusy
+		case <-retry.C:
+		}
+	}
+	defer s.mu.Unlock()
+	if !s.started || s.stopped || s.closed || s.review != nil || ctx.Err() != nil {
+		return naspolicystore.ErrBusy
+	}
+	review, err := s.identities.ReviewAccounts(ctx)
+	if err != nil {
+		return naspolicystore.ErrBusy
+	}
+	if review.RegistryRevision != registry || !slices.ContainsFunc(review.Accounts, func(account identityowner.AccountReview) bool {
+		return account.ID == id && account.SambaStatus == smbprovision.Enabled && account.SambaRevision == journal
+	}) {
+		return naspolicystore.ErrConflict
+	}
+	if err := s.checkDisableInputs(ctx); err != nil {
+		if ctx.Err() != nil {
+			return naspolicystore.ErrBusy
+		}
+		return s.retainDisableReview("service preflight", err)
+	}
+	next, err := s.identities.SMB(id).DisableForFileService(ctx, journal, s.identity)
+	if err != nil {
+		switch {
+		case errors.Is(err, identityowner.ErrReview):
+			return s.retainDisableReview("journal and session confirmation", err)
+		case errors.Is(err, smbprovision.ErrConflict), errors.Is(err, smbprovision.ErrInvalid):
+			return naspolicystore.ErrConflict
+		default:
+			return naspolicystore.ErrBusy
+		}
+	}
+	s.identity = next
+	plan, err := fileserviceplan.BuildFromLeasedNASOwners(ctx, s.policy, 0, s.identity, s.volumes)
+	if err != nil {
+		return s.retainDisableReview("identity handoff", err)
+	}
+	s.candidate, err = s.candidate.WithDisabledAccount(plan)
+	if err == nil {
+		err = s.verifyPrepared(ctx)
+	}
+	if err != nil {
+		return s.retainDisableReview("daemon inputs", err)
+	}
+	return nil
+}
+
+func (s *registeredSamba) retainDisableReview(stage string, cause error) error {
+	log.Printf("RC0 Samba disable requires review during %s: %v", stage, cause)
+	return s.retain(errors.Join(cause, s.daemon.Abort()))
 }
 
 func (s *registeredSamba) Start(ctx context.Context) error {

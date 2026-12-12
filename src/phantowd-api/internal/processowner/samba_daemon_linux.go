@@ -9,11 +9,13 @@ import (
 	"net/netip"
 	"os"
 	"runtime"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/smbprovision"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/serviceaccounts"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/shareconfig"
 	"golang.org/x/sys/unix"
 )
@@ -267,6 +269,88 @@ func (d *SambaDaemon) ObserveActivity(ctx context.Context) (smbprovision.Activit
 		return smbprovision.Activity{}, ErrUnavailable
 	}
 	return d.observeActivity(ctx)
+}
+
+// ObserveSessionCounts obtains the complete session records using the same
+// retained process and status worker as the graceful drain observation.
+func (d *SambaDaemon) ObserveSessionCounts(ctx context.Context, registry serviceaccounts.Registry) (smbprovision.SessionCounts, error) {
+	if d == nil || d.self != d || ctx == nil || !d.mu.TryLock() {
+		return smbprovision.SessionCounts{}, ErrUnavailable
+	}
+	defer d.mu.Unlock()
+	if d.closed || d.review || !d.published || d.settled {
+		return smbprovision.SessionCounts{}, ErrUnavailable
+	}
+	report, err := d.captureSessionCounts(ctx, registry)
+	if err != nil {
+		return smbprovision.SessionCounts{}, err
+	}
+	control, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+	report.ControlVerified = d.captureStatus(control, &sambaControlRequest{}, nil) == nil
+	return report, nil
+}
+
+func (d *SambaDaemon) captureSessionCounts(ctx context.Context, registry serviceaccounts.Registry) (smbprovision.SessionCounts, error) {
+	var report smbprovision.SessionCounts
+	err := d.captureStatus(ctx, nil, func(data []byte) error {
+		var err error
+		report, err = smbprovision.ParseSessionCounts(data, registry)
+		return err
+	})
+	return report, err
+}
+
+// LogoffAccount delivers at most one account-scoped request to the qualified
+// leader, then observes the complete census twice. It leaves authentication
+// and the identity registry under their existing owners.
+func (d *SambaDaemon) LogoffAccount(ctx context.Context, registry serviceaccounts.Registry, id string) error {
+	if d == nil || d.self != d || ctx == nil || ctx.Err() != nil || !shareconfig.ValidUserID(id) {
+		return ErrInvalid
+	}
+	if !d.mu.TryLock() {
+		return ErrBusy
+	}
+	defer d.mu.Unlock()
+	if d.closed || d.review || !d.published || d.settled {
+		return ErrUnavailable
+	}
+	if registry.Validate() != nil {
+		return ErrInvalid
+	}
+	selected := slices.IndexFunc(registry.Accounts, func(account serviceaccounts.Account) bool { return account.ID == id })
+	if selected < 0 || registry.Accounts[selected].State == serviceaccounts.Retired {
+		return ErrInvalid
+	}
+	account := registry.Accounts[selected]
+	sent, absent := false, 0
+	for {
+		report, err := d.captureSessionCounts(ctx, registry)
+		if err != nil {
+			return errors.Join(ErrReviewRequired, err)
+		}
+		if report.Accounts[selected].Recorded == 0 {
+			absent++
+			if absent == 2 {
+				return ctx.Err()
+			}
+		} else {
+			absent = 0
+			if !sent {
+				sent = true
+				if err := d.captureStatus(ctx, &sambaControlRequest{accountName: account.Name}, nil); err != nil {
+					return errors.Join(ErrReviewRequired, err)
+				}
+			}
+		}
+		timer := time.NewTimer(150 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return errors.Join(ErrReviewRequired, ctx.Err())
+		case <-timer.C:
+		}
+	}
 }
 
 // Stop fences new connections after authenticating the request. A fence

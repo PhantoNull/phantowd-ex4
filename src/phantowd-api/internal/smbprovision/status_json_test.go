@@ -4,9 +4,45 @@
 package smbprovision
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/serviceaccounts"
 )
+
+func TestSessionCountsRequireCompleteQualifiedAccountEvidence(t *testing.T) {
+	registry, err := serviceaccounts.New(21000, 21001)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry.Revision = 3
+	registry.Accounts = []serviceaccounts.Account{
+		{ID: "writer", Name: "localwriter", UID: 21000, GID: 21000, State: serviceaccounts.Enabled},
+		{ID: "peer", Name: "localpeer", UID: 21001, GID: 21001, State: serviceaccounts.Enabled},
+	}
+	const input = `{"version":"4.25.3","smb_conf":"/etc/samba/smb.conf","sessions":{"5":{"session_id":"5","username":"localwriter","uid":21000,"gid":21000,"server_id":{"pid":"1000","task_id":"0","vnn":"4294967295","unique_id":"7"}}},"tcons":{},"open_files":{},"phantowd_complete":true}`
+	report, err := ParseSessionCounts([]byte(input), registry)
+	encoded, encodeErr := json.Marshal(report)
+	const expected = `{"registry_revision":"3","accounts":[{"id":"writer","recorded_sessions":1},{"id":"peer","recorded_sessions":0}]}`
+	if err != nil || encodeErr != nil || string(encoded) != expected {
+		t.Fatalf("unexpected projection %s: %v %v", encoded, err, encodeErr)
+	}
+	for _, change := range [][2]string{
+		{`,"phantowd_complete":true`, ""},
+		{`"username":"localwriter"`, `"username":"unmanaged"`},
+		{`"uid":21000`, `"uid":21001`},
+		{`"gid":21000`, `"gid":null`},
+		{`"session_id":"5"`, `"session_id":"6"`},
+		{`"unique_id":"7"`, `"unique_id":"18446744073709551615"`},
+		{`"task_id":"0"`, `"task_id":"1"`},
+	} {
+		got, err := ParseSessionCounts([]byte(strings.Replace(input, change[0], change[1], 1)), registry)
+		if err == nil || got.Accounts != nil || got.RegistryRevision != 0 {
+			t.Fatalf("uncertain evidence produced a count: %v, %v", got, err)
+		}
+	}
+}
 
 func TestSambaActivityRequiresCompleteReport(t *testing.T) {
 	const header = `{"version":"4.22.11","smb_conf":"/etc/samba/smb.conf",`

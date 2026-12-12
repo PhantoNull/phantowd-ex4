@@ -25,6 +25,10 @@ func TestNASPolicyRoutePreservesFallback(t *testing.T) {
 		{nasRuntimeStatusPath, true, 202},
 		{nasVolumeCapacityPath, false, 404},
 		{nasVolumeCapacityPath, true, 202},
+		{nasAccountReviewPath, false, 404},
+		{nasAccountReviewPath, true, 202},
+		{nasSambaCountsPath, false, 404},
+		{nasSambaCountsPath, true, 202},
 		{"/api/v1/nas-services/configuration/extra", true, 404},
 		{"/healthz", true, 200},
 	} {

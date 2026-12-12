@@ -278,6 +278,9 @@ async function createHarness(respond, timing = {}) {
     "gpt-observe", "gpt-observation-status",
     "runtime-status-load", "runtime-status-message", "runtime-status-services",
     "volume-space-load", "volume-space-message", "volume-space-results",
+    "account-review-load", "account-review-message", "account-review-results", "account-review-rows",
+    "samba-disable-form", "samba-disable-confirmation", "samba-disable-cancel", "samba-disable-submit", "samba-disable-result",
+    "samba-sessions-load", "samba-sessions-message", "samba-sessions-results",
     "network-observe", "network-observation-message", "network-observation-counts",
     ...["load", "start", "confirm", "message", "addresses"].map((name) => `network-trial-${name}`),
     "support-panel", "support-help", "support-download", "support-status",
@@ -514,6 +517,139 @@ async function testAdmittedDataVolumeSpace() {
 }
 
 await testAdmittedDataVolumeSpace();
+
+async function testAccountReviewClearsPrivateRows() {
+  const path = "/api/v1/nas-services/account-review";
+  const account = { id: "writer", name: "localwriter", desired_state: "disabled",
+    native_status: "confirmed", samba_status: "review-required", samba_revision: "8" };
+  const review = { schema_version: 1, scope: "stored-account-journals", registry_revision: "9007199254740993", accounts: [account] };
+  let response = () => jsonResponse(review);
+  const h = await createHarness(async (request) => {
+    if (request === path) return response();
+    if (request === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
+    return snapshotResponse(request);
+  });
+  const { "account-review-results": results, "account-review-rows": rows, "account-review-message": message } = h.elements;
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(h.requests.some((request) => request.path === path), false);
+  await h.elements["account-review-load"].listeners.get("click")();
+  assert.equal(results.hidden, false);
+  assert.equal(rows.children.length, 1);
+  assert.deepEqual(rows.children[0].children.map((cell) => cell.textContent),
+    ["localwriter", "writer", "Disabled", "Confirmed", "Review required", ""]);
+  assert.equal(message.textContent, "Registry revision 9007199254740993 · 1 account.");
+  h.context.exportSupportSnapshot();
+  assert.equal((await h.document.blobs.at(-1).text()).includes(account.name), false);
+
+  response = () => jsonResponse({ ...review, accounts: [account, account] });
+  await h.context.loadAccountReview();
+  assert.equal(results.hidden, true);
+  assert.equal(rows.children.length, 0);
+  assert.equal(message.textContent, "Account review unavailable.");
+
+  let release;
+  response = () => new Promise((resolve) => { release = resolve; });
+  const late = h.context.loadAccountReview();
+  await new Promise((resolve) => setImmediate(resolve));
+  h.context.clearServiceDiagnostics();
+  release(jsonResponse(review));
+  await late;
+  assert.equal(h.requests.filter((request) => request.path === path).at(-1).options.signal.aborted, true);
+  assert.equal(results.hidden, true);
+  assert.equal(rows.children.length, 0);
+}
+
+await testAccountReviewClearsPrivateRows();
+
+async function testSambaDisableRequiresConfirmationAndPreservesRevisions() {
+  const account = { id: "writer", name: "localwriter", desired_state: "enabled",
+    native_status: "confirmed", samba_status: "enabled", samba_revision: "9007199254740993" };
+  const registry = "9007199254740995";
+  const token = "a".repeat(43);
+  const review = { schema_version: 1, scope: "stored-account-journals", registry_revision: registry, accounts: [account] };
+  const action = "/api/v1/nas-services/samba-disable";
+  let outcome = jsonResponse({ account_id: account.id, registry_revision: registry,
+    journal_revision: "9007199254740995", status: "disabled" });
+  const h = await createHarness(async (path) => {
+    if (path === "/api/v1/nas-services/account-review") return jsonResponse(review);
+    if (path === "/api/v1/nas-services/runtime-status") return jsonResponse({
+      schema_version: 1, scope: "supervisor-lifecycle", services: { smb: "admitted", nfs: "inactive", iscsi: "inactive" },
+    });
+    if (path === "/api/v1/auth/session") return jsonResponse({ csrf_token: token });
+    if (path === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
+    if (path === action) return outcome;
+    return snapshotResponse(path);
+  });
+  const load = h.elements["account-review-load"];
+  const rows = h.elements["account-review-rows"];
+  const form = h.elements["samba-disable-form"];
+  const cancel = h.elements["samba-disable-cancel"];
+  const result = h.elements["samba-disable-result"];
+  const posts = () => h.requests.filter((request) => request.path === action);
+  await load.listeners.get("click")();
+  const disable = () => rows.children[0].children.at(-1).children[0];
+  const submit = () => form.listeners.get("submit")({ preventDefault() {} });
+  disable().listeners.get("click")();
+  assert.equal(form.hidden, false);
+  assert.match(h.elements["samba-disable-confirmation"].textContent, /localwriter.*transfers/);
+  assert.equal(h.document.activeElement, cancel);
+  assert.equal(posts().length, 0);
+  cancel.listeners.get("click")();
+  assert.equal(form.hidden, true);
+  assert.equal(h.document.activeElement, disable());
+  disable().listeners.get("click")();
+  await Promise.all([submit(), submit()]);
+  assert.equal(posts().length, 1);
+  assert.equal(posts()[0].options.method, "POST");
+  assert.equal(posts()[0].options.headers["X-PhantoWD-CSRF"], token);
+  assert.deepEqual(JSON.parse(posts()[0].options.body), {
+    account_id: account.id, registry_revision: registry, journal_revision: account.samba_revision,
+  });
+  assert.match(result.textContent, /access disabled for localwriter/);
+  assert.equal(rows.children.length, 0);
+  assert.equal(h.document.activeElement, load);
+  assert.equal(form.hidden, true);
+  assert.equal(posts().length, 1);
+
+  outcome = jsonResponse({ error: "samba_disable_review_required" }, 503);
+  await load.listeners.get("click")();
+  disable().listeners.get("click")();
+  await submit();
+  assert.match(result.textContent, /Load accounts to verify/);
+  assert.equal(rows.children.length, 0);
+  await submit();
+  assert.equal(posts().length, 2, "uncertain outcome automatically retried");
+}
+
+await testSambaDisableRequiresConfirmationAndPreservesRevisions();
+
+async function testRecordedSambaSessionCounts() {
+  const path = "/api/v1/nas-services/samba-session-counts";
+  const accounts = [{ id: "writer", recorded_sessions: 0 }, { id: "peer", recorded_sessions: 1 }];
+  const report = { schema_version: 1, scope: "recorded-samba-sessions", registry_revision: "5", accounts };
+  let value = report;
+  const h = await createHarness(async (request) => {
+    if (request === path) return jsonResponse(value);
+    if (request === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
+    return snapshotResponse(request);
+  });
+  const rows = h.elements["samba-sessions-results"];
+  const message = h.elements["samba-sessions-message"];
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(h.requests.some((request) => request.path === path), false);
+  await h.elements["samba-sessions-load"].listeners.get("click")();
+  assert.deepEqual(rows.children.map((row) => row.textContent), ["writer · 0 recorded sessions", "peer · 1 recorded session"]);
+  assert.match(message.textContent, /may include disconnected sessions/);
+  value = { ...report, accounts: [accounts[0], accounts[0]] };
+  await h.context.loadSambaSessions();
+  assert.equal(rows.children.length, 0);
+  assert.equal(rows.hidden, true);
+  assert.equal(message.textContent, "Samba session counts unavailable.");
+  h.context.clearServiceDiagnostics();
+  assert.equal(message.textContent, "");
+}
+
+await testRecordedSambaSessionCounts();
 
 async function testManualNetworkObservation() {
   const path = "/api/v1/network/observation";
