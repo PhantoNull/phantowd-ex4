@@ -1212,8 +1212,12 @@ The client also checks allowed and denied reads under the retained ACLs.
   and replay of the original request were refused. A host test preserved
   the NFS identity proof across the verified journal change, and another
   kept management reads available after an interrupted HTTP exchange.
-  A live mixed-service replay of this operation and exact EX4 qualification
-  remain open.
+  Source `c407f3e1` also passed a live disable in the ARMv5 mixed fixture.
+  The original NFS mount performed another fsynced write, and the original
+  iSCSI socket wrote, flushed and read both LUNs after the Samba account was
+  disabled. The supervisor still reported all three services admitted,
+  verified the stored data and released the original resources on drain.
+  Exact EX4 qualification remains open.
 
   RC0 can reopen the original Samba policy during a stopped password
   rotation when the settled journal and retained passdb agree that the
