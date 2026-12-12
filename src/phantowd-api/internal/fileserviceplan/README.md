@@ -49,9 +49,13 @@ storage generation/canonical volume-set fingerprint.
   NFS-only policy has no Samba share section.
 - Required volumes must be uniquely mapped, filesystem-UUID matched, mounted
   at the fixed logical anchor, marked qualified, and writable when policy
-  requests writes. SMB grants must resolve to an enabled native account and a
-  matching enabled Samba journal/passdb observation, with the exact UID and
-  primary GID present in the supplied Unix census even for SMB-only policy.
+  requests writes. SMB grants must resolve to an enabled desired account,
+  with the exact UID and primary GID in the supplied Unix census even for an
+  SMB-only policy. The matching Samba journal and passdb must agree that
+  authentication is enabled or that a stopped rotation has reached a settled
+  disabled phase. A settled disabled account retains its share definitions
+  and Unix ownership while the passdb refuses authentication. Intent and
+  review phases still refuse planning.
   NFS anonymous IDs must
   exist in the supplied Unix UID/GID census.
 - Identity freshness compares both registry revision and the SHA-256 evidence
@@ -94,8 +98,9 @@ bound to the existing plan freshness tuple. The zero/refused plan returns an
 error with no partial document. Only enabled, granted, confirmed Samba accounts
 are rendered; native same-number private groups are preserved. No unrelated
 host users, imported identities, supplementary/shared groups or credentials are
-copied. Disabled/ungranted/retired rows remain absent without discarding their
-permanent registry reservations. Enumeration order does not affect output.
+copied. Accounts that are disabled in the desired registry, ungranted or
+retired remain absent without discarding their permanent registry
+reservations. Enumeration order does not affect output.
 
 Fixed locked root and nobody lookup rows are separate from SMB grants. Their
 names are already reserved by the registry; a `nogroup` baseline is deliberately

@@ -1184,6 +1184,12 @@ The client also checks allowed and denied reads under the retained ACLs.
   reads matched the recorded revisions and refused anonymous access. Account
   changes from the web and effective session revocation remain open.
 
+  RC0 can reopen the original Samba policy during a stopped password
+  rotation when the settled journal and retained passdb agree that the
+  account is disabled. A disposable ARMv5 pair used the normal init hook,
+  confirmed both the previous and replacement passwords were refused,
+  and read the original file from an unrelated account's share.
+
 **Start in:** [serviceaccounts](src/phantowd-api/serviceaccounts/README.md),
 [unixidentity](src/phantowd-api/unixidentity/README.md),
 [identityexec](src/phantowd-api/identityexec/README.md),
