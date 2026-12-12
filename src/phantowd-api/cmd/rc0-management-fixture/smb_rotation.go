@@ -417,8 +417,8 @@ func proveFixtureSambaJournalReview(ctx context.Context, revision uint64) (resul
 	return nil
 }
 
-// Only the final start, verification and stop may use this 30-second
-// completion reserve. The enclosing emulator pair remains bounded at 465s.
+// Only the final start, verification and stop may use this 30-second reserve
+// within the enclosing emulator pair's deadline.
 const fixtureSambaReviewCompletion = "review-completion\n"
 const fixtureSambaReviewReserve = 30 * time.Second
 

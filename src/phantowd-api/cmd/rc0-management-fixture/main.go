@@ -108,9 +108,10 @@ func check() error {
 		budget = 100 * time.Second
 	}
 	if phase == "smb-server" || phase == "smb-client" {
-		// Allow time for a separate startup and drain after the stopped
-		// account recovery, in addition to the earlier rotation boots.
-		budget = 420 * time.Second
+		// Slow ARM emulation can consume the former 420-second budget before
+		// the recovery boot has authenticated and drained. Keep the per-request
+		// deadlines and allow the complete sequence more time.
+		budget = 600 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()
