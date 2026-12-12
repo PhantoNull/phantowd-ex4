@@ -2985,8 +2985,14 @@ milestone before enabling its controls; M1/M6 for deployment.
   at 390, 768 and 1280 CSS pixels. Refreshing while disconnected clears stale
   diagnostic values and displays an unavailable status. Refreshing after
   reconnect restores a current sample with the same authenticated session.
-  Screen-reader output, other browsers and physical appliance performance
-  still need qualification.
+  A headless Firefox ESR 153.9 check at `6ccfa97b` used the ordinary API on
+  loopback with a private browser profile. Firefox refused both the untrusted
+  issuer and the wrong hostname. Keyboard sign-in and refresh preserved the
+  expected focus, and the dashboard fit at 390, 768 and 1280 CSS pixels.
+  Signing out cleared both tabs. After a management restart, Firefox trusted
+  the replacement certificate under the same issuer, retired the old session
+  and authenticated the retained administrator. Screen-reader output and
+  physical appliance performance still need qualification.
   In a second same-origin tab, a sign-out or password change clears the
   displayed observations and derived support report. This also applies if
   a submitted change has an uncertain outcome. The browser sends a fixed
