@@ -419,6 +419,15 @@ func checkFixtureRestoreReadback(ctx context.Context, client *http.Client, expec
 	return nil
 }
 
+type fixtureManagementStatusError struct {
+	method, path string
+	got, want    int
+}
+
+func (e fixtureManagementStatusError) Error() string {
+	return fmt.Sprintf("management fixture %s %s returned %d, want %d", e.method, e.path, e.got, e.want)
+}
+
 func fixtureManagementRequest(ctx context.Context, client *http.Client, method, path string, data []byte, csrf string, status int) ([]byte, error) {
 	request, err := http.NewRequestWithContext(ctx, method, origin+path, bytes.NewReader(data))
 	if err != nil {
@@ -441,8 +450,14 @@ func fixtureManagementRequest(ctx context.Context, client *http.Client, method, 
 	defer response.Body.Close()
 	const limit = 2 * naspolicy.MaxBackupBytes
 	body, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
-	if err != nil || len(body) > limit || response.StatusCode != status {
-		return nil, fmt.Errorf("management fixture %s %s returned %d, want %d", method, path, response.StatusCode, status)
+	if err != nil {
+		return nil, err
+	}
+	if len(body) > limit {
+		return nil, errors.New("management fixture response exceeds the size limit")
+	}
+	if response.StatusCode != status {
+		return nil, fixtureManagementStatusError{method, path, response.StatusCode, status}
 	}
 	return body, nil
 }

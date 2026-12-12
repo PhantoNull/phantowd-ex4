@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"time"
 )
 
 func proveFixtureSambaLogoff(ctx context.Context, conn net.Conn, credentials []byte) error {
@@ -22,8 +23,8 @@ func proveFixtureSambaLogoff(ctx context.Context, conn net.Conn, credentials []b
 		return err
 	}
 	_, err := observeHTTPSWithProbe(ctx, credentials, func(client *http.Client) error {
-		if err := inspectFixtureSambaSessionCounts(ctx, client, 2, 1); err != nil {
-			return err
+		if err := awaitFixtureLogoffSessionCounts(ctx, client, 2, 1); err != nil {
+			return fmt.Errorf("read sessions before logoff: %w", err)
 		}
 		call := func(id, revision string) ([]byte, error) {
 			return exec.CommandContext(ctx, api,
@@ -35,14 +36,14 @@ func proveFixtureSambaLogoff(ctx context.Context, conn net.Conn, credentials []b
 				return errors.New("Samba session logoff accepted a stale revision or unknown ID")
 			}
 		}
-		if err := inspectFixtureSambaSessionCounts(ctx, client, 2, 1); err != nil {
-			return err
+		if err := awaitFixtureLogoffSessionCounts(ctx, client, 2, 1); err != nil {
+			return fmt.Errorf("read sessions after refused logoffs: %w", err)
 		}
 		if output, err := call(smbID, "5"); err != nil {
 			return fmt.Errorf("root Samba logoff failed: %s: %w", bytes.TrimSpace(output), err)
 		}
-		if err := inspectFixtureSambaSessionCounts(ctx, client, 0, 1); err != nil {
-			return err
+		if err := awaitFixtureLogoffSessionCounts(ctx, client, 0, 1); err != nil {
+			return fmt.Errorf("read sessions after successful logoff: %w", err)
 		}
 		if err := inspectFixtureSambaAccountHTTPS(ctx, client, "enabled", 13); err != nil {
 			return err
@@ -60,6 +61,27 @@ func proveFixtureSambaLogoff(ctx context.Context, conn net.Conn, credentials []b
 	}
 	fmt.Println("PHANTOWD_RC0_SAMBA_OWNED_LOGOFF target_before=2 target_after=0 peer_before=1 peer_after=1 stale=refused unknown=refused journal=unchanged")
 	return nil
+}
+
+// Admission checks can hold the supervisor lock briefly. Allow the diagnostic
+// read to recover from 503 while requiring the first complete result to match.
+func awaitFixtureLogoffSessionCounts(ctx context.Context, client *http.Client, writer, peer int) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	retry := time.NewTicker(250 * time.Millisecond)
+	defer retry.Stop()
+	for {
+		err := inspectFixtureSambaSessionCounts(ctx, client, writer, peer)
+		var status fixtureManagementStatusError
+		if !errors.As(err, &status) || status.got != http.StatusServiceUnavailable || status.want != http.StatusOK {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return errors.Join(ctx.Err(), err)
+		case <-retry.C:
+		}
+	}
 }
 
 func proveFixtureSambaLogoffClient(ctx context.Context, conn net.Conn) error {
