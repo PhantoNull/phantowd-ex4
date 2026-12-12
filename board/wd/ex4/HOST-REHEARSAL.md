@@ -858,6 +858,20 @@ receipt SHA-256 is
 [Candidate source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48889969147) ·
 [Fallback source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48436883102)
 
+The next source-backed campaign used `6ccfa97b` as the candidate and
+`5c6ffa42` as the fallback. All eight native ARMv5 QEMU rehearsals passed
+with matching source, SBOM, hosted archive and boot-set records. After
+cleanup, an independent replay reproduced the campaign receipt SHA-256
+`3d84d3709c6e991430747d71f40c53b117a1540de71afc814437b50061427a08`.
+OpenSSL verified both detached test signatures and refused each signature
+when offered for the other manifest. During the SMB test, the candidate
+ran Samba 4.25.3 and synced both checkpoints with an authenticated
+session active. The Samba 4.25.1 fallback retained the account database,
+ownership and both file checkpoints, and an authenticated client read
+and wrote files after rollback.
+[Candidate source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48903619785) ·
+[Fallback source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48889969147)
+
 For service recovery, use `native-xz-smb-interruption`,
 `native-xz-nfs-interruption` or `native-xz-iscsi-interruption` in both
 archive commands. Omit the seed options and supply the schema 3 preview,
