@@ -817,8 +817,15 @@ verified source export and the pinned Linux, Samba, OpenSSL and Go inputs.
 Buildroot completed `make source` in a loopback-only namespace and all 62 cache
 files retained their expected hashes. The 96-entry package graph matched the
 verified integrated lane-two graph byte for byte after normalizing the checkout
-path. Verification of the corresponding-source archive for `6ccfa97b` uses
-the separate source-export run. [Integrated RC0 lane two](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48903615179/job/150400713830) · [Integrated source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48903619785)
+path. [Integrated RC0 lane two](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48903615179/job/150400713830)
+
+The subsequent source-inclusive replay for exact commit `6ccfa97b` verified
+40 hosted archives, 30 guest reports, both packaged SBOMs and all 14 native
+bundle payloads. The corresponding-source SHA-256 is
+`f47d647b32212abe8979e484efd2120111c6ab431a42208afec1b63441a6afca`.
+The ordinary push build and this source-inclusive build both reproduced the ten
+compared payloads and seven stable XZ fields from the tested PR #360 merge.
+[Integrated RC0 build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48903615179) · [Integrated source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48903619785)
 
 A clean offline replay of `7dc6c1a93da8d98dc8bf2b94d55dbbfa37379d4d`
 used the source export from run `47042750656`, its 60 verified download
