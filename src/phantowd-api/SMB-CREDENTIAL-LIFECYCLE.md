@@ -18,6 +18,12 @@ dashboard administrator credentials unchanged.
 
 ## RC0 maintenance console
 
+The RC0 build selects the Samba release and source digest in
+[`versions.env`](../../versions.env). Check the image's SBOM for the version
+used in a specific rehearsal. The [dashboard](README.md#rc0-service-runtime-status)
+can disable access for an account on the admitted Samba service. Use the
+stopped console below for a reviewed password reset and explicit re-enable.
+
 Use the local foreground root console and the same approved ext4 state
 directory used to publish the current boot grant. Set `RC0_STATE` to that
 directory. Preserve the approved boot inputs for the next publication.
@@ -70,9 +76,9 @@ Verify the authenticated account review and the intended SMB access.
 /etc/init.d/S51phantowd-management samba-reenable "$ACCOUNT_ID" "$REVISION" 3<"$RC0_STATE"
 ```
 
-## Why the existing CLI sequence is insufficient
+## Original Samba 4.22.11 CLI characterization
 
-The configured Samba source is 4.22.11, archive SHA-256
+The original characterization used Samba 4.22.11, archive SHA-256
 `d569b298a81cc212a39e9d1813bc4ca5c71ac93c4ceb2eec03db178096958d00`, matching
 Buildroot's package hash. The relevant paths are:
 
@@ -113,7 +119,7 @@ that no enabled interval occurred. Do not use `pdbedit --set-nt-hash` as a short
 password-equivalent material in process arguments is outside the secret boundary.
 No NT/LM hash, password or passdb dump belongs in a journal, log, response or wiki.
 
-## Selected adapter prototype; qualification pending
+## Original Samba 4.22.11 adapter prototype
 
 Use Samba's existing password/SAM machinery, not a new implementation of SMB
 cryptography or direct TDB editing. The selected prototype is a narrow
@@ -236,19 +242,20 @@ hardware behavior.
    prove the intended secret was applied.
 4. Persist `credential-set-disabled`. Enabling and disabling are separate
    explicitly authorized, revision-checked operations with their own durable
-   intent and result. Internal Owner/QEMU paths implement these transitions,
-   but product HTTP authorization is not wired. The panel must distinguish desired
-   state, observed state and review-required uncertainty rather than display
-   unconfirmed enabled/disabled claims.
+   intent and result. The authenticated RC0 dashboard offers managed disable.
+   The stopped console handles reviewed password reset and explicit re-enable.
+   The dashboard reports desired state, the journal decision and any review
+   required. Check the admitted service and client access separately.
 5. On failure or interruption, retain intent/evidence and deny automatic service
    activation until reconciliation. Never reset the ledger, recycle identity IDs,
    delete an ambiguous account, or store/replay its password to make tests pass.
-6. Keep share grants and account enablement coordinated. The QEMU-only M2.5
-   `Disable` closes sessions for the target account; this can interrupt active
-   transfers/writes. Product deployment still needs authorization and recovery
-   UX, while open-file and durable-reconnect semantics require qualification.
+6. Keep share grants and account enablement coordinated. Managed disable
+   disconnects the selected account's sessions and can interrupt its transfers.
+   Verify the retained journal before another action after an uncertain reply.
+   Open handles, durable reconnect and behavior on physical EX4 storage still
+   require qualification.
 
-## Acceptance tests before panel wiring
+## Credential lifecycle qualification cases
 
 - New disabled enrollment never authenticates before explicit enable; after the
   journal confirms the same account/SID enabled, its new password works and an
