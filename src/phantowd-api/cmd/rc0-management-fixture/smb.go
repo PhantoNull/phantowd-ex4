@@ -36,6 +36,7 @@ const (
 	smbInheritedFile   = "created-after-restore"
 	smbInheritedData   = "RC0 file created after restore\n"
 	smbUpgradeEvidence = "/mnt/smb-upgrade-fixture"
+	smbUpgradeVersion  = "4.25.3"
 )
 
 type smbCheckpoint struct {
@@ -143,7 +144,7 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 			return err
 		}
 	case "smb-upgrade-reopen-server", "smb-upgrade-interrupt-server":
-		if err := requireFixtureSambaVersion(ctx, "4.25.1"); err != nil {
+		if err := requireFixtureSambaVersion(ctx, smbUpgradeVersion); err != nil {
 			return err
 		}
 	}
@@ -325,7 +326,7 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 		case "smb-upgrade-seed-server":
 			fmt.Printf("PHANTOWD_RC0_SMB_UPGRADE_SEED version=%s passdb=created ownership=verified original_data=recorded\n", previousVersion)
 		case "smb-upgrade-reopen-server":
-			fmt.Println("PHANTOWD_RC0_SMB_UPGRADE_REOPEN version=4.25.1 passdb=retained ownership=verified original_data=preserved")
+			fmt.Printf("PHANTOWD_RC0_SMB_UPGRADE_REOPEN version=%s passdb=retained ownership=verified original_data=preserved\n", smbUpgradeVersion)
 		case "smb-upgrade-rollback-server":
 			fmt.Printf("PHANTOWD_RC0_SMB_UPGRADE_ROLLBACK version=%s passdb=retained ownership=verified both_checkpoints=preserved\n", previousVersion)
 		}
@@ -347,7 +348,7 @@ func awaitSMBUpgradeInterruption(ctx context.Context, credentials []byte, dir st
 	if err := syncFixtureFilesystems(dir, root); err != nil {
 		return err
 	}
-	fmt.Println("PHANTOWD_RC0_SMB_INTERRUPT_SERVER version=4.25.1 auth=verified data=synced state=synced session=held")
+	fmt.Printf("PHANTOWD_RC0_SMB_INTERRUPT_SERVER version=%s auth=verified data=synced state=synced session=held\n", smbUpgradeVersion)
 	<-ctx.Done()
 	return errors.New("fixture controller did not interrupt the guest")
 }

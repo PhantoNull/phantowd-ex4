@@ -19,6 +19,7 @@ func TestSambaActivityRequiresCompleteReport(t *testing.T) {
 	}{
 		{"empty", header + sections + `,"phantowd_complete":true}`, Activity{Complete: true}, false},
 		{"RC0 4.25.1 idle capture", rc0Idle, Activity{Complete: true}, false},
+		{"RC0 4.25.3 complete census", strings.Replace(rc0Idle, "4.25.1", "4.25.3", 1), Activity{Complete: true}, false},
 		{"RC0 unmarked census", strings.Replace(rc0Idle, `,"phantowd_complete":true`, "", 1), Activity{}, false},
 		{"legacy", header + sections + `}`, Activity{}, false},
 		{"active", header + `"sessions":{"a":{}},"tcons":{"b":{}},"open_files":{"c":{},"d":{}},"phantowd_complete":true}`,

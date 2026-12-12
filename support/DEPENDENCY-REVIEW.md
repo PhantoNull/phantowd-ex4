@@ -3,6 +3,67 @@
 
 # Dependency review and update qualification
 
+## Linux 6.18.67 stable update (2026-12-11)
+
+The upstream archive matches SHA-256
+`5101aecb9198c8153f6915b5f5186333b8e5f01b7f19ae465f39c14dc3a0a54c`.
+Its detached signature verifies over the uncompressed tar stream with the
+existing stable-release key. The GPL-2.0 text digest is unchanged. The RC0
+LIO, EX4 reference device-tree and Stage B3 thermal patches pass a dry run
+with zero fuzz against the signed source. [Stable release changelog](https://cdn.kernel.org/pub/linux/kernel/v6.x/ChangeLog-6.18.67)
+· [Kernel signature verification](https://www.kernel.org/category/signatures.html)
+
+All six profile and release-version locks match 6.18.67. Both the kernel and
+kernel-header recipes expect the same archive digest. Full RC0 builds, ARMv5
+boots and the EX4 Stage B3 compile check remain required for this source.
+
+## Host OpenSSL 3.5.10 maintenance (2026-12-11)
+
+The signed 3.5.10 archive matches the published SHA-256
+`809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03`.
+The detached signature verifies against the published OpenSSL release
+certificate. The four pinned Buildroot patches apply with zero fuzz and
+`LICENSE.txt` keeps its previous digest. [OpenSSL 3.5 release notes](https://openssl-library.org/news/openssl-3.5-notes/)
+· [Release archive and signing certificate](https://openssl-library.org/source/)
+
+Pristine Buildroot and the cached 3.5.9 recipe converge to the same 3.5.10
+inputs. Mixed recipe files and changes to the upstream patch roster are
+refused before patching. A standalone shared-library host build passes the
+CLI and loaded-library version check and reproduces the license digest
+with the installed SHA-256 command. The clean Buildroot runs exercise the
+packaged host dependency in the full build.
+
+## Samba 4.25.3 maintenance (2026-12-11)
+
+Samba 4.25.3 includes upstream SMB session and signing fixes. The downloaded
+source matches SHA-256
+`c16093f019b82c36b18e261d7719e6ccb3a9cbe4c86da3c94f2474f7629f0f34`.
+Its detached signature verifies against the existing distribution fingerprint
+`81F5E2832BD2545A1897B713AA99442FB680B620` and its `COPYING` text matches the
+Buildroot license hash. [Samba 4.25.3 release notes](https://www.samba.org/samba/history/samba-4.25.3.html)
+· [Distribution key fingerprint](https://lists.samba.org/archive/samba-announce/2021/000553.html)
+
+Both fresh and cached Buildroot recipes converge to the same 4.25.3 inputs.
+The Buildroot and PhantoWD patches apply in order to the signed source with
+zero fuzz. The management API retains the existing complete-census checks
+for the newly selected version. Clean ARMv5 boots, an actual Samba census and
+the archived 4.25.1 fallback rehearsal remain part of qualification.
+
+## Go 1.26.12 maintenance (2026-12-11)
+
+Go 1.26.12 includes upstream HTTP and MIME fixes. The Buildroot recipe uses
+the official hashes for the source archive and six Linux SDK variants. The
+downloaded source and Linux/amd64 SDK match their published hashes and carry
+the same license text as the previous recipe. [Go release history](https://go.dev/doc/devel/release#go1.26.minor)
+· [Official archive hashes](https://go.dev/dl/?mode=json&include=all)
+
+The upstream recipe, the cached Go 1.26.8 recipe and the cached Go 1.26.11
+recipe converge to the same checked Go 1.26.12 recipe. The checks reject mixed
+inputs before modifying them. The new SDK passes the host API and toolkit
+tests and produces the normal Linux ARMv5 API. Its embedded build information
+reports Go 1.26.12 and `GOARM=5`. Clean image builds and QEMU boot checks
+remain required for this toolchain update.
+
 ## Linux 6.18.66 stable update (2026-12-04)
 
 The Linux 6.18.66 archive matches SHA-256
