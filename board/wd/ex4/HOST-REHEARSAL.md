@@ -326,6 +326,20 @@ TMPDIR="$FIXTURE_SCRATCH" sh support/qemu-rc0-archive-rollback.sh \
 Use the corresponding `-rollback` or `-interruption` mode for NFS, SMB or
 iSCSI. For iSCSI, supply `PHANTOWD_RC0_ISCSI_CLIENT` as described below.
 Use `trial-interruption` to rehearse the update journal on the same pair.
+
+For the archived SMB modes, the runner takes the expected Samba version
+from the license inventory covered by each approved image receipt. The
+guests check the version of their installed `smbd` before opening the
+share. The evidence check verifies both retained inventories and matches
+the observed version to the active image in the seed, interruption and
+fallback phases. The candidate and fallback can use the same Samba
+version while retaining separate image and source identities.
+
+An ARMv5 rehearsal used the ext2 build at `0d9091ce` as candidate and
+the ext2 build at `6ccfa97b` as fallback. Both used Samba 4.25.3. The
+test-signed pair verified both detached signatures and the boot sets
+for all three phases. The fallback authenticated and read both original
+checkpoints after the candidate was interrupted.
 Use an executable tmpfs for `FIXTURE_SCRATCH`. Pass the pinned Buildroot
 output's `host/bin/go` as `HOST_GO`. With archived images and a standalone Go
 SDK, pass its `go` as `HOST_GO` and set `PHANTOWD_RC0_TRIAL_E2FS_DIR` to the

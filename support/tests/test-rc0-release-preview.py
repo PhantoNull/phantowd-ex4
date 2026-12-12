@@ -139,6 +139,12 @@ class ReleasePreviewTests(unittest.TestCase):
         self.assertFalse(pair["has_interruption_checkpoint"](interruption, "server", checkpoint, squashfs=True,
                                                              samba_version="4.25.1"))
         self.assertFalse(pair["has_interruption_checkpoint"](interruption, "server", checkpoint, squashfs=True))
+        later = checkpoint.replace("version=4.25.3", "version=4.25.4")
+        self.assertTrue(pair["has_interruption_checkpoint"](interruption, "server", later, squashfs=True,
+                                                            samba_version="4.25.4"))
+        self.assertFalse(pair["has_interruption_checkpoint"](interruption, "server",
+                                                             later.replace("SERVER version=4.25.4", "SERVER version=4.25.3"),
+                                                             squashfs=True, samba_version="4.25.4"))
         historical = [line.replace(" version=4.25.3 ", " version=4.25.1 ") for line in fallback]
         self.assertTrue(pair["has_clean_guest_markers"](seed, "server", historical, archive_rollback=True))
 

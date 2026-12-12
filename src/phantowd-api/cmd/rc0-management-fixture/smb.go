@@ -259,7 +259,7 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 	case "smb-storage-loss-server", "smb-storage-read-only-server":
 		return smbStorageLossServer(ctx, credentials, peer, phase == "smb-storage-read-only-server")
 	case "smb-upgrade-interrupt-server":
-		return awaitSMBUpgradeInterruption(ctx, credentials, dir, checkpoint)
+		return awaitSMBUpgradeInterruption(ctx, credentials, dir, checkpoint, candidateVersion)
 	}
 	if err := readFixtureStopReply(ctx, 'S', 'B'); err != nil {
 		return err
@@ -371,7 +371,7 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 	return err
 }
 
-func awaitSMBUpgradeInterruption(ctx context.Context, credentials []byte, dir string, checkpoint smbCheckpoint) error {
+func awaitSMBUpgradeInterruption(ctx context.Context, credentials []byte, dir string, checkpoint smbCheckpoint, version string) error {
 	if _, err := observeServiceStatus(ctx, credentials, "smb", "admitted"); err != nil {
 		return fmt.Errorf("SMB management before guest interruption: %w", err)
 	}
@@ -384,7 +384,7 @@ func awaitSMBUpgradeInterruption(ctx context.Context, credentials []byte, dir st
 	if err := syncFixtureFilesystems(dir, root); err != nil {
 		return err
 	}
-	fmt.Printf("PHANTOWD_RC0_SMB_INTERRUPT_SERVER version=%s auth=verified data=synced state=synced session=held\n", smbUpgradeVersion)
+	fmt.Printf("PHANTOWD_RC0_SMB_INTERRUPT_SERVER version=%s auth=verified data=synced state=synced session=held\n", version)
 	<-ctx.Done()
 	return errors.New("fixture controller did not interrupt the guest")
 }

@@ -686,7 +686,10 @@ def has_interruption_checkpoint(protocol, role, evidence, *, squashfs=False, sam
         return False
     if not observes_samba_version(role, lines, samba_version):
         return False
-    counts = [lines.count(marker) for marker in PAIRS[protocol][role]]
+    markers = PAIRS[protocol][role]
+    if protocol == SMB_INTERRUPTION and samba_version:
+        markers = tuple(marker.replace(" version=4.25.3 ", f" version={samba_version} ") for marker in markers)
+    counts = [lines.count(marker) for marker in markers]
     if any(count > 1 for count in counts):
         raise RuntimeError(f"RC0 {protocol} {role} repeated its observation")
     return all(counts)
