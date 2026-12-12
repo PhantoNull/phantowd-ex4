@@ -1184,6 +1184,13 @@ The client also checks allowed and denied reads under the retained ACLs.
   reads matched the recorded revisions and refused anonymous access. Account
   changes from the web and effective session revocation remain open.
 
+  The authenticated Samba session census uses the admitted daemon's status
+  worker and matches every recorded session to the admitted Unix identity.
+  The ARMv5 pair observed one writer session and zero peer sessions, then
+  zero writer sessions and one peer session with the writer disabled.
+  Incomplete or ambiguous evidence reports unavailable. The counts
+  describe recorded sessions, including any disconnected records.
+
   RC0 can reopen the original Samba policy during a stopped password
   rotation when the settled journal and retained passdb agree that the
   account is disabled. A disposable ARMv5 pair used the normal init hook,
