@@ -256,6 +256,16 @@ source tree, workflow attempt and artifact digests before reusing a result.
 | M10 Installation and recovery | The test-signed `5c6ffa42` candidate and `6eaa6b2c` fallback passed eight native SquashFS/XZ rollback scenarios in ARMv5 QEMU. Staging verified all 14 payloads for each image and the final record checked both detached signatures against the approved manifests. The scenarios cover trial boot, management and data-service recovery, password rotation and two interruptions during TLS publication. [Recovery rehearsal](HOST-REHEARSAL.md#record-a-rollback-rehearsal-with-verified-images) · [Candidate source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48889969147) · [Fallback source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48436883102) | Demonstrate independent stock rescue on a dedicated EX4. Review the installation layout, then demonstrate interrupted installation, upgrade and rollback on the same board revision with the intended images. [Physical recovery worksheet](INSTALLATION-DESIGN.md#physical-recovery-evidence-worksheet) |
 | M11 Release | Both RC0 lanes reproduced ext2 and native SquashFS/XZ at the PR #360 test merge. The local replay checked both packaged SBOMs and the management executable against the independent build. The preceding `5c6ffa42` research checkpoint has an exact-commit source export with matching image digests and verified corresponding source. [PR #360 RC0 build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48892708042) · [`5c6ffa42` source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48889969147) | Recheck the integrated build and source export, set measured EX4 budgets, complete dependency and source distribution review, and produce the verified release bundle after the physical gates and documented procedures pass. |
 
+A separate ARMv5 system guest exercised 21 identity and policy tests from
+`6ccfa97b` on the verified Linux 6.18.66 kernel from `5c6ffa42`. The guest
+used synthetic local identity files and disposable ext4 storage with
+networking disabled. It retained review after interrupted group or user
+provisioning. The NAS policy preview preserved the current state and exact
+iSCSI capacity. Saving required an explicit operation. Reopening retained the
+independent confirmation. These results cover account and policy state
+for M1, M2 and M8. Migration of files and LUNs on supported EX4 media is still
+part of bench qualification.
+
 Both `2d7393a3` lanes ran the simultaneous SMB, NFS and iSCSI fixture. The
 independent replay reconstructed these samples for the integrated images.
 [Integrated RC0 build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48484033536)
