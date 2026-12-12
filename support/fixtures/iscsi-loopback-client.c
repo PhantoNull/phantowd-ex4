@@ -2,6 +2,7 @@
 /* SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors */
 /* Test-only glue around upstream libiscsi, never a product initiator. */
 #define _DEFAULT_SOURCE
+#include <errno.h>
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -380,13 +381,53 @@ static const char *advance_owned_checkpoint(struct iscsi_context *ctx, unsigned 
     return NULL;
 }
 
+static const char *wait_owned_command(struct iscsi_context *ctx, char *command)
+{
+    char line[2];
+    size_t used = 0;
+
+    /* A target can send NOP-In while the parent is working on another service. */
+    while (used < sizeof(line)) {
+        struct pollfd ready[] = {
+            {.fd = iscsi_get_fd(ctx), .events = iscsi_which_events(ctx)},
+            {.fd = STDIN_FILENO, .events = POLLIN},
+        };
+        int events = poll(ready, 2, 1000);
+        ssize_t count;
+
+        if (events < 0) {
+            if (errno == EINTR)
+                continue;
+            return "owned-session-poll";
+        }
+        if (iscsi_service(ctx, ready[0].revents) < 0 || !iscsi_is_logged_in(ctx))
+            return "owned-session-service";
+        if (!(ready[1].revents & POLLIN)) {
+            if (ready[1].revents)
+                return "owned-session-command";
+            continue;
+        }
+        count = read(STDIN_FILENO, &line[used], sizeof(line) - used);
+        if (count < 0 && errno == EINTR)
+            continue;
+        if (count <= 0)
+            return "owned-session-command";
+        used += (size_t)count;
+    }
+    if (line[1] != '\n')
+        return "owned-session-command";
+    *command = line[0];
+    return NULL;
+}
+
 /* One live context, no reconnect. The parent controls only fixed test commands. */
 static const char *owned_session(struct iscsi_context *ctx, int repeated, int archive_stage, int cooling)
 {
     static const unsigned char written[][2] = {{'Z', 'W'}, {'Q', 'R'}};
     static const unsigned char archive[][2] = {{0, 0}, {'Z', 'W'}, {'U', 'V'}, {'Q', 'R'}};
     static const unsigned char full_volume[2] = {'D', 'E'};
-    char command[4];
+    char command;
+    const char *stage;
     unsigned char first[BLOCK], second[SECOND_BLOCK];
     int round, rounds = repeated && !cooling ? 2 : 1;
     uint64_t original_cookie = 0;
@@ -397,10 +438,10 @@ static const char *owned_session(struct iscsi_context *ctx, int repeated, int ar
     if (puts("PHANTOWD_LIO_HELD_READY") == EOF || fflush(stdout) != 0)
         return "owned-session-ready";
     for (round = 0; round < rounds; ++round) {
-        const char *stage;
-        if (fgets(command, sizeof(command), stdin) == NULL)
-            return "owned-session-command";
-        if (round == 1 && !strcmp(command, "V\n")) {
+        stage = wait_owned_command(ctx, &command);
+        if (stage != NULL)
+            return stage;
+        if (round == 1 && command == 'V') {
             uint64_t cookie;
             if (!socket_cookie(iscsi_get_fd(ctx), &cookie) || cookie != original_cookie)
                 return "full-volume-original-socket";
@@ -411,10 +452,11 @@ static const char *owned_session(struct iscsi_context *ctx, int repeated, int ar
                 return "full-volume-replaced-socket";
             if (puts("PHANTOWD_LIO_HELD_FULL_WRITE_FLUSHED") == EOF || fflush(stdout) != 0)
                 return "full-volume-report";
-            if (fgets(command, sizeof(command), stdin) == NULL)
-                return "owned-session-command";
+            stage = wait_owned_command(ctx, &command);
+            if (stage != NULL)
+                return stage;
         }
-        if (strcmp(command, "C\n"))
+        if (command != 'C')
             return "owned-session-command";
         stage = advance_owned_checkpoint(ctx, first, second, archive_stage ? archive[archive_stage] : written[round],
                                          archive_stage != 0);
@@ -424,18 +466,20 @@ static const char *owned_session(struct iscsi_context *ctx, int repeated, int ar
             return "owned-session-report";
     }
     if (cooling) {
-        const char *stage;
-        if (fgets(command, sizeof(command), stdin) == NULL || strcmp(command, "B\n"))
+        stage = wait_owned_command(ctx, &command);
+        if (stage != NULL)
+            return stage;
+        if (command != 'B')
             return "cooling-read-command";
         stage = cooling_read(ctx, original_cookie);
         if (stage != NULL)
             return stage;
     }
-    if (fgets(command, sizeof(command), stdin) == NULL)
-        return "owned-session-logout-command";
-    if (repeated && !cooling && !strcmp(command, "U\n")) {
+    stage = wait_owned_command(ctx, &command);
+    if (stage != NULL)
+        return stage;
+    if (repeated && !cooling && command == 'U') {
         static const unsigned char after_disable[2] = {'J', 'K'};
-        const char *stage;
         uint64_t cookie;
         if (!socket_cookie(iscsi_get_fd(ctx), &cookie) || cookie != original_cookie)
             return "samba-disable-original-socket";
@@ -446,10 +490,11 @@ static const char *owned_session(struct iscsi_context *ctx, int repeated, int ar
             return "samba-disable-replaced-socket";
         if (puts("PHANTOWD_LIO_HELD_AFTER_SAMBA_DISABLE_FLUSHED") == EOF || fflush(stdout) != 0)
             return "samba-disable-report";
-        if (fgets(command, sizeof(command), stdin) == NULL)
-            return "owned-session-logout-command";
+        stage = wait_owned_command(ctx, &command);
+        if (stage != NULL)
+            return stage;
     }
-    if (strcmp(command, "L\n"))
+    if (command != 'L')
         return "owned-session-logout-command";
     return NULL;
 }
