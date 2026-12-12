@@ -158,6 +158,21 @@ unit-tested, not yet observed on a failing ARM inner probe. Do not call the
 focused successes a timing fix or complete/hosted qualification, infer physical
 NAS budgets, or silently relax deadlines to conceal the failure.
 
+## Worker classification from a failed fault subprocess
+
+The parent relay preserves the worker's fixed failure phase and reason
+once per distinct row. The same relay discards malformed fields and raw
+child output. Success still requires the child proof to match exactly.
+
+The replay at `9e126fa0` ran the same four tests on the preceding
+`0c1197fa` tree and the candidate. The original dropped a valid worker
+classification. All four passed on the candidate on the host and in a
+read-only ARMv5 system guest. Go vet passed for the tagged package.
+This qualifies the relay and its proof separation. Full ARMv5 build and
+service qualification for the candidate run separately. The [closed
+PR #275](https://github.com/PhantoNull/phantowd-ex4/pull/275) records the
+older full run that stopped in lifecycle peer continuity.
+
 ## Failure-only source-fault checkpoint costs
 
 `support/test-samba-root.ps1 -Campaign file-source -DiagnosticLogs` retains the

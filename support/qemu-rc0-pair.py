@@ -75,6 +75,7 @@ EXT2_ROOT = "VFS: Mounted root (ext2 filesystem) readonly on device 8:0."
 REBOOT = "reboot: Restarting system"
 GUEST_REBOOT = re.compile(r"(?:\[\s*[0-9]+\.[0-9]+\]\s*)?" + re.escape(REBOOT))
 SMB_INTERRUPTION = "smb-upgrade-interrupt"
+SMB_PACKAGE_VERSION = "PHANTOWD_RC0_SMB_PACKAGE_VERSION version="
 ISCSI_INTERRUPTION = "iscsi-archive-interrupt"
 NFS_INTERRUPTION = "nfs-archive-interrupt"
 NFS_LOCK_INTERRUPTION = "nfs-lock-interrupt"
@@ -480,10 +481,21 @@ def mixed_observation(lines):
     return fields
 
 
-def has_clean_guest_markers(protocol, role, lines, archive_rollback=False):
+def observes_samba_version(role, lines, version):
+    observed = [line for line in lines if line.startswith(SMB_PACKAGE_VERSION)]
+    expected = [SMB_PACKAGE_VERSION + version] if role == "server" and version else []
+    return observed == expected
+
+
+def has_clean_guest_markers(protocol, role, lines, archive_rollback=False, *, samba_version=None):
+    if not observes_samba_version(role, lines, samba_version):
+        return False
     markers = PAIRS[protocol][role]
     if archive_rollback and protocol in ("smb-upgrade-seed", "smb-upgrade-rollback"):
-        markers = tuple(marker.replace(" version=4.22.11 ", " version=4.25.1 ") for marker in markers)
+        markers = tuple(marker.replace(" version=4.22.11 ", f" version={samba_version or '4.25.1'} ")
+                        for marker in markers)
+    elif samba_version and protocol == "smb-upgrade-reopen":
+        markers = tuple(marker.replace(" version=4.25.3 ", f" version={samba_version} ") for marker in markers)
     failures = ("PHANTOWD_RC0_SUPERVISOR_FAILED", "PHANTOWD_LIO_ERROR", "PHANTOWD_LIO_CLIENT_ERROR", "Kernel panic")
     return (all(lines.count(marker) == 1 for marker in markers)
             and any(REBOOT in line for line in lines)
@@ -517,9 +529,10 @@ SAMBA_STATE_DIAGNOSTICS = (
 
 def check_guest(protocol, role, code, log, archive_rollback=False, squashfs=False,
                 *, require_full_volume=False, require_memory_pressure=False, require_cooling_iscsi_read=False,
-                require_samba_state_recovery=False, require_no_oom=False, require_socket_drain=False):
+                require_samba_state_recovery=False, require_no_oom=False, require_socket_drain=False,
+                samba_version=None):
     lines = log.read_text(errors="replace").splitlines()
-    if code or not has_clean_guest_markers(protocol, role, lines, archive_rollback):
+    if code or not has_clean_guest_markers(protocol, role, lines, archive_rollback, samba_version=samba_version):
         print("\n".join(lines[-32:]), file=sys.stderr)
         raise RuntimeError(f"RC0 {protocol} {role} fixture failed")
     if squashfs and lines.count(SQUASHFS_ROOT) != 1:
@@ -654,11 +667,12 @@ def wait_for_peer_listener(worker, log, deadline, protocol):
     raise RuntimeError(f"RC0 {protocol} server listener deadline expired")
 
 
-def interruption_ready(protocol, role, log, *, squashfs=False):
-    return has_interruption_checkpoint(protocol, role, log.read_text(errors="replace"), squashfs=squashfs)
+def interruption_ready(protocol, role, log, *, squashfs=False, samba_version=None):
+    return has_interruption_checkpoint(protocol, role, log.read_text(errors="replace"), squashfs=squashfs,
+                                       samba_version=samba_version)
 
 
-def has_interruption_checkpoint(protocol, role, evidence, *, squashfs=False):
+def has_interruption_checkpoint(protocol, role, evidence, *, squashfs=False, samba_version=None):
     forbidden = ("PHANTOWD_RC0_SUPERVISOR_FAILED", "PHANTOWD_RC0_STATE_UNMOUNTED",
                  "PHANTOWD_RC0_SMB_SERVER boot=init", "PHANTOWD_RC0_SMB_CLIENT read=",
                  "PHANTOWD_RC0_NFS_SERVER boot=init", "PHANTOWD_RC0_NFS_CLIENT transport=",
@@ -670,25 +684,30 @@ def has_interruption_checkpoint(protocol, role, evidence, *, squashfs=False):
     lines = [line.rstrip("\n") for line in evidence.splitlines(keepends=True) if line.endswith("\n")]
     if squashfs and (lines.count(SQUASHFS_ROOT) != 1 or EXT2_ROOT in lines):
         return False
-    counts = [lines.count(marker) for marker in PAIRS[protocol][role]]
+    if not observes_samba_version(role, lines, samba_version):
+        return False
+    markers = PAIRS[protocol][role]
+    if protocol == SMB_INTERRUPTION and samba_version:
+        markers = tuple(marker.replace(" version=4.25.3 ", f" version={samba_version} ") for marker in markers)
+    counts = [lines.count(marker) for marker in markers]
     if any(count > 1 for count in counts):
         raise RuntimeError(f"RC0 {protocol} {role} repeated its observation")
     return all(counts)
 
 
-def interrupt_rehearsal(protocol, workers, deadline, squashfs):
+def interrupt_rehearsal(protocol, workers, deadline, squashfs, *, samba_version=None):
     while time.monotonic() < deadline:
         ready = []
         for role, (worker, log) in workers.items():
             if worker.poll() is not None:
                 raise RuntimeError(f"RC0 {protocol} {role} stopped before the controller")
-            ready.append(interruption_ready(protocol, role, log, squashfs=squashfs))
+            ready.append(interruption_ready(protocol, role, log, squashfs=squashfs, samba_version=samba_version))
         if all(ready):
             for worker, _ in workers.values():
                 worker.kill()
             for role, (worker, log) in workers.items():
                 if worker.wait(timeout=10) != -signal.SIGKILL or not interruption_ready(
-                        protocol, role, log, squashfs=squashfs):
+                        protocol, role, log, squashfs=squashfs, samba_version=samba_version):
                     raise RuntimeError(f"RC0 {protocol} {role} lacks confirmed abrupt termination")
             print(f"PHANTOWD_RC0_{INTERRUPTIONS[protocol]}_INTERRUPTED "
                   "signal=SIGKILL guests=2 synced=true clean_shutdown=false")
@@ -862,7 +881,7 @@ def verify_nfs_recovery_evidence(directory):
 
 def run(qemu, kernel, root, state, data, output, protocol="nfs",
         archive_rollback=False, evaluation_kernel=None, native_fixture=None,
-        *, samba_state_recovery=False):
+        *, samba_state_recovery=False, samba_version=None):
     workers = {}
     squashfs = evaluation_kernel is not None or native_fixture is not None
     budget = 205
@@ -891,6 +910,8 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
                     fixture_args += f" lockd.nlm_grace_period={grace} lockd.nlm_timeout=3"
                 if archive_rollback:
                     fixture_args += " phantowd.smb_archive_rollback=1"
+                    if samba_version and role == "server":
+                        fixture_args += f" phantowd.smb_version={samba_version}"
                 if samba_state_recovery and role == "server":
                     fixture_args += " phantowd.samba-state-recovery=1"
                 init = f"init=/rc0-fixture/init {fixture_args}"
@@ -971,7 +992,7 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
                 phase = "nfs-lock-boot-recovery-server" if protocol == NFS_BOOT_RECOVERY else "nfs-lock-reclaim-server"
                 workers["server"] = start_guest("server", 1, endpoints[0], phase, phase, stack)
         if protocol in INTERRUPTIONS:
-            interrupt_rehearsal(protocol, workers, deadline, squashfs)
+            interrupt_rehearsal(protocol, workers, deadline, squashfs, samba_version=samba_version)
             return
         pending = set(workers)
         while pending:
@@ -981,6 +1002,7 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
                 if code is not None:
                     mixed_workload = protocol in ("mixed", MIXED_SAMBA_DISABLE)
                     check_guest(protocol, role, code, log, archive_rollback, squashfs=squashfs,
+                                samba_version=samba_version,
                                 require_full_volume=mixed_workload, require_memory_pressure=mixed_workload,
                                 require_no_oom=mixed_workload, require_socket_drain=mixed_workload,
                                 require_cooling_iscsi_read=protocol == "mixed-cooling-loss",
@@ -1164,6 +1186,10 @@ if __name__ == "__main__":
                 "smb-upgrade-seed", "smb-upgrade-reopen", "smb-upgrade-rollback", SMB_INTERRUPTION,
             )):
                 sys.exit("Invalid RC0 archive rollback phase")
+            samba_version = os.environ.get("PHANTOWD_RC0_SAMBA_VERSION") or None
+            if samba_version and (archive_rollback != "1"
+                                  or not re.fullmatch(r"[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}", samba_version)):
+                sys.exit("Invalid Samba version for an archive rollback phase")
             samba_state_recovery = os.environ.get("PHANTOWD_RC0_SAMBA_STATE_RECOVERY", "0")
             if samba_state_recovery not in ("0", "1") or (samba_state_recovery == "1" and protocol != "smb"):
                 sys.exit("Invalid RC0 Samba state recovery phase")
@@ -1183,6 +1209,6 @@ if __name__ == "__main__":
             else:
                 run(executable, Path(images), rootfs, state_disk, data_disk, logs, protocol,
                     archive_rollback == "1", native_fixture=native_fixture,
-                    samba_state_recovery=samba_state_recovery == "1")
+                    samba_state_recovery=samba_state_recovery == "1", samba_version=samba_version)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         sys.exit(str(error))

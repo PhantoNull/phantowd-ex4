@@ -137,18 +137,29 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 	confirmed := strings.NewReplacer(`"volumes":[]`, volumes, `"users":[]`, users, `"shares":[]`, shares).Replace(policy)
 	step := smbCheckpointIndex(phase)
 	reopen := step > 0
-	previousVersion := "4.22.11"
+	previousVersion, candidateVersion := "4.22.11", smbUpgradeVersion
+	archiveVersion := os.Getenv("PHANTOWD_RC0_SAMBA_VERSION")
 	if os.Getenv("PHANTOWD_RC0_SMB_ARCHIVE_ROLLBACK") == "1" {
 		previousVersion = "4.25.1"
+		if archiveVersion != "" {
+			previousVersion, candidateVersion = archiveVersion, archiveVersion
+		}
+	} else if archiveVersion != "" {
+		return errors.New("Samba package evidence requires an archive rehearsal")
 	}
+	var expectedVersion string
 	switch phase {
 	case "smb-upgrade-seed-server", "smb-upgrade-rollback-server":
-		if err := requireFixtureSambaVersion(ctx, previousVersion); err != nil {
+		expectedVersion = previousVersion
+	case "smb-upgrade-reopen-server", "smb-upgrade-interrupt-server":
+		expectedVersion = candidateVersion
+	}
+	if expectedVersion != "" {
+		if err := requireFixtureSambaVersion(ctx, expectedVersion); err != nil {
 			return err
 		}
-	case "smb-upgrade-reopen-server", "smb-upgrade-interrupt-server":
-		if err := requireFixtureSambaVersion(ctx, smbUpgradeVersion); err != nil {
-			return err
+		if archiveVersion != "" {
+			fmt.Printf("PHANTOWD_RC0_SMB_PACKAGE_VERSION version=%s\n", expectedVersion)
 		}
 	}
 	dir := storageSource + "/" + smbFolder
@@ -248,7 +259,7 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 	case "smb-storage-loss-server", "smb-storage-read-only-server":
 		return smbStorageLossServer(ctx, credentials, peer, phase == "smb-storage-read-only-server")
 	case "smb-upgrade-interrupt-server":
-		return awaitSMBUpgradeInterruption(ctx, credentials, dir, checkpoint)
+		return awaitSMBUpgradeInterruption(ctx, credentials, dir, checkpoint, candidateVersion)
 	}
 	if err := readFixtureStopReply(ctx, 'S', 'B'); err != nil {
 		return err
@@ -351,7 +362,7 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 		case "smb-upgrade-seed-server":
 			fmt.Printf("PHANTOWD_RC0_SMB_UPGRADE_SEED version=%s passdb=created ownership=verified original_data=recorded\n", previousVersion)
 		case "smb-upgrade-reopen-server":
-			fmt.Printf("PHANTOWD_RC0_SMB_UPGRADE_REOPEN version=%s passdb=retained ownership=verified original_data=preserved\n", smbUpgradeVersion)
+			fmt.Printf("PHANTOWD_RC0_SMB_UPGRADE_REOPEN version=%s passdb=retained ownership=verified original_data=preserved\n", candidateVersion)
 		case "smb-upgrade-rollback-server":
 			fmt.Printf("PHANTOWD_RC0_SMB_UPGRADE_ROLLBACK version=%s passdb=retained ownership=verified both_checkpoints=preserved\n", previousVersion)
 		}
@@ -360,7 +371,7 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 	return err
 }
 
-func awaitSMBUpgradeInterruption(ctx context.Context, credentials []byte, dir string, checkpoint smbCheckpoint) error {
+func awaitSMBUpgradeInterruption(ctx context.Context, credentials []byte, dir string, checkpoint smbCheckpoint, version string) error {
 	if _, err := observeServiceStatus(ctx, credentials, "smb", "admitted"); err != nil {
 		return fmt.Errorf("SMB management before guest interruption: %w", err)
 	}
@@ -373,7 +384,7 @@ func awaitSMBUpgradeInterruption(ctx context.Context, credentials []byte, dir st
 	if err := syncFixtureFilesystems(dir, root); err != nil {
 		return err
 	}
-	fmt.Printf("PHANTOWD_RC0_SMB_INTERRUPT_SERVER version=%s auth=verified data=synced state=synced session=held\n", smbUpgradeVersion)
+	fmt.Printf("PHANTOWD_RC0_SMB_INTERRUPT_SERVER version=%s auth=verified data=synced state=synced session=held\n", version)
 	<-ctx.Done()
 	return errors.New("fixture controller did not interrupt the guest")
 }
@@ -627,6 +638,15 @@ func smbClient(ctx context.Context, phase string) error {
 		if err := proveFixtureSambaLogoffClient(ctx, peer); err != nil {
 			return err
 		}
+		if err := readNFSTestMessage(peer, fixtureSambaReviewCompletion); err != nil {
+			return err
+		}
+		finish, cancel, err := fixtureSambaReviewCompletionContext(ctx, peer)
+		if err != nil {
+			return err
+		}
+		defer cancel()
+		ctx = finish
 		if err := readNFSTestMessage(peer, "review-password-enabled\n"); err != nil {
 			return err
 		}

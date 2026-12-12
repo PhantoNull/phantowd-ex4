@@ -326,6 +326,41 @@ TMPDIR="$FIXTURE_SCRATCH" sh support/qemu-rc0-archive-rollback.sh \
 Use the corresponding `-rollback` or `-interruption` mode for NFS, SMB or
 iSCSI. For iSCSI, supply `PHANTOWD_RC0_ISCSI_CLIENT` as described below.
 Use `trial-interruption` to rehearse the update journal on the same pair.
+
+For the archived SMB modes, the runner takes the expected Samba version
+from the license inventory covered by each approved image receipt. The
+guests check the version of their installed `smbd` before opening the
+share. The evidence check verifies both retained inventories and matches
+the observed version to the active image in the seed, interruption and
+fallback phases. The candidate and fallback can use the same Samba
+version while retaining separate image and source identities.
+
+An ARMv5 rehearsal used the ext2 build at `0d9091ce` as candidate and
+the ext2 build at `6ccfa97b` as fallback. Both used Samba 4.25.3. The
+test-signed pair verified both detached signatures and the boot sets
+for all three phases. The fallback authenticated and read both original
+checkpoints after the candidate was interrupted.
+
+A second rehearsal used the native SquashFS/XZ images from those same
+builds. Both guests in each phase mounted the intended read-only roots. The
+fallback recovered the journals of the original ext4 state and data
+volumes and reread both SMB checkpoints. Independent verification matched
+both signed XZ comparisons, the ordered boot sets and the Samba version
+from each retained license inventory. [Candidate build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48933186220)
+· [Fallback build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48903619785)
+
+The updated harness also reopened both signed native research releases from
+their retained two-lane source and SBOM records. It reran all eight interruption
+scenarios in ARMv5 QEMU using candidate `6ccfa97b` and fallback `5c6ffa42`.
+The SMB replay verified Samba 4.25.3 on the candidate and 4.25.1 on the
+fallback against their respective license inventories. The fallback recovered
+both ext4 journals and reread the saved data. The campaign receipt covers the
+approved boot inputs, both release signatures, and all eight new evidence
+inventories. Its SHA-256 is
+`2618a1009d242f22e42dbb0d02162daff5caf7fc2b36863dfb6d9698c0a9f9c7`.
+[Candidate source and SBOMs](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48903619785)
+· [Fallback source and SBOMs](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48889969147)
+
 Use an executable tmpfs for `FIXTURE_SCRATCH`. Pass the pinned Buildroot
 output's `host/bin/go` as `HOST_GO`. With archived images and a standalone Go
 SDK, pass its `go` as `HOST_GO` and set `PHANTOWD_RC0_TRIAL_E2FS_DIR` to the
@@ -1143,6 +1178,36 @@ The archived test signature remains bound to the `a7da3e3a` receipt.
 These receipts cover disposable ARMv5 QEMU guests. The physical recovery
 and installation requirements are recorded in the board matrix.
 [Hardware qualification](HARDWARE-QUALIFICATION.md#physical-capability-matrix)
+
+### Check an unresolved Samba journal across image versions
+
+Check whether the chosen fallback can expose authenticated management
+while a Samba operation requires review. Preserve the journal and passdb as
+part of the approved state. Compare their contents and verify data-volume
+bindings before attempting recovery.
+
+A disposable ARMv5 replay used the management executables from integrated
+`0c1197fa` and the PR #365 checkout `0668df0b` in the same verified RC0
+root. The previous supervisor refused startup on the interrupted Samba
+disable. It retained the journal for review, preserved the passdb and left
+the data volume unbound. The candidate then served authenticated HTTPS
+from that state while still withholding data services. Its ordinary
+maintenance console completed the reviewed recovery. One account remained
+disabled, and the separately re-enabled account read its original file.
+
+After the candidate drained services and withdrew the boot grant, the
+previous executable started with a fresh grant from the same approved
+inputs. Authenticated HTTPS reported the settled revisions and the exact
+approved data volume was admitted. Over SMB, the superseded password and
+the separately disabled account were refused. The recovered account read
+its original file. The previous supervisor then drained, leaving both
+journal files at their original inodes with identical bytes.
+[Previous build](https://github.com/PhantoNull/phantowd-ex4/pull/364)
+· [Candidate](https://github.com/PhantoNull/phantowd-ex4/pull/365)
+
+Keep this software comparison with the evidence for the selected pair.
+Use the signed campaign below to qualify the packaged candidate and
+fallback images and the hardware matrix to qualify physical recovery.
 
 ### Review the interruption results for one image pair
 
