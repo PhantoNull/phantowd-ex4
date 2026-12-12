@@ -129,6 +129,9 @@ case "$workflow" in
     *'--verify-storage-detach '*) set -- "$@" storage-detach:storage-detach ;;
 esac
 case "$workflow" in
+    *'--verify-mixed-samba-disable '*) set -- "$@" mixed-samba-disable:mixed-samba-disable ;;
+esac
+case "$workflow" in
     *'--verify-volume-registry-capacity '*) set -- "$@" volume-registry-capacity:volume-registry ;;
     *'--verify-volume-registry-resume '*) set -- "$@" volume-registry-resume:volume-registry ;;
     *'--verify-volume-registry '*) set -- "$@" volume-registry:volume-registry ;;

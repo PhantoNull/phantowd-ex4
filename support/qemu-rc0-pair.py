@@ -1104,6 +1104,15 @@ if __name__ == "__main__":
                 "--iscsi-evidence": "iscsi",
             }[sys.argv[1]]
             verify_service_evidence(*map(Path, sys.argv[2:]), protocol)
+        elif sys.argv[1:2] == ["--mixed-samba-disable-evidence"]:
+            if len(sys.argv) != 4:
+                sys.exit("Usage: qemu-rc0-pair.py --mixed-samba-disable-evidence SERVER_LOG CLIENT_LOG")
+            for role, log in zip(("server", "client"), map(Path, sys.argv[2:]), strict=True):
+                lines = log.read_text(errors="replace").splitlines()
+                if lines.count(EXT2_ROOT) != 1 or SQUASHFS_ROOT in lines:
+                    raise RuntimeError(f"RC0 mixed Samba disable {role} lacks the ext2 boot")
+                check_guest(MIXED_SAMBA_DISABLE, role, 0, log, require_full_volume=True,
+                            require_memory_pressure=True, require_no_oom=True, require_socket_drain=True)
         elif sys.argv[1:2] == ["--mixed-storage-read-only-evidence"]:
             if len(sys.argv) != 4:
                 sys.exit("Usage: qemu-rc0-pair.py --mixed-storage-read-only-evidence SERVER_LOG CLIENT_LOG")
