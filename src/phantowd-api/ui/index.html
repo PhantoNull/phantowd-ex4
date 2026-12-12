@@ -70,7 +70,8 @@
         <p class="eyebrow">DEVICE CONSOLE <span aria-hidden="true">/</span> OVERVIEW</p>
           <h1 id="page-title" tabindex="-1">Know what the system sees.</h1>
         <p class="lede">Read-only observations from this development image. Each section reports its own current state; unavailable values are cleared. Nothing here assembles, mounts, or changes storage.</p>
-        <p class="snapshot-status" id="snapshot-status" role="status" aria-live="polite" aria-atomic="true">Waiting for the local API…</p>
+        <!-- Firefox exposes this live region to Orca as a section during rapid inventory updates. -->
+        <div class="snapshot-status" id="snapshot-status" aria-live="polite" aria-atomic="true">Waiting for the local API…</div>
         </div>
         <button class="refresh-button" id="refresh" type="button" aria-describedby="snapshot-status">
           <span class="refresh-icon" aria-hidden="true">↻</span>
@@ -162,7 +163,7 @@
       </div>
 
       <section class="array-panel" aria-label="Observed software RAID arrays">
-        <div id="array-list" class="array-list" aria-live="polite">
+        <div id="array-list" class="array-list">
           <p class="empty-state">Waiting for the read-only RAID observation...</p>
         </div>
         <div class="storage-footnote">
@@ -183,7 +184,7 @@
         <div class="storage-head" aria-hidden="true">
           <span>Device</span><span>Capacity</span><span>Identity signals</span><span>Access</span>
         </div>
-        <div id="device-list" class="device-list" aria-live="polite">
+        <div id="device-list" class="device-list">
           <p class="empty-state">Waiting for the read-only storage observation…</p>
         </div>
         <div class="storage-footnote">
@@ -216,7 +217,7 @@
         <div class="mount-head" aria-hidden="true">
           <span>Mount point</span><span>Filesystem</span><span>Device major:minor</span><span>Mount flag</span>
         </div>
-        <div id="mount-list" class="mount-list" aria-live="polite">
+        <div id="mount-list" class="mount-list">
           <p class="empty-state">Waiting for the read-only mount observation…</p>
         </div>
         <div class="storage-footnote">

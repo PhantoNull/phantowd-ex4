@@ -29,6 +29,15 @@ assert.match(markup, /<main id="main-content" tabindex="-1">/);
 for (const id of ["auth-title", "page-title"]) {
   assert.match(markup, new RegExp(`<h1 id="${id}" tabindex="-1">`));
 }
+const snapshotStatus = markup.match(/<div\b[^>]*\bid="snapshot-status"[^>]*>/)?.[0] ?? "";
+assert.match(snapshotStatus, /aria-live="polite"/);
+assert.match(snapshotStatus, /aria-atomic="true"/);
+assert.doesNotMatch(snapshotStatus, /\brole=/, "the summary must be exposed as a live section");
+for (const id of ["array-list", "device-list", "mount-list"]) {
+  const inventory = markup.match(new RegExp(`<div id="${id}"[^>]*>`))?.[0] ?? "";
+  assert.ok(inventory, `missing snapshot inventory ${id}`);
+  assert.doesNotMatch(inventory, /\baria-live=/, `${id} must not announce every refreshed row`);
+}
 assert.match(styles, /:is\(a, button, input, select, textarea, summary, \[tabindex\]\):focus-visible\s*\{\s*outline: 2px solid var\(--violet\);\s*outline-offset: 3px;/);
 assert.match(styles, /\.skip-link:focus\s*\{ transform: none; \}/);
 assert.match(styles, /@media \(forced-colors: active\)/);
