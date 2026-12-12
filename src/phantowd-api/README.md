@@ -177,6 +177,13 @@ report omits the SID, Unix identifiers and credentials. The command
 preserves the account journal and the passdb setting. An observation
 alone leaves the review open.
 
+For an original entry still observed as enabled, the stopped root console
+accepts `--configure-rc0-samba-account=disable-reviewed-account` with the
+account ID and current journal revision. It checks the recorded SID,
+blocks authentication and confirms the same entry is disabled. A matching
+already-disabled entry needs no further change. Review remains open until
+the credential is explicitly recovered.
+
 For the same entry already verified as disabled, the stopped root console
 accepts `--configure-rc0-samba-account=reset-reviewed-password` with that
 account ID and journal revision. Supply a new password on private stdin.

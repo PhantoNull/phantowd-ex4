@@ -1047,6 +1047,20 @@ func (op *SMBOperation) SetPasswordDisabled(ctx context.Context, expected uint64
 // ResetReviewedSambaPassword uses the review Owner's retained stores and the
 // stopped backend fixed by the local console. Ordinary Owners cannot use it.
 func (o *Owner) ResetReviewedSambaPassword(ctx context.Context, expected smbprovision.Journal, secret []byte, backend smbprovision.Backend) error {
+	return o.withReviewedSambaJournal(ctx, expected, func(store *smbprovision.Store) error {
+		return store.ResetReviewedPassword(ctx, expected, secret, backend)
+	})
+}
+
+// DisableReviewedSambaAccount fences an original entry under stopped authority
+// while leaving its credential journal in review.
+func (o *Owner) DisableReviewedSambaAccount(ctx context.Context, expected smbprovision.Journal, backend smbprovision.Backend) error {
+	return o.withReviewedSambaJournal(ctx, expected, func(store *smbprovision.Store) error {
+		return store.DisableReviewedAccount(ctx, expected, backend)
+	})
+}
+
+func (o *Owner) withReviewedSambaJournal(ctx context.Context, expected smbprovision.Journal, operate func(*smbprovision.Store) error) error {
 	if err := o.enter(ctx); err != nil {
 		return err
 	}
@@ -1057,7 +1071,7 @@ func (o *Owner) ResetReviewedSambaPassword(ctx context.Context, expected smbprov
 	}
 	for _, current := range journals {
 		if current == expected && current.Phase == smbprovision.ReviewRequired {
-			return o.smbFailure(o.smbJournals[current.Account.ID].ResetReviewedPassword(ctx, expected, secret, backend))
+			return o.smbFailure(operate(o.smbJournals[current.Account.ID]))
 		}
 	}
 	return smbprovision.ErrConflict

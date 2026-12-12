@@ -450,6 +450,61 @@ func (s *Store) SetPasswordDisabled(ctx context.Context, expected uint64, secret
 	return s.setPasswordWithIntent(ctx, j, secret, s.backend, func() bool { return ctx.Err() == nil })
 }
 
+// DisableReviewedAccount explicitly blocks authentication for the same
+// retained entry without treating its credential as recovered.
+func (s *Store) DisableReviewedAccount(ctx context.Context, expected Journal, backend Backend) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.engine == nil {
+		return revisionstore.ErrClosed
+	}
+	stopped, ok := backend.(OfflineDisableBackend)
+	if ctx == nil || !ok {
+		return ErrInvalid
+	}
+	ready := func() bool { return ctx.Err() == nil && stopped.CanDisableOffline(ctx) }
+	if !ready() {
+		return ErrInvalid
+	}
+	j, err := s.engine.Load()
+	if err != nil {
+		return err
+	}
+	if j != expected || j.Phase != ReviewRequired {
+		return ErrConflict
+	}
+	observed, err := backend.Observe(ctx, j.Account)
+	if err != nil || !observed.Present || observed.SID != j.SID ||
+		observed.validateFor(j.Account, false) != nil || !ready() {
+		return ErrReview
+	}
+	if observed.Disabled {
+		return nil
+	}
+	if j.Revision > math.MaxUint64-2 {
+		return ErrConflict
+	}
+	// Advance the retained review before dispatch. Across an interruption the
+	// journal still refuses service admission and a stale request cannot repeat
+	// the command. Neither revision claims a known or restored credential.
+	checkpoint := j
+	checkpoint.Revision++
+	if err := s.engine.Commit(j.Revision, checkpoint); err != nil {
+		return err
+	}
+	if !ready() || stopped.DisableOffline(ctx, j.Account) != nil || !ready() {
+		return ErrReview
+	}
+	after, err := backend.Observe(ctx, j.Account)
+	if err != nil || !after.Present || after.SID != j.SID ||
+		after.validateFor(j.Account, true) != nil || !ready() {
+		return ErrReview
+	}
+	confirmed := checkpoint
+	confirmed.Revision++
+	return s.engine.Commit(checkpoint.Revision, confirmed)
+}
+
 // ResetReviewedPassword applies a new, explicitly supplied password to the
 // same already-disabled account under retained stopped-service authority.
 // It uses the ordinary password intent and leaves successful accounts disabled.
