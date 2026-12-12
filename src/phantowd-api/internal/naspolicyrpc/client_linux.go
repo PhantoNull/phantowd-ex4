@@ -293,13 +293,16 @@ func (c *Client) call(ctx context.Context, action byte, expected uint64, payload
 	callBudget := budget
 	if action == networkStart {
 		callBudget = networkStartBudget
+	} else if action == sambaDisable {
+		callBudget = sambaDisableWireBudget
 	}
 	readOnly := action == policySnapshot || action == runtimeStatus || action == networkOffer ||
 		action == volumeCapacity || action == accountReview || action == sambaCounts
 	exchange := ctx
-	if readOnly {
-		// Once a read starts on this single stream, finish and validate its
-		// frame within the wire budget even if the caller stops waiting.
+	if readOnly || action == sambaDisable {
+		// Finish the admitted exchange within its wire budget if HTTP goes
+		// away. For disable this preserves the journal outcome and keeps
+		// account review available after the caller reconnects.
 		exchange = context.WithoutCancel(ctx)
 	}
 	op, cancel := context.WithTimeout(exchange, callBudget)

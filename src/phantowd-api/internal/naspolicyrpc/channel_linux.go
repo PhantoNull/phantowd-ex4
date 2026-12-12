@@ -52,6 +52,7 @@ const (
 	volumeCapacity byte = 7
 	accountReview  byte = 8
 	sambaCounts    byte = 9
+	sambaDisable   byte = 10
 )
 
 const (
@@ -87,6 +88,7 @@ type channelActions struct {
 	volumes     func(context.Context) ([]VolumeCapacity, error)
 	accounts    func(context.Context) (identityowner.AccountsReview, error)
 	sessions    func(context.Context) (smbprovision.SessionCounts, error)
+	disableSMB  func(context.Context, SambaDisableRequest) error
 }
 
 const policyReadOnlyReply byte = 6
@@ -132,7 +134,7 @@ func NewServerWithNetworkConfirmation(owner *naspolicystore.Owner, apiUID uint32
 
 func NewServerWithNetworkTrials(owner *naspolicystore.Owner, apiUID uint32,
 	status func() servicestatus.Snapshot, trials NetworkTrials) (*Server, error) {
-	return NewServerWithObservations(owner, apiUID, status, trials, nil, nil, nil, nil, nil)
+	return NewServerWithObservations(owner, apiUID, status, trials, nil, nil, nil, nil, nil, nil)
 }
 
 func NewServerWithObservations(owner *naspolicystore.Owner, apiUID uint32,
@@ -140,13 +142,14 @@ func NewServerWithObservations(owner *naspolicystore.Owner, apiUID uint32,
 	updateTrial func(context.Context) updatetrial.RuntimeStatus, stateMedia func(context.Context) (StateMedia, *StateMediaUsage),
 	volumes func(context.Context) ([]VolumeCapacity, error),
 	accounts func(context.Context) (identityowner.AccountsReview, error),
-	sessions func(context.Context) (smbprovision.SessionCounts, error)) (*Server, error) {
+	sessions func(context.Context) (smbprovision.SessionCounts, error),
+	disableSMB func(context.Context, SambaDisableRequest) error) (*Server, error) {
 	if owner == nil || os.Getuid() != 0 || os.Geteuid() != 0 || apiUID == 0 || apiUID > 65534 {
 		return nil, naspolicystore.ErrInvalid
 	}
 	s := &Server{owner: owner, uid: apiUID, actions: channelActions{
 		status: status, trials: trials, updateTrial: updateTrial, stateMedia: stateMedia, volumes: volumes,
-		accounts: accounts, sessions: sessions,
+		accounts: accounts, sessions: sessions, disableSMB: disableSMB,
 	}}
 	s.self = s
 	return s, nil
@@ -187,13 +190,21 @@ func serve(ctx context.Context, conn net.Conn, owner *naspolicystore.Owner, acti
 			cancel()
 			return naspolicystore.ErrReview
 		}
-		// The frame still fits the ordinary read budget. Only the fully
-		// received IPv4 start action needs time for local ARP probing.
+		// Only fully received, valid operations get their longer worker budgets.
+		opBudget := budget
 		if len(request) == 46 && request[0] == 1 && request[1] == networkStart &&
-			binary.BigEndian.Uint64(request[2:10]) == 0 && op.Err() == nil {
+			binary.BigEndian.Uint64(request[2:10]) == 0 {
+			opBudget = networkStartBudget
+		} else if request, ok := readSambaDisableFrame(request); ok && request.Valid() {
+			opBudget = sambaDisableBudget
+		}
+		if opBudget != budget && op.Err() == nil {
 			cancel()
-			op, cancel = context.WithTimeout(ctx, networkStartBudget)
+			op, cancel = context.WithTimeout(ctx, opBudget)
 			deadline, _ := op.Deadline()
+			if opBudget == sambaDisableBudget {
+				deadline = deadline.Add(time.Second)
+			}
 			conn.SetDeadline(deadline)
 		}
 		response, commitReview := dispatch(op, owner, actions, request)
@@ -305,6 +316,8 @@ func dispatch(ctx context.Context, owner *naspolicystore.Owner, actions channelA
 					}
 				}
 			}
+		} else if disable, ok := readSambaDisableFrame(request); ok {
+			return sambaDisableReply(ctx, actions.disableSMB, disable), false
 		} else if request[1] == networkConfirm && expected == 0 && len(request) == 10+4+32 {
 			return message(0, 0, []byte{confirmNetwork(ctx, actions.trials.Confirm, request[10:])}), false
 		} else if request[1] == networkOffer && expected == 0 && len(request) == 10 {

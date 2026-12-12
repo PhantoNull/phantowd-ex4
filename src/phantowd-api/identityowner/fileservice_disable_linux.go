@@ -88,7 +88,16 @@ func (op *SMBOperation) DisableForFileService(ctx context.Context, expected uint
 	if ctx.Err() != nil {
 		return nil, ErrReview
 	}
-	successor := &fileServiceLeaseState{owner: o, fingerprint: after.Fingerprint, smbBackend: state.smbBackend}
+	successor := &fileServiceLeaseState{owner: o, fingerprint: after.Fingerprint,
+		nativeFingerprint: after.nativeFingerprint, smbBackend: state.smbBackend}
+	// A running NFS consumer checks the native lookup while retaining its
+	// original full admission. Carry its native proof across exactly this
+	// authorized Samba journal change. Unrelated or stale proofs stay stale.
+	for lease := range o.fileServiceLeases {
+		if lease.smbBackend == nil && !lease.review && lease.nativeFingerprint == before.nativeFingerprint {
+			lease.nativeFingerprint = after.nativeFingerprint
+		}
+	}
 	// Transfer the bounded slot under the SAME lock. There is no externally
 	// observable zero-consumer interval, even at the common capacity of sixteen.
 	delete(o.fileServiceLeases, state)

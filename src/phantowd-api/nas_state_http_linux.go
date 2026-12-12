@@ -60,6 +60,7 @@ func newNASStateHandler(auth *authController, state nasStateAuthority) http.Hand
 	capacity, _ := state.(nasVolumeCapacityAuthority)
 	accounts, _ := state.(nasAccountReviewAuthority)
 	sessions, _ := state.(nasSambaCountsAuthority)
+	disable, _ := state.(nasSambaDisableAuthority)
 	active := make(chan struct{}, 1)
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -72,12 +73,13 @@ func newNASStateHandler(auth *authController, state nasStateAuthority) http.Hand
 		volumeCapacity := r.URL.Path == nasVolumeCapacityPath
 		accountReview := r.URL.Path == nasAccountReviewPath
 		sambaCounts := r.URL.Path == nasSambaCountsPath
+		sambaDisable := r.URL.Path == nasSambaDisablePath
 		backup := r.URL.Path == nasBackupPath
 		nasRestore := r.URL.Path == nasRestorePreviewPath
 		restore := r.URL.Path == serviceRestorePreviewPath
 		fileServices := r.URL.Path == serviceStatePath || r.URL.Path == serviceBackupPath || restore
 		readOnly := summary || runtimeStatus || volumeCapacity || accountReview || sambaCounts || backup || r.URL.Path == serviceBackupPath
-		if r.URL.Path != nasStatePath && !readOnly && !fileServices && !nasRestore {
+		if r.URL.Path != nasStatePath && !readOnly && !fileServices && !nasRestore && !sambaDisable {
 			writeJSON(w, 404, map[string]string{"error": "not_found"})
 			return
 		}
@@ -85,7 +87,7 @@ func newNASStateHandler(auth *authController, state nasStateAuthority) http.Hand
 		if readOnly {
 			allow, methodOK = "GET", r.Method == http.MethodGet
 		}
-		if restore || nasRestore {
+		if restore || nasRestore || sambaDisable {
 			allow, methodOK = "POST", r.Method == http.MethodPost
 		}
 		if !methodOK {
@@ -116,6 +118,9 @@ func newNASStateHandler(auth *authController, state nasStateAuthority) http.Hand
 			}
 		} else {
 			limit := int64(naspolicy.MaxInputBytes)
+			if sambaDisable {
+				limit = maxSambaDisableBytes
+			}
 			if fileServices {
 				limit = fileservice.MaxConfigBytes
 			}
@@ -155,6 +160,10 @@ func newNASStateHandler(auth *authController, state nasStateAuthority) http.Hand
 		}
 		if sambaCounts {
 			serveNASSambaCounts(w, r, auth, sessions)
+			return
+		}
+		if sambaDisable {
+			serveNASSambaDisable(w, r, auth, disable)
 			return
 		}
 		if nasRestore {

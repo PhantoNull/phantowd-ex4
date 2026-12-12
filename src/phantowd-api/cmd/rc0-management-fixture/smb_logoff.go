@@ -8,6 +8,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -48,18 +49,79 @@ func proveFixtureSambaLogoff(ctx context.Context, conn net.Conn, credentials []b
 		if err := inspectFixtureSambaAccountHTTPS(ctx, client, "enabled", 13); err != nil {
 			return err
 		}
-		return nil
+		if _, err := io.WriteString(conn, "logoff-confirmed\n"); err != nil {
+			return err
+		}
+		if err := readNFSTestMessage(conn, "logoff-client-verified\n"); err != nil {
+			return err
+		}
+		fmt.Println("PHANTOWD_RC0_SAMBA_OWNED_LOGOFF target_before=2 target_after=0 peer_before=1 peer_after=1 stale=refused unknown=refused journal=unchanged")
+		return proveFixtureManagedSambaDisable(ctx, conn, client)
 	})
 	if err != nil {
-		return fmt.Errorf("verify live Samba logoff: %w", err)
+		return fmt.Errorf("verify live Samba account controls: %w", err)
 	}
-	if _, err := io.WriteString(conn, "logoff-confirmed\n"); err != nil {
+	return nil
+}
+
+func proveFixtureManagedSambaDisable(ctx context.Context, conn net.Conn, client *http.Client) error {
+	if err := readNFSTestMessage(conn, "disable-clients-held\n"); err != nil {
 		return err
 	}
-	if err := readNFSTestMessage(conn, "logoff-client-verified\n"); err != nil {
+	ctx, cancel := context.WithTimeout(ctx, 55*time.Second)
+	defer cancel()
+	if err := awaitFixtureLogoffSessionCounts(ctx, client, 2, 1); err != nil {
+		return fmt.Errorf("read sessions before managed disable: %w", err)
+	}
+	session, err := fixtureManagementRequest(ctx, client, http.MethodGet, "/api/v1/auth/session", nil, "", http.StatusOK)
+	var auth struct {
+		CSRF string `json:"csrf_token"`
+	}
+	if err != nil || json.Unmarshal(session, &auth) != nil || len(auth.CSRF) != 43 {
+		return errors.New("fixture disable session unavailable")
+	}
+	mutation := *client
+	mutation.Timeout = 18 * time.Second
+	const path = "/api/v1/nas-services/samba-disable"
+	body := func(id, registry, journal string) []byte {
+		return fmt.Appendf(nil, `{"account_id":%q,"registry_revision":%q,"journal_revision":%q}`, id, registry, journal)
+	}
+	confirmed := body(smbID, "5", "13")
+	anonymous := &http.Client{Transport: client.Transport, Timeout: client.Timeout}
+	if _, err := fixtureManagementRequest(ctx, anonymous, http.MethodPost, path, confirmed, "", http.StatusUnauthorized); err != nil {
 		return err
 	}
-	fmt.Println("PHANTOWD_RC0_SAMBA_OWNED_LOGOFF target_before=2 target_after=0 peer_before=1 peer_after=1 stale=refused unknown=refused journal=unchanged")
+	if _, err := fixtureManagementRequest(ctx, client, http.MethodPost, path, confirmed, "", http.StatusForbidden); err != nil {
+		return err
+	}
+	for _, request := range [][]byte{body(smbID, "4", "13"), body(smbID, "5", "12"), body("unknown-account", "5", "13")} {
+		if _, err := fixtureManagementRequest(ctx, &mutation, http.MethodPost, path, request, auth.CSRF, http.StatusConflict); err != nil {
+			return err
+		}
+	}
+	if err := awaitFixtureLogoffSessionCounts(ctx, client, 2, 1); err != nil {
+		return fmt.Errorf("read sessions after refused managed disables: %w", err)
+	}
+	reply, err := fixtureManagementRequest(ctx, &mutation, http.MethodPost, path, confirmed, auth.CSRF, http.StatusOK)
+	if err != nil || !bytes.Equal(bytes.TrimSpace(reply), fmt.Appendf(nil, `{"account_id":%q,"registry_revision":"5","journal_revision":"15","status":"disabled"}`, smbID)) {
+		return fmt.Errorf("managed disable outcome did not confirm revision 15: %q: %w", reply, err)
+	}
+	if err := awaitFixtureLogoffSessionCounts(ctx, client, 0, 1); err != nil {
+		return fmt.Errorf("read sessions after managed disable: %w", err)
+	}
+	if err := inspectFixtureSambaAccountHTTPS(ctx, client, "disabled", 15); err != nil {
+		return err
+	}
+	if _, err := fixtureManagementRequest(ctx, &mutation, http.MethodPost, path, confirmed, auth.CSRF, http.StatusConflict); err != nil {
+		return fmt.Errorf("original disable request was not refused after confirmation: %w", err)
+	}
+	if _, err := io.WriteString(conn, "disable-confirmed\n"); err != nil {
+		return err
+	}
+	if err := readNFSTestMessage(conn, "disable-client-verified\n"); err != nil {
+		return err
+	}
+	fmt.Println("PHANTOWD_RC0_SAMBA_MANAGED_DISABLE target_before=2 target_after=0 peer_before=1 peer_after=1 anonymous=refused csrf=refused stale=refused unknown=refused journal=15 replay=refused")
 	return nil
 }
 
@@ -124,14 +186,18 @@ func proveFixtureSambaLogoffClient(ctx context.Context, conn net.Conn) error {
 		writers = nil
 	}
 	defer closeWriters()
-	for i := 1; i <= 2; i++ {
-		writer := fixtureSMBCommand(ctx)
-		input, err := hold(writer, fmt.Sprintf("/run/rc0-logoff-writer-%d", i), smbMarker)
-		if err != nil {
-			return err
+	holdWriters := func(phase string) error {
+		for i := 1; i <= 2; i++ {
+			writer := fixtureSMBCommand(ctx)
+			if _, err := hold(writer, fmt.Sprintf("/run/rc0-%s-writer-%d", phase, i), smbMarker); err != nil {
+				return err
+			}
+			writers = append(writers, writer)
 		}
-		defer input.Close()
-		writers = append(writers, writer)
+		return nil
+	}
+	if err := holdWriters("logoff"); err != nil {
+		return err
 	}
 	peer := exec.CommandContext(ctx, "/usr/bin/smbclient", "-A", peerAuth, "-m", "SMB3",
 		"//"+rc0NFSServer+"/"+fixturePeerSMBShare)
@@ -159,12 +225,6 @@ func proveFixtureSambaLogoffClient(ctx context.Context, conn net.Conn) error {
 	if err := waitSMBContents(ctx, peerAfter, fixturePeerSMBMarker); err != nil {
 		return err
 	}
-	if _, err := io.WriteString(peerInput, "quit\n"); err != nil {
-		return err
-	}
-	if err := errors.Join(peerInput.Close(), peer.Wait()); err != nil {
-		return err
-	}
 	if err := fixtureSMBCommand(ctx, "-c", "get marker "+fresh).Run(); err != nil {
 		return fmt.Errorf("session logoff affected fresh authentication: %w", err)
 	}
@@ -172,6 +232,36 @@ func proveFixtureSambaLogoffClient(ctx context.Context, conn net.Conn) error {
 		return err
 	}
 	fmt.Println("PHANTOWD_RC0_SAMBA_OWNED_LOGOFF_CLIENT original_peer_read=verified fresh_writer_login=verified")
-	_, err = io.WriteString(conn, "logoff-client-verified\n")
+	if _, err := io.WriteString(conn, "logoff-client-verified\n"); err != nil {
+		return err
+	}
+	if err := holdWriters("disable"); err != nil {
+		return err
+	}
+	if _, err := io.WriteString(conn, "disable-clients-held\n"); err != nil {
+		return err
+	}
+	if err := readNFSTestMessage(conn, "disable-confirmed\n"); err != nil {
+		return err
+	}
+	closeWriters()
+	output, err := fixtureSMBCommand(ctx, "-c", "ls").CombinedOutput()
+	if !fixtureSMBMutationRefused(ctx, err) ||
+		!bytes.Contains(output, []byte("NT_STATUS_ACCOUNT_DISABLED")) &&
+			!bytes.Contains(output, []byte("NT_STATUS_LOGON_FAILURE")) {
+		return errors.New("managed disable did not refuse a fresh target login")
+	}
+	const peerDisabled = "/run/rc0-disable-peer-after"
+	if _, err := fmt.Fprintf(peerInput, "get marker %s\nquit\n", peerDisabled); err != nil {
+		return err
+	}
+	if err := errors.Join(peerInput.Close(), peer.Wait()); err != nil {
+		return err
+	}
+	if err := waitSMBContents(ctx, peerDisabled, fixturePeerSMBMarker); err != nil {
+		return err
+	}
+	fmt.Println("PHANTOWD_RC0_SAMBA_MANAGED_DISABLE_CLIENT original_peer_read=verified fresh_writer_login=refused")
+	_, err = io.WriteString(conn, "disable-client-verified\n")
 	return err
 }

@@ -169,6 +169,8 @@ PAIRS = {
             "policy=original peer=verified drain=verified",
             "PHANTOWD_RC0_SAMBA_OWNED_LOGOFF target_before=2 target_after=0 peer_before=1 peer_after=1 "
             "stale=refused unknown=refused journal=unchanged",
+            "PHANTOWD_RC0_SAMBA_MANAGED_DISABLE target_before=2 target_after=0 peer_before=1 peer_after=1 "
+            "anonymous=refused csrf=refused stale=refused unknown=refused journal=15 replay=refused",
             "PHANTOWD_RC0_SMB_ROTATION_SERVER live=refused stale=refused disabled=verified "
             "replacement_while_disabled=verified explicitly_enabled=verified boot=init https=preserved",
             "PHANTOWD_RC0_STATE_UNMOUNTED phase=smb-server",
@@ -180,6 +182,7 @@ PAIRS = {
             "peer=authenticated peer_file=verified",
             "PHANTOWD_RC0_SMB_ROTATION_CLIENT old_password=refused new_password=authenticated prior_file=verified acl=retained",
             "PHANTOWD_RC0_SAMBA_OWNED_LOGOFF_CLIENT original_peer_read=verified fresh_writer_login=verified",
+            "PHANTOWD_RC0_SAMBA_MANAGED_DISABLE_CLIENT original_peer_read=verified fresh_writer_login=refused",
             SMB_CLIENT,
         ),
     },

@@ -84,6 +84,12 @@ func noRC0AllocationInventory(context.Context) (serviceaccounts.Reservations, er
 // observation to the same identity role with its fixed passdb backend.
 func openRC0SambaIdentities(ctx context.Context, root *os.File, state *rc0SambaState, stopped func(context.Context) bool) (
 	*identityowner.Owner, *runtimebundle.SambaConfiguration, *smbexec.EnrollmentBackend, error) {
+	return openRC0SambaIdentityBackend(ctx, root, state, stopped, nil)
+}
+
+func openRC0SambaIdentityBackend(ctx context.Context, root *os.File, state *rc0SambaState,
+	stopped func(context.Context) bool, revoke func(context.Context, serviceaccounts.Account) error) (
+	*identityowner.Owner, *runtimebundle.SambaConfiguration, *smbexec.EnrollmentBackend, error) {
 	if state == nil || state.check(root, rc0SambaStateRole) != nil {
 		return nil, nil, nil, errRC0Review
 	}
@@ -103,10 +109,13 @@ func openRC0SambaIdentities(ctx context.Context, root *os.File, state *rc0SambaS
 		return nil, configuration, nil, err
 	}
 	var backend *smbexec.EnrollmentBackend
-	if stopped == nil {
-		backend, err = smbexec.NewEnrollmentBackend(ctx, configuration, state.roles[0], state.roles[1])
-	} else {
+	switch {
+	case revoke != nil:
+		backend, err = smbexec.NewManagedEnrollmentBackend(ctx, configuration, state.roles[0], state.roles[1], revoke)
+	case stopped != nil:
 		backend, err = smbexec.NewStoppedEnrollmentBackend(ctx, configuration, state.roles[0], state.roles[1], stopped)
+	default:
+		backend, err = smbexec.NewEnrollmentBackend(ctx, configuration, state.roles[0], state.roles[1])
 	}
 	if err != nil {
 		if backend != nil {

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sync"
 	"time"
 
@@ -33,6 +34,7 @@ type registeredSamba struct {
 	volumes       *mountowner.MountedVolumeSet
 	policy        *naspolicystore.Lease
 	identity      *identityowner.FileServiceLease
+	identities    *identityowner.Owner
 	accounts      serviceaccounts.Registry
 	candidate     fileserviceplan.SambaIsolatedCandidate
 	verifyState   func() error
@@ -77,7 +79,7 @@ func prepareRegisteredSamba(ctx context.Context, g registeredSambaGrants) (_ *re
 	if len(document.FileServices.Shares.Shares) == 0 {
 		return nil, errRC0Review
 	}
-	s := &registeredSamba{storage: g.storage, verifyState: g.verifyState}
+	s := &registeredSamba{storage: g.storage, identities: g.identity, verifyState: g.verifyState}
 	defer func() {
 		cause, retained := constructionreview.Rollback(result, s.release)
 		if retained {
@@ -264,6 +266,10 @@ func (s *registeredSamba) check(ctx context.Context) error {
 	if err != nil || !s.candidate.FreshAgainst(plan.Freshness()) {
 		return errors.Join(errRC0Review, err)
 	}
+	return s.verifyPrepared(ctx)
+}
+
+func (s *registeredSamba) verifyPrepared(ctx context.Context) error {
 	config, err := s.configuration.DuplicateRoot(ctx)
 	if err != nil {
 		return err
@@ -305,6 +311,62 @@ func (s *registeredSamba) logoffAccount(ctx context.Context, expected uint64, id
 		return errRC0LogoffRefused
 	}
 	return err
+}
+
+// revokeDisabledAccount is bound at boot to the identity backend. The only
+// caller of its Disable operation holds s.mu while the identity owner records
+// the intent and verifies the successor; taking either lock here would reenter.
+func (s *registeredSamba) revokeDisabledAccount(ctx context.Context, account serviceaccounts.Account) error {
+	if !slices.ContainsFunc(s.accounts.Accounts, func(admitted serviceaccounts.Account) bool {
+		return admitted.ID == account.ID && admitted.Name == account.Name &&
+			admitted.UID == account.UID && admitted.GID == account.GID && admitted.State != serviceaccounts.Retired
+	}) {
+		return errRC0Review
+	}
+	return s.daemon.LogoffAccount(ctx, s.accounts, account.ID)
+}
+
+func (s *registeredSamba) disableAccount(ctx context.Context, registry, journal uint64, id string) error {
+	if s == nil || ctx.Err() != nil || !s.mu.TryLock() {
+		return naspolicystore.ErrBusy
+	}
+	defer s.mu.Unlock()
+	if !s.started || s.stopped || s.closed || s.review != nil {
+		return naspolicystore.ErrBusy
+	}
+	if s.accounts.Revision != registry {
+		return naspolicystore.ErrConflict
+	}
+	if err := s.check(ctx); err != nil {
+		if errors.Is(err, identityowner.ErrBusy) || ctx.Err() != nil {
+			return naspolicystore.ErrBusy
+		}
+		return s.retain(errors.Join(err, s.daemon.Abort()))
+	}
+	next, err := s.identities.SMB(id).DisableForFileService(ctx, journal, s.identity)
+	if err != nil {
+		switch {
+		case errors.Is(err, identityowner.ErrReview):
+			return s.retain(errors.Join(err, s.daemon.Abort()))
+		case errors.Is(err, smbprovision.ErrConflict), errors.Is(err, smbprovision.ErrInvalid):
+			return naspolicystore.ErrConflict
+		default:
+			return naspolicystore.ErrBusy
+		}
+	}
+	s.identity = next
+	plan, err := fileserviceplan.BuildFromLeasedNASOwners(ctx, s.policy, 0, s.identity, s.volumes)
+	if err != nil {
+		return s.retain(errors.Join(err, s.daemon.Abort()))
+	}
+	s.candidate, err = s.candidate.WithDisabledAccount(plan)
+	if err == nil {
+		err = s.verifyPrepared(ctx)
+	}
+	if err != nil {
+		return s.retain(errors.Join(err, s.daemon.Abort()))
+	}
+	return nil
 }
 
 func (s *registeredSamba) Start(ctx context.Context) error {

@@ -19,6 +19,7 @@ const nasRuntimeStatusPath = "/api/v1/nas-services/runtime-status"
 const nasVolumeCapacityPath = "/api/v1/nas-services/volume-capacity"
 const nasAccountReviewPath = "/api/v1/nas-services/account-review"
 const nasSambaCountsPath = "/api/v1/nas-services/samba-session-counts"
+const nasSambaDisablePath = "/api/v1/nas-services/samba-disable"
 const nasBackupPath = "/api/v1/nas-services/backup"
 const nasRestorePreviewPath = "/api/v1/nas-services/restore-preview"
 const nasBackupFormat = naspolicy.BackupFormat
@@ -108,7 +109,7 @@ func newHandlerWithNetworkTrial(collect collector, collectStorage storageSnapsho
 			return
 		}
 		if nas != nil && (r.URL.Path == nasStatePath || r.URL.Path == nasSummaryPath || r.URL.Path == nasRuntimeStatusPath ||
-			r.URL.Path == nasVolumeCapacityPath || r.URL.Path == nasAccountReviewPath || r.URL.Path == nasSambaCountsPath ||
+			r.URL.Path == nasVolumeCapacityPath || r.URL.Path == nasAccountReviewPath || r.URL.Path == nasSambaCountsPath || r.URL.Path == nasSambaDisablePath ||
 			r.URL.Path == nasBackupPath || r.URL.Path == nasRestorePreviewPath ||
 			r.URL.Path == serviceStatePath || r.URL.Path == serviceBackupPath || r.URL.Path == serviceRestorePreviewPath) {
 			nas.ServeHTTP(w, r)
