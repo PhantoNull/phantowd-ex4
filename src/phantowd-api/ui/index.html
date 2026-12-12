@@ -247,10 +247,16 @@
         <p id="account-review-message" class="snapshot-status" role="status" aria-live="polite">Accounts have not been loaded.</p>
         <div id="account-review-results" class="policy-diff-scroll" role="region" aria-label="Saved file service accounts" tabindex="0" hidden>
           <table class="policy-diff-table">
-            <thead><tr><th scope="col">Account</th><th scope="col">Account ID</th><th scope="col">Desired state</th><th scope="col">Unix journal</th><th scope="col">Samba journal</th></tr></thead>
+            <thead><tr><th scope="col">Account</th><th scope="col">Account ID</th><th scope="col">Desired state</th><th scope="col">Unix journal</th><th scope="col">Samba journal</th><th scope="col">Samba access</th></tr></thead>
             <tbody id="account-review-rows"></tbody>
           </table>
         </div>
+        <form id="samba-disable-form" aria-describedby="samba-disable-confirmation" hidden>
+          <p id="samba-disable-confirmation"></p>
+          <button id="samba-disable-cancel" class="refresh-button" type="button">Cancel</button>
+          <button id="samba-disable-submit" class="refresh-button" type="submit">Disable Samba access</button>
+        </form>
+        <p id="samba-disable-result" class="snapshot-status" role="status" aria-live="polite"></p>
         <button id="samba-sessions-load" class="refresh-button" type="button" aria-controls="samba-sessions-results">Check recorded Samba sessions</button>
         <p id="samba-sessions-message" class="snapshot-status" role="status" aria-live="polite"></p>
         <ul id="samba-sessions-results" class="saved-shares" role="list" hidden></ul>

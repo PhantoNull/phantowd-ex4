@@ -647,3 +647,48 @@ func TestUnavailableSambaCensusKeepsManagementChannel(t *testing.T) {
 		t.Fatal(status, err)
 	}
 }
+
+func TestSambaDisableOutcomePreservesReadAfterHTTPDisconnect(t *testing.T) {
+	api, supervisor := pair(t)
+	client := newClient(api)
+	ctx, cancel := context.WithCancel(t.Context())
+	requestCtx, disconnect := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	calls := make(chan SambaDisableRequest, 1)
+	go func() {
+		done <- serve(ctx, supervisor, nil, channelActions{
+			status: func() servicestatus.Snapshot {
+				return servicestatus.Snapshot{SMB: servicestatus.ReviewRequired, NFS: servicestatus.Inactive, ISCSI: servicestatus.Inactive}
+			},
+			disableSMB: func(run context.Context, request SambaDisableRequest) error {
+				disconnect()
+				if run.Err() != nil {
+					return naspolicystore.ErrBusy
+				}
+				calls <- request
+				return errors.New("Samba journal requires review")
+			},
+		})
+	}()
+	defer func() {
+		disconnect()
+		cancel()
+		client.Close()
+		<-done
+	}()
+	want := SambaDisableRequest{RegistryRevision: 9007199254740993, JournalRevision: 13, AccountID: "writer"}
+	if err := client.DisableSambaAccount(requestCtx, want); !errors.Is(err, naspolicystore.ErrReview) {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-calls:
+		if got != want {
+			t.Fatal(got)
+		}
+	default:
+		t.Fatal("the typed request did not reach the supervisor")
+	}
+	if status, err := client.RuntimeStatus(ctx); err != nil || status.Services.SMB != servicestatus.ReviewRequired {
+		t.Fatal(status, err)
+	}
+}

@@ -1640,6 +1640,8 @@ byId("nas-load").addEventListener("click", loadNASPolicySummary);
 byId("runtime-status-load").addEventListener("click", loadServiceRuntimeStatus);
 byId("volume-space-load").addEventListener("click", loadVolumeSpace);
 byId("account-review-load").addEventListener("click", loadAccountReview);
+byId("samba-disable-cancel").addEventListener("click", cancelSambaDisable);
+byId("samba-disable-form").addEventListener("submit", disableSambaAccess);
 byId("samba-sessions-load").addEventListener("click", loadSambaSessions);
 byId("nas-backup").addEventListener("click", exportNASPolicyBackup);
 byId("support-download").addEventListener("click", exportSupportSnapshot);
