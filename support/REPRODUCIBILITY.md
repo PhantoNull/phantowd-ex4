@@ -226,6 +226,18 @@ The eight Stage B3 payloads on promoted `develop` at `3b98b431` match the
 audited PR #347 merge tree, including the wrapped and appended images.
 [Exact develop Stage B3 build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47305919037)
 
+## Read the hosted RC0 build duration
+
+The hosted RC0 build step includes root filesystem generation and the
+guest campaign. Use the job timestamps and serial milestones to locate
+the elapsed time. The lane-one job for PR #361 reached ext2 generation
+after about 54 minutes and spent about 30 more minutes after the
+first authenticated guest result. The integrated `6ccfa97b` pair reached
+ext2 generation in 48 to 73 minutes, with 26 to 36 minutes after the
+first authenticated result. These samples describe hosted wall-clock
+time. [PR #361 lane one](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48909975275/job/150422540078) ·
+[Integrated RC0 build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48903615179)
+
 ## Recheck a retained RC0 build
 
 To recheck both lanes and their guest records together, download and
