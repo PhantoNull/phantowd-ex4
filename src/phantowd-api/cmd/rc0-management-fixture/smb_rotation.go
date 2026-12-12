@@ -35,70 +35,64 @@ const (
 )
 
 func proveFixtureSambaAccountHTTPS(ctx context.Context, credentials []byte, status string, revision uint64) error {
-	if err := inspectFixtureSambaAccountHTTPS(ctx, credentials, status, revision); err != nil {
-		return err
+	_, err := observeHTTPSWithProbe(ctx, credentials, func(client *http.Client) error {
+		return inspectFixtureSambaAccountHTTPS(ctx, client, status, revision)
+	})
+	if err != nil {
+		return fmt.Errorf("review admitted Samba account: %w", err)
 	}
 	fmt.Printf("PHANTOWD_RC0_SAMBA_ACCOUNT_HTTPS samba_revision=%d registry_revision=5 https=authenticated anonymous=refused fields=matched\n", revision)
 	return nil
 }
 
-func inspectFixtureSambaAccountHTTPS(ctx context.Context, credentials []byte, status string, revision uint64) error {
+func inspectFixtureSambaAccountHTTPS(ctx context.Context, client *http.Client, status string, revision uint64) error {
 	const path = "/api/v1/nas-services/account-review"
-	_, err := observeHTTPSWithProbe(ctx, credentials, func(client *http.Client) error {
-		anonymous := &http.Client{Transport: client.Transport, Timeout: client.Timeout}
-		if _, err := fixtureManagementRequest(ctx, anonymous, http.MethodGet, path, nil, "", http.StatusUnauthorized); err != nil {
-			return err
-		}
-		raw, err := fixtureManagementRequest(ctx, client, http.MethodGet, path, nil, "", http.StatusOK)
-		if err != nil {
-			return err
-		}
-		const header = `{"schema_version":1,"scope":"stored-account-journals","registry_revision":"5","accounts":[`
-		const row = `{"id":%q,"name":%q,"desired_state":"enabled","native_status":"confirmed","samba_status":%q,"samba_revision":"%d"}`
-		want := header + fmt.Sprintf(row, smbID, smbName, status, revision) + "," +
-			fmt.Sprintf(row, fixturePeerSMBID, fixturePeerSMBName, "enabled", 7) + "]}"
-		if !bytes.Equal(bytes.TrimSpace(raw), []byte(want)) {
-			return errors.New("authenticated account review differs from the fixture journal")
-		}
-		return nil
-	})
+	raw, err := readFixtureSambaDiagnostic(ctx, client, path)
 	if err != nil {
-		return fmt.Errorf("review admitted Samba account: %w", err)
+		return err
+	}
+	const header = `{"schema_version":1,"scope":"stored-account-journals","registry_revision":"5","accounts":[`
+	const row = `{"id":%q,"name":%q,"desired_state":"enabled","native_status":"confirmed","samba_status":%q,"samba_revision":"%d"}`
+	want := header + fmt.Sprintf(row, smbID, smbName, status, revision) + "," +
+		fmt.Sprintf(row, fixturePeerSMBID, fixturePeerSMBName, "enabled", 7) + "]}"
+	if !bytes.Equal(bytes.TrimSpace(raw), []byte(want)) {
+		return errors.New("authenticated account review differs from the fixture journal")
 	}
 	return nil
 }
 
 func proveFixtureSambaSessionCounts(ctx context.Context, credentials []byte, writer, peer int) error {
-	if err := inspectFixtureSambaSessionCounts(ctx, credentials, writer, peer); err != nil {
-		return err
+	_, err := observeHTTPSWithProbe(ctx, credentials, func(client *http.Client) error {
+		return inspectFixtureSambaSessionCounts(ctx, client, writer, peer)
+	})
+	if err != nil {
+		return fmt.Errorf("observe admitted Samba sessions: %w", err)
 	}
 	fmt.Printf("PHANTOWD_RC0_SAMBA_SESSION_COUNTS writer=%d peer=%d complete=verified https=authenticated anonymous=refused fields=matched\n", writer, peer)
 	fmt.Printf("PHANTOWD_RC0_SAMBA_CONTROL_PING writer=%d peer=%d owned_pid=verified generation=qualified reply=confirmed\n", writer, peer)
 	return nil
 }
 
-func inspectFixtureSambaSessionCounts(ctx context.Context, credentials []byte, writer, peer int) error {
+func inspectFixtureSambaSessionCounts(ctx context.Context, client *http.Client, writer, peer int) error {
 	const path = "/api/v1/nas-services/samba-session-counts"
-	_, err := observeHTTPSWithProbe(ctx, credentials, func(client *http.Client) error {
-		anonymous := &http.Client{Transport: client.Transport, Timeout: client.Timeout}
-		if _, err := fixtureManagementRequest(ctx, anonymous, http.MethodGet, path, nil, "", http.StatusUnauthorized); err != nil {
-			return err
-		}
-		raw, err := fixtureManagementRequest(ctx, client, http.MethodGet, path, nil, "", http.StatusOK)
-		if err != nil {
-			return err
-		}
-		want := fmt.Sprintf(`{"schema_version":1,"scope":"recorded-samba-sessions","registry_revision":"5","accounts":[{"id":%q,"recorded_sessions":%d},{"id":%q,"recorded_sessions":%d}],"control_verified":true}`,
-			smbID, writer, fixturePeerSMBID, peer)
-		if !bytes.Equal(bytes.TrimSpace(raw), []byte(want)) {
-			return errors.New("Samba session census differs from the original client account")
-		}
-		return nil
-	})
+	raw, err := readFixtureSambaDiagnostic(ctx, client, path)
 	if err != nil {
-		return fmt.Errorf("observe admitted Samba sessions: %w", err)
+		return err
+	}
+	want := fmt.Sprintf(`{"schema_version":1,"scope":"recorded-samba-sessions","registry_revision":"5","accounts":[{"id":%q,"recorded_sessions":%d},{"id":%q,"recorded_sessions":%d}],"control_verified":true}`,
+		smbID, writer, fixturePeerSMBID, peer)
+	if !bytes.Equal(bytes.TrimSpace(raw), []byte(want)) {
+		return errors.New("Samba session census differs from the original client account")
 	}
 	return nil
+}
+
+func readFixtureSambaDiagnostic(ctx context.Context, client *http.Client, path string) ([]byte, error) {
+	anonymous := &http.Client{Transport: client.Transport, Timeout: client.Timeout}
+	if _, err := fixtureManagementRequest(ctx, anonymous, http.MethodGet, path, nil, "", http.StatusUnauthorized); err != nil {
+		return nil, err
+	}
+	return fixtureManagementRequest(ctx, client, http.MethodGet, path, nil, "", http.StatusOK)
 }
 
 type sambaRotationStatus struct {

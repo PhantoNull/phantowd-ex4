@@ -30,7 +30,7 @@ func receiveRC0SambaLogoff(ctx context.Context, conn *net.UnixConn, control *rc0
 	}
 	revision := binary.BigEndian.Uint64(header[:8])
 	length := int(header[8])
-	if revision == 0 || length == 0 || length > 64 {
+	if length == 0 || length > 64 {
 		replyRC0SambaLogoff(conn, 'B')
 		return
 	}
@@ -42,7 +42,7 @@ func receiveRC0SambaLogoff(ctx context.Context, conn *net.UnixConn, control *rc0
 		return
 	}
 	id := string(name[:length])
-	if !shareconfig.ValidUserID(id) || !control.ready.Load() || control.stopping.Load() || control.logoffSamba == nil {
+	if revision == 0 || !shareconfig.ValidUserID(id) || !control.ready.Load() || control.stopping.Load() || control.logoffSamba == nil {
 		replyRC0SambaLogoff(conn, 'B')
 		return
 	}

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 )
@@ -20,30 +21,36 @@ func proveFixtureSambaLogoff(ctx context.Context, conn net.Conn, credentials []b
 	if err := readNFSTestMessage(conn, "logoff-clients-held\n"); err != nil {
 		return err
 	}
-	if err := inspectFixtureSambaSessionCounts(ctx, credentials, 2, 1); err != nil {
-		return err
-	}
-	call := func(id, revision string) ([]byte, error) {
-		return exec.CommandContext(ctx, api,
-			"--logoff-rc0-samba-account="+id, "--expected-samba-registry-revision="+revision).CombinedOutput()
-	}
-	for _, invalid := range [][2]string{{smbID, "4"}, {"unknown-account", "5"}} {
-		output, err := call(invalid[0], invalid[1])
-		if !fixtureSMBMutationRefused(ctx, err) || !bytes.Contains(output, []byte("Samba session logoff refused")) {
-			return errors.New("Samba session logoff accepted a stale revision or unknown ID")
+	_, err := observeHTTPSWithProbe(ctx, credentials, func(client *http.Client) error {
+		if err := inspectFixtureSambaSessionCounts(ctx, client, 2, 1); err != nil {
+			return err
 		}
-	}
-	if err := inspectFixtureSambaSessionCounts(ctx, credentials, 2, 1); err != nil {
-		return err
-	}
-	if output, err := call(smbID, "5"); err != nil {
-		return fmt.Errorf("root Samba logoff failed: %s: %w", bytes.TrimSpace(output), err)
-	}
-	if err := inspectFixtureSambaSessionCounts(ctx, credentials, 0, 1); err != nil {
-		return err
-	}
-	if err := inspectFixtureSambaAccountHTTPS(ctx, credentials, "enabled", 13); err != nil {
-		return err
+		call := func(id, revision string) ([]byte, error) {
+			return exec.CommandContext(ctx, api,
+				"--logoff-rc0-samba-account="+id, "--expected-samba-registry-revision="+revision).CombinedOutput()
+		}
+		for _, invalid := range [][2]string{{smbID, "4"}, {"unknown-account", "5"}} {
+			output, err := call(invalid[0], invalid[1])
+			if !fixtureSMBMutationRefused(ctx, err) || !bytes.Contains(output, []byte("Samba session logoff refused")) {
+				return errors.New("Samba session logoff accepted a stale revision or unknown ID")
+			}
+		}
+		if err := inspectFixtureSambaSessionCounts(ctx, client, 2, 1); err != nil {
+			return err
+		}
+		if output, err := call(smbID, "5"); err != nil {
+			return fmt.Errorf("root Samba logoff failed: %s: %w", bytes.TrimSpace(output), err)
+		}
+		if err := inspectFixtureSambaSessionCounts(ctx, client, 0, 1); err != nil {
+			return err
+		}
+		if err := inspectFixtureSambaAccountHTTPS(ctx, client, "enabled", 13); err != nil {
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("verify live Samba logoff: %w", err)
 	}
 	if _, err := io.WriteString(conn, "logoff-confirmed\n"); err != nil {
 		return err
