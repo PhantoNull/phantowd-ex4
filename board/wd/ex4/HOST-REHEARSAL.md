@@ -340,6 +340,14 @@ the ext2 build at `6ccfa97b` as fallback. Both used Samba 4.25.3. The
 test-signed pair verified both detached signatures and the boot sets
 for all three phases. The fallback authenticated and read both original
 checkpoints after the candidate was interrupted.
+
+A second rehearsal used the native SquashFS/XZ images from those same
+builds. Both guests in each phase mounted the intended read-only roots. The
+fallback recovered the journals of the original ext4 state and data
+volumes and reread both SMB checkpoints. Independent verification matched
+both signed XZ comparisons, the ordered boot sets and the Samba version
+from each retained license inventory. [Candidate build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48933186220)
+· [Fallback build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48903619785)
 Use an executable tmpfs for `FIXTURE_SCRATCH`. Pass the pinned Buildroot
 output's `host/bin/go` as `HOST_GO`. With archived images and a standalone Go
 SDK, pass its `go` as `HOST_GO` and set `PHANTOWD_RC0_TRIAL_E2FS_DIR` to the
