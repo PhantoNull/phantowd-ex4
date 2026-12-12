@@ -108,9 +108,9 @@ func check() error {
 		budget = 100 * time.Second
 	}
 	if phase == "smb-server" || phase == "smb-client" {
-		// The normal SMB fixture includes managed startups with the
-		// replacement disabled and after it is explicitly enabled.
-		budget = 240 * time.Second
+		// Allow time for a separate startup and drain after the stopped
+		// account recovery, in addition to the earlier rotation boots.
+		budget = 300 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()

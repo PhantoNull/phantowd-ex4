@@ -868,7 +868,7 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
     elif protocol in NFS_RECLAIM_PROTOCOLS:
         budget = 120
     elif protocol == "smb":
-        budget = 270  # One pair, including the second managed SMB startup.
+        budget = 340  # Guest startup, rotations, account recovery and final drain.
     deadline = time.monotonic() + budget
     try:
         with ExitStack() as stack:
