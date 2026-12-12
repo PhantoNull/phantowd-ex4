@@ -1244,6 +1244,15 @@ The client also checks allowed and denied reads under the retained ACLs.
   as the initial attempt, which reached the client read but exhausted
   the fixture budget during the added shutdown.
 
+  The ARMv5 pair at `2c3d6f92` also recovered the entry that remained
+  enabled after the interrupted operation. The stopped console confirmed
+  the original SID, disabled the entry and left the journal in review.
+  It refused the stale revision and the repeat at the current revision
+  changed no state. The explicit password reset then preserved the
+  disabled entry. Ordinary startup admitted Samba again, kept that
+  account's login blocked, and the separately enabled account could
+  read the original file. Both guests shut down and released storage.
+
   RC0 can reopen the original Samba policy during a stopped password
   rotation when the settled journal and retained passdb agree that the
   account is disabled. A disposable ARMv5 pair used the normal init hook,
