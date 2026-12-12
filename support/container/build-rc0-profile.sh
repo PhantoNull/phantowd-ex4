@@ -207,12 +207,12 @@ if [ -n "$reports" ]; then
         mv -- "$output/spdx.schema.json" "$schema"
     fi
     printf '%s  %s\n' "$CYCLONEDX_SPDX_SCHEMA_SHA256" "$schema" | sha256sum --check --status
-    grep -Fx "CYCLONEDX_VERSION = \"$CYCLONEDX_SPEC_VERSION\"" "$buildroot/utils/generate-cyclonedx" >/dev/null
     build --no-print-directory show-info > "$comparison/buildroot-show-info.json"
     (
         cd "$buildroot"
         O="$output" BR2_EXTERNAL="$external" BR2_DL_DIR="$workspace/dl" \
             ./utils/generate-cyclonedx \
+            --cdx-version "$CYCLONEDX_SPEC_VERSION" \
             --project-name "PhantoWD EX4 RC0 ARMv5" \
             --project-version "dev-buildroot-$BUILDROOT_VERSION-linux-$LINUX_VERSION" \
             < "$comparison/buildroot-show-info.json" > "$output/buildroot-sbom.cdx.json"

@@ -306,8 +306,6 @@ BR2_CCACHE_DIR="$ccache_dir"
 CCACHE_UMASK=0022
 export BR2_CCACHE_DIR CCACHE_UMASK
 
-grep -F "CYCLONEDX_VERSION = \"$CYCLONEDX_SPEC_VERSION\"" \
-    "$cyclonedx_generator" >/dev/null
 cyclonedx_schema="$download_dir/cyclonedx/spdx-$CYCLONEDX_SPEC_VERSION.schema.json"
 sh "$source_fetch" \
     "https://raw.githubusercontent.com/CycloneDX/specification/$CYCLONEDX_SPEC_VERSION/schema/spdx.schema.json" \
@@ -603,6 +601,7 @@ raw_sbom="$artifact_dir/buildroot-sbom.cdx.json"
     cd "$buildroot_source"
     O="$output_dir" BR2_EXTERNAL="$external_dir" BR2_DL_DIR="$download_dir" \
         "$cyclonedx_generator" \
+        --cdx-version "$CYCLONEDX_SPEC_VERSION" \
         --project-name "PhantoWD EX4 QEMU ARMv5" \
         --project-version "dev-buildroot-$BUILDROOT_VERSION-linux-$LINUX_VERSION" \
         < "$artifact_dir/buildroot-show-info.json" \

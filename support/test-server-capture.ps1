@@ -13,7 +13,7 @@ foreach ($name in @('rootfs.ext2', 'zImage', 'versatile-pb.dtb', 'SHA256SUMS')) 
     }
 }
 $image = 'phantowd/buildroot:2025.02.20'
-$workspace = 'phantowd-ex4-buildroot-2025-02-18'
+$workspace = 'phantowd-ex4-buildroot-2025-02-20'
 $pins = @(Get-Content (Join-Path $repoRoot 'versions.env') | Where-Object { $_ -match '^BUILDROOT_VERSION=' })
 if ($pins.Count -ne 1 -or $pins[0] -cne 'BUILDROOT_VERSION=2025.02.20') {
     throw 'This fixture requires the exact pinned Buildroot SDK.'

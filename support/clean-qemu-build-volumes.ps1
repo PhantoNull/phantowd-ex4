@@ -3,6 +3,8 @@ param()
 
 $ErrorActionPreference = 'Stop'
 $projectVolumes = @(
+    'phantowd-ex4-buildroot-2025-02-20',
+    'phantowd-ex4-buildroot-ccache-2025-02-20',
     'phantowd-ex4-buildroot-2025-02-18',
     'phantowd-ex4-buildroot-ccache-2025-02-18'
 )
