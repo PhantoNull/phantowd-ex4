@@ -27,7 +27,10 @@ type sambaRotationStatus struct {
 }
 
 func runFixtureSMBRotation(ctx context.Context, action string, revision uint64, secret []byte, output io.Writer) error {
-	args := []string{"--configure-rc0-samba-account=" + action, "--rc0-samba-identity-id=" + smbID}
+	args := []string{"--configure-rc0-samba-account=" + action}
+	if action != "review-accounts" {
+		args = append(args, "--rc0-samba-identity-id="+smbID)
+	}
 	if revision != 0 {
 		args = append(args, "--expected-samba-revision="+strconv.FormatUint(revision, 10))
 	}
@@ -101,7 +104,28 @@ func proveFixtureSambaJournalReview(ctx context.Context, revision uint64) (resul
 		if output.String() != want {
 			return errors.New("Samba journal review returned unexpected evidence")
 		}
-		return nil
+		output.Reset()
+		if err := runFixtureSMBRotation(ctx, "review-accounts", 0, nil, &output); err != nil {
+			return err
+		}
+		var inventory struct {
+			SchemaVersion    int    `json:"schema_version"`
+			RegistryRevision uint64 `json:"registry_revision"`
+			Accounts         []struct {
+				ID            string          `json:"id"`
+				RegistryState string          `json:"registry_state"`
+				Journal       json.RawMessage `json:"journal"`
+			} `json:"accounts"`
+		}
+		if json.Unmarshal(output.Bytes(), &inventory) != nil || inventory.SchemaVersion != 1 || inventory.RegistryRevision == 0 {
+			return errors.New("Samba account inventory returned unexpected evidence")
+		}
+		for _, account := range inventory.Accounts {
+			if account.ID == smbID && account.RegistryState == "enabled" && string(account.Journal)+"\n" == want {
+				return nil
+			}
+		}
+		return errors.New("Samba account inventory differs from the individual journal review")
 	}
 	if err := check("journal-observed", smbprovision.Enabled, revision, false); err != nil {
 		return err

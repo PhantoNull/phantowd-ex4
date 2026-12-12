@@ -30,14 +30,14 @@ const (
 
 func configureInheritedRC0SambaAccount(ctx context.Context, action, id string, expected uint64, input io.Reader, output io.Writer) error {
 	if developmentBrowserEnrollment || ctx == nil || ctx.Err() != nil ||
-		os.Getuid() != 0 || os.Geteuid() != 0 || id == "" {
+		os.Getuid() != 0 || os.Geteuid() != 0 || (action == rc0ReviewSambaAccounts) != (id == "") {
 		return errRC0Review
 	}
-	if action == rc0ReviewSambaJournal {
+	if action == rc0ReviewSambaJournal || action == rc0ReviewSambaAccounts {
 		if expected != 0 || output == nil {
 			return errRC0Review
 		}
-		return writeInheritedRC0SambaJournalReview(ctx, id, output)
+		return writeInheritedRC0SambaReview(ctx, id, output)
 	}
 	var secret []byte
 	var rotation, needsRevision bool

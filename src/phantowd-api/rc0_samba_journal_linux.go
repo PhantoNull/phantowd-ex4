@@ -25,14 +25,30 @@ type rc0SambaJournalReview struct {
 	StagePresent  bool   `json:"stage_present"`
 }
 
-func writeInheritedRC0SambaJournalReview(ctx context.Context, id string, output io.Writer) error {
-	var report rc0SambaJournalReview
+type rc0SambaAccountReview struct {
+	ID            string                 `json:"id"`
+	RegistryState string                 `json:"registry_state"`
+	Journal       *rc0SambaJournalReview `json:"journal"`
+}
+
+type rc0SambaAccountsReview struct {
+	SchemaVersion    int                     `json:"schema_version"`
+	RegistryRevision uint64                  `json:"registry_revision"`
+	Accounts         []rc0SambaAccountReview `json:"accounts"`
+}
+
+func writeInheritedRC0SambaReview(ctx context.Context, id string, output io.Writer) error {
+	var report any
 	if err := withWithdrawnRC0Boot(ctx, func() error {
 		root, err := lockInheritedRC0StateRoot()
 		if err != nil {
 			return err
 		}
-		report, err = inspectRC0SambaJournal(root, id)
+		if id == "" {
+			report, err = inspectRC0SambaAccounts(ctx, root)
+		} else {
+			report, err = inspectRC0SambaJournal(root, id)
+		}
 		return errors.Join(err, root.Close(), ctx.Err())
 	}); err != nil {
 		return err
@@ -40,16 +56,57 @@ func writeInheritedRC0SambaJournalReview(ctx context.Context, id string, output 
 	return json.NewEncoder(output).Encode(report)
 }
 
-// Review the on-disk files directly. Opening the normal identity Owner can
+const rc0SambaOperationsDirectory = "service-identities/operations/"
+
+// Read the on-disk files directly. Opening the normal identity Owner can
 // advance interrupted command intents before the operator sees them.
-func inspectRC0SambaJournal(root *os.File, id string) (rc0SambaJournalReview, error) {
+func readRC0SambaRegistry(root *os.File) (serviceaccounts.Registry, error) {
 	const identities = "service-identities"
 	const registry = identities + "/registry/service-accounts.json"
-	const operations = identities + "/operations/"
 	if !rc0AbsentRole(root, ".service-identities.provisioning") || !rc0AbsentRole(root, identities+"/registry/.service-accounts.pending") {
-		return rc0SambaJournalReview{}, errRC0Review
+		return serviceaccounts.Registry{}, errRC0Review
 	}
-	ledger, err := readRC0SambaJournalEvidence(root, registry, serviceaccounts.MaxInputBytes, serviceaccounts.Decode)
+	return readRC0SambaJournalEvidence(root, registry, serviceaccounts.MaxInputBytes, serviceaccounts.Decode)
+}
+
+func inspectRC0SambaAccounts(ctx context.Context, root *os.File) (rc0SambaAccountsReview, error) {
+	if err := ctx.Err(); err != nil {
+		return rc0SambaAccountsReview{}, err
+	}
+	ledger, err := readRC0SambaRegistry(root)
+	if err != nil {
+		return rc0SambaAccountsReview{}, err
+	}
+	if ledger.Revision < uint64(len(ledger.Accounts))+1 {
+		return rc0SambaAccountsReview{}, errRC0Review
+	}
+	report := rc0SambaAccountsReview{
+		SchemaVersion: 1, RegistryRevision: ledger.Revision,
+		Accounts: make([]rc0SambaAccountReview, 0, len(ledger.Accounts)),
+	}
+	for index, account := range ledger.Accounts {
+		if err := ctx.Err(); err != nil {
+			return rc0SambaAccountsReview{}, err
+		}
+		entry := rc0SambaAccountReview{ID: account.ID, RegistryState: account.State}
+		if account.State != serviceaccounts.Retired {
+			// A missing or untrusted journal remains unknown. Evidence for the
+			// other registry entries does not depend on that account's files.
+			journal, err := inspectRC0AccountSambaJournal(root, rc0SambaOperationsDirectory+account.ID, account, uint64(index)+2, ledger.Revision)
+			if err == nil {
+				entry.Journal = &journal
+			}
+		}
+		report.Accounts = append(report.Accounts, entry)
+	}
+	if err := ctx.Err(); err != nil {
+		return rc0SambaAccountsReview{}, err
+	}
+	return report, nil
+}
+
+func inspectRC0SambaJournal(root *os.File, id string) (rc0SambaJournalReview, error) {
+	ledger, err := readRC0SambaRegistry(root)
 	if err != nil {
 		return rc0SambaJournalReview{}, err
 	}
@@ -58,7 +115,7 @@ func inspectRC0SambaJournal(root *os.File, id string) (rc0SambaJournalReview, er
 			if account.State != serviceaccounts.Disabled && account.State != serviceaccounts.Enabled {
 				return rc0SambaJournalReview{}, errRC0Review
 			}
-			return inspectRC0AccountSambaJournal(root, operations+account.ID, account, uint64(index)+2, ledger.Revision)
+			return inspectRC0AccountSambaJournal(root, rc0SambaOperationsDirectory+account.ID, account, uint64(index)+2, ledger.Revision)
 		}
 	}
 	return rc0SambaJournalReview{}, errRC0Review
