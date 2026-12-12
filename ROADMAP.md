@@ -1219,6 +1219,15 @@ The client also checks allowed and denied reads under the retained ACLs.
   verified the stored data and released the original resources on drain.
   Exact EX4 qualification remains open.
 
+  An ARMv5 guest pair at `96d7af6c` reproduced the disk state left after
+  publishing a disable intent. The ordinary init hook retained the
+  journal as review-required at revision 9. Authenticated HTTPS reported
+  the two account rows and the held Samba service. Anonymous reads were
+  refused, the data volume stayed unbound, and the passdb matched its
+  pre-start bytes. The guest then stopped and released the original
+  state roles. This test used a disposable copy of the verified RC0
+  root with the candidate API.
+
   RC0 can reopen the original Samba policy during a stopped password
   rotation when the settled journal and retained passdb agree that the
   account is disabled. A disposable ARMv5 pair used the normal init hook,
