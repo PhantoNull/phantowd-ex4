@@ -1234,6 +1234,16 @@ The client also checks allowed and denied reads under the retained ACLs.
   refused a stale revision and preserved both journals and the passdb
   byte for byte. The observations leave the journals in review.
 
+  The ARMv5 pair at `782befa6` ran an explicit stopped password reset
+  for the already-disabled entry. The reset refused the enabled peer
+  and a stale revision, retained the target identity and settled it
+  as disabled at revision 17. A separate enable reached revision 19.
+  The client refused the previous password and used the new password
+  to read the original file. Management then stopped, released the
+  storage and both guests exited. The replay used the same API bytes
+  as the initial attempt, which reached the client read but exhausted
+  the fixture budget during the added shutdown.
+
   RC0 can reopen the original Samba policy during a stopped password
   rotation when the settled journal and retained passdb agree that the
   account is disabled. A disposable ARMv5 pair used the normal init hook,
