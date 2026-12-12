@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -43,10 +44,15 @@ func proveMixedSambaDisable(ctx context.Context, peer net.Conn, client *http.Cli
 	if err != nil {
 		return err
 	}
+	started := time.Now()
 	response, err := fixtureManagementRequest(ctx, mutation, http.MethodPost, fixtureSambaDisablePath,
 		fixtureSambaDisableBody(smbID, "3", "7"), csrf, http.StatusOK)
 	if err != nil {
-		return fmt.Errorf("mixed Samba disable: %w", err)
+		elapsed := time.Since(started)
+		journal, observeErr := fixtureManagementRequest(ctx, client, http.MethodGet,
+			"/api/v1/nas-services/account-review", nil, "", http.StatusOK)
+		return fmt.Errorf("mixed Samba disable after %s: %w (account review %s, error %v)",
+			elapsed.Round(time.Millisecond), err, journal, observeErr)
 	}
 	if want := fmt.Appendf(nil, `{"account_id":%q,"registry_revision":"3","journal_revision":"9","status":"disabled"}`, smbID); !bytes.Equal(bytes.TrimSpace(response), want) {
 		return errors.New("mixed Samba disable did not confirm journal revision 9")

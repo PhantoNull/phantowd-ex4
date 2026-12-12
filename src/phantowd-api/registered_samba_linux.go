@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -365,13 +366,13 @@ func (s *registeredSamba) disableAccount(ctx context.Context, registry, journal 
 		if errors.Is(err, identityowner.ErrBusy) || ctx.Err() != nil {
 			return naspolicystore.ErrBusy
 		}
-		return s.retain(errors.Join(err, s.daemon.Abort()))
+		return s.retainDisableReview("service preflight", err)
 	}
 	next, err := s.identities.SMB(id).DisableForFileService(ctx, journal, s.identity)
 	if err != nil {
 		switch {
 		case errors.Is(err, identityowner.ErrReview):
-			return s.retain(errors.Join(err, s.daemon.Abort()))
+			return s.retainDisableReview("journal and session confirmation", err)
 		case errors.Is(err, smbprovision.ErrConflict), errors.Is(err, smbprovision.ErrInvalid):
 			return naspolicystore.ErrConflict
 		default:
@@ -381,16 +382,21 @@ func (s *registeredSamba) disableAccount(ctx context.Context, registry, journal 
 	s.identity = next
 	plan, err := fileserviceplan.BuildFromLeasedNASOwners(ctx, s.policy, 0, s.identity, s.volumes)
 	if err != nil {
-		return s.retain(errors.Join(err, s.daemon.Abort()))
+		return s.retainDisableReview("identity handoff", err)
 	}
 	s.candidate, err = s.candidate.WithDisabledAccount(plan)
 	if err == nil {
 		err = s.verifyPrepared(ctx)
 	}
 	if err != nil {
-		return s.retain(errors.Join(err, s.daemon.Abort()))
+		return s.retainDisableReview("daemon inputs", err)
 	}
 	return nil
+}
+
+func (s *registeredSamba) retainDisableReview(stage string, cause error) error {
+	log.Printf("RC0 Samba disable requires review during %s: %v", stage, cause)
+	return s.retain(errors.Join(cause, s.daemon.Abort()))
 }
 
 func (s *registeredSamba) Start(ctx context.Context) error {
