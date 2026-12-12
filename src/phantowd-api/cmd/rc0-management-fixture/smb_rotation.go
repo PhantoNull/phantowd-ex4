@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/smbprovision"
 )
@@ -416,6 +417,27 @@ func proveFixtureSambaJournalReview(ctx context.Context, revision uint64) (resul
 	return nil
 }
 
+// Only the final start, verification and stop may use this 30-second
+// completion reserve. The enclosing emulator pair remains bounded at 465s.
+const fixtureSambaReviewCompletion = "review-completion\n"
+const fixtureSambaReviewReserve = 30 * time.Second
+
+func fixtureSambaReviewCompletionContext(ctx context.Context, peer net.Conn) (context.Context, context.CancelFunc, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return nil, nil, errors.New("Samba review completion requires a bounded fixture")
+	}
+	deadline = deadline.Add(fixtureSambaReviewReserve)
+	if err := peer.SetDeadline(deadline); err != nil {
+		return nil, nil, err
+	}
+	finish, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline)
+	return finish, cancel, nil
+}
+
 func proveFixtureSambaReviewBoot(ctx context.Context, peer net.Conn, credentials []byte, confirmed string) error {
 	const journalPath = identityRole + "/operations/" + fixturePeerSMBID + "/smb/smb-operation.json"
 	const passdbPath = sambaRole + "/private/passdb.tdb"
@@ -492,6 +514,15 @@ func proveFixtureSambaReviewBoot(ctx context.Context, peer net.Conn, credentials
 	if err := expectSMBRotationStatus(ctx, 17, smbprovision.CredentialSetDisabled); err != nil {
 		return err
 	}
+	if _, err := io.WriteString(peer, fixtureSambaReviewCompletion); err != nil {
+		return err
+	}
+	finish, cancel, err := fixtureSambaReviewCompletionContext(ctx, peer)
+	if err != nil {
+		return err
+	}
+	defer cancel()
+	ctx = finish
 	if _, err := runFixtureSambaRecoveryHook(ctx, "samba-reenable", smbID, "17"); err != nil {
 		return err
 	}

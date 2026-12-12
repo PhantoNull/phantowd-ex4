@@ -638,6 +638,15 @@ func smbClient(ctx context.Context, phase string) error {
 		if err := proveFixtureSambaLogoffClient(ctx, peer); err != nil {
 			return err
 		}
+		if err := readNFSTestMessage(peer, fixtureSambaReviewCompletion); err != nil {
+			return err
+		}
+		finish, cancel, err := fixtureSambaReviewCompletionContext(ctx, peer)
+		if err != nil {
+			return err
+		}
+		defer cancel()
+		ctx = finish
 		if err := readNFSTestMessage(peer, "review-password-enabled\n"); err != nil {
 			return err
 		}
