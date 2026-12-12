@@ -160,6 +160,18 @@ account changes or recovery. It omits local numeric identity assignments,
 Samba SIDs and credential data. The dashboard clears the table on refresh
 and session change. Account names are excluded from the support report.
 
+**Check recorded Samba sessions** uses an authenticated, same-origin
+`GET /api/v1/nas-services/samba-session-counts` with no input. Schema
+version 1 uses scope `recorded-samba-sessions` and returns the admitted
+registry revision and a count for each account ID. The supervisor uses the
+same isolated status worker as graceful Samba shutdown. Each record must
+match the admitted Unix identity and have a qualified server generation.
+An inactive service, a partial census or an unrecognized row returns
+HTTP 503. Usernames, numeric Unix identities, session identifiers and
+connection details stay inside the supervisor. Counts may include
+disconnected records and describe one observation. Verifying revocation or
+stopped I/O requires its own lifecycle checks.
+
 The `cooling_gate` label reflects the supervisor's current admission basis.
 `verification_required` means no cooling basis was admitted at startup.
 `admission_lost` means the supervisor lost that basis during the current boot.

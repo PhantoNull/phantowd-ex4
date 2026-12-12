@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/smbprovision"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/serviceaccounts"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/shareconfig"
 	"golang.org/x/sys/unix"
 )
@@ -267,6 +268,25 @@ func (d *SambaDaemon) ObserveActivity(ctx context.Context) (smbprovision.Activit
 		return smbprovision.Activity{}, ErrUnavailable
 	}
 	return d.observeActivity(ctx)
+}
+
+// ObserveSessionCounts obtains the complete session records using the same
+// retained process and status worker as the graceful drain observation.
+func (d *SambaDaemon) ObserveSessionCounts(ctx context.Context, registry serviceaccounts.Registry) (smbprovision.SessionCounts, error) {
+	if d == nil || d.self != d || ctx == nil || !d.mu.TryLock() {
+		return smbprovision.SessionCounts{}, ErrUnavailable
+	}
+	defer d.mu.Unlock()
+	if d.closed || d.review || !d.published || d.settled {
+		return smbprovision.SessionCounts{}, ErrUnavailable
+	}
+	var report smbprovision.SessionCounts
+	err := d.captureStatus(ctx, func(data []byte) error {
+		var err error
+		report, err = smbprovision.ParseSessionCounts(data, registry)
+		return err
+	})
+	return report, err
 }
 
 // Stop fences new connections after authenticating the request. A fence

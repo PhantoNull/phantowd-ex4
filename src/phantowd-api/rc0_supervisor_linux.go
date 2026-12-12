@@ -26,6 +26,7 @@ import (
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/runtimebundle"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/servicestatus"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/smbexec"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/smbprovision"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/updatetrial"
 	"golang.org/x/sys/unix"
 )
@@ -202,7 +203,12 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 			return observeRC0UpdateTrialStatus(ctx, stateRoot)
 		}, func(ctx context.Context) (naspolicyrpc.StateMedia, *naspolicyrpc.StateMediaUsage) {
 			return observeRC0StateMediaUsage(ctx, stateRoot)
-		}, storage.Capacities, identities.ReviewAccounts)
+		}, storage.Capacities, identities.ReviewAccounts, func(ctx context.Context) (smbprovision.SessionCounts, error) {
+			if services := runtimeOwners.Load(); services != nil {
+				return services.smb.sessionCounts(ctx)
+			}
+			return smbprovision.SessionCounts{}, errRC0Review
+		})
 	if err != nil {
 		return err
 	}

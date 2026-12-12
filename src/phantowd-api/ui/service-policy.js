@@ -19,6 +19,7 @@ const runtimeStatusState = { controller: null, observation: null };
 let volumeSpaceRequest = null;
 let volumeSpaceSummary = null;
 let accountReviewRequest = null;
+let sambaSessionsRequest = null;
 const desiredAccountLabels = new Map([["disabled", "Disabled"], ["enabled", "Enabled"]]);
 const nativeAccountLabels = new Map([
   ["pending", "Pending"], ["confirmed", "Confirmed"], ["review-required", "Review required"],
@@ -92,6 +93,7 @@ function clearServiceDiagnostics() {
   clearServiceRuntimeStatus();
   clearVolumeSpace();
   clearAccountReview();
+  clearSambaSessions();
 }
 
 function clearAccountReview() {
@@ -103,11 +105,14 @@ function clearAccountReview() {
   setText("account-review-message", "Accounts have not been loaded.");
 }
 
+function validAccountRevision(value) {
+  return typeof value === "string" && /^[1-9][0-9]{0,19}$/.test(value) && BigInt(value) <= 18446744073709551615n;
+}
+
 function validAccountReview(review) {
-  const revision = (value) => typeof value === "string" && /^[1-9][0-9]{0,19}$/.test(value) && BigInt(value) <= 18446744073709551615n;
   if (review?.schema_version !== 1 || review.scope !== "stored-account-journals" ||
       !Array.isArray(review.accounts) || review.accounts.length > 128 ||
-      !revision(review.registry_revision) || BigInt(review.registry_revision) <= BigInt(review.accounts.length)) return false;
+      !validAccountRevision(review.registry_revision) || BigInt(review.registry_revision) <= BigInt(review.accounts.length)) return false;
   const ids = new Set(), names = new Set();
   for (const account of review.accounts) {
     if (!account || typeof account.id !== "string" || !/^[a-z][a-z0-9-]{0,63}$/.test(account.id) ||
@@ -117,11 +122,67 @@ function validAccountReview(review) {
         !sambaAccountLabels.has(account.samba_status)) return false;
     if (account.samba_status === "not-enrolled") {
       if (account.samba_revision !== undefined) return false;
-    } else if (account.native_status !== "confirmed" || !revision(account.samba_revision)) return false;
+    } else if (account.native_status !== "confirmed" || !validAccountRevision(account.samba_revision)) return false;
     ids.add(account.id);
     names.add(account.name);
   }
   return true;
+}
+
+function clearSambaSessions() {
+  sambaSessionsRequest?.abort();
+  sambaSessionsRequest = null;
+  setButtonBusy(byId("samba-sessions-load"), false);
+  const rows = byId("samba-sessions-results");
+  rows.replaceChildren();
+  rows.hidden = true;
+  setText("samba-sessions-message", "");
+}
+
+async function loadSambaSessions() {
+  if (sambaSessionsRequest || logoutBusy || passwordBusy || byId("dashboard-content").hidden) return;
+  clearSambaSessions();
+  const controller = new AbortController();
+  sambaSessionsRequest = controller;
+  const button = byId("samba-sessions-load");
+  setButtonBusy(button, true);
+  setText("samba-sessions-message", "Checking recorded Samba sessions…");
+  const timer = setTimeout(() => controller.abort(), 10000);
+  try {
+    const report = await fetchJSON("/api/v1/nas-services/samba-session-counts", { signal: controller.signal });
+    if (sambaSessionsRequest !== controller) return;
+    if (report?.schema_version !== 1 || report.scope !== "recorded-samba-sessions" ||
+        !Array.isArray(report.accounts) || report.accounts.length > 128 ||
+        !validAccountRevision(report.registry_revision) ||
+        BigInt(report.registry_revision) <= BigInt(report.accounts.length)) throw new Error("invalid session report");
+    const ids = new Set();
+    const rows = report.accounts.map((account) => {
+      if (!account || typeof account.id !== "string" || !/^[a-z][a-z0-9-]{0,63}$/.test(account.id) ||
+          ids.has(account.id) || !Number.isSafeInteger(account.recorded_sessions) ||
+          account.recorded_sessions < 0 || account.recorded_sessions > 1048576) throw new Error("invalid session account");
+      ids.add(account.id);
+      const row = document.createElement("li");
+      const count = account.recorded_sessions;
+      row.textContent = `${account.id} · ${count} recorded ${count === 1 ? "session" : "sessions"}`;
+      return row;
+    });
+    const list = byId("samba-sessions-results");
+    list.replaceChildren(...rows);
+    list.hidden = rows.length === 0;
+    setText("samba-sessions-message", rows.length === 0 ? "No managed Samba accounts." :
+      `Registry revision ${report.registry_revision}. Counts may include disconnected sessions.`);
+  } catch (failure) {
+    if (sambaSessionsRequest !== controller) return;
+    if (failure?.status === 401) {
+      await recheckRefusedSession("Session expired. Sign in again to check Samba sessions.");
+    } else setText("samba-sessions-message", "Samba session counts unavailable.");
+  } finally {
+    clearTimeout(timer);
+    if (sambaSessionsRequest === controller) {
+      sambaSessionsRequest = null;
+      setButtonBusy(button, false);
+    }
+  }
 }
 
 async function loadAccountReview() {

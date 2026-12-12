@@ -61,6 +61,31 @@ func proveFixtureSambaAccountHTTPS(ctx context.Context, credentials []byte, stat
 	return nil
 }
 
+func proveFixtureSambaSessionCounts(ctx context.Context, credentials []byte, writer, peer int) error {
+	const path = "/api/v1/nas-services/samba-session-counts"
+	_, err := observeHTTPSWithProbe(ctx, credentials, func(client *http.Client) error {
+		anonymous := &http.Client{Transport: client.Transport, Timeout: client.Timeout}
+		if _, err := fixtureManagementRequest(ctx, anonymous, http.MethodGet, path, nil, "", http.StatusUnauthorized); err != nil {
+			return err
+		}
+		raw, err := fixtureManagementRequest(ctx, client, http.MethodGet, path, nil, "", http.StatusOK)
+		if err != nil {
+			return err
+		}
+		want := fmt.Sprintf(`{"schema_version":1,"scope":"recorded-samba-sessions","registry_revision":"5","accounts":[{"id":%q,"recorded_sessions":%d},{"id":%q,"recorded_sessions":%d}]}`,
+			smbID, writer, fixturePeerSMBID, peer)
+		if !bytes.Equal(bytes.TrimSpace(raw), []byte(want)) {
+			return errors.New("Samba session census differs from the original client account")
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("observe admitted Samba sessions: %w", err)
+	}
+	fmt.Printf("PHANTOWD_RC0_SAMBA_SESSION_COUNTS writer=%d peer=%d complete=verified https=authenticated anonymous=refused fields=matched\n", writer, peer)
+	return nil
+}
+
 type sambaRotationStatus struct {
 	Revision uint64 `json:"revision"`
 	Phase    string `json:"phase"`
@@ -184,6 +209,15 @@ func proveFixtureDisabledSMBBoot(ctx context.Context, peer net.Conn, credentials
 	if _, err := io.WriteString(peer, "replacement-disabled\n"); err != nil {
 		return err
 	}
+	if err := readNFSTestMessage(peer, "rotation-peer-held\n"); err != nil {
+		return err
+	}
+	if err := proveFixtureSambaSessionCounts(ctx, credentials, 0, 1); err != nil {
+		return err
+	}
+	if _, err := io.WriteString(peer, "release-rotation-peer\n"); err != nil {
+		return err
+	}
 	if err := readNFSTestMessage(peer, "disabled-verified\n"); err != nil {
 		return err
 	}
@@ -197,7 +231,7 @@ func proveFixtureDisabledSMBBoot(ctx context.Context, peer net.Conn, credentials
 	return nil
 }
 
-func proveFixtureDisabledSMBClient(ctx context.Context) error {
+func proveFixtureDisabledSMBClient(ctx context.Context, control net.Conn) error {
 	const candidateAuth = "/run/rc0-smb-candidate-auth"
 	const peerAuth = "/run/rc0-smb-peer-auth"
 	const downloaded = "/run/rc0-smb-peer-original"
@@ -222,11 +256,36 @@ func proveFixtureDisabledSMBClient(ctx context.Context) error {
 	if err := os.WriteFile(peerAuth, peer, 0600); err != nil {
 		return err
 	}
-	if err := exec.CommandContext(ctx, "/usr/bin/smbclient", "-A", peerAuth, "-m", "SMB3",
-		"//"+rc0NFSServer+"/"+fixturePeerSMBShare, "-c", "get marker "+downloaded).Run(); err != nil {
+	client := exec.CommandContext(ctx, "/usr/bin/smbclient", "-A", peerAuth, "-m", "SMB3",
+		"//"+rc0NFSServer+"/"+fixturePeerSMBShare)
+	input, err := client.StdinPipe()
+	if err != nil {
+		return err
+	}
+	defer input.Close()
+	if err := client.Start(); err != nil {
 		return fmt.Errorf("independent peer lost its share while the writer was disabled: %w", err)
 	}
+	defer func() {
+		_ = client.Process.Kill()
+		_ = client.Wait()
+	}()
+	if _, err := fmt.Fprintf(input, "get marker %s\n", downloaded); err != nil {
+		return err
+	}
 	if err := waitSMBContents(ctx, downloaded, fixturePeerSMBMarker); err != nil {
+		return err
+	}
+	if _, err := io.WriteString(control, "rotation-peer-held\n"); err != nil {
+		return err
+	}
+	if err := readNFSTestMessage(control, "release-rotation-peer\n"); err != nil {
+		return err
+	}
+	if _, err := io.WriteString(input, "quit\n"); err != nil {
+		return err
+	}
+	if err := errors.Join(input.Close(), client.Wait()); err != nil {
 		return err
 	}
 	fmt.Println("PHANTOWD_RC0_SMB_DISABLED_CLIENT previous_password=refused replacement_password=refused peer=authenticated peer_file=verified")

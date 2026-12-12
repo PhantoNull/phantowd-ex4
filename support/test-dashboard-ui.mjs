@@ -279,6 +279,7 @@ async function createHarness(respond, timing = {}) {
     "runtime-status-load", "runtime-status-message", "runtime-status-services",
     "volume-space-load", "volume-space-message", "volume-space-results",
     "account-review-load", "account-review-message", "account-review-results", "account-review-rows",
+    "samba-sessions-load", "samba-sessions-message", "samba-sessions-results",
     "network-observe", "network-observation-message", "network-observation-counts",
     ...["load", "start", "confirm", "message", "addresses"].map((name) => `network-trial-${name}`),
     "support-panel", "support-help", "support-download", "support-status",
@@ -558,6 +559,34 @@ async function testAccountReviewClearsPrivateRows() {
 }
 
 await testAccountReviewClearsPrivateRows();
+
+async function testRecordedSambaSessionCounts() {
+  const path = "/api/v1/nas-services/samba-session-counts";
+  const accounts = [{ id: "writer", recorded_sessions: 0 }, { id: "peer", recorded_sessions: 1 }];
+  const report = { schema_version: 1, scope: "recorded-samba-sessions", registry_revision: "5", accounts };
+  let value = report;
+  const h = await createHarness(async (request) => {
+    if (request === path) return jsonResponse(value);
+    if (request === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
+    return snapshotResponse(request);
+  });
+  const rows = h.elements["samba-sessions-results"];
+  const message = h.elements["samba-sessions-message"];
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(h.requests.some((request) => request.path === path), false);
+  await h.elements["samba-sessions-load"].listeners.get("click")();
+  assert.deepEqual(rows.children.map((row) => row.textContent), ["writer · 0 recorded sessions", "peer · 1 recorded session"]);
+  assert.match(message.textContent, /may include disconnected sessions/);
+  value = { ...report, accounts: [accounts[0], accounts[0]] };
+  await h.context.loadSambaSessions();
+  assert.equal(rows.children.length, 0);
+  assert.equal(rows.hidden, true);
+  assert.equal(message.textContent, "Samba session counts unavailable.");
+  h.context.clearServiceDiagnostics();
+  assert.equal(message.textContent, "");
+}
+
+await testRecordedSambaSessionCounts();
 
 async function testManualNetworkObservation() {
   const path = "/api/v1/network/observation";

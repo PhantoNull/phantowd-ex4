@@ -260,6 +260,9 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 		if err := proveFixtureSambaAccountHTTPS(ctx, credentials, "enabled", 7); err != nil {
 			return err
 		}
+		if err := proveFixtureSambaSessionCounts(ctx, credentials, 1, 0); err != nil {
+			return err
+		}
 	}
 	if _, err := io.WriteString(peer, "fenced\n"); err != nil {
 		return err
@@ -600,7 +603,7 @@ func smbClient(ctx context.Context, phase string) error {
 		if err := readNFSTestMessage(peer, "replacement-disabled\n"); err != nil {
 			return err
 		}
-		if err := proveFixtureDisabledSMBClient(ctx); err != nil {
+		if err := proveFixtureDisabledSMBClient(ctx, peer); err != nil {
 			return err
 		}
 		if _, err := io.WriteString(peer, "disabled-verified\n"); err != nil {

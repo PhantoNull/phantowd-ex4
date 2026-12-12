@@ -19,6 +19,7 @@ import (
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicystore"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/networkpolicy"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/servicestatus"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/smbprovision"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/updatetrial"
 )
 
@@ -163,6 +164,24 @@ func (c *Client) ReviewAccounts(ctx context.Context) (identityowner.AccountsRevi
 	return report, nil
 }
 
+const maxSambaCountsBytes = 16 << 10
+
+func (c *Client) SambaSessionCounts(ctx context.Context) (smbprovision.SessionCounts, error) {
+	var report smbprovision.SessionCounts
+	err := c.call(ctx, sambaCounts, 0, nil, func(revision uint64, payload []byte) bool {
+		if len(payload) > maxSambaCountsBytes || json.Unmarshal(payload, &report) != nil ||
+			revision != report.RegistryRevision || !report.Valid() {
+			return false
+		}
+		canonical, err := json.Marshal(report)
+		return err == nil && bytes.Equal(canonical, payload)
+	})
+	if err != nil {
+		return smbprovision.SessionCounts{}, err
+	}
+	return report, nil
+}
+
 func (c *Client) ConfirmIPv4Trial(ctx context.Context, local netip.Addr, digest [32]byte) (bool, error) {
 	if !local.Is4() || !local.IsGlobalUnicast() {
 		return false, networkpolicy.ErrTrial
@@ -276,7 +295,7 @@ func (c *Client) call(ctx context.Context, action byte, expected uint64, payload
 		callBudget = networkStartBudget
 	}
 	readOnly := action == policySnapshot || action == runtimeStatus || action == networkOffer ||
-		action == volumeCapacity || action == accountReview
+		action == volumeCapacity || action == accountReview || action == sambaCounts
 	exchange := ctx
 	if readOnly {
 		// Once a read starts on this single stream, finish and validate its

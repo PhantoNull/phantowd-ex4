@@ -119,7 +119,7 @@ func TestOriginalOwnerTransactionsAcrossRetainedChannel(t *testing.T) {
 	if read().Revision != 1 {
 		t.Fatal("initial snapshot")
 	}
-	for _, bad := range [][]byte{message(9, 0, nil), message(1, 1, nil), message(2, 1, []byte("{")), message(1, 0, []byte("extra"))} {
+	for _, bad := range [][]byte{message(255, 0, nil), message(sambaCounts, 1, nil), message(1, 1, nil), message(2, 1, []byte("{")), message(1, 0, []byte("extra"))} {
 		if writeFrame(a, bad) != nil {
 			t.Fatal("send invalid request")
 		}

@@ -390,6 +390,11 @@ func TestClientCanceledReadConsumesReplyAndKeepsChannel(t *testing.T) {
 				got, err := c.ReviewAccounts(ctx)
 				return got.RegistryRevision == 0 && got.Accounts == nil, err
 			}},
+		{"samba-session-counts", sambaCounts, message(0, 5, []byte(`{"registry_revision":"5","accounts":[]}`)),
+			func(c *Client, ctx context.Context) (bool, error) {
+				got, err := c.SambaSessionCounts(ctx)
+				return got.RegistryRevision == 0 && got.Accounts == nil, err
+			}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a, peer := pair(t)

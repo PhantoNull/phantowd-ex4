@@ -27,6 +27,7 @@ import (
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicystore"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/networkpolicy"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/servicestatus"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/smbprovision"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/updatetrial"
 	"golang.org/x/sys/unix"
 )
@@ -50,6 +51,7 @@ const (
 	networkStart   byte = 6
 	volumeCapacity byte = 7
 	accountReview  byte = 8
+	sambaCounts    byte = 9
 )
 
 const (
@@ -84,6 +86,7 @@ type channelActions struct {
 	stateMedia  func(context.Context) (StateMedia, *StateMediaUsage)
 	volumes     func(context.Context) ([]VolumeCapacity, error)
 	accounts    func(context.Context) (identityowner.AccountsReview, error)
+	sessions    func(context.Context) (smbprovision.SessionCounts, error)
 }
 
 const policyReadOnlyReply byte = 6
@@ -129,19 +132,21 @@ func NewServerWithNetworkConfirmation(owner *naspolicystore.Owner, apiUID uint32
 
 func NewServerWithNetworkTrials(owner *naspolicystore.Owner, apiUID uint32,
 	status func() servicestatus.Snapshot, trials NetworkTrials) (*Server, error) {
-	return NewServerWithObservations(owner, apiUID, status, trials, nil, nil, nil, nil)
+	return NewServerWithObservations(owner, apiUID, status, trials, nil, nil, nil, nil, nil)
 }
 
 func NewServerWithObservations(owner *naspolicystore.Owner, apiUID uint32,
 	status func() servicestatus.Snapshot, trials NetworkTrials,
 	updateTrial func(context.Context) updatetrial.RuntimeStatus, stateMedia func(context.Context) (StateMedia, *StateMediaUsage),
 	volumes func(context.Context) ([]VolumeCapacity, error),
-	accounts func(context.Context) (identityowner.AccountsReview, error)) (*Server, error) {
+	accounts func(context.Context) (identityowner.AccountsReview, error),
+	sessions func(context.Context) (smbprovision.SessionCounts, error)) (*Server, error) {
 	if owner == nil || os.Getuid() != 0 || os.Geteuid() != 0 || apiUID == 0 || apiUID > 65534 {
 		return nil, naspolicystore.ErrInvalid
 	}
 	s := &Server{owner: owner, uid: apiUID, actions: channelActions{
-		status: status, trials: trials, updateTrial: updateTrial, stateMedia: stateMedia, volumes: volumes, accounts: accounts,
+		status: status, trials: trials, updateTrial: updateTrial, stateMedia: stateMedia, volumes: volumes,
+		accounts: accounts, sessions: sessions,
 	}}
 	s.self = s
 	return s, nil
@@ -285,6 +290,17 @@ func dispatch(ctx context.Context, owner *naspolicystore.Owner, actions channelA
 				if observeErr == nil && ctx.Err() == nil && report.Valid() {
 					encoded, encodeErr := json.Marshal(report)
 					if encodeErr == nil && len(encoded) <= maxAccountReviewBytes {
+						return message(0, report.RegistryRevision, encoded), false
+					}
+				}
+			}
+		} else if request[1] == sambaCounts && expected == 0 && len(request) == 10 {
+			err = naspolicystore.ErrBusy
+			if actions.sessions != nil && ctx.Err() == nil {
+				report, observeErr := actions.sessions(ctx)
+				if observeErr == nil && ctx.Err() == nil && report.Valid() {
+					encoded, encodeErr := json.Marshal(report)
+					if encodeErr == nil && len(encoded) <= maxSambaCountsBytes {
 						return message(0, report.RegistryRevision, encoded), false
 					}
 				}

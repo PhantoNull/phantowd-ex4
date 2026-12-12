@@ -18,6 +18,7 @@ import (
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicy"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicyrpc"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicystore"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/smbprovision"
 )
 
 type nasStateResponse struct {
@@ -50,10 +51,15 @@ type nasAccountReviewAuthority interface {
 	ReviewAccounts(context.Context) (identityowner.AccountsReview, error)
 }
 
+type nasSambaCountsAuthority interface {
+	SambaSessionCounts(context.Context) (smbprovision.SessionCounts, error)
+}
+
 func newNASStateHandler(auth *authController, state nasStateAuthority) http.HandlerFunc {
 	status, _ := state.(nasRuntimeStatusAuthority)
 	capacity, _ := state.(nasVolumeCapacityAuthority)
 	accounts, _ := state.(nasAccountReviewAuthority)
+	sessions, _ := state.(nasSambaCountsAuthority)
 	active := make(chan struct{}, 1)
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -65,11 +71,12 @@ func newNASStateHandler(auth *authController, state nasStateAuthority) http.Hand
 		runtimeStatus := r.URL.Path == nasRuntimeStatusPath
 		volumeCapacity := r.URL.Path == nasVolumeCapacityPath
 		accountReview := r.URL.Path == nasAccountReviewPath
+		sambaCounts := r.URL.Path == nasSambaCountsPath
 		backup := r.URL.Path == nasBackupPath
 		nasRestore := r.URL.Path == nasRestorePreviewPath
 		restore := r.URL.Path == serviceRestorePreviewPath
 		fileServices := r.URL.Path == serviceStatePath || r.URL.Path == serviceBackupPath || restore
-		readOnly := summary || runtimeStatus || volumeCapacity || accountReview || backup || r.URL.Path == serviceBackupPath
+		readOnly := summary || runtimeStatus || volumeCapacity || accountReview || sambaCounts || backup || r.URL.Path == serviceBackupPath
 		if r.URL.Path != nasStatePath && !readOnly && !fileServices && !nasRestore {
 			writeJSON(w, 404, map[string]string{"error": "not_found"})
 			return
@@ -146,6 +153,10 @@ func newNASStateHandler(auth *authController, state nasStateAuthority) http.Hand
 			serveNASAccountReview(w, r, auth, accounts)
 			return
 		}
+		if sambaCounts {
+			serveNASSambaCounts(w, r, auth, sessions)
+			return
+		}
 		if nasRestore {
 			serveNASRestorePreview(w, r, auth, state)
 			return
@@ -220,6 +231,27 @@ func newNASStateHandler(auth *authController, state nasStateAuthority) http.Hand
 		}
 		writeJSON(w, 200, reply)
 	}
+}
+
+func serveNASSambaCounts(w http.ResponseWriter, r *http.Request, auth *authController, authority nasSambaCountsAuthority) {
+	unavailable := map[string]string{"error": "samba_session_counts_unavailable"}
+	if authority == nil {
+		writeJSON(w, http.StatusServiceUnavailable, unavailable)
+		return
+	}
+	report, err := authority.SambaSessionCounts(r.Context())
+	if !serviceBackupSessionCurrent(w, r, auth) {
+		return
+	}
+	if err != nil || !report.Valid() {
+		writeJSON(w, http.StatusServiceUnavailable, unavailable)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		SchemaVersion int    `json:"schema_version"`
+		Scope         string `json:"scope"`
+		smbprovision.SessionCounts
+	}{1, "recorded-samba-sessions", report})
 }
 
 func serveNASAccountReview(w http.ResponseWriter, r *http.Request, auth *authController, authority nasAccountReviewAuthority) {

@@ -23,6 +23,7 @@ import (
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/runtimebundle"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/servicestatus"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/smbprovision"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/serviceaccounts"
 	"golang.org/x/sys/unix"
 )
 
@@ -32,6 +33,7 @@ type registeredSamba struct {
 	volumes       *mountowner.MountedVolumeSet
 	policy        *naspolicystore.Lease
 	identity      *identityowner.FileServiceLease
+	accounts      serviceaccounts.Registry
 	candidate     fileserviceplan.SambaIsolatedCandidate
 	verifyState   func() error
 	network       *os.File
@@ -94,6 +96,7 @@ func prepareRegisteredSamba(ctx context.Context, g registeredSambaGrants) (_ *re
 	if err != nil {
 		return nil, err
 	}
+	s.accounts = identity.Registry
 	s.volumes, err = s.storage.Volumes(ctx)
 	if err != nil {
 		return nil, err
@@ -270,6 +273,19 @@ func (s *registeredSamba) check(ctx context.Context) error {
 
 func (s *registeredSamba) checkStorage(ctx context.Context) error {
 	return s.storage.verifyServiceVolumes(ctx, s.volumes)
+}
+
+func (s *registeredSamba) sessionCounts(ctx context.Context) (smbprovision.SessionCounts, error) {
+	if s == nil || ctx == nil || ctx.Err() != nil || !s.mu.TryLock() {
+		return smbprovision.SessionCounts{}, errRC0Review
+	}
+	defer s.mu.Unlock()
+	if !s.started || s.stopped || s.closed || s.review != nil {
+		return smbprovision.SessionCounts{}, errRC0Review
+	}
+	// Management cannot change the registry during this owner lifetime. The
+	// census uses the roster retained by the same admission as this daemon.
+	return s.daemon.ObserveSessionCounts(ctx, s.accounts)
 }
 
 func (s *registeredSamba) Start(ctx context.Context) error {

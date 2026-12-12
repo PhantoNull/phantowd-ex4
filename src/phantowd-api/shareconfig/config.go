@@ -111,7 +111,7 @@ func (c Config) Validate() error {
 	}
 	users, names := map[string]bool{}, map[string]bool{}
 	for i, user := range c.Users {
-		if !identifier(user.ID) || users[user.ID] || !accountName(user.Name) || names[user.Name] {
+		if !ValidUserID(user.ID) || users[user.ID] || !accountName(user.Name) || names[user.Name] {
 			return fmt.Errorf("invalid or duplicate user at index %d", i)
 		}
 		users[user.ID], names[user.Name] = true, true
@@ -134,6 +134,8 @@ func (c Config) Validate() error {
 	}
 	return nil
 }
+
+func ValidUserID(id string) bool { return identifier(id) }
 
 func identifier(s string) bool {
 	if len(s) == 0 || len(s) > 64 || s[0] < 'a' || s[0] > 'z' {
