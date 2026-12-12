@@ -18,7 +18,10 @@ import (
 )
 
 const rc0SambaLogoffRequest = 'L'
-const rc0SambaLogoffBudget = 6 * time.Second
+
+// The root operation covers the initial census, one delivery and two
+// confirming censuses. All workers share this deadline.
+const rc0SambaLogoffBudget = 12 * time.Second
 
 var errRC0LogoffRefused = errors.New("Samba session logoff refused")
 var errRC0LogoffReview = errors.New("Samba session logoff requires review")
