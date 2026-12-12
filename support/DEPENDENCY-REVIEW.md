@@ -83,6 +83,18 @@ the production import graph. The Linux/amd64 host toolkit scan reported zero
 advisories with Go 1.26.12. [Go vulnerability database](https://go.dev/doc/security/vuln/database)
 · [OpenPGP advisory](https://pkg.go.dev/vuln/GO-2026-5932)
 
+## Corresponding source and license inventory at `6ccfa97b`
+
+The exact `develop` export contains declarations for 46 host and 31 target
+packages. Compared with `5c6ffa42`, the declared license expressions and
+license-file lists match for every package. The 138 collected license files
+have identical hashes after normalizing package-version directory names.
+The upstream Buildroot source warning remains in the archive and the
+supplemental Buildroot tarball matches its separate lock. The corresponding
+sources for Go, Linux, Samba, OpenSSL and the in-tree toolchain also match
+their pins. The packaged API source at both checkpoints matches the
+respective Git tree file for file. [Integrated source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48903619785) · [Previous source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48889969147)
+
 ## Linux 6.18.66 stable update (2026-12-04)
 
 The Linux 6.18.66 archive matches SHA-256

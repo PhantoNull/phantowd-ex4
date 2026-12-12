@@ -827,6 +827,14 @@ The ordinary push build and this source-inclusive build both reproduced the ten
 compared payloads and seven stable XZ fields from the tested PR #360 merge.
 [Integrated RC0 build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48903615179) · [Integrated source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48903619785)
 
+A second offline replay materialized the cache directly from the exported
+`6ccfa97b` source bundle with the separately pinned Go SDK. Buildroot
+`make source` succeeded in a loopback-only namespace. All 62 download
+hashes still matched, and the 96-entry package graph matched the shipped
+graph after normalizing checkout paths. The API source archive contained
+1,501 files, all byte-identical to the files at the exact Git checkout.
+[Integrated source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48903619785)
+
 A clean offline replay of `7dc6c1a93da8d98dc8bf2b94d55dbbfa37379d4d`
 used the source export from run `47042750656`, its 60 verified download
 inputs and the pinned Debian SDK. Buildroot ran as an unprivileged user in
