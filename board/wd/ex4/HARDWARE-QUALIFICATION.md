@@ -287,22 +287,25 @@ independent confirmation. These results cover account and policy state
 for M1, M2 and M8. Migration of files and LUNs on supported EX4 media is still
 part of bench qualification.
 
-Both `2d7393a3` lanes ran the simultaneous SMB, NFS and iSCSI fixture. The
-independent replay reconstructed these samples for the integrated images.
-[Integrated RC0 build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48484033536)
+Both independent build lanes ran the simultaneous SMB, NFS and iSCSI
+fixture on `6ccfa97b`. The push build and the source export produced
+byte-identical images. The replay reconstructed each measurement from
+both guest logs and matched it to the verified image checksums.
+[Integrated RC0 build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48903615179) · [Source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48903619785)
 
-| Observation | Lane one | Lane two |
-| --- | ---: | ---: |
-| Normal init hook | 20.32 s | 21.04 s |
-| Two-round transfer window | 1.615 s | 1.612 s |
-| Slower authenticated system request | 21.48 ms | 22.51 ms |
-| Available memory during the pressured round | 90,509,312 bytes | 90,685,440 bytes |
-| Available memory recovered after the allocation was released | 103.14 MiB | 103.14 MiB |
-| OOM kills in the server and client guests | 0 and 0 | 0 and 0 |
+| Observation | Push one | Push two | Source export one | Source export two |
+| --- | ---: | ---: | ---: | ---: |
+| Normal init hook | 41.84 s | 27.19 s | 36.93 s | 41.12 s |
+| Two-round transfer window | 2.569 s | 1.487 s | 2.229 s | 2.394 s |
+| Slower authenticated system request | 38.15 ms | 17.53 ms | 53.25 ms | 16.00 ms |
+| Available memory during the pressured round | 88,956,928 bytes | 90,390,528 bytes | 89,608,192 bytes | 89,972,736 bytes |
+| Available memory recovered after the allocation was released | 103.13 MiB | 103.14 MiB | 103.14 MiB | 103.14 MiB |
+| OOM kills in the server and client guests | 0 and 0 | 0 and 0 | 0 and 0 | 0 and 0 |
 
-The compared ext2 root filesystem is 117,440,512 bytes and the native
-SquashFS/XZ root filesystem is 19,345,408 bytes. The sample reports can be
-reconstructed from both guest logs. [Measurement replay](../../../support/REPRODUCIBILITY.md#keep-the-mixed-load-measurements)
+The compared native SquashFS/XZ root filesystem is 19,374,080 bytes. The
+earlier `2d7393a3` sample measured 20.32 to 21.04 seconds for the init hook.
+The four `6ccfa97b` samples show the timing variation with the same image
+on different hosted QEMU jobs. [Earlier RC0 build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48484033536) · [Measurement replay](../../../support/REPRODUCIBILITY.md#keep-the-mixed-load-measurements)
 Define EX4 throughput, latency, memory and temperature budgets from the
 dedicated-unit campaign [described below](#measure-performance-on-the-dedicated-ex4).
 Qualify independent physical recovery before testing
