@@ -20,7 +20,7 @@ and use disposable media for ARMv5 emulation and recovery rehearsals.
 | Area | Current scope |
 | --- | --- |
 | Software in QEMU | RC0 exercises persistent settings, mounted-volume checks and concurrent SMB, NFS and iSCSI sessions. |
-| Web management in QEMU | RC0 exercises authenticated HTTPS, certificate management, NAS configuration restore and live Samba account disable while NFS and iSCSI stay active. The console reports interrupted management startup. |
+| Web management in QEMU | RC0 exercises authenticated HTTPS, certificate management, NAS configuration restore and live Samba account disable while NFS and iSCSI stay active. The stopped console reviews interrupted Samba operations and supports a reviewed password reset and explicit re-enable. |
 | EX4 hardware | Stage B3 is a compile-only board build with historical diskless observations. The physical storage, network, cooling and recovery tests require a dedicated EX4. |
 | Installation and migration | The host tools verify signed research images and rehearse staging, rollback and restores with disposable media. Physical installation and disk migration require release qualification. |
 

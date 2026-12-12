@@ -63,6 +63,7 @@ if [ -n "${PHANTOWD_RC0_MIXED_SQUASHFS_KERNEL:-}" ] && [ "$mode" != mixed ]; the
     exit 2
 fi
 archive_rollback=${PHANTOWD_RC0_SMB_ARCHIVE_ROLLBACK:-0}
+samba_version=
 case "$archive_rollback:$mode" in
     1:native-xz-smb-interruption|1:native-xz-fallback-smb-interruption|1:smb-rollback|1:smb-interruption) ;;
     0:native-xz-smb-interruption|0:native-xz-fallback-smb-interruption) echo 'Native SMB interruption requires signed archive rollback' >&2; exit 2 ;;
@@ -237,7 +238,12 @@ case "$phase" in
     nfs-lock-*-client) hostname rc0-nfs-peer ;;
 esac
 case " $(cat /proc/cmdline) " in
-    *' phantowd.smb_archive_rollback=1 '*) export PHANTOWD_RC0_SMB_ARCHIVE_ROLLBACK=1 ;;
+    *' phantowd.smb_archive_rollback=1 '*)
+        export PHANTOWD_RC0_SMB_ARCHIVE_ROLLBACK=1
+        samba_version=$(awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^phantowd[.]smb_version=/) {
+            sub(/^phantowd[.]smb_version=/, "", $i); print $i
+        } }' /proc/cmdline)
+        export PHANTOWD_RC0_SAMBA_VERSION="$samba_version" ;;
     *' phantowd.samba-state-recovery=1 '*)
         [ "$phase" = smb-server ]
         export PHANTOWD_RC0_SAMBA_STATE_RECOVERY=1 ;;
@@ -846,7 +852,7 @@ run_archive_pair() {
     if [ "$archive_rollback" = 1 ] || [ -n "$archive_service" ]; then
         record_archive_boot SERVICE "$phase" "$role" "$boot_images" "$root_kind"
     fi
-    python3 -B "$support/qemu-rc0-pair.py" "$@"
+    PHANTOWD_RC0_SAMBA_VERSION="$samba_version" python3 -B "$support/qemu-rc0-pair.py" "$@"
 }
 
 run_smb_upgrade() {
@@ -876,8 +882,12 @@ run_smb_upgrade() {
     esac
     for phase do
         case "$phase" in
-            smb-upgrade-reopen|smb-upgrade-interrupt) role=candidate; boot_images=$images; image=$new_image ;;
-            *) role=fallback; boot_images=$old_images; image=$old_image ;;
+            smb-upgrade-reopen|smb-upgrade-interrupt)
+                role=candidate; boot_images=$images; image=$new_image
+                samba_version=${PHANTOWD_RC0_SAMBA_CANDIDATE_VERSION:-} ;;
+            *)
+                role=fallback; boot_images=$old_images; image=$old_image
+                samba_version=${PHANTOWD_RC0_SAMBA_FALLBACK_VERSION:-} ;;
         esac
         run_archive_pair
     done

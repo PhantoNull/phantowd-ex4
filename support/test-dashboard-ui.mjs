@@ -33,6 +33,10 @@ const snapshotStatus = markup.match(/<div\b[^>]*\bid="snapshot-status"[^>]*>/)?.
 assert.match(snapshotStatus, /aria-live="polite"/);
 assert.match(snapshotStatus, /aria-atomic="true"/);
 assert.doesNotMatch(snapshotStatus, /\brole=/, "the summary must be exposed as a live section");
+const sambaDisableStatus = markup.match(/<div\b[^>]*\bid="samba-disable-result"[^>]*>/)?.[0] ?? "";
+assert.match(sambaDisableStatus, /aria-live="polite"/);
+assert.match(sambaDisableStatus, /aria-atomic="true"/);
+assert.doesNotMatch(sambaDisableStatus, /\brole=/, "the Samba outcome must be exposed as a live section");
 for (const id of ["array-list", "device-list", "mount-list"]) {
   const inventory = markup.match(new RegExp(`<div id="${id}"[^>]*>`))?.[0] ?? "";
   assert.ok(inventory, `missing snapshot inventory ${id}`);

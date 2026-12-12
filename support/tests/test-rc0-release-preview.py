@@ -98,6 +98,56 @@ class ReleasePreviewTests(unittest.TestCase):
         self.assertEqual(result.stdout, b"")
         self.assertIn(b"evidence must be a regular file", result.stderr)
 
+    def test_samba_version_requires_one_package_in_the_approved_inventory(self):
+        checker = runpy.run_path(str(RECOVERY_CHECKER))
+        preview = runpy.run_path(str(CHECKER))
+        receipt = self.candidate.read_bytes()
+        header = b'"PACKAGE","VERSION","LICENSE","LICENSE FILES","SOURCE ARCHIVE"\n'
+        samba = b'"samba4","4.25.3","GPL-3.0+","COPYING","samba-4.25.3.tar.gz"\n'
+        fallback = b'"samba4","4.25.1","GPL-3.0+","COPYING","samba-4.25.1.tar.gz"\n'
+
+        def bind(data):
+            return receipt.replace(b"a" * 64 + b"  license-manifest.csv",
+                                   hashlib.sha256(data).hexdigest().encode() + b"  license-manifest.csv")
+
+        self.assertEqual(checker["signed_samba_version"](bind(header + samba), header + samba, preview), "4.25.3")
+        self.assertEqual(checker["signed_samba_version"](bind(header + fallback), header + fallback, preview), "4.25.1")
+        with self.assertRaisesRegex(ValueError, "differs from the approved release"):
+            checker["signed_samba_version"](bind(header + samba), header + fallback, preview)
+        for payload in (header, header + samba + samba, header + samba + fallback,
+                        header + samba.replace(b"tar.gz", b"tar.xz")):
+            with self.assertRaisesRegex(ValueError, "one canonical Samba package"):
+                checker["signed_samba_version"](bind(payload), payload, preview)
+
+    def test_samba_recovery_logs_bind_the_observed_version_to_its_role(self):
+        pair = runpy.run_path(str(CHECKER.with_name("qemu-rc0-pair.py")))
+        prefix = pair["SMB_PACKAGE_VERSION"]
+        seed = "smb-upgrade-seed"
+        interruption = pair["SMB_INTERRUPTION"]
+        boot = pair["SQUASHFS_ROOT"]
+        fallback = [line.replace(" version=4.22.11 ", " version=4.25.3 ") for line in pair["PAIRS"][seed]["server"]]
+        fallback += [pair["REBOOT"]]
+        checkpoint = "\n".join([boot, prefix + "4.25.3", *pair["PAIRS"][interruption]["server"], ""])
+        self.assertTrue(pair["has_clean_guest_markers"](seed, "server", fallback + [prefix + "4.25.3"],
+                                                        archive_rollback=True, samba_version="4.25.3"))
+        self.assertFalse(pair["has_clean_guest_markers"](seed, "server", fallback + [prefix + "4.25.1"],
+                                                         archive_rollback=True, samba_version="4.25.3"))
+        self.assertFalse(pair["has_clean_guest_markers"](seed, "server", fallback + [prefix + "4.25.3"] * 2,
+                                                         archive_rollback=True, samba_version="4.25.3"))
+        self.assertTrue(pair["has_interruption_checkpoint"](interruption, "server", checkpoint, squashfs=True,
+                                                            samba_version="4.25.3"))
+        self.assertFalse(pair["has_interruption_checkpoint"](interruption, "server", checkpoint, squashfs=True,
+                                                             samba_version="4.25.1"))
+        self.assertFalse(pair["has_interruption_checkpoint"](interruption, "server", checkpoint, squashfs=True))
+        later = checkpoint.replace("version=4.25.3", "version=4.25.4")
+        self.assertTrue(pair["has_interruption_checkpoint"](interruption, "server", later, squashfs=True,
+                                                            samba_version="4.25.4"))
+        self.assertFalse(pair["has_interruption_checkpoint"](interruption, "server",
+                                                             later.replace("SERVER version=4.25.4", "SERVER version=4.25.3"),
+                                                             squashfs=True, samba_version="4.25.4"))
+        historical = [line.replace(" version=4.25.3 ", " version=4.25.1 ") for line in fallback]
+        self.assertTrue(pair["has_clean_guest_markers"](seed, "server", historical, archive_rollback=True))
+
     def test_native_xz_boot_pin_matches_the_approved_source_and_boot_files(self):
         source = self.candidate.parent / "source.txt"
         source.write_text(
