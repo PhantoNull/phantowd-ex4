@@ -2998,8 +2998,13 @@ milestone before enabling its controls; M1/M6 for deployment.
   updates and read the mount rows aloud. Two Linux replays with Firefox ESR
   153.9 and Orca 48.1 announced the credential labels, authentication controls,
   dashboard heading, partial refresh result and return to sign-in. Both used
-  native keyboard input, verified HTTPS and synthesized speech. The wider
-  operator workflows and physical appliance performance need qualification.
+  native keyboard input, verified HTTPS and synthesized speech. An independent
+  ARMv5 build of the prospective merge `1609c7ec` reproduced the `develop`
+  reference executable before building the changed dashboard. The candidate
+  ran under QEMU user-mode ARM926 emulation, served six source-identical
+  dashboard resources over verified HTTPS, and reported its own matching
+  executable hash after sign-in. The wider operator workflows and physical
+  appliance performance need qualification.
   In a second same-origin tab, a sign-out or password change clears the
   displayed observations and derived support report. This also applies if
   a submitted change has an uncertain outcome. The browser sends a fixed
