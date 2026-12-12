@@ -1253,6 +1253,14 @@ The client also checks allowed and denied reads under the retained ACLs.
   account's login blocked, and the separately enabled account could
   read the original file. Both guests shut down and released storage.
 
+  The ARMv5 pair at `c2d00446` ran the reviewed peer reset through the
+  ordinary maintenance init hook. It refused a caller without a foreground
+  terminal and a mismatched confirmation, and compared the retained
+  journal and passdb after the refusals. The guest masked both prompt
+  entries and restored the terminal settings. The matched password
+  settled with the peer still disabled. The candidate API and init hook
+  ran in a disposable copy of the verified RC0 image.
+
   RC0 can reopen the original Samba policy during a stopped password
   rotation when the settled journal and retained passdb agree that the
   account is disabled. A disposable ARMv5 pair used the normal init hook,
