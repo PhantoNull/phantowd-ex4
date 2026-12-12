@@ -1117,9 +1117,13 @@ The client also checks allowed and denied reads under the retained ACLs.
   only for `review-required` operations. It verifies the current Unix identity
   under the Owner lock, reads a validated redacted Samba observation through
   the bound backend, never invokes recovery or a mutator, and leaves quarantine
-  unchanged. Linux-host tests cover the phase gate, identity gate, lock,
-  redaction and unchanged journal; ARMv5 QEMU-tagged tests cross-compile but
-  this new method has not yet run in guest QEMU. No RPC/HTTP path exposes it.
+  unchanged. On `6ccfa97b`, a disposable ARMv5 QEMU ext4 guest ran 17
+  identity Owner, review and snapshot tests on the kernel built at that same
+  commit. With a modeled Samba backend, the tests verified the phase and
+  identity gates, lock, redaction, unchanged journal, and retained quarantine
+  after process restart. The operator-facing authorization and recovery
+  workflow remains open.
+  [Verified ARMv5 kernel build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48903615047)
   RC0 can explicitly resume interrupted first provisioning of its empty,
   root-private Samba directory while the boot grant is withdrawn. The
   standard ARMv5 SMB pair requires recovery of the original directory before
