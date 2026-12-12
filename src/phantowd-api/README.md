@@ -181,6 +181,16 @@ the process identity and reports a successful check only when the
 original daemon replies. Session counts remain useful if the control
 probe is unavailable.
 
+The root console can disconnect the existing Samba sessions of one
+account using `--logoff-rc0-samba-account` with the account ID and
+`--expected-samba-registry-revision` with the current revision from
+account review. The admitted supervisor resolves the ID and directs one
+logoff to the generation-qualified Samba daemon. Success requires two
+complete observations with no records for the account. In-flight file
+operations may be interrupted. The account and its credentials are
+preserved, so future authentication remains available. On a review
+result, check the current census before deciding on another operation.
+
 The `cooling_gate` label reflects the supervisor's current admission basis.
 `verification_required` means no cooling basis was admitted at startup.
 `admission_lost` means the supervisor lost that basis during the current boot.

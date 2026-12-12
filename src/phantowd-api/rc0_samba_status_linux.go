@@ -11,14 +11,16 @@ import (
 	"syscall"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/smbprovision"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/shareconfig"
 	"golang.org/x/sys/unix"
 )
 
 // The parent retains FD 4 from the original process's procfs root. Use that
 // root directly so the status command sees the actual lock and session DBs.
-func runRC0SambaStatus(destination string) (int, error) {
+func runRC0SambaStatus(destination, account string) (int, error) {
 	runtime.LockOSThread()
-	if developmentBrowserEnrollment || !rc0SambaChildContext() {
+	if developmentBrowserEnrollment || !rc0SambaChildContext() ||
+		(account != "" && (destination == "" || !shareconfig.ValidUserName(account))) {
 		return 64, fmt.Errorf("check status launch: %w", errRC0Review)
 	}
 	root, err := takeStartupFile(4, unix.S_IFDIR)
@@ -60,8 +62,13 @@ func runRC0SambaStatus(destination string) (int, error) {
 	}
 	environment := []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL=C"}
 	if destination != "" {
-		return 70, syscall.Exec("/usr/bin/smbcontrol",
-			[]string{"smbcontrol", "-s", "/etc/samba/smb.conf", "-t", "1", destination, "ping"}, environment)
+		args := []string{"smbcontrol", "-s", "/etc/samba/smb.conf", "-t", "1", destination}
+		if account == "" {
+			args = append(args, "ping")
+		} else {
+			args = append(args, "logoff-user", account)
+		}
+		return 70, syscall.Exec("/usr/bin/smbcontrol", args, environment)
 	}
 	return 70, syscall.Exec("/usr/bin/smbstatus",
 		[]string{"smbstatus", "--json", "--fast", "-s", "/etc/samba/smb.conf"},

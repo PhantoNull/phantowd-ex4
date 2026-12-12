@@ -324,6 +324,9 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 		if err := readNFSTestMessage(peer, "rotation-verified\n"); err != nil {
 			return err
 		}
+		if err := proveFixtureSambaLogoff(ctx, peer, credentials); err != nil {
+			return err
+		}
 		if err := runInitHook(ctx, "stop"); err != nil {
 			return err
 		}
@@ -616,6 +619,9 @@ func smbClient(ctx context.Context, phase string) error {
 			return err
 		}
 		if _, err := io.WriteString(peer, "rotation-verified\n"); err != nil {
+			return err
+		}
+		if err := proveFixtureSambaLogoffClient(ctx, peer); err != nil {
 			return err
 		}
 	}

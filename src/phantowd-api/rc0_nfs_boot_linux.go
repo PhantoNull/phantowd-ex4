@@ -29,9 +29,10 @@ func (a rc0ServiceEndpoint) valid() bool {
 type rc0BootStopAuthority struct {
 	nfs, ready, stopping, drained, policyReview atomic.Bool
 	// Assigned before ready is published and retained for the boot lifetime.
-	stopSamba func(context.Context) error
-	stopISCSI func(context.Context) error
-	checkNFS  func(context.Context) error
+	stopSamba   func(context.Context) error
+	logoffSamba func(context.Context, uint64, string) error
+	stopISCSI   func(context.Context) error
+	checkNFS    func(context.Context) error
 }
 
 func (a *rc0BootStopAuthority) authorizeSamba(ctx context.Context) error {

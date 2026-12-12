@@ -272,6 +272,7 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 					return rc0StartupFailure(rc0StartupSMB, err)
 				}
 				control.stopSamba = smb.Stop
+				control.logoffSamba = smb.logoffAccount
 			}
 			startCtx := ctx
 			if recovery != nil {

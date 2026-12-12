@@ -167,6 +167,8 @@ PAIRS = {
             "PHANTOWD_RC0_SAMBA_CONTROL_PING writer=0 peer=1 owned_pid=verified generation=qualified reply=confirmed",
             "PHANTOWD_RC0_SMB_DISABLED_BOOT boot=init registry_revision=5 samba_revision=11 "
             "policy=original peer=verified drain=verified",
+            "PHANTOWD_RC0_SAMBA_OWNED_LOGOFF target_before=2 target_after=0 peer_before=1 peer_after=1 "
+            "stale=refused unknown=refused journal=unchanged",
             "PHANTOWD_RC0_SMB_ROTATION_SERVER live=refused stale=refused disabled=verified "
             "replacement_while_disabled=verified explicitly_enabled=verified boot=init https=preserved",
             "PHANTOWD_RC0_STATE_UNMOUNTED phase=smb-server",
@@ -177,6 +179,7 @@ PAIRS = {
             "PHANTOWD_RC0_SMB_DISABLED_CLIENT previous_password=refused replacement_password=refused "
             "peer=authenticated peer_file=verified",
             "PHANTOWD_RC0_SMB_ROTATION_CLIENT old_password=refused new_password=authenticated prior_file=verified acl=retained",
+            "PHANTOWD_RC0_SAMBA_OWNED_LOGOFF_CLIENT original_peer_read=verified fresh_writer_login=verified",
             SMB_CLIENT,
         ),
     },

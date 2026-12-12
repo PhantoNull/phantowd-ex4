@@ -292,6 +292,21 @@ func (s *registeredSamba) sessionCounts(ctx context.Context) (smbprovision.Sessi
 	return s.daemon.ObserveSessionCounts(sample, s.accounts)
 }
 
+func (s *registeredSamba) logoffAccount(ctx context.Context, expected uint64, id string) error {
+	if s == nil || ctx.Err() != nil || !s.mu.TryLock() {
+		return errRC0LogoffRefused
+	}
+	defer s.mu.Unlock()
+	if !s.started || s.stopped || s.closed || s.review != nil || s.accounts.Revision != expected {
+		return errRC0LogoffRefused
+	}
+	err := s.daemon.LogoffAccount(ctx, s.accounts, id)
+	if errors.Is(err, processowner.ErrInvalid) && !errors.Is(err, processowner.ErrReviewRequired) {
+		return errRC0LogoffRefused
+	}
+	return err
+}
+
 func (s *registeredSamba) Start(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
