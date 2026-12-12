@@ -348,6 +348,19 @@ volumes and reread both SMB checkpoints. Independent verification matched
 both signed XZ comparisons, the ordered boot sets and the Samba version
 from each retained license inventory. [Candidate build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48933186220)
 · [Fallback build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48903619785)
+
+The updated harness also reopened both signed native research releases from
+their retained two-lane source and SBOM records. It reran all eight interruption
+scenarios in ARMv5 QEMU using candidate `6ccfa97b` and fallback `5c6ffa42`.
+The SMB replay verified Samba 4.25.3 on the candidate and 4.25.1 on the
+fallback against their respective license inventories. The fallback recovered
+both ext4 journals and reread the saved data. The campaign receipt covers the
+approved boot inputs, both release signatures, and all eight new evidence
+inventories. Its SHA-256 is
+`2618a1009d242f22e42dbb0d02162daff5caf7fc2b36863dfb6d9698c0a9f9c7`.
+[Candidate source and SBOMs](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48903619785)
+· [Fallback source and SBOMs](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48889969147)
+
 Use an executable tmpfs for `FIXTURE_SCRATCH`. Pass the pinned Buildroot
 output's `host/bin/go` as `HOST_GO`. With archived images and a standalone Go
 SDK, pass its `go` as `HOST_GO` and set `PHANTOWD_RC0_TRIAL_E2FS_DIR` to the
