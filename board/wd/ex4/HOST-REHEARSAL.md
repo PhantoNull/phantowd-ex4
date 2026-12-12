@@ -1179,6 +1179,36 @@ These receipts cover disposable ARMv5 QEMU guests. The physical recovery
 and installation requirements are recorded in the board matrix.
 [Hardware qualification](HARDWARE-QUALIFICATION.md#physical-capability-matrix)
 
+### Check an unresolved Samba journal across image versions
+
+Check whether the chosen fallback can expose authenticated management
+while a Samba operation requires review. Preserve the journal and passdb as
+part of the approved state. Compare their contents and verify data-volume
+bindings before attempting recovery.
+
+A disposable ARMv5 replay used the management executables from integrated
+`0c1197fa` and the PR #365 checkout `0668df0b` in the same verified RC0
+root. The previous supervisor refused startup on the interrupted Samba
+disable. It retained the journal for review, preserved the passdb and left
+the data volume unbound. The candidate then served authenticated HTTPS
+from that state while still withholding data services. Its ordinary
+maintenance console completed the reviewed recovery. One account remained
+disabled, and the separately re-enabled account read its original file.
+
+After the candidate drained services and withdrew the boot grant, the
+previous executable started with a fresh grant from the same approved
+inputs. Authenticated HTTPS reported the settled revisions and the exact
+approved data volume was admitted. Over SMB, the superseded password and
+the separately disabled account were refused. The recovered account read
+its original file. The previous supervisor then drained, leaving both
+journal files at their original inodes with identical bytes.
+[Previous build](https://github.com/PhantoNull/phantowd-ex4/pull/364)
+· [Candidate](https://github.com/PhantoNull/phantowd-ex4/pull/365)
+
+Keep this software comparison with the evidence for the selected pair.
+Use the signed campaign below to qualify the packaged candidate and
+fallback images and the hardware matrix to qualify physical recovery.
+
 ### Review the interruption results for one image pair
 
 Use the harness checkout recorded with the rehearsal. The required guest log
