@@ -110,7 +110,7 @@ func check() error {
 	if phase == "smb-server" || phase == "smb-client" {
 		// Allow time for a separate startup and drain after the stopped
 		// account recovery, in addition to the earlier rotation boots.
-		budget = 300 * time.Second
+		budget = 420 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()

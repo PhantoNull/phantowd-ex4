@@ -588,7 +588,7 @@ func resetFixtureReviewedPassword(ctx context.Context, passdbPath string, passdb
 		return provision(ctx, cmd, root, secret)
 	}
 	if !fixtureSMBMutationRefused(ctx, reset(smbID, "14")) || !fixtureSMBMutationRefused(ctx, reset(fixturePeerSMBID, "9")) {
-		return errors.New("review password reset accepted a stale revision or an enabled entry")
+		return errors.Join(errors.New("review password reset did not verify both refusals"), ctx.Err())
 	}
 	for _, control := range []struct {
 		path string
