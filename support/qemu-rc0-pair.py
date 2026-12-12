@@ -160,9 +160,11 @@ PAIRS = {
             SMB_ENROLLMENT,
             "PHANTOWD_RC0_SAMBA_SESSION_COUNTS writer=1 peer=0 complete=verified "
             "https=authenticated anonymous=refused fields=matched",
+            "PHANTOWD_RC0_SAMBA_CONTROL_PING writer=1 peer=0 owned_pid=verified generation=qualified reply=confirmed",
             SMB_STOP,
             "PHANTOWD_RC0_SAMBA_SESSION_COUNTS writer=0 peer=1 complete=verified "
             "https=authenticated anonymous=refused fields=matched",
+            "PHANTOWD_RC0_SAMBA_CONTROL_PING writer=0 peer=1 owned_pid=verified generation=qualified reply=confirmed",
             "PHANTOWD_RC0_SMB_DISABLED_BOOT boot=init registry_revision=5 samba_revision=11 "
             "policy=original peer=verified drain=verified",
             "PHANTOWD_RC0_SMB_ROTATION_SERVER live=refused stale=refused disabled=verified "

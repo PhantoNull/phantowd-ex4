@@ -72,7 +72,7 @@ func proveFixtureSambaSessionCounts(ctx context.Context, credentials []byte, wri
 		if err != nil {
 			return err
 		}
-		want := fmt.Sprintf(`{"schema_version":1,"scope":"recorded-samba-sessions","registry_revision":"5","accounts":[{"id":%q,"recorded_sessions":%d},{"id":%q,"recorded_sessions":%d}]}`,
+		want := fmt.Sprintf(`{"schema_version":1,"scope":"recorded-samba-sessions","registry_revision":"5","accounts":[{"id":%q,"recorded_sessions":%d},{"id":%q,"recorded_sessions":%d}],"control_verified":true}`,
 			smbID, writer, fixturePeerSMBID, peer)
 		if !bytes.Equal(bytes.TrimSpace(raw), []byte(want)) {
 			return errors.New("Samba session census differs from the original client account")
@@ -83,6 +83,7 @@ func proveFixtureSambaSessionCounts(ctx context.Context, credentials []byte, wri
 		return fmt.Errorf("observe admitted Samba sessions: %w", err)
 	}
 	fmt.Printf("PHANTOWD_RC0_SAMBA_SESSION_COUNTS writer=%d peer=%d complete=verified https=authenticated anonymous=refused fields=matched\n", writer, peer)
+	fmt.Printf("PHANTOWD_RC0_SAMBA_CONTROL_PING writer=%d peer=%d owned_pid=verified generation=qualified reply=confirmed\n", writer, peer)
 	return nil
 }
 

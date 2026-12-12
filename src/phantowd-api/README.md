@@ -172,6 +172,15 @@ connection details stay inside the supervisor. Counts may include
 disconnected records and describe one observation. Verifying revocation or
 stopped I/O requires its own lifecycle checks.
 
+The optional `control_verified` field records a reply to a bounded
+Samba messaging probe. The supervisor obtains the destination from the
+original daemon's private socket and generation lock, then confirms the
+same lock ownership, generation and socket around the probe. The
+isolated worker emits a single read-only ping. The API response omits
+the process identity and reports a successful check only when the
+original daemon replies. Session counts remain useful if the control
+probe is unavailable.
+
 The `cooling_gate` label reflects the supervisor's current admission basis.
 `verification_required` means no cooling basis was admitted at startup.
 `admission_lost` means the supervisor lost that basis during the current boot.

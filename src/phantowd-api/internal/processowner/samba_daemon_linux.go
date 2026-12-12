@@ -281,12 +281,18 @@ func (d *SambaDaemon) ObserveSessionCounts(ctx context.Context, registry service
 		return smbprovision.SessionCounts{}, ErrUnavailable
 	}
 	var report smbprovision.SessionCounts
-	err := d.captureStatus(ctx, func(data []byte) error {
+	err := d.captureStatus(ctx, false, func(data []byte) error {
 		var err error
 		report, err = smbprovision.ParseSessionCounts(data, registry)
 		return err
 	})
-	return report, err
+	if err != nil {
+		return smbprovision.SessionCounts{}, err
+	}
+	control, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+	report.ControlVerified = d.captureStatus(control, true, nil) == nil
+	return report, nil
 }
 
 // Stop fences new connections after authenticating the request. A fence

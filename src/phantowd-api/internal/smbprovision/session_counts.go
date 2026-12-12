@@ -16,6 +16,7 @@ import (
 type SessionCounts struct {
 	RegistryRevision uint64                `json:"registry_revision,string"`
 	Accounts         []AccountSessionCount `json:"accounts"`
+	ControlVerified  bool                  `json:"control_verified,omitempty"`
 }
 
 type AccountSessionCount struct {

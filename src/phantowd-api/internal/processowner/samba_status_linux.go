@@ -131,7 +131,7 @@ func (d *SambaDaemon) sambaStatusIdentity(proc, root *os.File) ([5]sambaDirector
 
 func (d *SambaDaemon) observeActivity(ctx context.Context) (smbprovision.Activity, error) {
 	var activity smbprovision.Activity
-	err := d.captureStatus(ctx, func(data []byte) error {
+	err := d.captureStatus(ctx, false, func(data []byte) error {
 		var err error
 		activity, err = smbprovision.ParseActivity(data)
 		return err
@@ -139,7 +139,7 @@ func (d *SambaDaemon) observeActivity(ctx context.Context) (smbprovision.Activit
 	return activity, err
 }
 
-func (d *SambaDaemon) captureStatus(ctx context.Context, decode func([]byte) error) error {
+func (d *SambaDaemon) captureStatus(ctx context.Context, ping bool, decode func([]byte) error) error {
 	if ctx.Err() != nil || d.status != nil || !d.sambaProcessAlive() {
 		return errors.Join(ErrUnavailable, ctx.Err())
 	}
@@ -166,13 +166,22 @@ func (d *SambaDaemon) captureStatus(ctx context.Context, decode func([]byte) err
 		}
 		return fmt.Errorf("verify owned Samba status root: %w", err)
 	}
+	args := []string{"--run-rc0-samba-status"}
+	var target smbprovision.ControlTarget
+	if ping {
+		target, err = smbprovision.ReadControlTarget(root, d.owner.current.pid)
+		if err != nil {
+			return fmt.Errorf("verify owned Samba messaging target: %w", err)
+		}
+		args[0] = "--run-rc0-samba-control-ping=" + target.Destination()
+	}
 	input, err := smbprovision.SealWorkerInput(nil)
 	if err != nil {
 		return err
 	}
 	defer input.Close()
 	capture, err := NewCapture(CaptureSpec{
-		ExecutableLabel: "/usr/bin/phantowd-api", Args: []string{"--run-rc0-samba-status"},
+		ExecutableLabel: "/usr/bin/phantowd-api", Args: args,
 		RunAs: &Credentials{}, Timeout: 15 * time.Second, StopTimeout: time.Second,
 	}, d.files[len(d.files)-1], input)
 	if err != nil {
@@ -185,7 +194,14 @@ func (d *SambaDaemon) captureStatus(ctx context.Context, decode func([]byte) err
 	capture.fixtureInputs = []*os.File{os.NewFile(uintptr(retained), "owned-samba-status-root")}
 	capture.fixtureInputsValid = func() bool {
 		current, err := d.sambaStatusIdentity(proc, capture.fixtureInputs[0])
-		return err == nil && current == bound
+		if err != nil || current != bound {
+			return false
+		}
+		if !ping {
+			return true
+		}
+		retainedTarget, err := smbprovision.ReadControlTarget(capture.fixtureInputs[0], d.owner.current.pid)
+		return err == nil && retainedTarget == target
 	}
 	capture.stdoutLimit = smbprovision.MaxStatusBytes
 	capture.dieWithParent = true
@@ -215,6 +231,12 @@ func (d *SambaDaemon) captureStatus(ctx context.Context, decode func([]byte) err
 	}
 	if !d.sambaProcessAlive() {
 		return ErrUnavailable
+	}
+	if ping {
+		if !target.AcceptsPingReply(string(output.Stdout)) {
+			return fmt.Errorf("Samba did not reply from the owned process: %w", ErrUnavailable)
+		}
+		return nil
 	}
 	if err := decode(output.Stdout); err != nil {
 		return fmt.Errorf("Samba status output does not match the admitted census: %w", ErrUnavailable)

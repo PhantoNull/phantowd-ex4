@@ -197,7 +197,7 @@ func runRC0SambaChild(context.Context) error {
 	return errors.New("RC0 Samba runtime requires Linux")
 }
 
-func runRC0SambaStatus() (int, error) {
+func runRC0SambaStatus(string) (int, error) {
 	return 64, errors.New("RC0 Samba status requires Linux")
 }
 
