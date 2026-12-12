@@ -705,16 +705,25 @@ func resetFixturePeerThroughConsole(ctx context.Context, journalPath, revision s
 	if !fixtureSMBMutationRefused(ctx, err) || !bytes.Contains(output, []byte("requires a foreground console")) {
 		return errors.New("Samba console reset accepted an absent terminal")
 	}
-	reset := func(confirmation string) error {
+	reset := func(confirmation string) (bool, error) {
+		var stderr bytes.Buffer
 		cmd := exec.CommandContext(ctx, initHook, args...)
 		cmd.ExtraFiles = []*os.File{state}
-		return runFixtureSecretConsole(cmd, []consoleExchange{
+		cmd.Stderr = &stderr
+		err := runFixtureSecretConsole(cmd, []consoleExchange{
 			{"New Samba password: ", fixtureReviewedPeerSecret},
 			{"Repeat Samba password: ", confirmation},
 		}, fixtureReviewedPeerSecret, confirmation)
+		defer clear(stderr.Bytes())
+		if bytes.Contains(stderr.Bytes(), []byte(fixtureReviewedPeerSecret)) ||
+			bytes.Contains(stderr.Bytes(), []byte(confirmation)) {
+			return false, errors.New("Samba console diagnostics included input")
+		}
+		return bytes.Contains(stderr.Bytes(), []byte("confirmation does not match")), err
 	}
-	if err := reset("rc0-test-mismatched-peer-password"); !fixtureSMBMutationRefused(ctx, err) {
-		return errors.Join(errors.New("Samba console reset accepted mismatched input"), err)
+	mismatch, err := reset("rc0-test-mismatched-peer-password")
+	if !fixtureSMBMutationRefused(ctx, err) || !mismatch {
+		return errors.Join(errors.New("Samba console did not report the expected confirmation refusal"), err)
 	}
 	current, journalErr := os.ReadFile(journalPath)
 	database, passdbErr := os.ReadFile(passdbPath)
@@ -722,7 +731,7 @@ func resetFixturePeerThroughConsole(ctx context.Context, journalPath, revision s
 	if err := errors.Join(journalErr, passdbErr); err != nil || !bytes.Equal(current, journal) || !bytes.Equal(database, passdb) {
 		return errors.Join(errors.New("console input refusal changed retained Samba state"), err)
 	}
-	if err := reset(fixtureReviewedPeerSecret); err != nil {
+	if _, err := reset(fixtureReviewedPeerSecret); err != nil {
 		return err
 	}
 	fmt.Println("PHANTOWD_RC0_SMB_RECOVERY_CONSOLE menu=verified masked=verified terminal=restored no_terminal=refused mismatch=refused state_unchanged_on_refusal=verified")

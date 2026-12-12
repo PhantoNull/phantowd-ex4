@@ -293,10 +293,11 @@ case "$(cat /sys/class/misc/hw_random/rng_current)" in
     *) echo 'RC0 fixture requires the virtual entropy source' >&2; exit 1 ;;
 esac
 mount -t ext4 /dev/sdb /mnt
-if [ "$phase" = admin-console-recovery ]; then
-    mkdir -p /dev/pts
-    mount -t devpts -o mode=0600 devpts /dev/pts
-fi
+case "$phase" in
+    admin-console-recovery|smb-server)
+        mkdir -p /dev/pts
+        mount -t devpts -o mode=0600 devpts /dev/pts ;;
+esac
 case "$phase" in
     initial-recovery-*)
         mkdir -m 0700 /run/rc0-recovery-confirmation
@@ -442,7 +443,7 @@ case "$phase" in
         exec reboot -f ;;
 esac
 case "$phase" in maintenance-stop|nfs-server|nfs-lock-*-server|nfs-archive-*-server|mixed-server|mixed-samba-disable-server) umount /proc/fs/nfsd ;; esac
-if [ "$phase" = admin-console-recovery ]; then umount /dev/pts; fi
+case "$phase" in admin-console-recovery|smb-server) umount /dev/pts ;; esac
 umount /srv
 case "$phase" in registry-*) umount /run/phantowd-data-sources/second-data ;; esac
 umount /run/phantowd-data-sources/boot-data

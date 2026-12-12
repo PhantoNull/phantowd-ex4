@@ -60,7 +60,10 @@ func runFixtureSecretConsole(cmd *exec.Cmd, exchanges []consoleExchange, secrets
 		return errors.New("cannot establish the guest console settings")
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
+	cmd.Stdin, cmd.Stdout = slave, slave
+	if cmd.Stderr == nil {
+		cmd.Stderr = slave
+	}
 	if err := cmd.Start(); err != nil {
 		return err
 	}

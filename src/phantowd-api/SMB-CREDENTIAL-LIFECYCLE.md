@@ -1,6 +1,6 @@
 # SMB credential lifecycle: integration gate
 
-Status: **M2.3 adapter passed exact-head hosted ARMv5 QEMU and Stage B3 checks
+Historical M2 integration: **M2.3 adapter passed exact-head hosted ARMv5 QEMU and Stage B3 checks
 and merged as PR #46 (`33df1ed`). M2.4 now includes first enrollment,
 password assignment while disabled, separate journaled enable/disable/re-enable,
 a fixed Linux Samba executor and an internal credential-bearing Unix-socket v2
@@ -10,11 +10,11 @@ and two-boot checks pass on this worktree. M2.5 now extends the same journaled
 their absence. These are local results, not hosted exact-head CI for this
 follow-up. The fixture is not a product service and has not qualified
 in-flight writes, open-file or durable-reconnect semantics.**
-The channel remains a fixture integration only and is not wired to
-product startup, an HTTP endpoint or persistent EX4 Samba state. Production
-authorization binding, review/recovery and hardware qualification remain open.
-Dashboard administrator credentials are separate and are not affected by this
-Samba behavior.
+The M2 fixture channel served the original integration tests. The RC0
+maintenance workflow below uses the ordinary init hook and approved ext4
+state. It is exercised with disposable ARMv5 images. Exact EX4 hardware
+qualification remains open. Samba password changes leave the separate
+dashboard administrator credentials unchanged.
 
 ## RC0 maintenance console
 
