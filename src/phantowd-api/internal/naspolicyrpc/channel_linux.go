@@ -22,6 +22,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/identityowner"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicy"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicystore"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/networkpolicy"
@@ -48,6 +49,7 @@ const (
 	networkOffer   byte = 5
 	networkStart   byte = 6
 	volumeCapacity byte = 7
+	accountReview  byte = 8
 )
 
 const (
@@ -81,6 +83,7 @@ type channelActions struct {
 	updateTrial func(context.Context) updatetrial.RuntimeStatus
 	stateMedia  func(context.Context) (StateMedia, *StateMediaUsage)
 	volumes     func(context.Context) ([]VolumeCapacity, error)
+	accounts    func(context.Context) (identityowner.AccountsReview, error)
 }
 
 const policyReadOnlyReply byte = 6
@@ -126,18 +129,19 @@ func NewServerWithNetworkConfirmation(owner *naspolicystore.Owner, apiUID uint32
 
 func NewServerWithNetworkTrials(owner *naspolicystore.Owner, apiUID uint32,
 	status func() servicestatus.Snapshot, trials NetworkTrials) (*Server, error) {
-	return NewServerWithObservations(owner, apiUID, status, trials, nil, nil, nil)
+	return NewServerWithObservations(owner, apiUID, status, trials, nil, nil, nil, nil)
 }
 
 func NewServerWithObservations(owner *naspolicystore.Owner, apiUID uint32,
 	status func() servicestatus.Snapshot, trials NetworkTrials,
 	updateTrial func(context.Context) updatetrial.RuntimeStatus, stateMedia func(context.Context) (StateMedia, *StateMediaUsage),
-	volumes func(context.Context) ([]VolumeCapacity, error)) (*Server, error) {
+	volumes func(context.Context) ([]VolumeCapacity, error),
+	accounts func(context.Context) (identityowner.AccountsReview, error)) (*Server, error) {
 	if owner == nil || os.Getuid() != 0 || os.Geteuid() != 0 || apiUID == 0 || apiUID > 65534 {
 		return nil, naspolicystore.ErrInvalid
 	}
 	s := &Server{owner: owner, uid: apiUID, actions: channelActions{
-		status: status, trials: trials, updateTrial: updateTrial, stateMedia: stateMedia, volumes: volumes,
+		status: status, trials: trials, updateTrial: updateTrial, stateMedia: stateMedia, volumes: volumes, accounts: accounts,
 	}}
 	s.self = s
 	return s, nil
@@ -271,6 +275,17 @@ func dispatch(ctx context.Context, owner *naspolicystore.Owner, actions channelA
 					encoded, encodeErr := json.Marshal(report)
 					if encodeErr == nil && len(encoded) <= maxVolumeCapacityBytes {
 						return message(0, 0, encoded), false
+					}
+				}
+			}
+		} else if request[1] == accountReview && expected == 0 && len(request) == 10 {
+			err = naspolicystore.ErrBusy
+			if actions.accounts != nil && ctx.Err() == nil {
+				report, observeErr := actions.accounts(ctx)
+				if observeErr == nil && ctx.Err() == nil && report.Valid() {
+					encoded, encodeErr := json.Marshal(report)
+					if encodeErr == nil && len(encoded) <= maxAccountReviewBytes {
+						return message(0, report.RegistryRevision, encoded), false
 					}
 				}
 			}

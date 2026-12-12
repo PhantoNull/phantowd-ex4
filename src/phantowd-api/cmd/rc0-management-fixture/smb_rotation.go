@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"strconv"
@@ -20,6 +21,31 @@ import (
 )
 
 const fixtureRotatedSMBPassword = "rc0-test-password-after-explicit-rotation"
+
+func proveFixtureSambaAccountHTTPS(ctx context.Context, credentials []byte, revision uint64) error {
+	const path = "/api/v1/nas-services/account-review"
+	_, err := observeHTTPSWithProbe(ctx, credentials, func(client *http.Client) error {
+		anonymous := &http.Client{Transport: client.Transport, Timeout: client.Timeout}
+		if _, err := fixtureManagementRequest(ctx, anonymous, http.MethodGet, path, nil, "", http.StatusUnauthorized); err != nil {
+			return err
+		}
+		raw, err := fixtureManagementRequest(ctx, client, http.MethodGet, path, nil, "", http.StatusOK)
+		if err != nil {
+			return err
+		}
+		want := fmt.Sprintf("{\"schema_version\":1,\"scope\":\"stored-account-journals\",\"registry_revision\":\"3\",\"accounts\":[{\"id\":%q,\"name\":%q,\"desired_state\":\"enabled\",\"native_status\":\"confirmed\",\"samba_status\":\"enabled\",\"samba_revision\":\"%d\"}]}",
+			smbID, smbName, revision)
+		if !bytes.Equal(bytes.TrimSpace(raw), []byte(want)) {
+			return errors.New("authenticated account review differs from the fixture journal")
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("review admitted Samba account: %w", err)
+	}
+	fmt.Printf("PHANTOWD_RC0_SAMBA_ACCOUNT_HTTPS samba_revision=%d registry_revision=3 https=authenticated anonymous=refused fields=matched\n", revision)
+	return nil
+}
 
 type sambaRotationStatus struct {
 	Revision uint64 `json:"revision"`

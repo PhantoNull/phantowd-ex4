@@ -523,6 +523,12 @@ func TestFileServiceSnapshotRefusesInterruptedSMBIntentWithoutRecovery(t *testin
 	if _, err := o.FileServiceSnapshot(ctx); !errors.Is(err, ErrReview) {
 		t.Fatalf("interrupted intent must be surfaced for review: %v", err)
 	}
+	review, err := o.ReviewAccounts(ctx)
+	want := AccountReview{ID: account.ID, Name: account.Name, DesiredState: serviceaccounts.Disabled,
+		NativeStatus: accountConfirmed, SambaStatus: accountReviewRequired, SambaRevision: 2}
+	if err != nil || review.RegistryRevision != 2 || len(review.Accounts) != 1 || review.Accounts[0] != want {
+		t.Fatal("account review did not report the stored intent:", review, err)
+	}
 	if lookup, err := o.NativeLookupSnapshot(ctx); !errors.Is(err, ErrReview) || lookup.Fingerprint != [32]byte{} {
 		t.Fatal("native lookup must refuse interrupted SMB intent without recovery:", err)
 	}

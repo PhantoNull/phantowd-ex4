@@ -240,6 +240,19 @@
         <ul id="volume-space-results" class="saved-shares" role="list" hidden></ul>
       </section>
 
+      <section class="policy-panel card" aria-labelledby="account-review-title">
+        <h2 id="account-review-title">File service accounts</h2>
+        <p class="policy-help">Review saved account states and the last provisioning decisions. Check supervisor status separately for running services.</p>
+        <button id="account-review-load" class="refresh-button" type="button" aria-controls="account-review-results">Load accounts</button>
+        <p id="account-review-message" class="snapshot-status" role="status" aria-live="polite">Accounts have not been loaded.</p>
+        <div id="account-review-results" class="policy-diff-scroll" role="region" aria-label="Saved file service accounts" tabindex="0" hidden>
+          <table class="policy-diff-table">
+            <thead><tr><th scope="col">Account</th><th scope="col">Account ID</th><th scope="col">Desired state</th><th scope="col">Unix journal</th><th scope="col">Samba journal</th></tr></thead>
+            <tbody id="account-review-rows"></tbody>
+          </table>
+        </div>
+      </section>
+
       <section class="policy-panel card" aria-labelledby="nas-title">
         <h2 id="nas-title">Saved NAS configuration</h2>
         <p class="policy-help">One saved revision for SMB, NFS and iSCSI. Counts describe definitions, not running services, available disks or effective access.</p>

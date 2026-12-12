@@ -250,6 +250,11 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 	if _, err := observeServiceStatus(ctx, credentials, "smb", "admitted"); err != nil {
 		return fmt.Errorf("HTTPS after SMB drain refusal: %w", err)
 	}
+	if phase == "smb-server" {
+		if err := proveFixtureSambaAccountHTTPS(ctx, credentials, 7); err != nil {
+			return err
+		}
+	}
 	if _, err := io.WriteString(peer, "fenced\n"); err != nil {
 		return err
 	}
@@ -297,6 +302,9 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 		}
 		if _, err := observeServiceStatus(ctx, credentials, "smb", "admitted"); err != nil {
 			return fmt.Errorf("confirm SMB ready after rotation: %w", err)
+		}
+		if err := proveFixtureSambaAccountHTTPS(ctx, credentials, 13); err != nil {
+			return err
 		}
 		fmt.Printf("PHANTOWD_RC0_SMB_ROTATION_TIMING phase=restart elapsed_us=%d\n", time.Since(restartStarted).Microseconds())
 		if _, err := io.WriteString(peer, "rotated\n"); err != nil {

@@ -278,6 +278,7 @@ async function createHarness(respond, timing = {}) {
     "gpt-observe", "gpt-observation-status",
     "runtime-status-load", "runtime-status-message", "runtime-status-services",
     "volume-space-load", "volume-space-message", "volume-space-results",
+    "account-review-load", "account-review-message", "account-review-results", "account-review-rows",
     "network-observe", "network-observation-message", "network-observation-counts",
     ...["load", "start", "confirm", "message", "addresses"].map((name) => `network-trial-${name}`),
     "support-panel", "support-help", "support-download", "support-status",
@@ -514,6 +515,49 @@ async function testAdmittedDataVolumeSpace() {
 }
 
 await testAdmittedDataVolumeSpace();
+
+async function testAccountReviewClearsPrivateRows() {
+  const path = "/api/v1/nas-services/account-review";
+  const account = { id: "writer", name: "localwriter", desired_state: "disabled",
+    native_status: "confirmed", samba_status: "review-required", samba_revision: "8" };
+  const review = { schema_version: 1, scope: "stored-account-journals", registry_revision: "9007199254740993", accounts: [account] };
+  let response = () => jsonResponse(review);
+  const h = await createHarness(async (request) => {
+    if (request === path) return response();
+    if (request === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
+    return snapshotResponse(request);
+  });
+  const { "account-review-results": results, "account-review-rows": rows, "account-review-message": message } = h.elements;
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(h.requests.some((request) => request.path === path), false);
+  await h.elements["account-review-load"].listeners.get("click")();
+  assert.equal(results.hidden, false);
+  assert.equal(rows.children.length, 1);
+  assert.deepEqual(rows.children[0].children.map((cell) => cell.textContent),
+    ["localwriter", "writer", "Disabled", "Confirmed", "Review required"]);
+  assert.equal(message.textContent, "Registry revision 9007199254740993 · 1 account.");
+  h.context.exportSupportSnapshot();
+  assert.equal((await h.document.blobs.at(-1).text()).includes(account.name), false);
+
+  response = () => jsonResponse({ ...review, accounts: [account, account] });
+  await h.context.loadAccountReview();
+  assert.equal(results.hidden, true);
+  assert.equal(rows.children.length, 0);
+  assert.equal(message.textContent, "Account review unavailable.");
+
+  let release;
+  response = () => new Promise((resolve) => { release = resolve; });
+  const late = h.context.loadAccountReview();
+  await new Promise((resolve) => setImmediate(resolve));
+  h.context.clearServiceDiagnostics();
+  release(jsonResponse(review));
+  await late;
+  assert.equal(h.requests.filter((request) => request.path === path).at(-1).options.signal.aborted, true);
+  assert.equal(results.hidden, true);
+  assert.equal(rows.children.length, 0);
+}
+
+await testAccountReviewClearsPrivateRows();
 
 async function testManualNetworkObservation() {
   const path = "/api/v1/network/observation";

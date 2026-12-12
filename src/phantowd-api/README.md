@@ -123,7 +123,7 @@ fixture repeats the failed save after management restarts. It checks both
 original stage inodes and their retained bytes, then reopens the same approved
 policy and TLS identity. The fixture submits an explicit file-service save
 with writable media after both recoveries.
-If the browser abandons a NAS policy, runtime status, data volume space or IPv4 offer read after
+If the browser abandons a NAS policy, runtime status, data volume space, account review or IPv4 offer read after
 it reaches the private supervisor stream, the API consumes and validates the
 reply within the existing wire deadline. The canceled caller receives no
 observation. A complete valid reply allows the next authenticated read to
@@ -142,6 +142,23 @@ set returns an empty list. The values describe the time of measurement and
 are cleared when the dashboard refreshes or the session changes.
 The dashboard keeps keyboard focus on the check button and announces how
 many volumes were checked and whether any need attention.
+
+The dashboard's **File service accounts** panel uses an authenticated,
+same-origin `GET /api/v1/nas-services/account-review` with no input. Schema
+version 1 uses scope `stored-account-journals`. The admitted identity Owner
+reads the registry and its Unix and Samba journals under its operation lock.
+Each row contains the account ID and login name, desired state, and
+the last recorded Unix and Samba status. Registry and Samba journal
+revisions are decimal strings. **Review required** identifies an interrupted
+or already quarantined operation. **No journal** identifies an account
+without a Samba journal. An empty list means the admitted registry is
+empty. An unavailable or inconsistent authority returns HTTP 503.
+
+The view reports persisted state. Check supervisor status and client access
+separately for the effective service. The route performs no passdb queries,
+account changes or recovery. It omits local numeric identity assignments,
+Samba SIDs and credential data. The dashboard clears the table on refresh
+and session change. Account names are excluded from the support report.
 
 The `cooling_gate` label reflects the supervisor's current admission basis.
 `verification_required` means no cooling basis was admitted at startup.

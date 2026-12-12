@@ -18,6 +18,14 @@ const nasSummaryFields = [
 const runtimeStatusState = { controller: null, observation: null };
 let volumeSpaceRequest = null;
 let volumeSpaceSummary = null;
+let accountReviewRequest = null;
+const desiredAccountLabels = new Map([["disabled", "Disabled"], ["enabled", "Enabled"]]);
+const nativeAccountLabels = new Map([
+  ["pending", "Pending"], ["confirmed", "Confirmed"], ["review-required", "Review required"],
+]);
+const sambaAccountLabels = new Map([
+  ...desiredAccountLabels, ["not-enrolled", "No journal"], ["pending", "Pending"], ["review-required", "Review required"],
+]);
 const runtimeStatusServices = [["smb", "SMB"], ["nfs", "NFSv3"], ["iscsi", "iSCSI"]];
 const runtimeStatusLabels = new Map([
   ["inactive", "Inactive"], ["starting", "Starting"], ["admitted", "Admitted for this boot"],
@@ -83,6 +91,82 @@ function clearVolumeSpace() {
 function clearServiceDiagnostics() {
   clearServiceRuntimeStatus();
   clearVolumeSpace();
+  clearAccountReview();
+}
+
+function clearAccountReview() {
+  accountReviewRequest?.abort();
+  accountReviewRequest = null;
+  setButtonBusy(byId("account-review-load"), false);
+  byId("account-review-rows").replaceChildren();
+  byId("account-review-results").hidden = true;
+  setText("account-review-message", "Accounts have not been loaded.");
+}
+
+function validAccountReview(review) {
+  const revision = (value) => typeof value === "string" && /^[1-9][0-9]{0,19}$/.test(value) && BigInt(value) <= 18446744073709551615n;
+  if (review?.schema_version !== 1 || review.scope !== "stored-account-journals" ||
+      !Array.isArray(review.accounts) || review.accounts.length > 128 ||
+      !revision(review.registry_revision) || BigInt(review.registry_revision) <= BigInt(review.accounts.length)) return false;
+  const ids = new Set(), names = new Set();
+  for (const account of review.accounts) {
+    if (!account || typeof account.id !== "string" || !/^[a-z][a-z0-9-]{0,63}$/.test(account.id) ||
+        typeof account.name !== "string" || !/^[a-z][a-z0-9_-]{0,31}$/.test(account.name) ||
+        ids.has(account.id) || names.has(account.name) ||
+        !desiredAccountLabels.has(account.desired_state) || !nativeAccountLabels.has(account.native_status) ||
+        !sambaAccountLabels.has(account.samba_status)) return false;
+    if (account.samba_status === "not-enrolled") {
+      if (account.samba_revision !== undefined) return false;
+    } else if (account.native_status !== "confirmed" || !revision(account.samba_revision)) return false;
+    ids.add(account.id);
+    names.add(account.name);
+  }
+  return true;
+}
+
+async function loadAccountReview() {
+  if (accountReviewRequest || logoutBusy || passwordBusy || byId("dashboard-content").hidden) return;
+  clearAccountReview();
+  const controller = new AbortController();
+  accountReviewRequest = controller;
+  const button = byId("account-review-load");
+  setButtonBusy(button, true);
+  setText("account-review-message", "Loading accounts…");
+  const timer = setTimeout(() => controller.abort(), 10000);
+  try {
+    const review = await fetchJSON("/api/v1/nas-services/account-review", { signal: controller.signal });
+    if (accountReviewRequest !== controller) return;
+    if (!validAccountReview(review)) throw new Error("invalid account review");
+    const rows = review.accounts.map((account) => {
+      const row = document.createElement("tr");
+      const name = document.createElement("th");
+      name.scope = "row";
+      name.textContent = account.name;
+      row.append(name);
+      for (const value of [account.id, desiredAccountLabels.get(account.desired_state),
+        nativeAccountLabels.get(account.native_status), sambaAccountLabels.get(account.samba_status)]) {
+        const cell = document.createElement("td");
+        cell.textContent = value;
+        row.append(cell);
+      }
+      return row;
+    });
+    byId("account-review-rows").replaceChildren(...rows);
+    byId("account-review-results").hidden = rows.length === 0;
+    setText("account-review-message", rows.length === 0 ? "No managed file service accounts." :
+      `Registry revision ${review.registry_revision} · ${rows.length} ${rows.length === 1 ? "account" : "accounts"}.`);
+  } catch (failure) {
+    if (accountReviewRequest !== controller) return;
+    if (failure?.status === 401) {
+      await recheckRefusedSession("Session expired. Sign in again to check accounts.");
+    } else setText("account-review-message", "Account review unavailable.");
+  } finally {
+    clearTimeout(timer);
+    if (accountReviewRequest === controller) {
+      accountReviewRequest = null;
+      setButtonBusy(button, false);
+    }
+  }
 }
 
 async function loadVolumeSpace() {
