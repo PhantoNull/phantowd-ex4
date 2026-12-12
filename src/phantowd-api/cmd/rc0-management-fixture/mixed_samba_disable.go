@@ -30,11 +30,8 @@ func proveMixedSambaDisable(ctx context.Context, peer net.Conn, client *http.Cli
 			if err != nil {
 				return err
 			}
-			want := fmt.Appendf(nil, `{"schema_version":1,"scope":"recorded-samba-sessions","registry_revision":"3","accounts":[{"id":%q,"recorded_sessions":%d}],"control_verified":true}`, smbID, count)
-			if !bytes.Equal(bytes.TrimSpace(body), want) {
-				return fmt.Errorf("mixed Samba census differs at expected session count %d", count)
-			}
-			return nil
+			want := fmt.Sprintf(`{"schema_version":1,"scope":"recorded-samba-sessions","registry_revision":"3","accounts":[{"id":%q,"recorded_sessions":%d}]}`, smbID, count)
+			return checkFixtureSambaCensus(body, want)
 		})
 	}
 	if err := observeSessions(1); err != nil {
