@@ -14,10 +14,16 @@ path = [
     "REUSE.toml",
     "SECURITY.md",
     "board/qemu/**",
+    "board/rc0/rootfs-overlay/etc/phantowd-release",
+    "board/rc0/rootfs-overlay/etc/phantowd/product-profile",
     "board/wd/ex4/README.md",
+    "board/wd/ex4/RESCUE-BODY-FINDINGS-20261022.md",
     "board/wd/ex4/stage-a/rootfs-overlay/**",
     "board/wd/ex4/stage-b/rootfs-overlay/**",
     "board/wd/ex4/stage-b2/rootfs-overlay/**",
+    "board/wd/ex4/stage-b3/rootfs-overlay/etc/phantowd-release",
+    "board/wd/ex4/stage-b3/rootfs-overlay/init",
+    "board/wd/ex4/stage-b3/rootfs-overlay/usr/lib/phantowd/stage-b3/mac-policy.sh",
     "configs/**",
     "contrib/**",
     "external.desc",
@@ -31,6 +37,15 @@ path = [
 precedence = "closest"
 SPDX-FileCopyrightText = "2026 PhantoWD EX4 contributors"
 SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = [
+    "src/phantowd-api/vendor/golang.org/x/crypto/**",
+    "src/phantowd-api/vendor/golang.org/x/sys/**",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "2009 The Go Authors"
+SPDX-License-Identifier = "BSD-3-Clause"
 
 [[annotations]]
 path = "board/qemu/armv5/patches/samba4/**"
@@ -63,6 +78,9 @@ path = [
     "board/wd/ex4/stage-b2/kirkwood-wd-mycloud-ex4-stage-b2.dts",
     "board/wd/ex4/stage-b2/busybox.fragment",
     "board/wd/ex4/stage-b2/linux.fragment",
+    "board/wd/ex4/stage-b3/busybox.fragment",
+    "board/wd/ex4/stage-b3/linux.fragment",
+    "board/wd/ex4/stage-b3/patches/0001-thermal-kirkwood-use-signed-temperature-arithmetic.patch",
 ]
 precedence = "closest"
 SPDX-FileCopyrightText = "2026 PhantoWD EX4 contributors"

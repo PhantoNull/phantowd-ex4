@@ -16,6 +16,12 @@ The Buildroot archive-helper cleanup patch retains upstream's
 GPL-2.0-or-later licensing; its license text is in
 `LICENSES/GPL-2.0-or-later.txt`. It is not an Apache-2.0 upstream derivative.
 
+The Samba integration patches declare GPL-3.0-or-later. Their license text is
+in `LICENSES/GPL-3.0-or-later.txt`. The vendored Go modules
+`golang.org/x/crypto` and `golang.org/x/sys` retain their upstream BSD-3-Clause
+license, copyright notices and patent grants. Their license text is also
+available in `LICENSES/BSD-3-Clause.txt`.
+
 Third-party material retains its upstream copyright and license. Contributions
 must not remove or weaken upstream notices. Generated images may contain
 separately licensed components; the presence of an Apache-2.0 repository
