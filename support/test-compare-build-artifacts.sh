@@ -142,7 +142,14 @@ PHANTOWD_RC0_SAMBA_STATE_DIAGNOSTICS absent=verified partial=verified published_
 PHANTOWD_RC0_SAMBA_STATE_RECOVERY ordinary=refused absent=refused unknown=retained nonempty=retained unsafe=refused published=original retry=verified used=refused collision=refused
 PHANTOWD_RC0_SMB_ENROLLMENT cli=verified early_enable=refused replacement=refused live_state=refused
 PHANTOWD_RC0_SMB_LISTENING scope=qemu-armv5
+PHANTOWD_RC0_SAMBA_SESSION_COUNTS writer=1 peer=0 complete=verified https=authenticated anonymous=refused fields=matched
+PHANTOWD_RC0_SAMBA_CONTROL_PING writer=1 peer=0 owned_pid=verified generation=qualified reply=confirmed
 PHANTOWD_RC0_SMB_SERVER boot=init storage=approved busy_stop=refused https=preserved drain=verified release=verified
+PHANTOWD_RC0_SAMBA_SESSION_COUNTS writer=0 peer=1 complete=verified https=authenticated anonymous=refused fields=matched
+PHANTOWD_RC0_SAMBA_CONTROL_PING writer=0 peer=1 owned_pid=verified generation=qualified reply=confirmed
+PHANTOWD_RC0_SMB_DISABLED_BOOT boot=init registry_revision=5 samba_revision=11 policy=original peer=verified drain=verified
+PHANTOWD_RC0_SAMBA_OWNED_LOGOFF target_before=2 target_after=0 peer_before=1 peer_after=1 stale=refused unknown=refused journal=unchanged
+PHANTOWD_RC0_SAMBA_MANAGED_DISABLE target_before=2 target_after=0 peer_before=1 peer_after=1 anonymous=refused csrf=refused stale=refused unknown=refused journal=15 replay=refused
 PHANTOWD_RC0_SMB_ROTATION_SERVER live=refused stale=refused disabled=verified replacement_while_disabled=verified explicitly_enabled=verified boot=init https=preserved
 PHANTOWD_RC0_STATE_UNMOUNTED phase=smb-server
 reboot: Restarting system
@@ -151,7 +158,10 @@ cat > "$smb/rc0-management.smb-client.log" <<'EOF'
 VFS: Mounted root (ext2 filesystem) readonly on device 8:0.
 PHANTOWD_RC0_SMB_RESTORED_ACL read=verified denied=verified
 PHANTOWD_RC0_SMB_RESTORED_DEFAULT_ACL new_file=verified read=verified denied=verified
+PHANTOWD_RC0_SMB_DISABLED_CLIENT previous_password=refused replacement_password=refused peer=authenticated peer_file=verified
 PHANTOWD_RC0_SMB_ROTATION_CLIENT old_password=refused new_password=authenticated prior_file=verified acl=retained
+PHANTOWD_RC0_SAMBA_OWNED_LOGOFF_CLIENT original_peer_read=verified fresh_writer_login=verified
+PHANTOWD_RC0_SAMBA_MANAGED_DISABLE_CLIENT original_peer_read=verified fresh_writer_login=refused
 PHANTOWD_RC0_SMB_CLIENT read=verified write=verified authenticated=verified new_connection=dropped fenced_read=verified
 reboot: Restarting system
 EOF
