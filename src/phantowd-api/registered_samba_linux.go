@@ -285,7 +285,11 @@ func (s *registeredSamba) sessionCounts(ctx context.Context) (smbprovision.Sessi
 	}
 	// Management cannot change the registry during this owner lifetime. The
 	// census uses the roster retained by the same admission as this daemon.
-	return s.daemon.ObserveSessionCounts(ctx, s.accounts)
+	// Leave time for the status worker to settle and the shared channel to
+	// return an unavailable report before its operation deadline.
+	sample, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	return s.daemon.ObserveSessionCounts(sample, s.accounts)
 }
 
 func (s *registeredSamba) Start(ctx context.Context) error {

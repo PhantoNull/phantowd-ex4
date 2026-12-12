@@ -135,6 +135,7 @@ func (c Config) Validate() error {
 	return nil
 }
 
+// ValidUserID reports whether id can identify a user in a share policy.
 func ValidUserID(id string) bool { return identifier(id) }
 
 func identifier(s string) bool {

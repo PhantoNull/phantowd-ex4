@@ -23,6 +23,7 @@ import (
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicystore"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/networkpolicy"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/servicestatus"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/smbprovision"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/updatetrial"
 )
 
@@ -615,6 +616,34 @@ func TestVolumeCapacityWireSocket(t *testing.T) {
 		}
 	}
 	if status, err := c.RuntimeStatus(ctx); err != nil || status.Services.SMB != servicestatus.Inactive {
+		t.Fatal(status, err)
+	}
+}
+
+func TestUnavailableSambaCensusKeepsManagementChannel(t *testing.T) {
+	api, supervisor := pair(t)
+	client := newClient(api)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		done <- serve(ctx, supervisor, nil, channelActions{
+			status: func() servicestatus.Snapshot {
+				return servicestatus.Snapshot{SMB: servicestatus.Admitted, NFS: servicestatus.Inactive, ISCSI: servicestatus.Inactive}
+			},
+			sessions: func(context.Context) (smbprovision.SessionCounts, error) {
+				return smbprovision.SessionCounts{}, smbprovision.ErrObservation
+			},
+		})
+	}()
+	defer func() {
+		cancel()
+		client.Close()
+		<-done
+	}()
+	if report, err := client.SambaSessionCounts(ctx); !errors.Is(err, naspolicystore.ErrBusy) || report.Accounts != nil {
+		t.Fatal(report, err)
+	}
+	if status, err := client.RuntimeStatus(ctx); err != nil || status.Services.SMB != servicestatus.Admitted {
 		t.Fatal(status, err)
 	}
 }
