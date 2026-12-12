@@ -183,7 +183,7 @@ PAIRS = {
         "server": (
             "PHANTOWD_RC0_SMB_UPGRADE_ACCOUNT reprovisioning=skipped live_state=refused",
             SMB_STOP,
-            "PHANTOWD_RC0_SMB_UPGRADE_REOPEN version=4.25.1 passdb=retained ownership=verified original_data=preserved",
+            "PHANTOWD_RC0_SMB_UPGRADE_REOPEN version=4.25.3 passdb=retained ownership=verified original_data=preserved",
             "PHANTOWD_RC0_STATE_UNMOUNTED phase=smb-upgrade-reopen-server",
         ),
         "client": (SMB_CLIENT, "PHANTOWD_RC0_SMB_UPGRADE_CLIENT pre_upgrade_file=verified"),
@@ -200,7 +200,7 @@ PAIRS = {
     SMB_INTERRUPTION: {
         "server": (
             "PHANTOWD_RC0_SMB_UPGRADE_ACCOUNT reprovisioning=skipped live_state=refused",
-            "PHANTOWD_RC0_SMB_INTERRUPT_SERVER version=4.25.1 auth=verified data=synced state=synced session=held",
+            "PHANTOWD_RC0_SMB_INTERRUPT_SERVER version=4.25.3 auth=verified data=synced state=synced session=held",
         ),
         "client": (
             "PHANTOWD_RC0_SMB_INTERRUPT_CLIENT authenticated=verified both_checkpoints=read session=held",
