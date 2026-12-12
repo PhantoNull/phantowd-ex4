@@ -118,6 +118,11 @@ Retain the GitHub release ID with both reports. The command checks each
 payload as it streams and needs no temporary payload directory.
 The host replay verified all 13 signed assets of this tag with an unusable
 temporary path and matched the retained offline verification report.
+The documented verification, staging and same-version refusal commands also
+passed with the host tool built from `6ccfa97b`. The replay matched all 15
+downloads to the retained asset inventory for immutable release `437755559`.
+Offering the signed research bundle for `wd-mycloud-ex4` failed the target
+check before any payload was read. [Research release](https://github.com/PhantoNull/phantowd-ex4/releases/tag/v0.1.0-research.1)
 
 ## Rehearse a candidate and its signed fallback together
 
@@ -248,6 +253,8 @@ GOTOOLCHAIN=local GOPROXY=off go -C tools/phantowd-lab test -v \
   ./cmd/phantowd-lab
 ```
 
+Both key replacement tests passed on `6ccfa97b` with Go 1.26.12.
+
 For an authorized replacement, obtain the replacement key and its confirmed
 fingerprint through the project’s trusted channel and set both inputs in the
 verification commands. Use the exact replacement version and retain its
@@ -271,6 +278,11 @@ the share and one for the LUN.
 ```bash
 python3 -B support/tests/test-migration-restore.py
 ```
+
+The host replay on `6ccfa97b` exercised a distinct group and the native RC0
+allocation verifier. The combined restore preserved remapped owners, access
+and default ACLs, and the ext4 LUN's data and allocated extents. It refused a
+sparse copy and a replacement LUN inode even when the file bytes matched.
 
 Use the [same manifest collector on quiesced source and restored shares](../../../STORAGE-COMPATIBILITY.md#backup-and-restore-qualification)
 to capture file and metadata evidence for a particular rehearsal.
