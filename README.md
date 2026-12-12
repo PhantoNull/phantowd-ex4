@@ -13,8 +13,9 @@ and recoverable updates.
 ## Status
 
 **Research firmware (`flashable=no`). The WD My Cloud EX4 has zero
-release-qualified board revisions.** The signed research release is for host
-verification and ARMv5 emulation. [Research release](https://github.com/PhantoNull/phantowd-ex4/releases/tag/v0.1.0-research.1)
+release-qualified board revisions.** Keep research images off the physical EX4
+and use disposable media for ARMv5 emulation and recovery rehearsals.
+[Signed research release](https://github.com/PhantoNull/phantowd-ex4/releases/tag/v0.1.0-research.1)
 
 | Area | Current scope |
 | --- | --- |
