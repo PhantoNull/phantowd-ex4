@@ -847,6 +847,18 @@ graph after normalizing checkout paths. The API source archive contained
 1,501 files, all byte-identical to the files at the exact Git checkout.
 [Integrated source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48903619785)
 
+An offline preflight of the PR #365 checkout `8f2b9de4` reused the verified
+`6ccfa97b` dependency export and the separately pinned Go SDK. Buildroot
+completed `make source` with only loopback networking. All 62 download hashes
+still matched afterward, and all 96 package-graph entries matched after checkout
+path normalization. A fresh configuration replay identified the candidate Git
+version and the local host GCC 13 and 14 capability flags as the only remaining
+configuration differences. These results cover dependency preparation for the
+prospective merge. The corresponding source archive is verified separately
+against the exact integrated image build.
+[Dependency source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48903619785)
+· [PR #365 build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48950187953)
+
 A clean offline replay of `7dc6c1a93da8d98dc8bf2b94d55dbbfa37379d4d`
 used the source export from run `47042750656`, its 60 verified download
 inputs and the pinned Debian SDK. Buildroot ran as an unprivileged user in
