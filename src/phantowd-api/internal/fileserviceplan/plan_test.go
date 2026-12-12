@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -408,6 +409,15 @@ func TestBuildPlanRejectsUnreadyOrInconsistentIdentitiesAndReadonlyWrites(t *tes
 		{"Samba observation disabled", ErrNotReady, func(_ *fileservice.Config, identity *IdentitySnapshot, _ *StorageSnapshot) {
 			identity.Samba[0].Observation.Disabled = true
 		}},
+		{"disabled journal with enabled passdb", ErrNotReady, func(_ *fileservice.Config, identity *IdentitySnapshot, _ *StorageSnapshot) {
+			identity.Samba[0].Journal.Phase = smbprovision.Disabled
+			identity.Samba[0].Journal.Revision = 9
+		}},
+		{"interrupted disable", ErrNotReady, func(_ *fileservice.Config, identity *IdentitySnapshot, _ *StorageSnapshot) {
+			identity.Samba[0].Journal.Phase = smbprovision.DisableIntent
+			identity.Samba[0].Journal.Revision = 8
+			identity.Samba[0].Observation.Disabled = true
+		}},
 		{"missing anonymous uid", ErrNotReady, func(_ *fileservice.Config, identity *IdentitySnapshot, _ *StorageSnapshot) {
 			identity.UnixUIDs = []uint32{}
 		}},
@@ -424,6 +434,34 @@ func TestBuildPlanRejectsUnreadyOrInconsistentIdentitiesAndReadonlyWrites(t *tes
 			test.edit(&config, &identity, &storage)
 			if _, err := Build(config, active, identity, storage); !errors.Is(err, test.want) {
 				t.Fatalf("expected fail-closed error %v, got %v", test.want, err)
+			}
+		})
+	}
+}
+
+func TestSettledSambaRotationKeepsOriginalShareCandidate(t *testing.T) {
+	config, active, identity, storage := planInputs(t)
+	enabled, err := Build(config, active, identity, storage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		phase    string
+		revision uint64
+	}{{smbprovision.Disabled, 9}, {smbprovision.CredentialSetDisabled, 11}} {
+		t.Run(step.phase, func(t *testing.T) {
+			identity.Samba[0].Journal.Phase = step.phase
+			identity.Samba[0].Journal.Revision = step.revision
+			identity.Samba[0].Observation.Disabled = true
+			identity.Fingerprint[0]++
+			got, err := Build(config, active, identity, storage)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.sambaConfig != enabled.sambaConfig || got.sambaPasswd != enabled.sambaPasswd ||
+				got.sambaGroup != enabled.sambaGroup || got.sambaNSS != enabled.sambaNSS ||
+				!reflect.DeepEqual(got.sambaPolicy, enabled.sambaPolicy) || got.FreshAgainst(enabled.Freshness()) {
+				t.Fatal("account rotation changed the saved share candidate or retained stale identity evidence")
 			}
 		})
 	}

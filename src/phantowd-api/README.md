@@ -1618,7 +1618,12 @@ and refuses non-Versatile PB machines. See the
   credential database checks. The rotation preserves the Unix identity,
   desired account and shares. If maintenance ends after disable, a separate
   `reenable` can restore the retained credential. A confirmed replacement
-  stays disabled until explicit re-enable. When an interrupted journal
+  stays disabled until explicit re-enable. If management starts normally
+  between these steps, RC0 checks the original Unix identity and requires the
+  settled journal and retained Samba database to agree that the account is
+  disabled. The original share definitions remain in use and that account
+  cannot authenticate. To continue rotation, stop management and withdraw
+  the grant again. When an interrupted journal
   requires review, keep the state. Use `review-accounts` with the same FD 3
   to list registry IDs, desired states and readable Samba journal summaries.
   Omit the identity ID and expected revision. A `null` journal means the
