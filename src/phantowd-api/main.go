@@ -439,12 +439,18 @@ func main() {
 			var err error
 			revision, err = strconv.ParseUint(*expectedSambaRevision, 10, 64)
 			if err != nil || revision == 0 || strconv.FormatUint(revision, 10) != *expectedSambaRevision {
-				log.Fatal("Samba rotation requires a valid nonzero journal revision")
+				log.Fatal("Samba account operation requires a valid nonzero journal revision")
 			}
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		err := configureInheritedRC0SambaAccount(ctx, *configureSamba, *sambaIdentityID, revision, os.Stdin, os.Stdout)
 		stop()
+		if errors.Is(err, errRC0ConsoleUnavailable) {
+			log.Fatal("RC0 Samba input requires a foreground console")
+		}
+		if errors.Is(err, errRC0ConsoleInput) {
+			log.Fatal("RC0 Samba password is invalid or confirmation does not match")
+		}
 		if err != nil {
 			log.Fatal("RC0 Samba account configuration requires review")
 		}

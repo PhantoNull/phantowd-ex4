@@ -185,6 +185,8 @@ PAIRS = {
             "account=review-required service=withheld storage=unbound passdb=unchanged journal_revision=9",
             "PHANTOWD_RC0_SMB_PASSDB_REVIEW boot=withdrawn enabled=observed disabled=observed "
             "stale=refused journals=unchanged passdb=unchanged",
+            "PHANTOWD_RC0_SMB_RECOVERY_CONSOLE menu=verified masked=verified terminal=restored "
+            "no_terminal=refused mismatch=refused state_unchanged_on_refusal=verified",
             "PHANTOWD_RC0_SMB_REVIEW_DISABLE same_identity=verified disabled=verified quarantine=preserved "
             "stale=refused repeated=unchanged reset=verified",
             "PHANTOWD_RC0_SMB_REVIEW_PASSWORD reset=verified enabled_peer=refused stale=refused "

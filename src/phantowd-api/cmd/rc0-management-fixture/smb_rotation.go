@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/smbprovision"
 )
@@ -461,8 +462,8 @@ func proveFixtureSambaReviewBoot(ctx context.Context, peer net.Conn, credentials
 		}
 		return inspectFixtureSambaAccountsHTTPS(bounded, client, "disabled", 15, "review-required", journal.Revision)
 	})
-	if err := errors.Join(statusErr, checkBootStorage(false), runInitHook(ctx, "stop"),
-		runtimeAbsent(), checkPersistentServiceLocks(false), withdrawInitGrant(ctx)); err != nil {
+	if err := errors.Join(statusErr, checkBootStorage(false), runInitHook(ctx, "maintenance-stop"),
+		runtimeAbsent(), checkPersistentServiceLocks(false)); err != nil {
 		return err
 	}
 	recovered, err := os.ReadFile(journalPath)
@@ -491,7 +492,7 @@ func proveFixtureSambaReviewBoot(ctx context.Context, peer net.Conn, credentials
 	if err := expectSMBRotationStatus(ctx, 17, smbprovision.CredentialSetDisabled); err != nil {
 		return err
 	}
-	if err := runFixtureSMBRotation(ctx, "reenable", 17, nil, nil); err != nil {
+	if _, err := runFixtureSambaRecoveryHook(ctx, "samba-reenable", smbID, "17"); err != nil {
 		return err
 	}
 	if err := publishInitGrant(ctx, proof, func(plan *bootPlan) {
@@ -623,8 +624,19 @@ func resetFixtureReviewedPassword(ctx context.Context, passdbPath string, passdb
 }
 
 func disableAndResetFixtureReviewedPeer(ctx context.Context, path string, journal smbprovision.Journal) error {
+	list, err := runFixtureSambaRecoveryHook(ctx, "samba-review-accounts")
+	if err != nil || !bytes.Contains(list, []byte(`"id":"`+fixturePeerSMBID+`"`)) {
+		return errors.Join(errors.New("maintenance hook did not list the reviewed account"), err)
+	}
+	raw, err := runFixtureSambaRecoveryHook(ctx, "samba-review-journal", fixturePeerSMBID)
+	var summary sambaRotationStatus
+	if err != nil || json.Unmarshal(raw, &summary) != nil ||
+		summary.Revision != journal.Revision || summary.Phase != smbprovision.ReviewRequired {
+		return errors.Join(errors.New("maintenance hook did not report the reviewed journal"), err)
+	}
 	disable := func(revision uint64) error {
-		return runFixtureSambaAccount(ctx, fixturePeerSMBID, "disable-reviewed-account", revision, nil, nil)
+		_, err := runFixtureSambaRecoveryHook(ctx, "samba-disable-reviewed", fixturePeerSMBID, strconv.FormatUint(revision, 10))
+		return err
 	}
 	previous := journal.Revision
 	if !fixtureSMBMutationRefused(ctx, disable(previous-1)) {
@@ -648,20 +660,72 @@ func disableAndResetFixtureReviewedPeer(ctx context.Context, path string, journa
 	if err != nil || current != journal {
 		return errors.Join(errors.New("reviewed disable changed more than the journal revision"), err)
 	}
-	var report bytes.Buffer
-	if err := runFixtureSambaAccount(ctx, fixturePeerSMBID, "review-passdb", journal.Revision, nil, &report); err != nil {
+	revision := strconv.FormatUint(journal.Revision, 10)
+	report, err := runFixtureSambaRecoveryHook(ctx, "samba-review-passdb", fixturePeerSMBID, revision)
+	if err != nil {
 		return err
 	}
 	want := fmt.Sprintf(`{"schema_version":1,"journal_revision":%d,"observation":"disabled"}`, journal.Revision)
-	if strings.TrimSpace(report.String()) != want {
+	if string(bytes.TrimSpace(report)) != want {
 		return errors.New("reviewed disable did not confirm the same disabled entry")
 	}
-	secret := []byte(fixtureReviewedPeerSecret)
-	defer clear(secret)
-	if err := runFixtureSambaAccount(ctx, fixturePeerSMBID, "reset-reviewed-password", journal.Revision, secret, nil); err != nil {
+	if err := resetFixturePeerThroughConsole(ctx, path, revision, observed); err != nil {
 		return fmt.Errorf("recover the disabled peer credential: %w", err)
 	}
 	fmt.Println("PHANTOWD_RC0_SMB_REVIEW_DISABLE same_identity=verified disabled=verified quarantine=preserved stale=refused repeated=unchanged reset=verified")
+	return nil
+}
+
+func runFixtureSambaRecoveryHook(ctx context.Context, args ...string) (_ []byte, result error) {
+	state, err := os.Open(root)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { result = errors.Join(result, state.Close()) }()
+	cmd := exec.CommandContext(ctx, initHook, args...)
+	cmd.ExtraFiles = []*os.File{state}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	return cmd.CombinedOutput()
+}
+
+func resetFixturePeerThroughConsole(ctx context.Context, journalPath, revision string, journal []byte) error {
+	const passdbPath = sambaRole + "/private/passdb.tdb"
+	passdb, err := os.ReadFile(passdbPath)
+	if err != nil {
+		return err
+	}
+	defer clear(passdb)
+	state, err := os.Open(root)
+	if err != nil {
+		return err
+	}
+	defer state.Close()
+	args := []string{"samba-reset-reviewed-password", fixturePeerSMBID, revision}
+	output, err := runFixtureSambaRecoveryHook(ctx, args...)
+	if !fixtureSMBMutationRefused(ctx, err) || !bytes.Contains(output, []byte("requires a foreground console")) {
+		return errors.New("Samba console reset accepted an absent terminal")
+	}
+	reset := func(confirmation string) error {
+		cmd := exec.CommandContext(ctx, initHook, args...)
+		cmd.ExtraFiles = []*os.File{state}
+		return runFixtureSecretConsole(cmd, []consoleExchange{
+			{"New Samba password: ", fixtureReviewedPeerSecret},
+			{"Repeat Samba password: ", confirmation},
+		}, fixtureReviewedPeerSecret, confirmation)
+	}
+	if err := reset("rc0-test-mismatched-peer-password"); !fixtureSMBMutationRefused(ctx, err) {
+		return errors.Join(errors.New("Samba console reset accepted mismatched input"), err)
+	}
+	current, journalErr := os.ReadFile(journalPath)
+	database, passdbErr := os.ReadFile(passdbPath)
+	defer clear(database)
+	if err := errors.Join(journalErr, passdbErr); err != nil || !bytes.Equal(current, journal) || !bytes.Equal(database, passdb) {
+		return errors.Join(errors.New("console input refusal changed retained Samba state"), err)
+	}
+	if err := reset(fixtureReviewedPeerSecret); err != nil {
+		return err
+	}
+	fmt.Println("PHANTOWD_RC0_SMB_RECOVERY_CONSOLE menu=verified masked=verified terminal=restored no_terminal=refused mismatch=refused state_unchanged_on_refusal=verified")
 	return nil
 }
 

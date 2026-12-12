@@ -49,6 +49,29 @@ func resetInheritedRC0SambaReviewPassword(ctx context.Context, id string, revisi
 	})
 }
 
+func resetInheritedRC0SambaReviewPasswordFromConsole(ctx context.Context, id string, revision uint64) error {
+	return withRC0ReviewedSamba(ctx, id, revision, func(owner *identityowner.Owner, backend *smbexec.EnrollmentBackend,
+		journal smbprovision.Journal, recheck func() error) error {
+		observed, err := backend.Observe(ctx, journal.Account)
+		if err != nil {
+			return errRC0Review
+		}
+		report, err := rc0SambaPassdbObservation(journal, observed)
+		if err != nil || report.Observation != "disabled" {
+			return errRC0Review
+		}
+		secret, err := readRC0ConsoleSambaPassword(ctx)
+		defer clear(secret)
+		if err != nil {
+			return err
+		}
+		if err := recheck(); err != nil {
+			return err
+		}
+		return owner.ResetReviewedSambaPassword(ctx, journal, secret, backend)
+	})
+}
+
 func disableInheritedRC0SambaReviewAccount(ctx context.Context, id string, revision uint64) error {
 	return withRC0ReviewedSamba(ctx, id, revision, func(owner *identityowner.Owner, backend *smbexec.EnrollmentBackend,
 		journal smbprovision.Journal, _ func() error) error {

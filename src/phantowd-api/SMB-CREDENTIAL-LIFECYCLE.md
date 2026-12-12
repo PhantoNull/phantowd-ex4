@@ -16,6 +16,60 @@ authorization binding, review/recovery and hardware qualification remain open.
 Dashboard administrator credentials are separate and are not affected by this
 Samba behavior.
 
+## RC0 maintenance console
+
+Use the local foreground root console and the same approved ext4 state
+directory used to publish the current boot grant. Set `RC0_STATE` to that
+directory. Preserve the approved boot inputs for the next publication.
+Use `maintenance-stop` to stop the supervisor and withdraw the grant. If
+NFS is active, first verify clients have flushed and unmounted their
+exports, then use `maintenance-stop-nfs-drained`. Continue only after a
+successful stop and withdrawal.
+
+```sh
+/etc/init.d/S51phantowd-management maintenance-stop
+/etc/init.d/S51phantowd-management samba-review-accounts 3<"$RC0_STATE"
+```
+
+Set `ACCOUNT_ID` to the exact registry ID from the listing. Read the
+account's journal and use its current revision as `REVISION`. Preserve
+a staged, missing or inconsistent journal for review.
+
+```sh
+/etc/init.d/S51phantowd-management samba-review-journal "$ACCOUNT_ID" 3<"$RC0_STATE"
+/etc/init.d/S51phantowd-management samba-review-passdb "$ACCOUNT_ID" "$REVISION" 3<"$RC0_STATE"
+```
+
+An `enabled` observation requires explicit disable before reset. If the
+entry is already `disabled`, use the observed revision for the reset.
+Preserve an absent entry or inconsistent identity for review. After
+disabling an enabled entry, inspect the journal and passdb again and set
+`REVISION` to the newly observed revision.
+
+```sh
+/etc/init.d/S51phantowd-management samba-disable-reviewed "$ACCOUNT_ID" "$REVISION" 3<"$RC0_STATE"
+```
+
+At the reset prompt enter the new password twice. The console masks each
+entry and restores the terminal settings before attempting the reset.
+Use a UTF-8 password of 12 to 256 bytes without control characters.
+With a mismatched confirmation or an uncertain result, inspect the
+journal and passdb before making another request.
+
+```sh
+/etc/init.d/S51phantowd-management samba-reset-reviewed-password "$ACCOUNT_ID" "$REVISION" 3<"$RC0_STATE"
+```
+
+A confirmed reset leaves the credential disabled. If access should be
+restored and the desired identity allows it, obtain the current revision
+again and explicitly re-enable the account. The trusted platform must
+publish a fresh boot grant from the approved originals, then start RC0.
+Verify the authenticated account review and the intended SMB access.
+
+```sh
+/etc/init.d/S51phantowd-management samba-reenable "$ACCOUNT_ID" "$REVISION" 3<"$RC0_STATE"
+```
+
 ## Why the existing CLI sequence is insufficient
 
 The configured Samba source is 4.22.11, archive SHA-256

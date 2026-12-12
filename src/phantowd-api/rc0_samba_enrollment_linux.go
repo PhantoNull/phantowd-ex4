@@ -24,6 +24,7 @@ const (
 	rc0ReviewSambaJournal   = "review-journal"
 	rc0ReviewSambaPassdb    = "review-passdb"
 	rc0ResetReviewedSamba   = "reset-reviewed-password"
+	rc0ResetReviewedConsole = "reset-reviewed-password-console"
 	rc0DisableReviewedSamba = "disable-reviewed-account"
 	rc0ReviewSambaRotation  = "review-rotation"
 	rc0DisableForRotation   = "disable-for-rotation"
@@ -53,6 +54,12 @@ func configureInheritedRC0SambaAccount(ctx context.Context, action, id string, e
 			return errRC0Review
 		}
 		return disableInheritedRC0SambaReviewAccount(ctx, id, expected)
+	}
+	if action == rc0ResetReviewedConsole {
+		if expected == 0 {
+			return errRC0Review
+		}
+		return resetInheritedRC0SambaReviewPasswordFromConsole(ctx, id, expected)
 	}
 	var secret []byte
 	var rotation, needsRevision bool

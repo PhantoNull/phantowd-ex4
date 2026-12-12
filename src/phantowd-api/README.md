@@ -192,6 +192,10 @@ password intent, then confirms the same entry is still disabled. It leaves
 ambiguous outcomes in review. Re-enabling access requires a separate
 explicit operation.
 
+The [RC0 maintenance console](SMB-CREDENTIAL-LIFECYCLE.md#rc0-maintenance-console)
+provides a masked, confirmed password prompt for interactive Samba recovery.
+The stdin-based flags remain available to trusted automation.
+
 **Check recorded Samba sessions** uses an authenticated, same-origin
 `GET /api/v1/nas-services/samba-session-counts` with no input. Schema
 version 1 uses scope `recorded-samba-sessions` and returns the admitted
