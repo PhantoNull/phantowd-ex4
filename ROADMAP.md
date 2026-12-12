@@ -1176,6 +1176,13 @@ The client also checks allowed and denied reads under the retained ACLs.
 - **M2.6 — Add account API/UI only after the backend.** Authorize typed account
   IDs and revisions; reject caller-selected UIDs, paths, shells and executables.
   Read status after uncertain replies rather than resubmitting mutations.
+  The RC0 dashboard and authenticated HTTPS account review show the desired
+  registry and the last Unix and Samba journal decisions. The read uses the
+  supervisor's admitted identity Owner and surfaces interrupted intents for
+  review. Two disposable ARMv5 guests exercised real SMB traffic and verified
+  the dashboard endpoint before and after stopped password rotation. Both
+  reads matched the recorded revisions and refused anonymous access. Account
+  changes from the web and effective session revocation remain open.
 
 **Start in:** [serviceaccounts](src/phantowd-api/serviceaccounts/README.md),
 [unixidentity](src/phantowd-api/unixidentity/README.md),
