@@ -13,7 +13,9 @@ import (
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/shareconfig"
 )
 
-const sambaDisableBudget = 14 * time.Second
+// Allow the fixed passdb and session workers, synchronous journal commits,
+// and final original-daemon handoff to settle under concurrent storage I/O.
+const sambaDisableBudget = 24 * time.Second
 const sambaDisableWireBudget = sambaDisableBudget + 2*time.Second
 const SambaDisableResponseTimeout = sambaDisableWireBudget + time.Second
 

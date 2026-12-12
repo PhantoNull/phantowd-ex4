@@ -256,17 +256,33 @@ func (s *registeredSamba) openIngress(ctx context.Context, endpoint rc0ServiceEn
 }
 
 func (s *registeredSamba) check(ctx context.Context) error {
-	info, err := os.Lstat(s.privatePath)
-	if err != nil || info.Mode() != os.ModeDir|0700 || !os.SameFile(s.privateInfo, info) {
-		return errRC0Review
-	}
-	if err := s.checkStorage(ctx); err != nil {
+	if err := s.checkPlacement(ctx); err != nil {
 		return err
 	}
 	plan, err := fileserviceplan.BuildFromLeasedNASOwners(ctx, s.policy, 0, s.identity, s.volumes)
 	if err != nil || !s.candidate.FreshAgainst(plan.Freshness()) {
 		return errors.Join(errRC0Review, err)
 	}
+	return s.verifyPrepared(ctx)
+}
+
+func (s *registeredSamba) checkPlacement(ctx context.Context) error {
+	info, err := os.Lstat(s.privatePath)
+	if err != nil || info.Mode() != os.ModeDir|0700 || !os.SameFile(s.privateInfo, info) {
+		return errRC0Review
+	}
+	return s.checkStorage(ctx)
+}
+
+func (s *registeredSamba) checkDisableInputs(ctx context.Context) error {
+	if err := s.checkPlacement(ctx); err != nil {
+		return err
+	}
+	if err := s.policy.Verify(ctx); err != nil {
+		return err
+	}
+	// DisableForFileService re-observes the complete identity and passdb
+	// against the retained fingerprint under its mutation lock.
 	return s.verifyPrepared(ctx)
 }
 
@@ -362,8 +378,8 @@ func (s *registeredSamba) disableAccount(ctx context.Context, registry, journal 
 	}) {
 		return naspolicystore.ErrConflict
 	}
-	if err := s.check(ctx); err != nil {
-		if errors.Is(err, identityowner.ErrBusy) || ctx.Err() != nil {
+	if err := s.checkDisableInputs(ctx); err != nil {
+		if ctx.Err() != nil {
 			return naspolicystore.ErrBusy
 		}
 		return s.retainDisableReview("service preflight", err)

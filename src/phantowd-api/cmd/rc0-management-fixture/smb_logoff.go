@@ -17,6 +17,8 @@ import (
 	"os"
 	"os/exec"
 	"time"
+
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicyrpc"
 )
 
 func proveFixtureSambaLogoff(ctx context.Context, conn net.Conn, credentials []byte) error {
@@ -79,7 +81,7 @@ func fixtureSambaDisableClient(ctx context.Context, client *http.Client) (*http.
 		return nil, "", errors.New("fixture disable session unavailable")
 	}
 	mutation := *client
-	mutation.Timeout = 18 * time.Second
+	mutation.Timeout = naspolicyrpc.SambaDisableResponseTimeout + time.Second
 	return &mutation, auth.CSRF, nil
 }
 
