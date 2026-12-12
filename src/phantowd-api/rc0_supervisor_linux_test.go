@@ -98,6 +98,23 @@ func TestRC0CoolingGateWithholdsDataBeforeTheStartupOwners(t *testing.T) {
 	}
 }
 
+func TestRC0SambaReviewReportsOnlyPreviouslyStartingServices(t *testing.T) {
+	approval := &rc0StorageApproval{SMB: &rc0ServiceEndpoint{}, ISCSI: &rc0ISCSIApproval{}}
+	_, status := rc0StartupStorage(approval, true)
+	review := rc0SambaReviewStatus(status)
+	if !review.Valid() || review.CoolingGate != status.CoolingGate ||
+		review.SMB != servicestatus.ReviewRequired || review.NFS != servicestatus.Inactive ||
+		review.ISCSI != servicestatus.ReviewRequired ||
+		review.ReviewLabels()["smb"] != "samba_journal_unresolved" ||
+		review.ReviewLabels()["iscsi"] != "samba_journal_unresolved" {
+		t.Fatalf("withheld services report the wrong startup state: %+v", review)
+	}
+	_, coolingHold := rc0StartupStorage(approval, false)
+	if got := rc0SambaReviewStatus(coolingHold); got != coolingHold {
+		t.Fatalf("existing cooling refusal changed: %+v", got)
+	}
+}
+
 func TestRC0OpenRoleRefusesSymlinksAndUsesOriginalRoot(t *testing.T) {
 	base := t.TempDir()
 	dir := filepath.Join(base, "state")

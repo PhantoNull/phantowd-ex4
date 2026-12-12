@@ -91,6 +91,19 @@ func rc0StartupStorage(approval *rc0StorageApproval, researchMachine bool) (*rc0
 	return approval, result
 }
 
+func rc0SambaReviewStatus(status servicestatus.Snapshot) servicestatus.Snapshot {
+	if status.SMB == servicestatus.Starting {
+		status.SMB, status.Reasons.SMB = servicestatus.ReviewRequired, servicestatus.SambaJournalUnresolved
+	}
+	if status.NFS == servicestatus.Starting {
+		status.NFS, status.Reasons.NFS = servicestatus.ReviewRequired, servicestatus.SambaJournalUnresolved
+	}
+	if status.ISCSI == servicestatus.Starting {
+		status.ISCSI, status.Reasons.ISCSI = servicestatus.ReviewRequired, servicestatus.SambaJournalUnresolved
+	}
+	return status
+}
+
 func (o *rc0ServiceOwners) status() servicestatus.Snapshot {
 	smb, smbReason := o.smb.runtimeState()
 	nfs, nfsReason := o.nfs.runtimeState()

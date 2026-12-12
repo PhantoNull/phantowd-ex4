@@ -101,7 +101,10 @@ func openRC0SambaIdentityBackend(ctx context.Context, root *os.File, state *rc0S
 		return native, nil, nil, err
 	}
 	lookup, err := fileserviceplan.SambaEnrollmentLookupFromOwner(ctx, native)
-	if err := errors.Join(err, native.Close()); err != nil {
+	if err != nil {
+		return native, nil, nil, err
+	}
+	if err := native.Close(); err != nil {
 		return nil, nil, nil, err
 	}
 	configuration, err := runtimebundle.StageSambaEnrollmentConfiguration(ctx, lookup)

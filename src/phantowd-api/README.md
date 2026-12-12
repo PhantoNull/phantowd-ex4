@@ -160,6 +160,13 @@ account changes or recovery. It omits local numeric identity assignments,
 Samba SIDs and credential data. The dashboard clears the table on refresh
 and session change. Account names are excluded from the support report.
 
+When ordinary RC0 startup finds an unresolved Samba journal and can verify
+the native identities, authenticated HTTPS can still show the stored account
+review. The data services requested for that boot remain withheld before
+storage admission. Runtime status reports `samba_journal_unresolved` for
+those services. The dashboard reads the stored journal without retrying
+the operation or contacting the Samba credential database.
+
 **Check recorded Samba sessions** uses an authenticated, same-origin
 `GET /api/v1/nas-services/samba-session-counts` with no input. Schema
 version 1 uses scope `recorded-samba-sessions` and returns the admitted

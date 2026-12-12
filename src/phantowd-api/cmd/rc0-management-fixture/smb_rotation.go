@@ -46,6 +46,10 @@ func proveFixtureSambaAccountHTTPS(ctx context.Context, credentials []byte, stat
 }
 
 func inspectFixtureSambaAccountHTTPS(ctx context.Context, client *http.Client, status string, revision uint64) error {
+	return inspectFixtureSambaAccountsHTTPS(ctx, client, status, revision, "enabled", 7)
+}
+
+func inspectFixtureSambaAccountsHTTPS(ctx context.Context, client *http.Client, status string, revision uint64, peerStatus string, peerRevision uint64) error {
 	const path = "/api/v1/nas-services/account-review"
 	raw, err := readFixtureSambaDiagnostic(ctx, client, path)
 	if err != nil {
@@ -54,7 +58,7 @@ func inspectFixtureSambaAccountHTTPS(ctx context.Context, client *http.Client, s
 	const header = `{"schema_version":1,"scope":"stored-account-journals","registry_revision":"5","accounts":[`
 	const row = `{"id":%q,"name":%q,"desired_state":"enabled","native_status":"confirmed","samba_status":%q,"samba_revision":"%d"}`
 	want := header + fmt.Sprintf(row, smbID, smbName, status, revision) + "," +
-		fmt.Sprintf(row, fixturePeerSMBID, fixturePeerSMBName, "enabled", 7) + "]}"
+		fmt.Sprintf(row, fixturePeerSMBID, fixturePeerSMBName, peerStatus, peerRevision) + "]}"
 	if !bytes.Equal(bytes.TrimSpace(raw), []byte(want)) {
 		return errors.New("authenticated account review differs from the fixture journal")
 	}
@@ -394,6 +398,73 @@ func proveFixtureSambaJournalReview(ctx context.Context, revision uint64) (resul
 		return errors.New("Samba journal review changed the retained intent or stage")
 	}
 	fmt.Println("PHANTOWD_RC0_SAMBA_JOURNAL_REVIEW live=refused stable=observed intent=observed stage=retained bytes=unchanged")
+	return nil
+}
+
+func proveFixtureSambaReviewBoot(ctx context.Context, credentials []byte, confirmed string) error {
+	const journalPath = identityRole + "/operations/" + fixturePeerSMBID + "/smb/smb-operation.json"
+	const passdbPath = sambaRole + "/private/passdb.tdb"
+	raw, err := os.ReadFile(journalPath)
+	if err != nil {
+		return err
+	}
+	journal, err := smbprovision.Decode(bytes.NewReader(raw))
+	if err != nil || journal.Phase != smbprovision.Enabled || journal.Revision != 7 {
+		return errors.Join(errors.New("fixture peer is not at the expected enabled revision"), err)
+	}
+	passdb, err := os.ReadFile(passdbPath)
+	if err != nil {
+		return err
+	}
+	defer clear(passdb)
+	// Reproduce the stopped disk state after publication of a disable intent.
+	journal.Phase = smbprovision.DisableIntent
+	journal.Revision++
+	intent, err := json.Marshal(journal)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(journalPath, intent, 0600); err != nil {
+		return err
+	}
+	if err := publishInitGrant(ctx, proof, func(plan *bootPlan) {
+		plan.PolicySHA256 = fmt.Sprintf("%x", sha256.Sum256([]byte(confirmed)))
+	}); err != nil {
+		return err
+	}
+	if err := runInitHook(ctx, "start"); err != nil {
+		return err
+	}
+	journal.Phase = smbprovision.ReviewRequired
+	journal.Revision++
+	_, statusErr := observeHTTPSWithProbe(ctx, credentials, func(client *http.Client) error {
+		want := map[string]string{"smb": "review_required", "nfs": "inactive", "iscsi": "inactive"}
+		reasons := map[string]string{"smb": "samba_journal_unresolved"}
+		bounded, cancel := context.WithTimeout(ctx, fixtureRuntimeStatusTimeout)
+		defer cancel()
+		if err := awaitFixtureRuntimeStatus(bounded, client, want, reasons); err != nil {
+			return err
+		}
+		return inspectFixtureSambaAccountsHTTPS(bounded, client, "disabled", 15, "review-required", journal.Revision)
+	})
+	if err := errors.Join(statusErr, checkBootStorage(false), runInitHook(ctx, "stop"),
+		runtimeAbsent(), checkPersistentServiceLocks(false), withdrawInitGrant(ctx)); err != nil {
+		return err
+	}
+	recovered, err := os.ReadFile(journalPath)
+	if err != nil {
+		return err
+	}
+	current, err := smbprovision.Decode(bytes.NewReader(recovered))
+	if err != nil || current != journal {
+		return errors.Join(errors.New("startup did not preserve the interrupted Samba operation as review"), err)
+	}
+	currentPassdb, err := os.ReadFile(passdbPath)
+	defer clear(currentPassdb)
+	if err != nil || !bytes.Equal(currentPassdb, passdb) {
+		return errors.Join(errors.New("management-only startup changed the Samba passdb"), err)
+	}
+	fmt.Println("PHANTOWD_RC0_SMB_REVIEW_BOOT boot=init https=authenticated anonymous=refused account=review-required service=withheld storage=unbound passdb=unchanged journal_revision=9")
 	return nil
 }
 

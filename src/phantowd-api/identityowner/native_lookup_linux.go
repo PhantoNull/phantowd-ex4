@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/identityprovision"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/smbprovision"
@@ -18,6 +19,10 @@ import (
 )
 
 const nativeLookupFormat = "phantowd-native-lookup-evidence-v1"
+
+// ErrSambaJournalReview identifies an unresolved Samba operation after fresh
+// native identity verification. It carries no authority to open a service.
+var ErrSambaJournalReview = fmt.Errorf("Samba journal requires review: %w", ErrReview)
 
 // NativeLookupSnapshot is private process-local lookup evidence, including
 // confirmed disabled identities before Samba enrollment. It asserts neither
@@ -111,6 +116,7 @@ func fingerprintNativeLookup(snapshot NativeLookupSnapshot) ([32]byte, error) {
 // lookup must not use ordinary snapshot's SMB recovery path as a shortcut.
 func (o *Owner) nativeEvidenceLocked(ctx context.Context) (serviceaccounts.Registry, []identityprovision.Journal, []smbprovision.Journal, serviceaccounts.Reservations, error) {
 	registry, native, samba, err := o.scanSnapshot(false)
+	var sambaReview bool
 	if err == nil {
 		seen := make(map[string]bool, len(samba))
 		for _, journal := range samba {
@@ -122,16 +128,16 @@ func (o *Owner) nativeEvidenceLocked(ctx context.Context) (serviceaccounts.Regis
 			switch journal.Phase {
 			case smbprovision.CreateIntent, smbprovision.PasswordIntent,
 				smbprovision.EnableIntent, smbprovision.DisableIntent, smbprovision.ReviewRequired:
-				err = ErrReview
-			}
-			if err != nil {
-				break
+				sambaReview = true
 			}
 		}
 	}
 	var reserved serviceaccounts.Reservations
 	if err == nil {
 		reserved, err = o.observeConfirmedNativeLocked(ctx, registry, native)
+	}
+	if err == nil && sambaReview {
+		err = ErrSambaJournalReview
 	}
 	if err != nil {
 		return serviceaccounts.Registry{}, nil, nil, serviceaccounts.Reservations{}, err
