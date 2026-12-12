@@ -95,6 +95,18 @@ Record the observed fan, shutdown and subsequent restart separately. The
 uses synthetic timestamps and limits for software testing. Use measured values
 and their uncertainty for an EX4 trial.
 
+At `6ccfa97b`, the host replay and its ARMv5 build agreed byte for byte on
+32 assessments across ten synthetic three-channel traces. They also agreed on
+the exit codes and diagnostics for an expected-decision mismatch and an
+unknown temperature channel. The successful cases covered both sides of the
+acquisition-span and fan-speed limits, missing and out-of-window observations,
+critical readings on each channel, a controller fault, and retained shutdown
+decisions. One trace checked that a late timer dispatch reports both expired
+deadlines and records the intended deadline separately from the dispatch time.
+The host was Linux amd64 and the ARMv5 executable ran under QEMU user-mode
+ARM926 emulation. Measurement and protection trials remain part of the EX4
+bench qualification.
+
 ## Exercise and review
 
 | Stage | Required evidence |
