@@ -159,6 +159,8 @@ PAIRS = {
         "server": (
             SMB_ENROLLMENT,
             SMB_STOP,
+            "PHANTOWD_RC0_SMB_DISABLED_BOOT boot=init registry_revision=5 samba_revision=11 "
+            "policy=original peer=verified drain=verified",
             "PHANTOWD_RC0_SMB_ROTATION_SERVER live=refused stale=refused disabled=verified "
             "replacement_while_disabled=verified explicitly_enabled=verified boot=init https=preserved",
             "PHANTOWD_RC0_STATE_UNMOUNTED phase=smb-server",
@@ -166,6 +168,8 @@ PAIRS = {
         "client": (
             "PHANTOWD_RC0_SMB_RESTORED_ACL read=verified denied=verified",
             "PHANTOWD_RC0_SMB_RESTORED_DEFAULT_ACL new_file=verified read=verified denied=verified",
+            "PHANTOWD_RC0_SMB_DISABLED_CLIENT previous_password=refused replacement_password=refused "
+            "peer=authenticated peer_file=verified",
             "PHANTOWD_RC0_SMB_ROTATION_CLIENT old_password=refused new_password=authenticated prior_file=verified acl=retained",
             SMB_CLIENT,
         ),
