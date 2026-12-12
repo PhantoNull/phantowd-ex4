@@ -378,6 +378,9 @@ async function testServiceRuntimeStatusClearsStaleValues() {
   response = () => jsonResponse({ ...valid, review_reasons: { smb: "cooling_unverified" } });
   await h.context.loadServiceRuntimeStatus();
   assert.equal(rows.children[0].textContent, "SMB: Review required (board cooling could not be verified)");
+  response = () => jsonResponse({ ...valid, review_reasons: { smb: "samba_journal_unresolved" } });
+  await h.context.loadServiceRuntimeStatus();
+  assert.equal(rows.children[0].textContent, "SMB: Review required (a Samba account operation requires review)");
   response = () => jsonResponse({ ...valid, update_trial: "publication_interrupted" });
   await h.context.loadServiceRuntimeStatus();
   assert.equal(rows.children[3].textContent, "Firmware update: Review required (interrupted record publication)");

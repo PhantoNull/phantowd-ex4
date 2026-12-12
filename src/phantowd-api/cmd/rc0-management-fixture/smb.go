@@ -334,6 +334,9 @@ func smbServer(ctx context.Context, credentials, secret []byte, phase string) er
 			return err
 		}
 		fmt.Println("PHANTOWD_RC0_SMB_ROTATION_SERVER live=refused stale=refused disabled=verified replacement_while_disabled=verified explicitly_enabled=verified boot=init https=preserved")
+		if err := proveFixtureSambaReviewBoot(ctx, peer, credentials, confirmed); err != nil {
+			return fmt.Errorf("restart with an interrupted Samba operation: %w", err)
+		}
 	}
 	if strings.HasPrefix(phase, "smb-upgrade-") {
 		if err := verifySMBUpgradeCheckpoints(dir, step); err != nil {
@@ -622,6 +625,15 @@ func smbClient(ctx context.Context, phase string) error {
 			return err
 		}
 		if err := proveFixtureSambaLogoffClient(ctx, peer); err != nil {
+			return err
+		}
+		if err := readNFSTestMessage(peer, "review-password-enabled\n"); err != nil {
+			return err
+		}
+		if err := proveFixtureReviewedPasswordClient(ctx); err != nil {
+			return err
+		}
+		if _, err := io.WriteString(peer, "review-password-verified\n"); err != nil {
 			return err
 		}
 	}

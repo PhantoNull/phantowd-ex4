@@ -1219,6 +1219,48 @@ The client also checks allowed and denied reads under the retained ACLs.
   verified the stored data and released the original resources on drain.
   Exact EX4 qualification remains open.
 
+  An ARMv5 guest pair at `96d7af6c` reproduced the disk state left after
+  publishing a disable intent. The ordinary init hook retained the
+  journal as review-required at revision 9. Authenticated HTTPS reported
+  the two account rows and the held Samba service. Anonymous reads were
+  refused, the data volume stayed unbound, and the passdb matched its
+  pre-start bytes. The guest then stopped and released the original
+  state roles. This test used a disposable copy of the verified RC0
+  root with the candidate API.
+
+  The stopped console replay at `7b99784e` compared both quarantined
+  journals with the original passdb after withdrawing the boot grant.
+  It observed the same enabled entry and the same disabled entry,
+  refused a stale revision and preserved both journals and the passdb
+  byte for byte. The observations leave the journals in review.
+
+  The ARMv5 pair at `782befa6` ran an explicit stopped password reset
+  for the already-disabled entry. The reset refused the enabled peer
+  and a stale revision, retained the target identity and settled it
+  as disabled at revision 17. A separate enable reached revision 19.
+  The client refused the previous password and used the new password
+  to read the original file. Management then stopped, released the
+  storage and both guests exited. The replay used the same API bytes
+  as the initial attempt, which reached the client read but exhausted
+  the fixture budget during the added shutdown.
+
+  The ARMv5 pair at `2c3d6f92` also recovered the entry that remained
+  enabled after the interrupted operation. The stopped console confirmed
+  the original SID, disabled the entry and left the journal in review.
+  It refused the stale revision and the repeat at the current revision
+  changed no state. The explicit password reset then preserved the
+  disabled entry. Ordinary startup admitted Samba again, kept that
+  account's login blocked, and the separately enabled account could
+  read the original file. Both guests shut down and released storage.
+
+  The ARMv5 pair at `c2d00446` ran the reviewed peer reset through the
+  ordinary maintenance init hook. It refused a caller without a foreground
+  terminal and a mismatched confirmation, and compared the retained
+  journal and passdb after the refusals. The guest masked both prompt
+  entries and restored the terminal settings. The matched password
+  settled with the peer still disabled. The candidate API and init hook
+  ran in a disposable copy of the verified RC0 image.
+
   RC0 can reopen the original Samba policy during a stopped password
   rotation when the settled journal and retained passdb agree that the
   account is disabled. A disposable ARMv5 pair used the normal init hook,

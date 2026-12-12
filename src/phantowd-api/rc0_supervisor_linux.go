@@ -171,7 +171,15 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 		defer func() { result = errors.Join(result, identities.Close()) }()
 	}
 	if err != nil {
-		return err
+		// Retain the verified native owner for account review only. Preserve
+		// the atomic storage admission decision and the NFS recovery contract.
+		if !errors.Is(err, identityowner.ErrSambaJournalReview) || identities == nil ||
+			enrollment != nil || plan.NFSRecoverySHA256 != "" {
+			return err
+		}
+		initialStatus = rc0SambaReviewStatus(initialStatus)
+		approval, cooling = nil, nil
+		log.Print("RC0 Samba journal requires review. Management starts with data services withheld.")
 	}
 	storage, err := admitRC0BootStorage(ctx, stateRoot, approval, cooling)
 	if storage != nil {

@@ -151,6 +151,11 @@ PHANTOWD_RC0_SMB_DISABLED_BOOT boot=init registry_revision=5 samba_revision=11 p
 PHANTOWD_RC0_SAMBA_OWNED_LOGOFF target_before=2 target_after=0 peer_before=1 peer_after=1 stale=refused unknown=refused journal=unchanged
 PHANTOWD_RC0_SAMBA_MANAGED_DISABLE target_before=2 target_after=0 peer_before=1 peer_after=1 anonymous=refused csrf=refused stale=refused unknown=refused journal=15 replay=refused
 PHANTOWD_RC0_SMB_ROTATION_SERVER live=refused stale=refused disabled=verified replacement_while_disabled=verified explicitly_enabled=verified boot=init https=preserved
+PHANTOWD_RC0_SMB_REVIEW_BOOT boot=init https=authenticated anonymous=refused account=review-required service=withheld storage=unbound passdb=unchanged journal_revision=9
+PHANTOWD_RC0_SMB_PASSDB_REVIEW boot=withdrawn enabled=observed disabled=observed stale=refused journals=unchanged passdb=unchanged
+PHANTOWD_RC0_SMB_RECOVERY_CONSOLE menu=verified masked=verified terminal=restored no_terminal=refused mismatch=refused state_unchanged_on_refusal=verified
+PHANTOWD_RC0_SMB_REVIEW_DISABLE same_identity=verified disabled=verified quarantine=preserved stale=refused repeated=unchanged reset=verified
+PHANTOWD_RC0_SMB_REVIEW_PASSWORD reset=verified enabled_peer=refused stale=refused disabled_before_enable=verified new_login=verified drain=verified
 PHANTOWD_RC0_STATE_UNMOUNTED phase=smb-server
 reboot: Restarting system
 EOF
@@ -162,6 +167,8 @@ PHANTOWD_RC0_SMB_DISABLED_CLIENT previous_password=refused replacement_password=
 PHANTOWD_RC0_SMB_ROTATION_CLIENT old_password=refused new_password=authenticated prior_file=verified acl=retained
 PHANTOWD_RC0_SAMBA_OWNED_LOGOFF_CLIENT original_peer_read=verified fresh_writer_login=verified
 PHANTOWD_RC0_SAMBA_MANAGED_DISABLE_CLIENT original_peer_read=verified fresh_writer_login=refused
+PHANTOWD_RC0_SMB_REVIEW_DISABLE_CLIENT recovered_peer_login=refused
+PHANTOWD_RC0_SMB_REVIEW_PASSWORD_CLIENT previous=refused replacement=authenticated original_file=verified
 PHANTOWD_RC0_SMB_CLIENT read=verified write=verified authenticated=verified new_connection=dropped fenced_read=verified
 reboot: Restarting system
 EOF

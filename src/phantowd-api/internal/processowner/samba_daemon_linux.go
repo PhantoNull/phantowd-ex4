@@ -285,7 +285,7 @@ func (d *SambaDaemon) ObserveSessionCounts(ctx context.Context, registry service
 	if err != nil {
 		return smbprovision.SessionCounts{}, err
 	}
-	control, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	control, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
 	defer cancel()
 	report.ControlVerified = d.captureStatus(control, &sambaControlRequest{}, nil) == nil
 	return report, nil

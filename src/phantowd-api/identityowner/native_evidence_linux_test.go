@@ -187,6 +187,32 @@ func TestNativeLookupAdmissionAndLockedDerivation(t *testing.T) {
 	}
 }
 
+func TestNativeLookupIdentifiesSambaReviewOnlyWithConfirmedNativeIdentity(t *testing.T) {
+	owner, local, backend, account, _ := reviewRequiredSMB(t)
+	ctx := context.Background()
+	before, err := owner.ReviewAccounts(ctx)
+	if err != nil || len(before.Accounts) != 1 || before.Accounts[0].SambaStatus != accountReviewRequired {
+		t.Fatal("account review did not expose the unresolved journal:", before, err)
+	}
+	reads := backend.observeSetCalls + backend.observeCalls
+	got, err := owner.NativeLookupSnapshot(ctx)
+	if !errors.Is(err, ErrSambaJournalReview) || !errors.Is(err, ErrReview) || !reflect.DeepEqual(got, NativeLookupSnapshot{}) {
+		t.Fatal("Samba review must refuse the native lookup without returning evidence:", err)
+	}
+	changed := account
+	changed.UID++
+	local.users[account.ID] = changed
+	got, err = owner.NativeLookupSnapshot(ctx)
+	if errors.Is(err, ErrSambaJournalReview) || !errors.Is(err, ErrReview) || !reflect.DeepEqual(got, NativeLookupSnapshot{}) {
+		t.Fatal("native drift must take precedence over a Samba journal requiring review:", err)
+	}
+	after, err := owner.ReviewAccounts(ctx)
+	if err != nil || !reflect.DeepEqual(before, after) ||
+		reads != backend.observeSetCalls+backend.observeCalls {
+		t.Fatal("reporting the boot refusal changed the durable review or read passdb:", err)
+	}
+}
+
 func TestFileServiceSnapshotRefusesLaterNativeDriftAtomically(t *testing.T) {
 	backend := &modeledSMB{}
 	owner, local, _ := fixtureWithSMB(t, backend)

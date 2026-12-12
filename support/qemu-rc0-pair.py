@@ -181,6 +181,16 @@ PAIRS = {
             "anonymous=refused csrf=refused stale=refused unknown=refused journal=15 replay=refused",
             "PHANTOWD_RC0_SMB_ROTATION_SERVER live=refused stale=refused disabled=verified "
             "replacement_while_disabled=verified explicitly_enabled=verified boot=init https=preserved",
+            "PHANTOWD_RC0_SMB_REVIEW_BOOT boot=init https=authenticated anonymous=refused "
+            "account=review-required service=withheld storage=unbound passdb=unchanged journal_revision=9",
+            "PHANTOWD_RC0_SMB_PASSDB_REVIEW boot=withdrawn enabled=observed disabled=observed "
+            "stale=refused journals=unchanged passdb=unchanged",
+            "PHANTOWD_RC0_SMB_RECOVERY_CONSOLE menu=verified masked=verified terminal=restored "
+            "no_terminal=refused mismatch=refused state_unchanged_on_refusal=verified",
+            "PHANTOWD_RC0_SMB_REVIEW_DISABLE same_identity=verified disabled=verified quarantine=preserved "
+            "stale=refused repeated=unchanged reset=verified",
+            "PHANTOWD_RC0_SMB_REVIEW_PASSWORD reset=verified enabled_peer=refused stale=refused "
+            "disabled_before_enable=verified new_login=verified drain=verified",
             "PHANTOWD_RC0_STATE_UNMOUNTED phase=smb-server",
         ),
         "client": (
@@ -191,6 +201,8 @@ PAIRS = {
             "PHANTOWD_RC0_SMB_ROTATION_CLIENT old_password=refused new_password=authenticated prior_file=verified acl=retained",
             "PHANTOWD_RC0_SAMBA_OWNED_LOGOFF_CLIENT original_peer_read=verified fresh_writer_login=verified",
             "PHANTOWD_RC0_SAMBA_MANAGED_DISABLE_CLIENT original_peer_read=verified fresh_writer_login=refused",
+            "PHANTOWD_RC0_SMB_REVIEW_DISABLE_CLIENT recovered_peer_login=refused",
+            "PHANTOWD_RC0_SMB_REVIEW_PASSWORD_CLIENT previous=refused replacement=authenticated original_file=verified",
             SMB_CLIENT,
         ),
     },
@@ -861,7 +873,7 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
     elif protocol in NFS_RECLAIM_PROTOCOLS:
         budget = 120
     elif protocol == "smb":
-        budget = 270  # One pair, including the second managed SMB startup.
+        budget = 465  # Guest startup, rotations, account recovery and final drain.
     deadline = time.monotonic() + budget
     try:
         with ExitStack() as stack:

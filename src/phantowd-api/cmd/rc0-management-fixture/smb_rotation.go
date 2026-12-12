@@ -20,12 +20,15 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/smbprovision"
 )
 
 const (
 	fixtureRotatedSMBPassword = "rc0-test-password-after-explicit-rotation"
+	fixtureReviewedPassword   = "rc0-test-password-after-stopped-review"
+	fixtureReviewedPeerSecret = "rc0-test-peer-password-after-stopped-review"
 	fixturePeerSMBPassword    = "rc0-test-unrelated-peer-password"
 	fixturePeerSMBName        = "rc0peer"
 	fixturePeerSMBID          = "fixture-peer"
@@ -35,8 +38,12 @@ const (
 )
 
 func proveFixtureSambaAccountHTTPS(ctx context.Context, credentials []byte, status string, revision uint64) error {
+	return proveFixtureSambaAccountsHTTPS(ctx, credentials, status, revision, "enabled", 7)
+}
+
+func proveFixtureSambaAccountsHTTPS(ctx context.Context, credentials []byte, status string, revision uint64, peerStatus string, peerRevision uint64) error {
 	_, err := observeHTTPSWithProbe(ctx, credentials, func(client *http.Client) error {
-		return inspectFixtureSambaAccountHTTPS(ctx, client, status, revision)
+		return inspectFixtureSambaAccountsHTTPS(ctx, client, status, revision, peerStatus, peerRevision)
 	})
 	if err != nil {
 		return fmt.Errorf("review admitted Samba account: %w", err)
@@ -46,6 +53,10 @@ func proveFixtureSambaAccountHTTPS(ctx context.Context, credentials []byte, stat
 }
 
 func inspectFixtureSambaAccountHTTPS(ctx context.Context, client *http.Client, status string, revision uint64) error {
+	return inspectFixtureSambaAccountsHTTPS(ctx, client, status, revision, "enabled", 7)
+}
+
+func inspectFixtureSambaAccountsHTTPS(ctx context.Context, client *http.Client, status string, revision uint64, peerStatus string, peerRevision uint64) error {
 	const path = "/api/v1/nas-services/account-review"
 	raw, err := readFixtureSambaDiagnostic(ctx, client, path)
 	if err != nil {
@@ -54,7 +65,7 @@ func inspectFixtureSambaAccountHTTPS(ctx context.Context, client *http.Client, s
 	const header = `{"schema_version":1,"scope":"stored-account-journals","registry_revision":"5","accounts":[`
 	const row = `{"id":%q,"name":%q,"desired_state":"enabled","native_status":"confirmed","samba_status":%q,"samba_revision":"%d"}`
 	want := header + fmt.Sprintf(row, smbID, smbName, status, revision) + "," +
-		fmt.Sprintf(row, fixturePeerSMBID, fixturePeerSMBName, "enabled", 7) + "]}"
+		fmt.Sprintf(row, fixturePeerSMBID, fixturePeerSMBName, peerStatus, peerRevision) + "]}"
 	if !bytes.Equal(bytes.TrimSpace(raw), []byte(want)) {
 		return errors.New("authenticated account review differs from the fixture journal")
 	}
@@ -101,9 +112,17 @@ type sambaRotationStatus struct {
 }
 
 func runFixtureSMBRotation(ctx context.Context, action string, revision uint64, secret []byte, output io.Writer) error {
+	id := smbID
+	if action == "review-accounts" {
+		id = ""
+	}
+	return runFixtureSambaAccount(ctx, id, action, revision, secret, output)
+}
+
+func runFixtureSambaAccount(ctx context.Context, id, action string, revision uint64, secret []byte, output io.Writer) error {
 	args := []string{"--configure-rc0-samba-account=" + action}
-	if action != "review-accounts" {
-		args = append(args, "--rc0-samba-identity-id="+smbID)
+	if id != "" {
+		args = append(args, "--rc0-samba-identity-id="+id)
 	}
 	if revision != 0 {
 		args = append(args, "--expected-samba-revision="+strconv.FormatUint(revision, 10))
@@ -394,6 +413,365 @@ func proveFixtureSambaJournalReview(ctx context.Context, revision uint64) (resul
 		return errors.New("Samba journal review changed the retained intent or stage")
 	}
 	fmt.Println("PHANTOWD_RC0_SAMBA_JOURNAL_REVIEW live=refused stable=observed intent=observed stage=retained bytes=unchanged")
+	return nil
+}
+
+func proveFixtureSambaReviewBoot(ctx context.Context, peer net.Conn, credentials []byte, confirmed string) error {
+	const journalPath = identityRole + "/operations/" + fixturePeerSMBID + "/smb/smb-operation.json"
+	const passdbPath = sambaRole + "/private/passdb.tdb"
+	raw, err := os.ReadFile(journalPath)
+	if err != nil {
+		return err
+	}
+	journal, err := smbprovision.Decode(bytes.NewReader(raw))
+	if err != nil || journal.Phase != smbprovision.Enabled || journal.Revision != 7 {
+		return errors.Join(errors.New("fixture peer is not at the expected enabled revision"), err)
+	}
+	passdb, err := os.ReadFile(passdbPath)
+	if err != nil {
+		return err
+	}
+	defer clear(passdb)
+	// Reproduce the stopped disk state after publication of a disable intent.
+	journal.Phase = smbprovision.DisableIntent
+	journal.Revision++
+	intent, err := json.Marshal(journal)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(journalPath, intent, 0600); err != nil {
+		return err
+	}
+	if err := publishInitGrant(ctx, proof, func(plan *bootPlan) {
+		plan.PolicySHA256 = fmt.Sprintf("%x", sha256.Sum256([]byte(confirmed)))
+	}); err != nil {
+		return err
+	}
+	if err := runInitHook(ctx, "start"); err != nil {
+		return err
+	}
+	journal.Phase = smbprovision.ReviewRequired
+	journal.Revision++
+	_, statusErr := observeHTTPSWithProbe(ctx, credentials, func(client *http.Client) error {
+		want := map[string]string{"smb": "review_required", "nfs": "inactive", "iscsi": "inactive"}
+		reasons := map[string]string{"smb": "samba_journal_unresolved"}
+		bounded, cancel := context.WithTimeout(ctx, fixtureRuntimeStatusTimeout)
+		defer cancel()
+		if err := awaitFixtureRuntimeStatus(bounded, client, want, reasons); err != nil {
+			return err
+		}
+		return inspectFixtureSambaAccountsHTTPS(bounded, client, "disabled", 15, "review-required", journal.Revision)
+	})
+	if err := errors.Join(statusErr, checkBootStorage(false), runInitHook(ctx, "maintenance-stop"),
+		runtimeAbsent(), checkPersistentServiceLocks(false)); err != nil {
+		return err
+	}
+	recovered, err := os.ReadFile(journalPath)
+	if err != nil {
+		return err
+	}
+	current, err := smbprovision.Decode(bytes.NewReader(recovered))
+	if err != nil || current != journal {
+		return errors.Join(errors.New("startup did not preserve the interrupted Samba operation as review"), err)
+	}
+	currentPassdb, err := os.ReadFile(passdbPath)
+	defer clear(currentPassdb)
+	if err != nil || !bytes.Equal(currentPassdb, passdb) {
+		return errors.Join(errors.New("management-only startup changed the Samba passdb"), err)
+	}
+	fmt.Println("PHANTOWD_RC0_SMB_REVIEW_BOOT boot=init https=authenticated anonymous=refused account=review-required service=withheld storage=unbound passdb=unchanged journal_revision=9")
+	if err := proveFixtureStoppedPassdbReview(ctx, passdbPath, passdb, journalPath, recovered); err != nil {
+		return err
+	}
+	if err := resetFixtureReviewedPassword(ctx, passdbPath, passdb, journalPath, recovered); err != nil {
+		return err
+	}
+	if err := disableAndResetFixtureReviewedPeer(ctx, journalPath, journal); err != nil {
+		return err
+	}
+	if err := expectSMBRotationStatus(ctx, 17, smbprovision.CredentialSetDisabled); err != nil {
+		return err
+	}
+	if _, err := runFixtureSambaRecoveryHook(ctx, "samba-reenable", smbID, "17"); err != nil {
+		return err
+	}
+	if err := publishInitGrant(ctx, proof, func(plan *bootPlan) {
+		plan.PolicySHA256 = fmt.Sprintf("%x", sha256.Sum256([]byte(confirmed)))
+	}); err != nil {
+		return err
+	}
+	if err := runInitHook(ctx, "start"); err != nil {
+		return err
+	}
+	if err := proveFixtureSambaAccountsHTTPS(ctx, credentials, "enabled", 19, "disabled", 13); err != nil {
+		return err
+	}
+	if _, err := io.WriteString(peer, "review-password-enabled\n"); err != nil {
+		return err
+	}
+	if err := readNFSTestMessage(peer, "review-password-verified\n"); err != nil {
+		return err
+	}
+	if err := errors.Join(runInitHook(ctx, "stop"), runtimeAbsent(), checkBootStorage(false),
+		checkPersistentServiceLocks(false), withdrawInitGrant(ctx)); err != nil {
+		return err
+	}
+	fmt.Println("PHANTOWD_RC0_SMB_REVIEW_PASSWORD reset=verified enabled_peer=refused stale=refused disabled_before_enable=verified new_login=verified drain=verified")
+	return nil
+}
+
+func proveFixtureStoppedPassdbReview(ctx context.Context, passdbPath string, passdb []byte, peerPath string, peerJournal []byte) error {
+	const writerPath = identityRole + "/operations/" + smbID + "/smb/smb-operation.json"
+	data, err := os.ReadFile(writerPath)
+	if err != nil {
+		return err
+	}
+	writer, err := smbprovision.Decode(bytes.NewReader(data))
+	if err != nil || writer.Phase != smbprovision.Disabled || writer.Revision != 15 {
+		return errors.Join(errors.New("fixture writer is not at the expected disabled revision"), err)
+	}
+	// Model an unresolved record with the same already-disabled passdb entry.
+	writer.Phase = smbprovision.ReviewRequired
+	writerJournal, err := json.Marshal(writer)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(writerPath, writerJournal, 0600); err != nil {
+		return err
+	}
+	observe := func(id, revision string) ([]byte, error) {
+		var output bytes.Buffer
+		cmd := exec.CommandContext(ctx, api, "--configure-rc0-samba-account=review-passdb",
+			"--rc0-samba-identity-id="+id, "--expected-samba-revision="+revision)
+		cmd.Stdout = &output
+		err := provision(ctx, cmd, root, nil)
+		return bytes.TrimSpace(output.Bytes()), err
+	}
+	if raw, err := observe(smbID, "14"); len(raw) != 0 || !fixtureSMBMutationRefused(ctx, err) {
+		return errors.New("passdb review accepted a stale journal revision")
+	}
+	for _, control := range []struct{ id, revision, state string }{
+		{fixturePeerSMBID, "9", "enabled"}, {smbID, "15", "disabled"},
+	} {
+		raw, err := observe(control.id, control.revision)
+		want := fmt.Sprintf(`{"schema_version":1,"journal_revision":%s,"observation":%q}`, control.revision, control.state)
+		if err != nil || string(raw) != want {
+			return errors.Join(errors.New("stopped passdb observation differs from its fixture"), err)
+		}
+	}
+	for _, original := range []struct {
+		path string
+		data []byte
+	}{{passdbPath, passdb}, {peerPath, peerJournal}, {writerPath, writerJournal}} {
+		actual, err := os.ReadFile(original.path)
+		match := bytes.Equal(actual, original.data)
+		clear(actual)
+		if err != nil || !match {
+			return errors.Join(errors.New("stopped passdb review changed the source evidence"), err)
+		}
+	}
+	fmt.Println("PHANTOWD_RC0_SMB_PASSDB_REVIEW boot=withdrawn enabled=observed disabled=observed stale=refused journals=unchanged passdb=unchanged")
+	return checkPersistentServiceLocks(false)
+}
+
+func resetFixtureReviewedPassword(ctx context.Context, passdbPath string, passdb []byte, peerPath string, peerJournal []byte) error {
+	const writerPath = identityRole + "/operations/" + smbID + "/smb/smb-operation.json"
+	original, err := os.ReadFile(writerPath)
+	if err != nil {
+		return err
+	}
+	secret := []byte(fixtureReviewedPassword)
+	defer clear(secret)
+	reset := func(id, revision string) error {
+		cmd := exec.CommandContext(ctx, api, "--configure-rc0-samba-account=reset-reviewed-password",
+			"--rc0-samba-identity-id="+id, "--expected-samba-revision="+revision)
+		return provision(ctx, cmd, root, secret)
+	}
+	if !fixtureSMBMutationRefused(ctx, reset(smbID, "14")) || !fixtureSMBMutationRefused(ctx, reset(fixturePeerSMBID, "9")) {
+		return errors.Join(errors.New("review password reset did not verify both refusals"), ctx.Err())
+	}
+	for _, control := range []struct {
+		path string
+		data []byte
+	}{{passdbPath, passdb}, {writerPath, original}, {peerPath, peerJournal}} {
+		actual, err := os.ReadFile(control.path)
+		match := bytes.Equal(actual, control.data)
+		clear(actual)
+		if err != nil || !match {
+			return errors.Join(errors.New("refused password reset changed retained evidence"), err)
+		}
+	}
+	if err := reset(smbID, "15"); err != nil {
+		return fmt.Errorf("reset reviewed disabled account: %w", err)
+	}
+	updated, err := os.ReadFile(writerPath)
+	if err != nil || bytes.Contains(updated, secret) {
+		return errors.Join(errors.New("password reset journal is unavailable or contains secret material"), err)
+	}
+	want, err := smbprovision.Decode(bytes.NewReader(original))
+	if err != nil {
+		return err
+	}
+	want.Phase, want.Revision = smbprovision.CredentialSetDisabled, 17
+	actual, err := smbprovision.Decode(bytes.NewReader(updated))
+	if err != nil || actual != want {
+		return errors.Join(errors.New("password reset did not settle the original identity as disabled"), err)
+	}
+	if peer, err := os.ReadFile(peerPath); err != nil || !bytes.Equal(peer, peerJournal) {
+		return errors.Join(errors.New("password reset changed the peer journal"), err)
+	}
+	return nil
+}
+
+func disableAndResetFixtureReviewedPeer(ctx context.Context, path string, journal smbprovision.Journal) error {
+	list, err := runFixtureSambaRecoveryHook(ctx, "samba-review-accounts")
+	if err != nil || !bytes.Contains(list, []byte(`"id":"`+fixturePeerSMBID+`"`)) {
+		return errors.Join(errors.New("maintenance hook did not list the reviewed account"), err)
+	}
+	raw, err := runFixtureSambaRecoveryHook(ctx, "samba-review-journal", fixturePeerSMBID)
+	var summary sambaRotationStatus
+	if err != nil || json.Unmarshal(raw, &summary) != nil ||
+		summary.Revision != journal.Revision || summary.Phase != smbprovision.ReviewRequired {
+		return errors.Join(errors.New("maintenance hook did not report the reviewed journal"), err)
+	}
+	disable := func(revision uint64) error {
+		_, err := runFixtureSambaRecoveryHook(ctx, "samba-disable-reviewed", fixturePeerSMBID, strconv.FormatUint(revision, 10))
+		return err
+	}
+	previous := journal.Revision
+	if !fixtureSMBMutationRefused(ctx, disable(previous-1)) {
+		return errors.New("reviewed Samba disable accepted a stale revision")
+	}
+	if err := disable(previous); err != nil {
+		return fmt.Errorf("disable the reviewed enabled entry: %w", err)
+	}
+	journal.Revision += 2
+	if !fixtureSMBMutationRefused(ctx, disable(previous)) {
+		return errors.New("reviewed Samba disable accepted the old revision again")
+	}
+	if err := disable(journal.Revision); err != nil {
+		return fmt.Errorf("recheck the already-disabled entry: %w", err)
+	}
+	observed, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	current, err := smbprovision.Decode(bytes.NewReader(observed))
+	if err != nil || current != journal {
+		return errors.Join(errors.New("reviewed disable changed more than the journal revision"), err)
+	}
+	revision := strconv.FormatUint(journal.Revision, 10)
+	report, err := runFixtureSambaRecoveryHook(ctx, "samba-review-passdb", fixturePeerSMBID, revision)
+	if err != nil {
+		return err
+	}
+	want := fmt.Sprintf(`{"schema_version":1,"journal_revision":%d,"observation":"disabled"}`, journal.Revision)
+	if string(bytes.TrimSpace(report)) != want {
+		return errors.New("reviewed disable did not confirm the same disabled entry")
+	}
+	if err := resetFixturePeerThroughConsole(ctx, path, revision, observed); err != nil {
+		return fmt.Errorf("recover the disabled peer credential: %w", err)
+	}
+	fmt.Println("PHANTOWD_RC0_SMB_REVIEW_DISABLE same_identity=verified disabled=verified quarantine=preserved stale=refused repeated=unchanged reset=verified")
+	return nil
+}
+
+func runFixtureSambaRecoveryHook(ctx context.Context, args ...string) (_ []byte, result error) {
+	state, err := os.Open(root)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { result = errors.Join(result, state.Close()) }()
+	cmd := exec.CommandContext(ctx, initHook, args...)
+	cmd.ExtraFiles = []*os.File{state}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	return cmd.CombinedOutput()
+}
+
+func resetFixturePeerThroughConsole(ctx context.Context, journalPath, revision string, journal []byte) error {
+	const passdbPath = sambaRole + "/private/passdb.tdb"
+	passdb, err := os.ReadFile(passdbPath)
+	if err != nil {
+		return err
+	}
+	defer clear(passdb)
+	state, err := os.Open(root)
+	if err != nil {
+		return err
+	}
+	defer state.Close()
+	args := []string{"samba-reset-reviewed-password", fixturePeerSMBID, revision}
+	output, err := runFixtureSambaRecoveryHook(ctx, args...)
+	if !fixtureSMBMutationRefused(ctx, err) || !bytes.Contains(output, []byte("requires a foreground console")) {
+		return errors.New("Samba console reset accepted an absent terminal")
+	}
+	reset := func(confirmation string) (bool, error) {
+		var stderr bytes.Buffer
+		cmd := exec.CommandContext(ctx, initHook, args...)
+		cmd.ExtraFiles = []*os.File{state}
+		cmd.Stderr = &stderr
+		err := runFixtureSecretConsole(cmd, []consoleExchange{
+			{"New Samba password: ", fixtureReviewedPeerSecret},
+			{"Repeat Samba password: ", confirmation},
+		}, fixtureReviewedPeerSecret, confirmation)
+		defer clear(stderr.Bytes())
+		if bytes.Contains(stderr.Bytes(), []byte(fixtureReviewedPeerSecret)) ||
+			bytes.Contains(stderr.Bytes(), []byte(confirmation)) {
+			return false, errors.New("Samba console diagnostics included input")
+		}
+		return bytes.Contains(stderr.Bytes(), []byte("confirmation does not match")), err
+	}
+	mismatch, err := reset("rc0-test-mismatched-peer-password")
+	if !fixtureSMBMutationRefused(ctx, err) || !mismatch {
+		return errors.Join(errors.New("Samba console did not report the expected confirmation refusal"), err)
+	}
+	current, journalErr := os.ReadFile(journalPath)
+	database, passdbErr := os.ReadFile(passdbPath)
+	defer clear(database)
+	if err := errors.Join(journalErr, passdbErr); err != nil || !bytes.Equal(current, journal) || !bytes.Equal(database, passdb) {
+		return errors.Join(errors.New("console input refusal changed retained Samba state"), err)
+	}
+	if _, err := reset(fixtureReviewedPeerSecret); err != nil {
+		return err
+	}
+	fmt.Println("PHANTOWD_RC0_SMB_RECOVERY_CONSOLE menu=verified masked=verified terminal=restored no_terminal=refused mismatch=refused state_unchanged_on_refusal=verified")
+	return nil
+}
+
+func proveFixtureReviewedPasswordClient(ctx context.Context) error {
+	const destination = "/run/rc0-smb-recovered-password"
+	checkpoint := smbCheckpoints[0]
+	fetch := "get " + checkpoint.name + " " + destination
+	output, err := fixtureSMBCommand(ctx, "-c", fetch).CombinedOutput()
+	if !fixtureSMBMutationRefused(ctx, err) || !bytes.Contains(output, []byte("NT_STATUS_LOGON_FAILURE")) {
+		return errors.New("the previous Samba password remained effective after recovery")
+	}
+	auth := fmt.Appendf(nil, "username = %s\npassword = %s\n", smbName, fixtureReviewedPassword)
+	defer clear(auth)
+	if err := os.WriteFile(smbAuthPath, auth, 0600); err != nil {
+		return err
+	}
+	if err := fixtureSMBCommand(ctx, "-c", fetch).Run(); err != nil {
+		return fmt.Errorf("the recovery password could not read the original SMB file: %w", err)
+	}
+	if err := waitSMBContents(ctx, destination, checkpoint.contents); err != nil {
+		return err
+	}
+	const peerAuth = "/run/rc0-smb-recovered-peer-auth"
+	peerSecret := fmt.Appendf(nil, "username = %s\npassword = %s\n", fixturePeerSMBName, fixtureReviewedPeerSecret)
+	defer clear(peerSecret)
+	if err := os.WriteFile(peerAuth, peerSecret, 0600); err != nil {
+		return err
+	}
+	peer := exec.CommandContext(ctx, "/usr/bin/smbclient", "-A", peerAuth, "-m", "SMB3",
+		"//"+rc0NFSServer+"/"+fixturePeerSMBShare, "-c", "ls")
+	output, err = peer.CombinedOutput()
+	if !fixtureSMBMutationRefused(ctx, err) ||
+		(!bytes.Contains(output, []byte("NT_STATUS_ACCOUNT_DISABLED")) && !bytes.Contains(output, []byte("NT_STATUS_LOGON_FAILURE"))) {
+		return errors.New("reviewed peer authenticated without an explicit re-enable")
+	}
+	fmt.Println("PHANTOWD_RC0_SMB_REVIEW_DISABLE_CLIENT recovered_peer_login=refused")
+	fmt.Println("PHANTOWD_RC0_SMB_REVIEW_PASSWORD_CLIENT previous=refused replacement=authenticated original_file=verified")
 	return nil
 }
 

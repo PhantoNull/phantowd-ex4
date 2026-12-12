@@ -70,6 +70,7 @@ type Reason byte
 const (
 	StorageUnverified Reason = iota + 1
 	CoolingUnverified
+	SambaJournalUnresolved
 )
 
 var ErrStorageUnverified = errors.New("approved storage could not be verified")
@@ -99,6 +100,8 @@ func (r Reason) label() string {
 		return "storage_unverified"
 	case CoolingUnverified:
 		return "cooling_unverified"
+	case SambaJournalUnresolved:
+		return "samba_journal_unresolved"
 	default:
 		return ""
 	}

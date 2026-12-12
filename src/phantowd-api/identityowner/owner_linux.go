@@ -50,6 +50,7 @@ type dependencies struct {
 	inventory    Inventory
 	smbBackend   smbprovision.Backend
 	provisioned  bool
+	reviewOnly   bool
 	afterJournal func() // private process-interruption test seam
 }
 
@@ -203,7 +204,11 @@ func openOwned(fd int, deps dependencies) (*Owner, error) {
 	if closeErr := registryDir.Close(); err != nil || closeErr != nil {
 		return nil, ErrUnavailable
 	}
-	if _, _, err := o.snapshot(); err != nil {
+	mode := recoverSnapshot
+	if deps.reviewOnly {
+		mode = bindSnapshot
+	}
+	if _, _, _, err := o.scanSnapshot(mode); err != nil {
 		return nil, err
 	}
 	if o.nativeState != nil {
@@ -415,15 +420,24 @@ func (o *Owner) SetDesiredState(ctx context.Context, expected uint64, id, state 
 // is independent from the immutable disabled native-identity journal record;
 // retirement and legacy import still require a later coordinator.
 func (o *Owner) snapshot() (serviceaccounts.Registry, []identityprovision.Journal, error) {
-	registry, native, _, err := o.scanSnapshot(true)
+	if o.deps.reviewOnly {
+		return serviceaccounts.Registry{}, nil, ErrReview
+	}
+	registry, native, _, err := o.scanSnapshot(recoverSnapshot)
 	return registry, native, err
 }
 
-// scanSnapshot validates the complete registry/native-journal set and every
-// optional Samba child journal. Ordinary Owner operations retain the existing
-// startup recovery behavior; internal evidence readers pass false and never
-// open unknown stores or rewrite interrupted intents.
-func (o *Owner) scanSnapshot(recoverSMB bool) (serviceaccounts.Registry, []identityprovision.Journal, []smbprovision.Journal, error) {
+type snapshotMode byte
+
+const (
+	loadedSnapshot snapshotMode = iota
+	bindSnapshot
+	recoverSnapshot
+)
+
+// scanSnapshot validates the complete registry and journal set. A stopped
+// review can bind the existing stores without advancing an interrupted intent.
+func (o *Owner) scanSnapshot(mode snapshotMode) (serviceaccounts.Registry, []identityprovision.Journal, []smbprovision.Journal, error) {
 	fail := func() (serviceaccounts.Registry, []identityprovision.Journal, []smbprovision.Journal, error) {
 		o.failed = true
 		return serviceaccounts.Registry{}, nil, nil, ErrUnavailable
@@ -466,7 +480,7 @@ func (o *Owner) scanSnapshot(recoverSMB bool) (serviceaccounts.Registry, []ident
 			return fail()
 		}
 		if s == nil {
-			if !recoverSMB {
+			if mode == loadedSnapshot {
 				return fail()
 			}
 			s, err = identityprovision.Open(o.operationPath(a.ID))
@@ -484,7 +498,7 @@ func (o *Owner) scanSnapshot(recoverSMB bool) (serviceaccounts.Registry, []ident
 			return fail()
 		}
 		priorCreationRevision = j.RegistryRevision
-		smbJournal, hasSMB, smbErr := o.loadSMBForAccount(a, j, recoverSMB)
+		smbJournal, hasSMB, smbErr := o.loadSMBForAccount(a, j, mode)
 		if smbErr != nil {
 			return fail()
 		}
@@ -515,7 +529,7 @@ func sameAccountIdentity(first, second serviceaccounts.Account) bool {
 // loadSMBForAccount validates an optional child journal. Reopening an intent
 // records review-required without observing or invoking Samba; the previous
 // command's result can no longer be safely inferred or retried.
-func (o *Owner) loadSMBForAccount(account serviceaccounts.Account, native identityprovision.Journal, recoverInterrupted bool) (smbprovision.Journal, bool, error) {
+func (o *Owner) loadSMBForAccount(account serviceaccounts.Account, native identityprovision.Journal, mode snapshotMode) (smbprovision.Journal, bool, error) {
 	accountFD, err := unix.Openat(o.operations, account.ID, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return smbprovision.Journal{}, false, ErrUnavailable
@@ -544,7 +558,7 @@ func (o *Owner) loadSMBForAccount(account serviceaccounts.Account, native identi
 		return smbprovision.Journal{}, false, ErrUnavailable
 	}
 	if store == nil {
-		if !recoverInterrupted {
+		if mode == loadedSnapshot {
 			return smbprovision.Journal{}, false, ErrUnavailable
 		}
 		store, err = smbprovision.Open(fmt.Sprintf("/proc/self/fd/%d/smb", accountFD), o.smbBackend)
@@ -555,7 +569,7 @@ func (o *Owner) loadSMBForAccount(account serviceaccounts.Account, native identi
 		o.smbInodes[account.ID] = st.Ino
 	}
 	var j smbprovision.Journal
-	if recoverInterrupted {
+	if mode == recoverSnapshot {
 		j, err = store.RecoverInterrupted()
 	} else {
 		j, err = store.Load()
@@ -1028,6 +1042,39 @@ func (op *SMBOperation) SetPasswordDisabled(ctx context.Context, expected uint64
 	}
 	err = store.SetPasswordDisabled(ctx, expected, secret)
 	return o.smbFailure(err)
+}
+
+// ResetReviewedSambaPassword uses the review Owner's retained stores and the
+// stopped backend fixed by the local console. Ordinary Owners cannot use it.
+func (o *Owner) ResetReviewedSambaPassword(ctx context.Context, expected smbprovision.Journal, secret []byte, backend smbprovision.Backend) error {
+	return o.withReviewedSambaJournal(ctx, expected, func(store *smbprovision.Store) error {
+		return store.ResetReviewedPassword(ctx, expected, secret, backend)
+	})
+}
+
+// DisableReviewedSambaAccount fences an original entry under stopped authority
+// while leaving its credential journal in review.
+func (o *Owner) DisableReviewedSambaAccount(ctx context.Context, expected smbprovision.Journal, backend smbprovision.Backend) error {
+	return o.withReviewedSambaJournal(ctx, expected, func(store *smbprovision.Store) error {
+		return store.DisableReviewedAccount(ctx, expected, backend)
+	})
+}
+
+func (o *Owner) withReviewedSambaJournal(ctx context.Context, expected smbprovision.Journal, operate func(*smbprovision.Store) error) error {
+	if err := o.enter(ctx); err != nil {
+		return err
+	}
+	defer o.mu.Unlock()
+	_, _, journals, _, err := o.nativeEvidenceLocked(ctx, true)
+	if err != nil {
+		return err
+	}
+	for _, current := range journals {
+		if current == expected && current.Phase == smbprovision.ReviewRequired {
+			return o.smbFailure(operate(o.smbJournals[current.Account.ID]))
+		}
+	}
+	return smbprovision.ErrConflict
 }
 
 // Enable is a separate explicit, revision-checked action. It never runs as a

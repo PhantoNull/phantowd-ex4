@@ -83,7 +83,7 @@ func main() {
 	expectedISCSIRevision := flag.String("expected-iscsi-credential-revision", "", "confirmed current CHAP vault revision for offline rotation")
 	configureSamba := flag.String("configure-rc0-samba-account", "", "review accounts or prepare and rotate a Samba account from inherited RC0 state directory 3")
 	sambaIdentityID := flag.String("rc0-samba-identity-id", "", "exact provisioned identity ID for Samba account configuration")
-	expectedSambaRevision := flag.String("expected-samba-revision", "", "confirmed Samba journal revision for an offline rotation change")
+	expectedSambaRevision := flag.String("expected-samba-revision", "", "Samba journal revision for a stopped passdb review or offline rotation change")
 	verifySambaCode := flag.Bool("verify-rc0-samba-code", false, "verify the fixed isolated Samba code in this RC0 image")
 	runSambaChild := flag.Bool("run-rc0-samba-child", false, "start isolated Samba from inherited supervisor descriptors")
 	runSambaStatus := flag.Bool("run-rc0-samba-status", false, "read activity from the inherited isolated Samba root")
@@ -439,12 +439,18 @@ func main() {
 			var err error
 			revision, err = strconv.ParseUint(*expectedSambaRevision, 10, 64)
 			if err != nil || revision == 0 || strconv.FormatUint(revision, 10) != *expectedSambaRevision {
-				log.Fatal("Samba rotation requires a valid nonzero journal revision")
+				log.Fatal("Samba account operation requires a valid nonzero journal revision")
 			}
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		err := configureInheritedRC0SambaAccount(ctx, *configureSamba, *sambaIdentityID, revision, os.Stdin, os.Stdout)
 		stop()
+		if errors.Is(err, errRC0ConsoleUnavailable) {
+			log.Fatal("RC0 Samba input requires a foreground console")
+		}
+		if errors.Is(err, errRC0ConsoleInput) {
+			log.Fatal("RC0 Samba password is invalid or confirmation does not match")
+		}
 		if err != nil {
 			log.Fatal("RC0 Samba account configuration requires review")
 		}

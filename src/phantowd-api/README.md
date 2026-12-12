@@ -160,6 +160,42 @@ account changes or recovery. It omits local numeric identity assignments,
 Samba SIDs and credential data. The dashboard clears the table on refresh
 and session change. Account names are excluded from the support report.
 
+When ordinary RC0 startup finds an unresolved Samba journal and can verify
+the native identities, authenticated HTTPS can still show the stored account
+review. The data services requested for that boot remain withheld before
+storage admission. Runtime status reports `samba_journal_unresolved` for
+those services. The dashboard reads the stored journal without retrying
+the operation or contacting the Samba credential database.
+
+For an account already marked for review, the stopped root console accepts
+`--configure-rc0-samba-account=review-passdb` with
+`--rc0-samba-identity-id` and `--expected-samba-revision`. Stop management
+and withdraw the boot grant first. The command reports whether the entry
+with the journal's recorded identity is currently enabled, disabled or
+absent. A present entry without the same recorded SID is refused. The
+report omits the SID, Unix identifiers and credentials. The command
+preserves the account journal and the passdb setting. An observation
+alone leaves the review open.
+
+For an original entry still observed as enabled, the stopped root console
+accepts `--configure-rc0-samba-account=disable-reviewed-account` with the
+account ID and current journal revision. It checks the recorded SID,
+blocks authentication and confirms the same entry is disabled. A matching
+already-disabled entry needs no further change. Review remains open until
+the credential is explicitly recovered.
+
+For the same entry already verified as disabled, the stopped root console
+accepts `--configure-rc0-samba-account=reset-reviewed-password` with that
+account ID and journal revision. Supply a new password on private stdin.
+The operation checks the recorded SID and disabled state before committing
+password intent, then confirms the same entry is still disabled. It leaves
+ambiguous outcomes in review. Re-enabling access requires a separate
+explicit operation.
+
+The [RC0 maintenance console](SMB-CREDENTIAL-LIFECYCLE.md#rc0-maintenance-console)
+provides a masked, confirmed password prompt for interactive Samba recovery.
+The stdin-based flags remain available to trusted automation.
+
 **Check recorded Samba sessions** uses an authenticated, same-origin
 `GET /api/v1/nas-services/samba-session-counts` with no input. Schema
 version 1 uses scope `recorded-samba-sessions` and returns the admitted

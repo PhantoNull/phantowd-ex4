@@ -24,6 +24,19 @@ func runInitialStateConsole(cmd *exec.Cmd, admin []byte) error {
 	if err := json.Unmarshal(admin, &input); err != nil {
 		return errors.New("invalid console fixture input")
 	}
+	return runFixtureSecretConsole(cmd, []consoleExchange{
+		{"Administrator username: ", input.Username},
+		{"Administrator password: ", input.Password},
+		{"Repeat administrator password: ", input.Password},
+	}, input.Password)
+}
+
+type consoleExchange struct {
+	prompt string
+	line   string
+}
+
+func runFixtureSecretConsole(cmd *exec.Cmd, exchanges []consoleExchange, secrets ...string) error {
 	fd, err := unix.Open("/dev/ptmx", unix.O_RDWR|unix.O_NONBLOCK|unix.O_CLOEXEC|unix.O_NOCTTY, 0)
 	if err != nil {
 		return err
@@ -47,7 +60,10 @@ func runInitialStateConsole(cmd *exec.Cmd, admin []byte) error {
 		return errors.New("cannot establish the guest console settings")
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
+	cmd.Stdin, cmd.Stdout = slave, slave
+	if cmd.Stderr == nil {
+		cmd.Stderr = slave
+	}
 	if err := cmd.Start(); err != nil {
 		return err
 	}
@@ -63,11 +79,7 @@ func runInitialStateConsole(cmd *exec.Cmd, admin []byte) error {
 	}
 	reader := bufio.NewReader(master)
 	var transcript bytes.Buffer
-	for _, exchange := range []struct{ prompt, line string }{
-		{"Administrator username: ", input.Username},
-		{"Administrator password: ", input.Password},
-		{"Repeat administrator password: ", input.Password},
-	} {
+	for _, exchange := range exchanges {
 		suffix := []byte(exchange.prompt)
 		for !bytes.HasSuffix(transcript.Bytes(), suffix) {
 			b, err := reader.ReadByte()
@@ -78,10 +90,15 @@ func runInitialStateConsole(cmd *exec.Cmd, admin []byte) error {
 			transcript.WriteByte(b)
 		}
 		masked, err := unix.IoctlGetTermios(int(slave.Fd()), unix.TCGETS)
-		if err != nil || masked.Lflag&(unix.ECHO|unix.ECHONL) != 0 ||
-			bytes.Contains(transcript.Bytes(), []byte(input.Password)) {
+		if err != nil || masked.Lflag&(unix.ECHO|unix.ECHONL) != 0 {
 			clear(transcript.Bytes())
 			return errors.New("guest console input was not masked")
+		}
+		for _, secret := range secrets {
+			if bytes.Contains(transcript.Bytes(), []byte(secret)) {
+				clear(transcript.Bytes())
+				return errors.New("guest console input was not masked")
+			}
 		}
 		clear(transcript.Bytes())
 		transcript.Reset()
@@ -89,12 +106,10 @@ func runInitialStateConsole(cmd *exec.Cmd, admin []byte) error {
 			return err
 		}
 	}
-	if err := cmd.Wait(); err != nil {
-		return err
-	}
+	waitErr := cmd.Wait()
 	after, err := unix.IoctlGetTermios(int(slave.Fd()), unix.TCGETS)
 	if err != nil || *after != *before {
 		return errors.New("guest console settings were not restored")
 	}
-	return nil
+	return waitErr
 }

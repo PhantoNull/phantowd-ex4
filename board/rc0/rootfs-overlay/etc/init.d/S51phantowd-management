@@ -14,12 +14,29 @@ case "${1:-}:$#" in
         ;;
     retain-update-trial-stage:2) exec /usr/bin/phantowd-api "--retain-rc0-update-trial-stage=$2" ;;
     restore-update-trial-review:2) exec /usr/bin/phantowd-api "--restore-rc0-update-trial-review=$2" ;;
+    samba-review-accounts:1) exec /usr/bin/phantowd-api --configure-rc0-samba-account=review-accounts ;;
+    samba-review-journal:2)
+        exec /usr/bin/phantowd-api --configure-rc0-samba-account=review-journal "--rc0-samba-identity-id=$2"
+        ;;
+    samba-review-passdb:3|samba-disable-reviewed:3|samba-reset-reviewed-password:3|samba-reenable:3)
+        case "$1" in
+            samba-review-passdb) action=review-passdb ;;
+            samba-disable-reviewed) action=disable-reviewed-account ;;
+            samba-reset-reviewed-password) action=reset-reviewed-password-console ;;
+            samba-reenable) action=reenable ;;
+        esac
+        exec /usr/bin/phantowd-api "--configure-rc0-samba-account=$action" \
+            "--rc0-samba-identity-id=$2" "--expected-samba-revision=$3"
+        ;;
     *)
         echo 'Usage: S51phantowd-management {start|stop|stop-nfs-drained|status|state-media|cooling-status}' >&2
         echo '       S51phantowd-management {maintenance-stop|maintenance-stop-nfs-drained}' >&2
         echo '       S51phantowd-management update-trial [CANDIDATE_SHA256 FALLBACK_SHA256]' >&2
         echo '       S51phantowd-management retain-update-trial-stage APPROVAL_SHA256 3<STATE_DIRECTORY 4<APPROVAL_FILE' >&2
         echo '       S51phantowd-management restore-update-trial-review APPROVAL_SHA256 3<STATE_DIRECTORY 4<APPROVAL_FILE' >&2
+        echo '       S51phantowd-management samba-review-accounts 3<STATE_DIRECTORY' >&2
+        echo '       S51phantowd-management samba-review-journal ACCOUNT_ID 3<STATE_DIRECTORY' >&2
+        echo '       S51phantowd-management {samba-review-passdb|samba-disable-reviewed|samba-reset-reviewed-password|samba-reenable} ACCOUNT_ID REVISION 3<STATE_DIRECTORY' >&2
         exit 2
         ;;
 esac
