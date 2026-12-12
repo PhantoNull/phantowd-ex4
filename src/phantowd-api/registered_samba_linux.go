@@ -316,11 +316,11 @@ func (s *registeredSamba) sessionCounts(ctx context.Context) (smbprovision.Sessi
 }
 
 func (s *registeredSamba) logoffAccount(ctx context.Context, expected uint64, id string) error {
-	if s == nil || ctx.Err() != nil || !s.mu.TryLock() {
+	if s == nil || ctx.Err() != nil || !s.lockAccountOperation(ctx) {
 		return errRC0LogoffRefused
 	}
 	defer s.mu.Unlock()
-	if !s.started || s.stopped || s.closed || s.review != nil || s.accounts.Revision != expected {
+	if !s.started || s.stopped || s.closed || s.review != nil || s.accounts.Revision != expected || ctx.Err() != nil {
 		return errRC0LogoffRefused
 	}
 	err := s.daemon.LogoffAccount(ctx, s.accounts, id)
@@ -352,18 +352,8 @@ func (s *registeredSamba) disableAccount(ctx context.Context, registry, journal 
 	}) {
 		return naspolicystore.ErrConflict
 	}
-	// The storage watcher can be sampling the original media. Wait briefly
-	// at admission without retrying any account operation.
-	admission, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
-	defer cancel()
-	retry := time.NewTicker(50 * time.Millisecond)
-	defer retry.Stop()
-	for !s.mu.TryLock() {
-		select {
-		case <-admission.Done():
-			return naspolicystore.ErrBusy
-		case <-retry.C:
-		}
+	if !s.lockAccountOperation(ctx) {
+		return naspolicystore.ErrBusy
 	}
 	defer s.mu.Unlock()
 	if !s.started || s.stopped || s.closed || s.review != nil || ctx.Err() != nil {
@@ -408,6 +398,28 @@ func (s *registeredSamba) disableAccount(ctx context.Context, registry, journal 
 		return s.retainDisableReview("daemon inputs", err)
 	}
 	return nil
+}
+
+// The storage watcher can be sampling the original media. Wait briefly
+// before admitting an account operation so each accepted request runs once.
+func (s *registeredSamba) lockAccountOperation(ctx context.Context) bool {
+	if s.mu.TryLock() {
+		return true
+	}
+	admission, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+	defer cancel()
+	poll := time.NewTicker(50 * time.Millisecond)
+	defer poll.Stop()
+	for {
+		select {
+		case <-admission.Done():
+			return false
+		case <-poll.C:
+			if admission.Err() == nil && s.mu.TryLock() {
+				return true
+			}
+		}
+	}
 }
 
 func (s *registeredSamba) retainDisableReview(stage string, cause error) error {

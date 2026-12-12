@@ -95,3 +95,29 @@ func TestRC0SambaLogoffRequiresAnExactAccountFrame(t *testing.T) {
 		})
 	}
 }
+
+func TestRegisteredSambaAccountAdmissionWaitsForOwner(t *testing.T) {
+	var service registeredSamba
+	service.mu.Lock()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	released := make(chan struct{})
+	timer := time.AfterFunc(75*time.Millisecond, func() {
+		close(released)
+		service.mu.Unlock()
+	})
+	defer timer.Stop()
+	if !service.lockAccountOperation(ctx) {
+		t.Fatal("account operation refused during a short owner sample")
+	}
+	defer service.mu.Unlock()
+	select {
+	case <-released:
+	default:
+		t.Fatal("admission acquired a lock that was still held")
+	}
+	cancel()
+	if service.lockAccountOperation(ctx) {
+		t.Fatal("canceled operation acquired the busy owner")
+	}
+}
