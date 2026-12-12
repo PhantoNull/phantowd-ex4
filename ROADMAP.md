@@ -3011,9 +3011,13 @@ milestone before enabling its controls; M1/M6 for deployment.
   reproduced the ext2 and native SquashFS/XZ images. The replay verified 36
   archives, 30 guest reports and both packaged SBOMs. The independently built
   executable matched the installed binary and authenticated measurements from
-  both ARMv5 guests. The wider operator workflows and physical appliance
-  performance need qualification.
-  [PR #361 RC0 comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48909975275)
+  both ARMv5 guests. The ordinary QEMU replay verified four build archives,
+  including the RAID1 rebuild result and the unchanged EX4 research DTB.
+  GitHub integrated the tested tree and its ordered parents as
+  `12027c7b`. The wider operator workflows and physical appliance performance
+  need qualification.
+  [PR #361 RC0 comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48909975275) ·
+  [ARMv5 baseline](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48909975285)
   In a second same-origin tab, a sign-out or password change clears the
   displayed observations and derived support report. This also applies if
   a submitted change has an uncertain outcome. The browser sends a fixed
