@@ -484,6 +484,8 @@ jobs:
             ${{ runner.temp }}/phantowd-rc0/rc0-management.iscsi-storage-loss-client.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.mixed-server.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.mixed-client.log
+            ${{ runner.temp }}/phantowd-rc0/rc0-management.mixed-samba-disable-server.log
+            ${{ runner.temp }}/phantowd-rc0/rc0-management.mixed-samba-disable-client.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.mixed-cooling-loss-server.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.mixed-cooling-loss-client.log
             ${{ runner.temp }}/phantowd-rc0/rc0-management.mixed-storage-read-only-server.log

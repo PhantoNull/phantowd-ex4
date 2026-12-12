@@ -34,7 +34,7 @@ func mixedRoundFile(round int) (name, payload string) {
 	return name, "RC0 concurrent transfer " + name + "\n"
 }
 
-func mixedServer(ctx context.Context, credentials, secret []byte, loss mixedLoss) error {
+func mixedServer(ctx context.Context, credentials, secret []byte, loss mixedLoss, disableSamba bool) error {
 	nic, err := nfsInterface("52:54:00:12:34:01")
 	if err != nil {
 		return err
@@ -233,7 +233,10 @@ func mixedServer(ctx context.Context, credentials, secret []byte, loss mixedLoss
 			return fmt.Errorf("final CPU sample: %w", err)
 		}
 		cpuActive, cpuTotal, err = guestCPUTicks(cpuStart, cpuEnd)
-		return err
+		if err != nil || !disableSamba {
+			return err
+		}
+		return proveMixedSambaDisable(ctx, peer, client, smbDir, nfsDir, backing, uid, gid)
 	})
 	if err != nil {
 		return fmt.Errorf("mixed transfer and management: %w", err)
@@ -319,7 +322,7 @@ func drainMixedServices(ctx context.Context, peer net.Conn, credentials []byte) 
 	return nil
 }
 
-func mixedClient(ctx context.Context, loss mixedLoss) error {
+func mixedClient(ctx context.Context, loss mixedLoss, disableSamba bool) error {
 	nic, err := nfsInterface("52:54:00:12:34:02")
 	if err != nil {
 		return err
@@ -395,17 +398,25 @@ func mixedClient(ctx context.Context, loss mixedLoss) error {
 			}
 		}
 	}
+	if disableSamba {
+		if err := proveMixedSambaDisableClient(ctx, peer, iscsiInput, reader); err != nil {
+			return err
+		}
+		reapMixedClient(smb)
+	}
 	if err := readNFSTestMessage(peer, "release-files\n"); err != nil {
 		return err
 	}
 	if err := unix.Unmount(rc0NFSClientDir, 0); err != nil {
 		return err
 	}
-	if _, err := io.WriteString(smbInput, "quit\n"); err != nil {
-		return err
-	}
-	if err := errors.Join(smbInput.Close(), smb.Wait()); err != nil {
-		return err
+	if !disableSamba {
+		if _, err := io.WriteString(smbInput, "quit\n"); err != nil {
+			return err
+		}
+		if err := errors.Join(smbInput.Close(), smb.Wait()); err != nil {
+			return err
+		}
 	}
 	if _, err := io.WriteString(peer, "files-closed\n"); err != nil {
 		return err

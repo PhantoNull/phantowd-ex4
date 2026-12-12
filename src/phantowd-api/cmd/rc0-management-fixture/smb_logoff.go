@@ -64,6 +64,25 @@ func proveFixtureSambaLogoff(ctx context.Context, conn net.Conn, credentials []b
 	return nil
 }
 
+const fixtureSambaDisablePath = "/api/v1/nas-services/samba-disable"
+
+func fixtureSambaDisableBody(id, registry, journal string) []byte {
+	return fmt.Appendf(nil, `{"account_id":%q,"registry_revision":%q,"journal_revision":%q}`, id, registry, journal)
+}
+
+func fixtureSambaDisableClient(ctx context.Context, client *http.Client) (*http.Client, string, error) {
+	session, err := fixtureManagementRequest(ctx, client, http.MethodGet, "/api/v1/auth/session", nil, "", http.StatusOK)
+	var auth struct {
+		CSRF string `json:"csrf_token"`
+	}
+	if err != nil || json.Unmarshal(session, &auth) != nil || len(auth.CSRF) != 43 {
+		return nil, "", errors.New("fixture disable session unavailable")
+	}
+	mutation := *client
+	mutation.Timeout = 18 * time.Second
+	return &mutation, auth.CSRF, nil
+}
+
 func proveFixtureManagedSambaDisable(ctx context.Context, conn net.Conn, client *http.Client) error {
 	if err := readNFSTestMessage(conn, "disable-clients-held\n"); err != nil {
 		return err
@@ -73,20 +92,12 @@ func proveFixtureManagedSambaDisable(ctx context.Context, conn net.Conn, client 
 	if err := awaitFixtureLogoffSessionCounts(ctx, client, 2, 1); err != nil {
 		return fmt.Errorf("read sessions before managed disable: %w", err)
 	}
-	session, err := fixtureManagementRequest(ctx, client, http.MethodGet, "/api/v1/auth/session", nil, "", http.StatusOK)
-	var auth struct {
-		CSRF string `json:"csrf_token"`
+	mutation, csrf, err := fixtureSambaDisableClient(ctx, client)
+	if err != nil {
+		return err
 	}
-	if err != nil || json.Unmarshal(session, &auth) != nil || len(auth.CSRF) != 43 {
-		return errors.New("fixture disable session unavailable")
-	}
-	mutation := *client
-	mutation.Timeout = 18 * time.Second
-	const path = "/api/v1/nas-services/samba-disable"
-	body := func(id, registry, journal string) []byte {
-		return fmt.Appendf(nil, `{"account_id":%q,"registry_revision":%q,"journal_revision":%q}`, id, registry, journal)
-	}
-	confirmed := body(smbID, "5", "13")
+	path := fixtureSambaDisablePath
+	confirmed := fixtureSambaDisableBody(smbID, "5", "13")
 	anonymous := &http.Client{Transport: client.Transport, Timeout: client.Timeout}
 	if _, err := fixtureManagementRequest(ctx, anonymous, http.MethodPost, path, confirmed, "", http.StatusUnauthorized); err != nil {
 		return err
@@ -99,15 +110,15 @@ func proveFixtureManagedSambaDisable(ctx context.Context, conn net.Conn, client 
 		{"unknown-account", "5", "13", "unknown account"},
 	}
 	for _, request := range refused {
-		if _, err := fixtureManagementRequest(ctx, &mutation, http.MethodPost, path,
-			body(request.id, request.registry, request.journal), auth.CSRF, http.StatusConflict); err != nil {
+		if _, err := fixtureManagementRequest(ctx, mutation, http.MethodPost, path,
+			fixtureSambaDisableBody(request.id, request.registry, request.journal), csrf, http.StatusConflict); err != nil {
 			return fmt.Errorf("managed disable did not refuse %s: %w", request.reason, err)
 		}
 	}
 	if err := awaitFixtureLogoffSessionCounts(ctx, client, 2, 1); err != nil {
 		return fmt.Errorf("read sessions after refused managed disables: %w", err)
 	}
-	reply, err := fixtureManagementRequest(ctx, &mutation, http.MethodPost, path, confirmed, auth.CSRF, http.StatusOK)
+	reply, err := fixtureManagementRequest(ctx, mutation, http.MethodPost, path, confirmed, csrf, http.StatusOK)
 	if err != nil || !bytes.Equal(bytes.TrimSpace(reply), fmt.Appendf(nil, `{"account_id":%q,"registry_revision":"5","journal_revision":"15","status":"disabled"}`, smbID)) {
 		return fmt.Errorf("managed disable outcome did not confirm revision 15: %q: %w", reply, err)
 	}
@@ -117,7 +128,7 @@ func proveFixtureManagedSambaDisable(ctx context.Context, conn net.Conn, client 
 	if err := inspectFixtureSambaAccountHTTPS(ctx, client, "disabled", 15); err != nil {
 		return err
 	}
-	if _, err := fixtureManagementRequest(ctx, &mutation, http.MethodPost, path, confirmed, auth.CSRF, http.StatusConflict); err != nil {
+	if _, err := fixtureManagementRequest(ctx, mutation, http.MethodPost, path, confirmed, csrf, http.StatusConflict); err != nil {
 		return fmt.Errorf("original disable request was not refused after confirmation: %w", err)
 	}
 	if _, err := io.WriteString(conn, "disable-confirmed\n"); err != nil {
@@ -133,12 +144,18 @@ func proveFixtureManagedSambaDisable(ctx context.Context, conn net.Conn, client 
 // Admission checks can hold the supervisor lock briefly. Allow the diagnostic
 // read to recover from 503 while requiring the first complete result to match.
 func awaitFixtureLogoffSessionCounts(ctx context.Context, client *http.Client, writer, peer int) error {
+	return awaitFixtureSambaDiagnostic(ctx, func(ctx context.Context) error {
+		return inspectFixtureSambaSessionCounts(ctx, client, writer, peer)
+	})
+}
+
+func awaitFixtureSambaDiagnostic(ctx context.Context, observe func(context.Context) error) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	retry := time.NewTicker(250 * time.Millisecond)
 	defer retry.Stop()
 	for {
-		err := inspectFixtureSambaSessionCounts(ctx, client, writer, peer)
+		err := observe(ctx)
 		var status fixtureManagementStatusError
 		if !errors.As(err, &status) || status.got != http.StatusServiceUnavailable || status.want != http.StatusOK {
 			return err
