@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"math"
 	"sync"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/revisionstore"
@@ -39,7 +40,7 @@ type OfflineDisableBackend interface {
 }
 
 // Store owns one account's Samba credential journal in a caller-provisioned
-// private directory. It exposes no reset, disable, delete, or secret persistence.
+// private directory. It never persists supplied secrets.
 // Never copy a Store.
 type Store struct {
 	mu      sync.Mutex
@@ -446,6 +447,55 @@ func (s *Store) SetPasswordDisabled(ctx context.Context, expected uint64, secret
 	if observed.validateFor(j.Account, true) != nil || !observed.Present || observed.SID != j.SID {
 		return s.review(j)
 	}
+	return s.setPasswordWithIntent(ctx, j, secret, s.backend, func() bool { return ctx.Err() == nil })
+}
+
+// ResetReviewedPassword applies a new, explicitly supplied password to the
+// same already-disabled account under retained stopped-service authority.
+// It uses the ordinary password intent and leaves successful accounts disabled.
+func (s *Store) ResetReviewedPassword(ctx context.Context, expected Journal, secret []byte, backend Backend) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.engine == nil {
+		return revisionstore.ErrClosed
+	}
+	stopped, ok := backend.(OfflineDisableBackend)
+	if ctx == nil || !ValidPassword(secret) || !ok {
+		return ErrInvalid
+	}
+	ready := func() bool { return ctx.Err() == nil && stopped.CanDisableOffline(ctx) }
+	if !ready() {
+		return ErrInvalid
+	}
+	j, err := s.engine.Load()
+	if err != nil {
+		return err
+	}
+	if j != expected || j.Phase != ReviewRequired || j.Revision > math.MaxUint64-2 {
+		return ErrConflict
+	}
+	observed, err := backend.Observe(ctx, j.Account)
+	if err != nil || observed.validateFor(j.Account, true) != nil ||
+		!observed.Present || observed.SID != j.SID || !ready() {
+		return ErrReview
+	}
+	if j.Revision%2 == 0 {
+		// Record only a new review revision before the even password intent.
+		// Losing power here leaves the account quarantined and calls no worker.
+		checkpoint := j
+		checkpoint.Revision++
+		if err := s.engine.Commit(j.Revision, checkpoint); err != nil {
+			return err
+		}
+		j = checkpoint
+	}
+	return s.setPasswordWithIntent(ctx, j, secret, backend, ready)
+}
+
+func (s *Store) setPasswordWithIntent(ctx context.Context, j Journal, secret []byte, backend Backend, ready func() bool) error {
+	if !ready() {
+		return ErrReview
+	}
 	intent := j
 	intent.Revision++
 	intent.Phase = PasswordIntent
@@ -454,11 +504,11 @@ func (s *Store) SetPasswordDisabled(ctx context.Context, expected uint64, secret
 	}
 	copyOfSecret := bytes.Clone(secret)
 	defer clear(copyOfSecret)
-	if ctx.Err() != nil || s.backend.SetPasswordDisabled(ctx, j.Account, copyOfSecret) != nil || ctx.Err() != nil {
+	if !ready() || backend.SetPasswordDisabled(ctx, j.Account, copyOfSecret) != nil || !ready() {
 		return s.review(intent)
 	}
-	after, err := s.backend.Observe(ctx, j.Account)
-	if err != nil || after.validateFor(j.Account, true) != nil || !after.Present || after.SID != j.SID {
+	after, err := backend.Observe(ctx, j.Account)
+	if err != nil || !ready() || after.validateFor(j.Account, true) != nil || !after.Present || after.SID != j.SID {
 		return s.review(intent)
 	}
 	confirmed := intent

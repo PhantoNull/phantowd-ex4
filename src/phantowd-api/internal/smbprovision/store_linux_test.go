@@ -5,11 +5,13 @@
 package smbprovision
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -443,6 +445,84 @@ func TestAmbiguousCreateIsReviewAndNeverReplayed(t *testing.T) {
 	defer reopened.Close()
 	if err := reopened.Step(context.Background(), 3); !errors.Is(err, ErrReview) || b.createCalls != 1 {
 		t.Fatal("ambiguous create was replayed after reopen", err, b.createCalls)
+	}
+}
+
+func TestResetReviewedPasswordRequiresAStoppedDisabledOriginal(t *testing.T) {
+	for _, control := range []struct {
+		name        string
+		even        bool
+		mutationErr bool
+	}{
+		{name: "even review revision", even: true},
+		{name: "odd review revision"},
+		{name: "ambiguous result remains review", mutationErr: true},
+	} {
+		t.Run(control.name, func(t *testing.T) {
+			ctx := context.Background()
+			b := &modeledOfflineDisable{stopped: true}
+			s, directory := privateStore(t, b)
+			if err := s.Begin(ctx, 5, testAccount); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Step(ctx, 1); err != nil {
+				t.Fatal(err)
+			}
+			j, err := s.Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			j.Phase, j.Revision = ReviewRequired, 4
+			if err := s.engine.Commit(3, j); err != nil {
+				t.Fatal(err)
+			}
+			if !control.even {
+				j.Revision++
+				if err := s.engine.Commit(4, j); err != nil {
+					t.Fatal(err)
+				}
+			}
+			secret := []byte("new-test-review-password")
+			stale := j
+			stale.Revision--
+			if err := s.ResetReviewedPassword(ctx, stale, secret, b); !errors.Is(err, ErrConflict) {
+				t.Fatal("stale revision accepted:", err)
+			}
+			b.stopped = false
+			if err := s.ResetReviewedPassword(ctx, j, secret, b); !errors.Is(err, ErrInvalid) {
+				t.Fatal("active service accepted:", err)
+			}
+			b.stopped, b.observation.Disabled = true, false
+			if err := s.ResetReviewedPassword(ctx, j, secret, b); !errors.Is(err, ErrReview) {
+				t.Fatal("enabled account accepted:", err)
+			}
+			b.observation.Disabled, b.observation.SID = true, "S-1-5-21-1-2-3-1002"
+			if err := s.ResetReviewedPassword(ctx, j, secret, b); !errors.Is(err, ErrReview) {
+				t.Fatal("different SID accepted:", err)
+			}
+			if unchanged, err := s.Load(); err != nil || unchanged != j || b.setCalls != 0 {
+				t.Fatal("refusal changed the journal or dispatched a password worker:", unchanged, err)
+			}
+			b.observation.SID = testSID
+			want := CredentialSetDisabled
+			if control.mutationErr {
+				b.passwordErr = errors.New("private worker detail")
+				want = ReviewRequired
+			}
+			err = s.ResetReviewedPassword(ctx, j, secret, b)
+			if (control.mutationErr && !errors.Is(err, ErrReview)) || (!control.mutationErr && err != nil) {
+				t.Fatal("unexpected reset result:", err)
+			}
+			after, err := s.RecoverInterrupted()
+			if err != nil || after.Phase != want || after.Revision != 7 || after.SID != testSID ||
+				!b.observation.Disabled || b.enableCalls != 0 || b.disableCalls != 0 || b.setCalls != 1 {
+				t.Fatal("reset either failed to settle or replayed:", after, err)
+			}
+			raw, err := os.ReadFile(filepath.Join(directory, "smb-operation.json"))
+			if err != nil || bytes.Contains(raw, secret) {
+				t.Fatal("secret persisted in the journal:", err)
+			}
+		})
 	}
 }
 

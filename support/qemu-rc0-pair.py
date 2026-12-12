@@ -185,6 +185,8 @@ PAIRS = {
             "account=review-required service=withheld storage=unbound passdb=unchanged journal_revision=9",
             "PHANTOWD_RC0_SMB_PASSDB_REVIEW boot=withdrawn enabled=observed disabled=observed "
             "stale=refused journals=unchanged passdb=unchanged",
+            "PHANTOWD_RC0_SMB_REVIEW_PASSWORD reset=verified enabled_peer=refused stale=refused "
+            "disabled_before_enable=verified new_login=verified drain=verified",
             "PHANTOWD_RC0_STATE_UNMOUNTED phase=smb-server",
         ),
         "client": (
@@ -195,6 +197,7 @@ PAIRS = {
             "PHANTOWD_RC0_SMB_ROTATION_CLIENT old_password=refused new_password=authenticated prior_file=verified acl=retained",
             "PHANTOWD_RC0_SAMBA_OWNED_LOGOFF_CLIENT original_peer_read=verified fresh_writer_login=verified",
             "PHANTOWD_RC0_SAMBA_MANAGED_DISABLE_CLIENT original_peer_read=verified fresh_writer_login=refused",
+            "PHANTOWD_RC0_SMB_REVIEW_PASSWORD_CLIENT previous=refused replacement=authenticated original_file=verified",
             SMB_CLIENT,
         ),
     },

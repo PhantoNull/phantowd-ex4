@@ -23,6 +23,7 @@ const (
 	rc0EnableSambaAccount   = "enable"
 	rc0ReviewSambaJournal   = "review-journal"
 	rc0ReviewSambaPassdb    = "review-passdb"
+	rc0ResetReviewedSamba   = "reset-reviewed-password"
 	rc0ReviewSambaRotation  = "review-rotation"
 	rc0DisableForRotation   = "disable-for-rotation"
 	rc0ReplaceSambaPassword = "replace-password"
@@ -54,7 +55,7 @@ func configureInheritedRC0SambaAccount(ctx context.Context, action, id string, e
 			return errRC0Review
 		}
 		rotation = true
-	case rc0DisableForRotation, rc0ReplaceSambaPassword, rc0ReenableSambaAccount:
+	case rc0DisableForRotation, rc0ReplaceSambaPassword, rc0ReenableSambaAccount, rc0ResetReviewedSamba:
 		rotation, needsRevision = true, true
 	}
 	if needsRevision != (expected != 0) {
@@ -62,7 +63,7 @@ func configureInheritedRC0SambaAccount(ctx context.Context, action, id string, e
 	}
 	switch action {
 	case rc0CreateSambaAccount, rc0EnableSambaAccount, rc0ReviewSambaRotation, rc0DisableForRotation, rc0ReenableSambaAccount:
-	case rc0SetSambaPassword, rc0ReplaceSambaPassword:
+	case rc0SetSambaPassword, rc0ReplaceSambaPassword, rc0ResetReviewedSamba:
 		if input == nil {
 			return errRC0Review
 		}
@@ -74,6 +75,9 @@ func configureInheritedRC0SambaAccount(ctx context.Context, action, id string, e
 		}
 	default:
 		return errRC0Review
+	}
+	if action == rc0ResetReviewedSamba {
+		return resetInheritedRC0SambaReviewPassword(ctx, id, expected, secret)
 	}
 	var reject func(*os.File) bool
 	if needsRevision || action == rc0SetSambaPassword || action == rc0EnableSambaAccount {

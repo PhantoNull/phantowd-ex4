@@ -1044,6 +1044,25 @@ func (op *SMBOperation) SetPasswordDisabled(ctx context.Context, expected uint64
 	return o.smbFailure(err)
 }
 
+// ResetReviewedSambaPassword uses the review Owner's retained stores and the
+// stopped backend fixed by the local console. Ordinary Owners cannot use it.
+func (o *Owner) ResetReviewedSambaPassword(ctx context.Context, expected smbprovision.Journal, secret []byte, backend smbprovision.Backend) error {
+	if err := o.enter(ctx); err != nil {
+		return err
+	}
+	defer o.mu.Unlock()
+	_, _, journals, _, err := o.nativeEvidenceLocked(ctx, true)
+	if err != nil {
+		return err
+	}
+	for _, current := range journals {
+		if current == expected && current.Phase == smbprovision.ReviewRequired {
+			return o.smbFailure(o.smbJournals[current.Account.ID].ResetReviewedPassword(ctx, expected, secret, backend))
+		}
+	}
+	return smbprovision.ErrConflict
+}
+
 // Enable is a separate explicit, revision-checked action. It never runs as a
 // side effect of account creation or password assignment.
 func (op *SMBOperation) Enable(ctx context.Context, expected uint64) error {

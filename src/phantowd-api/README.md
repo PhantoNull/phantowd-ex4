@@ -177,6 +177,14 @@ report omits the SID, Unix identifiers and credentials. The command
 preserves the account journal and the passdb setting. An observation
 alone leaves the review open.
 
+For the same entry already verified as disabled, the stopped root console
+accepts `--configure-rc0-samba-account=reset-reviewed-password` with that
+account ID and journal revision. Supply a new password on private stdin.
+The operation checks the recorded SID and disabled state before committing
+password intent, then confirms the same entry is still disabled. It leaves
+ambiguous outcomes in review. Re-enabling access requires a separate
+explicit operation.
+
 **Check recorded Samba sessions** uses an authenticated, same-origin
 `GET /api/v1/nas-services/samba-session-counts` with no input. Schema
 version 1 uses scope `recorded-samba-sessions` and returns the admitted

@@ -26,6 +26,7 @@ import (
 
 const (
 	fixtureRotatedSMBPassword = "rc0-test-password-after-explicit-rotation"
+	fixtureReviewedPassword   = "rc0-test-password-after-stopped-review"
 	fixturePeerSMBPassword    = "rc0-test-unrelated-peer-password"
 	fixturePeerSMBName        = "rc0peer"
 	fixturePeerSMBID          = "fixture-peer"
@@ -401,7 +402,7 @@ func proveFixtureSambaJournalReview(ctx context.Context, revision uint64) (resul
 	return nil
 }
 
-func proveFixtureSambaReviewBoot(ctx context.Context, credentials []byte, confirmed string) error {
+func proveFixtureSambaReviewBoot(ctx context.Context, peer net.Conn, credentials []byte, confirmed string) error {
 	const journalPath = identityRole + "/operations/" + fixturePeerSMBID + "/smb/smb-operation.json"
 	const passdbPath = sambaRole + "/private/passdb.tdb"
 	raw, err := os.ReadFile(journalPath)
@@ -465,7 +466,46 @@ func proveFixtureSambaReviewBoot(ctx context.Context, credentials []byte, confir
 		return errors.Join(errors.New("management-only startup changed the Samba passdb"), err)
 	}
 	fmt.Println("PHANTOWD_RC0_SMB_REVIEW_BOOT boot=init https=authenticated anonymous=refused account=review-required service=withheld storage=unbound passdb=unchanged journal_revision=9")
-	return proveFixtureStoppedPassdbReview(ctx, passdbPath, passdb, journalPath, recovered)
+	if err := proveFixtureStoppedPassdbReview(ctx, passdbPath, passdb, journalPath, recovered); err != nil {
+		return err
+	}
+	if err := resetFixtureReviewedPassword(ctx, passdbPath, passdb, journalPath, recovered); err != nil {
+		return err
+	}
+	// Restore the original peer record because its quarantine was induced by
+	// this fixture. The target's recovery still uses the normal console path.
+	if err := os.WriteFile(journalPath, raw, 0600); err != nil {
+		return err
+	}
+	if err := expectSMBRotationStatus(ctx, 17, smbprovision.CredentialSetDisabled); err != nil {
+		return err
+	}
+	if err := runFixtureSMBRotation(ctx, "reenable", 17, nil, nil); err != nil {
+		return err
+	}
+	if err := publishInitGrant(ctx, proof, func(plan *bootPlan) {
+		plan.PolicySHA256 = fmt.Sprintf("%x", sha256.Sum256([]byte(confirmed)))
+	}); err != nil {
+		return err
+	}
+	if err := runInitHook(ctx, "start"); err != nil {
+		return err
+	}
+	if err := proveFixtureSambaAccountHTTPS(ctx, credentials, "enabled", 19); err != nil {
+		return err
+	}
+	if _, err := io.WriteString(peer, "review-password-enabled\n"); err != nil {
+		return err
+	}
+	if err := readNFSTestMessage(peer, "review-password-verified\n"); err != nil {
+		return err
+	}
+	if err := errors.Join(runInitHook(ctx, "stop"), runtimeAbsent(), checkBootStorage(false),
+		checkPersistentServiceLocks(false), withdrawInitGrant(ctx)); err != nil {
+		return err
+	}
+	fmt.Println("PHANTOWD_RC0_SMB_REVIEW_PASSWORD reset=verified enabled_peer=refused stale=refused disabled_before_enable=verified new_login=verified drain=verified")
+	return nil
 }
 
 func proveFixtureStoppedPassdbReview(ctx context.Context, passdbPath string, passdb []byte, peerPath string, peerJournal []byte) error {
@@ -520,6 +560,78 @@ func proveFixtureStoppedPassdbReview(ctx context.Context, passdbPath string, pas
 	}
 	fmt.Println("PHANTOWD_RC0_SMB_PASSDB_REVIEW boot=withdrawn enabled=observed disabled=observed stale=refused journals=unchanged passdb=unchanged")
 	return checkPersistentServiceLocks(false)
+}
+
+func resetFixtureReviewedPassword(ctx context.Context, passdbPath string, passdb []byte, peerPath string, peerJournal []byte) error {
+	const writerPath = identityRole + "/operations/" + smbID + "/smb/smb-operation.json"
+	original, err := os.ReadFile(writerPath)
+	if err != nil {
+		return err
+	}
+	secret := []byte(fixtureReviewedPassword)
+	defer clear(secret)
+	reset := func(id, revision string) error {
+		cmd := exec.CommandContext(ctx, api, "--configure-rc0-samba-account=reset-reviewed-password",
+			"--rc0-samba-identity-id="+id, "--expected-samba-revision="+revision)
+		return provision(ctx, cmd, root, secret)
+	}
+	if !fixtureSMBMutationRefused(ctx, reset(smbID, "14")) || !fixtureSMBMutationRefused(ctx, reset(fixturePeerSMBID, "9")) {
+		return errors.New("review password reset accepted a stale revision or an enabled entry")
+	}
+	for _, control := range []struct {
+		path string
+		data []byte
+	}{{passdbPath, passdb}, {writerPath, original}, {peerPath, peerJournal}} {
+		actual, err := os.ReadFile(control.path)
+		match := bytes.Equal(actual, control.data)
+		clear(actual)
+		if err != nil || !match {
+			return errors.Join(errors.New("refused password reset changed retained evidence"), err)
+		}
+	}
+	if err := reset(smbID, "15"); err != nil {
+		return fmt.Errorf("reset reviewed disabled account: %w", err)
+	}
+	updated, err := os.ReadFile(writerPath)
+	if err != nil || bytes.Contains(updated, secret) {
+		return errors.Join(errors.New("password reset journal is unavailable or contains secret material"), err)
+	}
+	want, err := smbprovision.Decode(bytes.NewReader(original))
+	if err != nil {
+		return err
+	}
+	want.Phase, want.Revision = smbprovision.CredentialSetDisabled, 17
+	actual, err := smbprovision.Decode(bytes.NewReader(updated))
+	if err != nil || actual != want {
+		return errors.Join(errors.New("password reset did not settle the original identity as disabled"), err)
+	}
+	if peer, err := os.ReadFile(peerPath); err != nil || !bytes.Equal(peer, peerJournal) {
+		return errors.Join(errors.New("password reset changed the peer journal"), err)
+	}
+	return nil
+}
+
+func proveFixtureReviewedPasswordClient(ctx context.Context) error {
+	const destination = "/run/rc0-smb-recovered-password"
+	checkpoint := smbCheckpoints[0]
+	fetch := "get " + checkpoint.name + " " + destination
+	output, err := fixtureSMBCommand(ctx, "-c", fetch).CombinedOutput()
+	if !fixtureSMBMutationRefused(ctx, err) || !bytes.Contains(output, []byte("NT_STATUS_LOGON_FAILURE")) {
+		return errors.New("the previous Samba password remained effective after recovery")
+	}
+	auth := fmt.Appendf(nil, "username = %s\npassword = %s\n", smbName, fixtureReviewedPassword)
+	defer clear(auth)
+	if err := os.WriteFile(smbAuthPath, auth, 0600); err != nil {
+		return err
+	}
+	if err := fixtureSMBCommand(ctx, "-c", fetch).Run(); err != nil {
+		return fmt.Errorf("the recovery password could not read the original SMB file: %w", err)
+	}
+	if err := waitSMBContents(ctx, destination, checkpoint.contents); err != nil {
+		return err
+	}
+	fmt.Println("PHANTOWD_RC0_SMB_REVIEW_PASSWORD_CLIENT previous=refused replacement=authenticated original_file=verified")
+	return nil
 }
 
 func verifyFixtureSMBRotation(ctx context.Context) error {
