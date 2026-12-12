@@ -19,6 +19,7 @@ import (
 )
 
 const rc0PrebindEnv = "PHANTOWD_RC0_PREBIND"
+const rc0ReviewSambaAccounts = "review-accounts"
 
 var errRC0DrainPending = errors.New("RC0 file service drain is pending")
 var errRC0ConsoleUnavailable = errors.New("RC0 administrator input requires a foreground console")
@@ -80,7 +81,7 @@ func main() {
 	resumeISCSIRotation := flag.Bool("resume-rc0-iscsi-rotation", false, "confirm an already published CHAP rotation with management stopped and the boot grant withdrawn")
 	publishISCSIRotationStage := flag.Bool("publish-rc0-iscsi-rotation-stage", false, "publish an approved CHAP rotation stage using the previous vault on FD 5 and replacement on FD 6")
 	expectedISCSIRevision := flag.String("expected-iscsi-credential-revision", "", "confirmed current CHAP vault revision for offline rotation")
-	configureSamba := flag.String("configure-rc0-samba-account", "", "prepare or rotate a Samba account from inherited RC0 state directory 3")
+	configureSamba := flag.String("configure-rc0-samba-account", "", "review accounts or prepare and rotate a Samba account from inherited RC0 state directory 3")
 	sambaIdentityID := flag.String("rc0-samba-identity-id", "", "exact provisioned identity ID for Samba account configuration")
 	expectedSambaRevision := flag.String("expected-samba-revision", "", "confirmed Samba journal revision for an offline rotation change")
 	verifySambaCode := flag.Bool("verify-rc0-samba-code", false, "verify the fixed isolated Samba code in this RC0 image")
@@ -176,7 +177,11 @@ func main() {
 	if *sambaWorker == "" && *sambaAccount != "" {
 		log.Fatal("Samba account requires worker mode")
 	}
-	if (*configureSamba == "") != (*sambaIdentityID == "") {
+	if *configureSamba == rc0ReviewSambaAccounts {
+		if *sambaIdentityID != "" || *expectedSambaRevision != "" {
+			log.Fatal("RC0 Samba account inventory requires only the operation")
+		}
+	} else if (*configureSamba == "") != (*sambaIdentityID == "") {
 		log.Fatal("RC0 Samba account configuration requires the identity ID and operation")
 	}
 	if *configureSamba == "" && *expectedSambaRevision != "" {

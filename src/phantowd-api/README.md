@@ -1602,8 +1602,12 @@ and refuses non-Versatile PB machines. See the
   desired account and shares. If maintenance ends after disable, a separate
   `reenable` can restore the retained credential. A confirmed replacement
   stays disabled until explicit re-enable. When an interrupted journal
-  requires review, keep the state and use `review-journal` with the same
-  FD 3 and identity ID. The stopped console reports the observed phase,
+  requires review, keep the state. Use `review-accounts` with the same FD 3
+  to list registry IDs, desired states and readable Samba journal summaries.
+  Omit the identity ID and expected revision. A `null` journal means the
+  account is retired or its journal evidence could not be verified. For a
+  known ID, use `review-journal` with the same FD 3. The stopped console
+  reports the observed phase,
   revision and whether a stage exists. It checks the registry and Unix
   journal bindings and leaves the interrupted bytes in place. The result
   describes the journal only. Resolve the operation before publishing a
