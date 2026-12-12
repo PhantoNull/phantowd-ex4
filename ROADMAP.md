@@ -1228,6 +1228,12 @@ The client also checks allowed and denied reads under the retained ACLs.
   state roles. This test used a disposable copy of the verified RC0
   root with the candidate API.
 
+  The stopped console replay at `7b99784e` compared both quarantined
+  journals with the original passdb after withdrawing the boot grant.
+  It observed the same enabled entry and the same disabled entry,
+  refused a stale revision and preserved both journals and the passdb
+  byte for byte. The observations leave the journals in review.
+
   RC0 can reopen the original Samba policy during a stopped password
   rotation when the settled journal and retained passdb agree that the
   account is disabled. A disposable ARMv5 pair used the normal init hook,
