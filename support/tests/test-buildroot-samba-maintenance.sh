@@ -5,7 +5,7 @@ set -eu
 
 source_dir=${1:?Buildroot source required}
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
-patch_dir="$root/support/buildroot-patches/2025.02.18"
+patch_dir="$root/support/buildroot-patches/2025.02.20"
 previous="$patch_dir/0007-samba4-4.25.1-maintenance.patch"
 maintenance="$patch_dir/0009-samba4-4.25.3-maintenance.patch"
 json="$patch_dir/0002-samba4-json-without-ad-dc.patch"

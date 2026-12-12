@@ -5,8 +5,7 @@ set -eu
 
 source_dir=${1:?usage: test-buildroot-openssl-maintenance.sh BUILDROOT_SOURCE}
 repo_root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
-patch_dir="$repo_root/support/buildroot-patches/2025.02.18"
-previous_patch="$patch_dir/0005-libopenssl-3.5.9-maintenance.patch"
+patch_dir="$repo_root/support/buildroot-patches/2025.02.20"
 patch_file="$patch_dir/0010-libopenssl-3.5.10-maintenance.patch"
 helper="$repo_root/support/container/apply-buildroot-openssl-maintenance.sh"
 temporary=$(mktemp -d "${TMPDIR:-/tmp}/phantowd-openssl-maintenance.XXXXXX")
@@ -21,15 +20,11 @@ if grep -Fx 'LIBOPENSSL_VERSION = 3.5.10' "$temporary/package/libopenssl/libopen
     patch --directory "$temporary" --strip=1 --fuzz=0 --reverse --batch \
         < "$patch_file" >/dev/null
 fi
-if grep -Fx 'LIBOPENSSL_VERSION = 3.5.9' "$temporary/package/libopenssl/libopenssl.mk" >/dev/null; then
-    patch --directory "$temporary" --strip=1 --fuzz=0 --reverse --batch \
-        < "$previous_patch" >/dev/null
-fi
 mkdir "$temporary/original"
 cp "$temporary/package/libopenssl/"* "$temporary/original/"
 
-first=$(sh "$helper" "$temporary" "$previous_patch" "$patch_file")
-second=$(sh "$helper" "$temporary" "$previous_patch" "$patch_file")
+first=$(sh "$helper" "$temporary" "$patch_file")
+second=$(sh "$helper" "$temporary" "$patch_file")
 [ "$first" = applied ]
 [ "$second" = already-applied ]
 grep -Fx 'LIBOPENSSL_VERSION = 3.5.10' "$temporary/package/libopenssl/libopenssl.mk" >/dev/null
@@ -38,13 +33,6 @@ grep -Fx 'sha256  809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca
 grep -Fx 'sha256  7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a  LICENSE.txt' \
     "$temporary/package/libopenssl/libopenssl.hash" >/dev/null
 printf 'Buildroot OpenSSL maintenance coherent patch and idempotence passed\n'
-
-mkdir -p "$temporary/cached/package/libopenssl"
-cp "$temporary/original/"* "$temporary/cached/package/libopenssl/"
-patch --directory "$temporary/cached" --strip=1 --fuzz=0 --forward --batch \
-    < "$previous_patch" >/dev/null
-[ "$(sh "$helper" "$temporary/cached" "$previous_patch" "$patch_file")" = upgraded ]
-diff -qr "$temporary/package/libopenssl" "$temporary/cached/package/libopenssl"
 
 # A recipe/version match cannot authorize changed upstream patch inputs.
 snapshot() {
@@ -55,7 +43,7 @@ snapshot() {
 }
 printf '\nunknown patch bytes\n' >> "$temporary/package/libopenssl/0001-Reproducible-build-do-not-leak-compiler-path.patch"
 before=$(snapshot)
-if sh "$helper" "$temporary" "$previous_patch" "$patch_file" >/dev/null 2>&1; then
+if sh "$helper" "$temporary" "$patch_file" >/dev/null 2>&1; then
     echo 'OpenSSL maintenance accepted changed upstream patch inputs' >&2
     exit 1
 fi
@@ -75,7 +63,7 @@ case_snapshot() {
 }
 refuse_without_changes() {
     before=$(case_snapshot)
-    if sh "$helper" "$temporary/case" "${3:-$previous_patch}" "$1" >/dev/null 2>&1; then
+    if sh "$helper" "$temporary/case" "$1" >/dev/null 2>&1; then
         echo "OpenSSL maintenance accepted an invalid case: $2" >&2
         exit 1
     fi
@@ -124,7 +112,6 @@ fresh_case
 cp "$patch_file" "$temporary/unknown.patch"
 printf '\nunknown patch bytes\n' >> "$temporary/unknown.patch"
 refuse_without_changes "$temporary/unknown.patch" unknown-maintenance-patch
-refuse_without_changes "$patch_file" unknown-previous-patch "$temporary/unknown.patch"
 ln -s "$patch_file" "$temporary/link.patch"
 refuse_without_changes "$temporary/link.patch" symlink-maintenance-patch
 refuse_without_changes "$temporary/missing.patch" missing-maintenance-patch

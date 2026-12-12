@@ -3,7 +3,7 @@ param()
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$imageName = 'phantowd/buildroot:2025.02.18'
+$imageName = 'phantowd/buildroot:2025.02.20'
 $workspaceVolume = 'phantowd-ex4-buildroot-2025-02-18'
 $dockerfile = Join-Path $repoRoot 'support/docker/Dockerfile'
 

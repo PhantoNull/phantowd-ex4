@@ -3,6 +3,24 @@
 
 # Dependency review and update qualification
 
+## Buildroot 2025.02.20 LTS update (2026-12-12)
+
+The Buildroot release key already pinned by the project authenticates the
+2025.02.20 archive digest
+`fa79fa606387b3d485a6cfd30eb2302b2cc30775ffb668f2a1269ff4c9674b6b`.
+The preparation tests validate the pristine recipes, repeat application and
+reject mixed or unknown files. The Go recipe preserves the qualified 1.26.12
+SDK and its cgo compiler-flag adaptation. Host OpenSSL retains 3.5.10 on
+the three authenticated package patches shipped by Buildroot 2025.02.20.
+Linux and Samba retain their selected versions.
+
+The prepared RC0, baseline QEMU and EX4 Stage B3 configurations resolve on
+the new source. RC0 now selects the upstream backports for glibc and newer
+nfs-utils, zlib, and host Python and Expat. Requalify the native output, NFS
+client behavior, source export and persisted-state rollback against the
+previous candidate before promotion.
+[Buildroot release announcement](https://buildroot.org/news.html)
+
 ## Linux 6.18.67 stable update (2026-12-11)
 
 The upstream archive matches SHA-256
