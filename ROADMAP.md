@@ -3007,8 +3007,13 @@ milestone before enabling its controls; M1/M6 for deployment.
   reference executable before building the changed dashboard. The candidate
   ran under QEMU user-mode ARM926 emulation, served six source-identical
   dashboard resources over verified HTTPS, and reported its own matching
-  executable hash after sign-in. The wider operator workflows and physical
-  appliance performance need qualification.
+  executable hash after sign-in. Both clean RC0 builds of `1609c7ec`
+  reproduced the ext2 and native SquashFS/XZ images. The replay verified 36
+  archives, 30 guest reports and both packaged SBOMs. The independently built
+  executable matched the installed binary and authenticated measurements from
+  both ARMv5 guests. The wider operator workflows and physical appliance
+  performance need qualification.
+  [PR #361 RC0 comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48909975275)
   In a second same-origin tab, a sign-out or password change clears the
   displayed observations and derived support report. This also applies if
   a submitted change has an uncertain outcome. The browser sends a fixed
