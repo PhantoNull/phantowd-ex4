@@ -394,7 +394,7 @@ missing, build the read-only interface/fixture and record the unresolved decisio
 | Board behavior | Static configuration audit first, then a separately approved bounded EX4 test with explicit stop conditions |
 | Installer/release | Independent reproducibility, license/SBOM review, device compatibility, security and recovery qualification |
 
-Use [host wrappers](README.md#fast-checks), the pinned Linux test scripts in
+Use [host wrappers](CONTRIBUTING.md#tests-and-handoff), the pinned Linux test scripts in
 `support/container/`, and [QEMU fast-lane instructions](support/QEMU-FAST-TESTS.md).
 Do not launch all historical Stage A/B/B2/B3 targets for an unrelated API edit.
 Use the latest relevant board probe; historical targets remain reference tools.
