@@ -191,12 +191,12 @@ python3 -B "$external_dir/support/tests/test-volume-probe-license.py" \
     "$buildroot_source/support/download/check-hash"
 python3 -B -m flake8 "$external_dir/support/tests/test-volume-probe-license.py"
 
-# Buildroot 2025.02.18's linux package license-file hash predates the GPL-2.0
+# Buildroot 2025.02.20's linux package license-file hash predates the GPL-2.0
 # text shipped in Linux 6.18.55. The archive itself is separately SHA-256 and
 # PGP verified above; update only that expected license-text hash, fail closed
 # if the pinned Buildroot source no longer matches either known state.
-if [ "$BUILDROOT_VERSION" != "2025.02.18" ] || [ "$LINUX_VERSION" != "6.18.67" ]; then
-    echo "The Buildroot GPL-2.0 hash refresh expects Buildroot 2025.02.18 and Linux 6.18.67" >&2
+if [ "$BUILDROOT_VERSION" != "2025.02.20" ] || [ "$LINUX_VERSION" != "6.18.67" ]; then
+    echo "The Buildroot GPL-2.0 hash refresh expects Buildroot 2025.02.20 and Linux 6.18.67" >&2
     exit 1
 fi
 linux_hash_file="$buildroot_source/linux/linux.hash"
@@ -226,7 +226,6 @@ sh "$external_dir/support/tests/test-buildroot-openssl-maintenance.sh" "$buildro
 sh "$external_dir/support/tests/test-buildroot-openssl-tool.sh"
 sh "$external_dir/support/container/apply-buildroot-openssl-maintenance.sh" \
     "$buildroot_source" \
-    "$external_dir/support/buildroot-patches/$BUILDROOT_VERSION/0005-libopenssl-3.5.9-maintenance.patch" \
     "$external_dir/support/buildroot-patches/$BUILDROOT_VERSION/0010-libopenssl-3.5.10-maintenance.patch"
 grep -Fx "LIBOPENSSL_VERSION = $OPENSSL_VERSION" \
     "$buildroot_source/package/libopenssl/libopenssl.mk" >/dev/null
@@ -267,8 +266,6 @@ TMPDIR=/phantowd-qemu-fixture-tmp sh \
     "$external_dir/support/tests/test-buildroot-go-sdk.sh"
 sh "$external_dir/support/container/apply-buildroot-go-maintenance.sh" \
     "$buildroot_source" \
-    "$external_dir/support/buildroot-patches/$BUILDROOT_VERSION/0004-go-1.26.8-maintenance.patch" \
-    "$external_dir/support/buildroot-patches/$BUILDROOT_VERSION/0006-go-1.26.11-security.patch" \
     "$external_dir/support/buildroot-patches/$BUILDROOT_VERSION/0008-go-1.26.12-maintenance.patch"
 grep -Fx "GO_VERSION = $GO_VERSION" "$buildroot_source/package/go/go.mk" >/dev/null
 
@@ -309,8 +306,6 @@ BR2_CCACHE_DIR="$ccache_dir"
 CCACHE_UMASK=0022
 export BR2_CCACHE_DIR CCACHE_UMASK
 
-grep -F "CYCLONEDX_VERSION = \"$CYCLONEDX_SPEC_VERSION\"" \
-    "$cyclonedx_generator" >/dev/null
 cyclonedx_schema="$download_dir/cyclonedx/spdx-$CYCLONEDX_SPEC_VERSION.schema.json"
 sh "$source_fetch" \
     "https://raw.githubusercontent.com/CycloneDX/specification/$CYCLONEDX_SPEC_VERSION/schema/spdx.schema.json" \
@@ -606,6 +601,7 @@ raw_sbom="$artifact_dir/buildroot-sbom.cdx.json"
     cd "$buildroot_source"
     O="$output_dir" BR2_EXTERNAL="$external_dir" BR2_DL_DIR="$download_dir" \
         "$cyclonedx_generator" \
+        --cdx-version "$CYCLONEDX_SPEC_VERSION" \
         --project-name "PhantoWD EX4 QEMU ARMv5" \
         --project-version "dev-buildroot-$BUILDROOT_VERSION-linux-$LINUX_VERSION" \
         < "$artifact_dir/buildroot-show-info.json" \

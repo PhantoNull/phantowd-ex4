@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
-# Apply the exact Buildroot 2025.02.18 util-linux patch set to a disposable
+# Apply the exact Buildroot 2025.02.20 util-linux patch set to a disposable
 # extracted fixture tree. Never mutate the cached source or Buildroot tree.
 set -eu
 source_tree=${1:?disposable extracted util-linux source}

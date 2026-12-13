@@ -39,6 +39,13 @@ check_version_lock() {
             "$release_file" "$LINUX_VERSION" >&2
         return 1
     }
+
+    grep -Fx "PHANTOWD_BUILDROOT_VERSION=$BUILDROOT_VERSION" \
+        "$repo_root/$release_file" >/dev/null || {
+        printf 'Buildroot version in %s does not match versions.env (%s)\n' \
+            "$release_file" "$BUILDROOT_VERSION" >&2
+        return 1
+    }
 }
 
 check_kernel_hash_lock() {
@@ -93,5 +100,6 @@ grep -Fx "+LIBOPENSSL_VERSION = $OPENSSL_VERSION" "$openssl_patch" >/dev/null
 grep -Fx "+sha256  $OPENSSL_ARCHIVE_SHA256  openssl-$OPENSSL_VERSION.tar.gz" \
     "$openssl_patch" >/dev/null
 
-printf 'All firmware Linux version locks match %s.\n' "$LINUX_VERSION"
+printf 'All firmware Linux and Buildroot version locks match %s and %s.\n' \
+    "$LINUX_VERSION" "$BUILDROOT_VERSION"
 printf 'Host OpenSSL version/hash locks match %s.\n' "$OPENSSL_VERSION"

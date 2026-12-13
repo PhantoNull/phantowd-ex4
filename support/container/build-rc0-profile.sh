@@ -48,8 +48,6 @@ output="$scratch/output"
 cp -a -- "$workspace/buildroot-$BUILDROOT_VERSION" "$buildroot"
 mkdir -- "$output"
 sh "$external/support/container/apply-buildroot-go-maintenance.sh" "$buildroot" \
-    "$external/support/buildroot-patches/$BUILDROOT_VERSION/0004-go-1.26.8-maintenance.patch" \
-    "$external/support/buildroot-patches/$BUILDROOT_VERSION/0006-go-1.26.11-security.patch" \
     "$external/support/buildroot-patches/$BUILDROOT_VERSION/0008-go-1.26.12-maintenance.patch"
 sh "$external/support/tests/test-buildroot-samba-maintenance.sh" "$buildroot"
 sh "$external/support/container/apply-buildroot-samba-maintenance.sh" "$buildroot" \
@@ -209,12 +207,12 @@ if [ -n "$reports" ]; then
         mv -- "$output/spdx.schema.json" "$schema"
     fi
     printf '%s  %s\n' "$CYCLONEDX_SPDX_SCHEMA_SHA256" "$schema" | sha256sum --check --status
-    grep -Fx "CYCLONEDX_VERSION = \"$CYCLONEDX_SPEC_VERSION\"" "$buildroot/utils/generate-cyclonedx" >/dev/null
     build --no-print-directory show-info > "$comparison/buildroot-show-info.json"
     (
         cd "$buildroot"
         O="$output" BR2_EXTERNAL="$external" BR2_DL_DIR="$workspace/dl" \
             ./utils/generate-cyclonedx \
+            --cdx-version "$CYCLONEDX_SPEC_VERSION" \
             --project-name "PhantoWD EX4 RC0 ARMv5" \
             --project-version "dev-buildroot-$BUILDROOT_VERSION-linux-$LINUX_VERSION" \
             < "$comparison/buildroot-show-info.json" > "$output/buildroot-sbom.cdx.json"

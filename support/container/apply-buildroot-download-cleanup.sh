@@ -3,7 +3,7 @@
 # SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
 set -eu
 
-# Caller owns and serializes an authenticated Buildroot 2025.02.18 source tree.
+# Caller owns and serializes an authenticated Buildroot 2025.02.20 source tree.
 # Refuse unknown bytes before patching; never delete package/CWD file globs.
 source_dir=${1:?usage: apply-buildroot-download-cleanup.sh BUILDROOT_SOURCE PATCH}
 patch_file=${2:?version-pinned archive cleanup patch required}
