@@ -369,11 +369,6 @@ try {
     `${"a" + "x".repeat(63)} · 1 EiB used of 3 EiB · 1 EiB available`,
     "data-b · 512 bytes used of 1 KiB · Read-only filesystem",
   ]);
-  await visit("overview");
-  assert.equal(await evaluate('document.querySelector("#capacity-used").textContent'), "1 EiB used");
-  assert.equal(await evaluate('document.querySelector("#capacity-total-size").textContent'), "of 3 EiB");
-  assert.equal(await evaluate('document.querySelector("#capacity-meter").value'), 33.3);
-  assert.match(await evaluate('document.querySelector("#capacity-available").textContent'), /^1 EiB available across 2 volumes/);
   assert.match(await evaluate('document.querySelector("#volume-space-results li").getAttribute("title")'), /29 free file entries/);
   assert.equal(volumeUI.pageWidth, volumeUI.contentWidth, "long volume ID caused horizontal scrolling");
   const { root: volumeRoot } = await send("DOM.getDocument", { depth: 0 });
@@ -387,6 +382,11 @@ try {
         "volume status is missing its polite live announcement");
     }
   }
+  await visit("overview");
+  assert.equal(await evaluate('document.querySelector("#capacity-used").textContent'), "1 EiB used");
+  assert.equal(await evaluate('document.querySelector("#capacity-total-size").textContent'), "of 3 EiB");
+  assert.equal(await evaluate('document.querySelector("#capacity-meter").value'), 33.3);
+  assert.match(await evaluate('document.querySelector("#capacity-available").textContent'), /^1 EiB available across 2 volumes/);
   await visit("technical");
   await evaluate('document.querySelector("#skip-to-content").focus();');
   await pressEnter();
