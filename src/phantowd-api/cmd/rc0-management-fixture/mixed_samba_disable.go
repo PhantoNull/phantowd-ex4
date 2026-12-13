@@ -53,8 +53,8 @@ func proveMixedSambaDisable(ctx context.Context, peer net.Conn, client *http.Cli
 	started := time.Now()
 	response, err := fixtureManagementRequest(ctx, mutation, http.MethodPost, fixtureSambaDisablePath,
 		fixtureSambaDisableBody(smbID, "3", "7"), csrf, http.StatusOK)
+	elapsed := time.Since(started)
 	if err != nil {
-		elapsed := time.Since(started)
 		journal, observeErr := fixtureManagementRequest(ctx, client, http.MethodGet,
 			"/api/v1/nas-services/account-review", nil, "", http.StatusOK)
 		return fmt.Errorf("mixed Samba disable after %s: %w (account review %s, error %v)",
@@ -63,6 +63,7 @@ func proveMixedSambaDisable(ctx context.Context, peer net.Conn, client *http.Cli
 	if want := fmt.Appendf(nil, `{"account_id":%q,"registry_revision":"3","journal_revision":"9","status":"disabled"}`, smbID); !bytes.Equal(bytes.TrimSpace(response), want) {
 		return errors.New("mixed Samba disable did not confirm journal revision 9")
 	}
+	fmt.Printf("PHANTOWD_RC0_MIXED_SAMBA_DISABLE_TIMING elapsed_us=%d\n", elapsed.Microseconds())
 	if err := observeSessions(0); err != nil {
 		return fmt.Errorf("mixed sessions after disable: %w", err)
 	}

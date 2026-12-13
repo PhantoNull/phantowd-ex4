@@ -15,7 +15,7 @@ import (
 
 // Allow the fixed passdb and session workers, synchronous journal commits,
 // and final original-daemon handoff to settle under concurrent storage I/O.
-const sambaDisableBudget = 50 * time.Second
+const sambaDisableBudget = 75 * time.Second
 const sambaDisableWireBudget = sambaDisableBudget + 2*time.Second
 const SambaDisableResponseTimeout = sambaDisableWireBudget + time.Second
 
