@@ -630,7 +630,11 @@ func TestUnavailableSambaCensusKeepsManagementChannel(t *testing.T) {
 			status: func() servicestatus.Snapshot {
 				return servicestatus.Snapshot{SMB: servicestatus.Admitted, NFS: servicestatus.Inactive, ISCSI: servicestatus.Inactive}
 			},
-			sessions: func(context.Context) (smbprovision.SessionCounts, error) {
+			sessions: func(sample context.Context) (smbprovision.SessionCounts, error) {
+				deadline, _ := sample.Deadline()
+				if remaining := time.Until(deadline); remaining <= budget || remaining > sambaCountsBudget {
+					t.Errorf("unexpected Samba census budget %s", remaining)
+				}
 				return smbprovision.SessionCounts{}, smbprovision.ErrObservation
 			},
 		})

@@ -235,7 +235,7 @@ async function loadSambaSessions() {
   const button = byId("samba-sessions-load");
   setButtonBusy(button, true);
   setText("samba-sessions-message", "Checking recorded Samba sessions…");
-  const timer = setTimeout(() => controller.abort(), 10000);
+  const timer = setTimeout(() => controller.abort(), 12000);
   try {
     const report = await fetchJSON("/api/v1/nas-services/samba-session-counts", { signal: controller.signal });
     if (sambaSessionsRequest !== controller) return;

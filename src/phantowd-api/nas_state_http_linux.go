@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/fileservice"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/identityowner"
@@ -245,6 +246,10 @@ func newNASStateHandler(auth *authController, state nasStateAuthority) http.Hand
 func serveNASSambaCounts(w http.ResponseWriter, r *http.Request, auth *authController, authority nasSambaCountsAuthority) {
 	unavailable := map[string]string{"error": "samba_session_counts_unavailable"}
 	if authority == nil {
+		writeJSON(w, http.StatusServiceUnavailable, unavailable)
+		return
+	}
+	if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(naspolicyrpc.SambaCountsResponseTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
 		writeJSON(w, http.StatusServiceUnavailable, unavailable)
 		return
 	}
