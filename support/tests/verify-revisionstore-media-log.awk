@@ -155,7 +155,7 @@ NF { last = $0 }
 }
 END {
     if (state != 3 || passed != required || refused ||
-        (profile == "network-recover" && !replayed) ||
+        (kernel_replay != "" && !replayed) ||
         (profile == "trial-boot-seed" && rebooted != 0) ||
         ((profile == "trial-boot-reopen" || profile == "trial-boot-audit") && rebooted != 1) ||
         (expected_reboots && rebooted != expected_reboots) ||
