@@ -75,7 +75,7 @@ func inspectFixtureSambaAccountsHTTPS(ctx context.Context, client *http.Client, 
 
 func proveFixtureSambaSessionCounts(ctx context.Context, credentials []byte, writer, peer int) error {
 	_, err := observeHTTPSWithProbe(ctx, credentials, func(client *http.Client) error {
-		return inspectFixtureSambaSessionCounts(ctx, client, writer, peer)
+		return awaitFixtureSambaSessionCounts(ctx, client, writer, peer)
 	})
 	if err != nil {
 		return fmt.Errorf("observe admitted Samba sessions: %w", err)
@@ -91,12 +91,9 @@ func inspectFixtureSambaSessionCounts(ctx context.Context, client *http.Client, 
 	if err != nil {
 		return err
 	}
-	want := fmt.Sprintf(`{"schema_version":1,"scope":"recorded-samba-sessions","registry_revision":"5","accounts":[{"id":%q,"recorded_sessions":%d},{"id":%q,"recorded_sessions":%d}],"control_verified":true}`,
+	want := fmt.Sprintf(`{"schema_version":1,"scope":"recorded-samba-sessions","registry_revision":"5","accounts":[{"id":%q,"recorded_sessions":%d},{"id":%q,"recorded_sessions":%d}]}`,
 		smbID, writer, fixturePeerSMBID, peer)
-	if !bytes.Equal(bytes.TrimSpace(raw), []byte(want)) {
-		return errors.New("Samba session census differs from the original client account")
-	}
-	return nil
+	return checkFixtureSambaCensus(raw, want)
 }
 
 func readFixtureSambaDiagnostic(ctx context.Context, client *http.Client, path string) ([]byte, error) {

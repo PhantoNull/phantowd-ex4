@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"strings"
 	"time"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicyrpc"
@@ -26,7 +27,7 @@ func proveFixtureSambaLogoff(ctx context.Context, conn net.Conn, credentials []b
 		return err
 	}
 	_, err := observeHTTPSWithProbe(ctx, credentials, func(client *http.Client) error {
-		if err := awaitFixtureLogoffSessionCounts(ctx, client, 2, 1); err != nil {
+		if err := awaitFixtureSambaSessionCounts(ctx, client, 2, 1); err != nil {
 			return fmt.Errorf("read sessions before logoff: %w", err)
 		}
 		call := func(id, revision string) ([]byte, error) {
@@ -39,13 +40,13 @@ func proveFixtureSambaLogoff(ctx context.Context, conn net.Conn, credentials []b
 				return errors.New("Samba session logoff accepted a stale revision or unknown ID")
 			}
 		}
-		if err := awaitFixtureLogoffSessionCounts(ctx, client, 2, 1); err != nil {
+		if err := awaitFixtureSambaSessionCounts(ctx, client, 2, 1); err != nil {
 			return fmt.Errorf("read sessions after refused logoffs: %w", err)
 		}
 		if output, err := call(smbID, "5"); err != nil {
 			return fmt.Errorf("root Samba logoff failed: %s: %w", bytes.TrimSpace(output), err)
 		}
-		if err := awaitFixtureLogoffSessionCounts(ctx, client, 0, 1); err != nil {
+		if err := awaitFixtureSambaSessionCounts(ctx, client, 0, 1); err != nil {
 			return fmt.Errorf("read sessions after successful logoff: %w", err)
 		}
 		if err := inspectFixtureSambaAccountHTTPS(ctx, client, "enabled", 13); err != nil {
@@ -89,9 +90,9 @@ func proveFixtureManagedSambaDisable(ctx context.Context, conn net.Conn, client 
 	if err := readNFSTestMessage(conn, "disable-clients-held\n"); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 55*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, naspolicyrpc.SambaDisableResponseTimeout+17*time.Second)
 	defer cancel()
-	if err := awaitFixtureLogoffSessionCounts(ctx, client, 2, 1); err != nil {
+	if err := awaitFixtureSambaSessionCounts(ctx, client, 2, 1); err != nil {
 		return fmt.Errorf("read sessions before managed disable: %w", err)
 	}
 	mutation, csrf, err := fixtureSambaDisableClient(ctx, client)
@@ -117,14 +118,14 @@ func proveFixtureManagedSambaDisable(ctx context.Context, conn net.Conn, client 
 			return fmt.Errorf("managed disable did not refuse %s: %w", request.reason, err)
 		}
 	}
-	if err := awaitFixtureLogoffSessionCounts(ctx, client, 2, 1); err != nil {
+	if err := awaitFixtureSambaSessionCounts(ctx, client, 2, 1); err != nil {
 		return fmt.Errorf("read sessions after refused managed disables: %w", err)
 	}
 	reply, err := fixtureManagementRequest(ctx, mutation, http.MethodPost, path, confirmed, csrf, http.StatusOK)
 	if err != nil || !bytes.Equal(bytes.TrimSpace(reply), fmt.Appendf(nil, `{"account_id":%q,"registry_revision":"5","journal_revision":"15","status":"disabled"}`, smbID)) {
 		return fmt.Errorf("managed disable outcome did not confirm revision 15: %q: %w", reply, err)
 	}
-	if err := awaitFixtureLogoffSessionCounts(ctx, client, 0, 1); err != nil {
+	if err := awaitFixtureSambaSessionCounts(ctx, client, 0, 1); err != nil {
 		return fmt.Errorf("read sessions after managed disable: %w", err)
 	}
 	if err := inspectFixtureSambaAccountHTTPS(ctx, client, "disabled", 15); err != nil {
@@ -143,24 +144,41 @@ func proveFixtureManagedSambaDisable(ctx context.Context, conn net.Conn, client 
 	return nil
 }
 
-// Admission checks can hold the supervisor lock briefly. Allow the diagnostic
-// read to recover from 503 while requiring the first complete result to match.
-func awaitFixtureLogoffSessionCounts(ctx context.Context, client *http.Client, writer, peer int) error {
-	return awaitFixtureSambaDiagnostic(ctx, func(ctx context.Context) error {
+func awaitFixtureSambaSessionCounts(ctx context.Context, client *http.Client, writer, peer int) error {
+	return awaitFixtureSambaDiagnostic(ctx, 10*time.Second, func(ctx context.Context) error {
 		return inspectFixtureSambaSessionCounts(ctx, client, writer, peer)
 	})
 }
 
-func awaitFixtureSambaDiagnostic(ctx context.Context, observe func(context.Context) error) error {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+var errFixtureSambaControlUnverified = errors.New("Samba session census matched without confirmation from the control probe")
+
+func checkFixtureSambaCensus(body []byte, expected string) error {
+	got := strings.TrimSpace(string(body))
+	if got == expected {
+		return errFixtureSambaControlUnverified
+	}
+	if got != strings.TrimSuffix(expected, "}")+`,"control_verified":true}` {
+		return fmt.Errorf("Samba session census differs: want %s and control confirmation, got %s", expected, got)
+	}
+	return nil
+}
+
+// Retry a temporarily unavailable read or an exact census awaiting control confirmation.
+func awaitFixtureSambaDiagnostic(ctx context.Context, timeout time.Duration, observe func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	retry := time.NewTicker(250 * time.Millisecond)
 	defer retry.Stop()
 	for {
 		err := observe(ctx)
 		var status fixtureManagementStatusError
-		if !errors.As(err, &status) || status.got != http.StatusServiceUnavailable || status.want != http.StatusOK {
+		unavailable := errors.As(err, &status) && status.got == http.StatusServiceUnavailable && status.want == http.StatusOK
+		readTimedOut := errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil
+		if !unavailable && !readTimedOut && !errors.Is(err, errFixtureSambaControlUnverified) {
 			return err
+		}
+		if errors.Is(err, errFixtureSambaControlUnverified) {
+			fmt.Println("PHANTOWD_RC0_SAMBA_CONTROL_PING_RETRY census=matched confirmation=unavailable")
 		}
 		select {
 		case <-ctx.Done():

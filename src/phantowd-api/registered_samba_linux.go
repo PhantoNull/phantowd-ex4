@@ -388,7 +388,7 @@ func (s *registeredSamba) disableAccount(ctx context.Context, registry, journal 
 	s.identity = next
 	plan, err := fileserviceplan.BuildFromLeasedNASOwners(ctx, s.policy, 0, s.identity, s.volumes)
 	if err != nil {
-		return s.retainDisableReview("identity handoff", err)
+		return s.retainDisableReview("identity handoff", errors.Join(err, ctx.Err()))
 	}
 	s.candidate, err = s.candidate.WithDisabledAccount(plan)
 	if err == nil {
