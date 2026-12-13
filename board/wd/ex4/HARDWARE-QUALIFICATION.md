@@ -194,6 +194,25 @@ acceptance on a second dedicated EX4 remains open under G8.
 [Host rollback rehearsal](HOST-REHEARSAL.md#record-a-rollback-rehearsal-with-verified-images) ·
 [Physical recovery worksheet](INSTALLATION-DESIGN.md#physical-recovery-evidence-worksheet)
 
+On `f94747f0`, the managed ARMv5 guest reconnected an open file and retained
+its current position in the Samba `file-position` test after a TCP disconnect.
+It refused the durable reopen in all four cases with an exclusive byte-range
+lock, covering both durable-open versions and the oplock and lease paths.
+[RC0 image build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/49127607032)
+
+In a separate standalone QEMU test with the same packaged Samba 4.25.3,
+the four lock cases were repeated three times on each of two disposable
+ext4 shares. All twelve failed with POSIX lock mapping enabled and all
+twelve passed with it disabled. The position check passed twice in three
+rounds with mapping enabled and failed in all three with mapping disabled.
+The local comparison result has SHA-256
+`73feda964323644a2ead2035378f2fdff7b45c966ceb7c134a46fcc25562e774`.
+
+RC0 retains POSIX lock mapping for coordination between SMB, NFS and local
+processes. Transparent recovery of locked files after a network interruption,
+recovery after a server restart and behavior on physical EX4 storage still
+require qualification. [Samba share settings](https://www.samba.org/samba/docs/4.25/man-html/smb.conf.5.html)
+
 The first snapshot was recorded on 2026-12-02. Both independent
 builds of PR #337 used checkout `c7d22ed78e8309819a7d7dbe0e0ac27362963370`,
 tree `62156875b3350ed123645a9d2068425b4ac401f3`. All 12 compared paths
@@ -302,7 +321,7 @@ missing interruption record. This replay covers the raw QEMU images.
 | M1 Persistent state | ARMv5 QEMU retained incomplete first provisioning across interruption and reopened HTTPS with the original administrator. Both `e025188` lanes retained the original NAS policy over authenticated HTTPS on read-only state and accepted an explicit retry when it became writable. [State procedure](../../../src/phantowd-api/README.md) · [Read-only state verification](../../../support/REPRODUCIBILITY.md#check-the-state-recovery-records) | Select and verify persistent state placement and interruption behavior on the EX4. |
 | M2 Identities | The signed rehearsal preserved Samba accounts and ownership across image rollback. Both PR #365 lanes verified live disable and closure of the selected account’s sessions while an unrelated account kept its original session. The withdrawn-grant console preserved the passdb during review, reset a disabled account and required explicit re-enable. The client refused the old password and read the original file with the replacement. [Rollback procedure](HOST-REHEARSAL.md#record-a-rollback-rehearsal-with-verified-images) · [RC0 build and comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48950187953) | Verify permissions, revocation and legacy ownership on the supported hardware and client configurations. |
 | M3 Storage lifecycle | The generic ARMv5 guest tested disposable GPT/MD media. Both clean PR #358 lanes exercised storage-loss quarantine for SMB, NFS and iSCSI. The prospective merge and integrated `2d7393a3` have the same tree and ordered parents. [Generic storage test](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46703826086) · [RC0 storage tests](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48474283674) | Qualify all advertised bays, replacement and reappearance rules, and the ownership of persistent mounts. |
-| M4 SMB and NFS | Both PR #364 lanes preserved the original NFS mount while withdrawing access from the selected Samba account. A separate Samba test preserved the unrelated account’s session. The NFS client synced another write before the verified drain. Separate interrupted archive runs retained SMB accounts and files and NFS policy, ACLs and files. [RC0 build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48933186220) · [Host rehearsal](HOST-REHEARSAL.md) | Repeat service and failure tests with dedicated EX4 storage and the supported client configurations. |
+| M4 SMB and NFS | Both PR #364 lanes preserved the original NFS mount while withdrawing access from the selected Samba account. A separate Samba test preserved the unrelated account’s session. The NFS client synced another write before the verified drain. Separate interrupted archive runs retained SMB accounts and files and NFS policy, ACLs and files. [RC0 build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48933186220) · [Host rehearsal](HOST-REHEARSAL.md) | Repeat service and failure tests with dedicated EX4 storage and the supported client configurations. Qualify lock recovery after reconnect alongside mixed SMB and NFS locking. |
 | M5 Web management | RC0 authenticates over HTTPS after reboot, preserves TLS and the administrator, and provides a reviewed policy restore. A separate offline PR #358 build reproduced the ARMv5 management executable packaged in ext2 and native SquashFS. Both hosted guests reported the same executable through authenticated diagnostics. [API and dashboard](../../../src/phantowd-api/README.md) · [Packaged executable verification](../../../support/REPRODUCIBILITY.md#rebuild-the-packaged-rc0-management-executable) · [RC0 builds](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48474283674) | Qualify first-use trust, reset and recovery, the operator workflows and accessibility on the release configuration. |
 | M6 Networking and system services | Both `e025188` ARMv5 lanes retained the previous IPv4 policy and refused to replay interrupted confirmation across two boots. A local replay matched both network records to the same hosted comparison receipt. Stage B3 links were observed in diskless research. [Network trial verification](../../../support/REPRODUCIBILITY.md#check-the-rc0-network-trial-across-two-boots) · [Board evidence](README.md#stage-b3-combined-network-and-sensor-observation) | Verify both factory port identities, sustained and interrupted traffic, recoverable configuration changes and time behavior. |
 | M7 Board and cooling | Stage B3 passed compile and packaging checks. Both `c7d22ed` QEMU lanes withheld storage and data services at startup when cooling evidence was unavailable. A local ARMv5 pair also verifies a runtime loss with SMB, NFS and iSCSI active. The original ingress remains closed after the model observation returns, HTTPS stays available, and the saved data remains readable from its backing storage. The SoC sensor has historical diskless observations. | Qualify the exact board and controller, cooling and shutdown behavior, NAND and an independent restore route. [Cooling procedure](THERMAL-QUALIFICATION.md) |
