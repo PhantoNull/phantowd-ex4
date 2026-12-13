@@ -83,6 +83,8 @@ if grep -Fx 'BR2_PACKAGE_SAMBA4_AD_DC=y' "$output/.config" >/dev/null; then
     exit 1
 fi
 build all
+sh "$external/support/container/check-buildroot-e2fsprogs-tool.sh" \
+    "$output/host" "$E2FSPROGS_VERSION"
 for program in rpc.statd sm-notify; do
     elf_dynamic=$(LC_ALL=C readelf -d -- "$output/target/usr/sbin/$program")
     if ! printf '%s\n' "$elf_dynamic" | grep -Eq '\(NEEDED\).*\[libcap\.so\.2\]$'; then

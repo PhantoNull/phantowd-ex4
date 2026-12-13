@@ -80,6 +80,8 @@ shellcheck -s sh \
 	"$external_dir/support/container/check-buildroot-openssl-tool.sh" \
 	"$external_dir/support/tests/test-buildroot-openssl-maintenance.sh" \
 	"$external_dir/support/tests/test-buildroot-openssl-tool.sh" \
+	"$external_dir/support/container/apply-buildroot-e2fsprogs-maintenance.sh" \
+	"$external_dir/support/container/check-buildroot-e2fsprogs-tool.sh" \
 	"$external_dir/package/phantowd-api/S02phantowd-mdev" \
 	"$external_dir/package/phantowd-api/S40phantowd-storage-broker" \
 	"$external_dir/board/qemu/armv5/rootfs-overlay/etc/init.d/S49phantowd-identity-owner" \
@@ -231,6 +233,15 @@ grep -Fx "LIBOPENSSL_VERSION = $OPENSSL_VERSION" \
     "$buildroot_source/package/libopenssl/libopenssl.mk" >/dev/null
 grep -Fx "sha256  $OPENSSL_ARCHIVE_SHA256  openssl-$OPENSSL_VERSION.tar.gz" \
     "$buildroot_source/package/libopenssl/libopenssl.hash" >/dev/null
+
+# RC0 copies this common source tree before building its filesystem image.
+sh "$external_dir/support/container/apply-buildroot-e2fsprogs-maintenance.sh" \
+    "$buildroot_source" \
+    "$external_dir/support/buildroot-patches/$BUILDROOT_VERSION/0011-e2fsprogs-$E2FSPROGS_VERSION-maintenance.patch"
+grep -Fx "E2FSPROGS_VERSION = $E2FSPROGS_VERSION" \
+    "$buildroot_source/package/e2fsprogs/e2fsprogs.mk" >/dev/null
+grep -Fx "sha256  $E2FSPROGS_ARCHIVE_SHA256  e2fsprogs-$E2FSPROGS_VERSION.tar.xz" \
+    "$buildroot_source/package/e2fsprogs/e2fsprogs.hash" >/dev/null
 
 # Board-only research builds need the same verified sources, not the much
 # larger QEMU root filesystem, Go packages and smoke-test output.
@@ -493,6 +504,8 @@ grep -F 'current.st_ino == lock.st_ino' "$rpcbind_source/src/rpcbind.c" >/dev/nu
 
 sh "$external_dir/support/container/check-buildroot-openssl-tool.sh" \
     "$output_dir/host" "$OPENSSL_VERSION"
+sh "$external_dir/support/container/check-buildroot-e2fsprogs-tool.sh" \
+    "$output_dir/host" "$E2FSPROGS_VERSION"
 
 # Compare literal Configure source, not the build shell's variables.
 # shellcheck disable=SC2016
