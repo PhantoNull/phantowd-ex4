@@ -103,7 +103,7 @@ func policyCodec() revisionstore.Codec[naspolicy.Config] {
 		MaxBytes: naspolicy.MaxInputBytes, Decode: naspolicy.Decode, Validate: naspolicy.Config.Validate,
 		Revision: func(c naspolicy.Config) uint64 { return c.Revision },
 		ValidateTransition: func(current, next naspolicy.Config) error {
-			return fileservice.ValidateRetainedNFSBindings(current.FileServices, next.FileServices)
+			return fileservice.ValidateTransition(current.FileServices, next.FileServices)
 		},
 	}
 }

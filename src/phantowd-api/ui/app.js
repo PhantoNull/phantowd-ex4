@@ -1372,7 +1372,7 @@ const requirementLabels = {
   durable_configuration: "Provision durable configuration and recovery.",
   service_activation_lifecycle: "Qualify service activation, failure handling and rollback.",
   cross_protocol_access_review: "Review SMB and NFS access independently; SMB grants do not restrict NFS.",
-  cross_protocol_path_overlap: "Configured SMB/NFS paths overlap or nest on the same volume; review both access paths and runtime aliases.",
+  cross_protocol_path_overlap: "Configured SMB/NFS paths overlap on the same volume. Choose separate folders for new SMB and NFS shares.",
   auth_sys_network_trust: "AUTH_SYS requires trusted clients and network; it does not cryptographically verify client IDs.",
   kerberos_provisioning: "Provision Kerberos before using this security flavor.",
 };
@@ -1392,6 +1392,8 @@ function syncPolicyNFS() {
   const enabled = byId("policy-nfs-enabled").value === "on";
   byId("policy-nfs-fields").hidden = !enabled;
   byId("policy-nfs-fields").disabled = !enabled;
+  byId("policy-smb-fields").hidden = enabled;
+  byId("policy-smb-fields").disabled = enabled;
 }
 
 function clearPolicyDraft() {
@@ -1403,14 +1405,15 @@ function clearPolicyDraft() {
 
 function buildPolicyProposal() {
   const value = (field) => byId(`policy-${field}`).value;
+  const nfsSelected = value("nfs-enabled") === "on";
   const shares = {
     format: "phantowd-share-config", schema_version: 1, revision: 1,
     volumes: [{ id: "draft-volume", filesystem_uuid: value("uuid") }],
-    users: [{ id: "draft-user", name: value("user") }],
-    shares: [{ id: "draft-share", name: value("name"), volume_id: "draft-volume", relative_path: value("path"), grants: [{ user_id: "draft-user", access: value("smb-access") }] }],
+    users: nfsSelected ? [] : [{ id: "draft-user", name: value("user") }],
+    shares: nfsSelected ? [] : [{ id: "draft-share", name: value("name"), volume_id: "draft-volume", relative_path: value("path"), grants: [{ user_id: "draft-user", access: value("smb-access") }] }],
   };
   const nfs = { format: "phantowd-nfs-policy", schema_version: 1, revision: 1, volume_revision: 1, exports: [] };
-  if (value("nfs-enabled") === "on") {
+  if (nfsSelected) {
     const numericID = (field) => {
       const raw = value(field);
       if (!/^[1-9][0-9]*$/.test(raw) || Number(raw) > 4294967294) throw new Error("Anonymous UID and GID must be whole numbers from 1 to 4294967294.");

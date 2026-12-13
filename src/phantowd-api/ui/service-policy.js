@@ -649,19 +649,25 @@ function buildServiceAddition(baseline, proposal) {
     for (let i = 1; i <= 129; i++) if (!items.some((item) => item.id === `${prefix}-${i}`)) return `${prefix}-${i}`;
     throw new Error("No identifier available.");
   };
-  if (c.shares.shares.some((s) => s.name.toLowerCase() === p.shares.shares[0].name.toLowerCase())) {
-    throw new Error("A share with this name already exists. This action only adds; it never replaces existing shares.");
-  }
   let volume = c.shares.volumes.find((v) => v.filesystem_uuid === p.shares.volumes[0].filesystem_uuid);
   if (!volume) { volume = { ...p.shares.volumes[0], id: unique(c.shares.volumes, "volume") }; c.shares.volumes.push(volume); }
-  let user = c.shares.users.find((u) => u.name === p.shares.users[0].name);
-  if (!user) { user = { ...p.shares.users[0], id: unique(c.shares.users, "user") }; c.shares.users.push(user); }
   const share = p.shares.shares[0];
-  share.id = unique(c.shares.shares, "share"); share.volume_id = volume.id; share.grants[0].user_id = user.id;
-  c.shares.shares.push(share);
+  if (share) {
+    if (c.shares.shares.some((item) => item.name.toLowerCase() === share.name.toLowerCase())) {
+      throw new Error("A share with this name already exists. This action only adds; it never replaces existing shares.");
+    }
+    share.volume_id = volume.id;
+    if (c.nfs.exports.some((item) => serviceFolderRelationship(share, item))) throw new Error("Choose a folder outside the existing NFS exports.");
+    let user = c.shares.users.find((u) => u.name === p.shares.users[0].name);
+    if (!user) { user = { ...p.shares.users[0], id: unique(c.shares.users, "user") }; c.shares.users.push(user); }
+    share.id = unique(c.shares.shares, "share"); share.grants[0].user_id = user.id;
+    c.shares.shares.push(share);
+  }
   for (const e of p.nfs.exports) {
     if (c.nfs.exports.some((existing) => existing.id === e.id)) throw new Error("This NFS export UUID already exists. Choose a distinct export identity.");
-    e.volume_id = volume.id; c.nfs.exports.push(e);
+    e.volume_id = volume.id;
+    if (c.shares.shares.some((item) => serviceFolderRelationship(item, e))) throw new Error("Choose a folder outside the existing SMB shares.");
+    c.nfs.exports.push(e);
   }
   c.revision = c.shares.revision = c.nfs.revision = c.nfs.volume_revision = next;
   if (new TextEncoder().encode(JSON.stringify(c)).length > 524800) throw new Error("Combined configuration exceeds the request limit.");
@@ -738,6 +744,15 @@ function renderServiceChanges(rows, target = "service-diff", summary = "service-
   setText(summary, `${rows.length} changed desired ${rows.length === 1 ? "entry" : "entries"}. This is not effective access or running-service state. Unchanged entries are omitted; no files or credentials are changed.`);
 }
 
+function serviceFolderRelationship(share, exported) {
+  if (!share || !exported || share.volume_id !== exported.volume_id) return null;
+  const a = share.relative_path, b = exported.relative_path;
+  if (a === b) return "Same configured folder";
+  if (a === "." || b.startsWith(`${a}/`)) return "SMB folder contains NFS folder";
+  if (b === "." || a.startsWith(`${b}/`)) return "NFS folder contains SMB folder";
+  return null;
+}
+
 // Advisory projection of server-validated canonical paths only. Deliberately
 // do not normalize case/Unicode or resolve filesystem aliases in the browser.
 function describeServiceOverlaps(before, after) {
@@ -758,14 +773,6 @@ function describeServiceOverlaps(before, after) {
     return { shares, exports };
   };
   const old = entries(before), next = entries(after);
-  const relation = (share, exported) => {
-    if (!share || !exported || share.volume_id !== exported.volume_id) return null;
-    const a = share.relative_path, b = exported.relative_path;
-    if (a === b) return "Same configured folder";
-    if (a === "." || b.startsWith(`${a}/`)) return "SMB folder contains NFS folder";
-    if (b === "." || a.startsWith(`${b}/`)) return "NFS folder contains SMB folder";
-    return null;
-  };
   const detail = (share, exported, relationship) => relationship === null ? "No lexical overlap in this policy" :
     `Volume reference: ${share.volume_id}\nSMB name: ${share.name}\nSMB folder: ${share.relative_path}\nNFS folder: ${exported.relative_path}\n${relationship}`;
   const result = { baseline_count: 0, candidate_count: 0, pair_count: 0, omitted_count: 0, rows: [] };
@@ -777,7 +784,7 @@ function describeServiceOverlaps(before, after) {
     for (const exportID of exports) {
       const oldShare = old.shares.get(shareID), oldExport = old.exports.get(exportID);
       const nextShare = next.shares.get(shareID), nextExport = next.exports.get(exportID);
-      const previous = relation(oldShare, oldExport), candidate = relation(nextShare, nextExport);
+      const previous = serviceFolderRelationship(oldShare, oldExport), candidate = serviceFolderRelationship(nextShare, nextExport);
       if (previous !== null) result.baseline_count++;
       if (candidate !== null) result.candidate_count++;
       if (previous === null && candidate === null) continue;
@@ -1068,7 +1075,11 @@ async function loadServicePolicy() {
 
 async function prepareServiceAddition() {
   return previewServiceChange(() => {
-    const c = buildServiceAddition(serviceState.baseline, buildPolicyProposal());
+    const proposal = buildPolicyProposal();
+    const c = buildServiceAddition(serviceState.baseline, proposal);
+    if (proposal.nfs.exports.length) {
+      return { configuration: c, summary: `Add NFS export at ${proposal.nfs.exports[0].relative_path}.` };
+    }
     const addition = c.shares.shares[c.shares.shares.length - 1];
     return { configuration: c, summary: `Add ${addition.name} at ${addition.relative_path}; preserve ${c.shares.shares.length - 1} existing SMB share(s).` };
   });

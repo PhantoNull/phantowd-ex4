@@ -3,6 +3,54 @@
 
 package fileservice
 
+import (
+	"errors"
+
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/shareconfig"
+)
+
+var ErrOverlappingProtocolShare = errors.New("SMB share and NFS export paths overlap")
+
+// ValidateTransition rejects newly shared or nested roots while keeping
+// existing policy readable and permitting removal of a legacy overlap.
+func ValidateTransition(current, next Config) error {
+	if err := ValidateRetainedNFSBindings(current, next); err != nil {
+		return err
+	}
+	previous := overlappingProtocolRoots(current)
+	for root := range overlappingProtocolRoots(next) {
+		if !previous[root] {
+			return ErrOverlappingProtocolShare
+		}
+	}
+	return nil
+}
+
+type overlappingRoots struct {
+	filesystem shareconfig.FilesystemUUID
+	shareID    string
+	sharePath  string
+	exportID   string
+	exportPath string
+}
+
+func overlappingProtocolRoots(config Config) map[overlappingRoots]bool {
+	volumes := make(map[shareconfig.VolumeID]shareconfig.FilesystemUUID, len(config.Shares.Volumes))
+	for _, volume := range config.Shares.Volumes {
+		volumes[volume.ID] = volume.FilesystemUUID
+	}
+	roots := make(map[overlappingRoots]bool)
+	for _, share := range config.Shares.Shares {
+		for _, export := range config.NFS.Exports {
+			if share.VolumeID == export.VolumeID && configuredPathsOverlap(share.RelativePath, export.RelativePath) {
+				roots[overlappingRoots{filesystem: volumes[share.VolumeID],
+					shareID: share.ID, sharePath: share.RelativePath, exportID: export.ID, exportPath: export.RelativePath}] = true
+			}
+		}
+	}
+	return roots
+}
+
 // ValidateRetainedNFSBindings compares sources only for export IDs present in
 // both desired documents. It provides no historical ID ledger or service authority.
 func ValidateRetainedNFSBindings(current, next Config) error {

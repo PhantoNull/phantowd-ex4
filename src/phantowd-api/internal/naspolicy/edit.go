@@ -20,8 +20,13 @@ import (
 // migration, backing/credential opening or service permission is supplied here.
 // Inputs must not change concurrently; the result owns independent values.
 func ReplaceFileServices(base Config, next fileservice.Config) (Config, error) {
-	if fileservice.ValidateRetainedNFSBindings(base.FileServices, next) != nil ||
-		base.validateFileServicesChecked() != nil || base.Revision == ^uint64(0) || next.Revision != base.Revision+1 {
+	if base.validateFileServicesChecked() != nil || base.Revision == ^uint64(0) || next.Revision != base.Revision+1 {
+		return Config{}, ErrInvalid
+	}
+	if err := fileservice.ValidateTransition(base.FileServices, next); err != nil {
+		if err == fileservice.ErrOverlappingProtocolShare {
+			return Config{}, err
+		}
 		return Config{}, ErrInvalid
 	}
 	c := base

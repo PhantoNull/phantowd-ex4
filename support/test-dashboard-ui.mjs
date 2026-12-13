@@ -290,7 +290,7 @@ async function createHarness(respond, timing = {}) {
     "support-panel", "support-help", "support-download", "support-status",
     ...["load", "status", "result", "summary", "shares"].map((id) => `saved-${id}`),
     ...["load", "prepare", "save", "status", "current", "summary", "document", "review", "change", "samba", "nfs", "editor", "target", "member", "action", "edit-preview", "diff", "diff-summary", "overlaps", "overlap-summary", "backup-controls", "backup-download", "restore-file", "restore-preview"].map((id) => `service-${id}`),
-    ...["form", "submit", "clear", "result", "error", "status", "requirements", "samba", "nfs", "nfs-fields", "uuid", "name", "path", "user", "smb-access", "nfs-enabled", "export-id", "network", "nfs-access", "squash", "uid", "gid", "security"].map((id) => `policy-${id}`),
+    ...["form", "submit", "clear", "result", "error", "status", "requirements", "samba", "nfs", "smb-fields", "nfs-fields", "uuid", "name", "path", "user", "smb-access", "nfs-enabled", "export-id", "network", "nfs-access", "squash", "uid", "gid", "security"].map((id) => `policy-${id}`),
   ];
   const document = { activeElement: null, focusCalls: [], downloads: [], blobs: [], revokedURLs: [] };
   const elements = Object.fromEntries(ids.map((id) => [id, new FixtureElement(document)]));
@@ -1505,7 +1505,7 @@ function policyFixture() {
 }
 
 function fillPolicy(elements) {
-  const values = { uuid: "11111111-2222-3333-4444-555555555555", name: "Books", path: "books", user: "reader", "smb-access": "ro", "nfs-enabled": "on", "export-id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", network: "192.0.2.10/32", "nfs-access": "ro", squash: "all", uid: "65534", gid: "65534", security: "sys" };
+  const values = { uuid: "11111111-2222-3333-4444-555555555555", name: "Books", path: "books", user: "reader", "smb-access": "ro", "nfs-enabled": "off", "export-id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", network: "192.0.2.10/32", "nfs-access": "ro", squash: "all", uid: "65534", gid: "65534", security: "sys" };
   for (const [id, value] of Object.entries(values)) elements[`policy-${id}`].value = value;
 }
 
@@ -1528,8 +1528,10 @@ async function testPolicyBuilderAndSafePreview() {
   overlapPreview.requirements.push("cross_protocol_path_overlap");
   const { context, elements, requests } = await policyHarness(() => jsonResponse(overlapPreview));
   fillPolicy(elements);
+  elements["policy-nfs-enabled"].value = "on";
   context.syncPolicyNFS();
   assert.equal(elements["policy-nfs-fields"].disabled, false);
+  assert.equal(elements["policy-smb-fields"].disabled, true);
   await context.submitPolicyProposal({ preventDefault() {} });
   const request = requests.find(({ path }) => path.endsWith("/preview"));
   assert.equal(request.options.method, "POST");
@@ -1537,7 +1539,8 @@ async function testPolicyBuilderAndSafePreview() {
   assert.equal(request.options.credentials, "same-origin");
   const proposal = JSON.parse(request.options.body);
   assert.equal(proposal.shares.volumes[0].filesystem_uuid, elements["policy-uuid"].value);
-  assert.equal(proposal.shares.shares[0].grants[0].access, "ro");
+  assert.deepEqual(proposal.shares.shares, []);
+  assert.deepEqual(proposal.shares.users, []);
   assert.equal(proposal.nfs.volume_revision, proposal.shares.revision);
   assert.equal(proposal.nfs.exports[0].clients[0].anonymous_uid, 65534);
   assert.equal(proposal.nfs.exports[0].clients[0].squash, "all");
@@ -1554,7 +1557,17 @@ async function testPolicyBuilderAndSafePreview() {
   elements["policy-uid"].value = "invalid ignored when disabled";
   context.syncPolicyNFS();
   assert.equal(elements["policy-nfs-fields"].disabled, true);
+  assert.equal(elements["policy-smb-fields"].disabled, false);
   assert.equal(context.buildPolicyProposal().nfs.exports.length, 0);
+  assert.equal(context.buildPolicyProposal().shares.shares[0].grants[0].access, "ro");
+  const savedNFS = context.buildServiceAddition(null, proposal);
+  elements["policy-path"].value = "books/inside";
+  assert.throws(() => context.buildServiceAddition(savedNFS, context.buildPolicyProposal()), /outside the existing NFS/);
+  elements["policy-path"].value = "books-old";
+  const disjoint = context.buildServiceAddition(savedNFS, context.buildPolicyProposal());
+  assert.equal(disjoint.shares.volumes.length, 1);
+  assert.equal(disjoint.shares.shares.length, 1);
+  assert.equal(disjoint.nfs.exports.length, 1);
   context.clearPolicyDraft();
   assert.equal(elements["policy-uuid"].value, "");
   assert.equal(elements["policy-nfs-enabled"].value, "off");
@@ -1572,6 +1585,7 @@ async function testPolicyFailuresAndStaleResponses() {
   }
   const { context, elements, requests } = await policyHarness();
   fillPolicy(elements);
+  elements["policy-nfs-enabled"].value = "on";
   elements["policy-uid"].value = "1e3";
   await context.submitPolicyProposal({ preventDefault() {} });
   assert.match(elements["policy-error"].textContent, /whole numbers/);
@@ -2073,6 +2087,10 @@ async function editorFixture() {
   const h = await serviceHarness(() => jsonResponse(serviceReply(null)));
   fillPolicy(h.elements);
   const original = h.context.buildServiceAddition(null, h.context.buildPolicyProposal());
+  h.elements["policy-nfs-enabled"].value = "on";
+  original.nfs.exports = JSON.parse(JSON.stringify(h.context.buildPolicyProposal().nfs.exports));
+  original.nfs.exports[0].volume_id = original.shares.volumes[0].id;
+  h.elements["policy-nfs-enabled"].value = "off";
   const c = JSON.parse(JSON.stringify(original));
   c.shares.users.push({ id: "user-2", name: "writer" });
   c.shares.shares[0].grants.push({ user_id: "user-2", access: "rw" });
@@ -2306,13 +2324,13 @@ async function testDesiredChangeReview() {
   const proposal = context.buildPolicyProposal();
   const c = context.buildServiceAddition(null, proposal);
   const changes = context.describeServiceChanges(null, c);
-  assert.equal(changes.length, 6, "first policy includes volume, user, SMB definition/grant and NFS definition/client");
-  assert.equal(new Set(changes.map((r) => r.kind)).size, 6);
+  assert.equal(changes.length, 4, "first SMB policy includes a volume, user, SMB definition and grant");
+  assert.equal(new Set(changes.map((r) => r.kind)).size, 4);
   assert.ok(changes.every((r) => r.before === "Not defined"));
   await context.loadServicePolicy();
   await context.prepareServiceAddition();
-  assert.equal(elements["service-diff"].children.length, 6);
-  assert.match(elements["service-diff-summary"].textContent, /6.*desired.*not effective/i);
+  assert.equal(elements["service-diff"].children.length, 4);
+  assert.match(elements["service-diff-summary"].textContent, /4.*desired.*not effective/i);
   assert.equal(requests.filter((r) => r.options?.method === "PUT").length, 0, "review never saves");
   context.invalidateServiceDraft();
   assert.equal(elements["service-diff"].children.length, 0);
