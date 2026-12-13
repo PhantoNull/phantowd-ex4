@@ -442,6 +442,7 @@ PASS
 PHANTOWD_NETWORK_TRIAL_MEDIA_DONE phase=prepare evidence=previous_pending,interrupted_confirmation normal_unmount=true
 reboot: Restarting system
 PHANTOWD_NETWORK_TRIAL_MEDIA_PREPARED phase=recover synthetic_ext4=true
+PHANTOWD_NETWORK_TRIAL_KERNEL_REPLAY port=reindexed original=retained unconfirmed=absent confirmed=permanent
 --- PASS: TestNetworkTrialAcrossGuestBoots (0.01s)
 PASS
 PHANTOWD_NETWORK_TRIAL_MEDIA_DONE phase=recover evidence=previous_selected,replay_withheld normal_unmount=true
@@ -460,7 +461,8 @@ expect_no_receipt --verify-network-trial "$network" "$full_receipt" 123456789 2 
 expect_no_receipt --verify-network-trial "$network" "$temporary/other-run" 123456789 2 one
 cp "$temporary/network-trial.log" "$network/rc0-network-trial.log"
 expect_no_receipt --verify-network-trial "$network" "$full_receipt" 123456789 2 one
-for edit in '5d' '10d' '11d' '7s/PASS/SKIP/' '9s/replay_withheld/replay_applied/' '11s/base_unchanged=true/base_unchanged=false/'; do
+for edit in '5d' '/^PHANTOWD_NETWORK_TRIAL_KERNEL_REPLAY /d' '11d' '12d' \
+    '8s/PASS/SKIP/' '10s/replay_withheld/replay_applied/' '12s/base_unchanged=true/base_unchanged=false/'; do
     sed "$edit" "$temporary/network-trial.log" > "$network/rc0-network-trial.log"
     write_network_checksums
     expect_no_receipt --verify-network-trial "$network" "$full_receipt" 123456789 2 one
