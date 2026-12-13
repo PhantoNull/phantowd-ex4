@@ -100,6 +100,10 @@ func check() error {
 	if strings.HasPrefix(phase, "smb-") || strings.HasPrefix(phase, "iscsi-") || strings.HasPrefix(phase, "nfs-storage-loss-") || strings.HasPrefix(phase, "mixed-") {
 		budget = 180 * time.Second
 	}
+	if phase == "mixed-samba-disable-server" || phase == "mixed-samba-disable-client" {
+		// Leave room for revocation and drain after the mixed transfers on slow emulators.
+		budget = 260 * time.Second
+	}
 	if phase == "nfs-lock-live-client" || phase == "nfs-lock-reclaim-server" || phase == "nfs-lock-boot-recovery-server" || phase == "nfs-lock-boot-recovery-unreachable-server" {
 		// These guests keep the lock through the server restart and its NLM grace period.
 		budget = 150 * time.Second

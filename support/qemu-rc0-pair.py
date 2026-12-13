@@ -891,6 +891,9 @@ def run(qemu, kernel, root, state, data, output, protocol="nfs",
         budget = 180
     elif protocol in NFS_RECLAIM_PROTOCOLS:
         budget = 120
+    elif protocol == MIXED_SAMBA_DISABLE:
+        # Allow the 260s guest budget plus boot and reaping of both guests.
+        budget = 300
     elif protocol == "smb":
         # Allow 600s for the guest fixture, 30s for the final recovery reserve
         # and 45s for guest startup and reaping.
