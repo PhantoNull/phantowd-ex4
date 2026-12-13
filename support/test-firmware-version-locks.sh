@@ -99,7 +99,12 @@ openssl_patch="$repo_root/support/buildroot-patches/$BUILDROOT_VERSION/0010-libo
 grep -Fx "+LIBOPENSSL_VERSION = $OPENSSL_VERSION" "$openssl_patch" >/dev/null
 grep -Fx "+sha256  $OPENSSL_ARCHIVE_SHA256  openssl-$OPENSSL_VERSION.tar.gz" \
     "$openssl_patch" >/dev/null
+e2fsprogs_patch="$repo_root/support/buildroot-patches/$BUILDROOT_VERSION/0011-e2fsprogs-$E2FSPROGS_VERSION-maintenance.patch"
+grep -Fx "+E2FSPROGS_VERSION = $E2FSPROGS_VERSION" "$e2fsprogs_patch" >/dev/null
+grep -Fx "+sha256  $E2FSPROGS_ARCHIVE_SHA256  e2fsprogs-$E2FSPROGS_VERSION.tar.xz" \
+    "$e2fsprogs_patch" >/dev/null
 
 printf 'All firmware Linux and Buildroot version locks match %s and %s.\n' \
     "$LINUX_VERSION" "$BUILDROOT_VERSION"
 printf 'Host OpenSSL version/hash locks match %s.\n' "$OPENSSL_VERSION"
+printf 'e2fsprogs version/hash locks match %s.\n' "$E2FSPROGS_VERSION"

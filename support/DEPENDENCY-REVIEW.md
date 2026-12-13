@@ -57,6 +57,22 @@ packaged host dependency in the full build. The verified #360 RC0 package
 graph and SBOM both record OpenSSL 3.5.10 as a host tool. The target package
 graph and SBOM omit OpenSSL. [RC0 ARMv5 comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/48892708042)
 
+## e2fsprogs 1.47.4 maintenance
+
+The common Buildroot recipe selects e2fsprogs 1.47.4 for host and target
+filesystem tools. The source archive matched the published digest and maintainer
+signature. The three configured profiles resolved only the e2fsprogs version
+changes in RC0 and QEMU. The Linux and Stage B3 package selections retained
+their resolved versions. [Upstream e2fsprogs release notes](https://e2fsprogs.sourceforge.net/e2fsprogs-release.html)
+· [Buildroot recipe update](https://lists.buildroot.org/pipermail/buildroot/2026-March/798489.html)
+
+Native and ARMv5 tests checked disposable ext2 and ext4 files created with
+1.47.2 and 1.47.4. The ARMv5 tools also created images that the old host
+checker could read. The checks preserved the sample data and image digests.
+Buildroot installed the 1.47.4 `mke2fs` executable and matching `libext2fs`.
+The 1.47.2 checker read an ext4 sample made by those tools in verify-only mode.
+Clean hosted builds and physical-media qualification remain separate evidence.
+
 ## Samba 4.25.3 maintenance (2026-12-11)
 
 Samba 4.25.3 includes upstream SMB session and signing fixes. The downloaded
