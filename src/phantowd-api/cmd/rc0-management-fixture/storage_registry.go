@@ -448,6 +448,8 @@ func checkFixtureVolumeCapacities(ctx context.Context, client *http.Client, live
 			State          string `json:"state"`
 			AvailableBytes uint64 `json:"available_bytes,string"`
 			FreeInodes     uint64 `json:"free_inodes,string"`
+			TotalBytes     uint64 `json:"total_bytes,string"`
+			UsedBytes      uint64 `json:"used_bytes,string"`
 		} `json:"volumes"`
 	}
 	decode := json.NewDecoder(bytes.NewReader(body))
@@ -467,7 +469,8 @@ func checkFixtureVolumeCapacities(ctx context.Context, client *http.Client, live
 			size = fs.Bsize
 		}
 		if row.ID != id || row.State != "space_available" || size <= 0 ||
-			row.AvailableBytes != fs.Bavail*uint64(size) || row.FreeInodes != fs.Ffree {
+			row.AvailableBytes != fs.Bavail*uint64(size) || row.FreeInodes != fs.Ffree ||
+			row.TotalBytes != fs.Blocks*uint64(size) || row.UsedBytes != (fs.Blocks-fs.Bfree)*uint64(size) {
 			return fmt.Errorf("capacity differs from the admitted ext4 volume %q", id)
 		}
 	}

@@ -81,7 +81,21 @@ function describeVolumeUsage(usage) {
   return `${available} bytes free outside reserve · ${inodes} free file entries`;
 }
 
+function formatVolumeBytes(bytes) {
+  const units = ["bytes", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
+  let scale = 0;
+  let divisor = 1n;
+  while (scale < units.length - 1 && bytes >= divisor * 1024n) {
+    divisor *= 1024n;
+    scale++;
+  }
+  const amount = new Intl.NumberFormat(undefined, { maximumFractionDigits: scale === 0 ? 0 : 1 })
+    .format(Number(bytes) / Number(divisor));
+  return `${amount} ${units[scale]}`;
+}
+
 function clearVolumeSpace() {
+  workspace?.capacityStatus();
   volumeSpaceRequest?.abort();
   volumeSpaceRequest = null;
   volumeSpaceSummary = null;
@@ -343,7 +357,7 @@ async function loadAccountReview() {
   }
 }
 
-async function loadVolumeSpace() {
+async function loadVolumeSpace({ includeInSupport = true } = {}) {
   if (volumeSpaceRequest || logoutBusy || passwordBusy || byId("dashboard-content").hidden) return;
   clearVolumeSpace();
   const controller = new AbortController();
@@ -351,6 +365,7 @@ async function loadVolumeSpace() {
   const button = byId("volume-space-load");
   setButtonBusy(button, true);
   setText("volume-space-message", "Checking volume space…");
+  workspace?.capacityStatus(null, "Checking storage capacity…");
   const timer = setTimeout(() => controller.abort(), 10000);
   try {
     const { value } = await fetchDocument("/api/v1/nas-services/volume-capacity", { signal: controller.signal });
@@ -359,14 +374,12 @@ async function loadVolumeSpace() {
     if (!observation) throw new Error("invalid volume space observation");
     const { volumes, summary } = observation;
     const list = byId("volume-space-results");
-    list.replaceChildren(...volumes.map(({ volume_id, state, usage }) => {
+    list.replaceChildren(...volumes.map(({ volume_id, state, usage, size }) => {
       const row = document.createElement("li");
-      const available = Number(usage.available_bytes);
-      const units = ["bytes", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
-      const scale = available > 0 ? Math.min(Math.floor(Math.log2(available) / 10), units.length - 1) : 0;
-      const amount = new Intl.NumberFormat(undefined, { maximumFractionDigits: scale === 0 ? 0 : 1 }).format(available / 1024 ** scale);
-      const label = state === "space_available" ? `${amount} ${units[scale]} available` : stateMediaLabels.get(state);
-      row.textContent = `${volume_id} · ${label}`;
+      const available = `${formatVolumeBytes(BigInt(usage.available_bytes))} available`;
+      const label = state === "space_available" ? available : stateMediaLabels.get(state);
+      const capacity = size ? `${formatVolumeBytes(BigInt(size.used_bytes))} used of ${formatVolumeBytes(BigInt(size.total_bytes))} · ` : "";
+      row.textContent = `${volume_id} · ${capacity}${label}`;
       row.setAttribute("title", describeVolumeUsage(usage));
       return row;
     }));
@@ -380,12 +393,16 @@ async function loadVolumeSpace() {
         needsAttention > 1 ? `, ${needsAttention} need attention` : "";
       setText("volume-space-message", `${checked} at ${formatObservedTime(summary.receivedAt)}${attention}.`);
     }
-    volumeSpaceSummary = summary;
+    workspace?.capacityStatus(volumes, "Total and used capacity unavailable");
+    if (includeInSupport) volumeSpaceSummary = summary;
   } catch (failure) {
     if (volumeSpaceRequest !== controller) return;
     if (failure?.status === 401) {
       await recheckRefusedSession("Session expired. Sign in again to check volume space.");
-    } else setText("volume-space-message", "Data volume space unavailable.");
+    } else {
+      setText("volume-space-message", "Data volume space unavailable.");
+      workspace?.capacityStatus(null);
+    }
   } finally {
     clearTimeout(timer);
     if (volumeSpaceRequest === controller) {

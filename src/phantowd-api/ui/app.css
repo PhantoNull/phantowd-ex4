@@ -284,6 +284,18 @@ code { color: #ded5ff; font-family: ui-monospace, SFMono-Regular, Consolas, mono
 .workspace-heading h1 { margin: 0; font-size: clamp(29px, 4vw, 42px); letter-spacing: -.045em; }
 .workspace-heading p { max-width: 600px; margin: 7px 0 0; color: var(--muted); font-size: 14px; line-height: 1.5; }
 .preview-banner { margin: 0 0 18px; padding: 9px 13px; border: 1px solid #504633; border-radius: 8px; background: #27231e; color: #f0d7a8; font-size: 12px; }
+.capacity-card { margin-bottom: 14px; padding: 17px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.capacity-heading { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 7px 14px; }
+.capacity-heading h2 { margin: 0; font-size: 17px; }
+.capacity-heading a { font-size: 12px; }
+.capacity-total { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; margin-top: 9px; }
+.capacity-total strong { font-size: clamp(24px, 4vw, 33px); font-weight: 680; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
+.capacity-total span { color: var(--muted); font-size: 15px; }
+.capacity-meter { display: block; width: 100%; height: 12px; margin-top: 8px; appearance: none; background: transparent; }
+.capacity-meter::-webkit-meter-bar { border: 0; border-radius: 12px; background: #34394a; }
+.capacity-meter::-webkit-meter-optimum-value { border-radius: 12px; background: var(--violet); }
+.capacity-meter::-moz-meter-bar { border-radius: 12px; background: var(--violet); }
+.capacity-available { margin: 8px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .overview-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
 .overview-tile { display: grid; align-content: start; gap: 10px; padding: 17px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .overview-tile:hover { border-color: var(--violet-soft); background: var(--surface-raised); }

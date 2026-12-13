@@ -192,6 +192,12 @@ try {
     await send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...key });
     await send("Input.dispatchKeyEvent", { type: "keyUp", ...key });
   }
+  async function visit(view) {
+    await evaluate(`document.querySelector('[data-workspace-link="${view}"]').focus()`);
+    await pressEnter();
+    await until(`keyboard navigation did not open ${view}`, () => evaluate(
+      `!document.querySelector('[data-workspace-view="${view}"]').hidden && document.activeElement.id === "page-title"`));
+  }
   async function internet(offline) {
     const throughput = offline ? 0 : -1;
     await send("Network.emulateNetworkConditions", {
@@ -264,6 +270,15 @@ try {
   assert(refresh, "Refresh snapshot button missing from accessibility tree");
   assert(nodes.some(node => node.role.value === "status" && node.properties?.some(property =>
     property.name === "live" && property.value.value === "polite")), "live status missing from accessibility tree");
+  assert(await evaluate(`document.querySelector("#preview-role-control").hidden &&
+    document.querySelector('[data-workspace-view="technical"]').hidden &&
+    document.querySelector('[data-workspace-link="overview"]').getAttribute("aria-current") === "page"`));
+  await until("the live CPU and memory panel did not collect real samples", () => evaluate(
+    `/^\\d+%$/.test(document.querySelector("#resource-cpu").textContent) &&
+      /^\\d+%$/.test(document.querySelector("#resource-memory").textContent)`));
+  await evaluate(`const range = document.querySelector("#resource-range");
+    range.value = "15"; range.dispatchEvent(new Event("change"));`);
+  assert.match(await evaluate('document.querySelector("#cpu-chart").getAttribute("aria-label")'), /last 15 minutes/);
 
   for (const width of [390, 768, 1280]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: false });
@@ -310,6 +325,7 @@ try {
 
   // The host fixture serves the exact embedded UI. Supply the separate
   // supervisor's volume reply, as exercised over real HTTPS by ARMv5 QEMU.
+  await visit("storage");
   await evaluate(`(() => {
     window.fixtureOriginalFetch = window.fetch;
     window.volumeReads = 0;
@@ -320,8 +336,9 @@ try {
       return new Promise(resolve => {
         window.releaseVolumeRead = () => resolve(Response.json({ schema_version: 1, scope: "admitted-data-volumes",
           volumes: [
-            { volume_id: "a" + "x".repeat(63), state: "space_available", available_bytes: "1152921504606846976", free_inodes: "29" },
-            { volume_id: "data-b", state: "read_only", available_bytes: "512", free_inodes: "5" },
+            { volume_id: "a" + "x".repeat(63), state: "space_available", available_bytes: "1152921504606846976", free_inodes: "29",
+              total_bytes: "3458764513820540928", used_bytes: "1152921504606846976" },
+            { volume_id: "data-b", state: "read_only", available_bytes: "512", free_inodes: "5", total_bytes: "1024", used_bytes: "512" },
           ] }));
       });
     };
@@ -349,9 +366,15 @@ try {
   assert.equal(volumeUI.controls, "volume-space-results");
   assert.match(volumeUI.status, /^2 volumes checked at .+, 1 needs attention\.$/);
   assert.deepEqual(volumeUI.rows, [
-    `${"a" + "x".repeat(63)}: Space available · ${(1n << 60n).toLocaleString()} bytes free outside reserve · 29 free file entries`,
-    "data-b: Read-only filesystem · 512 bytes free outside reserve · 5 free file entries",
+    `${"a" + "x".repeat(63)} · 1 EiB used of 3 EiB · 1 EiB available`,
+    "data-b · 512 bytes used of 1 KiB · Read-only filesystem",
   ]);
+  await visit("overview");
+  assert.equal(await evaluate('document.querySelector("#capacity-used").textContent'), "1 EiB used");
+  assert.equal(await evaluate('document.querySelector("#capacity-total-size").textContent'), "of 3 EiB");
+  assert.equal(await evaluate('document.querySelector("#capacity-meter").value'), 33.3);
+  assert.match(await evaluate('document.querySelector("#capacity-available").textContent'), /^1 EiB available across 2 volumes/);
+  assert.match(await evaluate('document.querySelector("#volume-space-results li").getAttribute("title")'), /29 free file entries/);
   assert.equal(volumeUI.pageWidth, volumeUI.contentWidth, "long volume ID caused horizontal scrolling");
   const { root: volumeRoot } = await send("DOM.getDocument", { depth: 0 });
   for (const [selector, role] of [["#volume-space-results", "list"], ["#volume-space-message", "status"]]) {
@@ -364,6 +387,10 @@ try {
         "volume status is missing its polite live announcement");
     }
   }
+  await visit("technical");
+  await evaluate('document.querySelector("#skip-to-content").focus();');
+  await pressEnter();
+  assert.equal(await evaluate('document.activeElement.id === "page-title" && location.hash === "#technical"'), true);
   await evaluate('document.querySelector("#support-panel").open = true; document.querySelector("#support-download").focus();');
   await pressEnter();
   const volumeReport = await readSupportDownload();
@@ -375,6 +402,7 @@ try {
   });
   assert(!JSON.stringify(volumeReport).includes("data-b") && !JSON.stringify(volumeReport).includes("1152921504606846976"));
   assert.equal(await evaluate("window.volumeReads"), 1, "support export triggered another volume read");
+  await visit("storage");
   await evaluate('document.querySelector("#support-panel").open = false; document.querySelector("#volume-space-load").focus();');
   await pressEnter();
   await until("second volume read did not start", () => evaluate("window.volumeReads === 2"));
@@ -389,6 +417,8 @@ try {
 
   // The host HTTPS fixture lacks the privileged RC0 supervisor. Supply only
   // that endpoint's bounded response to exercise the actual browser download.
+  await visit("shares");
+  await until("initial service status check did not settle", () => evaluate("runtimeStatusState.controller === null"));
   await evaluate(`(() => {
     window.fixtureOriginalFetch = window.fetch;
     window.supervisorReads = 0;
@@ -428,6 +458,7 @@ try {
   await evaluate("window.fetch = window.fixtureOriginalFetch; delete window.fixtureOriginalFetch;");
 
   // The host fixture supplies the trial responses while using the real HTTPS session.
+  await visit("settings");
   await evaluate(`(() => {
     window.fixtureOriginalFetch = window.fetch;
     window.trialReads = 0;
@@ -455,6 +486,7 @@ try {
       }
       return window.fixtureOriginalFetch(input, ...options);
     };
+    document.querySelector("#network-settings").open = true;
     document.querySelector("#network-trial-panel summary").focus();
   })()`);
   await pressEnter();
@@ -625,6 +657,7 @@ try {
 
   const networkCounts = { interfaces: 2, addresses: 3, routes: 4, unresolved_routes: 1,
     rules: 2, unresolved_rules: 0, next_hop_objects: 0, unresolved_next_hop_objects: 0 };
+  await visit("technical");
   await evaluate(`(() => {
     const originalFetch = window.fetch;
     window.networkObservationReads = 0;
@@ -681,6 +714,8 @@ try {
   assert.equal(await evaluate(apiRequests), beforeExport, "export triggered a new API request");
   assert.equal(await evaluate("document.activeElement.id"), "support-download", "export lost keyboard focus");
 
+  await visit("shares");
+  await until("initial service status check did not settle", () => evaluate("runtimeStatusState.controller === null"));
   await evaluate(`(() => {
     window.fixtureOriginalFetch = window.fetch;
     window.fetch = (input, ...options) => {
@@ -706,6 +741,7 @@ try {
   assert(await evaluate('document.querySelector("#network-observation-counts").hidden && networkObservation === null'));
   await evaluate("window.fetch = window.fixtureOriginalFetch; delete window.fixtureOriginalFetch;");
 
+  await visit("technical");
   await evaluate(`(() => {
     window.fixtureOriginalFetch = window.fetch;
     let heldSnapshotSystem = false;
@@ -776,7 +812,7 @@ try {
   assert.equal(await evaluate("document.activeElement.id"), "refresh", "successful refresh lost keyboard focus");
   assert(await evaluate('!document.querySelector("#support-download").disabled'));
 
-  const secondTarget = await fetch(`http://127.0.0.1:${debugPort}/json/new?${encodeURIComponent(origin)}`, {
+  const secondTarget = await fetch(`http://127.0.0.1:${debugPort}/json/new?${encodeURIComponent(`${origin}/#technical`)}`, {
     method: "PUT", signal: AbortSignal.timeout(4000),
   });
   assert(secondTarget.ok, `could not open a second same-origin tab: ${secondTarget.status}`);
@@ -837,6 +873,7 @@ try {
   await verifyPeerSession();
 
   async function changePassword(current, next) {
+    if (await evaluate("location.hash") !== "#settings") await visit("settings");
     await evaluate(`document.querySelector("#password-panel").open = true;
       document.querySelector("#password-current").value = ${JSON.stringify(current)};
       document.querySelector("#password-new").value = ${JSON.stringify(next)};
@@ -967,7 +1004,7 @@ try {
   assert.equal(await evaluate('document.querySelector("#tls-certificate-value").textContent'),
     `HTTPS certificate expires ${expiry(replacement)} UTC`, "the dashboard did not show the replacement certificate expiration");
   console.log("Chromium trusted the replacement key under the same issuer, retired the old session and signed in with the retained account");
-  console.log("dashboard Chromium HTTPS sign-in, supervisor session recovery, keyboard focus continuity, accessible volume space, IPv4 trial reconciliation, NAS restore reconciliation, support download, 390/768/1280px layout, offline recovery and cross-tab session retirement passed");
+  console.log("dashboard Chromium HTTPS sign-in, live CPU and memory, keyboard navigation, supervisor session recovery, accessible volume space, IPv4 trial reconciliation, NAS restore reconciliation, support download, 390/768/1280px layout, offline recovery and cross-tab session retirement passed");
 } finally {
   for (const socket of sockets) socket.close();
   for (const { child } of children.reverse()) {

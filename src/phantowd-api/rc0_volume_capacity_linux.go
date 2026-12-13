@@ -5,12 +5,14 @@ package main
 
 import (
 	"context"
+	"math"
 	"slices"
 	"strings"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicyrpc"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicystore"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/shareconfig"
+	"golang.org/x/sys/unix"
 )
 
 func (s *registeredStorage) Capacities(ctx context.Context) ([]naspolicyrpc.VolumeCapacity, error) {
@@ -30,15 +32,16 @@ func (s *registeredStorage) Capacities(ctx context.Context) ([]naspolicyrpc.Volu
 		if err != nil {
 			return nil, err
 		}
-		status, usage := observeRC0StateMediaUsage(ctx, root)
+		fs, status := observeRC0StateMediaStats(ctx, root)
 		if err := root.Close(); err != nil {
 			return nil, err
 		}
+		usage := stateMediaUsage(fs, status)
 		if usage == nil || !usage.Valid(status) {
 			return nil, naspolicystore.ErrBusy
 		}
 		report = append(report, naspolicyrpc.VolumeCapacity{
-			VolumeID: shareconfig.VolumeID(source.id), State: status, Usage: *usage,
+			VolumeID: shareconfig.VolumeID(source.id), State: status, Usage: *usage, Size: dataVolumeSize(fs),
 		})
 	}
 	if _, err := s.volumesLocked(ctx); err != nil {
@@ -51,4 +54,15 @@ func (s *registeredStorage) Capacities(ctx context.Context) ([]naspolicyrpc.Volu
 		return nil, err
 	}
 	return report, nil
+}
+
+func dataVolumeSize(fs unix.Statfs_t) *naspolicyrpc.VolumeSize {
+	size := stateMediaBlockSize(fs)
+	if size == 0 || fs.Blocks == 0 || fs.Bfree > fs.Blocks || fs.Blocks > math.MaxUint64/size {
+		return nil
+	}
+	return &naspolicyrpc.VolumeSize{
+		TotalBytes: fs.Blocks * size,
+		UsedBytes:  (fs.Blocks - fs.Bfree) * size,
+	}
 }

@@ -3199,7 +3199,7 @@ async function testDiagnosticByteReaderBoundariesAndCleanup() {
   const encoded = new TextEncoder().encode(base);
   for (const [path, cap] of [["/api/v1/auth/status", 16384], ["/api/v1/system", 16384],
     ["/api/v1/storage", 65536], ["/api/v1/arrays", 524288], ["/api/v1/mounts", 4194304],
-    ["/api/v1/nas-services/volume-capacity", 4096]]) {
+    ["/api/v1/nas-services/volume-capacity", 5 * 1024]]) {
     const text = base + " ".repeat(cap - encoded.length);
     const bytes = new TextEncoder().encode(text);
     response = streamResponse([bytes.subarray(0, 4093), bytes.subarray(4093)]);

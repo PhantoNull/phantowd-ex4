@@ -48,6 +48,10 @@ func TestStateMediaUsageUsesAllocationSizeAndAvailableBlocks(t *testing.T) {
 	if usage == nil || usage.AvailableBytes != 10240 || usage.FreeInodes != 20 || !usage.Valid(status) {
 		t.Fatal(status, usage)
 	}
+	size := dataVolumeSize(fs)
+	if size == nil || size.TotalBytes != 102400 || size.UsedBytes != 81920 {
+		t.Fatalf("volume use must exclude both free user space and free reserve: %+v", size)
+	}
 	fs.Ffree = 0
 	status = classifyRC0StateMedia(fs)
 	usage = stateMediaUsage(fs, status)
@@ -57,5 +61,8 @@ func TestStateMediaUsageUsesAllocationSizeAndAvailableBlocks(t *testing.T) {
 	fs.Blocks, fs.Bfree, fs.Bavail = ^uint64(0), ^uint64(0), ^uint64(0)
 	if usage := stateMediaUsage(fs, classifyRC0StateMedia(fs)); usage != nil {
 		t.Fatal("overflowing allocation observation was accepted", usage)
+	}
+	if size := dataVolumeSize(fs); size != nil {
+		t.Fatal("overflowing volume size was accepted", size)
 	}
 }

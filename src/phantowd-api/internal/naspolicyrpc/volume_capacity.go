@@ -11,6 +11,12 @@ type VolumeCapacity struct {
 	VolumeID shareconfig.VolumeID `json:"volume_id"`
 	State    StateMedia           `json:"state"`
 	Usage    StateMediaUsage      `json:"usage"`
+	Size     *VolumeSize          `json:"size,omitempty"`
+}
+
+type VolumeSize struct {
+	TotalBytes uint64
+	UsedBytes  uint64
 }
 
 func ValidVolumeCapacities(report []VolumeCapacity) bool {
@@ -20,6 +26,10 @@ func ValidVolumeCapacities(report []VolumeCapacity) bool {
 	var previous shareconfig.VolumeID
 	for _, row := range report {
 		if !row.VolumeID.Valid() || row.VolumeID <= previous || !row.Usage.Valid(row.State) {
+			return false
+		}
+		if row.Size != nil && (row.Size.TotalBytes == 0 || row.Size.UsedBytes > row.Size.TotalBytes ||
+			row.Usage.AvailableBytes > row.Size.TotalBytes-row.Size.UsedBytes) {
 			return false
 		}
 		previous = row.VolumeID

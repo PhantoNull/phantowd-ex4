@@ -147,7 +147,12 @@ const nasReadFixtures = new Map([
   ["/api/v1/nas-services/runtime-status", { schema_version: 1, scope: "supervisor-lifecycle",
     services: { smb: "admitted", nfs: "admitted", iscsi: "stopped" } }],
   ["/api/v1/nas-services/volume-capacity", { schema_version: 1, scope: "admitted-data-volumes",
-    volumes: [{ volume_id: "main-storage", state: "space_available", available_bytes: "1046898278400", free_inodes: "16874035" }] }],
+    volumes: [
+      { volume_id: "archive", state: "space_available", total_bytes: "1099511627776", used_bytes: "453548546048",
+        available_bytes: "604731395276", free_inodes: "3276800" },
+      { volume_id: "main-storage", state: "space_available", total_bytes: "3298534883328", used_bytes: "2176907272192",
+        available_bytes: "1046898278400", free_inodes: "16874035" },
+    ] }],
   ["/api/v1/nas-services/account-review", { schema_version: 1, scope: "stored-account-journals", registry_revision: "8",
     accounts: [
       { id: "alex", name: "alex", desired_state: "enabled", native_status: "confirmed", samba_status: "enabled", samba_revision: "4" },

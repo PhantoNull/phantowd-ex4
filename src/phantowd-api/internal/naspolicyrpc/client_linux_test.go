@@ -581,6 +581,7 @@ func TestMalformedRuntimeStatusCannotLeaveStreamUsable(t *testing.T) {
 
 func TestVolumeCapacityWireSocket(t *testing.T) {
 	first := VolumeCapacity{VolumeID: "data-a", State: StateMediaSpaceAvailable, Usage: StateMediaUsage{AvailableBytes: 1 << 60, FreeInodes: 29}}
+	first.Size = &VolumeSize{TotalBytes: 3 << 60, UsedBytes: 1 << 60}
 	second := VolumeCapacity{VolumeID: "data-b", State: StateMediaNoAvailableBlocks, Usage: StateMediaUsage{FreeInodes: 42}}
 	reports := [][]VolumeCapacity{nil, {first, first}, {second, first}, {first, second}, {}}
 	a, b := net.Pipe()

@@ -23,6 +23,7 @@ const PhantoWDWorkspace = (() => {
   let page = "overview";
   let demo = false;
   let readingEnabled = false;
+  let capacityRequested = false;
   let sampleTimer;
   let request;
   let previous;
@@ -51,8 +52,8 @@ const PhantoWDWorkspace = (() => {
     }
     if (changed && readingEnabled && !element("dashboard-content").hidden) {
       if (page === "users") element("account-review-load").click();
-      else if (page === "storage") element("volume-space-load").click();
       else if (page === "shares") element("runtime-status-load").click();
+      else if (page === "overview" && !capacityRequested) readCapacity();
     }
     if (canSample()) {
       draw();
@@ -234,11 +235,7 @@ const PhantoWDWorkspace = (() => {
     element("workspace-demo-banner").hidden = !demo;
     element("preview-role-control").hidden = !demo;
     readingEnabled = true;
-    if (first) {
-      navigate();
-      if (page === "users") element("account-review-load").click();
-      else if (page === "storage") element("volume-space-load").click();
-    }
+    if (first && page === "users") element("account-review-load").click();
     record(system);
     schedule();
   }
@@ -270,9 +267,45 @@ const PhantoWDWorkspace = (() => {
     output.dataset.tone = warning ? "warning" : "default";
   }
 
+  function readCapacity() {
+    if (!readingEnabled || page !== "overview" || element("dashboard-content").hidden) return;
+    capacityRequested = true;
+    void loadVolumeSpace({ includeInSupport: false });
+  }
+
+  function capacityStatus(volumes, unavailable = "Storage capacity unavailable") {
+    capacityRequested = volumes !== undefined;
+    const showTotal = Boolean(volumes?.length) && volumes.every((volume) => volume.size);
+    const meter = element("capacity-meter");
+    element("capacity-total").hidden = !showTotal;
+    meter.hidden = !showTotal;
+    if (!showTotal) {
+      text("capacity-used", "—");
+      text("capacity-total-size", "");
+      meter.value = 0;
+      text("capacity-available", volumes?.length === 0 ? "No data volumes mounted" : unavailable);
+      return;
+    }
+    const totals = volumes.reduce((sum, volume) => ({
+      used: sum.used + BigInt(volume.size.used_bytes),
+      total: sum.total + BigInt(volume.size.total_bytes),
+      available: sum.available + BigInt(volume.usage.available_bytes),
+    }), { used: 0n, total: 0n, available: 0n });
+    const count = `${volumes.length} ${volumes.length === 1 ? "volume" : "volumes"}`;
+    const restricted = volumes.some((volume) => ["read_only", "no_free_inodes"].includes(volume.state));
+    text("capacity-used", `${formatVolumeBytes(totals.used)} used`);
+    text("capacity-total-size", `of ${formatVolumeBytes(totals.total)}`);
+    text("capacity-available", `${formatVolumeBytes(totals.available)} available across ${count}${restricted ? " · Check volume write availability" : ""}`);
+    meter.value = Number(totals.used * 1000n / totals.total) / 10;
+  }
+
   window.addEventListener("hashchange", () => navigate(true));
   window.addEventListener("resize", draw);
   document.addEventListener("visibilitychange", () => { if (canSample()) { draw(); schedule(); } else cancelPending(); });
+  element("skip-to-content").addEventListener("click", (event) => {
+    event.preventDefault();
+    element(element("dashboard-content").hidden ? "main-content" : "page-title").focus();
+  });
   element("resource-range").addEventListener("change", draw);
   element("preview-role").addEventListener("change", () => navigate(true));
   element("account-details-toggle").addEventListener("click", (event) => {
@@ -286,5 +319,5 @@ const PhantoWDWorkspace = (() => {
     if (element("service-target").value) element("share-planner").open = true;
   });
   navigate();
-  return Object.freeze({ systemObserved, arrayStatus, serviceStatus, clear, markUnavailable, isDemo: () => demo });
+  return Object.freeze({ systemObserved, arrayStatus, serviceStatus, capacityStatus, readCapacity, clear, markUnavailable, isDemo: () => demo });
 })();

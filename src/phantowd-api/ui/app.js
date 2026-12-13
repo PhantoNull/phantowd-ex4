@@ -528,7 +528,7 @@ const diagnosticBodyLimits = Object.freeze({
   "/api/v1/nas-services/backup": 1024 * 1024,
   "/api/v1/nas-services/summary": 4096,
   "/api/v1/nas-services/runtime-status": 1024,
-  "/api/v1/nas-services/volume-capacity": 4096,
+  "/api/v1/nas-services/volume-capacity": 5 * 1024,
   "/api/v1/nas-services/account-review": 64 * 1024,
   "/api/v1/nas-services/samba-session-counts": 16 * 1024,
   "/api/v1/network/observation": 1024,
@@ -988,7 +988,8 @@ async function refreshSnapshot({ recheckSession = true } = {}) {
     // state without retaining private rejected details; null stays unavailable.
     prepareSupportSnapshot(results.map((result, index) => result.status === "fulfilled" && result.value != null && !displayCurrent[index] ?
       { status: "fulfilled", value: {} } : result));
-    if (workspace && systemCurrent) void loadServiceRuntimeStatus();
+    if (workspace && systemCurrent && recheckSession) void loadServiceRuntimeStatus();
+    if (systemCurrent && recheckSession) workspace?.readCapacity();
 
     if (systemCurrent && storageCurrent && arraysCurrent && mountsCurrent) {
       status.textContent = "Read-only system, storage, RAID, and mount observations updated.";

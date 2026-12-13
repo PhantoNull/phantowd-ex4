@@ -32,7 +32,7 @@
           <option value="file-user">File user</option>
         </select>
       </label>
-      <div class="topbar-status">
+      <div class="topbar-status" role="status" aria-live="polite">
         <span class="status-dot is-loading" id="service-status-dot" aria-hidden="true"></span>
         <span id="build-label">Checking local API…</span>
       </div>
@@ -80,9 +80,18 @@
           </header>
           <p class="preview-banner" id="workspace-demo-banner" hidden>Interactive preview · Example data · Changes are disabled</p>
         <section data-workspace-view="overview" aria-label="Overview">
+          <section class="capacity-card" aria-labelledby="capacity-title">
+            <header class="capacity-heading">
+              <h2 id="capacity-title">Storage capacity</h2>
+              <a class="text-link" href="#storage">Volume details <span aria-hidden="true">→</span></a>
+            </header>
+            <div class="capacity-total" id="capacity-total" hidden><strong id="capacity-used">—</strong><span id="capacity-total-size"></span></div>
+            <meter class="capacity-meter" id="capacity-meter" min="0" max="100" value="0" aria-label="Storage used" hidden></meter>
+            <p class="capacity-available" id="capacity-available">Checking storage capacity…</p>
+          </section>
           <div class="overview-summary">
             <a href="#storage" class="overview-tile">
-              <span class="tile-label">Storage</span><strong id="overview-storage">Checking storage…</strong><small>Disk health and available space <span aria-hidden="true">→</span></small>
+              <span class="tile-label">Disk health</span><strong id="overview-storage">Checking storage…</strong><small>Disk arrays and status <span aria-hidden="true">→</span></small>
             </a>
             <a href="#shares" class="overview-tile">
               <span class="tile-label">File services</span><strong id="overview-services">Checking services…</strong><small>Shared folders and connections <span aria-hidden="true">→</span></small>
@@ -389,7 +398,7 @@
         </div>
       </section>
 
-<details class="card policy-panel"><summary>Network settings</summary>
+      <details class="card policy-panel" id="network-settings"><summary>Network settings</summary>
       <details class="card policy-panel" id="network-trial-panel">
         <summary>IPv4 address trial</summary>
         <button class="refresh-button" id="network-trial-load" type="button">Check approved trial</button>
