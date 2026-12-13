@@ -90,8 +90,6 @@ func proveFixtureManagedSambaDisable(ctx context.Context, conn net.Conn, client 
 	if err := readNFSTestMessage(conn, "disable-clients-held\n"); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, naspolicyrpc.SambaDisableResponseTimeout+17*time.Second)
-	defer cancel()
 	if err := awaitFixtureSambaSessionCounts(ctx, client, 2, 1); err != nil {
 		return fmt.Errorf("read sessions before managed disable: %w", err)
 	}
@@ -145,8 +143,10 @@ func proveFixtureManagedSambaDisable(ctx context.Context, conn net.Conn, client 
 }
 
 func awaitFixtureSambaSessionCounts(ctx context.Context, client *http.Client, writer, peer int) error {
-	return awaitFixtureSambaDiagnostic(ctx, 10*time.Second, func(ctx context.Context) error {
-		return inspectFixtureSambaSessionCounts(ctx, client, writer, peer)
+	observer := *client
+	observer.Timeout = naspolicyrpc.SambaCountsResponseTimeout + 2*time.Second
+	return awaitFixtureSambaDiagnostic(ctx, 30*time.Second, func(ctx context.Context) error {
+		return inspectFixtureSambaSessionCounts(ctx, &observer, writer, peer)
 	})
 }
 

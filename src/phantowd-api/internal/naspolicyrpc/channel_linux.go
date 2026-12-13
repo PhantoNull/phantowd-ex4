@@ -34,6 +34,13 @@ import (
 
 const budget = 5 * time.Second
 const networkStartBudget = 12 * time.Second
+
+// A Samba census starts two short-lived workers in sequence. Leave room for
+// the sampled result to cross the private channel and HTTPS independently.
+const SambaCountsSampleTimeout = 7 * time.Second
+const sambaCountsBudget = SambaCountsSampleTimeout + time.Second
+const sambaCountsWireBudget = sambaCountsBudget + time.Second
+const SambaCountsResponseTimeout = sambaCountsWireBudget + time.Second
 const maxFrame = 10 + naspolicy.MaxInputBytes
 
 // Private wire v1: uint32 BE frame length, version byte, action/status byte,
@@ -195,6 +202,9 @@ func serve(ctx context.Context, conn net.Conn, owner *naspolicystore.Owner, acti
 		if len(request) == 46 && request[0] == 1 && request[1] == networkStart &&
 			binary.BigEndian.Uint64(request[2:10]) == 0 {
 			opBudget = networkStartBudget
+		} else if len(request) == 10 && request[0] == 1 && request[1] == sambaCounts &&
+			binary.BigEndian.Uint64(request[2:10]) == 0 {
+			opBudget = sambaCountsBudget
 		} else if request, ok := readSambaDisableFrame(request); ok && request.Valid() {
 			opBudget = sambaDisableBudget
 		}

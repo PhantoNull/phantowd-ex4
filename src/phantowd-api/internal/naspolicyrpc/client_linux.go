@@ -293,6 +293,8 @@ func (c *Client) call(ctx context.Context, action byte, expected uint64, payload
 	callBudget := budget
 	if action == networkStart {
 		callBudget = networkStartBudget
+	} else if action == sambaCounts {
+		callBudget = sambaCountsWireBudget
 	} else if action == sambaDisable {
 		callBudget = sambaDisableWireBudget
 	}

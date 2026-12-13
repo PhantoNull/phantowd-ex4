@@ -62,11 +62,11 @@ func runRC0SambaStatus(destination, account string) (int, error) {
 	}
 	environment := []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL=C"}
 	if destination != "" {
-		args := []string{"smbcontrol", "-s", "/etc/samba/smb.conf", "-t", "1", destination}
+		args := []string{"smbcontrol", "-s", "/etc/samba/smb.conf"}
 		if account == "" {
-			args = append(args, "ping")
+			args = append(args, "-t", "3", destination, "ping")
 		} else {
-			args = append(args, "logoff-user", account)
+			args = append(args, "-t", "1", destination, "logoff-user", account)
 		}
 		return 70, syscall.Exec("/usr/bin/smbcontrol", args, environment)
 	}
