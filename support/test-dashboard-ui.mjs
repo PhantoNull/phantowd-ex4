@@ -490,7 +490,7 @@ async function testAdmittedDataVolumeSpace() {
   await h.elements["volume-space-load"].listeners.get("click")();
   assert.equal(rows.hidden, false);
   assert.deepEqual(rows.children.map((entry) => entry.textContent), [
-    `data-a: Space available · ${(1n << 60n).toLocaleString()} bytes free outside reserve · 29 free file entries`,
+    "data-a · 1 EiB available",
   ]);
   assert.match(message.textContent, /^1 volume checked at /);
   assert.deepEqual(await exportedDataVolumeCounts(),
@@ -1082,7 +1082,7 @@ async function testReadOnlySnapshotAndSafeRendering() {
 
   elements["logout"].hidden = false;
   context.renderSystem({ ...systemFixture(), target: "ui-preview-fixture" });
-  assert.equal(elements["build-label"].textContent, "LOCAL FIXTURES");
+  assert.equal(elements["build-label"].textContent, "Demo NAS");
   assert.equal(elements["profile-notice-title"].textContent, "Synthetic preview.");
   assert.equal(elements["profile-notice-mark"].textContent, "FIXTURE DATA");
   assert.equal(elements["logout"].hidden, true);

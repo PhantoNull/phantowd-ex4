@@ -1,0 +1,290 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
+
+"use strict";
+
+const PhantoWDWorkspace = (() => {
+  const element = (id) => document.getElementById(id);
+  const text = (id, value) => { element(id).textContent = value; };
+  const views = [...document.querySelectorAll("[data-workspace-view]")];
+  const links = [...document.querySelectorAll("[data-workspace-link]")];
+  const pages = new Map([
+    ["overview", ["Overview", "Check this NAS and open the tools you use most."]],
+    ["storage", ["Storage", "See available space and check the health of your disk arrays."]],
+    ["shares", ["Shares & services", "Check file services and manage saved share settings."]],
+    ["users", ["Users", "See who can connect to shared folders."]],
+    ["settings", ["Settings", "Manage your administrator account and back up NAS settings."]],
+    ["technical", ["Technical details", "System diagnostics, device inventory and support reports."]],
+    ["my-shares", ["My shared folders", "See which folders you can access and what you can do with them."]],
+  ]);
+  const interval = 10_000;
+  const historyDuration = 15 * 60_000;
+  const historyLimit = historyDuration / interval + 1;
+  let page = "overview";
+  let demo = false;
+  let readingEnabled = false;
+  let sampleTimer;
+  let request;
+  let previous;
+  let points = [];
+  const isFileUser = () => demo && element("preview-role").value === "file-user";
+  const canSample = () => readingEnabled && page === "overview" && !document.hidden && !element("dashboard-content").hidden;
+
+  function navigate(focus = false) {
+    const requested = location.hash.slice(1);
+    const next = isFileUser() ? "my-shares" : pages.has(requested) && requested !== "my-shares" ? requested : "overview";
+    const changed = page !== next;
+    page = next;
+    for (const view of views) view.hidden = view.dataset.workspaceView !== page;
+    for (const link of links) {
+      if (link.dataset.workspaceLink === page) link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
+    }
+    element("administrator-navigation").hidden = isFileUser();
+    element("refresh").hidden = isFileUser();
+    const [title, description] = pages.get(page);
+    text("page-title", title);
+    text("page-description", description);
+    if (changed && focus && !element("dashboard-content").hidden) {
+      element("page-title").focus({ preventScroll: true });
+      window.scrollTo(0, 0);
+    }
+    if (changed && readingEnabled && !element("dashboard-content").hidden) {
+      if (page === "users") element("account-review-load").click();
+      else if (page === "storage") element("volume-space-load").click();
+      else if (page === "shares") element("runtime-status-load").click();
+    }
+    if (canSample()) {
+      draw();
+      schedule();
+    } else cancelPending();
+  }
+
+  function cpuDifference(current, older) {
+    if (!current || !older || ![current.total_ticks, current.idle_ticks, older.total_ticks, older.idle_ticks]
+      .every((value) => Number.isSafeInteger(value) && value >= 0) ||
+      current.idle_ticks > current.total_ticks || older.idle_ticks > older.total_ticks) return null;
+    const total = current.total_ticks - older.total_ticks;
+    const idle = current.idle_ticks - older.idle_ticks;
+    return total > 0 && idle >= 0 && idle <= total ? (total - idle) / total * 100 : null;
+  }
+
+  function record(system) {
+    const at = performance.now();
+    if (previous && system.uptime_seconds < previous.uptime) {
+      previous = undefined;
+      points = [];
+    }
+    if (previous && at - previous.at < interval / 2) return;
+    let cpu = previous ? cpuDifference(system.cpu, previous.cpu) : null;
+    const memory = (system.memory.total_bytes - system.memory.available_bytes) / system.memory.total_bytes * 100;
+    if (demo && points.length === 0 && Array.isArray(system.preview_history) && system.preview_history.length <= historyLimit - 1) {
+      points = system.preview_history.flatMap((sample, index, history) =>
+        [sample?.cpu, sample?.memory].every((value) => Number.isFinite(value) && value >= 0 && value <= 100) ?
+          [{ at: at - (history.length - index) * interval, cpu: sample.cpu, memory: sample.memory }] : []);
+      cpu = points.at(-1)?.cpu ?? null;
+    }
+    points.push({ at, cpu, memory });
+    points = points.filter((sample) => at - sample.at <= historyDuration).slice(-historyLimit);
+    previous = { at, cpu: system.cpu, uptime: system.uptime_seconds };
+    text("resource-cpu", cpu === null ? "—" : `${Math.round(cpu)}%`);
+    text("resource-cpu-detail", cpu === null ? "Waiting for two comparable CPU samples." : "Across all processor cores");
+    text("resource-memory", `${Math.round(memory)}%`);
+    text("resource-memory-detail", `${mib(system.memory.total_bytes - system.memory.available_bytes)} used of ${mib(system.memory.total_bytes)}`);
+    text("resource-status", `${demo ? "Simulated" : "Updated"} ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })} · Every 10 seconds`);
+    draw();
+  }
+
+  function plot(canvas, samples, metric, since, duration, colors) {
+    const { width, height } = canvas.getBoundingClientRect();
+    if (width <= 0 || height <= 0) return;
+    const scale = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(width * scale);
+    canvas.height = Math.round(height * scale);
+    const context = canvas.getContext("2d");
+    context.scale(scale, scale);
+    const top = 9, bottom = height - 10, left = 2, right = width - 38;
+    if (right <= left || bottom <= top) return;
+    const position = (sample) => [left + (sample.at - since) / duration * (right - left),
+      bottom - sample[metric] / 100 * (bottom - top)];
+    context.font = "11px system-ui, sans-serif";
+    context.textBaseline = "middle";
+    context.fillStyle = colors.label;
+    context.strokeStyle = colors.grid;
+    context.lineWidth = 1;
+    for (const mark of [0, 25, 50, 75, 100]) {
+      const y = bottom - mark / 100 * (bottom - top);
+      context.beginPath();
+      context.moveTo(left, y);
+      context.lineTo(right, y);
+      context.stroke();
+      if (mark % 50 === 0) context.fillText(`${mark}%`, right + 8, y);
+    }
+    const segments = [];
+    let segment = [];
+    for (const sample of samples) {
+      if (sample[metric] === null || (segment.length && sample.at - segment.at(-1).at > interval * 2.5)) {
+        if (segment.length) segments.push(segment);
+        segment = [];
+      }
+      if (sample[metric] !== null) segment.push(sample);
+    }
+    if (segment.length) segments.push(segment);
+    for (const values of segments) {
+      const positions = values.map(position);
+      const first = positions[0], last = positions.at(-1);
+      const trace = () => {
+        context.beginPath();
+        context.moveTo(...first);
+        for (const point of positions.slice(1)) context.lineTo(...point);
+      };
+      const fill = context.createLinearGradient(0, top, 0, bottom);
+      fill.addColorStop(0, colors.fill);
+      fill.addColorStop(1, "transparent");
+      trace();
+      context.lineTo(last[0], bottom);
+      context.lineTo(first[0], bottom);
+      context.closePath();
+      context.fillStyle = fill;
+      context.fill();
+      trace();
+      context.strokeStyle = colors.series;
+      context.lineWidth = 2;
+      context.lineJoin = "round";
+      context.stroke();
+      context.beginPath();
+      context.arc(...last, 3, 0, Math.PI * 2);
+      context.fillStyle = colors.series;
+      context.fill();
+    }
+  }
+
+  function draw() {
+    if (page !== "overview" || element("dashboard-content").hidden) return;
+    const minutes = element("resource-range").value === "15" ? 15 : 5;
+    for (const label of document.querySelectorAll(".chart-range-label")) label.textContent = `${minutes} min ago`;
+    const duration = minutes * 60_000;
+    const since = performance.now() - duration;
+    const samples = points.filter((sample) => sample.at >= since);
+    for (const metric of ["cpu", "memory"]) {
+      const canvas = element(`${metric}-chart`);
+      const values = samples.map((sample) => sample[metric]).filter((value) => value !== null);
+      const label = metric === "cpu" ? "Processor utilization" : "Memory usage";
+      canvas.setAttribute("aria-label", values.length ?
+        `${label} over the last ${minutes} minutes, ${Math.round(Math.min(...values))} to ${Math.round(Math.max(...values))} percent` :
+        `${label} over the last ${minutes} minutes. No samples yet.`);
+      const style = getComputedStyle(canvas);
+      const color = (name) => style.getPropertyValue(`--chart-${name}`).trim();
+      plot(canvas, samples, metric, since, duration, { label: color("label"), grid: color("grid"), series: color("series"), fill: color("fill") });
+    }
+  }
+
+  function cancelPending() {
+    clearTimeout(sampleTimer);
+    sampleTimer = undefined;
+    request?.abort();
+    request = undefined;
+  }
+
+  function schedule() {
+    if (sampleTimer === undefined && !request && canSample()) sampleTimer = setTimeout(sample, interval);
+  }
+
+  async function sample() {
+    sampleTimer = undefined;
+    if (!canSample()) return;
+    const controller = new AbortController();
+    request = controller;
+    const deadline = setTimeout(() => controller.abort(), 8_000);
+    try {
+      const system = await fetchJSON("/api/v1/system", { signal: controller.signal });
+      if (request === controller && canSample()) {
+        if (!validSystemObservation(system)) throw new Error("Invalid resource sample");
+        record(system);
+      }
+    } catch (failure) {
+      if (request !== controller) return;
+      if (failure?.status === 401) await recheckRefusedSession("Your session expired. Sign in again to continue.");
+      else markUnavailable();
+    } finally {
+      clearTimeout(deadline);
+      if (request === controller) {
+        request = undefined;
+        schedule();
+      }
+    }
+  }
+
+  function markUnavailable() {
+    previous = undefined;
+    if (points.length && points.at(-1).memory !== null) {
+      points = [...points, { at: performance.now(), cpu: null, memory: null }].slice(-historyLimit);
+    }
+    text("resource-status", "Current sample unavailable");
+    text("resource-cpu", "—");
+    text("resource-cpu-detail", "Current CPU usage is unavailable.");
+    text("resource-memory", "—");
+    text("resource-memory-detail", "Current memory usage is unavailable.");
+    draw();
+  }
+
+  function systemObserved(system) {
+    const first = !readingEnabled;
+    demo = system.target === "ui-preview-fixture";
+    element("workspace-demo-banner").hidden = !demo;
+    element("preview-role-control").hidden = !demo;
+    readingEnabled = true;
+    if (first) {
+      navigate();
+      if (page === "users") element("account-review-load").click();
+      else if (page === "storage") element("volume-space-load").click();
+    }
+    record(system);
+    schedule();
+  }
+
+  function clear() {
+    readingEnabled = false;
+    cancelPending();
+    points = [];
+    element("preview-role-control").hidden = true;
+    markUnavailable();
+  }
+
+  function arrayStatus(report) {
+    const warning = report?.arrays.filter(({ health }) => ["degraded", "paused", "inactive", "unknown"].includes(health)).length;
+    const label = warning ? "Storage needs attention" :
+      report?.status !== "available" ? "Disk health unavailable" :
+      !report.arrays.length ? "No disk arrays detected" :
+      report.arrays.some(({ health }) => health === "syncing") ? "Array sync in progress" : "Disk arrays healthy";
+    const output = element("overview-storage");
+    output.textContent = label;
+    output.dataset.tone = warning ? "warning" : "default";
+  }
+
+  function serviceStatus(services) {
+    const running = Object.values(services ?? {}).filter((state) => state === "admitted").length;
+    const warning = Object.values(services ?? {}).includes("review_required");
+    const output = element("overview-services");
+    output.textContent = warning ? "Services need attention" : services ? `${running} of 3 running` : "Service status unavailable";
+    output.dataset.tone = warning ? "warning" : "default";
+  }
+
+  window.addEventListener("hashchange", () => navigate(true));
+  window.addEventListener("resize", draw);
+  document.addEventListener("visibilitychange", () => { if (canSample()) { draw(); schedule(); } else cancelPending(); });
+  element("resource-range").addEventListener("change", draw);
+  element("preview-role").addEventListener("change", () => navigate(true));
+  element("account-details-toggle").addEventListener("click", (event) => {
+    const button = event.currentTarget;
+    const expanded = button.getAttribute("aria-expanded") !== "true";
+    button.setAttribute("aria-expanded", expanded);
+    button.textContent = expanded ? "Hide provisioning details" : "Show provisioning details";
+    element("account-review-results").classList.toggle("show-account-details", expanded);
+  });
+  element("service-target").addEventListener("change", () => {
+    if (element("service-target").value) element("share-planner").open = true;
+  });
+  navigate();
+  return Object.freeze({ systemObserved, arrayStatus, serviceStatus, clear, markUnavailable, isDemo: () => demo });
+})();

@@ -65,6 +65,7 @@ const coolingGateLabels = new Map([
 ]);
 
 function clearServiceRuntimeStatus() {
+  workspace?.serviceStatus();
   runtimeStatusState.controller?.abort();
   runtimeStatusState.controller = null;
   runtimeStatusState.observation = null;
@@ -311,7 +312,7 @@ async function loadAccountReview() {
         row.append(cell);
       }
       const actions = document.createElement("td");
-      if (liveSamba && canDisable(account)) {
+      if (liveSamba && canDisable(account) && !workspace?.isDemo()) {
         const disable = document.createElement("button");
         disable.type = "button";
         disable.className = "refresh-button";
@@ -360,7 +361,13 @@ async function loadVolumeSpace() {
     const list = byId("volume-space-results");
     list.replaceChildren(...volumes.map(({ volume_id, state, usage }) => {
       const row = document.createElement("li");
-      row.textContent = `${volume_id}: ${stateMediaLabels.get(state)} · ${describeVolumeUsage(usage)}`;
+      const available = Number(usage.available_bytes);
+      const units = ["bytes", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
+      const scale = available > 0 ? Math.min(Math.floor(Math.log2(available) / 10), units.length - 1) : 0;
+      const amount = new Intl.NumberFormat(undefined, { maximumFractionDigits: scale === 0 ? 0 : 1 }).format(available / 1024 ** scale);
+      const label = state === "space_available" ? `${amount} ${units[scale]} available` : stateMediaLabels.get(state);
+      row.textContent = `${volume_id} · ${label}`;
+      row.setAttribute("title", describeVolumeUsage(usage));
       return row;
     }));
     list.hidden = volumes.length === 0;
@@ -435,6 +442,7 @@ async function loadServiceRuntimeStatus() {
     byId("runtime-status-services").replaceChildren(...rows);
     byId("runtime-status-services").hidden = false;
     runtimeStatusState.observation = observation;
+    workspace?.serviceStatus(services);
     const summary = review.length ? `Review required for ${review.join(", ")}. ` : "";
     setText("runtime-status-message", `${summary}Supervisor status checked at ${formatObservedTime(observation.receivedAt)}.`);
   } catch (failure) {

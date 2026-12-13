@@ -6,6 +6,7 @@
 const byId = (id) => document.getElementById(id);
 const mib = (bytes) => `${(bytes / (1024 * 1024)).toFixed(0)} MiB`;
 const gib = (bytes) => `${(bytes / (1024 ** 3)).toFixed(bytes >= 1024 ** 4 ? 1 : 0)} ${bytes >= 1024 ** 4 ? "TiB" : "GiB"}`;
+const workspace = typeof PhantoWDWorkspace === "undefined" ? null : PhantoWDWorkspace;
 
 function setText(id, value) {
   byId(id).textContent = String(value);
@@ -56,8 +57,8 @@ function validSystemObservation(system) {
 
 function renderSystem(system) {
   if (!validSystemObservation(system)) throw new Error("System observation is invalid.");
-  const buildLabel = system.target === "qemu-armv5" ? "QEMU · EMULATED" :
-    system.target === "ui-preview-fixture" ? "LOCAL FIXTURES" : "DEVELOPMENT PROFILE";
+  const buildLabel = system.target === "qemu-armv5" ? "Emulated NAS" :
+    system.target === "ui-preview-fixture" ? "Demo NAS" : "Connected";
   setConnectionState(buildLabel);
   const profileNotice = system.target === "qemu-armv5" ? {
     title: "Emulator only.",
@@ -113,6 +114,7 @@ function renderSystem(system) {
   observedAt.textContent = formattedTime ? `Last observed ${formattedTime}` : "Observation time unavailable";
   if (formattedTime) observedAt.dateTime = new Date(system.observed_at).toISOString();
   else observedAt.removeAttribute("datetime");
+  workspace?.systemObserved(system);
 }
 
 function setManagementExecutable(sha256) {
@@ -271,6 +273,7 @@ function validArrayObservation(inventory) {
 
 function renderArrays(inventory) {
   if (!validArrayObservation(inventory)) throw new Error("RAID observation is invalid.");
+  workspace?.arrayStatus(inventory);
   const list = byId("array-list");
   list.replaceChildren();
   const arrays = inventory.arrays;
@@ -504,6 +507,7 @@ async function observeGPTMetadata() {
 }
 
 function clearArrayObservation() {
+  workspace?.arrayStatus();
   setText("array-count", "RAID unavailable");
   const empty = document.createElement("p");
   empty.className = "empty-state";
@@ -925,6 +929,7 @@ function clearDiagnosticSnapshot(message) {
 }
 
 function clearSnapshot(message) {
+  workspace?.clear();
   clearDiagnosticSnapshot(message);
   clearNetworkTrial();
 }
@@ -967,7 +972,10 @@ async function refreshSnapshot({ recheckSession = true } = {}) {
     const arraysCurrent = arraysResult.status === "fulfilled" && validArrayObservation(arraysResult.value);
     const mountsCurrent = mountsResult.status === "fulfilled" && validMountObservation(mountsResult.value);
     if (systemCurrent) renderSystem(systemResult.value);
-    else clearSystemObservation();
+    else {
+      clearSystemObservation();
+      workspace?.markUnavailable();
+    }
     if (storageCurrent) renderStorage(storageResult.value);
     else clearStorageObservation();
     if (arraysCurrent) renderArrays(arraysResult.value);
@@ -980,6 +988,7 @@ async function refreshSnapshot({ recheckSession = true } = {}) {
     // state without retaining private rejected details; null stays unavailable.
     prepareSupportSnapshot(results.map((result, index) => result.status === "fulfilled" && result.value != null && !displayCurrent[index] ?
       { status: "fulfilled", value: {} } : result));
+    if (workspace && systemCurrent) void loadServiceRuntimeStatus();
 
     if (systemCurrent && storageCurrent && arraysCurrent && mountsCurrent) {
       status.textContent = "Read-only system, storage, RAID, and mount observations updated.";
@@ -1014,6 +1023,7 @@ async function refreshSnapshot({ recheckSession = true } = {}) {
     if (!current()) return;
     clearSupportSnapshot();
     clearSystemObservation();
+    workspace?.markUnavailable();
     clearStorageObservation();
     clearArrayObservation();
     clearMountObservation();
@@ -1623,6 +1633,7 @@ byId("policy-clear").addEventListener("click", clearPolicyDraft);
 byId("refresh").addEventListener("click", refreshSnapshot);
 window.addEventListener("offline", () => {
   if (byId("dashboard-content").hidden || logoutBusy || passwordBusy) return;
+  workspace?.markUnavailable();
   clearDiagnosticSnapshot("The browser reported a network interruption. Refresh the snapshot to check the NAS.");
   setConnectionState("Refresh required", "unavailable");
 });
