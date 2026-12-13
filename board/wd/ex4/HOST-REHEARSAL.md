@@ -121,8 +121,9 @@ temporary path and matched the retained offline verification report.
 The documented verification, staging and same-version refusal commands also
 passed with the host tool built from `6ccfa97b`. The replay matched all 15
 downloads to the retained asset inventory for immutable release `437755559`.
-Offering the signed research bundle for `wd-mycloud-ex4` failed the target
-check before any payload was read. [Research release](https://github.com/PhantoNull/phantowd-ex4/releases/tag/v0.1.0-research.1)
+The host verifier also rejected this signed research bundle for the physical
+model identifier `wd-my-cloud-ex4` before reading any payloads.
+[Research release](https://github.com/PhantoNull/phantowd-ex4/releases/tag/v0.1.0-research.1)
 
 ## Rehearse a candidate and its signed fallback together
 
