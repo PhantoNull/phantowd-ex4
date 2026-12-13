@@ -208,8 +208,8 @@ func TestProcessDispositionAndOutputRefusals(t *testing.T) {
 		c := collectorFixture(t, b)
 		got, err := c.Collect(context.Background())
 		assertNoSample(t, got, err, ErrCollection)
-		if b.captureCalls != 1 || b.observeCalls != 1 {
-			t.Fatal("refusal retried or published source")
+		if b.captureCalls != 1 || b.observeCalls != 2 {
+			t.Fatal("refusal was retried or skipped the source recheck")
 		}
 	}
 }
@@ -240,6 +240,40 @@ func TestBackendErrorsAndMalformedReportsAreRedacted(t *testing.T) {
 		if strings.Contains(err.Error(), "private-fixture") {
 			t.Fatal("backend/report detail escaped")
 		}
+	}
+}
+
+func TestFailedCaptureStillQuarantinesChangedSource(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		capture func(context.Context) (Result, error)
+	}{
+		{"command failure", func(context.Context) (Result, error) {
+			return Result{}, errors.New("private command failure")
+		}},
+		{"malformed report", func(context.Context) (Result, error) {
+			return Result{Termination: Exited, Stdout: []byte("not a report")}, nil
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := &fakeBackend{target: targetFixture(), capture: tc.capture}
+			b.observe = func(context.Context) (Source, error) {
+				observed := b.target
+				if b.captureCalls == 1 {
+					observed.Generation.DiskSequence++
+				}
+				return Source{State: SourceAdmitted, Target: observed}, nil
+			}
+			c := collectorFixture(t, b)
+			got, err := c.Collect(context.Background())
+			assertNoSample(t, got, err, ErrSource)
+			b.observe, b.capture = nil, nil
+			got, err = c.Collect(context.Background())
+			assertNoSample(t, got, err, ErrReview)
+			if b.captureCalls != 1 || b.observeCalls != 2 || b.settledCalls != 2 {
+				t.Fatal("failed capture did not recheck once or was retried")
+			}
+		})
 	}
 }
 
@@ -375,6 +409,11 @@ func TestCancellationNeverPublishesAndStillVerifiesOwnership(t *testing.T) {
 		assertNoSample(t, got, err, context.Canceled)
 		if b.captureCalls != 1 || b.settledCalls != 2 {
 			t.Fatal("canceled capture not settled")
+		}
+		got, err = c.Collect(context.Background())
+		assertNoSample(t, got, err, ErrReview)
+		if b.captureCalls != 1 {
+			t.Fatal("canceled capture could resume without a timely source recheck")
 		}
 	}
 }

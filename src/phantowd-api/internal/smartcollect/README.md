@@ -18,10 +18,12 @@ refuses value copies of its constructor-issued handle, preventing a copy from
 forking close/review state while retaining the same backend. It
 observes the exact source before capture, requires the backend to have no active
 process, captures once, verifies settled ownership, parses with `smartreport`
-and re-observes the exact source before publication. Missing/incomplete/ambiguous
-or changed source permanently quarantines the instance; restoration cannot
-resume it. Signals, timeouts, cancellation, non-8-bit exits, oversized output and
-malformed reports return no sample, never a reassuring partial success.
+and re-observes the exact source before returning a result. A failed command
+or invalid report still requires that recheck. An incomplete, ambiguous or
+changed source keeps the collector in review, including when a started capture
+is canceled or expires before the recheck can finish. Signals, timeouts,
+cancellation, non-8-bit exits, oversized output and malformed reports return
+no sample.
 
 The backend is trusted in-process infrastructure, not HTTP input or an arbitrary
 callback supplied per operation. `Capture` must own and reap its exact child,
