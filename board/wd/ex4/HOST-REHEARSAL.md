@@ -368,10 +368,47 @@ SDK, pass its `go` as `HOST_GO` and set `PHANTOWD_RC0_TRIAL_E2FS_DIR` to the
 absolute directory containing trusted `debugfs`, `resize2fs` and `mke2fs`.
 The runner checks the versions against the candidate checkout and its
 verified host package manifest, and records the standalone versions in the
-evidence. Before staging the retained trial, the
-fixture runs the packaged fallback reader against a temporary schema 4 record
-on tmpfs. The reader must recognize the preparation boot and the matched image
-pair and leave the probe intact. An incompatible reader stops the rehearsal
+evidence.
+
+If the host distribution supplies a different e2fsprogs version, build the
+three tools from the candidate's verified source export. On Linux, use Bash,
+a native C compiler, `make`, GNU tar and XZ. Set `CANDIDATE_PAYLOADS` to the
+absolute path to the verified export's `payloads/` directory. The source
+archive and its license inventory must pass the source receipt check before
+the build. [Verify the source export](../../../support/REPRODUCIBILITY.md#check-the-retained-source-bundle-with-the-build-receipt)
+
+```bash
+export PHANTOWD_RC0_TRIAL_E2FS_DIR
+PHANTOWD_RC0_TRIAL_E2FS_DIR=$(mktemp -d)
+(
+  set -eu
+  test -n "$PHANTOWD_RC0_TRIAL_E2FS_DIR"
+  work=$(mktemp -d)
+  trap 'find "$work" -xdev -depth -delete' EXIT
+  version=$(awk -F '"' '$2=="e2fsprogs" {print $4}' "$CANDIDATE_PAYLOADS/host-license-manifest.csv")
+  [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+  archive="e2fsprogs-$version.tar.xz"
+  member="host-sources/e2fsprogs-$version/$archive"
+  pin=$(awk -v path="$member" '$2==path {print $1}' "$CANDIDATE_PAYLOADS/legal-files.sha256")
+  [[ "$pin" =~ ^[a-f0-9]{64}$ ]]
+  tar -xOf "$CANDIDATE_PAYLOADS/rc0-source.tar.gz" "legal-info/$member" > "$work/$archive"
+  printf '%s  %s\n' "$pin" "$work/$archive" | sha256sum --strict -c
+  mkdir "$work/source" "$work/build"
+  tar -xf "$work/$archive" --strip-components=1 -C "$work/source"
+  cd "$work/build"
+  "$work/source/configure" --disable-nls --disable-uuidd --disable-fuse2fs --disable-elf-shlibs
+  make -j 4
+  install -m 0755 debugfs/debugfs resize/resize2fs misc/mke2fs "$PHANTOWD_RC0_TRIAL_E2FS_DIR/"
+)
+```
+
+After the build succeeds, run the archived trial using the exported tools
+directory. Remove that temporary directory when the rehearsal is finished.
+
+Before staging the retained trial, the fixture runs the packaged fallback
+reader against a temporary schema 4 record on tmpfs. The reader must recognize
+the preparation boot and the matched image pair and leave the probe intact.
+An incompatible reader stops the rehearsal
 before it creates either retained trial or reaches the reset point. Use the
 harness recorded with an older archived pair when rechecking its original proof.
 The update trial records the candidate
