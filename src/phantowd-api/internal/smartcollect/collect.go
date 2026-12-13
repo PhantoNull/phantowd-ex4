@@ -188,21 +188,29 @@ func (c *Collector) Collect(ctx context.Context) (Sample, error) {
 		return Sample{}, settleErr
 	}
 	if err := operation.Err(); err != nil {
+		// A started capture without a timely source recheck needs review.
+		c.review = true
 		return Sample{}, err
 	}
+	var report smartreport.Observation
+	var resultErr error
 	if captureErr != nil || result.Termination != Exited || result.ExitCode < 0 || result.ExitCode > 255 ||
 		len(result.Stdout) > smartreport.MaxBytes || len(result.Stderr) > MaxStderr {
-		return Sample{}, ErrCollection
+		resultErr = ErrCollection
+	} else if report, resultErr = smartreport.Parse(result.Stdout, result.ExitCode); resultErr != nil {
+		resultErr = ErrReport
 	}
-	report, err := smartreport.Parse(result.Stdout, result.ExitCode)
-	if err != nil {
-		return Sample{}, ErrReport
-	}
-	if err := c.source(operation); err != nil {
-		return Sample{}, err
-	}
+	// An invalid command result still needs the same source observation.
+	sourceErr := c.source(operation)
 	if err := operation.Err(); err != nil {
+		c.review = true
 		return Sample{}, err
+	}
+	if sourceErr != nil {
+		return Sample{}, sourceErr
+	}
+	if resultErr != nil {
+		return Sample{}, resultErr
 	}
 	return Sample{report: report, generation: c.target.Generation, valid: true}, nil
 }
