@@ -203,6 +203,9 @@ for phase in prepare recover; do
     proof="$stage"$'\n'"$replay"$'--- PASS: TestNetworkTrialAcrossGuestBoots (0.01s)\nPASS\n'"$done"$'\n'"$reboot_line"
     verify_network() { awk -v profile="network-$phase" -f "$source/support/tests/verify-revisionstore-media-log.awk"; }
     printf '%s\n' "$proof" | verify_network
+    if [ "$phase" = prepare ]; then
+        network_prepare_proof="$proof"
+    fi
     for value in "${proof/"$reboot_line"/}" "${proof/--- PASS:/--- SKIP:}" "${proof/evidence=$evidence/evidence=unavailable}"; do
         if printf '%s\n' "$value" | verify_network; then
             echo 'Media verifier accepted incomplete network trial evidence' >&2
@@ -218,4 +221,12 @@ for phase in prepare recover; do
         done
     fi
 done
+completion='PHANTOWD_REVISIONSTORE_MEDIA_COMPLETE base_unchanged=true authority=false scope=qemu-only'
+printf -v network_pair_proof '%s\n%s\n%s' "$network_prepare_proof" "$proof" "$completion"
+verify_network_pair() { awk -v profile=network-pair -f "$source/support/tests/verify-revisionstore-media-log.awk"; }
+printf '%s\n' "$network_pair_proof" | verify_network_pair
+if printf '%s\n' "${network_pair_proof/"$replay"/}" | verify_network_pair; then
+    echo 'Media verifier accepted the paired network trial without kernel replay evidence' >&2
+    exit 1
+fi
 printf '%s\n' 'PHANTOWD_NETWORK_TRIAL_LOG_CONTROLS_DONE prepare_and_recover=verified scope=host-parser-only'
