@@ -23,6 +23,24 @@ The [hardware qualification matrix](HARDWARE-QUALIFICATION.md) records the
 physical revision and capability evidence that a future installation release
 must match.
 
+### Evaluate installation through the stock dashboard
+
+Western Digital documents **Update from File** for official firmware on the
+My Cloud EX4 in the 2.13.108 release notes. The dashboard is the first route
+to evaluate for a PhantoWD installation with the enclosure closed. Admission
+of a PhantoWD image through the stock updater is unverified.
+[WD firmware release notes](https://support.wdc.com/download/notes/WD_My_Cloud_EX4_Release_Notes_FW_2.13.108.pdf#page=14)
+
+Qualification must record the exact starting stock version, board revision,
+normal updater admission and a successful cold boot of the approved PhantoWD
+image. A procedure advertised for use with the enclosure closed also requires
+an independently demonstrated stock recovery path under that same constraint,
+including after an interrupted update. Record the observed results on the
+dedicated unit under [G8](../../../ROADMAP.md#g8-qualifying-m10-while-preserving-the-only-ex4)
+and the [physical recovery worksheet](#physical-recovery-evidence-worksheet).
+
+### Reconcile the observed layout
+
 The supplied GPL kernel's board table is fallback data, not an EX4 installation map.
 Its driver invokes default partition parsers before that fallback. The selected
 GPL configuration enables command-line partition parsing; its successful result
