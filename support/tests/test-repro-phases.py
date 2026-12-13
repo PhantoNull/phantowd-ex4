@@ -108,7 +108,8 @@ class ReproPhases(unittest.TestCase):
             output = workspace / "output" / f"2025.02.18-{digest}"
             write(external / "versions.env", "BUILDROOT_VERSION=2025.02.18\n"
                   "LINUX_VERSION=6.18.55\nSMART_REPLAY_VERSION=7.5\n"
-                  "OPENSSL_VERSION=3.5.7\nBUILDROOT_ARCHIVE_SHA256=fixture\n")
+                  "OPENSSL_VERSION=3.5.7\nE2FSPROGS_VERSION=1.47.4\n"
+                  "BUILDROOT_ARCHIVE_SHA256=fixture\n")
             write(external / "configs/phantowd_qemu_armv5_defconfig",
                   defconfig)
             write(external / "board/qemu/armv5/patches/perl/5.40.5/"
@@ -121,6 +122,9 @@ class ReproPhases(unittest.TestCase):
                            "collect-buildroot-source.sh",
                            "test-volume-probe.sh"):
                 write(helpers / helper, "#!/bin/sh\nexit 0\n")
+            checker = "check-buildroot-e2fsprogs-tool.sh"
+            write(helpers / checker,
+                  (ROOT / "support/container" / checker).read_text())
             write(commands / "make", '#!/bin/sh\nprintf "%s\\n" "$*"\n', True)
             write(output / ".config", "prepared workspace\n")
             write(output / "build/host-perl-5.40.5/Configure",
@@ -149,6 +153,20 @@ class ReproPhases(unittest.TestCase):
             self.assertNotEqual(refused.returncode, 0)
             self.assertFalse(checkpoint.exists())
             write(rpcbind, "current.st_ino == lock.st_ino\n")
+            mke2fs = output / "host/sbin/mke2fs"
+
+            def install_mke2fs(library):
+                write(mke2fs, "#!/bin/sh\n"
+                      "printf '%s\\n' 'mke2fs 1.47.4 (fixture)' "
+                      f"'Using EXT2FS Library version {library}' >&2\n", True)
+
+            install_mke2fs("1.47.2")
+            stale = rootfs()
+            self.assertNotEqual(stale.returncode, 0)
+            self.assertIn("Expected Buildroot host mke2fs and libext2fs",
+                          stale.stderr)
+            self.assertFalse(checkpoint.exists())
+            install_mke2fs("1.47.4")
             passed = rootfs()
             self.assertEqual(passed.returncode, 0, passed.stderr)
             self.assertIn(f"O={output}", passed.stdout)
