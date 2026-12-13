@@ -170,6 +170,30 @@ dedicated physical trial.
 
 ## First release evidence snapshot
 
+On 2026-12-13, all five post-merge workflows passed for `99a790be`, the
+integration commit for PR #372. The RC0 replay verified 38 archives, 32
+guest reports and both SBOMs. Its ten compared files and seven native XZ
+fields match the tested merge. The separate independent builds matched all
+eleven files. The ARMv5 baseline verified degraded writes, recovery of the
+reinserted RAID1 member and the original filesystem UUID. The EX4 archive
+remains Stage B3 compile-only. [RC0](https://github.com/PhantoNull/phantowd-ex4/actions/runs/49106535289) ·
+[Independent builds](https://github.com/PhantoNull/phantowd-ex4/actions/runs/49106535266) ·
+[ARMv5 baseline](https://github.com/PhantoNull/phantowd-ex4/actions/runs/49106535258) ·
+[Stage B3](https://github.com/PhantoNull/phantowd-ex4/actions/runs/49106535334) ·
+[Host toolkit](https://github.com/PhantoNull/phantowd-ex4/actions/runs/49106535254)
+
+The separately signed research candidate was built from `fe037e5a`. Its
+source-inclusive replay verified 42 archives, 32 guest reports, both SBOMs
+and 407 source and license inventory entries. The host verified both
+test signatures and staged all 14 payloads from each of `fe037e5a` and
+fallback `a93e774c`. The pair passed all eight native-image rollback
+scenarios in ARMv5 QEMU. Installation remained refused throughout. Physical
+acceptance on a second dedicated EX4 remains open under G8.
+[Candidate source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/49095890491) ·
+[Fallback source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/49085470037) ·
+[Host rollback rehearsal](HOST-REHEARSAL.md#record-a-rollback-rehearsal-with-verified-images) ·
+[Physical recovery worksheet](INSTALLATION-DESIGN.md#physical-recovery-evidence-worksheet)
+
 The first snapshot was recorded on 2026-12-02. Both independent
 builds of PR #337 used checkout `c7d22ed78e8309819a7d7dbe0e0ac27362963370`,
 tree `62156875b3350ed123645a9d2068425b4ac401f3`. All 12 compared paths
