@@ -145,7 +145,7 @@ func proveFixtureManagedSambaDisable(ctx context.Context, conn net.Conn, client 
 }
 
 func awaitFixtureSambaSessionCounts(ctx context.Context, client *http.Client, writer, peer int) error {
-	return awaitFixtureSambaDiagnostic(ctx, func(ctx context.Context) error {
+	return awaitFixtureSambaDiagnostic(ctx, 10*time.Second, func(ctx context.Context) error {
 		return inspectFixtureSambaSessionCounts(ctx, client, writer, peer)
 	})
 }
@@ -163,10 +163,9 @@ func checkFixtureSambaCensus(body []byte, expected string) error {
 	return nil
 }
 
-// Wait only for temporary diagnostic unavailability or an exact census
-// whose optional read-only control probe has yet to confirm the daemon.
-func awaitFixtureSambaDiagnostic(ctx context.Context, observe func(context.Context) error) error {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+// Retry a temporarily unavailable read or an exact census awaiting control confirmation.
+func awaitFixtureSambaDiagnostic(ctx context.Context, timeout time.Duration, observe func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	retry := time.NewTicker(250 * time.Millisecond)
 	defer retry.Stop()
@@ -174,7 +173,8 @@ func awaitFixtureSambaDiagnostic(ctx context.Context, observe func(context.Conte
 		err := observe(ctx)
 		var status fixtureManagementStatusError
 		unavailable := errors.As(err, &status) && status.got == http.StatusServiceUnavailable && status.want == http.StatusOK
-		if !unavailable && !errors.Is(err, errFixtureSambaControlUnverified) {
+		readTimedOut := errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil
+		if !unavailable && !readTimedOut && !errors.Is(err, errFixtureSambaControlUnverified) {
 			return err
 		}
 		if errors.Is(err, errFixtureSambaControlUnverified) {

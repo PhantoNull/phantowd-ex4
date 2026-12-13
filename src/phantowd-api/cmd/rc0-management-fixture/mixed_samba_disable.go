@@ -24,9 +24,12 @@ const mixedDisableNFSFile = "after-samba-disable"
 const mixedDisableNFSPayload = "RC0 NFS write after Samba account disable\n"
 
 func proveMixedSambaDisable(ctx context.Context, peer net.Conn, client *http.Client, smbDir, nfsDir, backing string, uid, gid int) error {
+	// Give the read-only census room to settle while SMB, NFS and iSCSI are active.
+	observer := *client
+	observer.Timeout = 9 * time.Second
 	observeSessions := func(count int) error {
-		return awaitFixtureSambaDiagnostic(ctx, func(sample context.Context) error {
-			body, err := readFixtureSambaDiagnostic(sample, client, "/api/v1/nas-services/samba-session-counts")
+		return awaitFixtureSambaDiagnostic(ctx, 25*time.Second, func(sample context.Context) error {
+			body, err := readFixtureSambaDiagnostic(sample, &observer, "/api/v1/nas-services/samba-session-counts")
 			if err != nil {
 				return err
 			}

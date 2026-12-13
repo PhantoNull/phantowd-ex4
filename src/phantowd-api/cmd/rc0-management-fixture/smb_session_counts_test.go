@@ -12,7 +12,22 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestAwaitFixtureSambaDiagnosticRetriesReadTimeout(t *testing.T) {
+	calls := 0
+	err := awaitFixtureSambaDiagnostic(context.Background(), time.Second, func(context.Context) error {
+		calls++
+		if calls == 1 {
+			return context.DeadlineExceeded
+		}
+		return nil
+	})
+	if err != nil || calls != 2 {
+		t.Fatalf("census returned %v after %d requests, want a successful retry", err, calls)
+	}
+}
 
 func TestAwaitFixtureSambaSessionCountsRequiresControlConfirmation(t *testing.T) {
 	const matching = `{"schema_version":1,"scope":"recorded-samba-sessions","registry_revision":"5","accounts":[{"id":"fixture-writer","recorded_sessions":2},{"id":"fixture-peer","recorded_sessions":1}]`
