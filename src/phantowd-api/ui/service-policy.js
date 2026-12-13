@@ -399,6 +399,10 @@ async function loadVolumeSpace({ includeInSupport = true } = {}) {
     if (volumeSpaceRequest !== controller) return;
     if (failure?.status === 401) {
       await recheckRefusedSession("Session expired. Sign in again to check volume space.");
+    } else if (failure?.capacityReview) {
+      const message = "Storage needs review before capacity can be shown.";
+      setText("volume-space-message", message);
+      workspace?.capacityStatus(null, message);
     } else {
       setText("volume-space-message", "Data volume space unavailable.");
       workspace?.capacityStatus(null);

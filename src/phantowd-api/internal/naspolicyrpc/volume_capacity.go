@@ -3,9 +3,17 @@
 
 package naspolicyrpc
 
-import "github.com/PhantoNull/phantowd-ex4/phantowd-api/shareconfig"
+import (
+	"errors"
+
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/shareconfig"
+)
 
 const maxVolumeCapacityBytes = 4096
+
+// ErrVolumeCapacityReview means the admitted storage entered review and size
+// observations are withheld. Other observations can still use the channel.
+var ErrVolumeCapacityReview = errors.New("volume capacity requires storage review")
 
 type VolumeCapacity struct {
 	VolumeID shareconfig.VolumeID `json:"volume_id"`

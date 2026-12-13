@@ -595,6 +595,9 @@ func TestVolumeCapacityWireSocket(t *testing.T) {
 				return servicestatus.Snapshot{SMB: servicestatus.Inactive, NFS: servicestatus.Inactive, ISCSI: servicestatus.Inactive}
 			},
 			volumes: func(context.Context) ([]VolumeCapacity, error) {
+				if next == len(reports) {
+					return nil, ErrVolumeCapacityReview
+				}
 				report := reports[next]
 				next++
 				return report, nil
@@ -616,8 +619,14 @@ func TestVolumeCapacityWireSocket(t *testing.T) {
 			t.Fatal(i, got, err)
 		}
 	}
+	if got, err := c.VolumeCapacities(ctx); got != nil || !errors.Is(err, ErrVolumeCapacityReview) {
+		t.Fatal(got, err)
+	}
 	if status, err := c.RuntimeStatus(ctx); err != nil || status.Services.SMB != servicestatus.Inactive {
 		t.Fatal(status, err)
+	}
+	if got, err := c.VolumeCapacities(ctx); got != nil || !errors.Is(err, ErrVolumeCapacityReview) {
+		t.Fatal(got, err)
 	}
 }
 

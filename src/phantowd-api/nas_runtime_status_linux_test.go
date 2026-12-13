@@ -101,9 +101,10 @@ func TestNASVolumeCapacityAuthAndRedaction(t *testing.T) {
 		Usage: naspolicyrpc.StateMediaUsage{AvailableBytes: 1 << 60, FreeInodes: 29},
 		Size:  &naspolicyrpc.VolumeSize{TotalBytes: 3 << 60, UsedBytes: 1 << 60},
 	}}
+	var capacityErr error
 	state := volumeCapacityTestAuthority{read: func() ([]naspolicyrpc.VolumeCapacity, error) {
 		calls++
-		return report, nil
+		return report, capacityErr
 	}}
 	h := newHandlerWithNASPolicy(nil, nil, nil, nil, auth, nil, nil, nil, newNASStateHandler(auth, state))
 	read := func(change func(*http.Request)) *httptest.ResponseRecorder {
@@ -145,6 +146,10 @@ func TestNASVolumeCapacityAuthAndRedaction(t *testing.T) {
 	}
 	report = nil
 	if w := read(nil); w.Code != 503 || strings.TrimSpace(w.Body.String()) != `{"error":"volume_capacity_unavailable"}` {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	capacityErr = naspolicyrpc.ErrVolumeCapacityReview
+	if w := read(nil); w.Code != 503 || strings.TrimSpace(w.Body.String()) != `{"error":"volume_capacity_review_required"}` {
 		t.Fatal(w.Code, w.Body.String())
 	}
 }

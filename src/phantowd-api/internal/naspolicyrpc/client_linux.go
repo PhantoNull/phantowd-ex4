@@ -327,10 +327,11 @@ func (c *Client) call(ctx context.Context, action byte, expected uint64, payload
 	r := binary.BigEndian.Uint64(reply[2:10])
 	if reply[1] != 0 {
 		prewriteRefusal := policyPrewriteRefusal(reply[1])
-		if r != 0 || len(reply) != 10 || (prewriteRefusal && action != policyCommit) {
+		capacityReview := reply[1] == volumeCapacityReviewReply
+		if r != 0 || len(reply) != 10 || (prewriteRefusal && action != policyCommit) || (capacityReview && action != volumeCapacity) {
 			return fail()
 		}
-		if reply[1] >= 4 && !prewriteRefusal {
+		if reply[1] >= 4 && !prewriteRefusal && !capacityReview {
 			c.review = true
 		}
 		return statuses[reply[1]]

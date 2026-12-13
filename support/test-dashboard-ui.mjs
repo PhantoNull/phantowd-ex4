@@ -495,6 +495,17 @@ async function testAdmittedDataVolumeSpace() {
   assert.match(message.textContent, /^1 volume checked at /);
   assert.deepEqual(await exportedDataVolumeCounts(),
     { space_available: 1, no_available_blocks: 0, no_free_inodes: 0, read_only: 0 });
+  response = () => jsonResponse({ error: "volume_capacity_review_required" }, 503);
+  await h.context.loadVolumeSpace();
+  assert.equal(rows.hidden, true);
+  assert.equal(rows.children.length, 0);
+  assert.equal(message.textContent, "Storage needs review before capacity can be shown.");
+  assert.equal(await exportedDataVolumeCounts(), undefined);
+  for (const error of [{ error: "volume_capacity_unavailable" }, { error: "volume_capacity_review_required", device: "/private" }]) {
+    response = () => jsonResponse(error, 503);
+    await h.context.loadVolumeSpace();
+    assert.equal(message.textContent, "Data volume space unavailable.");
+  }
   for (const volumes of [[row, row], [{ ...row, available_bytes: "0" }], [{ ...row, mount: "/private" }]]) {
     response = () => jsonResponse({ ...document, volumes });
     await h.context.loadVolumeSpace();

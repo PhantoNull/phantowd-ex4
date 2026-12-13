@@ -20,7 +20,7 @@ func (s *registeredStorage) Capacities(ctx context.Context) ([]naspolicyrpc.Volu
 		return nil, naspolicystore.ErrBusy
 	}
 	defer s.mu.Unlock()
-	if _, err := s.volumesLocked(ctx); err != nil {
+	if err := s.recheckCapacityAdmissionLocked(ctx); err != nil {
 		return nil, err
 	}
 	report := make([]naspolicyrpc.VolumeCapacity, 0, len(s.sources))
@@ -44,7 +44,7 @@ func (s *registeredStorage) Capacities(ctx context.Context) ([]naspolicyrpc.Volu
 			VolumeID: shareconfig.VolumeID(source.id), State: status, Usage: *usage, Size: dataVolumeSize(fs),
 		})
 	}
-	if _, err := s.volumesLocked(ctx); err != nil {
+	if err := s.recheckCapacityAdmissionLocked(ctx); err != nil {
 		return nil, err
 	}
 	slices.SortFunc(report, func(a, b naspolicyrpc.VolumeCapacity) int {
@@ -54,6 +54,14 @@ func (s *registeredStorage) Capacities(ctx context.Context) ([]naspolicyrpc.Volu
 		return nil, err
 	}
 	return report, nil
+}
+
+func (s *registeredStorage) recheckCapacityAdmissionLocked(ctx context.Context) error {
+	_, err := s.volumesLocked(ctx)
+	if s.review != nil {
+		return naspolicyrpc.ErrVolumeCapacityReview
+	}
+	return err
 }
 
 func dataVolumeSize(fs unix.Statfs_t) *naspolicyrpc.VolumeSize {

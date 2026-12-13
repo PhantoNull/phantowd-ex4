@@ -335,12 +335,16 @@ func serveNASVolumeCapacity(w http.ResponseWriter, r *http.Request, auth *authCo
 		return
 	}
 	report, err := capacity.VolumeCapacities(r.Context())
-	if err != nil || !naspolicyrpc.ValidVolumeCapacities(report) {
-		writeJSON(w, http.StatusServiceUnavailable, unavailable)
-		return
-	}
 	if !auth.authorize(r) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication_required"})
+		return
+	}
+	if errors.Is(err, naspolicyrpc.ErrVolumeCapacityReview) {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "volume_capacity_review_required"})
+		return
+	}
+	if err != nil || !naspolicyrpc.ValidVolumeCapacities(report) {
+		writeJSON(w, http.StatusServiceUnavailable, unavailable)
 		return
 	}
 	volumes := make([]map[string]string, 0, len(report))
