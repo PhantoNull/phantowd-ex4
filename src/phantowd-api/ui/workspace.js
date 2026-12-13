@@ -18,6 +18,7 @@ const PhantoWDWorkspace = (() => {
     ["my-shares", ["My shared folders", "See which folders you can access and what you can do with them."]],
   ]);
   const interval = 10_000;
+  const sampleGap = interval * 2.5;
   const historyDuration = 15 * 60_000;
   const historyLimit = historyDuration / interval + 1;
   let page = "overview";
@@ -29,7 +30,8 @@ const PhantoWDWorkspace = (() => {
   let previous;
   let points = [];
   const isFileUser = () => demo && element("preview-role").value === "file-user";
-  const canSample = () => readingEnabled && page === "overview" && !document.hidden && !element("dashboard-content").hidden;
+  const canSample = () => readingEnabled && page === "overview" && navigator.onLine &&
+    !document.hidden && !element("dashboard-content").hidden;
 
   function navigate(focus = false) {
     const requested = location.hash.slice(1);
@@ -55,10 +57,7 @@ const PhantoWDWorkspace = (() => {
       else if (page === "shares") element("runtime-status-load").click();
       else if (page === "overview" && !capacityRequested) readCapacity();
     }
-    if (canSample()) {
-      draw();
-      schedule();
-    } else cancelPending();
+    resumeSampling();
   }
 
   function cpuDifference(current, older) {
@@ -77,7 +76,7 @@ const PhantoWDWorkspace = (() => {
       points = [];
     }
     if (previous && at - previous.at < interval / 2) return;
-    let cpu = previous ? cpuDifference(system.cpu, previous.cpu) : null;
+    let cpu = previous && at - previous.at <= sampleGap ? cpuDifference(system.cpu, previous.cpu) : null;
     const memory = (system.memory.total_bytes - system.memory.available_bytes) / system.memory.total_bytes * 100;
     if (demo && points.length === 0 && Array.isArray(system.preview_history) && system.preview_history.length <= historyLimit - 1) {
       points = system.preview_history.flatMap((sample, index, history) =>
@@ -124,7 +123,7 @@ const PhantoWDWorkspace = (() => {
     const segments = [];
     let segment = [];
     for (const sample of samples) {
-      if (sample[metric] === null || (segment.length && sample.at - segment.at(-1).at > interval * 2.5)) {
+      if (sample[metric] === null || (segment.length && sample.at - segment.at(-1).at > sampleGap)) {
         if (segment.length) segments.push(segment);
         segment = [];
       }
@@ -187,8 +186,18 @@ const PhantoWDWorkspace = (() => {
     request = undefined;
   }
 
-  function schedule() {
-    if (sampleTimer === undefined && !request && canSample()) sampleTimer = setTimeout(sample, interval);
+  function schedule(delay = interval) {
+    if (sampleTimer === undefined && !request && canSample()) sampleTimer = setTimeout(sample, delay);
+  }
+
+  function resumeSampling() {
+    if (!canSample()) {
+      cancelPending();
+      return;
+    }
+    if (previous && performance.now() - previous.at > sampleGap) markUnavailable();
+    else draw();
+    schedule(previous ? interval : 0);
   }
 
   async function sample() {
@@ -301,7 +310,12 @@ const PhantoWDWorkspace = (() => {
 
   window.addEventListener("hashchange", () => navigate(true));
   window.addEventListener("resize", draw);
-  document.addEventListener("visibilitychange", () => { if (canSample()) { draw(); schedule(); } else cancelPending(); });
+  window.addEventListener("offline", () => {
+    cancelPending();
+    if (readingEnabled) markUnavailable();
+  });
+  window.addEventListener("online", resumeSampling);
+  document.addEventListener("visibilitychange", resumeSampling);
   element("skip-to-content").addEventListener("click", (event) => {
     event.preventDefault();
     element(element("dashboard-content").hidden ? "main-content" : "page-title").focus();

@@ -276,6 +276,32 @@ try {
   await until("the live CPU and memory panel did not collect real samples", () => evaluate(
     `/^\\d+%$/.test(document.querySelector("#resource-cpu").textContent) &&
       /^\\d+%$/.test(document.querySelector("#resource-memory").textContent)`));
+
+  await visit("storage");
+  await pause(26_000);
+  await evaluate(`(() => {
+    const fetch = window.fetch;
+    window.fetch = (input, options) => {
+      if (input !== "/api/v1/system") return fetch(input, options);
+      window.fetch = fetch;
+      return new Promise((resolve, reject) => {
+        window.resumeResourceSample = () => fetch(input, options).then(resolve, reject);
+      });
+    };
+  })()`);
+  await visit("overview");
+  assert(await evaluate(`document.querySelector("#resource-cpu").textContent === "—" &&
+    document.querySelector("#resource-memory").textContent === "—"`), "old resource readings remained visible after returning to Overview");
+  await until("the first sample did not start when returning to Overview", () => evaluate("Boolean(window.resumeResourceSample)"));
+  await evaluate("window.resumeResourceSample(); delete window.resumeResourceSample;");
+  await until("memory did not update after resuming", () => evaluate(
+    `/^\\d+%$/.test(document.querySelector("#resource-memory").textContent)`));
+  assert.equal(await evaluate('document.querySelector("#resource-cpu").textContent'), "—",
+    "CPU usage was calculated across the sampling gap");
+  await until("a new CPU baseline was not collected after resuming", () => evaluate(
+    `/^\\d+%$/.test(document.querySelector("#resource-cpu").textContent)`));
+  console.log("Chromium cleared stale readings on return to Overview and waited for two new CPU samples");
+
   await evaluate(`const range = document.querySelector("#resource-range");
     range.value = "15"; range.dispatchEvent(new Event("change"));`);
   assert.match(await evaluate('document.querySelector("#cpu-chart").getAttribute("aria-label")'), /last 15 minutes/);
@@ -785,6 +811,8 @@ try {
   await until("a browser offline event left stale diagnostics visible", () => evaluate(
     `${status}.textContent.includes("reported a network interruption") &&
     !${snapshot}.hasAttribute("datetime") && document.querySelector("#support-download").disabled`));
+  assert(await evaluate(`document.querySelector("#resource-cpu").textContent === "—" &&
+    document.querySelector("#resource-memory").textContent === "—"`), "offline event left a live resource reading visible");
   assert.equal(await evaluate(apiRequests), beforeInterruption, "an offline event triggered a request");
   assert.equal(await evaluate("document.activeElement.id"), "refresh", "offline event lost keyboard focus");
   await pressEnter();

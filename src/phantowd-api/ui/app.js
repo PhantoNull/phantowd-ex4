@@ -1639,7 +1639,6 @@ byId("policy-clear").addEventListener("click", clearPolicyDraft);
 byId("refresh").addEventListener("click", refreshSnapshot);
 window.addEventListener("offline", () => {
   if (byId("dashboard-content").hidden || logoutBusy || passwordBusy) return;
-  workspace?.markUnavailable();
   clearDiagnosticSnapshot("The browser reported a network interruption. Refresh the snapshot to check the NAS.");
   setConnectionState("Refresh required", "unavailable");
 });
