@@ -167,6 +167,7 @@ func TestDashboardServesReadOnlyDevelopmentUIAndAssets(t *testing.T) {
 		{"/", "text/html; charset=utf-8", []string{"PhantoWD", "Development image.", "read-only", "profile-notice-title"}},
 		{"/assets/app.css", "text/css; charset=utf-8", []string{"@media", "prefers-reduced-motion"}},
 		{"/assets/app.js", "text/javascript; charset=utf-8", []string{"/api/v1/system", "/api/v1/storage", "/api/v1/arrays", "/api/v1/mounts", "textContent"}},
+		{"/assets/workspace.js", "text/javascript; charset=utf-8", []string{"resource-range", "/api/v1/system", "data-workspace-view"}},
 		{"/assets/service-policy.js", "text/javascript; charset=utf-8", []string{"sameServiceDocument", "saveServiceChange", "loadNASPolicySummary"}},
 		{"/assets/support-bundle.js", "text/javascript; charset=utf-8", []string{"phantowd-sanitized-support", "browser-loaded-read-only-snapshot"}},
 		{"/assets/iscsi-preview.js", "text/javascript; charset=utf-8", []string{"/api/v1/iscsi/preview", "validateISCSIPreview", "renderISCSIPreview"}},

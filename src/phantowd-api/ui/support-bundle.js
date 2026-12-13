@@ -194,11 +194,19 @@ const PhantoWDSupportBundle = (() => {
     const counts = histogram(volumeMediaStates);
     let previous = "";
     for (const row of value.volumes) {
-      if (!record(row) || Object.keys(row).length !== 4 || typeof row.volume_id !== "string" ||
+      if (!record(row) || typeof row.volume_id !== "string" ||
           !/^[a-z][a-z0-9-]{0,63}$/.test(row.volume_id) || row.volume_id <= previous) return null;
+      const hasSize = Object.hasOwn(row, "total_bytes") || Object.hasOwn(row, "used_bytes");
+      if (Object.keys(row).length !== (hasSize ? 6 : 4)) return null;
       const usage = stateMediaUsage({ available_bytes: row.available_bytes, free_inodes: row.free_inodes }, row.state);
       if (!usage) return null;
-      volumes.push({ volume_id: row.volume_id, state: row.state, usage });
+      const volume = { volume_id: row.volume_id, state: row.state, usage };
+      if (hasSize) {
+        if (!uint64Decimal(row.total_bytes) || !uint64Decimal(row.used_bytes) || row.total_bytes === "0" ||
+            BigInt(row.used_bytes) + BigInt(usage.available_bytes) > BigInt(row.total_bytes)) return null;
+        volume.size = { total_bytes: row.total_bytes, used_bytes: row.used_bytes };
+      }
+      volumes.push(volume);
       counts[row.state]++;
       previous = row.volume_id;
     }

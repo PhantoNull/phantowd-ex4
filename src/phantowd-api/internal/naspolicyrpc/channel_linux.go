@@ -101,12 +101,13 @@ type channelActions struct {
 const policyReadOnlyReply byte = 6
 const policyNoFreeInodesReply byte = 7
 const policyNoAvailableBlocksReply byte = 8
+const volumeCapacityReviewReply byte = 9
 const runtimeStatusWithUsageSize = 9 + 2*8
 
 var statuses = [...]error{nil, naspolicystore.ErrBusy, naspolicystore.ErrConflict,
 	naspolicystore.ErrInvalid, naspolicystore.ErrReview, naspolicystore.ErrClosed,
 	policyReadOnlyReply: naspolicystore.ErrReadOnly, policyNoFreeInodesReply: naspolicystore.ErrNoFreeInodes,
-	policyNoAvailableBlocksReply: naspolicystore.ErrNoAvailableBlocks}
+	policyNoAvailableBlocksReply: naspolicystore.ErrNoAvailableBlocks, volumeCapacityReviewReply: ErrVolumeCapacityReview}
 
 func policyPrewriteRefusal(status byte) bool {
 	return status == policyReadOnlyReply || status == policyNoFreeInodesReply || status == policyNoAvailableBlocksReply
@@ -223,7 +224,8 @@ func serve(ctx context.Context, conn net.Conn, owner *naspolicystore.Owner, acti
 		if commitReview && err == nil {
 			return ErrCommitReviewDelivered
 		}
-		if err != nil || (response[1] >= 4 && !policyPrewriteRefusal(response[1])) {
+		capacityReview := len(request) >= 2 && request[1] == volumeCapacity && response[1] == volumeCapacityReviewReply
+		if err != nil || (response[1] >= 4 && !policyPrewriteRefusal(response[1]) && !capacityReview) {
 			return naspolicystore.ErrReview
 		}
 	}
@@ -297,6 +299,9 @@ func dispatch(ctx context.Context, owner *naspolicystore.Owner, actions channelA
 			err = naspolicystore.ErrBusy
 			if actions.volumes != nil && ctx.Err() == nil {
 				report, observeErr := actions.volumes(ctx)
+				if errors.Is(observeErr, ErrVolumeCapacityReview) && ctx.Err() == nil {
+					return message(volumeCapacityReviewReply, 0, nil), false
+				}
 				if observeErr == nil && ctx.Err() == nil && ValidVolumeCapacities(report) {
 					encoded, encodeErr := json.Marshal(report)
 					if encodeErr == nil && len(encoded) <= maxVolumeCapacityBytes {

@@ -170,6 +170,24 @@ dedicated physical trial.
 
 ## First release evidence snapshot
 
+On 2026-12-13, the RC0 research candidate at `f94747f0` passed two hosted
+builds and a separate rebuild with only loopback networking. The rebuild
+matched the kernel, device tree, ext2 and native SquashFS images byte for byte.
+Both root filesystems booted in ARMv5 QEMU. The build configuration, package
+graph, SBOM and 407-entry source and license inventory matched. The hosted
+replay authenticated 42 archives and verified 32 guest reports.
+[Source export and hosted comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/49135936242)
+
+The host staged all 14 payloads using the research signature. The paired test
+signatures for `f94747f0` and fallback `a93e774c` passed verification. All
+eight rollback cases passed in QEMU, and a separate replay of the retained
+logs produced the same receipt. The installer check authorized zero writes.
+The separate Stage B3 build at `18aeaa44` is compile-only. Physical boot, NAND,
+cooling and recovery remain pending on a second dedicated EX4 under G8.
+[Fallback source export](https://github.com/PhantoNull/phantowd-ex4/actions/runs/49085470037) ·
+[Stage B3](https://github.com/PhantoNull/phantowd-ex4/actions/runs/49140715248) ·
+[Physical recovery worksheet](INSTALLATION-DESIGN.md#physical-recovery-evidence-worksheet)
+
 On 2026-12-13, all five post-merge workflows passed for `99a790be`, the
 integration commit for PR #372. The RC0 replay verified 38 archives, 32
 guest reports and both SBOMs. Its ten compared files and seven native XZ

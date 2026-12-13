@@ -195,6 +195,14 @@ for (const counts of [
 }
 assert.equal(factory.volumeCapacityObservation(rawCapacity, "PRIVATE-SENTINEL"), null);
 assert.equal(factory.volumeCapacityObservation({ ...rawCapacity, volumes: [...rawCapacity.volumes, rawCapacity.volumes[0]] }, trialTime), null);
+const sizedVolume = { ...rawCapacity.volumes[0], total_bytes: "3458764513820540928", used_bytes: "1152921504606846976" };
+const sized = (row) => factory.volumeCapacityObservation({ ...rawCapacity, volumes: [row] }, trialTime);
+assert.deepEqual({ ...sized(sizedVolume).volumes[0].size },
+  { total_bytes: sizedVolume.total_bytes, used_bytes: sizedVolume.used_bytes });
+assert.equal(sized({ ...sizedVolume, used_bytes: "3458764513820540928" }), null);
+assert.equal(sized({ ...sizedVolume, total_bytes: "0" }), null);
+assert.equal(sized({ ...sizedVolume, used_bytes: undefined }), null);
+assert.equal(sized({ ...sizedVolume, unrelated: "PRIVATE-SENTINEL" }), null);
 const inheritedCounts = { ...originalCounts, substitute: 64 };
 delete inheritedCounts.interfaces;
 Object.setPrototypeOf(inheritedCounts, { interfaces: 64 });

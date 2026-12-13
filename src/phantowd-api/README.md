@@ -135,13 +135,20 @@ same-origin `GET /api/v1/nas-services/volume-capacity` with no input. Schema
 version 1 uses scope `admitted-data-volumes` and lists the currently admitted
 data volumes in logical ID order. Each row provides a `volume_id`,
 allocation `state`, `available_bytes` outside the filesystem reserve and
-`free_inodes`. The two counters are decimal strings. The supervisor reads
+`free_inodes`. When the filesystem provides representable sizes, it also
+includes `total_bytes` and `used_bytes` from the same observation. All
+counters are decimal strings. The supervisor reads
 the retained mount descriptors and checks the full admitted set before and
 after measurement. An unverifiable set returns HTTP 503. An admitted empty
 set returns an empty list. The values describe the time of measurement and
 are cleared when the dashboard refreshes or the session changes.
 The dashboard keeps keyboard focus on the check button and announces how
 many volumes were checked and whether any need attention.
+The overview reads the same endpoint when it loads or the user refreshes it.
+It adds the sizes of the distinct admitted filesystems, counting each logical
+RAID volume once. The total includes the filesystem reserve. The available
+figure excludes the reserve. Storage shows the individual volume rows.
+The live CPU and memory charts use separate system samples.
 
 The dashboard's **File service accounts** panel uses an authenticated,
 same-origin `GET /api/v1/nas-services/account-review` with no input. Schema

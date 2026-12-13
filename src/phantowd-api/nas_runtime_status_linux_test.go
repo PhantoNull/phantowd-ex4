@@ -99,10 +99,12 @@ func TestNASVolumeCapacityAuthAndRedaction(t *testing.T) {
 	report := []naspolicyrpc.VolumeCapacity{{
 		VolumeID: "data-a", State: naspolicyrpc.StateMediaSpaceAvailable,
 		Usage: naspolicyrpc.StateMediaUsage{AvailableBytes: 1 << 60, FreeInodes: 29},
+		Size:  &naspolicyrpc.VolumeSize{TotalBytes: 3 << 60, UsedBytes: 1 << 60},
 	}}
+	var capacityErr error
 	state := volumeCapacityTestAuthority{read: func() ([]naspolicyrpc.VolumeCapacity, error) {
 		calls++
-		return report, nil
+		return report, capacityErr
 	}}
 	h := newHandlerWithNASPolicy(nil, nil, nil, nil, auth, nil, nil, nil, newNASStateHandler(auth, state))
 	read := func(change func(*http.Request)) *httptest.ResponseRecorder {
@@ -132,13 +134,22 @@ func TestNASVolumeCapacityAuthAndRedaction(t *testing.T) {
 	var actual map[string]any
 	want := map[string]any{"schema_version": float64(1), "scope": "admitted-data-volumes",
 		"volumes": []any{map[string]any{"volume_id": "data-a", "state": "space_available",
-			"available_bytes": "1152921504606846976", "free_inodes": "29"}}}
+			"available_bytes": "1152921504606846976", "free_inodes": "29",
+			"total_bytes": "3458764513820540928", "used_bytes": "1152921504606846976"}}}
 	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" ||
 		json.Unmarshal(w.Body.Bytes(), &actual) != nil || !reflect.DeepEqual(actual, want) {
 		t.Fatal(w.Code, w.Body.String())
 	}
+	report[0].Size.UsedBytes = report[0].Size.TotalBytes
+	if w := read(nil); w.Code != 503 || strings.TrimSpace(w.Body.String()) != `{"error":"volume_capacity_unavailable"}` {
+		t.Fatal(w.Code, w.Body.String())
+	}
 	report = nil
 	if w := read(nil); w.Code != 503 || strings.TrimSpace(w.Body.String()) != `{"error":"volume_capacity_unavailable"}` {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	capacityErr = naspolicyrpc.ErrVolumeCapacityReview
+	if w := read(nil); w.Code != 503 || strings.TrimSpace(w.Body.String()) != `{"error":"volume_capacity_review_required"}` {
 		t.Fatal(w.Code, w.Body.String())
 	}
 }

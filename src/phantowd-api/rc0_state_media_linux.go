@@ -18,24 +18,35 @@ func observeRC0StateMedia(ctx context.Context, state *os.File) naspolicyrpc.Stat
 }
 
 func observeRC0StateMediaUsage(ctx context.Context, state *os.File) (naspolicyrpc.StateMedia, *naspolicyrpc.StateMediaUsage) {
-	var fs unix.Statfs_t
-	if ctx.Err() != nil || unix.Fstatfs(int(state.Fd()), &fs) != nil || ctx.Err() != nil {
-		return naspolicyrpc.StateMediaUnavailable, nil
-	}
-	status := classifyRC0StateMedia(fs)
+	fs, status := observeRC0StateMediaStats(ctx, state)
 	return status, stateMediaUsage(fs, status)
 }
 
-func stateMediaUsage(fs unix.Statfs_t, status naspolicyrpc.StateMedia) *naspolicyrpc.StateMediaUsage {
+func observeRC0StateMediaStats(ctx context.Context, state *os.File) (unix.Statfs_t, naspolicyrpc.StateMedia) {
+	var fs unix.Statfs_t
+	if ctx.Err() != nil || unix.Fstatfs(int(state.Fd()), &fs) != nil || ctx.Err() != nil {
+		return unix.Statfs_t{}, naspolicyrpc.StateMediaUnavailable
+	}
+	return fs, classifyRC0StateMedia(fs)
+}
+
+func stateMediaBlockSize(fs unix.Statfs_t) uint64 {
 	size := fs.Frsize
 	if size == 0 {
 		size = fs.Bsize
 	}
-	if status == naspolicyrpc.StateMediaUnavailable || size <= 0 ||
-		fs.Bavail > math.MaxUint64/uint64(size) {
+	if size <= 0 {
+		return 0
+	}
+	return uint64(size)
+}
+
+func stateMediaUsage(fs unix.Statfs_t, status naspolicyrpc.StateMedia) *naspolicyrpc.StateMediaUsage {
+	size := stateMediaBlockSize(fs)
+	if status == naspolicyrpc.StateMediaUnavailable || size == 0 || fs.Bavail > math.MaxUint64/size {
 		return nil
 	}
-	return &naspolicyrpc.StateMediaUsage{AvailableBytes: fs.Bavail * uint64(size), FreeInodes: fs.Ffree}
+	return &naspolicyrpc.StateMediaUsage{AvailableBytes: fs.Bavail * size, FreeInodes: fs.Ffree}
 }
 
 func classifyRC0StateMedia(fs unix.Statfs_t) naspolicyrpc.StateMedia {

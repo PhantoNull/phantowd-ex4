@@ -6,6 +6,7 @@
 const byId = (id) => document.getElementById(id);
 const mib = (bytes) => `${(bytes / (1024 * 1024)).toFixed(0)} MiB`;
 const gib = (bytes) => `${(bytes / (1024 ** 3)).toFixed(bytes >= 1024 ** 4 ? 1 : 0)} ${bytes >= 1024 ** 4 ? "TiB" : "GiB"}`;
+const workspace = typeof PhantoWDWorkspace === "undefined" ? null : PhantoWDWorkspace;
 
 function setText(id, value) {
   byId(id).textContent = String(value);
@@ -56,8 +57,8 @@ function validSystemObservation(system) {
 
 function renderSystem(system) {
   if (!validSystemObservation(system)) throw new Error("System observation is invalid.");
-  const buildLabel = system.target === "qemu-armv5" ? "QEMU · EMULATED" :
-    system.target === "ui-preview-fixture" ? "LOCAL FIXTURES" : "DEVELOPMENT PROFILE";
+  const buildLabel = system.target === "qemu-armv5" ? "Emulated NAS" :
+    system.target === "ui-preview-fixture" ? "Demo NAS" : "Connected";
   setConnectionState(buildLabel);
   const profileNotice = system.target === "qemu-armv5" ? {
     title: "Emulator only.",
@@ -113,6 +114,7 @@ function renderSystem(system) {
   observedAt.textContent = formattedTime ? `Last observed ${formattedTime}` : "Observation time unavailable";
   if (formattedTime) observedAt.dateTime = new Date(system.observed_at).toISOString();
   else observedAt.removeAttribute("datetime");
+  workspace?.systemObserved(system);
 }
 
 function setManagementExecutable(sha256) {
@@ -271,6 +273,7 @@ function validArrayObservation(inventory) {
 
 function renderArrays(inventory) {
   if (!validArrayObservation(inventory)) throw new Error("RAID observation is invalid.");
+  workspace?.arrayStatus(inventory);
   const list = byId("array-list");
   list.replaceChildren();
   const arrays = inventory.arrays;
@@ -504,6 +507,7 @@ async function observeGPTMetadata() {
 }
 
 function clearArrayObservation() {
+  workspace?.arrayStatus();
   setText("array-count", "RAID unavailable");
   const empty = document.createElement("p");
   empty.className = "empty-state";
@@ -524,7 +528,7 @@ const diagnosticBodyLimits = Object.freeze({
   "/api/v1/nas-services/backup": 1024 * 1024,
   "/api/v1/nas-services/summary": 4096,
   "/api/v1/nas-services/runtime-status": 1024,
-  "/api/v1/nas-services/volume-capacity": 4096,
+  "/api/v1/nas-services/volume-capacity": 5 * 1024,
   "/api/v1/nas-services/account-review": 64 * 1024,
   "/api/v1/nas-services/samba-session-counts": 16 * 1024,
   "/api/v1/network/observation": 1024,
@@ -615,10 +619,13 @@ const nasPolicyMediaProblems = new Map([
 async function nasPolicyProblemResponse(path, response, signal) {
   if (response.status !== 503 || !["/api/v1/nas-services/configuration", "/api/v1/nas-services/summary",
     "/api/v1/nas-services/backup", "/api/v1/nas-services/restore-preview", "/api/v1/file-services/configuration",
-    "/api/v1/file-services/backup", "/api/v1/file-services/restore-preview"].includes(path)) return "";
+    "/api/v1/file-services/backup", "/api/v1/file-services/restore-preview", "/api/v1/nas-services/volume-capacity"].includes(path)) return "";
   try {
     const problem = await readDiagnosticJSON(response, 1024, signal);
     if (Object.keys(problem).length !== 1) return "";
+    if (path === "/api/v1/nas-services/volume-capacity") {
+      return problem.error === "volume_capacity_review_required" ? problem.error : "";
+    }
     if (problem.error === "nas_configuration_reconciliation_required" ||
         (nasPolicyMediaProblems.has(problem.error) &&
          ["/api/v1/nas-services/configuration", "/api/v1/file-services/configuration"].includes(path))) return problem.error;
@@ -666,7 +673,9 @@ async function fetchDocument(path, { signal } = {}) {
     if (!response.ok) {
       const failure = new Error("diagnostics unavailable");
       failure.status = response.status;
-      failure.policyRecovery = await nasPolicyProblemResponse(path, response, signal) === "nas_configuration_reconciliation_required";
+      const problem = await nasPolicyProblemResponse(path, response, signal);
+      failure.policyRecovery = problem === "nas_configuration_reconciliation_required";
+      failure.capacityReview = problem === "volume_capacity_review_required";
       try { Promise.resolve(response.body?.cancel()).catch(() => {}); } catch { /* keep original HTTP refusal */ }
       throw failure;
     }
@@ -925,6 +934,7 @@ function clearDiagnosticSnapshot(message) {
 }
 
 function clearSnapshot(message) {
+  workspace?.clear();
   clearDiagnosticSnapshot(message);
   clearNetworkTrial();
 }
@@ -967,7 +977,10 @@ async function refreshSnapshot({ recheckSession = true } = {}) {
     const arraysCurrent = arraysResult.status === "fulfilled" && validArrayObservation(arraysResult.value);
     const mountsCurrent = mountsResult.status === "fulfilled" && validMountObservation(mountsResult.value);
     if (systemCurrent) renderSystem(systemResult.value);
-    else clearSystemObservation();
+    else {
+      clearSystemObservation();
+      workspace?.markUnavailable();
+    }
     if (storageCurrent) renderStorage(storageResult.value);
     else clearStorageObservation();
     if (arraysCurrent) renderArrays(arraysResult.value);
@@ -980,6 +993,8 @@ async function refreshSnapshot({ recheckSession = true } = {}) {
     // state without retaining private rejected details; null stays unavailable.
     prepareSupportSnapshot(results.map((result, index) => result.status === "fulfilled" && result.value != null && !displayCurrent[index] ?
       { status: "fulfilled", value: {} } : result));
+    if (workspace && systemCurrent && recheckSession) void loadServiceRuntimeStatus();
+    if (systemCurrent && recheckSession) workspace?.readCapacity();
 
     if (systemCurrent && storageCurrent && arraysCurrent && mountsCurrent) {
       status.textContent = "Read-only system, storage, RAID, and mount observations updated.";
@@ -1014,6 +1029,7 @@ async function refreshSnapshot({ recheckSession = true } = {}) {
     if (!current()) return;
     clearSupportSnapshot();
     clearSystemObservation();
+    workspace?.markUnavailable();
     clearStorageObservation();
     clearArrayObservation();
     clearMountObservation();

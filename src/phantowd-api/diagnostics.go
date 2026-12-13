@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bufio"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -23,6 +24,11 @@ const maxProcBytes = 64 * 1024
 type memoryInfo struct {
 	TotalBytes     uint64 `json:"total_bytes"`
 	AvailableBytes uint64 `json:"available_bytes"`
+}
+
+type cpuTicks struct {
+	Total uint64 `json:"total_ticks"`
+	Idle  uint64 `json:"idle_ticks"`
 }
 
 type clockSynchronizationStatus string
@@ -47,6 +53,7 @@ type systemSnapshot struct {
 	ManagementSHA256     string                     `json:"management_executable_sha256,omitempty"`
 	UptimeSeconds        float64                    `json:"uptime_seconds"`
 	Memory               memoryInfo                 `json:"memory"`
+	CPU                  *cpuTicks                  `json:"cpu,omitempty"`
 	EffectiveUID         int                        `json:"effective_uid"`
 	ClockSynchronization clockSynchronizationStatus `json:"clock_synchronization,omitempty"`
 	TLSCertificate       *tlsCertificateObservation `json:"tls_certificate,omitempty"`
@@ -124,8 +131,40 @@ func collectSystem(proc fs.FS, now time.Time) (systemSnapshot, error) {
 		SchemaVersion: 1, Target: "qemu-armv5", Mode: "development",
 		Flashable: false, HardwareValidated: false, ObservedAt: now.UTC(),
 		Architecture: runtime.GOARCH, GOARM: buildARMLevel(), Kernel: kernelVersion,
-		UptimeSeconds: uptime, Memory: memory, EffectiveUID: os.Geteuid(),
+		UptimeSeconds: uptime, Memory: memory, CPU: collectCPUTicks(proc), EffectiveUID: os.Geteuid(),
 	}, nil
+}
+
+func collectCPUTicks(proc fs.FS) *cpuTicks {
+	file, err := proc.Open("stat")
+	if err != nil {
+		return nil
+	}
+	defer file.Close()
+	// The first line holds aggregate CPU counters. Reading it avoids collecting
+	// the per-CPU, interrupt and process counters that follow it.
+	line, err := bufio.NewReaderSize(file, 512).ReadSlice('\n')
+	if err != nil {
+		return nil
+	}
+	fields := strings.Fields(string(line))
+	if len(fields) < 9 || fields[0] != "cpu" {
+		return nil
+	}
+	var result cpuTicks
+	// Sum user through steal. Guest time is already included in user/nice.
+	const maxExactJSONInteger = 1<<53 - 1
+	for index, field := range fields[1:9] {
+		ticks, err := strconv.ParseUint(field, 10, 64)
+		if err != nil || ticks > maxExactJSONInteger-result.Total {
+			return nil
+		}
+		result.Total += ticks
+		if index == 3 || index == 4 { // Idle and I/O wait.
+			result.Idle += ticks
+		}
+	}
+	return &result
 }
 
 func readBounded(source fs.FS, path string) ([]byte, error) {

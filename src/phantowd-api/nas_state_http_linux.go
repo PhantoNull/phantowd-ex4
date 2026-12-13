@@ -335,21 +335,30 @@ func serveNASVolumeCapacity(w http.ResponseWriter, r *http.Request, auth *authCo
 		return
 	}
 	report, err := capacity.VolumeCapacities(r.Context())
-	if err != nil || !naspolicyrpc.ValidVolumeCapacities(report) {
-		writeJSON(w, http.StatusServiceUnavailable, unavailable)
-		return
-	}
 	if !auth.authorize(r) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication_required"})
 		return
 	}
+	if errors.Is(err, naspolicyrpc.ErrVolumeCapacityReview) {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "volume_capacity_review_required"})
+		return
+	}
+	if err != nil || !naspolicyrpc.ValidVolumeCapacities(report) {
+		writeJSON(w, http.StatusServiceUnavailable, unavailable)
+		return
+	}
 	volumes := make([]map[string]string, 0, len(report))
 	for _, row := range report {
-		volumes = append(volumes, map[string]string{
+		volume := map[string]string{
 			"volume_id": string(row.VolumeID), "state": row.State.Label(),
 			"available_bytes": strconv.FormatUint(row.Usage.AvailableBytes, 10),
 			"free_inodes":     strconv.FormatUint(row.Usage.FreeInodes, 10),
-		})
+		}
+		if row.Size != nil {
+			volume["total_bytes"] = strconv.FormatUint(row.Size.TotalBytes, 10)
+			volume["used_bytes"] = strconv.FormatUint(row.Size.UsedBytes, 10)
+		}
+		volumes = append(volumes, volume)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"schema_version": 1, "scope": "admitted-data-volumes", "volumes": volumes})
 }

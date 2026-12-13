@@ -490,11 +490,22 @@ async function testAdmittedDataVolumeSpace() {
   await h.elements["volume-space-load"].listeners.get("click")();
   assert.equal(rows.hidden, false);
   assert.deepEqual(rows.children.map((entry) => entry.textContent), [
-    `data-a: Space available · ${(1n << 60n).toLocaleString()} bytes free outside reserve · 29 free file entries`,
+    "data-a · 1 EiB available",
   ]);
   assert.match(message.textContent, /^1 volume checked at /);
   assert.deepEqual(await exportedDataVolumeCounts(),
     { space_available: 1, no_available_blocks: 0, no_free_inodes: 0, read_only: 0 });
+  response = () => jsonResponse({ error: "volume_capacity_review_required" }, 503);
+  await h.context.loadVolumeSpace();
+  assert.equal(rows.hidden, true);
+  assert.equal(rows.children.length, 0);
+  assert.equal(message.textContent, "Storage needs review before capacity can be shown.");
+  assert.equal(await exportedDataVolumeCounts(), undefined);
+  for (const error of [{ error: "volume_capacity_unavailable" }, { error: "volume_capacity_review_required", device: "/private" }]) {
+    response = () => jsonResponse(error, 503);
+    await h.context.loadVolumeSpace();
+    assert.equal(message.textContent, "Data volume space unavailable.");
+  }
   for (const volumes of [[row, row], [{ ...row, available_bytes: "0" }], [{ ...row, mount: "/private" }]]) {
     response = () => jsonResponse({ ...document, volumes });
     await h.context.loadVolumeSpace();
@@ -1082,7 +1093,7 @@ async function testReadOnlySnapshotAndSafeRendering() {
 
   elements["logout"].hidden = false;
   context.renderSystem({ ...systemFixture(), target: "ui-preview-fixture" });
-  assert.equal(elements["build-label"].textContent, "LOCAL FIXTURES");
+  assert.equal(elements["build-label"].textContent, "Demo NAS");
   assert.equal(elements["profile-notice-title"].textContent, "Synthetic preview.");
   assert.equal(elements["profile-notice-mark"].textContent, "FIXTURE DATA");
   assert.equal(elements["logout"].hidden, true);
@@ -3199,7 +3210,7 @@ async function testDiagnosticByteReaderBoundariesAndCleanup() {
   const encoded = new TextEncoder().encode(base);
   for (const [path, cap] of [["/api/v1/auth/status", 16384], ["/api/v1/system", 16384],
     ["/api/v1/storage", 65536], ["/api/v1/arrays", 524288], ["/api/v1/mounts", 4194304],
-    ["/api/v1/nas-services/volume-capacity", 4096]]) {
+    ["/api/v1/nas-services/volume-capacity", 5 * 1024]]) {
     const text = base + " ".repeat(cap - encoded.length);
     const bytes = new TextEncoder().encode(text);
     response = streamResponse([bytes.subarray(0, 4093), bytes.subarray(4093)]);
