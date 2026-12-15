@@ -775,7 +775,7 @@ function describeServiceOverlaps(before, after) {
     return { shares, exports, volumes };
   };
   const old = entries(before), next = entries(after);
-  const detail = (share, exported, relationship) => relationship === null ? "No lexical overlap in this policy" :
+  const detail = (share, exported, relationship) => relationship === null ? "No folder conflict" :
     `Volume reference: ${share.volume_id}\nSMB name: ${share.name}\nSMB folder: ${share.relative_path}\nNFS folder: ${exported.relative_path}\n${relationship}`;
   const result = { baseline_count: 0, candidate_count: 0, pair_count: 0, omitted_count: 0, introduces_overlap: false, rows: [] };
   // At most 256x256 comparisons across two bounded documents; retain only64

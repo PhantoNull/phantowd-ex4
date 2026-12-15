@@ -2472,7 +2472,7 @@ async function testCrossProtocolPairRelationships() {
     assert.equal(result.candidate_count, relationship === null ? 0 : 1, `${smbPath} / ${nfsPath}`);
     assert.equal(result.introduces_overlap, relationship !== null);
     if (relationship !== null) {
-      assert.match(result.rows[0].before, /No lexical overlap/);
+      assert.equal(result.rows[0].before, "No folder conflict");
       assert.ok(result.rows[0].after.includes(relationship));
     }
   }
@@ -2486,7 +2486,7 @@ async function testCrossProtocolPairRelationships() {
   assert.equal(removedReview.candidate_count, 1);
   assert.equal(removedReview.introduces_overlap, false);
   assert.equal(removedReview.pair_count, 2, "removed overlap remains visible in baseline");
-  assert.equal(removedReview.rows.filter((r) => /No lexical overlap/.test(r.after)).length, 1);
+  assert.equal(removedReview.rows.filter((r) => r.after === "No folder conflict").length, 1);
   assert.deepEqual(JSON.parse(JSON.stringify(removed.nfs)), { ...c.nfs, revision: 2, volume_revision: 2 }, "SMB removal retains NFS policy");
   const reordered = structuredClone(c);
   reordered.shares.shares.reverse(); reordered.nfs.exports.reverse();
@@ -2550,7 +2550,8 @@ async function testCrossProtocolPairBoundsAndRendering() {
   assert.equal(cells[2].children.length, 0, "advisory values are literal text");
   assert.match(markup, /<caption>Configured folder pairs/);
   assert.match(markup, /aria-label="Configured SMB and NFS folder overlap" tabindex="0"/);
-  assert.match(markup, /Choose separate folders for new SMB shares and NFS exports\. You can repair existing overlaps here\./);
+  assert.match(markup, /aria-describedby="policy-protocol-help"/);
+  assert.match(markup, /Choose one protocol per folder\. SMB and NFS can share a volume when their folders are separate and neither is inside the other\./);
   h.context.clearServicePolicy();
   assert.equal(h.elements["service-overlaps"].children.length, 0);
   assert.equal(h.elements["service-overlap-summary"].textContent, "");
