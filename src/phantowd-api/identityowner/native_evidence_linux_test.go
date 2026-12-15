@@ -48,6 +48,45 @@ func TestNativeLookupPrecedesSambaEnrollmentWithoutGrantingServiceEvidence(t *te
 	}
 }
 
+func TestRetainNativeForNFSRefusesFullIdentityEvidenceAndStaysInReview(t *testing.T) {
+	owner, local, _ := fixture(t)
+	ctx := context.Background()
+	account, err := owner.Reserve(ctx, 1, "first", "firstuser")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lease, err := owner.RetainNativeForNFS(ctx); lease != nil || !errors.Is(err, ErrPending) {
+		t.Fatal("an incomplete account must prevent native admission:", err)
+	}
+	completeUnixIdentity(t, owner, account.ID)
+	lease, err := owner.RetainNativeForNFS(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lease.Release() })
+	if err := lease.Verify(ctx); !errors.Is(err, ErrUnavailable) {
+		t.Fatal("the native lease must not supply a Samba observation:", err)
+	}
+	if err := lease.WithNativeForNFS(ctx, func(evidence NativeLookupSnapshot) error {
+		if !reflect.DeepEqual(evidence.Registry.Accounts, []serviceaccounts.Account{account}) {
+			t.Fatalf("unexpected retained native evidence: %+v", evidence.Registry)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	foreign := serviceaccounts.Account{ID: "foreign", Name: "foreignuser", UID: 22000, GID: 22000}
+	local.users[foreign.ID], local.groups[foreign.ID] = foreign, foreign
+	if err := lease.VerifyNativeForNFS(ctx); !errors.Is(err, ErrReview) {
+		t.Fatal("a UID/GID census change must invalidate the original admission:", err)
+	}
+	delete(local.users, foreign.ID)
+	delete(local.groups, foreign.ID)
+	if err := lease.VerifyNativeForNFS(ctx); !errors.Is(err, ErrReview) {
+		t.Fatal("restoring the census must keep the original lease in review:", err)
+	}
+}
+
 func TestNativeLookupRefusesIncompleteAndChangedIdentities(t *testing.T) {
 	owner, local, _ := fixture(t)
 	ctx := context.Background()

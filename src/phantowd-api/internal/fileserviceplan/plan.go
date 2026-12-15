@@ -161,7 +161,7 @@ func Build(config fileservice.Config, activeRevision uint64, identities Identity
 	if err != nil {
 		return Plan{}, err
 	}
-	if err := validateNFSIdentities(config.NFS, identities); err != nil {
+	if err := validateNFSIdentities(config.NFS, identities.UnixUIDs, identities.UnixGIDs); err != nil {
 		return Plan{}, err
 	}
 	if preview.NFS.RequiresKerberos && !identities.KerberosReady {
@@ -173,29 +173,10 @@ func Build(config fileservice.Config, activeRevision uint64, identities Identity
 	managementNSS := sambaManagementLookup(identities)
 
 	used, writes := referencedVolumes(config)
-	observed := make(map[shareconfig.VolumeID]ObservedVolume, len(storage.Volumes))
-	for _, volume := range storage.Volumes {
-		observed[volume.VolumeID] = volume
+	bindings, err := bindVolumes(config.Shares, storage, used, writes)
+	if err != nil {
+		return Plan{}, err
 	}
-	bindings := make([]VolumeBinding, 0, len(used))
-	for id := range used {
-		volume, ok := observed[id]
-		if !ok || volume.Compatibility != CompatibilityQualified {
-			return Plan{}, ErrNotReady
-		}
-		expected, ok := desiredVolume(config.Shares, id)
-		if !ok || volume.FilesystemUUID != expected.FilesystemUUID {
-			return Plan{}, ErrInvalidEvidence
-		}
-		if writes[id] && volume.ReadOnly {
-			return Plan{}, ErrNotReady
-		}
-		bindings = append(bindings, VolumeBinding{
-			VolumeID: volume.VolumeID, FilesystemUUID: volume.FilesystemUUID, MountPath: volume.MountPath,
-			MountID: volume.MountID, DeviceMajor: volume.DeviceMajor, DeviceMinor: volume.DeviceMinor, ReadOnly: volume.ReadOnly,
-		})
-	}
-	slices.SortFunc(bindings, func(a, b VolumeBinding) int { return strings.Compare(string(a.VolumeID), string(b.VolumeID)) })
 	nfsRoots, err := nfsCandidateRoots(config.NFS, bindings)
 	if err != nil {
 		return Plan{}, err
@@ -214,6 +195,33 @@ func Build(config fileservice.Config, activeRevision uint64, identities Identity
 		sambaManagementNSS: managementNSS,
 		requirements:       slices.Clone(preview.Requirements),
 	}, nil
+}
+
+func bindVolumes(policy shareconfig.Config, storage StorageSnapshot, used, writes map[shareconfig.VolumeID]bool) ([]VolumeBinding, error) {
+	observed := make(map[shareconfig.VolumeID]ObservedVolume, len(storage.Volumes))
+	for _, volume := range storage.Volumes {
+		observed[volume.VolumeID] = volume
+	}
+	bindings := make([]VolumeBinding, 0, len(used))
+	for id := range used {
+		volume, ok := observed[id]
+		if !ok || volume.Compatibility != CompatibilityQualified {
+			return nil, ErrNotReady
+		}
+		expected, ok := desiredVolume(policy, id)
+		if !ok || volume.FilesystemUUID != expected.FilesystemUUID {
+			return nil, ErrInvalidEvidence
+		}
+		if writes[id] && volume.ReadOnly {
+			return nil, ErrNotReady
+		}
+		bindings = append(bindings, VolumeBinding{
+			VolumeID: volume.VolumeID, FilesystemUUID: volume.FilesystemUUID, MountPath: volume.MountPath,
+			MountID: volume.MountID, DeviceMajor: volume.DeviceMajor, DeviceMinor: volume.DeviceMinor, ReadOnly: volume.ReadOnly,
+		})
+	}
+	slices.SortFunc(bindings, func(a, b VolumeBinding) int { return strings.Compare(string(a.VolumeID), string(b.VolumeID)) })
+	return bindings, nil
 }
 
 // FreshAgainst rejects a plan after any input generation or policy revision
@@ -415,13 +423,13 @@ func sameAccountIdentity(first, second serviceaccounts.Account) bool {
 	return first.ID == second.ID && first.Name == second.Name && first.UID == second.UID && first.GID == second.GID
 }
 
-func validateNFSIdentities(policy nfsconfig.Policy, snapshot IdentitySnapshot) error {
-	uids := make(map[uint32]bool, len(snapshot.UnixUIDs))
-	for _, uid := range snapshot.UnixUIDs {
+func validateNFSIdentities(policy nfsconfig.Policy, unixUIDs, unixGIDs []uint32) error {
+	uids := make(map[uint32]bool, len(unixUIDs))
+	for _, uid := range unixUIDs {
 		uids[uid] = true
 	}
-	gids := make(map[uint32]bool, len(snapshot.UnixGIDs))
-	for _, gid := range snapshot.UnixGIDs {
+	gids := make(map[uint32]bool, len(unixGIDs))
+	for _, gid := range unixGIDs {
 		gids[gid] = true
 	}
 	for _, export := range policy.Exports {
