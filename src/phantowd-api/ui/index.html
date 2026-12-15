@@ -175,9 +175,10 @@
           <fieldset class="policy-grid">
             <legend>Volume and protocol</legend>
             <label>Filesystem UUID<input id="policy-uuid" required maxlength="36" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" spellcheck="false"></label>
-            <label>Relative folder<input id="policy-path" required maxlength="512" placeholder="books" aria-describedby="policy-path-help"><small id="policy-path-help">Use . for the volume root. No bay or /dev paths.</small></label>
+            <label>Relative folder<input id="policy-path" required maxlength="512" placeholder="books" aria-describedby="policy-path-help policy-folder-conflict"><small id="policy-path-help">Use . for the volume root. No bay or /dev paths.</small></label>
             <label>Protocol<select id="policy-nfs-enabled" aria-describedby="policy-protocol-help"><option value="off">SMB</option><option value="on">NFS</option></select></label>
             <p id="policy-protocol-help" class="policy-help">Choose one protocol per folder. SMB and NFS can share a volume when their folders are separate and neither is inside the other.</p>
+            <p id="policy-folder-conflict" class="error-banner" role="status" hidden></p>
           </fieldset>
           <fieldset id="policy-smb-fields" class="policy-grid">
             <legend>SMB access</legend>

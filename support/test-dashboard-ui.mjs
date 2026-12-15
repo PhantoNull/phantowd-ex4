@@ -290,7 +290,7 @@ async function createHarness(respond, timing = {}) {
     "support-panel", "support-help", "support-download", "support-status",
     ...["load", "status", "result", "summary", "shares"].map((id) => `saved-${id}`),
     ...["load", "prepare", "save", "status", "current", "summary", "document", "review", "change", "samba", "nfs", "editor", "target", "member", "action", "edit-preview", "diff", "diff-summary", "overlaps", "overlap-summary", "backup-controls", "backup-download", "restore-file", "restore-preview"].map((id) => `service-${id}`),
-    ...["form", "submit", "clear", "result", "error", "status", "requirements", "samba", "nfs", "smb-fields", "nfs-fields", "uuid", "name", "path", "user", "smb-access", "nfs-enabled", "export-id", "network", "nfs-access", "squash", "uid", "gid", "security"].map((id) => `policy-${id}`),
+    ...["form", "submit", "clear", "result", "error", "status", "requirements", "samba", "nfs", "smb-fields", "nfs-fields", "uuid", "name", "path", "folder-conflict", "user", "smb-access", "nfs-enabled", "export-id", "network", "nfs-access", "squash", "uid", "gid", "security"].map((id) => `policy-${id}`),
   ];
   const document = { activeElement: null, focusCalls: [], downloads: [], blobs: [], revokedURLs: [] };
   const elements = Object.fromEntries(ids.map((id) => [id, new FixtureElement(document)]));
@@ -309,6 +309,7 @@ async function createHarness(respond, timing = {}) {
   }
   elements["iscsi-result"].hidden = true;
   elements["iscsi-review-save"].disabled = true;
+  elements["policy-folder-conflict"].hidden = true;
   elements["refresh-label"].textContent = "Refresh snapshot";
   elements["memory-meter"].parentElement = new FixtureElement();
   Object.assign(document, {
@@ -1565,7 +1566,7 @@ async function testPolicyBuilderAndSafePreview() {
   assert.equal(context.buildPolicyProposal().shares.shares[0].grants[0].access, "ro");
   const savedNFS = context.buildServiceAddition(null, proposal);
   elements["policy-path"].value = "books/inside";
-  assert.throws(() => context.buildServiceAddition(savedNFS, context.buildPolicyProposal()), /outside the existing NFS/);
+  assert.throws(() => context.buildServiceAddition(savedNFS, context.buildPolicyProposal()), /overlaps the saved NFS export at “books”/);
   elements["policy-path"].value = "books-old";
   const disjoint = context.buildServiceAddition(savedNFS, context.buildPolicyProposal());
   assert.equal(disjoint.shares.volumes.length, 1);
@@ -1951,6 +1952,7 @@ await testServiceRefusalsAndInvalidation();
 await testServiceFormEditsAndReconcileFailure();
 await testServiceEditingContracts();
 await testServiceEditorInteraction();
+await testServiceFolderFeedback();
 await testSavedPolicyStatesAndSafeRendering();
 await testSavedPolicyMalformedReplies();
 await testSavedPolicyLateRepliesAndAuthLoss();
@@ -2102,6 +2104,42 @@ async function editorFixture() {
   c.nfs.exports.push({ ...structuredClone(c.nfs.exports[0]), id: "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee", relative_path: "other" });
   const values = Object.fromEntries(Object.entries(h.elements).filter(([id]) => id.startsWith("policy-")).map(([id, element]) => [id.slice(7), element.value]));
   return { c, values, ...h };
+}
+
+async function testServiceFolderFeedback() {
+  const { c } = await editorFixture();
+  const { context, elements, requests } = await serviceHarness(() => jsonResponse(serviceReply(c)));
+  fillPolicy(elements);
+  const field = (name) => elements[`policy-${name}`];
+  const edit = (name, value) => {
+    field(name).value = value;
+    field("form").listeners.get("input")();
+  };
+  const warning = field("folder-conflict");
+  assert.equal(warning.hidden, true, "there is no conflict claim before loading saved folders");
+  await context.loadServicePolicy();
+  assert.match(warning.textContent, /saved NFS export at “books”.*for SMB/);
+  const before = requests.length;
+  edit("path", "books/archive");
+  assert.equal(warning.hidden, false);
+  edit("path", "books-archive");
+  assert.equal(warning.hidden, true, "folder-name prefixes alone do not overlap");
+  edit("path", ".");
+  assert.match(warning.textContent, /saved NFS export at “books”/);
+  edit("nfs-enabled", "on");
+  assert.match(warning.textContent, /saved SMB share “Books” at “books”.*for NFS/);
+  edit("uuid", "66666666-7777-8888-9999-aaaaaaaaaaaa");
+  assert.equal(warning.hidden, true, "separate volumes may use the same path");
+  edit("uuid", c.shares.volumes[0].filesystem_uuid);
+  edit("path", "books//archive");
+  assert.equal(warning.hidden, true, "incomplete paths are left to form validation");
+  edit("path", "books");
+  assert.equal(warning.hidden, false);
+  assert.equal(requests.length, before, "typing never contacts the API");
+  assert.equal(elements["service-save"].disabled, true, "the notice cannot create a saveable draft");
+  context.clearServicePolicy();
+  assert.equal(warning.textContent, "");
+  assert.equal(warning.hidden, true);
 }
 
 async function testServiceEditingContracts() {

@@ -572,6 +572,7 @@ function syncServiceControls() {
   byId("service-backup-download").disabled = byId("service-editor").disabled || serviceState.baseline === null;
   byId("service-restore-preview").disabled = byId("service-editor").disabled || byId("service-restore-file").files?.length !== 1;
   syncNASRestoreControls();
+  renderServiceFolderConflict();
 }
 
 function invalidateServiceDraft() {
@@ -658,7 +659,8 @@ function buildServiceAddition(baseline, proposal) {
       throw new Error("A share with this name already exists. This action only adds; it never replaces existing shares.");
     }
     share.volume_id = volume.id;
-    if (c.nfs.exports.some((item) => serviceFolderRelationship(share, item))) throw new Error("Choose a folder outside the existing NFS exports.");
+    const conflict = serviceFolderConflict(c, share, false);
+    if (conflict) throw new Error(conflict);
     let user = c.shares.users.find((u) => u.name === p.shares.users[0].name);
     if (!user) { user = { ...p.shares.users[0], id: unique(c.shares.users, "user") }; c.shares.users.push(user); }
     share.id = unique(c.shares.shares, "share"); share.grants[0].user_id = user.id;
@@ -667,7 +669,8 @@ function buildServiceAddition(baseline, proposal) {
   for (const e of p.nfs.exports) {
     if (c.nfs.exports.some((existing) => existing.id === e.id)) throw new Error("This NFS export UUID already exists. Choose a distinct export identity.");
     e.volume_id = volume.id;
-    if (c.shares.shares.some((item) => serviceFolderRelationship(item, e))) throw new Error("Choose a folder outside the existing SMB shares.");
+    const conflict = serviceFolderConflict(c, e, true);
+    if (conflict) throw new Error(conflict);
     c.nfs.exports.push(e);
   }
   c.revision = c.shares.revision = c.nfs.revision = c.nfs.volume_revision = next;
@@ -752,6 +755,33 @@ function serviceFolderRelationship(share, exported) {
   if (a === "." || b.startsWith(`${a}/`)) return "SMB folder contains NFS folder";
   if (b === "." || a.startsWith(`${b}/`)) return "NFS folder contains SMB folder";
   return null;
+}
+
+function serviceFolderConflict(c, folder, nfs) {
+  const other = nfs
+    ? c.shares.shares.find((share) => serviceFolderRelationship(share, folder))
+    : c.nfs.exports.find((exported) => serviceFolderRelationship(folder, exported));
+  if (!other) return "";
+  const where = other.relative_path === "." ? "at the volume root" : `at “${other.relative_path}”`;
+  const saved = nfs ? `SMB share “${other.name}”` : "NFS export";
+  return `This folder overlaps the saved ${saved} ${where}. Choose a separate folder for ${nfs ? "NFS" : "SMB"}.`;
+}
+
+function renderServiceFolderConflict() {
+  const baseline = serviceState.attempted === null && nasRestoreState.attempted === null ? serviceState.baseline : null;
+  const path = byId("policy-path").value;
+  let message = "";
+  if (baseline && (path === "." || (path && !path.split("/").some((part) => !part || part === "." || part === "..")))) {
+    const uuid = byId("policy-uuid").value;
+    const volume = baseline.shares.volumes.find((item) => item.filesystem_uuid === uuid);
+    if (volume) {
+      const folder = { volume_id: volume.id, relative_path: path };
+      message = serviceFolderConflict(baseline, folder, byId("policy-nfs-enabled").value === "on");
+    }
+  }
+  const warning = byId("policy-folder-conflict");
+  if (warning.textContent !== message) warning.textContent = message;
+  warning.hidden = message === "";
 }
 
 // Compare server-validated canonical paths for the draft review. Deliberately

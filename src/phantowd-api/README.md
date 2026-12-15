@@ -2349,6 +2349,12 @@ abort after ten seconds. The browser supplies the request Origin.
 
 ### Development configuration manager
 
+After loading the saved configuration, the folder form names the first
+conflicting share or export as you choose a volume, folder and protocol.
+The notice covers equal and nested paths on the same saved volume. Separate
+folders on one volume can use SMB and NFS. Preview and save still validate
+the complete configuration against the current revision.
+
 #### Download and reviewed restore
 
 Use **Load/reconcile** first. Download exports the saved combined desired SMB/NFS
