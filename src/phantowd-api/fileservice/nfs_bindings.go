@@ -26,38 +26,43 @@ func ValidateTransition(current, next Config) error {
 	if err := ValidateRetainedNFSBindings(current, next); err != nil {
 		return err
 	}
-	previous := overlappingProtocolRoots(current)
-	for root := range overlappingProtocolRoots(next) {
-		if !previous[root] {
-			return ErrOverlappingProtocolShare
+	currentVolumes := volumeFilesystems(current.Shares.Volumes)
+	nextVolumes := volumeFilesystems(next.Shares.Volumes)
+	previousShares := make(map[string]protocolRoot, len(current.Shares.Shares))
+	for _, share := range current.Shares.Shares {
+		previousShares[share.ID] = protocolRoot{currentVolumes[share.VolumeID], share.RelativePath}
+	}
+	previousExports := make(map[string]protocolRoot, len(current.NFS.Exports))
+	for _, export := range current.NFS.Exports {
+		previousExports[export.ID] = protocolRoot{currentVolumes[export.VolumeID], export.RelativePath}
+	}
+	// Each validated filesystem UUID belongs to a single volume. When both
+	// IDs retain their filesystem and path, any overlap already existed.
+	for _, share := range next.Shares.Shares {
+		filesystem := nextVolumes[share.VolumeID]
+		shareChanged := previousShares[share.ID] != (protocolRoot{filesystem, share.RelativePath})
+		for _, export := range next.NFS.Exports {
+			if share.VolumeID == export.VolumeID &&
+				(shareChanged || previousExports[export.ID] != (protocolRoot{filesystem, export.RelativePath})) &&
+				configuredPathsOverlap(share.RelativePath, export.RelativePath) {
+				return ErrOverlappingProtocolShare
+			}
 		}
 	}
 	return nil
 }
 
-type overlappingRoots struct {
+type protocolRoot struct {
 	filesystem shareconfig.FilesystemUUID
-	shareID    string
-	sharePath  string
-	exportID   string
-	exportPath string
+	path       string
 }
 
-func overlappingProtocolRoots(config Config) map[overlappingRoots]bool {
-	volumes := make(map[shareconfig.VolumeID]shareconfig.FilesystemUUID, len(config.Shares.Volumes))
-	for _, volume := range config.Shares.Volumes {
-		volumes[volume.ID] = volume.FilesystemUUID
+func volumeFilesystems(volumes []shareconfig.Volume) map[shareconfig.VolumeID]shareconfig.FilesystemUUID {
+	filesystems := make(map[shareconfig.VolumeID]shareconfig.FilesystemUUID, len(volumes))
+	for _, volume := range volumes {
+		filesystems[volume.ID] = volume.FilesystemUUID
 	}
-	roots := make(map[overlappingRoots]bool)
-	for _, share := range config.Shares.Shares {
-		for _, export := range config.NFS.Exports {
-			if share.VolumeID == export.VolumeID && configuredPathsOverlap(share.RelativePath, export.RelativePath) {
-				roots[overlappingRoots{filesystem: volumes[share.VolumeID],
-					shareID: share.ID, sharePath: share.RelativePath, exportID: export.ID, exportPath: export.RelativePath}] = true
-			}
-		}
-	}
-	return roots
+	return filesystems
 }
 
 // ValidateRetainedNFSBindings compares sources only for export IDs present in
