@@ -25,7 +25,9 @@ func TestRegisteredNFSDormantAndRefusedAdmissionReleasePolicy(t *testing.T) {
 	if owner, err := prepareRegisteredNFS(ctx, registeredNFSGrants{policy: policy, desired: 2}); owner != nil || err != nil {
 		t.Fatal("empty NFS policy reached service preparation", err)
 	}
-	if err := policy.Commit(ctx, 2, qemuPersistentNASPolicy(3)); err != nil {
+	enabled := qemuPersistentNASPolicy(3)
+	enabled.FileServices.Shares.Shares[0].RelativePath = "smb-books"
+	if err := policy.Commit(ctx, 2, enabled); err != nil {
 		t.Fatal("dormant NFS held the policy revision", err)
 	}
 	if owner, err := prepareRegisteredNFS(ctx, registeredNFSGrants{policy: policy, desired: 2}); owner != nil || !errors.Is(err, naspolicystore.ErrConflict) {
@@ -34,7 +36,9 @@ func TestRegisteredNFSDormantAndRefusedAdmissionReleasePolicy(t *testing.T) {
 	if owner, err := prepareRegisteredNFS(ctx, registeredNFSGrants{policy: policy, desired: 3}); owner != nil || !errors.Is(err, nfsowner.ErrInvalid) {
 		t.Fatal("enabled NFS accepted missing original grants", err)
 	}
-	if err := policy.Commit(ctx, 3, qemuPersistentNASPolicy(4)); err != nil {
+	next := qemuPersistentNASPolicy(4)
+	next.FileServices.Shares.Shares[0].RelativePath = enabled.FileServices.Shares.Shares[0].RelativePath
+	if err := policy.Commit(ctx, 3, next); err != nil {
 		t.Fatal("refused NFS admission retained a policy claim", err)
 	}
 }

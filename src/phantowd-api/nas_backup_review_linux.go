@@ -47,7 +47,7 @@ func writeInheritedNASBackupReview(output io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := fileservice.ValidateRetainedNFSBindings(baseline.FileServices, candidate.FileServices); err != nil {
+	if err := fileservice.ValidateTransition(baseline.FileServices, candidate.FileServices); err != nil {
 		return err
 	}
 	wire, err := json.Marshal(candidate)

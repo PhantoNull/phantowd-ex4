@@ -84,6 +84,10 @@ func serveNASFileServices(w http.ResponseWriter, r *http.Request, auth *authCont
 	}
 	candidate, err := naspolicy.ReplaceFileServices(current, next)
 	if err != nil {
+		if errors.Is(err, fileservice.ErrOverlappingProtocolShare) {
+			writeJSON(w, 422, map[string]string{"error": "smb_nfs_paths_overlap"})
+			return
+		}
 		writeJSON(w, 422, map[string]string{"error": "invalid_service_configuration"})
 		return
 	}

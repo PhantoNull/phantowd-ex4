@@ -25,12 +25,26 @@ const (
 // ValidateInitial checks exactly the policy bytes and installation identity
 // required for provisioning, before a caller creates staging on its medium.
 func ValidateInitial(installation string, confirmed []byte) error {
+	return validateInitial(installation, confirmed, true)
+}
+
+// ValidateInitialConfirmation checks the exact shape of an already staged
+// revision for recovery. The recovery caller independently verifies the
+// existing policy bytes and the rest of the staged publication.
+func ValidateInitialConfirmation(installation string, confirmed []byte) error {
+	return validateInitial(installation, confirmed, false)
+}
+
+func validateInitial(installation string, confirmed []byte, requireSeparateRoots bool) error {
 	if len(confirmed) > naspolicy.MaxInputBytes {
 		return ErrInvalid
 	}
 	policy, err := naspolicy.Decode(bytes.NewReader(confirmed))
 	if err != nil || policy.Revision != 1 ||
 		naspolicyevidence.Inspect(installation, confirmed, nil, nil, true) != naspolicyevidence.NoRecordedOperation {
+		return ErrInvalid
+	}
+	if requireSeparateRoots && policy.FileServices.ValidateSeparateRoots() != nil {
 		return ErrInvalid
 	}
 	return nil

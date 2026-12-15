@@ -192,7 +192,7 @@ func (w *nasWriter) Commit(ctx context.Context, base, next []byte) (result error
 	if operation == prior.Operation {
 		return ErrConflict
 	}
-	intent, receipt, err := naspolicyevidence.EncodeOperation(w.installation, operation, base, next)
+	intent, receipt, err := naspolicyevidence.EncodeNewOperation(w.installation, operation, base, next)
 	if err != nil {
 		return ErrInvalid
 	}

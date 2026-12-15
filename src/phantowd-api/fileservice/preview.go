@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"path"
 	"strings"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/nfsconfig"
@@ -145,8 +144,13 @@ func configuredCrossProtocolPathOverlap(shares shareconfig.Config, nfs nfsconfig
 }
 
 func configuredPathsOverlap(first, second string) bool {
-	first = path.Join("/", first)
-	second = path.Join("/", second)
-	return first == second || first == "/" || second == "/" ||
-		strings.HasPrefix(first, second+"/") || strings.HasPrefix(second, first+"/")
+	// The policy validators accept canonical relative paths, with "." for
+	// the volume root. Check the component boundary without allocating strings.
+	if first == second || first == "." || second == "." {
+		return true
+	}
+	if len(first) < len(second) {
+		first, second = second, first
+	}
+	return len(first) > len(second) && first[len(second)] == '/' && strings.HasPrefix(first, second)
 }

@@ -34,7 +34,14 @@ func provisionInheritedRC0State(ctx context.Context, input io.Reader, installati
 	}
 	defer func() { result = errors.Join(result, parent.Close()) }()
 	policy, policyProof, err := readRC0PolicyGrant(4)
-	if err != nil || naspolicystore.ValidateInitial(installation, policy) != nil {
+	if err != nil {
+		return errRC0Review
+	}
+	validate := naspolicystore.ValidateInitial
+	if resume {
+		validate = naspolicystore.ValidateInitialConfirmation
+	}
+	if validate(installation, policy) != nil {
 		return errRC0Review
 	}
 	tls, err := takeStartupFile(5, unix.S_IFREG)

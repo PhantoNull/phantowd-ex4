@@ -173,13 +173,16 @@
         <p id="policy-help" class="policy-help">Build a standalone proposal for one share. Validate proposal only previews it: no save, disk verification, account creation or service change. To add it to explicitly configured development storage, use the separate configuration manager below. No password is needed in this form.</p>
         <form id="policy-form" aria-describedby="policy-help" autocomplete="off">
           <fieldset class="policy-grid">
-            <legend>Volume and SMB access</legend>
+            <legend>Volume and protocol</legend>
             <label>Filesystem UUID<input id="policy-uuid" required maxlength="36" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" spellcheck="false"></label>
-            <label>Share name<input id="policy-name" required maxlength="80" placeholder="Books"></label>
             <label>Relative folder<input id="policy-path" required maxlength="512" placeholder="books" aria-describedby="policy-path-help"><small id="policy-path-help">Use . for the volume root. No bay or /dev paths.</small></label>
+            <label>Protocol<select id="policy-nfs-enabled"><option value="off">SMB</option><option value="on">NFS</option></select></label>
+          </fieldset>
+          <fieldset id="policy-smb-fields" class="policy-grid">
+            <legend>SMB access</legend>
+            <label>Share name<input id="policy-name" required maxlength="80" placeholder="Books"></label>
             <label>File-service username<input id="policy-user" required maxlength="32" pattern="[a-z][a-z0-9_\-]*" placeholder="reader" spellcheck="false"></label>
             <label>SMB access<select id="policy-smb-access"><option value="ro">Read only</option><option value="rw">Read and write</option></select></label>
-            <label>NFS proposal<select id="policy-nfs-enabled"><option value="off">Not included</option><option value="on">Include NFS export</option></select></label>
           </fieldset>
           <fieldset id="policy-nfs-fields" class="policy-grid" hidden disabled>
             <legend>NFS client and identity mapping</legend>
@@ -252,11 +255,11 @@
               </table>
             </div>
             <h3>Cross-protocol access review</h3>
-            <p class="policy-help">SMB grants and NFS client rules are independent. Removing an SMB grant or definition does not revoke NFS; removing an NFS client or export does not revoke SMB. Folder overlap is advisory only. Runtime symlinks, hard links and bind mounts are not resolved here.</p>
+            <p class="policy-help">Choose separate folders for new SMB shares and NFS exports. You can repair existing overlaps here. Each protocol manages its own access rules.</p>
             <p id="service-overlap-summary" class="policy-help"></p>
             <div class="policy-diff-scroll" role="region" aria-label="Configured SMB and NFS folder overlap" tabindex="0">
               <table class="policy-diff-table">
-                <caption>Configured folder pairs — not effective access</caption>
+                <caption>Configured folder pairs</caption>
                 <thead><tr><th scope="col">SMB / NFS pair</th><th scope="col">Loaded baseline</th><th scope="col">Reviewed candidate</th></tr></thead>
                 <tbody id="service-overlaps"></tbody>
               </table>
