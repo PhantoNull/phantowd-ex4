@@ -13,8 +13,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/PhantoNull/phantowd-ex4/phantowd-lab/diskimage"
@@ -55,7 +57,9 @@ func run(args []string, output io.Writer) (int, error) {
 	case "inspect-release":
 		return inspectRelease(args[1:], output)
 	case "plan-install":
-		return inspectLocalRelease(args[1:], output, true)
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return inspectLocalRelease(ctx, args[1:], output, true)
 
 	case "inspect-update":
 		if len(args) != 2 {
@@ -386,10 +390,10 @@ func inspectGitHubRelease(args []string, output io.Writer) (int, error) {
 }
 
 func inspectRelease(args []string, output io.Writer) (int, error) {
-	return inspectLocalRelease(args, output, false)
+	return inspectLocalRelease(context.Background(), args, output, false)
 }
 
-func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, error) {
+func inspectLocalRelease(ctx context.Context, args []string, output io.Writer, planMode bool) (int, error) {
 	command := "inspect-release"
 	if planMode {
 		command = "plan-install"
@@ -500,9 +504,12 @@ func inspectLocalRelease(args []string, output io.Writer, planMode bool) (int, e
 	if planMode {
 		prerequisites.UpgradeFrom = *currentVersion
 		prerequisites.StagingLimitBytes = stagingLimit
-		plan, err := fallback.preview(manifest, signature, publicKey, fallbackKey, *artifactDir, *modelID, *revision, *channel,
+		plan, err := fallback.preview(ctx, manifest, signature, publicKey, fallbackKey, *artifactDir, *modelID, *revision, *channel,
 			prerequisites, fallbackComparison, *rehearseStaging)
 		if err != nil {
+			return 1, err
+		}
+		if err := ctx.Err(); err != nil {
 			return 1, err
 		}
 		if err := writeJSON(output, plan); err != nil {

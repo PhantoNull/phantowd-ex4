@@ -4,6 +4,7 @@
 package releaseverify
 
 import (
+	"context"
 	"crypto/ed25519"
 	"errors"
 	"io"
@@ -87,6 +88,15 @@ func PreviewInstallationWithStaging(manifestReader, signatureReader io.Reader, p
 // PreviewInstallationWithPrerequisites applies the requested host constraints
 // to the same verify-only preview and optional disposable staging rehearsal.
 func PreviewInstallationWithPrerequisites(manifestReader, signatureReader io.Reader, publicKey ed25519.PublicKey, artifactDirectory, modelID, hardwareRevision, channel string, prerequisites InspectionPrerequisites, stage bool) (InstallationPreview, error) {
+	return PreviewInstallationContext(context.Background(), manifestReader, signatureReader, publicKey, artifactDirectory, modelID, hardwareRevision, channel, prerequisites, stage)
+}
+
+// PreviewInstallationContext permits cancellation during host verification
+// and staging. The rehearsal removes its temporary files before returning.
+func PreviewInstallationContext(ctx context.Context, manifestReader, signatureReader io.Reader, publicKey ed25519.PublicKey, artifactDirectory, modelID, hardwareRevision, channel string, prerequisites InspectionPrerequisites, stage bool) (InstallationPreview, error) {
+	if err := ctx.Err(); err != nil {
+		return InstallationPreview{}, err
+	}
 	if _, err := CompareVersions(prerequisites.InstallerVersion, prerequisites.InstallerVersion); err != nil {
 		return InstallationPreview{}, errors.New("installer version must use strict v-prefixed SemVer syntax")
 	}
@@ -106,10 +116,13 @@ func PreviewInstallationWithPrerequisites(manifestReader, signatureReader io.Rea
 		case budget != nil && !budget.Fits:
 			report.Findings = append(report.Findings, stagingLimitFinding)
 		case stage:
-			report = verified.verifyTemporaryStage(artifactDirectory)
+			report = verified.verifyTemporaryStage(ctx, artifactDirectory)
 		default:
-			report = verified.VerifyArtifacts(artifactDirectory)
+			report = verified.verifyArtifactsContext(ctx, artifactDirectory)
 		}
+	}
+	if err := stagingInterruption(ctx, report); err != nil {
+		return InstallationPreview{}, err
 	}
 	return installationPreview(report, prerequisites.UpgradeFrom, stage, nil, budget), nil
 }
@@ -127,6 +140,15 @@ func ValidateFallbackPin(pin string) error {
 // through staging and verification of the newer candidate. Both temporary
 // copies are removed before the rehearsal returns.
 func PreviewUpgradeWithFallback(manifestReader, signatureReader io.Reader, publicKey ed25519.PublicKey, artifactDirectory, modelID, hardwareRevision, channel string, prerequisites InspectionPrerequisites, fallback FallbackInput) (InstallationPreview, error) {
+	return PreviewUpgradeWithFallbackContext(context.Background(), manifestReader, signatureReader, publicKey, artifactDirectory, modelID, hardwareRevision, channel, prerequisites, fallback)
+}
+
+// PreviewUpgradeWithFallbackContext removes both temporary payload sets before
+// returning from a canceled verification or staging rehearsal.
+func PreviewUpgradeWithFallbackContext(ctx context.Context, manifestReader, signatureReader io.Reader, publicKey ed25519.PublicKey, artifactDirectory, modelID, hardwareRevision, channel string, prerequisites InspectionPrerequisites, fallback FallbackInput) (InstallationPreview, error) {
+	if err := ctx.Err(); err != nil {
+		return InstallationPreview{}, err
+	}
 	if err := ValidateFallbackPin(fallback.ExpectedManifestSHA256); err != nil {
 		return InstallationPreview{}, err
 	}
@@ -193,14 +215,20 @@ func PreviewUpgradeWithFallback(manifestReader, signatureReader io.Reader, publi
 				if budget != nil && !budget.Fits {
 					report.Findings = append(report.Findings, stagingLimitFinding)
 				} else {
-					report, fallbackReport = verifyPairedTemporaryStage(candidate, retained, artifactDirectory, fallback.ArtifactDirectory)
+					report, fallbackReport = verifyPairedTemporaryStage(ctx, candidate, retained, artifactDirectory, fallback.ArtifactDirectory)
 					if pairedRC0 && report.Valid && fallbackReport.Valid {
 						trialImages = &RC0TrialImages{CandidateSHA256: candidateReceipt.bootSetSHA256, FallbackSHA256: fallbackReceipt.bootSetSHA256}
 					}
 				}
 			}
 		}
+		if err := stagingInterruption(ctx, report, fallbackReport); err != nil {
+			return InstallationPreview{}, err
+		}
 		rehearsal.Verification = &fallbackReport
+	}
+	if err := ctx.Err(); err != nil {
+		return InstallationPreview{}, err
 	}
 	plan := installationPreview(report, prerequisites.UpgradeFrom, true, rehearsal, budget)
 	if trialImages != nil {
