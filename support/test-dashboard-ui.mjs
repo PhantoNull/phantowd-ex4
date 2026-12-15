@@ -2547,7 +2547,7 @@ async function testCrossProtocolPairBoundsAndRendering() {
   assert.equal(cells[2].children.length, 0, "advisory values are literal text");
   assert.match(markup, /<caption>Configured folder pairs/);
   assert.match(markup, /aria-label="Configured SMB and NFS folder overlap" tabindex="0"/);
-  assert.match(markup, /Removing an SMB grant or definition does not revoke NFS/);
+  assert.match(markup, /Choose separate folders for new SMB shares and NFS exports\. You can repair existing overlaps here\./);
   h.context.clearServicePolicy();
   assert.equal(h.elements["service-overlaps"].children.length, 0);
   assert.equal(h.elements["service-overlap-summary"].textContent, "");

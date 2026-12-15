@@ -255,11 +255,11 @@
               </table>
             </div>
             <h3>Cross-protocol access review</h3>
-            <p class="policy-help">SMB grants and NFS client rules are independent. Removing an SMB grant or definition does not revoke NFS; removing an NFS client or export does not revoke SMB. Folder overlap is advisory only. Runtime symlinks, hard links and bind mounts are not resolved here.</p>
+            <p class="policy-help">Choose separate folders for new SMB shares and NFS exports. You can repair existing overlaps here. Each protocol manages its own access rules.</p>
             <p id="service-overlap-summary" class="policy-help"></p>
             <div class="policy-diff-scroll" role="region" aria-label="Configured SMB and NFS folder overlap" tabindex="0">
               <table class="policy-diff-table">
-                <caption>Configured folder pairs — not effective access</caption>
+                <caption>Configured folder pairs</caption>
                 <thead><tr><th scope="col">SMB / NFS pair</th><th scope="col">Loaded baseline</th><th scope="col">Reviewed candidate</th></tr></thead>
                 <tbody id="service-overlaps"></tbody>
               </table>
