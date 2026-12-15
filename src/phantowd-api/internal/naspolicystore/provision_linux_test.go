@@ -13,9 +13,50 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/nfsconfig"
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/shareconfig"
 )
 
 const initialInstallation = "c71c2ba76bd04d29816335c13c31a380"
+
+func TestProvisionInitialRejectsOverlapsBeforeCreatingState(t *testing.T) {
+	parent, _ := initialFixture(t, 1)
+	policy := emptyPolicy(1)
+	policy.FileServices.Shares.Volumes = []shareconfig.Volume{{ID: "bulk", FilesystemUUID: "11111111-2222-3333-4444-555555555555"}}
+	policy.FileServices.Shares.Users = []shareconfig.User{{ID: "reader", Name: "reader"}}
+	policy.FileServices.Shares.Shares = []shareconfig.Share{{
+		ID: "books", Name: "Books", VolumeID: "bulk", RelativePath: "books",
+		Grants: []shareconfig.Grant{{UserID: "reader", Access: "ro"}},
+	}}
+	policy.FileServices.NFS.Exports = []nfsconfig.Export{{
+		ID: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", VolumeID: "bulk", RelativePath: "books/catalog",
+		Clients: []nfsconfig.Client{{Network: "192.0.2.10/32", Access: "ro", Squash: "all",
+			AnonymousUID: 65534, AnonymousGID: 65534, Security: "sys"}},
+	}}
+	overlap, err := json.Marshal(policy)
+	if err != nil || ValidateInitialConfirmation(initialInstallation, overlap) != nil {
+		t.Fatal("previously staged policy must remain usable for exact recovery", err)
+	}
+	if err := ProvisionInitial(parent, initialInstallation, overlap); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("new overlapping policy returned %v", err)
+	}
+	if entries, err := os.ReadDir(parent.Name()); err != nil || len(entries) != 0 {
+		t.Fatalf("overlap refusal modified the parent: %v, %v", entries, err)
+	}
+	policy.FileServices.NFS.Exports[0].RelativePath = "catalog"
+	separate, err := json.Marshal(policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ProvisionInitial(parent, initialInstallation, separate); err != nil {
+		t.Fatalf("separate roots on one volume should provision: %v", err)
+	}
+	actual, err := os.ReadFile(filepath.Join(parent.Name(), initialPolicyName, "nas-services.json"))
+	if err != nil || !bytes.Equal(actual, separate) {
+		t.Fatalf("accepted bytes were not published exactly: %v", err)
+	}
+}
 
 func initialFixture(t *testing.T, revision uint64) (*os.File, []byte) {
 	t.Helper()

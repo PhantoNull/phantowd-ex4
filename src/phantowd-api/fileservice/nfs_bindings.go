@@ -11,6 +11,15 @@ import (
 
 var ErrOverlappingProtocolShare = errors.New("SMB share and NFS export paths overlap")
 
+// ValidateSeparateRoots checks a configuration that has no prior revision.
+// Callers also validate the policy structure before admitting it.
+func (c Config) ValidateSeparateRoots() error {
+	if configuredCrossProtocolPathOverlap(c.Shares, c.NFS) {
+		return ErrOverlappingProtocolShare
+	}
+	return nil
+}
+
 // ValidateTransition rejects newly shared or nested roots while keeping
 // existing policy readable and permitting removal of a legacy overlap.
 func ValidateTransition(current, next Config) error {

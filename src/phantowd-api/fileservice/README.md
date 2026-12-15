@@ -63,9 +63,10 @@ Unix accounts/effective access, durable configuration and service lifecycle.
 Combined SMB/NFS configurations also require cross-protocol access review.
 When a share and export use the same logical volume and their configured
 relative paths are equal or ancestor/descendant paths, the preview adds
-`cross_protocol_path_overlap`. Policy edits and restore reviews reject new
-overlaps. An existing configuration remains readable and can be edited to
-remove its overlap. SMB and NFS can each serve a separate folder on one volume.
+`cross_protocol_path_overlap`. First provisioning, policy edits and restore
+reviews reject new overlaps. An existing configuration remains readable and can
+be edited to remove its overlap. SMB and NFS can each serve a separate folder
+on one volume.
 The check uses declared paths and volume identities. Hard links, bind mounts,
 runtime aliases and effective permissions still require runtime review.
 AUTH_SYS network trust and Kerberos provisioning are flagged when applicable;
