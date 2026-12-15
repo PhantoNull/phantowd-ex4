@@ -147,6 +147,37 @@ func TestFixedSourceAndSampleSemantics(t *testing.T) {
 	}
 }
 
+func TestStandbyCollectionRequiresAnUnchangedSource(t *testing.T) {
+	const standby = `{"json_format_version":[1,0],"smartctl":{"version":[7,5],"pre_release":false,"exit_status":3},"device":{"protocol":"ATA"},"power_mode":{"ata_value":0}}`
+	backend := &fakeBackend{target: targetFixture()}
+	backend.capture = func(context.Context) (Result, error) {
+		return Result{Termination: Exited, ExitCode: 3, Stdout: []byte(standby)}, nil
+	}
+	collector, err := NewStandbyCheck(backend, backend.target, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sample, err := collector.Collect(context.Background())
+	if err != nil || !sample.Valid() || sample.Generation() != backend.target.Generation ||
+		sample.Report().State() != smartreport.StandbySkipped || sample.Report().Assessment() != smartreport.NoAssessment {
+		t.Fatal("standby observation and source were not retained", err)
+	}
+	backend.observe = func(context.Context) (Source, error) {
+		target := backend.target
+		if backend.captureCalls == 2 {
+			target.Generation.DiskSequence++
+		}
+		return Source{State: SourceAdmitted, Target: target}, nil
+	}
+	sample, err = collector.Collect(context.Background())
+	assertNoSample(t, sample, err, ErrSource)
+	if backend.observeCalls != 4 || backend.captureCalls != 2 || backend.settledCalls != 4 {
+		t.Fatal("standby capture missed a source or ownership check")
+	}
+	sample, err = collector.Collect(context.Background())
+	assertNoSample(t, sample, err, ErrReview)
+}
+
 func TestUnadmittedSourceQuarantinesBeforeCapture(t *testing.T) {
 	for _, state := range []SourceState{SourceUnknown, SourceAbsent, SourceAmbiguous, SourceIncomplete, SourceUnsupported, 255} {
 		b := &fakeBackend{target: targetFixture()}
