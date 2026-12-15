@@ -71,21 +71,20 @@ func NewCapture(spec CaptureSpec, executable, input *os.File) (*CaptureOwner, er
 	}()
 	var err error
 	c.executable, err = duplicateExecutable(executable)
-	if err != nil {
+	if err != nil || unix.Fstat(int(c.executable.Fd()), &c.executableStat) != nil {
+		return nil, ErrInvalid
+	}
+	c.executableDigest, err = captureDigest(c.executable, c.executableStat, MaxCaptureExecutable)
+	if err != nil || (spec.ExpectedExecutableSHA256 != [32]byte{} && c.executableDigest != spec.ExpectedExecutableSHA256) {
 		return nil, ErrInvalid
 	}
 	c.input, err = duplicateReadOnlyRegular(input)
-	if err != nil || unix.Fstat(int(c.executable.Fd()), &c.executableStat) != nil ||
-		unix.Fstat(int(c.input.Fd()), &c.inputStat) != nil || c.inputStat.Size < 0 ||
-		c.inputStat.Size > MaxCaptureInput {
+	if err != nil || unix.Fstat(int(c.input.Fd()), &c.inputStat) != nil ||
+		c.inputStat.Size < 0 || c.inputStat.Size > MaxCaptureInput {
 		return nil, ErrInvalid
 	}
 	offset, err := unix.Seek(int(c.input.Fd()), 0, 1)
 	if err != nil || offset != 0 {
-		return nil, ErrInvalid
-	}
-	c.executableDigest, err = captureDigest(c.executable, c.executableStat, MaxCaptureExecutable)
-	if err != nil {
 		return nil, ErrInvalid
 	}
 	c.inputDigest, err = captureDigest(c.input, c.inputStat, MaxCaptureInput)
@@ -146,9 +145,9 @@ func (c *CaptureOwner) inputsUnchanged(ctx context.Context) error {
 	return nil
 }
 
-// Bounded descriptor reads do not change the shared stdin offset. These hashes
-// observe drift only: they are not authenticated expected release digests or an
-// atomic snapshot against a concurrently writing trusted owner.
+// Bounded descriptor reads do not change the shared stdin offset. A digest
+// can be matched against independently approved bytes and rechecked for drift.
+// It cannot provide an atomic snapshot against a concurrent writer.
 func captureDigest(file *os.File, before unix.Stat_t, limit int64) ([32]byte, error) {
 	return captureDigestContext(context.Background(), file, before, limit)
 }

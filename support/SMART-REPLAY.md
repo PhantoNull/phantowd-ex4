@@ -116,7 +116,10 @@ Full integration runs this lane against its just-built base and toolchain.
 The same boot also runs the `smartcapture` test-only coordinator adapter through
 `processowner.NewCapture`: independent fixed code/stdin pins, fixed arguments,
 UID/GID 1000, separate streaming output bounds, real ordinary exit status,
-settled owned-group verification and seven redacted report projections. A fake
+settled owned-group verification and seven redacted report projections. The
+runner injects the SHA-256 of the host-built static producer separately. The
+guest checks it before executing the producer and the capture owner checks it
+again against the retained executable descriptor. A fake
 source-generation change after successful capture must discard the sample and
 retain review even after restoration. The source observations are explicitly
 synthetic, not disk identity/provenance. Both parser and capture success markers

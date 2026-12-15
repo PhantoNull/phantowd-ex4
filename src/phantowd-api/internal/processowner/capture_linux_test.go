@@ -8,6 +8,7 @@ package processowner
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io"
@@ -76,6 +77,54 @@ func TestCaptureRetainsFixedFilesAndCopiesArguments(t *testing.T) {
 	result, err = c.Capture(context.Background())
 	if !zeroCapture(result) || !errors.Is(err, ErrUnavailable) {
 		t.Fatal("closed capture reopened", err)
+	}
+}
+
+func TestCaptureRequiresExpectedExecutableBytesWhenPinned(t *testing.T) {
+	const executable = "/usr/bin/cat"
+	approved, err := os.ReadFile(executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := CaptureSpec{
+		ExecutableLabel: "/fixed/capture", ExpectedExecutableSHA256: sha256.Sum256(approved),
+		Timeout: time.Second, StopTimeout: 10 * time.Millisecond,
+	}
+	code, err := os.Open(executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer code.Close()
+	path := t.TempDir() + "/input"
+	if err := os.WriteFile(path, []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	input, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer input.Close()
+	before, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mismatched := spec
+	mismatched.ExpectedExecutableSHA256[0] ^= 1
+	if owner, err := NewCapture(mismatched, code, input); owner != nil || !errors.Is(err, ErrInvalid) {
+		t.Fatal("mismatched executable bytes were accepted", err)
+	}
+	after, err := os.ReadDir("/proc/self/fd")
+	if err != nil || len(before) != len(after) {
+		t.Fatal("rejected executable left a retained descriptor", err)
+	}
+	owner, err := NewCapture(spec, code, input)
+	if err != nil {
+		t.Fatal("matching executable bytes were refused", err)
+	}
+	defer owner.Close(context.Background())
+	result, err := owner.Capture(context.Background())
+	if err != nil || result.Kind != CaptureExited || result.ExitCode != 0 || string(result.Stdout) != "fixture" {
+		t.Fatal("approved executable capture did not complete", err)
 	}
 }
 

@@ -7,6 +7,7 @@ package smartcollect
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"os"
 	"testing"
@@ -66,6 +67,10 @@ func fixedReplayCollector(t *testing.T, name string) (*Collector, *replayCapture
 	if os.Getenv("PHANTOWD_SMART_CAPTURE_FIXTURE") != "generic-only" || os.Getuid() != 0 {
 		t.Fatal("explicit disposable generic-only root fixture required")
 	}
+	bytes, err := hex.DecodeString(os.Getenv("PHANTOWD_SMART_CAPTURE_PROGRAM_SHA256"))
+	if err != nil || len(bytes) != 32 || [32]byte(bytes) == [32]byte{} {
+		t.Fatal("verified producer digest required")
+	}
 	const codePath = "/usr/sbin/phantowd-smartctl-replay"
 	inputPath := "/usr/share/phantowd-smart-replay/" + name + ".trace"
 	code, err := os.Open(codePath)
@@ -79,7 +84,7 @@ func fixedReplayCollector(t *testing.T, name string) (*Collector, *replayCapture
 	}
 	defer input.Close()
 	owner, err := processowner.NewCapture(processowner.CaptureSpec{
-		ExecutableLabel: codePath, Args: []string{"-j", "-i", "-H", "-"},
+		ExecutableLabel: codePath, ExpectedExecutableSHA256: [32]byte(bytes), Args: []string{"-j", "-i", "-H", "-"},
 		RunAs:   &processowner.Credentials{UID: 1000, GID: 1000},
 		Timeout: 3 * time.Second, StopTimeout: 100 * time.Millisecond,
 	}, code, input)
