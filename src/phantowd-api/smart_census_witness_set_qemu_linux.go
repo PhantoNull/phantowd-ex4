@@ -77,7 +77,7 @@ func exerciseQEMUSMARTCensusWitnessSet() error {
 			source.File.Close()
 		}
 	}()
-	if s, err := retainSMARTCensusWitnessSet(ctx, reader, sources[:len(sources)-1]); s != nil || !errors.Is(err, smartdevice.ErrUnsafe) {
+	if s, err := retainSMARTCensusWitnessSet(ctx, reader, census, sources[:len(sources)-1]); s != nil || !errors.Is(err, smartdevice.ErrUnsafe) {
 		if s != nil {
 			s.Close(context.Background())
 		}
@@ -90,7 +90,7 @@ func exerciseQEMUSMARTCensusWitnessSet() error {
 	defer invalid.Close()
 	bad := append([]volumeprobe.BlockDeviceSource{}, sources...)
 	bad[len(bad)-1].File = invalid
-	if s, err := retainSMARTCensusWitnessSet(ctx, reader, bad); s != nil || !errors.Is(err, smartdevice.ErrUnsafe) {
+	if s, err := retainSMARTCensusWitnessSet(ctx, reader, census, bad); s != nil || !errors.Is(err, smartdevice.ErrUnsafe) {
 		if s != nil {
 			s.Close(context.Background())
 		}
@@ -105,7 +105,7 @@ func exerciseQEMUSMARTCensusWitnessSet() error {
 	for left, right := 0, len(reversed)-1; left < right; left, right = left+1, right-1 {
 		reversed[left], reversed[right] = reversed[right], reversed[left]
 	}
-	s, err := retainSMARTCensusWitnessSet(ctx, reader, reversed)
+	s, err := retainSMARTCensusWitnessSet(ctx, reader, census, reversed)
 	if err != nil {
 		return errors.New("SMART complete set retain failed")
 	}

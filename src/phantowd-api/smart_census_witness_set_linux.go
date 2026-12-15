@@ -26,17 +26,17 @@ type smartCensusWitnessSet struct {
 	releaseUncertain bool
 }
 
-// retainSMARTCensusWitnessSet requires exactly one borrowed read-only block FD
-// per whole leaf in a freshly complete census, including in-use leaves. Names
-// and raw IDs never escape. It retains independent duplicates all-or-error and
-// reconciles the entire inventory around kernel generation rechecks. Missing
-// VPD remains observed, not SMART eligibility or persistent identity.
-func retainSMARTCensusWitnessSet(ctx context.Context, sysfs fs.FS, sources []volumeprobe.BlockDeviceSource) (*smartCensusWitnessSet, error) {
+// retainSMARTCensusWitnessSet binds one borrowed read-only block FD per whole
+// leaf to the complete census the caller used to select those sources. It
+// reconciles the entire inventory before retaining duplicates and around the
+// kernel generation rechecks. This preserves the discovery baseline even when
+// a change only affects a non-leaf node or private identity evidence.
+func retainSMARTCensusWitnessSet(ctx context.Context, sysfs fs.FS, discovered smartDiskCensus, sources []volumeprobe.BlockDeviceSource) (*smartCensusWitnessSet, error) {
 	if ctx == nil || sysfs == nil {
 		return nil, smartdevice.ErrUnsafe
 	}
 	baseline, err := collectSMARTDiskCensus(ctx, sysfs)
-	if err != nil {
+	if err != nil || !sameSMARTDiskCensus(discovered, baseline) {
 		return nil, smartCensusWitnessError(ctx)
 	}
 	generations := make([]volumeprobe.BlockDeviceGeneration, len(baseline.disks))
