@@ -3749,8 +3749,12 @@ not host/QEMU progress.
     cooperative hash-read/final cancellation fences preserve zero results,
     while observed drift remains review rather than a cancellation shortcut.
     Constructor hashing and blocking filesystem/fixture calls are not given
-    a hard interruption guarantee. This is a primitive reliability correction,
-    not trusted device/runtime collection or a hosted timing fix.
+    a hard interruption guarantee. The capture owner can now require an
+    independently supplied executable SHA-256 before retaining the input or
+    starting the process. The fixed generic replay pins its producer and the
+    native test confirms successful capture and refusal of a wrong digest.
+    The tagged ARMv5 test binary also compiles. Trusted transport and physical
+    command qualification remain open.
     Host lifecycle tests and a test-only adapter in the existing ARM926 producer
     boot pass seven genuine generic-producer projections and fake-source-change
     refusal. This closes neither authenticated/isolated runtime nor device

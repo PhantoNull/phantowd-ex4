@@ -32,14 +32,16 @@ const (
 // CaptureSpec is trusted construction input, never HTTP/RPC or per-operation
 // input. ExecutableLabel is argv[0] only; the executable is a retained FD.
 // RunAs has the same meaning as Spec: nil inherits the caller's credentials.
-// This primitive does not qualify an isolated root, loader, hash or privilege
-// profile. The first integration uses generic stdin replay, never a device.
+// When set, ExpectedExecutableSHA256 comes from the independently approved
+// artifact and binds the retained executable bytes at construction. The caller
+// still qualifies the loader, runtime and privilege profile.
 type CaptureSpec struct {
-	ExecutableLabel string
-	Args            []string
-	RunAs           *Credentials
-	Timeout         time.Duration
-	StopTimeout     time.Duration
+	ExecutableLabel          string
+	ExpectedExecutableSHA256 [32]byte
+	Args                     []string
+	RunAs                    *Credentials
+	Timeout                  time.Duration
+	StopTimeout              time.Duration
 }
 
 // CaptureResult separates genuine ordinary exits from signal dispositions.

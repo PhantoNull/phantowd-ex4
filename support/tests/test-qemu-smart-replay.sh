@@ -106,6 +106,8 @@ inject_checked() (
     rm -f "$scratch/injected-file"
 )
 "$debugfs" -w -R 'mkdir /usr/share/phantowd-smart-replay' "$scratch/rootfs.ext2" >/dev/null 2>&1
+sha256sum "$scratch/smartmontools-7.5/smartctl" | cut -d ' ' -f 1 > "$scratch/producer.sha256"
+inject_checked "$scratch/producer.sha256" /usr/share/phantowd-smart-replay/producer.sha256
 for name in pass fail partial-fail partial-pass unsupported disabled empty; do
     inject_checked "$scratch/traces/$name.trace" "/usr/share/phantowd-smart-replay/$name.trace"
 done
