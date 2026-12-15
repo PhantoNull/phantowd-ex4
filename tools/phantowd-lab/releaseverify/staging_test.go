@@ -5,8 +5,10 @@ package releaseverify
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,6 +19,25 @@ func stagingTempDir(t *testing.T, directory string) {
 	t.Helper()
 	for _, name := range []string{"TMPDIR", "TEMP", "TMP"} {
 		t.Setenv(name, directory)
+	}
+}
+
+func TestCanceledPreviewsLeaveManifestAndScratchUntouched(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	const model, revision, channel = "wd-my-cloud-ex4", "board-r1", "nightly"
+	prerequisites := InspectionPrerequisites{InstallerVersion: "v1.0.0", UpgradeFrom: "v1.0.0"}
+	scratch := t.TempDir()
+	stagingTempDir(t, scratch)
+	unread := &previewUnread{}
+	if plan, err := PreviewInstallationContext(ctx, unread, unread, nil, scratch, model, revision, channel, prerequisites, true); !errors.Is(err, context.Canceled) || plan.Format != "" {
+		t.Fatalf("canceled preview returned %+v, %v", plan, err)
+	}
+	if plan, err := PreviewUpgradeWithFallbackContext(ctx, unread, unread, nil, scratch, model, revision, channel, prerequisites, FallbackInput{}); !errors.Is(err, context.Canceled) || plan.Format != "" {
+		t.Fatalf("canceled fallback preview returned %+v, %v", plan, err)
+	}
+	if entries, err := os.ReadDir(scratch); unread.reads != 0 || err != nil || len(entries) != 0 {
+		t.Fatalf("canceled previews read %d manifest chunks or created scratch files: %v, %v", unread.reads, entries, err)
 	}
 }
 
@@ -43,7 +64,7 @@ func TestPairedStageKeepsCandidateAndFallbackTogether(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		candidateReport, fallbackReport := verifyPairedStage(newer, retained, candidate.directory, fallback.directory, stage)
+		candidateReport, fallbackReport := verifyPairedStage(context.Background(), newer, retained, candidate.directory, fallback.directory, stage)
 		if candidateReport.Valid == candidatePlacementFails || !fallbackReport.Valid {
 			t.Fatalf("pair staging result with placement failure=%v: candidate %+v, fallback %+v", candidatePlacementFails, candidateReport, fallbackReport)
 		}

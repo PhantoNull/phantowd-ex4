@@ -5,15 +5,39 @@ package releaseverify
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+type cancelAfterArtifactWrite struct{ cancel context.CancelFunc }
+
+func (w cancelAfterArtifactWrite) Write(data []byte) (int, error) {
+	w.cancel()
+	return len(data), nil
+}
+
+func TestLocalArtifactReadStopsAfterCancellation(t *testing.T) {
+	data := bytes.Repeat([]byte("fixture"), 128*1024)
+	directory := t.TempDir()
+	const name = "payload.swu"
+	if err := os.WriteFile(filepath.Join(directory, name), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	size, digest, err := hashRegularArtifactTo(ctx, directory, name, int64(len(data)), nil, cancelAfterArtifactWrite{cancel})
+	if !errors.Is(err, context.Canceled) || size <= 0 || size >= int64(len(data)) || digest != "" {
+		t.Fatalf("canceled read returned size=%d digest=%q error=%v", size, digest, err)
+	}
+}
 
 func TestInspectVerifiedExactTargetBundle(t *testing.T) {
 	fixture := makeBundle(t, "wd-my-cloud-ex4", []string{"board-r1"}, []byte("synthetic EX4 update payload"))
@@ -272,7 +296,7 @@ func TestLocalVerificationKeepsTheObservedPayloadThroughReadback(t *testing.T) {
 				if change == "before read" {
 					replace()
 				}
-				size, digest, err := hashRegularArtifactTo(fixture.directory, artifact.Name, artifact.SizeBytes, observed, nil)
+				size, digest, err := hashRegularArtifactTo(context.Background(), fixture.directory, artifact.Name, artifact.SizeBytes, observed, nil)
 				if change == "after read" {
 					replace()
 				}

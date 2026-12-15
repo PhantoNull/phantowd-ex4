@@ -4,13 +4,17 @@
 package releaseverify
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 )
 
 const stagingLimitFinding = "signed payload lengths exceed the temporary staging byte limit"
 const stagingSpaceFinding = "signed artifacts exceed the available capacity of the temporary staging filesystem"
 const stagingSpaceUnknownFinding = "available space on the temporary staging filesystem could not be measured"
+const stagingCleanupFinding = "temporary staging directory could not be removed"
 
 func stagingBudget(limit int64, candidate, fallback *VerifiedManifest) *StagingBudget {
 	if limit == 0 {
@@ -41,8 +45,11 @@ func signedPayloadBytes(manifest *VerifiedManifest) int64 {
 
 // verifyTemporaryStage is called after all signed metadata checks. It exposes
 // a report only. The same process owns and removes the temporary copy.
-func (v *VerifiedManifest) verifyTemporaryStage(source string) (report Report) {
+func (v *VerifiedManifest) verifyTemporaryStage(ctx context.Context, source string) (report Report) {
 	report = v.report
+	if ctx.Err() != nil {
+		return report
+	}
 	stage, err := os.MkdirTemp("", "phantowd-install-preview-")
 	if err != nil {
 		report.Findings = append(report.Findings, "temporary staging directory could not be created")
@@ -53,10 +60,13 @@ func (v *VerifiedManifest) verifyTemporaryStage(source string) (report Report) {
 		report.Findings = append(report.Findings, finding)
 		return report
 	}
-	return v.verifyStage(source, stage)
+	return v.verifyStage(ctx, source, stage)
 }
 
-func verifyPairedTemporaryStage(candidate, fallback *VerifiedManifest, candidateSource, fallbackSource string) (report, fallbackReport Report) {
+func verifyPairedTemporaryStage(ctx context.Context, candidate, fallback *VerifiedManifest, candidateSource, fallbackSource string) (report, fallbackReport Report) {
+	if ctx.Err() != nil {
+		return candidate.report, fallback.report
+	}
 	stage, err := os.MkdirTemp("", "phantowd-install-preview-")
 	if err != nil {
 		fallbackReport = fallback.report
@@ -69,7 +79,7 @@ func verifyPairedTemporaryStage(candidate, fallback *VerifiedManifest, candidate
 		report.Findings = append(report.Findings, finding)
 		return report, fallback.report
 	}
-	return verifyPairedStage(candidate, fallback, candidateSource, fallbackSource, stage)
+	return verifyPairedStage(ctx, candidate, fallback, candidateSource, fallbackSource, stage)
 }
 
 func checkStagingSpace(stage string, candidate, fallback *VerifiedManifest) string {
@@ -110,68 +120,83 @@ func stagingPayloadsFitBlocks(sizes []uint64, blockBytes, available uint64) bool
 	return true
 }
 
-func verifyPairedStage(candidate, fallback *VerifiedManifest, candidateSource, fallbackSource, stage string) (Report, Report) {
+func verifyPairedStage(ctx context.Context, candidate, fallback *VerifiedManifest, candidateSource, fallbackSource, stage string) (Report, Report) {
 	fallbackDirectory := filepath.Join(stage, "fallback")
-	fallbackReport := fallback.verifyNewStage(fallbackSource, fallbackDirectory)
+	fallbackReport := fallback.verifyNewStage(ctx, fallbackSource, fallbackDirectory)
 	if !fallbackReport.Valid {
 		return candidate.report, fallbackReport
 	}
-	report := candidate.verifyNewStage(candidateSource, filepath.Join(stage, "candidate"))
+	report := candidate.verifyNewStage(ctx, candidateSource, filepath.Join(stage, "candidate"))
 	if !report.Valid {
 		return report, fallbackReport
 	}
 	// Recheck the retained fallback after copying and verifying the candidate.
 	// The two sets must coexist on the same scratch filesystem.
-	fallbackReport = fallback.VerifyArtifacts(fallbackDirectory)
+	fallbackReport = fallback.verifyArtifactsContext(ctx, fallbackDirectory)
 	if !fallbackReport.Valid {
 		report.Valid = false
 	}
 	return report, fallbackReport
 }
 
-func (v *VerifiedManifest) verifyNewStage(source, directory string) Report {
+func (v *VerifiedManifest) verifyNewStage(ctx context.Context, source, directory string) Report {
+	if ctx.Err() != nil {
+		return v.report
+	}
 	if err := os.Mkdir(directory, 0700); err != nil {
 		report := v.report
 		report.Findings = append(report.Findings, "temporary staging directory could not be created")
 		return report
 	}
-	return v.verifyStage(source, directory)
+	return v.verifyStage(ctx, source, directory)
 }
 
 func removeTemporaryStage(stage string, reports ...*Report) {
 	if os.RemoveAll(stage) != nil {
 		for _, report := range reports {
 			report.Valid = false
-			report.Findings = append(report.Findings, "temporary staging directory could not be removed")
+			report.Findings = append(report.Findings, stagingCleanupFinding)
 		}
 	}
 }
 
-func (v *VerifiedManifest) verifyStage(source, stage string) Report {
+func stagingInterruption(ctx context.Context, reports ...Report) error {
+	err := ctx.Err()
+	if err != nil {
+		for _, report := range reports {
+			if slices.Contains(report.Findings, stagingCleanupFinding) {
+				return errors.Join(err, errors.New(stagingCleanupFinding))
+			}
+		}
+	}
+	return err
+}
+
+func (v *VerifiedManifest) verifyStage(ctx context.Context, source, stage string) Report {
 	report := v.report
 	report.ArtifactsChecked = true
 	observed := observeLocalArtifactSet(source, v.manifest.Artifacts)
 	for _, spec := range v.manifest.Artifacts {
-		if !stageArtifact(source, stage, spec, observed.members[spec.Name]) {
+		if !stageArtifact(ctx, source, stage, spec, observed.members[spec.Name]) {
 			report.Findings = append(report.Findings, "could not stage and verify signed artifact "+spec.Name)
 			return report
 		}
 	}
 	// Read the files back after closing every write descriptor. Reuse the
 	// original verifier for this independent pass over the staged copies.
-	return observed.confirm(v.VerifyArtifacts(stage))
+	return observed.confirm(v.verifyArtifactsContext(ctx, stage))
 }
 
-func stageArtifact(source, stage string, spec Artifact, original os.FileInfo) bool {
-	if !validArtifactName(spec.Name) || !filepath.IsLocal(spec.Name) {
+func stageArtifact(ctx context.Context, source, stage string, spec Artifact, original os.FileInfo) bool {
+	if ctx.Err() != nil || !validArtifactName(spec.Name) || !filepath.IsLocal(spec.Name) {
 		return false
 	}
 	destination, err := os.OpenFile(filepath.Join(stage, spec.Name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return false
 	}
-	size, sum, copyErr := hashRegularArtifactTo(source, spec.Name, spec.SizeBytes, original, destination)
-	checked := copyErr == nil && size == spec.SizeBytes && sum == spec.SHA256
+	size, sum, copyErr := hashRegularArtifactTo(ctx, source, spec.Name, spec.SizeBytes, original, destination)
+	checked := copyErr == nil && ctx.Err() == nil && size == spec.SizeBytes && sum == spec.SHA256
 	if checked {
 		checked = destination.Sync() == nil
 	}

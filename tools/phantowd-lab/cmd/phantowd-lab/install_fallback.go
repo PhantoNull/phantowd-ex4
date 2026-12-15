@@ -4,6 +4,7 @@
 package main
 
 import (
+	"context"
 	"crypto/ed25519"
 	"errors"
 	"flag"
@@ -66,9 +67,9 @@ func (f fallbackFlags) validate(currentVersion string, stage bool) error {
 	return nil
 }
 
-func (f fallbackFlags) preview(manifest, signature io.Reader, key, fallbackKey ed25519.PublicKey, artifacts, model, revision, channel string, prerequisites releaseverify.InspectionPrerequisites, comparison *releaseverify.RC0ComparisonReceipt, stage bool) (releaseverify.InstallationPreview, error) {
+func (f fallbackFlags) preview(ctx context.Context, manifest, signature io.Reader, key, fallbackKey ed25519.PublicKey, artifacts, model, revision, channel string, prerequisites releaseverify.InspectionPrerequisites, comparison *releaseverify.RC0ComparisonReceipt, stage bool) (releaseverify.InstallationPreview, error) {
 	if f.directory == "" {
-		return releaseverify.PreviewInstallationWithPrerequisites(manifest, signature, key, artifacts, model, revision, channel, prerequisites, stage)
+		return releaseverify.PreviewInstallationContext(ctx, manifest, signature, key, artifacts, model, revision, channel, prerequisites, stage)
 	}
 	fallbackManifest, _, err := openRegular(filepath.Join(f.directory, releaseverify.ManifestFilename))
 	if err != nil {
@@ -83,7 +84,7 @@ func (f fallbackFlags) preview(manifest, signature io.Reader, key, fallbackKey e
 	if size != ed25519.SignatureSize {
 		return releaseverify.InstallationPreview{}, errors.New("fallback detached Ed25519 signature must be exactly 64 bytes")
 	}
-	return releaseverify.PreviewUpgradeWithFallback(manifest, signature, key, artifacts, model, revision, channel, prerequisites,
+	return releaseverify.PreviewUpgradeWithFallbackContext(ctx, manifest, signature, key, artifacts, model, revision, channel, prerequisites,
 		releaseverify.FallbackInput{
 			Manifest: fallbackManifest, Signature: fallbackSignature, PublicKey: fallbackKey,
 			ArtifactDirectory: f.directory, ExpectedManifestSHA256: f.pin, RC0ComparisonReceipt: comparison,

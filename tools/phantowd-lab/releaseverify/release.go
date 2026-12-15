@@ -7,6 +7,7 @@ package releaseverify
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
@@ -364,8 +365,12 @@ func inspectSignedManifest(manifestReader, signatureReader io.Reader, publicKey 
 // VerifyArtifacts hashes the signed regular files and rechecks the observed
 // directory and file identities before accepting the set.
 func (v *VerifiedManifest) VerifyArtifacts(artifactDirectory string) Report {
+	return v.verifyArtifactsContext(context.Background(), artifactDirectory)
+}
+
+func (v *VerifiedManifest) verifyArtifactsContext(ctx context.Context, artifactDirectory string) Report {
 	return v.verifyLocalArtifacts(artifactDirectory, func(artifact Artifact, original os.FileInfo) (int64, string, error) {
-		return hashRegularArtifactTo(artifactDirectory, artifact.Name, artifact.SizeBytes, original, nil)
+		return hashRegularArtifactTo(ctx, artifactDirectory, artifact.Name, artifact.SizeBytes, original, nil)
 	})
 }
 
@@ -750,7 +755,7 @@ func decodeManifest(data []byte, destination *Manifest) error {
 }
 
 func hashRegularArtifact(directory, name string, expectedSize int64) (int64, string, error) {
-	return hashRegularArtifactTo(directory, name, expectedSize, nil, nil)
+	return hashRegularArtifactTo(context.Background(), directory, name, expectedSize, nil, nil)
 }
 
 const localArtifactSetChanged = "local artifact directory or signed payload set changed during verification"
@@ -804,7 +809,10 @@ func sameLocalArtifact(original, current os.FileInfo) bool {
 		original.Mode() == current.Mode() && original.Size() == current.Size() && original.ModTime().Equal(current.ModTime())
 }
 
-func hashRegularArtifactTo(directory, name string, expectedSize int64, original os.FileInfo, destination io.Writer) (int64, string, error) {
+func hashRegularArtifactTo(ctx context.Context, directory, name string, expectedSize int64, original os.FileInfo, destination io.Writer) (int64, string, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, "", err
+	}
 	rootInfo, err := os.Lstat(directory)
 	if err != nil || !rootInfo.IsDir() || rootInfo.Mode()&os.ModeSymlink != 0 {
 		return 0, "", errors.New("artifact directory is not a real directory")
@@ -832,9 +840,9 @@ func hashRegularArtifactTo(directory, name string, expectedSize int64, original 
 	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(before, opened) || opened.Size() != expectedSize {
 		return 0, "", errors.New("artifact changed during open")
 	}
-	var reader io.Reader = file
+	var reader io.Reader = contextArtifactReader{ctx: ctx, reader: file}
 	if destination != nil {
-		reader = io.TeeReader(file, destination)
+		reader = io.TeeReader(reader, destination)
 	}
 	count, actualDigest, err := hashArtifactBytes(reader, expectedSize)
 	if err != nil {
@@ -845,6 +853,18 @@ func hashRegularArtifactTo(directory, name string, expectedSize int64, original 
 		return count, "", errors.New("artifact changed while reading")
 	}
 	return count, actualDigest, nil
+}
+
+type contextArtifactReader struct {
+	ctx    context.Context
+	reader io.Reader
+}
+
+func (r contextArtifactReader) Read(buffer []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.reader.Read(buffer)
 }
 
 // Detection consumes at most one byte beyond the signed size, even if an

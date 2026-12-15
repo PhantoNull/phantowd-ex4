@@ -96,6 +96,9 @@ jq -e '.signature_valid and .target_matched and .channel_matched
 Keep the three JSON reports with the exact checkout commit and release
 identifier. The refusal reports distinguish signature, targeting, version
 and staging failures during qualification.
+To interrupt a running host rehearsal, use Ctrl-C or send SIGTERM. The tool
+stops verification, removes its temporary staging files and returns a
+cancellation error.
 
 ## Verify the published release directly on GitHub
 
