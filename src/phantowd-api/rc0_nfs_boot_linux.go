@@ -103,7 +103,7 @@ func startRC0NFS(ctx context.Context, control *rc0BootStopAuthority, approval *r
 	}
 	nfs, err := prepareLocalRegisteredNFS(ctx, registeredNFSGrants{
 		policy: policy, identity: identity, storage: storage, desired: document.Revision, rc0: true,
-		runtime: runtime,
+		withoutSMB: approval.SMB == nil, runtime: runtime,
 	})
 	if err != nil {
 		return nil, rc0StartupFailure(rc0StartupNFSConfig, err)

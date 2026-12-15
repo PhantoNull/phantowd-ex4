@@ -49,17 +49,34 @@ func (*inputsConstructionReview) Is(target error) bool { return target == ErrRev
 // in-process authorities. The caller retains policy and identity through
 // Close and keeps any original error from uncertain construction rollback.
 func PrepareInputs(ctx context.Context, policy *naspolicystore.Lease, identity *identityowner.FileServiceLease, storage *mountowner.MountedVolumeSet, activeRevision uint64) (*RetainedInputs, fileserviceplan.NFSv3Candidate, error) {
-	return prepareInputs(ctx, policy, identity, storage, activeRevision, false)
+	return prepareInputs(ctx, policy, identity, storage, activeRevision, false, buildCombinedNFSCandidate)
 }
 
 // PrepareRC0Inputs uses complete combined admission to construct the exact
 // NFS request. Subsequent checks verify the original policy, Unix identities,
 // identity journals and mounted roots needed by this NFSv3/AUTH_SYS lifetime.
 func PrepareRC0Inputs(ctx context.Context, policy *naspolicystore.Lease, identity *identityowner.FileServiceLease, storage *mountowner.MountedVolumeSet, activeRevision uint64) (*RetainedInputs, fileserviceplan.NFSv3Candidate, error) {
-	return prepareInputs(ctx, policy, identity, storage, activeRevision, true)
+	return prepareInputs(ctx, policy, identity, storage, activeRevision, true, buildCombinedNFSCandidate)
 }
 
-func prepareInputs(ctx context.Context, policy *naspolicystore.Lease, identity *identityowner.FileServiceLease, storage *mountowner.MountedVolumeSet, activeRevision uint64, recheckNative bool) (_ *RetainedInputs, _ fileserviceplan.NFSv3Candidate, result error) {
+// PrepareRC0InputsWithoutSMB derives the NFS request when the startup grant
+// leaves SMB inactive. The original NAS policy, Unix identity and mount
+// authorities remain retained for startup, runtime checks and stop.
+func PrepareRC0InputsWithoutSMB(ctx context.Context, policy *naspolicystore.Lease, identity *identityowner.FileServiceLease, storage *mountowner.MountedVolumeSet, activeRevision uint64) (*RetainedInputs, fileserviceplan.NFSv3Candidate, error) {
+	return prepareInputs(ctx, policy, identity, storage, activeRevision, true, fileserviceplan.BuildNFSFromLeasedNASOwners)
+}
+
+func buildCombinedNFSCandidate(ctx context.Context, policy *naspolicystore.Lease, activeRevision uint64,
+	identity *identityowner.FileServiceLease, storage *mountowner.MountedVolumeSet) (fileserviceplan.NFSv3Candidate, error) {
+	plan, err := fileserviceplan.BuildFromLeasedNASOwners(ctx, policy, activeRevision, identity, storage)
+	if err != nil {
+		return fileserviceplan.NFSv3Candidate{}, err
+	}
+	return plan.NFSv3TCPCandidate()
+}
+
+func prepareInputs(ctx context.Context, policy *naspolicystore.Lease, identity *identityowner.FileServiceLease, storage *mountowner.MountedVolumeSet, activeRevision uint64, recheckNative bool,
+	build func(context.Context, *naspolicystore.Lease, uint64, *identityowner.FileServiceLease, *mountowner.MountedVolumeSet) (fileserviceplan.NFSv3Candidate, error)) (_ *RetainedInputs, _ fileserviceplan.NFSv3Candidate, result error) {
 	if ctx == nil || policy == nil || identity == nil || storage == nil {
 		return nil, fileserviceplan.NFSv3Candidate{}, ErrInvalid
 	}
@@ -83,11 +100,7 @@ func prepareInputs(ctx context.Context, policy *naspolicystore.Lease, identity *
 			result = cause
 		}
 	}()
-	plan, err := fileserviceplan.BuildFromLeasedNASOwners(ctx, policy, activeRevision, identity, storage)
-	if err != nil {
-		return nil, fileserviceplan.NFSv3Candidate{}, err
-	}
-	candidate, err := plan.NFSv3TCPCandidate()
+	candidate, err := build(ctx, policy, activeRevision, identity, storage)
 	if err != nil {
 		return nil, fileserviceplan.NFSv3Candidate{}, err
 	}

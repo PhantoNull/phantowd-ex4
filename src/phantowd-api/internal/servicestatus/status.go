@@ -71,6 +71,7 @@ const (
 	StorageUnverified Reason = iota + 1
 	CoolingUnverified
 	SambaJournalUnresolved
+	FileServicePathOverlap
 )
 
 var ErrStorageUnverified = errors.New("approved storage could not be verified")
@@ -102,6 +103,8 @@ func (r Reason) label() string {
 		return "cooling_unverified"
 	case SambaJournalUnresolved:
 		return "samba_journal_unresolved"
+	case FileServicePathOverlap:
+		return "smb_nfs_paths_overlap"
 	default:
 		return ""
 	}

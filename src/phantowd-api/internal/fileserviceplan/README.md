@@ -273,6 +273,13 @@ authority. Policy samples bracket the storage-to-identity lock order; they are
 not atomic three-owner admission or proof of an applied revision. Native refusal
 and fixed guest cases cover this data boundary; activation remains separate.
 
+When RC0 starts NFS without an SMB grant, `BuildNFSFromLeasedNASOwners` uses
+the retained native UID/GID census and durable identity journals. It validates
+the original NAS revision and the full mounted roster, then binds only the
+volumes referenced by NFS exports. A saved SMB definition remains inert without
+an SMB grant. Combined SMB/NFS startup uses the complete identity observation
+including Samba passdb checks.
+
 See the [implementation](plan.go), its
 [synthetic ARMv5 fixture](../../file_service_plan_qemu.go), and
 [M4 in the roadmap](../../../../ROADMAP.md#m4-supervised-smb-and-nfs).

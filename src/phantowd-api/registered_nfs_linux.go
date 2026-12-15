@@ -31,13 +31,14 @@ type registeredNFS struct {
 }
 
 type registeredNFSGrants struct {
-	policy   *naspolicystore.Owner
-	identity *identityowner.Owner
-	storage  *registeredStorage
-	desired  uint64
-	active   uint64
-	rc0      bool
-	runtime  nfsowner.LinuxServiceGrants
+	policy     *naspolicystore.Owner
+	identity   *identityowner.Owner
+	storage    *registeredStorage
+	desired    uint64
+	active     uint64
+	rc0        bool
+	withoutSMB bool
+	runtime    nfsowner.LinuxServiceGrants
 }
 
 // prepareRegisteredNFS is the Linux supervisor entry point for a confirmed
@@ -84,17 +85,28 @@ func prepareRegisteredNFSWith(ctx context.Context, grants registeredNFSGrants,
 	if set == nil {
 		return nil, mountowner.ErrUnavailable
 	}
-	identity, err := grants.identity.FileServiceSnapshot(ctx)
-	if err != nil {
-		return nil, err
-	}
-	s.identity, err = grants.identity.RetainFileServiceSnapshot(ctx, identity.Fingerprint)
-	if err != nil {
-		return nil, err
-	}
 	prepareInputs := nfsowner.PrepareInputs
-	if grants.rc0 {
-		prepareInputs = nfsowner.PrepareRC0Inputs
+	if grants.withoutSMB {
+		if !grants.rc0 {
+			return nil, nfsowner.ErrInvalid
+		}
+		s.identity, err = grants.identity.RetainNativeForNFS(ctx)
+		if err != nil {
+			return nil, err
+		}
+		prepareInputs = nfsowner.PrepareRC0InputsWithoutSMB
+	} else {
+		identity, err := grants.identity.FileServiceSnapshot(ctx)
+		if err != nil {
+			return nil, err
+		}
+		s.identity, err = grants.identity.RetainFileServiceSnapshot(ctx, identity.Fingerprint)
+		if err != nil {
+			return nil, err
+		}
+		if grants.rc0 {
+			prepareInputs = nfsowner.PrepareRC0Inputs
+		}
 	}
 	s.inputs, _, err = prepareInputs(ctx, policy, s.identity, set, grants.active)
 	if err != nil {

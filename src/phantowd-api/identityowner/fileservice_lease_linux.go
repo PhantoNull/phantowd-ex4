@@ -37,6 +37,23 @@ func (o *Owner) RetainFileServiceSnapshot(ctx context.Context, expected [32]byte
 	return o.retainFileServiceSnapshot(ctx, expected, nil)
 }
 
+// RetainNativeForNFS retains the verified Unix census and durable journals.
+// Its lease can verify NFS identities without asserting a passdb observation.
+func (o *Owner) RetainNativeForNFS(ctx context.Context) (*FileServiceLease, error) {
+	if err := o.enter(ctx); err != nil {
+		return nil, err
+	}
+	defer o.mu.Unlock()
+	if len(o.fileServiceLeases) >= maxFileServiceLeases {
+		return nil, ErrBusy
+	}
+	evidence, err := o.nativeLookupSnapshotLocked(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return o.retainFileServiceLocked(&fileServiceLeaseState{owner: o, nativeFingerprint: evidence.Fingerprint}), nil
+}
+
 // RetainSMBFileServiceSnapshot additionally requires the exact non-nil pointer
 // backend already fixed by OpenWithSMBBackend. The argument is only an identity
 // assertion: observations always use the Owner's backend, never the supplied
@@ -81,22 +98,31 @@ func (o *Owner) retainFileServiceSnapshot(ctx context.Context, expected [32]byte
 		return nil, ErrUnavailable
 	}
 	state := &fileServiceLeaseState{owner: o, fingerprint: expected, nativeFingerprint: evidence.nativeFingerprint, smbBackend: backend}
+	return o.retainFileServiceLocked(state), nil
+}
+
+func (o *Owner) retainFileServiceLocked(state *fileServiceLeaseState) *FileServiceLease {
 	if o.fileServiceLeases == nil {
 		o.fileServiceLeases = make(map[*fileServiceLeaseState]struct{})
 	}
 	o.fileServiceLeases[state] = struct{}{}
-	return &FileServiceLease{state: state}, nil
+	return &FileServiceLease{state: state}
 }
 
 func (l *FileServiceLease) Verify(ctx context.Context) error {
 	return l.WithFileServiceSnapshot(ctx, func(FileServiceSnapshot) error { return nil })
 }
 
-// VerifyNativeForNFS rechecks the Unix census and durable identity journals
-// bound during complete admission. Only the NFS runtime uses this observation.
-// SMB leases require their full backend observation for every verification.
+// VerifyNativeForNFS rechecks the retained Unix census and durable journals.
 func (l *FileServiceLease) VerifyNativeForNFS(ctx context.Context) error {
-	if l == nil || l.state == nil || l.state.owner == nil {
+	return l.WithNativeForNFS(ctx, func(NativeLookupSnapshot) error { return nil })
+}
+
+// WithNativeForNFS supplies the verified native evidence under the original
+// mutation lock. The callback has WithFileServiceSnapshot's pure derivation
+// contract. Leases bound to a Samba backend require the full observation.
+func (l *FileServiceLease) WithNativeForNFS(ctx context.Context, inspect func(NativeLookupSnapshot) error) error {
+	if inspect == nil || l == nil || l.state == nil || l.state.owner == nil {
 		return ErrUnavailable
 	}
 	o := l.state.owner
@@ -115,7 +141,12 @@ func (l *FileServiceLease) VerifyNativeForNFS(ctx context.Context) error {
 		l.state.review = true
 		return ErrReview
 	}
-	return nil
+	err = inspect(evidence)
+	if ctx.Err() != nil {
+		l.state.review = true
+		return ErrReview
+	}
+	return err
 }
 
 // WithFileServiceSnapshot derives bounded in-memory data from ONE freshly
@@ -135,6 +166,9 @@ func (l *FileServiceLease) WithFileServiceSnapshot(ctx context.Context, inspect 
 	defer o.mu.Unlock()
 	if err := l.state.verifyRetainedLocked(); err != nil {
 		return err
+	}
+	if l.state.fingerprint == ([32]byte{}) {
+		return ErrUnavailable
 	}
 	if l.state.smbBackend != nil && !sameSMBBackend(o.smbBackend, l.state.smbBackend) {
 		l.state.review = true

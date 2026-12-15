@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/fileservice"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/backingpin"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/servicestatus"
 )
@@ -104,14 +105,30 @@ func rc0SambaReviewStatus(status servicestatus.Snapshot) servicestatus.Snapshot 
 	return status
 }
 
-func (o *rc0ServiceOwners) status() servicestatus.Snapshot {
-	smb, smbReason := o.smb.runtimeState()
-	nfs, nfsReason := o.nfs.runtimeState()
-	iscsi, iscsiReason := o.iscsi.RuntimeStatus()
-	return servicestatus.Snapshot{
-		SMB: smb, NFS: nfs, ISCSI: iscsi,
-		Reasons: servicestatus.ReviewReasons{SMB: smbReason, NFS: nfsReason, ISCSI: iscsiReason},
+// Old revisions can be read and repaired even when their folders overlap.
+// Hold both services when startup requests both endpoints for those folders.
+func rc0StartupFileServices(config fileservice.Config, approval *rc0StorageApproval,
+	status servicestatus.Snapshot) (*rc0StorageApproval, servicestatus.Snapshot) {
+	if config.ValidateSeparateRoots() == nil {
+		return approval, status
 	}
+	held := *approval
+	held.SMB = nil
+	held.NFS = nil
+	status.SMB, status.Reasons.SMB = servicestatus.ReviewRequired, servicestatus.FileServicePathOverlap
+	status.NFS, status.Reasons.NFS = servicestatus.ReviewRequired, servicestatus.FileServicePathOverlap
+	return &held, status
+}
+
+func (o *rc0ServiceOwners) status(status servicestatus.Snapshot) servicestatus.Snapshot {
+	if status.SMB != servicestatus.ReviewRequired {
+		status.SMB, status.Reasons.SMB = o.smb.runtimeState()
+	}
+	if status.NFS != servicestatus.ReviewRequired {
+		status.NFS, status.Reasons.NFS = o.nfs.runtimeState()
+	}
+	status.ISCSI, status.Reasons.ISCSI = o.iscsi.RuntimeStatus()
+	return status
 }
 
 func (s *registeredSamba) runtimeState() (servicestatus.State, servicestatus.Reason) {
