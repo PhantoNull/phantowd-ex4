@@ -753,14 +753,15 @@ function serviceFolderRelationship(share, exported) {
   return null;
 }
 
-// Advisory projection of server-validated canonical paths only. Deliberately
+// Compare server-validated canonical paths for the draft review. Deliberately
 // do not normalize case/Unicode or resolve filesystem aliases in the browser.
 function describeServiceOverlaps(before, after) {
   checkedServiceReviewDocument(before);
   if (checkedServiceReviewDocument(after) === null) throw new Error("A complete desired candidate is required for review.");
   const entries = (c) => {
-    const shares = new Map(), exports = new Map();
+    const shares = new Map(), exports = new Map(), volumes = new Map();
     if (c !== null) {
+      for (const volume of c.shares.volumes) volumes.set(volume.id, volume.filesystem_uuid);
       for (const [items, result] of [[c.shares.shares, shares], [c.nfs.exports, exports]]) {
         for (const item of items) {
           if (item.relative_path !== "." && item.relative_path.split("/").some((part) => part === "" || part === "." || part === "..")) {
@@ -770,12 +771,12 @@ function describeServiceOverlaps(before, after) {
         }
       }
     }
-    return { shares, exports };
+    return { shares, exports, volumes };
   };
   const old = entries(before), next = entries(after);
   const detail = (share, exported, relationship) => relationship === null ? "No lexical overlap in this policy" :
     `Volume reference: ${share.volume_id}\nSMB name: ${share.name}\nSMB folder: ${share.relative_path}\nNFS folder: ${exported.relative_path}\n${relationship}`;
-  const result = { baseline_count: 0, candidate_count: 0, pair_count: 0, omitted_count: 0, rows: [] };
+  const result = { baseline_count: 0, candidate_count: 0, pair_count: 0, omitted_count: 0, introduces_overlap: false, rows: [] };
   // At most 256x256 comparisons across two bounded documents; retain only64
   // detail records, not a potentially large intermediate pair map or DOM.
   const shares = [...new Set([...old.shares.keys(), ...next.shares.keys()])].sort();
@@ -786,7 +787,13 @@ function describeServiceOverlaps(before, after) {
       const nextShare = next.shares.get(shareID), nextExport = next.exports.get(exportID);
       const previous = serviceFolderRelationship(oldShare, oldExport), candidate = serviceFolderRelationship(nextShare, nextExport);
       if (previous !== null) result.baseline_count++;
-      if (candidate !== null) result.candidate_count++;
+      if (candidate !== null) {
+        result.candidate_count++;
+        if (previous === null || old.volumes.get(oldShare.volume_id) !== next.volumes.get(nextShare.volume_id) ||
+            oldShare.relative_path !== nextShare.relative_path || oldExport.relative_path !== nextExport.relative_path) {
+          result.introduces_overlap = true;
+        }
+      }
       if (previous === null && candidate === null) continue;
       result.pair_count++;
       if (result.rows.length === 64) { result.omitted_count++; continue; }
@@ -806,7 +813,7 @@ function renderServiceOverlaps(review) {
     row.append(label, before, after); return row;
   });
   byId("service-overlaps").replaceChildren(...nodes);
-  setText("service-overlap-summary", `Configured lexical overlaps: ${review.baseline_count} baseline pair(s), ${review.candidate_count} candidate pair(s). Showing ${review.rows.length} of ${review.pair_count} distinct pairs; ${review.omitted_count} pair detail(s) omitted. Advisory only, not effective access. No lexical overlap does not rule out filesystem aliases.`);
+  setText("service-overlap-summary", `Configured folder overlaps: ${review.baseline_count} before, ${review.candidate_count} after. Showing ${review.rows.length} of ${review.pair_count} pairs; ${review.omitted_count} omitted. Filesystem aliases can affect access.`);
 }
 
 // Each operation edits one explicitly identified object/rule. References are
@@ -1108,12 +1115,15 @@ function showServiceCandidate(c, preview, summary) {
   const overlaps = describeServiceOverlaps(serviceState.baseline, c);
   renderServiceChanges(changes);
   renderServiceOverlaps(overlaps);
-  serviceState.candidate = c;
-  setText("service-change", `${summary} Save revision ${c.revision}, including ${c.shares.shares.length} SMB share(s) and ${c.nfs.exports.length} NFS export(s). No service activation or file deletion.`);
+  serviceState.candidate = overlaps.introduces_overlap ? null : c;
+  setText("service-change", overlaps.introduces_overlap ? summary :
+    `${summary} Save revision ${c.revision}, including ${c.shares.shares.length} SMB share(s) and ${c.nfs.exports.length} NFS export(s). No service activation or file deletion.`);
   setText("service-samba", preview.samba.samba_share_sections || "No SMB sections.");
   setText("service-nfs", preview.nfs.exports_table || "No NFS exports.");
   byId("service-review").hidden = false;
-  setText("service-status", "Complete policy preview passed. Review the result, then save explicitly. No service will be activated.");
+  setText("service-status", overlaps.introduces_overlap ?
+    "Choose separate folders for SMB and NFS. Their folders cannot be the same or contain each other." :
+    "Complete policy preview passed. Review the result, then save explicitly. No service will be activated.");
 }
 
 async function exportServiceBackup() {

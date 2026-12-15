@@ -2182,9 +2182,18 @@ async function testServiceEditorInteraction() {
   elements["service-member"].value = "user-2"; context.selectServiceMember();
   assert.equal(elements["policy-user"].value, "writer");
   assert.equal(elements["policy-smb-access"].value, "rw");
+  elements["service-action"].value = "smb-properties"; context.selectServiceAction();
+  elements["policy-path"].value = "books/archive";
+  await context.prepareServiceEdit();
+  assert.match(elements["service-status"].textContent, /Choose separate folders for SMB and NFS/);
+  assert.equal(elements["service-review"].hidden, false, "show which folders overlap");
+  assert.equal(elements["service-save"].disabled, true, "moving the older SMB share into an NFS subdirectory creates a new overlap");
+  await context.saveServiceChange();
+  assert.equal(requests.some(({ options }) => options?.method === "PUT"), false);
   elements["service-action"].value = "smb-remove"; context.selectServiceAction();
   await context.prepareServiceEdit();
   assert.match(elements["service-change"].textContent, /Remove only SMB.*does not revoke NFS/);
+  assert.equal(elements["service-save"].disabled, false, "removing the legacy overlap can still be saved");
   assert.equal(requests.some(({ options }) => options?.method === "PUT"), false);
   await context.saveServiceChange();
   assert.deepEqual(stored.nfs.exports, c.nfs.exports);
@@ -2434,6 +2443,7 @@ async function testCrossProtocolPairRelationships() {
   const review = project(c, c);
   assert.equal(review.baseline_count, 2);
   assert.equal(review.candidate_count, 2);
+  assert.equal(review.introduces_overlap, false);
   assert.equal(review.pair_count, 2);
   assert.equal(review.omitted_count, 0);
   assert.equal(review.rows.length, 2);
@@ -2457,6 +2467,7 @@ async function testCrossProtocolPairRelationships() {
     candidate.nfs.exports[0].relative_path = nfsPath;
     const result = project(null, candidate);
     assert.equal(result.candidate_count, relationship === null ? 0 : 1, `${smbPath} / ${nfsPath}`);
+    assert.equal(result.introduces_overlap, relationship !== null);
     if (relationship !== null) {
       assert.match(result.rows[0].before, /No lexical overlap/);
       assert.ok(result.rows[0].after.includes(relationship));
@@ -2470,6 +2481,7 @@ async function testCrossProtocolPairRelationships() {
   const removedReview = project(c, removed);
   assert.equal(removedReview.baseline_count, 2);
   assert.equal(removedReview.candidate_count, 1);
+  assert.equal(removedReview.introduces_overlap, false);
   assert.equal(removedReview.pair_count, 2, "removed overlap remains visible in baseline");
   assert.equal(removedReview.rows.filter((r) => /No lexical overlap/.test(r.after)).length, 1);
   assert.deepEqual(JSON.parse(JSON.stringify(removed.nfs)), { ...c.nfs, revision: 2, volume_revision: 2 }, "SMB removal retains NFS policy");
@@ -2517,7 +2529,7 @@ async function testCrossProtocolPairBoundsAndRendering() {
   candidate.revision = candidate.shares.revision = candidate.nfs.revision = candidate.nfs.volume_revision = 2;
   await h.context.previewServiceChange(() => ({ configuration: candidate, summary: "unchanged bounded advisory" }));
   assert.equal(h.elements["service-overlaps"].children.length, 64);
-  assert.match(h.elements["service-overlap-summary"].textContent, /16384 baseline.*16384 candidate.*64 of 16384.*16320.*omitted/);
+  assert.match(h.elements["service-overlap-summary"].textContent, /16384 before.*16384 after.*64 of 16384.*16320.*omitted/);
   assert.equal(h.elements["service-save"].disabled, false, "advisory detail limit does not block otherwise complete review");
   assert.equal(h.requests.some((r) => r.options?.method === "PUT"), false);
   h.context.invalidateServiceDraft();
