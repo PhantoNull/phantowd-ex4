@@ -19,6 +19,18 @@ import (
 // codec does not establish provenance, synchronize files or authorize recovery.
 // Inputs remain caller-owned and must not be mutated concurrently.
 func EncodeOperation(installationID, operationID string, base, next []byte) (intent, receipt []byte, err error) {
+	return encodeOperation(installationID, operationID, base, next, fileservice.ValidateRetainedNFSBindings)
+}
+
+// EncodeNewOperation applies the current file-service transition policy when
+// preparing a new journal. Recovery recreates existing receipts with
+// EncodeOperation so it can also recognize previously published revisions.
+func EncodeNewOperation(installationID, operationID string, base, next []byte) (intent, receipt []byte, err error) {
+	return encodeOperation(installationID, operationID, base, next, fileservice.ValidateTransition)
+}
+
+func encodeOperation(installationID, operationID string, base, next []byte,
+	validateTransition func(fileservice.Config, fileservice.Config) error) (intent, receipt []byte, err error) {
 	if !canonicalHex(installationID, 32, true) || !canonicalHex(operationID, 32, true) {
 		return nil, nil, errInvalid
 	}
@@ -30,7 +42,7 @@ func EncodeOperation(installationID, operationID string, base, next []byte) (int
 	if err != nil {
 		return nil, nil, errInvalid
 	}
-	if fileservice.ValidateRetainedNFSBindings(previous.FileServices, candidate.FileServices) != nil {
+	if validateTransition(previous.FileServices, candidate.FileServices) != nil {
 		return nil, nil, errInvalid
 	}
 	before, after := sha256.Sum256(base), sha256.Sum256(next)
