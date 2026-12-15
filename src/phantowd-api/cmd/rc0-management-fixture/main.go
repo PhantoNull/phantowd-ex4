@@ -79,7 +79,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	if os.Args[1] == "cooling-hold" || os.Args[1] == "file-service-overlap" || os.Args[1] == "maintenance-stop" || os.Args[1] == "boot-publication-recovery" || os.Args[1] == "network-publication-recovery" || strings.HasPrefix(os.Args[1], "admin-console-") || strings.HasPrefix(os.Args[1], "nfs-") || strings.HasPrefix(os.Args[1], "smb-") || strings.HasPrefix(os.Args[1], "iscsi-") || strings.HasPrefix(os.Args[1], "mixed-") || strings.HasPrefix(os.Args[1], "restore-") || strings.HasPrefix(os.Args[1], "registry-") || strings.HasPrefix(os.Args[1], "initial-recovery-") {
+	if os.Args[1] == "cooling-hold" || strings.HasPrefix(os.Args[1], "file-service-overlap") || os.Args[1] == "maintenance-stop" || os.Args[1] == "boot-publication-recovery" || os.Args[1] == "network-publication-recovery" || strings.HasPrefix(os.Args[1], "admin-console-") || strings.HasPrefix(os.Args[1], "nfs-") || strings.HasPrefix(os.Args[1], "smb-") || strings.HasPrefix(os.Args[1], "iscsi-") || strings.HasPrefix(os.Args[1], "mixed-") || strings.HasPrefix(os.Args[1], "restore-") || strings.HasPrefix(os.Args[1], "registry-") || strings.HasPrefix(os.Args[1], "initial-recovery-") {
 		return
 	}
 	fmt.Printf("PHANTOWD_RC0_SUPERVISOR_READY phase=%s https_login=true tls=local_provisioned policy=confirmed same_file=refused wrong_bytes=refused synthetic_state=true clean_stop=true\n", os.Args[1])
@@ -139,7 +139,7 @@ func check() error {
 	case "iscsi-client", "iscsi-loss-client", "iscsi-storage-loss-client",
 		"iscsi-archive-seed-client", "iscsi-archive-candidate-client", "iscsi-archive-fallback-client", "iscsi-archive-interrupt-client":
 		return iscsiClient(phase)
-	case "maintenance-stop", "boot-publication-recovery", "seed", "verify", "rotated", "cooling-hold", "file-service-overlap", "state-media", "state-media-read-only", "network-boot-review", "network-publication-recovery", "chap-rotation-review", "admin-console-recovery", "admin-console-reopen", "initial-recovery-stage", "initial-recovery-resume", "restore-seed", "restore-reopen", "restore-recovery", "registry-seed", "registry-reopen", "nfs-server", "smb-server", "smb-legacy-server", "smb-loss-server",
+	case "maintenance-stop", "boot-publication-recovery", "seed", "verify", "rotated", "cooling-hold", "file-service-overlap", "file-service-overlap-reopen", "state-media", "state-media-read-only", "network-boot-review", "network-publication-recovery", "chap-rotation-review", "admin-console-recovery", "admin-console-reopen", "initial-recovery-stage", "initial-recovery-resume", "restore-seed", "restore-reopen", "restore-recovery", "registry-seed", "registry-reopen", "nfs-server", "smb-server", "smb-legacy-server", "smb-loss-server",
 		"nfs-storage-loss-server", "nfs-lock-interrupt-server", "nfs-lock-reopen-server", "nfs-lock-reclaim-server", "nfs-lock-boot-recovery-server", "nfs-lock-boot-preparation-server", "nfs-lock-boot-recovery-unreachable-server", "nfs-lock-boot-promoted-server", "nfs-lock-boot-retry-review-server", "nfs-lock-intent-verify-server", "smb-storage-loss-server", "smb-storage-read-only-server", "iscsi-server", "iscsi-loss-server", "iscsi-storage-loss-server", "mixed-server", "mixed-samba-disable-server", "mixed-cooling-loss-server", "mixed-storage-read-only-server", "mixed-disk-detach-server",
 		"smb-upgrade-seed-server", "smb-upgrade-reopen-server", "smb-upgrade-rollback-server", "smb-upgrade-interrupt-server",
 		"nfs-archive-seed-server", "nfs-archive-candidate-server", "nfs-archive-interrupt-server", "nfs-archive-fallback-server",
@@ -159,7 +159,9 @@ func check() error {
 	case "cooling-hold":
 		return proveCoolingHold(ctx, credentials)
 	case "file-service-overlap":
-		return proveFileServiceOverlap(ctx, credentials)
+		return proveFileServiceOverlap(ctx, credentials, secret)
+	case "file-service-overlap-reopen":
+		return verifySeparatedFileServicesAfterReboot(ctx, credentials)
 	case "state-media":
 		return proveStateMediaAllocation(ctx, credentials)
 	case "state-media-read-only":

@@ -150,6 +150,7 @@ case " $(cat /proc/cmdline) " in
     *' phantowd.state=rotated '*) phase=rotated ;;
     *' phantowd.state=cooling-hold '*) phase=cooling-hold ;;
     *' phantowd.state=file-service-overlap '*) phase=file-service-overlap ;;
+    *' phantowd.state=file-service-overlap-reopen '*) phase=file-service-overlap-reopen ;;
     *' phantowd.state=state-media '*) phase=state-media ;;
     *' phantowd.state=state-media-read-only '*) phase=state-media-read-only ;;
     *' phantowd.state=network-boot-review '*) phase=network-boot-review ;;
@@ -345,7 +346,7 @@ case "$phase" in
         mount -t ext4 /dev/sdd /run/phantowd-data-sources/second-data ;;
 esac
 case "$phase" in
-    maintenance-stop|nfs-server|nfs-storage-loss-server|nfs-lock-*-server|nfs-archive-*-server|mixed-server|mixed-samba-disable-server|mixed-cooling-loss-server|mixed-storage-read-only-server|mixed-disk-detach-server)
+    maintenance-stop|file-service-overlap-reopen|nfs-server|nfs-storage-loss-server|nfs-lock-*-server|nfs-archive-*-server|mixed-server|mixed-samba-disable-server|mixed-cooling-loss-server|mixed-storage-read-only-server|mixed-disk-detach-server)
         mkdir /run/rpcbind
         mount -t nfsd nfsd /proc/fs/nfsd ;;
 esac
@@ -449,7 +450,7 @@ case "$phase" in
         sync
         exec reboot -f ;;
 esac
-case "$phase" in maintenance-stop|nfs-server|nfs-lock-*-server|nfs-archive-*-server|mixed-server|mixed-samba-disable-server) umount /proc/fs/nfsd ;; esac
+case "$phase" in maintenance-stop|file-service-overlap-reopen|nfs-server|nfs-lock-*-server|nfs-archive-*-server|mixed-server|mixed-samba-disable-server) umount /proc/fs/nfsd ;; esac
 case "$phase" in admin-console-recovery|smb-server) umount /dev/pts ;; esac
 umount /srv
 case "$phase" in registry-*) umount /run/phantowd-data-sources/second-data ;; esac
@@ -607,7 +608,7 @@ run_boot() {
         -device scsi-hd,bus=scsi0.0,drive=datadisk,serial=PHANTOWD-RC0-FIXTURE-DATA,wwn=0x500f000000000003,device_id=PHANTOWD-RC0-DATA \
         -object rng-random,id=rng0,filename=/dev/urandom -device virtio-rng-pci,rng=rng0
     case "$boot_phase" in
-        network-boot-review|network-publication-recovery|maintenance-stop|nfs-lock-reopen-server|nfs-lock-intent-verify-server)
+        network-boot-review|network-publication-recovery|maintenance-stop|file-service-overlap-reopen|nfs-lock-reopen-server|nfs-lock-intent-verify-server)
             set -- "$@" -netdev hubport,id=trial,hubid=0 \
                 -device rtl8139,netdev=trial,mac=52:54:00:12:34:01,romfile= ;;
         registry-*)
@@ -1114,7 +1115,10 @@ if [ "$mode" != all ]; then
         file-service-overlap)
             run_boot file-service-overlap "$data" "$volume"
             tr -d '\r' < "$log" | grep -Fx 'PHANTOWD_RC0_FILE_SERVICE_OVERLAP_READY smb=held nfs=held https=authenticated repair=retained scope=qemu-armv5'
-            tr -d '\r' < "$log" | grep -Fx 'PHANTOWD_RC0_STATE_UNMOUNTED phase=file-service-overlap' ;;
+            tr -d '\r' < "$log" | grep -Fx 'PHANTOWD_RC0_STATE_UNMOUNTED phase=file-service-overlap'
+            run_boot file-service-overlap-reopen "$data" "$volume"
+            tr -d '\r' < "$log" | grep -Fx 'PHANTOWD_RC0_FILE_SERVICE_REPAIRED_READY smb=admitted nfs=admitted revision=2 https=authenticated drained=verified scope=qemu-armv5'
+            tr -d '\r' < "$log" | grep -Fx 'PHANTOWD_RC0_STATE_UNMOUNTED phase=file-service-overlap-reopen' ;;
         state-media) run_state_recovery state-media -N 128 -m 1 ;;
         state-media-read-only) run_state_recovery state-media-read-only ;;
         network-boot-review|network-publication-recovery|chap-rotation-review|maintenance-stop|boot-publication-recovery) run_state_recovery "$mode" ;;
