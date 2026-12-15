@@ -3783,7 +3783,10 @@ not host/QEMU progress.
     O_RDONLY source for every whole leaf and retains independent descriptors
     all-or-error. It observes the entire inventory before/after all witness
     checks; failures keep review and pins until explicit Close, with no command
-    or child ownership. Native race/refusal tests and the existing actual ARMv5
+    or child ownership. Retention uses the complete census that the caller used
+    for discovery and source selection. A change to an unrelated virtual device
+    invalidates the handoff even when the whole-disk descriptor set is identical.
+    Native race/refusal tests and the existing actual ARMv5
     MD fixture pass for all seven virtual leaves, reordered sources, partial
     rollback, caller-close independence and injected reader failure; the
     standard smoke and two-boot overlay pass. The complete native ReadLinkFS
