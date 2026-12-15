@@ -6,7 +6,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -122,32 +124,48 @@ func TestRC0SeparatesLegacySMBAndNFSAtBoot(t *testing.T) {
 		Shares: shareconfig.Config{Shares: []shareconfig.Share{{VolumeID: "volume", RelativePath: "media"}}},
 		NFS:    nfsconfig.Policy{Exports: []nfsconfig.Export{{VolumeID: "volume", RelativePath: "media/archive"}}},
 	}
-	for _, recovery := range []bool{false, true} {
-		got, status := rc0StartupFileServices(config, approval, starting, recovery)
-		if got == approval || got.SMB != nil || got.ISCSI != approval.ISCSI || (got.NFS != nil) != recovery {
-			t.Fatalf("wrong endpoints with recovery=%t: %+v", recovery, got)
-		}
-		wantNFS, wantNFSReason := servicestatus.ReviewRequired, servicestatus.FileServicePathOverlap
-		if recovery {
-			wantNFS, wantNFSReason = servicestatus.Starting, 0
-		}
-		if !status.Valid() || status.SMB != servicestatus.ReviewRequired || status.NFS != wantNFS ||
-			status.Reasons.SMB != servicestatus.FileServicePathOverlap || status.Reasons.NFS != wantNFSReason ||
-			status.ISCSI != servicestatus.Starting || status.CoolingGate != starting.CoolingGate {
-			t.Fatalf("wrong review status with recovery=%t: %+v", recovery, status)
-		}
-		reported := (&rc0ServiceOwners{}).status(status)
-		if reported.SMB != status.SMB || reported.Reasons.SMB != status.Reasons.SMB ||
-			reported.Reasons.NFS != wantNFSReason || reported.CoolingGate != starting.CoolingGate {
-			t.Fatalf("publishing a runtime observation lost startup holds: %+v", reported)
-		}
+	held, status := rc0StartupFileServices(config, approval, starting)
+	if held == approval || held.SMB != nil || held.NFS != nil || held.ISCSI != approval.ISCSI {
+		t.Fatalf("wrong endpoints after the file service hold: %+v", held)
+	}
+	if !status.Valid() || status.SMB != servicestatus.ReviewRequired || status.NFS != servicestatus.ReviewRequired ||
+		status.Reasons.SMB != servicestatus.FileServicePathOverlap || status.Reasons.NFS != servicestatus.FileServicePathOverlap ||
+		status.ISCSI != servicestatus.Starting || status.CoolingGate != starting.CoolingGate {
+		t.Fatalf("wrong review status: %+v", status)
+	}
+	reported := (&rc0ServiceOwners{}).status(status)
+	if reported.SMB != status.SMB || reported.NFS != status.NFS || reported.Reasons != status.Reasons ||
+		reported.CoolingGate != starting.CoolingGate {
+		t.Fatalf("publishing a runtime observation lost startup holds: %+v", reported)
 	}
 	if approval.SMB == nil || approval.NFS == nil {
 		t.Fatal("startup modified the original endpoint approval")
 	}
 	config.NFS.Exports[0].RelativePath = "archive"
-	if got, status := rc0StartupFileServices(config, approval, starting, false); got != approval || status != starting {
+	if got, status := rc0StartupFileServices(config, approval, starting); got != approval || status != starting {
 		t.Fatalf("separate folders on the same volume must stay eligible: %+v", status)
+	}
+}
+
+func TestRC0RecoveryGrantRequiresOriginalNFSOnlyApproval(t *testing.T) {
+	policy := []byte("approved policy")
+	plan := rc0BootPlan{NFSRecoverySHA256: "approved recovery", PolicySHA256: fmt.Sprintf("%x", sha256.Sum256(policy))}
+	nfs := &rc0NFSApproval{}
+	if !rc0NFSRecoveryGrantAllowed(plan, &rc0StorageApproval{NFS: nfs}, policy) {
+		t.Fatal("original NFS-only approval was refused")
+	}
+	for _, approval := range []*rc0StorageApproval{
+		nil,
+		{SMB: &rc0ServiceEndpoint{}},
+		{NFS: nfs, SMB: &rc0ServiceEndpoint{}},
+		{NFS: nfs, ISCSI: &rc0ISCSIApproval{}},
+	} {
+		if rc0NFSRecoveryGrantAllowed(plan, approval, policy) {
+			t.Fatalf("recovery admitted an unqualified approval: %+v", approval)
+		}
+	}
+	if rc0NFSRecoveryGrantAllowed(plan, &rc0StorageApproval{NFS: nfs}, []byte("other policy")) {
+		t.Fatal("recovery accepted different policy bytes")
 	}
 }
 

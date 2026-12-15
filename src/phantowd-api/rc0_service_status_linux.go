@@ -106,19 +106,17 @@ func rc0SambaReviewStatus(status servicestatus.Snapshot) servicestatus.Snapshot 
 }
 
 // Old revisions can be read and repaired even when their folders overlap.
-// Leave only an explicitly requested NFS recovery eligible to start.
+// Hold both services when startup requests both endpoints for those folders.
 func rc0StartupFileServices(config fileservice.Config, approval *rc0StorageApproval,
-	status servicestatus.Snapshot, recoveringNFS bool) (*rc0StorageApproval, servicestatus.Snapshot) {
+	status servicestatus.Snapshot) (*rc0StorageApproval, servicestatus.Snapshot) {
 	if config.ValidateSeparateRoots() == nil {
 		return approval, status
 	}
 	held := *approval
 	held.SMB = nil
+	held.NFS = nil
 	status.SMB, status.Reasons.SMB = servicestatus.ReviewRequired, servicestatus.FileServicePathOverlap
-	if !recoveringNFS {
-		held.NFS = nil
-		status.NFS, status.Reasons.NFS = servicestatus.ReviewRequired, servicestatus.FileServicePathOverlap
-	}
+	status.NFS, status.Reasons.NFS = servicestatus.ReviewRequired, servicestatus.FileServicePathOverlap
 	return &held, status
 }
 

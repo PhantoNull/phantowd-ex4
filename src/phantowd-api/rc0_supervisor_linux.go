@@ -105,7 +105,7 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 	}
 	var runtimeOwners atomic.Pointer[rc0ServiceOwners]
 	approval, initialStatus := rc0StartupStorage(approval, rc0KernelVersatileResearchMachine())
-	if plan.NFSRecoverySHA256 != "" && (approval == nil || approval.NFS == nil || control == nil || started == nil) {
+	if plan.NFSRecoverySHA256 != "" && (control == nil || started == nil || !rc0NFSRecoveryGrantAllowed(plan, approval, known)) {
 		return rc0StartupFailure(rc0StartupNFSConfig, errRC0Review)
 	}
 	if approval != nil && approval.SMB != nil && approval.NFS != nil {
@@ -113,7 +113,7 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 		if err != nil {
 			return err
 		}
-		approval, initialStatus = rc0StartupFileServices(document.FileServices, approval, initialStatus, plan.NFSRecoverySHA256 != "")
+		approval, initialStatus = rc0StartupFileServices(document.FileServices, approval, initialStatus)
 		if initialStatus.Reasons.SMB == servicestatus.FileServicePathOverlap {
 			log.Print("RC0 startup withheld overlapping SMB and NFS folders. Review the saved policy in management.")
 		}
