@@ -26,18 +26,59 @@ type smartCensusWitnessSet struct {
 	releaseUncertain bool
 }
 
+// openSMARTCensusWitnessSet reuses the fixed read-only device opener after
+// reconciling discovery. Retain checks the same census again after the opens.
+// A successful handoff owns only the witnesses. Opening a block device is not
+// evidence that doing so respects its physical standby policy.
+func openSMARTCensusWitnessSet(ctx context.Context, sysfs fs.FS, discovered smartDiskCensus) (*smartCensusWitnessSet, error) {
+	current, err := reconcileSMARTCensusForWitness(ctx, sysfs, discovered)
+	if err != nil {
+		return nil, err
+	}
+	devices := make([]volumeprobe.ObservedBlockDevice, len(current.disks))
+	for i, disk := range current.disks {
+		devices[i] = volumeprobe.ObservedBlockDevice{Name: disk.name, Generation: disk.generation}
+	}
+	sources, err := volumeprobe.OpenObservedBlockSources(devices)
+	if err != nil {
+		return nil, smartCensusWitnessError(ctx)
+	}
+	set, retainErr := retainSMARTCensusWitnessSet(ctx, sysfs, discovered, sources)
+	var releaseErr error
+	for _, source := range sources {
+		if source.File.Close() != nil {
+			releaseErr = smartdevice.ErrReview
+		}
+	}
+	if retainErr != nil {
+		return nil, errors.Join(retainErr, releaseErr)
+	}
+	if err := errors.Join(ctx.Err(), releaseErr); err != nil {
+		return nil, errors.Join(err, set.Close(context.Background()))
+	}
+	return set, nil
+}
+
+func reconcileSMARTCensusForWitness(ctx context.Context, sysfs fs.FS, discovered smartDiskCensus) (smartDiskCensus, error) {
+	if ctx == nil || sysfs == nil {
+		return smartDiskCensus{}, smartdevice.ErrUnsafe
+	}
+	current, err := collectSMARTDiskCensus(ctx, sysfs)
+	if err != nil || !sameSMARTDiskCensus(discovered, current) {
+		return smartDiskCensus{}, smartCensusWitnessError(ctx)
+	}
+	return current, ctx.Err()
+}
+
 // retainSMARTCensusWitnessSet binds one borrowed read-only block FD per whole
 // leaf to the complete census the caller used to select those sources. It
 // reconciles the entire inventory before retaining duplicates and around the
 // kernel generation rechecks. This preserves the discovery baseline even when
 // a change only affects a non-leaf node or private identity evidence.
 func retainSMARTCensusWitnessSet(ctx context.Context, sysfs fs.FS, discovered smartDiskCensus, sources []volumeprobe.BlockDeviceSource) (*smartCensusWitnessSet, error) {
-	if ctx == nil || sysfs == nil {
-		return nil, smartdevice.ErrUnsafe
-	}
-	baseline, err := collectSMARTDiskCensus(ctx, sysfs)
-	if err != nil || !sameSMARTDiskCensus(discovered, baseline) {
-		return nil, smartCensusWitnessError(ctx)
+	baseline, err := reconcileSMARTCensusForWitness(ctx, sysfs, discovered)
+	if err != nil {
+		return nil, err
 	}
 	generations := make([]volumeprobe.BlockDeviceGeneration, len(baseline.disks))
 	for i, disk := range baseline.disks {

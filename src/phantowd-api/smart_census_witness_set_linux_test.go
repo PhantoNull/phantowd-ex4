@@ -54,6 +54,28 @@ func TestSMARTCensusWitnessSetRefusesDriftSinceDiscovery(t *testing.T) {
 	}
 }
 
+func TestOpenSMARTCensusWitnessSetValidatesDiscovery(t *testing.T) {
+	ctx := context.Background()
+	reader := fixtureSysfs()
+	discovered := witnessFixtureCensus(t, reader)
+	set, err := openSMARTCensusWitnessSet(ctx, reader, discovered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := set.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	reader["devices/virtual/block/sda/diskseq"].Data = []byte("42\n")
+	if set, err := openSMARTCensusWitnessSet(ctx, reader, discovered); set != nil || !errors.Is(err, smartdevice.ErrUnsafe) {
+		t.Fatal("fixed opener accepted inventory drift", err)
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if set, err := openSMARTCensusWitnessSet(canceled, reader, discovered); set != nil || !errors.Is(err, context.Canceled) {
+		t.Fatal("fixed opener accepted canceled discovery", err)
+	}
+}
+
 type lateFailureSMARTWitnessFS struct {
 	fs.FS
 	reads, failAt int

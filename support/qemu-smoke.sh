@@ -523,6 +523,10 @@ while [ "$attempt" -lt "$smoke_timeout" ]; do
             echo 'Missing retained SMART descriptor-generation assertion' >&2
             exit 1
         fi
+        if ! grep -F 'PHANTOWD_SMART_CENSUS_FIXED_OPEN_READY leaves=7 post_open_failure_refused=true borrowed_fds_closed=true witness_release=true scope=disposable-qemu-only' "$log_file" >/dev/null; then
+            echo 'ARMv5 complete-census fixed device handoff did not complete' >&2
+            exit 1
+        fi
         if ! grep -F 'PHANTOWD_SMART_CENSUS_WITNESS_SET_READY leaves=7 complete=true partial_refused=true rollback_no_leak=true caller_close=true review_pins_retained=true reader_failure_sticky=true explicit_release=true content_read=false smart_command=false scope=qemu-fixture-only' "$log_file" >/dev/null; then
             echo 'Missing complete retained SMART census-set assertion' >&2
             exit 1

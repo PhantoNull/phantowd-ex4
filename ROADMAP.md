@@ -3797,6 +3797,11 @@ not host/QEMU progress.
     guest lanes subsequently pass on35ae558, with seven exported hashes and
     image/export/target API equality verified. Independent clean reproduction,
     hosted qualification, command authority and product wiring remain open.
+    The private handoff now checks the discovery census before the fixed
+    read-only opener and after its descriptors have been opened. It closes
+    every original descriptor before returning the retained set. The ARMv5
+    fixture also checks cleanup when the post-open census fails and after
+    explicit release. Standby-safe opening on physical drives remains open.
     Do not add
     history/UI by treating this transient tuple as a stable media identity.
   - **M8.5c — Wake policy.** Specify exact no-check/device-detection behavior per
