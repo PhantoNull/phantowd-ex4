@@ -15,7 +15,7 @@ const PhantoWDSupportBundle = (() => {
   const identityStates = ["unavailable", "present", "invalid", "ambiguous", "unreadable"];
   const serviceNames = ["smb", "nfs", "iscsi"];
   const serviceStates = ["inactive", "starting", "admitted", "transitioning", "review_required", "stopped"];
-  const serviceReviewReasons = ["storage_unverified", "cooling_unverified", "samba_journal_unresolved"];
+  const serviceReviewReasons = ["storage_unverified", "cooling_unverified", "samba_journal_unresolved", "smb_nfs_paths_overlap"];
   const updateTrialStates = ["unavailable", "no_trial", "awaiting_confirmation", "candidate_confirmed",
     "fallback_confirmed", "review_required", "publication_interrupted", "candidate_boot_unrecorded",
     "candidate_confirmation_expired", "fallback_confirmation_historical"];

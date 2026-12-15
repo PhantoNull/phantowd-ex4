@@ -37,6 +37,7 @@ const runtimeReviewLabels = new Map([
   ["storage_unverified", "approved storage could not be verified"],
   ["cooling_unverified", "board cooling could not be verified"],
   ["samba_journal_unresolved", "a Samba account operation requires review"],
+  ["smb_nfs_paths_overlap", "choose separate folders for SMB and NFS"],
 ]);
 const updateTrialLabels = new Map([
   ["unavailable", "Status unavailable"], ["no_trial", "No trial recorded"],

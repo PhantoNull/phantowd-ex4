@@ -115,6 +115,42 @@ func TestRC0SambaReviewReportsOnlyPreviouslyStartingServices(t *testing.T) {
 	}
 }
 
+func TestRC0SeparatesLegacySMBAndNFSAtBoot(t *testing.T) {
+	approval := &rc0StorageApproval{SMB: &rc0ServiceEndpoint{}, NFS: &rc0NFSApproval{}, ISCSI: &rc0ISCSIApproval{}}
+	_, starting := rc0StartupStorage(approval, true)
+	config := fileservice.Config{
+		Shares: shareconfig.Config{Shares: []shareconfig.Share{{VolumeID: "volume", RelativePath: "media"}}},
+		NFS:    nfsconfig.Policy{Exports: []nfsconfig.Export{{VolumeID: "volume", RelativePath: "media/archive"}}},
+	}
+	for _, recovery := range []bool{false, true} {
+		got, status := rc0StartupFileServices(config, approval, starting, recovery)
+		if got == approval || got.SMB != nil || got.ISCSI != approval.ISCSI || (got.NFS != nil) != recovery {
+			t.Fatalf("wrong endpoints with recovery=%t: %+v", recovery, got)
+		}
+		wantNFS, wantNFSReason := servicestatus.ReviewRequired, servicestatus.FileServicePathOverlap
+		if recovery {
+			wantNFS, wantNFSReason = servicestatus.Starting, 0
+		}
+		if !status.Valid() || status.SMB != servicestatus.ReviewRequired || status.NFS != wantNFS ||
+			status.Reasons.SMB != servicestatus.FileServicePathOverlap || status.Reasons.NFS != wantNFSReason ||
+			status.ISCSI != servicestatus.Starting || status.CoolingGate != starting.CoolingGate {
+			t.Fatalf("wrong review status with recovery=%t: %+v", recovery, status)
+		}
+		reported := (&rc0ServiceOwners{}).status(status)
+		if reported.SMB != status.SMB || reported.Reasons.SMB != status.Reasons.SMB ||
+			reported.Reasons.NFS != wantNFSReason || reported.CoolingGate != starting.CoolingGate {
+			t.Fatalf("publishing a runtime observation lost startup holds: %+v", reported)
+		}
+	}
+	if approval.SMB == nil || approval.NFS == nil {
+		t.Fatal("startup modified the original endpoint approval")
+	}
+	config.NFS.Exports[0].RelativePath = "archive"
+	if got, status := rc0StartupFileServices(config, approval, starting, false); got != approval || status != starting {
+		t.Fatalf("separate folders on the same volume must stay eligible: %+v", status)
+	}
+}
+
 func TestRC0OpenRoleRefusesSymlinksAndUsesOriginalRoot(t *testing.T) {
 	base := t.TempDir()
 	dir := filepath.Join(base, "state")

@@ -108,6 +108,16 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 	if plan.NFSRecoverySHA256 != "" && (approval == nil || approval.NFS == nil || control == nil || started == nil) {
 		return rc0StartupFailure(rc0StartupNFSConfig, errRC0Review)
 	}
+	if approval != nil && approval.SMB != nil && approval.NFS != nil {
+		document, err := owner.Snapshot(ctx)
+		if err != nil {
+			return err
+		}
+		approval, initialStatus = rc0StartupFileServices(document.FileServices, approval, initialStatus, plan.NFSRecoverySHA256 != "")
+		if initialStatus.Reasons.SMB == servicestatus.FileServicePathOverlap {
+			log.Print("RC0 startup withheld overlapping SMB and NFS folders. Review the saved policy in management.")
+		}
+	}
 	var cooling *rc0RuntimeCooling
 	if approval != nil {
 		cooling = &rc0RuntimeCooling{observe: rc0KernelVersatileResearchMachine}
@@ -115,8 +125,7 @@ func superviseRC0State(ctx context.Context, plan rc0BootPlan, state *os.File, kn
 	serviceView := func() servicestatus.Snapshot {
 		status := initialStatus
 		if services := runtimeOwners.Load(); services != nil {
-			status = services.status()
-			status.CoolingGate = initialStatus.CoolingGate
+			status = services.status(initialStatus)
 		}
 		if cooling != nil && cooling.lost.Load() {
 			status.CoolingGate = servicestatus.CoolingAdmissionLost

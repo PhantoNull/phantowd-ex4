@@ -67,6 +67,10 @@ relative paths are equal or ancestor/descendant paths, the preview adds
 reviews reject new overlaps. An existing configuration remains readable and can
 be edited to remove its overlap. SMB and NFS can each serve a separate folder
 on one volume.
+When a legacy overlap would start both services, RC0 keeps management available
+and holds the file services for review. An explicitly approved NFS recovery can
+continue with SMB held. After correcting the roots, the next boot reevaluates
+the policy.
 The check uses declared paths and volume identities. Hard links, bind mounts,
 runtime aliases and effective permissions still require runtime review.
 AUTH_SYS network trust and Kerberos provisioning are flagged when applicable;
