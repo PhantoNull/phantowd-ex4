@@ -57,6 +57,7 @@ SPDX-License-Identifier = "GPL-3.0-or-later"
 path = [
     "support/buildroot-patches/2025.02.20/0003-download-remove-archive-temporary-marker.patch",
     "support/buildroot-patches/2025.02.20/0011-e2fsprogs-1.47.4-maintenance.patch",
+    "support/buildroot-patches/2025.02.20/0012-smartmontools-7.5.patch",
 ]
 precedence = "closest"
 SPDX-FileCopyrightText = "2026 PhantoWD EX4 contributors"

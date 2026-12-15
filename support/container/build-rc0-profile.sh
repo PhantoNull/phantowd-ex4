@@ -59,6 +59,11 @@ grep -Fx "sha256  $RC0_SAMBA_ARCHIVE_SHA256  samba-$RC0_SAMBA_VERSION.tar.gz" \
 sh "$external/support/container/apply-buildroot-samba-json-patch.sh" "$buildroot" \
     "$external/support/buildroot-patches/$BUILDROOT_VERSION/0002-samba4-json-without-ad-dc.patch"
 grep -Fx "GO_VERSION = $GO_VERSION" "$buildroot/package/go/go.mk" >/dev/null
+patch --directory "$buildroot" --strip=1 --fuzz=0 --forward --batch --no-backup-if-mismatch \
+    < "$external/support/buildroot-patches/$BUILDROOT_VERSION/0012-smartmontools-$RC0_SMARTMONTOOLS_VERSION.patch"
+grep -Fx "SMARTMONTOOLS_VERSION = $RC0_SMARTMONTOOLS_VERSION" "$buildroot/package/smartmontools/smartmontools.mk" >/dev/null
+grep -Fx "sha256  $RC0_SMARTMONTOOLS_ARCHIVE_SHA256  smartmontools-$RC0_SMARTMONTOOLS_VERSION.tar.gz" \
+    "$buildroot/package/smartmontools/smartmontools.hash" >/dev/null
 
 jobs=$(python3 -B "$external/support/container/build_jobs.py")
 build() {
@@ -76,6 +81,7 @@ grep -Fx 'BR2_PACKAGE_LIBCAP=y' "$output/.config" >/dev/null
 grep -Fx 'BR2_PACKAGE_RPCBIND=y' "$output/.config" >/dev/null
 grep -Fx 'BR2_PACKAGE_SAMBA4=y' "$output/.config" >/dev/null
 grep -Fx 'BR2_PACKAGE_ACL=y' "$output/.config" >/dev/null
+grep -Fx 'BR2_PACKAGE_SMARTMONTOOLS=y' "$output/.config" >/dev/null
 grep -Fx 'BR2_PACKAGE_JANSSON=y' "$output/.config" >/dev/null
 grep -Fx 'BR2_TARGET_ROOTFS_SQUASHFS4_XZ=y' "$output/.config" >/dev/null
 if grep -Fx 'BR2_PACKAGE_SAMBA4_AD_DC=y' "$output/.config" >/dev/null; then

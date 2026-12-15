@@ -155,8 +155,10 @@ generation/privilege/wake gates; no collector or SMART job is activated.
 ## RC0 image package
 
 The RC0 defconfig enables the Buildroot C++ toolchain and selects the pinned
-smartmontools 7.4 package. The package supplies the Linux `smartctl` binary used
-for managed collection development. The RC0 post-build step requires that
+smartmontools 7.5 package. Version 7.5 includes the numeric ATA power response
+in JSON, which lets a future collector distinguish a reported standby reply
+from an I/O failure with the same process exit code. The package supplies the
+Linux `smartctl` binary used for managed collection development. The RC0 post-build step requires that
 binary and removes `smartd`, its configuration and the drive database updater.
 Buildroot collects the package source and license through the existing
 SBOM and `legal-info` checks. The static generic replay producer remains
