@@ -19,12 +19,13 @@ const PhantoWDWorkspace = (() => {
   ]);
   const interval = 10_000;
   const sampleGap = interval * 2.5;
+  const capacityMaxAge = 60_000;
   const historyDuration = 15 * 60_000;
   const historyLimit = historyDuration / interval + 1;
   let page = "overview";
   let demo = false;
   let readingEnabled = false;
-  let capacityRequested = false;
+  let capacityObservedAt;
   let sampleTimer;
   let request;
   let previous;
@@ -55,7 +56,6 @@ const PhantoWDWorkspace = (() => {
     if (changed && readingEnabled && !element("dashboard-content").hidden) {
       if (page === "users") element("account-review-load").click();
       else if (page === "shares") element("runtime-status-load").click();
-      else if (page === "overview" && !capacityRequested) readCapacity();
     }
     resumeSampling();
   }
@@ -197,6 +197,9 @@ const PhantoWDWorkspace = (() => {
     }
     if (previous && performance.now() - previous.at > sampleGap) markUnavailable();
     else draw();
+    if (capacityObservedAt === undefined || performance.now() - capacityObservedAt >= capacityMaxAge) {
+      readCapacity();
+    }
     schedule(previous ? interval : 0);
   }
 
@@ -253,6 +256,7 @@ const PhantoWDWorkspace = (() => {
     readingEnabled = false;
     cancelPending();
     points = [];
+    capacityObservedAt = undefined;
     element("preview-role-control").hidden = true;
     markUnavailable();
   }
@@ -277,13 +281,12 @@ const PhantoWDWorkspace = (() => {
   }
 
   function readCapacity() {
-    if (!readingEnabled || page !== "overview" || element("dashboard-content").hidden) return;
-    capacityRequested = true;
+    if (!canSample()) return;
     void loadVolumeSpace({ includeInSupport: false });
   }
 
   function capacityStatus(volumes, unavailable = "Storage capacity unavailable") {
-    capacityRequested = volumes !== undefined;
+    capacityObservedAt = volumes ? performance.now() : undefined;
     const showTotal = Boolean(volumes?.length) && volumes.every((volume) => volume.size);
     const meter = element("capacity-meter");
     element("capacity-total").hidden = !showTotal;

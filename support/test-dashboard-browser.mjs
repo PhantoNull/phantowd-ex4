@@ -360,7 +360,9 @@ try {
       window.volumeReads++;
       window.volumeSignal = options.signal;
       return new Promise(resolve => {
-        window.releaseVolumeRead = () => resolve(Response.json({ schema_version: 1, scope: "admitted-data-volumes",
+        window.releaseVolumeRead = (review = false) => resolve(review
+          ? Response.json({ error: "volume_capacity_review_required" }, { status: 503 })
+          : Response.json({ schema_version: 1, scope: "admitted-data-volumes",
           volumes: [
             { volume_id: "a" + "x".repeat(63), state: "space_available", available_bytes: "1152921504606846976", free_inodes: "29",
               total_bytes: "3458764513820540928", used_bytes: "1152921504606846976" },
@@ -428,10 +430,25 @@ try {
   });
   assert(!JSON.stringify(volumeReport).includes("data-b") && !JSON.stringify(volumeReport).includes("1152921504606846976"));
   assert.equal(await evaluate("window.volumeReads"), 1, "support export triggered another volume read");
+  await evaluate(`(() => {
+    const now = performance.now.bind(performance);
+    Object.defineProperty(performance, "now", { configurable: true, value: () => now() + 61_000 });
+  })()`);
+  try {
+    await visit("overview");
+    await until("returning to Overview did not refresh stale volume capacity", () => evaluate("window.volumeReads === 2"));
+    await evaluate("window.releaseVolumeRead(true)");
+    await until("stale capacity survived the storage review response", () => evaluate(`
+      document.querySelector("#capacity-total").hidden && document.querySelector("#capacity-meter").hidden &&
+      document.querySelector("#capacity-available").textContent === "Storage needs review before capacity can be shown."
+    `));
+  } finally {
+    await evaluate("delete performance.now; PhantoWDWorkspace.markUnavailable();");
+  }
   await visit("storage");
   await evaluate('document.querySelector("#support-panel").open = false; document.querySelector("#volume-space-load").focus();');
   await pressEnter();
-  await until("second volume read did not start", () => evaluate("window.volumeReads === 2"));
+  await until("manual volume read did not start after the review response", () => evaluate("window.volumeReads === 3"));
   await evaluate('document.querySelector("#refresh").focus()');
   await pressEnter();
   await until("refresh did not retire the pending volume read", () => evaluate("window.volumeSignal.aborted && snapshotController === null"));
