@@ -671,6 +671,30 @@ function untilRequestCanceled(signal, read) {
   });
 }
 
+// RC0 accepts only one request at a time across the NAS authority and
+// its file-service projection. Sequence GETs from this tab through the
+// complete body read. Each caller keeps its original deadline. Mutations
+// always go directly to the server and are never queued or retried.
+let nasReadTail;
+function dashboardRequest(path, method, signal, read) {
+  if (method !== "GET" || !(path.startsWith("/api/v1/nas-services/") ||
+      path === servicePath || path === "/api/v1/file-services/backup")) {
+    return untilRequestCanceled(signal, read);
+  }
+  const previous = nasReadTail;
+  const result = untilRequestCanceled(signal, async () => {
+    if (previous) await previous;
+    if (signal.aborted) throw Object.assign(new Error("Request canceled."), { name: "AbortError" });
+    return read();
+  });
+  // An expired waiter settles immediately but cannot release its predecessor.
+  const tail = Promise.allSettled([previous, result]).then(() => {
+    if (nasReadTail === tail) nasReadTail = undefined;
+  });
+  nasReadTail = tail;
+  return result;
+}
+
 async function fetchDocument(path, { signal } = {}) {
   const limit = diagnosticBodyLimits[path];
   if (!Number.isSafeInteger(limit)) throw new Error("diagnostic path unavailable");
@@ -680,7 +704,7 @@ async function fetchDocument(path, { signal } = {}) {
     try { return await fetchDocument(path, { signal: controller.signal }); }
     finally { clearTimeout(timeout); }
   }
-  return untilRequestCanceled(signal, async () => {
+  return dashboardRequest(path, "GET", signal, async () => {
     const response = await fetch(path, { method: "GET", headers: { Accept: "application/json" }, cache: "no-store", credentials: "same-origin", signal });
     if (!response.ok) {
       const failure = new Error("diagnostics unavailable");

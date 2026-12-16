@@ -355,6 +355,64 @@ async function createHarness(respond, timing = {}) {
   return { context, elements, requests, document };
 }
 
+// RC0 has a single non-queuing NAS authority for both GET families.
+// Delay a complete response body as a slow board would.
+async function testNASReadsShareOneSlot() {
+  const status = "/api/v1/nas-services/runtime-status";
+  const config = "/api/v1/file-services/configuration";
+  const capacity = "/api/v1/nas-services/volume-capacity";
+  const observed = [];
+  let release;
+  const delayed = new Promise((resolve) => { release = resolve; });
+  const h = await createHarness(async (path) => {
+    if (path === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
+    if ([status, config, capacity].includes(path)) observed.push(path);
+    if (path === status) return deferredJSONResponse(delayed);
+    if (path === config) return jsonResponse(serviceReply(null));
+    if (path === capacity) return jsonResponse({ schema_version: 1, scope: "admitted-data-volumes", volumes: [] });
+    return snapshotResponse(path);
+  });
+  const first = h.context.loadServiceRuntimeStatus();
+  await settleUI();
+  const canceled = h.context.loadVolumeSpace();
+  const saved = h.context.loadServicePolicy();
+  await settleUI();
+  assert.deepEqual(observed, [status], "a competing GET reached the busy NAS authority");
+  h.context.clearVolumeSpace();
+  await canceled;
+  await settleUI();
+  assert.deepEqual(observed, [status], "canceling a queued read opened a second slot");
+  release({ schema_version: 1, scope: "supervisor-lifecycle",
+    services: { smb: "admitted", nfs: "inactive", iscsi: "inactive" } });
+  await Promise.all([first, saved]);
+  assert.deepEqual(observed, [status, config]);
+  assert.equal(h.elements["service-current"].hidden, false);
+  await h.context.loadVolumeSpace();
+  assert.deepEqual(observed, [status, config, capacity]);
+  assert.equal(h.elements["volume-space-message"].textContent, "No admitted data volumes.");
+
+  let finish;
+  const stalled = new AbortController();
+  const blocked = h.context.dashboardRequest(status, "GET", stalled.signal, () => new Promise(resolve => { finish = resolve; }));
+  await settleUI();
+  const after = h.context.fetchJSON(capacity);
+  const marker = [];
+  await h.context.dashboardRequest(config, "PUT", new AbortController().signal, async () => marker.push("explicit write"));
+  assert.deepEqual(marker, ["explicit write"], "a write was queued or duplicated");
+  assert.equal(observed.length, 3);
+  stalled.abort();
+  await assert.rejects(blocked, { name: "AbortError" });
+  await after;
+  finish();
+  await settleUI();
+  assert.deepEqual(observed, [status, config, capacity, capacity]);
+  assert.deepEqual(marker, ["explicit write"]);
+  await assert.rejects(h.context.dashboardRequest(status, "GET", new AbortController().signal,
+    async () => { throw new Error("transport unavailable"); }), /transport unavailable/);
+  await h.context.fetchJSON(capacity);
+  assert.equal(observed.length, 5, "a failed read blocked later observations");
+}
+
 async function testServiceRuntimeStatusClearsStaleValues() {
   const path = "/api/v1/nas-services/runtime-status";
   const valid = { schema_version: 1, scope: "supervisor-lifecycle",
@@ -2018,6 +2076,7 @@ async function testServiceFormEditsAndReconcileFailure() {
   assert.equal(requests.filter(({ options }) => options?.method === "PUT").length, 1);
 }
 
+await testNASReadsShareOneSlot();
 await testManagedGrantIdentity();
 await testServiceAddAndPreserve();
 await testServiceUncertainAndConflict();

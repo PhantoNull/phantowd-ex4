@@ -54,6 +54,11 @@ saved reference prevents a new grant. Removing an old grant remains possible
 when its account is unavailable. NFS rules apply to clients independently.
 The standalone form can still validate a hypothetical proposal.
 
+The dashboard sequences NAS configuration and status reads within each
+browser tab because those routes share a single request slot. Waiting uses
+the original request deadline. A read canceled while waiting never
+reaches the server. Saves still require a separate explicit action.
+
 The account list reads the saved folder policy separately from the account
 journals. An ID or login mismatch is shown for review. A failed policy read
 leaves account status and the disable workflow available. These observations

@@ -1107,7 +1107,7 @@ async function serviceOperation(action, nasRestore = false, errorTarget = "servi
     if (controller.signal.aborted) { const failure = new Error("Request timed out."); failure.name = "AbortError"; throw failure; }
     return true;
   };
-  const request = (path, options = {}) => untilRequestCanceled(controller.signal, async () => {
+  const request = (path, options = {}) => dashboardRequest(path, options.method, controller.signal, async () => {
     let response;
     try { response = await fetch(path, { credentials: "same-origin", cache: "no-store", ...options, signal: controller.signal }); }
     catch (failure) {
