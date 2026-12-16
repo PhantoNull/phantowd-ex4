@@ -197,8 +197,8 @@ python3 -B -m flake8 "$external_dir/support/tests/test-volume-probe-license.py"
 # text shipped in Linux 6.18.55. The archive itself is separately SHA-256 and
 # PGP verified above; update only that expected license-text hash, fail closed
 # if the pinned Buildroot source no longer matches either known state.
-if [ "$BUILDROOT_VERSION" != "2025.02.20" ] || [ "$LINUX_VERSION" != "6.18.67" ]; then
-    echo "The Buildroot GPL-2.0 hash refresh expects Buildroot 2025.02.20 and Linux 6.18.67" >&2
+if [ "$BUILDROOT_VERSION" != "2025.02.20" ] || [ "$LINUX_VERSION" != "6.18.68" ]; then
+    echo "The Buildroot GPL-2.0 hash refresh expects Buildroot 2025.02.20 and Linux 6.18.68" >&2
     exit 1
 fi
 linux_hash_file="$buildroot_source/linux/linux.hash"
