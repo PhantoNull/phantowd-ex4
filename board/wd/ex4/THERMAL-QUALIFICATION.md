@@ -69,10 +69,30 @@ Use the `phantowd-ex4-cooling-trace-v1` format. Include the reviewed profile and
 every assessment in order, using nanoseconds from the boot reference for
 `at_ns`, `earliest_ns` and `latest_ns`. Profile durations also use
 nanoseconds. Temperature values and limits use signed millidegrees Celsius,
-and fan readings and limits use RPM. Omit an unavailable feed and retain the
+and direct fan readings and speed limits use RPM. Omit an unavailable feed and retain the
 reason with the capture. Use an `admit` step for an explicit workload admission
 attempt and `observe` for other assessments. Record the expected action and
 issue names for each step based on the trial plan.
+
+For a reviewed pulse counter, set both `fan_pulses_per_revolution` and
+`maximum_fan_pulse_silence_ns` in the profile. Supply `tachometer` in place
+of `fan`. Record the count in `pulses` with bounds `start_earliest_ns`,
+`start_latest_ns`, `end_earliest_ns` and `end_latest_ns`. When the count
+is positive, include `last_pulse_earliest_ns` and `last_pulse_latest_ns`.
+Omit both for zero pulses. Set `continuous` true only after verifying the
+sampling interval, polarity, counter continuity and absence of lost edges,
+wrap or reset. Preserve independent shaft observations and compare them
+with the count over the same interval. A mode command, display value or
+controller acknowledgment cannot establish rotation.
+
+The [synthetic fan trace](../../../src/phantowd-api/cmd/ex4-cooling-replay/testdata/synthetic-fan.json)
+starts near the floor, then admits a healthy sample. The next second has
+30 pulses at two pulses per revolution, averaging 900 RPM. The last 200 ms
+are silent, beyond the example limit of 100 ms. The supervisor requests
+shutdown and retains that decision on a later healthy reading. All limits
+are synthetic. This replay neither reads EX4 hardware nor drives the fan.
+Verify a late stop, a complete stop, signal loss and the actual protection
+response separately on dedicated hardware.
 
 Use an `expire` step without observations to replay a missed operating
 assessment. Enter the timer's actual dispatch time as `at_ns`. A timer

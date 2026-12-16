@@ -3510,6 +3510,12 @@ stop conditions and suitable equipment/media; not ordinary software work.
   The shared supervisor latches a missed operating deadline even when a
   trace jumps directly to a later fresh sample without a timer step, so the
   replay cannot certify uninterrupted cooling across a gap in observations.
+  The supervisor and [fan replay](src/phantowd-api/cmd/ex4-cooling-replay/testdata/synthetic-fan.json)
+  accept a calibrated continuous pulse count with acquisition and last-edge
+  bounds. Synthetic tests cover an ambiguous speed, a complete stop, a late
+  stop hidden by an acceptable average, interrupted observations and the
+  retained shutdown reason after supervisor loss. Board acquisition, measured
+  limits, control and physical shutdown remain open.
   The dashboard and sanitized support report now share validation of the
   sensor state and millidegree value. A failed system refresh clears the temperature from both.
   Stage B3 carries a signed arithmetic fix for the pinned Kirkwood kernel

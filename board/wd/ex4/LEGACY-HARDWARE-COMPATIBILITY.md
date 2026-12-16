@@ -98,6 +98,38 @@ consumer and all alternate modes remain incomplete. These constants are not a
 calibrated replacement fan profile. Thermal implementation/testing is not opened
 by this document or made a research-release gate.
 
+## Community tests on the original EX4
+
+The [Doozan EX4 thread](https://forum.doozan.com/read.php?2,134686) records
+tests on the four-bay Kirkwood model. On June 5, 2025,
+[sym0 reported LED operation on Linux 6.14.8](https://forum.doozan.com/read.php?2,134686,139867#msg-139867).
+On June 8, [sym0 described the stock utilities and their dependencies](https://forum.doozan.com/read.php?2,134686,139883#msg-139883).
+The report connects the second serial port to the WD control daemons,
+shows a fan mode selection, an RTC read and LCD examples, and identifies a
+bug affecting the blue drive LEDs as a group. The examples rely on vendor
+programs. They contain no independent measurement of fan speed, response to
+a stalled fan or safe behavior if the controller stops replying.
+
+The [common include attached by sym0](https://forum.doozan.com/read.php?2,134686,139883#msg-139883)
+and [EX4 board file posted by bodhi](https://forum.doozan.com/read.php?2,134686,139887#msg-139887)
+match the two SHA-256 values in our [research device-tree patch](patches/linux/0001-arm-dts-marvell-add-wd-my-cloud-ex4-baseline.patch).
+[Sym0 confirmed the revised board description](https://forum.doozan.com/read.php?2,134686,139888#msg-139888).
+The research tree enables UART1. The [Stage B3 tree](stage-b3/kirkwood-wd-mycloud-ex4-stage-b3.dts)
+explicitly disables UART1, so a successful B3 temperature reading cannot
+establish communication with the enclosure controller.
+
+All twelve distinct `up_send_ctl` names in the June 8 example occur in the
+[passive selector catalog](../../../tools/phantowd-lab/mcuproto/catalog.go).
+Matching a name establishes neither a complete frame nor its physical effect.
+Keep the LED and fan paths separate. On a dedicated EX4, verify individual
+bay indications and check measured fan rotation against the
+[cooling qualification record](THERMAL-QUALIFICATION.md).
+
+An [earlier participant reported a network boot](https://forum.doozan.com/read.php?2,134686,139490#msg-139490)
+and reported no USB or SATA boot support in that unit's U-Boot. The bootloader
+revision matters. This observation leaves external boot and independent recovery
+open for the [installation review](INSTALLATION-DESIGN.md).
+
 ## Next work and acceptance evidence
 
 - **Storage first:** reconcile missing, cloned, conflicting and full inventories
