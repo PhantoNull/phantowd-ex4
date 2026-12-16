@@ -122,6 +122,7 @@ function clearServiceDiagnostics() {
 
 function clearAccountReview() {
   workspace?.accountDetails(false);
+  workspace?.clearAccountFolders();
   accountReviewRequest?.abort();
   accountReviewRequest = null;
   setButtonBusy(byId("account-review-load"), false);
@@ -335,6 +336,10 @@ async function loadAccountReview() {
       }
       row.children[4].className = "account-access";
       row.children[4].dataset.status = account.samba_status;
+      const folders = document.createElement("td");
+      folders.className = "account-folders";
+      folders.textContent = "Checking…";
+      row.append(folders);
       const actions = document.createElement("td");
       if (liveSamba && canDisable(account) && !workspace?.isDemo()) {
         const disable = document.createElement("button");
@@ -354,6 +359,7 @@ async function loadAccountReview() {
     byId("account-review-results").classList.toggle("has-account-actions",
       liveSamba && review.accounts.some(canDisable) && !workspace?.isDemo());
     workspace?.accountDetails(rows.length > 0);
+    if (rows.length) void workspace?.loadAccountFolders(review.accounts, rows);
     setText("account-review-message", rows.length === 0 ? "No managed file service accounts." :
       `${rows.length} file ${rows.length === 1 ? "user" : "users"}.`);
   } catch (failure) {
@@ -678,7 +684,39 @@ function validateServiceDocument(response) {
   return c;
 }
 
-function buildServiceAddition(baseline, proposal) {
+function eligibleSMBAccount(account) {
+  return account.desired_state === "enabled" && account.native_status === "confirmed" && account.samba_status === "enabled";
+}
+
+async function readGrantAccounts(signal) {
+  let review;
+  try {
+    review = await fetchJSON("/api/v1/nas-services/account-review", { signal });
+  } catch (failure) {
+    if (failure?.status === 401 || failure?.name === "AbortError") throw failure;
+  }
+  if (!validAccountReview(review)) throw new Error("Cannot verify file users. Refresh File access and try again.");
+  return review.accounts.filter(eligibleSMBAccount);
+}
+
+// Match Registry.BindShares. A login alone cannot establish identity and a
+// client-generated reference could identify a different or nonexistent user.
+function bindGrantAccount(users, name, accounts) {
+  const account = accounts.find((entry) => entry.name === name);
+  if (!account) throw new Error("Choose an existing file user with SMB enabled. Check File access for available users.");
+  const reference = users.find((entry) => entry.name === name || entry.id === account.id);
+  if (reference) {
+    if (reference.id !== account.id || reference.name !== name) {
+      throw new Error("This user conflicts with a saved account reference. Review the saved folder permissions before continuing.");
+    }
+    return reference;
+  }
+  const user = { id: account.id, name };
+  users.push(user);
+  return user;
+}
+
+function buildServiceAddition(baseline, proposal, accounts = []) {
   const next = (baseline?.revision ?? 0) + 1;
   if (!Number.isSafeInteger(next)) throw new Error("Revision exceeds browser precision. Save is disabled.");
   const c = baseline === null ? {
@@ -701,8 +739,7 @@ function buildServiceAddition(baseline, proposal) {
     share.volume_id = volume.id;
     const conflict = serviceFolderConflict(c, share, false);
     if (conflict) throw new Error(conflict);
-    let user = c.shares.users.find((u) => u.name === p.shares.users[0].name);
-    if (!user) { user = { ...p.shares.users[0], id: unique(c.shares.users, "user") }; c.shares.users.push(user); }
+    const user = bindGrantAccount(c.shares.users, p.shares.users[0].name, accounts);
     share.id = unique(c.shares.shares, "share"); share.grants[0].user_id = user.id;
     c.shares.shares.push(share);
   }
@@ -889,7 +926,7 @@ function renderServiceOverlaps(review) {
 
 // Each operation edits one explicitly identified object/rule. References are
 // retained even when unused: removing policy is not account/volume deletion.
-function buildServiceEdit(baseline, action, target, values) {
+function buildServiceEdit(baseline, action, target, values, accounts = []) {
   if (baseline === undefined) throw new Error("Load current configuration first.");
   const c = baseline === null ? {
     format: "phantowd-file-service-config", schema_version: 1, revision: 0,
@@ -931,10 +968,8 @@ function buildServiceEdit(baseline, action, target, values) {
       c.shares.shares = c.shares.shares.filter((other) => other.id !== s.id);
       summary = `Remove only SMB share ${s.name} (${s.id}). All NFS exports and data remain unchanged; this does not revoke NFS access.`;
     } else if (action === "smb-grant-upsert" || action === "smb-grant-remove") {
-      let user = c.shares.users.find((u) => u.name === values.user);
-      if (!user && action === "smb-grant-upsert") {
-        user = { id: unique(c.shares.users, "user"), name: values.user }; c.shares.users.push(user);
-      }
+      const user = action === "smb-grant-upsert" ? bindGrantAccount(c.shares.users, values.user, accounts) :
+        c.shares.users.find((u) => u.name === values.user);
       const existing = user && s.grants.find((g) => g.user_id === user.id);
       if (action === "smb-grant-remove") {
         if (!existing) throw new Error("That user has no grant on the selected share.");
@@ -1035,8 +1070,13 @@ function selectServiceMember() {
 }
 
 async function prepareServiceEdit() {
-  return previewServiceChange(() => buildServiceEdit(serviceState.baseline, byId("service-action").value,
-    byId("service-target").value, Object.fromEntries(policyFields.map((field) => [field, byId(`policy-${field}`).value]))));
+  return previewServiceChange(async (signal) => {
+    const action = byId("service-action").value;
+    const target = byId("service-target").value;
+    const values = Object.fromEntries(policyFields.map((field) => [field, byId(`policy-${field}`).value]));
+    return buildServiceEdit(serviceState.baseline, action, target, values,
+      action === "smb-grant-upsert" ? await readGrantAccounts(signal) : []);
+  });
 }
 
 function selectServiceAction() {
@@ -1161,9 +1201,10 @@ function loadServicePolicyIfNeeded() {
 }
 
 async function prepareServiceAddition() {
-  return previewServiceChange(() => {
+  return previewServiceChange(async (signal) => {
     const proposal = buildPolicyProposal();
-    const c = buildServiceAddition(serviceState.baseline, proposal);
+    const c = buildServiceAddition(serviceState.baseline, proposal,
+      proposal.shares.shares.length ? await readGrantAccounts(signal) : []);
     if (proposal.nfs.exports.length) {
       return { configuration: c, summary: `Add NFS export at ${proposal.nfs.exports[0].relative_path}.` };
     }
@@ -1174,11 +1215,13 @@ async function prepareServiceAddition() {
 
 async function previewServiceChange(build) {
   if (serviceState.baseline === undefined || serviceState.attempted !== null) return;
-  return serviceOperation(async (request, session) => {
+  return serviceOperation(async (request, session, live, signal) => {
     invalidateServiceDraft();
     setText("service-status", "Validating the complete resulting configuration. No save has been sent.");
     const draftGeneration = policyGeneration;
-    const { configuration: c, summary } = build();
+    const { configuration: c, summary } = await build(signal);
+    if (!live()) return;
+    if (draftGeneration !== policyGeneration) { setText("service-status", "Form changed. Preview again before saving."); return; }
     const headers = await session();
     if (draftGeneration !== policyGeneration) { setText("service-status", "Form changed. Preview again before saving."); return; }
     const preview = await request("/api/v1/file-services/preview", { method: "POST", headers, body: JSON.stringify({ shares: c.shares, nfs: c.nfs }) });

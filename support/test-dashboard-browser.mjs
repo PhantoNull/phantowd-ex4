@@ -460,14 +460,95 @@ try {
   await evaluate('document.querySelector("#support-panel").open = false; document.querySelector("#volume-space-load").focus();');
   await pressEnter();
   await until("manual volume read did not start after the review response", () => evaluate("window.volumeReads === 3"));
-  await evaluate('document.querySelector("#refresh").focus()');
+  await evaluate(`window.retiredVolume = { signal: window.volumeSignal, finish: window.releaseVolumeRead };
+    document.querySelector("#refresh").focus()`);
   await pressEnter();
-  await until("refresh did not retire the pending volume read", () => evaluate("window.volumeSignal.aborted && snapshotController === null"));
-  await evaluate("window.releaseVolumeRead()");
-  await evaluate("window.fetch = window.fixtureOriginalFetch; delete window.fixtureOriginalFetch;");
+  await until("refresh did not retire the pending volume read and start a fresh read", () => evaluate(
+    "window.retiredVolume.signal.aborted && window.volumeReads === 4 && !window.volumeSignal.aborted && snapshotController === null"));
+  await evaluate("window.retiredVolume.finish(); delete window.retiredVolume;");
   assert(await evaluate(`document.querySelector("#volume-space-results").hidden &&
     document.querySelector("#volume-space-results").childElementCount === 0 &&
-    document.querySelector("#volume-space-message").textContent === ""`), "a retired reply restored prior volume results");
+    document.querySelector("#volume-space-message").textContent === "Checking volume space…"`), "a retired reply restored prior volume results");
+  await evaluate("window.releaseVolumeRead(true)");
+  await until("fresh storage review did not replace the pending state", () => evaluate(
+    'document.querySelector("#volume-space-message").textContent === "Storage needs review before capacity can be shown."'));
+  assert(await evaluate('document.querySelector("#volume-space-results").childElementCount === 0'));
+  await evaluate("window.fetch = window.fixtureOriginalFetch; delete window.fixtureOriginalFetch;");
+
+  await visit("shares");
+  await until("initial folder read did not settle", () => evaluate("!serviceState.busy && runtimeStatusState.controller === null"));
+  // Selecting a folder from the authenticated inventory enters the existing
+  // review workflow without sending an edit or changing the saved baseline.
+  await evaluate(`(() => {
+    const fetchBefore = window.fetch;
+    window.folderRequests = [];
+    window.folderMode = "normal";
+    window.fetch = (input, options) => {
+      if (input === "/api/v1/nas-services/account-review") {
+        const account = (id, name, state) => ({ id, name, desired_state: state,
+          native_status: "confirmed", samba_status: state, samba_revision: "4" });
+        return Promise.resolve(Response.json({ schema_version: 1, scope: "stored-account-journals",
+          registry_revision: "9", accounts: [account("reader", "reader", "enabled"),
+            account("writer-id", "writer", "enabled"), account("old-id", "retired", "disabled")] }));
+      }
+      if (input !== "/api/v1/file-services/configuration") return fetchBefore(input, options);
+      window.folderRequests.push(options.method);
+      if (window.folderMode === "unavailable") return Promise.resolve(Response.json({}, { status: 503 }));
+      return Promise.resolve(Response.json({
+        schema_version: 1, scope: "development-stored-file-service-policy-only", initialized: true,
+        applied: false, runtime_validated: false, activation_available: false,
+        configuration: {
+          format: "phantowd-file-service-config", schema_version: 1, revision: 4,
+          shares: { format: "phantowd-share-config", schema_version: 1, revision: 4,
+            volumes: [{ id: "archive", filesystem_uuid: "11111111-2222-3333-4444-555555555555" }],
+            users: [{ id: window.folderMode === "mismatch" ? "obsolete" : "reader", name: "reader" }],
+            shares: [{ id: "photos", name: "Family photos", volume_id: "archive", relative_path: "photos",
+              grants: [{ user_id: window.folderMode === "mismatch" ? "obsolete" : "reader", access: "ro" }] }] },
+          nfs: { format: "phantowd-nfs-policy", schema_version: 1, revision: 4, volume_revision: 4, exports: [] },
+        },
+      }));
+    };
+    window.restoreFolderFetch = () => { window.fetch = fetchBefore; };
+    document.querySelector("#service-load").focus();
+  })()`);
+  await pressEnter();
+  await until("authenticated folder inventory did not render", () => evaluate(
+    'document.querySelector("#share-inventory strong")?.textContent === "Family photos"'));
+  await evaluate('document.querySelector("#share-inventory button").focus()');
+  await pressEnter();
+  assert(await evaluate(`document.querySelector("#share-editor").open &&
+    document.querySelector("#share-planner").open && document.querySelector("#service-target").value === "smb:photos" &&
+    document.querySelector("#policy-path").value === "photos" && document.activeElement.id === "service-action" &&
+    document.querySelector("#policy-volume").selectedOptions[0].textContent === "archive" &&
+    document.querySelector("#policy-volume-manual").hidden`));
+  await evaluate('document.querySelector("#share-add").focus()');
+  await pressEnter();
+  assert(await evaluate(`document.activeElement.id === "policy-volume" &&
+    document.querySelector("#service-target").value === "" && document.querySelector("#policy-path").value === ""`));
+  await evaluate(`(() => {
+    const volume = document.querySelector("#policy-volume");
+    volume.value = "11111111-2222-3333-4444-555555555555";
+    volume.dispatchEvent(new Event("change", { bubbles: true }));
+  })()`);
+  assert(await evaluate(`document.querySelector("#policy-volume-manual").hidden &&
+    document.querySelector("#policy-uuid").value === "11111111-2222-3333-4444-555555555555"`));
+  await until("enabled users were not suggested", () => evaluate('document.querySelector("#policy-user-options").options.length === 2'));
+  assert.deepEqual(await evaluate('Array.from(document.querySelector("#policy-user-options").options, option => option.value)'),
+    ["reader", "writer"]);
+  assert.deepEqual(await evaluate("window.folderRequests"), ["GET"]);
+  await visit("users");
+  const permissions = 'Array.from(document.querySelectorAll(".account-folders"), cell => cell.textContent)';
+  await until("saved folder grants missing", () => evaluate(`${permissions}[0]?.includes("Family photos")`));
+  assert.deepEqual(await evaluate(permissions), ["Family photosRead only", "None assigned", "None assigned"]);
+  for (const [mode, expected] of [["mismatch", "Account mismatch"], ["unavailable", "Unavailable"], ["normal", "Family photos"]]) {
+    await evaluate(`window.folderMode = "${mode}"; document.querySelector("${mode === "normal" ? "#refresh" : "#account-review-load"}").focus()`);
+    await pressEnter();
+    await until(`folder read did not show ${mode}`, () => evaluate(`${permissions}[0]?.startsWith("${expected}")`));
+    assert.equal(await evaluate('document.querySelector("#account-review-rows th").textContent'), "reader");
+  }
+  assert.deepEqual(await evaluate("window.folderRequests"), Array(5).fill("GET"));
+  await evaluate("window.restoreFolderFetch(); delete window.restoreFolderFetch; delete window.folderMode;");
+  console.log("Chromium verified enabled user suggestions, saved folder assignments, identity mismatch, unavailable policy and refresh");
 
   // The host HTTPS fixture lacks the privileged RC0 supervisor. Supply only
   // that endpoint's bounded response to exercise the actual browser download.
@@ -510,55 +591,6 @@ try {
   assert.equal(await evaluate("document.activeElement.id"), "runtime-status-load");
   assert.equal(await evaluate('document.activeElement.getAttribute("aria-disabled")'), null);
   await evaluate("window.fetch = window.fixtureOriginalFetch; delete window.fixtureOriginalFetch;");
-
-  // Selecting a folder from the authenticated inventory enters the existing
-  // review workflow without sending an edit or changing the saved baseline.
-  await evaluate(`(() => {
-    const fetchBefore = window.fetch;
-    window.folderRequests = [];
-    window.fetch = (input, options) => {
-      if (input !== "/api/v1/file-services/configuration") return fetchBefore(input, options);
-      window.folderRequests.push(options.method);
-      return Promise.resolve(Response.json({
-        schema_version: 1, scope: "development-stored-file-service-policy-only", initialized: true,
-        applied: false, runtime_validated: false, activation_available: false,
-        configuration: {
-          format: "phantowd-file-service-config", schema_version: 1, revision: 4,
-          shares: { format: "phantowd-share-config", schema_version: 1, revision: 4,
-            volumes: [{ id: "archive", filesystem_uuid: "11111111-2222-3333-4444-555555555555" }],
-            users: [{ id: "reader", name: "reader" }],
-            shares: [{ id: "photos", name: "Family photos", volume_id: "archive", relative_path: "photos",
-              grants: [{ user_id: "reader", access: "ro" }] }] },
-          nfs: { format: "phantowd-nfs-policy", schema_version: 1, revision: 4, volume_revision: 4, exports: [] },
-        },
-      }));
-    };
-    window.restoreFolderFetch = () => { window.fetch = fetchBefore; };
-    document.querySelector("#service-load").focus();
-  })()`);
-  await pressEnter();
-  await until("authenticated folder inventory did not render", () => evaluate(
-    'document.querySelector("#share-inventory strong")?.textContent === "Family photos"'));
-  await evaluate('document.querySelector("#share-inventory button").focus()');
-  await pressEnter();
-  assert(await evaluate(`document.querySelector("#share-editor").open &&
-    document.querySelector("#share-planner").open && document.querySelector("#service-target").value === "smb:photos" &&
-    document.querySelector("#policy-path").value === "photos" && document.activeElement.id === "service-action" &&
-    document.querySelector("#policy-volume").selectedOptions[0].textContent === "archive" &&
-    document.querySelector("#policy-volume-manual").hidden`));
-  await evaluate('document.querySelector("#share-add").focus()');
-  await pressEnter();
-  assert(await evaluate(`document.activeElement.id === "policy-volume" &&
-    document.querySelector("#service-target").value === "" && document.querySelector("#policy-path").value === ""`));
-  await evaluate(`(() => {
-    const volume = document.querySelector("#policy-volume");
-    volume.value = "11111111-2222-3333-4444-555555555555";
-    volume.dispatchEvent(new Event("change", { bubbles: true }));
-  })()`);
-  assert(await evaluate(`document.querySelector("#policy-volume-manual").hidden &&
-    document.querySelector("#policy-uuid").value === "11111111-2222-3333-4444-555555555555"`));
-  assert.deepEqual(await evaluate("window.folderRequests"), ["GET"]);
-  await evaluate("window.restoreFolderFetch(); delete window.restoreFolderFetch;");
 
   // The host fixture supplies the trial responses while using the real HTTPS session.
   await visit("settings");

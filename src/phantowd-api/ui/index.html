@@ -200,7 +200,10 @@
           <fieldset id="policy-smb-fields" class="policy-grid">
             <legend>SMB access</legend>
             <label>Share name<input id="policy-name" required maxlength="80" placeholder="Books"></label>
-            <label>File-service username<input id="policy-user" required maxlength="32" pattern="[a-z][a-z0-9_\-]*" placeholder="reader" spellcheck="false"></label>
+            <label>File user<input id="policy-user" list="policy-user-options" aria-describedby="policy-user-help" required maxlength="32" pattern="[a-z][a-z0-9_\-]*" placeholder="Choose or type a username" spellcheck="false">
+              <datalist id="policy-user-options"></datalist>
+              <small id="policy-user-help" role="status">Use an existing file user with SMB enabled.</small>
+            </label>
             <label>SMB access<select id="policy-smb-access"><option value="ro">Read only</option><option value="rw">Read and write</option></select></label>
           </fieldset>
           <fieldset id="policy-nfs-fields" class="policy-grid" hidden disabled>
@@ -350,12 +353,12 @@
           <h2 id="account-review-title">File users</h2>
           <button id="account-review-load" class="refresh-button" type="button" aria-controls="account-review-results">Refresh users</button>
         </header>
-        <p class="policy-help">Change folder permissions in <a class="text-link" href="#shares">Shared folders</a>.</p>
+        <p class="policy-help">Saved permissions can differ from live access. Change them in <a class="text-link" href="#shares">Shared folders</a>.</p>
         <p id="account-review-message" class="snapshot-status" role="status" aria-live="polite">Accounts have not been loaded.</p>
         <button id="account-details-toggle" class="workspace-text-button" type="button" aria-controls="account-review-results" aria-expanded="false" hidden>Show account details</button>
         <div id="account-review-results" class="policy-diff-scroll" role="region" aria-label="Saved file service accounts" tabindex="0" hidden>
           <table class="policy-diff-table">
-            <thead><tr><th scope="col">Account</th><th scope="col">Account ID</th><th scope="col">Desired state</th><th scope="col">Unix journal</th><th scope="col">SMB access</th><th scope="col">Actions</th></tr></thead>
+            <thead><tr><th scope="col">Account</th><th scope="col">Account ID</th><th scope="col">Desired state</th><th scope="col">Unix journal</th><th scope="col">SMB account</th><th scope="col">Saved SMB folders</th><th scope="col">Actions</th></tr></thead>
             <tbody id="account-review-rows"></tbody>
           </table>
         </div>

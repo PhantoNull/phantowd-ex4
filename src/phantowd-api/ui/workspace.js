@@ -22,6 +22,8 @@ const PhantoWDWorkspace = (() => {
   const capacityMaxAge = 60_000;
   const historyDuration = 15 * 60_000;
   const historyLimit = historyDuration / interval + 1;
+  let folderRequest;
+  let suggestionRequest;
   let page = "overview";
   let demo = false;
   let readingEnabled = false;
@@ -66,6 +68,98 @@ const PhantoWDWorkspace = (() => {
     } else if (page === "shares") {
       element("runtime-status-load").click();
       loadServicePolicyIfNeeded();
+    }
+  }
+
+  function clearAccountFolders() {
+    folderRequest?.abort();
+    folderRequest = undefined;
+  }
+
+  // This independent observation never loads or reconciles the editor. A slow
+  // or missing policy must leave the account review and disable action usable.
+  async function loadAccountFolders(accounts, rows) {
+    clearAccountFolders();
+    const controller = new AbortController();
+    folderRequest = controller;
+    const timer = setTimeout(() => controller.abort(), 10000);
+    const cells = rows.map((row) => row.querySelector(".account-folders"));
+    try {
+      const response = await fetchJSON(servicePath, { signal: controller.signal });
+      if (folderRequest !== controller || controller.signal.aborted) return;
+      const policy = validateServiceDocument(response)?.shares;
+      if (!policy) {
+        for (const cell of cells) cell.textContent = "Not configured";
+        return;
+      }
+      const users = new Map(policy.users.map(({ id, name }) => [id, name]));
+      const names = new Map(policy.users.map(({ id, name }) => [name, id]));
+      const folders = new Map(policy.users.map(({ id }) => [id, []]));
+      for (const share of policy.shares) {
+        for (const { user_id, access } of share.grants) folders.get(user_id).push([share.name, access]);
+      }
+      accounts.forEach(({ id, name }, index) => {
+        const cell = cells[index];
+        if ((users.has(id) && users.get(id) !== name) || (names.has(name) && names.get(name) !== id)) {
+          cell.textContent = "Account mismatch · review folder settings";
+          cell.classList.add("has-attention");
+          return;
+        }
+        const entries = folders.get(id) ?? [];
+        if (!entries.length) { cell.textContent = "None assigned"; return; }
+        const list = document.createElement("ul");
+        for (const [title, access] of entries) {
+          const item = document.createElement("li");
+          const mode = document.createElement("span");
+          mode.textContent = access === "ro" ? "Read only" : "Read and write";
+          item.append(title, mode);
+          list.append(item);
+        }
+        if (entries.length <= 2) cell.replaceChildren(list);
+        else {
+          const details = document.createElement("details");
+          const summary = document.createElement("summary");
+          summary.textContent = `${entries.length} folders`;
+          details.append(summary, list);
+          cell.replaceChildren(details);
+        }
+      });
+    } catch (failure) {
+      if (folderRequest !== controller) return;
+      if (failure?.status === 401) await recheckRefusedSession("Sign in again to check folder permissions.");
+      else for (const cell of cells) cell.textContent = "Unavailable";
+    } finally {
+      clearTimeout(timer);
+      if (folderRequest === controller) folderRequest = undefined;
+    }
+  }
+
+  function clearUserSuggestions() {
+    suggestionRequest?.abort();
+    suggestionRequest = undefined;
+    element("policy-user-options").replaceChildren();
+    text("policy-user-help", "Use an existing file user with SMB enabled.");
+  }
+
+  async function suggestFileUsers() {
+    clearUserSuggestions();
+    if (demo || !readingEnabled || page !== "shares" || !element("share-planner").open ||
+        !element("share-editor").open || element("dashboard-content").hidden) return;
+    const controller = new AbortController();
+    suggestionRequest = controller;
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+      const accounts = await readGrantAccounts(controller.signal);
+      if (suggestionRequest !== controller || controller.signal.aborted) return;
+      element("policy-user-options").replaceChildren(...accounts.map(({ name }) => new Option(name, name)));
+      if (!accounts.length) text("policy-user-help", "No enabled SMB users. Check File access.");
+    } catch (failure) {
+      if (suggestionRequest !== controller) return;
+      if (failure?.status === 401) await recheckRefusedSession("Sign in again to check file users.");
+      else text("policy-user-help", "Suggestions unavailable. Usernames are verified when you review changes.");
+    } finally {
+      clearTimeout(timer);
+      if (suggestionRequest === controller) suggestionRequest = undefined;
     }
   }
 
@@ -335,13 +429,14 @@ const PhantoWDWorkspace = (() => {
     element("preview-role-control").hidden = !demo;
     element("share-editor").hidden = demo;
     readingEnabled = true;
-    if (first && loadCurrentView) loadPage();
+    if (loadCurrentView && (first || page === "storage" || page === "users")) loadPage();
     record(system);
     schedule();
   }
 
   function clear() {
     readingEnabled = false;
+    clearUserSuggestions();
     cancelPending();
     points = [];
     capacityObservedAt = undefined;
@@ -430,6 +525,12 @@ const PhantoWDWorkspace = (() => {
     element(element("dashboard-content").hidden ? "main-content" : "page-title").focus();
   });
   element("resource-range").addEventListener("change", draw);
+  for (const id of ["share-editor", "share-planner"]) {
+    element(id).addEventListener("toggle", () => {
+      if (!element(id).open) clearUserSuggestions();
+      else if (!suggestionRequest && !element("policy-user-options").childElementCount) void suggestFileUsers();
+    });
+  }
   element("share-add").addEventListener("click", () => {
     if (element("service-prepare").disabled) return;
     clearPolicyDraft();
@@ -459,6 +560,7 @@ const PhantoWDWorkspace = (() => {
   navigate();
   return Object.freeze({
     systemObserved, arrayStatus, serviceStatus, shareInventory, useRegisteredVolume, capacityStatus, readCapacity, clear,
+    clearAccountFolders, loadAccountFolders,
     accountDetails: (available) => { element("account-details-toggle").hidden = !available; },
     runtimeDetails: (available) => { element("runtime-details-toggle").hidden = !available; },
     markUnavailable, isDemo: () => demo,

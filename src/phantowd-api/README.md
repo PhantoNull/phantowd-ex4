@@ -43,8 +43,21 @@ Shared folders lists saved SMB shares and NFS exports with their access rules.
 The service panel reports which protocols are running. Select Edit on a folder
 to open its existing definition, or Add folder to start a draft. The volume
 picker fills in the filesystem identity for registered volumes. A change still
-requires explicit review and save. File access shows stored SMB account status,
-while administrator credentials and NAS backups are managed in Settings.
+requires explicit review and save. File access shows the saved SMB folders
+and permissions for each file user alongside their recorded account status.
+Settings contains administrator credentials and NAS backups.
+
+To add a folder with SMB access or grant access to another file user, choose
+an enabled user in the editor. Review reads the account registry again and
+uses its exact ID and login. A missing registry, disabled account or conflicting
+saved reference prevents a new grant. Removing an old grant remains possible
+when its account is unavailable. NFS rules apply to clients independently.
+The standalone form can still validate a hypothetical proposal.
+
+The account list reads the saved folder policy separately from the account
+journals. An ID or login mismatch is shown for review. A failed policy read
+leaves account status and the disable workflow available. These observations
+describe saved permissions only. Check the service and client for live access.
 
 The [share configuration package](shareconfig/README.md) validates the first
 desired-policy schema for volumes, file-service users and share grants. It is

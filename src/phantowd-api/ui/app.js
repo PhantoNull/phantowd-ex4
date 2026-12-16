@@ -535,6 +535,7 @@ function clearMountObservation() {
 }
 
 const diagnosticBodyLimits = Object.freeze({
+  "/api/v1/file-services/configuration": 1024 * 1024,
   "/api/v1/nas-services/configuration": 2 * 1024 * 1024,
   "/api/v1/nas-services/backup": 1024 * 1024,
   "/api/v1/nas-services/summary": 4096,
@@ -690,7 +691,7 @@ async function fetchDocument(path, { signal } = {}) {
       try { Promise.resolve(response.body?.cancel()).catch(() => {}); } catch { /* keep original HTTP refusal */ }
       throw failure;
     }
-    return readBoundedJSON(response, limit, signal, ["/api/v1/nas-services/backup", "/api/v1/nas-services/configuration"].includes(path) ? 65536 : 1024);
+    return readBoundedJSON(response, limit, signal, ["/api/v1/nas-services/backup", "/api/v1/nas-services/configuration", servicePath].includes(path) ? 65536 : 1024);
   });
 }
 

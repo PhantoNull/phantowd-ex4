@@ -558,7 +558,7 @@ async function testAccountReviewClearsPrivateRows() {
   assert.equal(results.hidden, false);
   assert.equal(rows.children.length, 1);
   assert.deepEqual(rows.children[0].children.map((cell) => cell.textContent),
-    ["localwriter", "writer", "Disabled", "Confirmed", "Review required", ""]);
+    ["localwriter", "writer", "Disabled", "Confirmed", "Review required", "Checking…", ""]);
   assert.equal(message.textContent, "1 file user.");
   h.context.exportSupportSnapshot();
   assert.equal((await h.document.blobs.at(-1).text()).includes(account.name), false);
@@ -1564,11 +1564,11 @@ async function testPolicyBuilderAndSafePreview() {
   assert.equal(elements["policy-smb-fields"].disabled, false);
   assert.equal(context.buildPolicyProposal().nfs.exports.length, 0);
   assert.equal(context.buildPolicyProposal().shares.shares[0].grants[0].access, "ro");
-  const savedNFS = context.buildServiceAddition(null, proposal);
+  const savedNFS = context.buildServiceAddition(null, proposal, grantAccounts());
   elements["policy-path"].value = "books/inside";
-  assert.throws(() => context.buildServiceAddition(savedNFS, context.buildPolicyProposal()), /overlaps the saved NFS export at “books”/);
+  assert.throws(() => context.buildServiceAddition(savedNFS, context.buildPolicyProposal(), grantAccounts()), /overlaps the saved NFS export at “books”/);
   elements["policy-path"].value = "books-old";
-  const disjoint = context.buildServiceAddition(savedNFS, context.buildPolicyProposal());
+  const disjoint = context.buildServiceAddition(savedNFS, context.buildPolicyProposal(), grantAccounts());
   assert.equal(disjoint.shares.volumes.length, 1);
   assert.equal(disjoint.shares.shares.length, 1);
   assert.equal(disjoint.nfs.exports.length, 1);
@@ -1766,6 +1766,11 @@ async function testSavedPolicyLateRepliesAndAuthLoss() {
   }
 }
 
+function grantAccounts() {
+  return [["user-1", "reader"], ["user-2", "writer"], ["managed-47", "newreader"]].map(([id, name]) =>
+    ({ id, name, desired_state: "enabled", native_status: "confirmed", samba_status: "enabled", samba_revision: "2" }));
+}
+
 function serviceReply(configuration) {
   return { schema_version: 1, scope: "development-stored-file-service-policy-only", initialized: configuration !== null,
     configuration, applied: false, runtime_validated: false, activation_available: false };
@@ -1779,6 +1784,9 @@ function serviceSaved(revision) {
 async function serviceHarness(stateResponse, previewResponse = () => jsonResponse(policyFixture()), sessionResponse = () => jsonResponse({ csrf_token: "fixture-only" }), backupResponse = () => { throw new Error("unexpected backup request"); }) {
   return createHarness(async (path, options) => {
     if (path === "/api/v1/file-services/configuration") return stateResponse(options);
+    if (path === "/api/v1/nas-services/account-review") return jsonResponse({
+      schema_version: 1, scope: "stored-account-journals", registry_revision: "8", accounts: grantAccounts(),
+    });
     if (path === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
     if (path === "/api/v1/auth/session") return sessionResponse();
     if (path === "/api/v1/file-services/preview") return previewResponse(options);
@@ -1789,6 +1797,70 @@ async function serviceHarness(stateResponse, previewResponse = () => jsonRespons
     if (path === "/api/v1/mounts") return jsonResponse(mountsFixture());
     throw new Error(`Unexpected request ${path}`);
   });
+}
+
+async function testManagedGrantIdentity() {
+  const account = { ...grantAccounts()[0], id: "registered-41" };
+  const registry = { schema_version: 1, scope: "stored-account-journals", registry_revision: "8", accounts: [account] };
+  let reply = () => jsonResponse(registry);
+  let candidate;
+  const { context, elements, requests } = await createHarness(async (path, options) => {
+    if (path === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
+    if (path === "/api/v1/auth/session") return jsonResponse({ csrf_token: "fixture-only" });
+    if (path === "/api/v1/nas-services/account-review") return reply();
+    if (path === "/api/v1/file-services/configuration") {
+      assert.equal(options.method, "GET");
+      return jsonResponse(serviceReply(null));
+    }
+    if (path === "/api/v1/file-services/preview") {
+      candidate = JSON.parse(options.body);
+      return jsonResponse(policyFixture());
+    }
+    return snapshotResponse(path);
+  });
+  fillPolicy(elements);
+  await context.loadServicePolicy();
+  await context.prepareServiceAddition();
+  assert.deepEqual(candidate.shares.users, [{ id: "registered-41", name: "reader" }]);
+  assert.deepEqual(candidate.shares.shares[0].grants, [{ user_id: "registered-41", access: "ro" }]);
+  assert.equal(elements["service-save"].disabled, false);
+  const c = context.buildServiceAddition(null, context.buildPolicyProposal(), registry.accounts);
+  const proposal = context.buildPolicyProposal();
+  proposal.shares.shares[0].name = "Another";
+  for (const reference of [{ id: "registered-41", name: "someone" }, { id: "wrong-id", name: "reader" }]) {
+    const conflicting = structuredClone(c);
+    conflicting.shares.users[0] = reference;
+    conflicting.shares.shares[0].grants[0].user_id = reference.id;
+    assert.throws(() => context.buildServiceAddition(conflicting, proposal, registry.accounts), /conflicts/);
+    assert.throws(() => context.buildServiceEdit(conflicting, "smb-grant-upsert", "smb:share-1",
+      { user: "reader", "smb-access": "rw" }, registry.accounts), /conflicts/);
+  }
+  for (const accounts of [[], [account, account], [{ ...account, name: "other" }],
+    [{ ...account, desired_state: "disabled" }], [{ ...account, samba_status: "review-required" }]]) {
+    reply = () => jsonResponse({ ...registry, accounts });
+    await context.prepareServiceAddition();
+    assert.equal(elements["service-save"].disabled, true);
+    assert.equal(elements["service-review"].hidden, true);
+  }
+  reply = () => jsonResponse({}, 503);
+  await context.prepareServiceAddition();
+  assert.match(elements["service-status"].textContent, /Cannot verify file users/);
+  let release;
+  reply = () => new Promise((resolve) => { release = resolve; });
+  const pending = context.prepareServiceAddition();
+  await settleUI();
+  context.invalidatePolicyPreview();
+  release(jsonResponse(registry));
+  await pending;
+  assert.match(elements["service-status"].textContent, /Form changed/);
+  assert.equal(elements["service-save"].disabled, true);
+  assert.equal(requests.filter(({ path }) => path.endsWith("/preview")).length, 1);
+  assert.equal(requests.some(({ options }) => options?.method === "PUT"), false);
+  elements["policy-nfs-enabled"].value = "on";
+  const before = requests.filter(({ path }) => path.endsWith("/account-review")).length;
+  await context.prepareServiceAddition();
+  assert.deepEqual(candidate.shares.users, []);
+  assert.equal(requests.filter(({ path }) => path.endsWith("/account-review")).length, before);
 }
 
 async function testServiceAddAndPreserve() {
@@ -1864,7 +1936,7 @@ async function testServiceUncertainAndConflict() {
   const { context, elements } = await serviceHarness(() => jsonResponse(serviceReply(null)));
   fillPolicy(elements);
   const proposal = context.buildPolicyProposal();
-  const a = context.buildServiceAddition(null, proposal);
+  const a = context.buildServiceAddition(null, proposal, grantAccounts());
   const b = structuredClone(a); b.shares.shares[0].name = "Different";
   assert.equal(context.sameServiceDocument(a, b), false);
 }
@@ -1946,6 +2018,7 @@ async function testServiceFormEditsAndReconcileFailure() {
   assert.equal(requests.filter(({ options }) => options?.method === "PUT").length, 1);
 }
 
+await testManagedGrantIdentity();
 await testServiceAddAndPreserve();
 await testServiceUncertainAndConflict();
 await testServiceRefusalsAndInvalidation();
@@ -2091,7 +2164,7 @@ async function testStorageDisplayEnvelopeBoundsAndInvalidReport() {
 async function editorFixture() {
   const h = await serviceHarness(() => jsonResponse(serviceReply(null)));
   fillPolicy(h.elements);
-  const original = h.context.buildServiceAddition(null, h.context.buildPolicyProposal());
+  const original = h.context.buildServiceAddition(null, h.context.buildPolicyProposal(), grantAccounts());
   h.elements["policy-nfs-enabled"].value = "on";
   original.nfs.exports = JSON.parse(JSON.stringify(h.context.buildPolicyProposal().nfs.exports));
   original.nfs.exports[0].volume_id = original.shares.volumes[0].id;
@@ -2145,7 +2218,7 @@ async function testServiceFolderFeedback() {
 async function testServiceEditingContracts() {
   const { context, c, values } = await editorFixture();
   const initial = structuredClone(c);
-  const edit = (action, target, overrides = {}) => JSON.parse(JSON.stringify(context.buildServiceEdit(c, action, target, { ...values, ...overrides }).configuration));
+  const edit = (action, target, overrides = {}) => JSON.parse(JSON.stringify(context.buildServiceEdit(c, action, target, { ...values, ...overrides }, grantAccounts()).configuration));
   const smb = "smb:share-1", nfs = `nfs:${c.nfs.exports[0].id}`;
   const shared = (result) => {
     assert.equal(result.revision, 2);
@@ -2164,7 +2237,8 @@ async function testServiceEditingContracts() {
   assert.deepEqual(result.shares.shares[0].grants, [{ user_id: "user-1", access: "rw" }, c.shares.shares[0].grants[1]]);
   assert.deepEqual(result.nfs.exports, c.nfs.exports);
   result = edit("smb-grant-upsert", smb, { user: "newreader" }); shared(result);
-  assert.equal(result.shares.users[2].name, "newreader");
+  assert.deepEqual(result.shares.users[2], { id: "managed-47", name: "newreader" });
+  assert.equal(result.shares.shares[0].grants.at(-1).user_id, "managed-47");
   assert.equal(result.shares.shares[0].grants.length, 3);
   assert.deepEqual(result.shares.shares[0].grants.slice(0, 2), c.shares.shares[0].grants);
   result = edit("smb-grant-remove", smb); shared(result);
@@ -2372,7 +2446,7 @@ async function testDesiredChangeReview() {
   const { context, elements, requests } = await serviceHarness(() => jsonResponse(serviceReply(null)));
   fillPolicy(elements);
   const proposal = context.buildPolicyProposal();
-  const c = context.buildServiceAddition(null, proposal);
+  const c = context.buildServiceAddition(null, proposal, grantAccounts());
   const changes = context.describeServiceChanges(null, c);
   assert.equal(changes.length, 4, "first SMB policy includes a volume, user, SMB definition and grant");
   assert.equal(new Set(changes.map((r) => r.kind)).size, 4);
@@ -2404,7 +2478,7 @@ async function testDesiredChangeReviewEdits() {
     ["nfs-remove", nfs, {}, ["NFS definition", "NFS client", "NFS client"]],
     ["nfs-add", "", { "export-id": "cccccccc-bbbb-cccc-dddd-eeeeeeeeeeee" }, ["NFS definition", "NFS client"]],
   ]) {
-    const next = context.buildServiceEdit(c, action, target, { ...values, ...overrides }).configuration;
+    const next = context.buildServiceEdit(c, action, target, { ...values, ...overrides }, grantAccounts()).configuration;
     const rows = JSON.parse(JSON.stringify(context.describeServiceChanges(c, next)));
     assert.deepEqual(rows.map((r) => r.kind).sort(), kinds.sort(), action);
     assert.equal(JSON.stringify(c), initial, "comparison never mutates baseline");
