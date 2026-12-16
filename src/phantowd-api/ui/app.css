@@ -27,7 +27,6 @@
 
 body {
   margin: 0;
-  min-width: 320px;
   min-height: 100vh;
   color: var(--ink);
   background:
@@ -288,7 +287,28 @@ code { color: #ded5ff; font-family: ui-monospace, SFMono-Regular, Consolas, mono
 .capacity-card { margin-bottom: 14px; padding: 17px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .capacity-heading { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 7px 14px; }
 .capacity-heading h2 { margin: 0; font-size: 17px; }
-.capacity-heading a { font-size: 12px; }
+.capacity-heading a { display: inline-flex; align-items: center; gap: 4px; min-height: 36px; font-size: 13px; }
+.workspace summary { cursor: pointer; min-height: 32px; padding-block: 7px; }
+.workspace .array-members summary { font-size: 13px; }
+.backup-section { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
+.backup-section h3 { margin: 0; }
+.restore-controls { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 12px; }
+.restore-controls label { font-size: 14px; font-weight: 600; }
+.restore-controls input { width: 100%; min-width: 0; color: var(--muted); font: inherit; font-size: 13px; }
+.restore-controls input::file-selector-button {
+  margin-right: 10px; padding: 11px 14px; border-radius: 8px; border: 1px solid #424a5c;
+  background: var(--surface-raised); color: var(--ink); cursor: pointer;
+}
+.restore-controls .policy-diff-scroll { width: 100%; }
+.restore-controls .snapshot-status { margin: 0; }
+.workspace :is(#nas-restore-panel, #nas-download-panel) .refresh-button:disabled {
+  color: var(--muted); background: var(--canvas); border-color: var(--line); cursor: default;
+}
+@media (max-width: 680px) {
+  .workspace summary { min-height: 42px; padding-block: 12px; }
+  .workspace .capacity-heading a { min-height: 42px; }
+  .restore-controls .refresh-button { width: 100%; }
+}
 .capacity-total { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; margin-top: 9px; }
 .capacity-total strong { font-size: clamp(24px, 4vw, 33px); font-weight: 680; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
 .capacity-total span { color: var(--muted); font-size: 15px; }

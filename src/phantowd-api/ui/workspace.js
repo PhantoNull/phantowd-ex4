@@ -427,7 +427,11 @@ const PhantoWDWorkspace = (() => {
     demo = system.target === "ui-preview-fixture";
     element("workspace-demo-banner").hidden = !demo;
     element("preview-role-control").hidden = !demo;
-    element("share-editor").hidden = demo;
+    for (const id of ["share-editor", "panel-sessions", "nas-download-panel", "nas-restore-panel", "network-settings"]) {
+      element(id).hidden = demo;
+    }
+    element("settings-demo").hidden = !demo;
+    element("backup-demo").hidden = !demo;
     readingEnabled = true;
     if (loadCurrentView && (first || page === "storage" || page === "users")) loadPage();
     record(system);

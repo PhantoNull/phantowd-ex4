@@ -594,6 +594,20 @@ try {
 
   // The host fixture supplies the trial responses while using the real HTTPS session.
   await visit("settings");
+  assert.ok(await evaluate(`["panel-sessions", "nas-download-panel", "nas-restore-panel", "network-settings"]
+    .every(id => document.getElementById(id).getClientRects().length > 0) &&
+    document.querySelector("#settings-demo").hidden && document.querySelector("#backup-demo").hidden &&
+    !document.querySelector("#nas-download-panel").contains(document.querySelector("#nas-restore-file"))`),
+    "authenticated settings must separate exporting a backup from restoring it");
+  await send("Emulation.setDeviceMetricsOverride", { width: 320, height: 740, deviceScaleFactor: 1, mobile: false });
+  assert.ok(await evaluate(`(() => {
+    const controls = ["nas-backup", "nas-restore-file", "nas-restore-preview", "nas-restore-save"]
+      .map(id => document.getElementById(id).getBoundingClientRect());
+    return document.documentElement.scrollWidth === document.documentElement.clientWidth &&
+      controls.every(({ left, right, height }, index) => left >= 0 && right <= innerWidth && height >= 36 &&
+        (index === 0 || controls[index - 1].bottom < controls[index].top));
+  })()`), "backup and restore controls must fit and stay separated at 320px");
+  await send("Emulation.clearDeviceMetricsOverride");
   await evaluate(`(() => {
     window.fixtureOriginalFetch = window.fetch;
     window.trialReads = 0;

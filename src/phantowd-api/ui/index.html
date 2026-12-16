@@ -385,8 +385,9 @@
       </section>
         </section>
         <section data-workspace-view="settings" hidden>
-<section class="card policy-panel"><h2>Administrator account</h2>
-      <section class="notice" aria-label="Panel session security">
+      <section class="card policy-panel"><h2>Administrator account</h2>
+      <p class="policy-help" id="settings-demo" hidden>On your NAS you can change the administrator password, sign out all panel sessions and manage network settings. These controls are unavailable in this demo.</p>
+      <section class="notice" id="panel-sessions" aria-label="Panel session security">
         <p>End all administrator panel sessions, including this one. This does not disconnect SMB/NFS clients or change the password.</p>
         <button class="logout-button" id="logout-all" type="button">Sign out all panel sessions</button>
       </section>
@@ -406,21 +407,31 @@
       </details>
       </section>
       <section class="policy-panel card" aria-labelledby="nas-title">
-        <h2 id="nas-title">Configuration backup and restore</h2>
-        <p class="policy-help">One saved revision for SMB, NFS and iSCSI. Counts describe definitions, not running services, available disks or effective access.</p>
-        <button id="nas-load" class="refresh-button" type="button">Load NAS configuration</button>
-        <button id="nas-backup" class="refresh-button" type="button">Download service definitions</button>
-        <p class="policy-help">The download contains SMB/NFS/iSCSI definitions, including private names and identifiers. Data, account passwords and CHAP secrets need separate backups.</p>
-        <label for="nas-restore-file">Complete NAS configuration backup (JSON)</label>
-        <input id="nas-restore-file" type="file" accept="application/json,.json" aria-describedby="nas-restore-status">
-        <button id="nas-restore-preview" class="refresh-button" type="button" aria-describedby="nas-restore-status" disabled>Review complete backup</button>
-        <div id="nas-restore-review" class="policy-diff-scroll" role="region" aria-label="Complete NAS restore changes" tabindex="0" hidden><table class="policy-diff-table"><caption>Complete NAS replacement: changed definitions and declaration order</caption><thead><tr><th scope="col">Definition</th><th scope="col">Before</th><th scope="col">After</th></tr></thead><tbody id="nas-restore-diff"></tbody></table></div>
-        <button id="nas-restore-save" class="refresh-button" type="button" aria-describedby="nas-restore-status" disabled>Save reviewed NAS configuration</button>
-        <p id="nas-restore-status" class="snapshot-status" role="status" aria-live="polite" tabindex="-1">No restore prepared. Saving replaces all SMB/NFS/iSCSI definitions; data and credentials are separate.</p>
+        <h2 id="nas-title">Service configuration</h2>
+        <p class="policy-help">Check the saved settings for SMB, NFS and iSCSI. For live status, open <a class="text-link" href="#shares">Shared folders</a>.</p>
+        <button id="nas-load" class="refresh-button" type="button" aria-controls="nas-result">Show saved settings</button>
         <p id="nas-status" class="snapshot-status" role="status" aria-live="polite">Not loaded.</p>
         <div id="nas-result" hidden>
           <p id="nas-revision" class="policy-help"></p>
           <ul id="nas-counts" class="saved-shares"></ul>
+        </div>
+        <p class="policy-help" id="backup-demo" hidden>On your NAS you can download and restore service settings. The demo only shows a summary.</p>
+        <div class="backup-section" id="nas-download-panel">
+          <h3>Back up service settings</h3>
+          <p class="policy-help" id="backup-help">Keep the JSON file private. It contains names and identifiers. Back up files, account passwords and iSCSI secrets separately.</p>
+          <button id="nas-backup" class="refresh-button" type="button" aria-describedby="backup-help">Download settings</button>
+        </div>
+      </section>
+      <section class="policy-panel card" id="nas-restore-panel" aria-labelledby="restore-title">
+        <h2 id="restore-title">Restore service settings</h2>
+        <p class="policy-help" id="restore-help">Review the changes before saving. Saving replaces all SMB, NFS and iSCSI settings. Your files and passwords are separate.</p>
+        <div class="restore-controls">
+          <label for="nas-restore-file">Settings backup (JSON)</label>
+          <input id="nas-restore-file" type="file" accept="application/json,.json" aria-describedby="restore-help nas-restore-status">
+          <button id="nas-restore-preview" class="refresh-button" type="button" aria-describedby="nas-restore-status" disabled>Review complete backup</button>
+          <div id="nas-restore-review" class="policy-diff-scroll" role="region" aria-label="Complete NAS restore changes" tabindex="0" hidden><table class="policy-diff-table"><caption>Complete NAS replacement: changed definitions and declaration order</caption><thead><tr><th scope="col">Definition</th><th scope="col">Before</th><th scope="col">After</th></tr></thead><tbody id="nas-restore-diff"></tbody></table></div>
+          <button id="nas-restore-save" class="refresh-button" type="button" aria-describedby="nas-restore-status" disabled>Save reviewed NAS configuration</button>
+          <p id="nas-restore-status" class="snapshot-status" role="status" aria-live="polite" tabindex="-1">Choose a backup to start.</p>
         </div>
       </section>
 

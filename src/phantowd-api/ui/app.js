@@ -5,7 +5,6 @@
 
 const byId = (id) => document.getElementById(id);
 const mib = (bytes) => `${(bytes / (1024 * 1024)).toFixed(0)} MiB`;
-const gib = (bytes) => `${(bytes / (1024 ** 3)).toFixed(bytes >= 1024 ** 4 ? 1 : 0)} ${bytes >= 1024 ** 4 ? "TiB" : "GiB"}`;
 const workspace = typeof PhantoWDWorkspace === "undefined" ? null : PhantoWDWorkspace;
 
 function setText(id, value) {
@@ -237,7 +236,8 @@ function renderStorage(storage) {
 
     const capacity = document.createElement("span");
     capacity.className = "device-capacity";
-    capacity.textContent = Number.isFinite(Number(item.size_bytes)) ? gib(Number(item.size_bytes)) : "Unknown";
+    capacity.textContent = Number.isSafeInteger(item.size_bytes) && item.size_bytes >= 0
+      ? formatVolumeBytes(BigInt(item.size_bytes)) : "Unknown";
 
     const identities = document.createElement("div");
     identities.className = "identity-list";

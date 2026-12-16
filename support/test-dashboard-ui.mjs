@@ -1148,6 +1148,12 @@ async function testReadOnlySnapshotAndSafeRendering() {
   assert.equal(elements["mount-list"].children[1].children[3].textContent, "Read-only mount flag");
   assert.equal(elements["device-list"].children[0].children[0].children[1].children[0].textContent, "disk<script>");
   assert.equal(elements["device-list"].children[0].children[3].textContent, "Kernel read-only");
+  assert.equal(elements["device-list"].children[0].children[1].textContent, "1 TiB");
+  context.renderStorage(storageFixture([2000398934016, 2 ** 39, 2 ** 29, 0, null, -1, 0.5, 2 ** 53]
+    .map((size_bytes, index) => blockFixture({ name: `disk${index}`, size_bytes }))));
+  assert.deepEqual(elements["device-list"].children.map((row) => row.children[1].textContent),
+    [new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(1.8) + " TiB",
+      "512 GiB", "512 MiB", "0 bytes", "Unknown", "Unknown", "Unknown", "Unknown"]);
   assert.deepEqual(requests.map(({ path }) => path), [
     "/api/v1/auth/status", "/api/v1/system", "/api/v1/storage", "/api/v1/arrays", "/api/v1/mounts",
   ]);

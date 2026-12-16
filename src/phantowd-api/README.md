@@ -2681,8 +2681,15 @@ It binds only to `127.0.0.1:18081` and serves clearly labelled synthetic
 system, block-device, and software-RAID fixtures; it is not connected to the
 NAS and is never packaged into firmware. If that port is occupied, choose
 another unprivileged local port with `PHANTOWD_PREVIEW_PORT`.
-This static fixture server does not implement policy validation or sessions;
-the proposal form requires the real authenticated development API for that.
+In **Settings**, choose **Show saved settings** to inspect the sample
+configuration. The preview hides account changes, backup downloads, restore
+and network trials. Use the authenticated development API for these controls
+and for policy validation.
+
+**Technical details** displays each kernel block device in binary units,
+including small partitions. A partition can belong to a listed disk, so these
+rows cannot be added to estimate usable storage. **Overview** totals the
+mounted data volumes and **Storage** shows each volume separately.
 
 Guest initialization probes the GET endpoints and QEMU-only authentication
 flow, verifies that QEMU's root block node appears through sysfs without being
