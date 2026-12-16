@@ -27,13 +27,16 @@ const PhantoWDWorkspace = (() => {
   let page = "overview";
   let demo = false;
   let readingEnabled = false;
+  // A local NAS can respond even when the browser reports no connectivity.
+  // Pause on an interruption until a fresh snapshot or an online event.
+  let interrupted = false;
   let capacityObservedAt;
   let sampleTimer;
   let request;
   let previous;
   let points = [];
   const isFileUser = () => demo && element("preview-role").value === "file-user";
-  const canSample = () => readingEnabled && page === "overview" && navigator.onLine &&
+  const canSample = () => readingEnabled && !interrupted && page === "overview" &&
     !document.hidden && !element("dashboard-content").hidden;
 
   function navigate(focus = false) {
@@ -60,7 +63,7 @@ const PhantoWDWorkspace = (() => {
   }
 
   function loadPage() {
-    if (!readingEnabled || !navigator.onLine || element("dashboard-content").hidden || isFileUser()) return;
+    if (!readingEnabled || interrupted || element("dashboard-content").hidden || isFileUser()) return;
     if (page === "storage" && (capacityObservedAt === undefined || performance.now() - capacityObservedAt >= capacityMaxAge)) {
       void loadVolumeSpace({ includeInSupport: false });
     } else if (page === "users") {
@@ -433,6 +436,7 @@ const PhantoWDWorkspace = (() => {
     element("settings-demo").hidden = !demo;
     element("backup-demo").hidden = !demo;
     readingEnabled = true;
+    interrupted = false;
     if (loadCurrentView && (first || page === "storage" || page === "users")) loadPage();
     record(system);
     schedule();
@@ -519,10 +523,14 @@ const PhantoWDWorkspace = (() => {
   window.addEventListener("hashchange", () => navigate(true));
   window.addEventListener("resize", draw);
   window.addEventListener("offline", () => {
+    interrupted = true;
     cancelPending();
     if (readingEnabled) markUnavailable();
   });
-  window.addEventListener("online", resumeSampling);
+  window.addEventListener("online", () => {
+    interrupted = false;
+    resumeSampling();
+  });
   document.addEventListener("visibilitychange", resumeSampling);
   element("skip-to-content").addEventListener("click", (event) => {
     event.preventDefault();
