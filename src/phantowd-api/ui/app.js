@@ -1394,6 +1394,7 @@ function syncPolicyNFS() {
   byId("policy-nfs-fields").disabled = !enabled;
   byId("policy-smb-fields").hidden = enabled;
   byId("policy-smb-fields").disabled = enabled;
+  renderServiceFolderConflict();
 }
 
 function clearPolicyDraft() {
