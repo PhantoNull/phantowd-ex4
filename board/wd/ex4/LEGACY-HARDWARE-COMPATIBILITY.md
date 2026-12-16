@@ -98,6 +98,39 @@ consumer and all alternate modes remain incomplete. These constants are not a
 calibrated replacement fan profile. Thermal implementation/testing is not opened
 by this document or made a research-release gate.
 
+## Fan tachometer evidence
+
+The three [EX4 packages](HARDWARE-QUALIFICATION.md) from WD releases
+2.12.127, 2.12.144 and 2.13.108 contain byte-identical `usrlib/libshare.so`
+(SHA-256 `78abf720bc3898795ac07056d7cabd5ac50fbc901790c4a8bb059ec4d4087bd8`).
+Static inspection of this library and the 2.13.108 fan service separates
+three paths.
+
+- The fan service calls `getFanrpm`. Its status helper reads bit 7 of the
+  SoC register at offset `0x10150`. The [Kirkwood device tree](https://github.com/gregkh/linux/blob/v6.18.68/arch/arm/boot/dts/marvell/kirkwood.dtsi)
+  places the second GPIO bank at `0x10140`. The [MVEBU driver](https://github.com/gregkh/linux/blob/v6.18.68/drivers/gpio/gpio-mvebu.c)
+  puts data input at offset `0x10`. Together they point to **gpio1 line 7**
+  ([MPP39](https://github.com/gregkh/linux/blob/v6.18.68/drivers/pinctrl/mvebu/pinctrl-kirkwood.c)).
+  This is a controller-relative candidate. Linux device numbering, pin
+  multiplexing, polarity and physical continuity still need verification.
+- `getFanPluse` counts both changes of level, with a nominal one-second
+  wall-clock interval and a 200,000-iteration cap. It starts with an assumed
+  high level. `getFanrpm` returns zero for counts below two and otherwise
+  multiplies by 15. A complete second would imply four changes per revolution,
+  or **two rising edges per revolution** for a clean square wave. Early exit,
+  missed transitions and the initial state can bias the estimate. Avoid
+  using the multiplier on a rising-edge count. A reading of 30 rising edges
+  in one second would correspond to 900 RPM under that hypothesis.
+- `LIB_Set_Fan_Speed` in `libtemperature.so` requests a `FanControl` mode.
+  The service also formats the RPM as text for `FanSpeed`. Neither operation
+  measures a response. The GPIO input remains separate from the MCU command.
+
+Stage B3 disables both GPIO banks and UART1. No board default follows from
+these static findings. During [qualification](THERMAL-QUALIFICATION.md),
+compare each candidate signal to an independent shaft reference across the
+operating range and verify line identity, edge losses, timing and stop behavior.
+The MVEBU driver documents a possible race when emulating both-edge triggers.
+
 ## Community tests on the original EX4
 
 The [Doozan EX4 thread](https://forum.doozan.com/read.php?2,134686) records
@@ -164,6 +197,7 @@ VMAs below refer to the named original ELF, not live hardware addresses.
 | network | Resolver option dispatch 0x9d68 ->0x9eec -> writer 0x8dec |
 | set_wol | Default two-port dispatch 0x90f0..0x9104 |
 | up_send_ctl / up_read_daemon | FanControl 0x90d0; string-family FanSpeed 0xac60; ACK producer 0x9008..0x9060 |
+| libshare.so | getFanStatus 0x7eb0, getFanPluse 0x7ecc, getFanrpm 0x7fc0 |
 | fan_control | Auto loop 0xa8ec..0xad2c; normalization 0xa130; warning/pending-shutdown 0x9c1c |
 
 For current product scope and task dependencies, use the
