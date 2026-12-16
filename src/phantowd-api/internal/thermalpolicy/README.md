@@ -50,6 +50,13 @@ does not count as silence. The original acquisition start governs freshness
 and the entire capture contributes to skew. An interrupted or untrusted
 counter cannot establish either motion or a confirmed stop.
 
+With individual edge windows the policy checks all observed gaps. The
+supervisor retains the last edge and sequence boundary by value after
+admission. Successive recordings must be contiguous. A pause spanning the
+boundary contributes to the same silence check. An aggregate cannot replace
+a recording in this operating session.
+[Recording format](../../../../board/wd/ex4/THERMAL-QUALIFICATION.md#replay-recorded-gpio-events)
+
 ### Supervision
 
 Readiness represents one snapshot. `Supervisor` owns a copy of the qualified

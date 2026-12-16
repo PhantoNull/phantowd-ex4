@@ -115,6 +115,41 @@ Record the observed fan, shutdown and subsequent restart separately. The
 uses synthetic timestamps and limits for software testing. Use measured values
 and their uncertainty for an EX4 trial.
 
+### Replay recorded GPIO events
+
+For a single-line Linux GPIO v2 recording, add `gpio_line_offset` and
+`gpio_timestamp_error_ns` to the calibrated pulse profile. Use the reviewed
+controller-relative offset and a nonnegative bound on timestamp uncertainty
+including interrupt latency. The [legacy input](LEGACY-HARDWARE-COMPATIBILITY.md#fan-tachometer-evidence)
+is a candidate for comparison. No pin or calibration is selected by default.
+
+Keep the capture timing bounds and `continuous` flag. Replace the aggregate
+count and last-pulse fields with the following fields in each `tachometer`.
+
+| Field | Required evidence |
+| --- | --- |
+| `start_seqno` | Sequence immediately before the gate, zero at the beginning of a new request. |
+| `end_seqno` | Sequence at the end of the gate, independently retained before export. |
+| `gpio_v2_events_base64` | Standard padded base64 of the original little-endian [Linux line event records](https://github.com/gregkh/linux/blob/v6.18.68/include/uapi/linux/gpio.h). Use an empty string only for verified zero events. |
+
+Use a single rising-edge request on the same monotonic clock throughout.
+Preserve the device identity, request configuration and raw records with the
+private run. Both sequence fields in each 48-byte record must advance together.
+The opening and closing sequence numbers must account for the complete
+recording. Do not infer the closing sequence from a potentially truncated
+file. A valid sequence alone cannot prove electrical continuity or exclude
+events missed by the kernel. Mark incomplete acquisition as interrupted.
+
+The supervisor checks the gaps before, between and after events. After
+admission, adjacent captures must share an identical time boundary and
+sequence number. The final edge carries forward so a pause split across
+captures still counts. Missing records or timing ambiguities cannot establish
+a healthy fan. A lost signal still requires independent diagnosis to
+distinguish a stopped rotor from failed instrumentation. No device is opened
+by the [replay decoder](../../../src/phantowd-api/cmd/ex4-cooling-replay/gpio.go).
+
+### Previous replay results
+
 At `6ccfa97b`, the host replay and its ARMv5 build agreed byte for byte on
 32 assessments across ten synthetic three-channel traces. They also agreed on
 the exit codes and diagnostics for an expected-decision mismatch and an

@@ -13,10 +13,13 @@ import (
 // over a fixed gate. Continuous requires an independently verified counter
 // with no gaps, wrap, reset or lost edges. It does not mean the rotor moved.
 type TachometerCapture struct {
-	Start, End *AcquisitionWindow
-	LastPulse  *AcquisitionWindow // required exactly when Pulses is positive
-	Pulses     uint32
-	Continuous bool
+	Start, End     *AcquisitionWindow
+	LastPulse      *AcquisitionWindow  // for a positive aggregate count
+	Edges          []AcquisitionWindow // an ordered recording instead of LastPulse
+	SequenceBefore uint32              // event immediately before a recorded gate
+	previous       *AcquisitionWindow  // retained by the supervisor for adjacent gates
+	Pulses         uint32
+	Continuous     bool
 }
 
 // compareRate compares average RPM with a limit without division or rounding.
@@ -49,14 +52,8 @@ func (p Profile) assessFan(now time.Duration, snapshot Snapshot) (*AcquisitionWi
 
 	// Silence is observed only up to the end of the gate. Time after the
 	// counter stopped sampling is not evidence that the rotor stopped.
-	last := tach.LastPulse
-	if tach.Pulses == 0 {
-		if last != nil {
-			return nil, FanUnavailable
-		}
-		last = tach.Start
-	} else if !last.fresh(now, p.MaximumAge) ||
-		last.Earliest < tach.Start.Latest || last.Latest > tach.End.Earliest {
+	minGap, maxGap, ok := tach.silence()
+	if !ok {
 		return nil, FanUnavailable
 	}
 
@@ -67,14 +64,78 @@ func (p Profile) assessFan(now time.Duration, snapshot Snapshot) (*AcquisitionWi
 	longest := window.Latest - window.Earliest
 	upper := uint64(tach.Pulses) + 1
 	lower := uint64(max(tach.Pulses, 1) - 1)
-	if tach.End.Earliest-last.Latest > p.MaximumFanPulseSilence ||
+	if minGap > p.MaximumFanPulseSilence ||
 		compareRate(upper, shortest, p.FanPulsesPerRevolution, p.MinimumFanRPM) < 0 {
 		return window, FanTooSlow
 	}
-	if tach.End.Latest-last.Earliest > p.MaximumFanPulseSilence ||
+	if maxGap > p.MaximumFanPulseSilence ||
 		compareRate(lower, longest, p.FanPulsesPerRevolution, p.MinimumFanRPM) < 0 ||
 		compareRate(upper, shortest, p.FanPulsesPerRevolution, p.MaximumFanRPM) > 0 {
 		return nil, FanUnavailable
 	}
 	return window, 0
+}
+
+// silence bounds the longest observed pause. An aggregate can establish
+// only terminal silence. A recording covers the interior intervals too.
+func (t TachometerCapture) silence() (time.Duration, time.Duration, bool) {
+	last := t.Start
+	var lower, upper time.Duration
+	note := func(edge *AcquisitionWindow) {
+		lower = max(lower, edge.Earliest-last.Latest)
+		upper = max(upper, edge.Latest-last.Earliest)
+		last = edge
+	}
+	if t.Edges != nil {
+		if t.LastPulse != nil || uint64(len(t.Edges)) != uint64(t.Pulses) || t.SequenceBefore+t.Pulses < t.SequenceBefore {
+			return 0, 0, false
+		}
+		if t.previous != nil {
+			last = t.previous
+		}
+		for i := range t.Edges {
+			edge := &t.Edges[i]
+			if edge.Earliest < t.Start.Latest || edge.Earliest > edge.Latest || edge.Latest > t.End.Earliest ||
+				((i > 0 || t.previous != nil) && edge.Earliest <= last.Latest) {
+				return 0, 0, false
+			}
+			note(edge)
+		}
+	} else if t.Pulses > 0 {
+		last = t.LastPulse
+		if last == nil || last.Earliest < t.Start.Latest || last.Earliest > last.Latest || last.Latest > t.End.Earliest {
+			return 0, 0, false
+		}
+	} else if t.LastPulse != nil {
+		return 0, 0, false
+	}
+	note(t.End)
+	return lower, upper, true
+}
+
+// fanBoundary preserves the final edge of an accepted recording by value.
+// Only adjacent gates from the same uninterrupted request can share a gap.
+type fanBoundary struct {
+	end, last AcquisitionWindow
+	sequence  uint32
+}
+
+func (b *fanBoundary) join(c *TachometerCapture) *TachometerCapture {
+	if b == nil || c == nil {
+		return c
+	}
+	next := *c
+	if c.Edges == nil || c.Start == nil || *c.Start != b.end || c.SequenceBefore != b.sequence {
+		next.Continuous = false
+	} else {
+		next.previous = &b.last
+	}
+	return &next
+}
+
+func (c *TachometerCapture) boundary() *fanBoundary {
+	if c == nil || len(c.Edges) == 0 {
+		return nil
+	}
+	return &fanBoundary{end: *c.End, last: c.Edges[len(c.Edges)-1], sequence: c.SequenceBefore + c.Pulses}
 }

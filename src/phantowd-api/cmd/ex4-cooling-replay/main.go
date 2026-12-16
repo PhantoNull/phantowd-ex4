@@ -22,6 +22,8 @@ import (
 const maxTraceBytes = 1 << 20
 
 var traceKeys = map[string]bool{
+	"gpio_line_offset": true, "gpio_timestamp_error_ns": true,
+	"start_seqno": true, "end_seqno": true, "gpio_v2_events_base64": true,
 	"format": true, "profile": true, "steps": true,
 	"temperatures": true, "soc": true, "thermistor_1": true, "thermistor_2": true,
 	"minimum_millicelsius": true, "warning_millicelsius": true,
@@ -48,6 +50,8 @@ type limits struct {
 }
 
 type profile struct {
+	GPIOLine            *uint32           `json:"gpio_line_offset"`
+	GPIOErrorNS         *time.Duration    `json:"gpio_timestamp_error_ns"`
 	MaximumSilenceNS    *time.Duration    `json:"maximum_fan_pulse_silence_ns"`
 	PulsesPerRevolution *uint32           `json:"fan_pulses_per_revolution"`
 	Temperatures        map[string]limits `json:"temperatures"`
@@ -63,6 +67,11 @@ func (p profile) supervisor() (*thermalpolicy.Supervisor, error) {
 		Temperatures:  make(map[thermalpolicy.TemperatureSource]thermalpolicy.TemperatureLimits),
 		MinimumFanRPM: p.MinimumFanRPM, MaximumFanRPM: p.MaximumFanRPM,
 		MaximumAge: p.MaximumAgeNS, MaximumSkew: p.MaximumSkewNS, MaximumWarningDuration: p.MaximumWarningNS,
+	}
+	if p.GPIOLine != nil || p.GPIOErrorNS != nil {
+		if p.PulsesPerRevolution == nil || p.GPIOLine == nil || p.GPIOErrorNS == nil || *p.GPIOErrorNS < 0 || *p.GPIOErrorNS > p.MaximumAgeNS {
+			return nil, errors.New("GPIO replay requires a calibrated line and time uncertainty")
+		}
 	}
 	if p.PulsesPerRevolution != nil || p.MaximumSilenceNS != nil {
 		if p.PulsesPerRevolution == nil || *p.PulsesPerRevolution == 0 || p.MaximumSilenceNS == nil || *p.MaximumSilenceNS <= 0 {
@@ -109,6 +118,9 @@ type outcome struct {
 }
 
 type tachometer struct {
+	Events        *string        `json:"gpio_v2_events_base64"`
+	StartSequence *uint32        `json:"start_seqno"`
+	EndSequence   *uint32        `json:"end_seqno"`
 	LastEarliest  *time.Duration `json:"last_pulse_earliest_ns"`
 	LastLatest    *time.Duration `json:"last_pulse_latest_ns"`
 	StartEarliest *time.Duration `json:"start_earliest_ns"`
@@ -136,21 +148,31 @@ func (s step) observations(profile profile) (thermalpolicy.Snapshot, error) {
 		return snapshot, errors.New("fan observation conflicts with the selected source")
 	}
 	if t := s.Tachometer; t != nil {
-		if t.StartEarliest == nil || t.StartLatest == nil || t.EndEarliest == nil || t.EndLatest == nil || t.Pulses == nil || t.Continuous == nil {
-			return snapshot, errors.New("tachometer requires count, continuity and both time windows")
+		if t.StartEarliest == nil || t.StartLatest == nil || t.EndEarliest == nil || t.EndLatest == nil || t.Continuous == nil {
+			return snapshot, errors.New("tachometer requires continuity and both time windows")
 		}
 		snapshot.Tachometer = &thermalpolicy.TachometerCapture{
-			Start:  &thermalpolicy.AcquisitionWindow{Earliest: *t.StartEarliest, Latest: *t.StartLatest},
-			End:    &thermalpolicy.AcquisitionWindow{Earliest: *t.EndEarliest, Latest: *t.EndLatest},
-			Pulses: *t.Pulses, Continuous: *t.Continuous,
+			Start:      &thermalpolicy.AcquisitionWindow{Earliest: *t.StartEarliest, Latest: *t.StartLatest},
+			End:        &thermalpolicy.AcquisitionWindow{Earliest: *t.EndEarliest, Latest: *t.EndLatest},
+			Continuous: *t.Continuous,
 		}
-		if *t.Pulses > 0 {
-			if t.LastEarliest == nil || t.LastLatest == nil {
-				return snapshot, errors.New("positive count requires the last pulse window")
+		if profile.GPIOLine != nil {
+			if err := t.recordedGPIO(profile, snapshot.Tachometer); err != nil {
+				return snapshot, err
 			}
-			snapshot.Tachometer.LastPulse = &thermalpolicy.AcquisitionWindow{Earliest: *t.LastEarliest, Latest: *t.LastLatest}
-		} else if t.LastEarliest != nil || t.LastLatest != nil {
-			return snapshot, errors.New("zero count conflicts with a last pulse")
+		} else {
+			if t.Pulses == nil || t.Events != nil || t.StartSequence != nil || t.EndSequence != nil {
+				return snapshot, errors.New("expected only a tachometer count and last edge bounds")
+			}
+			snapshot.Tachometer.Pulses = *t.Pulses
+			if *t.Pulses > 0 {
+				if t.LastEarliest == nil || t.LastLatest == nil {
+					return snapshot, errors.New("positive count requires the last pulse window")
+				}
+				snapshot.Tachometer.LastPulse = &thermalpolicy.AcquisitionWindow{Earliest: *t.LastEarliest, Latest: *t.LastLatest}
+			} else if t.LastEarliest != nil || t.LastLatest != nil {
+				return snapshot, errors.New("zero count conflicts with a last pulse")
+			}
 		}
 	}
 	snapshot.Fan, err = s.Fan.observation()

@@ -23,6 +23,7 @@ type Supervisor struct {
 	warningSince        time.Duration
 	warningActive       bool
 	shutdownIssues      Issue
+	lastFanGate         *fanBoundary
 }
 
 func NewSupervisor(profile Profile) (*Supervisor, error) {
@@ -121,6 +122,7 @@ func (s *Supervisor) evaluate(now time.Duration, snapshot Snapshot, admit bool) 
 		decision = decide(s.phase, InvalidInput)
 	} else {
 		s.lastCheck = now
+		snapshot.Tachometer = s.lastFanGate.join(snapshot.Tachometer)
 		decision, oldest = assessSnapshot(s.profile, s.phase, now, snapshot)
 	}
 	observationDeadline := deadlineAfter(oldest, s.profile.MaximumAge)
@@ -156,6 +158,7 @@ func (s *Supervisor) evaluate(now time.Duration, snapshot Snapshot, admit bool) 
 	}
 	if s.phase == Operating && (decision.Action == Ready || decision.Action == CoolingRequired) {
 		s.observationDeadline = observationDeadline
+		s.lastFanGate = snapshot.Tachometer.boundary()
 	}
 	return decision
 }

@@ -3514,7 +3514,11 @@ stop conditions and suitable equipment/media; not ordinary software work.
   accept a calibrated continuous pulse count with acquisition and last-edge
   bounds. Synthetic tests cover an ambiguous speed, a complete stop, a late
   stop hidden by an acceptable average, interrupted observations and the
-  retained shutdown reason after supervisor loss. Board acquisition, measured
+  retained shutdown reason after supervisor loss. The [Linux GPIO recording
+  replay](board/wd/ex4/THERMAL-QUALIFICATION.md#replay-recorded-gpio-events)
+  checks sequence loss and pauses both within and across consecutive samples.
+  The candidate tachometer line comes from three matching WD libraries and
+  the pinned Kirkwood kernel. Board acquisition, measured
   limits, control and physical shutdown remain open.
   The dashboard and sanitized support report now share validation of the
   sensor state and millidegree value. A failed system refresh clears the temperature from both.

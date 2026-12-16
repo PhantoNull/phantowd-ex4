@@ -140,3 +140,56 @@ func FuzzTachometerRate(f *testing.F) {
 		}
 	})
 }
+
+func recordedTachSample(at time.Duration, sequence uint32) (Profile, Snapshot) {
+	p, s := tachSample(at, 30)
+	c := s.Tachometer
+	c.LastPulse = nil
+	c.SequenceBefore = sequence
+	for i := 1; i <= 30; i++ {
+		c.Edges = append(c.Edges, *windowAt(at - time.Second + time.Duration(i)*33*time.Millisecond))
+	}
+	return p, s
+}
+
+func TestFanTachometerRecordedInput(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		edit func(*TachometerCapture)
+	}{
+		{"mixed reports", func(c *TachometerCapture) { c.LastPulse = windowAt(current) }},
+		{"truncated", func(c *TachometerCapture) { c.Edges = c.Edges[:29] }},
+		{"sequence wrap", func(c *TachometerCapture) { c.SequenceBefore = math.MaxUint32 - 10 }},
+		{"overlapping edges", func(c *TachometerCapture) { c.Edges[1].Earliest = c.Edges[0].Latest }},
+		{"invalid edge", func(c *TachometerCapture) { c.Edges[5].Earliest++ }},
+		{"outside gate", func(c *TachometerCapture) { c.Edges[0].Earliest = c.Start.Earliest - 1 }},
+		{"unverified", func(c *TachometerCapture) { c.Continuous = false }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, s := recordedTachSample(current, 1)
+			tc.edit(s.Tachometer)
+			requireDecision(t, Assess(p, Startup, current, s), Decision{Hold, FanUnavailable})
+			requireDecision(t, Assess(p, Operating, current, s), Decision{ShutdownRequired, FanUnavailable})
+		})
+	}
+}
+
+func TestFanTachometerBoundaryIsOwned(t *testing.T) {
+	p, first := recordedTachSample(current, 40)
+	owner := createSupervisor(t, p)
+	requireDecision(t, owner.Admit(current, first), Decision{Action: Ready})
+	// Reusing the reader's buffers must not change the retained end or last edge.
+	first.Tachometer.Edges[29] = *windowAt(current)
+	first.Tachometer.End.Latest++
+	_, next := recordedTachSample(current+time.Second, 70)
+	for i := range next.Tachometer.Edges {
+		next.Tachometer.Edges[i] = *windowAt(current + time.Duration(95+i*30)*time.Millisecond)
+	}
+	want := Decision{ShutdownRequired, FanTooSlow}
+	requireDecision(t, owner.Observe(current+time.Second, next), want)
+	if next.Tachometer.previous != nil || !next.Tachometer.Continuous {
+		t.Fatal("supervisor modified caller input")
+	}
+	_, healthy := recordedTachSample(current+2*time.Second, 100)
+	requireDecision(t, owner.Admit(current+2*time.Second, healthy), want)
+}
