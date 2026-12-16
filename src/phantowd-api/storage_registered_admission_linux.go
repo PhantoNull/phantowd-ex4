@@ -86,15 +86,18 @@ func verifyRegisteredDiskGenerations(sysfs fs.FS, disks []mountedPhysicalDiskIde
 // admitRegisteredStorage reconciles an independently approved complete roster
 // with the registry and the fixed current kernel namespace. It mounts only
 // already-mounted roots; the supervisor serializes changes to the namespace.
-func admitRegisteredStorage(ctx context.Context, directory *os.File, revision uint64, approved []registeredStorageGrant) (*registeredStorage, error) {
+func admitRegisteredStorage(ctx context.Context, directory *os.File, revision uint64, approved []registeredStorageGrant, cooling *rc0RuntimeCooling) (*registeredStorage, error) {
 	if ctx == nil || ctx.Err() != nil || revision == 0 {
 		return nil, volumeregistry.ErrObservation
+	}
+	if err := cooling.verify(ctx); err != nil {
+		return nil, err
 	}
 	reader, err := volumeregistry.Open(directory)
 	if err != nil {
 		return nil, err
 	}
-	lifetime := &registeredStorage{reader: reader}
+	lifetime := &registeredStorage{reader: reader, cooling: cooling}
 	fail := func(cause error) (*registeredStorage, error) {
 		result, retain := constructionreview.Rollback(cause, func() error { return lifetime.Close(context.WithoutCancel(ctx)) })
 		if retain {
@@ -137,6 +140,10 @@ func admitRegisteredStorage(ctx context.Context, directory *os.File, revision ui
 	}
 	var evidence []mountowner.MountedVolumeEvidence
 	if len(grants) != 0 {
+		// Registry and disk discovery may outlive the original observation.
+		if err := cooling.verify(ctx); err != nil {
+			return fail(err)
+		}
 		lifetime.roster, err = mountowner.AdmitLinuxMountedRoster(ctx, grants)
 		if err != nil {
 			return fail(err)
@@ -152,6 +159,11 @@ func admitRegisteredStorage(ctx context.Context, directory *os.File, revision ui
 		return fail(fmt.Errorf("recheck storage scope after bind: %w", volumeregistry.ErrObservation))
 	}
 	if _, err := lifetime.Volumes(ctx); err != nil {
+		return fail(err)
+	}
+	// A loss during mount construction must unwind the binds and registry
+	// lock before any protocol owner can receive this roster.
+	if err := cooling.verify(ctx); err != nil {
 		return fail(err)
 	}
 	return lifetime, nil

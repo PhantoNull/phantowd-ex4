@@ -28,6 +28,21 @@ after the observation returns. The root console command continues to report
 the current platform observation, which can differ from the supervisor's
 retained decision.
 
+## Cooling loss during volume setup
+
+The [NFS peer test](../../../support/qemu-nfs-peer.py) exercises a real
+service bind in an isolated ARMv5 server guest. The fixture feeds synthetic
+tachometer readings into the thermal supervisor. As soon as the kernel
+reports the service target as a mount root, the fixture supplies a complete
+second without pulses and cancels the caller. The test requires a latched
+fan fault, removal of the temporary bind and clean reacquisition of the
+registry writer. A subsequent healthy sample cannot restore admission to
+the failed owner. A separate QEMU owner then runs the ordinary two-guest
+NFS test, including remote writes and clean teardown.
+
+This rehearsal leaves the original source mount in place. It tests rollback
+of the service mount, without actuating a fan or powering down a board.
+
 ## Evidence per run
 
 Bind each run to the board, controller and bootloader revisions, image

@@ -302,6 +302,14 @@ service startup. An authenticated administrator can still check management
 and see `cooling_unverified` beside each requested service. The exact
 Versatile PB research profile continues to support the isolated QEMU
 rehearsals. The cooling hold leaves saved policy and the boot grant intact.
+The supervisor checks cooling before opening the volume registry, before
+creating service binds and again after validating the mounted set. A missing
+owner or observer cannot authorize storage. If cooling fails during setup,
+the storage owner rolls back the service binds and releases the registry
+before reporting failure. An incomplete rollback requires review. This
+failure stops that startup attempt. A management-only boot with no volume
+approval does not need a data-service owner.
+
 During a rehearsal, the SMB, NFS and iSCSI owners recheck the same admission
 basis. Loss latches `cooling_unverified` for the lifetime and the owners
 quarantine their original ingress. HTTPS remains available for review.

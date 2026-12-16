@@ -3480,6 +3480,10 @@ stop conditions and suitable equipment/media; not ordinary software work.
   `cooling_unverified` over authenticated HTTPS. The exact Versatile PB research
   profile still runs the isolated software rehearsals. A guest fixture with
   inaccessible board evidence verifies the hold with all three services requested.
+  The storage owner requires cooling at registry entry, before service
+  mounts and before handoff. A [two-guest rehearsal](board/wd/ex4/THERMAL-QUALIFICATION.md#cooling-loss-during-volume-setup)
+  exercises a synthetic fan stop and caller cancellation during a real bind.
+  It checks rollback, registry release and refusal to resume the failed owner.
   Active QEMU service owners now share a rechecked admission basis with
   sticky loss. The two-guest mixed fixture completes writes over SMB, NFS and
   iSCSI, then covers the board evidence while the sessions remain open. The
