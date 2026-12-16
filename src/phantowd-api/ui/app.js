@@ -5,7 +5,6 @@
 
 const byId = (id) => document.getElementById(id);
 const mib = (bytes) => `${(bytes / (1024 * 1024)).toFixed(0)} MiB`;
-const gib = (bytes) => `${(bytes / (1024 ** 3)).toFixed(bytes >= 1024 ** 4 ? 1 : 0)} ${bytes >= 1024 ** 4 ? "TiB" : "GiB"}`;
 const workspace = typeof PhantoWDWorkspace === "undefined" ? null : PhantoWDWorkspace;
 
 function setText(id, value) {
@@ -55,7 +54,7 @@ function validSystemObservation(system) {
     typeof system.flashable === "boolean" && typeof system.hardware_validated === "boolean";
 }
 
-function renderSystem(system) {
+function renderSystem(system, { loadCurrentView = true } = {}) {
   if (!validSystemObservation(system)) throw new Error("System observation is invalid.");
   const buildLabel = system.target === "qemu-armv5" ? "Emulated NAS" :
     system.target === "ui-preview-fixture" ? "Demo NAS" : "Connected";
@@ -114,7 +113,7 @@ function renderSystem(system) {
   observedAt.textContent = formattedTime ? `Last observed ${formattedTime}` : "Observation time unavailable";
   if (formattedTime) observedAt.dateTime = new Date(system.observed_at).toISOString();
   else observedAt.removeAttribute("datetime");
-  workspace?.systemObserved(system);
+  workspace?.systemObserved(system, loadCurrentView);
 }
 
 function setManagementExecutable(sha256) {
@@ -237,7 +236,8 @@ function renderStorage(storage) {
 
     const capacity = document.createElement("span");
     capacity.className = "device-capacity";
-    capacity.textContent = Number.isFinite(Number(item.size_bytes)) ? gib(Number(item.size_bytes)) : "Unknown";
+    capacity.textContent = Number.isSafeInteger(item.size_bytes) && item.size_bytes >= 0
+      ? formatVolumeBytes(BigInt(item.size_bytes)) : "Unknown";
 
     const identities = document.createElement("div");
     identities.className = "identity-list";
@@ -270,6 +270,11 @@ function validArrayObservation(inventory) {
   }
   return true;
 }
+
+const arraySyncLabels = new Map([
+  ["recover", "Rebuilding"], ["resync", "Resyncing"], ["reshape", "Reshaping"],
+  ["check", "Checking"], ["repair", "Repairing"], ["frozen", "Paused"],
+]);
 
 function renderArrays(inventory) {
   if (!validArrayObservation(inventory)) throw new Error("RAID observation is invalid.");
@@ -314,17 +319,23 @@ function renderArrays(inventory) {
     const active = Number(array.active_devices);
     const degraded = Number(array.degraded_devices);
     deviceState.textContent = Number.isInteger(expected) && Number.isInteger(active) ?
-      `${active}/${expected} active${degraded > 0 ? ` · ${degraded} degraded` : ""}` : "device counts unavailable";
+      `${active} of ${expected} drives active${degraded > 0 ? ` · ${degraded} degraded` : ""}` : "Drive count unavailable";
 
-    const members = document.createElement("span");
+    const members = document.createElement("details");
+    members.className = "array-members";
     const names = Array.isArray(array.members) ? array.members.map((member) => member.name).filter(Boolean) : [];
-    members.textContent = names.length > 0 ? `Members: ${names.join(", ")}` : "Member list unavailable";
+    const memberTitle = document.createElement("summary");
+    memberTitle.textContent = "Member devices";
+    const memberNames = document.createElement("span");
+    memberNames.textContent = names.length > 0 ? names.join(", ") : "Member list unavailable";
+    members.append(memberTitle, memberNames);
 
     const sync = document.createElement("span");
-    const progress = Number(array.sync_progress_percent);
+    const progress = array.sync_progress_percent;
+    const action = arraySyncLabels.get(array.sync_action) ?? array.sync_action;
     sync.textContent = array.sync_action && array.sync_action !== "idle" ?
-      `${array.sync_action}${Number.isFinite(progress) ? ` · ${progress.toFixed(1)}%` : " · progress unavailable"}` :
-      "No sync action reported";
+      `${action}${Number.isFinite(progress) ? ` · ${progress.toFixed(1)}%` : " · progress unavailable"}` :
+      "No sync in progress";
     row.append(title, health, deviceState, members, sync);
     list.append(row);
   }
@@ -524,6 +535,7 @@ function clearMountObservation() {
 }
 
 const diagnosticBodyLimits = Object.freeze({
+  "/api/v1/file-services/configuration": 1024 * 1024,
   "/api/v1/nas-services/configuration": 2 * 1024 * 1024,
   "/api/v1/nas-services/backup": 1024 * 1024,
   "/api/v1/nas-services/summary": 4096,
@@ -659,6 +671,30 @@ function untilRequestCanceled(signal, read) {
   });
 }
 
+// RC0 accepts only one request at a time across the NAS authority and
+// its file-service projection. Sequence GETs from this tab through the
+// complete body read. Each caller keeps its original deadline. Mutations
+// always go directly to the server and are never queued or retried.
+let nasReadTail;
+function dashboardRequest(path, method, signal, read) {
+  if (method !== "GET" || !(path.startsWith("/api/v1/nas-services/") ||
+      path === servicePath || path === "/api/v1/file-services/backup")) {
+    return untilRequestCanceled(signal, read);
+  }
+  const previous = nasReadTail;
+  const result = untilRequestCanceled(signal, async () => {
+    if (previous) await previous;
+    if (signal.aborted) throw Object.assign(new Error("Request canceled."), { name: "AbortError" });
+    return read();
+  });
+  // An expired waiter settles immediately but cannot release its predecessor.
+  const tail = Promise.allSettled([previous, result]).then(() => {
+    if (nasReadTail === tail) nasReadTail = undefined;
+  });
+  nasReadTail = tail;
+  return result;
+}
+
 async function fetchDocument(path, { signal } = {}) {
   const limit = diagnosticBodyLimits[path];
   if (!Number.isSafeInteger(limit)) throw new Error("diagnostic path unavailable");
@@ -668,7 +704,7 @@ async function fetchDocument(path, { signal } = {}) {
     try { return await fetchDocument(path, { signal: controller.signal }); }
     finally { clearTimeout(timeout); }
   }
-  return untilRequestCanceled(signal, async () => {
+  return dashboardRequest(path, "GET", signal, async () => {
     const response = await fetch(path, { method: "GET", headers: { Accept: "application/json" }, cache: "no-store", credentials: "same-origin", signal });
     if (!response.ok) {
       const failure = new Error("diagnostics unavailable");
@@ -679,7 +715,7 @@ async function fetchDocument(path, { signal } = {}) {
       try { Promise.resolve(response.body?.cancel()).catch(() => {}); } catch { /* keep original HTTP refusal */ }
       throw failure;
     }
-    return readBoundedJSON(response, limit, signal, ["/api/v1/nas-services/backup", "/api/v1/nas-services/configuration"].includes(path) ? 65536 : 1024);
+    return readBoundedJSON(response, limit, signal, ["/api/v1/nas-services/backup", "/api/v1/nas-services/configuration", servicePath].includes(path) ? 65536 : 1024);
   });
 }
 
@@ -928,7 +964,7 @@ function clearDiagnosticSnapshot(message) {
   clearMountObservation();
   clearNetworkObservation();
   setButtonBusy(byId("refresh"), false);
-  setText("refresh-label", "Refresh snapshot");
+  setText("refresh-label", "Refresh NAS status");
   setText("snapshot-status", message);
   byId("error-banner").hidden = true;
 }
@@ -976,7 +1012,7 @@ async function refreshSnapshot({ recheckSession = true } = {}) {
     const storageCurrent = storageResult.status === "fulfilled" && validStorageObservation(storageResult.value);
     const arraysCurrent = arraysResult.status === "fulfilled" && validArrayObservation(arraysResult.value);
     const mountsCurrent = mountsResult.status === "fulfilled" && validMountObservation(mountsResult.value);
-    if (systemCurrent) renderSystem(systemResult.value);
+    if (systemCurrent) renderSystem(systemResult.value, { loadCurrentView: recheckSession });
     else {
       clearSystemObservation();
       workspace?.markUnavailable();
@@ -1042,7 +1078,7 @@ async function refreshSnapshot({ recheckSession = true } = {}) {
     if (current()) {
       snapshotController = null;
       setButtonBusy(button, false);
-      label.textContent = "Refresh snapshot";
+      label.textContent = "Refresh NAS status";
     }
   }
 }
@@ -1401,6 +1437,7 @@ function clearPolicyDraft() {
   invalidatePolicyPreview("No proposal validated.");
   const defaults = { "smb-access": "ro", "nfs-enabled": "off", "nfs-access": "ro", squash: "all", uid: "65534", gid: "65534", security: "sys" };
   for (const field of policyFields) byId(`policy-${field}`).value = defaults[field] ?? "";
+  workspace?.useRegisteredVolume();
   syncPolicyNFS();
 }
 

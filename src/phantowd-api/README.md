@@ -37,6 +37,33 @@ It is included only in the non-flashable QEMU development configuration and
 contains an embedded browser dashboard with read-only diagnostics and a
 non-mutating desired file-share preview form.
 
+Overview reports capacity across mounted data volumes and recent CPU and
+memory usage. Storage shows each volume and its space for new files.
+Shared folders lists saved SMB shares and NFS exports with their access rules.
+The service panel reports which protocols are running. Select Edit on a folder
+to open its existing definition, or Add folder to start a draft. The volume
+picker fills in the filesystem identity for registered volumes. A change still
+requires explicit review and save. File access shows the saved SMB folders
+and permissions for each file user alongside their recorded account status.
+Settings contains administrator credentials and NAS backups.
+
+To add a folder with SMB access or grant access to another file user, choose
+an enabled user in the editor. Review reads the account registry again and
+uses its exact ID and login. A missing registry, disabled account or conflicting
+saved reference prevents a new grant. Removing an old grant remains possible
+when its account is unavailable. NFS rules apply to clients independently.
+The standalone form can still validate a hypothetical proposal.
+
+The dashboard sequences NAS configuration and status reads within each
+browser tab because those routes share a single request slot. Waiting uses
+the original request deadline. A read canceled while waiting never
+reaches the server. Saves still require a separate explicit action.
+
+The account list reads the saved folder policy separately from the account
+journals. An ID or login mismatch is shown for review. A failed policy read
+leaves account status and the disable workflow available. These observations
+describe saved permissions only. Check the service and client for live access.
+
 The [share configuration package](shareconfig/README.md) validates the first
 desired-policy schema for volumes, file-service users and share grants. It is
 exercised with synthetic fixtures in the QEMU self-test and accepted by the
@@ -2654,8 +2681,15 @@ It binds only to `127.0.0.1:18081` and serves clearly labelled synthetic
 system, block-device, and software-RAID fixtures; it is not connected to the
 NAS and is never packaged into firmware. If that port is occupied, choose
 another unprivileged local port with `PHANTOWD_PREVIEW_PORT`.
-This static fixture server does not implement policy validation or sessions;
-the proposal form requires the real authenticated development API for that.
+In **Settings**, choose **Show saved settings** to inspect the sample
+configuration. The preview hides account changes, backup downloads, restore
+and network trials. Use the authenticated development API for these controls
+and for policy validation.
+
+**Technical details** displays each kernel block device in binary units,
+including small partitions. A partition can belong to a listed disk, so these
+rows cannot be added to estimate usable storage. **Overview** totals the
+mounted data volumes and **Storage** shows each volume separately.
 
 Guest initialization probes the GET endpoints and QEMU-only authentication
 flow, verifies that QEMU's root block node appears through sysfs without being

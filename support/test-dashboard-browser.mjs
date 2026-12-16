@@ -266,8 +266,8 @@ try {
   assert(cookies.some(cookie => cookie.httpOnly && cookie.secure && cookie.sameSite === "Strict"),
     "the browser did not store a strict, secure, HttpOnly session cookie");
   const { nodes } = await send("Accessibility.getFullAXTree");
-  const refresh = nodes.find(node => node.role.value === "button" && node.name?.value === "Refresh snapshot");
-  assert(refresh, "Refresh snapshot button missing from accessibility tree");
+  const refresh = nodes.find(node => node.role.value === "button" && node.name?.value === "Refresh NAS status");
+  assert(refresh, "Refresh NAS status button missing from accessibility tree");
   assert(nodes.some(node => node.role.value === "status" && node.properties?.some(property =>
     property.name === "live" && property.value.value === "polite")), "live status missing from accessibility tree");
   assert(await evaluate(`document.querySelector("#preview-role-control").hidden &&
@@ -352,6 +352,7 @@ try {
   // The host fixture serves the exact embedded UI. Supply the separate
   // supervisor's volume reply, as exercised over real HTTPS by ARMv5 QEMU.
   await visit("storage");
+  await until("initial capacity read did not settle", () => evaluate("volumeSpaceRequest === null"));
   await evaluate(`(() => {
     window.fixtureOriginalFetch = window.fetch;
     window.volumeReads = 0;
@@ -388,7 +389,12 @@ try {
     pending: document.querySelector("#volume-space-load").hasAttribute("aria-disabled"),
     controls: document.querySelector("#volume-space-load").getAttribute("aria-controls"),
     status: document.querySelector("#volume-space-message").textContent,
-    rows: [...document.querySelectorAll("#volume-space-results li")].map(row => row.textContent),
+    rows: [...document.querySelectorAll("#volume-space-results li")].map(row => ({
+      name: row.querySelector("strong").textContent,
+      capacity: row.querySelector("p").textContent,
+      available: row.querySelector(".volume-status").textContent,
+      percent: row.querySelector("meter").value,
+    })),
     contentWidth: document.documentElement.clientWidth,
     pageWidth: document.documentElement.scrollWidth,
   })`);
@@ -397,9 +403,9 @@ try {
   assert.equal(volumeUI.controls, "volume-space-results");
   assert.match(volumeUI.status, /^3 volumes checked at .+, 2 need attention\.$/);
   assert.deepEqual(volumeUI.rows, [
-    `${"a" + "x".repeat(63)} · 1 EiB used of 3 EiB · 1 EiB available`,
-    "data-b · 1 EiB used of 2 EiB · Read-only filesystem",
-    "data-c · 0 bytes used of 1 EiB · No free file entries",
+    { name: "a" + "x".repeat(63), capacity: "1 EiB used of 3 EiB", available: "1 EiB available", percent: 33.3 },
+    { name: "data-b", capacity: "1 EiB used of 2 EiB", available: "Read only", percent: 50 },
+    { name: "data-c", capacity: "0 bytes used of 1 EiB", available: "File limit reached", percent: 0 },
   ]);
   assert.match(await evaluate('document.querySelector("#volume-space-results li").getAttribute("title")'), /29 free file entries/);
   assert.equal(volumeUI.pageWidth, volumeUI.contentWidth, "long volume ID caused horizontal scrolling");
@@ -454,14 +460,95 @@ try {
   await evaluate('document.querySelector("#support-panel").open = false; document.querySelector("#volume-space-load").focus();');
   await pressEnter();
   await until("manual volume read did not start after the review response", () => evaluate("window.volumeReads === 3"));
-  await evaluate('document.querySelector("#refresh").focus()');
+  await evaluate(`window.retiredVolume = { signal: window.volumeSignal, finish: window.releaseVolumeRead };
+    document.querySelector("#refresh").focus()`);
   await pressEnter();
-  await until("refresh did not retire the pending volume read", () => evaluate("window.volumeSignal.aborted && snapshotController === null"));
-  await evaluate("window.releaseVolumeRead()");
-  await evaluate("window.fetch = window.fixtureOriginalFetch; delete window.fixtureOriginalFetch;");
+  await until("refresh did not retire the pending volume read and start a fresh read", () => evaluate(
+    "window.retiredVolume.signal.aborted && window.volumeReads === 4 && !window.volumeSignal.aborted && snapshotController === null"));
+  await evaluate("window.retiredVolume.finish(); delete window.retiredVolume;");
   assert(await evaluate(`document.querySelector("#volume-space-results").hidden &&
     document.querySelector("#volume-space-results").childElementCount === 0 &&
-    document.querySelector("#volume-space-message").textContent === ""`), "a retired reply restored prior volume results");
+    document.querySelector("#volume-space-message").textContent === "Checking volume space…"`), "a retired reply restored prior volume results");
+  await evaluate("window.releaseVolumeRead(true)");
+  await until("fresh storage review did not replace the pending state", () => evaluate(
+    'document.querySelector("#volume-space-message").textContent === "Storage needs review before capacity can be shown."'));
+  assert(await evaluate('document.querySelector("#volume-space-results").childElementCount === 0'));
+  await evaluate("window.fetch = window.fixtureOriginalFetch; delete window.fixtureOriginalFetch;");
+
+  await visit("shares");
+  await until("initial folder read did not settle", () => evaluate("!serviceState.busy && runtimeStatusState.controller === null"));
+  // Selecting a folder from the authenticated inventory enters the existing
+  // review workflow without sending an edit or changing the saved baseline.
+  await evaluate(`(() => {
+    const fetchBefore = window.fetch;
+    window.folderRequests = [];
+    window.folderMode = "normal";
+    window.fetch = (input, options) => {
+      if (input === "/api/v1/nas-services/account-review") {
+        const account = (id, name, state) => ({ id, name, desired_state: state,
+          native_status: "confirmed", samba_status: state, samba_revision: "4" });
+        return Promise.resolve(Response.json({ schema_version: 1, scope: "stored-account-journals",
+          registry_revision: "9", accounts: [account("reader", "reader", "enabled"),
+            account("writer-id", "writer", "enabled"), account("old-id", "retired", "disabled")] }));
+      }
+      if (input !== "/api/v1/file-services/configuration") return fetchBefore(input, options);
+      window.folderRequests.push(options.method);
+      if (window.folderMode === "unavailable") return Promise.resolve(Response.json({}, { status: 503 }));
+      return Promise.resolve(Response.json({
+        schema_version: 1, scope: "development-stored-file-service-policy-only", initialized: true,
+        applied: false, runtime_validated: false, activation_available: false,
+        configuration: {
+          format: "phantowd-file-service-config", schema_version: 1, revision: 4,
+          shares: { format: "phantowd-share-config", schema_version: 1, revision: 4,
+            volumes: [{ id: "archive", filesystem_uuid: "11111111-2222-3333-4444-555555555555" }],
+            users: [{ id: window.folderMode === "mismatch" ? "obsolete" : "reader", name: "reader" }],
+            shares: [{ id: "photos", name: "Family photos", volume_id: "archive", relative_path: "photos",
+              grants: [{ user_id: window.folderMode === "mismatch" ? "obsolete" : "reader", access: "ro" }] }] },
+          nfs: { format: "phantowd-nfs-policy", schema_version: 1, revision: 4, volume_revision: 4, exports: [] },
+        },
+      }));
+    };
+    window.restoreFolderFetch = () => { window.fetch = fetchBefore; };
+    document.querySelector("#service-load").focus();
+  })()`);
+  await pressEnter();
+  await until("authenticated folder inventory did not render", () => evaluate(
+    'document.querySelector("#share-inventory strong")?.textContent === "Family photos"'));
+  await evaluate('document.querySelector("#share-inventory button").focus()');
+  await pressEnter();
+  assert(await evaluate(`document.querySelector("#share-editor").open &&
+    document.querySelector("#share-planner").open && document.querySelector("#service-target").value === "smb:photos" &&
+    document.querySelector("#policy-path").value === "photos" && document.activeElement.id === "service-action" &&
+    document.querySelector("#policy-volume").selectedOptions[0].textContent === "archive" &&
+    document.querySelector("#policy-volume-manual").hidden`));
+  await evaluate('document.querySelector("#share-add").focus()');
+  await pressEnter();
+  assert(await evaluate(`document.activeElement.id === "policy-volume" &&
+    document.querySelector("#service-target").value === "" && document.querySelector("#policy-path").value === ""`));
+  await evaluate(`(() => {
+    const volume = document.querySelector("#policy-volume");
+    volume.value = "11111111-2222-3333-4444-555555555555";
+    volume.dispatchEvent(new Event("change", { bubbles: true }));
+  })()`);
+  assert(await evaluate(`document.querySelector("#policy-volume-manual").hidden &&
+    document.querySelector("#policy-uuid").value === "11111111-2222-3333-4444-555555555555"`));
+  await until("enabled users were not suggested", () => evaluate('document.querySelector("#policy-user-options").options.length === 2'));
+  assert.deepEqual(await evaluate('Array.from(document.querySelector("#policy-user-options").options, option => option.value)'),
+    ["reader", "writer"]);
+  assert.deepEqual(await evaluate("window.folderRequests"), ["GET"]);
+  await visit("users");
+  const permissions = 'Array.from(document.querySelectorAll(".account-folders"), cell => cell.textContent)';
+  await until("saved folder grants missing", () => evaluate(`${permissions}[0]?.includes("Family photos")`));
+  assert.deepEqual(await evaluate(permissions), ["Family photosRead only", "None assigned", "None assigned"]);
+  for (const [mode, expected] of [["mismatch", "Account mismatch"], ["unavailable", "Unavailable"], ["normal", "Family photos"]]) {
+    await evaluate(`window.folderMode = "${mode}"; document.querySelector("${mode === "normal" ? "#refresh" : "#account-review-load"}").focus()`);
+    await pressEnter();
+    await until(`folder read did not show ${mode}`, () => evaluate(`${permissions}[0]?.startsWith("${expected}")`));
+    assert.equal(await evaluate('document.querySelector("#account-review-rows th").textContent'), "reader");
+  }
+  assert.deepEqual(await evaluate("window.folderRequests"), Array(5).fill("GET"));
+  await evaluate("window.restoreFolderFetch(); delete window.restoreFolderFetch; delete window.folderMode;");
+  console.log("Chromium verified enabled user suggestions, saved folder assignments, identity mismatch, unavailable policy and refresh");
 
   // The host HTTPS fixture lacks the privileged RC0 supervisor. Supply only
   // that endpoint's bounded response to exercise the actual browser download.
@@ -507,6 +594,20 @@ try {
 
   // The host fixture supplies the trial responses while using the real HTTPS session.
   await visit("settings");
+  assert.ok(await evaluate(`["panel-sessions", "nas-download-panel", "nas-restore-panel", "network-settings"]
+    .every(id => document.getElementById(id).getClientRects().length > 0) &&
+    document.querySelector("#settings-demo").hidden && document.querySelector("#backup-demo").hidden &&
+    !document.querySelector("#nas-download-panel").contains(document.querySelector("#nas-restore-file"))`),
+    "authenticated settings must separate exporting a backup from restoring it");
+  await send("Emulation.setDeviceMetricsOverride", { width: 320, height: 740, deviceScaleFactor: 1, mobile: false });
+  assert.ok(await evaluate(`(() => {
+    const controls = ["nas-backup", "nas-restore-file", "nas-restore-preview", "nas-restore-save"]
+      .map(id => document.getElementById(id).getBoundingClientRect());
+    return document.documentElement.scrollWidth === document.documentElement.clientWidth &&
+      controls.every(({ left, right, height }, index) => left >= 0 && right <= innerWidth && height >= 36 &&
+        (index === 0 || controls[index - 1].bottom < controls[index].top));
+  })()`), "backup and restore controls must fit and stay separated at 320px");
+  await send("Emulation.clearDeviceMetricsOverride");
   await evaluate(`(() => {
     window.fixtureOriginalFetch = window.fetch;
     window.trialReads = 0;

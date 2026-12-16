@@ -126,9 +126,31 @@ const savedFixture = {
   runtime_validated: false, activation_available: false,
   configuration: {
     format: "phantowd-share-config", schema_version: 1, revision: 4,
-    volumes: [{ id: "example-volume", filesystem_uuid: "11111111-2222-3333-4444-555555555555" }],
-    users: [{ id: "example-reader", name: "reader" }],
-    shares: [{ id: "example-books", name: "Example books (synthetic)", volume_id: "example-volume", relative_path: "library/books", grants: [{ user_id: "example-reader", access: "ro" }] }],
+    volumes: [
+      { id: "main-storage", filesystem_uuid: "11111111-2222-3333-4444-555555555555" },
+      { id: "archive", filesystem_uuid: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" },
+    ],
+    users: [{ id: "alex", name: "alex" }, { id: "casey", name: "casey" }],
+    shares: [
+      { id: "photos", name: "Family photos", volume_id: "main-storage", relative_path: "photos",
+        grants: [{ user_id: "alex", access: "ro" }, { user_id: "casey", access: "rw" }] },
+      { id: "documents", name: "Documents", volume_id: "main-storage", relative_path: "documents",
+        grants: [{ user_id: "alex", access: "rw" }] },
+    ],
+  },
+};
+
+const fileServiceFixture = {
+  schema_version: 1, scope: "development-stored-file-service-policy-only", initialized: true,
+  applied: false, runtime_validated: false, activation_available: false,
+  configuration: {
+    format: "phantowd-file-service-config", schema_version: 1, revision: 4, shares: savedFixture.configuration,
+    nfs: {
+      format: "phantowd-nfs-policy", schema_version: 1, revision: 4, volume_revision: 4,
+      exports: [{ id: "0a000000-0000-4000-8000-000000000001", volume_id: "archive", relative_path: "backup",
+        clients: [{ network: "192.0.2.10/32", access: "rw", squash: "all", security: "sys",
+          anonymous_uid: 65534, anonymous_gid: 65534 }] }],
+    },
   },
 };
 
@@ -144,6 +166,7 @@ const assets = new Map([
 ]);
 
 const nasReadFixtures = new Map([
+  ["/api/v1/file-services/configuration", fileServiceFixture],
   ["/api/v1/nas-services/runtime-status", { schema_version: 1, scope: "supervisor-lifecycle",
     services: { smb: "admitted", nfs: "admitted", iscsi: "stopped" } }],
   ["/api/v1/nas-services/volume-capacity", { schema_version: 1, scope: "admitted-data-volumes",
@@ -192,18 +215,13 @@ export const createPreviewServer = () => createServer(async (request, response) 
   if (url.pathname === "/api/v1/nas-services/summary") {
     response.writeHead(200, { "Content-Type": "application/json" });
     response.end(JSON.stringify({ schema_version: 1, scope: "stored-desired-nas-policy-summary-only", revision: 4,
-      volumes: 1, users: 1, smb_shares: 1, nfs_exports: 1, iscsi_targets: 1, iscsi_backings: 1, iscsi_luns: 1,
+      volumes: 2, users: 2, smb_shares: 2, nfs_exports: 1, iscsi_targets: 1, iscsi_backings: 1, iscsi_luns: 1,
       applied: false, activation_available: false }));
     return;
   }
   if (nasReadFixtures.has(url.pathname)) {
     response.writeHead(200, { "Content-Type": "application/json" });
     response.end(JSON.stringify(nasReadFixtures.get(url.pathname)));
-    return;
-  }
-  if (url.pathname === "/api/v1/file-services/configuration") {
-    response.writeHead(503, { "Content-Type": "application/json" });
-    response.end('{"error":"service_configuration_not_configured"}\n');
     return;
   }
   if (url.pathname === "/api/v1/network/observation") {
