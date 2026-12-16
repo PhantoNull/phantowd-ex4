@@ -9,10 +9,10 @@ const PhantoWDWorkspace = (() => {
   const views = [...document.querySelectorAll("[data-workspace-view]")];
   const links = [...document.querySelectorAll("[data-workspace-link]")];
   const pages = new Map([
-    ["overview", ["Overview", "Check this NAS and open the tools you use most."]],
-    ["storage", ["Storage", "See available space and check the health of your disk arrays."]],
-    ["shares", ["Shares & services", "Check file services and manage saved share settings."]],
-    ["users", ["Users", "See who can connect to shared folders."]],
+    ["overview", ["Overview", "Capacity, disk arrays and activity at a glance."]],
+    ["storage", ["Storage", "Space by volume and the status of each disk array."]],
+    ["shares", ["Shared folders", "Find saved SMB shares and NFS exports, and check their services."]],
+    ["users", ["File access", "Manage access for accounts that connect to shared folders."]],
     ["settings", ["Settings", "Manage your administrator account and back up NAS settings."]],
     ["technical", ["Technical details", "System diagnostics, device inventory and support reports."]],
     ["my-shares", ["My shared folders", "See which folders you can access and what you can do with them."]],
@@ -53,11 +53,98 @@ const PhantoWDWorkspace = (() => {
       element("page-title").focus({ preventScroll: true });
       window.scrollTo(0, 0);
     }
-    if (changed && readingEnabled && !element("dashboard-content").hidden) {
-      if (page === "users") element("account-review-load").click();
-      else if (page === "shares") element("runtime-status-load").click();
-    }
+    if (changed) loadPage();
     resumeSampling();
+  }
+
+  function loadPage() {
+    if (!readingEnabled || !navigator.onLine || element("dashboard-content").hidden || isFileUser()) return;
+    if (page === "storage" && (capacityObservedAt === undefined || performance.now() - capacityObservedAt >= capacityMaxAge)) {
+      void loadVolumeSpace({ includeInSupport: false });
+    } else if (page === "users") {
+      element("account-review-load").click();
+    } else if (page === "shares") {
+      element("runtime-status-load").click();
+      loadServicePolicyIfNeeded();
+    }
+  }
+
+  function shareInventory(configuration) {
+    const list = element("share-inventory");
+    list.replaceChildren();
+    list.hidden = true;
+    element("share-add").hidden = demo || configuration === undefined;
+    const choice = element("policy-volume");
+    const volumes = configuration?.shares.volumes ?? [];
+    choice.replaceChildren(new Option("Enter a filesystem UUID", ""), ...volumes.map(
+      ({ id, filesystem_uuid }) => new Option(id, filesystem_uuid)));
+    element("policy-volume-choice").hidden = volumes.length === 0;
+    useRegisteredVolume();
+    if (!configuration) return;
+    const ownerNames = new Map(configuration.shares.users.map(({ id, name }) => [id, name]));
+    const entries = [
+      ...configuration.shares.shares.map((share) => ({
+        title: share.name, path: share.relative_path, volume: share.volume_id, protocol: "SMB",
+        selection: `smb:${share.id}`,
+        rules: share.grants.map(({ user_id, access }) => [ownerNames.get(user_id), access]),
+      })),
+      ...configuration.nfs.exports.map((entry) => ({
+        title: entry.relative_path === "." ? entry.volume_id : entry.relative_path,
+        path: entry.relative_path, volume: entry.volume_id, protocol: "NFS", selection: `nfs:${entry.id}`,
+        rules: entry.clients.map(({ network, access }) => [network, access]),
+      })),
+    ];
+    for (const { title, path, volume, protocol, selection, rules } of entries) {
+      const row = document.createElement("li");
+      const identity = document.createElement("div");
+      const name = document.createElement("strong");
+      name.textContent = title;
+      const location = document.createElement("p");
+      location.textContent = path === "." ? volume : `${volume} / ${path}`;
+      identity.append(name, location);
+
+      const badge = document.createElement("span");
+      badge.className = "protocol-badge";
+      badge.textContent = protocol;
+      const permissions = document.createElement("details");
+      const summary = document.createElement("summary");
+      const audience = protocol === "SMB" ? (rules.length === 1 ? "user" : "users") :
+        (rules.length === 1 ? "client rule" : "client rules");
+      summary.textContent = `${rules.length} ${audience}`;
+      const permissionList = document.createElement("ul");
+      for (const [principal, access] of rules) {
+        const permission = document.createElement("li");
+        permission.textContent = `${principal} · ${access === "ro" ? "Read only" : "Read and write"}`;
+        permissionList.append(permission);
+      }
+      permissions.append(summary, permissionList);
+      row.append(identity, badge, permissions);
+      if (!demo) {
+        const edit = document.createElement("button");
+        edit.type = "button";
+        edit.className = "workspace-text-button";
+        edit.textContent = "Edit";
+        edit.setAttribute("aria-label", `Edit ${protocol} folder ${title}`);
+        edit.addEventListener("click", () => {
+          const target = element("service-target");
+          if (element("service-editor").disabled || ![...target.options].some((option) => option.value === selection)) return;
+          element("share-editor").open = true;
+          element("share-planner").open = true;
+          target.value = selection;
+          target.dispatchEvent(new Event("change"));
+          element("service-action").focus();
+        });
+        row.append(edit);
+      }
+      list.append(row);
+    }
+    list.hidden = entries.length === 0;
+  }
+
+  function useRegisteredVolume() {
+    const choice = element("policy-volume");
+    choice.value = element("policy-uuid").value;
+    element("policy-volume-manual").hidden = Boolean(choice.value);
   }
 
   function cpuDifference(current, older) {
@@ -241,13 +328,14 @@ const PhantoWDWorkspace = (() => {
     draw();
   }
 
-  function systemObserved(system) {
+  function systemObserved(system, loadCurrentView) {
     const first = !readingEnabled;
     demo = system.target === "ui-preview-fixture";
     element("workspace-demo-banner").hidden = !demo;
     element("preview-role-control").hidden = !demo;
+    element("share-editor").hidden = demo;
     readingEnabled = true;
-    if (first && page === "users") element("account-review-load").click();
+    if (first && loadCurrentView) loadPage();
     record(system);
     schedule();
   }
@@ -258,7 +346,16 @@ const PhantoWDWorkspace = (() => {
     points = [];
     capacityObservedAt = undefined;
     element("preview-role-control").hidden = true;
+    setDetails("account-details-toggle", "account-review-results", "show-account-details", "account details", false);
+    setDetails("runtime-details-toggle", "runtime-status-services", "show-runtime-details", "system details", false);
     markUnavailable();
+  }
+
+  function setDetails(buttonID, contentID, className, label, expanded) {
+    const button = element(buttonID);
+    button.setAttribute("aria-expanded", expanded ? "true" : "false");
+    button.textContent = `${expanded ? "Hide" : "Show"} ${label}`;
+    element(contentID).classList.toggle(className, expanded);
   }
 
   function arrayStatus(report) {
@@ -270,13 +367,17 @@ const PhantoWDWorkspace = (() => {
     const output = element("overview-storage");
     output.textContent = label;
     output.dataset.tone = warning ? "warning" : "default";
+    text("overview-storage-detail", warning
+      ? `${warning} ${warning === 1 ? "array needs" : "arrays need"} review`
+      : "View disk arrays");
   }
 
   function serviceStatus(services) {
     const running = Object.values(services ?? {}).filter((state) => state === "admitted").length;
     const warning = Object.values(services ?? {}).includes("review_required");
     const output = element("overview-services");
-    output.textContent = warning ? "Services need attention" : services ? `${running} of 3 running` : "Service status unavailable";
+    output.textContent = warning ? "Services need attention" : services ?
+      running === 1 ? "1 service running" : `${running} services running` : "Service status unavailable";
     output.dataset.tone = warning ? "warning" : "default";
   }
 
@@ -329,17 +430,37 @@ const PhantoWDWorkspace = (() => {
     element(element("dashboard-content").hidden ? "main-content" : "page-title").focus();
   });
   element("resource-range").addEventListener("change", draw);
-  element("preview-role").addEventListener("change", () => navigate(true));
-  element("account-details-toggle").addEventListener("click", (event) => {
-    const button = event.currentTarget;
-    const expanded = button.getAttribute("aria-expanded") !== "true";
-    button.setAttribute("aria-expanded", expanded);
-    button.textContent = expanded ? "Hide provisioning details" : "Show provisioning details";
-    element("account-review-results").classList.toggle("show-account-details", expanded);
+  element("share-add").addEventListener("click", () => {
+    if (element("service-prepare").disabled) return;
+    clearPolicyDraft();
+    element("service-target").value = "";
+    selectServiceTarget();
+    element("share-editor").open = true;
+    element("share-planner").open = true;
+    element(element("policy-volume-choice").hidden ? "policy-uuid" : "policy-volume").focus();
   });
+  element("policy-volume").addEventListener("change", () => {
+    const uuid = element("policy-uuid");
+    uuid.value = element("policy-volume").value;
+    element("policy-volume-manual").hidden = Boolean(uuid.value);
+    uuid.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  element("preview-role").addEventListener("change", () => navigate(true));
+  for (const [button, content, style, label] of [
+    ["account-details-toggle", "account-review-results", "show-account-details", "account details"],
+    ["runtime-details-toggle", "runtime-status-services", "show-runtime-details", "system details"],
+  ]) {
+    element(button).addEventListener("click", () =>
+      setDetails(button, content, style, label, element(button).getAttribute("aria-expanded") !== "true"));
+  }
   element("service-target").addEventListener("change", () => {
     if (element("service-target").value) element("share-planner").open = true;
   });
   navigate();
-  return Object.freeze({ systemObserved, arrayStatus, serviceStatus, capacityStatus, readCapacity, clear, markUnavailable, isDemo: () => demo });
+  return Object.freeze({
+    systemObserved, arrayStatus, serviceStatus, shareInventory, useRegisteredVolume, capacityStatus, readCapacity, clear,
+    accountDetails: (available) => { element("account-details-toggle").hidden = !available; },
+    runtimeDetails: (available) => { element("runtime-details-toggle").hidden = !available; },
+    markUnavailable, isDemo: () => demo,
+  });
 })();

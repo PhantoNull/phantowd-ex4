@@ -37,6 +37,15 @@ It is included only in the non-flashable QEMU development configuration and
 contains an embedded browser dashboard with read-only diagnostics and a
 non-mutating desired file-share preview form.
 
+Overview reports capacity across mounted data volumes and recent CPU and
+memory usage. Storage shows each volume and its space for new files.
+Shared folders lists saved SMB shares and NFS exports with their access rules.
+The service panel reports which protocols are running. Select Edit on a folder
+to open its existing definition, or Add folder to start a draft. The volume
+picker fills in the filesystem identity for registered volumes. A change still
+requires explicit review and save. File access shows stored SMB account status,
+while administrator credentials and NAS backups are managed in Settings.
+
 The [share configuration package](shareconfig/README.md) validates the first
 desired-policy schema for volumes, file-service users and share grants. It is
 exercised with synthetic fixtures in the QEMU self-test and accepted by the

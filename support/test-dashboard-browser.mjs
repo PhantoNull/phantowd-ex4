@@ -266,8 +266,8 @@ try {
   assert(cookies.some(cookie => cookie.httpOnly && cookie.secure && cookie.sameSite === "Strict"),
     "the browser did not store a strict, secure, HttpOnly session cookie");
   const { nodes } = await send("Accessibility.getFullAXTree");
-  const refresh = nodes.find(node => node.role.value === "button" && node.name?.value === "Refresh snapshot");
-  assert(refresh, "Refresh snapshot button missing from accessibility tree");
+  const refresh = nodes.find(node => node.role.value === "button" && node.name?.value === "Refresh NAS status");
+  assert(refresh, "Refresh NAS status button missing from accessibility tree");
   assert(nodes.some(node => node.role.value === "status" && node.properties?.some(property =>
     property.name === "live" && property.value.value === "polite")), "live status missing from accessibility tree");
   assert(await evaluate(`document.querySelector("#preview-role-control").hidden &&
@@ -352,6 +352,7 @@ try {
   // The host fixture serves the exact embedded UI. Supply the separate
   // supervisor's volume reply, as exercised over real HTTPS by ARMv5 QEMU.
   await visit("storage");
+  await until("initial capacity read did not settle", () => evaluate("volumeSpaceRequest === null"));
   await evaluate(`(() => {
     window.fixtureOriginalFetch = window.fetch;
     window.volumeReads = 0;
@@ -388,7 +389,12 @@ try {
     pending: document.querySelector("#volume-space-load").hasAttribute("aria-disabled"),
     controls: document.querySelector("#volume-space-load").getAttribute("aria-controls"),
     status: document.querySelector("#volume-space-message").textContent,
-    rows: [...document.querySelectorAll("#volume-space-results li")].map(row => row.textContent),
+    rows: [...document.querySelectorAll("#volume-space-results li")].map(row => ({
+      name: row.querySelector("strong").textContent,
+      capacity: row.querySelector("p").textContent,
+      available: row.querySelector(".volume-status").textContent,
+      percent: row.querySelector("meter").value,
+    })),
     contentWidth: document.documentElement.clientWidth,
     pageWidth: document.documentElement.scrollWidth,
   })`);
@@ -397,9 +403,9 @@ try {
   assert.equal(volumeUI.controls, "volume-space-results");
   assert.match(volumeUI.status, /^3 volumes checked at .+, 2 need attention\.$/);
   assert.deepEqual(volumeUI.rows, [
-    `${"a" + "x".repeat(63)} · 1 EiB used of 3 EiB · 1 EiB available`,
-    "data-b · 1 EiB used of 2 EiB · Read-only filesystem",
-    "data-c · 0 bytes used of 1 EiB · No free file entries",
+    { name: "a" + "x".repeat(63), capacity: "1 EiB used of 3 EiB", available: "1 EiB available", percent: 33.3 },
+    { name: "data-b", capacity: "1 EiB used of 2 EiB", available: "Read only", percent: 50 },
+    { name: "data-c", capacity: "0 bytes used of 1 EiB", available: "File limit reached", percent: 0 },
   ]);
   assert.match(await evaluate('document.querySelector("#volume-space-results li").getAttribute("title")'), /29 free file entries/);
   assert.equal(volumeUI.pageWidth, volumeUI.contentWidth, "long volume ID caused horizontal scrolling");
@@ -504,6 +510,55 @@ try {
   assert.equal(await evaluate("document.activeElement.id"), "runtime-status-load");
   assert.equal(await evaluate('document.activeElement.getAttribute("aria-disabled")'), null);
   await evaluate("window.fetch = window.fixtureOriginalFetch; delete window.fixtureOriginalFetch;");
+
+  // Selecting a folder from the authenticated inventory enters the existing
+  // review workflow without sending an edit or changing the saved baseline.
+  await evaluate(`(() => {
+    const fetchBefore = window.fetch;
+    window.folderRequests = [];
+    window.fetch = (input, options) => {
+      if (input !== "/api/v1/file-services/configuration") return fetchBefore(input, options);
+      window.folderRequests.push(options.method);
+      return Promise.resolve(Response.json({
+        schema_version: 1, scope: "development-stored-file-service-policy-only", initialized: true,
+        applied: false, runtime_validated: false, activation_available: false,
+        configuration: {
+          format: "phantowd-file-service-config", schema_version: 1, revision: 4,
+          shares: { format: "phantowd-share-config", schema_version: 1, revision: 4,
+            volumes: [{ id: "archive", filesystem_uuid: "11111111-2222-3333-4444-555555555555" }],
+            users: [{ id: "reader", name: "reader" }],
+            shares: [{ id: "photos", name: "Family photos", volume_id: "archive", relative_path: "photos",
+              grants: [{ user_id: "reader", access: "ro" }] }] },
+          nfs: { format: "phantowd-nfs-policy", schema_version: 1, revision: 4, volume_revision: 4, exports: [] },
+        },
+      }));
+    };
+    window.restoreFolderFetch = () => { window.fetch = fetchBefore; };
+    document.querySelector("#service-load").focus();
+  })()`);
+  await pressEnter();
+  await until("authenticated folder inventory did not render", () => evaluate(
+    'document.querySelector("#share-inventory strong")?.textContent === "Family photos"'));
+  await evaluate('document.querySelector("#share-inventory button").focus()');
+  await pressEnter();
+  assert(await evaluate(`document.querySelector("#share-editor").open &&
+    document.querySelector("#share-planner").open && document.querySelector("#service-target").value === "smb:photos" &&
+    document.querySelector("#policy-path").value === "photos" && document.activeElement.id === "service-action" &&
+    document.querySelector("#policy-volume").selectedOptions[0].textContent === "archive" &&
+    document.querySelector("#policy-volume-manual").hidden`));
+  await evaluate('document.querySelector("#share-add").focus()');
+  await pressEnter();
+  assert(await evaluate(`document.activeElement.id === "policy-volume" &&
+    document.querySelector("#service-target").value === "" && document.querySelector("#policy-path").value === ""`));
+  await evaluate(`(() => {
+    const volume = document.querySelector("#policy-volume");
+    volume.value = "11111111-2222-3333-4444-555555555555";
+    volume.dispatchEvent(new Event("change", { bubbles: true }));
+  })()`);
+  assert(await evaluate(`document.querySelector("#policy-volume-manual").hidden &&
+    document.querySelector("#policy-uuid").value === "11111111-2222-3333-4444-555555555555"`));
+  assert.deepEqual(await evaluate("window.folderRequests"), ["GET"]);
+  await evaluate("window.restoreFolderFetch(); delete window.restoreFolderFetch;");
 
   // The host fixture supplies the trial responses while using the real HTTPS session.
   await visit("settings");

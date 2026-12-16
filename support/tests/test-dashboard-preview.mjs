@@ -35,6 +35,7 @@ try {
     ["/support/dashboard-preview.mjs", "GET", 404],
     ["/api/v1/auth/session", "GET", 404],
     ["/api/v1/nas-services/samba-disable", "POST", 405],
+    ["/api/v1/file-services/configuration", "PUT", 405],
   ]) {
     const refused = await fetch(origin + path, { method });
     assert.equal(refused.status, status, `${method} ${path}`);
@@ -48,6 +49,10 @@ try {
   const review = await (await fetch(origin + "/api/v1/nas-services/account-review")).json();
   assert.equal(review.scope, "stored-account-journals");
   assert.ok(review.accounts.some((account) => account.samba_status === "disabled"));
+  const folders = (await (await fetch(origin + "/api/v1/file-services/configuration")).json()).configuration;
+  assert.deepEqual(folders.shares.shares.map((share) => share.name), ["Family photos", "Documents"]);
+  assert.equal(folders.nfs.exports[0].relative_path, "backup");
+  assert.equal(folders.shares.revision, folders.nfs.volume_revision);
   console.log(`Dashboard preview: ${paths.size} HTML dependencies served with exact bytes and MIME`);
 } finally {
   server.closeAllConnections();

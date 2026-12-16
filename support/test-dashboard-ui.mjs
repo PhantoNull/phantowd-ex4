@@ -310,7 +310,7 @@ async function createHarness(respond, timing = {}) {
   elements["iscsi-result"].hidden = true;
   elements["iscsi-review-save"].disabled = true;
   elements["policy-folder-conflict"].hidden = true;
-  elements["refresh-label"].textContent = "Refresh snapshot";
+  elements["refresh-label"].textContent = "Refresh NAS status";
   elements["memory-meter"].parentElement = new FixtureElement();
   Object.assign(document, {
     getElementById: (id) => elements[id] ?? null,
@@ -374,7 +374,7 @@ async function testServiceRuntimeStatusClearsStaleValues() {
   const message = h.elements["runtime-status-message"];
   assert.equal(rows.hidden, false);
   assert.deepEqual(rows.children.map((row) => row.textContent), [
-    "SMB: Review required", "NFSv3: Admitted for this boot", "iSCSI: Inactive",
+    "SMB: Review required", "NFSv3: Running", "iSCSI: Inactive",
   ]);
   assert.match(message.textContent, /^Review required for SMB\. Supervisor status checked at .+\.$/);
   response = () => jsonResponse({ ...valid, review_reasons: { smb: "storage_unverified" } });
@@ -493,8 +493,8 @@ async function testAdmittedDataVolumeSpace() {
   assert.equal(await exportedDataVolumeCounts(), undefined);
   await h.elements["volume-space-load"].listeners.get("click")();
   assert.equal(rows.hidden, false);
-  assert.deepEqual(rows.children.map((entry) => entry.textContent), [
-    "data-a · 1 EiB available",
+  assert.deepEqual(rows.children.map((entry) => entry.children.map((part) => part.textContent)), [
+    ["data-a", "1 EiB available"],
   ]);
   assert.match(message.textContent, /^1 volume checked at /);
   assert.deepEqual(await exportedDataVolumeCounts(),
@@ -559,7 +559,7 @@ async function testAccountReviewClearsPrivateRows() {
   assert.equal(rows.children.length, 1);
   assert.deepEqual(rows.children[0].children.map((cell) => cell.textContent),
     ["localwriter", "writer", "Disabled", "Confirmed", "Review required", ""]);
-  assert.equal(message.textContent, "Registry revision 9007199254740993 · 1 account.");
+  assert.equal(message.textContent, "1 file user.");
   h.context.exportSupportSnapshot();
   assert.equal((await h.document.blobs.at(-1).text()).includes(account.name), false);
 
@@ -1082,7 +1082,7 @@ async function testReadOnlySnapshotAndSafeRendering() {
   assert.equal(elements["array-list"].children[0].children[1].textContent, "healthy");
   assert.equal(elements["array-list"].children[1].children[1].textContent, "paused");
   assert.match(elements["array-list"].children[1].children[1].className, /array-health-paused/);
-  assert.equal(elements["array-list"].children[1].children[4].textContent, "frozen · progress unavailable");
+  assert.equal(elements["array-list"].children[1].children[4].textContent, "Paused · progress unavailable");
   assert.equal(elements["mount-count"].textContent, "2 mounts");
   assert.equal(elements["mount-list"].children[0].children[0].textContent, "/mnt/data<script>");
   assert.equal(elements["mount-list"].children[0].children[1].textContent, "ext4");
@@ -1326,7 +1326,7 @@ async function testSnapshotReadIsSingleFlight() {
   assert.equal(countWhilePending, 4, "concurrent refresh started duplicate diagnostic reads");
   assert.equal(elements.refresh.disabled, false);
   assert.equal(elements.refresh.attributes.has("aria-disabled"), false);
-  assert.equal(elements["refresh-label"].textContent, "Refresh snapshot");
+  assert.equal(elements["refresh-label"].textContent, "Refresh NAS status");
   const reads = requests.filter(({ path }) => path !== "/api/v1/auth/status");
   assert.ok(reads[0].options.signal);
   assert.ok(reads.every(({ options }) => options.signal === reads[0].options.signal));

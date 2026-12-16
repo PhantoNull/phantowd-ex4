@@ -30,7 +30,7 @@ const sambaAccountLabels = new Map([
 ]);
 const runtimeStatusServices = [["smb", "SMB"], ["nfs", "NFSv3"], ["iscsi", "iSCSI"]];
 const runtimeStatusLabels = new Map([
-  ["inactive", "Inactive"], ["starting", "Starting"], ["admitted", "Admitted for this boot"],
+  ["inactive", "Inactive"], ["starting", "Starting"], ["admitted", "Running"],
   ["transitioning", "Transition in progress"], ["review_required", "Review required"], ["stopped", "Stopped"],
 ]);
 const runtimeReviewLabels = new Map([
@@ -58,6 +58,11 @@ const stateMediaLabels = new Map([
   ["no_free_inodes", "No free file entries"],
   ["read_only", "Read-only filesystem"],
 ]);
+const volumeStatusLabels = new Map([
+  ["no_available_blocks", "No space for new files"],
+  ["no_free_inodes", "File limit reached"],
+  ["read_only", "Read only"],
+]);
 
 const coolingGateLabels = new Map([
   ["verification_required", "Startup verification required before data services can start"],
@@ -67,6 +72,7 @@ const coolingGateLabels = new Map([
 
 function clearServiceRuntimeStatus() {
   workspace?.serviceStatus();
+  workspace?.runtimeDetails(false);
   runtimeStatusState.controller?.abort();
   runtimeStatusState.controller = null;
   runtimeStatusState.observation = null;
@@ -115,6 +121,7 @@ function clearServiceDiagnostics() {
 }
 
 function clearAccountReview() {
+  workspace?.accountDetails(false);
   accountReviewRequest?.abort();
   accountReviewRequest = null;
   setButtonBusy(byId("account-review-load"), false);
@@ -326,6 +333,8 @@ async function loadAccountReview() {
         cell.textContent = value;
         row.append(cell);
       }
+      row.children[4].className = "account-access";
+      row.children[4].dataset.status = account.samba_status;
       const actions = document.createElement("td");
       if (liveSamba && canDisable(account) && !workspace?.isDemo()) {
         const disable = document.createElement("button");
@@ -342,8 +351,11 @@ async function loadAccountReview() {
     });
     byId("account-review-rows").replaceChildren(...rows);
     byId("account-review-results").hidden = rows.length === 0;
+    byId("account-review-results").classList.toggle("has-account-actions",
+      liveSamba && review.accounts.some(canDisable) && !workspace?.isDemo());
+    workspace?.accountDetails(rows.length > 0);
     setText("account-review-message", rows.length === 0 ? "No managed file service accounts." :
-      `Registry revision ${review.registry_revision} · ${rows.length} ${rows.length === 1 ? "account" : "accounts"}.`);
+      `${rows.length} file ${rows.length === 1 ? "user" : "users"}.`);
   } catch (failure) {
     if (accountReviewRequest !== controller) return;
     if (failure?.status === 401) {
@@ -377,10 +389,29 @@ async function loadVolumeSpace({ includeInSupport = true } = {}) {
     const list = byId("volume-space-results");
     list.replaceChildren(...volumes.map(({ volume_id, state, usage, size }) => {
       const row = document.createElement("li");
+      row.className = "volume-card";
+      row.dataset.state = state;
+      const name = document.createElement("strong");
+      name.textContent = volume_id;
       const available = `${formatVolumeBytes(BigInt(usage.available_bytes))} available`;
-      const label = state === "space_available" ? available : stateMediaLabels.get(state);
-      const capacity = size ? `${formatVolumeBytes(BigInt(size.used_bytes))} used of ${formatVolumeBytes(BigInt(size.total_bytes))} · ` : "";
-      row.textContent = `${volume_id} · ${capacity}${label}`;
+      const label = state === "space_available" ? available : volumeStatusLabels.get(state);
+      const status = document.createElement("span");
+      status.className = "volume-status";
+      status.textContent = label;
+      row.append(name);
+      if (size) {
+        const used = BigInt(size.used_bytes);
+        const total = BigInt(size.total_bytes);
+        const capacity = document.createElement("p");
+        capacity.textContent = `${formatVolumeBytes(used)} used of ${formatVolumeBytes(total)}`;
+        const meter = document.createElement("meter");
+        meter.className = "capacity-meter";
+        meter.max = 100;
+        meter.value = Number(used * 1000n / total) / 10;
+        meter.setAttribute("aria-label", `Storage used on ${volume_id}`);
+        row.append(capacity, meter);
+      }
+      row.append(status);
       row.setAttribute("title", describeVolumeUsage(usage));
       return row;
     }));
@@ -438,31 +469,39 @@ async function loadServiceRuntimeStatus() {
     const rows = runtimeStatusServices.map(([id, label]) => {
       if (services[id] === "review_required") review.push(label);
       const row = document.createElement("li");
+      row.dataset.status = services[id];
       const reason = runtimeReviewLabels.get(reasons[id]);
       row.textContent = `${label}: ${runtimeStatusLabels.get(services[id])}${reason ? ` (${reason})` : ""}`;
       return row;
     });
     if (trial !== undefined) {
-      if (updateTrialReviewStates.has(trial)) review.push("firmware update");
+      const attention = updateTrialReviewStates.has(trial);
+      if (attention) review.push("firmware update");
       const row = document.createElement("li");
+      row.className = attention ? "runtime-context has-attention" : "runtime-context";
       row.textContent = `Firmware update: ${updateTrialLabels.get(trial)}`;
       rows.push(row);
     }
     if (media !== undefined) {
-      if (["no_available_blocks", "no_free_inodes", "read_only"].includes(media)) review.push("management state");
+      const attention = ["no_available_blocks", "no_free_inodes", "read_only"].includes(media);
+      if (attention) review.push("management state");
       const row = document.createElement("li");
+      row.className = attention ? "runtime-context has-attention" : "runtime-context";
       row.textContent = `Management state: ${stateMediaLabels.get(media)}`;
       if (usage) row.textContent += ` · ${describeVolumeUsage(usage)}`;
       rows.push(row);
     }
     if (cooling !== undefined) {
-      if (cooling === "verification_required" || cooling === "admission_lost") review.push("cooling");
+      const attention = cooling === "verification_required" || cooling === "admission_lost";
+      if (attention) review.push("cooling");
       const row = document.createElement("li");
+      row.className = attention ? "runtime-context has-attention" : "runtime-context";
       row.textContent = `Cooling: ${coolingGateLabels.get(cooling)}`;
       rows.push(row);
     }
     byId("runtime-status-services").replaceChildren(...rows);
     byId("runtime-status-services").hidden = false;
+    workspace?.runtimeDetails(rows.some((row) => row.className === "runtime-context"));
     runtimeStatusState.observation = observation;
     workspace?.serviceStatus(services);
     const summary = review.length ? `Review required for ${review.join(", ")}. ` : "";
@@ -589,6 +628,7 @@ function invalidateServiceDraft() {
 }
 
 function clearServicePolicy() {
+  workspace?.shareInventory();
   nasRestoreState.attempted = null; byId("nas-restore-file").value = "";
   setText("nas-restore-status", "Not loaded. An interrupted save may have committed; review saved state before another save.");
   clearNASPolicySummary();
@@ -958,6 +998,7 @@ function selectServiceTarget() {
   const item = (smb ? c.shares.shares : c.nfs.exports).find((item) => item.id === target.slice(4));
   if (!item) return;
   byId("policy-uuid").value = c.shares.volumes.find((v) => v.id === item.volume_id).filesystem_uuid;
+  workspace?.useRegisteredVolume();
   byId("policy-path").value = item.relative_path;
   byId("service-action").value = smb ? "smb-properties" : "nfs-client-upsert";
   byId("policy-nfs-enabled").value = smb ? "off" : "on";
@@ -1005,6 +1046,7 @@ function selectServiceAction() {
 }
 
 function showServiceBaseline(c) {
+  workspace?.shareInventory(c);
   byId("service-current").hidden = false;
   setText("service-summary", c === null ? "Storage available, but no configuration initialized." :
     `Saved revision ${c.revision}: ${c.shares.shares.length} SMB share(s), ${c.nfs.exports.length} NFS export(s). Desired state only.`);
@@ -1097,6 +1139,7 @@ async function serviceOperation(action, nasRestore = false, errorTarget = "servi
 async function loadServicePolicy() {
   return serviceOperation(async (request) => {
     serviceState.baseline = undefined; invalidateServiceDraft();
+    workspace?.shareInventory();
     renderServiceTargets(null);
     byId("service-current").hidden = true; setText("service-document", ""); setText("service-summary", "");
     setText("service-status", "Reading saved state. Previous values were cleared.");
@@ -1107,8 +1150,14 @@ async function loadServicePolicy() {
     setText("service-status", pending !== null ? sameServiceDocument(pending, c) ?
       "The complete attempted configuration is now confirmed saved. No services were activated." :
       "Current saved state differs from the attempted change. It was not retried; review the current state and prepare a new addition if still wanted." :
-      "Current desired state loaded. Fill the form, preview an addition, then explicitly save. This does not report running-service state.");
+      c === null ? "No folder configuration has been saved yet." :
+      c.shares.shares.length + c.nfs.exports.length === 0 ? "No folders are configured." :
+      "Saved folder definitions. Check Service status for running services.");
   });
+}
+
+function loadServicePolicyIfNeeded() {
+  if (serviceState.baseline === undefined && serviceState.attempted === null) void loadServicePolicy();
 }
 
 async function prepareServiceAddition() {
@@ -1397,6 +1446,7 @@ async function previewNASRestoreSource(source) {
     if (candidate.revision !== expected + 1) throw new Error("Restore revision changed. Review again.");
     if (reply.matches_current !== sameServiceDocument(comparableNASRestore(before.configuration), comparableNASRestore(candidate))) throw new Error("Inconsistent complete-definition comparison. Nothing was saved.");
     serviceState.baseline = undefined; byId("service-current").hidden = true; setText("service-document", ""); setText("service-summary", ""); renderServiceTargets(null);
+    workspace?.shareInventory();
     if (pending) {
       nasRestoreState.attempted = null; byId("nas-restore-file").value = "";
       setText("nas-restore-status", reply.matches_current ? "Current saved definitions match the attempted backup. This does not confirm receipt of the prior reply. Nothing was retried." : "Current saved definitions differ from the attempted backup. Nothing was retried. Select and review a backup again if still wanted."); return;
