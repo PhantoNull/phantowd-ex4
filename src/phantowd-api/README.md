@@ -176,6 +176,11 @@ It adds the sizes of the distinct admitted filesystems, counting each logical
 RAID volume once. The total includes the filesystem reserve. The available
 figure excludes the reserve. Storage shows the individual volume rows.
 The live CPU and memory charts use separate system samples.
+A successful authenticated system snapshot enables live readings and page
+loads even when the browser reports no Internet connection. An offline
+event cancels sampling and clears current readings. Automatic reads pause
+until an online event or a successful manual refresh. A fresh CPU percentage
+requires two comparable samples after the interruption.
 
 The dashboard's **File service accounts** panel uses an authenticated,
 same-origin `GET /api/v1/nas-services/account-review` with no input. Schema

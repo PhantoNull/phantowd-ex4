@@ -208,6 +208,11 @@ try {
   const status = `document.querySelector("#snapshot-status")`;
   await send("Network.enable");
   await send("Accessibility.enable");
+  // The host can report no Internet access while local HTTPS still works.
+  const connectionHint = offline => send("Network.overrideNetworkState", {
+    offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1,
+  });
+  await connectionHint(true);
   const page = await send("Page.navigate", { url: origin });
   assert(!page.errorText, page.errorText);
   await until("initial sign-in form is missing", () => evaluate(
@@ -223,6 +228,7 @@ try {
     document.querySelector("#auth-password").value = ${JSON.stringify(credentials.password)};
     document.querySelector("#auth-submit").focus();`);
   await pressEnter();
+  assert.equal(await evaluate("navigator.onLine"), false, "local-only connection fixture is inactive");
   const currentSnapshot = () => evaluate(`!document.querySelector("#dashboard-content").hidden &&
     ${snapshot}.getAttribute("datetime")`);
   const before = await until("sign-in did not render a current snapshot", currentSnapshot).catch(async error => {
@@ -537,6 +543,7 @@ try {
     ["reader", "writer"]);
   assert.deepEqual(await evaluate("window.folderRequests"), ["GET"]);
   await visit("users");
+  assert.equal(await evaluate("navigator.onLine"), false, "the offline hint disappeared during navigation");
   const permissions = 'Array.from(document.querySelectorAll(".account-folders"), cell => cell.textContent)';
   await until("saved folder grants missing", () => evaluate(`${permissions}[0]?.includes("Family photos")`));
   assert.deepEqual(await evaluate(permissions), ["Family photosRead only", "None assigned", "None assigned"]);
@@ -548,6 +555,9 @@ try {
   }
   assert.deepEqual(await evaluate("window.folderRequests"), Array(5).fill("GET"));
   await evaluate("window.restoreFolderFetch(); delete window.restoreFolderFetch; delete window.folderMode;");
+  await connectionHint(false);
+  await until("browser did not restore its connectivity hint", () => evaluate("navigator.onLine"));
+  console.log("Chromium received live NAS samples and loaded folder grants while reporting offline");
   console.log("Chromium verified enabled user suggestions, saved folder assignments, identity mismatch, unavailable policy and refresh");
 
   // The host HTTPS fixture lacks the privileged RC0 supervisor. Supply only
@@ -938,6 +948,18 @@ try {
     document.querySelector("#resource-memory").textContent === "—"`), "offline event left a live resource reading visible");
   assert.equal(await evaluate(apiRequests), beforeInterruption, "an offline event triggered a request");
   assert.equal(await evaluate("document.activeElement.id"), "refresh", "offline event lost keyboard focus");
+  await evaluate(`(() => {
+    const original = window.fetch;
+    window.interruptedReads = 0;
+    window.fetch = (...args) => { window.interruptedReads++; return original(...args); };
+    window.restoreInterruptedFetch = () => { window.fetch = original; };
+  })()`);
+  await visit("users");
+  await visit("overview");
+  await visit("technical");
+  assert.equal(await evaluate("window.interruptedReads"), 0, "offline navigation restarted automatic reads");
+  await evaluate(`window.restoreInterruptedFetch(); delete window.restoreInterruptedFetch;
+    delete window.interruptedReads; document.querySelector("#refresh").focus();`);
   await pressEnter();
   await until("offline refresh left stale values visible", () => evaluate(
     `${status}.textContent.includes("Current values were cleared") &&
