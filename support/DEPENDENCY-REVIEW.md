@@ -3,6 +3,23 @@
 
 # Dependency review and update qualification
 
+## Linux 6.18.68 stable update (2026-12-16)
+
+The upstream archive matches SHA-256
+`9d7f704852de64d324b3583de3c639762895dfb4a00ef788a7109ac6591e340b`.
+Its detached signature verifies over the uncompressed tar stream with the
+pinned Linux stable-release key. The GPL-2.0 text digest is unchanged. The RC0
+LIO, EX4 reference device-tree and Stage B3 thermal patches pass a dry run
+with zero fuzz against this source.
+[Stable release changelog](https://cdn.kernel.org/pub/linux/kernel/v6.x/ChangeLog-6.18.68)
+· [Kernel signature verification](https://www.kernel.org/category/signatures.html)
+
+This stable update changes code in the RC0 kernel's enabled iSCSI, ext4,
+NFS client and IP subsystems. All six profiles select 6.18.68. The kernel
+and kernel-header archive locks use the verified digest. The new pin requires
+fresh ARMv5 boots, reproducibility receipts and EX4 Stage B3 compilation.
+EX4 hardware and installation qualification remain open.
+
 ## Buildroot 2025.02.20 LTS update (2026-12-12)
 
 The Buildroot release key already pinned by the project authenticates the
