@@ -41,6 +41,8 @@ const (
 	UnsupportedProtocol
 	UnsupportedSMART
 	Disabled
+	StandbySkipped
+	PowerCheckFailed
 )
 
 type Assessment uint8
@@ -51,8 +53,8 @@ const (
 	ReportedFail
 )
 
-// Flags preserves the ATA exit-bit meanings independently of assessment.
-// False means the tool did not set that bit, not that a check ran successfully.
+// Flags preserves standard ATA exit-bit meanings independently of assessment.
+// False means no ATA flag was projected. It does not imply a successful check.
 type Flags struct {
 	CommandError            bool
 	DeviceOrPowerError      bool
@@ -95,6 +97,17 @@ func (*Observation) UnmarshalJSON([]byte) error  { return ErrPrivate }
 // the report's provenance. Unknown fields are discarded after bounded syntax
 // validation. An incomplete collection can still contain a reported failure.
 func Parse(data []byte, observedExit int) (Observation, error) {
+	return parse(data, observedExit, false)
+}
+
+// ParseStandbyCheck projects a smartctl 7.5 ATA result from a trusted backend
+// using the fixed -n standby,3,5 profile. The reported mode supplies no device
+// provenance or physical standby guarantee.
+func ParseStandbyCheck(data []byte, observedExit int) (Observation, error) {
+	return parse(data, observedExit, true)
+}
+
+func parse(data []byte, observedExit int, standbyCheck bool) (Observation, error) {
 	if observedExit < 0 || observedExit > 255 || len(data) == 0 || len(data) > MaxBytes || !utf8.Valid(data) {
 		return Observation{}, ErrInvalid
 	}
@@ -132,7 +145,8 @@ func Parse(data []byte, observedExit int) (Observation, error) {
 	if err != nil || exit != observedExit {
 		return Observation{}, ErrInvalid
 	}
-	if format != [2]int{1, 0} || (version != [2]int{7, 4} && version != [2]int{7, 5}) || prerelease {
+	if format != [2]int{1, 0} || prerelease ||
+		(version != [2]int{7, 5} && (standbyCheck || version != [2]int{7, 4})) {
 		return Observation{}, ErrUnsupportedFormat
 	}
 
@@ -183,6 +197,24 @@ func Parse(data []byte, observedExit int) (Observation, error) {
 	if protocol != "" && protocol != "ATA" {
 		return Observation{state: UnsupportedProtocol}, nil
 	}
+	if standbyCheck && protocol == "ATA" && (exit == 3 || exit == 5) {
+		_, identified := root["model_name"]
+		hasHealthFields := supportSeen || statusSeen || identified
+		if exit == 3 {
+			state := readStandbyCheck(root["power_mode"])
+			if state != NotObserved {
+				if hasHealthFields {
+					return Observation{}, ErrInvalid
+				}
+				return Observation{state: state}, nil
+			}
+		}
+		if !hasHealthFields {
+			// These configured early exits carry no ordinary ATA bitset.
+			// A report without conclusive power evidence stays unavailable.
+			return Observation{state: Unavailable}, nil
+		}
+	}
 	o := Observation{state: Unavailable, exit: uint8(exit)}
 	if protocol == "" || !supportSeen {
 		if exit&7 == 0 || statusSeen || exit&8 != 0 {
@@ -219,6 +251,22 @@ func Parse(data []byte, observedExit int) (Observation, error) {
 		o.assessment = ReportedFail
 	}
 	return o, nil
+}
+
+func readStandbyCheck(value any) State {
+	mode, _ := value.(map[string]any)
+	ataValue, ok := mode["ata_value"].(json.Number)
+	if !ok {
+		return NotObserved
+	}
+	switch ataValue {
+	case "0", "1":
+		return StandbySkipped
+	case "-1":
+		return PowerCheckFailed
+	default:
+		return NotObserved
+	}
 }
 
 func integer(v any) (int, error) {

@@ -1,0 +1,33 @@
+From: PhantoWD EX4 contributors
+Subject: [PATCH] smartmontools: select 7.5 for structured ATA power evidence
+
+Use the source and license hashes checked into Buildroot 2026.08 while
+retaining the build options from 2025.02.20.
+
+Upstream: https://github.com/buildroot/buildroot/tree/2026.08/package/smartmontools
+
+--- a/package/smartmontools/smartmontools.hash
++++ b/package/smartmontools/smartmontools.hash
+@@ -1,7 +1,7 @@
+-# From http://sourceforge.net/projects/smartmontools/files/smartmontools/7.4/
+-md5  178d31a6ff5256c093227ab45a3f52aa  smartmontools-7.4.tar.gz
+-sha1  b0d7c9ca80768059607b92bf4e373e2822300d3f  smartmontools-7.4.tar.gz
++# From http://sourceforge.net/projects/smartmontools/files/smartmontools/7.5/
++md5  38c38b0b82db7fc4906cdd50d15a7931  smartmontools-7.5.tar.gz
++sha1  9b0ca96931d6184da34d68bbe9a785713f5a8474  smartmontools-7.5.tar.gz
+ 
+ # Locally computed
+-sha256  e9a61f641ff96ca95319edfb17948cd297d0cd3342736b2c49c99d4716fb993d  smartmontools-7.4.tar.gz
++sha256  690b83ca331378da9ea0d9d61008c4b22dde391387b9bbad7f29387f2595f76e  smartmontools-7.5.tar.gz
+ sha256  8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643  COPYING
+--- a/package/smartmontools/smartmontools.mk
++++ b/package/smartmontools/smartmontools.mk
+@@ -4,7 +4,7 @@
+ #
+ ################################################################################
+ 
+-SMARTMONTOOLS_VERSION = 7.4
++SMARTMONTOOLS_VERSION = 7.5
+ SMARTMONTOOLS_SITE = http://downloads.sourceforge.net/project/smartmontools/smartmontools/$(SMARTMONTOOLS_VERSION)
+ SMARTMONTOOLS_LICENSE = GPL-2.0+
+ SMARTMONTOOLS_LICENSE_FILES = COPYING

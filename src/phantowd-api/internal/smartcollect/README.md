@@ -13,6 +13,12 @@ The future trusted provider must supply complete, unambiguous whole-disk
 eligibility and retain the correct generation-bound descriptor. No such physical
 provider or least-privilege command boundary is implemented by this coordinator.
 
+`NewStandbyCheck` fixes the SMART 7.5 parser profile for a trusted backend
+using `-n standby,3,5`. Standby skips and failed power checks pass the same
+source and settled-process checks as health reports. Both carry no health
+assessment. The provider must still pin the exact runtime and qualify standby
+behavior on the supported hardware before using this profile with devices.
+
 Collection admits only one operation, with no queue or detached worker. It
 refuses value copies of its constructor-issued handle, preventing a copy from
 forking close/review state while retaining the same backend. It

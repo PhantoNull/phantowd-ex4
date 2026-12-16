@@ -9,11 +9,17 @@ sends an ioctl or starts a self-test. No HTTP endpoint, scheduler, history,
 notification, product installation or privilege expansion is added.
 
 The explicit profiles are release smartctl **7.4 and 7.5**, JSON **1.0**, ATA
-info+health fields. 7.4 matches the stock recipe in pinned Buildroot 2025.02.18;
-7.5 is admitted after separate upstream/archive and actual native-producer
-verification. Neither package is selected in the firmware. Version strings do not authenticate
-an executable or prove provenance. Other versions/formats require separately
-verified profiles rather than silently inheriting support.
+info+health fields. Version 7.4 matches the stock Buildroot recipe, and RC0
+selects 7.5 after upstream archive and native-producer verification.
+Version strings do not authenticate an executable or prove provenance. Other
+versions and formats require separately verified profiles.
+
+`ParseStandbyCheck` is the explicit profile for a trusted 7.5 backend using
+`-n standby,3,5`. For an early ATA exit of 3, numeric `power_mode.ata_value`
+of 0 or 1 yields `StandbySkipped`. A value of -1 yields `PowerCheckFailed`.
+Both states carry no health assessment or ATA exit flags. Early exits without
+conclusive mode evidence remain `Unavailable`. The mode name and diagnostic
+text are ignored. `Parse` keeps the standard ATA bit interpretation.
 
 The private observation retains only fixed states, assessment and exit flags;
 JSON serialization is refused. Raw identity/path/model/serial/WWN, tool messages,
