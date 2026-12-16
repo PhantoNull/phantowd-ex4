@@ -308,6 +308,9 @@ An absent, failed or retired supervisor check omits them.
 An explicit **Check volume space** adds `observations.data_volume_space`
 with counts of admitted data volumes by allocation state and the reply's
 browser receipt time. The report omits volume IDs and individual counters.
+The dashboard Overview adds up used and total space across admitted data
+volumes. Its available space for new files includes only writable volumes
+with free blocks outside the filesystem reserve and free file entries.
 A verified empty set reports zero counts. A new check, snapshot refresh
 or session change clears the previous result, and a delayed reply cannot
 restore it after cancellation.

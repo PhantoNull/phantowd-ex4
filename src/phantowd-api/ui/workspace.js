@@ -298,16 +298,21 @@ const PhantoWDWorkspace = (() => {
       text("capacity-available", volumes?.length === 0 ? "No data volumes mounted" : unavailable);
       return;
     }
-    const totals = volumes.reduce((sum, volume) => ({
-      used: sum.used + BigInt(volume.size.used_bytes),
-      total: sum.total + BigInt(volume.size.total_bytes),
-      available: sum.available + BigInt(volume.usage.available_bytes),
-    }), { used: 0n, total: 0n, available: 0n });
+    const totals = volumes.reduce((sum, volume) => {
+      const hasRoom = volume.state === "space_available";
+      return {
+        used: sum.used + BigInt(volume.size.used_bytes),
+        total: sum.total + BigInt(volume.size.total_bytes),
+        available: sum.available + (hasRoom ? BigInt(volume.usage.available_bytes) : 0n),
+        limited: sum.limited + Number(!hasRoom),
+      };
+    }, { used: 0n, total: 0n, available: 0n, limited: 0 });
     const count = `${volumes.length} ${volumes.length === 1 ? "volume" : "volumes"}`;
-    const restricted = volumes.some((volume) => ["read_only", "no_free_inodes"].includes(volume.state));
+    const available = `${formatVolumeBytes(totals.available)} available for new files`;
+    const attention = totals.limited === 1 ? "1 volume needs attention" : `${totals.limited} volumes need attention`;
     text("capacity-used", `${formatVolumeBytes(totals.used)} used`);
     text("capacity-total-size", `of ${formatVolumeBytes(totals.total)}`);
-    text("capacity-available", `${formatVolumeBytes(totals.available)} available across ${count}${restricted ? " · Check volume write availability" : ""}`);
+    text("capacity-available", totals.limited ? `${available} · ${attention}` : `${available} across ${count}`);
     meter.value = Number(totals.used * 1000n / totals.total) / 10;
   }
 

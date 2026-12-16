@@ -366,7 +366,10 @@ try {
           volumes: [
             { volume_id: "a" + "x".repeat(63), state: "space_available", available_bytes: "1152921504606846976", free_inodes: "29",
               total_bytes: "3458764513820540928", used_bytes: "1152921504606846976" },
-            { volume_id: "data-b", state: "read_only", available_bytes: "512", free_inodes: "5", total_bytes: "1024", used_bytes: "512" },
+            { volume_id: "data-b", state: "read_only", available_bytes: "1152921504606846976", free_inodes: "5",
+              total_bytes: "2305843009213693952", used_bytes: "1152921504606846976" },
+            { volume_id: "data-c", state: "no_free_inodes", available_bytes: "1152921504606846976", free_inodes: "0",
+              total_bytes: "1152921504606846976", used_bytes: "0" },
           ] }));
       });
     };
@@ -379,7 +382,7 @@ try {
   assert(await evaluate(`document.activeElement.id === "volume-space-load" &&
     document.activeElement.getAttribute("aria-disabled") === "true"`), "pending volume check lost focus or disabled state");
   await evaluate("window.releaseVolumeRead()");
-  await until("volume space rows did not render", () => evaluate('document.querySelectorAll("#volume-space-results li").length === 2'));
+  await until("volume space rows did not render", () => evaluate('document.querySelectorAll("#volume-space-results li").length === 3'));
   const volumeUI = await evaluate(`({
     focus: document.activeElement.id,
     pending: document.querySelector("#volume-space-load").hasAttribute("aria-disabled"),
@@ -392,10 +395,11 @@ try {
   assert.equal(volumeUI.focus, "volume-space-load");
   assert.equal(volumeUI.pending, false);
   assert.equal(volumeUI.controls, "volume-space-results");
-  assert.match(volumeUI.status, /^2 volumes checked at .+, 1 needs attention\.$/);
+  assert.match(volumeUI.status, /^3 volumes checked at .+, 2 need attention\.$/);
   assert.deepEqual(volumeUI.rows, [
     `${"a" + "x".repeat(63)} · 1 EiB used of 3 EiB · 1 EiB available`,
-    "data-b · 512 bytes used of 1 KiB · Read-only filesystem",
+    "data-b · 1 EiB used of 2 EiB · Read-only filesystem",
+    "data-c · 0 bytes used of 1 EiB · No free file entries",
   ]);
   assert.match(await evaluate('document.querySelector("#volume-space-results li").getAttribute("title")'), /29 free file entries/);
   assert.equal(volumeUI.pageWidth, volumeUI.contentWidth, "long volume ID caused horizontal scrolling");
@@ -411,10 +415,11 @@ try {
     }
   }
   await visit("overview");
-  assert.equal(await evaluate('document.querySelector("#capacity-used").textContent'), "1 EiB used");
-  assert.equal(await evaluate('document.querySelector("#capacity-total-size").textContent'), "of 3 EiB");
+  assert.equal(await evaluate('document.querySelector("#capacity-used").textContent'), "2 EiB used");
+  assert.equal(await evaluate('document.querySelector("#capacity-total-size").textContent'), "of 6 EiB");
   assert.equal(await evaluate('document.querySelector("#capacity-meter").value'), 33.3);
-  assert.match(await evaluate('document.querySelector("#capacity-available").textContent'), /^1 EiB available across 2 volumes/);
+  assert.equal(await evaluate('document.querySelector("#capacity-available").textContent'),
+    "1 EiB available for new files · 2 volumes need attention");
   await visit("technical");
   await evaluate('document.querySelector("#skip-to-content").focus();');
   await pressEnter();
@@ -425,7 +430,7 @@ try {
   const dataVolumeSpace = volumeReport.observations.data_volume_space;
   assert(Number.isFinite(Date.parse(dataVolumeSpace.received_at)));
   assert.deepEqual(dataVolumeSpace, {
-    counts: { space_available: 1, no_available_blocks: 0, no_free_inodes: 0, read_only: 1 },
+    counts: { space_available: 1, no_available_blocks: 0, no_free_inodes: 1, read_only: 1 },
     received_at: dataVolumeSpace.received_at,
   });
   assert(!JSON.stringify(volumeReport).includes("data-b") && !JSON.stringify(volumeReport).includes("1152921504606846976"));

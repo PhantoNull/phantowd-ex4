@@ -22,7 +22,7 @@
  				uint16_t vuid,
 --- a/source3/smbd/smbXsrv_session.c
 +++ b/source3/smbd/smbXsrv_session.c
-@@ -2051,6 +2051,94 @@
+@@ -2109,6 +2109,113 @@
  	return 0;
  }
  
@@ -31,6 +31,18 @@
 +	NTSTATUS first_status;
 +	int errors;
 +};
++
++static struct files_struct *smbXsrv_session_disable_durable_open(
++	struct files_struct *fsp, void *private_data)
++{
++	const uint64_t *vuid = private_data;
++
++	if (fsp->vuid == *vuid && fsp->op != NULL &&
++	    !fsp->op->global->persistent) {
++		fsp->op->global->durable = false;
++	}
++	return NULL;
++}
 +
 +static int smbXsrv_session_logoff_user_callback(struct db_record *local_rec,
 +						void *private_data)
@@ -65,6 +77,13 @@
 +	}
 +	if (strcmp(session_info->unix_info->unix_name, state->username) != 0) {
 +		return 0;
++	}
++
++	if (session->client != NULL && session->client->sconn != NULL) {
++		/* Close this user's active durable opens on administrative logoff. */
++		files_forall(session->client->sconn,
++			     smbXsrv_session_disable_durable_open,
++			     &session->global->session_wire_id);
 +	}
 +
 +	session->db_rec = local_rec;
