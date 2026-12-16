@@ -227,6 +227,12 @@ build. Stage B and B2 remain available through manual workflow dispatch for
 targeted historical-profile checks. These profiles use isolated clean Buildroot
 workspaces in CI; they do not incrementally reuse one another's build output.
 
+## Separate RAM review
+
+The [offline RAM experiment](ram-review/README.md) preserves the RC0 console,
+passive fan input observer, host fixtures and exact image checks. It is
+independent of Stage B3 and has no physical boot approval.
+
 ## Installer and recovery status
 
 The [NAND/recovery research record](NAND-RECOVERY-RESEARCH.md) distinguishes

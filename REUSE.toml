@@ -17,6 +17,12 @@ path = [
     "board/rc0/rootfs-overlay/etc/phantowd-release",
     "board/rc0/rootfs-overlay/etc/phantowd/product-profile",
     "board/wd/ex4/README.md",
+    "board/wd/ex4/ram-review/.gitignore",
+    "board/wd/ex4/ram-review/README.md",
+    "board/wd/ex4/ram-review/init",
+    "board/wd/ex4/ram-review/*.sh",
+    "board/wd/ex4/ram-review/*.py",
+    "board/wd/ex4/ram-review/*.sha256",
     "board/wd/ex4/RESCUE-BODY-FINDINGS-20261022.md",
     "board/wd/ex4/stage-a/rootfs-overlay/**",
     "board/wd/ex4/stage-b/rootfs-overlay/**",
@@ -74,6 +80,7 @@ SPDX-License-Identifier = "GPL-2.0-only"
 
 [[annotations]]
 path = [
+    "board/wd/ex4/ram-review/*.c",
     "board/wd/ex4/stage-a/kirkwood-wd-mycloud-ex4-stage-a.dts",
     "board/wd/ex4/stage-a/busybox.config",
     "board/wd/ex4/stage-a/linux.fragment",
