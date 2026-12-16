@@ -6,7 +6,7 @@ set -eu
 [ "$#" -eq 1 ] || exit 2
 target=$1
 for directory in "$target" "$target/etc" "$target/etc/init.d" "$target/etc/phantowd" \
-    "$target/usr" "$target/usr/sbin"; do
+    "$target/usr" "$target/usr/lib" "$target/usr/sbin"; do
     [ -d "$directory" ] && [ ! -L "$directory" ] || exit 1
 done
 profile="$target/etc/phantowd/product-profile"
@@ -35,10 +35,12 @@ rm -f -- "$target/etc/init.d/S01seedrng" "$target/etc/init.d/S30rpcbind" "$targe
 
 # RC0 ships the SMART program for future managed collection. Omit the
 # upstream daemon, its configuration and the helper that updates the drive DB.
+# The libstdc++ GDB auto-loader embeds the build path and is not needed at runtime.
 smartctl="$target/usr/sbin/smartctl"
 [ -f "$smartctl" ] && [ ! -L "$smartctl" ] && [ -x "$smartctl" ] || exit 1
 for file in "$target/usr/sbin/smartd" "$target/usr/sbin/update-smart-drivedb" \
-    "$target/etc/smartd.conf" "$target/etc/smartd.conf.sample"; do
+    "$target/etc/smartd.conf" "$target/etc/smartd.conf.sample" \
+    "$target/usr/lib"/libstdc++.so.*-gdb.py; do
     [ ! -L "$file" ] && { [ ! -e "$file" ] || [ -f "$file" ]; } || exit 1
     if [ -f "$file" ]; then unlink -- "$file"; fi
 done
