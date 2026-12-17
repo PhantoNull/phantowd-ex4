@@ -15,6 +15,7 @@ func fixtureProc() fstest.MapFS {
 		"sys/kernel/osrelease": {Data: []byte("6.18.53\n")},
 		"uptime":               {Data: []byte("123.50 456.75\n")},
 		"meminfo":              {Data: []byte("MemTotal: 262144 kB\nMemAvailable: 196608 kB\nOther: 1 kB\n")},
+		"stat":                 {Data: []byte("cpu  10 20 30 40 50 60 70 80 90 100\ncpu0 1 1 1 1 1 1 1 1 1 1\n")},
 	}
 }
 
@@ -32,6 +33,25 @@ func TestCollectSystem(t *testing.T) {
 	}
 	if !snapshot.ObservedAt.Equal(now) || snapshot.ObservedAt.Location() != time.UTC {
 		t.Fatal("observation time must preserve the instant in UTC")
+	}
+	if snapshot.CPU == nil || *snapshot.CPU != (cpuTicks{Total: 360, Idle: 90}) {
+		t.Fatalf("incorrect CPU projection: %+v", snapshot.CPU)
+	}
+}
+
+func TestCollectSystemWithoutCPUCounters(t *testing.T) {
+	for _, line := range []string{"", "cpu0 1 2 3 4 5 6 7 8\n", "cpu 1 2 3 4 5 6 7\n", "cpu 1 2 x 4 5 6 7 8\n",
+		"cpu 9007199254740991 1 1 1 1 1 1 1\n", "cpu " + strings.Repeat("0", 512) + "\n"} {
+		proc := fixtureProc()
+		if line == "" {
+			delete(proc, "stat")
+		} else {
+			proc["stat"] = &fstest.MapFile{Data: []byte(line)}
+		}
+		snapshot, err := collectSystem(proc, time.Now())
+		if err != nil || snapshot.CPU != nil {
+			t.Fatalf("unexpected result for invalid or missing CPU counters: %+v, %v", snapshot.CPU, err)
+		}
 	}
 }
 

@@ -33,12 +33,26 @@ try {
     ["/assets/iscsi-preview.js?extra=1", "GET", 400],
     ["/assets/not-listed.js", "GET", 404],
     ["/support/dashboard-preview.mjs", "GET", 404],
+    ["/api/v1/auth/session", "GET", 404],
+    ["/api/v1/nas-services/samba-disable", "POST", 405],
+    ["/api/v1/file-services/configuration", "PUT", 405],
   ]) {
     const refused = await fetch(origin + path, { method });
     assert.equal(refused.status, status, `${method} ${path}`);
     assert.match(refused.headers.get("content-type"), /^application\/json/);
     await refused.arrayBuffer();
   }
+  const system = await (await fetch(origin + "/api/v1/system")).json();
+  assert.equal(system.target, "ui-preview-fixture");
+  assert.ok(system.cpu.total_ticks > system.cpu.idle_ticks);
+  assert.ok(system.preview_history.length >= 30 && system.preview_history.length <= 90);
+  const review = await (await fetch(origin + "/api/v1/nas-services/account-review")).json();
+  assert.equal(review.scope, "stored-account-journals");
+  assert.ok(review.accounts.some((account) => account.samba_status === "disabled"));
+  const folders = (await (await fetch(origin + "/api/v1/file-services/configuration")).json()).configuration;
+  assert.deepEqual(folders.shares.shares.map((share) => share.name), ["Family photos", "Documents"]);
+  assert.equal(folders.nfs.exports[0].relative_path, "backup");
+  assert.equal(folders.shares.revision, folders.nfs.volume_revision);
   console.log(`Dashboard preview: ${paths.size} HTML dependencies served with exact bytes and MIME`);
 } finally {
   server.closeAllConnections();

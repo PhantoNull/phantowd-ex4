@@ -5,15 +5,39 @@ package releaseverify
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+type cancelAfterArtifactWrite struct{ cancel context.CancelFunc }
+
+func (w cancelAfterArtifactWrite) Write(data []byte) (int, error) {
+	w.cancel()
+	return len(data), nil
+}
+
+func TestLocalArtifactReadStopsAfterCancellation(t *testing.T) {
+	data := bytes.Repeat([]byte("fixture"), 128*1024)
+	directory := t.TempDir()
+	const name = "payload.swu"
+	if err := os.WriteFile(filepath.Join(directory, name), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	size, digest, err := hashRegularArtifactTo(ctx, directory, name, int64(len(data)), nil, cancelAfterArtifactWrite{cancel})
+	if !errors.Is(err, context.Canceled) || size <= 0 || size >= int64(len(data)) || digest != "" {
+		t.Fatalf("canceled read returned size=%d digest=%q error=%v", size, digest, err)
+	}
+}
 
 func TestInspectVerifiedExactTargetBundle(t *testing.T) {
 	fixture := makeBundle(t, "wd-my-cloud-ex4", []string{"board-r1"}, []byte("synthetic EX4 update payload"))
@@ -32,6 +56,63 @@ func TestInspectVerifiedExactTargetBundle(t *testing.T) {
 	}
 	if report.SigningKeyID == "" || len(report.Artifacts) != 1 || !report.Artifacts[0].Valid {
 		t.Fatalf("verified metadata missing from report: %+v", report)
+	}
+}
+
+func TestBundleRejectsNonportablePayloadNamesBeforeFileAccess(t *testing.T) {
+	fixture := makeBundle(t, "wd-my-cloud-ex4", []string{"board-r1"}, []byte("fixture"))
+	var template Manifest
+	if err := decodeManifest(fixture.manifest, &template); err != nil {
+		t.Fatal(err)
+	}
+	spec := BuildSpec{
+		ReleaseVersion: template.ReleaseVersion, Channel: template.Channel, ModelID: template.ModelID,
+		HardwareRevisions: template.HardwareRevisions, MinimumInstaller: template.MinimumInstaller,
+		SourceCommit: template.SourceCommit, BuildrootVersion: template.BuildrootVersion, KernelVersion: template.KernelVersion,
+	}
+	for _, trial := range []struct {
+		name  string
+		files []string
+	}{
+		{"case aliases", []string{"zImage", "ZIMAGE"}},
+		{"reserved manifest", []string{"manifest.json"}},
+		{"reserved signature alias", []string{"Manifest.SIG"}},
+		{"trailing dot", []string{"kernel.img."}},
+		{"reserved Windows name", []string{"NUL"}},
+		{"reserved Windows name with extension", []string{"Lpt9.tar.gz"}},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			manifest := template
+			manifest.Artifacts = make([]Artifact, len(trial.files))
+			payloads := make([]PayloadSpec, len(trial.files))
+			var checksums strings.Builder
+			for i, name := range trial.files {
+				artifact := template.Artifacts[0]
+				artifact.Name = name
+				manifest.Artifacts[i] = artifact
+				payloads[i] = PayloadSpec{Name: name, Role: artifact.Role}
+				checksums.WriteString(artifact.SHA256 + "  " + name + "\n")
+			}
+			data, err := json.Marshal(manifest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			signature := ed25519.Sign(fixture.privateKey, data)
+			missing := filepath.Join(fixture.directory, "missing")
+			report, err := Inspect(bytes.NewReader(data), bytes.NewReader(signature), fixture.publicKey,
+				missing, spec.ModelID, spec.HardwareRevisions[0], spec.Channel)
+			if err != nil || !report.SignatureValid || report.ArtifactsChecked || report.Valid ||
+				!strings.Contains(strings.Join(report.Findings, " "), "invalid or duplicate filename") {
+				t.Errorf("inspection did not refuse the payload names before access: %+v, %v", report, err)
+			}
+			unsigned, err := BuildUnsignedManifest(spec, payloads, missing, fixture.publicKey)
+			if len(unsigned) != 0 || err == nil || !strings.Contains(err.Error(), "invalid or duplicate filename") {
+				t.Errorf("builder did not refuse the payload names before access: %v", err)
+			}
+			if _, err := ReadArtifactChecksums(strings.NewReader(checksums.String())); err == nil {
+				t.Error("checksum roster accepted the payload names")
+			}
+		})
 	}
 }
 
@@ -56,6 +137,36 @@ func TestInspectRejectsInvalidSignatureAndTargetMismatch(t *testing.T) {
 	report, err = Inspect(bytes.NewReader(wildcard.manifest), bytes.NewReader(wildcard.signature), wildcard.publicKey, wildcard.directory, "wd-my-cloud-ex4", "board-r1", "nightly")
 	if err != nil || report.Valid || report.ArtifactsChecked {
 		t.Fatalf("wildcard hardware revision accepted: report=%+v err=%v", report, err)
+	}
+}
+
+func TestInspectResearchModelKeepsExactEmulatorScope(t *testing.T) {
+	for _, trial := range []struct {
+		name      string
+		revisions []string
+		requested string
+		channel   string
+		valid     bool
+	}{
+		{"exact QEMU", []string{"qemu-armv5-only"}, "qemu-armv5-only", "nightly", true},
+		{"additional EX4 board", []string{"qemu-armv5-only", "board-r1"}, "qemu-armv5-only", "nightly", false},
+		{"physical EX4 only", []string{"board-r1"}, "board-r1", "nightly", false},
+		{"QEMU beta", []string{"qemu-armv5-only"}, "qemu-armv5-only", "beta", false},
+	} {
+		t.Run(trial.name, func(t *testing.T) {
+			fixture := makeBundle(t, rc0ResearchModelID, trial.revisions, []byte("research payload"))
+			manifest := bytes.Replace(fixture.manifest, []byte(`"channel":"nightly"`), []byte(`"channel":"`+trial.channel+`"`), 1)
+			signature := ed25519.Sign(fixture.privateKey, manifest)
+			report, err := Inspect(bytes.NewReader(manifest), bytes.NewReader(signature), fixture.publicKey,
+				fixture.directory, rc0ResearchModelID, trial.requested, trial.channel)
+			if err != nil || !report.SignatureValid || report.Valid != trial.valid || report.ArtifactsChecked != trial.valid ||
+				report.InstallationAuthorized || report.HardwareQualified {
+				t.Fatalf("unexpected scope or payload authorization: %+v, %v", report, err)
+			}
+			if !trial.valid && !strings.Contains(strings.Join(report.Findings, " "), "single qemu-armv5-only revision") {
+				t.Fatal("missing research scope refusal", report.Findings)
+			}
+		})
 	}
 }
 
@@ -154,6 +265,57 @@ func TestHashRegularArtifactRejectsSymlink(t *testing.T) {
 	}
 	if _, _, err := hashRegularArtifact(directory, "payload.swu", int64(len("payload"))); err == nil {
 		t.Fatal("symlink artifact was accepted")
+	}
+}
+
+func TestLocalVerificationKeepsTheObservedPayloadThroughReadback(t *testing.T) {
+	for _, change := range []string{"before read", "after read"} {
+		t.Run(change, func(t *testing.T) {
+			payload := []byte("exact signed research payload")
+			fixture := makeBundle(t, "wd-my-cloud-ex4", []string{"board-r1"}, payload)
+			verified, _, err := InspectManifest(bytes.NewReader(fixture.manifest), bytes.NewReader(fixture.signature),
+				fixture.publicKey, "wd-my-cloud-ex4", "board-r1", "nightly")
+			if err != nil || verified == nil || !verified.VerifyArtifacts(fixture.directory).Valid {
+				t.Fatal("stable signed fixture did not verify", err)
+			}
+			original := filepath.Join(fixture.directory, "rootfs.swu")
+			replacement := filepath.Join(t.TempDir(), "rootfs.swu")
+			if err := os.WriteFile(replacement, payload, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			replace := func() {
+				t.Helper()
+				if err := os.Remove(original); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(replacement, original); err != nil {
+					t.Fatal(err)
+				}
+			}
+			report := verified.verifyLocalArtifacts(fixture.directory, func(artifact Artifact, observed os.FileInfo) (int64, string, error) {
+				if change == "before read" {
+					replace()
+				}
+				size, digest, err := hashRegularArtifactTo(context.Background(), fixture.directory, artifact.Name, artifact.SizeBytes, observed, nil)
+				if change == "after read" {
+					replace()
+				}
+				return size, digest, err
+			})
+			if report.Valid || report.ArtifactsValid || !report.ArtifactsChecked || len(report.Artifacts) != 1 ||
+				report.Artifacts[0].SHA256Match != (change == "after read") {
+				t.Fatalf("verification accepted a changed payload observation: %+v", report)
+			}
+			if change == "after read" && !strings.Contains(strings.Join(report.Findings, " "), localArtifactSetChanged) {
+				t.Fatalf("missing set-level finding after a previously successful read: %+v", report.Findings)
+			}
+			if change == "before read" && !strings.Contains(strings.Join(report.Findings, " "), "changed since the directory was observed") {
+				t.Fatalf("missing payload identity finding: %+v", report.Findings)
+			}
+			if !verified.VerifyArtifacts(fixture.directory).Valid {
+				t.Fatal("the stable replacement should pass a new check of the signed bytes")
+			}
+		})
 	}
 }
 

@@ -56,10 +56,12 @@ cp "$base/rootfs.ext2" "$scratch/rootfs.ext2"
 "$debugfs" -w -R 'set_inode_field /usr/sbin/phantowd-runtime-loader-init uid 0' "$scratch/rootfs.ext2" >/dev/null 2>&1
 "$debugfs" -w -R 'set_inode_field /usr/sbin/phantowd-runtime-loader-init gid 0' "$scratch/rootfs.ext2" >/dev/null 2>&1
 "$debugfs" -w -R "write $scratch/manifest /usr/lib/phantowd/qemu-runtime-loader.manifest" "$scratch/rootfs.ext2" >/dev/null 2>&1
+# Keep kernel warnings and errors on the console. Informational deferred
+# probes can otherwise interleave with the strict dynamic-loader transcript.
 timeout --signal=TERM --kill-after=5 90 qemu-system-arm \
     -M versatilepb -cpu arm926 -m 256M -nographic -no-reboot -nic none \
     -kernel "$base/zImage" -dtb "$base/versatile-pb.dtb" \
-    -append 'console=ttyAMA0 root=/dev/sda rootwait ro panic=-1 init=/usr/sbin/phantowd-runtime-loader-init' \
+    -append 'console=ttyAMA0 root=/dev/sda rootwait ro panic=-1 loglevel=5 init=/usr/sbin/phantowd-runtime-loader-init' \
     -drive "file=$scratch/rootfs.ext2,format=raw,if=scsi,snapshot=on" \
     >"$scratch/guest.log" 2>&1 &
 child_pid=$!

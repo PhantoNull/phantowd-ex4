@@ -5,7 +5,8 @@ set -eu
 
 source_dir=${1:?usage: test-buildroot-openssl-maintenance.sh BUILDROOT_SOURCE}
 repo_root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
-patch_file="$repo_root/support/buildroot-patches/2025.02.18/0005-libopenssl-3.5.9-maintenance.patch"
+patch_dir="$repo_root/support/buildroot-patches/2025.02.20"
+patch_file="$patch_dir/0010-libopenssl-3.5.10-maintenance.patch"
 helper="$repo_root/support/container/apply-buildroot-openssl-maintenance.sh"
 temporary=$(mktemp -d "${TMPDIR:-/tmp}/phantowd-openssl-maintenance.XXXXXX")
 trap 'rm -rf -- "$temporary"' EXIT
@@ -15,7 +16,7 @@ mkdir -p "$temporary/package/libopenssl"
 cp "$source_dir/package/libopenssl/libopenssl.mk" \
     "$source_dir/package/libopenssl/libopenssl.hash" \
     "$source_dir/package/libopenssl/"*.patch "$temporary/package/libopenssl/"
-if grep -Fx 'LIBOPENSSL_VERSION = 3.5.9' "$temporary/package/libopenssl/libopenssl.mk" >/dev/null; then
+if grep -Fx 'LIBOPENSSL_VERSION = 3.5.10' "$temporary/package/libopenssl/libopenssl.mk" >/dev/null; then
     patch --directory "$temporary" --strip=1 --fuzz=0 --reverse --batch \
         < "$patch_file" >/dev/null
 fi
@@ -26,8 +27,8 @@ first=$(sh "$helper" "$temporary" "$patch_file")
 second=$(sh "$helper" "$temporary" "$patch_file")
 [ "$first" = applied ]
 [ "$second" = already-applied ]
-grep -Fx 'LIBOPENSSL_VERSION = 3.5.9' "$temporary/package/libopenssl/libopenssl.mk" >/dev/null
-grep -Fx 'sha256  603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a  openssl-3.5.9.tar.gz' \
+grep -Fx 'LIBOPENSSL_VERSION = 3.5.10' "$temporary/package/libopenssl/libopenssl.mk" >/dev/null
+grep -Fx 'sha256  809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03  openssl-3.5.10.tar.gz' \
     "$temporary/package/libopenssl/libopenssl.hash" >/dev/null
 grep -Fx 'sha256  7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a  LICENSE.txt' \
     "$temporary/package/libopenssl/libopenssl.hash" >/dev/null

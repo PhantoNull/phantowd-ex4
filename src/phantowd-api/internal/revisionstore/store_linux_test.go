@@ -98,6 +98,97 @@ func TestInitializeReopenAndRevision(t *testing.T) {
 	}
 }
 
+func TestFailedPublicationDecisionRetainsIntentAndStage(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	codec := shareCodec()
+	codec.IntentName = ".shares.intent"
+	codec.RefusePending = true
+	s, err := OpenWithCodec(dir, codec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.CommitPristine(policy(1)); err != nil {
+		t.Fatal(err)
+	}
+	syncStage := s.io.sync
+	stages := 0
+	s.io.sync = func(file *os.File) error {
+		stages++
+		if stages == 2 {
+			return unix.ENOSPC
+		}
+		return syncStage(file)
+	}
+	err = s.CommitWithPublicationDecision(1, policy(2), func() (*shareconfig.Config, error) {
+		alternative := policy(2)
+		return &alternative, nil
+	})
+	if !errors.Is(err, ErrIO) || stages != 2 {
+		t.Fatalf("alternative staging failure was not reported: stages=%d err=%v", stages, err)
+	}
+	for _, name := range []string{codec.IntentName, codec.PendingName} {
+		if _, err := os.Lstat(filepath.Join(dir, name)); err != nil {
+			t.Fatalf("failed publication lost %s: %v", name, err)
+		}
+	}
+	if _, err := s.Load(); !errors.Is(err, ErrReview) {
+		t.Fatalf("failed publication became visible: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if reopened, err := OpenWithCodec(dir, codec); reopened != nil || !errors.Is(err, ErrReview) {
+		t.Fatalf("reopened store admitted a partially completed publication: %v", err)
+	}
+}
+
+func TestCommitPristinePreservesUnrecognizedOrPendingState(t *testing.T) {
+	for _, name := range []string{pendingName, "ownership-evidence"} {
+		t.Run(name, func(t *testing.T) {
+			s, dir := openTest(t)
+			path := filepath.Join(dir, name)
+			if err := os.WriteFile(path, []byte("evidence"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.CommitPristine(policy(1)); !errors.Is(err, ErrReview) {
+				t.Fatalf("nonempty directory admitted: %v", err)
+			}
+			if raw, err := os.ReadFile(path); err != nil || string(raw) != "evidence" {
+				t.Fatalf("existing evidence changed: %v", err)
+			}
+			if _, err := os.Lstat(filepath.Join(dir, currentName)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("current document created: %v", err)
+			}
+		})
+	}
+}
+
+func TestCommitPristineNeverReplacesCurrent(t *testing.T) {
+	s, dir := openTest(t)
+	currentPath := filepath.Join(dir, currentName)
+	stagedPath := filepath.Join(dir, pendingName)
+	originalWrite := s.io.write
+	s.io.write = func(f *os.File, data []byte) (int, error) {
+		if err := os.WriteFile(currentPath, []byte("other authority"), 0600); err != nil {
+			return 0, err
+		}
+		return originalWrite(f, data)
+	}
+	if err := s.CommitPristine(policy(1)); !errors.Is(err, ErrUncertain) {
+		t.Fatalf("unexpected concurrent object did not refuse: %v", err)
+	}
+	if raw, err := os.ReadFile(currentPath); err != nil || string(raw) != "other authority" {
+		t.Fatalf("current object was overwritten: %v", err)
+	}
+	if _, err := os.Stat(stagedPath); err != nil {
+		t.Fatalf("staged evidence was removed: %v", err)
+	}
+}
+
 func TestConcurrentUpdatesAndExclusiveOpen(t *testing.T) {
 	s, dir := openTest(t)
 	if second, err := Open(dir); !errors.Is(err, ErrBusy) {
@@ -183,6 +274,70 @@ func TestFailureBoundaries(t *testing.T) {
 			}
 			if err := reopened.Commit(c.Revision, policy(c.Revision+1)); err != nil {
 				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestPublicationIntentDirectorySyncBoundaries(t *testing.T) {
+	const intent = ".test-intent"
+	for _, tc := range []struct {
+		name              string
+		failAt            int
+		wantErr           error
+		pending, retained bool
+	}{
+		{"before rename", 1, ErrIO, true, true},
+		{"after rename", 2, ErrUncertain, false, true},
+		{"after retirement", 3, ErrUncertain, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.Chmod(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			codec := shareCodec()
+			codec.RefusePending, codec.IntentName = true, intent
+			s, err := OpenWithCodec(dir, codec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			if err := s.CommitPristine(policy(1)); err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			s.io.syncDir = func(fd int) error {
+				calls++
+				if calls == tc.failAt {
+					return unix.EIO
+				}
+				return unix.Fsync(fd)
+			}
+			if err := s.Commit(1, policy(2)); !errors.Is(err, tc.wantErr) || calls != tc.failAt {
+				t.Fatalf("commit reached %d syncs with %v", calls, err)
+			}
+			for name, expect := range map[string]bool{pendingName: tc.pending, intent: tc.retained} {
+				if _, err := os.Lstat(filepath.Join(dir, name)); (expect && err != nil) || (!expect && !errors.Is(err, os.ErrNotExist)) {
+					t.Fatalf("presence of %s differs after interruption: %v", name, err)
+				}
+			}
+			if err := s.Close(); err != nil {
+				t.Fatal(err)
+			}
+			reopened, err := OpenWithCodec(dir, codec)
+			if tc.retained {
+				if reopened != nil || !errors.Is(err, ErrReview) {
+					t.Fatalf("retained intent did not require review: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reopened.Close()
+			if current, err := reopened.Load(); err != nil || current.Revision != 2 {
+				t.Fatalf("retirement failed after confirmed publication but no durable record reopened: %v", err)
 			}
 		})
 	}

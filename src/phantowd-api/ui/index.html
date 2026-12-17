@@ -7,27 +7,37 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark light">
   <meta name="theme-color" content="#10131b">
-  <title>PhantoWD EX4 — Device overview</title>
+  <title>PhantoWD EX4 — NAS management</title>
   <link rel="icon" href="/assets/ghost.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/assets/app.css">
   <script src="/assets/service-policy.js" defer></script>
   <script src="/assets/support-bundle.js" defer></script>
   <script src="/assets/iscsi-preview.js" defer></script>
+  <script src="/assets/workspace.js" defer></script>
   <script src="/assets/app.js" defer></script>
 </head>
 <body>
   <a class="skip-link" id="skip-to-content" href="#main-content">Skip to main content</a>
   <div class="app-shell">
     <header class="topbar">
-      <a class="brand" href="/" aria-label="PhantoWD EX4 device overview">
+      <a class="brand" href="/" aria-label="PhantoWD EX4 overview">
         <img src="/assets/ghost.svg" alt="" width="38" height="38">
         <span class="brand-name">PhantoWD <span class="brand-model">EX4</span></span>
       </a>
-      <div class="topbar-status">
+      <div class="header-actions">
+      <label id="preview-role-control" class="preview-role" hidden>
+        <span>Preview as</span>
+        <select id="preview-role" aria-label="Preview role">
+          <option value="administrator">Administrator</option>
+          <option value="file-user">File user</option>
+        </select>
+      </label>
+      <div class="topbar-status" role="status" aria-live="polite">
         <span class="status-dot is-loading" id="service-status-dot" aria-hidden="true"></span>
         <span id="build-label">Checking local API…</span>
       </div>
       <button class="logout-button" id="logout" type="button" hidden>Sign out</button>
+      </div>
     </header>
 
     <main id="main-content" tabindex="-1">
@@ -37,198 +47,135 @@
         <p class="lede" id="auth-description">This initial account is stored in the configured system-state directory. Use at least 15 characters; a longer passphrase is better.</p>
         <form id="auth-form" class="auth-form">
           <label for="auth-username">Username</label>
-          <input id="auth-username" name="username" autocomplete="username" minlength="1" maxlength="32" pattern="[A-Za-z0-9._-]+" required>
+          <input id="auth-username" name="username" autocomplete="username" minlength="1" maxlength="32" pattern="[A-Za-z0-9._\-]+" required>
           <label for="auth-password">Password</label>
           <input id="auth-password" name="password" type="password" autocomplete="new-password" minlength="15" maxlength="1024" required>
           <button class="refresh-button" id="auth-submit" type="submit">Create account</button>
         </form>
         <button class="refresh-button" id="auth-retry" type="button" hidden>Retry connection</button>
         <p class="error-banner" id="auth-error" role="alert" hidden>Authentication request failed.</p>
+        <details class="file-user-help">
+          <summary>Looking for your shared folders?</summary>
+          <p>Open the NAS in your computer’s file manager. Use the share address and file account supplied by your administrator.</p>
+        </details>
       </section>
 
       <div id="dashboard-content" hidden>
-      <section class="notice" aria-label="Panel session security">
-        <p>End all administrator panel sessions, including this one. This does not disconnect SMB/NFS clients or change the password.</p>
-        <button class="logout-button" id="logout-all" type="button">Sign out all panel sessions</button>
-      </section>
-      <details id="password-panel" class="card policy-panel password-panel">
-        <summary id="password-title">Administrator password</summary>
-        <p id="password-help" class="policy-help">Changing this password signs out every panel session, including this one. SMB/NFS credentials are not changed. Use a different passphrase of at least 15 characters.</p>
-        <form id="password-form" class="auth-form" aria-describedby="password-help password-status">
-          <label for="password-current">Current password</label>
-          <input id="password-current" type="password" autocomplete="current-password" required maxlength="1024">
-          <label for="password-new">New password</label>
-          <input id="password-new" type="password" autocomplete="new-password" required minlength="15" maxlength="1024">
-          <label for="password-confirm">Confirm new password</label>
-          <input id="password-confirm" type="password" autocomplete="new-password" required minlength="15" maxlength="1024">
-          <button id="password-submit" type="submit" class="refresh-button">Change password and sign out</button>
-        </form>
-        <p id="password-status" class="snapshot-status" role="status" aria-live="polite"></p>
-      </details>
-      <section class="intro" aria-labelledby="page-title">
-        <div>
-        <p class="eyebrow">DEVICE CONSOLE <span aria-hidden="true">/</span> OVERVIEW</p>
-          <h1 id="page-title" tabindex="-1">Know what the system sees.</h1>
-        <p class="lede">Read-only observations from this development image. Each section reports its own current state; unavailable values are cleared. Nothing here assembles, mounts, or changes storage.</p>
-        <p class="snapshot-status" id="snapshot-status" role="status" aria-live="polite" aria-atomic="true">Waiting for the local API…</p>
-        </div>
-        <button class="refresh-button" id="refresh" type="button" aria-describedby="snapshot-status">
-          <span class="refresh-icon" aria-hidden="true">↻</span>
-          <span id="refresh-label">Refresh snapshot</span>
-        </button>
-      </section>
-
-      <section class="notice" aria-label="Development safety notice">
-        <span class="notice-icon" aria-hidden="true">i</span>
-        <p><strong id="profile-notice-title">Development image.</strong> <span id="profile-notice-copy">This view is not a release qualification or storage-management interface.</span></p>
-        <span class="notice-mark" id="profile-notice-mark">NOT RELEASE QUALIFIED</span>
-      </section>
-
-      <details class="card policy-panel" id="support-panel">
-        <summary>Sanitized diagnostic report</summary>
-        <p class="policy-help" id="support-help">Download a small versioned report of the already loaded snapshot: runtime and memory values plus storage, RAID and mount counts. No new API request or disk operation is performed. Names, paths, UUIDs, serials, addresses, credentials, configuration, logs and file contents are omitted. Counts, times and runtime details remain: review the file before sharing it. This is not a backup, device attestation or health qualification.</p>
-        <button class="refresh-button" id="support-download" type="button" disabled aria-describedby="support-help support-status">Download sanitized report</button>
-        <p class="snapshot-status" id="support-status" role="status" aria-live="polite">Load a snapshot before exporting a report.</p>
-      </details>
-
-      <div class="section-heading">
-        <div>
-          <p class="eyebrow">ON-DEMAND OBSERVATIONS</p>
-          <h2>System</h2>
-        </div>
-        <time class="sample-time" id="observed-at">Waiting for snapshot</time>
-      </div>
-
-      <section class="system-grid" aria-label="System observations">
-        <article class="card system-card">
-          <div class="card-heading">
-            <span class="card-icon icon-cpu" aria-hidden="true">⌘</span>
-            <span class="card-label">Runtime</span>
+      <div class="workspace">
+        <aside id="administrator-navigation" class="workspace-sidebar">
+          <nav aria-label="NAS management">
+            <a href="#overview" data-workspace-link="overview" aria-current="page">Overview</a>
+            <a href="#storage" data-workspace-link="storage">Storage</a>
+            <a href="#shares" data-workspace-link="shares">Shared folders</a>
+            <a href="#users" data-workspace-link="users">File access</a>
+            <a href="#settings" data-workspace-link="settings">Settings</a>
+            <a href="#technical" data-workspace-link="technical">Technical details</a>
+          </nav>
+          <div class="workspace-identity"><span class="identity-avatar" aria-hidden="true">A</span><span>Administrator<small>NAS management</small></span></div>
+        </aside>
+        <div class="workspace-content">
+          <header class="workspace-heading">
+            <div><h1 id="page-title" tabindex="-1">Overview</h1><p id="page-description">Check this NAS and open the tools you use most.</p></div>
+            <button class="refresh-button" id="refresh" type="button" aria-describedby="snapshot-status"><span class="refresh-icon" aria-hidden="true">↻</span><span id="refresh-label">Refresh NAS status</span></button>
+          </header>
+          <p class="preview-banner" id="workspace-demo-banner" hidden>Read-only preview with sample data</p>
+        <section data-workspace-view="overview" aria-label="Overview">
+          <section class="capacity-card" aria-labelledby="capacity-title">
+            <header class="capacity-heading">
+              <h2 id="capacity-title">Storage capacity</h2>
+              <a class="text-link" href="#storage">Volume details <span aria-hidden="true">→</span></a>
+            </header>
+            <div class="capacity-total" id="capacity-total" hidden><strong id="capacity-used">—</strong><span id="capacity-total-size"></span></div>
+            <meter class="capacity-meter" id="capacity-meter" min="0" max="100" value="0" aria-label="Storage used" hidden></meter>
+            <p class="capacity-available" id="capacity-available">Checking storage capacity…</p>
+          </section>
+          <div class="overview-summary">
+            <a href="#storage" class="overview-tile">
+              <span class="tile-label">Disk arrays</span><strong id="overview-storage">Checking storage…</strong><small id="overview-storage-detail">View disk arrays</small>
+            </a>
+            <a href="#shares" class="overview-tile">
+              <span class="tile-label">File services</span><strong id="overview-services">Checking services…</strong><small>Shared folders and service status</small>
+            </a>
+            <a href="#users" class="overview-tile">
+              <span class="tile-label">File access</span><strong>Manage users</strong><small>Accounts and active connections</small>
+            </a>
           </div>
-          <p class="primary-value" id="kernel-value">—</p>
-          <p class="secondary-value" id="runtime-value">Waiting for API</p>
-          <span class="pill pill-neutral" id="target-value">Target unknown</span>
-        </article>
-
-        <article class="card system-card">
-          <div class="card-heading">
-            <span class="card-icon icon-memory" aria-hidden="true">▤</span>
-            <span class="card-label">Memory</span>
-          </div>
-          <p class="primary-value" id="memory-value">—</p>
-          <p class="secondary-value" id="memory-detail">Waiting for API</p>
-          <div class="meter" role="meter" aria-label="Memory availability" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-            <span class="meter-fill" id="memory-meter"></span>
-          </div>
-        </article>
-
-        <article class="card system-card">
-          <div class="card-heading">
-            <span class="card-icon icon-lock" aria-hidden="true">◇</span>
-            <span class="card-label">Firmware state</span>
-          </div>
-          <p class="primary-value" id="firmware-value">Development</p>
-          <p class="secondary-value" id="firmware-detail">Flashable: unknown · Hardware: unknown</p>
-          <span class="pill pill-warning">Not for installation</span>
-        </article>
+          <section class="resource-section" aria-labelledby="resource-title">
+            <header class="resource-heading">
+              <div><h2 id="resource-title">Live resources</h2><p id="resource-status">Waiting for the first sample…</p></div>
+              <label class="resource-range">Time range <select id="resource-range"><option value="5">Last 5 minutes</option><option value="15">Last 15 minutes</option></select></label>
+            </header>
+            <div class="resource-grid">
+              <figure class="resource-card cpu-chart">
+                <figcaption><div><span class="tile-label">CPU usage</span><strong id="resource-cpu">—</strong></div></figcaption>
+                <canvas id="cpu-chart" width="652" height="174" aria-label="Processor utilization over the selected time range" role="img"></canvas>
+                <div class="chart-time" aria-hidden="true"><span class="chart-range-label">5 min ago</span><span>Now</span></div>
+                <p id="resource-cpu-detail">Two samples are needed to calculate CPU usage.</p>
+              </figure>
+              <figure class="resource-card memory-chart">
+                <figcaption><div><span class="tile-label">Memory in use</span><strong id="resource-memory">—</strong></div></figcaption>
+                <canvas id="memory-chart" width="652" height="174" aria-label="Memory usage over the selected time range" role="img"></canvas>
+                <div class="chart-time" aria-hidden="true"><span class="chart-range-label">5 min ago</span><span>Now</span></div>
+                <p id="resource-memory-detail">Waiting for the first sample.</p>
+              </figure>
+            </div>
+          </section>
+        </section>
+        <section data-workspace-view="storage" hidden>
+      <section class="policy-panel card" aria-labelledby="volume-space-title">
+        <header class="panel-heading">
+          <h2 id="volume-space-title">Data volumes</h2>
+          <button id="volume-space-load" class="refresh-button" type="button" aria-controls="volume-space-results">Refresh capacity</button>
+        </header>
+        <p id="volume-space-message" class="snapshot-status" role="status" aria-live="polite"></p>
+        <ul id="volume-space-results" class="volume-grid" role="list" hidden></ul>
       </section>
 
       <div class="section-heading storage-heading">
         <div>
-          <p class="eyebrow">KERNEL PROCFS + SYSFS</p>
-          <h2>Software RAID</h2>
+          <h2>Disk arrays</h2>
         </div>
         <span class="count-badge" id="array-count">RAID unknown</span>
       </div>
 
       <section class="array-panel" aria-label="Observed software RAID arrays">
-        <div id="array-list" class="array-list" aria-live="polite">
+        <div id="array-list" class="array-list">
           <p class="empty-state">Waiting for the read-only RAID observation...</p>
         </div>
-        <div class="storage-footnote">
-          <span class="footnote-icon" aria-hidden="true">i</span>
-          <p>Health is only the Linux MD status observed at this moment; it does not imply redundancy (RAID0/linear have none) or verified data integrity. Member names are temporary; no block contents are read and no array is assembled, mounted, repaired, or changed.</p>
-        </div>
+        <details class="array-notes"><summary>How to read array health</summary>
+          <p>Array health reflects Linux RAID status. RAID 0 and linear arrays have no redundancy. Use a separate data check to verify file integrity.</p>
+        </details>
       </section>
 
-      <div class="section-heading storage-heading">
-        <div>
-          <p class="eyebrow">KERNEL SYSFS ONLY</p>
-          <h2>Block devices</h2>
-        </div>
-        <span class="count-badge" id="device-count">— devices</span>
-      </div>
-
-      <section class="storage-panel" aria-label="Observed block devices">
-        <div class="storage-head" aria-hidden="true">
-          <span>Device</span><span>Capacity</span><span>Identity signals</span><span>Access</span>
-        </div>
-        <div id="device-list" class="device-list" aria-live="polite">
-          <p class="empty-state">Waiting for the read-only storage observation…</p>
-        </div>
-        <div class="storage-footnote">
-          <span class="footnote-icon" aria-hidden="true">⌁</span>
-          <p>Names such as <code>sda</code> are temporary kernel observations, not stable volume identities. Filesystems, RAID membership, bay mapping, disk health, and WD migration compatibility are not evaluated here.</p>
-        </div>
-      </section>
-
-      <section class="storage-panel gpt-observation-panel" aria-labelledby="gpt-observation-title">
-        <div class="gpt-observation-actions">
-          <div>
-            <p class="eyebrow">MANUAL / METADATA ONLY</p>
-            <h3 id="gpt-observation-title">GPT partition identities</h3>
+        </section>
+        <section data-workspace-view="shares" hidden>
+      <section class="policy-panel card" aria-labelledby="share-list-title">
+        <header class="panel-heading">
+          <h2 id="share-list-title">Folder access</h2>
+          <div class="policy-actions">
+            <button id="share-add" class="refresh-button primary-action" type="button" aria-controls="share-editor" hidden>Add folder</button>
+            <button id="service-load" class="refresh-button" type="button" aria-controls="share-inventory">Reload folders</button>
           </div>
-          <button class="refresh-button" id="gpt-observe" type="button" aria-describedby="gpt-observation-help gpt-observation-status">Observe GPT metadata</button>
-        </div>
-        <p class="policy-help gpt-observation-help" id="gpt-observation-help">This separate, explicit action reads only GPT headers and partition-entry metadata from eligible read-only whole-disk candidates. It does not read filesystem signatures or partition contents, and it never assembles, mounts, imports, repairs, or writes. It may be delayed if the kernel is stuck on block I/O. This development diagnostic is not EX4-qualified; do not run it on valuable disks before a separate safety review.</p>
-        <p class="snapshot-status" id="gpt-observation-status" role="status" aria-live="polite" aria-atomic="true">Not run. The ordinary snapshot and page load never invoke this observation.</p>
+        </header>
+        <p id="service-status" class="snapshot-status" role="status" aria-live="polite">Folders have not been loaded.</p>
+        <ul id="share-inventory" class="share-inventory" role="list" hidden></ul>
       </section>
 
-      <div class="section-heading storage-heading">
-        <div>
-          <p class="eyebrow">CURRENT PROCESS MOUNT NAMESPACE</p>
-          <h2>Mounted filesystems</h2>
-        </div>
-        <span class="count-badge" id="mount-count">Mounts unknown</span>
-      </div>
-
-      <section class="mount-panel" aria-label="Observed mounted filesystems">
-        <div class="mount-head" aria-hidden="true">
-          <span>Mount point</span><span>Filesystem</span><span>Device major:minor</span><span>Mount flag</span>
-        </div>
-        <div id="mount-list" class="mount-list" aria-live="polite">
-          <p class="empty-state">Waiting for the read-only mount observation…</p>
-        </div>
-        <div class="storage-footnote">
-          <span class="footnote-icon" aria-hidden="true">i</span>
-          <p>This lists only filesystems already mounted in the API process namespace. Unmounted disks are not probed; mount sources and options are omitted. No mount/unmount operation or file-content read is performed. A visible mount does not establish filesystem integrity or stable bay identity.</p>
-        </div>
+      <section class="policy-panel card" aria-labelledby="runtime-status-title">
+        <header class="panel-heading">
+          <h2 id="runtime-status-title">Service status</h2>
+          <button id="runtime-status-load" class="refresh-button" type="button">Refresh services</button>
+        </header>
+        <p id="runtime-status-message" class="snapshot-status" role="status" aria-live="polite">Status has not been checked.</p>
+        <ul id="runtime-status-services" class="saved-shares" hidden></ul>
+        <button id="runtime-details-toggle" class="workspace-text-button" type="button" aria-controls="runtime-status-services" aria-expanded="false" hidden>Show system details</button>
       </section>
 
-      <section class="policy-panel card" aria-labelledby="nas-title">
-        <h2 id="nas-title">Saved NAS configuration</h2>
-        <p class="policy-help">One saved revision for SMB, NFS and iSCSI. Counts describe definitions, not running services, available disks or effective access.</p>
-        <button id="nas-load" class="refresh-button" type="button">Load NAS configuration</button>
-        <button id="nas-backup" class="refresh-button" type="button">Download service definitions</button>
-        <p class="policy-help">The download contains SMB/NFS/iSCSI definitions, including private names and identifiers. Data, account passwords and CHAP secrets need separate backups.</p>
-        <label for="nas-restore-file">Complete NAS configuration backup (JSON)</label>
-        <input id="nas-restore-file" type="file" accept="application/json,.json" aria-describedby="nas-restore-status">
-        <button id="nas-restore-preview" class="refresh-button" type="button" disabled>Review complete backup</button>
-        <button id="nas-restore-save" class="refresh-button" type="button" disabled>Save reviewed NAS configuration</button>
-        <p id="nas-restore-status" class="snapshot-status" role="status" aria-live="polite">No restore prepared. Saving replaces all SMB/NFS/iSCSI definitions; data and credentials are separate.</p>
-        <div id="nas-restore-review" class="policy-diff-scroll" role="region" aria-label="Complete NAS restore changes" tabindex="0" hidden><table class="policy-diff-table"><caption>Complete NAS replacement: changed definitions and declaration order</caption><thead><tr><th scope="col">Definition</th><th scope="col">Before</th><th scope="col">After</th></tr></thead><tbody id="nas-restore-diff"></tbody></table></div>
-        <p id="nas-status" class="snapshot-status" role="status" aria-live="polite">Not loaded.</p>
-        <div id="nas-result" hidden>
-          <p id="nas-revision" class="policy-help"></p>
-          <ul id="nas-counts" class="saved-shares"></ul>
-        </div>
-      </section>
-
-      <section class="policy-panel card" aria-labelledby="policy-title">
-        <p class="eyebrow">DESIRED POLICY / NOTHING IS APPLIED</p>
-        <h2 id="policy-title">File shares</h2>
-        <section class="saved-policy" aria-labelledby="saved-title">
-          <h3 id="saved-title">Saved share configuration</h3>
+      <details class="policy-panel card" id="share-editor">
+        <summary id="policy-title">Edit folder definitions</summary>
+        <p class="policy-help">Review changes before saving. Saving updates the configuration. The service status above shows what is running.</p>
+        <details class="saved-policy">
+          <summary>Separate SMB-only configuration</summary>
           <p class="policy-help">Desired volumes, users and SMB grants only. This does not establish active shares, disk availability or effective permissions. NFS policy is not included.</p>
           <button id="saved-load" class="refresh-button" type="button">Load saved configuration</button>
           <p id="saved-status" class="snapshot-status" role="status" aria-live="polite">Not loaded. No stored configuration is shown.</p>
@@ -237,18 +184,27 @@
             <p id="saved-summary" class="policy-help"></p>
             <ul id="saved-shares" class="saved-shares"></ul>
           </div>
-        </section>
-        <h3>Plan a file share</h3>
-        <p id="policy-help" class="policy-help">Build a standalone proposal for one share. Validate proposal only previews it: no save, disk verification, account creation or service change. To add it to explicitly configured development storage, use the separate configuration manager below. No password is needed in this form.</p>
+        </details>
+        <details id="share-planner" class="share-planner"><summary>Folder and access fields</summary>
+        <p id="policy-help" class="policy-help">Choose a volume, folder and protocol. Use the controls below to review an addition or an edit to a saved folder.</p>
         <form id="policy-form" aria-describedby="policy-help" autocomplete="off">
           <fieldset class="policy-grid">
-            <legend>Volume and SMB access</legend>
-            <label>Filesystem UUID<input id="policy-uuid" required maxlength="36" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" spellcheck="false"></label>
+            <legend>Volume and protocol</legend>
+            <label id="policy-volume-choice" hidden>Volume<select id="policy-volume"></select></label>
+            <label id="policy-volume-manual">Filesystem UUID<input id="policy-uuid" required maxlength="36" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" spellcheck="false"></label>
+            <label>Relative folder<input id="policy-path" required maxlength="512" placeholder="books" aria-describedby="policy-path-help policy-folder-conflict"><small id="policy-path-help">Use . for the volume root. No bay or /dev paths.</small></label>
+            <label>Protocol<select id="policy-nfs-enabled" aria-describedby="policy-protocol-help"><option value="off">SMB</option><option value="on">NFS</option></select></label>
+            <p id="policy-protocol-help" class="policy-help">Choose one protocol per folder. SMB and NFS can share a volume when their folders are separate and neither is inside the other.</p>
+            <p id="policy-folder-conflict" class="error-banner" role="status" hidden></p>
+          </fieldset>
+          <fieldset id="policy-smb-fields" class="policy-grid">
+            <legend>SMB access</legend>
             <label>Share name<input id="policy-name" required maxlength="80" placeholder="Books"></label>
-            <label>Relative folder<input id="policy-path" required maxlength="512" placeholder="books" aria-describedby="policy-path-help"><small id="policy-path-help">Use . for the volume root. No bay or /dev paths.</small></label>
-            <label>File-service username<input id="policy-user" required maxlength="32" pattern="[a-z][a-z0-9_\-]*" placeholder="reader" spellcheck="false"></label>
+            <label>File user<input id="policy-user" list="policy-user-options" aria-describedby="policy-user-help" required maxlength="32" pattern="[a-z][a-z0-9_\-]*" placeholder="Choose or type a username" spellcheck="false">
+              <datalist id="policy-user-options"></datalist>
+              <small id="policy-user-help" role="status">Use an existing file user with SMB enabled.</small>
+            </label>
             <label>SMB access<select id="policy-smb-access"><option value="ro">Read only</option><option value="rw">Read and write</option></select></label>
-            <label>NFS proposal<select id="policy-nfs-enabled"><option value="off">Not included</option><option value="on">Include NFS export</option></select></label>
           </fieldset>
           <fieldset id="policy-nfs-fields" class="policy-grid" hidden disabled>
             <legend>NFS client and identity mapping</legend>
@@ -271,14 +227,12 @@
           <details><summary>Candidate Samba share sections</summary><pre id="policy-samba"></pre></details>
           <details><summary>Candidate NFS export table</summary><pre id="policy-nfs"></pre></details>
         </div>
+        </details>
         <section class="saved-policy" aria-labelledby="service-title">
-          <h3 id="service-title">Development configuration manager</h3>
-          <p class="policy-help">Optional combined SMB/NFS test storage only. Load its current revision, then add from the form or select an existing item and an explicit edit operation. Unrelated shares and rules are retained. This does not migrate the separate share-only store. Saving never activates services, provisions accounts or reconfigures disks.</p>
+          <h3 id="service-title">Review changes</h3>
           <div class="policy-actions">
-            <button id="service-load" class="refresh-button" type="button">Load / reconcile saved state</button>
-            <button id="service-prepare" class="logout-button" type="button" disabled>Preview addition from form</button>
+            <button id="service-prepare" class="logout-button" type="button" disabled>Review new folder</button>
           </div>
-          <p id="service-status" class="snapshot-status" role="status" aria-live="polite">Not loaded. Save is unavailable until development storage is verified.</p>
           <fieldset id="service-backup-controls" class="policy-grid" disabled>
             <legend>Back up and restore desired file-service configuration</legend>
             <p class="policy-help" id="service-backup-help">The JSON file contains private share names, usernames, filesystem UUIDs and NFS networks. Keep it private. It contains no passwords, Unix/Samba accounts, disk contents or iSCSI settings and is not a complete device backup. Restoring replaces the whole desired SMB/NFS policy only after review and an explicit save; it never activates services or deletes data files.</p>
@@ -320,11 +274,11 @@
               </table>
             </div>
             <h3>Cross-protocol access review</h3>
-            <p class="policy-help">SMB grants and NFS client rules are independent. Removing an SMB grant or definition does not revoke NFS; removing an NFS client or export does not revoke SMB. Folder overlap is advisory only. Runtime symlinks, hard links and bind mounts are not resolved here.</p>
+            <p class="policy-help">Choose separate folders for new SMB shares and NFS exports. You can repair existing overlaps here by moving or removing a share definition.</p>
             <p id="service-overlap-summary" class="policy-help"></p>
             <div class="policy-diff-scroll" role="region" aria-label="Configured SMB and NFS folder overlap" tabindex="0">
               <table class="policy-diff-table">
-                <caption>Configured folder pairs — not effective access</caption>
+                <caption>Configured folder pairs</caption>
                 <thead><tr><th scope="col">SMB / NFS pair</th><th scope="col">Loaded baseline</th><th scope="col">Reviewed candidate</th></tr></thead>
                 <tbody id="service-overlaps"></tbody>
               </table>
@@ -334,10 +288,10 @@
             <button id="service-save" class="refresh-button" type="button" disabled>Save reviewed change</button>
           </div>
         </section>
-      </section>
-      <section class="policy-panel" aria-labelledby="iscsi-title">
+      </details>
+      <details class="card policy-panel" aria-labelledby="iscsi-title">
+        <summary id="iscsi-title">Advanced storage (iSCSI)</summary>
         <p class="eyebrow">MANUAL DESIRED-POLICY REVIEW</p>
-        <h2 id="iscsi-title">iSCSI targets and access</h2>
         <p id="iscsi-help" class="policy-help">Load the saved policy into this draft, or paste one complete NAS policy document (SMB/NFS/iSCSI), rather than a backup envelope. Loading replaces current text only after validation; unsafe browser integers require the original backup or manual review. This review does not open LUN files or credentials, or start targets. Desired enabled does not mean running. CHAP does not encrypt traffic.</p>
         <button id="iscsi-load" class="refresh-button" type="button">Load saved policy into draft</button>
         <form id="iscsi-form" autocomplete="off" aria-describedby="iscsi-help iscsi-privacy">
@@ -391,15 +345,249 @@
         </form>
         <p id="iscsi-status" class="policy-help" role="status">No current preview. Nothing was saved or activated.</p>
         <div id="iscsi-result" hidden></div>
+      </details>
+        </section>
+        <section data-workspace-view="users" hidden>
+      <section class="policy-panel card" aria-labelledby="account-review-title">
+        <header class="panel-heading">
+          <h2 id="account-review-title">File users</h2>
+          <button id="account-review-load" class="refresh-button" type="button" aria-controls="account-review-results">Refresh users</button>
+        </header>
+        <p class="policy-help">Saved permissions can differ from live access. Change them in <a class="text-link" href="#shares">Shared folders</a>.</p>
+        <p id="account-review-message" class="snapshot-status" role="status" aria-live="polite">Accounts have not been loaded.</p>
+        <button id="account-details-toggle" class="workspace-text-button" type="button" aria-controls="account-review-results" aria-expanded="false" hidden>Show account details</button>
+        <div id="account-review-results" class="policy-diff-scroll" role="region" aria-label="Saved file service accounts" tabindex="0" hidden>
+          <table class="policy-diff-table">
+            <thead><tr><th scope="col">Account</th><th scope="col">Account ID</th><th scope="col">Desired state</th><th scope="col">Unix journal</th><th scope="col">SMB account</th><th scope="col">Saved SMB folders</th><th scope="col">Actions</th></tr></thead>
+            <tbody id="account-review-rows"></tbody>
+          </table>
+        </div>
+        <form id="samba-disable-form" aria-describedby="samba-disable-confirmation" hidden>
+          <p id="samba-disable-confirmation"></p>
+          <button id="samba-disable-cancel" class="refresh-button" type="button">Cancel</button>
+          <button id="samba-disable-submit" class="refresh-button" type="submit">Disable Samba access</button>
+        </form>
+        <div id="samba-disable-result" class="snapshot-status" aria-live="polite" aria-atomic="true"></div>
+        <details class="user-sessions"><summary>Add a user or reset a password</summary>
+          <p class="policy-help">Use the administrator console to create file users, reset their passwords or re-enable SMB access.</p>
+        </details>
+        <details class="user-sessions"><summary>Recorded SMB sessions</summary>
+        <button id="samba-sessions-load" class="refresh-button" type="button" aria-controls="samba-sessions-results">Check recorded Samba sessions</button>
+        <p id="samba-sessions-message" class="snapshot-status" role="status" aria-live="polite"></p>
+        <ul id="samba-sessions-results" class="saved-shares" role="list" hidden></ul>
+        </details>
       </section>
-      <p class="error-banner" id="error-banner" role="alert" hidden>Snapshot unavailable. The service did not return usable diagnostics.</p>
+
+      <section class="card policy-panel" aria-labelledby="administrator-title">
+        <h2 id="administrator-title">Administrator account</h2>
+        <p class="policy-help">This account manages the NAS and is separate from file users.</p>
+        <a class="workspace-text-button" href="#settings">Open account settings →</a>
+      </section>
+        </section>
+        <section data-workspace-view="settings" hidden>
+      <section class="card policy-panel"><h2>Administrator account</h2>
+      <p class="policy-help" id="settings-demo" hidden>On your NAS you can change the administrator password, sign out all panel sessions and manage network settings. These controls are unavailable in this demo.</p>
+      <section class="notice" id="panel-sessions" aria-label="Panel session security">
+        <p>End all administrator panel sessions, including this one. This does not disconnect SMB/NFS clients or change the password.</p>
+        <button class="logout-button" id="logout-all" type="button">Sign out all panel sessions</button>
+      </section>
+      <details id="password-panel" class="card policy-panel password-panel">
+        <summary id="password-title">Administrator password</summary>
+        <p id="password-help" class="policy-help">Changing this password signs out every panel session, including this one. SMB/NFS credentials are not changed. Use a different passphrase of at least 15 characters.</p>
+        <form id="password-form" class="auth-form" aria-describedby="password-help password-status">
+          <label for="password-current">Current password</label>
+          <input id="password-current" type="password" autocomplete="current-password" required maxlength="1024">
+          <label for="password-new">New password</label>
+          <input id="password-new" type="password" autocomplete="new-password" required minlength="15" maxlength="1024">
+          <label for="password-confirm">Confirm new password</label>
+          <input id="password-confirm" type="password" autocomplete="new-password" required minlength="15" maxlength="1024">
+          <button id="password-submit" type="submit" class="refresh-button">Change password and sign out</button>
+        </form>
+        <p id="password-status" class="snapshot-status" role="status" aria-live="polite"></p>
+      </details>
+      </section>
+      <section class="policy-panel card" aria-labelledby="nas-title">
+        <h2 id="nas-title">Service configuration</h2>
+        <p class="policy-help">Check the saved settings for SMB, NFS and iSCSI. For live status, open <a class="text-link" href="#shares">Shared folders</a>.</p>
+        <button id="nas-load" class="refresh-button" type="button" aria-controls="nas-result">Show saved settings</button>
+        <p id="nas-status" class="snapshot-status" role="status" aria-live="polite">Not loaded.</p>
+        <div id="nas-result" hidden>
+          <p id="nas-revision" class="policy-help"></p>
+          <ul id="nas-counts" class="saved-shares"></ul>
+        </div>
+        <p class="policy-help" id="backup-demo" hidden>On your NAS you can download and restore service settings. The demo only shows a summary.</p>
+        <div class="backup-section" id="nas-download-panel">
+          <h3>Back up service settings</h3>
+          <p class="policy-help" id="backup-help">Keep the JSON file private. It contains names and identifiers. Back up files, account passwords and iSCSI secrets separately.</p>
+          <button id="nas-backup" class="refresh-button" type="button" aria-describedby="backup-help">Download settings</button>
+        </div>
+      </section>
+      <section class="policy-panel card" id="nas-restore-panel" aria-labelledby="restore-title">
+        <h2 id="restore-title">Restore service settings</h2>
+        <p class="policy-help" id="restore-help">Review the changes before saving. Saving replaces all SMB, NFS and iSCSI settings. Your files and passwords are separate.</p>
+        <div class="restore-controls">
+          <label for="nas-restore-file">Settings backup (JSON)</label>
+          <input id="nas-restore-file" type="file" accept="application/json,.json" aria-describedby="restore-help nas-restore-status">
+          <button id="nas-restore-preview" class="refresh-button" type="button" aria-describedby="nas-restore-status" disabled>Review complete backup</button>
+          <div id="nas-restore-review" class="policy-diff-scroll" role="region" aria-label="Complete NAS restore changes" tabindex="0" hidden><table class="policy-diff-table"><caption>Complete NAS replacement: changed definitions and declaration order</caption><thead><tr><th scope="col">Definition</th><th scope="col">Before</th><th scope="col">After</th></tr></thead><tbody id="nas-restore-diff"></tbody></table></div>
+          <button id="nas-restore-save" class="refresh-button" type="button" aria-describedby="nas-restore-status" disabled>Save reviewed NAS configuration</button>
+          <p id="nas-restore-status" class="snapshot-status" role="status" aria-live="polite" tabindex="-1">Choose a backup to start.</p>
+        </div>
+      </section>
+
+      <details class="card policy-panel" id="network-settings"><summary>Network settings</summary>
+      <details class="card policy-panel" id="network-trial-panel">
+        <summary>IPv4 address trial</summary>
+        <button class="refresh-button" id="network-trial-load" type="button">Check approved trial</button>
+        <p id="network-trial-addresses" hidden></p>
+        <button class="refresh-button" id="network-trial-start" type="button" hidden>Start address trial</button>
+        <button class="refresh-button" id="network-trial-confirm" type="button" hidden>Confirm address</button>
+        <p class="snapshot-status" id="network-trial-message" role="status" aria-live="polite"></p>
+      </details>
+
+      </details>
+        </section>
+        <section data-workspace-view="technical" hidden>
+      <div class="diagnostic-feedback">
+        <div class="snapshot-status" id="snapshot-status" aria-live="polite" aria-atomic="true">Waiting for the local API…</div>
+        <p class="error-banner" id="error-banner" role="alert" hidden>Snapshot unavailable. The service did not return usable diagnostics.</p>
+      </div>
+      <section class="notice" aria-label="Development safety notice">
+        <span class="notice-icon" aria-hidden="true">i</span>
+        <p><strong id="profile-notice-title">Development image.</strong> <span id="profile-notice-copy">This view is not a release qualification or storage-management interface.</span></p>
+        <span class="notice-mark" id="profile-notice-mark">NOT RELEASE QUALIFIED</span>
+      </section>
+
+      <details class="card policy-panel" id="support-panel">
+        <summary>Sanitized diagnostic report</summary>
+        <p class="policy-help" id="support-help">The report uses the loaded system snapshot and any network counts, supervisor status or data volume space checked since the last refresh. Data volume space appears only as counts by state. The report omits names, paths, UUIDs, serials, addresses, credentials, configuration, logs and file contents. Review it before sharing.</p>
+        <button class="refresh-button" id="support-download" type="button" disabled aria-describedby="support-help support-status">Download sanitized report</button>
+        <p class="snapshot-status" id="support-status" role="status" aria-live="polite">Load a snapshot before exporting a report.</p>
+      </details>
+
+      <div class="section-heading">
+        <div>
+          <p class="eyebrow">ON-DEMAND OBSERVATIONS</p>
+          <h2>System</h2>
+        </div>
+        <time class="sample-time" id="observed-at">Waiting for snapshot</time>
+      </div>
+
+      <section class="system-grid" aria-label="System observations">
+        <article class="card system-card">
+          <div class="card-heading">
+            <span class="card-icon icon-cpu" aria-hidden="true">⌘</span>
+            <span class="card-label">Runtime</span>
+          </div>
+          <p class="primary-value" id="kernel-value">—</p>
+          <p class="secondary-value" id="runtime-value">Waiting for API</p>
+          <p class="secondary-value" id="clock-sync-value">Clock synchronization unavailable</p>
+          <p class="secondary-value" id="tls-certificate-value" hidden></p>
+          <p class="secondary-value" id="soc-temperature-value" hidden></p>
+          <span class="pill pill-neutral" id="target-value">Target unknown</span>
+        </article>
+
+        <article class="card system-card">
+          <div class="card-heading">
+            <span class="card-icon icon-memory" aria-hidden="true">▤</span>
+            <span class="card-label">Memory</span>
+          </div>
+          <p class="primary-value" id="memory-value">—</p>
+          <p class="secondary-value" id="memory-detail">Waiting for API</p>
+          <div class="meter" role="meter" aria-label="Memory availability" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <span class="meter-fill" id="memory-meter"></span>
+          </div>
+        </article>
+
+        <article class="card system-card">
+          <div class="card-heading">
+            <span class="card-icon icon-lock" aria-hidden="true">◇</span>
+            <span class="card-label">Firmware state</span>
+          </div>
+          <p class="primary-value" id="firmware-value">Development</p>
+          <p class="secondary-value" id="firmware-detail">Flashable: unknown · Hardware: unknown</p>
+          <p class="secondary-value firmware-checksum" id="management-executable-value" hidden></p>
+          <span class="pill pill-warning">Not for installation</span>
+        </article>
+      </section>
+
+      <details class="card policy-panel" id="network-observation-panel">
+        <summary>Local network observation</summary>
+        <button class="refresh-button" id="network-observe" type="button" aria-describedby="network-observation-message">Check network counts</button>
+        <p class="snapshot-status" id="network-observation-message" role="status" aria-live="polite">Network counts have not been checked.</p>
+        <ul id="network-observation-counts" hidden></ul>
+      </details>
+
+      <div class="section-heading storage-heading">
+        <div>
+          <p class="eyebrow">KERNEL SYSFS ONLY</p>
+          <h2>Block devices</h2>
+        </div>
+        <span class="count-badge" id="device-count">— devices</span>
+      </div>
+
+      <section class="storage-panel" aria-label="Observed block devices">
+        <div class="storage-head" aria-hidden="true">
+          <span>Device</span><span>Capacity</span><span>Identity signals</span><span>Access</span>
+        </div>
+        <div id="device-list" class="device-list">
+          <p class="empty-state">Waiting for the read-only storage observation…</p>
+        </div>
+        <div class="storage-footnote">
+          <span class="footnote-icon" aria-hidden="true">⌁</span>
+          <p>Names such as <code>sda</code> are temporary kernel observations, not stable volume identities. Filesystems, RAID membership, bay mapping, disk health, and WD migration compatibility are not evaluated here.</p>
+        </div>
+      </section>
+
+      <section class="storage-panel gpt-observation-panel" aria-labelledby="gpt-observation-title">
+        <div class="gpt-observation-actions">
+          <div>
+            <p class="eyebrow">MANUAL / METADATA ONLY</p>
+            <h3 id="gpt-observation-title">GPT partition identities</h3>
+          </div>
+          <button class="refresh-button" id="gpt-observe" type="button" aria-describedby="gpt-observation-help gpt-observation-status">Observe GPT metadata</button>
+        </div>
+        <p class="policy-help gpt-observation-help" id="gpt-observation-help">This separate, explicit action reads only GPT headers and partition-entry metadata from eligible read-only whole-disk candidates. It does not read filesystem signatures or partition contents, and it never assembles, mounts, imports, repairs, or writes. It may be delayed if the kernel is stuck on block I/O. This development diagnostic is not EX4-qualified; do not run it on valuable disks before a separate safety review.</p>
+        <p class="snapshot-status" id="gpt-observation-status" role="status" aria-live="polite" aria-atomic="true">Not run. The ordinary snapshot and page load never invoke this observation.</p>
+      </section>
+
+      <div class="section-heading storage-heading">
+        <div>
+          <p class="eyebrow">CURRENT PROCESS MOUNT NAMESPACE</p>
+          <h2>Mounted filesystems</h2>
+        </div>
+        <span class="count-badge" id="mount-count">Mounts unknown</span>
+      </div>
+
+      <section class="mount-panel" aria-label="Observed mounted filesystems">
+        <div class="mount-head" aria-hidden="true">
+          <span>Mount point</span><span>Filesystem</span><span>Device major:minor</span><span>Mount flag</span>
+        </div>
+        <div id="mount-list" class="mount-list">
+          <p class="empty-state">Waiting for the read-only mount observation…</p>
+        </div>
+        <div class="storage-footnote">
+          <span class="footnote-icon" aria-hidden="true">i</span>
+          <p>This lists only filesystems already mounted in the API process namespace. Unmounted disks are not probed; mount sources and options are omitted. No mount/unmount operation or file-content read is performed. A visible mount does not establish filesystem integrity or stable bay identity.</p>
+        </div>
+      </section>
+
+        </section>
+        <section data-workspace-view="my-shares" class="file-access-view" aria-label="My shared folders" hidden>
+          <article class="card file-access-card">
+            <div><h2>Family photos</h2><p>Browse and copy photos in your file manager.</p></div><span class="access-badge">Can view</span>
+          </article>
+          <article class="card file-access-card">
+            <div><h2>Documents</h2><p>Open the shared folder to add or edit files.</p></div><span class="access-badge writable">Can edit</span>
+          </article>
+          <p class="policy-help">This file-user preview uses example shares. On a NAS, use the connection details from your administrator to open your shares in your file manager.</p>
+        </section>
+        </div>
+      </div>
       </div>
     </main>
 
-    <footer class="footer">
-      <span>PhantoWD EX4 <span aria-hidden="true">·</span> development console</span>
-      <span>Local guest loopback only <span class="footer-dot" aria-hidden="true">●</span></span>
-    </footer>
+    <footer class="footer"><span>PhantoWD EX4</span></footer>
   </div>
 </body>
 </html>

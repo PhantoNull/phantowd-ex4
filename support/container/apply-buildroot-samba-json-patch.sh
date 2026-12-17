@@ -35,9 +35,9 @@ if [ "$original_option_count" = 1 ] && [ "$patched_option_count" = 0 ] \
 	&& [ "$original_dependency_count" = 1 ] && [ "$patched_dependency_count" = 0 ] \
 	&& [ "$jansson_select_count" = 1 ]; then
 	patch --directory "$buildroot_source" --strip=1 --fuzz=0 --forward \
-		--batch --dry-run < "$patch_file" >/dev/null
+		--batch --no-backup-if-mismatch --dry-run < "$patch_file" >/dev/null
 	patch --directory "$buildroot_source" --strip=1 --fuzz=0 --forward \
-		--batch < "$patch_file" >&2
+		--batch --no-backup-if-mismatch < "$patch_file" >&2
 	result=applied
 elif [ "$original_option_count" = 0 ] && [ "$patched_option_count" = 1 ] \
 	&& [ "$original_dependency_count" = 0 ] && [ "$patched_dependency_count" = 1 ] \

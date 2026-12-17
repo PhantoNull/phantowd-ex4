@@ -1,6 +1,6 @@
 # SMB credential lifecycle: integration gate
 
-Status: **M2.3 adapter passed exact-head hosted ARMv5 QEMU and Stage B3 checks
+Historical M2 integration: **M2.3 adapter passed exact-head hosted ARMv5 QEMU and Stage B3 checks
 and merged as PR #46 (`33df1ed`). M2.4 now includes first enrollment,
 password assignment while disabled, separate journaled enable/disable/re-enable,
 a fixed Linux Samba executor and an internal credential-bearing Unix-socket v2
@@ -10,15 +10,75 @@ and two-boot checks pass on this worktree. M2.5 now extends the same journaled
 their absence. These are local results, not hosted exact-head CI for this
 follow-up. The fixture is not a product service and has not qualified
 in-flight writes, open-file or durable-reconnect semantics.**
-The channel remains a fixture integration only and is not wired to
-product startup, an HTTP endpoint or persistent EX4 Samba state. Production
-authorization binding, review/recovery and hardware qualification remain open.
-Dashboard administrator credentials are separate and are not affected by this
-Samba behavior.
+The M2 fixture channel served the original integration tests. The RC0
+maintenance workflow below uses the ordinary init hook and approved ext4
+state. It is exercised with disposable ARMv5 images. Exact EX4 hardware
+qualification remains open. Samba password changes leave the separate
+dashboard administrator credentials unchanged.
 
-## Why the existing CLI sequence is insufficient
+## RC0 maintenance console
 
-The configured Samba source is 4.22.11, archive SHA-256
+The RC0 build selects the Samba release and source digest in
+[`versions.env`](../../versions.env). Check the image's SBOM for the version
+used in a specific rehearsal. The [dashboard](README.md#rc0-service-runtime-status)
+can disable access for an account on the admitted Samba service. Use the
+stopped console below for a reviewed password reset and explicit re-enable.
+
+Use the local foreground root console and the same approved ext4 state
+directory used to publish the current boot grant. Set `RC0_STATE` to that
+directory. Preserve the approved boot inputs for the next publication.
+Use `maintenance-stop` to stop the supervisor and withdraw the grant. If
+NFS is active, first verify clients have flushed and unmounted their
+exports, then use `maintenance-stop-nfs-drained`. Continue only after a
+successful stop and withdrawal.
+
+```sh
+/etc/init.d/S51phantowd-management maintenance-stop
+/etc/init.d/S51phantowd-management samba-review-accounts 3<"$RC0_STATE"
+```
+
+Set `ACCOUNT_ID` to the exact registry ID from the listing. Read the
+account's journal and use its current revision as `REVISION`. Preserve
+a staged, missing or inconsistent journal for review.
+
+```sh
+/etc/init.d/S51phantowd-management samba-review-journal "$ACCOUNT_ID" 3<"$RC0_STATE"
+/etc/init.d/S51phantowd-management samba-review-passdb "$ACCOUNT_ID" "$REVISION" 3<"$RC0_STATE"
+```
+
+An `enabled` observation requires explicit disable before reset. If the
+entry is already `disabled`, use the observed revision for the reset.
+Preserve an absent entry or inconsistent identity for review. After
+disabling an enabled entry, inspect the journal and passdb again and set
+`REVISION` to the newly observed revision.
+
+```sh
+/etc/init.d/S51phantowd-management samba-disable-reviewed "$ACCOUNT_ID" "$REVISION" 3<"$RC0_STATE"
+```
+
+At the reset prompt enter the new password twice. The console masks each
+entry and restores the terminal settings before attempting the reset.
+Use a UTF-8 password of 12 to 256 bytes without control characters.
+With a mismatched confirmation or an uncertain result, inspect the
+journal and passdb before making another request.
+
+```sh
+/etc/init.d/S51phantowd-management samba-reset-reviewed-password "$ACCOUNT_ID" "$REVISION" 3<"$RC0_STATE"
+```
+
+A confirmed reset leaves the credential disabled. If access should be
+restored and the desired identity allows it, obtain the current revision
+again and explicitly re-enable the account. The trusted platform must
+publish a fresh boot grant from the approved originals, then start RC0.
+Verify the authenticated account review and the intended SMB access.
+
+```sh
+/etc/init.d/S51phantowd-management samba-reenable "$ACCOUNT_ID" "$REVISION" 3<"$RC0_STATE"
+```
+
+## Original Samba 4.22.11 CLI characterization
+
+The original characterization used Samba 4.22.11, archive SHA-256
 `d569b298a81cc212a39e9d1813bc4ca5c71ac93c4ceb2eec03db178096958d00`, matching
 Buildroot's package hash. The relevant paths are:
 
@@ -59,7 +119,7 @@ that no enabled interval occurred. Do not use `pdbedit --set-nt-hash` as a short
 password-equivalent material in process arguments is outside the secret boundary.
 No NT/LM hash, password or passdb dump belongs in a journal, log, response or wiki.
 
-## Selected adapter prototype; qualification pending
+## Original Samba 4.22.11 adapter prototype
 
 Use Samba's existing password/SAM machinery, not a new implementation of SMB
 cryptography or direct TDB editing. The selected prototype is a narrow
@@ -115,7 +175,12 @@ another explicit `Enable` action. Creation, password assignment, enable and
 disable never happen as implicit side effects.
 
 The journal contains no password, NT/LM hash, command output or derived secret.
-It has no automatic retry, reset or retirement operation. Password assignment
+RC0 also uses this journal for an offline rotation. The stopped-only adapter
+requires the boot lifecycle and original state exclusion and disables passdb
+only after verified service teardown. It keeps the confirmed UID, GID and SID
+through disable, private password replacement and explicit re-enable. The
+adapter cannot perform live session revocation.
+The journal has no automatic retry, reset or retirement operation. Password assignment
 may replace credentials only while the account is confirmed disabled. After
 reopening, a durable create/password/enable/disable intent is committed to
 `review-required` without querying or rerunning Samba. The trusted backend is
@@ -177,19 +242,20 @@ hardware behavior.
    prove the intended secret was applied.
 4. Persist `credential-set-disabled`. Enabling and disabling are separate
    explicitly authorized, revision-checked operations with their own durable
-   intent and result. Internal Owner/QEMU paths implement these transitions,
-   but product HTTP authorization is not wired. The panel must distinguish desired
-   state, observed state and review-required uncertainty rather than display
-   unconfirmed enabled/disabled claims.
+   intent and result. The authenticated RC0 dashboard offers managed disable.
+   The stopped console handles reviewed password reset and explicit re-enable.
+   The dashboard reports desired state, the journal decision and any review
+   required. Check the admitted service and client access separately.
 5. On failure or interruption, retain intent/evidence and deny automatic service
    activation until reconciliation. Never reset the ledger, recycle identity IDs,
    delete an ambiguous account, or store/replay its password to make tests pass.
-6. Keep share grants and account enablement coordinated. The QEMU-only M2.5
-   `Disable` closes sessions for the target account; this can interrupt active
-   transfers/writes. Product deployment still needs authorization and recovery
-   UX, while open-file and durable-reconnect semantics require qualification.
+6. Keep share grants and account enablement coordinated. Managed disable
+   disconnects the selected account's sessions and can interrupt its transfers.
+   Verify the retained journal before another action after an uncertain reply.
+   Open handles, durable reconnect and behavior on physical EX4 storage still
+   require qualification.
 
-## Acceptance tests before panel wiring
+## Credential lifecycle qualification cases
 
 - New disabled enrollment never authenticates before explicit enable; after the
   journal confirms the same account/SID enabled, its new password works and an

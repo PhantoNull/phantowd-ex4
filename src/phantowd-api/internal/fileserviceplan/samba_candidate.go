@@ -45,6 +45,23 @@ func (c SambaIsolatedCandidate) FreshAgainst(current Freshness) bool {
 	return c.valid && c.freshness == current
 }
 
+// WithDisabledAccount accepts fresh identity proof for a verified passdb
+// disable while keeping every input already installed in the original daemon.
+func (c SambaIsolatedCandidate) WithDisabledAccount(plan Plan) (SambaIsolatedCandidate, error) {
+	next, err := plan.SambaIsolatedCandidate()
+	if err != nil || !c.valid {
+		return SambaIsolatedCandidate{}, ErrNotReady
+	}
+	current := next.freshness
+	current.IdentityFingerprint = c.freshness.IdentityFingerprint
+	if !c.FreshAgainst(current) || c.freshness.IdentityFingerprint == next.freshness.IdentityFingerprint ||
+		c.passwd != next.passwd || c.group != next.group || c.nss != next.nss ||
+		c.sections != next.sections || !slices.Equal(c.roots, next.roots) {
+		return SambaIsolatedCandidate{}, ErrNotReady
+	}
+	return next, nil
+}
+
 func (SambaIsolatedCandidate) MarshalJSON() ([]byte, error) {
 	return nil, errors.New("internal isolated Samba candidate is not serializable")
 }

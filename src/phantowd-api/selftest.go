@@ -22,6 +22,8 @@ import (
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/passwordhash"
 )
 
+const developmentBrowserEnrollment = true
+
 const (
 	qemuTestSerial  = "PHANTOWD-QEMU-SERIAL-01"
 	qemuTestWWN     = "500f000000000001"
@@ -41,10 +43,45 @@ var qemuDashboardAssets = []struct {
 	{"/", "text/html; charset=utf-8", []string{"PhantoWD EX4", "Development image.", "profile-notice-title", "NOT RELEASE QUALIFIED", "policy-form", "NOT SAVED / NOT APPLIED / RUNTIME NOT VERIFIED", "saved-load", "SAVED POLICY / ACTIVATION NOT AVAILABLE", "support-download", "/assets/support-bundle.js", "iscsi-form", "iscsi-edit-fields", "iscsi-edit-submit", "iscsi-draft-fields", "iscsi-draft-action", "iscsi-draft-lun-number", "iscsi-review-save", "iscsi-load", "/assets/iscsi-preview.js"}},
 	{"/assets/app.css", "text/css; charset=utf-8", []string{"@media", "prefers-reduced-motion"}},
 	{"/assets/app.js", "text/javascript; charset=utf-8", []string{"/api/v1/system", "/api/v1/storage", "/api/v1/storage/gpt-observation", "gpt-observe", "/api/v1/arrays", "/api/v1/mounts", "/api/v1/file-services/preview", "invalidatePolicyPreview", "textContent", "/api/v1/shares/configuration", "clearSavedPolicy"}},
+	{"/assets/workspace.js", "text/javascript; charset=utf-8", []string{"resource-range", "/api/v1/system", "data-workspace-view"}},
 	{"/assets/service-policy.js", "text/javascript; charset=utf-8", []string{"/api/v1/file-services/configuration", "sameServiceDocument", "saveServiceChange", "clearServicePolicy", "loadNASPolicySummary", "exportNASPolicyBackup", "previewNASRestoreSource"}},
 	{"/assets/support-bundle.js", "text/javascript; charset=utf-8", []string{"phantowd-sanitized-support", "browser-loaded-read-only-snapshot", "snapshot_age_seconds"}},
 	{"/assets/iscsi-preview.js", "text/javascript; charset=utf-8", []string{"/api/v1/iscsi/preview", "retireISCSIPreview", "validateISCSIPreview", "buildISCSIDraft", "loadISCSIPolicy", "buildISCSIEdit"}},
 	{"/assets/ghost.svg", "image/svg+xml", []string{"<svg", "PhantoWD ghost"}},
+}
+
+func checkQEMUDashboardAssets(client *http.Client, baseURL string) error {
+	for _, asset := range qemuDashboardAssets {
+		assetPath, _ := dashboardAsset(asset.path)
+		expected, err := dashboardFiles.ReadFile(assetPath)
+		if err != nil || len(expected) == 0 {
+			return fmt.Errorf("could not read packaged dashboard asset %s", asset.path)
+		}
+		response, err := client.Get(baseURL + asset.path)
+		if err != nil {
+			return fmt.Errorf("dashboard loopback request failed for %s", asset.path)
+		}
+		// This is a fixed compiled asset. Read at most its known length plus
+		// one byte so extra response data is rejected with a bounded read.
+		data, readErr := io.ReadAll(io.LimitReader(response.Body, int64(len(expected))+1))
+		closeErr := response.Body.Close()
+		if response.StatusCode != http.StatusOK ||
+			response.Header.Get("Content-Type") != asset.contentType || response.Header.Get("Cache-Control") != "no-store" {
+			return fmt.Errorf("invalid dashboard response headers for %s (status %d)", asset.path, response.StatusCode)
+		}
+		if readErr != nil || closeErr != nil || !bytes.Equal(data, expected) {
+			return fmt.Errorf("dashboard response differs from packaged asset %s (read %d bytes, expected %d)", asset.path, len(data), len(expected))
+		}
+		for _, marker := range asset.markers {
+			if !bytes.Contains(data, []byte(marker)) {
+				return fmt.Errorf("dashboard asset %s failed its content assertion", asset.path)
+			}
+		}
+		if asset.path == "/" && response.Header.Get("Content-Security-Policy") != "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" {
+			return errors.New("dashboard policy headers are missing or permissive")
+		}
+	}
+	return nil
 }
 
 func runSelfTest() error {
@@ -274,25 +311,8 @@ func runSelfTest() error {
 	if strings.Contains(string(mountsData), "/dev/sda") || strings.Contains(string(mountsData), "errors=continue") {
 		return errors.New("mount source or raw mount option leaked through the API")
 	}
-	for _, asset := range qemuDashboardAssets {
-		response, err := client.Get("http://" + listenAddress + asset.path)
-		if err != nil {
-			return errors.New("dashboard loopback request failed")
-		}
-		data, readErr := io.ReadAll(io.LimitReader(response.Body, 65537))
-		response.Body.Close()
-		if readErr != nil || len(data) > 65536 || response.StatusCode != http.StatusOK ||
-			response.Header.Get("Content-Type") != asset.contentType || response.Header.Get("Cache-Control") != "no-store" {
-			return errors.New("invalid embedded dashboard asset")
-		}
-		for _, marker := range asset.markers {
-			if !strings.Contains(string(data), marker) {
-				return errors.New("dashboard asset failed its content assertion")
-			}
-		}
-		if asset.path == "/" && response.Header.Get("Content-Security-Policy") != "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" {
-			return errors.New("dashboard policy headers are missing or permissive")
-		}
+	if err := checkQEMUDashboardAssets(client, "http://"+listenAddress); err != nil {
+		return err
 	}
 	for _, check := range []struct {
 		method, path string

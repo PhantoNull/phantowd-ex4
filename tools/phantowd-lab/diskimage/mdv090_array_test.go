@@ -106,7 +106,7 @@ func TestCompareMDV090ImageSetReportsVariableNonconstantDeviceCounts(t *testing.
 }
 
 func TestCompareMDV090ImageSetSpareDoesNotFillAssignedRAIDSlots(t *testing.T) {
-	spare := md090ArrayComponentWithNRDisks(3, 1, 2, mdV090RoleSpare, 42, 3)
+	spare := md090ArrayComponentWithNRDisks(1, 2, 2, mdV090RoleSpare, 42, 3)
 	report, err := CompareMDV090ImageSet([]MDV090ImageComponent{
 		md090ArrayComponent(1, 1, 0, 0, 42),
 		md090ArrayComponent(2, 1, 1, 1, 42),
@@ -118,6 +118,20 @@ func TestCompareMDV090ImageSetSpareDoesNotFillAssignedRAIDSlots(t *testing.T) {
 	if len(report.Arrays) != 1 || report.Arrays[0].Status != MDV090ArrayMetadataConsistent ||
 		report.Arrays[0].ObservedRAIDRoles != 2 || len(report.Arrays[0].MissingRAIDRoles) != 0 {
 		t.Fatalf("spare role affected assigned-slot coverage: %+v", report)
+	}
+}
+
+func TestCompareMDV090ImageSetRequiresReviewForDistinctRolesOnOneImage(t *testing.T) {
+	report, err := CompareMDV090ImageSet([]MDV090ImageComponent{
+		md090ArrayComponent(1, 1, 0, 0, 42),
+		md090ArrayComponent(1, 2, 1, 1, 42),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Arrays) != 1 || report.Arrays[0].Status != MDV090ArrayAmbiguous ||
+		report.Arrays[0].ObservedRAIDRoles != 2 {
+		t.Fatalf("co-located RAID roles did not require review: %+v", report)
 	}
 }
 

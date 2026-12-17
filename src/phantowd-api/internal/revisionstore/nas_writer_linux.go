@@ -11,6 +11,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"maps"
 	"os"
 
@@ -18,6 +19,15 @@ import (
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicyevidence"
 	"golang.org/x/sys/unix"
 )
+
+// ErrNASReadOnly reports a refusal before the first transaction write.
+var ErrNASReadOnly = errors.New("NAS configuration storage is read-only")
+
+// ErrNASNoFreeInodes reports a refusal before creating a transaction file.
+var ErrNASNoFreeInodes = errors.New("NAS configuration storage has no free inodes")
+
+// ErrNASNoAvailableBlocks reports a refusal before using filesystem reserve.
+var ErrNASNoAvailableBlocks = errors.New("NAS configuration storage has no available blocks")
 
 type nasWriterBackend struct {
 	io     fileOps
@@ -152,6 +162,20 @@ func (w *nasWriter) Commit(ctx context.Context, base, next []byte) (result error
 	if !bytes.Equal(base, w.files["nas-services.json"].data) {
 		return ErrConflict
 	}
+	var fs unix.Statfs_t
+	if unix.Fstatfs(int(r.root.Fd()), &fs) != nil {
+		r.review = true
+		return ErrReview
+	}
+	if fs.Flags&unix.ST_RDONLY != 0 {
+		return ErrNASReadOnly
+	}
+	if fs.Files != 0 && fs.Ffree == 0 {
+		return ErrNASNoFreeInodes
+	}
+	if fs.Bavail == 0 {
+		return ErrNASNoAvailableBlocks
+	}
 	var id [16]byte
 	n, err := w.backend.random(id[:])
 	if err != nil || n != len(id) {
@@ -168,7 +192,7 @@ func (w *nasWriter) Commit(ctx context.Context, base, next []byte) (result error
 	if operation == prior.Operation {
 		return ErrConflict
 	}
-	intent, receipt, err := naspolicyevidence.EncodeOperation(w.installation, operation, base, next)
+	intent, receipt, err := naspolicyevidence.EncodeNewOperation(w.installation, operation, base, next)
 	if err != nil {
 		return ErrInvalid
 	}

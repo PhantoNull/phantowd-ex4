@@ -16,8 +16,10 @@ const (
 	extSuperblockOffset         = 1024
 	extMagic                    = 0xef53
 	extMaxBlockSizeLog          = 6
+	extMaxClusterSizeLog        = 20 // Linux ext4 permits up to 1 GiB clusters.
 	extIncompatRecover          = 0x0004
 	extIncompat64Bit            = 0x0080
+	extROCompatBigalloc         = 0x0200
 	extROCompatMetadataChecksum = 0x0400
 	extROCompatOrphanPresent    = 0x10000
 	extStateClean               = 0x0001
@@ -72,16 +74,27 @@ type ExtReport struct {
 	FeatureReview *ExtFeatureReview `json:"feature_review"`
 }
 
+func (r ExtReport) UsesBigalloc() bool {
+	return r.FeatureROCompat&extROCompatBigalloc != 0
+}
+
 // ExtSpaceCounters records superblock values, not live allocator availability.
 // UnreservedFreeBytes subtracts the recorded reservation, clamped at zero.
 // Quotas, metadata, recovery, image freshness and migration needs are unqualified.
 type ExtSpaceCounters struct {
-	FreeBlockCount             uint64 `json:"free_block_count"`
-	ReservedBlockCount         uint64 `json:"reserved_block_count"`
-	FreeBytes                  uint64 `json:"free_bytes"`
-	ReservedBytes              uint64 `json:"reserved_bytes"`
-	UnreservedFreeBytes        uint64 `json:"unreserved_free_bytes"`
-	MigrationCapacityQualified bool   `json:"migration_capacity_qualified"`
+	FreeBlockCount             uint64            `json:"free_block_count"`
+	ReservedBlockCount         uint64            `json:"reserved_block_count"`
+	FreeBytes                  uint64            `json:"free_bytes"`
+	ReservedBytes              uint64            `json:"reserved_bytes"`
+	UnreservedFreeBytes        uint64            `json:"unreserved_free_bytes"`
+	InodeCounters              *ExtInodeCounters `json:"inode_counters,omitempty"`
+	MigrationCapacityQualified bool              `json:"migration_capacity_qualified"`
+}
+
+// ExtInodeCounters records the bounded inode counts from the same superblock.
+type ExtInodeCounters struct {
+	InodeCount     uint32 `json:"inode_count"`
+	FreeInodeCount uint32 `json:"free_inode_count"`
 }
 
 // InspectExtSuperblock reads the ext-family superblock at the standard
@@ -141,9 +154,6 @@ func InspectExtSuperblock(image io.ReaderAt, imageSize int64, firstLBA, lastLBA 
 	}
 	blockSize := uint64(1) << (10 + blockSizeLog)
 	firstDataBlock := binary.LittleEndian.Uint32(superblock[0x14:0x18])
-	if blockSize == 1024 && firstDataBlock == 0 {
-		return damagedExt(report, "1 KiB ext filesystem has an invalid first data block"), nil
-	}
 	blocksPerGroup := binary.LittleEndian.Uint32(superblock[0x20:0x24])
 	inodesPerGroup := binary.LittleEndian.Uint32(superblock[0x28:0x2c])
 	if blocksPerGroup == 0 || inodesPerGroup == 0 {
@@ -169,6 +179,30 @@ func InspectExtSuperblock(image io.ReaderAt, imageSize int64, firstLBA, lastLBA 
 	} else {
 		report.SuperblockChecksumStatus = "not-advertised-or-unknown"
 	}
+
+	bitmapCapacity := blockSize * 8
+	if uint64(inodesPerGroup) > bitmapCapacity {
+		return damagedExt(report, "ext inodes per group exceed the inode bitmap capacity"), nil
+	}
+	clusterRatio := uint64(1)
+	if report.UsesBigalloc() {
+		clusterSizeLog := binary.LittleEndian.Uint32(superblock[0x1c:0x20])
+		if clusterSizeLog < blockSizeLog || clusterSizeLog > extMaxClusterSizeLog {
+			return damagedExt(report, "ext bigalloc cluster size is inconsistent with ext4 geometry"), nil
+		}
+		clusterRatio <<= clusterSizeLog - blockSizeLog
+		clustersPerGroup := uint64(binary.LittleEndian.Uint32(superblock[0x24:0x28]))
+		if clustersPerGroup == 0 || clustersPerGroup > bitmapCapacity ||
+			clustersPerGroup*clusterRatio != uint64(blocksPerGroup) {
+			return damagedExt(report, "ext bigalloc cluster and block counts per group are inconsistent"), nil
+		}
+	} else if uint64(blocksPerGroup) > bitmapCapacity {
+		return damagedExt(report, "ext blocks per group exceed the block bitmap capacity"), nil
+	}
+	if blockSize == 1024 && firstDataBlock == 0 && clusterRatio == 1 {
+		return damagedExt(report, "1 KiB ext filesystem has an invalid first data block"), nil
+	}
+
 	blockCount := uint64(binary.LittleEndian.Uint32(superblock[0x04:0x08]))
 	reservedBlocks := uint64(binary.LittleEndian.Uint32(superblock[0x08:0x0c]))
 	freeBlockCount := uint64(binary.LittleEndian.Uint32(superblock[0x0c:0x10]))
@@ -232,6 +266,12 @@ func InspectExtSuperblock(image io.ReaderAt, imageSize int64, firstLBA, lastLBA 
 		FreeBlockCount: freeBlockCount, ReservedBlockCount: reservedBlocks,
 		FreeBytes: freeBlockCount * blockSize, ReservedBytes: reservedBlocks * blockSize,
 		UnreservedFreeBytes: unreservedBlocks * blockSize,
+	}
+	inodeCount := binary.LittleEndian.Uint32(superblock[0x00:0x04])
+	freeInodes := binary.LittleEndian.Uint32(superblock[0x10:0x14])
+	blockGroups := 1 + (blockCount-uint64(firstDataBlock)-1)/uint64(blocksPerGroup)
+	if inodeCount > 0 && freeInodes <= inodeCount && 1+uint64(inodeCount-1)/uint64(inodesPerGroup) <= blockGroups {
+		report.SpaceCounters.InodeCounters = &ExtInodeCounters{InodeCount: inodeCount, FreeInodeCount: freeInodes}
 	}
 	report.Findings = []string{"ext-family superblock fields are structurally plausible; filesystem integrity, WD compatibility and mount safety are unqualified"}
 	return report, nil

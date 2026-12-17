@@ -22,6 +22,60 @@ func emptySMARTWitnessFS() fstest.MapFS {
 	return fstest.MapFS{"class": {Mode: fs.ModeDir | 0555}, "class/block": {Mode: fs.ModeDir | 0555}}
 }
 
+func witnessFixtureCensus(t *testing.T, reader fs.FS) smartDiskCensus {
+	t.Helper()
+	census, err := collectSMARTDiskCensus(context.Background(), reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return census
+}
+
+func TestSMARTCensusWitnessSetRefusesDriftSinceDiscovery(t *testing.T) {
+	ctx := context.Background()
+	reader := fixtureSysfs()
+	before, err := collectSMARTDiskCensus(ctx, reader)
+	if err != nil || len(before.disks) != 0 {
+		t.Fatal("expected a complete census with only virtual devices", err)
+	}
+	// An unrelated virtual disk can change without altering the leaf set or
+	// any source descriptor. The handoff must still refuse the new inventory.
+	reader["devices/virtual/block/sda/diskseq"].Data = []byte("42\n")
+	after, err := collectSMARTDiskCensus(ctx, reader)
+	if err != nil || len(after.disks) != 0 || sameSMARTDiskCensus(before, after) {
+		t.Fatal("expected intact but different inventories with the same leaf set", err)
+	}
+	s, err := retainSMARTCensusWitnessSet(ctx, reader, before, []volumeprobe.BlockDeviceSource{})
+	if s != nil {
+		defer s.Close(ctx)
+	}
+	if s != nil || !errors.Is(err, smartdevice.ErrUnsafe) {
+		t.Fatal("retention accepted a different census after discovery", err)
+	}
+}
+
+func TestOpenSMARTCensusWitnessSetValidatesDiscovery(t *testing.T) {
+	ctx := context.Background()
+	reader := fixtureSysfs()
+	discovered := witnessFixtureCensus(t, reader)
+	set, err := openSMARTCensusWitnessSet(ctx, reader, discovered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := set.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	reader["devices/virtual/block/sda/diskseq"].Data = []byte("42\n")
+	if set, err := openSMARTCensusWitnessSet(ctx, reader, discovered); set != nil || !errors.Is(err, smartdevice.ErrUnsafe) {
+		t.Fatal("fixed opener accepted inventory drift", err)
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if set, err := openSMARTCensusWitnessSet(canceled, reader, discovered); set != nil || !errors.Is(err, context.Canceled) {
+		t.Fatal("fixed opener accepted canceled discovery", err)
+	}
+}
+
 type lateFailureSMARTWitnessFS struct {
 	fs.FS
 	reads, failAt int
@@ -39,7 +93,7 @@ func (f *lateFailureSMARTWitnessFS) ReadDir(name string) ([]fs.DirEntry, error) 
 
 func TestSMARTCensusWitnessSetFinalCensusFailureStaysReview(t *testing.T) {
 	reader := &lateFailureSMARTWitnessFS{FS: emptySMARTWitnessFS()}
-	s, err := retainSMARTCensusWitnessSet(context.Background(), reader, []volumeprobe.BlockDeviceSource{})
+	s, err := retainSMARTCensusWitnessSet(context.Background(), reader, witnessFixtureCensus(t, reader), []volumeprobe.BlockDeviceSource{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +112,7 @@ func TestSMARTCensusWitnessSetFinalCensusFailureStaysReview(t *testing.T) {
 
 func TestSMARTCensusWitnessSetEmptyLifecycleAndStickyReview(t *testing.T) {
 	sysfs := emptySMARTWitnessFS()
-	s, err := retainSMARTCensusWitnessSet(context.Background(), sysfs, []volumeprobe.BlockDeviceSource{})
+	s, err := retainSMARTCensusWitnessSet(context.Background(), sysfs, witnessFixtureCensus(t, sysfs), []volumeprobe.BlockDeviceSource{})
 	if err != nil || s == nil || s.Check(context.Background()) != nil {
 		t.Fatal("complete empty observation refused", err)
 	}
@@ -80,7 +134,8 @@ func TestSMARTCensusWitnessSetEmptyLifecycleAndStickyReview(t *testing.T) {
 
 func TestSMARTCensusWitnessSetRefusesCopiesBusyInvalidAndCanceled(t *testing.T) {
 	ctx := context.Background()
-	s, err := retainSMARTCensusWitnessSet(ctx, emptySMARTWitnessFS(), []volumeprobe.BlockDeviceSource{})
+	reader := emptySMARTWitnessFS()
+	s, err := retainSMARTCensusWitnessSet(ctx, reader, witnessFixtureCensus(t, reader), []volumeprobe.BlockDeviceSource{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +194,7 @@ func TestSMARTCensusWitnessSetRequiresCompleteUniqueSourcesAndBorrowsFiles(t *te
 	duplicates := append([]volumeprobe.BlockDeviceSource{}, sources...)
 	duplicates[1] = duplicates[0]
 	for _, candidate := range [][]volumeprobe.BlockDeviceSource{nil, {}, sources[:1], duplicates, sources} {
-		if s, err := retainSMARTCensusWitnessSet(context.Background(), sysfs, candidate); s != nil || !errors.Is(err, smartdevice.ErrUnsafe) {
+		if s, err := retainSMARTCensusWitnessSet(context.Background(), sysfs, census, candidate); s != nil || !errors.Is(err, smartdevice.ErrUnsafe) {
 			t.Fatal("partial, duplicate or non-block input accepted", err)
 		}
 		for _, source := range sources {
@@ -154,17 +209,19 @@ func TestSMARTCensusWitnessSetRequiresCompleteUniqueSourcesAndBorrowsFiles(t *te
 	}{
 		{nil, sysfs}, {context.Background(), nil}, {context.Background(), fstest.MapFS{}},
 	} {
-		if s, err := retainSMARTCensusWitnessSet(test.ctx, test.sysfs, sources); s != nil || !errors.Is(err, smartdevice.ErrUnsafe) {
+		if s, err := retainSMARTCensusWitnessSet(test.ctx, test.sysfs, census, sources); s != nil || !errors.Is(err, smartdevice.ErrUnsafe) {
 			t.Fatal("invalid observation admitted", err)
 		}
 	}
-	if s, err := retainSMARTCensusWitnessSet(context.Background(), emptySMARTWitnessFS(), nil); s != nil || !errors.Is(err, smartdevice.ErrUnsafe) {
+	empty := emptySMARTWitnessFS()
+	if s, err := retainSMARTCensusWitnessSet(context.Background(), empty, witnessFixtureCensus(t, empty), nil); s != nil || !errors.Is(err, smartdevice.ErrUnsafe) {
 		t.Fatal("nil source set treated as observed empty")
 	}
 }
 
 func TestSMARTCensusWitnessSetUncertainReleaseCannotBecomeSuccess(t *testing.T) {
-	s, err := retainSMARTCensusWitnessSet(context.Background(), emptySMARTWitnessFS(), []volumeprobe.BlockDeviceSource{})
+	reader := emptySMARTWitnessFS()
+	s, err := retainSMARTCensusWitnessSet(context.Background(), reader, witnessFixtureCensus(t, reader), []volumeprobe.BlockDeviceSource{})
 	if err != nil {
 		t.Fatal(err)
 	}

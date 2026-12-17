@@ -100,6 +100,37 @@ func TestManifestStructureRejectsIncompleteWrongShapesAndEncoding(t *testing.T) 
 	}
 }
 
+func TestReceiptBoundSchemaRejectsAmbiguousSignedMetadata(t *testing.T) {
+	fixture := makeBundle(t, "phantowd-ex4-research", []string{"qemu-armv5-only"}, []byte("payload"))
+	pin := strings.Repeat("a", 64)
+	field := `"rc0_comparison_sha256":"` + pin + `",`
+	bound := strings.Replace(string(fixture.manifest), `"schema_version":1,`, `"schema_version":2,`+field, 1)
+	for _, mutation := range []struct{ name, old, replacement string }{
+		{"missing receipt", field, ""},
+		{"empty digest", pin, ""},
+		{"null receipt", field, `"rc0_comparison_sha256":null,`},
+		{"duplicate receipt", field, field + field},
+		{"legacy schema with receipt", `"schema_version":2,`, `"schema_version":1,`},
+		{"physical model", "phantowd-ex4-research", "wd-my-cloud-ex4"},
+	} {
+		t.Run(mutation.name, func(t *testing.T) {
+			data := []byte(strings.Replace(bound, mutation.old, mutation.replacement, 1))
+			if string(data) == bound {
+				t.Fatal("mutation did not apply")
+			}
+			model := "phantowd-ex4-research"
+			if mutation.name == "physical model" {
+				model = "wd-my-cloud-ex4"
+			}
+			verified, report, _ := InspectManifest(bytes.NewReader(data), bytes.NewReader(ed25519.Sign(fixture.privateKey, data)),
+				fixture.publicKey, model, "qemu-armv5-only", "nightly")
+			if verified != nil || !report.SignatureValid || report.ArtifactsChecked || report.RC0ComparisonStatus == "required" {
+				t.Fatalf("malformed schema reached receipt admission: %+v", report)
+			}
+		})
+	}
+}
+
 func TestManifestStructureAllowsExactEscapedKeysAndReordering(t *testing.T) {
 	fixture := makeBundle(t, "wd-my-cloud-ex4", []string{"board-r1"}, []byte("payload"))
 	for _, replacement := range []string{`"\u006dodel_id":`, `"model\u005fid":`} {

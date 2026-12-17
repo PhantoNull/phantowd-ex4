@@ -1,5 +1,21 @@
 # Host release verification boundary
 
+The `phantowd-ex4-research` model is reserved for the single
+`qemu-armv5-only` revision on the `nightly` channel. The unsigned manifest
+builder and signed manifest verifier enforce that scope before reading payloads.
+
+`RC0ComparisonReceipt.InspectionPrerequisites` binds inspection and staging to
+the receipt's exact source commit, payload checksums and component versions
+when supplied. Callers can add installer, upgrade and staging constraints.
+Changing a requirement taken from the receipt stops inspection before manifest
+reads. Local verification and staging reports retain the exact receipt digest,
+including the separately approved fallback receipt in a paired rehearsal.
+
+`InspectionPrerequisites.ExpectedManifestSHA256` also binds the exact
+candidate manifest bytes to an independently recorded digest. The signature
+must verify before the digest is assessed. A mismatch prevents access to
+any payload. The report records both digests and their match status.
+
 ## Verify-only installation preview
 
 `PreviewInstallation` and the host `plan-install` command reuse signature,
@@ -13,8 +29,32 @@ write list and logical payload destinations `unassigned`. G8 option B parks
 target qualification; recovery, physical layout and payload format still need
 review. There is no executor, device destination or physical write command.
 Verification is point-in-time, not retained staging or installation authority.
+Local verification records the directory and signed file identities before
+reading, checks the original file at open, and checks the set again before
+reporting success. This includes the source during a staging rehearsal and
+the staged copies during readback. An observed replacement invalidates the
+check even if the signed bytes still match. Run a fresh verification after
+the bundle is stable.
 CLI exits: 1 for input/structure/I/O error, 2 for failed verification or upgrade
 prerequisite, 3 for verified bytes with installation refused. It never exits 0.
+
+With `--verify-staging`, the optional `--staging-limit-bytes BYTES` sets a
+positive payload limit for the host rehearsal. After signature, version and
+other metadata checks, the tool sums the signed candidate lengths and the
+signed fallback lengths when both bundles are supplied. A result over the
+limit returns exit 2 before creating temporary copies or opening payloads.
+The `staging_budget` report records the two subtotals, their sum and the
+limit. Use a limit that leaves separate space for filesystem overhead and
+other work on the scratch volume.
+
+On Linux, macOS and Windows, staging checks the actual temporary filesystem
+before opening either payload set. On Linux and macOS it rounds each signed file length to whole filesystem
+blocks and checks the reported free file entries when the filesystem reports
+a finite count. The paired rehearsal accounts for both bundle directories.
+On Windows it checks the available bytes reported for the caller. A shortfall
+or unavailable observation produces `staging_space_unavailable` and removes
+the temporary directory. Filesystem overhead, quotas and concurrent allocation
+can still cause a staged write to fail after this check.
 
 ## Opt-in strict-upgrade preflight
 
@@ -78,11 +118,17 @@ rollback policy, target transaction and recovery remain unimplemented.
 ## Unsigned metadata producer — M10.2c
 
 `BuildUnsignedManifest` and the host `build-release-manifest` command prepare
-deterministic existing schema1 JSON from explicit declarations, payload names/
+deterministic manifest JSON from explicit declarations, payload names/
 roles and a caller-supplied raw public key. They accept no private key, do not
 sign and create no VerifiedManifest or installation authority. Caller source
 commit, component versions, model and exact revisions are declarations, not
 provenance or qualified compatibility. No defaults infer board compatibility.
+
+The nightly QEMU research builder with an RC0 comparison emits schema 2.
+The signature covers the SHA-256 of the entire comparison receipt in addition
+to the source commit and artifact roster. Both local and GitHub admission
+require the supplied receipt to match that signed digest before payload I/O.
+Schema 1 remains available for releases using the original metadata.
 
 Reuse all semantic/structural validators and bounded regular-payload hashing.
 Admit at most16 explicit payloads/revisions, 1 GiB/member, 2 GiB/whole set and

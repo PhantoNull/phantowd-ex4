@@ -38,14 +38,15 @@ type FileServicePassdb struct {
 // not expose or persist this value. Fingerprint covers the exact registry,
 // journals, Unix reservations, and redacted passdb observations collected.
 type FileServiceSnapshot struct {
-	Registry    serviceaccounts.Registry
-	Native      []identityprovision.Journal
-	UIDs        []uint32
-	GIDs        []uint32
-	Names       []string
-	Samba       []FileServiceSamba
-	Passdb      []FileServicePassdb
-	Fingerprint [32]byte
+	Registry          serviceaccounts.Registry
+	Native            []identityprovision.Journal
+	UIDs              []uint32
+	GIDs              []uint32
+	Names             []string
+	Samba             []FileServiceSamba
+	Passdb            []FileServicePassdb
+	Fingerprint       [32]byte
+	nativeFingerprint [32]byte
 }
 
 // FileServiceSnapshot obtains complete Owner-managed identity evidence under
@@ -94,7 +95,7 @@ func (o *Owner) WithFileServiceSnapshot(ctx context.Context, inspect func(FileSe
 }
 
 func (o *Owner) fileServiceSnapshotLocked(ctx context.Context) (FileServiceSnapshot, error) {
-	registry, native, sambaJournals, reservations, err := o.nativeEvidenceLocked(ctx)
+	registry, native, sambaJournals, reservations, err := o.nativeEvidenceLocked(ctx, false)
 	if err != nil {
 		return FileServiceSnapshot{}, err
 	}
@@ -146,6 +147,13 @@ func (o *Owner) fileServiceSnapshotLocked(ctx context.Context) (FileServiceSnaps
 		Registry: registry, Native: native,
 		UIDs: reservations.UIDs, GIDs: reservations.GIDs, Names: reservations.Names,
 		Samba: samba, Passdb: passdb,
+	}
+	snapshot.nativeFingerprint, err = fingerprintNativeLookup(NativeLookupSnapshot{
+		Registry: registry, Native: native, Samba: sambaJournals,
+		UIDs: reservations.UIDs, GIDs: reservations.GIDs, Names: reservations.Names,
+	}, nativeLookupFormat)
+	if err != nil {
+		return FileServiceSnapshot{}, err
 	}
 	encoded, err := json.Marshal(struct {
 		Format   string

@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicy"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/naspolicyevidence"
 )
 
@@ -73,6 +74,50 @@ func TestNASWriterRotatesTwoConfirmedOperationsUnderOneLock(t *testing.T) {
 			}
 			t.Fatal("original lock not retained", err)
 		}
+	}
+}
+
+func TestConfirmedNASOwnerRefusesNewOverlapBeforeWriting(t *testing.T) {
+	dir, ctx := nasEvidenceFixture(t), context.Background()
+	base := nasWriterPolicy(t, 2)
+	owner, err := OpenConfirmedNASOwner(ctx, dir, evidenceInstallation, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+
+	original := make(map[string][]byte)
+	for _, name := range []string{"nas-services.json", ".nas-services.base", ".nas-services.intent", ".nas-services.receipt"} {
+		content, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		original[name] = content
+	}
+	next, err := naspolicy.Decode(bytes.NewReader(nasWriterPolicy(t, 3)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	export := next.FileServices.NFS.Exports[0].RelativePath
+	next.FileServices.Shares.Shares[0].RelativePath = export + "/child"
+	if next.Validate() != nil {
+		t.Fatal("overlapping input must be structurally valid")
+	}
+	if err := owner.Commit(ctx, 2, next); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("new nested root returned %v", err)
+	}
+	for name, want := range original {
+		got, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("refusal changed %s: %v", name, err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(dir, ".nas-services.pending")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("refusal created a pending publication: %v", err)
+	}
+	next.FileServices.Shares.Shares[0].RelativePath = export + "-separate"
+	if err := owner.Commit(ctx, 2, next); err != nil {
+		t.Fatalf("corrected revision could not be saved: %v", err)
 	}
 }
 

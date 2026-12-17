@@ -60,6 +60,12 @@ func scanManifestObject(d *json.Decoder, artifact bool) error {
 				err = scanManifestScalar(d, false)
 			case "schema_version":
 				err = scanManifestScalar(d, true)
+			case "rc0_comparison_sha256":
+				token, tokenErr := d.Token()
+				value, ok := token.(string)
+				if tokenErr != nil || !ok || !digestPattern.MatchString(value) {
+					return errManifestStructure
+				}
 			case "hardware_revisions":
 				err = scanManifestArray(d, false)
 			case "artifacts":
@@ -76,6 +82,8 @@ func scanManifestObject(d *json.Decoder, artifact bool) error {
 	required := 13
 	if artifact {
 		required = 4
+	} else if seen["rc0_comparison_sha256"] {
+		required++
 	}
 	if err != nil || end != json.Delim('}') || len(seen) != required {
 		return errManifestStructure

@@ -4,10 +4,10 @@
 param()
 $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$image = 'phantowd/buildroot:2025.02.18'
-$workspace = 'phantowd-ex4-buildroot-2025-02-18'
+$image = 'phantowd/buildroot:2025.02.20'
+$workspace = 'phantowd-ex4-buildroot-2025-02-20'
 $pins = @(Get-Content (Join-Path $repoRoot 'versions.env') | Where-Object { $_ -match '^BUILDROOT_VERSION=' })
-if ($pins.Count -ne 1 -or $pins[0] -cne 'BUILDROOT_VERSION=2025.02.18') { throw 'Exact pinned Buildroot SDK required.' }
+if ($pins.Count -ne 1 -or $pins[0] -cne 'BUILDROOT_VERSION=2025.02.20') { throw 'Exact pinned Buildroot SDK required.' }
 docker image inspect $image *> $null
 if ($LASTEXITCODE -ne 0) { throw 'Existing pinned image required; no pull/build.' }
 docker volume inspect $workspace *> $null

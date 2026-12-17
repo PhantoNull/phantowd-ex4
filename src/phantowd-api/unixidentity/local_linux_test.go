@@ -107,6 +107,11 @@ func TestReadLocalRechecksNamesAndMetadata(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			dir := localFixture(t)
 			path := filepath.Join(dir, "passwd")
+			if kind == "chmod" {
+				if err := os.Chmod(path, 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
 			hook := func() {
 				must := func(err error) {
 					t.Helper()

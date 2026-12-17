@@ -4,6 +4,8 @@
 package main
 
 import (
+	"bufio"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -24,19 +26,73 @@ type memoryInfo struct {
 	AvailableBytes uint64 `json:"available_bytes"`
 }
 
+type cpuTicks struct {
+	Total uint64 `json:"total_ticks"`
+	Idle  uint64 `json:"idle_ticks"`
+}
+
+type clockSynchronizationStatus string
+
+const (
+	clockSynchronized   clockSynchronizationStatus = "kernel-synchronized"
+	clockUnsynchronized clockSynchronizationStatus = "kernel-unsynchronized"
+	clockLeapAdjustment clockSynchronizationStatus = "leap-adjustment"
+	clockUnavailable    clockSynchronizationStatus = "unavailable"
+)
+
 type systemSnapshot struct {
-	SchemaVersion     int        `json:"schema_version"`
-	Target            string     `json:"target"`
-	Mode              string     `json:"mode"`
-	Flashable         bool       `json:"flashable"`
-	HardwareValidated bool       `json:"hardware_validated"`
-	ObservedAt        time.Time  `json:"observed_at"`
-	Architecture      string     `json:"architecture"`
-	GOARM             string     `json:"goarm"`
-	Kernel            string     `json:"kernel"`
-	UptimeSeconds     float64    `json:"uptime_seconds"`
-	Memory            memoryInfo `json:"memory"`
-	EffectiveUID      int        `json:"effective_uid"`
+	SchemaVersion        int                        `json:"schema_version"`
+	Target               string                     `json:"target"`
+	Mode                 string                     `json:"mode"`
+	Flashable            bool                       `json:"flashable"`
+	HardwareValidated    bool                       `json:"hardware_validated"`
+	ObservedAt           time.Time                  `json:"observed_at"`
+	Architecture         string                     `json:"architecture"`
+	GOARM                string                     `json:"goarm"`
+	Kernel               string                     `json:"kernel"`
+	ManagementSHA256     string                     `json:"management_executable_sha256,omitempty"`
+	UptimeSeconds        float64                    `json:"uptime_seconds"`
+	Memory               memoryInfo                 `json:"memory"`
+	CPU                  *cpuTicks                  `json:"cpu,omitempty"`
+	EffectiveUID         int                        `json:"effective_uid"`
+	ClockSynchronization clockSynchronizationStatus `json:"clock_synchronization,omitempty"`
+	TLSCertificate       *tlsCertificateObservation `json:"tls_certificate,omitempty"`
+	SoCTemperatureStatus socTemperatureStatus       `json:"soc_temperature_status,omitempty"`
+	SoCTemperatureMilliC *int32                     `json:"soc_temperature_millicelsius,omitempty"`
+}
+
+// Read the kernel's reference to this process's executable once. The result
+// identifies the executable independently of the name used to launch it.
+func runningManagementExecutableSHA256() string {
+	const maxExecutableBytes = 32 * 1024 * 1024
+	if runtime.GOOS != "linux" {
+		return ""
+	}
+	file, err := os.Open("/proc/self/exe")
+	if err != nil {
+		return ""
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() < 1 || info.Size() > maxExecutableBytes {
+		return ""
+	}
+	digest := sha256.New()
+	size, err := io.Copy(digest, io.LimitReader(file, info.Size()+1))
+	if err != nil || size != info.Size() {
+		return ""
+	}
+	return fmt.Sprintf("%x", digest.Sum(nil))
+}
+
+func collectLiveSystem() (systemSnapshot, error) {
+	snapshot, err := collectSystem(os.DirFS("/proc"), time.Now())
+	if err == nil {
+		snapshot.ClockSynchronization = observeKernelClock()
+		temperature := observeKernelSoCTemperature()
+		snapshot.SoCTemperatureStatus, snapshot.SoCTemperatureMilliC = temperature.status, temperature.milliC
+	}
+	return snapshot, err
 }
 
 // Only these fixed proc paths are ever opened. No request controls a file path.
@@ -75,8 +131,40 @@ func collectSystem(proc fs.FS, now time.Time) (systemSnapshot, error) {
 		SchemaVersion: 1, Target: "qemu-armv5", Mode: "development",
 		Flashable: false, HardwareValidated: false, ObservedAt: now.UTC(),
 		Architecture: runtime.GOARCH, GOARM: buildARMLevel(), Kernel: kernelVersion,
-		UptimeSeconds: uptime, Memory: memory, EffectiveUID: os.Geteuid(),
+		UptimeSeconds: uptime, Memory: memory, CPU: collectCPUTicks(proc), EffectiveUID: os.Geteuid(),
 	}, nil
+}
+
+func collectCPUTicks(proc fs.FS) *cpuTicks {
+	file, err := proc.Open("stat")
+	if err != nil {
+		return nil
+	}
+	defer file.Close()
+	// The first line holds aggregate CPU counters. Reading it avoids collecting
+	// the per-CPU, interrupt and process counters that follow it.
+	line, err := bufio.NewReaderSize(file, 512).ReadSlice('\n')
+	if err != nil {
+		return nil
+	}
+	fields := strings.Fields(string(line))
+	if len(fields) < 9 || fields[0] != "cpu" {
+		return nil
+	}
+	var result cpuTicks
+	// Sum user through steal. Guest time is already included in user/nice.
+	const maxExactJSONInteger = 1<<53 - 1
+	for index, field := range fields[1:9] {
+		ticks, err := strconv.ParseUint(field, 10, 64)
+		if err != nil || ticks > maxExactJSONInteger-result.Total {
+			return nil
+		}
+		result.Total += ticks
+		if index == 3 || index == 4 { // Idle and I/O wait.
+			result.Idle += ticks
+		}
+	}
+	return &result
 }
 
 func readBounded(source fs.FS, path string) ([]byte, error) {

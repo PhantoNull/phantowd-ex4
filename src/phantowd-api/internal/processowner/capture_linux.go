@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -34,6 +35,8 @@ type CaptureOwner struct {
 	current                       *managedProcess
 	consumed, review, closed      bool
 	closeFailed                   bool
+	dieWithParent                 bool
+	stdoutLimit                   int
 	// Fixed typed constructors populate these private retained inputs.
 	// Generic CaptureSpec has no descriptor-injection option.
 	fixtureInputs      []*os.File
@@ -68,21 +71,20 @@ func NewCapture(spec CaptureSpec, executable, input *os.File) (*CaptureOwner, er
 	}()
 	var err error
 	c.executable, err = duplicateExecutable(executable)
-	if err != nil {
+	if err != nil || unix.Fstat(int(c.executable.Fd()), &c.executableStat) != nil {
+		return nil, ErrInvalid
+	}
+	c.executableDigest, err = captureDigest(c.executable, c.executableStat, MaxCaptureExecutable)
+	if err != nil || (spec.ExpectedExecutableSHA256 != [32]byte{} && c.executableDigest != spec.ExpectedExecutableSHA256) {
 		return nil, ErrInvalid
 	}
 	c.input, err = duplicateReadOnlyRegular(input)
-	if err != nil || unix.Fstat(int(c.executable.Fd()), &c.executableStat) != nil ||
-		unix.Fstat(int(c.input.Fd()), &c.inputStat) != nil || c.inputStat.Size < 0 ||
-		c.inputStat.Size > MaxCaptureInput {
+	if err != nil || unix.Fstat(int(c.input.Fd()), &c.inputStat) != nil ||
+		c.inputStat.Size < 0 || c.inputStat.Size > MaxCaptureInput {
 		return nil, ErrInvalid
 	}
 	offset, err := unix.Seek(int(c.input.Fd()), 0, 1)
 	if err != nil || offset != 0 {
-		return nil, ErrInvalid
-	}
-	c.executableDigest, err = captureDigest(c.executable, c.executableStat, MaxCaptureExecutable)
-	if err != nil {
 		return nil, ErrInvalid
 	}
 	c.inputDigest, err = captureDigest(c.input, c.inputStat, MaxCaptureInput)
@@ -143,9 +145,9 @@ func (c *CaptureOwner) inputsUnchanged(ctx context.Context) error {
 	return nil
 }
 
-// Bounded descriptor reads do not change the shared stdin offset. These hashes
-// observe drift only: they are not authenticated expected release digests or an
-// atomic snapshot against a concurrently writing trusted owner.
+// Bounded descriptor reads do not change the shared stdin offset. A digest
+// can be matched against independently approved bytes and rechecked for drift.
+// It cannot provide an atomic snapshot against a concurrent writer.
 func captureDigest(file *os.File, before unix.Stat_t, limit int64) ([32]byte, error) {
 	return captureDigestContext(context.Background(), file, before, limit)
 }
@@ -238,7 +240,18 @@ func (c *CaptureOwner) captureLocked(ctx context.Context) (CaptureResult, error)
 		return CaptureResult{}, err
 	}
 	c.consumed = true
-	stdout, stderr := newCaptureBuffer(MaxCaptureStdout), newCaptureBuffer(MaxCaptureStderr)
+	limit := c.stdoutLimit
+	if limit == 0 {
+		limit = MaxCaptureStdout
+	}
+	stdout, stderr := newCaptureBuffer(limit), newCaptureBuffer(MaxCaptureStderr)
+	keepOutput := false
+	defer func() {
+		if !keepOutput {
+			clear(stdout.data)
+			clear(stderr.data)
+		}
+	}()
 	command := exec.Command("/proc/self/fd/3")
 	command.Args = append([]string{c.spec.ExecutableLabel}, c.spec.Args...)
 	command.Dir = "/"
@@ -246,6 +259,12 @@ func (c *CaptureOwner) captureLocked(ctx context.Context) (CaptureResult, error)
 	command.ExtraFiles = append([]*os.File{c.executable}, c.fixtureInputs...)
 	command.Stdin, command.Stdout, command.Stderr = c.input, stdout, stderr
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if c.dieWithParent {
+		// Linux tracks the thread that forks the child, not only the process.
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		command.SysProcAttr.Pdeathsig = syscall.SIGKILL
+	}
 	if c.spec.RunAs != nil {
 		command.SysProcAttr.Credential = &syscall.Credential{
 			Uid: c.spec.RunAs.UID, Gid: c.spec.RunAs.GID,
@@ -312,6 +331,7 @@ func (c *CaptureOwner) captureLocked(ctx context.Context) (CaptureResult, error)
 	if err := operation.Err(); err != nil {
 		return CaptureResult{}, err
 	}
+	keepOutput = true
 	return CaptureResult{Kind: CaptureExited, ExitCode: status.ExitStatus(), Stdout: stdout.data, Stderr: stderr.data}, nil
 }
 

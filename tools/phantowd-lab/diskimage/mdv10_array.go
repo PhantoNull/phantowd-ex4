@@ -98,7 +98,7 @@ func CompareMDV10ImageSet(components []MDV10ImageComponent) (MDV10ImageSetReport
 	locations := make(map[[2]int]bool, len(components))
 	groups := make(map[string][]MDV10ImageComponent)
 	for _, component := range components {
-		if component.InputIndex < 1 || component.InputIndex > 4 ||
+		if component.InputIndex < 1 || component.InputIndex > maxMDImageSetInputs ||
 			component.PartitionNumber < 0 || component.PartitionNumber > 128 {
 			return report, errors.New("MD v1.0 component location is outside the bounded EX4 image-set range")
 		}
@@ -170,6 +170,8 @@ func compareMDV10ArrayGroup(identity string, components []MDV10ImageComponent) M
 	activeRoles := make(map[uint32]bool, array.RAIDDisks)
 	memberNumbers := make(map[uint32]bool, len(components))
 	memberIdentities := make(map[string]bool, len(components))
+	var activeInputs [maxMDImageSetInputs + 1]bool
+	sharedInput := false
 	duplicate, conflicting, divergent := false, false, false
 	for _, component := range components {
 		current := component.Report
@@ -197,6 +199,8 @@ func compareMDV10ArrayGroup(identity string, components []MDV10ImageComponent) M
 				duplicate = true
 			}
 			activeRoles[role] = true
+			sharedInput = sharedInput || activeInputs[component.InputIndex]
+			activeInputs[component.InputIndex] = true
 		}
 		array.Members = append(array.Members, MDV10ArrayMember{
 			InputIndex: component.InputIndex, PartitionNumber: component.PartitionNumber,
@@ -214,6 +218,9 @@ func compareMDV10ArrayGroup(identity string, components []MDV10ImageComponent) M
 	if duplicate {
 		array.Findings = append(array.Findings, "duplicate member number, identity, or active RAID role is present")
 	}
+	if sharedInput {
+		array.Findings = append(array.Findings, mdMembersShareInputFinding)
+	}
 	if conflicting {
 		array.Findings = append(array.Findings, "array-level fields disagree across component superblocks")
 	}
@@ -224,7 +231,7 @@ func compareMDV10ArrayGroup(identity string, components []MDV10ImageComponent) M
 		array.Findings = append(array.Findings, fmt.Sprintf("%d active RAID role(s) are missing from the supplied image set", len(array.MissingActiveRoles)))
 	}
 	switch {
-	case duplicate:
+	case duplicate || sharedInput:
 		array.Status = MDV10ArrayAmbiguous
 	case conflicting:
 		array.Status = MDV10ArrayConflicting

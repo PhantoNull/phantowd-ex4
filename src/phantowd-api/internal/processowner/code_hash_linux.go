@@ -34,14 +34,14 @@ type CodeHashObservation struct {
 }
 
 func NewCodeHashReader(ctx context.Context, program, input *os.File, files []*os.File, expectedSHA256 [32]byte) (_ *CodeHashReader, result error) {
-	if ctx == nil || len(files) < 1 || len(files) > 256 {
+	if ctx == nil || len(files) < 1 || len(files) > 256 || expectedSHA256 == [32]byte{} {
 		return nil, ErrInvalid
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	c, err := NewCapture(CaptureSpec{
-		ExecutableLabel: "/usr/sbin/phantowd-code-hash", Args: []string{"sha256-v1", strconv.Itoa(len(files))},
+		ExecutableLabel: "/usr/sbin/phantowd-code-hash", ExpectedExecutableSHA256: expectedSHA256, Args: []string{"sha256-v1", strconv.Itoa(len(files))},
 		RunAs: &Credentials{UID: 59999, GID: 59999}, Timeout: 4 * time.Second, StopTimeout: time.Second,
 	}, program, input)
 	if err != nil {
@@ -52,7 +52,7 @@ func NewCodeHashReader(ctx context.Context, program, input *os.File, files []*os
 			result = errors.Join(result, c.release())
 		}
 	}()
-	if c.inputStat.Size != 0 || c.executableDigest != expectedSHA256 {
+	if c.inputStat.Size != 0 {
 		return nil, ErrInvalid
 	}
 	image, err := elf.NewFile(c.executable)

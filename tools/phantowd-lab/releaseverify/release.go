@@ -2,11 +2,12 @@
 // SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
 
 // Package releaseverify checks a signed PhantoWD release description and its
-// regular-file payloads. It deliberately has no installation or device path.
+// payload bytes. It deliberately has no installation or device path.
 package releaseverify
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
@@ -22,8 +23,11 @@ import (
 )
 
 const (
+	ManifestFilename     = "manifest.json"
+	SignatureFilename    = "manifest.sig"
 	manifestFormat       = "phantowd-release-manifest"
 	manifestVersion      = 1
+	rc0ManifestVersion   = 2
 	maxManifestSize      = 64 * 1024
 	maxArtifacts         = 16
 	maxHardwareRevisions = 16
@@ -43,19 +47,20 @@ var (
 // Manifest is the versioned, signed metadata accompanying release assets.
 // The detached signature covers the exact bytes of the JSON file.
 type Manifest struct {
-	Format            string     `json:"format"`
-	SchemaVersion     int        `json:"schema_version"`
-	Product           string     `json:"product"`
-	ReleaseVersion    string     `json:"release_version"`
-	Channel           string     `json:"channel"`
-	ModelID           string     `json:"model_id"`
-	HardwareRevisions []string   `json:"hardware_revisions"`
-	SourceCommit      string     `json:"source_commit"`
-	BuildrootVersion  string     `json:"buildroot_version"`
-	KernelVersion     string     `json:"kernel_version"`
-	MinimumInstaller  string     `json:"minimum_installer"`
-	SigningKeyID      string     `json:"signing_key_id"`
-	Artifacts         []Artifact `json:"artifacts"`
+	Format              string     `json:"format"`
+	SchemaVersion       int        `json:"schema_version"`
+	Product             string     `json:"product"`
+	ReleaseVersion      string     `json:"release_version"`
+	Channel             string     `json:"channel"`
+	ModelID             string     `json:"model_id"`
+	HardwareRevisions   []string   `json:"hardware_revisions"`
+	SourceCommit        string     `json:"source_commit"`
+	BuildrootVersion    string     `json:"buildroot_version"`
+	KernelVersion       string     `json:"kernel_version"`
+	MinimumInstaller    string     `json:"minimum_installer"`
+	SigningKeyID        string     `json:"signing_key_id"`
+	RC0ComparisonSHA256 string     `json:"rc0_comparison_sha256,omitempty"`
+	Artifacts           []Artifact `json:"artifacts"`
 }
 
 // Artifact describes one file in the bundle directory.
@@ -80,7 +85,12 @@ type Report struct {
 	InstallationAuthorized bool                 `json:"installation_authorized"`
 	HardwareQualified      bool                 `json:"hardware_qualified"`
 	ManifestSHA256         string               `json:"manifest_sha256,omitempty"`
+	ExpectedManifestSHA256 string               `json:"expected_manifest_sha256,omitempty"`
+	ManifestSHA256Status   string               `json:"manifest_sha256_status,omitempty"`
 	SigningKeyID           string               `json:"signing_key_id,omitempty"`
+	SourceCommit           string               `json:"source_commit,omitempty"`
+	ExpectedSourceCommit   string               `json:"expected_source_commit,omitempty"`
+	SourceCommitStatus     string               `json:"source_commit_status,omitempty"`
 	ReleaseVersion         string               `json:"release_version,omitempty"`
 	Channel                string               `json:"channel,omitempty"`
 	ModelID                string               `json:"model_id,omitempty"`
@@ -94,6 +104,15 @@ type Report struct {
 	UpgradePrerequisite    *UpgradePrerequisite `json:"upgrade_prerequisite,omitempty"`
 	Findings               []string             `json:"findings"`
 	Limitations            []string             `json:"limitations"`
+
+	ArtifactChecksumsStatus         string             `json:"artifact_checksums_status,omitempty"`
+	ExpectedArtifactChecksumsSHA256 string             `json:"expected_artifact_checksums_sha256,omitempty"`
+	ExpectedRC0ComparisonSHA256     string             `json:"expected_rc0_comparison_sha256,omitempty"`
+	SignedRC0ComparisonSHA256       string             `json:"signed_rc0_comparison_sha256,omitempty"`
+	RC0ComparisonStatus             string             `json:"rc0_comparison_status,omitempty"`
+	ComponentVersions               *ComponentVersions `json:"component_versions,omitempty"`
+	ExpectedComponentVersions       *ComponentVersions `json:"expected_component_versions,omitempty"`
+	ComponentVersionsStatus         string             `json:"component_versions_status,omitempty"`
 }
 
 // UpdatePolicy reports only whether a fully verified release is newer than a
@@ -143,7 +162,7 @@ type ArtifactResult struct {
 
 // VerifiedManifest is created only after signature, schema, exact target, and
 // channel checks pass. It exposes immutable copies of the signed artifact list
-// so a transport can fetch exactly those files before hashing them locally.
+// so a transport can fetch and hash exactly the authorized payloads.
 type VerifiedManifest struct {
 	manifest Manifest
 	report   Report
@@ -224,6 +243,25 @@ func (v *VerifiedManifest) AssessInstallerVersion(installerVersion string) Insta
 // before a caller downloads any payload. publicKey must come from a separately
 // trusted source. No key is embedded and no installation is authorized.
 func InspectManifest(manifestReader, signatureReader io.Reader, publicKey ed25519.PublicKey, modelID, hardwareRevision, channel string) (*VerifiedManifest, Report, error) {
+	return InspectManifestForSource(manifestReader, signatureReader, publicKey, modelID, hardwareRevision, channel, "")
+}
+
+// ValidateSourceCommit checks a complete lowercase Git object ID.
+func ValidateSourceCommit(commit string) error {
+	if !commitPattern.MatchString(commit) {
+		return errors.New("source commit must be a full lowercase hexadecimal Git object ID")
+	}
+	return nil
+}
+
+// InspectManifestForSource also checks an optional independently selected
+// source commit before returning a manifest capable of artifact verification.
+func InspectManifestForSource(manifestReader, signatureReader io.Reader, publicKey ed25519.PublicKey, modelID, hardwareRevision, channel, expectedSource string) (*VerifiedManifest, Report, error) {
+	return InspectManifestWithPrerequisites(manifestReader, signatureReader, publicKey,
+		modelID, hardwareRevision, channel, InspectionPrerequisites{ExpectedSourceCommit: expectedSource})
+}
+
+func inspectSignedManifest(manifestReader, signatureReader io.Reader, publicKey ed25519.PublicKey, modelID, hardwareRevision, channel, expectedSource string) (*VerifiedManifest, Report, error) {
 	report := Report{
 		Format:        "phantowd-release-verification",
 		SchemaVersion: 1,
@@ -241,6 +279,12 @@ func InspectManifest(manifestReader, signatureReader io.Reader, publicKey ed2551
 		RequestedChannel:       channel,
 		InstallationAuthorized: false,
 		HardwareQualified:      false,
+	}
+	if expectedSource != "" {
+		if err := ValidateSourceCommit(expectedSource); err != nil {
+			return nil, report, err
+		}
+		report.ExpectedSourceCommit = expectedSource
 	}
 	if len(publicKey) != ed25519.PublicKeySize {
 		return nil, report, errors.New("trusted public key must be exactly 32 bytes")
@@ -305,14 +349,69 @@ func InspectManifest(manifestReader, signatureReader io.Reader, publicKey ed2551
 	if !report.SignatureValid || manifest.SigningKeyID != keyFingerprint || !manifestValid || !report.TargetMatched || !report.ChannelMatched {
 		return nil, report, nil
 	}
+	report.SourceCommit = manifest.SourceCommit
+	report.SignedRC0ComparisonSHA256 = manifest.RC0ComparisonSHA256
+	if expectedSource != "" {
+		if report.SourceCommit != expectedSource {
+			report.SourceCommitStatus = "mismatch"
+			report.Findings = append(report.Findings, "signed source commit does not match the expected source commit")
+			return nil, report, nil
+		}
+		report.SourceCommitStatus = "matched"
+	}
 	return &VerifiedManifest{manifest: manifest, report: report}, report, nil
 }
 
-// VerifyArtifacts hashes each signed payload from a directory containing only
-// regular files. Its report describes the bytes read in this invocation.
+// VerifyArtifacts hashes the signed regular files and rechecks the observed
+// directory and file identities before accepting the set.
 func (v *VerifiedManifest) VerifyArtifacts(artifactDirectory string) Report {
+	return v.verifyArtifactsContext(context.Background(), artifactDirectory)
+}
+
+func (v *VerifiedManifest) verifyArtifactsContext(ctx context.Context, artifactDirectory string) Report {
+	return v.verifyLocalArtifacts(artifactDirectory, func(artifact Artifact, original os.FileInfo) (int64, string, error) {
+		return hashRegularArtifactTo(ctx, artifactDirectory, artifact.Name, artifact.SizeBytes, original, nil)
+	})
+}
+
+func (v *VerifiedManifest) verifyLocalArtifacts(directory string, read func(Artifact, os.FileInfo) (int64, string, error)) Report {
+	var observation localArtifactObservation
+	if v != nil {
+		observation = observeLocalArtifactSet(directory, v.manifest.Artifacts)
+	}
+	report, _ := v.verifyArtifacts(func(artifact Artifact) (int64, string, error) {
+		return read(artifact, observation.members[artifact.Name])
+	}, false)
+	return observation.confirm(report)
+}
+
+// VerifyArtifactStreams opens, hashes and closes one signed payload at a
+// time. A transport or size error aborts the check without returning a
+// partial payload report. Digest mismatches are reported per payload.
+func (v *VerifiedManifest) VerifyArtifactStreams(open func(Artifact) (io.ReadCloser, error)) (Report, error) {
+	return v.verifyArtifacts(func(artifact Artifact) (int64, string, error) {
+		if open == nil {
+			return 0, "", errors.New("payload stream opener is required")
+		}
+		stream, err := open(artifact)
+		if err != nil {
+			return 0, "", err
+		}
+		if stream == nil {
+			return 0, "", errors.New("payload stream was not opened")
+		}
+		size, digest, readErr := hashArtifactBytes(stream, artifact.SizeBytes)
+		closeErr := stream.Close()
+		if readErr != nil {
+			return size, "", readErr
+		}
+		return size, digest, closeErr
+	}, true)
+}
+
+func (v *VerifiedManifest) verifyArtifacts(read func(Artifact) (int64, string, error), abortOnReadError bool) (Report, error) {
 	if v == nil {
-		return Report{Format: "phantowd-release-verification", Findings: []string{"manifest was not verified"}, Limitations: []string{"artifact checks require a verified signed manifest"}}
+		return Report{Format: "phantowd-release-verification", Findings: []string{"manifest was not verified"}, Limitations: []string{"artifact checks require a verified signed manifest"}}, nil
 	}
 	report := v.report
 	report.ArtifactsChecked = true
@@ -325,13 +424,18 @@ func (v *VerifiedManifest) VerifyArtifacts(artifactDirectory string) Report {
 			report.Artifacts = append(report.Artifacts, result)
 			continue
 		}
-		actualSize, actualDigest, fileErr := hashRegularArtifact(artifactDirectory, artifact.Name, artifact.SizeBytes)
+		actualSize, actualDigest, readErr := read(artifact)
+		if readErr != nil && abortOnReadError {
+			return v.report, fmt.Errorf("read release payload %s: %w", artifact.Name, readErr)
+		}
 		result.Actual = actualSize
-		result.SHA256Match = fileErr == nil && actualDigest == artifact.SHA256
-		result.Valid = fileErr == nil && actualSize == artifact.SizeBytes && result.SHA256Match
+		result.SHA256Match = readErr == nil && actualDigest == artifact.SHA256
+		result.Valid = readErr == nil && actualSize == artifact.SizeBytes && result.SHA256Match
 		if !result.Valid {
 			artifactOK = false
-			if fileErr != nil {
+			if errors.Is(readErr, errLocalArtifactChanged) {
+				report.Findings = append(report.Findings, "artifact "+artifact.Name+" changed since the directory was observed")
+			} else if readErr != nil {
 				report.Findings = append(report.Findings, "artifact "+artifact.Name+" is unavailable or not a regular file")
 			} else if actualSize != artifact.SizeBytes {
 				report.Findings = append(report.Findings, "artifact "+artifact.Name+" size does not match the signed manifest")
@@ -343,7 +447,7 @@ func (v *VerifiedManifest) VerifyArtifacts(artifactDirectory string) Report {
 	}
 	report.ArtifactsValid = artifactOK && len(v.manifest.Artifacts) > 0
 	report.Valid = report.SignatureValid && report.ArtifactsValid && report.TargetMatched && report.ChannelMatched && len(report.Findings) == 0
-	return report
+	return report, nil
 }
 
 // Inspect verifies the signature, schema, exact requested target, channel, and
@@ -356,7 +460,8 @@ func Inspect(manifestReader, signatureReader io.Reader, publicKey ed25519.Public
 // before artifact I/O. Empty version preserves integrity-only Inspect behavior.
 // The supplied version is host input, not an attested installed component.
 func InspectWithInstallerVersion(manifestReader, signatureReader io.Reader, publicKey ed25519.PublicKey, artifactDirectory, modelID, hardwareRevision, channel, installerVersion string) (Report, error) {
-	return inspectWithPrerequisites(manifestReader, signatureReader, publicKey, artifactDirectory, modelID, hardwareRevision, channel, installerVersion, "")
+	return InspectWithPrerequisites(manifestReader, signatureReader, publicKey, artifactDirectory,
+		modelID, hardwareRevision, channel, InspectionPrerequisites{InstallerVersion: installerVersion})
 }
 
 // InspectUpgrade additionally requires the signed version to be strictly newer
@@ -367,42 +472,158 @@ func InspectUpgrade(manifestReader, signatureReader io.Reader, publicKey ed25519
 	if _, err := CompareVersions(currentVersion, currentVersion); err != nil {
 		return Report{}, errors.New("current version must use strict v-prefixed SemVer syntax")
 	}
-	return inspectWithPrerequisites(manifestReader, signatureReader, publicKey, artifactDirectory, modelID, hardwareRevision, channel, installerVersion, currentVersion)
+	return InspectWithPrerequisites(manifestReader, signatureReader, publicKey, artifactDirectory,
+		modelID, hardwareRevision, channel, InspectionPrerequisites{InstallerVersion: installerVersion, UpgradeFrom: currentVersion})
 }
 
-func inspectWithPrerequisites(manifestReader, signatureReader io.Reader, publicKey ed25519.PublicKey, artifactDirectory, modelID, hardwareRevision, channel, installerVersion, upgradeFrom string) (Report, error) {
-	if installerVersion != "" {
-		if _, err := CompareVersions(installerVersion, installerVersion); err != nil {
-			return Report{}, errors.New("installer version must use strict v-prefixed SemVer syntax")
-		}
+// InspectionPrerequisites records optional host policy before payload access.
+type InspectionPrerequisites struct {
+	ExpectedManifestSHA256    string
+	ExpectedSourceCommit      string
+	ExpectedArtifactChecksums *ArtifactChecksums
+	ExpectedComponentVersions *ComponentVersions
+	InstallerVersion          string
+	UpgradeFrom               string
+	StagingLimitBytes         int64 // Optional byte limit for installation previews that rehearse staging.
+	rc0Comparison             *RC0ComparisonReceipt
+}
+
+// ValidateManifestSHA256 checks the format of an independently recorded manifest digest.
+func ValidateManifestSHA256(value string) error {
+	if !digestPattern.MatchString(value) {
+		return errors.New("manifest SHA-256 must be 64 lowercase hexadecimal characters")
 	}
-	verified, report, err := InspectManifest(manifestReader, signatureReader, publicKey, modelID, hardwareRevision, channel)
+	return nil
+}
+
+// InspectWithPrerequisites verifies local payloads only after the requested
+// source and version prerequisites pass.
+func InspectWithPrerequisites(manifestReader, signatureReader io.Reader, publicKey ed25519.PublicKey, artifactDirectory, modelID, hardwareRevision, channel string, prerequisites InspectionPrerequisites) (Report, error) {
+	if prerequisites.StagingLimitBytes != 0 {
+		return Report{}, errors.New("staging byte limit requires a staging rehearsal")
+	}
+	verified, report, err := InspectManifestWithPrerequisites(manifestReader, signatureReader, publicKey,
+		modelID, hardwareRevision, channel, prerequisites)
 	if err != nil || verified == nil {
 		return report, err
 	}
-	var policy *InstallerPolicy
+	return verified.VerifyArtifacts(artifactDirectory), nil
+}
+
+// InspectReleaseMetadata authenticates the signed manifest and checks the
+// requested prerequisites. The returned verdict applies only to metadata.
+func InspectReleaseMetadata(manifestReader, signatureReader io.Reader, publicKey ed25519.PublicKey, modelID, hardwareRevision, channel string, prerequisites InspectionPrerequisites) (Report, bool, error) {
+	verified, report, err := InspectManifestWithPrerequisites(manifestReader, signatureReader, publicKey,
+		modelID, hardwareRevision, channel, prerequisites)
+	return report, verified != nil, err
+}
+
+// InspectManifestWithPrerequisites verifies the signed metadata and the
+// selected build before it returns a manifest capable of reading payloads.
+func InspectManifestWithPrerequisites(manifestReader, signatureReader io.Reader, publicKey ed25519.PublicKey, modelID, hardwareRevision, channel string, prerequisites InspectionPrerequisites) (*VerifiedManifest, Report, error) {
+	manifestPin := prerequisites.ExpectedManifestSHA256
+	if manifestPin != "" {
+		if err := ValidateManifestSHA256(manifestPin); err != nil {
+			return nil, Report{}, err
+		}
+	}
+	receipt := prerequisites.rc0Comparison
+	if receipt != nil && (receipt.checksums != prerequisites.ExpectedArtifactChecksums ||
+		receipt.commit != prerequisites.ExpectedSourceCommit || !rc0ResearchTarget(modelID, hardwareRevision, channel) ||
+		receipt.versions != nil && (prerequisites.ExpectedComponentVersions == nil || *receipt.versions != *prerequisites.ExpectedComponentVersions)) {
+		return nil, Report{}, errors.New("RC0 comparison prerequisites differ from the supplied receipt")
+	}
+	installerVersion := prerequisites.InstallerVersion
+	upgradeFrom := prerequisites.UpgradeFrom
+	if upgradeFrom != "" {
+		if _, err := CompareVersions(upgradeFrom, upgradeFrom); err != nil {
+			return nil, Report{}, errors.New("current version must use strict v-prefixed SemVer syntax")
+		}
+	}
+	if installerVersion != "" {
+		if _, err := CompareVersions(installerVersion, installerVersion); err != nil {
+			return nil, Report{}, errors.New("installer version must use strict v-prefixed SemVer syntax")
+		}
+	}
+	verified, report, err := inspectSignedManifest(manifestReader, signatureReader, publicKey,
+		modelID, hardwareRevision, channel, prerequisites.ExpectedSourceCommit)
+	if receipt != nil {
+		report.ExpectedRC0ComparisonSHA256 = receipt.SHA256()
+	}
+	report.ExpectedManifestSHA256 = manifestPin
+	if err != nil || verified == nil {
+		return nil, report, err
+	}
+	if manifestPin != "" {
+		if report.ManifestSHA256 != manifestPin {
+			report.ManifestSHA256Status = "mismatch"
+			report.Findings = append(report.Findings, "signed manifest differs from the independently recorded SHA-256")
+			return nil, report, nil
+		}
+		report.ManifestSHA256Status = "matched"
+	}
+	verified.report = report
+	verified, report = verified.RequireArtifactChecksums(prerequisites.ExpectedArtifactChecksums)
+	if verified == nil {
+		return nil, report, nil
+	}
+	verified, report = verified.RequireComponentVersions(prerequisites.ExpectedComponentVersions)
+	if verified == nil {
+		return nil, report, nil
+	}
+	if report.SignedRC0ComparisonSHA256 != "" {
+		if receipt == nil {
+			report.RC0ComparisonStatus = "required"
+			report.Findings = append(report.Findings, "signed RC0 release requires its independently retained comparison receipt")
+			return nil, report, nil
+		}
+		if report.SignedRC0ComparisonSHA256 != report.ExpectedRC0ComparisonSHA256 {
+			report.RC0ComparisonStatus = "mismatch"
+			report.Findings = append(report.Findings, "signed RC0 comparison digest differs from the selected receipt")
+			return nil, report, nil
+		}
+		report.RC0ComparisonStatus = "matched"
+	}
 	if installerVersion != "" {
 		assessment := verified.AssessInstallerVersion(installerVersion)
-		policy = &assessment
+		report.InstallerPolicy = &assessment
 		if !assessment.Compatible {
-			report.InstallerPolicy = policy
-			return report, nil
+			return nil, report, nil
 		}
 	}
-	var upgrade *UpgradePrerequisite
 	if upgradeFrom != "" {
 		assessment := verified.AssessUpgradePrerequisite(upgradeFrom)
-		upgrade = &assessment
-		report.UpgradePrerequisite = upgrade
+		report.UpgradePrerequisite = &assessment
 		if !assessment.StrictlyNewer {
-			report.InstallerPolicy = policy
-			return report, nil
+			return nil, report, nil
 		}
 	}
-	report = verified.VerifyArtifacts(artifactDirectory)
-	report.InstallerPolicy = policy
-	report.UpgradePrerequisite = upgrade
-	return report, nil
+	verified.report = report
+	return verified, report, nil
+}
+
+// RequireComponentVersions checks the authenticated build declarations before
+// callers open, stage or download payloads.
+func (v *VerifiedManifest) RequireComponentVersions(expected *ComponentVersions) (*VerifiedManifest, Report) {
+	if v == nil {
+		return nil, Report{}
+	}
+	report := v.report
+	if expected == nil {
+		return v, report
+	}
+	actual := ComponentVersions{Buildroot: v.manifest.BuildrootVersion, Kernel: v.manifest.KernelVersion}
+	want := *expected
+	report.ComponentVersions, report.ExpectedComponentVersions = &actual, &want
+	if actual != want {
+		report.ComponentVersionsStatus = "mismatch"
+		report.Findings = append(report.Findings, "signed component versions differ from the expected build versions")
+		return nil, report
+	}
+	report.ComponentVersionsStatus = "matched"
+	bound := *v
+	bound.report = report
+	return &bound, report
 }
 
 // AssessUpgradeVersion adds an optional anti-rollback comparison to a report.
@@ -433,8 +654,16 @@ func AssessUpgradeVersion(report Report, currentVersion string) Report {
 
 func validateManifest(manifest Manifest) error {
 	var problems []string
-	if manifest.Format != manifestFormat || manifest.SchemaVersion != manifestVersion {
+	if manifest.Format != manifestFormat ||
+		manifest.SchemaVersion != manifestVersion && manifest.SchemaVersion != rc0ManifestVersion {
 		problems = append(problems, "unsupported release manifest format or schema version")
+	}
+	if manifest.SchemaVersion == rc0ManifestVersion {
+		if manifest.ModelID != rc0ResearchModelID || !digestPattern.MatchString(manifest.RC0ComparisonSHA256) {
+			problems = append(problems, "schema 2 requires the nightly QEMU research target and an RC0 comparison digest")
+		}
+	} else if manifest.RC0ComparisonSHA256 != "" {
+		problems = append(problems, "an RC0 comparison digest requires manifest schema 2")
 	}
 	if manifest.Product != "phantowd" {
 		problems = append(problems, "product must be phantowd")
@@ -450,6 +679,10 @@ func validateManifest(manifest Manifest) error {
 	}
 	if !identifierPattern.MatchString(manifest.ModelID) {
 		problems = append(problems, "model_id is invalid")
+	}
+	if manifest.ModelID == rc0ResearchModelID && (len(manifest.HardwareRevisions) != 1 ||
+		!rc0ResearchTarget(manifest.ModelID, manifest.HardwareRevisions[0], manifest.Channel)) {
+		problems = append(problems, "the PhantoWD EX4 research model requires the single qemu-armv5-only revision on the nightly channel")
 	}
 	if !commitPattern.MatchString(manifest.SourceCommit) {
 		problems = append(problems, "source_commit must be a lowercase 40- or 64-character hexadecimal commit")
@@ -474,11 +707,12 @@ func validateManifest(manifest Manifest) error {
 	seen := make(map[string]bool, len(manifest.Artifacts))
 	var totalSize int64
 	for _, artifact := range manifest.Artifacts {
-		if !validArtifactName(artifact.Name) || seen[artifact.Name] {
+		folded := strings.ToLower(artifact.Name)
+		if !validArtifactName(artifact.Name) || seen[folded] {
 			problems = append(problems, "artifacts contains an invalid or duplicate filename")
 			break
 		}
-		seen[artifact.Name] = true
+		seen[folded] = true
 		if !rolePattern.MatchString(artifact.Role) {
 			problems = append(problems, "artifacts contains an invalid role")
 			break
@@ -521,6 +755,64 @@ func decodeManifest(data []byte, destination *Manifest) error {
 }
 
 func hashRegularArtifact(directory, name string, expectedSize int64) (int64, string, error) {
+	return hashRegularArtifactTo(context.Background(), directory, name, expectedSize, nil, nil)
+}
+
+const localArtifactSetChanged = "local artifact directory or signed payload set changed during verification"
+
+var errLocalArtifactChanged = errors.New("artifact differs from the original directory observation")
+
+type localArtifactObservation struct {
+	directory string
+	root      os.FileInfo
+	members   map[string]os.FileInfo
+}
+
+func observeLocalArtifactSet(directory string, artifacts []Artifact) localArtifactObservation {
+	observation := localArtifactObservation{directory: directory}
+	root, err := os.Lstat(directory)
+	if err != nil || !root.IsDir() {
+		return observation
+	}
+	observation.root = root
+	observation.members = make(map[string]os.FileInfo, len(artifacts))
+	for _, artifact := range artifacts {
+		if validArtifactName(artifact.Name) {
+			// An unavailable member has no original identity to confirm.
+			observation.members[artifact.Name], _ = os.Lstat(filepath.Join(directory, artifact.Name))
+		}
+	}
+	return observation
+}
+
+func (o localArtifactObservation) confirm(report Report) Report {
+	if report.Valid && !o.unchanged() {
+		report.Valid, report.ArtifactsValid = false, false
+		report.Findings = append(report.Findings, localArtifactSetChanged)
+	}
+	return report
+}
+
+func (o localArtifactObservation) unchanged() bool {
+	for name, original := range o.members {
+		current, err := os.Lstat(filepath.Join(o.directory, name))
+		if err != nil || !sameLocalArtifact(original, current) {
+			return false
+		}
+	}
+	current, err := os.Lstat(o.directory)
+	return err == nil && o.root != nil && os.SameFile(o.root, current) && o.root.Mode() == current.Mode()
+}
+
+func sameLocalArtifact(original, current os.FileInfo) bool {
+	return original != nil && current != nil && os.SameFile(original, current) &&
+		original.Mode() == current.Mode() && original.Size() == current.Size() && original.ModTime().Equal(current.ModTime())
+}
+
+func hashRegularArtifactTo(ctx context.Context, directory, name string, expectedSize int64, original os.FileInfo, destination io.Writer) (int64, string, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, "", err
+	}
 	rootInfo, err := os.Lstat(directory)
 	if err != nil || !rootInfo.IsDir() || rootInfo.Mode()&os.ModeSymlink != 0 {
 		return 0, "", errors.New("artifact directory is not a real directory")
@@ -529,6 +821,9 @@ func hashRegularArtifact(directory, name string, expectedSize int64) (int64, str
 	before, err := os.Lstat(path)
 	if err != nil || !before.Mode().IsRegular() || before.Mode()&os.ModeSymlink != 0 {
 		return 0, "", errors.New("artifact is not a regular file")
+	}
+	if original != nil && !sameLocalArtifact(original, before) {
+		return 0, "", errLocalArtifactChanged
 	}
 	if before.Size() < 0 || before.Size() > maxArtifactSize {
 		return before.Size(), "", errors.New("artifact exceeds size limit")
@@ -545,7 +840,11 @@ func hashRegularArtifact(directory, name string, expectedSize int64) (int64, str
 	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(before, opened) || opened.Size() != expectedSize {
 		return 0, "", errors.New("artifact changed during open")
 	}
-	count, actualDigest, err := hashArtifactBytes(file, expectedSize)
+	var reader io.Reader = contextArtifactReader{ctx: ctx, reader: file}
+	if destination != nil {
+		reader = io.TeeReader(reader, destination)
+	}
+	count, actualDigest, err := hashArtifactBytes(reader, expectedSize)
 	if err != nil {
 		return count, "", err
 	}
@@ -556,6 +855,18 @@ func hashRegularArtifact(directory, name string, expectedSize int64) (int64, str
 	return count, actualDigest, nil
 }
 
+type contextArtifactReader struct {
+	ctx    context.Context
+	reader io.Reader
+}
+
+func (r contextArtifactReader) Read(buffer []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.reader.Read(buffer)
+}
+
 // Detection consumes at most one byte beyond the signed size, even if an
 // already-open regular file keeps growing. No unbounded io.Copy from a file.
 func hashArtifactBytes(reader io.Reader, expectedSize int64) (int64, string, error) {
@@ -564,7 +875,10 @@ func hashArtifactBytes(reader io.Reader, expectedSize int64) (int64, string, err
 	}
 	state := sha256.New()
 	count, err := io.Copy(state, io.LimitReader(reader, expectedSize+1))
-	if err != nil || count != expectedSize {
+	if err != nil {
+		return count, "", err
+	}
+	if count != expectedSize {
 		return count, "", errors.New("artifact read did not match signed size")
 	}
 	return count, hexHash(state), nil
@@ -578,7 +892,21 @@ func digest(data []byte) string {
 }
 
 func validArtifactName(name string) bool {
-	return name != "." && name != ".." && filenamePattern.MatchString(name) && !strings.ContainsAny(name, `/\\:`) && filepath.Base(name) == name
+	if !filenamePattern.MatchString(name) || strings.HasSuffix(name, ".") || filepath.Base(name) != name {
+		return false
+	}
+	folded := strings.ToLower(name)
+	if folded == ManifestFilename || folded == SignatureFilename {
+		return false
+	}
+	// Windows reserves device names even when followed by an extension.
+	stem, _, _ := strings.Cut(folded, ".")
+	switch stem {
+	case "con", "prn", "aux", "nul":
+		return false
+	}
+	return !(len(stem) == 4 && (stem[:3] == "com" || stem[:3] == "lpt") &&
+		stem[3] >= '1' && stem[3] <= '9')
 }
 
 func validHardwareRevision(revision string) bool {

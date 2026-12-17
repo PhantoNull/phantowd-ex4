@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -29,6 +30,23 @@ func TestInspectSyntheticUpdate(t *testing.T) {
 	}
 	if got := report.Selector; got != (ModelSelector{Product: 0, Custom: 0x14, Model: 0, Hardware: 1, Sub: 1}) {
 		t.Fatalf("selector = %+v", got)
+	}
+}
+
+func TestInspectRefusesSelectorOutsideEX4Reference(t *testing.T) {
+	for index, field := range []string{"product", "custom", "model", "hardware", "sub"} {
+		t.Run(field, func(t *testing.T) {
+			fixture := syntheticUpdate(t)
+			fixture[0x3c+index] ^= 1
+			setHeaderXOR(fixture[:OuterHeaderSize])
+			report, err := Inspect(bytes.NewReader(fixture), int64(len(fixture)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !report.HeaderXORValid || report.Valid || !slices.Contains(report.Problems, "legacy model selector differs from the observed EX4 reference") {
+				t.Fatalf("expected selector refusal with valid header XOR: %+v", report)
+			}
+		})
 	}
 }
 

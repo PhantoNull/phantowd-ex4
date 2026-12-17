@@ -91,6 +91,10 @@ func OpenOwnedWithCodec[T any](directory string, codec Codec[T]) (*OwnedStore[T]
 		return nil, err
 	}
 	s.noAtime = true
+	return ownStore(s)
+}
+
+func ownStore[T any](s *Store[T]) (*OwnedStore[T], error) {
 	o := &OwnedStore[T]{store: s, watch: -1, leases: make(map[*PolicyLease[T]]struct{})}
 	o.self = o
 	if err := o.newEpochLocked(); err != nil {
@@ -321,7 +325,8 @@ func (o *OwnedStore[T]) commitBackendLocked(ctx context.Context, expected uint64
 		return ErrConflict
 	}
 	if err := o.backend.commit(ctx, expected, next); err != nil {
-		if errors.Is(err, ErrConflict) || errors.Is(err, ErrInvalid) {
+		if errors.Is(err, ErrConflict) || errors.Is(err, ErrInvalid) ||
+			errors.Is(err, ErrNASReadOnly) || errors.Is(err, ErrNASNoFreeInodes) || errors.Is(err, ErrNASNoAvailableBlocks) {
 			return err
 		}
 		return o.quarantineLocked()

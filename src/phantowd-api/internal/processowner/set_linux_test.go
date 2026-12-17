@@ -13,6 +13,8 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/testfixture"
 )
 
 func TestSetStartupFailureStopsPreviouslyReadyMembers(t *testing.T) {
@@ -20,10 +22,7 @@ func TestSetStartupFailureStopsPreviouslyReadyMembers(t *testing.T) {
 		runProcessOwnerChild(t, mode)
 		return
 	}
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal("locate test executable:", err)
-	}
+	executable := testfixture.Executable(t)
 	stopOrderPath := t.TempDir() + "/stop-order"
 	child := func(name string, ready ReadinessProbe, timeout time.Duration) Spec {
 		readyPath := stopOrderPath + "." + name + ".ready"
@@ -75,10 +74,7 @@ func TestSetStartsAllFixedMembersAndStopsWithoutAdvancingGeneration(t *testing.T
 		runProcessOwnerChild(t, mode)
 		return
 	}
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal("locate test executable:", err)
-	}
+	executable := testfixture.Executable(t)
 	makeSpec := func() ([]string, Spec) {
 		args := []string{"-test.run=^TestSetStartsAllFixedMembersAndStopsWithoutAdvancingGeneration$", "--", "wait"}
 		return args, Spec{
@@ -130,10 +126,7 @@ func TestSetObservationQuarantinesUnexpectedMemberWithoutStoppingPeer(t *testing
 		runProcessOwnerChild(t, mode)
 		return
 	}
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal("locate test executable:", err)
-	}
+	executable := testfixture.Executable(t)
 	directory := t.TempDir()
 	readyPath := directory + "/ready"
 	releasePath := directory + "/release"

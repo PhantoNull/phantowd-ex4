@@ -52,40 +52,40 @@ func (b *lioBackend) checkTopology(ctx context.Context) error {
 		return ErrReview
 	}
 	for _, roster := range b.topology {
-		if ctx.Err() != nil || len(roster.names) > lioRosterLimit {
-			return ErrReview
-		}
-		id, err := lioConfigIdentity(roster.directory, true)
-		if err != nil {
-			return ErrReview
-		}
-		// A new open description starts at offset zero on EVERY observation.
-		// dup would share the retained directory's offset and could hide entries.
-		fd, err := unix.Openat2(int(roster.directory.Fd()), ".", &unix.OpenHow{
-			Flags:   unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC | unix.O_NOFOLLOW,
-			Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS | unix.RESOLVE_NO_XDEV,
-		})
-		if err != nil {
-			return ErrReview
-		}
-		current := os.NewFile(uintptr(fd), "owned-lio-roster-observation")
-		observedID, observeErr := lioConfigIdentity(current, true)
-		entries, readErr := current.ReadDir(lioRosterLimit + 1)
-		end, endErr := current.ReadDir(1)
-		closeErr := current.Close()
-		finalID, finalErr := lioConfigIdentity(roster.directory, true)
-		if observeErr != nil || observedID != id || readErr != nil && !errors.Is(readErr, io.EOF) ||
-			len(entries) > lioRosterLimit || len(end) != 0 || !errors.Is(endErr, io.EOF) || closeErr != nil ||
-			finalErr != nil || finalID != id || ctx.Err() != nil {
-			return ErrReview
-		}
-		names := make([]string, len(entries))
-		for i, entry := range entries {
-			names[i] = entry.Name()
-		}
-		if !lioExactNames(roster.names, names) {
+		if ctx.Err() != nil || checkLIOConfigRoster(roster.directory, roster.names) != nil {
 			return ErrReview
 		}
 	}
+	if ctx.Err() != nil {
+		return ErrReview
+	}
 	return b.checkEntries()
+}
+
+func checkLIOConfigRoster(directory *os.File, expected []string) error {
+	id, err := lioConfigIdentity(directory, true)
+	if err != nil || len(expected) > lioRosterLimit {
+		return ErrReview
+	}
+	// A new open description starts at offset zero on EVERY observation.
+	// dup would share the retained directory's offset and could hide entries.
+	fd, err := unix.Openat2(int(directory.Fd()), ".", &unix.OpenHow{
+		Flags:   unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC | unix.O_NOFOLLOW,
+		Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS | unix.RESOLVE_NO_XDEV,
+	})
+	if err != nil {
+		return ErrReview
+	}
+	current := os.NewFile(uintptr(fd), "owned-lio-roster-observation")
+	observedID, observeErr := lioConfigIdentity(current, true)
+	names, readErr := current.Readdirnames(lioRosterLimit + 1)
+	end, endErr := current.Readdirnames(1)
+	closeErr := current.Close()
+	finalID, finalErr := lioConfigIdentity(directory, true)
+	if observeErr != nil || observedID != id || readErr != nil && !errors.Is(readErr, io.EOF) ||
+		len(end) != 0 || !errors.Is(endErr, io.EOF) || closeErr != nil ||
+		finalErr != nil || finalID != id || !lioExactNames(expected, names) {
+		return ErrReview
+	}
+	return nil
 }

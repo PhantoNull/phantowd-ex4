@@ -42,6 +42,36 @@ func TestRetainedNFSBindingsRejectInvalidDocuments(t *testing.T) {
 	}
 }
 
+func TestTransitionPreventsNewSMBNFSPathOverlap(t *testing.T) {
+	base := configFixture(1)
+	base.Shares.Shares[0].RelativePath = "separate"
+	for _, path := range []string{"books", "books/inside", "."} {
+		t.Run(path, func(t *testing.T) {
+			next := configFixture(2)
+			next.Shares.Shares[0].RelativePath = path
+			if err := ValidateTransition(base, next); err != ErrOverlappingProtocolShare {
+				t.Fatalf("new overlap returned %v", err)
+			}
+		})
+	}
+	next := configFixture(2)
+	next.Shares.Shares[0].RelativePath = "books-old"
+	if err := ValidateTransition(base, next); err != nil {
+		t.Fatalf("separate folders on the same volume must remain usable: %v", err)
+	}
+}
+
+func TestTransitionAllowsReconciliationOfLegacyOverlap(t *testing.T) {
+	legacy, unchanged := configFixture(1), configFixture(2)
+	if legacy.Validate() != nil || ValidateTransition(legacy, unchanged) != nil {
+		t.Fatal("legacy overlap must remain readable and retain its existing roots")
+	}
+	unchanged.Shares.Shares[0].RelativePath = "smb-books"
+	if err := ValidateTransition(legacy, unchanged); err != nil {
+		t.Fatalf("moving the SMB share to a separate root must be permitted: %v", err)
+	}
+}
+
 func TestRetainedNFSBindingsAllowEditsWithoutMutationOrHistoricalLedger(t *testing.T) {
 	for _, kind := range []string{"unchanged", "clients", "new-id", "addition", "removal", "reorder", "deleted-id-reuse"} {
 		t.Run(kind, func(t *testing.T) {

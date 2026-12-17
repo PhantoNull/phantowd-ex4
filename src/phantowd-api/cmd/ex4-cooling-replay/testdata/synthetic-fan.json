@@ -1,0 +1,54 @@
+{
+  "format": "phantowd-ex4-cooling-trace-v1",
+  "profile": {
+    "temperatures": {
+      "soc": {
+        "minimum_millicelsius": -10000,
+        "warning_millicelsius": 50000,
+        "shutdown_millicelsius": 60000,
+        "maximum_millicelsius": 90000
+      }
+    },
+    "minimum_fan_rpm": 600,
+    "maximum_fan_rpm": 1800,
+    "fan_pulses_per_revolution": 2,
+    "maximum_fan_pulse_silence_ns": 100000000,
+    "maximum_age_ns": 3000000000,
+    "maximum_skew_ns": 1500000000,
+    "maximum_warning_duration_ns": 2000000000
+  },
+  "steps": [
+    {
+      "at_ns": 1000000000,
+      "operation": "admit",
+      "temperatures": {"soc": {"earliest_ns": 1000000000, "latest_ns": 1000000000, "value": 40000}},
+      "tachometer": {"start_earliest_ns": 0, "start_latest_ns": 0, "end_earliest_ns": 1000000000, "end_latest_ns": 1000000000, "last_pulse_earliest_ns": 990000000, "last_pulse_latest_ns": 990000000, "pulses": 20, "continuous": true},
+      "controller": {"earliest_ns": 1000000000, "latest_ns": 1000000000, "value": true},
+      "expected": {"action": "hold", "issues": ["fan_unavailable"]}
+    },
+    {
+      "at_ns": 2000000000,
+      "operation": "admit",
+      "temperatures": {"soc": {"earliest_ns": 2000000000, "latest_ns": 2000000000, "value": 40000}},
+      "tachometer": {"start_earliest_ns": 1000000000, "start_latest_ns": 1000000000, "end_earliest_ns": 2000000000, "end_latest_ns": 2000000000, "last_pulse_earliest_ns": 1990000000, "last_pulse_latest_ns": 1990000000, "pulses": 30, "continuous": true},
+      "controller": {"earliest_ns": 2000000000, "latest_ns": 2000000000, "value": true},
+      "expected": {"action": "ready", "issues": []}
+    },
+    {
+      "at_ns": 3000000000,
+      "operation": "observe",
+      "temperatures": {"soc": {"earliest_ns": 3000000000, "latest_ns": 3000000000, "value": 40000}},
+      "tachometer": {"start_earliest_ns": 2000000000, "start_latest_ns": 2000000000, "end_earliest_ns": 3000000000, "end_latest_ns": 3000000000, "last_pulse_earliest_ns": 2800000000, "last_pulse_latest_ns": 2800000000, "pulses": 30, "continuous": true},
+      "controller": {"earliest_ns": 3000000000, "latest_ns": 3000000000, "value": true},
+      "expected": {"action": "shutdown_required", "issues": ["fan_too_slow"]}
+    },
+    {
+      "at_ns": 4000000000,
+      "operation": "admit",
+      "temperatures": {"soc": {"earliest_ns": 4000000000, "latest_ns": 4000000000, "value": 40000}},
+      "tachometer": {"start_earliest_ns": 3000000000, "start_latest_ns": 3000000000, "end_earliest_ns": 4000000000, "end_latest_ns": 4000000000, "last_pulse_earliest_ns": 3990000000, "last_pulse_latest_ns": 3990000000, "pulses": 30, "continuous": true},
+      "controller": {"earliest_ns": 4000000000, "latest_ns": 4000000000, "value": true},
+      "expected": {"action": "shutdown_required", "issues": ["fan_too_slow"]}
+    }
+  ]
+}

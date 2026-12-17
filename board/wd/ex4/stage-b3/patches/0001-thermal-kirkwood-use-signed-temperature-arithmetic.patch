@@ -1,0 +1,36 @@
+From: PhantoWD EX4 contributors
+Subject: [PATCH] thermal: kirkwood: calculate temperatures with signed arithmetic
+
+The sensor's nine-bit code can exceed 322. The unsigned subtraction then
+wraps before it is divided, reporting a positive temperature on ARM32.
+
+Reduce the original ratio by 125 and keep the subtraction and product
+signed. The entire intermediate range fits in int and integer rounding
+for the nonnegative part stays identical.
+
+License: GPL-2.0-only
+---
+diff --git a/drivers/thermal/kirkwood_thermal.c b/drivers/thermal/kirkwood_thermal.c
+--- a/drivers/thermal/kirkwood_thermal.c
++++ b/drivers/thermal/kirkwood_thermal.c
+@@ -27,6 +27,7 @@
+ 			  int *temp)
+ {
+ 	unsigned long reg;
++	int raw;
+ 	struct kirkwood_thermal_priv *priv = thermal_zone_device_priv(thermal);
+ 
+ 	reg = readl_relaxed(priv->sensor);
+@@ -41,9 +42,10 @@
+ 	 * documentation the formula for this is:
+ 	 * Celsius = (322-reg)/1.3625
+ 	 */
+-	reg = (reg >> KIRKWOOD_THERMAL_TEMP_OFFSET) &
++	raw = (reg >> KIRKWOOD_THERMAL_TEMP_OFFSET) &
+ 		KIRKWOOD_THERMAL_TEMP_MASK;
+-	*temp = ((3220000000UL - (10000000UL * reg)) / 13625);
++	/* Reduce the conversion ratio so the signed product fits in int. */
++	*temp = (322 - raw) * 80000 / 109;
+ 
+ 	return 0;
+ }

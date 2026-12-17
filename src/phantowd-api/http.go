@@ -15,6 +15,11 @@ import (
 const listenAddress = defaultListenAddress
 const nasStatePath = "/api/v1/nas-services/configuration"
 const nasSummaryPath = "/api/v1/nas-services/summary"
+const nasRuntimeStatusPath = "/api/v1/nas-services/runtime-status"
+const nasVolumeCapacityPath = "/api/v1/nas-services/volume-capacity"
+const nasAccountReviewPath = "/api/v1/nas-services/account-review"
+const nasSambaCountsPath = "/api/v1/nas-services/samba-session-counts"
+const nasSambaDisablePath = "/api/v1/nas-services/samba-disable"
 const nasBackupPath = "/api/v1/nas-services/backup"
 const nasRestorePreviewPath = "/api/v1/nas-services/restore-preview"
 const nasBackupFormat = naspolicy.BackupFormat
@@ -49,12 +54,26 @@ func newHandlerWithStorageGPTObservation(collect collector, collectStorage stora
 }
 
 func newHandlerWithNASPolicy(collect collector, collectStorage storageSnapshotCollector, collectArrays mdArraySnapshotCollector, collectMounts mountSnapshotCollector, auth *authController, loadPolicy sharePolicyLoader, state *serviceStateBackend, collectGPT storageGPTObservationCollector, nas http.Handler) http.Handler {
+	return newHandlerWithNetworkTrial(collect, collectStorage, collectArrays, collectMounts, auth, loadPolicy, state, collectGPT, nas, nil)
+}
+
+func newHandlerWithNetworkTrial(collect collector, collectStorage storageSnapshotCollector, collectArrays mdArraySnapshotCollector, collectMounts mountSnapshotCollector, auth *authController, loadPolicy sharePolicyLoader, state *serviceStateBackend, collectGPT storageGPTObservationCollector, nas http.Handler, networkTrial *networkTrialHTTP) http.Handler {
 	active := make(chan struct{}, 8)
 	preview := newFileServicePreviewHandler(auth)
 	iscsiPreview := newISCSIPreviewHandler(auth)
 	readPolicy := newSharePolicyReadHandler(auth, loadPolicy)
 	serviceState := newServiceStateHandler(auth, state)
 	gptObservation := newStorageGPTObservationHandler(auth, collectGPT)
+	networkObservation := newNetworkObservationHandler(auth, collectNetworkSummary)
+	var networkConfirmation, networkOffer http.HandlerFunc
+	if networkTrial != nil {
+		if networkTrial.confirm != nil {
+			networkConfirmation = newNetworkTrialConfirmationHandler(auth, networkTrial.confirm)
+		}
+		if networkTrial.offer != nil && networkTrial.start != nil {
+			networkOffer = newNetworkTrialOfferHandler(auth, networkTrial)
+		}
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
@@ -89,7 +108,10 @@ func newHandlerWithNASPolicy(collect collector, collectStorage storageSnapshotCo
 			auth.serve(w, r)
 			return
 		}
-		if nas != nil && (r.URL.Path == nasStatePath || r.URL.Path == nasSummaryPath || r.URL.Path == nasBackupPath || r.URL.Path == nasRestorePreviewPath || r.URL.Path == serviceStatePath || r.URL.Path == serviceBackupPath || r.URL.Path == serviceRestorePreviewPath) {
+		if nas != nil && (r.URL.Path == nasStatePath || r.URL.Path == nasSummaryPath || r.URL.Path == nasRuntimeStatusPath ||
+			r.URL.Path == nasVolumeCapacityPath || r.URL.Path == nasAccountReviewPath || r.URL.Path == nasSambaCountsPath || r.URL.Path == nasSambaDisablePath ||
+			r.URL.Path == nasBackupPath || r.URL.Path == nasRestorePreviewPath ||
+			r.URL.Path == serviceStatePath || r.URL.Path == serviceBackupPath || r.URL.Path == serviceRestorePreviewPath) {
 			nas.ServeHTTP(w, r)
 			return
 		}
@@ -111,6 +133,18 @@ func newHandlerWithNASPolicy(collect collector, collectStorage storageSnapshotCo
 		}
 		if r.URL.Path == storageGPTObservationPath {
 			gptObservation(w, r)
+			return
+		}
+		if r.URL.Path == networkObservationPath {
+			networkObservation(w, r)
+			return
+		}
+		if networkConfirmation != nil && r.URL.Path == networkTrialConfirmationPath {
+			networkConfirmation(w, r)
+			return
+		}
+		if networkOffer != nil && r.URL.Path == networkTrialPath {
+			networkOffer(w, r)
 			return
 		}
 		if r.URL.Path != "/api/v1/system" && r.URL.Path != "/api/v1/storage" && r.URL.Path != "/api/v1/arrays" && r.URL.Path != "/api/v1/mounts" {
@@ -172,7 +206,7 @@ func newHandlerWithNASPolicy(collect collector, collectStorage storageSnapshotCo
 
 func isDashboardPath(path string) bool {
 	switch path {
-	case "/", "/assets/app.css", "/assets/app.js", "/assets/service-policy.js", "/assets/support-bundle.js", "/assets/iscsi-preview.js", "/assets/ghost.svg":
+	case "/", "/assets/app.css", "/assets/app.js", "/assets/workspace.js", "/assets/service-policy.js", "/assets/support-bundle.js", "/assets/iscsi-preview.js", "/assets/ghost.svg":
 		return true
 	default:
 		return false
@@ -220,6 +254,8 @@ func dashboardAsset(path string) (string, string) {
 		return "ui/app.css", "text/css; charset=utf-8"
 	case "/assets/app.js":
 		return "ui/app.js", "text/javascript; charset=utf-8"
+	case "/assets/workspace.js":
+		return "ui/workspace.js", "text/javascript; charset=utf-8"
 	case "/assets/service-policy.js":
 		return "ui/service-policy.js", "text/javascript; charset=utf-8"
 	case "/assets/support-bundle.js":

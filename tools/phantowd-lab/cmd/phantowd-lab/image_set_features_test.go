@@ -26,7 +26,14 @@ func TestImageSetRequiresReviewForDeclaredExtConstraints(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			fixture := imageSetSpaceFixture()
-			binary.LittleEndian.PutUint32(fixture[64*512+1024+test.offset:], test.bit)
+			superblock := fixture[64*512+1024 : 64*512+2048]
+			binary.LittleEndian.PutUint32(superblock[test.offset:], test.bit)
+			if test.name == "bigalloc" {
+				// One 2 KiB cluster contains two 1 KiB blocks.
+				binary.LittleEndian.PutUint32(superblock[0x14:0x18], 0)
+				binary.LittleEndian.PutUint32(superblock[0x1c:0x20], 1)
+				binary.LittleEndian.PutUint32(superblock[0x24:0x28], 16)
+			}
 			path := filepath.Join(t.TempDir(), "offline.img")
 			if err := os.WriteFile(path, fixture, 0o600); err != nil {
 				t.Fatal(err)

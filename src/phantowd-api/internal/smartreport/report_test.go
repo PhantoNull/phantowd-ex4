@@ -16,6 +16,53 @@ func fixture(exit int, passed bool) string {
 	return fmt.Sprintf(`{"json_format_version":[1,0],"smartctl":{"version":[7,4],"pre_release":false,"exit_status":%d,"messages":[{"string":"PRIVATE-MESSAGE"}]},"device":{"name":"/dev/PRIVATE-DEVICE","protocol":"ATA"},"model_name":"PRIVATE-MODEL","serial_number":"PRIVATE-SERIAL","wwn":{"id":1234},"smart_support":{"available":true,"enabled":true},"smart_status":{"passed":%t},"unknown":{"ignored":null,"nested":[1,true,"text"]}}`, exit, passed)
 }
 
+func TestParseStandbyCheck(t *testing.T) {
+	const base = `{"json_format_version":[1,0],"smartctl":{"version":[7,%d],"pre_release":false,"exit_status":%d},"device":{"protocol":"%s"}%s}`
+	for _, tc := range []struct {
+		name, fields, protocol  string
+		version, exit, observed int
+		state                   State
+		wantErr                 error
+	}{
+		{"standby", `,"power_mode":{"ata_value":0}`, "ATA", 5, 3, 3, StandbySkipped, nil},
+		{"standby-y", `,"power_mode":{"ata_value":1}`, "ATA", 5, 3, 3, StandbySkipped, nil},
+		{"failed-query", `,"power_mode":{"ata_value":-1,"name":"SLEEP"}`, "ATA", 5, 3, 3, PowerCheckFailed, nil},
+		{"no-mode", "", "ATA", 5, 3, 3, Unavailable, nil},
+		{"unsupported-query", "", "ATA", 5, 5, 5, Unavailable, nil},
+		{"text-is-not-evidence", `,"power_mode":{"ata_value":"0","name":"STANDBY"}`, "ATA", 5, 3, 3, Unavailable, nil},
+		{"fractional-mode", `,"power_mode":{"ata_value":0.0}`, "ATA", 5, 3, 3, Unavailable, nil},
+		{"unknown-mode", `,"power_mode":{"ata_value":128}`, "ATA", 5, 3, 3, Unavailable, nil},
+		{"other-exit", `,"power_mode":{"ata_value":0}`, "ATA", 5, 2, 2, Unavailable, nil},
+		{"non-ATA", `,"power_mode":{"ata_value":0}`, "NVMe", 5, 3, 3, UnsupportedProtocol, nil},
+		{"contradictory-identity", `,"power_mode":{"ata_value":0},"model_name":"fixture"`, "ATA", 5, 3, 3, NotObserved, ErrInvalid},
+		{"contradictory-health", `,"power_mode":{"ata_value":0},"smart_support":{"available":true,"enabled":true},"smart_status":{"passed":true}`, "ATA", 5, 3, 3, NotObserved, ErrInvalid},
+		{"wrong-exit", `,"power_mode":{"ata_value":0}`, "ATA", 5, 3, 5, NotObserved, ErrInvalid},
+		{"old-version", `,"power_mode":{"ata_value":0}`, "ATA", 4, 3, 3, NotObserved, ErrUnsupportedFormat},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := fmt.Appendf(nil, base, tc.version, tc.exit, tc.protocol, tc.fields)
+			got, err := ParseStandbyCheck(data, tc.observed)
+			if !errors.Is(err, tc.wantErr) || got.State() != tc.state || got.Assessment() != NoAssessment {
+				t.Fatalf("wrong standby projection: state=%d assessment=%d err=%v", got.State(), got.Assessment(), err)
+			}
+			if got.Flags() != (Flags{DeviceOrPowerError: tc.exit == 2}) {
+				t.Fatalf("wrong standby flags: %+v", got.Flags())
+			}
+			if tc.state == StandbySkipped || tc.state == PowerCheckFailed {
+				ordinary, err := Parse(data, tc.observed)
+				if err != nil || ordinary.State() != Unavailable || ordinary.Flags() != (Flags{CommandError: true, DeviceOrPowerError: true}) {
+					t.Fatalf("ordinary profile changed: %+v %v", ordinary, err)
+				}
+			}
+		})
+	}
+	active := strings.Replace(fixture(0, true), `"version":[7,4]`, `"version":[7,5]`, 1)
+	got, err := ParseStandbyCheck([]byte(active), 0)
+	if err != nil || got.State() != Complete || got.Assessment() != ReportedPass {
+		t.Fatalf("wrong active projection: state=%d assessment=%d err=%v", got.State(), got.Assessment(), err)
+	}
+}
+
 func TestATAExitBitsAndAssessment(t *testing.T) {
 	// Synthetic exhaustive mapping, not proof of real transport/check coverage.
 	for _, version := range []string{"7,4", "7,5"} {

@@ -37,6 +37,10 @@ type ModelSelector struct {
 	Sub      byte `json:"sub"`
 }
 
+// The selector from WD's final LT4A update is the reference for this
+// EX4-specific parser. The hardware byte is an outer-container selector.
+var ex4ReferenceSelector = ModelSelector{Product: 0, Custom: 0x14, Model: 0, Hardware: 1, Sub: 1}
+
 // Component describes one outer-container component.
 type Component struct {
 	Name        string `json:"name"`
@@ -146,6 +150,9 @@ func Inspect(r io.ReaderAt, size int64) (Report, error) {
 	report.Selector = ModelSelector{
 		Product: header[0x3c], Custom: header[0x3d], Model: header[0x3e],
 		Hardware: header[0x3f], Sub: header[0x40],
+	}
+	if report.Selector != ex4ReferenceSelector {
+		report.Problems = append(report.Problems, "legacy model selector differs from the observed EX4 reference")
 	}
 	report.HeaderXOR = xorBytes(header)
 	report.HeaderXORValid = report.HeaderXOR == 0

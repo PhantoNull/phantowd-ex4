@@ -33,6 +33,8 @@ const (
 // the filesystem identity and has no authority to locate or mount a device.
 type VolumeID string
 
+func (id VolumeID) Valid() bool { return identifier(string(id)) }
+
 // FilesystemUUID is a lower-layer expected identity anchor, not proof of global
 // uniqueness, ownership, health, compatibility, or persistent adoption.
 type FilesystemUUID string
@@ -101,7 +103,7 @@ func (c Config) Validate() error {
 	}
 	volumes, uuids := map[VolumeID]bool{}, map[FilesystemUUID]bool{}
 	for i, volume := range c.Volumes {
-		if !identifier(string(volume.ID)) || volumes[volume.ID] ||
+		if !volume.ID.Valid() || volumes[volume.ID] ||
 			!filesystemUUID(string(volume.FilesystemUUID)) || uuids[volume.FilesystemUUID] {
 			return fmt.Errorf("invalid or duplicate volume at index %d", i)
 		}
@@ -109,7 +111,7 @@ func (c Config) Validate() error {
 	}
 	users, names := map[string]bool{}, map[string]bool{}
 	for i, user := range c.Users {
-		if !identifier(user.ID) || users[user.ID] || !accountName(user.Name) || names[user.Name] {
+		if !ValidUserID(user.ID) || users[user.ID] || !ValidUserName(user.Name) || names[user.Name] {
 			return fmt.Errorf("invalid or duplicate user at index %d", i)
 		}
 		users[user.ID], names[user.Name] = true, true
@@ -133,6 +135,9 @@ func (c Config) Validate() error {
 	return nil
 }
 
+// ValidUserID reports whether id can identify a user in a share policy.
+func ValidUserID(id string) bool { return identifier(id) }
+
 func identifier(s string) bool {
 	if len(s) == 0 || len(s) > 64 || s[0] < 'a' || s[0] > 'z' {
 		return false
@@ -145,7 +150,8 @@ func identifier(s string) bool {
 	return true
 }
 
-func accountName(s string) bool {
+// ValidUserName reports whether s is an allowed local account name.
+func ValidUserName(s string) bool {
 	if len(s) == 0 || len(s) > 32 || s[0] < 'a' || s[0] > 'z' {
 		return false
 	}

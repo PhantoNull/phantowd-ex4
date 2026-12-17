@@ -91,7 +91,12 @@ func TestQEMURebootShutdownHelper(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer file.Close()
-		if err := os.WriteFile(readyPath, []byte(strconv.Itoa(os.Getpid())), 0600); err != nil {
+		// Publish the PID only after the staging file contains the full value.
+		stagedPID := readyPath + ".tmp"
+		if err := os.WriteFile(stagedPID, []byte(strconv.Itoa(os.Getpid())), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(stagedPID, readyPath); err != nil {
 			t.Fatal(err)
 		}
 		if mode == "descendant-clean" {

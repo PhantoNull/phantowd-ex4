@@ -102,6 +102,13 @@ func TestAPITransportRejectsUnsafeOrIncompleteConfiguration(t *testing.T) {
 			},
 		},
 		{
+			name: "non-loopback HTTP bind claiming a loopback origin",
+			values: map[string]string{
+				listenAddressEnv: "192.0.2.10:8080",
+				publicOriginEnv:  "http://127.0.0.1:8080",
+			},
+		},
+		{
 			name: "remote without explicit origin",
 			values: map[string]string{
 				listenAddressEnv: "192.168.1.16:8443",
@@ -113,6 +120,25 @@ func TestAPITransportRejectsUnsafeOrIncompleteConfiguration(t *testing.T) {
 			name: "partial certificate pair",
 			values: map[string]string{
 				tlsCertFileEnv: "unused.crt",
+			},
+		},
+		{
+			name: "invalid inherited TLS slot",
+			values: map[string]string{
+				tlsIdentityFDEnv: "3",
+			},
+		},
+		{
+			name: "empty inherited TLS slot",
+			values: map[string]string{
+				tlsIdentityFDEnv: "",
+			},
+		},
+		{
+			name: "inherited TLS with certificate path",
+			values: map[string]string{
+				tlsIdentityFDEnv: "4",
+				tlsCertFileEnv:   "unused.crt",
 			},
 		},
 		{
@@ -162,6 +188,37 @@ func TestAPITransportLoadsTLSOnlyForMatchingOrigin(t *testing.T) {
 	request.Host = "attacker.home.arpa:8443"
 	if validOrigin(request, config.AllowedOrigin) {
 		t.Fatal("request with a mismatched Host header was accepted")
+	}
+}
+
+func TestTLSCertificateObservationUsesSnapshotTime(t *testing.T) {
+	first := time.Date(2026, 12, 1, 10, 0, 0, 0, time.FixedZone("fixture", 3600))
+	last := first.Add(24 * time.Hour)
+	transport := apiTransportConfig{TLSConfig: &tls.Config{Certificates: []tls.Certificate{{
+		Leaf: &x509.Certificate{NotBefore: first, NotAfter: last},
+	}}}}
+	for _, test := range []struct {
+		at   time.Time
+		want string
+	}{
+		{first.Add(-time.Second), "not-yet-valid"},
+		{first, "valid"},
+		{last, "valid"},
+		{last.Add(time.Second), "expired"},
+	} {
+		collect := func() (systemSnapshot, error) { return systemSnapshot{ObservedAt: test.at}, nil }
+		tlsSnapshot, err := transport.withTLSCertificateObservation(collect)()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := tlsSnapshot.TLSCertificate
+		if got == nil || got.Status != test.want || got.NotBefore != first.UTC() || got.NotAfter != last.UTC() {
+			t.Fatalf("certificate observation at %s = %+v, want %s and exact UTC limits", test.at, got, test.want)
+		}
+		httpSnapshot, err := (apiTransportConfig{}).withTLSCertificateObservation(collect)()
+		if err != nil || httpSnapshot.TLSCertificate != nil {
+			t.Fatal("plain HTTP included an HTTPS certificate observation")
+		}
 	}
 }
 

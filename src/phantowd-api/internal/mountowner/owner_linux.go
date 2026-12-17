@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
 
-// Package mountowner is an internal, single-owner mount lifecycle prototype.
-// It is not wired to an HTTP/RPC endpoint or a product storage qualifier.
+// Package mountowner controls the lifecycle of qualified Linux volume mounts.
 package mountowner
 
 import (
@@ -90,8 +89,7 @@ type rootGuard interface {
 type rootOpener func(string, mountguard.Expected) (rootGuard, error)
 
 // Qualification is a one-use capability minted by trusted in-process code.
-// Its fields are intentionally private: current production code has no
-// constructor, and the only current constructor is compiled into QEMU tests.
+// Its fields are intentionally private to keep admission in this package.
 // The tuple is transient to one kernel/mount namespace; never serialize it.
 type Qualification struct {
 	mu            sync.Mutex
@@ -278,6 +276,7 @@ func (o *Owner) Mount(ctx context.Context) error {
 	// mount/device/root identity but do not independently report the UUID.
 	observed.FilesystemUUID = o.qualification.expected.FilesystemUUID
 	observed.RequireWritable = o.qualification.expected.RequireWritable
+	observed.RequireReadOnly = o.qualification.expected.RequireReadOnly
 	root, err := o.openRoot(o.target, observed)
 	if err != nil {
 		return o.reviewLocked()
@@ -669,7 +668,8 @@ func stateError(state State) error {
 
 func validExpected(expected mountguard.Expected) bool {
 	return expected.MountID != 0 && expected.RootInode != 0 && expected.FilesystemType != 0 &&
-		expected.DeviceMajor != 0 && validUUID(expected.FilesystemUUID)
+		expected.DeviceMajor != 0 && validUUID(expected.FilesystemUUID) &&
+		!(expected.RequireReadOnly && expected.RequireWritable)
 }
 
 func validUUID(value string) bool {

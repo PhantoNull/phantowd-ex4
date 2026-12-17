@@ -146,6 +146,41 @@ func TestNASFileServiceEditorBackupAndRestoreUseTheSamePolicy(t *testing.T) {
 	}
 }
 
+func TestNASFileServiceEditorPreventsOverlapAndAllowsRepair(t *testing.T) {
+	owner := nasStateTestOwner(t)
+	auth, cookie := newTestAuth(t)
+	h := newHandlerWithNASPolicy(nil, nil, nil, nil, auth, nil, nil, nil, newNASStateHandler(auth, owner))
+	next := qemuPersistentNASPolicy(2).FileServices
+	next.Shares.Shares[0].RelativePath = next.NFS.Exports[0].RelativePath + "/archive"
+	backup, err := fileservice.EncodeBackup(next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restore := serviceWriteRequest(auth, cookie, next)
+	restore.Method, restore.URL.Path = http.MethodPost, serviceRestorePreviewPath
+	restore.Body, restore.ContentLength = io.NopCloser(bytes.NewReader(backup)), int64(len(backup))
+	restore.Header.Set(serviceExpectedRevisionHeader, "1")
+	for _, r := range []*http.Request{serviceWriteRequest(auth, cookie, next), restore} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		var result map[string]string
+		if w.Code != 422 || json.Unmarshal(w.Body.Bytes(), &result) != nil || result["error"] != "smb_nfs_paths_overlap" {
+			t.Fatalf("%s %s accepted a new overlap or gave a different refusal: %d %s", r.Method, r.URL.Path, w.Code, w.Body)
+		}
+		got, err := owner.Snapshot(context.Background())
+		if err != nil || !reflect.DeepEqual(got, qemuPersistentNASPolicy(1)) {
+			t.Fatalf("%s %s changed the saved policy: %v", r.Method, r.URL.Path, err)
+		}
+	}
+	next.Shares.Shares[0].RelativePath = "smb-books"
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, serviceWriteRequest(auth, cookie, next))
+	got, err := owner.Snapshot(context.Background())
+	if w.Code != 200 || err != nil || !reflect.DeepEqual(got.FileServices, next) {
+		t.Fatalf("correcting the legacy share did not save revision 2: %d %s %v", w.Code, w.Body, err)
+	}
+}
+
 func TestNASFileServiceEditorSavesWithoutReplacingISCSI(t *testing.T) {
 	owner := nasStateTestOwner(t)
 	auth, cookie := newTestAuth(t)

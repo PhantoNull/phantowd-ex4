@@ -48,6 +48,45 @@ func TestNativeLookupPrecedesSambaEnrollmentWithoutGrantingServiceEvidence(t *te
 	}
 }
 
+func TestRetainNativeForNFSRefusesFullIdentityEvidenceAndStaysInReview(t *testing.T) {
+	owner, local, _ := fixture(t)
+	ctx := context.Background()
+	account, err := owner.Reserve(ctx, 1, "first", "firstuser")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lease, err := owner.RetainNativeForNFS(ctx); lease != nil || !errors.Is(err, ErrPending) {
+		t.Fatal("an incomplete account must prevent native admission:", err)
+	}
+	completeUnixIdentity(t, owner, account.ID)
+	lease, err := owner.RetainNativeForNFS(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lease.Release() })
+	if err := lease.Verify(ctx); !errors.Is(err, ErrUnavailable) {
+		t.Fatal("the native lease must not supply a Samba observation:", err)
+	}
+	if err := lease.WithNativeForNFS(ctx, func(evidence NativeLookupSnapshot) error {
+		if !reflect.DeepEqual(evidence.Registry.Accounts, []serviceaccounts.Account{account}) {
+			t.Fatalf("unexpected retained native evidence: %+v", evidence.Registry)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	foreign := serviceaccounts.Account{ID: "foreign", Name: "foreignuser", UID: 22000, GID: 22000}
+	local.users[foreign.ID], local.groups[foreign.ID] = foreign, foreign
+	if err := lease.VerifyNativeForNFS(ctx); !errors.Is(err, ErrReview) {
+		t.Fatal("a UID/GID census change must invalidate the original admission:", err)
+	}
+	delete(local.users, foreign.ID)
+	delete(local.groups, foreign.ID)
+	if err := lease.VerifyNativeForNFS(ctx); !errors.Is(err, ErrReview) {
+		t.Fatal("restoring the census must keep the original lease in review:", err)
+	}
+}
+
 func TestNativeLookupRefusesIncompleteAndChangedIdentities(t *testing.T) {
 	owner, local, _ := fixture(t)
 	ctx := context.Background()
@@ -184,6 +223,32 @@ func TestNativeLookupAdmissionAndLockedDerivation(t *testing.T) {
 	}
 	if got, err := owner.NativeLookupSnapshot(ctx); !errors.Is(err, ErrUnavailable) || !reflect.DeepEqual(got, NativeLookupSnapshot{}) {
 		t.Fatal("closed Owner must provide no lookup:", err)
+	}
+}
+
+func TestNativeLookupIdentifiesSambaReviewOnlyWithConfirmedNativeIdentity(t *testing.T) {
+	owner, local, backend, account, _ := reviewRequiredSMB(t)
+	ctx := context.Background()
+	before, err := owner.ReviewAccounts(ctx)
+	if err != nil || len(before.Accounts) != 1 || before.Accounts[0].SambaStatus != accountReviewRequired {
+		t.Fatal("account review did not expose the unresolved journal:", before, err)
+	}
+	reads := backend.observeSetCalls + backend.observeCalls
+	got, err := owner.NativeLookupSnapshot(ctx)
+	if !errors.Is(err, ErrSambaJournalReview) || !errors.Is(err, ErrReview) || !reflect.DeepEqual(got, NativeLookupSnapshot{}) {
+		t.Fatal("Samba review must refuse the native lookup without returning evidence:", err)
+	}
+	changed := account
+	changed.UID++
+	local.users[account.ID] = changed
+	got, err = owner.NativeLookupSnapshot(ctx)
+	if errors.Is(err, ErrSambaJournalReview) || !errors.Is(err, ErrReview) || !reflect.DeepEqual(got, NativeLookupSnapshot{}) {
+		t.Fatal("native drift must take precedence over a Samba journal requiring review:", err)
+	}
+	after, err := owner.ReviewAccounts(ctx)
+	if err != nil || !reflect.DeepEqual(before, after) ||
+		reads != backend.observeSetCalls+backend.observeCalls {
+		t.Fatal("reporting the boot refusal changed the durable review or read passdb:", err)
 	}
 }
 

@@ -71,6 +71,44 @@ func TestInspectReleaseCLIValidatesSignatureTargetAndPayload(t *testing.T) {
 		t.Fatalf("unexpected verifier report: %s", output.String())
 	}
 
+	t.Run("verify detached release metadata", func(t *testing.T) {
+		badSignature := filepath.Join(root, "bad.sig")
+		if err := os.WriteFile(badSignature, make([]byte, ed25519.SignatureSize), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for _, test := range []struct {
+			signature, commit string
+			code              int
+			signed            bool
+		}{
+			{signaturePath, strings.Repeat("b", 40), 0, true},
+			{signaturePath, strings.Repeat("c", 40), 2, true},
+			{badSignature, strings.Repeat("b", 40), 2, false},
+		} {
+			metadataArgs := []string{"inspect-release", "--metadata-only", "--manifest", manifestPath,
+				"--signature", test.signature, "--public-key", publicKeyPath, "--expected-key-id",
+				"sha256:" + hex.EncodeToString(keyHash[:]), "--expected-source-commit", test.commit,
+				"--model", "wd-my-cloud-ex4", "--revision", "board-r1", "--channel", "nightly"}
+			var metadataOutput bytes.Buffer
+			code, err := run(metadataArgs, &metadataOutput)
+			var result struct {
+				releaseverify.Report
+				MetadataOnly  bool `json:"metadata_only"`
+				MetadataValid bool `json:"metadata_valid"`
+			}
+			if err != nil || code != test.code || json.Unmarshal(metadataOutput.Bytes(), &result) != nil ||
+				!result.MetadataOnly || result.MetadataValid != (test.code == 0) || result.SignatureValid != test.signed ||
+				result.Valid || result.ArtifactsChecked || result.ArtifactsValid || result.InstallationAuthorized {
+				t.Fatalf("unexpected metadata report: code=%d err=%v output=%s", code, err, metadataOutput.String())
+			}
+		}
+		metadataOutput := bytes.Buffer{}
+		code, err := run(append(append([]string(nil), args...), "--metadata-only"), &metadataOutput)
+		if code != 1 || err == nil || metadataOutput.Len() != 0 {
+			t.Fatalf("metadata-only accepted a payload directory: code=%d err=%v", code, err)
+		}
+	})
+
 	t.Run("verify-only installation preview", func(t *testing.T) {
 		planArgs := append(append([]string(nil), args...), "--installer-version", "v0.1.0", "--current-version", "v0.0.9")
 		planArgs[0] = "plan-install"
@@ -802,6 +840,77 @@ func TestInspectStorageImageSetComparesMDV10ComponentsWithoutWriting(t *testing.
 		if err != nil || sha256.Sum256(after) != sha256.Sum256(original) {
 			t.Fatalf("image %s changed during inspection: err=%v", path, err)
 		}
+	}
+}
+
+func TestInspectStorageImageSetRequiresReviewForMDV10RolesOnOneDisk(t *testing.T) {
+	const sector = 512
+	const memberSectors = 256
+	const sectors = 2*memberSectors + 8
+	const backupEntriesLBA = sectors - 2
+	const entrySize = 128
+	const firstStart, secondStart = 3, 3 + memberSectors
+	first := syntheticGPTImageForMDV10Member(0, 0, 42)
+	image := make([]byte, sectors*sector)
+	copy(image[:sector], first[:sector])
+	binary.LittleEndian.PutUint32(image[446+12:], sectors-1)
+	for member := range uint32(2) {
+		component := syntheticMDV10Component(member, uint16(member), 42)
+		originalOffset := ((len(component)/sector - 16) &^ 7) * sector
+		superblock := component[originalOffset : originalOffset+256+3*2]
+		const newOffsetSectors = (memberSectors - 16) &^ 7
+		binary.LittleEndian.PutUint64(superblock[144:], newOffsetSectors)
+		sealMDV12SuperblockForCommand(superblock)
+		start := firstStart + int(member)*memberSectors + newOffsetSectors
+		copy(image[start*sector:], superblock)
+	}
+
+	entries := image[2*sector : 2*sector+2*entrySize]
+	firstEntry := entries[:entrySize]
+	copy(firstEntry, first[2*sector:])
+	binary.LittleEndian.PutUint64(firstEntry[40:], secondStart-1)
+	secondEntry := entries[entrySize:]
+	copy(secondEntry, firstEntry)
+	secondEntry[16] ^= 0x80
+	binary.LittleEndian.PutUint64(secondEntry[32:], secondStart)
+	binary.LittleEndian.PutUint64(secondEntry[40:], secondStart+memberSectors-1)
+	copy(image[backupEntriesLBA*sector:], entries)
+	for _, header := range []struct{ lba, peer, entriesLBA uint64 }{
+		{1, sectors - 1, 2},
+		{sectors - 1, 1, backupEntriesLBA},
+	} {
+		page := image[header.lba*sector : (header.lba+1)*sector]
+		putGPTHeaderForCommandWithBounds(page, header.lba, header.peer, header.entriesLBA, crc32.ChecksumIEEE(entries), 3, sectors-3)
+		binary.LittleEndian.PutUint32(page[80:], 2)
+		binary.LittleEndian.PutUint32(page[16:], 0)
+		binary.LittleEndian.PutUint32(page[16:], crc32.ChecksumIEEE(page[:92]))
+	}
+
+	path := filepath.Join(t.TempDir(), "single-disk.img")
+	if err := os.WriteFile(path, image, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	code, err := run([]string{"inspect-storage-image-set", path}, &output)
+	var report storageImageSetAssessment
+	if decodeErr := json.Unmarshal(output.Bytes(), &report); decodeErr != nil {
+		t.Fatalf("invalid CLI report: %v: %s", decodeErr, &output)
+	}
+	if err != nil || code != 2 || report.Status != "ambiguous" || report.MigrationAuthorized ||
+		report.IdentityScan == nil || *report.IdentityScan != (storageImageSetIdentityScan{Complete: true}) ||
+		report.MDV10Comparison == nil || len(report.MDV10Comparison.Arrays) != 1 {
+		t.Fatalf("code=%d err=%v report=%s", code, err, &output)
+	}
+	array := report.MDV10Comparison.Arrays[0]
+	if array.Status != "ambiguous" || array.ObservedActiveRoles != 2 || len(array.MissingActiveRoles) != 0 ||
+		len(array.Members) != 2 || array.Members[0].InputIndex != 1 || array.Members[1].InputIndex != 1 ||
+		array.Members[0].PartitionNumber != 1 || array.Members[1].PartitionNumber != 2 ||
+		!strings.Contains(output.String(), "multiple assigned RAID members of this array occupy one supplied disk image") {
+		t.Fatalf("co-location finding or role evidence missing: %s", &output)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || sha256.Sum256(after) != sha256.Sum256(image) {
+		t.Fatalf("image changed during inspection: %v", err)
 	}
 }
 

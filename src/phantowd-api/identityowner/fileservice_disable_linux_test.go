@@ -27,6 +27,11 @@ func TestSMBFileServiceDisableHandsOffWithoutReleasingAuthority(t *testing.T) {
 	}
 	t.Cleanup(func() { old.Release() })
 	copyOfOld := *old
+	nfs, err := owner.RetainFileServiceSnapshot(ctx, before.Fingerprint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { nfs.Release() })
 	successor, err := owner.SMB(account.ID).DisableForFileService(ctx, 7, old)
 	if err != nil || successor == nil {
 		t.Fatal("verified revocation did not transfer authority:", err)
@@ -37,6 +42,12 @@ func TestSMBFileServiceDisableHandsOffWithoutReleasingAuthority(t *testing.T) {
 	}
 	if err := successor.Verify(ctx); err != nil {
 		t.Fatal("successor cannot verify complete post-revocation evidence:", err)
+	}
+	if err := nfs.VerifyNativeForNFS(ctx); err != nil {
+		t.Fatal("authorized revocation changed the retained NFS identity proof:", err)
+	}
+	if err := nfs.Release(); err != nil {
+		t.Fatal(err)
 	}
 	journal, err := owner.SMB(account.ID).Load(ctx)
 	if err != nil || journal.Phase != smbprovision.Disabled || journal.Revision != 9 ||

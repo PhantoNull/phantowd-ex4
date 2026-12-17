@@ -45,7 +45,7 @@ var extFeatureDeclarations = [3][]struct {
 		{0x4, "ro-compat-btree-dir", true}, {0x8, "ro-compat-huge-file", false},
 		{0x10, "ro-compat-gdt-csum", false}, {0x20, "ro-compat-dir-nlink", false},
 		{0x40, "ro-compat-extra-isize", false}, {0x100, "ro-compat-quota", true},
-		{0x200, "ro-compat-bigalloc", true}, {0x400, "ro-compat-metadata-csum", false},
+		{extROCompatBigalloc, "ro-compat-bigalloc", true}, {0x400, "ro-compat-metadata-csum", false},
 		{0x1000, "ro-compat-readonly", true}, {0x2000, "ro-compat-project", true},
 		{0x8000, "ro-compat-verity", true}, {0x10000, "ro-compat-orphan-present", true},
 	},

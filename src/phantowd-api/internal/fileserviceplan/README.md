@@ -49,9 +49,13 @@ storage generation/canonical volume-set fingerprint.
   NFS-only policy has no Samba share section.
 - Required volumes must be uniquely mapped, filesystem-UUID matched, mounted
   at the fixed logical anchor, marked qualified, and writable when policy
-  requests writes. SMB grants must resolve to an enabled native account and a
-  matching enabled Samba journal/passdb observation, with the exact UID and
-  primary GID present in the supplied Unix census even for SMB-only policy.
+  requests writes. SMB grants must resolve to an enabled desired account,
+  with the exact UID and primary GID in the supplied Unix census even for an
+  SMB-only policy. The matching Samba journal and passdb must agree that
+  authentication is enabled or that a stopped rotation has reached a settled
+  disabled phase. A settled disabled account retains its share definitions
+  and Unix ownership while the passdb refuses authentication. Intent and
+  review phases still refuse planning.
   NFS anonymous IDs must
   exist in the supplied Unix UID/GID census.
 - Identity freshness compares both registry revision and the SHA-256 evidence
@@ -94,8 +98,9 @@ bound to the existing plan freshness tuple. The zero/refused plan returns an
 error with no partial document. Only enabled, granted, confirmed Samba accounts
 are rendered; native same-number private groups are preserved. No unrelated
 host users, imported identities, supplementary/shared groups or credentials are
-copied. Disabled/ungranted/retired rows remain absent without discarding their
-permanent registry reservations. Enumeration order does not affect output.
+copied. Accounts that are disabled in the desired registry, ungranted or
+retired remain absent without discarding their permanent registry
+reservations. Enumeration order does not affect output.
 
 Fixed locked root and nobody lookup rows are separate from SMB grants. Their
 names are already reserved by the registry; a `nogroup` baseline is deliberately
@@ -157,8 +162,10 @@ are independent copies. Zero, unsupported whole-volume and NFS-only plans do
 not produce a usable SMB candidate or partial documents. The existing separate
 preview methods remain unchanged.
 
-The QEMU-only `VerifySharePinsQEMU` adapter compares those requests with a live
-trusted handoff's complete declaration. Its `VerifyDeclaredRoots` operation
+`MountShareRoots` attaches these requests against the complete original
+mounted roster. `VerifyShareRoots` checks the retained handoff against the
+candidate's original roster generation and fingerprint. The
+`VerifyDeclaredRoots` operation
 checks original pins and rejects changed share IDs, volumes, paths, RO roles,
 missing/extra/duplicate roots, without invalidating healthy pins merely because
 the caller supplied a different declaration. Actual source loss still enters
@@ -265,6 +272,13 @@ same lease. It accepts no replacement configuration and acquires/releases no
 authority. Policy samples bracket the storage-to-identity lock order; they are
 not atomic three-owner admission or proof of an applied revision. Native refusal
 and fixed guest cases cover this data boundary; activation remains separate.
+
+When RC0 starts NFS without an SMB grant, `BuildNFSFromLeasedNASOwners` uses
+the retained native UID/GID census and durable identity journals. It validates
+the original NAS revision and the full mounted roster, then binds only the
+volumes referenced by NFS exports. A saved SMB definition remains inert without
+an SMB grant. Combined SMB/NFS startup uses the complete identity observation
+including Samba passdb checks.
 
 See the [implementation](plan.go), its
 [synthetic ARMv5 fixture](../../file_service_plan_qemu.go), and

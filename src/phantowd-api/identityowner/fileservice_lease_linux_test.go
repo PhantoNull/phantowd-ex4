@@ -343,6 +343,61 @@ func TestFileServiceLeaseObservationFailureStaysReviewAndRetained(t *testing.T) 
 	}
 }
 
+func TestNFSLeaseRechecksNativeEvidenceAfterFullAdmission(t *testing.T) {
+	backend := &modeledSMB{}
+	owner, model, _ := fileServiceSMBLeaseFixtureWithBackend(t, backend)
+	ctx := context.Background()
+	before, err := owner.FileServiceSnapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nfsLease, err := owner.RetainFileServiceSnapshot(ctx, before.Fingerprint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { nfsLease.Release() })
+	smbLease, err := owner.RetainSMBFileServiceSnapshot(ctx, before.Fingerprint, backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { smbLease.Release() })
+	if err := smbLease.VerifyNativeForNFS(ctx); !errors.Is(err, ErrConflict) {
+		t.Fatalf("SMB lease accepted the NFS-only verification: %v", err)
+	}
+	if err := smbLease.Verify(ctx); err != nil {
+		t.Fatalf("refused NFS verification changed the healthy SMB lease: %v", err)
+	}
+
+	backend.observeErr = true
+	if lease, err := owner.RetainFileServiceSnapshot(ctx, before.Fingerprint); err == nil || lease != nil {
+		t.Fatal("fresh admission skipped the live passdb")
+	}
+	if err := nfsLease.VerifyNativeForNFS(ctx); err != nil {
+		t.Fatalf("existing NFS check used the live passdb: %v", err)
+	}
+	if err := smbLease.Verify(ctx); !errors.Is(err, ErrReview) {
+		t.Fatalf("existing SMB check admitted unavailable passdb: %v", err)
+	}
+	backend.observeErr = false
+
+	foreign := serviceaccounts.Account{ID: "foreign", Name: "foreignuser", UID: 22000, GID: 22000}
+	model.users[foreign.ID], model.groups[foreign.ID] = foreign, foreign
+	if err := nfsLease.VerifyNativeForNFS(ctx); !errors.Is(err, ErrReview) {
+		t.Fatalf("NFS verification accepted changed Unix census: %v", err)
+	}
+	delete(model.users, foreign.ID)
+	delete(model.groups, foreign.ID)
+	if err := nfsLease.VerifyNativeForNFS(ctx); !errors.Is(err, ErrReview) {
+		t.Fatalf("restored Unix census revived the NFS lease: %v", err)
+	}
+	if err := nfsLease.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if err := nfsLease.VerifyNativeForNFS(ctx); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("released lease still proves NFS identity: %v", err)
+	}
+}
+
 func TestFileServiceLeaseAdmissionRefusalsHaveNoEffects(t *testing.T) {
 	owner, _, _ := fixtureWithSMB(t, &modeledSMB{})
 	ctx := context.Background()
