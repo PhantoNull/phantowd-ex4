@@ -77,6 +77,11 @@ def run(images, log, legacy_base):
                 if process.wait(timeout=max(0.1, deadline-time.monotonic())):
                     raise RuntimeError("NFS peer guest failed")
                 text = Path(f"{log}.{role}").read_text(errors="replace")
+                if role == "server" and not legacy_base:
+                    rollback = ("PHANTOWD_COOLING_MOUNT_ROLLBACK fan=synthetic_stall "
+                                "bind=removed registry=released admission=latched")
+                    if text.splitlines().count(rollback) != 1:
+                        raise RuntimeError("NFS peer cooling rollback proof missing or duplicated")
                 marker = (
                     "PHANTOWD_NFS_PEER_SERVER_READY kernel_backend=true "
                     "activation=true managed=true remote_bytes=true "

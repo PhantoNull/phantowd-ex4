@@ -22,11 +22,16 @@ import (
 const maxTraceBytes = 1 << 20
 
 var traceKeys = map[string]bool{
+	"gpio_line_offset": true, "gpio_timestamp_error_ns": true,
+	"start_seqno": true, "end_seqno": true, "gpio_v2_events_base64": true,
 	"format": true, "profile": true, "steps": true,
 	"temperatures": true, "soc": true, "thermistor_1": true, "thermistor_2": true,
 	"minimum_millicelsius": true, "warning_millicelsius": true,
 	"shutdown_millicelsius": true, "maximum_millicelsius": true,
-	"minimum_fan_rpm": true, "maximum_fan_rpm": true,
+	"minimum_fan_rpm": true, "maximum_fan_rpm": true, "fan_pulses_per_revolution": true,
+	"maximum_fan_pulse_silence_ns": true, "last_pulse_earliest_ns": true, "last_pulse_latest_ns": true,
+	"tachometer": true, "continuous": true, "pulses": true,
+	"start_earliest_ns": true, "start_latest_ns": true, "end_earliest_ns": true, "end_latest_ns": true,
 	"maximum_age_ns": true, "maximum_skew_ns": true, "maximum_warning_duration_ns": true,
 	"at_ns": true, "operation": true, "fan": true, "controller": true,
 	"earliest_ns": true, "latest_ns": true, "value": true,
@@ -45,12 +50,16 @@ type limits struct {
 }
 
 type profile struct {
-	Temperatures     map[string]limits `json:"temperatures"`
-	MinimumFanRPM    uint32            `json:"minimum_fan_rpm"`
-	MaximumFanRPM    uint32            `json:"maximum_fan_rpm"`
-	MaximumAgeNS     time.Duration     `json:"maximum_age_ns"`
-	MaximumSkewNS    time.Duration     `json:"maximum_skew_ns"`
-	MaximumWarningNS time.Duration     `json:"maximum_warning_duration_ns"`
+	GPIOLine            *uint32           `json:"gpio_line_offset"`
+	GPIOErrorNS         *time.Duration    `json:"gpio_timestamp_error_ns"`
+	MaximumSilenceNS    *time.Duration    `json:"maximum_fan_pulse_silence_ns"`
+	PulsesPerRevolution *uint32           `json:"fan_pulses_per_revolution"`
+	Temperatures        map[string]limits `json:"temperatures"`
+	MinimumFanRPM       uint32            `json:"minimum_fan_rpm"`
+	MaximumFanRPM       uint32            `json:"maximum_fan_rpm"`
+	MaximumAgeNS        time.Duration     `json:"maximum_age_ns"`
+	MaximumSkewNS       time.Duration     `json:"maximum_skew_ns"`
+	MaximumWarningNS    time.Duration     `json:"maximum_warning_duration_ns"`
 }
 
 func (p profile) supervisor() (*thermalpolicy.Supervisor, error) {
@@ -58,6 +67,18 @@ func (p profile) supervisor() (*thermalpolicy.Supervisor, error) {
 		Temperatures:  make(map[thermalpolicy.TemperatureSource]thermalpolicy.TemperatureLimits),
 		MinimumFanRPM: p.MinimumFanRPM, MaximumFanRPM: p.MaximumFanRPM,
 		MaximumAge: p.MaximumAgeNS, MaximumSkew: p.MaximumSkewNS, MaximumWarningDuration: p.MaximumWarningNS,
+	}
+	if p.GPIOLine != nil || p.GPIOErrorNS != nil {
+		if p.PulsesPerRevolution == nil || p.GPIOLine == nil || p.GPIOErrorNS == nil || *p.GPIOErrorNS < 0 || *p.GPIOErrorNS > p.MaximumAgeNS {
+			return nil, errors.New("GPIO replay requires a calibrated line and time uncertainty")
+		}
+	}
+	if p.PulsesPerRevolution != nil || p.MaximumSilenceNS != nil {
+		if p.PulsesPerRevolution == nil || *p.PulsesPerRevolution == 0 || p.MaximumSilenceNS == nil || *p.MaximumSilenceNS <= 0 {
+			return nil, errors.New("tachometer requires positive pulses per revolution and silence limit")
+		}
+		policy.FanPulsesPerRevolution = *p.PulsesPerRevolution
+		policy.MaximumFanPulseSilence = *p.MaximumSilenceNS
 	}
 	for name, limit := range p.Temperatures {
 		source, ok := sources[name]
@@ -96,7 +117,22 @@ type outcome struct {
 	Issues []string `json:"issues"`
 }
 
+type tachometer struct {
+	Events        *string        `json:"gpio_v2_events_base64"`
+	StartSequence *uint32        `json:"start_seqno"`
+	EndSequence   *uint32        `json:"end_seqno"`
+	LastEarliest  *time.Duration `json:"last_pulse_earliest_ns"`
+	LastLatest    *time.Duration `json:"last_pulse_latest_ns"`
+	StartEarliest *time.Duration `json:"start_earliest_ns"`
+	StartLatest   *time.Duration `json:"start_latest_ns"`
+	EndEarliest   *time.Duration `json:"end_earliest_ns"`
+	EndLatest     *time.Duration `json:"end_latest_ns"`
+	Pulses        *uint32        `json:"pulses"`
+	Continuous    *bool          `json:"continuous"`
+}
+
 type step struct {
+	Tachometer   *tachometer               `json:"tachometer"`
 	AtNS         *time.Duration            `json:"at_ns"`
 	Operation    string                    `json:"operation"`
 	Temperatures map[string]reading[int32] `json:"temperatures"`
@@ -108,6 +144,37 @@ type step struct {
 func (s step) observations(profile profile) (thermalpolicy.Snapshot, error) {
 	var snapshot thermalpolicy.Snapshot
 	var err error
+	if (s.Fan != nil && profile.PulsesPerRevolution != nil) || (s.Tachometer != nil && profile.PulsesPerRevolution == nil) {
+		return snapshot, errors.New("fan observation conflicts with the selected source")
+	}
+	if t := s.Tachometer; t != nil {
+		if t.StartEarliest == nil || t.StartLatest == nil || t.EndEarliest == nil || t.EndLatest == nil || t.Continuous == nil {
+			return snapshot, errors.New("tachometer requires continuity and both time windows")
+		}
+		snapshot.Tachometer = &thermalpolicy.TachometerCapture{
+			Start:      &thermalpolicy.AcquisitionWindow{Earliest: *t.StartEarliest, Latest: *t.StartLatest},
+			End:        &thermalpolicy.AcquisitionWindow{Earliest: *t.EndEarliest, Latest: *t.EndLatest},
+			Continuous: *t.Continuous,
+		}
+		if profile.GPIOLine != nil {
+			if err := t.recordedGPIO(profile, snapshot.Tachometer); err != nil {
+				return snapshot, err
+			}
+		} else {
+			if t.Pulses == nil || t.Events != nil || t.StartSequence != nil || t.EndSequence != nil {
+				return snapshot, errors.New("expected only a tachometer count and last edge bounds")
+			}
+			snapshot.Tachometer.Pulses = *t.Pulses
+			if *t.Pulses > 0 {
+				if t.LastEarliest == nil || t.LastLatest == nil {
+					return snapshot, errors.New("positive count requires the last pulse window")
+				}
+				snapshot.Tachometer.LastPulse = &thermalpolicy.AcquisitionWindow{Earliest: *t.LastEarliest, Latest: *t.LastLatest}
+			} else if t.LastEarliest != nil || t.LastLatest != nil {
+				return snapshot, errors.New("zero count conflicts with a last pulse")
+			}
+		}
+	}
 	snapshot.Fan, err = s.Fan.observation()
 	if err != nil {
 		return snapshot, err
@@ -221,7 +288,7 @@ func replay(input io.Reader, output io.Writer) (bool, error) {
 		case "admit":
 			decision = supervisor.Admit(*step.AtNS, snapshot)
 		case "expire":
-			if len(snapshot.Temperatures) != 0 || snapshot.Fan != nil || snapshot.Controller != nil {
+			if len(snapshot.Temperatures) != 0 || snapshot.Fan != nil || snapshot.Tachometer != nil || snapshot.Controller != nil {
 				return false, fmt.Errorf("step %d cannot supply observations during a deadline check", i+1)
 			}
 			deadline, scheduled := supervisor.AssessmentDeadline()

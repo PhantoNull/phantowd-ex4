@@ -3480,6 +3480,10 @@ stop conditions and suitable equipment/media; not ordinary software work.
   `cooling_unverified` over authenticated HTTPS. The exact Versatile PB research
   profile still runs the isolated software rehearsals. A guest fixture with
   inaccessible board evidence verifies the hold with all three services requested.
+  The storage owner requires cooling at registry entry, before service
+  mounts and before handoff. A [two-guest rehearsal](board/wd/ex4/THERMAL-QUALIFICATION.md#cooling-loss-during-volume-setup)
+  exercises a synthetic fan stop and caller cancellation during a real bind.
+  It checks rollback, registry release and refusal to resume the failed owner.
   Active QEMU service owners now share a rechecked admission basis with
   sticky loss. The two-guest mixed fixture completes writes over SMB, NFS and
   iSCSI, then covers the board evidence while the sessions remain open. The
@@ -3510,6 +3514,16 @@ stop conditions and suitable equipment/media; not ordinary software work.
   The shared supervisor latches a missed operating deadline even when a
   trace jumps directly to a later fresh sample without a timer step, so the
   replay cannot certify uninterrupted cooling across a gap in observations.
+  The supervisor and [fan replay](src/phantowd-api/cmd/ex4-cooling-replay/testdata/synthetic-fan.json)
+  accept a calibrated continuous pulse count with acquisition and last-edge
+  bounds. Synthetic tests cover an ambiguous speed, a complete stop, a late
+  stop hidden by an acceptable average, interrupted observations and the
+  retained shutdown reason after supervisor loss. The [Linux GPIO recording
+  replay](board/wd/ex4/THERMAL-QUALIFICATION.md#replay-recorded-gpio-events)
+  checks sequence loss and pauses both within and across consecutive samples.
+  The candidate tachometer line comes from three matching WD libraries and
+  the pinned Kirkwood kernel. Board acquisition, measured
+  limits, control and physical shutdown remain open.
   The dashboard and sanitized support report now share validation of the
   sensor state and millidegree value. A failed system refresh clears the temperature from both.
   Stage B3 carries a signed arithmetic fix for the pinned Kirkwood kernel

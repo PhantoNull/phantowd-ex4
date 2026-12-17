@@ -189,3 +189,54 @@ func TestReplayDoesNotCountLatchedShutdownAsAnotherExpiry(t *testing.T) {
 		t.Fatalf("latched shutdown was reported as another expiry: %v, %v, %s", ok, err, output.Bytes())
 	}
 }
+
+func TestReplayFanRotation(t *testing.T) {
+	trace, err := os.ReadFile("testdata/synthetic-fan.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	ok, err := replay(bytes.NewReader(trace), &out)
+	if err != nil || !ok {
+		t.Fatalf("fan replay: %v %s", err, out.Bytes())
+	}
+	var report struct {
+		Results   []result `json:"results"`
+		Qualified *bool    `json:"hardware_qualified"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &report); err != nil || report.Qualified == nil || *report.Qualified || len(report.Results) != 4 {
+		t.Fatalf("unexpected report: %v %s", err, out.Bytes())
+	}
+	for i, want := range []string{"hold", "ready", "shutdown_required", "shutdown_required"} {
+		if r := report.Results[i]; r.Outcome.Action != want || !r.Matched {
+			t.Fatalf("step %d: %+v", i, r)
+		}
+	}
+	for _, tc := range []struct{ name, old, new string }{
+		{"no calibration", `"fan_pulses_per_revolution": 2,`, ""},
+		{"zero calibration", `"fan_pulses_per_revolution": 2`, `"fan_pulses_per_revolution": 0`},
+		{"no count", `"pulses": 20, `, ""},
+		{"missing silence limit", `"maximum_fan_pulse_silence_ns": 100000000,`, ""},
+		{"bad silence limit", `"maximum_fan_pulse_silence_ns": 100000000`, `"maximum_fan_pulse_silence_ns": -1`},
+		{"absent last pulse lower bound", `"last_pulse_earliest_ns": 990000000, `, ""},
+		{"absent last pulse upper bound", `"last_pulse_latest_ns": 990000000, `, ""},
+		{"last pulse with zero count", `"pulses": 20`, `"pulses": 0`},
+		{"capture on expiry", `"operation": "observe"`, `"operation": "expire"`},
+		{"missing end", `"end_latest_ns": 1000000000, `, ""},
+		{"missing continuity", `, "continuous": true`, ""},
+		{"two sources", `"tachometer":`, `"fan":{"earliest_ns":1,"latest_ns":2,"value":900},"tachometer":`},
+		{"count overflow", `"pulses": 20`, `"pulses": 4294967296`},
+		{"duplicate count", `"pulses": 20`, `"pulses": 30,"pulses": 20`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			modified := strings.Replace(string(trace), tc.old, tc.new, 1)
+			if modified == string(trace) {
+				t.Fatal("case did not change input")
+			}
+			var output bytes.Buffer
+			if matched, err := replay(strings.NewReader(modified), &output); err == nil || matched || output.Len() != 0 {
+				t.Fatalf("invalid capture accepted: %v %s", err, output.Bytes())
+			}
+		})
+	}
+}

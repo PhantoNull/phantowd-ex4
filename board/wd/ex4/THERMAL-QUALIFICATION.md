@@ -28,6 +28,21 @@ after the observation returns. The root console command continues to report
 the current platform observation, which can differ from the supervisor's
 retained decision.
 
+## Cooling loss during volume setup
+
+The [NFS peer test](../../../support/qemu-nfs-peer.py) exercises a real
+service bind in an isolated ARMv5 server guest. The fixture feeds synthetic
+tachometer readings into the thermal supervisor. As soon as the kernel
+reports the service target as a mount root, the fixture supplies a complete
+second without pulses and cancels the caller. The test requires a latched
+fan fault, removal of the temporary bind and clean reacquisition of the
+registry writer. A subsequent healthy sample cannot restore admission to
+the failed owner. A separate QEMU owner then runs the ordinary two-guest
+NFS test, including remote writes and clean teardown.
+
+This rehearsal leaves the original source mount in place. It tests rollback
+of the service mount, without actuating a fan or powering down a board.
+
 ## Evidence per run
 
 Bind each run to the board, controller and bootloader revisions, image
@@ -69,10 +84,30 @@ Use the `phantowd-ex4-cooling-trace-v1` format. Include the reviewed profile and
 every assessment in order, using nanoseconds from the boot reference for
 `at_ns`, `earliest_ns` and `latest_ns`. Profile durations also use
 nanoseconds. Temperature values and limits use signed millidegrees Celsius,
-and fan readings and limits use RPM. Omit an unavailable feed and retain the
+and direct fan readings and speed limits use RPM. Omit an unavailable feed and retain the
 reason with the capture. Use an `admit` step for an explicit workload admission
 attempt and `observe` for other assessments. Record the expected action and
 issue names for each step based on the trial plan.
+
+For a reviewed pulse counter, set both `fan_pulses_per_revolution` and
+`maximum_fan_pulse_silence_ns` in the profile. Supply `tachometer` in place
+of `fan`. Record the count in `pulses` with bounds `start_earliest_ns`,
+`start_latest_ns`, `end_earliest_ns` and `end_latest_ns`. When the count
+is positive, include `last_pulse_earliest_ns` and `last_pulse_latest_ns`.
+Omit both for zero pulses. Set `continuous` true only after verifying the
+sampling interval, polarity, counter continuity and absence of lost edges,
+wrap or reset. Preserve independent shaft observations and compare them
+with the count over the same interval. A mode command, display value or
+controller acknowledgment cannot establish rotation.
+
+The [synthetic fan trace](../../../src/phantowd-api/cmd/ex4-cooling-replay/testdata/synthetic-fan.json)
+starts near the floor, then admits a healthy sample. The next second has
+30 pulses at two pulses per revolution, averaging 900 RPM. The last 200 ms
+are silent, beyond the example limit of 100 ms. The supervisor requests
+shutdown and retains that decision on a later healthy reading. All limits
+are synthetic. This replay neither reads EX4 hardware nor drives the fan.
+Verify a late stop, a complete stop, signal loss and the actual protection
+response separately on dedicated hardware.
 
 Use an `expire` step without observations to replay a missed operating
 assessment. Enter the timer's actual dispatch time as `at_ns`. A timer
@@ -94,6 +129,41 @@ Record the observed fan, shutdown and subsequent restart separately. The
 [example trace](../../../src/phantowd-api/cmd/ex4-cooling-replay/testdata/synthetic-warning.json)
 uses synthetic timestamps and limits for software testing. Use measured values
 and their uncertainty for an EX4 trial.
+
+### Replay recorded GPIO events
+
+For a single-line Linux GPIO v2 recording, add `gpio_line_offset` and
+`gpio_timestamp_error_ns` to the calibrated pulse profile. Use the reviewed
+controller-relative offset and a nonnegative bound on timestamp uncertainty
+including interrupt latency. The [legacy input](LEGACY-HARDWARE-COMPATIBILITY.md#fan-tachometer-evidence)
+is a candidate for comparison. No pin or calibration is selected by default.
+
+Keep the capture timing bounds and `continuous` flag. Replace the aggregate
+count and last-pulse fields with the following fields in each `tachometer`.
+
+| Field | Required evidence |
+| --- | --- |
+| `start_seqno` | Sequence immediately before the gate, zero at the beginning of a new request. |
+| `end_seqno` | Sequence at the end of the gate, independently retained before export. |
+| `gpio_v2_events_base64` | Standard padded base64 of the original little-endian [Linux line event records](https://github.com/gregkh/linux/blob/v6.18.68/include/uapi/linux/gpio.h). Use an empty string only for verified zero events. |
+
+Use a single rising-edge request on the same monotonic clock throughout.
+Preserve the device identity, request configuration and raw records with the
+private run. Both sequence fields in each 48-byte record must advance together.
+The opening and closing sequence numbers must account for the complete
+recording. Do not infer the closing sequence from a potentially truncated
+file. A valid sequence alone cannot prove electrical continuity or exclude
+events missed by the kernel. Mark incomplete acquisition as interrupted.
+
+The supervisor checks the gaps before, between and after events. After
+admission, adjacent captures must share an identical time boundary and
+sequence number. The final edge carries forward so a pause split across
+captures still counts. Missing records or timing ambiguities cannot establish
+a healthy fan. A lost signal still requires independent diagnosis to
+distinguish a stopped rotor from failed instrumentation. No device is opened
+by the [replay decoder](../../../src/phantowd-api/cmd/ex4-cooling-replay/gpio.go).
+
+### Previous replay results
 
 At `6ccfa97b`, the host replay and its ARMv5 build agreed byte for byte on
 32 assessments across ten synthetic three-channel traces. They also agreed on

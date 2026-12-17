@@ -20,7 +20,7 @@ type rc0RuntimeCooling struct {
 
 func (c *rc0RuntimeCooling) verify(ctx context.Context) error {
 	if c == nil {
-		return nil
+		return servicestatus.ErrCoolingUnverified
 	}
 	if c.lost.Load() {
 		return servicestatus.ErrCoolingUnverified
@@ -30,7 +30,7 @@ func (c *rc0RuntimeCooling) verify(ctx context.Context) error {
 	}
 	// An observation already made is independent of the caller's lifetime.
 	// A canceled caller must not let other owners reuse disproved admission.
-	if !c.observe() {
+	if c.observe == nil || !c.observe() {
 		c.lost.Store(true)
 	}
 	if c.lost.Load() {

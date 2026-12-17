@@ -87,6 +87,10 @@ func TestThermalRestartWriter(t *testing.T) {
 	directory := openTestRestartDirectory(t, path)
 	profile, _ := fixture()
 	ready := coolingSampleAt(current, profile.Temperatures[SoC].WarningMilliC-1)
+	record := os.Getenv(restartRecordEnv)
+	if record == "fan" {
+		profile, ready = tachSample(current, 30)
+	}
 	guard := startTestRestartGuard(t, directory, profile)
 	if err := guard.RecordShutdown(); !errors.Is(err, ErrShutdownNotRequired) {
 		t.Fatalf("recorded a shutdown without a decision: %v", err)
@@ -94,11 +98,15 @@ func TestThermalRestartWriter(t *testing.T) {
 	if got := guard.Admit(current, ready); got.Action != Ready {
 		t.Fatalf("complete startup evidence did not admit: %+v", got)
 	}
-	ready.Temperatures[SoC] = Reading[int32]{Window: windowAt(current), Value: profile.Temperatures[SoC].ShutdownMilliC}
-	if got, want := guard.Observe(current, ready), (Decision{ShutdownRequired, CriticalTemperature}); got != want {
-		t.Fatalf("critical reading got %+v, want %+v", got, want)
+	if record == "fan" {
+		_, stopped := tachSample(current+time.Second, 30)
+		stopped.Tachometer.LastPulse = windowAt(current + 800*time.Millisecond)
+		requireDecision(t, guard.Observe(current+time.Second, stopped), Decision{ShutdownRequired, FanTooSlow})
+	} else {
+		ready.Temperatures[SoC] = Reading[int32]{Window: windowAt(current), Value: profile.Temperatures[SoC].ShutdownMilliC}
+		requireDecision(t, guard.Observe(current, ready), Decision{ShutdownRequired, CriticalTemperature})
 	}
-	if os.Getenv(restartRecordEnv) == "yes" {
+	if record == "yes" || record == "fan" {
 		if err := guard.RecordShutdown(); err != nil {
 			t.Fatal(err)
 		}
@@ -122,6 +130,7 @@ func TestThermalRestartAfterOwnerSIGKILL(t *testing.T) {
 	}{
 		{"before fault publication", "no", SupervisionInterrupted},
 		{"after fault publication", "yes", CriticalTemperature},
+		{"after late fan stop", "fan", FanTooSlow},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			path := testRestartPath(t)
@@ -321,4 +330,27 @@ func TestThermalRestartRejectsDifferentBootAndInvalidRecord(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestThermalRestartRetainsTachometerStall(t *testing.T) {
+	profile, normal := tachSample(current, 30)
+	directory := openTestRestartDirectory(t, testRestartPath(t))
+	guard := startTestRestartGuard(t, directory, profile)
+	requireDecision(t, guard.Admit(current, normal), Decision{Action: Ready})
+	_, stopped := tachSample(current+time.Second, 0)
+	want := Decision{ShutdownRequired, FanTooSlow}
+	requireDecision(t, guard.Observe(current+time.Second, stopped), want)
+	_, restored := tachSample(current+2*time.Second, 30)
+	requireDecision(t, guard.Admit(current+2*time.Second, restored), want)
+	if err := guard.RecordShutdown(); err != nil {
+		t.Fatal(err)
+	}
+	if err := guard.Close(); err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := RecoverRestartDecision(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireDecision(t, recovered, want)
 }

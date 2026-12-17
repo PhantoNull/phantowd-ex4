@@ -36,8 +36,12 @@ type Profile struct {
 	Temperatures  map[TemperatureSource]TemperatureLimits
 	MinimumFanRPM uint32
 	MaximumFanRPM uint32
-	MaximumAge    time.Duration // maximum age from the earliest possible acquisition
-	MaximumSkew   time.Duration // maximum span across all usable acquisition windows
+	// A positive calibration requires a continuous tachometer capture.
+	// Zero retains the existing independently calibrated RPM input.
+	FanPulsesPerRevolution uint32
+	MaximumFanPulseSilence time.Duration // measured within the continuous capture only
+	MaximumAge             time.Duration // maximum age from the earliest possible acquisition
+	MaximumSkew            time.Duration // maximum span across all usable acquisition windows
 	// MaximumWarningDuration bounds the time allowed for confirmed cooling
 	// recovery in the operating phase. Supervisor requires a positive value.
 	MaximumWarningDuration time.Duration
@@ -61,6 +65,7 @@ type Reading[T any] struct {
 type Snapshot struct {
 	Temperatures map[TemperatureSource]Reading[int32]
 	Fan          *Reading[uint32]
+	Tachometer   *TachometerCapture
 	Controller   *Reading[bool]
 }
 
@@ -128,13 +133,10 @@ func assessSnapshot(profile Profile, phase Phase, now time.Duration, snapshot Sn
 			issues |= TemperatureWarning
 		}
 	}
-	if fan := snapshot.Fan; fan == nil || !fan.Window.fresh(now, profile.MaximumAge) || fan.Value > profile.MaximumFanRPM {
-		issues |= FanUnavailable
-	} else {
-		note(fan.Window)
-		if fan.Value < profile.MinimumFanRPM {
-			issues |= FanTooSlow
-		}
+	fanWindow, fanIssue := profile.assessFan(now, snapshot)
+	issues |= fanIssue
+	if fanWindow != nil {
+		note(fanWindow)
 	}
 	if controller := snapshot.Controller; controller == nil || !controller.Window.fresh(now, profile.MaximumAge) {
 		issues |= ControllerUnavailable
@@ -157,6 +159,8 @@ func (window *AcquisitionWindow) fresh(now, maximumAge time.Duration) bool {
 
 func (p Profile) valid() bool {
 	if p.MaximumAge <= 0 || p.MaximumSkew <= 0 || p.MaximumSkew > p.MaximumAge ||
+		(p.FanPulsesPerRevolution == 0) != (p.MaximumFanPulseSilence == 0) ||
+		p.MaximumFanPulseSilence < 0 || p.MaximumFanPulseSilence > p.MaximumAge ||
 		p.MinimumFanRPM == 0 || p.MinimumFanRPM > p.MaximumFanRPM ||
 		len(p.Temperatures) == 0 || len(p.Temperatures) > int(Thermistor2) {
 		return false

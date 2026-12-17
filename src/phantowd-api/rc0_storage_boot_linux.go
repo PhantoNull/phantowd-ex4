@@ -236,6 +236,9 @@ func admitRC0BootStorage(ctx context.Context, state *os.File, approval *rc0Stora
 	if approval == nil {
 		return nil, nil
 	}
+	if err := cooling.verify(ctx); err != nil {
+		return nil, err
+	}
 	registry, err := openRC0Role(state, rc0VolumeRegistryRole, unix.O_PATH|unix.O_DIRECTORY)
 	if err != nil {
 		return nil, err
@@ -274,14 +277,7 @@ func admitRC0BootStorage(ctx context.Context, state *os.File, approval *rc0Stora
 			grants = append(grants, g)
 		}
 	}
-	if err := cooling.verify(ctx); err != nil {
-		return nil, err
-	}
-	storage, err := admitRegisteredStorage(ctx, registry, approval.RegistryRevision, grants)
-	if storage != nil {
-		storage.cooling = cooling
-	}
-	return storage, err
+	return admitRegisteredStorage(ctx, registry, approval.RegistryRevision, grants, cooling)
 }
 
 // Withdrawal cannot discard the approval while any of its service mount

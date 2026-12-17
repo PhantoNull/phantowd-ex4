@@ -26,6 +26,39 @@ An unknown or invalid window makes that reading unavailable.
 | The usable temperature, fan or controller observations are too far apart in time | Hold | Shutdown required |
 | Fresh evidence shows a critical temperature, fan underspeed or a controller fault | Shutdown required | Shutdown required |
 
+### Fan evidence
+
+The default source is an independently calibrated RPM reading. A profile
+with positive `FanPulsesPerRevolution` and `MaximumFanPulseSilence` requires
+a continuous count of one polarity of equally spaced tachometer edges.
+The silence limit must fit within the observation age limit. Mixing sources
+or supplying one in place of the other makes the observation unavailable.
+
+For a count of N pulses, the conservative speed interval accounts for unknown
+rotor phase. The lower bound uses max(0, N − 1) pulses over the longest
+possible interval. The upper bound uses N + 1 over the shortest. Comparisons
+use full precision before any division. Even the upper bound must be below
+the RPM floor to confirm underspeed from the count. A range that crosses a
+limit cannot establish readiness.
+
+A positive count also needs a last edge with both time bounds inside the
+capture. With zero edges, silence starts at the beginning of the capture.
+If the shortest observed silence exceeds the calibrated limit, the policy
+reports underspeed even when the average looks healthy. An uncertain crossing
+alone makes the evidence unavailable. Unobserved time after the capture
+does not count as silence. The original acquisition start governs freshness
+and the entire capture contributes to skew. An interrupted or untrusted
+counter cannot establish either motion or a confirmed stop.
+
+With individual edge windows the policy checks all observed gaps. The
+supervisor retains the last edge and sequence boundary by value after
+admission. Successive recordings must be contiguous. A pause spanning the
+boundary contributes to the same silence check. An aggregate cannot replace
+a recording in this operating session.
+[Recording format](../../../../board/wd/ex4/THERMAL-QUALIFICATION.md#replay-recorded-gpio-events)
+
+### Supervision
+
 Readiness represents one snapshot. `Supervisor` owns a copy of the qualified
 profile and serializes decisions. `Observe` evaluates the current phase.
 `Admit` makes a new assessment and enters operating only when the result is
