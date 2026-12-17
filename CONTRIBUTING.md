@@ -61,6 +61,41 @@ substitute for clean package/kernel builds or hardware qualification.
 Do not hide failures with retries, relaxed guards, fabricated observations or
 lazy unmounts.
 
+### RC0 boot profile
+
+In the pinned Buildroot container, run `support/container/build-rc0-profile.sh`
+with the repository mounted at `/external` and the project workspace at
+`/workspace`. The check builds the normal ARMv5 API, audits the root
+filesystem and boots it on the Versatile PB model. It also tests the explicit
+management supervisor across three isolated boots with a disposable persistent
+state image. It authenticates and reads the same policy over HTTPS, rotates
+the TLS identity while the supervisor is stopped, and verifies both certificate
+fingerprints across their respective boot cycles. Every boot must stop cleanly.
+The stock init hook waits for an admitted state handoff. The fixture stages
+that handoff on the third boot through the launcher command, checks HTTPS,
+requests a clean stop from the same init hook and withdraws the mount clone.
+Test files enter a copy of the root image. The build
+directory is temporary. The profile remains compile-only,
+`flashable=no` and `installable=no`.
+
+The **RC0 ARMv5 reproducibility** workflow builds the profile on two
+independent hosted runners with fresh Buildroot workspaces. Each runner keeps
+the serial logs and source commit and tree for that attempt. After its QEMU
+checks pass, it exports the original kernel, Versatile PB DTB and root
+filesystem along with the resolved Buildroot and Linux configurations,
+Buildroot package information, CycloneDX SBOM, host and target license
+manifests, source-file checksums, and payload checksums. A separate job verifies
+the source commit and compares both sets byte for byte. A successful comparison
+keeps a 30-day receipt with the commit, tree, run, attempt, and compared
+checksums. The receipt records the CI result for the compile-only profile.
+The HTTPS fixture checks that QEMU provides entropy through its virtual RNG.
+For a local container run, pass an empty report directory to
+`build-rc0-profile.sh` to retain these files and logs. The workflow keeps images,
+logs, and the optional provisional source bundle for one day.
+The workflow uses the same firmware input paths for pull requests and
+`develop` pushes, including the management API, toolchain pins and Buildroot
+package inputs. Changes limited to Markdown skip the independent builds.
+
 ## Dashboard preview
 
 For a synthetic dashboard preview, run `node support/dashboard-preview.mjs`

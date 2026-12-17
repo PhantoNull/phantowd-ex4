@@ -3,9 +3,9 @@
 
 "use strict";
 
-// Desired-state transactions only. No activation, automatic PUT retry, browser
-// persistence or implicit import from the older share-only store.
+// Desired-state editing and authenticated service diagnostics and controls.
 const servicePath = "/api/v1/file-services/configuration";
+const nasPolicyRecoveryMessage = "NAS configuration requires recovery. Check management status at the root console, then reconcile the saved configuration.";
 const nasSummaryState = { generation: 0, controller: null, busy: false };
 const nasSummaryFields = [
   ["volumes", "Volume references", 16], ["users", "User references", 128],
@@ -13,6 +13,518 @@ const nasSummaryFields = [
   ["iscsi_targets", "iSCSI targets", 16], ["iscsi_backings", "iSCSI backing definitions", 64],
   ["iscsi_luns", "iSCSI LUN mappings", 64],
 ];
+
+const runtimeStatusState = { controller: null, observation: null };
+let volumeSpaceRequest = null;
+let volumeSpaceSummary = null;
+let accountReviewRequest = null;
+let sambaDisableSelection = null;
+let sambaDisableRequest = null;
+let sambaSessionsRequest = null;
+const desiredAccountLabels = new Map([["disabled", "Disabled"], ["enabled", "Enabled"]]);
+const nativeAccountLabels = new Map([
+  ["pending", "Pending"], ["confirmed", "Confirmed"], ["review-required", "Review required"],
+]);
+const sambaAccountLabels = new Map([
+  ...desiredAccountLabels, ["not-enrolled", "No journal"], ["pending", "Pending"], ["review-required", "Review required"],
+]);
+const runtimeStatusServices = [["smb", "SMB"], ["nfs", "NFSv3"], ["iscsi", "iSCSI"]];
+const runtimeStatusLabels = new Map([
+  ["inactive", "Inactive"], ["starting", "Starting"], ["admitted", "Running"],
+  ["transitioning", "Transition in progress"], ["review_required", "Review required"], ["stopped", "Stopped"],
+]);
+const runtimeReviewLabels = new Map([
+  ["storage_unverified", "approved storage could not be verified"],
+  ["cooling_unverified", "board cooling could not be verified"],
+  ["samba_journal_unresolved", "a Samba account operation requires review"],
+  ["smb_nfs_paths_overlap", "choose separate folders for SMB and NFS"],
+]);
+const updateTrialLabels = new Map([
+  ["unavailable", "Status unavailable"], ["no_trial", "No trial recorded"],
+  ["awaiting_confirmation", "Awaiting confirmation"],
+  ["candidate_confirmed", "Current boot matches the candidate confirmation"],
+  ["fallback_confirmed", "Current boot matches the fallback confirmation"],
+  ["review_required", "Review required"], ["publication_interrupted", "Review required (interrupted record publication)"],
+  ["candidate_boot_unrecorded", "Review required (candidate boot was not recorded)"],
+  ["candidate_confirmation_expired", "Review required (candidate confirmation deadline passed)"],
+  ["fallback_confirmation_historical", "Review required (fallback was confirmed on a previous boot)"],
+]);
+const updateTrialReviewStates = new Set(["review_required", "publication_interrupted", "candidate_boot_unrecorded",
+  "candidate_confirmation_expired", "fallback_confirmation_historical"]);
+const stateMediaLabels = new Map([
+  ["unavailable", "Status unavailable"],
+  ["space_available", "Space available"],
+  ["no_available_blocks", "No space outside the filesystem reserve"],
+  ["no_free_inodes", "No free file entries"],
+  ["read_only", "Read-only filesystem"],
+]);
+const volumeStatusLabels = new Map([
+  ["no_available_blocks", "No space for new files"],
+  ["no_free_inodes", "File limit reached"],
+  ["read_only", "Read only"],
+]);
+
+const coolingGateLabels = new Map([
+  ["verification_required", "Startup verification required before data services can start"],
+  ["qemu_research", "QEMU research profile"],
+  ["admission_lost", "Verification lost. Data service admission remains blocked for this boot even if readings return."],
+]);
+
+function clearServiceRuntimeStatus() {
+  workspace?.serviceStatus();
+  workspace?.runtimeDetails(false);
+  runtimeStatusState.controller?.abort();
+  runtimeStatusState.controller = null;
+  runtimeStatusState.observation = null;
+  setButtonBusy(byId("runtime-status-load"), false);
+  byId("runtime-status-services").replaceChildren();
+  byId("runtime-status-services").hidden = true;
+  setText("runtime-status-message", "Status has not been checked.");
+}
+
+function describeVolumeUsage(usage) {
+  const available = BigInt(usage.available_bytes).toLocaleString();
+  const inodes = BigInt(usage.free_inodes).toLocaleString();
+  return `${available} bytes free outside reserve · ${inodes} free file entries`;
+}
+
+function formatVolumeBytes(bytes) {
+  const units = ["bytes", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
+  let scale = 0;
+  let divisor = 1n;
+  while (scale < units.length - 1 && bytes >= divisor * 1024n) {
+    divisor *= 1024n;
+    scale++;
+  }
+  const amount = new Intl.NumberFormat(undefined, { maximumFractionDigits: scale === 0 ? 0 : 1 })
+    .format(Number(bytes) / Number(divisor));
+  return `${amount} ${units[scale]}`;
+}
+
+function clearVolumeSpace() {
+  workspace?.capacityStatus();
+  volumeSpaceRequest?.abort();
+  volumeSpaceRequest = null;
+  volumeSpaceSummary = null;
+  setButtonBusy(byId("volume-space-load"), false);
+  const list = byId("volume-space-results");
+  list.replaceChildren();
+  list.hidden = true;
+  setText("volume-space-message", "");
+}
+
+function clearServiceDiagnostics() {
+  clearServiceRuntimeStatus();
+  clearVolumeSpace();
+  clearAccountReview();
+  clearSambaSessions();
+}
+
+function clearAccountReview() {
+  workspace?.accountDetails(false);
+  workspace?.clearAccountFolders();
+  accountReviewRequest?.abort();
+  accountReviewRequest = null;
+  setButtonBusy(byId("account-review-load"), false);
+  sambaDisableRequest?.abort();
+  sambaDisableRequest = null;
+  hideSambaDisable();
+  setText("samba-disable-result", "");
+  byId("account-review-rows").replaceChildren();
+  byId("account-review-results").hidden = true;
+  setText("account-review-message", "Accounts have not been loaded.");
+}
+
+function hideSambaDisable() {
+  sambaDisableSelection = null;
+  byId("samba-disable-form").hidden = true;
+  byId("samba-disable-cancel").disabled = false;
+  setButtonBusy(byId("samba-disable-submit"), false);
+  setText("samba-disable-confirmation", "");
+}
+
+function cancelSambaDisable() {
+  if (sambaDisableRequest || !sambaDisableSelection) return;
+  const trigger = sambaDisableSelection.trigger;
+  hideSambaDisable();
+  trigger.focus();
+}
+
+function showSambaDisable(trigger, account, registryRevision) {
+  if (sambaDisableRequest || accountReviewRequest || logoutBusy || passwordBusy ||
+      byId("dashboard-content").hidden) return;
+  sambaDisableSelection = { trigger, account, registryRevision };
+  setText("samba-disable-result", "");
+  setText("samba-disable-confirmation",
+    `Disable Samba access for ${account.name}? Their current file transfers may be interrupted.`);
+  byId("samba-disable-form").hidden = false;
+  byId("samba-disable-cancel").focus();
+}
+
+async function disableSambaAccess(event) {
+  event.preventDefault();
+  if (sambaDisableRequest || !sambaDisableSelection || logoutBusy || passwordBusy ||
+      byId("dashboard-content").hidden) return;
+  const { account, registryRevision } = sambaDisableSelection;
+  const controller = new AbortController();
+  sambaDisableRequest = controller;
+  const current = () => sambaDisableRequest === controller;
+  const load = byId("account-review-load");
+  setButtonBusy(load, true);
+  setButtonBusy(byId("samba-disable-submit"), true);
+  byId("samba-disable-cancel").disabled = true;
+  setText("samba-disable-result", "Disabling Samba access…");
+  // Allow the 78-second HTTP budget and the initial session request.
+  const timer = setTimeout(() => controller.abort(), 83000);
+  const request = (path, options = {}) => untilRequestCanceled(controller.signal, async () => {
+    const response = await fetch(path, { ...options, credentials: "same-origin", cache: "no-store", signal: controller.signal });
+    if (!response.ok) {
+      const failure = Object.assign(new Error("Samba request unavailable"), { status: response.status });
+      try { Promise.resolve(response.body?.cancel()).catch(() => {}); } catch { /* preserve HTTP status */ }
+      throw failure;
+    }
+    return readDiagnosticJSON(response, 1024, controller.signal);
+  });
+  let message = "Disable outcome unavailable. Load accounts to verify the current state.";
+  try {
+    const session = await request("/api/v1/auth/session");
+    if (!current() || controller.signal.aborted || logoutBusy || passwordBusy) return;
+    if (typeof session.csrf_token !== "string" || session.csrf_token.length !== 43) throw new Error("session unavailable");
+    const result = await request("/api/v1/nas-services/samba-disable", {
+      method: "POST",
+      headers: { Accept: "application/json", "Content-Type": "application/json", "X-PhantoWD-CSRF": session.csrf_token },
+      body: JSON.stringify({ account_id: account.id, registry_revision: registryRevision, journal_revision: account.samba_revision }),
+    });
+    if (result?.account_id !== account.id || result.registry_revision !== registryRevision || result.status !== "disabled" ||
+        result.journal_revision !== String(BigInt(account.samba_revision) + 2n)) throw new Error("unexpected disable outcome");
+    message = `Samba access disabled for ${account.name}. Load accounts to see the current state.`;
+  } catch (failure) {
+    if (!current()) return;
+    if (failure?.status === 401) {
+      await recheckRefusedSession("Session expired. Sign in again to check the Samba account.");
+    } else if (failure?.status === 409) {
+      message = "Account state changed. Load accounts before choosing an action.";
+    }
+  } finally {
+    clearTimeout(timer);
+    if (current()) {
+      sambaDisableRequest = null;
+      clearAccountReview();
+      clearSambaSessions();
+      setText("samba-disable-result", message);
+      load.focus();
+    }
+  }
+}
+
+function validAccountRevision(value) {
+  return typeof value === "string" && /^[1-9][0-9]{0,19}$/.test(value) && BigInt(value) <= 18446744073709551615n;
+}
+
+function validAccountReview(review) {
+  if (review?.schema_version !== 1 || review.scope !== "stored-account-journals" ||
+      !Array.isArray(review.accounts) || review.accounts.length > 128 ||
+      !validAccountRevision(review.registry_revision) || BigInt(review.registry_revision) <= BigInt(review.accounts.length)) return false;
+  const ids = new Set(), names = new Set();
+  for (const account of review.accounts) {
+    if (!account || typeof account.id !== "string" || !/^[a-z][a-z0-9-]{0,63}$/.test(account.id) ||
+        typeof account.name !== "string" || !/^[a-z][a-z0-9_-]{0,31}$/.test(account.name) ||
+        ids.has(account.id) || names.has(account.name) ||
+        !desiredAccountLabels.has(account.desired_state) || !nativeAccountLabels.has(account.native_status) ||
+        !sambaAccountLabels.has(account.samba_status)) return false;
+    if (account.samba_status === "not-enrolled") {
+      if (account.samba_revision !== undefined) return false;
+    } else if (account.native_status !== "confirmed" || !validAccountRevision(account.samba_revision)) return false;
+    ids.add(account.id);
+    names.add(account.name);
+  }
+  return true;
+}
+
+function clearSambaSessions() {
+  sambaSessionsRequest?.abort();
+  sambaSessionsRequest = null;
+  setButtonBusy(byId("samba-sessions-load"), false);
+  const rows = byId("samba-sessions-results");
+  rows.replaceChildren();
+  rows.hidden = true;
+  setText("samba-sessions-message", "");
+}
+
+async function loadSambaSessions() {
+  if (sambaSessionsRequest || logoutBusy || passwordBusy || byId("dashboard-content").hidden) return;
+  clearSambaSessions();
+  const controller = new AbortController();
+  sambaSessionsRequest = controller;
+  const button = byId("samba-sessions-load");
+  setButtonBusy(button, true);
+  setText("samba-sessions-message", "Checking recorded Samba sessions…");
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    const report = await fetchJSON("/api/v1/nas-services/samba-session-counts", { signal: controller.signal });
+    if (sambaSessionsRequest !== controller) return;
+    if (report?.schema_version !== 1 || report.scope !== "recorded-samba-sessions" ||
+        !Array.isArray(report.accounts) || report.accounts.length > 128 ||
+        !validAccountRevision(report.registry_revision) ||
+        BigInt(report.registry_revision) <= BigInt(report.accounts.length)) throw new Error("invalid session report");
+    const ids = new Set();
+    const rows = report.accounts.map((account) => {
+      if (!account || typeof account.id !== "string" || !/^[a-z][a-z0-9-]{0,63}$/.test(account.id) ||
+          ids.has(account.id) || !Number.isSafeInteger(account.recorded_sessions) ||
+          account.recorded_sessions < 0 || account.recorded_sessions > 1048576) throw new Error("invalid session account");
+      ids.add(account.id);
+      const row = document.createElement("li");
+      const count = account.recorded_sessions;
+      row.textContent = `${account.id} · ${count} recorded ${count === 1 ? "session" : "sessions"}`;
+      return row;
+    });
+    const list = byId("samba-sessions-results");
+    list.replaceChildren(...rows);
+    list.hidden = rows.length === 0;
+    setText("samba-sessions-message", rows.length === 0 ? "No managed Samba accounts." :
+      `Registry revision ${report.registry_revision}. Counts may include disconnected sessions.`);
+  } catch (failure) {
+    if (sambaSessionsRequest !== controller) return;
+    if (failure?.status === 401) {
+      await recheckRefusedSession("Session expired. Sign in again to check Samba sessions.");
+    } else setText("samba-sessions-message", "Samba session counts unavailable.");
+  } finally {
+    clearTimeout(timer);
+    if (sambaSessionsRequest === controller) {
+      sambaSessionsRequest = null;
+      setButtonBusy(button, false);
+    }
+  }
+}
+
+async function loadAccountReview() {
+  if (accountReviewRequest || sambaDisableRequest || logoutBusy || passwordBusy || byId("dashboard-content").hidden) return;
+  clearAccountReview();
+  const controller = new AbortController();
+  accountReviewRequest = controller;
+  const button = byId("account-review-load");
+  setButtonBusy(button, true);
+  setText("account-review-message", "Loading accounts…");
+  const timer = setTimeout(() => controller.abort(), 10000);
+  try {
+    const review = await fetchJSON("/api/v1/nas-services/account-review", { signal: controller.signal });
+    if (accountReviewRequest !== controller) return;
+    if (!validAccountReview(review)) throw new Error("invalid account review");
+    const canDisable = (account) => account.desired_state === "enabled" && account.samba_status === "enabled";
+    let liveSamba = false;
+    if (review.accounts.some(canDisable)) {
+      try {
+        const status = await fetchJSON("/api/v1/nas-services/runtime-status", { signal: controller.signal });
+        const observation = PhantoWDSupportBundle.runtimeObservation(status, Date.now());
+        liveSamba = observation?.value.services.smb === "admitted";
+      } catch (failure) {
+        if (failure?.status === 401) throw failure;
+      }
+    }
+    if (accountReviewRequest !== controller || controller.signal.aborted) return;
+    const rows = review.accounts.map((account) => {
+      const row = document.createElement("tr");
+      const name = document.createElement("th");
+      name.scope = "row";
+      name.textContent = account.name;
+      row.append(name);
+      for (const value of [account.id, desiredAccountLabels.get(account.desired_state),
+        nativeAccountLabels.get(account.native_status), sambaAccountLabels.get(account.samba_status)]) {
+        const cell = document.createElement("td");
+        cell.textContent = value;
+        row.append(cell);
+      }
+      row.children[4].className = "account-access";
+      row.children[4].dataset.status = account.samba_status;
+      const folders = document.createElement("td");
+      folders.className = "account-folders";
+      folders.textContent = "Checking…";
+      row.append(folders);
+      const actions = document.createElement("td");
+      if (liveSamba && canDisable(account) && !workspace?.isDemo()) {
+        const disable = document.createElement("button");
+        disable.type = "button";
+        disable.className = "refresh-button";
+        disable.textContent = "Disable…";
+        disable.setAttribute("aria-label", `Disable Samba access for ${account.name}`);
+        disable.setAttribute("aria-controls", "samba-disable-form");
+        disable.addEventListener("click", () => showSambaDisable(disable, account, review.registry_revision));
+        actions.append(disable);
+      }
+      row.append(actions);
+      return row;
+    });
+    byId("account-review-rows").replaceChildren(...rows);
+    byId("account-review-results").hidden = rows.length === 0;
+    byId("account-review-results").classList.toggle("has-account-actions",
+      liveSamba && review.accounts.some(canDisable) && !workspace?.isDemo());
+    workspace?.accountDetails(rows.length > 0);
+    if (rows.length) void workspace?.loadAccountFolders(review.accounts, rows);
+    setText("account-review-message", rows.length === 0 ? "No managed file service accounts." :
+      `${rows.length} file ${rows.length === 1 ? "user" : "users"}.`);
+  } catch (failure) {
+    if (accountReviewRequest !== controller) return;
+    if (failure?.status === 401) {
+      await recheckRefusedSession("Session expired. Sign in again to check accounts.");
+    } else setText("account-review-message", "Account review unavailable.");
+  } finally {
+    clearTimeout(timer);
+    if (accountReviewRequest === controller) {
+      accountReviewRequest = null;
+      setButtonBusy(button, false);
+    }
+  }
+}
+
+async function loadVolumeSpace({ includeInSupport = true } = {}) {
+  if (volumeSpaceRequest || logoutBusy || passwordBusy || byId("dashboard-content").hidden) return;
+  clearVolumeSpace();
+  const controller = new AbortController();
+  volumeSpaceRequest = controller;
+  const button = byId("volume-space-load");
+  setButtonBusy(button, true);
+  setText("volume-space-message", "Checking volume space…");
+  workspace?.capacityStatus(null, "Checking storage capacity…");
+  const timer = setTimeout(() => controller.abort(), 10000);
+  try {
+    const { value } = await fetchDocument("/api/v1/nas-services/volume-capacity", { signal: controller.signal });
+    if (volumeSpaceRequest !== controller) return;
+    const observation = PhantoWDSupportBundle.volumeCapacityObservation(value, Date.now());
+    if (!observation) throw new Error("invalid volume space observation");
+    const { volumes, summary } = observation;
+    const list = byId("volume-space-results");
+    list.replaceChildren(...volumes.map(({ volume_id, state, usage, size }) => {
+      const row = document.createElement("li");
+      row.className = "volume-card";
+      row.dataset.state = state;
+      const name = document.createElement("strong");
+      name.textContent = volume_id;
+      const available = `${formatVolumeBytes(BigInt(usage.available_bytes))} available`;
+      const label = state === "space_available" ? available : volumeStatusLabels.get(state);
+      const status = document.createElement("span");
+      status.className = "volume-status";
+      status.textContent = label;
+      row.append(name);
+      if (size) {
+        const used = BigInt(size.used_bytes);
+        const total = BigInt(size.total_bytes);
+        const capacity = document.createElement("p");
+        capacity.textContent = `${formatVolumeBytes(used)} used of ${formatVolumeBytes(total)}`;
+        const meter = document.createElement("meter");
+        meter.className = "capacity-meter";
+        meter.max = 100;
+        meter.value = Number(used * 1000n / total) / 10;
+        meter.setAttribute("aria-label", `Storage used on ${volume_id}`);
+        row.append(capacity, meter);
+      }
+      row.append(status);
+      row.setAttribute("title", describeVolumeUsage(usage));
+      return row;
+    }));
+    list.hidden = volumes.length === 0;
+    if (volumes.length === 0) {
+      setText("volume-space-message", "No admitted data volumes.");
+    } else {
+      const needsAttention = volumes.length - summary.counts.space_available;
+      const checked = volumes.length === 1 ? "1 volume checked" : `${volumes.length} volumes checked`;
+      const attention = needsAttention === 1 ? ", 1 needs attention" :
+        needsAttention > 1 ? `, ${needsAttention} need attention` : "";
+      setText("volume-space-message", `${checked} at ${formatObservedTime(summary.receivedAt)}${attention}.`);
+    }
+    workspace?.capacityStatus(volumes, "Total and used capacity unavailable");
+    if (includeInSupport) volumeSpaceSummary = summary;
+  } catch (failure) {
+    if (volumeSpaceRequest !== controller) return;
+    if (failure?.status === 401) {
+      await recheckRefusedSession("Session expired. Sign in again to check volume space.");
+    } else if (failure?.capacityReview) {
+      const message = "Storage needs review before capacity can be shown.";
+      setText("volume-space-message", message);
+      workspace?.capacityStatus(null, message);
+    } else {
+      setText("volume-space-message", "Data volume space unavailable.");
+      workspace?.capacityStatus(null);
+    }
+  } finally {
+    clearTimeout(timer);
+    if (volumeSpaceRequest === controller) {
+      volumeSpaceRequest = null;
+      setButtonBusy(button, false);
+    }
+  }
+}
+
+async function loadServiceRuntimeStatus() {
+  if (runtimeStatusState.controller || logoutBusy || passwordBusy || byId("dashboard-content").hidden) return;
+  clearServiceRuntimeStatus();
+  const controller = new AbortController();
+  runtimeStatusState.controller = controller;
+  const current = () => runtimeStatusState.controller === controller;
+  const button = byId("runtime-status-load");
+  setButtonBusy(button, true);
+  setText("runtime-status-message", "Checking supervisor status…");
+  const timeout = setTimeout(() => controller.abort(), 10000);
+  try {
+    const { value } = await fetchDocument("/api/v1/nas-services/runtime-status", { signal: controller.signal });
+    if (!current()) return;
+    const observation = PhantoWDSupportBundle.runtimeObservation(value, Date.now());
+    if (!observation) throw new Error("invalid runtime status");
+    const { services, review_reasons: reasons = {}, update_trial: trial, state_media: media,
+      state_media_usage: usage, cooling_gate: cooling } = observation.value;
+    const review = [];
+    const rows = runtimeStatusServices.map(([id, label]) => {
+      if (services[id] === "review_required") review.push(label);
+      const row = document.createElement("li");
+      row.dataset.status = services[id];
+      const reason = runtimeReviewLabels.get(reasons[id]);
+      row.textContent = `${label}: ${runtimeStatusLabels.get(services[id])}${reason ? ` (${reason})` : ""}`;
+      return row;
+    });
+    if (trial !== undefined) {
+      const attention = updateTrialReviewStates.has(trial);
+      if (attention) review.push("firmware update");
+      const row = document.createElement("li");
+      row.className = attention ? "runtime-context has-attention" : "runtime-context";
+      row.textContent = `Firmware update: ${updateTrialLabels.get(trial)}`;
+      rows.push(row);
+    }
+    if (media !== undefined) {
+      const attention = ["no_available_blocks", "no_free_inodes", "read_only"].includes(media);
+      if (attention) review.push("management state");
+      const row = document.createElement("li");
+      row.className = attention ? "runtime-context has-attention" : "runtime-context";
+      row.textContent = `Management state: ${stateMediaLabels.get(media)}`;
+      if (usage) row.textContent += ` · ${describeVolumeUsage(usage)}`;
+      rows.push(row);
+    }
+    if (cooling !== undefined) {
+      const attention = cooling === "verification_required" || cooling === "admission_lost";
+      if (attention) review.push("cooling");
+      const row = document.createElement("li");
+      row.className = attention ? "runtime-context has-attention" : "runtime-context";
+      row.textContent = `Cooling: ${coolingGateLabels.get(cooling)}`;
+      rows.push(row);
+    }
+    byId("runtime-status-services").replaceChildren(...rows);
+    byId("runtime-status-services").hidden = false;
+    workspace?.runtimeDetails(rows.some((row) => row.className === "runtime-context"));
+    runtimeStatusState.observation = observation;
+    workspace?.serviceStatus(services);
+    const summary = review.length ? `Review required for ${review.join(", ")}. ` : "";
+    setText("runtime-status-message", `${summary}Supervisor status checked at ${formatObservedTime(observation.receivedAt)}.`);
+  } catch (failure) {
+    if (!current()) return;
+    if (failure?.status === 401) {
+      await recheckRefusedSession("Session expired. Sign in again to check service status.");
+    } else setText("runtime-status-message", "Supervisor status unavailable.");
+  } finally {
+    clearTimeout(timeout);
+    if (current()) {
+      runtimeStatusState.controller = null;
+      setButtonBusy(button, false);
+    }
+  }
+}
 
 function clearNASPolicySummary() {
   nasSummaryState.generation++;
@@ -78,10 +590,9 @@ async function readNASPolicy(backup) {
   } catch (failure) {
     if (!current()) return;
     if (failure?.status === 401) {
-      clearNASPolicySummary(); byId("dashboard-content").hidden = true;
-      try { await updateAuthView({ refresh: false, notice: "Session expired. Sign in again to load NAS configuration." }); }
-      catch { showAuthUnavailable(); }
-    } else setText("nas-status", failure?.name === "AbortError" ? "NAS configuration read timed out. No previous values are shown." :
+      await recheckRefusedSession("Session expired. Sign in again to load NAS configuration.");
+    } else setText("nas-status", failure?.policyRecovery ? nasPolicyRecoveryMessage :
+      failure?.name === "AbortError" ? "NAS configuration read timed out. No previous values are shown." :
       failure?.status === 404 ? "Unified NAS configuration is not configured. No previous values are shown." :
       "NAS configuration unavailable or invalid. No previous values are shown.");
   } finally {
@@ -106,6 +617,7 @@ function syncServiceControls() {
   byId("service-backup-download").disabled = byId("service-editor").disabled || serviceState.baseline === null;
   byId("service-restore-preview").disabled = byId("service-editor").disabled || byId("service-restore-file").files?.length !== 1;
   syncNASRestoreControls();
+  renderServiceFolderConflict();
 }
 
 function invalidateServiceDraft() {
@@ -122,9 +634,11 @@ function invalidateServiceDraft() {
 }
 
 function clearServicePolicy() {
+  workspace?.shareInventory();
   nasRestoreState.attempted = null; byId("nas-restore-file").value = "";
   setText("nas-restore-status", "Not loaded. An interrupted save may have committed; review saved state before another save.");
   clearNASPolicySummary();
+  clearServiceDiagnostics();
   serviceState.generation++;
   serviceState.controller?.abort();
   Object.assign(serviceState, { baseline: undefined, candidate: null, attempted: null, busy: false, controller: null });
@@ -170,7 +684,39 @@ function validateServiceDocument(response) {
   return c;
 }
 
-function buildServiceAddition(baseline, proposal) {
+function eligibleSMBAccount(account) {
+  return account.desired_state === "enabled" && account.native_status === "confirmed" && account.samba_status === "enabled";
+}
+
+async function readGrantAccounts(signal) {
+  let review;
+  try {
+    review = await fetchJSON("/api/v1/nas-services/account-review", { signal });
+  } catch (failure) {
+    if (failure?.status === 401 || failure?.name === "AbortError") throw failure;
+  }
+  if (!validAccountReview(review)) throw new Error("Cannot verify file users. Refresh File access and try again.");
+  return review.accounts.filter(eligibleSMBAccount);
+}
+
+// Match Registry.BindShares. A login alone cannot establish identity and a
+// client-generated reference could identify a different or nonexistent user.
+function bindGrantAccount(users, name, accounts) {
+  const account = accounts.find((entry) => entry.name === name);
+  if (!account) throw new Error("Choose an existing file user with SMB enabled. Check File access for available users.");
+  const reference = users.find((entry) => entry.name === name || entry.id === account.id);
+  if (reference) {
+    if (reference.id !== account.id || reference.name !== name) {
+      throw new Error("This user conflicts with a saved account reference. Review the saved folder permissions before continuing.");
+    }
+    return reference;
+  }
+  const user = { id: account.id, name };
+  users.push(user);
+  return user;
+}
+
+function buildServiceAddition(baseline, proposal, accounts = []) {
   const next = (baseline?.revision ?? 0) + 1;
   if (!Number.isSafeInteger(next)) throw new Error("Revision exceeds browser precision. Save is disabled.");
   const c = baseline === null ? {
@@ -183,19 +729,26 @@ function buildServiceAddition(baseline, proposal) {
     for (let i = 1; i <= 129; i++) if (!items.some((item) => item.id === `${prefix}-${i}`)) return `${prefix}-${i}`;
     throw new Error("No identifier available.");
   };
-  if (c.shares.shares.some((s) => s.name.toLowerCase() === p.shares.shares[0].name.toLowerCase())) {
-    throw new Error("A share with this name already exists. This action only adds; it never replaces existing shares.");
-  }
   let volume = c.shares.volumes.find((v) => v.filesystem_uuid === p.shares.volumes[0].filesystem_uuid);
   if (!volume) { volume = { ...p.shares.volumes[0], id: unique(c.shares.volumes, "volume") }; c.shares.volumes.push(volume); }
-  let user = c.shares.users.find((u) => u.name === p.shares.users[0].name);
-  if (!user) { user = { ...p.shares.users[0], id: unique(c.shares.users, "user") }; c.shares.users.push(user); }
   const share = p.shares.shares[0];
-  share.id = unique(c.shares.shares, "share"); share.volume_id = volume.id; share.grants[0].user_id = user.id;
-  c.shares.shares.push(share);
+  if (share) {
+    if (c.shares.shares.some((item) => item.name.toLowerCase() === share.name.toLowerCase())) {
+      throw new Error("A share with this name already exists. This action only adds; it never replaces existing shares.");
+    }
+    share.volume_id = volume.id;
+    const conflict = serviceFolderConflict(c, share, false);
+    if (conflict) throw new Error(conflict);
+    const user = bindGrantAccount(c.shares.users, p.shares.users[0].name, accounts);
+    share.id = unique(c.shares.shares, "share"); share.grants[0].user_id = user.id;
+    c.shares.shares.push(share);
+  }
   for (const e of p.nfs.exports) {
     if (c.nfs.exports.some((existing) => existing.id === e.id)) throw new Error("This NFS export UUID already exists. Choose a distinct export identity.");
-    e.volume_id = volume.id; c.nfs.exports.push(e);
+    e.volume_id = volume.id;
+    const conflict = serviceFolderConflict(c, e, true);
+    if (conflict) throw new Error(conflict);
+    c.nfs.exports.push(e);
   }
   c.revision = c.shares.revision = c.nfs.revision = c.nfs.volume_revision = next;
   if (new TextEncoder().encode(JSON.stringify(c)).length > 524800) throw new Error("Combined configuration exceeds the request limit.");
@@ -272,14 +825,51 @@ function renderServiceChanges(rows, target = "service-diff", summary = "service-
   setText(summary, `${rows.length} changed desired ${rows.length === 1 ? "entry" : "entries"}. This is not effective access or running-service state. Unchanged entries are omitted; no files or credentials are changed.`);
 }
 
-// Advisory projection of server-validated canonical paths only. Deliberately
+function serviceFolderRelationship(share, exported) {
+  if (!share || !exported || share.volume_id !== exported.volume_id) return null;
+  const a = share.relative_path, b = exported.relative_path;
+  if (a === b) return "Same configured folder";
+  if (a === "." || b.startsWith(`${a}/`)) return "SMB folder contains NFS folder";
+  if (b === "." || a.startsWith(`${b}/`)) return "NFS folder contains SMB folder";
+  return null;
+}
+
+function serviceFolderConflict(c, folder, nfs) {
+  const other = nfs
+    ? c.shares.shares.find((share) => serviceFolderRelationship(share, folder))
+    : c.nfs.exports.find((exported) => serviceFolderRelationship(folder, exported));
+  if (!other) return "";
+  const where = other.relative_path === "." ? "at the volume root" : `at “${other.relative_path}”`;
+  const saved = nfs ? `SMB share “${other.name}”` : "NFS export";
+  return `This folder overlaps the saved ${saved} ${where}. Choose a separate folder for ${nfs ? "NFS" : "SMB"}.`;
+}
+
+function renderServiceFolderConflict() {
+  const baseline = serviceState.attempted === null && nasRestoreState.attempted === null ? serviceState.baseline : null;
+  const path = byId("policy-path").value;
+  let message = "";
+  if (baseline && (path === "." || (path && !path.split("/").some((part) => !part || part === "." || part === "..")))) {
+    const uuid = byId("policy-uuid").value;
+    const volume = baseline.shares.volumes.find((item) => item.filesystem_uuid === uuid);
+    if (volume) {
+      const folder = { volume_id: volume.id, relative_path: path };
+      message = serviceFolderConflict(baseline, folder, byId("policy-nfs-enabled").value === "on");
+    }
+  }
+  const warning = byId("policy-folder-conflict");
+  if (warning.textContent !== message) warning.textContent = message;
+  warning.hidden = message === "";
+}
+
+// Compare server-validated canonical paths for the draft review. Deliberately
 // do not normalize case/Unicode or resolve filesystem aliases in the browser.
 function describeServiceOverlaps(before, after) {
   checkedServiceReviewDocument(before);
   if (checkedServiceReviewDocument(after) === null) throw new Error("A complete desired candidate is required for review.");
   const entries = (c) => {
-    const shares = new Map(), exports = new Map();
+    const shares = new Map(), exports = new Map(), volumes = new Map();
     if (c !== null) {
+      for (const volume of c.shares.volumes) volumes.set(volume.id, volume.filesystem_uuid);
       for (const [items, result] of [[c.shares.shares, shares], [c.nfs.exports, exports]]) {
         for (const item of items) {
           if (item.relative_path !== "." && item.relative_path.split("/").some((part) => part === "" || part === "." || part === "..")) {
@@ -289,20 +879,12 @@ function describeServiceOverlaps(before, after) {
         }
       }
     }
-    return { shares, exports };
+    return { shares, exports, volumes };
   };
   const old = entries(before), next = entries(after);
-  const relation = (share, exported) => {
-    if (!share || !exported || share.volume_id !== exported.volume_id) return null;
-    const a = share.relative_path, b = exported.relative_path;
-    if (a === b) return "Same configured folder";
-    if (a === "." || b.startsWith(`${a}/`)) return "SMB folder contains NFS folder";
-    if (b === "." || a.startsWith(`${b}/`)) return "NFS folder contains SMB folder";
-    return null;
-  };
-  const detail = (share, exported, relationship) => relationship === null ? "No lexical overlap in this policy" :
+  const detail = (share, exported, relationship) => relationship === null ? "No folder conflict" :
     `Volume reference: ${share.volume_id}\nSMB name: ${share.name}\nSMB folder: ${share.relative_path}\nNFS folder: ${exported.relative_path}\n${relationship}`;
-  const result = { baseline_count: 0, candidate_count: 0, pair_count: 0, omitted_count: 0, rows: [] };
+  const result = { baseline_count: 0, candidate_count: 0, pair_count: 0, omitted_count: 0, introduces_overlap: false, rows: [] };
   // At most 256x256 comparisons across two bounded documents; retain only64
   // detail records, not a potentially large intermediate pair map or DOM.
   const shares = [...new Set([...old.shares.keys(), ...next.shares.keys()])].sort();
@@ -311,9 +893,15 @@ function describeServiceOverlaps(before, after) {
     for (const exportID of exports) {
       const oldShare = old.shares.get(shareID), oldExport = old.exports.get(exportID);
       const nextShare = next.shares.get(shareID), nextExport = next.exports.get(exportID);
-      const previous = relation(oldShare, oldExport), candidate = relation(nextShare, nextExport);
+      const previous = serviceFolderRelationship(oldShare, oldExport), candidate = serviceFolderRelationship(nextShare, nextExport);
       if (previous !== null) result.baseline_count++;
-      if (candidate !== null) result.candidate_count++;
+      if (candidate !== null) {
+        result.candidate_count++;
+        if (previous === null || old.volumes.get(oldShare.volume_id) !== next.volumes.get(nextShare.volume_id) ||
+            oldShare.relative_path !== nextShare.relative_path || oldExport.relative_path !== nextExport.relative_path) {
+          result.introduces_overlap = true;
+        }
+      }
       if (previous === null && candidate === null) continue;
       result.pair_count++;
       if (result.rows.length === 64) { result.omitted_count++; continue; }
@@ -333,12 +921,12 @@ function renderServiceOverlaps(review) {
     row.append(label, before, after); return row;
   });
   byId("service-overlaps").replaceChildren(...nodes);
-  setText("service-overlap-summary", `Configured lexical overlaps: ${review.baseline_count} baseline pair(s), ${review.candidate_count} candidate pair(s). Showing ${review.rows.length} of ${review.pair_count} distinct pairs; ${review.omitted_count} pair detail(s) omitted. Advisory only, not effective access. No lexical overlap does not rule out filesystem aliases.`);
+  setText("service-overlap-summary", `Configured folder overlaps: ${review.baseline_count} before, ${review.candidate_count} after. Showing ${review.rows.length} of ${review.pair_count} pairs; ${review.omitted_count} omitted. Filesystem aliases can affect access.`);
 }
 
 // Each operation edits one explicitly identified object/rule. References are
 // retained even when unused: removing policy is not account/volume deletion.
-function buildServiceEdit(baseline, action, target, values) {
+function buildServiceEdit(baseline, action, target, values, accounts = []) {
   if (baseline === undefined) throw new Error("Load current configuration first.");
   const c = baseline === null ? {
     format: "phantowd-file-service-config", schema_version: 1, revision: 0,
@@ -380,10 +968,8 @@ function buildServiceEdit(baseline, action, target, values) {
       c.shares.shares = c.shares.shares.filter((other) => other.id !== s.id);
       summary = `Remove only SMB share ${s.name} (${s.id}). All NFS exports and data remain unchanged; this does not revoke NFS access.`;
     } else if (action === "smb-grant-upsert" || action === "smb-grant-remove") {
-      let user = c.shares.users.find((u) => u.name === values.user);
-      if (!user && action === "smb-grant-upsert") {
-        user = { id: unique(c.shares.users, "user"), name: values.user }; c.shares.users.push(user);
-      }
+      const user = action === "smb-grant-upsert" ? bindGrantAccount(c.shares.users, values.user, accounts) :
+        c.shares.users.find((u) => u.name === values.user);
       const existing = user && s.grants.find((g) => g.user_id === user.id);
       if (action === "smb-grant-remove") {
         if (!existing) throw new Error("That user has no grant on the selected share.");
@@ -447,6 +1033,7 @@ function selectServiceTarget() {
   const item = (smb ? c.shares.shares : c.nfs.exports).find((item) => item.id === target.slice(4));
   if (!item) return;
   byId("policy-uuid").value = c.shares.volumes.find((v) => v.id === item.volume_id).filesystem_uuid;
+  workspace?.useRegisteredVolume();
   byId("policy-path").value = item.relative_path;
   byId("service-action").value = smb ? "smb-properties" : "nfs-client-upsert";
   byId("policy-nfs-enabled").value = smb ? "off" : "on";
@@ -483,8 +1070,13 @@ function selectServiceMember() {
 }
 
 async function prepareServiceEdit() {
-  return previewServiceChange(() => buildServiceEdit(serviceState.baseline, byId("service-action").value,
-    byId("service-target").value, Object.fromEntries(policyFields.map((field) => [field, byId(`policy-${field}`).value]))));
+  return previewServiceChange(async (signal) => {
+    const action = byId("service-action").value;
+    const target = byId("service-target").value;
+    const values = Object.fromEntries(policyFields.map((field) => [field, byId(`policy-${field}`).value]));
+    return buildServiceEdit(serviceState.baseline, action, target, values,
+      action === "smb-grant-upsert" ? await readGrantAccounts(signal) : []);
+  });
 }
 
 function selectServiceAction() {
@@ -494,6 +1086,7 @@ function selectServiceAction() {
 }
 
 function showServiceBaseline(c) {
+  workspace?.shareInventory(c);
   byId("service-current").hidden = false;
   setText("service-summary", c === null ? "Storage available, but no configuration initialized." :
     `Saved revision ${c.revision}: ${c.shares.shares.length} SMB share(s), ${c.nfs.exports.length} NFS export(s). Desired state only.`);
@@ -509,46 +1102,65 @@ async function serviceOperation(action, nasRestore = false, errorTarget = "servi
   const timeout = setTimeout(() => controller.abort(), 10000);
   syncServiceControls();
   const current = () => generation === serviceState.generation;
-  const request = async (path, options = {}) => {
+  const live = () => {
+    if (!current()) return false;
+    if (controller.signal.aborted) { const failure = new Error("Request timed out."); failure.name = "AbortError"; throw failure; }
+    return true;
+  };
+  const request = (path, options = {}) => dashboardRequest(path, options.method, controller.signal, async () => {
     let response;
     try { response = await fetch(path, { credentials: "same-origin", cache: "no-store", ...options, signal: controller.signal }); }
     catch (failure) {
       if (failure?.name === "AbortError") throw failure;
       throw new Error("Configuration service could not be reached.");
     }
-    if (!current()) throw new Error("superseded");
+    if (!live()) throw new Error("superseded");
     if (!response.ok) {
       const failure = new Error(response.status === 401 ? "Session expired. Sign in again." : response.status === 409 ?
         "The saved revision changed. Reload and review before another save." : response.status === 422 ?
         "Policy rejected. Check paths, identities, grants, client networks and existing overlaps." : response.status === 403 ?
         "Session security check failed. Reload and sign in again." : "Configuration service unavailable, disabled or busy. Reload when available.");
-      failure.status = response.status; throw failure;
+      failure.status = response.status;
+      const problem = await nasPolicyProblemResponse(path, response, controller.signal);
+      failure.policyRecovery = problem === "nas_configuration_reconciliation_required";
+      if (options.method === "PUT" && nasPolicyMediaProblems.has(problem)) {
+        failure.policyMediaRefusal = problem;
+      }
+      throw failure;
     }
     let body;
-    try { body = path.startsWith("/api/v1/nas-services/") ?
-      (await readBoundedJSON(response, 2 * 1024 * 1024, controller.signal, 65536)).value : await response.json(); }
-    catch { throw new Error("Configuration service returned an unreadable response."); }
-    if (!current()) throw new Error("superseded");
+    try {
+      const parse = path === nasConfigurationPath && options.method === "GET" ? parseNASRestoreJSON : JSON.parse;
+      body = path.startsWith("/api/v1/nas-services/") ?
+        (await readBoundedJSON(response, 2 * 1024 * 1024, controller.signal, 65536, parse)).value : await response.json();
+    }
+    catch (failure) {
+      if (failure?.name === "AbortError") throw failure;
+      throw new Error("Configuration service returned an unreadable response.");
+    }
+    if (!live()) throw new Error("superseded");
     return body;
-  };
+  });
   const session = async () => {
     const s = await request("/api/v1/auth/session", { method: "GET", headers: { Accept: "application/json" } });
     if (typeof s.csrf_token !== "string" || !s.csrf_token) throw new Error("Session token unavailable.");
     return { Accept: "application/json", "Content-Type": "application/json", "X-PhantoWD-CSRF": s.csrf_token };
-  };
-  const live = () => {
-    if (!current()) return false;
-    if (controller.signal.aborted) { const failure = new Error("Request timed out."); failure.name = "AbortError"; throw failure; }
-    return true;
   };
   try { await action(request, session, live, controller.signal); }
   catch (failure) {
     if (!current()) return;
     invalidateServiceDraft();
     if (failure?.status === 401) {
-      clearServicePolicy(); byId("dashboard-content").hidden = true;
-      try { await updateAuthView({ refresh: false, notice: "Session expired. Reload saved state after signing in; a pending save may have committed." }); }
-      catch { showAuthUnavailable(); }
+      await recheckRefusedSession("Session expired. Reload saved state after signing in. A pending save may have committed.");
+    } else if (failure?.policyRecovery) {
+      clearNASPolicySummary();
+      const attempted = nasRestore ? nasRestoreState.attempted : serviceState.attempted;
+      const save = attempted !== null ? "Save outcome is unconfirmed. " : "";
+      setText(nasRestore ? "nas-restore-status" : errorTarget, save + nasPolicyRecoveryMessage);
+    } else if (failure?.policyMediaRefusal) {
+      const problem = nasPolicyMediaProblems.get(failure.policyMediaRefusal);
+      setText(nasRestore ? "nas-restore-status" : errorTarget,
+        `Save refused because the management state volume ${problem}. Check the volume at the root console, then reload saved configuration before trying again.`);
     } else if (nasRestore) {
       setText("nas-restore-status", nasRestoreState.attempted !== null ? "Save is not confirmed and may have committed. Reconcile saved configuration before another save; no automatic retry." :
         failure?.name === "AbortError" ? "Restore request timed out. No save was sent." : failure instanceof Error ? failure.message : "Restore request failed.");
@@ -567,6 +1179,7 @@ async function serviceOperation(action, nasRestore = false, errorTarget = "servi
 async function loadServicePolicy() {
   return serviceOperation(async (request) => {
     serviceState.baseline = undefined; invalidateServiceDraft();
+    workspace?.shareInventory();
     renderServiceTargets(null);
     byId("service-current").hidden = true; setText("service-document", ""); setText("service-summary", "");
     setText("service-status", "Reading saved state. Previous values were cleared.");
@@ -577,13 +1190,24 @@ async function loadServicePolicy() {
     setText("service-status", pending !== null ? sameServiceDocument(pending, c) ?
       "The complete attempted configuration is now confirmed saved. No services were activated." :
       "Current saved state differs from the attempted change. It was not retried; review the current state and prepare a new addition if still wanted." :
-      "Current desired state loaded. Fill the form, preview an addition, then explicitly save. This does not report running-service state.");
+      c === null ? "No folder configuration has been saved yet." :
+      c.shares.shares.length + c.nfs.exports.length === 0 ? "No folders are configured." :
+      "Saved folder definitions. Check Service status for running services.");
   });
 }
 
+function loadServicePolicyIfNeeded() {
+  if (serviceState.baseline === undefined && serviceState.attempted === null) void loadServicePolicy();
+}
+
 async function prepareServiceAddition() {
-  return previewServiceChange(() => {
-    const c = buildServiceAddition(serviceState.baseline, buildPolicyProposal());
+  return previewServiceChange(async (signal) => {
+    const proposal = buildPolicyProposal();
+    const c = buildServiceAddition(serviceState.baseline, proposal,
+      proposal.shares.shares.length ? await readGrantAccounts(signal) : []);
+    if (proposal.nfs.exports.length) {
+      return { configuration: c, summary: `Add NFS export at ${proposal.nfs.exports[0].relative_path}.` };
+    }
     const addition = c.shares.shares[c.shares.shares.length - 1];
     return { configuration: c, summary: `Add ${addition.name} at ${addition.relative_path}; preserve ${c.shares.shares.length - 1} existing SMB share(s).` };
   });
@@ -591,11 +1215,13 @@ async function prepareServiceAddition() {
 
 async function previewServiceChange(build) {
   if (serviceState.baseline === undefined || serviceState.attempted !== null) return;
-  return serviceOperation(async (request, session) => {
+  return serviceOperation(async (request, session, live, signal) => {
     invalidateServiceDraft();
     setText("service-status", "Validating the complete resulting configuration. No save has been sent.");
     const draftGeneration = policyGeneration;
-    const { configuration: c, summary } = build();
+    const { configuration: c, summary } = await build(signal);
+    if (!live()) return;
+    if (draftGeneration !== policyGeneration) { setText("service-status", "Form changed. Preview again before saving."); return; }
     const headers = await session();
     if (draftGeneration !== policyGeneration) { setText("service-status", "Form changed. Preview again before saving."); return; }
     const preview = await request("/api/v1/file-services/preview", { method: "POST", headers, body: JSON.stringify({ shares: c.shares, nfs: c.nfs }) });
@@ -612,12 +1238,15 @@ function showServiceCandidate(c, preview, summary) {
   const overlaps = describeServiceOverlaps(serviceState.baseline, c);
   renderServiceChanges(changes);
   renderServiceOverlaps(overlaps);
-  serviceState.candidate = c;
-  setText("service-change", `${summary} Save revision ${c.revision}, including ${c.shares.shares.length} SMB share(s) and ${c.nfs.exports.length} NFS export(s). No service activation or file deletion.`);
+  serviceState.candidate = overlaps.introduces_overlap ? null : c;
+  setText("service-change", overlaps.introduces_overlap ? summary :
+    `${summary} Save revision ${c.revision}, including ${c.shares.shares.length} SMB share(s) and ${c.nfs.exports.length} NFS export(s). No service activation or file deletion.`);
   setText("service-samba", preview.samba.samba_share_sections || "No SMB sections.");
   setText("service-nfs", preview.nfs.exports_table || "No NFS exports.");
   byId("service-review").hidden = false;
-  setText("service-status", "Complete policy preview passed. Review the result, then save explicitly. No service will be activated.");
+  setText("service-status", overlaps.introduces_overlap ?
+    "Choose separate folders for SMB and NFS. Their folders cannot be the same or contain each other." :
+    "Complete policy preview passed. Review the result, then save explicitly. No service will be activated.");
 }
 
 async function exportServiceBackup() {
@@ -734,13 +1363,27 @@ function invalidateNASRestore() {
 }
 function syncNASRestoreControls() {
   const locked = serviceState.busy || serviceState.attempted !== null;
-  byId("nas-restore-file").disabled = locked || nasRestoreState.attempted !== null;
-  byId("nas-restore-preview").disabled = locked || (nasRestoreState.attempted === null && byId("nas-restore-file").files?.length !== 1);
-  byId("nas-restore-preview").textContent = nasRestoreState.attempted !== null ? "Reconcile saved configuration" : "Review complete backup";
+  const file = byId("nas-restore-file"), preview = byId("nas-restore-preview");
+  const reconcile = nasRestoreState.attempted !== null;
+  file.disabled = locked || reconcile;
+  const previewUnavailable = serviceState.attempted !== null || (!reconcile && file.files?.length !== 1);
+  if (previewUnavailable && !file.disabled && document.activeElement === preview) file.focus();
+  preview.disabled = previewUnavailable;
+  setButtonBusy(preview, serviceState.busy && !previewUnavailable);
+  preview.textContent = reconcile ? "Reconcile saved configuration" : "Review complete backup";
   byId("nas-restore-save").disabled = locked || nasRestoreState.attempted !== null || nasRestoreState.candidate === null;
   byId("iscsi-load").disabled = locked || nasRestoreState.attempted !== null || iscsiPreviewState.operation !== null;
   byId("iscsi-review-save").disabled = locked || nasRestoreState.attempted !== null || iscsiPreviewState.staged === null || iscsiPreviewState.operation !== null;
 }
+function parseNASRestoreJSON(text) {
+  return JSON.parse(text, (key, value, context) => {
+    if (key !== "capacity_bytes" || typeof value !== "number") return value;
+    const decimal = context?.source ?? (Number.isSafeInteger(value) ? String(value) : "");
+    if (!/^[1-9][0-9]{0,18}$/.test(decimal)) throw new Error("Unverifiable NAS backing capacity");
+    return Number.isSafeInteger(value) ? value : BigInt(decimal);
+  });
+}
+
 function nasRestoreEntries(c, capacities) {
   const invalid = () => { throw new Error("Complete NAS review is unavailable. Nothing was saved."); };
   const fields = (o, required, optional = []) => {
@@ -763,8 +1406,10 @@ function nasRestoreEntries(c, capacities) {
   for (const b of i.backings) {
     fields(b, ["id", "volume_id", "relative_path", "capacity_bytes", "block_size", "allocation"]);
     const bytes = capacities[b.id];
-    if (typeof bytes !== "string" || !/^[1-9][0-9]{0,18}$/.test(bytes) || BigInt(bytes) > 9223372036854775807n ||
-        ![512, 4096].includes(b.block_size) || BigInt(bytes) % BigInt(b.block_size) !== 0n || Number(bytes) !== b.capacity_bytes || !["preallocated", "sparse"].includes(b.allocation)) invalid();
+    const capacity = b.capacity_bytes;
+    if ((!Number.isSafeInteger(capacity) && typeof capacity !== "bigint") || bytes !== String(capacity) ||
+        !/^[1-9][0-9]{0,18}$/.test(bytes) || BigInt(bytes) > 9223372036854775807n || ![512, 4096].includes(b.block_size) ||
+        BigInt(bytes) % BigInt(b.block_size) !== 0n || !["preallocated", "sparse"].includes(b.allocation)) invalid();
     put("iSCSI backing", [b.id], `Volume: ${text(b.volume_id)}\nFile: ${text(b.relative_path)}\nCapacity: ${bytes} bytes\nBlock size: ${b.block_size} bytes\nAllocation: ${b.allocation}`);
   }
   for (const t of i.targets) {
@@ -791,10 +1436,10 @@ function nasRestoreEntries(c, capacities) {
   }
   return rows;
 }
-function comparableNASRestore(c, capacities) {
-  c = policyCopy(c); const f = c.file_services;
-  c.revision = f.revision = f.shares.revision = f.nfs.revision = f.nfs.volume_revision = c.iscsi.revision = c.iscsi.volume_revision = 0;
-  for (const b of c.iscsi.backings) b.capacity_bytes = capacities[b.id];
+function comparableNASRestore(c, ignoreRevision = true) {
+  c = JSON.parse(JSON.stringify(c, (key, value) => key === "capacity_bytes" ? String(value) : value));
+  const f = c.file_services;
+  if (ignoreRevision) c.revision = f.revision = f.shares.revision = f.nfs.revision = f.nfs.volume_revision = c.iscsi.revision = c.iscsi.volume_revision = 0;
   return c;
 }
 function nasRestoreOrder(c) {
@@ -816,6 +1461,7 @@ async function previewNASRestoreSource(source) {
   return serviceOperation(async (request, session, current, signal) => {
     invalidateServiceDraft();
     const pending = nasRestoreState.attempted, file = byId("nas-restore-file").files?.[0], generation = policyGeneration;
+    setText("nas-restore-status", pending ? "Comparing the saved configuration with the attempted backup." : "Preparing the complete configuration review.");
     let backup = source?.backup ?? pending?.backup;
     if (!pending && !source) {
       if (byId("nas-restore-file").files?.length !== 1 || !file || !Number.isSafeInteger(file.size) || file.size < 1 || file.size > 656384) throw new Error("Choose one complete NAS JSON backup of at most 656384 bytes.");
@@ -829,7 +1475,7 @@ async function previewNASRestoreSource(source) {
     if (!unchanged()) return;
     if (before?.schema_version !== 1 || before.scope !== "stored-desired-nas-policy-only" || before.saved !== false || before.applied !== false || before.activation_available !== false || before.revision !== before.configuration?.revision || !Number.isSafeInteger(before.revision + 1)) throw new Error("Saved NAS configuration is unavailable for restore.");
     const oldEntries = nasRestoreEntries(before.configuration, before.backing_capacities), expected = before.revision;
-    if (source && !sameServiceDocument(before.configuration, source.baseline)) throw new Error("Saved configuration changed since this draft began. Reload it and prepare the addition again. Nothing was saved.");
+    if (source && !sameServiceDocument(comparableNASRestore(before.configuration, false), comparableNASRestore(source.baseline, false))) throw new Error("Saved configuration changed since this draft began. Reload it and prepare the addition again. Nothing was saved.");
     const headers = await session(); headers["X-PhantoWD-Expected-Revision"] = String(expected);
     if (!unchanged()) return;
     const reply = await request("/api/v1/nas-services/restore-preview", { method: "POST", headers, body: backup });
@@ -837,15 +1483,13 @@ async function previewNASRestoreSource(source) {
     if (reply?.schema_version !== 1 || reply.scope !== "nas-policy-restore-preview-only" || reply.expected_revision !== expected || typeof reply.candidate_json !== "string" ||
         new TextEncoder().encode(reply.candidate_json).length > 656128 || typeof reply.matches_current !== "boolean" || reply.saved !== false || reply.applied !== false || reply.runtime_validated !== false || reply.activation_available !== false) throw new Error("Unverified complete restore preview.");
     let candidate;
-    try { candidate = JSON.parse(reply.candidate_json); } catch { throw new Error("Unverified complete restore candidate. Nothing was saved."); }
+    try { candidate = parseNASRestoreJSON(reply.candidate_json); } catch { throw new Error("Unverified complete restore candidate. Nothing was saved."); }
     const entries = nasRestoreEntries(candidate, reply.backing_capacities);
-    if (source) {
-      const capacities = Object.fromEntries(source.candidate.iscsi.backings.map((b) => [b.id, String(b.capacity_bytes)]));
-      if (!sameServiceDocument(comparableNASRestore(candidate, reply.backing_capacities), comparableNASRestore(source.candidate, capacities))) throw new Error("Unverified iSCSI draft replacement. Nothing was saved.");
-    }
+    if (source && !sameServiceDocument(comparableNASRestore(candidate), comparableNASRestore(source.candidate))) throw new Error("Unverified iSCSI draft replacement. Nothing was saved.");
     if (candidate.revision !== expected + 1) throw new Error("Restore revision changed. Review again.");
-    if (reply.matches_current !== sameServiceDocument(comparableNASRestore(before.configuration, before.backing_capacities), comparableNASRestore(candidate, reply.backing_capacities))) throw new Error("Inconsistent complete-definition comparison. Nothing was saved.");
+    if (reply.matches_current !== sameServiceDocument(comparableNASRestore(before.configuration), comparableNASRestore(candidate))) throw new Error("Inconsistent complete-definition comparison. Nothing was saved.");
     serviceState.baseline = undefined; byId("service-current").hidden = true; setText("service-document", ""); setText("service-summary", ""); renderServiceTargets(null);
+    workspace?.shareInventory();
     if (pending) {
       nasRestoreState.attempted = null; byId("nas-restore-file").value = "";
       setText("nas-restore-status", reply.matches_current ? "Current saved definitions match the attempted backup. This does not confirm receipt of the prior reply. Nothing was retried." : "Current saved definitions differ from the attempted backup. Nothing was retried. Select and review a backup again if still wanted."); return;
@@ -864,8 +1508,12 @@ async function previewNASRestoreSource(source) {
   }, true);
 }
 async function saveNASRestore() {
-  if (!nasRestoreState.candidate || nasRestoreState.attempted !== null || serviceState.attempted !== null) return;
-  return serviceOperation(async (request, session) => {
+  if (!nasRestoreState.candidate || nasRestoreState.attempted !== null || serviceState.attempted !== null || serviceState.busy) return;
+  const status = byId("nas-restore-status");
+  const fromSave = document.activeElement === byId("nas-restore-save");
+  if (fromSave) status.focus();
+  await serviceOperation(async (request, session) => {
+    setText("nas-restore-status", "Saving the reviewed NAS configuration.");
     const candidate = nasRestoreState.candidate, headers = await session();
     if (nasRestoreState.candidate !== candidate) return;
     if (candidate.current && !candidate.current()) { invalidateServiceDraft(); throw new Error("iSCSI draft changed. Review it again before saving."); }
@@ -875,4 +1523,6 @@ async function saveNASRestore() {
     nasRestoreState.attempted = null; clearNASPolicySummary(); byId("nas-restore-file").value = "";
     setText("nas-restore-status", `Revision ${candidate.revision} confirmed saved. Data and credentials were not restored; services were not activated. Reload configuration before another edit.`);
   }, true);
+  const preview = byId("nas-restore-preview");
+  if (fromSave && document.activeElement === status && !preview.disabled) preview.focus();
 }

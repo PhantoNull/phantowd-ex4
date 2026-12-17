@@ -89,6 +89,57 @@ func TestInstallationPreviewAdmitsRequiredVersionsBeforeMetadataIO(t *testing.T)
 	}
 }
 
+func TestRC0InspectionKeepsTheOriginalReceiptRequirements(t *testing.T) {
+	const model, revision, channel = rc0ResearchModelID, "qemu-armv5-only", "nightly"
+	bundle := makeBundle(t, model, []string{revision}, []byte("signed research payload"))
+	var manifest Manifest
+	if err := decodeManifest(bundle.manifest, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	spec := manifest.Artifacts[0]
+	receipt := &RC0ComparisonReceipt{
+		commit:    manifest.SourceCommit,
+		checksums: &ArtifactChecksums{hashes: map[string]string{spec.Name: spec.SHA256}},
+		versions:  &ComponentVersions{Buildroot: manifest.BuildrootVersion, Kernel: manifest.KernelVersion},
+		sha256:    digest([]byte("approved comparison")),
+	}
+	prerequisites, err := receipt.InspectionPrerequisites(model, revision, channel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prerequisites.InstallerVersion = manifest.MinimumInstaller
+	for _, change := range []struct {
+		name  string
+		apply func(*InspectionPrerequisites)
+	}{
+		{"clear source", func(p *InspectionPrerequisites) { p.ExpectedSourceCommit = "" }},
+		{"clear roster", func(p *InspectionPrerequisites) { p.ExpectedArtifactChecksums = nil }},
+		{"clear versions", func(p *InspectionPrerequisites) { p.ExpectedComponentVersions = nil }},
+		{"change kernel", func(p *InspectionPrerequisites) { p.ExpectedComponentVersions.Kernel = "6.18.1" }},
+	} {
+		t.Run(change.name, func(t *testing.T) {
+			changed, err := receipt.InspectionPrerequisites(model, revision, channel)
+			if err != nil {
+				t.Fatal(err)
+			}
+			changed.InstallerVersion = prerequisites.InstallerVersion
+			change.apply(&changed)
+			unread := &previewUnread{}
+			if _, verified, err := InspectReleaseMetadata(unread, unread, bundle.publicKey, model, revision, channel, changed); err == nil || verified || unread.reads != 0 {
+				t.Fatalf("changed comparison reached metadata inspection: reads=%d verified=%v err=%v", unread.reads, verified, err)
+			}
+			if _, err := PreviewInstallationWithPrerequisites(unread, unread, bundle.publicKey, bundle.directory, model, revision, channel, changed, true); err == nil || unread.reads != 0 {
+				t.Fatalf("changed comparison reached staging: reads=%d err=%v", unread.reads, err)
+			}
+		})
+	}
+	plan, err := PreviewInstallationWithPrerequisites(bytes.NewReader(bundle.manifest), bytes.NewReader(bundle.signature),
+		bundle.publicKey, bundle.directory, model, revision, channel, prerequisites, true)
+	if err != nil || !plan.Verification.Valid || plan.Verification.ExpectedRC0ComparisonSHA256 != receipt.SHA256() || plan.InstallationAuthorized {
+		t.Fatalf("preview lost its comparison provenance: %+v, %v", plan.Verification, err)
+	}
+}
+
 func TestInstallationPreviewDoesNotShareCallerMutablePolicy(t *testing.T) {
 	f := makeBundle(t, "wd-my-cloud-ex4", []string{"board-r1"}, []byte("payload"))
 	preview := func() InstallationPreview {

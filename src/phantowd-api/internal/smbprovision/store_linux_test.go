@@ -5,11 +5,13 @@
 package smbprovision
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -269,6 +271,57 @@ func TestAmbiguousDisableRequiresReviewAndNeverReplays(t *testing.T) {
 	}
 }
 
+type modeledOfflineDisable struct {
+	modeledBackend
+	stopped bool
+}
+
+func (*modeledOfflineDisable) CanRevokeSMBSessions() bool { return false }
+
+func (b *modeledOfflineDisable) CanDisableOffline(context.Context) bool { return b.stopped }
+
+func (b *modeledOfflineDisable) DisableOffline(ctx context.Context, account serviceAccount) error {
+	return b.modeledBackend.Disable(ctx, account)
+}
+
+func TestOfflineDisableRequiresItsOwnCapabilityAndKeepsUncertainty(t *testing.T) {
+	ctx := context.Background()
+	b := &modeledOfflineDisable{}
+	s, _ := privateStore(t, b)
+	if err := s.Begin(ctx, 5, testAccount); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Step(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetPasswordDisabled(ctx, 3, []byte("offline-fixture-password")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Enable(ctx, 5); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DisableOffline(ctx, 7); !errors.Is(err, ErrInvalid) || b.disableCalls != 0 {
+		t.Fatal("offline disable ran without stopped proof", err)
+	}
+	b.stopped = true
+	if err := s.Disable(ctx, 7); !errors.Is(err, ErrInvalid) || b.disableCalls != 0 {
+		t.Fatal("the live operation accepted an offline-only backend", err)
+	}
+	if journal, err := s.Load(); err != nil || journal.Phase != Enabled || journal.Revision != 7 {
+		t.Fatal("a refused disable changed the journal", journal, err)
+	}
+	b.disableErr = errors.New("PRIVATE uncertain backend outcome")
+	if err := s.DisableOffline(ctx, 7); !errors.Is(err, ErrReview) || strings.Contains(err.Error(), "PRIVATE") {
+		t.Fatal("uncertain offline mutation was not quarantined", err)
+	}
+	if journal, err := s.Load(); err != nil || journal.Phase != ReviewRequired || journal.Revision != 9 || journal.SID != testSID {
+		t.Fatal("uncertain offline operation lost its review evidence", journal, err)
+	}
+	if err := s.DisableOffline(ctx, 9); !errors.Is(err, ErrReview) || b.disableCalls != 1 {
+		t.Fatal("uncertain offline disable was retried", err, b.disableCalls)
+	}
+}
+
 func TestAmbiguousEnableRequiresReviewAndNeverReplays(t *testing.T) {
 	b := &modeledBackend{enableErr: errors.New("PRIVATE enable result uncertain")}
 	s, directory := privateStore(t, b)
@@ -392,6 +445,163 @@ func TestAmbiguousCreateIsReviewAndNeverReplayed(t *testing.T) {
 	defer reopened.Close()
 	if err := reopened.Step(context.Background(), 3); !errors.Is(err, ErrReview) || b.createCalls != 1 {
 		t.Fatal("ambiguous create was replayed after reopen", err, b.createCalls)
+	}
+}
+
+func TestDisableReviewedAccountRetainsReviewAndNeverReplays(t *testing.T) {
+	for _, control := range []struct {
+		name        string
+		mutationErr bool
+	}{
+		{name: "verified disabled entry"},
+		{name: "ambiguous worker result", mutationErr: true},
+	} {
+		t.Run(control.name, func(t *testing.T) {
+			ctx := context.Background()
+			b := &modeledOfflineDisable{stopped: true}
+			s, directory := privateStore(t, b)
+			if err := s.Begin(ctx, 5, testAccount); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Step(ctx, 1); err != nil {
+				t.Fatal(err)
+			}
+			j, err := s.Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			j.Phase, j.Revision = ReviewRequired, 4
+			if err := s.engine.Commit(3, j); err != nil {
+				t.Fatal(err)
+			}
+			b.observation.Disabled = false
+			stale := j
+			stale.Revision--
+			if err := s.DisableReviewedAccount(ctx, stale, b); !errors.Is(err, ErrConflict) {
+				t.Fatal("stale revision accepted:", err)
+			}
+			b.stopped = false
+			if err := s.DisableReviewedAccount(ctx, j, b); !errors.Is(err, ErrInvalid) {
+				t.Fatal("active service accepted:", err)
+			}
+			b.stopped, b.observation.SID = true, "S-1-5-21-1-2-3-1002"
+			if err := s.DisableReviewedAccount(ctx, j, b); !errors.Is(err, ErrReview) {
+				t.Fatal("different SID accepted:", err)
+			}
+			if unchanged, err := s.Load(); err != nil || unchanged != j || b.disableCalls != 0 {
+				t.Fatal("refusal changed the journal or dispatched a worker:", unchanged, err)
+			}
+			b.observation.SID = testSID
+			want := j
+			want.Revision += 2
+			if control.mutationErr {
+				b.disableErr = errors.New("private worker detail")
+				want.Revision--
+			}
+			err = s.DisableReviewedAccount(ctx, j, b)
+			if (control.mutationErr && !errors.Is(err, ErrReview)) || (!control.mutationErr && err != nil) {
+				t.Fatal("unexpected disable result:", err)
+			}
+			if err := s.Close(); err != nil {
+				t.Fatal(err)
+			}
+			reopened, err := Open(directory, b)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reopened.Close()
+			after, err := reopened.RecoverInterrupted()
+			if err != nil || after != want || !b.observation.Disabled || b.disableCalls != 1 || b.setCalls != 0 || b.enableCalls != 0 {
+				t.Fatal("review changed or disable was replayed after reopen:", after, err)
+			}
+			if err := reopened.DisableReviewedAccount(ctx, j, b); !errors.Is(err, ErrConflict) {
+				t.Fatal("pre-operation revision accepted after reopen:", err)
+			}
+			if err := reopened.DisableReviewedAccount(ctx, want, b); err != nil {
+				t.Fatal("the already-disabled entry could not be verified:", err)
+			}
+			if after, err := reopened.Load(); err != nil || after != want || b.disableCalls != 1 {
+				t.Fatal("already-disabled check changed the journal or passdb:", after, err)
+			}
+		})
+	}
+}
+
+func TestResetReviewedPasswordRequiresAStoppedDisabledOriginal(t *testing.T) {
+	for _, control := range []struct {
+		name        string
+		even        bool
+		mutationErr bool
+	}{
+		{name: "even review revision", even: true},
+		{name: "odd review revision"},
+		{name: "ambiguous result remains review", mutationErr: true},
+	} {
+		t.Run(control.name, func(t *testing.T) {
+			ctx := context.Background()
+			b := &modeledOfflineDisable{stopped: true}
+			s, directory := privateStore(t, b)
+			if err := s.Begin(ctx, 5, testAccount); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Step(ctx, 1); err != nil {
+				t.Fatal(err)
+			}
+			j, err := s.Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			j.Phase, j.Revision = ReviewRequired, 4
+			if err := s.engine.Commit(3, j); err != nil {
+				t.Fatal(err)
+			}
+			if !control.even {
+				j.Revision++
+				if err := s.engine.Commit(4, j); err != nil {
+					t.Fatal(err)
+				}
+			}
+			secret := []byte("new-test-review-password")
+			stale := j
+			stale.Revision--
+			if err := s.ResetReviewedPassword(ctx, stale, secret, b); !errors.Is(err, ErrConflict) {
+				t.Fatal("stale revision accepted:", err)
+			}
+			b.stopped = false
+			if err := s.ResetReviewedPassword(ctx, j, secret, b); !errors.Is(err, ErrInvalid) {
+				t.Fatal("active service accepted:", err)
+			}
+			b.stopped, b.observation.Disabled = true, false
+			if err := s.ResetReviewedPassword(ctx, j, secret, b); !errors.Is(err, ErrReview) {
+				t.Fatal("enabled account accepted:", err)
+			}
+			b.observation.Disabled, b.observation.SID = true, "S-1-5-21-1-2-3-1002"
+			if err := s.ResetReviewedPassword(ctx, j, secret, b); !errors.Is(err, ErrReview) {
+				t.Fatal("different SID accepted:", err)
+			}
+			if unchanged, err := s.Load(); err != nil || unchanged != j || b.setCalls != 0 {
+				t.Fatal("refusal changed the journal or dispatched a password worker:", unchanged, err)
+			}
+			b.observation.SID = testSID
+			want := CredentialSetDisabled
+			if control.mutationErr {
+				b.passwordErr = errors.New("private worker detail")
+				want = ReviewRequired
+			}
+			err = s.ResetReviewedPassword(ctx, j, secret, b)
+			if (control.mutationErr && !errors.Is(err, ErrReview)) || (!control.mutationErr && err != nil) {
+				t.Fatal("unexpected reset result:", err)
+			}
+			after, err := s.RecoverInterrupted()
+			if err != nil || after.Phase != want || after.Revision != 7 || after.SID != testSID ||
+				!b.observation.Disabled || b.enableCalls != 0 || b.disableCalls != 0 || b.setCalls != 1 {
+				t.Fatal("reset either failed to settle or replayed:", after, err)
+			}
+			raw, err := os.ReadFile(filepath.Join(directory, "smb-operation.json"))
+			if err != nil || bytes.Contains(raw, secret) {
+				t.Fatal("secret persisted in the journal:", err)
+			}
+		})
 	}
 }
 

@@ -100,14 +100,14 @@ type Observation struct {
 }
 
 type Summary struct {
-	Interfaces               int
-	Addresses                int
-	Routes                   int
-	UnresolvedRoutes         int
-	Rules                    int
-	UnresolvedRules          int
-	NextHopObjects           int
-	UnresolvedNextHopObjects int
+	Interfaces               int `json:"interfaces"`
+	Addresses                int `json:"addresses"`
+	Routes                   int `json:"routes"`
+	UnresolvedRoutes         int `json:"unresolved_routes"`
+	Rules                    int `json:"rules"`
+	UnresolvedRules          int `json:"unresolved_rules"`
+	NextHopObjects           int `json:"next_hop_objects"`
+	UnresolvedNextHopObjects int `json:"unresolved_next_hop_objects"`
 }
 
 func (o *Observation) Summary() (Summary, error) {

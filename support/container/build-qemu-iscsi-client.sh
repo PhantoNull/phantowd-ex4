@@ -1,12 +1,12 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors
-# Build test-only upstream client in disposable tmpfs; no product package.
+# Build the test-only upstream client in a fresh caller-owned build directory.
 set -eu
 source_dir=${1:?source checkout required}
 archive=${2:?pinned libiscsi archive required}
 host=${3:?existing Buildroot host toolchain required}
-output=${4:?fresh tmpfs output directory required}
+output=${4:?fresh build output directory required}
 for input in "$source_dir" "$archive" "$host" "$output"; do
     case "$input" in /*) ;; *) exit 1 ;; esac
     case "$input" in *[!a-zA-Z0-9_./-]*) exit 1 ;; esac
@@ -14,7 +14,6 @@ done
 [ -f "$archive" ] && [ ! -L "$archive" ]
 [ -d "$output" ] && [ ! -L "$output" ]
 [ -z "$(find "$output" -mindepth 1 -maxdepth 1 -print -quit)" ]
-awk -v target="$output" '$3 == "tmpfs" && (target == $2 || index(target, $2 "/") == 1) { found = 1 } END { exit !found }' /proc/mounts
 expected=6321d802103f2a363d3afd9a5ae772de0b4052c84fe6a301ecb576b34e853caa
 [ "$(sha256sum "$archive" | awk '{print $1}')" = "$expected" ]
 tar -xzf "$archive" --strip-components=1 -C "$output"

@@ -6,6 +6,7 @@
 package main
 
 import (
+	"bytes"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -22,17 +23,47 @@ func TestQEMUShareConfig(t *testing.T) {
 }
 
 func TestQEMUDashboardAssetsMatchSelfTest(t *testing.T) {
-	for _, asset := range qemuDashboardAssets {
-		assetPath, _ := dashboardAsset(asset.path)
-		data, err := dashboardFiles.ReadFile(assetPath)
-		if err != nil {
-			t.Fatalf("read embedded asset %q: %v", asset.path, err)
-		}
-		for _, marker := range asset.markers {
-			if !strings.Contains(string(data), marker) {
-				t.Errorf("QEMU self-test marker %q is absent from embedded asset %q", marker, asset.path)
+	server := httptest.NewServer(newHandler(nil, nil, nil))
+	defer server.Close()
+	if err := checkQEMUDashboardAssets(server.Client(), server.URL); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestQEMUDashboardRejectsChangedAssetBody(t *testing.T) {
+	path := "/assets/app.js"
+	assetPath, contentType := dashboardAsset(path)
+	original, err := dashboardFiles.ReadFile(assetPath)
+	if err != nil || len(original) < 2 {
+		t.Fatalf("could not read test asset: %v", err)
+	}
+	modified := bytes.Clone(original)
+	modified[len(modified)-1] ^= 1
+	for _, test := range []struct {
+		name string
+		body []byte
+	}{
+		{"extra byte", append(bytes.Clone(original), ' ')},
+		{"truncated", original[:len(original)-1]},
+		{"same length", modified},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			handler := newHandler(nil, nil, nil)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != path {
+					handler.ServeHTTP(w, r)
+					return
+				}
+				w.Header().Set("Content-Type", contentType)
+				w.Header().Set("Cache-Control", "no-store")
+				_, _ = w.Write(test.body)
+			}))
+			defer server.Close()
+			if err := checkQEMUDashboardAssets(server.Client(), server.URL); err == nil ||
+				!strings.Contains(err.Error(), "dashboard response differs from packaged asset "+path) {
+				t.Fatalf("unexpected result for modified asset: %v", err)
 			}
-		}
+		})
 	}
 }
 

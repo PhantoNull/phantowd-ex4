@@ -21,6 +21,7 @@ type BootstrapKind string
 const (
 	BootstrapEmptyDirectory      BootstrapKind = "empty-directory"
 	BootstrapPendingEvidence     BootstrapKind = "pending-evidence"
+	BootstrapPublicationIntent   BootstrapKind = "publication-intent"
 	BootstrapValidCurrentPolicy  BootstrapKind = "valid-current-policy"
 	BootstrapInvalidPolicy       BootstrapKind = "invalid-or-unsupported-policy"
 	BootstrapUnrecognizedEntries BootstrapKind = "unrecognized-entries"
@@ -40,7 +41,7 @@ type BootstrapObservation struct {
 // supplied. It temporarily takes the existing exclusive directory flock;
 // trusted parents/cooperating writers remain prerequisites. No observer result
 // may be used as permission for a later operation without retained authority.
-func ObserveBootstrapWithCodec[T any](ctx context.Context, directory string, codec Codec[T]) (observation BootstrapObservation, result error) {
+func ObserveBootstrapWithCodec[T any](ctx context.Context, directory string, codec Codec[T]) (BootstrapObservation, error) {
 	if ctx == nil {
 		return BootstrapObservation{}, ErrInvalid
 	}
@@ -54,6 +55,29 @@ func ObserveBootstrapWithCodec[T any](ctx context.Context, directory string, cod
 	if err != nil {
 		return BootstrapObservation{}, ErrIO
 	}
+	return observeBootstrapDescriptor(ctx, fd, codec)
+}
+
+// ObserveBootstrapDirectoryWithCodec borrows the supplied directory descriptor
+// and performs the same read-only observation under an independent lock.
+func ObserveBootstrapDirectoryWithCodec[T any](ctx context.Context, directory *os.File, codec Codec[T]) (BootstrapObservation, error) {
+	if ctx == nil {
+		return BootstrapObservation{}, ErrInvalid
+	}
+	if !codec.valid() {
+		return BootstrapObservation{}, ErrUnsafe
+	}
+	if err := ctx.Err(); err != nil {
+		return BootstrapObservation{}, err
+	}
+	fd, err := borrowDirectoryDescription(directory, unix.O_NOATIME)
+	if err != nil {
+		return BootstrapObservation{}, err
+	}
+	return observeBootstrapDescriptor(ctx, fd, codec)
+}
+
+func observeBootstrapDescriptor[T any](ctx context.Context, fd int, codec Codec[T]) (observation BootstrapObservation, result error) {
 	root := os.NewFile(uintptr(fd), "bootstrap-original-directory")
 	defer func() {
 		if root.Close() != nil {
@@ -106,11 +130,15 @@ func observeBootstrapHeld[T any](ctx context.Context, root *os.File, codec Codec
 	}
 	var names []string
 	complete := false
-	for len(names) < 3 {
+	maxRoles := 2
+	if codec.IntentName != "" {
+		maxRoles++
+	}
+	for len(names) <= maxRoles {
 		if err := ctx.Err(); err != nil {
 			return BootstrapObservation{}, err
 		}
-		chunk, readErr := root.Readdirnames(3 - len(names))
+		chunk, readErr := root.Readdirnames(maxRoles + 1 - len(names))
 		names = append(names, chunk...)
 		if errors.Is(readErr, io.EOF) {
 			complete = true
@@ -120,9 +148,9 @@ func observeBootstrapHeld[T any](ctx context.Context, root *os.File, codec Codec
 			return BootstrapObservation{}, ErrIO
 		}
 	}
-	unrecognized := len(names) > 2 || !complete
+	unrecognized := len(names) > maxRoles || !complete
 	for _, name := range names {
-		if name != codec.CurrentName && name != codec.PendingName {
+		if name != codec.CurrentName && name != codec.PendingName && name != codec.IntentName {
 			unrecognized = true
 		}
 	}
@@ -138,13 +166,18 @@ func observeBootstrapHeld[T any](ctx context.Context, root *os.File, codec Codec
 		if unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW|unix.AT_NO_AUTOMOUNT) != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Mode&07777 != 0600 || st.Uid != uint32(os.Geteuid()) || st.Nlink != 1 || st.Dev != before.Dev || st.Size < 0 {
 			return BootstrapObservation{}, ErrUnsafe
 		}
+		if name == codec.IntentName && st.Size != 0 {
+			return BootstrapObservation{}, ErrUnsafe
+		}
 		known[name] = st
 	}
 	value := BootstrapObservation{Kind: BootstrapEmptyDirectory}
 	if unrecognized {
 		value.Kind = BootstrapUnrecognizedEntries
 	}
-	if _, pending := known[codec.PendingName]; pending {
+	if _, intent := known[codec.IntentName]; intent {
+		value.Kind = BootstrapPublicationIntent
+	} else if _, pending := known[codec.PendingName]; pending {
 		// Metadata only: staged bytes are never decoded, promoted or adopted.
 		// Presence requires review regardless of whether current also exists.
 		value.Kind = BootstrapPendingEvidence

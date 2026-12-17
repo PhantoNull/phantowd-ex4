@@ -53,7 +53,9 @@ else
     for option in THERMAL THERMAL_OF KIRKWOOD_THERMAL; do
         assert_enabled "$option"
     done
-    assert_disabled THERMAL_HWMON THERMAL_MMIO
+    for option in THERMAL_HWMON THERMAL_MMIO IKCONFIG_PROC; do
+        assert_disabled "$option"
+    done
 fi
 
 for option in MODULES BLOCK MTD USB_SUPPORT MMC SCSI ATA MD BLK_DEV_DM \

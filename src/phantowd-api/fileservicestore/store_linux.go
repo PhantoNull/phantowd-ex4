@@ -32,6 +32,6 @@ func Open(directory string) (*Store, error) {
 		CurrentName: "file-services.json", PendingName: ".file-services.pending",
 		MaxBytes: fileservice.MaxConfigBytes, Decode: fileservice.DecodeConfig, Validate: fileservice.Config.Validate,
 		Revision:           func(c fileservice.Config) uint64 { return c.Revision },
-		ValidateTransition: fileservice.ValidateRetainedNFSBindings,
+		ValidateTransition: fileservice.ValidateTransition,
 	})
 }

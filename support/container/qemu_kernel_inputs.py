@@ -25,6 +25,14 @@ REQUIRED = (
     "# CONFIG_MD_AUTODETECT is not set",
     "CONFIG_IP_ADVANCED_ROUTER=y", "CONFIG_IP_MULTIPLE_TABLES=y",
     "CONFIG_IPV6_MULTIPLE_TABLES=y", "CONFIG_FIB_RULES=y",
+    "CONFIG_NETFILTER=y", "CONFIG_NF_TABLES=y", "CONFIG_NF_TABLES_INET=y",
+)
+RC0_REQUIRED = (
+    "CONFIG_BLK_DEV_MD=y", "CONFIG_NFSD=y", "# CONFIG_NFSD_V4 is not set",
+    "CONFIG_NFS_FS=y", "CONFIG_NFS_V3=y", "CONFIG_8139CP=y",
+    "CONFIG_PACKET=y",
+    "CONFIG_SQUASHFS=y", "CONFIG_SQUASHFS_XZ=y", "CONFIG_XZ_DEC=y",
+    "# CONFIG_SQUASHFS_ZLIB is not set",
 )
 
 
@@ -56,12 +64,13 @@ def fingerprint(external, buildroot):
     return digest.hexdigest()
 
 
-def audit(config):
+def audit(config, rc0=False):
     lines = read_regular(config).decode("ascii").splitlines()
     if any(re.fullmatch(r"CONFIG_CRYPTO_USER_API(?:_[A-Z0-9_]+)?=[ym]", line)
            for line in lines):
         raise ValueError("unused AF_ALG kernel interface must be disabled")
-    for expected in REQUIRED:
+    required = REQUIRED + RC0_REQUIRED if rc0 else REQUIRED
+    for expected in required:
         key = expected.split("=", 1)[0].removeprefix("# ").split(" ", 1)[0]
         observed = [line for line in lines if line.startswith(key + "=")
                     or line == f"# {key} is not set"]
@@ -78,11 +87,12 @@ def main():
     inputs.add_argument("buildroot")
     check = sub.add_parser("audit")
     check.add_argument("config")
+    check.add_argument("--rc0", action="store_true")
     args = parser.parse_args()
     if args.command == "fingerprint":
         print(fingerprint(args.external, args.buildroot))
     else:
-        audit(args.config)
+        audit(args.config, rc0=args.rc0)
 
 
 if __name__ == "__main__":

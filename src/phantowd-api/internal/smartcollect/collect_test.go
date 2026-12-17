@@ -147,6 +147,37 @@ func TestFixedSourceAndSampleSemantics(t *testing.T) {
 	}
 }
 
+func TestStandbyCollectionRequiresAnUnchangedSource(t *testing.T) {
+	const standby = `{"json_format_version":[1,0],"smartctl":{"version":[7,5],"pre_release":false,"exit_status":3},"device":{"protocol":"ATA"},"power_mode":{"ata_value":0}}`
+	backend := &fakeBackend{target: targetFixture()}
+	backend.capture = func(context.Context) (Result, error) {
+		return Result{Termination: Exited, ExitCode: 3, Stdout: []byte(standby)}, nil
+	}
+	collector, err := NewStandbyCheck(backend, backend.target, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sample, err := collector.Collect(context.Background())
+	if err != nil || !sample.Valid() || sample.Generation() != backend.target.Generation ||
+		sample.Report().State() != smartreport.StandbySkipped || sample.Report().Assessment() != smartreport.NoAssessment {
+		t.Fatal("standby observation and source were not retained", err)
+	}
+	backend.observe = func(context.Context) (Source, error) {
+		target := backend.target
+		if backend.captureCalls == 2 {
+			target.Generation.DiskSequence++
+		}
+		return Source{State: SourceAdmitted, Target: target}, nil
+	}
+	sample, err = collector.Collect(context.Background())
+	assertNoSample(t, sample, err, ErrSource)
+	if backend.observeCalls != 4 || backend.captureCalls != 2 || backend.settledCalls != 4 {
+		t.Fatal("standby capture missed a source or ownership check")
+	}
+	sample, err = collector.Collect(context.Background())
+	assertNoSample(t, sample, err, ErrReview)
+}
+
 func TestUnadmittedSourceQuarantinesBeforeCapture(t *testing.T) {
 	for _, state := range []SourceState{SourceUnknown, SourceAbsent, SourceAmbiguous, SourceIncomplete, SourceUnsupported, 255} {
 		b := &fakeBackend{target: targetFixture()}
@@ -208,8 +239,8 @@ func TestProcessDispositionAndOutputRefusals(t *testing.T) {
 		c := collectorFixture(t, b)
 		got, err := c.Collect(context.Background())
 		assertNoSample(t, got, err, ErrCollection)
-		if b.captureCalls != 1 || b.observeCalls != 1 {
-			t.Fatal("refusal retried or published source")
+		if b.captureCalls != 1 || b.observeCalls != 2 {
+			t.Fatal("refusal was retried or skipped the source recheck")
 		}
 	}
 }
@@ -240,6 +271,40 @@ func TestBackendErrorsAndMalformedReportsAreRedacted(t *testing.T) {
 		if strings.Contains(err.Error(), "private-fixture") {
 			t.Fatal("backend/report detail escaped")
 		}
+	}
+}
+
+func TestFailedCaptureStillQuarantinesChangedSource(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		capture func(context.Context) (Result, error)
+	}{
+		{"command failure", func(context.Context) (Result, error) {
+			return Result{}, errors.New("private command failure")
+		}},
+		{"malformed report", func(context.Context) (Result, error) {
+			return Result{Termination: Exited, Stdout: []byte("not a report")}, nil
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := &fakeBackend{target: targetFixture(), capture: tc.capture}
+			b.observe = func(context.Context) (Source, error) {
+				observed := b.target
+				if b.captureCalls == 1 {
+					observed.Generation.DiskSequence++
+				}
+				return Source{State: SourceAdmitted, Target: observed}, nil
+			}
+			c := collectorFixture(t, b)
+			got, err := c.Collect(context.Background())
+			assertNoSample(t, got, err, ErrSource)
+			b.observe, b.capture = nil, nil
+			got, err = c.Collect(context.Background())
+			assertNoSample(t, got, err, ErrReview)
+			if b.captureCalls != 1 || b.observeCalls != 2 || b.settledCalls != 2 {
+				t.Fatal("failed capture did not recheck once or was retried")
+			}
+		})
 	}
 }
 
@@ -375,6 +440,11 @@ func TestCancellationNeverPublishesAndStillVerifiesOwnership(t *testing.T) {
 		assertNoSample(t, got, err, context.Canceled)
 		if b.captureCalls != 1 || b.settledCalls != 2 {
 			t.Fatal("canceled capture not settled")
+		}
+		got, err = c.Collect(context.Background())
+		assertNoSample(t, got, err, ErrReview)
+		if b.captureCalls != 1 {
+			t.Fatal("canceled capture could resume without a timely source recheck")
 		}
 	}
 }

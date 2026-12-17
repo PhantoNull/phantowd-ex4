@@ -13,15 +13,20 @@ import (
 	"strings"
 )
 
-// BuildSpec supplies declarations for an UNSIGNED schema1 manifest. Versions,
+// BuildSpec supplies declarations for an unsigned manifest. Versions,
 // source commit, target and hardware revisions are caller declarations, not
 // build provenance or qualified device identities.
+// RC0Comparison binds source and artifacts to a trusted image or research
+// release receipt. Alternatively, ExpectedArtifactChecksums constrains files to
+// an independently obtained roster.
 type BuildSpec struct {
 	ReleaseVersion, Channel, ModelID string
 	HardwareRevisions                []string
 	SourceCommit                     string
 	BuildrootVersion, KernelVersion  string
 	MinimumInstaller                 string
+	RC0Comparison                    *RC0ComparisonReceipt
+	ExpectedArtifactChecksums        *ArtifactChecksums
 }
 
 // PayloadSpec selects an explicit flat filename and existing manifest role.
@@ -29,7 +34,7 @@ type BuildSpec struct {
 type PayloadSpec struct{ Name, Role string }
 
 // BuildUnsignedManifest reads only the named regular files and emits complete
-// deterministic schema1 JSON, sorted by revision/name, or no bytes on error.
+// deterministic JSON, sorted by revision/name, or no bytes on error.
 // It signs nothing and creates no VerifiedManifest, file, trust or install grant.
 // Payload observations are point-in-time; a future signer/installer must own
 // immutable staging and independently reverify bytes and build provenance.
@@ -37,6 +42,41 @@ func BuildUnsignedManifest(spec BuildSpec, payloads []PayloadSpec, directory str
 	if len(publicKey) != ed25519.PublicKeySize || len(payloads) == 0 || len(payloads) > maxArtifacts ||
 		len(spec.HardwareRevisions) == 0 || len(spec.HardwareRevisions) > maxHardwareRevisions {
 		return nil, errors.New("invalid unsigned release inputs")
+	}
+	comparison := spec.RC0Comparison
+	checksums := spec.ExpectedArtifactChecksums
+	checksumEvidence := "the expected artifact checksums"
+	if comparison != nil {
+		if checksums != nil {
+			return nil, errors.New("use either the RC0 comparison receipt or separate artifact checksums")
+		}
+		if comparison.checksums == nil || len(spec.HardwareRevisions) != 1 ||
+			!rc0ResearchTarget(spec.ModelID, spec.HardwareRevisions[0], spec.Channel) {
+			return nil, errRC0ResearchTarget
+		}
+		if spec.SourceCommit != "" && spec.SourceCommit != comparison.commit {
+			return nil, errors.New("declared source differs from the RC0 comparison receipt")
+		}
+		spec.SourceCommit = comparison.commit
+		if versions := comparison.versions; versions != nil {
+			if (spec.BuildrootVersion != "" && spec.BuildrootVersion != versions.Buildroot) ||
+				(spec.KernelVersion != "" && spec.KernelVersion != versions.Kernel) {
+				return nil, errors.New("declared component versions differ from the RC0 research release receipt")
+			}
+			spec.BuildrootVersion, spec.KernelVersion = versions.Buildroot, versions.Kernel
+		}
+		checksums = comparison.checksums
+		checksumEvidence = "the RC0 comparison receipt"
+	}
+	if checksums != nil {
+		if len(payloads) != len(checksums.hashes) {
+			return nil, errors.New("payload names differ from " + checksumEvidence)
+		}
+		for _, payload := range payloads {
+			if _, present := checksums.hashes[payload.Name]; !present {
+				return nil, errors.New("payload names differ from " + checksumEvidence)
+			}
+		}
 	}
 	// Bound declarations before JSON allocation, version parsing or payload I/O.
 	declarations := []string{spec.ReleaseVersion, spec.Channel, spec.ModelID, spec.SourceCommit,
@@ -59,6 +99,10 @@ func BuildUnsignedManifest(spec BuildSpec, payloads []PayloadSpec, directory str
 		BuildrootVersion: spec.BuildrootVersion, KernelVersion: spec.KernelVersion,
 		MinimumInstaller: spec.MinimumInstaller, SigningKeyID: "sha256:" + digest(publicKey),
 		Artifacts: make([]Artifact, len(payloads)),
+	}
+	if comparison != nil {
+		manifest.SchemaVersion = rc0ManifestVersion
+		manifest.RC0ComparisonSHA256 = comparison.SHA256()
 	}
 	for i, payload := range payloads {
 		// Internal placeholders permit reuse of ALL existing semantic gates
@@ -88,6 +132,9 @@ func BuildUnsignedManifest(spec BuildSpec, payloads []PayloadSpec, directory str
 			total > maxBundleSize-before.Size() {
 			return nil, errors.New("release payload is unavailable, nonregular or over budget")
 		}
+		if checksums != nil && !checksums.matchesSize(artifact.Name, before.Size()) {
+			return nil, errors.New("payload size differs from " + checksumEvidence)
+		}
 		witnesses[i], artifact.SizeBytes = before, before.Size()
 		total += before.Size()
 	}
@@ -102,14 +149,16 @@ func BuildUnsignedManifest(spec BuildSpec, payloads []PayloadSpec, directory str
 		if err != nil || count != artifact.SizeBytes || hash == "" {
 			return nil, errors.New("release payload read could not be confirmed")
 		}
+		if checksums != nil && hash != checksums.hashes[artifact.Name] {
+			return nil, errors.New("payload bytes differ from " + checksumEvidence)
+		}
 		artifact.SHA256 = hash
 	}
 	// Refuse observed set/root replacement or metadata drift, without claiming
 	// to exclude privileged in-place writes or provide immutable staging.
 	for i, artifact := range manifest.Artifacts {
 		after, err := os.Lstat(filepath.Join(directory, artifact.Name))
-		if err != nil || !os.SameFile(witnesses[i], after) || after.Mode() != witnesses[i].Mode() ||
-			after.Size() != witnesses[i].Size() || !after.ModTime().Equal(witnesses[i].ModTime()) {
+		if err != nil || !sameLocalArtifact(witnesses[i], after) {
 			return nil, errors.New("release payload set changed during preparation")
 		}
 	}

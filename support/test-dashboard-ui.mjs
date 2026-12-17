@@ -29,6 +29,19 @@ assert.match(markup, /<main id="main-content" tabindex="-1">/);
 for (const id of ["auth-title", "page-title"]) {
   assert.match(markup, new RegExp(`<h1 id="${id}" tabindex="-1">`));
 }
+const snapshotStatus = markup.match(/<div\b[^>]*\bid="snapshot-status"[^>]*>/)?.[0] ?? "";
+assert.match(snapshotStatus, /aria-live="polite"/);
+assert.match(snapshotStatus, /aria-atomic="true"/);
+assert.doesNotMatch(snapshotStatus, /\brole=/, "the summary must be exposed as a live section");
+const sambaDisableStatus = markup.match(/<div\b[^>]*\bid="samba-disable-result"[^>]*>/)?.[0] ?? "";
+assert.match(sambaDisableStatus, /aria-live="polite"/);
+assert.match(sambaDisableStatus, /aria-atomic="true"/);
+assert.doesNotMatch(sambaDisableStatus, /\brole=/, "the Samba outcome must be exposed as a live section");
+for (const id of ["array-list", "device-list", "mount-list"]) {
+  const inventory = markup.match(new RegExp(`<div id="${id}"[^>]*>`))?.[0] ?? "";
+  assert.ok(inventory, `missing snapshot inventory ${id}`);
+  assert.doesNotMatch(inventory, /\baria-live=/, `${id} must not announce every refreshed row`);
+}
 assert.match(styles, /:is\(a, button, input, select, textarea, summary, \[tabindex\]\):focus-visible\s*\{\s*outline: 2px solid var\(--violet\);\s*outline-offset: 3px;/);
 assert.match(styles, /\.skip-link:focus\s*\{ transform: none; \}/);
 assert.match(styles, /@media \(forced-colors: active\)/);
@@ -125,6 +138,10 @@ class FixtureElement {
     this.attributes.set(name, String(value));
   }
 
+  getAttribute(name) {
+    return this.attributes.get(name) ?? null;
+  }
+
   removeAttribute(name) {
     this.attributes.delete(name);
   }
@@ -165,8 +182,12 @@ class FixtureElement {
 }
 
 function jsonResponse(body, status = 200) {
-  const bytes = new TextEncoder().encode(JSON.stringify(body));
-  return { ok: status >= 200 && status < 300, status, json: async () => body,
+  return { ...jsonWireResponse(JSON.stringify(body), status), json: async () => body };
+}
+
+function jsonWireResponse(wire, status = 200) {
+  const bytes = new TextEncoder().encode(wire);
+  return { ok: status >= 200 && status < 300, status, json: async () => JSON.parse(wire),
     body: new ReadableStream({ start(controller) { controller.enqueue(bytes); controller.close(); } }) };
 }
 
@@ -253,15 +274,23 @@ async function createHarness(respond, timing = {}) {
     "auth-password", "auth-submit", "auth-retry", "auth-error", "dashboard-content",
     "logout", "logout-all", "refresh", "refresh-label", "snapshot-status", "error-banner",
     ...["panel", "form", "current", "new", "confirm", "submit", "status"].map((id) => `password-${id}`),
-    "service-status-dot", "build-label", "kernel-value", "runtime-value", "target-value",
-    "memory-value", "memory-detail", "memory-meter", "firmware-value", "firmware-detail",
+    "service-status-dot", "build-label", "kernel-value", "runtime-value", "clock-sync-value", "tls-certificate-value",
+    "soc-temperature-value", "target-value",
+    "memory-value", "memory-detail", "memory-meter", "firmware-value", "firmware-detail", "management-executable-value",
     "profile-notice-title", "profile-notice-copy", "profile-notice-mark",
     "observed-at", "device-count", "device-list", "array-count", "array-list", "mount-count", "mount-list",
     "gpt-observe", "gpt-observation-status",
+    "runtime-status-load", "runtime-status-message", "runtime-status-services",
+    "volume-space-load", "volume-space-message", "volume-space-results",
+    "account-review-load", "account-review-message", "account-review-results", "account-review-rows",
+    "samba-disable-form", "samba-disable-confirmation", "samba-disable-cancel", "samba-disable-submit", "samba-disable-result",
+    "samba-sessions-load", "samba-sessions-message", "samba-sessions-results",
+    "network-observe", "network-observation-message", "network-observation-counts",
+    ...["load", "start", "confirm", "message", "addresses"].map((name) => `network-trial-${name}`),
     "support-panel", "support-help", "support-download", "support-status",
     ...["load", "status", "result", "summary", "shares"].map((id) => `saved-${id}`),
     ...["load", "prepare", "save", "status", "current", "summary", "document", "review", "change", "samba", "nfs", "editor", "target", "member", "action", "edit-preview", "diff", "diff-summary", "overlaps", "overlap-summary", "backup-controls", "backup-download", "restore-file", "restore-preview"].map((id) => `service-${id}`),
-    ...["form", "submit", "clear", "result", "error", "status", "requirements", "samba", "nfs", "nfs-fields", "uuid", "name", "path", "user", "smb-access", "nfs-enabled", "export-id", "network", "nfs-access", "squash", "uid", "gid", "security"].map((id) => `policy-${id}`),
+    ...["form", "submit", "clear", "result", "error", "status", "requirements", "samba", "nfs", "smb-fields", "nfs-fields", "uuid", "name", "path", "folder-conflict", "user", "smb-access", "nfs-enabled", "export-id", "network", "nfs-access", "squash", "uid", "gid", "security"].map((id) => `policy-${id}`),
   ];
   const document = { activeElement: null, focusCalls: [], downloads: [], blobs: [], revokedURLs: [] };
   const elements = Object.fromEntries(ids.map((id) => [id, new FixtureElement(document)]));
@@ -280,7 +309,8 @@ async function createHarness(respond, timing = {}) {
   }
   elements["iscsi-result"].hidden = true;
   elements["iscsi-review-save"].disabled = true;
-  elements["refresh-label"].textContent = "Refresh snapshot";
+  elements["policy-folder-conflict"].hidden = true;
+  elements["refresh-label"].textContent = "Refresh NAS status";
   elements["memory-meter"].parentElement = new FixtureElement();
   Object.assign(document, {
     getElementById: (id) => elements[id] ?? null,
@@ -296,6 +326,7 @@ async function createHarness(respond, timing = {}) {
   };
   const context = createContext({
     document,
+    window: new FixtureElement(),
     fetch,
     Intl,
     Date,
@@ -324,12 +355,550 @@ async function createHarness(respond, timing = {}) {
   return { context, elements, requests, document };
 }
 
+// RC0 has a single non-queuing NAS authority for both GET families.
+// Delay a complete response body as a slow board would.
+async function testNASReadsShareOneSlot() {
+  const status = "/api/v1/nas-services/runtime-status";
+  const config = "/api/v1/file-services/configuration";
+  const capacity = "/api/v1/nas-services/volume-capacity";
+  const observed = [];
+  let release;
+  const delayed = new Promise((resolve) => { release = resolve; });
+  const h = await createHarness(async (path) => {
+    if (path === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
+    if ([status, config, capacity].includes(path)) observed.push(path);
+    if (path === status) return deferredJSONResponse(delayed);
+    if (path === config) return jsonResponse(serviceReply(null));
+    if (path === capacity) return jsonResponse({ schema_version: 1, scope: "admitted-data-volumes", volumes: [] });
+    return snapshotResponse(path);
+  });
+  const first = h.context.loadServiceRuntimeStatus();
+  await settleUI();
+  const canceled = h.context.loadVolumeSpace();
+  const saved = h.context.loadServicePolicy();
+  await settleUI();
+  assert.deepEqual(observed, [status], "a competing GET reached the busy NAS authority");
+  h.context.clearVolumeSpace();
+  await canceled;
+  await settleUI();
+  assert.deepEqual(observed, [status], "canceling a queued read opened a second slot");
+  release({ schema_version: 1, scope: "supervisor-lifecycle",
+    services: { smb: "admitted", nfs: "inactive", iscsi: "inactive" } });
+  await Promise.all([first, saved]);
+  assert.deepEqual(observed, [status, config]);
+  assert.equal(h.elements["service-current"].hidden, false);
+  await h.context.loadVolumeSpace();
+  assert.deepEqual(observed, [status, config, capacity]);
+  assert.equal(h.elements["volume-space-message"].textContent, "No admitted data volumes.");
+
+  let finish;
+  const stalled = new AbortController();
+  const blocked = h.context.dashboardRequest(status, "GET", stalled.signal, () => new Promise(resolve => { finish = resolve; }));
+  await settleUI();
+  const after = h.context.fetchJSON(capacity);
+  const marker = [];
+  await h.context.dashboardRequest(config, "PUT", new AbortController().signal, async () => marker.push("explicit write"));
+  assert.deepEqual(marker, ["explicit write"], "a write was queued or duplicated");
+  assert.equal(observed.length, 3);
+  stalled.abort();
+  await assert.rejects(blocked, { name: "AbortError" });
+  await after;
+  finish();
+  await settleUI();
+  assert.deepEqual(observed, [status, config, capacity, capacity]);
+  assert.deepEqual(marker, ["explicit write"]);
+  await assert.rejects(h.context.dashboardRequest(status, "GET", new AbortController().signal,
+    async () => { throw new Error("transport unavailable"); }), /transport unavailable/);
+  await h.context.fetchJSON(capacity);
+  assert.equal(observed.length, 5, "a failed read blocked later observations");
+}
+
+async function testServiceRuntimeStatusClearsStaleValues() {
+  const path = "/api/v1/nas-services/runtime-status";
+  const valid = { schema_version: 1, scope: "supervisor-lifecycle",
+    services: { smb: "review_required", nfs: "admitted", iscsi: "inactive" } };
+  let response = () => jsonResponse(valid);
+  const h = await createHarness(async (request) => {
+    if (request === path) return response();
+    if (request === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
+    if (request === "/api/v1/system") return jsonResponse(systemFixture());
+    if (request === "/api/v1/storage") return jsonResponse(storageFixture());
+    if (request === "/api/v1/arrays") return jsonResponse(arraysFixture());
+    if (request === "/api/v1/mounts") return jsonResponse(mountsFixture());
+    throw new Error(`Unexpected request ${request}`);
+  });
+  await h.elements["runtime-status-load"].listeners.get("click")();
+  const rows = h.elements["runtime-status-services"];
+  const message = h.elements["runtime-status-message"];
+  assert.equal(rows.hidden, false);
+  assert.deepEqual(rows.children.map((row) => row.textContent), [
+    "SMB: Review required", "NFSv3: Running", "iSCSI: Inactive",
+  ]);
+  assert.match(message.textContent, /^Review required for SMB\. Supervisor status checked at .+\.$/);
+  response = () => jsonResponse({ ...valid, review_reasons: { smb: "storage_unverified" } });
+  await h.context.loadServiceRuntimeStatus();
+  assert.equal(rows.children[0].textContent, "SMB: Review required (approved storage could not be verified)");
+  response = () => jsonResponse({ ...valid, review_reasons: { smb: "cooling_unverified" } });
+  await h.context.loadServiceRuntimeStatus();
+  assert.equal(rows.children[0].textContent, "SMB: Review required (board cooling could not be verified)");
+  response = () => jsonResponse({ ...valid, review_reasons: { smb: "samba_journal_unresolved" } });
+  await h.context.loadServiceRuntimeStatus();
+  assert.equal(rows.children[0].textContent, "SMB: Review required (a Samba account operation requires review)");
+  response = () => jsonResponse({ ...valid, review_reasons: { smb: "smb_nfs_paths_overlap" } });
+  await h.context.loadServiceRuntimeStatus();
+  assert.equal(rows.children[0].textContent, "SMB: Review required (choose separate folders for SMB and NFS)");
+  response = () => jsonResponse({ ...valid, update_trial: "publication_interrupted" });
+  await h.context.loadServiceRuntimeStatus();
+  assert.equal(rows.children[3].textContent, "Firmware update: Review required (interrupted record publication)");
+  response = () => jsonResponse({ ...valid, update_trial: "candidate_boot_unrecorded" });
+  await h.context.loadServiceRuntimeStatus();
+  assert.equal(rows.children[3].textContent, "Firmware update: Review required (candidate boot was not recorded)");
+  for (const [status, reason] of [
+    ["candidate_confirmation_expired", "candidate confirmation deadline passed"],
+    ["fallback_confirmation_historical", "fallback was confirmed on a previous boot"],
+  ]) {
+    response = () => jsonResponse({ ...valid, update_trial: status });
+    await h.context.loadServiceRuntimeStatus();
+    assert.equal(rows.children[3].textContent, `Firmware update: Review required (${reason})`);
+    assert.match(message.textContent, /^Review required for SMB, firmware update\./);
+  }
+  response = () => jsonResponse({ ...valid, update_trial: "candidate_boot_unrecorded", state_media: "no_available_blocks" });
+  await h.context.loadServiceRuntimeStatus();
+  assert.equal(rows.children[4].textContent, "Management state: No space outside the filesystem reserve");
+  assert.match(message.textContent, /^Review required for SMB, firmware update, management state\. Supervisor status checked at .+\.$/);
+  response = () => jsonResponse({ ...valid, state_media: "no_free_inodes",
+    state_media_usage: { available_bytes: "512", free_inodes: "0" } });
+  await h.context.loadServiceRuntimeStatus();
+  assert.equal(rows.children[3].textContent, "Management state: No free file entries · 512 bytes free outside reserve · 0 free file entries");
+  response = () => jsonResponse({ ...valid, state_media: "space_available",
+    state_media_usage: { available_bytes: "18446744073709551616", free_inodes: "1" } });
+  await h.context.loadServiceRuntimeStatus();
+  assert.equal(rows.hidden, true);
+  response = () => jsonResponse({ ...valid, services: { ...valid.services, smb: "admitted" }, state_media: "space_available" });
+  await h.context.loadServiceRuntimeStatus();
+  assert.match(message.textContent, /^Supervisor status checked at .+\.$/);
+  const idle = { ...valid, services: { smb: "inactive", nfs: "inactive", iscsi: "inactive" } };
+  response = () => jsonResponse({ ...idle, cooling_gate: "verification_required" });
+  await h.context.loadServiceRuntimeStatus();
+  assert.equal(rows.children[3]?.textContent, "Cooling: Startup verification required before data services can start");
+  assert.match(message.textContent, /^Review required for cooling\./);
+  response = () => jsonResponse({ ...idle, cooling_gate: "admission_lost" });
+  await h.context.loadServiceRuntimeStatus();
+  assert.equal(rows.children[3]?.textContent,
+    "Cooling: Verification lost. Data service admission remains blocked for this boot even if readings return.");
+  assert.match(message.textContent, /^Review required for cooling\./);
+  response = () => jsonResponse({ ...idle, cooling_gate: "qemu_research" });
+  await h.context.loadServiceRuntimeStatus();
+  assert.equal(rows.children[3]?.textContent, "Cooling: QEMU research profile");
+  response = () => jsonResponse({ ...idle, cooling_gate: { status: "verification_required", path: "private" } });
+  await h.context.loadServiceRuntimeStatus();
+  assert.equal(rows.hidden, true);
+  response = () => jsonResponse({ ...valid, state_media: { status: "read_only", path: "private" } });
+  await h.context.loadServiceRuntimeStatus();
+  assert.equal(rows.hidden, true);
+  assert.equal(rows.children.length, 0);
+  response = () => jsonResponse({ ...valid, update_trial: { status: "publication_interrupted", boot_id: "private" } });
+  await h.context.loadServiceRuntimeStatus();
+  assert.equal(rows.hidden, true);
+  assert.equal(rows.children.length, 0);
+  for (const review_reasons of [{ nfs: "storage_unverified" }, { nfs: "cooling_unverified" }, { smb: "raw private detail" }, null]) {
+    response = () => jsonResponse({ ...valid, review_reasons });
+    await h.context.loadServiceRuntimeStatus();
+    assert.equal(rows.hidden, true);
+    assert.equal(rows.children.length, 0);
+    assert.match(h.elements["runtime-status-message"].textContent, /unavailable/);
+  }
+  response = () => jsonResponse({ ...valid, services: { ...valid.services, smb: "raw private detail" } });
+  await h.context.loadServiceRuntimeStatus();
+  assert.equal(rows.hidden, true);
+  assert.equal(rows.children.length, 0);
+  assert.match(h.elements["runtime-status-message"].textContent, /unavailable/);
+  let release;
+  response = () => new Promise((resolve) => { release = resolve; });
+  const late = h.context.loadServiceRuntimeStatus();
+  await new Promise((resolve) => setImmediate(resolve));
+  h.context.clearServicePolicy();
+  release(jsonResponse(valid));
+  await late;
+  assert.equal(h.requests.filter(({ path: url }) => url === path).at(-1).options.signal.aborted, true);
+  assert.equal(rows.hidden, true);
+  assert.equal(rows.children.length, 0);
+}
+
+await testServiceRuntimeStatusClearsStaleValues();
+
+async function testAdmittedDataVolumeSpace() {
+  const path = "/api/v1/nas-services/volume-capacity";
+  const row = { volume_id: "data-a", state: "space_available", available_bytes: "1152921504606846976", free_inodes: "29" };
+  const document = { schema_version: 1, scope: "admitted-data-volumes", volumes: [row] };
+  let response = () => jsonResponse(document);
+  const h = await createHarness(async (request) => {
+    if (request === path) return response();
+    if (request === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
+    return snapshotResponse(request);
+  });
+  const rows = h.elements["volume-space-results"];
+  const message = h.elements["volume-space-message"];
+  await new Promise((resolve) => setImmediate(resolve));
+  const exportedDataVolumeCounts = async () => {
+    const before = h.requests.length;
+    h.context.exportSupportSnapshot();
+    assert.equal(h.requests.length, before, "support export must not refresh volume space");
+    const text = await h.document.blobs.at(-1).text();
+    assert.ok(!text.includes(row.volume_id) && !text.includes(row.available_bytes));
+    return JSON.parse(text).observations.data_volume_space?.counts;
+  };
+  assert.equal(await exportedDataVolumeCounts(), undefined);
+  await h.elements["volume-space-load"].listeners.get("click")();
+  assert.equal(rows.hidden, false);
+  assert.deepEqual(rows.children.map((entry) => entry.children.map((part) => part.textContent)), [
+    ["data-a", "1 EiB available"],
+  ]);
+  assert.match(message.textContent, /^1 volume checked at /);
+  assert.deepEqual(await exportedDataVolumeCounts(),
+    { space_available: 1, no_available_blocks: 0, no_free_inodes: 0, read_only: 0 });
+  response = () => jsonResponse({ error: "volume_capacity_review_required" }, 503);
+  await h.context.loadVolumeSpace();
+  assert.equal(rows.hidden, true);
+  assert.equal(rows.children.length, 0);
+  assert.equal(message.textContent, "Storage needs review before capacity can be shown.");
+  assert.equal(await exportedDataVolumeCounts(), undefined);
+  for (const error of [{ error: "volume_capacity_unavailable" }, { error: "volume_capacity_review_required", device: "/private" }]) {
+    response = () => jsonResponse(error, 503);
+    await h.context.loadVolumeSpace();
+    assert.equal(message.textContent, "Data volume space unavailable.");
+  }
+  for (const volumes of [[row, row], [{ ...row, available_bytes: "0" }], [{ ...row, mount: "/private" }]]) {
+    response = () => jsonResponse({ ...document, volumes });
+    await h.context.loadVolumeSpace();
+    assert.equal(rows.hidden, true);
+    assert.equal(rows.children.length, 0);
+    assert.equal(message.textContent, "Data volume space unavailable.");
+    assert.equal(await exportedDataVolumeCounts(), undefined);
+  }
+  response = () => jsonResponse({ ...document, volumes: [] });
+  await h.context.loadVolumeSpace();
+  assert.equal(message.textContent, "No admitted data volumes.");
+  assert.deepEqual(await exportedDataVolumeCounts(),
+    { space_available: 0, no_available_blocks: 0, no_free_inodes: 0, read_only: 0 });
+  let release;
+  response = () => new Promise((resolve) => { release = resolve; });
+  const late = h.context.loadVolumeSpace();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(await exportedDataVolumeCounts(), undefined, "a new check must withdraw the previous volume counts");
+  h.context.clearServiceDiagnostics();
+  release(jsonResponse(document));
+  await late;
+  assert.equal(h.requests.filter(({ path: url }) => url === path).at(-1).options.signal.aborted, true);
+  assert.equal(rows.hidden, true);
+  assert.equal(rows.children.length, 0);
+  assert.equal(message.textContent, "");
+  assert.equal(await exportedDataVolumeCounts(), undefined, "late replies must not republish volume counts");
+}
+
+await testAdmittedDataVolumeSpace();
+
+async function testAccountReviewClearsPrivateRows() {
+  const path = "/api/v1/nas-services/account-review";
+  const account = { id: "writer", name: "localwriter", desired_state: "disabled",
+    native_status: "confirmed", samba_status: "review-required", samba_revision: "8" };
+  const review = { schema_version: 1, scope: "stored-account-journals", registry_revision: "9007199254740993", accounts: [account] };
+  let response = () => jsonResponse(review);
+  const h = await createHarness(async (request) => {
+    if (request === path) return response();
+    if (request === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
+    return snapshotResponse(request);
+  });
+  const { "account-review-results": results, "account-review-rows": rows, "account-review-message": message } = h.elements;
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(h.requests.some((request) => request.path === path), false);
+  await h.elements["account-review-load"].listeners.get("click")();
+  assert.equal(results.hidden, false);
+  assert.equal(rows.children.length, 1);
+  assert.deepEqual(rows.children[0].children.map((cell) => cell.textContent),
+    ["localwriter", "writer", "Disabled", "Confirmed", "Review required", "Checking…", ""]);
+  assert.equal(message.textContent, "1 file user.");
+  h.context.exportSupportSnapshot();
+  assert.equal((await h.document.blobs.at(-1).text()).includes(account.name), false);
+
+  response = () => jsonResponse({ ...review, accounts: [account, account] });
+  await h.context.loadAccountReview();
+  assert.equal(results.hidden, true);
+  assert.equal(rows.children.length, 0);
+  assert.equal(message.textContent, "Account review unavailable.");
+
+  let release;
+  response = () => new Promise((resolve) => { release = resolve; });
+  const late = h.context.loadAccountReview();
+  await new Promise((resolve) => setImmediate(resolve));
+  h.context.clearServiceDiagnostics();
+  release(jsonResponse(review));
+  await late;
+  assert.equal(h.requests.filter((request) => request.path === path).at(-1).options.signal.aborted, true);
+  assert.equal(results.hidden, true);
+  assert.equal(rows.children.length, 0);
+}
+
+await testAccountReviewClearsPrivateRows();
+
+async function testSambaDisableRequiresConfirmationAndPreservesRevisions() {
+  const account = { id: "writer", name: "localwriter", desired_state: "enabled",
+    native_status: "confirmed", samba_status: "enabled", samba_revision: "9007199254740993" };
+  const registry = "9007199254740995";
+  const token = "a".repeat(43);
+  const review = { schema_version: 1, scope: "stored-account-journals", registry_revision: registry, accounts: [account] };
+  const action = "/api/v1/nas-services/samba-disable";
+  let outcome = jsonResponse({ account_id: account.id, registry_revision: registry,
+    journal_revision: "9007199254740995", status: "disabled" });
+  const h = await createHarness(async (path) => {
+    if (path === "/api/v1/nas-services/account-review") return jsonResponse(review);
+    if (path === "/api/v1/nas-services/runtime-status") return jsonResponse({
+      schema_version: 1, scope: "supervisor-lifecycle", services: { smb: "admitted", nfs: "inactive", iscsi: "inactive" },
+    });
+    if (path === "/api/v1/auth/session") return jsonResponse({ csrf_token: token });
+    if (path === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
+    if (path === action) return outcome;
+    return snapshotResponse(path);
+  });
+  const load = h.elements["account-review-load"];
+  const rows = h.elements["account-review-rows"];
+  const form = h.elements["samba-disable-form"];
+  const cancel = h.elements["samba-disable-cancel"];
+  const result = h.elements["samba-disable-result"];
+  const posts = () => h.requests.filter((request) => request.path === action);
+  await load.listeners.get("click")();
+  const disable = () => rows.children[0].children.at(-1).children[0];
+  const submit = () => form.listeners.get("submit")({ preventDefault() {} });
+  disable().listeners.get("click")();
+  assert.equal(form.hidden, false);
+  assert.match(h.elements["samba-disable-confirmation"].textContent, /localwriter.*transfers/);
+  assert.equal(h.document.activeElement, cancel);
+  assert.equal(posts().length, 0);
+  cancel.listeners.get("click")();
+  assert.equal(form.hidden, true);
+  assert.equal(h.document.activeElement, disable());
+  disable().listeners.get("click")();
+  await Promise.all([submit(), submit()]);
+  assert.equal(posts().length, 1);
+  assert.equal(posts()[0].options.method, "POST");
+  assert.equal(posts()[0].options.headers["X-PhantoWD-CSRF"], token);
+  assert.deepEqual(JSON.parse(posts()[0].options.body), {
+    account_id: account.id, registry_revision: registry, journal_revision: account.samba_revision,
+  });
+  assert.match(result.textContent, /access disabled for localwriter/);
+  assert.equal(rows.children.length, 0);
+  assert.equal(h.document.activeElement, load);
+  assert.equal(form.hidden, true);
+  assert.equal(posts().length, 1);
+
+  outcome = jsonResponse({ error: "samba_disable_review_required" }, 503);
+  await load.listeners.get("click")();
+  disable().listeners.get("click")();
+  await submit();
+  assert.match(result.textContent, /Load accounts to verify/);
+  assert.equal(rows.children.length, 0);
+  await submit();
+  assert.equal(posts().length, 2, "uncertain outcome automatically retried");
+}
+
+await testSambaDisableRequiresConfirmationAndPreservesRevisions();
+
+async function testRecordedSambaSessionCounts() {
+  const path = "/api/v1/nas-services/samba-session-counts";
+  const accounts = [{ id: "writer", recorded_sessions: 0 }, { id: "peer", recorded_sessions: 1 }];
+  const report = { schema_version: 1, scope: "recorded-samba-sessions", registry_revision: "5", accounts };
+  let value = report;
+  const h = await createHarness(async (request) => {
+    if (request === path) return jsonResponse(value);
+    if (request === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
+    return snapshotResponse(request);
+  });
+  const rows = h.elements["samba-sessions-results"];
+  const message = h.elements["samba-sessions-message"];
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(h.requests.some((request) => request.path === path), false);
+  await h.elements["samba-sessions-load"].listeners.get("click")();
+  assert.deepEqual(rows.children.map((row) => row.textContent), ["writer · 0 recorded sessions", "peer · 1 recorded session"]);
+  assert.match(message.textContent, /may include disconnected sessions/);
+  value = { ...report, accounts: [accounts[0], accounts[0]] };
+  await h.context.loadSambaSessions();
+  assert.equal(rows.children.length, 0);
+  assert.equal(rows.hidden, true);
+  assert.equal(message.textContent, "Samba session counts unavailable.");
+  h.context.clearServiceDiagnostics();
+  assert.equal(message.textContent, "");
+}
+
+await testRecordedSambaSessionCounts();
+
+async function testManualNetworkObservation() {
+  const path = "/api/v1/network/observation";
+  const valid = { schema_version: 1, scope: "local-kernel-network", counts: {
+    interfaces: 2, addresses: 3, routes: 4, unresolved_routes: 1,
+    rules: 2, unresolved_rules: 0, next_hop_objects: 0, unresolved_next_hop_objects: 0,
+  } };
+  let response = () => jsonResponse(valid);
+  let authResponse = () => jsonResponse({ authenticated: true });
+  const h = await createHarness(async (request) => {
+    if (request === path) return response();
+    if (request === "/api/v1/auth/status") return authResponse();
+    return snapshotResponse(request);
+  });
+  const networkRequests = () => h.requests.filter(({ path: url }) => path === url);
+  assert.equal(networkRequests().length, 0, "network observation requires an explicit action");
+  async function exportedNetwork() {
+    const before = h.requests.length;
+    const downloads = h.document.downloads.length;
+    h.context.exportSupportSnapshot();
+    assert.equal(h.requests.length, before, "export cannot trigger a new observation");
+    assert.equal(h.document.downloads.length, downloads + 1);
+    return JSON.parse(await h.document.blobs.at(-1).text()).observations.network;
+  }
+  assert.equal(await exportedNetwork(), undefined);
+  await h.elements["network-observe"].listeners.get("click")();
+  const network = await exportedNetwork();
+  assert.ok(network && Number.isFinite(Date.parse(network.received_at)));
+  assert.deepEqual(network, { counts: valid.counts, received_at: network.received_at });
+  const rows = h.elements["network-observation-counts"];
+  assert.equal(networkRequests().length, 1);
+  assert.equal(rows.hidden, false);
+  assert.deepEqual(rows.children.map((row) => row.textContent), [
+    "Interfaces: 2", "Addresses: 3", "Routes: 4", "Unresolved routes: 1",
+    "Routing rules: 2", "Unresolved rules: 0", "Next hop objects: 0", "Unresolved next hops: 0",
+  ]);
+  response = () => jsonResponse({ ...valid, counts: { ...valid.counts, unresolved_routes: 5 } });
+  await h.context.observeNetwork();
+  assert.equal(rows.hidden, true);
+  assert.equal(rows.children.length, 0);
+  assert.match(h.elements["network-observation-message"].textContent, /unavailable/);
+  assert.equal(await exportedNetwork(), undefined);
+  let release;
+  response = () => new Promise((resolve) => { release = resolve; });
+  const pending = h.context.observeNetwork();
+  await new Promise((resolve) => setImmediate(resolve));
+  await h.context.refreshSnapshot();
+  release(jsonResponse(valid));
+  await pending;
+  assert.equal(networkRequests().at(-1).options.signal.aborted, true);
+  assert.equal(rows.hidden, true);
+  assert.equal(rows.children.length, 0);
+  assert.equal(await exportedNetwork(), undefined);
+
+  response = () => jsonResponse(null, 401);
+  authResponse = () => new Promise(resolve => { release = resolve; });
+  const refused = h.context.observeNetwork();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.elements["dashboard-content"].hidden, true);
+  assert.equal(h.elements["support-download"].disabled, true, "authentication refusal retires the previous report immediately");
+  release(jsonResponse({ authenticated: true }));
+  await refused;
+  assert.equal(h.elements["dashboard-content"].hidden, false);
+  assert.equal(await exportedNetwork(), undefined);
+}
+
+await testManualNetworkObservation();
+
+async function testReviewedNetworkTrial() {
+  const path = "/api/v1/network/trial";
+  const csrf = "t".repeat(43);
+  const offer = { slot: "lan-1", previous: "192.0.2.10/24", candidate: "192.0.2.11/24",
+    candidate_sha256: "a".repeat(64), window_seconds: 60, phase: "available" };
+  let conflicts = false;
+  let recorded = false;
+  let startupNeedsReview = true;
+  let promotionNeedsReview = false;
+  const h = await createHarness(async (url, options) => {
+    if (url === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
+    if (url === "/api/v1/auth/session") return jsonResponse({ csrf_token: csrf });
+    if (url === path && options.method === "POST") return conflicts ?
+      jsonResponse({ error: "network_trial_address_in_use" }, 409) : jsonResponse({ ...offer, phase: "candidate-observed" });
+    if (url === path) return startupNeedsReview || (recorded && promotionNeedsReview) ?
+      jsonResponse({ error: "network_trial_reconciliation_required" }, 503) :
+      jsonResponse({ ...offer, phase: recorded ? "confirmed" : "available" });
+    if (url === `${path}/confirmation`) {
+      recorded = true;
+      return promotionNeedsReview ? jsonResponse({ error: "network_trial_reconciliation_required" }, 503) :
+        jsonResponse({ confirmed: true });
+    }
+    return snapshotResponse(url);
+  });
+  const count = () => h.requests.filter(({ path: url }) => url.startsWith(path)).length;
+  const message = h.elements["network-trial-message"];
+  const addresses = h.elements["network-trial-addresses"];
+  assert.equal(count(), 0);
+  await h.elements["network-trial-start"].listeners.get("click")();
+  assert.equal(count(), 0, "a trial requires an explicit proposal review");
+  await h.elements["network-trial-load"].listeners.get("click")();
+  assert.match(message.textContent, /network trial needs review.*Reconnect using the original address/i);
+  assert.equal(addresses.hidden, true);
+  assert.equal(h.elements["network-trial-start"].hidden, true);
+  assert.equal(h.elements["network-trial-confirm"].hidden, true);
+  await h.elements["network-trial-start"].listeners.get("click")();
+  await h.elements["network-trial-confirm"].listeners.get("click")();
+  assert.equal(count(), 1, "startup review did not make a proposal actionable");
+
+  startupNeedsReview = false;
+  await h.elements["network-trial-load"].listeners.get("click")();
+  assert.match(h.elements["network-trial-addresses"].textContent, /192\.0\.2\.11\/24/);
+  assert.equal(h.elements["network-trial-start"].hidden, false);
+  await h.elements["network-trial-start"].listeners.get("click")();
+  assert.equal(count(), 3);
+  assert.equal(h.elements["network-trial-confirm"].hidden, false);
+  const stage = h.requests.find(({ path: url, options }) => url === path && options.method === "POST");
+  assert.equal(stage.options.headers["X-PhantoWD-CSRF"], csrf);
+  assert.deepEqual(JSON.parse(stage.options.body), { candidate_sha256: offer.candidate_sha256 });
+  await h.elements["network-trial-confirm"].listeners.get("click")();
+  assert.match(h.elements["network-trial-message"].textContent, /Confirmation is recorded/);
+  h.context.clearSnapshot("Session ended");
+  assert.equal(h.elements["network-trial-addresses"].hidden, true);
+  assert.equal(h.elements["network-trial-start"].hidden, true);
+  assert.equal(h.elements["network-trial-confirm"].hidden, true);
+  recorded = false;
+  conflicts = true;
+  await h.elements["network-trial-load"].listeners.get("click")();
+  await h.elements["network-trial-start"].listeners.get("click")();
+  assert.match(h.elements["network-trial-message"].textContent, /already in use/);
+  assert.equal(h.elements["network-trial-start"].hidden, true);
+
+  conflicts = false;
+  promotionNeedsReview = true;
+  await h.elements["network-trial-load"].listeners.get("click")();
+  await h.elements["network-trial-start"].listeners.get("click")();
+  await h.elements["network-trial-confirm"].listeners.get("click")();
+  assert.match(message.textContent, /Confirmation is recorded.*Reconnect using the original address/);
+  assert.equal(addresses.hidden, false);
+  assert.match(addresses.textContent, /192\.0\.2\.10\/24.*192\.0\.2\.11\/24/);
+  assert.equal(h.elements["network-trial-start"].hidden, true);
+  assert.equal(h.elements["network-trial-confirm"].hidden, true);
+  const afterConfirmation = count();
+  await h.elements["network-trial-confirm"].listeners.get("click")();
+  assert.equal(count(), afterConfirmation, "an already recorded decision cannot be resubmitted");
+  await h.elements["network-trial-load"].listeners.get("click")();
+  assert.match(message.textContent, /network trial needs review.*Reconnect using the original address/i);
+  assert.equal(addresses.hidden, true);
+  assert.equal(h.elements["network-trial-start"].hidden, true);
+  assert.equal(h.elements["network-trial-confirm"].hidden, true);
+  promotionNeedsReview = false;
+  await h.elements["network-trial-load"].listeners.get("click")();
+  assert.match(message.textContent, /Confirmation is recorded.*check that the candidate address is reachable/i);
+}
+
+await testReviewedNetworkTrial();
+
 async function testAuthFocusMovesOnlyWhenItsControlIsHidden() {
   for (const setup of [false, true]) {
     let authenticated = false;
+    let releaseAuth, releaseRetry;
+    const pendingAuth = new Promise((resolve) => { releaseAuth = resolve; });
+    const pendingRetry = new Promise((resolve) => { releaseRetry = resolve; });
+    let holdRetry = false;
     const h = await createHarness(async (path) => {
-      if (path === "/api/v1/auth/status") return jsonResponse({ authenticated, setup_required: setup });
+      if (path === "/api/v1/auth/status") {
+        if (holdRetry) await pendingRetry;
+        return jsonResponse({ authenticated, setup_required: setup });
+      }
       if (path === (setup ? "/api/v1/auth/setup" : "/api/v1/auth/login")) {
+        await pendingAuth;
         authenticated = true;
         return jsonResponse({ authenticated: true });
       }
@@ -339,7 +908,15 @@ async function testAuthFocusMovesOnlyWhenItsControlIsHidden() {
     h.elements["auth-username"].value = "fixture-admin";
     h.elements["auth-password"].value = "public fixture passphrase";
     h.elements["auth-submit"].focus();
-    await h.elements["auth-form"].listeners.get("submit")({ preventDefault() {} });
+    const submit = h.elements["auth-form"].listeners.get("submit");
+    const pending = submit({ preventDefault() {} });
+    assert.equal(h.elements["auth-submit"].attributes.get("aria-disabled"), "true");
+    assert.equal(h.elements["auth-submit"].disabled, false);
+    const duplicate = submit({ preventDefault() {} });
+    assert.equal(h.requests.filter(({ options }) => options?.method === "POST").length, 1);
+    releaseAuth();
+    await Promise.all([pending, duplicate]);
+    assert.equal(h.elements["auth-submit"].attributes.has("aria-disabled"), false);
     assert.ok(h.document.activeElement === h.elements["page-title"], "hidden login/setup control loses focus without a visible destination");
     assert.equal(h.document.focusCalls.at(-1).options.preventScroll, true);
 
@@ -360,7 +937,17 @@ async function testAuthFocusMovesOnlyWhenItsControlIsHidden() {
     h.elements["auth-retry"].focus();
     h.context.showAuthUnavailable();
     assert.ok(h.document.activeElement === h.elements["auth-retry"], "visible retry control must retain focus");
-    await h.context.updateAuthView({ refresh: false });
+    holdRetry = true;
+    const authRequestsBeforeRetry = h.requests.filter(({ path }) => path === "/api/v1/auth/status").length;
+    const retry = h.elements["auth-retry"].listeners.get("click");
+    const retrying = retry();
+    assert.equal(h.elements["auth-retry"].attributes.get("aria-disabled"), "true");
+    assert.equal(h.elements["auth-retry"].disabled, false);
+    const duplicateRetry = retry();
+    assert.equal(h.requests.filter(({ path }) => path === "/api/v1/auth/status").length, authRequestsBeforeRetry + 1);
+    releaseRetry();
+    await Promise.all([retrying, duplicateRetry]);
+    assert.equal(h.elements["auth-retry"].attributes.has("aria-disabled"), false);
     assert.ok(h.document.activeElement === h.elements["auth-title"], "hidden retry control must return focus to authentication heading");
   }
 
@@ -382,6 +969,53 @@ async function testAuthFocusMovesOnlyWhenItsControlIsHidden() {
     assert.equal(h.requests.filter((r) => r.options?.method === "POST").length, 1, "focus handling must not add requests");
   }
 }
+
+async function testNewSessionViewRetiresEarlierStatusReads() {
+  let authenticated = false, finishStale;
+  let holdNext = false;
+  const h = await createHarness((path) => {
+    if (path === "/api/v1/auth/status") {
+      const observed = jsonResponse({ authenticated });
+      if (!holdNext) return observed;
+      holdNext = false;
+      return new Promise((resolve) => { finishStale = () => resolve(observed); });
+    }
+    if (path === "/api/v1/auth/login" || path === "/api/v1/auth/logout-all") {
+      authenticated = path.endsWith("/login");
+      return jsonResponse({});
+    }
+    if (path === "/api/v1/auth/session") return jsonResponse({ csrf_token: "x".repeat(43) });
+    return snapshotResponse(path);
+  });
+  const startOldStatus = () => {
+    holdNext = true;
+    const pending = h.context.updateAuthView();
+    assert.equal(holdNext, false);
+    return pending;
+  };
+  const dashboard = h.elements["dashboard-content"];
+  const form = h.elements["auth-form"];
+  const oldSignedOut = startOldStatus();
+  h.elements["auth-username"].value = "fixture-admin";
+  h.elements["auth-password"].value = "public fixture passphrase";
+  await form.listeners.get("submit")({ preventDefault() {} });
+  assert.equal(dashboard.hidden, false);
+  const status = h.elements["snapshot-status"].textContent;
+  finishStale();
+  await oldSignedOut;
+  assert.equal(dashboard.hidden, false, "status from before sign-in replaced the new session");
+  assert.equal(h.elements["snapshot-status"].textContent, status);
+
+  const oldAuthenticated = startOldStatus();
+  await h.elements["logout-all"].listeners.get("click")();
+  assert.equal(dashboard.hidden, true);
+  finishStale();
+  await oldAuthenticated;
+  assert.equal(dashboard.hidden, true, "status from before sign-out reopened the retired session");
+  assert.equal(h.elements["support-download"].disabled, true);
+  assert.equal(h.requests.filter(({ options }) => options.method === "POST").length, 2);
+}
+await testNewSessionViewRetiresEarlierStatusReads();
 
 async function testAuthFocusAfterPasswordChangeOrUncertainty() {
   for (const confirmed of [false, true]) {
@@ -405,6 +1039,53 @@ async function testAuthFocusAfterPasswordChangeOrUncertainty() {
     assert.ok(h.document.activeElement === h.elements["auth-title"], "confirmed or uncertain credential boundary must have a visible focus destination");
     assert.equal(h.elements["auth-form"].hidden, !confirmed);
     assert.equal(h.requests.filter((r) => r.options?.method === "POST").length, 1, "focus handling must not retry password change");
+  }
+}
+
+async function testAccountWritesReportTheObservedOutcome() {
+  for (const action of ["logout", "logout-all", "password"]) for (const stage of ["before-submit", "after-confirmation"]) {
+    let active = false;
+    const h = await createHarness(async (path) => {
+      if (path === "/api/v1/auth/status") {
+        if (active) throw new TypeError("fixture disconnected during status check");
+        return jsonResponse({ authenticated: true });
+      }
+      if (path === "/api/v1/auth/session") {
+        if (stage === "before-submit") throw new TypeError("fixture disconnected during session check");
+        return jsonResponse({ csrf_token: "x".repeat(43) });
+      }
+      if (path === `/api/v1/auth/${action}`) {
+        return action === "password" ?
+          jsonResponse({ password_changed: true, reauthentication_required: true, all_panel_sessions_revoked: true }) :
+          jsonResponse({ signed_out: true });
+      }
+      return snapshotResponse(path);
+    });
+    active = true;
+    if (action === "password") {
+      h.elements["password-current"].value = "old public fixture passphrase";
+      h.elements["password-new"].value = "new public fixture passphrase";
+      h.elements["password-confirm"].value = h.elements["password-new"].value;
+      h.elements["password-submit"].focus();
+      await h.elements["password-form"].listeners.get("submit")({ preventDefault() {} });
+      for (const field of ["current", "new", "confirm"]) assert.equal(h.elements[`password-${field}`].value, "");
+    } else {
+      h.elements[action].focus();
+      await h.elements[action].listeners.get("click")();
+    }
+    const attempted = h.requests.filter(({ options }) => options?.method === "POST").length;
+    assert.equal(h.elements["auth-title"], h.document.activeElement);
+    assert.equal(h.elements["dashboard-content"].hidden, true);
+    assert.equal(h.elements["auth-retry"].hidden, false);
+    const message = h.elements["auth-error"].textContent;
+    if (stage === "before-submit") {
+      assert.equal(attempted, 0);
+      assert.match(message, /Session check failed before/);
+    } else {
+      assert.equal(attempted, 1);
+      assert.match(message, action === "password" ? /^Password changed\./ :
+        action === "logout-all" ? /^All panel sessions ended\./ : /^Signed out\./);
+    }
   }
 }
 
@@ -459,7 +1140,7 @@ async function testReadOnlySnapshotAndSafeRendering() {
   assert.equal(elements["array-list"].children[0].children[1].textContent, "healthy");
   assert.equal(elements["array-list"].children[1].children[1].textContent, "paused");
   assert.match(elements["array-list"].children[1].children[1].className, /array-health-paused/);
-  assert.equal(elements["array-list"].children[1].children[4].textContent, "frozen · progress unavailable");
+  assert.equal(elements["array-list"].children[1].children[4].textContent, "Paused · progress unavailable");
   assert.equal(elements["mount-count"].textContent, "2 mounts");
   assert.equal(elements["mount-list"].children[0].children[0].textContent, "/mnt/data<script>");
   assert.equal(elements["mount-list"].children[0].children[1].textContent, "ext4");
@@ -467,6 +1148,12 @@ async function testReadOnlySnapshotAndSafeRendering() {
   assert.equal(elements["mount-list"].children[1].children[3].textContent, "Read-only mount flag");
   assert.equal(elements["device-list"].children[0].children[0].children[1].children[0].textContent, "disk<script>");
   assert.equal(elements["device-list"].children[0].children[3].textContent, "Kernel read-only");
+  assert.equal(elements["device-list"].children[0].children[1].textContent, "1 TiB");
+  context.renderStorage(storageFixture([2000398934016, 2 ** 39, 2 ** 29, 0, null, -1, 0.5, 2 ** 53]
+    .map((size_bytes, index) => blockFixture({ name: `disk${index}`, size_bytes }))));
+  assert.deepEqual(elements["device-list"].children.map((row) => row.children[1].textContent),
+    [new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(1.8) + " TiB",
+      "512 GiB", "512 MiB", "0 bytes", "Unknown", "Unknown", "Unknown", "Unknown"]);
   assert.deepEqual(requests.map(({ path }) => path), [
     "/api/v1/auth/status", "/api/v1/system", "/api/v1/storage", "/api/v1/arrays", "/api/v1/mounts",
   ]);
@@ -474,7 +1161,7 @@ async function testReadOnlySnapshotAndSafeRendering() {
 
   elements["logout"].hidden = false;
   context.renderSystem({ ...systemFixture(), target: "ui-preview-fixture" });
-  assert.equal(elements["build-label"].textContent, "LOCAL FIXTURES");
+  assert.equal(elements["build-label"].textContent, "Demo NAS");
   assert.equal(elements["profile-notice-title"].textContent, "Synthetic preview.");
   assert.equal(elements["profile-notice-mark"].textContent, "FIXTURE DATA");
   assert.equal(elements["logout"].hidden, true);
@@ -520,6 +1207,59 @@ async function testExpiredSessionReturnsToLogin() {
   assert.equal(elements["auth-panel"].hidden, false);
   assert.equal(elements["auth-form"].hidden, false);
   assert.match(elements["auth-error"].textContent, /session expired/i);
+}
+
+async function testFirstUnauthorizedSnapshotDomainRetiresTheWholeSnapshot() {
+  let phase = "initial";
+  let releaseOldSystem, releaseAuth;
+  const oldSystem = new Promise(resolve => { releaseOldSystem = resolve; });
+  const authStatus = new Promise(resolve => { releaseAuth = resolve; });
+  const h = await createHarness(path => {
+    if (path === "/api/v1/auth/status") {
+      return phase === "refused" ? authStatus : jsonResponse({ authenticated: true });
+    }
+    if (phase === "refused") {
+      if (path === "/api/v1/system") return oldSystem;
+      if (path === "/api/v1/storage") return jsonResponse({}, 401);
+    }
+    return snapshotResponse(path, phase === "fresh" ? "fresh-session-kernel" : "old-session-kernel");
+  });
+
+  assert.equal(h.elements["kernel-value"].textContent, "Linux old-session-kernel");
+  phase = "refused";
+  const refresh = h.context.refreshSnapshot();
+  await settleUI();
+  assert.equal(h.elements["dashboard-content"].hidden, true, "the first 401 must immediately retire the displayed snapshot");
+  assert.equal(h.elements["kernel-value"].textContent, "Unavailable");
+  assert.equal(h.elements["support-download"].disabled, true);
+  assert.equal(h.requests.filter(({ path }) => path === "/api/v1/auth/status").length, 2);
+  assert.equal(h.requests.filter(({ path }) => path === "/api/v1/system").at(-1).options.signal.aborted, true);
+  phase = "fresh";
+  releaseAuth(jsonResponse({ authenticated: true }));
+  await refresh;
+  assert.equal(h.elements["dashboard-content"].hidden, false);
+  assert.equal(h.elements["kernel-value"].textContent, "Linux fresh-session-kernel");
+  assert.equal(h.elements["support-download"].disabled, false);
+  releaseOldSystem(snapshotResponse("/api/v1/system", "late-retired-kernel"));
+  await settleUI();
+  assert.equal(h.elements["kernel-value"].textContent, "Linux fresh-session-kernel");
+}
+
+async function testSnapshotRefusalMakesOneAutomaticSessionRecheck() {
+  let refuse = false;
+  const h = await createHarness(path => {
+    if (path === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
+    if (refuse && path === "/api/v1/storage") return jsonResponse({}, 401);
+    return snapshotResponse(path);
+  });
+  refuse = true;
+  await h.context.refreshSnapshot();
+  assert.equal(h.requests.filter(({ path }) => path === "/api/v1/auth/status").length, 2);
+  assert.equal(h.requests.filter(({ path }) => path === "/api/v1/storage").length, 3,
+    "one replacement snapshot may follow the session check");
+  assert.equal(h.elements["dashboard-content"].hidden, true);
+  assert.equal(h.elements["support-download"].disabled, true);
+  assert.equal(h.elements["auth-retry"].hidden, false);
 }
 
 function snapshotResponse(path, kernel = "retired-session-kernel") {
@@ -623,13 +1363,15 @@ async function testSnapshotLateAuthBodyCannotReplaceNewSession() {
   await settleUI();
   assert.equal(elements["dashboard-content"].hidden, false);
   assert.equal(elements["auth-panel"].hidden, true);
-  assert.equal(elements.refresh.disabled, true, "retired finalizer unlocked a current refresh");
+  assert.equal(elements.refresh.disabled, false, "pending refresh must stay keyboard focusable");
+  assert.equal(elements.refresh.attributes.get("aria-disabled"), "true", "retired finalizer unlocked a current refresh");
   assert.equal(elements.refresh.attributes.get("aria-busy"), "true");
   assert.equal(elements["refresh-label"].textContent, "Refreshing…");
   releaseCurrent();
   await fresh;
   assert.equal(elements["kernel-value"].textContent, "Linux current-session-kernel");
   assert.equal(elements.refresh.disabled, false);
+  assert.equal(elements.refresh.attributes.has("aria-disabled"), false);
 }
 
 async function testSnapshotReadIsSingleFlight() {
@@ -647,7 +1389,8 @@ async function testSnapshotReadIsSingleFlight() {
   await settleUI();
   assert.equal(countWhilePending, 4, "concurrent refresh started duplicate diagnostic reads");
   assert.equal(elements.refresh.disabled, false);
-  assert.equal(elements["refresh-label"].textContent, "Refresh snapshot");
+  assert.equal(elements.refresh.attributes.has("aria-disabled"), false);
+  assert.equal(elements["refresh-label"].textContent, "Refresh NAS status");
   const reads = requests.filter(({ path }) => path !== "/api/v1/auth/status");
   assert.ok(reads[0].options.signal);
   assert.ok(reads.every(({ options }) => options.signal === reads[0].options.signal));
@@ -674,6 +1417,7 @@ async function testSnapshotDeadlineIncludesBodyAndDoesNotRetry() {
   assert.equal(elements["kernel-value"].textContent, "Unavailable");
   assert.match(elements["snapshot-status"].textContent, /system observation unavailable/);
   assert.equal(elements.refresh.disabled, false);
+  assert.equal(elements.refresh.attributes.has("aria-disabled"), false);
   assert.equal(timers.size, 0);
   const before = elements["snapshot-status"].textContent;
   releaseBody({ ...systemFixture(), kernel: "late-body-kernel" });
@@ -773,10 +1517,11 @@ async function testGPTObservationRunsOnlyOnExplicitClickAndUsesRedactedCSRFReque
     content_read: false, mount_performed: false, assembly_performed: false, import_performed: false,
     mutations_performed: false, limitations: ["one", "two", "three", "four", "five"],
   };
-  const { elements, requests } = await createHarness(async (path, options) => {
+  let observe = () => jsonResponse(summary);
+  const { context, elements, requests } = await createHarness(async (path, options) => {
     if (path === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
     if (path === "/api/v1/auth/session") return jsonResponse({ csrf_token: "x".repeat(43) });
-    if (path === "/api/v1/storage/gpt-observation") return jsonResponse(summary);
+    if (path === "/api/v1/storage/gpt-observation") return observe();
     if (path === "/api/v1/system") return jsonResponse(systemFixture());
     if (path === "/api/v1/storage") return jsonResponse(storageFixture());
     if (path === "/api/v1/arrays") return jsonResponse(arraysFixture());
@@ -806,6 +1551,19 @@ async function testGPTObservationRunsOnlyOnExplicitClickAndUsesRedactedCSRFReque
   await elements["gpt-observe"].listeners.get("click")();
   assert.match(elements["gpt-observation-status"].textContent, /6 eligible candidates; 6 GPT disks; 1536 GPT partitions/,
     "the UI must accept the bounded six-device QEMU fixture without weakening validation");
+
+  let release;
+  const lateBody = new Promise(resolve => { release = resolve; });
+  observe = () => deferredJSONResponse(lateBody);
+  const held = context.observeGPTMetadata();
+  await settleUI();
+  context.showAuthUnavailable();
+  const unavailable = elements["gpt-observation-status"].textContent;
+  release(summary);
+  await held;
+  assert.equal(elements["gpt-observation-status"].textContent, unavailable);
+  assert.equal(requests.filter(({ path }) => path === "/api/v1/storage/gpt-observation").length, 3,
+    "retiring a diagnostic read must not resubmit it");
 }
 
 function policyFixture() {
@@ -815,7 +1573,7 @@ function policyFixture() {
 }
 
 function fillPolicy(elements) {
-  const values = { uuid: "11111111-2222-3333-4444-555555555555", name: "Books", path: "books", user: "reader", "smb-access": "ro", "nfs-enabled": "on", "export-id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", network: "192.0.2.10/32", "nfs-access": "ro", squash: "all", uid: "65534", gid: "65534", security: "sys" };
+  const values = { uuid: "11111111-2222-3333-4444-555555555555", name: "Books", path: "books", user: "reader", "smb-access": "ro", "nfs-enabled": "off", "export-id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", network: "192.0.2.10/32", "nfs-access": "ro", squash: "all", uid: "65534", gid: "65534", security: "sys" };
   for (const [id, value] of Object.entries(values)) elements[`policy-${id}`].value = value;
 }
 
@@ -838,8 +1596,10 @@ async function testPolicyBuilderAndSafePreview() {
   overlapPreview.requirements.push("cross_protocol_path_overlap");
   const { context, elements, requests } = await policyHarness(() => jsonResponse(overlapPreview));
   fillPolicy(elements);
+  elements["policy-nfs-enabled"].value = "on";
   context.syncPolicyNFS();
   assert.equal(elements["policy-nfs-fields"].disabled, false);
+  assert.equal(elements["policy-smb-fields"].disabled, true);
   await context.submitPolicyProposal({ preventDefault() {} });
   const request = requests.find(({ path }) => path.endsWith("/preview"));
   assert.equal(request.options.method, "POST");
@@ -847,7 +1607,8 @@ async function testPolicyBuilderAndSafePreview() {
   assert.equal(request.options.credentials, "same-origin");
   const proposal = JSON.parse(request.options.body);
   assert.equal(proposal.shares.volumes[0].filesystem_uuid, elements["policy-uuid"].value);
-  assert.equal(proposal.shares.shares[0].grants[0].access, "ro");
+  assert.deepEqual(proposal.shares.shares, []);
+  assert.deepEqual(proposal.shares.users, []);
   assert.equal(proposal.nfs.volume_revision, proposal.shares.revision);
   assert.equal(proposal.nfs.exports[0].clients[0].anonymous_uid, 65534);
   assert.equal(proposal.nfs.exports[0].clients[0].squash, "all");
@@ -864,7 +1625,17 @@ async function testPolicyBuilderAndSafePreview() {
   elements["policy-uid"].value = "invalid ignored when disabled";
   context.syncPolicyNFS();
   assert.equal(elements["policy-nfs-fields"].disabled, true);
+  assert.equal(elements["policy-smb-fields"].disabled, false);
   assert.equal(context.buildPolicyProposal().nfs.exports.length, 0);
+  assert.equal(context.buildPolicyProposal().shares.shares[0].grants[0].access, "ro");
+  const savedNFS = context.buildServiceAddition(null, proposal, grantAccounts());
+  elements["policy-path"].value = "books/inside";
+  assert.throws(() => context.buildServiceAddition(savedNFS, context.buildPolicyProposal(), grantAccounts()), /overlaps the saved NFS export at “books”/);
+  elements["policy-path"].value = "books-old";
+  const disjoint = context.buildServiceAddition(savedNFS, context.buildPolicyProposal(), grantAccounts());
+  assert.equal(disjoint.shares.volumes.length, 1);
+  assert.equal(disjoint.shares.shares.length, 1);
+  assert.equal(disjoint.nfs.exports.length, 1);
   context.clearPolicyDraft();
   assert.equal(elements["policy-uuid"].value, "");
   assert.equal(elements["policy-nfs-enabled"].value, "off");
@@ -882,6 +1653,7 @@ async function testPolicyFailuresAndStaleResponses() {
   }
   const { context, elements, requests } = await policyHarness();
   fillPolicy(elements);
+  elements["policy-nfs-enabled"].value = "on";
   elements["policy-uid"].value = "1e3";
   await context.submitPolicyProposal({ preventDefault() {} });
   assert.match(elements["policy-error"].textContent, /whole numbers/);
@@ -1058,6 +1830,11 @@ async function testSavedPolicyLateRepliesAndAuthLoss() {
   }
 }
 
+function grantAccounts() {
+  return [["user-1", "reader"], ["user-2", "writer"], ["managed-47", "newreader"]].map(([id, name]) =>
+    ({ id, name, desired_state: "enabled", native_status: "confirmed", samba_status: "enabled", samba_revision: "2" }));
+}
+
 function serviceReply(configuration) {
   return { schema_version: 1, scope: "development-stored-file-service-policy-only", initialized: configuration !== null,
     configuration, applied: false, runtime_validated: false, activation_available: false };
@@ -1071,6 +1848,9 @@ function serviceSaved(revision) {
 async function serviceHarness(stateResponse, previewResponse = () => jsonResponse(policyFixture()), sessionResponse = () => jsonResponse({ csrf_token: "fixture-only" }), backupResponse = () => { throw new Error("unexpected backup request"); }) {
   return createHarness(async (path, options) => {
     if (path === "/api/v1/file-services/configuration") return stateResponse(options);
+    if (path === "/api/v1/nas-services/account-review") return jsonResponse({
+      schema_version: 1, scope: "stored-account-journals", registry_revision: "8", accounts: grantAccounts(),
+    });
     if (path === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
     if (path === "/api/v1/auth/session") return sessionResponse();
     if (path === "/api/v1/file-services/preview") return previewResponse(options);
@@ -1081,6 +1861,70 @@ async function serviceHarness(stateResponse, previewResponse = () => jsonRespons
     if (path === "/api/v1/mounts") return jsonResponse(mountsFixture());
     throw new Error(`Unexpected request ${path}`);
   });
+}
+
+async function testManagedGrantIdentity() {
+  const account = { ...grantAccounts()[0], id: "registered-41" };
+  const registry = { schema_version: 1, scope: "stored-account-journals", registry_revision: "8", accounts: [account] };
+  let reply = () => jsonResponse(registry);
+  let candidate;
+  const { context, elements, requests } = await createHarness(async (path, options) => {
+    if (path === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
+    if (path === "/api/v1/auth/session") return jsonResponse({ csrf_token: "fixture-only" });
+    if (path === "/api/v1/nas-services/account-review") return reply();
+    if (path === "/api/v1/file-services/configuration") {
+      assert.equal(options.method, "GET");
+      return jsonResponse(serviceReply(null));
+    }
+    if (path === "/api/v1/file-services/preview") {
+      candidate = JSON.parse(options.body);
+      return jsonResponse(policyFixture());
+    }
+    return snapshotResponse(path);
+  });
+  fillPolicy(elements);
+  await context.loadServicePolicy();
+  await context.prepareServiceAddition();
+  assert.deepEqual(candidate.shares.users, [{ id: "registered-41", name: "reader" }]);
+  assert.deepEqual(candidate.shares.shares[0].grants, [{ user_id: "registered-41", access: "ro" }]);
+  assert.equal(elements["service-save"].disabled, false);
+  const c = context.buildServiceAddition(null, context.buildPolicyProposal(), registry.accounts);
+  const proposal = context.buildPolicyProposal();
+  proposal.shares.shares[0].name = "Another";
+  for (const reference of [{ id: "registered-41", name: "someone" }, { id: "wrong-id", name: "reader" }]) {
+    const conflicting = structuredClone(c);
+    conflicting.shares.users[0] = reference;
+    conflicting.shares.shares[0].grants[0].user_id = reference.id;
+    assert.throws(() => context.buildServiceAddition(conflicting, proposal, registry.accounts), /conflicts/);
+    assert.throws(() => context.buildServiceEdit(conflicting, "smb-grant-upsert", "smb:share-1",
+      { user: "reader", "smb-access": "rw" }, registry.accounts), /conflicts/);
+  }
+  for (const accounts of [[], [account, account], [{ ...account, name: "other" }],
+    [{ ...account, desired_state: "disabled" }], [{ ...account, samba_status: "review-required" }]]) {
+    reply = () => jsonResponse({ ...registry, accounts });
+    await context.prepareServiceAddition();
+    assert.equal(elements["service-save"].disabled, true);
+    assert.equal(elements["service-review"].hidden, true);
+  }
+  reply = () => jsonResponse({}, 503);
+  await context.prepareServiceAddition();
+  assert.match(elements["service-status"].textContent, /Cannot verify file users/);
+  let release;
+  reply = () => new Promise((resolve) => { release = resolve; });
+  const pending = context.prepareServiceAddition();
+  await settleUI();
+  context.invalidatePolicyPreview();
+  release(jsonResponse(registry));
+  await pending;
+  assert.match(elements["service-status"].textContent, /Form changed/);
+  assert.equal(elements["service-save"].disabled, true);
+  assert.equal(requests.filter(({ path }) => path.endsWith("/preview")).length, 1);
+  assert.equal(requests.some(({ options }) => options?.method === "PUT"), false);
+  elements["policy-nfs-enabled"].value = "on";
+  const before = requests.filter(({ path }) => path.endsWith("/account-review")).length;
+  await context.prepareServiceAddition();
+  assert.deepEqual(candidate.shares.users, []);
+  assert.equal(requests.filter(({ path }) => path.endsWith("/account-review")).length, before);
 }
 
 async function testServiceAddAndPreserve() {
@@ -1156,7 +2000,7 @@ async function testServiceUncertainAndConflict() {
   const { context, elements } = await serviceHarness(() => jsonResponse(serviceReply(null)));
   fillPolicy(elements);
   const proposal = context.buildPolicyProposal();
-  const a = context.buildServiceAddition(null, proposal);
+  const a = context.buildServiceAddition(null, proposal, grantAccounts());
   const b = structuredClone(a); b.shares.shares[0].name = "Different";
   assert.equal(context.sameServiceDocument(a, b), false);
 }
@@ -1238,12 +2082,15 @@ async function testServiceFormEditsAndReconcileFailure() {
   assert.equal(requests.filter(({ options }) => options?.method === "PUT").length, 1);
 }
 
+await testNASReadsShareOneSlot();
+await testManagedGrantIdentity();
 await testServiceAddAndPreserve();
 await testServiceUncertainAndConflict();
 await testServiceRefusalsAndInvalidation();
 await testServiceFormEditsAndReconcileFailure();
 await testServiceEditingContracts();
 await testServiceEditorInteraction();
+await testServiceFolderFeedback();
 await testSavedPolicyStatesAndSafeRendering();
 await testSavedPolicyMalformedReplies();
 await testSavedPolicyLateRepliesAndAuthLoss();
@@ -1252,8 +2099,11 @@ await testPolicyFailuresAndStaleResponses();
 await testReadOnlySnapshotAndSafeRendering();
 await testUnavailableAuthIsVisibleAndRetryable();
 await testExpiredSessionReturnsToLogin();
+await testFirstUnauthorizedSnapshotDomainRetiresTheWholeSnapshot();
+await testSnapshotRefusalMakesOneAutomaticSessionRecheck();
 await testAuthFocusMovesOnlyWhenItsControlIsHidden();
 await testAuthFocusAfterPasswordChangeOrUncertainty();
+await testAccountWritesReportTheObservedOutcome();
 await testAuthFocusDoesNotFollowRetiredOrUnrelatedReads();
 await testSnapshotLateSuccessCannotSurviveAuthBoundary();
 await testSnapshotLateErrorsDoNotChangeUnavailableAuth();
@@ -1379,7 +2229,11 @@ async function testStorageDisplayEnvelopeBoundsAndInvalidReport() {
 async function editorFixture() {
   const h = await serviceHarness(() => jsonResponse(serviceReply(null)));
   fillPolicy(h.elements);
-  const original = h.context.buildServiceAddition(null, h.context.buildPolicyProposal());
+  const original = h.context.buildServiceAddition(null, h.context.buildPolicyProposal(), grantAccounts());
+  h.elements["policy-nfs-enabled"].value = "on";
+  original.nfs.exports = JSON.parse(JSON.stringify(h.context.buildPolicyProposal().nfs.exports));
+  original.nfs.exports[0].volume_id = original.shares.volumes[0].id;
+  h.elements["policy-nfs-enabled"].value = "off";
   const c = JSON.parse(JSON.stringify(original));
   c.shares.users.push({ id: "user-2", name: "writer" });
   c.shares.shares[0].grants.push({ user_id: "user-2", access: "rw" });
@@ -1390,10 +2244,46 @@ async function editorFixture() {
   return { c, values, ...h };
 }
 
+async function testServiceFolderFeedback() {
+  const { c } = await editorFixture();
+  const { context, elements, requests } = await serviceHarness(() => jsonResponse(serviceReply(c)));
+  fillPolicy(elements);
+  const field = (name) => elements[`policy-${name}`];
+  const edit = (name, value) => {
+    field(name).value = value;
+    field("form").listeners.get("input")();
+  };
+  const warning = field("folder-conflict");
+  assert.equal(warning.hidden, true, "there is no conflict claim before loading saved folders");
+  await context.loadServicePolicy();
+  assert.match(warning.textContent, /saved NFS export at “books”.*for SMB/);
+  const before = requests.length;
+  edit("path", "books/archive");
+  assert.equal(warning.hidden, false);
+  edit("path", "books-archive");
+  assert.equal(warning.hidden, true, "folder-name prefixes alone do not overlap");
+  edit("path", ".");
+  assert.match(warning.textContent, /saved NFS export at “books”/);
+  edit("nfs-enabled", "on");
+  assert.match(warning.textContent, /saved SMB share “Books” at “books”.*for NFS/);
+  edit("uuid", "66666666-7777-8888-9999-aaaaaaaaaaaa");
+  assert.equal(warning.hidden, true, "separate volumes may use the same path");
+  edit("uuid", c.shares.volumes[0].filesystem_uuid);
+  edit("path", "books//archive");
+  assert.equal(warning.hidden, true, "incomplete paths are left to form validation");
+  edit("path", "books");
+  assert.equal(warning.hidden, false);
+  assert.equal(requests.length, before, "typing never contacts the API");
+  assert.equal(elements["service-save"].disabled, true, "the notice cannot create a saveable draft");
+  context.clearServicePolicy();
+  assert.equal(warning.textContent, "");
+  assert.equal(warning.hidden, true);
+}
+
 async function testServiceEditingContracts() {
   const { context, c, values } = await editorFixture();
   const initial = structuredClone(c);
-  const edit = (action, target, overrides = {}) => JSON.parse(JSON.stringify(context.buildServiceEdit(c, action, target, { ...values, ...overrides }).configuration));
+  const edit = (action, target, overrides = {}) => JSON.parse(JSON.stringify(context.buildServiceEdit(c, action, target, { ...values, ...overrides }, grantAccounts()).configuration));
   const smb = "smb:share-1", nfs = `nfs:${c.nfs.exports[0].id}`;
   const shared = (result) => {
     assert.equal(result.revision, 2);
@@ -1412,7 +2302,8 @@ async function testServiceEditingContracts() {
   assert.deepEqual(result.shares.shares[0].grants, [{ user_id: "user-1", access: "rw" }, c.shares.shares[0].grants[1]]);
   assert.deepEqual(result.nfs.exports, c.nfs.exports);
   result = edit("smb-grant-upsert", smb, { user: "newreader" }); shared(result);
-  assert.equal(result.shares.users[2].name, "newreader");
+  assert.deepEqual(result.shares.users[2], { id: "managed-47", name: "newreader" });
+  assert.equal(result.shares.shares[0].grants.at(-1).user_id, "managed-47");
   assert.equal(result.shares.shares[0].grants.length, 3);
   assert.deepEqual(result.shares.shares[0].grants.slice(0, 2), c.shares.shares[0].grants);
   result = edit("smb-grant-remove", smb); shared(result);
@@ -1471,9 +2362,18 @@ async function testServiceEditorInteraction() {
   elements["service-member"].value = "user-2"; context.selectServiceMember();
   assert.equal(elements["policy-user"].value, "writer");
   assert.equal(elements["policy-smb-access"].value, "rw");
+  elements["service-action"].value = "smb-properties"; context.selectServiceAction();
+  elements["policy-path"].value = "books/archive";
+  await context.prepareServiceEdit();
+  assert.match(elements["service-status"].textContent, /Choose separate folders for SMB and NFS/);
+  assert.equal(elements["service-review"].hidden, false, "show which folders overlap");
+  assert.equal(elements["service-save"].disabled, true, "moving the older SMB share into an NFS subdirectory creates a new overlap");
+  await context.saveServiceChange();
+  assert.equal(requests.some(({ options }) => options?.method === "PUT"), false);
   elements["service-action"].value = "smb-remove"; context.selectServiceAction();
   await context.prepareServiceEdit();
   assert.match(elements["service-change"].textContent, /Remove only SMB.*does not revoke NFS/);
+  assert.equal(elements["service-save"].disabled, false, "removing the legacy overlap can still be saved");
   assert.equal(requests.some(({ options }) => options?.method === "PUT"), false);
   await context.saveServiceChange();
   assert.deepEqual(stored.nfs.exports, c.nfs.exports);
@@ -1535,8 +2435,8 @@ for (const outcome of ["success", "uncertain", "rejected"]) {
   });
   const first = elements["logout-all"].listeners.get("click")();
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(elements["logout-all"].disabled, true);
-  assert.equal(elements.logout.disabled, true);
+  assert.equal(elements["logout-all"].attributes.get("aria-disabled"), "true");
+  assert.equal(elements.logout.attributes.get("aria-disabled"), "true");
   await elements["logout-all"].listeners.get("click")();
   await elements.logout.listeners.get("click")();
   const writes = requests.filter(({ options }) => options?.method === "POST");
@@ -1550,7 +2450,8 @@ for (const outcome of ["success", "uncertain", "rejected"]) {
   await first;
   assert.equal(elements["dashboard-content"].hidden, true);
   assert.equal(elements["auth-panel"].hidden, false);
-  assert.equal(elements["logout-all"].disabled, false);
+  assert.equal(elements["logout-all"].attributes.has("aria-disabled"), false);
+  assert.equal(elements.logout.attributes.has("aria-disabled"), false);
   assert.equal(requests.filter(({ options }) => options?.method === "POST").length, 1);
   if (outcome !== "success") assert.match(elements["auth-error"].textContent, /could not be confirmed/);
 }
@@ -1580,7 +2481,7 @@ for (const outcome of ["success", "wrong-current", "uncertain", "rejected", "mal
   const first = elements["password-form"].listeners.get("submit")({ preventDefault() {} });
   await new Promise((resolve) => setImmediate(resolve));
   for (const field of ["current", "new", "confirm"]) assert.equal(elements[`password-${field}`].value, "");
-  assert.equal(elements["password-submit"].disabled, true);
+  assert.equal(elements["password-submit"].attributes.get("aria-disabled"), "true");
   await elements["password-form"].listeners.get("submit")({ preventDefault() {} });
   await elements["logout-all"].listeners.get("click")();
   const writes = requests.filter(({ options }) => options?.method === "POST");
@@ -1595,7 +2496,7 @@ for (const outcome of ["success", "wrong-current", "uncertain", "rejected", "mal
     outcome === "wrong-current" ? jsonResponse({ error: "current_password_invalid" }, 401) :
       outcome === "rejected" ? jsonResponse({}, 403) : outcome === "malformed" ? jsonResponse({}) : new Error("lost reply"));
   await first;
-  assert.equal(elements["password-submit"].disabled, false);
+  assert.equal(elements["password-submit"].attributes.has("aria-disabled"), false);
   assert.equal(requests.filter(({ options }) => options?.method === "POST").length, 1);
   if (outcome === "wrong-current") {
     assert.equal(elements["dashboard-content"].hidden, false);
@@ -1610,15 +2511,15 @@ async function testDesiredChangeReview() {
   const { context, elements, requests } = await serviceHarness(() => jsonResponse(serviceReply(null)));
   fillPolicy(elements);
   const proposal = context.buildPolicyProposal();
-  const c = context.buildServiceAddition(null, proposal);
+  const c = context.buildServiceAddition(null, proposal, grantAccounts());
   const changes = context.describeServiceChanges(null, c);
-  assert.equal(changes.length, 6, "first policy includes volume, user, SMB definition/grant and NFS definition/client");
-  assert.equal(new Set(changes.map((r) => r.kind)).size, 6);
+  assert.equal(changes.length, 4, "first SMB policy includes a volume, user, SMB definition and grant");
+  assert.equal(new Set(changes.map((r) => r.kind)).size, 4);
   assert.ok(changes.every((r) => r.before === "Not defined"));
   await context.loadServicePolicy();
   await context.prepareServiceAddition();
-  assert.equal(elements["service-diff"].children.length, 6);
-  assert.match(elements["service-diff-summary"].textContent, /6.*desired.*not effective/i);
+  assert.equal(elements["service-diff"].children.length, 4);
+  assert.match(elements["service-diff-summary"].textContent, /4.*desired.*not effective/i);
   assert.equal(requests.filter((r) => r.options?.method === "PUT").length, 0, "review never saves");
   context.invalidateServiceDraft();
   assert.equal(elements["service-diff"].children.length, 0);
@@ -1642,7 +2543,7 @@ async function testDesiredChangeReviewEdits() {
     ["nfs-remove", nfs, {}, ["NFS definition", "NFS client", "NFS client"]],
     ["nfs-add", "", { "export-id": "cccccccc-bbbb-cccc-dddd-eeeeeeeeeeee" }, ["NFS definition", "NFS client"]],
   ]) {
-    const next = context.buildServiceEdit(c, action, target, { ...values, ...overrides }).configuration;
+    const next = context.buildServiceEdit(c, action, target, { ...values, ...overrides }, grantAccounts()).configuration;
     const rows = JSON.parse(JSON.stringify(context.describeServiceChanges(c, next)));
     assert.deepEqual(rows.map((r) => r.kind).sort(), kinds.sort(), action);
     assert.equal(JSON.stringify(c), initial, "comparison never mutates baseline");
@@ -1722,6 +2623,7 @@ async function testCrossProtocolPairRelationships() {
   const review = project(c, c);
   assert.equal(review.baseline_count, 2);
   assert.equal(review.candidate_count, 2);
+  assert.equal(review.introduces_overlap, false);
   assert.equal(review.pair_count, 2);
   assert.equal(review.omitted_count, 0);
   assert.equal(review.rows.length, 2);
@@ -1745,8 +2647,9 @@ async function testCrossProtocolPairRelationships() {
     candidate.nfs.exports[0].relative_path = nfsPath;
     const result = project(null, candidate);
     assert.equal(result.candidate_count, relationship === null ? 0 : 1, `${smbPath} / ${nfsPath}`);
+    assert.equal(result.introduces_overlap, relationship !== null);
     if (relationship !== null) {
-      assert.match(result.rows[0].before, /No lexical overlap/);
+      assert.equal(result.rows[0].before, "No folder conflict");
       assert.ok(result.rows[0].after.includes(relationship));
     }
   }
@@ -1758,8 +2661,9 @@ async function testCrossProtocolPairRelationships() {
   const removedReview = project(c, removed);
   assert.equal(removedReview.baseline_count, 2);
   assert.equal(removedReview.candidate_count, 1);
+  assert.equal(removedReview.introduces_overlap, false);
   assert.equal(removedReview.pair_count, 2, "removed overlap remains visible in baseline");
-  assert.equal(removedReview.rows.filter((r) => /No lexical overlap/.test(r.after)).length, 1);
+  assert.equal(removedReview.rows.filter((r) => r.after === "No folder conflict").length, 1);
   assert.deepEqual(JSON.parse(JSON.stringify(removed.nfs)), { ...c.nfs, revision: 2, volume_revision: 2 }, "SMB removal retains NFS policy");
   const reordered = structuredClone(c);
   reordered.shares.shares.reverse(); reordered.nfs.exports.reverse();
@@ -1805,7 +2709,7 @@ async function testCrossProtocolPairBoundsAndRendering() {
   candidate.revision = candidate.shares.revision = candidate.nfs.revision = candidate.nfs.volume_revision = 2;
   await h.context.previewServiceChange(() => ({ configuration: candidate, summary: "unchanged bounded advisory" }));
   assert.equal(h.elements["service-overlaps"].children.length, 64);
-  assert.match(h.elements["service-overlap-summary"].textContent, /16384 baseline.*16384 candidate.*64 of 16384.*16320.*omitted/);
+  assert.match(h.elements["service-overlap-summary"].textContent, /16384 before.*16384 after.*64 of 16384.*16320.*omitted/);
   assert.equal(h.elements["service-save"].disabled, false, "advisory detail limit does not block otherwise complete review");
   assert.equal(h.requests.some((r) => r.options?.method === "PUT"), false);
   h.context.invalidateServiceDraft();
@@ -1823,7 +2727,8 @@ async function testCrossProtocolPairBoundsAndRendering() {
   assert.equal(cells[2].children.length, 0, "advisory values are literal text");
   assert.match(markup, /<caption>Configured folder pairs/);
   assert.match(markup, /aria-label="Configured SMB and NFS folder overlap" tabindex="0"/);
-  assert.match(markup, /Removing an SMB grant or definition does not revoke NFS/);
+  assert.match(markup, /aria-describedby="policy-protocol-help"/);
+  assert.match(markup, /Choose one protocol per folder\. SMB and NFS can share a volume when their folders are separate and neither is inside the other\./);
   h.context.clearServicePolicy();
   assert.equal(h.elements["service-overlaps"].children.length, 0);
   assert.equal(h.elements["service-overlap-summary"].textContent, "");
@@ -2054,8 +2959,143 @@ async function testSanitizedSupportDownloadFailure() {
   assert.equal(h.elements["support-download"].disabled, true);
 }
 
+async function testSupportSupervisorReviewRetiresWithItsObservation() {
+  const path = "/api/v1/nas-services/runtime-status";
+  const status = { schema_version: 1, scope: "supervisor-lifecycle",
+    services: { smb: "review_required", nfs: "review_required", iscsi: "inactive" },
+    review_reasons: { smb: "cooling_unverified", nfs: "storage_unverified" }, cooling_gate: "admission_lost" };
+  let reply = () => jsonResponse({ ...status, update_trial: "publication_interrupted" });
+  const h = await createHarness(async (request) => {
+    if (request === path) return reply();
+    if (request === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
+    return snapshotResponse(request);
+  });
+  async function exportedObservations() {
+    const before = h.requests.length;
+    const downloads = h.document.downloads.length;
+    h.context.exportSupportSnapshot();
+    assert.equal(h.requests.length, before, "export must use the already loaded supervisor status");
+    assert.equal(h.document.downloads.length, downloads + 1);
+    const text = await h.document.blobs.at(-1).text();
+    assert.ok(!text.includes("PRIVATE-SENTINEL"));
+    return JSON.parse(text).observations;
+  }
+  async function expectNoSupervisorObservation() {
+    const observations = await exportedObservations();
+    assert.equal(observations.service_runtime, undefined);
+    assert.equal(observations.update_trial, undefined);
+    assert.equal(observations.cooling_gate, undefined);
+  }
+  await settleUI();
+  await expectNoSupervisorObservation();
+  await h.context.loadServiceRuntimeStatus();
+  const { update_trial: trial, service_runtime: services, cooling_gate: cooling } = await exportedObservations();
+  assert.deepEqual(Object.keys(trial), ["status", "received_at"]);
+  assert.equal(trial.status, "publication_interrupted");
+  assert.ok(Number.isFinite(Date.parse(trial.received_at)));
+  assert.deepEqual(cooling, { status: "admission_lost", received_at: trial.received_at });
+  assert.deepEqual(services, { services: status.services, review_reasons: status.review_reasons, received_at: trial.received_at });
+  reply = () => jsonResponse({ ...status, update_trial: "candidate_boot_unrecorded" });
+  await h.context.loadServiceRuntimeStatus();
+  const { update_trial: unrecorded } = await exportedObservations();
+  assert.deepEqual(Object.keys(unrecorded), ["status", "received_at"]);
+  assert.equal(unrecorded.status, "candidate_boot_unrecorded");
+  for (const update_trial of ["candidate_confirmation_expired", "fallback_confirmation_historical"]) {
+    reply = () => jsonResponse({ ...status, update_trial });
+    await h.context.loadServiceRuntimeStatus();
+    const observations = await exportedObservations();
+    const { received_at } = observations.service_runtime;
+    assert.deepEqual(observations.update_trial, { status: update_trial, received_at });
+  }
+  reply = () => jsonResponse({ ...status, update_trial: { status: "publication_interrupted", boot_id: "PRIVATE-SENTINEL" } });
+  await h.context.loadServiceRuntimeStatus();
+  await expectNoSupervisorObservation();
+
+  let release;
+  reply = () => new Promise(resolve => { release = resolve; });
+  const previous = h.context.loadServiceRuntimeStatus();
+  await settleUI();
+  await h.context.refreshSnapshot();
+  release(jsonResponse({ ...status, update_trial: "publication_interrupted" }));
+  await previous;
+  await expectNoSupervisorObservation();
+  assert.equal(h.elements["runtime-status-services"].hidden, true);
+
+  reply = () => jsonResponse({ schema_version: 1, scope: "supervisor-lifecycle", services: status.services });
+  await h.context.loadServiceRuntimeStatus();
+  const legacy = await exportedObservations();
+  assert.deepEqual(legacy.service_runtime.services, status.services);
+  assert.equal(legacy.service_runtime.review_reasons, undefined);
+  assert.equal(legacy.update_trial, undefined);
+  await h.context.refreshSnapshot();
+  await expectNoSupervisorObservation();
+}
+
 await testSanitizedSupportExportLifecycle();
 await testSanitizedSupportDownloadFailure();
+await testSupportSupervisorReviewRetiresWithItsObservation();
+
+async function testOfflineRetiresDiagnosticObservations() {
+  const runtimePath = "/api/v1/nas-services/runtime-status";
+  const volumePath = "/api/v1/nas-services/volume-capacity";
+  const volume = { schema_version: 1, scope: "admitted-data-volumes",
+    volumes: [{ volume_id: "data-a", state: "space_available", available_bytes: "1024", free_inodes: "29" }] };
+  let holdVolume = false;
+  let releaseVolume;
+  let releaseSystem;
+  let holdSystem = false;
+  const h = await createHarness(async (path) => {
+    if (path === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
+    if (path === runtimePath) return jsonResponse({ schema_version: 1, scope: "supervisor-lifecycle",
+      services: { smb: "admitted", nfs: "inactive", iscsi: "inactive" } });
+    if (path === volumePath) {
+      return holdVolume ? new Promise(resolve => { releaseVolume = resolve; }) : jsonResponse(volume);
+    }
+    if (path === "/api/v1/system" && holdSystem) return new Promise(resolve => { releaseSystem = resolve; });
+    return snapshotResponse(path, "current-kernel");
+  });
+  const offline = () => h.context.window.listeners.get("offline")?.();
+  await settleUI();
+  await h.context.loadServiceRuntimeStatus();
+  await h.context.loadVolumeSpace();
+  assert.equal(h.elements["kernel-value"].textContent, "Linux current-kernel");
+  assert.equal(h.elements["runtime-status-services"].hidden, false);
+  assert.equal(h.elements["volume-space-results"].hidden, false);
+  assert.equal(h.elements["support-download"].disabled, false);
+
+  h.elements["volume-space-load"].focus();
+  const count = h.requests.length;
+  offline();
+  assert.equal(h.elements["kernel-value"].textContent, "Unavailable");
+  assert.equal(h.elements["runtime-status-services"].hidden, true);
+  assert.equal(h.elements["volume-space-results"].hidden, true);
+  assert.equal(h.elements["support-download"].disabled, true);
+  assert.equal(h.elements["dashboard-content"].hidden, false);
+  assert.equal(h.document.activeElement, h.elements["volume-space-load"]);
+  assert.match(h.elements["snapshot-status"].textContent, /reported a network interruption/);
+  assert.equal(h.requests.length, count);
+
+  holdSystem = true;
+  holdVolume = true;
+  const pendingSnapshot = h.context.refreshSnapshot();
+  const pendingVolume = h.context.loadVolumeSpace();
+  await settleUI();
+  const snapshotSignal = h.requests.findLast(({ path }) => path === "/api/v1/system").options.signal;
+  const volumeSignal = h.requests.findLast(({ path }) => path === volumePath).options.signal;
+  offline();
+  assert.equal(snapshotSignal.aborted, true);
+  assert.equal(volumeSignal.aborted, true);
+  holdSystem = false;
+  await h.context.refreshSnapshot();
+  releaseSystem(snapshotResponse("/api/v1/system", "retired-kernel"));
+  releaseVolume(jsonResponse(volume));
+  await Promise.all([pendingSnapshot, pendingVolume]);
+  assert.equal(h.elements["kernel-value"].textContent, "Linux current-kernel");
+  assert.equal(h.elements["volume-space-results"].hidden, true);
+  assert.equal(h.elements["support-download"].disabled, false);
+}
+
+await testOfflineRetiresDiagnosticObservations();
 
 async function testMissingArrayListIsNotAnEmptyCurrentInventory() {
   let arrays = arraysFixture();
@@ -2101,6 +3141,109 @@ async function testInvalidMemoryDoesNotBecomeAHealthySystemSample() {
   assert.equal(h.elements["memory-value"].textContent, "0 MiB available", "A valid exhausted-memory sample is not missing data");
 }
 await testInvalidMemoryDoesNotBecomeAHealthySystemSample();
+
+async function testSystemClockObservation() {
+  let system = { ...systemFixture(), clock_synchronization: "kernel-unsynchronized" };
+  const h = await createHarness(async (path) => path === "/api/v1/auth/status" ? jsonResponse({ authenticated: true }) :
+    path === "/api/v1/system" ? system ? jsonResponse(system) : jsonResponse({ error: "unavailable" }, 503) : snapshotResponse(path));
+  await settleUI();
+  const clock = h.elements["clock-sync-value"];
+  assert.equal(clock.textContent, "Kernel clock is unsynchronized");
+  for (const [status, label] of [
+    ["kernel-synchronized", "Kernel clock reports synchronization"],
+    ["leap-adjustment", "Kernel clock reports a leap adjustment"],
+    [{ unexpected: "raw process data" }, "Clock synchronization unavailable"],
+    [undefined, "Clock synchronization unavailable"],
+  ]) {
+    system = { ...systemFixture(), clock_synchronization: status };
+    await h.context.refreshSnapshot();
+    assert.equal(clock.textContent, label);
+    assert.equal(h.elements["kernel-value"].textContent, "Linux 6.18.54");
+  }
+  system = { ...systemFixture(), clock_synchronization: "kernel-synchronized" };
+  await h.context.refreshSnapshot();
+  system = null;
+  await h.context.refreshSnapshot();
+  assert.equal(clock.textContent, "Clock synchronization unavailable");
+}
+await testSystemClockObservation();
+
+async function testTLSCertificateObservation() {
+  const validity = { status: "valid", not_before: "2026-12-01T10:00:00Z", not_after: "2027-01-02T03:04:05Z" };
+  let system = { ...systemFixture(), tls_certificate: validity };
+  const h = await createHarness(async (path) => path === "/api/v1/auth/status" ? jsonResponse({ authenticated: true }) :
+    path === "/api/v1/system" ? system ? jsonResponse(system) : jsonResponse({ error: "unavailable" }, 503) : snapshotResponse(path));
+  await settleUI();
+  const row = h.elements["tls-certificate-value"];
+  assert.equal(row.hidden, false);
+  assert.equal(row.textContent, "HTTPS certificate expires 2027-01-02 03:04:05 UTC");
+  for (const [value, expected] of [
+    [{ ...validity, status: "expired" }, "HTTPS certificate expired 2027-01-02 03:04:05 UTC per device clock"],
+    [{ ...validity, status: "not-yet-valid" }, "HTTPS certificate starts 2026-12-01 10:00:00 UTC per device clock"],
+    [{ ...validity, not_after: "2027-02-29T03:04:05Z" }, "HTTPS certificate validity unavailable"],
+    [{ ...validity, not_after: validity.not_before, not_before: validity.not_after }, "HTTPS certificate validity unavailable"],
+    [{ ...validity, status: "unknown" }, "HTTPS certificate validity unavailable"],
+  ]) {
+    system = { ...systemFixture(), tls_certificate: value };
+    await h.context.refreshSnapshot();
+    assert.equal(row.textContent, expected);
+    assert.equal(h.elements["kernel-value"].textContent, "Linux 6.18.54");
+  }
+  for (const value of [systemFixture(), null]) {
+    system = { ...systemFixture(), tls_certificate: validity };
+    await h.context.refreshSnapshot();
+    system = value;
+    await h.context.refreshSnapshot();
+    assert.equal(row.hidden, true);
+    assert.equal(row.textContent, "");
+  }
+}
+await testTLSCertificateObservation();
+
+async function testSoCTemperatureObservation() {
+  let system = { ...systemFixture(), soc_temperature_millicelsius: 47500 };
+  const h = await createHarness(async (path) => path === "/api/v1/auth/status" ? jsonResponse({ authenticated: true }) :
+    path === "/api/v1/system" ? system ? jsonResponse(system) : jsonResponse({ error: "unavailable" }, 503) : snapshotResponse(path));
+  await settleUI();
+  const temperature = h.elements["soc-temperature-value"];
+  assert.equal(temperature.hidden, false);
+  assert.equal(temperature.textContent, "SoC 47.5 °C");
+  for (const input of ["47500", undefined, null]) {
+    system = { ...systemFixture(), soc_temperature_millicelsius: input };
+    await h.context.refreshSnapshot();
+    assert.equal(temperature.hidden, true);
+    assert.equal(temperature.textContent, "");
+  }
+  for (const [status, value, text] of [
+    ["observed", 0, "SoC 0.0 °C"],
+    ["unavailable", 47500, "SoC temperature unavailable"],
+    ["invalid-reading", 47500, "SoC temperature reading invalid"],
+    ["ambiguous-zone", 47500, "SoC temperature sensor ambiguous"],
+    ["observed", null, "SoC temperature unavailable"],
+    ["observed", 2147483648, "SoC temperature reading invalid"],
+    ["observed", "47500", "SoC temperature reading invalid"],
+    ["not-applicable", 47500, ""],
+    [{ raw: "untrusted" }, 47500, ""],
+  ]) {
+    system = { ...systemFixture(), soc_temperature_status: status, soc_temperature_millicelsius: value };
+    await h.context.refreshSnapshot();
+    assert.equal(temperature.textContent, text);
+    assert.equal(temperature.hidden, text === "");
+  }
+  system = { ...systemFixture(), soc_temperature_status: "observed", soc_temperature_millicelsius: 47500 };
+  await h.context.refreshSnapshot();
+  assert.equal(temperature.textContent, "SoC 47.5 °C");
+  const thermalReport = () => JSON.parse(new Script("supportSnapshot.serialize(Date.now())").runInContext(h.context))
+    .observations.system.soc_temperature;
+  assert.deepEqual(thermalReport(), { status: "observed", millicelsius: 47500 });
+  system = null;
+  await h.context.refreshSnapshot();
+  assert.equal(temperature.hidden, true);
+  assert.equal(temperature.textContent, "");
+  assert.equal(thermalReport(), undefined);
+}
+
+await testSoCTemperatureObservation();
 
 async function testInvalidPrivateArrayDetailCannotBecomeAnAvailableReport() {
   const arrays = { ...arraysFixture(), array_count: 1, arrays: [{ ...arraysFixture().arrays[0], members: [null] }] };
@@ -2277,7 +3420,8 @@ async function testDiagnosticByteReaderBoundariesAndCleanup() {
   const base = JSON.stringify(systemFixture());
   const encoded = new TextEncoder().encode(base);
   for (const [path, cap] of [["/api/v1/auth/status", 16384], ["/api/v1/system", 16384],
-    ["/api/v1/storage", 65536], ["/api/v1/arrays", 524288], ["/api/v1/mounts", 4194304]]) {
+    ["/api/v1/storage", 65536], ["/api/v1/arrays", 524288], ["/api/v1/mounts", 4194304],
+    ["/api/v1/nas-services/volume-capacity", 5 * 1024]]) {
     const text = base + " ".repeat(cap - encoded.length);
     const bytes = new TextEncoder().encode(text);
     response = streamResponse([bytes.subarray(0, 4093), bytes.subarray(4093)]);
@@ -2347,7 +3491,7 @@ async function testDiagnosticByteReaderBoundariesAndCleanup() {
   h.context.fetch = async () => streamResponse(many, { close: false });
   try { await assert.rejects(h.context.fetchJSON("/api/v1/mounts"), /diagnostic body unavailable/); }
   finally { h.context.fetch = previousFetch; }
-  process.stdout.write("Diagnostic byte-reader controls passed: paths=5 inclusive-limits=true UTF8-split=true cancellation-locks=true no-fallback=true fragmentation=true.\n");
+  process.stdout.write("Diagnostic byte-reader controls passed: paths=6 inclusive-limits=true UTF8-split=true cancellation-locks=true no-fallback=true fragmentation=true.\n");
 }
 await testDiagnosticByteReaderBoundariesAndCleanup();
 
@@ -2432,11 +3576,11 @@ await testNASSummaryLateReplyCannotSurviveLogout();
 await testNASSummaryLateReplyCannotSurviveLogout(true);
 
 async function testNASSummaryHTTPRefusalsAndDeadline(backup = false) {
-  for (const status of [401, 404, 503]) {
+  for (const [status, code] of [[401, "private"], [404, "private"], [503, "private"], [503, "nas_configuration_reconciliation_required"]]) {
     let failed = false;
     const h = await createHarness((path) => {
       if (path === "/api/v1/auth/status") return jsonResponse({ authenticated: !failed || status !== 401 });
-      if (path === "/api/v1/nas-services/summary" || path === "/api/v1/nas-services/backup") return jsonResponse(failed ? { error: "private" } : backup ? nasBackupFixture() : nasSummaryFixture(), failed ? status : 200);
+      if (path === "/api/v1/nas-services/summary" || path === "/api/v1/nas-services/backup") return jsonResponse(failed ? { error: code } : backup ? nasBackupFixture() : nasSummaryFixture(), failed ? status : 200);
       return snapshotResponse(path);
     });
     const load = () => backup ? h.context.exportNASPolicyBackup() : h.context.loadNASPolicySummary();
@@ -2445,6 +3589,7 @@ async function testNASSummaryHTTPRefusalsAndDeadline(backup = false) {
     assert.equal(h.elements["nas-counts"].children.length, 0);
     if (status === 401) assert.equal(h.elements["dashboard-content"].hidden, true);
     if (status === 404) assert.match(h.elements["nas-status"].textContent, /not configured/);
+    if (status === 503) assert.equal(/root console/i.test(h.elements["nas-status"].textContent), code !== "private");
     assert.equal(h.document.downloads.length, backup ? 1 : 0, "HTTP errors must not create another backup");
     assert.equal(h.requests.filter((r) => r.path.includes("nas-services")).length, 2, "no retry or legacy fallback");
   }
@@ -2518,23 +3663,25 @@ async function testNASBackupRejectsInvalidAndSupportsBoundedDensity() {
 }
 await testNASBackupRejectsInvalidAndSupportsBoundedDensity();
 
-async function nasRestoreHarness(oldCapacity = "512", capacity = "9223372036854775296") {
+async function nasRestoreHarness(oldCapacity = "512", capacity = "9223372036854775296", timing) {
   const original = nasBackupFixture().configuration;
-  original.iscsi.backings[0].capacity_bytes = Number(oldCapacity);
-  const raw = (revision) => {
+  const raw = (revision, bytes = capacity) => {
     const c = structuredClone(original), f = c.file_services;
     c.revision = f.revision = f.shares.revision = f.nfs.revision = f.nfs.volume_revision = c.iscsi.revision = c.iscsi.volume_revision = revision;
     c.iscsi.backings[0].capacity_bytes = 512;
-    return JSON.stringify(c).replace('"capacity_bytes":512', '"capacity_bytes":' + capacity);
+    return JSON.stringify(c).replace('"capacity_bytes":512', '"capacity_bytes":' + bytes);
   };
-  const state = { committed: false, saveReply: "ok", mutate: () => {} };
+  const state = { committed: false, saveReply: "ok", recoveryReply: null, savedCapacityText: null, mutate: () => {} };
   const h = await createHarness((path, options) => {
     if (path === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
     if (path === "/api/v1/auth/session") return jsonResponse({ csrf_token: "x".repeat(43) });
-    if (path === "/api/v1/nas-services/configuration" && options.method === "GET") return jsonResponse({ schema_version: 1,
-      scope: "stored-desired-nas-policy-only", revision: state.committed ? 5 : 4,
-      configuration: state.committed ? JSON.parse(raw(5)) : original,
-      backing_capacities: { lun: state.committed ? capacity : oldCapacity }, saved: false, applied: false, activation_available: false });
+    if (path === "/api/v1/nas-services/configuration" && options.method === "GET") {
+      if (state.recoveryReply) return jsonResponse(state.recoveryReply, 503);
+      const revision = state.committed ? 5 : 4, savedCapacity = state.committed ? capacity : oldCapacity;
+      const reply = { schema_version: 1, scope: "stored-desired-nas-policy-only", revision, configuration: null,
+        backing_capacities: { lun: state.savedCapacityText ?? savedCapacity }, saved: false, applied: false, activation_available: false };
+      return jsonWireResponse(JSON.stringify(reply).replace('"configuration":null', `"configuration":${raw(revision, savedCapacity)}`));
+    }
     if (path === "/api/v1/nas-services/restore-preview") {
       const expected = Number(options.headers["X-PhantoWD-Expected-Revision"]);
       const reply = { schema_version: 1, scope: "nas-policy-restore-preview-only", expected_revision: expected,
@@ -2544,12 +3691,18 @@ async function nasRestoreHarness(oldCapacity = "512", capacity = "92233720368547
     }
     if (path === "/api/v1/nas-services/configuration" && options.method === "PUT") {
       if (state.saveReply === "conflict") return jsonResponse({}, 409);
+      if (state.saveReply === "read-only") return jsonResponse({ error: "nas_configuration_read_only" }, 503);
+      if (state.saveReply === "recovery") {
+        state.recoveryReply = { error: "nas_configuration_reconciliation_required" };
+        return jsonResponse(state.recoveryReply, 503);
+      }
       state.committed = true;
+      if (state.holdSaveReply) return state.holdSaveReply();
       return state.saveReply === "lost" ? new Error("lost reply") : state.saveReply === "invalid" ? jsonResponse({}) : jsonResponse({ schema_version: 1,
         scope: "stored-desired-nas-policy-only", revision: 5, saved: true, applied: false, activation_available: false });
     }
     return snapshotResponse(path);
-  });
+  }, timing);
   const upload = '{"format":"phantowd-nas-policy-backup","schema_version":1,"configuration":' + raw(4) + '}';
   h.elements["nas-restore-file"].files = [backupFile(upload)];
   return { ...h, state, raw, upload };
@@ -2586,6 +3739,228 @@ async function testNASRestoreUncertainSaveRequiresExplicitReconciliation() {
   }
 }
 await testNASRestoreUncertainSaveRequiresExplicitReconciliation();
+
+async function testServiceHTTPDeadlineReleasesAStalledRead() {
+  let expire, finish, reads = 0;
+  const h = await createHarness((path) => {
+    if (path === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
+    if (path === "/api/v1/file-services/configuration") {
+      if (++reads === 1) return { ok: true, status: 200, json: () => new Promise((resolve) => { finish = resolve; }) };
+      return jsonResponse(serviceReply(null));
+    }
+    return snapshotResponse(path);
+  }, { setTimeout: (callback) => { expire = callback; return 1; }, clearTimeout() {} });
+  const operation = h.context.loadServicePolicy();
+  await settleUI();
+  assert.equal(typeof finish, "function");
+  expire();
+  assert.equal(await Promise.race([operation.then(() => true), settleUI().then(() => false)]), true,
+    "deadline must release the configuration read even when the response body stalls");
+  assert.equal(h.elements["service-load"].disabled, false);
+  assert.match(h.elements["service-status"].textContent, /timed out.*No save/);
+  await h.context.loadServicePolicy();
+  const status = h.elements["service-status"].textContent;
+  finish(serviceReply(savedFixture().configuration));
+  await settleUI();
+  assert.equal(h.elements["service-status"].textContent, status, "late reads must leave newer saved state alone");
+}
+await testServiceHTTPDeadlineReleasesAStalledRead();
+
+async function testFileServicesShowsTheRC0StateRefusal() {
+  for (const reason of ["read_only", "no_free_inodes", "no_available_blocks", "reconciliation_required"]) {
+    let recoverable = false;
+    const h = await serviceHarness(({ method }) => {
+      if (method === "PUT") return jsonResponse({ error: `nas_configuration_${reason}` }, 503);
+      if (recoverable && reason === "reconciliation_required") {
+        return jsonResponse({ error: "nas_configuration_reconciliation_required" }, 503);
+      }
+      return jsonResponse(serviceReply(null));
+    });
+    fillPolicy(h.elements);
+    await h.context.loadServicePolicy();
+    await h.context.prepareServiceAddition();
+    await h.context.saveServiceChange();
+    const status = h.elements["service-status"];
+    const message = {
+      read_only: /Save refused.*read-only.*root console/i,
+      no_free_inodes: /Save refused.*no free inodes.*root console/i,
+      no_available_blocks: /Save refused.*no space outside the filesystem reserve.*root console/i,
+      reconciliation_required: /Save outcome is unconfirmed.*requires recovery.*root console/i,
+    };
+    assert.match(status.textContent, message[reason]);
+    assert.equal(h.elements["service-save"].disabled, true);
+    await h.context.saveServiceChange();
+    recoverable = true;
+    await h.context.loadServicePolicy();
+    if (reason === "reconciliation_required") {
+      assert.match(status.textContent, /Save outcome is unconfirmed.*requires recovery/i);
+      assert.equal(h.elements["service-current"].hidden, true);
+      recoverable = false;
+      await h.context.loadServicePolicy();
+    }
+    assert.match(status.textContent, /saved state differs.*not retried/i);
+    assert.equal(h.requests.filter(({ options }) => options.method === "PUT").length, 1);
+  }
+}
+await testFileServicesShowsTheRC0StateRefusal();
+
+async function testNetworkTrialDeadlineRequiresAnExplicitStatusCheck() {
+  const path = "/api/v1/network/trial";
+  const offer = { slot: "lan-1", previous: "192.0.2.10/24", candidate: "192.0.2.11/24",
+    candidate_sha256: "a".repeat(64), window_seconds: 60 };
+  for (const action of ["start", "confirm"]) {
+    const confirming = action === "confirm";
+    const result = confirming ? "confirmed" : "candidate-observed";
+    let phase = confirming ? "candidate-observed" : "available";
+    let deadline, finish;
+    const h = await createHarness((url, options) => {
+      if (url === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
+      if (url === "/api/v1/auth/session") return jsonResponse({ csrf_token: "t".repeat(43) });
+      if (url === path && options.method !== "POST") return jsonResponse({ ...offer, phase });
+      if (url === (confirming ? `${path}/confirmation` : path) && options.method === "POST") {
+        phase = result;
+        return new Promise((resolve) => { finish = resolve; });
+      }
+      return snapshotResponse(url);
+    }, { setTimeout: (callback, delay) => { deadline = { callback, delay }; return 1; }, clearTimeout() {} });
+    const load = h.elements["network-trial-load"];
+    const change = h.elements[`network-trial-${action}`];
+    const message = h.elements["network-trial-message"];
+    const choices = () => h.requests.filter(({ path: url }) => url.startsWith(path));
+    await load.listeners.get("click")();
+    change.focus();
+    const operation = change.listeners.get("click")();
+    await settleUI();
+    assert.equal(typeof finish, "function");
+    assert.equal(h.document.activeElement, load);
+    assert.equal(load.getAttribute("aria-busy"), "true");
+    assert.equal(deadline.delay, confirming ? 10000 : 20000);
+    deadline.callback();
+    assert.equal(await Promise.race([operation.then(() => true), settleUI().then(() => false)]), true,
+      `${action} must release the panel at the deadline even when fetch has not settled`);
+    assert.equal(load.getAttribute("aria-busy"), null);
+    assert.match(message.textContent, /outcome unavailable.*Check the current trial/);
+    assert.equal(h.elements["network-trial-start"].hidden, true);
+    assert.equal(h.elements["network-trial-confirm"].hidden, true);
+    await change.listeners.get("click")();
+    assert.equal(choices().length, 2);
+    finish(jsonResponse(confirming ? { confirmed: true } : { ...offer, phase }));
+    await settleUI();
+    assert.match(message.textContent, /outcome unavailable/);
+    assert.equal(h.document.activeElement, load);
+    await load.listeners.get("click")();
+    assert.match(message.textContent, confirming ? /Confirmation is recorded/ : /An unconfirmed address expires/);
+    assert.equal(choices().length, 3);
+    assert.equal(choices().filter(({ options }) => options.method === "POST").length, 1);
+  }
+}
+await testNetworkTrialDeadlineRequiresAnExplicitStatusCheck();
+
+async function testNetworkTrialShowsTheObservedLease() {
+  const path = "/api/v1/network/trial";
+  const offer = { slot: "lan-1", previous: "192.0.2.10/24", candidate: "192.0.2.11/24",
+    candidate_sha256: "a".repeat(64), window_seconds: 60, phase: "candidate-observed" };
+  let observed = { ...offer, remaining_seconds: 7 };
+  const h = await createHarness((request) => {
+    if (request === "/api/v1/auth/status") return jsonResponse({ authenticated: true });
+    if (request === "/api/v1/auth/session") return jsonResponse({ csrf_token: "a".repeat(43) });
+    if (request === path) return jsonResponse(observed);
+    if (request === `${path}/confirmation`) return jsonResponse({ confirmed: true });
+    return snapshotResponse(request);
+  });
+  const message = h.elements["network-trial-message"];
+  await h.context.manageNetworkTrial("load");
+  assert.match(message.textContent, /7 whole seconds remained at the last check/);
+  assert.doesNotMatch(message.textContent, /60 whole seconds/);
+  await h.context.manageNetworkTrial("confirm");
+  assert.match(message.textContent, /Confirmation is recorded/);
+  assert.doesNotMatch(message.textContent, /remained at the last check/);
+  observed = { ...offer, remaining_seconds: 0 };
+  await h.context.manageNetworkTrial("load");
+  assert.match(message.textContent, /Less than one second remained at the last check/);
+  for (const invalid of [{ ...offer, remaining_seconds: 61 }, { ...offer, remaining_seconds: -1 },
+    { ...offer, remaining_seconds: null }, { ...offer, phase: "confirmed", remaining_seconds: 7 }]) {
+    observed = invalid;
+    await h.context.manageNetworkTrial("load");
+    assert.match(message.textContent, /address trial is unavailable/);
+    assert.equal(h.elements["network-trial-confirm"].hidden, true);
+  }
+  observed = offer;
+  await h.context.manageNetworkTrial("load");
+  assert.match(message.textContent, /An unconfirmed address expires/);
+}
+await testNetworkTrialShowsTheObservedLease();
+
+async function testNASRestoreDeadlineKeepsAStalledSaveUnconfirmed() {
+  let expire, finish;
+  const h = await nasRestoreHarness(undefined, undefined,
+    { setTimeout: (callback) => { expire = callback; return 1; }, clearTimeout() {} });
+  h.state.holdSaveReply = () => new Promise((resolve) => { finish = resolve; });
+  await h.context.previewNASRestore();
+  const operation = h.context.saveNASRestore();
+  await settleUI();
+  assert.equal(typeof finish, "function");
+  expire();
+  assert.equal(await Promise.race([operation.then(() => true), settleUI().then(() => false)]), true,
+    "deadline must release the configuration write even when the connection stalls");
+  const status = h.elements["nas-restore-status"];
+  assert.match(status.textContent, /not confirmed.*no automatic retry/i);
+  assert.equal(h.elements["nas-restore-preview"].disabled, false);
+  assert.equal(h.elements["nas-restore-save"].disabled, true);
+  finish(jsonResponse({ schema_version: 1, scope: "stored-desired-nas-policy-only", revision: 5,
+    saved: true, applied: false, activation_available: false }));
+  await settleUI();
+  assert.match(status.textContent, /not confirmed.*no automatic retry/i);
+  await h.context.saveNASRestore();
+  await h.context.previewNASRestore();
+  assert.match(status.textContent, /definitions match.*does not confirm receipt.*Nothing was retried/);
+  assert.equal(h.requests.filter((r) => r.options.method === "PUT").length, 1);
+}
+await testNASRestoreDeadlineKeepsAStalledSaveUnconfirmed();
+
+async function testNASRestoreNamesConsoleRecoveryAndKeepsTheAttempt() {
+  const h = await nasRestoreHarness();
+  h.state.saveReply = "recovery";
+  await h.context.previewNASRestore();
+  await h.context.saveNASRestore();
+  const status = h.elements["nas-restore-status"];
+  assert.match(status.textContent, /save outcome.*unconfirmed.*root console/i);
+  assert.equal(h.elements["dashboard-content"].hidden, false);
+  assert.equal(h.elements["nas-restore-save"].disabled, true);
+  assert.equal(h.elements["nas-restore-file"].disabled, true);
+
+  await h.context.previewNASRestore();
+  assert.match(status.textContent, /root console/i);
+  assert.equal(h.requests.filter((r) => r.path.endsWith("/restore-preview")).length, 1);
+  await h.context.saveNASRestore();
+  assert.equal(h.requests.filter((r) => r.options.method === "PUT").length, 1);
+
+  h.state.recoveryReply = null;
+  await h.context.previewNASRestore();
+  assert.match(status.textContent, /definitions differ.*Nothing was retried/);
+  assert.equal(h.elements["nas-restore-file"].disabled, false);
+  assert.equal(h.elements["nas-restore-save"].disabled, true);
+
+  const unknown = await nasRestoreHarness();
+  unknown.state.recoveryReply = { error: "nas_configuration_reconciliation_required", unexpected: "ignored" };
+  await unknown.context.previewNASRestore();
+  assert.match(unknown.elements["nas-restore-status"].textContent, /unavailable, disabled or busy/i);
+  assert.doesNotMatch(unknown.elements["nas-restore-status"].textContent, /root console|ignored/i);
+}
+await testNASRestoreNamesConsoleRecoveryAndKeepsTheAttempt();
+
+async function testNASRestoreNamesReadOnlySaveRefusal() {
+  const h = await nasRestoreHarness();
+  h.state.saveReply = "read-only";
+  await h.context.previewNASRestore();
+  await h.context.saveNASRestore();
+  assert.match(h.elements["nas-restore-status"].textContent, /save refused.*read-only.*root console/i);
+  assert.equal(h.state.committed, false);
+  await h.context.saveNASRestore();
+  assert.equal(h.requests.filter((r) => r.options.method === "PUT").length, 1);
+}
+await testNASRestoreNamesReadOnlySaveRefusal();
+
 async function testNASRestoreRejectsInconsistentExactComparison() {
   const h = await nasRestoreHarness("9223372036854773760", "9223372036854774272");
   assert.equal(Number("9223372036854773760"), Number("9223372036854774272"), "fixture must collide as IEEE doubles");
@@ -2595,6 +3970,30 @@ async function testNASRestoreRejectsInconsistentExactComparison() {
   assert.equal(h.elements["nas-restore-review"].hidden, true);
 }
 await testNASRestoreRejectsInconsistentExactComparison();
+
+async function testNASRestoreChecksExactCapacityAgainstTheJSONSentForSave() {
+  const original = "9223372036854773760", candidate = "9223372036854774272";
+  assert.equal(Number(original), Number(candidate), "fixture capacities must collide as JavaScript numbers");
+  for (const where of ["current", "candidate"]) {
+    const h = where === "current" ? await nasRestoreHarness(original, "512") : await nasRestoreHarness("512", candidate);
+    if (where === "current") h.state.savedCapacityText = candidate;
+    else h.state.mutate = (reply) => { reply.backing_capacities.lun = original; };
+    await h.context.previewNASRestore();
+    assert.equal(h.elements["nas-restore-review"].hidden, true, `${where} capacity mismatch must prevent review`);
+    assert.equal(h.elements["nas-restore-save"].disabled, true);
+    await h.context.saveNASRestore();
+    assert.equal(h.requests.filter(({ options }) => options.method === "PUT").length, 0);
+  }
+  for (const capacity of ["1024", candidate]) {
+    const h = await nasRestoreHarness("512", capacity);
+    h.context.JSON = { stringify: JSON.stringify,
+      parse: (text, revive) => JSON.parse(text, revive && function (key, value) { return revive.call(this, key, value); }) };
+    await h.context.previewNASRestore();
+    assert.equal(h.elements["nas-restore-review"].hidden, capacity === candidate,
+      "without numeric source tokens, review accepts only safe integer capacities");
+  }
+}
+await testNASRestoreChecksExactCapacityAgainstTheJSONSentForSave();
 
 
 async function testNASRestorePresentationAndRefusals() {

@@ -6,6 +6,11 @@ log_file="${2:-$images_dir/qemu-smoke.log}"
 expected_kernel="${3:-}"
 qemu_binary="${QEMU_SYSTEM_ARM:-qemu-system-arm}"
 script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+legacy_nfs_base=${PHANTOWD_QEMU_NFS_LEGACY_BASE:-0}
+case "$legacy_nfs_base" in
+    0|1) ;;
+    *) echo 'PHANTOWD_QEMU_NFS_LEGACY_BASE must be 0 or 1' >&2; exit 1 ;;
+esac
 smoke_timeout=${PHANTOWD_QEMU_SMOKE_TIMEOUT_SECONDS:-240}
 case "$smoke_timeout" in
     ''|*[!0-9]*|0*)
@@ -65,6 +70,10 @@ cp "$fixture_dir/collision.raw" "$fixture_dir/collision-clone.raw"
 # snapshot-mode guest. mdadm/mkfs writes are discarded with QEMU's overlays.
 truncate -s 32M "$fixture_dir/md-member-a.raw" "$fixture_dir/md-member-b.raw"
 
+# Set short inquiry identifiers separately from the long synthetic serials.
+# The root and collision disks deliberately retain identical VPD identities.
+# Use untagged commands on the emulated LSI bus. Tagged reselection stalled
+# this fixture while the kernel was rebuilding the disposable RAID1 mirror.
 : > "$log_file"
 "$qemu_binary" \
     -M versatilepb \
@@ -74,23 +83,23 @@ truncate -s 32M "$fixture_dir/md-member-a.raw" "$fixture_dir/md-member-b.raw"
     -dtb "$images_dir/versatile-pb.dtb" \
     -drive "file=$images_dir/rootfs.ext2,if=none,id=rootdisk,format=raw" \
     -device lsi53c895a,id=scsi0 \
-    -device "scsi-hd,bus=scsi0.0,drive=rootdisk,serial=PHANTOWD-QEMU-SERIAL-01,wwn=0x500f000000000001" \
+    -device "scsi-hd,bus=scsi0.0,drive=rootdisk,serial=PHANTOWD-QEMU-SERIAL-01,wwn=0x500f000000000001,device_id=PHANTOWD-ROOT" \
     -drive "file=$fixture_dir/data.ext2,if=none,id=testdisk,format=raw" \
-    -device "scsi-hd,bus=scsi0.0,drive=testdisk,serial=PHANTOWD-QEMU-DATA-01,wwn=0x500f000000000002" \
+    -device "scsi-hd,bus=scsi0.0,drive=testdisk,serial=PHANTOWD-QEMU-DATA-01,wwn=0x500f000000000002,device_id=PHANTOWD-DATA" \
     -drive "file=$fixture_dir/clone.ext2,if=none,id=clonedisk,format=raw,readonly=on" \
-    -device "scsi-hd,bus=scsi0.0,drive=clonedisk,serial=PHANTOWD-QEMU-CLONE-01,wwn=0x500f000000000003" \
+    -device "scsi-hd,bus=scsi0.0,drive=clonedisk,serial=PHANTOWD-QEMU-CLONE-01,wwn=0x500f000000000003,device_id=PHANTOWD-CLONE" \
     -drive "file=$fixture_dir/collision.raw,if=none,id=collisiondisk,format=raw,readonly=on" \
-    -device "scsi-hd,bus=scsi0.0,drive=collisiondisk,serial=PHANTOWD-QEMU-SERIAL-01,wwn=0x500f000000000001" \
+    -device "scsi-hd,bus=scsi0.0,drive=collisiondisk,serial=PHANTOWD-QEMU-SERIAL-01,wwn=0x500f000000000001,device_id=PHANTOWD-ROOT" \
     -drive "file=$fixture_dir/md-member-a.raw,if=none,id=mdmembera,format=raw,snapshot=on" \
     -device "scsi-hd,bus=scsi0.0,drive=mdmembera,serial=PHANTOWD-QEMU-MD-A,wwn=0x500f000000000004" \
     -drive "file=$fixture_dir/md-member-b.raw,if=none,id=mdmemberb,format=raw,snapshot=on" \
     -device "scsi-hd,bus=scsi0.0,drive=mdmemberb,serial=PHANTOWD-QEMU-MD-B,wwn=0x500f000000000005" \
     -drive "file=$fixture_dir/collision-clone.raw,if=none,id=collisionclone,format=raw,readonly=on" \
-    -device "scsi-hd,bus=scsi0.0,drive=collisionclone,serial=PHANTOWD-GPT-CLONE-01,wwn=0x500f000000000006" \
+    -device "scsi-hd,bus=scsi0.0,drive=collisionclone,serial=PHANTOWD-GPT-CLONE-01,wwn=0x500f000000000006,device_id=PHANTOWD-GPT-CLONE" \
     -object rng-random,id=rng0,filename=/dev/urandom \
     -device virtio-rng-pci,rng=rng0 \
     -snapshot \
-    -append "rootwait root=/dev/sda console=ttyAMA0,115200 phantowd_nfs_kernel_smoke=1" \
+    -append "rootwait root=/dev/sda console=ttyAMA0,115200 phantowd_nfs_kernel_smoke=1 sym53c8xx.cmd_per_lun=0" \
     -display none \
     -serial stdio \
     -monitor none \
@@ -164,6 +173,10 @@ while [ "$attempt" -lt "$smoke_timeout" ]; do
         fi
         if ! grep -F 'PHANTOWD_FILE_SERVICE_PLAN_READY snapshot=complete-mounted-owner-set-nonempty roster_lease=all_member_owned descriptor_revoked=true owner_scope=fixture_complete volume_count=1 revisions=bound fresh_check=passed parser=testparm isolated_candidate=true declared_root=bound json=false activation=false compatibility=synthetic-ext2 scope=disposable-qemu-only' "$log_file" >/dev/null; then
             echo "Missing internal file-service plan assertion" >&2
+            exit 1
+        fi
+        if ! sed 's/\r$//' "$log_file" | grep -Fx 'PHANTOWD_SAMBA_SHARE_HANDOFF_READY policy=declared original=true stale=refused foreign=refused close_order=verified' >/dev/null; then
+            echo 'Missing retained Samba share handoff assertion' >&2
             exit 1
         fi
         if ! test "$(sed 's/\r$//' "$log_file" | grep -Fxc 'PHANTOWD_M24_NATIVE_ENROLLMENT_LOOKUP_READY accounts=2 before_enrollment=true private_groups=true files_only=true foreign_omitted=true journals_unchanged=true json_refused=true installed=false activation=false scope=disposable-qemu-only')" -eq 1; then
@@ -398,6 +411,10 @@ while [ "$attempt" -lt "$smoke_timeout" ]; do
             echo 'Missing real disposable RAID1 mount-graph assertion' >&2
             exit 1
         fi
+        if ! awk '{ sub(/\r$/, "") } $0=="PHANTOWD_MD_REBUILD_READY degraded=true original_array=true degraded_write_synced=true healthy_after_readd=true rebuilt_member_only=true checkpoints=verified filesystem_uuid=retained scope=disposable-qemu-only" { n++ } END { exit(n!=1) }' "$log_file"; then
+            echo 'Missing disposable RAID1 degraded-write and rebuilt-member readback assertion' >&2
+            exit 1
+        fi
         if ! grep -F 'PHANTOWD_MD_FILESYSTEM_IDENTITY_READY filesystem_to_md=true md_uuid_internal=true members=2 readonly_mount=true conflict_free=true scope=disposable-qemu-only' "$log_file" >/dev/null; then
             echo 'Missing mounted filesystem to MD/member identity assertion' >&2
             exit 1
@@ -506,6 +523,10 @@ while [ "$attempt" -lt "$smoke_timeout" ]; do
             echo 'Missing retained SMART descriptor-generation assertion' >&2
             exit 1
         fi
+        if ! grep -F 'PHANTOWD_SMART_CENSUS_FIXED_OPEN_READY leaves=7 post_open_failure_refused=true borrowed_fds_closed=true witness_release=true scope=disposable-qemu-only' "$log_file" >/dev/null; then
+            echo 'ARMv5 complete-census fixed device handoff did not complete' >&2
+            exit 1
+        fi
         if ! grep -F 'PHANTOWD_SMART_CENSUS_WITNESS_SET_READY leaves=7 complete=true partial_refused=true rollback_no_leak=true caller_close=true review_pins_retained=true reader_failure_sticky=true explicit_release=true content_read=false smart_command=false scope=qemu-fixture-only' "$log_file" >/dev/null; then
             echo 'Missing complete retained SMART census-set assertion' >&2
             exit 1
@@ -546,12 +567,48 @@ while [ "$attempt" -lt "$smoke_timeout" ]; do
             echo 'Owned NFS plan activation/read-only/teardown assertion missing' >&2
             exit 1
         fi
+        if ! awk '{ sub(/\r$/, "") } $0=="PHANTOWD_NFS_LINUX_OWNER_READY input_owner=exclusive duplicate=refused live_close=refused borrowed_claims=retained shutdown=verified scope=qemu-loopback-only" { n++ } END { exit(n!=1) }' "$log_file"; then
+            echo 'Linux NFS exclusive input transfer assertion missing' >&2
+            exit 1
+        fi
+        if ! awk '{ sub(/\r$/, "") } $0=="PHANTOWD_NFS_LINUX_KERNEL_READY grants=retained swapped_namespace=refused lock=exclusive lifetimes=2 threads=verified scope=qemu-loopback-only" { n++ } END { exit(n!=1) }' "$log_file"; then
+            echo 'Linux NFSD retained kernel admission assertion missing' >&2
+            exit 1
+        fi
+        if ! awk '{ sub(/\r$/, "") } $0=="PHANTOWD_NFS_MANAGED_RPC_READY code=retained order=verified live_close=refused helpers=reaped lifetimes=2 scope=qemu-loopback-only" { n++ } END { exit(n!=1) }' "$log_file"; then
+            echo 'Managed NFS RPC helper assertion missing' >&2
+            exit 1
+        fi
+        if ! awk '{ sub(/\r$/, "") } $0=="PHANTOWD_NFS_RPC_LOCAL_READY peer=owned inode=retained foreign=refused shutdown=absent lifetimes=2 scope=qemu-loopback-only" { n++ } END { exit(n!=1) }' "$log_file"; then
+            echo 'Managed NFS local RPC ownership assertion missing' >&2
+            exit 1
+        fi
+        if ! awk '{ sub(/\r$/, "") } $0=="PHANTOWD_NFS_MOUNT_TRANSPORT_READY profile=tcp port=20048 listener=owned occupied_udp=refused teardown=verified lifetimes=2 scope=qemu-loopback-only" { n++ } END { exit(n!=1) }' "$log_file"; then
+            echo 'Managed NFS mount transport assertion missing' >&2
+            exit 1
+        fi
+        if ! awk '{ sub(/\r$/, "") } $0=="PHANTOWD_NFS_MANAGED_EXPORTS_READY candidate=retained readback=exact live_close=refused withdrawal=verified lifetimes=2 scope=qemu-loopback-only" { n++ } END { exit(n!=1) }' "$log_file"; then
+            echo 'Managed NFS export and withdrawal assertion missing' >&2
+            exit 1
+        fi
+        if ! awk '{ sub(/\r$/, "") } $0=="PHANTOWD_NFS_MANAGED_RUNTIME_READY grants=retained rollback=verified lifetimes=2 teardown=verified scope=qemu-loopback-only" { n++ } END { exit(n!=1) }' "$log_file"; then
+            echo 'Managed NFS runtime construction and teardown assertion missing' >&2
+            exit 1
+        fi
+        if ! awk '{ sub(/\r$/, "") } $0=="PHANTOWD_NFS_PRIVATE_STATE_READY etab=private rmtab=private defaults=unchanged stale=refused lifetimes=2 cleanup=verified scope=qemu-loopback-only" { n++ } END { exit(n!=1) }' "$log_file"; then
+            echo 'Managed NFS private state assertion missing' >&2
+            exit 1
+        fi
         if ! awk '{ sub(/\r$/, "") } $0=="PHANTOWD_NFS_POLICY_ACTIVATION_READY original_policy=true revision=1 update_while_running=busy active_bytes_unchanged=true update_after_close=committed released_after_stop=true kernel_backend=true activation=true scope=qemu-loopback-only" { n++ } END { exit(n!=1) }' "$log_file"; then
             echo 'Original NAS-policy NFS activation assertion missing' >&2
             exit 1
         fi
         if ! awk '{ sub(/\r$/, "") } $0=="PHANTOWD_NFS_POLICY_REAPPLY_READY revision=2 lifetimes=2 original_policy=true fresh_claims=true read=true write=sync-verified uid_gid=verified old_owner=inert teardown=clean kernel_backend=true activation=true scope=qemu-loopback-only" { n++ } END { exit(n!=1) }' "$log_file"; then
             echo 'Saved NAS-policy NFS read-write reactivation assertion missing' >&2
+            exit 1
+        fi
+        if ! awk '{ sub(/\r$/, "") } $0=="PHANTOWD_NFS_OWNER_TCP_REBIND_READY previous_server_time_wait=true live_duplicate_refused=true reapply=true teardown=clean scope=qemu-loopback-only" { n++ } END { exit(n!=1) }' "$log_file"; then
+            echo "Missing server-side TCP TIME_WAIT NFS owner rebind assertion" >&2
             exit 1
         fi
         if ! awk '{ sub(/\r$/, "") } $0=="PHANTOWD_NFS_ORDERED_POLICY_READY original_owner=true ordered_writer=true receipt=verified reactivation=verified kernel_backend=true activation=true scope=qemu-loopback-only" { n++ } END { exit(n!=1) }' "$log_file"; then
@@ -580,6 +637,10 @@ while [ "$attempt" -lt "$smoke_timeout" ]; do
         fi
         if ! awk '{ sub(/\r$/, "") } $0=="PHANTOWD_ADMIN_STATE_GRANT_READY standard_main=true modes=directory-fd,path api_uid=65534 private_parent=denied credentials_retained=true original_directory=true scope=disposable-qemu-only" { n++ } END { exit(n!=1) }' "$log_file"; then
             echo 'Inherited administrator directory assertion missing' >&2
+            exit 1
+        fi
+        if ! awk '{ sub(/\r$/, "") } $0=="PHANTOWD_TLS_IDENTITY_GRANT_READY standard_main=true modes=bundle-fd,paths api_uid=65534 private_parent=denied https=verified scope=disposable-qemu-only" { n++ } END { exit(n!=1) }' "$log_file"; then
+            echo 'Inherited TLS identity assertion missing' >&2
             exit 1
         fi
         if ! awk '{ sub(/\r$/, "") } $0=="PHANTOWD_NAS_ORDERED_OWNER_READY standard_main=true https=verified original_owner=true leases=retained ordered_writer=true receipt=verified scope=disposable-qemu-only" { n++ } END { exit(n!=1) }' "$log_file"; then
@@ -638,12 +699,19 @@ while [ "$attempt" -lt "$smoke_timeout" ]; do
         kill "$qemu_pid"
         wait "$qemu_pid" 2>/dev/null || true
         qemu_pid=
-        python3 "$script_dir/qemu-nfs-peer.py" "$images_dir" "$log_file.peer" || {
+        (
+            set --
+            if [ "$legacy_nfs_base" -eq 1 ]; then
+                set -- --legacy-base
+            fi
+            exec python3 "$script_dir/qemu-nfs-peer.py" "$@" "$images_dir" "$log_file.peer"
+        ) || {
             cat "$log_file.peer.server" "$log_file.peer.client" >> "$log_file"
             tail -n 80 "$log_file" >&2
             exit 1
         }
         cat "$log_file.peer.server" "$log_file.peer.client" >> "$log_file"
+        sh "$script_dir/tests/test-qemu-nas-policy-boot-log.sh"
         if ! sh "$script_dir/qemu-nas-policy-boot.sh" "$images_dir" "$log_file.nas-boot"; then
             cat "$log_file.nas-boot" >> "$log_file"
             exit 1

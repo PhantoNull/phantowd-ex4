@@ -8,6 +8,19 @@ mount -t tmpfs -o size=4m,mode=0700 tmpfs /run || exit 1
 mkdir /run/corpus || exit 1
 export PHANTOWD_SMART_REPLAY_CORPUS=/run/corpus PHANTOWD_REPLAY_VERSION=7.5
 failed=0
+read -r PHANTOWD_SMART_CAPTURE_PROGRAM_SHA256 </usr/share/phantowd-smart-replay/producer.sha256 || exit 1
+case "$PHANTOWD_SMART_CAPTURE_PROGRAM_SHA256" in
+    ''|*[!0-9a-f]*) exit 1 ;;
+esac
+[ "${#PHANTOWD_SMART_CAPTURE_PROGRAM_SHA256}" -eq 64 ] || exit 1
+producer=$(sha256sum /usr/sbin/phantowd-smartctl-replay) || exit 1
+if [ "$PHANTOWD_SMART_CAPTURE_PROGRAM_SHA256" != "${producer%% *}" ]; then
+    echo 'PHANTOWD_SMART_ARM_PRODUCER_DIGEST_REFUSED'
+    sync
+    reboot -f
+    exit 1
+fi
+export PHANTOWD_SMART_CAPTURE_PROGRAM_SHA256
 # Bound accidental output growth; the Go reader separately enforces 64KiB.
 ulimit -f 128 || exit 1
 for entry in pass:0 fail:8 partial-fail:12 partial-pass:4 unsupported:4 disabled:0 empty:2; do

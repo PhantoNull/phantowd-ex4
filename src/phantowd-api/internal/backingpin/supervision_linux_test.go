@@ -10,8 +10,59 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/servicestatus"
 )
+
+func TestNetworkTargetWatchLeavesAnIdleIntervalAfterSlowObservation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		owner, _ := lifecycleOwner(t)
+		if err := owner.start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if err := owner.stop(context.Background()); err != nil {
+				t.Error(err)
+			}
+		}()
+		const slow = writableSupervisionInterval + writableSupervisionInterval/2
+		started := make(chan time.Time, 2)
+		first := true
+		target := &NetworkTarget{
+			owner: owner,
+			done:  make(chan struct{}),
+			verify: func(context.Context) error {
+				started <- time.Now()
+				if first {
+					first = false
+					time.Sleep(slow)
+				}
+				return nil
+			},
+		}
+		go target.watch(ctx)
+		defer func() {
+			cancel()
+			<-target.done
+		}()
+
+		initial := <-started
+		if state, _ := target.RuntimeStatus(); state != servicestatus.Transitioning {
+			t.Fatalf("status during the current observation = %v, want transitioning", state)
+		}
+		time.Sleep(slow + writableSupervisionInterval/2)
+		if state, reason := target.RuntimeStatus(); state != servicestatus.Admitted || reason != 0 {
+			t.Fatalf("status between observations = %v, reason = %v, want admitted", state, reason)
+		}
+		if elapsed := (<-started).Sub(initial); elapsed != slow+writableSupervisionInterval {
+			t.Fatalf("next scan began after %v, want %v", elapsed, slow+writableSupervisionInterval)
+		}
+	})
+}
 
 func startLifecycleSupervisor(t *testing.T, owner *writableOwner) (context.CancelFunc, <-chan error) {
 	t.Helper()

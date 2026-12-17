@@ -40,11 +40,25 @@ func buildReleaseManifest(args []string, output io.Writer) (int, error) {
 	flags.Var(&artifacts, "artifact", "explicit NAME:ROLE payload; repeat up to 16 times")
 	publicPath := flags.String("public-key", "", "raw 32-byte public key; no private key is accepted")
 	directory := flags.String("artifacts", "", "existing directory containing regular payload files")
+	comparisonInput := bindRC0ComparisonReceiptFlags(flags, "rc0-comparison-receipt")
+	checksumsPath := expectedArtifactChecksumsFlag(flags)
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *publicPath == "" || *directory == "" ||
 		len(revisions) == 0 || len(artifacts) == 0 {
-		return 1, errors.New("usage: phantowd-lab build-release-manifest --artifacts DIR --public-key FILE --release-version VERSION --channel stable|beta|nightly --model ID --revision ID --source-commit SHA --buildroot-version VERSION --kernel-version VERSION --minimum-installer VERSION --artifact NAME:ROLE [--revision ID ...] [--artifact NAME:ROLE ...]")
+		return 1, errors.New("usage: phantowd-lab build-release-manifest --artifacts DIR --public-key FILE --release-version VERSION --channel stable|beta|nightly --model ID --revision ID [--source-commit SHA] [--rc0-comparison-receipt FILE [--rc0-comparison-receipt-sha256 SHA256] | --expected-artifact-checksums FILE] [--buildroot-version VERSION] [--kernel-version VERSION] --minimum-installer VERSION --artifact NAME:ROLE [--revision ID ...] [--artifact NAME:ROLE ...]")
+	}
+	if comparisonInput.path != "" && *checksumsPath != "" {
+		return 1, errors.New("use either the RC0 comparison receipt or separate artifact checksums")
 	}
 	spec.HardwareRevisions = revisions
+	comparison, err := comparisonInput.read()
+	if err != nil {
+		return 1, err
+	}
+	spec.RC0Comparison = comparison
+	spec.ExpectedArtifactChecksums, err = readExpectedArtifactChecksums(*checksumsPath)
+	if err != nil {
+		return 1, err
+	}
 	payloads := make([]releaseverify.PayloadSpec, len(artifacts))
 	for i, value := range artifacts {
 		name, role, ok := strings.Cut(value, ":")

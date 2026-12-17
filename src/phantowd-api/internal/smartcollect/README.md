@@ -13,15 +13,23 @@ The future trusted provider must supply complete, unambiguous whole-disk
 eligibility and retain the correct generation-bound descriptor. No such physical
 provider or least-privilege command boundary is implemented by this coordinator.
 
+`NewStandbyCheck` fixes the SMART 7.5 parser profile for a trusted backend
+using `-n standby,3,5`. Standby skips and failed power checks pass the same
+source and settled-process checks as health reports. Both carry no health
+assessment. The provider must still pin the exact runtime and qualify standby
+behavior on the supported hardware before using this profile with devices.
+
 Collection admits only one operation, with no queue or detached worker. It
 refuses value copies of its constructor-issued handle, preventing a copy from
 forking close/review state while retaining the same backend. It
 observes the exact source before capture, requires the backend to have no active
 process, captures once, verifies settled ownership, parses with `smartreport`
-and re-observes the exact source before publication. Missing/incomplete/ambiguous
-or changed source permanently quarantines the instance; restoration cannot
-resume it. Signals, timeouts, cancellation, non-8-bit exits, oversized output and
-malformed reports return no sample, never a reassuring partial success.
+and re-observes the exact source before returning a result. A failed command
+or invalid report still requires that recheck. An incomplete, ambiguous or
+changed source keeps the collector in review, including when a started capture
+is canceled or expires before the recheck can finish. Signals, timeouts,
+cancellation, non-8-bit exits, oversized output and malformed reports return
+no sample.
 
 The backend is trusted in-process infrastructure, not HTTP input or an arbitrary
 callback supplied per operation. `Capture` must own and reap its exact child,

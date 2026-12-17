@@ -5,7 +5,7 @@ set -euo pipefail
 
 buildroot=${1:?usage: test-buildroot-download-patch.sh BUILDROOT_SOURCE}
 repo=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
-patch_file="$repo/support/buildroot-patches/2025.02.18/0003-download-remove-archive-temporary-marker.patch"
+patch_file="$repo/support/buildroot-patches/2025.02.20/0003-download-remove-archive-temporary-marker.patch"
 applier="$repo/support/container/apply-buildroot-download-cleanup.sh"
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/phantowd-download-patch.XXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT

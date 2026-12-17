@@ -41,7 +41,8 @@ prefetch() {
         esac
         set -- "$@" "$url" "/var/cache/apt/archives/$file" "$hash"
     done < "$plan"
-    [ "$#" -eq 0 ] || apt-helper -o Acquire::Retries=0 \
+    # Retry a transient package transfer once within the outer install deadline.
+    [ "$#" -eq 0 ] || apt-helper -o Acquire::Retries=1 \
         -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 \
         -o Acquire::https::CAInfo=/usr/share/phantowd-sdk-bootstrap-ca.crt \
         download-file "$@"

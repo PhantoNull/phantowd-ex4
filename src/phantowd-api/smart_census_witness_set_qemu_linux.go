@@ -22,8 +22,9 @@ import (
 // A fixed reader with test-only injected read failure, not a sysfs mutation,
 // hardware hotplug simulation, replacement backend or product provider.
 type qemuSMARTWitnessSetFS struct {
-	base fs.FS
-	fail bool
+	base          fs.FS
+	fail          bool
+	reads, failAt int
 }
 
 var _ fs.ReadLinkFS = (*qemuSMARTWitnessSetFS)(nil)
@@ -40,6 +41,16 @@ func (f *qemuSMARTWitnessSetFS) ReadLink(name string) (string, error) {
 		return "", fs.ErrInvalid
 	}
 	return fs.ReadLink(f.base, name)
+}
+
+func (f *qemuSMARTWitnessSetFS) ReadDir(name string) ([]fs.DirEntry, error) {
+	if name == "class/block" {
+		f.reads++
+		if f.failAt == f.reads {
+			return nil, fs.ErrInvalid
+		}
+	}
+	return fs.ReadDir(f.base, name)
 }
 
 func (f *qemuSMARTWitnessSetFS) Lstat(name string) (fs.FileInfo, error) {
@@ -77,7 +88,7 @@ func exerciseQEMUSMARTCensusWitnessSet() error {
 			source.File.Close()
 		}
 	}()
-	if s, err := retainSMARTCensusWitnessSet(ctx, reader, sources[:len(sources)-1]); s != nil || !errors.Is(err, smartdevice.ErrUnsafe) {
+	if s, err := retainSMARTCensusWitnessSet(ctx, reader, census, sources[:len(sources)-1]); s != nil || !errors.Is(err, smartdevice.ErrUnsafe) {
 		if s != nil {
 			s.Close(context.Background())
 		}
@@ -90,7 +101,7 @@ func exerciseQEMUSMARTCensusWitnessSet() error {
 	defer invalid.Close()
 	bad := append([]volumeprobe.BlockDeviceSource{}, sources...)
 	bad[len(bad)-1].File = invalid
-	if s, err := retainSMARTCensusWitnessSet(ctx, reader, bad); s != nil || !errors.Is(err, smartdevice.ErrUnsafe) {
+	if s, err := retainSMARTCensusWitnessSet(ctx, reader, census, bad); s != nil || !errors.Is(err, smartdevice.ErrUnsafe) {
 		if s != nil {
 			s.Close(context.Background())
 		}
@@ -105,7 +116,7 @@ func exerciseQEMUSMARTCensusWitnessSet() error {
 	for left, right := 0, len(reversed)-1; left < right; left, right = left+1, right-1 {
 		reversed[left], reversed[right] = reversed[right], reversed[left]
 	}
-	s, err := retainSMARTCensusWitnessSet(ctx, reader, reversed)
+	s, err := retainSMARTCensusWitnessSet(ctx, reader, census, reversed)
 	if err != nil {
 		return errors.New("SMART complete set retain failed")
 	}
@@ -137,6 +148,34 @@ func exerciseQEMUSMARTCensusWitnessSet() error {
 	}
 	if count, err := qemuSMARTSourceFDCount(devices); err != nil || count != initialFDs {
 		return errors.New("SMART set explicit release leaked block descriptors")
+	}
+
+	// Fail the first read of the post-open reconciliation. The earlier full
+	// census reads the block directory twice before the fixed opener runs.
+	reader.failAt = reader.reads + 3
+	if set, err := openSMARTCensusWitnessSet(ctx, reader, census); set != nil || !errors.Is(err, smartdevice.ErrUnsafe) || reader.reads != reader.failAt {
+		if set != nil {
+			set.Close(context.Background())
+		}
+		return errors.New("SMART fixed opener accepted failed post-open census")
+	}
+	reader.failAt = 0
+	if count, err := qemuSMARTSourceFDCount(devices); err != nil || count != initialFDs {
+		return errors.New("SMART fixed opener leaked a source after failed handoff")
+	}
+	set, err := openSMARTCensusWitnessSet(ctx, reader, census)
+	if err != nil {
+		return errors.New("SMART fixed opener refused complete handoff")
+	}
+	defer set.Close(context.Background())
+	if count, err := qemuSMARTSourceFDCount(devices); err != nil || count != initialFDs+len(devices) || set.Check(ctx) != nil {
+		return errors.New("SMART fixed opener retained something other than the complete witness set")
+	}
+	if err := set.Close(ctx); err != nil {
+		return errors.New("SMART fixed opener witness release failed")
+	}
+	if count, err := qemuSMARTSourceFDCount(devices); err != nil || count != initialFDs {
+		return errors.New("SMART fixed opener witness release leaked a descriptor")
 	}
 	return nil
 }

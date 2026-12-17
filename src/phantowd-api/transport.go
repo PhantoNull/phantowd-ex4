@@ -22,6 +22,7 @@ const (
 	listenAddressEnv = "PHANTOWD_LISTEN_ADDR"
 	tlsCertFileEnv   = "PHANTOWD_TLS_CERT_FILE"
 	tlsKeyFileEnv    = "PHANTOWD_TLS_KEY_FILE"
+	tlsIdentityFDEnv = "PHANTOWD_TLS_FD"
 	publicOriginEnv  = "PHANTOWD_PUBLIC_ORIGIN"
 
 	defaultListenAddress = "127.0.0.1:8080"
@@ -32,6 +33,42 @@ type apiTransportConfig struct {
 	Address       string
 	AllowedOrigin string
 	TLSConfig     *tls.Config
+}
+
+type tlsCertificateObservation struct {
+	Status    string    `json:"status"`
+	NotBefore time.Time `json:"not_before"`
+	NotAfter  time.Time `json:"not_after"`
+}
+
+func observeTLSCertificate(leaf *x509.Certificate, now time.Time) tlsCertificateObservation {
+	observation := tlsCertificateObservation{Status: "valid", NotBefore: leaf.NotBefore.UTC(), NotAfter: leaf.NotAfter.UTC()}
+	switch {
+	case now.Before(observation.NotBefore):
+		observation.Status = "not-yet-valid"
+	case now.After(observation.NotAfter):
+		observation.Status = "expired"
+	}
+	return observation
+}
+
+func (config apiTransportConfig) withTLSCertificateObservation(collect collector) collector {
+	if config.TLSConfig == nil || len(config.TLSConfig.Certificates) != 1 {
+		return collect
+	}
+	leaf := config.TLSConfig.Certificates[0].Leaf
+	if leaf == nil {
+		return collect
+	}
+	return func() (systemSnapshot, error) {
+		snapshot, err := collect()
+		if err != nil {
+			return snapshot, err
+		}
+		observation := observeTLSCertificate(leaf, snapshot.ObservedAt)
+		snapshot.TLSCertificate = &observation
+		return snapshot, nil
+	}
 }
 
 type environmentLookup func(string) (string, bool)
@@ -52,10 +89,14 @@ func loadAPITransportConfigFrom(lookup environmentLookup) (apiTransportConfig, e
 
 	certFile, certSet := lookup(tlsCertFileEnv)
 	keyFile, keySet := lookup(tlsKeyFileEnv)
+	tlsFD, inheritedTLS := lookup(tlsIdentityFDEnv)
+	if inheritedTLS && (tlsFD != "4" || certSet || keySet) {
+		return apiTransportConfig{}, errors.New("inherited TLS identity requires FD 4 and exclusive configuration")
+	}
 	if certSet != keySet || certSet && (strings.TrimSpace(certFile) == "" || strings.TrimSpace(keyFile) == "") {
 		return apiTransportConfig{}, errors.New("TLS certificate and key must be configured together")
 	}
-	tlsEnabled := certSet
+	tlsEnabled := certSet || inheritedTLS
 
 	origin, originSet := lookup(publicOriginEnv)
 	if originSet && strings.TrimSpace(origin) == "" {
@@ -77,10 +118,7 @@ func loadAPITransportConfigFrom(lookup environmentLookup) (apiTransportConfig, e
 	if !tlsEnabled && parsedOrigin.Scheme != "http" {
 		return apiTransportConfig{}, errors.New("HTTPS public origin requires a TLS certificate and key")
 	}
-	if !tlsEnabled && !isLoopbackHost(parsedOrigin.Hostname()) {
-		return apiTransportConfig{}, errors.New("non-loopback listeners require TLS")
-	}
-	if !tlsEnabled && wildcard {
+	if !tlsEnabled && (!isLoopbackHost(host) || !isLoopbackHost(parsedOrigin.Hostname())) {
 		return apiTransportConfig{}, errors.New("non-loopback listeners require TLS")
 	}
 	if !wildcard && isLoopbackHost(host) && !sameHost(host, parsedOrigin.Hostname()) {
@@ -92,31 +130,45 @@ func loadAPITransportConfigFrom(lookup environmentLookup) (apiTransportConfig, e
 
 	config := apiTransportConfig{Address: address, AllowedOrigin: canonicalOrigin(parsedOrigin)}
 	if tlsEnabled {
-		if err := validatePrivateKeyFile(keyFile); err != nil {
-			return apiTransportConfig{}, err
+		var pair tls.Certificate
+		if inheritedTLS {
+			pair, err = loadInheritedTLSKeyPair()
+		} else {
+			if err := validatePrivateKeyFile(keyFile); err != nil {
+				return apiTransportConfig{}, err
+			}
+			pair, err = tls.LoadX509KeyPair(certFile, keyFile)
 		}
-		pair, err := tls.LoadX509KeyPair(certFile, keyFile)
 		if err != nil {
 			return apiTransportConfig{}, errors.New("TLS certificate/key pair could not be loaded")
 		}
-		leaf, err := x509.ParseCertificate(pair.Certificate[0])
-		if err != nil {
-			return apiTransportConfig{}, errors.New("TLS leaf certificate could not be parsed")
+		if err := validateTLSLeaf(&pair, parsedOrigin.Hostname(), time.Now()); err != nil {
+			return apiTransportConfig{}, err
 		}
-		now := time.Now()
-		if now.Before(leaf.NotBefore) || now.After(leaf.NotAfter) {
-			return apiTransportConfig{}, errors.New("TLS leaf certificate is outside its validity period")
-		}
-		if err := leaf.VerifyHostname(parsedOrigin.Hostname()); err != nil {
-			return apiTransportConfig{}, errors.New("TLS certificate does not match the public origin host")
-		}
-		pair.Leaf = leaf
 		config.TLSConfig = &tls.Config{
 			MinVersion:   tls.VersionTLS12,
 			Certificates: []tls.Certificate{pair},
 		}
 	}
 	return config, nil
+}
+
+func validateTLSLeaf(pair *tls.Certificate, host string, now time.Time) error {
+	if len(pair.Certificate) == 0 {
+		return errors.New("TLS leaf certificate is missing")
+	}
+	leaf, err := x509.ParseCertificate(pair.Certificate[0])
+	if err != nil {
+		return errors.New("TLS leaf certificate could not be parsed")
+	}
+	if observeTLSCertificate(leaf, now).Status != "valid" {
+		return errors.New("TLS leaf certificate is outside its validity period")
+	}
+	if err := leaf.VerifyHostname(host); err != nil {
+		return errors.New("TLS certificate does not match the public origin host")
+	}
+	pair.Leaf = leaf
+	return nil
 }
 
 func parseListenAddress(address string) (host string, port int, wildcard bool, err error) {

@@ -1,0 +1,55 @@
+From: PhantoWD EX4 contributors
+Subject: [PATCH] go: retain Go 1.26.12 on Buildroot 2025.02.20
+
+Keep the qualified SDK and its seven official archive digests. Restore
+the upstream cgo compiler-flag adaptation used with the 1.26 series.
+
+--- a/package/go/go.mk
++++ b/package/go/go.mk
+@@ -4,7 +4,10 @@
+ #
+ ################################################################################
+ 
+-GO_VERSION = 1.27.3
++# When bumping this to 1.27 (or beyond), remove the workaround for
++# upstream issue https://github.com/golang/go/issues/77436, below
++# (i.e. revert the commit adding these lines).
++GO_VERSION = 1.26.12
+ 
+ HOST_GO_GOPATH = $(HOST_DIR)/share/go-path
+ HOST_GO_HOST_CACHE = $(HOST_DIR)/share/host-go-cache
+@@ -75,10 +78,13 @@
+ 	$(if $(GO_GOARM),GOARM=$(GO_GOARM)) \
+ 	CC="$(TARGET_CC)" \
+ 	CXX="$(TARGET_CXX)" \
+-	CGO_CFLAGS="$(TARGET_CFLAGS)" \
+-	CGO_CXXFLAGS="$(TARGET_CXXFLAGS)" \
+ 	CGO_LDFLAGS="$(TARGET_LDFLAGS)" \
+ 	GOTOOLDIR="$(HOST_GO_TOOLDIR)"
++
++# Workaround for https://github.com/golang/go/issues/77436
++HOST_GO_TARGET_ENV += \
++	CGO_CFLAGS="$(subst -g3,-g2,$(TARGET_CFLAGS))" \
++	CGO_CXXFLAGS="$(subst -g3,-g2,$(TARGET_CXXFLAGS))"
+ 
+ # Allow packages to use cgo support if it is available for the target. They
+ # will need the toolchain for cgo support; for convenence, include that
+--- a/package/go/go.hash
++++ b/package/go/go.hash
+@@ -1,9 +1,9 @@
+ # sha256 checksum from https://go.dev/dl/
+-sha256  6e7749035cf360f06b2575d162ea79df9fda8ef671889e5c375f8e50777f26bb  go1.27.3.src.tar.gz
+-sha256  cfc243057c03dd131413b91269d16b5061f87f312059c1ed78681cbb95d6afbf  go1.27.3.linux-386.tar.gz
+-sha256  65efbc80fdc1fa2cd2631cad5b481777a68e8725f34e89f50fc6ac714e379b40  go1.27.3.linux-amd64.tar.gz
+-sha256  a06e99309dbcbdca1a8ccd2282c3ee146e55930886e26b4f1193269587165f49  go1.27.3.linux-arm64.tar.gz
+-sha256  d6f4e11dd7157030d7ac11c51c8f73201a2db932d593c3106b1da11cc32bfdf8  go1.27.3.linux-armv6l.tar.gz
+-sha256  f180f01943865b7942ab3b4acbab6da6f0f669b61da999d004d16c537a49f7b5  go1.27.3.linux-ppc64le.tar.gz
+-sha256  62e109a6280a073c9025e1b51ea298ec1d3575d3ce62238721311f5ff2c854e6  go1.27.3.linux-s390x.tar.gz
++sha256  7ba849c2d7d0c485c79be44670a3693106e6c16adb373d8d50f92f5bd1003c01  go1.26.12.src.tar.gz
++sha256  27c90290e0dd678741bf3d517e2b7b846b1e4e1239dd6e58ac26064f7e93239a  go1.26.12.linux-386.tar.gz
++sha256  625e6b3f7170876645a980a9c5813c1bba8b3182ba2d06f002b8dcbb599b9f1f  go1.26.12.linux-amd64.tar.gz
++sha256  f9d17b1a3568a74cf5ff519f43de64dd6b90460fb0fc875324b3df8aba991428  go1.26.12.linux-arm64.tar.gz
++sha256  b74cda955e76d84e418ab126fb8f2c4deeecb182230e36e5e33851d316d9f5b7  go1.26.12.linux-armv6l.tar.gz
++sha256  8e4067a1923b4410b7b988850276c150d35305bc771bbab49328c53723f8b304  go1.26.12.linux-ppc64le.tar.gz
++sha256  92421d83e1b15eb3fc18cd2028aaebaff77cf22ece79e8bd6b608d584f19f4f8  go1.26.12.linux-s390x.tar.gz
+ sha256  911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad  LICENSE

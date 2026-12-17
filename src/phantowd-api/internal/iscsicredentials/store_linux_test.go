@@ -113,7 +113,7 @@ func TestDocumentBoundsAndStrictRedactedFailures(t *testing.T) {
 	for _, raw := range []string{
 		string(b) + "{}", strings.Replace(string(b), `"revision":1`, `"revision":1,"revision":1`, 1),
 		strings.Replace(string(b), `"entries":`, `"Entries":`, 1), strings.Replace(string(b), `"schema_version":1`, `"schema_version":null`, 1),
-		strings.Replace(string(b), `"ref":`, `"unknown":`, 1), strings.Repeat("x", maxBytes+1),
+		strings.Replace(string(b), `"ref":`, `"unknown":`, 1), strings.Repeat("x", MaxInputBytes+1),
 	} {
 		got, err := decode(strings.NewReader(raw))
 		if !errors.Is(err, ErrInvalid) || len(got.Entries) != 0 || strings.Contains(err.Error(), "Synthetic") {

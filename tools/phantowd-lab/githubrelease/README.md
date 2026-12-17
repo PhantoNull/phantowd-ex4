@@ -25,28 +25,34 @@ Semantic ID/state/tag/channel/immutable and exact asset-URL checks still follow.
 
 Only then fetch the bounded manifest and detached signature. Exact-byte
 signature, target, channel, signed tag and optional installer-version checks
-precede payload staging/download. Payload size/hash verification, private
-temporary-directory cleanup, redirect restrictions and signed-query redaction
-remain unchanged. Neither API metadata nor a successful host verification
+precede payload requests. Each authorized response is hashed in memory using
+bounded reads while checking its signed size. The command needs no temporary
+payload files. Neither API metadata nor a successful host verification
 authorizes installation, establishes physical compatibility or provisions trust.
+
+`--expected-artifact-checksums` compares the signed payload names and hashes
+with a separately verified build roster after the signed tag check. A mismatch
+returns a verification report before requesting any payload. A match stays in
+the report through completion of payload verification.
+[Retained build check](../../../support/REPRODUCIBILITY.md#match-signed-metadata-to-the-retained-build)
 
 Optional `Options.RequireUpgradeFrom` adds a strictly-newer-version prerequisite
 against a caller-supplied current version. Invalid nonempty syntax fails before
 any HTTP; empty preserves the existing behavior. After the gates above, equal/
 older signed versions return `upgrade_prerequisite` and refuse before payload
-requests or creation of the temporary staging directory. Newer versions still
+requests. Newer versions still
 require every payload hash. This is exposed by the host CLI's opt-in
 `--require-upgrade` with `--current-version`, not a device anti-rollback policy.
 
 ## Public transport errors
 
-Request and response-body read failures use a fixed public error message,
+Request, response-body read and payload close failures use a fixed public error message,
 including manifest, detached-signature and payload streams after redirects.
 An underlying reader may include the signed download URL in its error; that
 cause must not appear in `Error()` output. `errors.Is`/`errors.As` still expose
 the original cause to trusted code, so do not separately log the unwrapped
-cause publicly. Redaction does not turn a failed download into verification,
-trigger a retry or change existing byte limits, synchronization or cleanup.
+cause publicly. The first transport or payload length failure closes the
+response and ends verification without a partial payload report.
 
 ## Tests
 
@@ -59,8 +65,9 @@ structural decoding only, not cryptography or a device transaction.
 
 Body-read regressions use real local HTTP/TLS redirects, then inject one
 URL-bearing error at the external reader boundary after reading one byte.
-They verify redaction, retained cancellation/cause, one read/close, no later
-asset request or verification success, and an empty temporary staging parent.
+They verify redaction, retained cancellation/cause, one read/close and no
+later asset request. The streaming checks also exercise exact, short and
+long chunked responses and a successful run with an unusable temporary path.
 Whole Windows toolkit vet/tests, pinned Linux Go 1.26.8 whole toolkit
 vet/tests/race and the GitHub reader's race-count3 pass locally. This synthetic
 fault does not prove that a particular real GitHub outage leaks credentials;

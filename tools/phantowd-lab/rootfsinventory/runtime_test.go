@@ -85,6 +85,11 @@ func TestRuntimeClosureNeverInheritsParentsRunpath(t *testing.T) {
 	if err != nil || result.StaticDependenciesResolved || result.Reason != "unresolved-dependency" || len(result.Objects) != 0 {
 		t.Fatal("parent RUNPATH was inherited or a partial manifest escaped:", result, err)
 	}
+	if result.missing == nil || result.missing.object != "usr/lib/samba/libprivate.so" || result.missing.needed != "libchild.so" ||
+		!reflect.DeepEqual(result.missing.searched, []string{"lib", "usr/lib"}) ||
+		!reflect.DeepEqual(result.missing.installed, []string{"usr/lib/samba/libchild.so"}) {
+		t.Fatalf("unexpected local failure diagnostic: %+v", result.missing)
+	}
 }
 
 func TestRuntimeClosureIgnoresEntirelyEmptyRunpath(t *testing.T) {

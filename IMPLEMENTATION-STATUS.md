@@ -3,12 +3,285 @@
 
 # Implementation status
 
+See the [first release evidence snapshot](board/wd/ex4/HARDWARE-QUALIFICATION.md#first-release-evidence-snapshot)
+for the current acceptance status of M0–M11. This file records component
+evidence and earlier engineering checkpoints.
+
+## RC0 local status-monitor ingress
+
+The managed NFS filter reserves TCP and UDP port 20050 and permits TCP
+discovery and upcalls through IPv4 loopback. Listed and unlisted clients
+both time out on the status-monitor port. A native Linux namespace test
+verifies an actual bound listener remains reachable locally and blocked
+from the peer namespace. An ARMv5 overlay on the retained Linux 6.18.55
+RC0 image confirms local rpcbind access, peer drops and ordinary NFS
+service drain. Monitor supervision and reboot recovery are open.
+[Retained RC0 build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/47241886155)
+
+An isolated helper experiment used an inherited ext4 directory and a
+dedicated identity. The two clients' NSM records were written under that
+directory. The stock root-only rpcbind socket refused registration by the
+dedicated identity. A temporary group grant during the test isolated that
+boundary. The archived nfs-utils build also retained the full permitted
+capability mask after changing UID and GID. RC0 now selects libcap and
+checks the linkage of both NSM helpers before booting a newly built image.
+The host resolved-config check and archived negative control pass. A clean
+build and runtime privilege verification remain required.
+
+## RC0 offline NFS monitor-state preparation
+
+The normal RC0 API prepares the empty monitor database under the inherited
+ext4 state root while the boot grant is withdrawn. The image reserves the
+dedicated `phantowd-nsm` identity at UID and GID 465. The command syncs and
+publishes all three protected directories together. Explicit recovery
+completes an interrupted empty stage and preserves unexpected contents.
+The ARMv5 fixture checks the state lock, the published boot grant, malformed
+and populated stages, and continued NFS startup and clean drain.
+The supervisor can now use a provisioned clean database. The RPC owner
+starts the monitor before exports appear, restores root-only registration
+access and stops it after kernel drain. The ARMv5 overlay test exercised
+the full lifecycle with a capability-enabled Debian nfs-utils 2.8.3 helper
+on the archived RC0 kernel. Both clean RC0 builds must exercise the same
+case with the selected Buildroot nfs-utils 2.8.6. Recovery of locks after
+an interrupted boot remains open.
+[Monitor state contract](src/phantowd-api/internal/nfsowner/README.md)
+
+## RC0 simultaneous file and block service smoke test
+
+The ARMv5 RC0 case opens SMB3, an NFSv3/TCP mount and a CHAP session with
+two LUNs on one supervisor. Each service uses a separate path on the
+same approved disposable volume. While the sessions are live, the
+trusted HTTPS client observes the three admitted services and reads
+the non-root system diagnostics. The guests verify an SMB readback, an
+NFS fsync, two iSCSI readbacks and the original stored bytes and Unix
+ownership. Normal management-only stop is refused while NFS is active.
+The clients close, the operator-equivalent NFS drain confirmation
+succeeds, and the guest confirms runtime, filters, locks and mounts are
+released before reboot.
+
+The first combined boot exhausted the five-second NFS startup window
+during final readiness. Preflight, startup and final readiness now use
+separate five-second windows within the caller deadline. They retain
+the same input and kernel checks and preserve review on uncertainty.
+Commit `b8abc12226a8699ef131e223221b417cbc0572d7` passed the two-guest
+case locally using the normal ARMv5 API on a private copy of the
+[archived RC0 kernel and userspace](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46212415784).
+The original archive hashes were verified before and afterward.
+The clean-image workflow runs this case in both independent builds.
+
+A separate mixed case disables the active SMB account through authenticated
+HTTPS after both transfer rounds. Source `c407f3e1` passed that case on the
+verified RC0 ARMv5 kernel and userspace from `6ccfa97b` using an independently
+built management executable and test initiator. The guest refused fresh SMB
+authentication and preserved the original SMB file. The same NFS mount
+fsynced a new file, and the same iSCSI socket flushed and read back distinct
+blocks on both LUNs. The server independently checked the original backing
+files and the three admitted services before the ordinary drain. The
+clean-image workflow runs the dedicated case in addition to the baseline.
+The diagnostic mixed replay confirmed the Samba journal but exhausted the
+operation budget during final authority verification. The supervisor now
+relies on the journaled owner's full identity check during mutation and
+allows a longer bound for this operation. Physical load, temperatures,
+throughput and power interruption remain qualification work.
+
+## RC0 isolated Samba child
+
+The Linux API can start the packaged Samba daemon from a sealed share roster
+and inherited configuration, ext4 state and share descriptors. The child
+revalidates the image's read-only Samba code, creates a private mount namespace
+and chroot, and limits Samba's capabilities before exec.
+
+A disposable ARMv5 guest verified real SMB3 authentication, reads and writes
+under the test account, read-only write refusal, anonymous share refusal,
+retained databases, and process-group shutdown. The fixture checks the original
+mount inodes and the exact kernel capability sets. It also rejects an unsealed
+roster, duplicate state directories, a pre-unshared child and swapped share
+modes. The clean RC0 build runs this fixture with the kernel and userspace it
+just produced.
+
+The service configuration and sealed share declaration come from the same
+validated candidate. A temporary mount holds the expected NSS and Samba files
+under a private workspace. The owner checks their complete bytes and original
+mount before supplying the child descriptor. The emulated service uses this
+constructor and checks the single TCP/445 address and covered-mount refusal.
+
+The provisioned identity owner can bind a fixed credential backend. It stages
+native lookup before a share policy is required and runs `testparm`, `pdbedit`
+and the fixed `smbpasswd` operations in a separate mount and network namespace.
+The ARMv5 guest verifies disabled creation, password assignment while disabled,
+login refusal and explicit enable under the same Samba SID. The tests retain
+the resulting identity evidence through real authenticated SMB3 I/O on the
+original database directories. The offline backend refuses session revocation
+before it changes the journal.
+
+Newly provisioned RC0 identity authorities keep managed private groups and
+users in a separate revisioned state document. The owner builds its service
+lookup from those records and the image's reserved identities. It checks the
+record against the native operation journal before use. Earlier provisioned
+layouts retain their existing observation path. The ARMv5 fixture reopens the
+group after a kernel reboot, completes the user, and enrolls it in Samba while
+the image account database stays read-only. The fixture supplies its own
+external-ownership inventory for the disposable volume.
+
+The isolated daemon owner verifies a single TCP/445 listener on the approved
+IPv4 address and checks that the original child holds the socket. It retains
+the configuration and share descriptors through process-group shutdown. The
+ARMv5 fixture exercises authenticated file I/O, rejects stop without drain
+confirmation, rejects stop while a TCP client is live, and checks that the
+listener and process group disappear after the client closes.
+
+The Samba ingress guard stages an nftables table before publication. It
+admits TCP/445 only on the selected IPv4 address and interface. During drain
+it blocks incoming SYN packets and keeps established traffic flowing. It
+checks the kernel's exact rules and original handles after each change. The
+isolated Linux packet fixture verifies publication, wrong-interface and
+wrong-address refusal, a live stream through the fence, and retention of
+unexpected rules for review. The daemon owner now controls this firewall
+through listener admission and shutdown. An authorized stop fences new
+connections while waiting for the protocol check and TCP drain. The owner
+removes the verified firewall after the original group exits. The RC0 ARMv5
+fixture exercises this sequence with the image's nftables and Samba.
+
+The stop owner now observes the owned Samba process through its pidfd and
+the original private root. The fixed, capability-free `smbstatus` worker
+shares the live lock databases in that root. It exports only counts of
+sessions, tree connections and open files. The packaged Samba census marks
+a report complete after all three traversals succeed. A busy, partial or
+unmarked report leaves the fence in place. The production-profile fixture
+holds an authenticated file open while testing stop, then lets that read
+finish through the fence. Both clean builds qualified the patched binary
+against that fixture. [Guarded ARMv5 Samba runs](https://github.com/PhantoNull/phantowd-ex4/actions/runs/45925896028)
+
+Normal RC0 startup can activate Samba from a boot storage grant that identifies
+the IPv4 address, ingress interface and backing volumes. The supervisor reopens
+the provisioned identity role with the protected passdb backend and retains
+the policy, identity, configuration and share descriptors through shutdown.
+The original root stop socket starts the drain while management remains
+available. A pending drain keeps the ingress fence and allows a later stop
+request. The two-guest ARMv5 campaign checks authenticated file access, continued
+reads through the fence, refusal of new connections and a successful
+release after the packaged census can prove the service idle.
+On the verified ARMv5 research userspace with the patched census, the normal
+init hook drained Samba, removed its firewall and released storage. A separate
+pair terminated the original daemon during an authenticated session. The
+supervisor quarantined all SMB ingress before a stop request, kept HTTPS and
+the approved storage available, and refused a replacement or grant withdrawal.
+
+Two clean RC0 builds booted successfully and produced different root
+filesystem checksums. Their regular-file contents differed only in
+`libsamba-util`, its isolated copy and the manifest recording that copy.
+The six differing bytes in the library were a random host Python path
+suffix. The Samba build now defaults to target Python site paths when
+building without Python bindings. Both independent clean builds of
+`c3c0d52` booted and their full RC0 comparison passed, including the root
+filesystem and its checksum manifest.
+[Independent build and comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/45926395090)
+
+## Explicit RC0 management supervisor
+
+The ordinary Linux API can supervise one management lifetime from a retained,
+locked state-root descriptor and separate exact policy confirmation. It runs
+the HTTPS API as `phantowd`, with confined account and TLS descriptors, and
+accepts the original child's policy connection using kernel credentials and
+a pidfd. The supervisor handles clean shutdown and stops the child on channel
+failure.
+
+The managed RC0 boot uses `/etc/init.d/S51phantowd-management` after a trusted
+launcher admits the state medium and publishes the boot grant. With the
+required grants and cooling evidence, the supervisor can start SMB, NFS and
+iSCSI on the same boot. Both independent ARMv5 QEMU builds exercised concurrent
+transfers and clean drain. A separate boot held all three services when cooling
+evidence was unavailable and kept authenticated HTTPS available. Physical state
+placement, power interruption and recovery remain open.
+[RC0 build and boot comparison](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46906518520)
+
+The normal RC0 init command reports a fixed stage and reason when startup
+requires review. The parent distinguishes an expired readiness wait from a
+closed acknowledgment pipe. The supervisor identifies policy-peer, SMB, NFS
+and iSCSI admission failures with fixed labels. The serial output excludes
+underlying paths and raw errors, which remain available to cleanup and
+review logic. The QEMU occupied-listener check requires the closed readiness
+diagnostic and verifies that the failed launch releases its control authority.
+
+## Local first administrator enrollment
+
+The ordinary Linux API requires initialized administrator credentials before
+listening. Its local provisioning command uses the existing credential store,
+bounded stdin and an inherited directory. It preserves staged and unfamiliar
+state and forbids replacing a published credential. The development QEMU
+build retains its browser setup flow. Supervisor and device recovery design
+still define when first-use authority may be granted.
+
+## ARMv5 integration baseline restored
+
+The first QEMU run on `5eb1374` stopped during the SDK download of `gpg-agent`
+before firmware compilation. The second attempt passed on the same commit and
+recorded tree `7e805a3`. The serial log confirms two NFS service lifetimes with
+read, verified write, clean teardown and duplicate live listener refusal.
+[QEMU run and artifacts](https://github.com/PhantoNull/phantowd-ex4/actions/runs/43211735264/attempts/2)
+
+The earlier NFS failure came from a surviving server-side TCP `TIME_WAIT`
+entry after the first shutdown. PR #289 reproduced the second bind refusal,
+fixed rebinding and passed the QEMU, independent build, EX4 B3 compile-only
+and host checks on `9d373cc`. Issue #287 is closed.
+[PR #289](https://github.com/PhantoNull/phantowd-ex4/pull/289) ·
+[Issue #287](https://github.com/PhantoNull/phantowd-ex4/issues/287)
+
+A later clean RC0 lane received HTTP 429 at the first source fetch, after
+APT and preflight completed. The build now carries the previously pinned
+Buildroot public release key from the maintainer's export and still verifies
+its digest, the signature fingerprint and the signed archive hash. Source
+fetches use bounded HTTPS retries for temporary transport errors. A complete
+transfer and any configured digest check must pass before cache publication.
+[Cold build log](https://github.com/PhantoNull/phantowd-ex4/actions/runs/46224015209/job/141224870667) ·
+[Buildroot release key export](https://gitlab.com/-/snippets/4836881/raw/main/arnout@rnout.be.asc)
+
+PR #286 passed QEMU, independent build, EX4 B3 compile-only and host checks.
+The QEMU receipt and the `develop` merge `5d6c009` identify the same tree
+`84b8bea`. The independent build job verified byte equality for 11 allowlisted
+artifacts. The guest verified provider stop, authenticated HTTP 503 responses,
+zero reconnects and normal API exit.
+[PR #286](https://github.com/PhantoNull/phantowd-ex4/pull/286) ·
+[Independent build](https://github.com/PhantoNull/phantowd-ex4/actions/runs/45556040130)
+
+PR #307 moved the retained NFS service lifetime into normal Linux builds.
+QEMU and the EX4 research DTB compiled on tree `419a720`, which is also the
+tree of `develop` merge `8177d12`. The QEMU run checks exclusive input
+transfer and both NFS service lifetimes.
+[PR #307](https://github.com/PhantoNull/phantowd-ex4/pull/307) ·
+[ARMv5 run](https://github.com/PhantoNull/phantowd-ex4/actions/runs/45924984513)
+
+## Inherited HTTPS identity
+
+The normal Linux API can acquire a root-owned certificate and key through one
+read-only descriptor. The API validates the bundle, verifies the certificate
+against the configured origin and closes the descriptor before listening. The
+standard API QEMU fixture exercises inherited and path modes in successive
+lifetimes. Product TLS issuance, trust and replacement remain open.
+
+## NAS policy bootstrap from a directory grant
+
+The NAS bootstrap accepts an already-open policy directory and keeps an
+independent descriptor, lock and watch through confirmation and handoff. The
+two-boot NFS fixture uses the descriptor path. Linux host tests cover pathname
+replacement, caller closure, conflicting locks and unsafe directory grants.
+Product state-medium selection and supervisor integration remain open.
+
+## QEMU NAS-policy provider-stop proof
+
+The existing boot campaign pins provider/API generations, verifies init stop and
+removed readiness/socket/pidfile, then requires two authenticated 503 refusals.
+A protected non-accepting listener detects reconnect attempts. The fixture checks
+the original API PID and exit status 0. The hosted QEMU run recorded all three
+stop receipts for the merged tree.
+Product provider/state, certificate lifecycle and service activation remain open.
+
 ## QEMU NAS-policy provider boot/admission
 
 A separate read-only-root boot exercises S49 root provider, protected 0710/0660
 channel, S50 non-root HTTPS API, absent-provider refusal and authenticated readback.
-Local proof passes; exact-head CI remains required. Product provider/persistence,
-certificate lifecycle, service activation and new boot stop/reconnect proof remain open.
+The local and hosted QEMU fixtures verified boot admission and stop. Product
+provider persistence, certificate lifecycle and service activation remain open.
 
 ## Explicit volume registration - operator boundary
 
@@ -6334,6 +6607,12 @@ Both 7.4/7.5 suites and the existing seven report projections/vet/race pass
 locally. Version-specific power JSON is checked explicitly; sentinel power
 exits are not treated as ordinary health bitmasks. No ARM runner, package,
 product parser or collector authority changes; this is characterization only.
+
+### Historical milestone estimates, 2–3 October 2026
+
+The bands below record the October planning snapshot. See the
+[first release evidence snapshot](board/wd/ex4/HARDWARE-QUALIFICATION.md#first-release-evidence-snapshot)
+for the current milestone evidence and open acceptance work.
 
 Percentages are **engineering planning estimates**, not measured test coverage,
 probabilities of success, release readiness, or a delivery-date promise. Credit

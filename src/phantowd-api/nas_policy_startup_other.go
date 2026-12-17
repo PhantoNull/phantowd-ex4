@@ -10,9 +10,9 @@ import (
 	"net/http"
 )
 
-func openNASPolicyHTTP(_ *authController, path string, _, _ bool) (http.Handler, func() error, error) {
+func openNASPolicyHTTP(_ *authController, path string, _, _ bool) (http.Handler, *networkTrialHTTP, func() error, error) {
 	if path == "" {
-		return nil, func() error { return nil }, nil
+		return nil, nil, func() error { return nil }, nil
 	}
-	return nil, nil, errors.New("NAS policy channel unavailable")
+	return nil, nil, nil, errors.New("NAS policy channel unavailable")
 }

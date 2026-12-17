@@ -1,0 +1,81 @@
+{
+  "format": "phantowd-ex4-cooling-trace-v1",
+  "profile": {
+    "temperatures": {
+      "soc": {
+        "minimum_millicelsius": -10000,
+        "warning_millicelsius": 50000,
+        "shutdown_millicelsius": 60000,
+        "maximum_millicelsius": 90000
+      }
+    },
+    "minimum_fan_rpm": 1000,
+    "maximum_fan_rpm": 4000,
+    "maximum_age_ns": 2000000000,
+    "maximum_skew_ns": 800000000,
+    "maximum_warning_duration_ns": 1000000000
+  },
+  "steps": [
+    {
+      "at_ns": 0,
+      "operation": "observe",
+      "expected": {"action": "hold", "issues": ["temperature_unavailable", "fan_unavailable", "controller_unavailable"]}
+    },
+    {
+      "at_ns": 10000000000,
+      "operation": "admit",
+      "temperatures": {"soc": {"earliest_ns": 9500000000, "latest_ns": 10000000000, "value": 40000}},
+      "fan": {"earliest_ns": 9500000000, "latest_ns": 10000000000, "value": 1500},
+      "controller": {"earliest_ns": 9500000000, "latest_ns": 10000000000, "value": true},
+      "expected": {"action": "ready", "issues": []}
+    },
+    {
+      "at_ns": 11500000000,
+      "operation": "observe",
+      "temperatures": {"soc": {"earliest_ns": 11100000000, "latest_ns": 11500000000, "value": 50000}},
+      "fan": {"earliest_ns": 11100000000, "latest_ns": 11500000000, "value": 1500},
+      "controller": {"earliest_ns": 11100000000, "latest_ns": 11500000000, "value": true},
+      "expected": {"action": "cooling_required", "issues": ["temperature_warning"]}
+    },
+    {
+      "at_ns": 11800000000,
+      "operation": "observe",
+      "temperatures": {"soc": {"earliest_ns": 11000000000, "latest_ns": 11400000000, "value": 40000}},
+      "fan": {"earliest_ns": 11000000000, "latest_ns": 11400000000, "value": 1500},
+      "controller": {"earliest_ns": 11000000000, "latest_ns": 11400000000, "value": true},
+      "expected": {"action": "cooling_required", "issues": ["temperature_warning"]}
+    },
+    {
+      "at_ns": 12500000000,
+      "operation": "observe",
+      "temperatures": {"soc": {"earliest_ns": 12000000000, "latest_ns": 12500000000, "value": 40000}},
+      "fan": {"earliest_ns": 12000000000, "latest_ns": 12500000000, "value": 1500},
+      "controller": {"earliest_ns": 12000000000, "latest_ns": 12500000000, "value": true},
+      "expected": {"action": "ready", "issues": []}
+    },
+    {
+      "at_ns": 14000000000,
+      "operation": "observe",
+      "temperatures": {"soc": {"earliest_ns": 13600000000, "latest_ns": 14000000000, "value": 50000}},
+      "fan": {"earliest_ns": 13600000000, "latest_ns": 14000000000, "value": 1500},
+      "controller": {"earliest_ns": 13600000000, "latest_ns": 14000000000, "value": true},
+      "expected": {"action": "cooling_required", "issues": ["temperature_warning"]}
+    },
+    {
+      "at_ns": 15000000000,
+      "operation": "observe",
+      "temperatures": {"soc": {"earliest_ns": 14600000000, "latest_ns": 15000000000, "value": 51000}},
+      "fan": {"earliest_ns": 14600000000, "latest_ns": 15000000000, "value": 1500},
+      "controller": {"earliest_ns": 14600000000, "latest_ns": 15000000000, "value": true},
+      "expected": {"action": "shutdown_required", "issues": ["temperature_warning", "cooling_recovery_expired"]}
+    },
+    {
+      "at_ns": 15500000000,
+      "operation": "observe",
+      "temperatures": {"soc": {"earliest_ns": 15100000000, "latest_ns": 15500000000, "value": 40000}},
+      "fan": {"earliest_ns": 15100000000, "latest_ns": 15500000000, "value": 1500},
+      "controller": {"earliest_ns": 15100000000, "latest_ns": 15500000000, "value": true},
+      "expected": {"action": "shutdown_required", "issues": ["temperature_warning", "cooling_recovery_expired"]}
+    }
+  ]
+}

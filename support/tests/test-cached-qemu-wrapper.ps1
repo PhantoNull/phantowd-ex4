@@ -5,6 +5,12 @@ param()
 
 $ErrorActionPreference = 'Stop'
 $wrapper = Join-Path $PSScriptRoot '../build-qemu.ps1'
+$versionFile = Join-Path $PSScriptRoot '../../versions.env'
+$versionPin = @(Get-Content $versionFile | Where-Object { $_ -match '^BUILDROOT_VERSION=' })
+if ($versionPin.Count -ne 1 -or -not ($versionPin[0] -match '^BUILDROOT_VERSION=([0-9]+\.[0-9]+\.[0-9]+)$')) {
+    throw 'The fixture requires one Buildroot release pin.'
+}
+$volumeVersion = $Matches[1].Replace('.', '-')
 $script:calls = [System.Collections.Generic.List[object]]::new()
 $previousExitCode = $global:LASTEXITCODE
 if (Get-Variable -Name phantowdCachedWrapperTestState -Scope Global -ErrorAction SilentlyContinue) {
@@ -79,8 +85,8 @@ try {
         Assert-True ($scriptText.Contains($expected)) "Missing preflight contract: $expected"
     }
     foreach ($refusal in @('info', 'image inspect',
-        'volume inspect phantowd-ex4-buildroot-2025-02-18',
-        'volume inspect phantowd-ex4-buildroot-ccache-2025-02-18', 'run')) {
+        "volume inspect phantowd-ex4-buildroot-$volumeVersion",
+        "volume inspect phantowd-ex4-buildroot-ccache-$volumeVersion", 'run')) {
         Invoke-Fixture -Failure $refusal -ExpectFailure $true
         $runCount = @($script:calls | Where-Object { $_[0] -eq 'run' }).Count
         Assert-True ($runCount -eq [int]($refusal -eq 'run')) 'Refusal must not run or retry.'

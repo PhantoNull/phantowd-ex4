@@ -90,7 +90,7 @@ func serviceBackupOperation(w http.ResponseWriter, r *http.Request, auth *authCo
 		serviceStateError(w, errServiceStateConflict)
 		return
 	}
-	if c != nil && fileservice.ValidateRetainedNFSBindings(*c, candidate) != nil {
+	if c != nil && fileservice.ValidateTransition(*c, candidate) != nil {
 		writeJSON(w, 422, map[string]string{"error": "invalid_file_service_backup"})
 		return
 	}

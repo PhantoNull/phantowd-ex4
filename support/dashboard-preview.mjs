@@ -21,14 +21,37 @@ const systemFixture = {
   mode: "development",
   flashable: false,
   hardware_validated: false,
-  observed_at: new Date().toISOString(),
   architecture: "arm",
   goarm: "5",
   kernel: "6.18.54-preview",
-  uptime_seconds: 123456,
-  memory: { total_bytes: 257912832, available_bytes: 120000000 },
   effective_uid: 100,
 };
+
+const previewStart = Date.now();
+const exampleCPU = [21, 28, 26, 37, 32, 54, 46, 34, 30, 25, 30, 22, 38, 51, 42, 34, 27, 24, 21, 27, 33];
+const exampleMemory = (index) => Math.round(47 + 6 * Math.sin(index / 5) + 2 * Math.sin(index / 2));
+
+function systemSample() {
+  const now = Date.now();
+  const intervalIndex = 100 + Math.floor(Math.max(0, now - previewStart) / 10_000);
+  const total = 257912832;
+  const cpu = (index) => exampleCPU[index % exampleCPU.length];
+  const cycles = Math.floor(intervalIndex / exampleCPU.length);
+  const remaining = intervalIndex % exampleCPU.length;
+  const cycleBusy = exampleCPU.reduce((sum, value) => sum + value, 0);
+  const busy = cycles * cycleBusy + exampleCPU.slice(0, remaining).reduce((sum, value) => sum + value, 0);
+  return {
+    ...systemFixture,
+    observed_at: new Date(now).toISOString(),
+    uptime_seconds: 123456 + Math.max(0, now - previewStart) / 1000,
+    memory: { total_bytes: total, available_bytes: Math.round(total * (1 - exampleMemory(intervalIndex) / 100)) },
+    cpu: { total_ticks: intervalIndex * 1_000, idle_ticks: intervalIndex * 1_000 - busy * 10 },
+    preview_history: Array.from({ length: 60 }, (_, offset) => {
+      const index = intervalIndex - 60 + offset;
+      return { cpu: cpu(index), memory: exampleMemory(index) };
+    }),
+  };
+}
 
 const storageFixture = {
   // Simulate the current API envelope; the system banner identifies every
@@ -103,9 +126,31 @@ const savedFixture = {
   runtime_validated: false, activation_available: false,
   configuration: {
     format: "phantowd-share-config", schema_version: 1, revision: 4,
-    volumes: [{ id: "example-volume", filesystem_uuid: "11111111-2222-3333-4444-555555555555" }],
-    users: [{ id: "example-reader", name: "reader" }],
-    shares: [{ id: "example-books", name: "Example books (synthetic)", volume_id: "example-volume", relative_path: "library/books", grants: [{ user_id: "example-reader", access: "ro" }] }],
+    volumes: [
+      { id: "main-storage", filesystem_uuid: "11111111-2222-3333-4444-555555555555" },
+      { id: "archive", filesystem_uuid: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" },
+    ],
+    users: [{ id: "alex", name: "alex" }, { id: "casey", name: "casey" }],
+    shares: [
+      { id: "photos", name: "Family photos", volume_id: "main-storage", relative_path: "photos",
+        grants: [{ user_id: "alex", access: "ro" }, { user_id: "casey", access: "rw" }] },
+      { id: "documents", name: "Documents", volume_id: "main-storage", relative_path: "documents",
+        grants: [{ user_id: "alex", access: "rw" }] },
+    ],
+  },
+};
+
+const fileServiceFixture = {
+  schema_version: 1, scope: "development-stored-file-service-policy-only", initialized: true,
+  applied: false, runtime_validated: false, activation_available: false,
+  configuration: {
+    format: "phantowd-file-service-config", schema_version: 1, revision: 4, shares: savedFixture.configuration,
+    nfs: {
+      format: "phantowd-nfs-policy", schema_version: 1, revision: 4, volume_revision: 4,
+      exports: [{ id: "0a000000-0000-4000-8000-000000000001", volume_id: "archive", relative_path: "backup",
+        clients: [{ network: "192.0.2.10/32", access: "rw", squash: "all", security: "sys",
+          anonymous_uid: 65534, anonymous_gid: 65534 }] }],
+    },
   },
 };
 
@@ -113,10 +158,32 @@ const assets = new Map([
   ["/", ["index.html", "text/html; charset=utf-8"]],
   ["/assets/app.css", ["app.css", "text/css; charset=utf-8"]],
   ["/assets/app.js", ["app.js", "text/javascript; charset=utf-8"]],
+  ["/assets/workspace.js", ["workspace.js", "text/javascript; charset=utf-8"]],
   ["/assets/service-policy.js", ["service-policy.js", "text/javascript; charset=utf-8"]],
   ["/assets/support-bundle.js", ["support-bundle.js", "text/javascript; charset=utf-8"]],
   ["/assets/iscsi-preview.js", ["iscsi-preview.js", "text/javascript; charset=utf-8"]],
   ["/assets/ghost.svg", ["ghost.svg", "image/svg+xml"]],
+]);
+
+const nasReadFixtures = new Map([
+  ["/api/v1/file-services/configuration", fileServiceFixture],
+  ["/api/v1/nas-services/runtime-status", { schema_version: 1, scope: "supervisor-lifecycle",
+    services: { smb: "admitted", nfs: "admitted", iscsi: "stopped" } }],
+  ["/api/v1/nas-services/volume-capacity", { schema_version: 1, scope: "admitted-data-volumes",
+    volumes: [
+      { volume_id: "archive", state: "space_available", total_bytes: "1099511627776", used_bytes: "453548546048",
+        available_bytes: "604731395276", free_inodes: "3276800" },
+      { volume_id: "main-storage", state: "space_available", total_bytes: "3298534883328", used_bytes: "2176907272192",
+        available_bytes: "1046898278400", free_inodes: "16874035" },
+    ] }],
+  ["/api/v1/nas-services/account-review", { schema_version: 1, scope: "stored-account-journals", registry_revision: "8",
+    accounts: [
+      { id: "alex", name: "alex", desired_state: "enabled", native_status: "confirmed", samba_status: "enabled", samba_revision: "4" },
+      { id: "casey", name: "casey", desired_state: "enabled", native_status: "confirmed", samba_status: "enabled", samba_revision: "2" },
+      { id: "guest", name: "guest", desired_state: "disabled", native_status: "confirmed", samba_status: "disabled", samba_revision: "3" },
+    ] }],
+  ["/api/v1/nas-services/samba-session-counts", { schema_version: 1, scope: "recorded-samba-sessions", registry_revision: "8",
+    accounts: [{ id: "alex", recorded_sessions: 1 }, { id: "casey", recorded_sessions: 0 }, { id: "guest", recorded_sessions: 0 }] }],
 ]);
 
 export const createPreviewServer = () => createServer(async (request, response) => {
@@ -148,18 +215,26 @@ export const createPreviewServer = () => createServer(async (request, response) 
   if (url.pathname === "/api/v1/nas-services/summary") {
     response.writeHead(200, { "Content-Type": "application/json" });
     response.end(JSON.stringify({ schema_version: 1, scope: "stored-desired-nas-policy-summary-only", revision: 4,
-      volumes: 1, users: 1, smb_shares: 1, nfs_exports: 1, iscsi_targets: 1, iscsi_backings: 1, iscsi_luns: 1,
+      volumes: 2, users: 2, smb_shares: 2, nfs_exports: 1, iscsi_targets: 1, iscsi_backings: 1, iscsi_luns: 1,
       applied: false, activation_available: false }));
     return;
   }
-  if (url.pathname === "/api/v1/file-services/configuration") {
-    response.writeHead(503, { "Content-Type": "application/json" });
-    response.end('{"error":"service_configuration_not_configured"}\n');
+  if (nasReadFixtures.has(url.pathname)) {
+    response.writeHead(200, { "Content-Type": "application/json" });
+    response.end(JSON.stringify(nasReadFixtures.get(url.pathname)));
+    return;
+  }
+  if (url.pathname === "/api/v1/network/observation") {
+    response.writeHead(200, { "Content-Type": "application/json" });
+    response.end(JSON.stringify({ schema_version: 1, scope: "local-kernel-network", counts: {
+      interfaces: 2, addresses: 3, routes: 4, unresolved_routes: 0,
+      rules: 3, unresolved_rules: 0, next_hop_objects: 0, unresolved_next_hop_objects: 0,
+    } }));
     return;
   }
   if (["/api/v1/system", "/api/v1/storage", "/api/v1/arrays", "/api/v1/mounts"].includes(url.pathname)) {
     response.writeHead(200, { "Content-Type": "application/json" });
-    const fixture = url.pathname.endsWith("/system") ? systemFixture :
+    const fixture = url.pathname.endsWith("/system") ? systemSample() :
       url.pathname.endsWith("/storage") ? storageFixture :
         url.pathname.endsWith("/arrays") ? arraysFixture : mountsFixture;
     response.end(JSON.stringify(fixture));

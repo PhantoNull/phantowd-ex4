@@ -81,13 +81,14 @@ type Backend interface {
 }
 
 type Collector struct {
-	self    *Collector
-	gate    chan struct{}
-	backend Backend
-	target  Target
-	timeout time.Duration
-	review  bool
-	closed  bool
+	self         *Collector
+	gate         chan struct{}
+	backend      Backend
+	target       Target
+	timeout      time.Duration
+	standbyCheck bool
+	review       bool
+	closed       bool
 }
 
 type Sample struct {
@@ -102,6 +103,16 @@ func (s Sample) Generation() volumeprobe.BlockDeviceGeneration { return s.genera
 
 // New copies target/budget and retains the trusted backend; no I/O occurs.
 func New(backend Backend, target Target, timeout time.Duration) (*Collector, error) {
+	return newCollector(backend, target, timeout, false)
+}
+
+// NewStandbyCheck is for a trusted backend using the fixed smartctl 7.5 ATA
+// standby profile. The collector retains the same source and process checks.
+func NewStandbyCheck(backend Backend, target Target, timeout time.Duration) (*Collector, error) {
+	return newCollector(backend, target, timeout, true)
+}
+
+func newCollector(backend Backend, target Target, timeout time.Duration, standbyCheck bool) (*Collector, error) {
 	if backend == nil || !validTarget(target) || timeout < time.Second || timeout > 30*time.Second {
 		return nil, ErrInvalid
 	}
@@ -112,7 +123,7 @@ func New(backend Backend, target Target, timeout time.Duration) (*Collector, err
 			return nil, ErrInvalid
 		}
 	}
-	c := &Collector{gate: make(chan struct{}, 1), backend: backend, target: target, timeout: timeout}
+	c := &Collector{gate: make(chan struct{}, 1), backend: backend, target: target, timeout: timeout, standbyCheck: standbyCheck}
 	c.self = c
 	return c, nil
 }
@@ -188,21 +199,33 @@ func (c *Collector) Collect(ctx context.Context) (Sample, error) {
 		return Sample{}, settleErr
 	}
 	if err := operation.Err(); err != nil {
+		// A started capture without a timely source recheck needs review.
+		c.review = true
 		return Sample{}, err
+	}
+	var report smartreport.Observation
+	var resultErr error
+	parse := smartreport.Parse
+	if c.standbyCheck {
+		parse = smartreport.ParseStandbyCheck
 	}
 	if captureErr != nil || result.Termination != Exited || result.ExitCode < 0 || result.ExitCode > 255 ||
 		len(result.Stdout) > smartreport.MaxBytes || len(result.Stderr) > MaxStderr {
-		return Sample{}, ErrCollection
+		resultErr = ErrCollection
+	} else if report, resultErr = parse(result.Stdout, result.ExitCode); resultErr != nil {
+		resultErr = ErrReport
 	}
-	report, err := smartreport.Parse(result.Stdout, result.ExitCode)
-	if err != nil {
-		return Sample{}, ErrReport
-	}
-	if err := c.source(operation); err != nil {
-		return Sample{}, err
-	}
+	// An invalid command result still needs the same source observation.
+	sourceErr := c.source(operation)
 	if err := operation.Err(); err != nil {
+		c.review = true
 		return Sample{}, err
+	}
+	if sourceErr != nil {
+		return Sample{}, sourceErr
+	}
+	if resultErr != nil {
+		return Sample{}, resultErr
 	}
 	return Sample{report: report, generation: c.target.Generation, valid: true}, nil
 }

@@ -95,6 +95,12 @@ func TestBuildUnsignedManifestInvalidDeclarationsBeforePayloadIO(t *testing.T) {
 		{"version", func(s *BuildSpec, _ *[]PayloadSpec) { s.ReleaseVersion = "1.0" }},
 		{"channel", func(s *BuildSpec, _ *[]PayloadSpec) { s.Channel = "private" }},
 		{"model", func(s *BuildSpec, _ *[]PayloadSpec) { s.ModelID = "../model" }},
+		{"research-model-additional-revision", func(s *BuildSpec, _ *[]PayloadSpec) {
+			s.ModelID, s.HardwareRevisions = rc0ResearchModelID, []string{"qemu-armv5-only", "board-r1"}
+		}},
+		{"research-model-beta-channel", func(s *BuildSpec, _ *[]PayloadSpec) {
+			s.ModelID, s.HardwareRevisions, s.Channel = rc0ResearchModelID, []string{"qemu-armv5-only"}, "beta"
+		}},
 		{"wildcard-revision", func(s *BuildSpec, _ *[]PayloadSpec) { s.HardwareRevisions = []string{"all"} }},
 		{"duplicate-revision", func(s *BuildSpec, _ *[]PayloadSpec) { s.HardwareRevisions = []string{"r1", "r1"} }},
 		{"no-revision", func(s *BuildSpec, _ *[]PayloadSpec) { s.HardwareRevisions = nil }},

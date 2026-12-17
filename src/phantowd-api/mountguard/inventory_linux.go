@@ -82,21 +82,10 @@ func observeExtRoot(anchor string) (*Root, error) {
 			unix.Close(fd)
 		}
 	}()
-	var st unix.Statx_t
-	if err := unix.Statx(fd, "", unix.AT_EMPTY_PATH|unix.AT_NO_AUTOMOUNT, unix.STATX_BASIC_STATS|unix.STATX_MNT_ID_UNIQUE, &st); err != nil {
-		return nil, classify(err)
+	expected, err := extRootIdentity(fd)
+	if err != nil {
+		return nil, err
 	}
-	var filesystem unix.Statfs_t
-	if err := unix.Fstatfs(fd, &filesystem); err != nil {
-		return nil, classify(err)
-	}
-	// Only block-backed ext-family is in this observation profile. Magic does
-	// not distinguish ext2/3/4 or qualify feature flags, health or migration.
-	if uint32(filesystem.Type) != unix.EXT4_SUPER_MAGIC || st.Dev_major == 0 {
-		return nil, ErrUnsupported
-	}
-	expected := Expected{MountID: st.Mnt_id, RootInode: st.Ino, DeviceMajor: st.Dev_major,
-		DeviceMinor: st.Dev_minor, FilesystemType: uint32(filesystem.Type)}
 	uuid, err := readRootUUID(fd, expected)
 	if err != nil {
 		return nil, err
@@ -104,6 +93,38 @@ func observeExtRoot(anchor string) (*Root, error) {
 	expected.FilesystemUUID = uuid
 	keep = true
 	return &Root{fd: fd, path: anchor, expected: expected, ready: true}, nil
+}
+
+// VerifyExtRootUUID checks the UUID of an already retained ext-family mount
+// root. The caller owns the descriptor and must independently select the UUID.
+func VerifyExtRootUUID(fd int, uuid string) error {
+	if !validUUID(uuid) {
+		return ErrUnsafe
+	}
+	expected, err := extRootIdentity(fd)
+	if err != nil {
+		return err
+	}
+	expected.FilesystemUUID = uuid
+	return matchRootFD(fd, expected)
+}
+
+func extRootIdentity(fd int) (Expected, error) {
+	var st unix.Statx_t
+	if err := unix.Statx(fd, "", unix.AT_EMPTY_PATH|unix.AT_NO_AUTOMOUNT, unix.STATX_BASIC_STATS|unix.STATX_MNT_ID_UNIQUE, &st); err != nil {
+		return Expected{}, classify(err)
+	}
+	var filesystem unix.Statfs_t
+	if err := unix.Fstatfs(fd, &filesystem); err != nil {
+		return Expected{}, classify(err)
+	}
+	// Only block-backed ext-family is in this observation profile. Magic does
+	// not distinguish ext2/3/4 or qualify feature flags, health or migration.
+	if uint32(filesystem.Type) != unix.EXT4_SUPER_MAGIC || st.Dev_major == 0 {
+		return Expected{}, ErrUnsupported
+	}
+	return Expected{MountID: st.Mnt_id, RootInode: st.Ino, DeviceMajor: st.Dev_major,
+		DeviceMinor: st.Dev_minor, FilesystemType: uint32(filesystem.Type)}, nil
 }
 
 func groupMounted(mounts []MountedIdentity) (MountedInventory, error) {

@@ -5,7 +5,7 @@ set -eu
 
 buildroot_source=${1:?usage: test-buildroot-samba-json-patch.sh BUILDROOT_SOURCE}
 repo_root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
-patch_file="$repo_root/support/buildroot-patches/2025.02.18/0002-samba4-json-without-ad-dc.patch"
+patch_file="$repo_root/support/buildroot-patches/2025.02.20/0002-samba4-json-without-ad-dc.patch"
 temporary=$(mktemp -d "${TMPDIR:-/tmp}/phantowd-samba-json-patch.XXXXXX")
 trap 'rm -rf -- "$temporary"' EXIT HUP INT TERM
 

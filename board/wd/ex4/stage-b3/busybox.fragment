@@ -1,2 +1,3 @@
-# Stage B3 needs only ifconfig; no IP, DHCP or network-service applets.
+# Stage B3 also needs bounded binary device-tree property inspection.
 CONFIG_IFCONFIG=y
+CONFIG_HEXDUMP=y

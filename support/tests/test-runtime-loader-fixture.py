@@ -115,6 +115,7 @@ class RuntimeLoaderFixture(unittest.TestCase):
         self.assertIn("/var/tmp:rw,noexec,nosuid,nodev,size=128m", wrapper)
         self.assertNotIn("docker volume create", wrapper)
         self.assertIn("rootwait ro", driver)
+        self.assertIn("loglevel=5", driver)
         self.assertIn("if=scsi,snapshot=on", driver)
         self.assertIn("timeout --signal=TERM --kill-after=5 90", driver)
         release = driver.index(

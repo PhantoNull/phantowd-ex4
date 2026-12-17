@@ -42,6 +42,99 @@ func TestInspectDownloadsOnlySignedExactGitHubReleaseAssets(t *testing.T) {
 	}
 }
 
+func TestInspectRequiresTheExactSignedRC0ComparisonBeforePayloadRequests(t *testing.T) {
+	const base = "/repos/PhantoNull/phantowd-ex4/releases"
+	names := []string{"zImage", "versatile-pb.dtb", "rootfs.ext2", "buildroot.config", "linux.config",
+		"buildroot-show-info.json", "sbom.cdx.json", "license-manifest.csv", "host-license-manifest.csv", "legal-files.sha256"}
+	commit := strings.Repeat("a", 40)
+	text := "format=phantowd-rc0-reproducibility-v2\ncommit=" + commit + "\ntree=" + strings.Repeat("b", 40) +
+		"\nrun_id=42\nrun_attempt=1\nlanes=one,two\nflashable=no\ninstallable=no\ncomparison=byte-for-byte\nsha256sums=\n"
+	payloads := make([]releaseverify.PayloadSpec, 0, len(names))
+	dir := t.TempDir()
+	for _, name := range names {
+		data := []byte("fixture-" + name)
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		text += fmt.Sprintf("%x  %s\n", sha256.Sum256(data), name)
+		payloads = append(payloads, releaseverify.PayloadSpec{Name: name, Role: "research"})
+	}
+	readReceipt := func(content string) *releaseverify.RC0ComparisonReceipt {
+		t.Helper()
+		receipt, err := releaseverify.ReadRC0ComparisonReceipt(strings.NewReader(content))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return receipt
+	}
+	receipt := readReceipt(text)
+	alternate := readReceipt(strings.Replace(text, "run_attempt=1", "run_attempt=2", 1))
+	seed := sha256.Sum256([]byte("disposable GitHub RC0 manifest test key"))
+	key := ed25519.NewKeyFromSeed(seed[:])
+	public := key.Public().(ed25519.PublicKey)
+	spec := releaseverify.BuildSpec{ReleaseVersion: "v0.1.0", Channel: "nightly", ModelID: "phantowd-ex4-research",
+		HardwareRevisions: []string{"qemu-armv5-only"}, BuildrootVersion: "2025.02.18", KernelVersion: "6.18.66",
+		MinimumInstaller: "v0.1.0", RC0Comparison: receipt}
+	manifest, err := releaseverify.BuildUnsignedManifest(spec, payloads, dir, public)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := [][]byte{manifest, ed25519.Sign(key, manifest)}
+	files := append([]string{ManifestName, SignatureName}, names...)
+	for _, name := range names {
+		content = append(content, []byte("fixture-"+name))
+	}
+	var fetched atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == base+"/tags/v0.1.0" {
+			assets := make([]releaseAsset, len(files))
+			for i, name := range files {
+				assets[i] = releaseAsset{ID: int64(i + 1), Name: name, Size: int64(len(content[i])),
+					URL: "http://" + r.Host + fmt.Sprintf("%s/assets/%d", base, i+1), State: "uploaded"}
+			}
+			_ = json.NewEncoder(w).Encode(release{ID: 1, TagName: "v0.1.0", Prerelease: true, Immutable: true, Assets: assets})
+			return
+		}
+		for i, data := range content {
+			if r.URL.Path == fmt.Sprintf("%s/assets/%d", base, i+1) {
+				if i >= 2 {
+					fetched.Add(1)
+				}
+				writeBytes(w, data)
+				return
+			}
+		}
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+	options := Options{APIBase: server.URL, Owner: "PhantoNull", Repository: "phantowd-ex4",
+		Tag: "v0.1.0", PublicKey: public, ModelID: spec.ModelID, Revision: spec.HardwareRevisions[0], Channel: spec.Channel}
+	for _, tc := range []struct {
+		name, status string
+		input        *releaseverify.RC0ComparisonReceipt
+	}{
+		{"missing", "required", nil},
+		{"other attempt", "mismatch", alternate},
+		{"exact", "matched", receipt},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			options.RC0Comparison = tc.input
+			result, err := Inspect(context.Background(), options)
+			report := result.Verification
+			valid := tc.input == receipt
+			wantRequests := int32(0)
+			if valid {
+				wantRequests = int32(len(names))
+			}
+			if err != nil || !report.SignatureValid || report.Valid != valid || report.ArtifactsChecked != valid ||
+				report.RC0ComparisonStatus != tc.status || report.SignedRC0ComparisonSHA256 != receipt.SHA256() ||
+				report.InstallationAuthorized || fetched.Swap(0) != wantRequests {
+				t.Fatalf("unexpected receipt check: %+v, error %v", report, err)
+			}
+		})
+	}
+}
+
 func TestInspectAmbiguousImmutableMetadataNeverRequestsAssets(t *testing.T) {
 	fixture := newReleaseFixture(t, []byte("synthetic payload"))
 	fixture.metadataTransform = func(body string) string {
@@ -411,7 +504,7 @@ func TestInspectUpgradePrerequisiteDoesNotBypassAuthenticationOrPayload(t *testi
 	}
 }
 
-func TestInspectNonUpgradeRefusesBeforeTemporaryStaging(t *testing.T) {
+func TestInspectNonUpgradeRefusesBeforeStreamingPayloads(t *testing.T) {
 	fixture := newReleaseFixture(t, []byte("synthetic payload"))
 	fixture.serve(t, true, nil)
 	blocked := filepath.Join(t.TempDir(), "not-a-directory")
@@ -426,16 +519,49 @@ func TestInspectNonUpgradeRefusesBeforeTemporaryStaging(t *testing.T) {
 	result, err := Inspect(context.Background(), options)
 	if err != nil || result.Verification.Valid || result.Verification.ArtifactsChecked || fixture.payloadRequests != 0 ||
 		result.Verification.UpgradePrerequisite == nil || result.Verification.UpgradePrerequisite.StrictlyNewer {
-		t.Fatalf("equal release attempted staging: %+v err=%v", result, err)
+		t.Fatalf("equal release reached payload verification: %+v err=%v", result, err)
 	}
-	// Positive control: the same authenticated release with a lower supplied
-	// current version reaches MkdirTemp and fails on the deliberate file parent.
+	// A newer signed release verifies with a regular file as the scratch
+	// directory sentinel, so the positive path cannot require temporary storage.
 	options.RequireUpgradeFrom = "v0.0.9"
 	result, err = Inspect(context.Background(), options)
-	if err == nil || !strings.Contains(err.Error(), "create temporary release-check directory") || fixture.payloadRequests != 0 ||
+	if err != nil || fixture.payloadRequests != 1 ||
 		result.Verification.UpgradePrerequisite == nil || !result.Verification.UpgradePrerequisite.StrictlyNewer ||
-		result.Verification.Valid || result.Verification.ArtifactsChecked {
-		t.Fatalf("staging sentinel did not distinguish gate from failure: %+v err=%v", result, err)
+		!result.Verification.Valid || !result.Verification.ArtifactsChecked || !result.Verification.ArtifactsValid {
+		t.Fatalf("newer signed payload could not be verified without scratch space: %+v err=%v", result, err)
+	}
+}
+
+func TestInspectChecksChunkedPayloadAgainstSignedSize(t *testing.T) {
+	const payload = "signed payload"
+	for _, test := range []struct {
+		name, response string
+		valid          bool
+	}{
+		{"exact", payload, true},
+		{"truncated", payload[:len(payload)-1], false},
+		{"oversized", payload + " extra bytes", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := newReleaseFixture(t, []byte(payload))
+			fixture.chunkedPayload = []byte(test.response)
+			fixture.serve(t, true, nil)
+			result, err := Inspect(context.Background(), fixture.options())
+			report := result.Verification
+			if fixture.payloadRequests != 1 || !report.SignatureValid || report.Valid != test.valid ||
+				report.ArtifactsChecked != test.valid || report.ArtifactsValid != test.valid {
+				t.Fatalf("unexpected verification of chunked payload: %+v err=%v", result, err)
+			}
+			if test.valid {
+				if err != nil || len(report.Artifacts) != 1 || report.Artifacts[0].Actual != int64(len(payload)) ||
+					!report.Artifacts[0].SHA256Match {
+					t.Fatalf("complete chunked payload did not verify: %+v err=%v", result, err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), "artifact read did not match signed size") ||
+				len(report.Artifacts) != 0 {
+				t.Fatalf("bad stream length returned a partial report: %+v err=%v", result, err)
+			}
+		})
 	}
 }
 
@@ -783,6 +909,7 @@ type releaseFixture struct {
 	signature         []byte
 	publicKey         ed25519.PublicKey
 	payload           []byte
+	chunkedPayload    []byte
 	assets            []releaseAsset
 	releaseTag        string
 	optionsTag        string
@@ -874,6 +1001,12 @@ func (f *releaseFixture) writeAsset(w http.ResponseWriter, request *http.Request
 		http.Redirect(w, request, fmt.Sprintf("https://release-assets.githubusercontent.com/fixture/%d?se=fixture-expiry&sig=synthetic", id), http.StatusFound)
 		return
 	}
+	if id == 3 && f.chunkedPayload != nil {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.(http.Flusher).Flush()
+		_, _ = w.Write(f.chunkedPayload)
+		return
+	}
 	writeBytes(w, data)
 }
 
@@ -915,4 +1048,160 @@ func writeBytes(w http.ResponseWriter, data []byte) {
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Length", fmt.Sprint(len(data)))
 	_, _ = w.Write(data)
+}
+
+func TestInspectExpectedSourceBeforePayloadDownload(t *testing.T) {
+	signed := strings.Repeat("a", 40)
+	for _, test := range []struct {
+		name, expected, status string
+		tamper                 bool
+		requests, payloads     int
+	}{
+		{"match", signed, "matched", false, 1, 1},
+		{"mismatch", strings.Repeat("b", 40), "mismatch", false, 1, 0},
+		{"invalid-input", "abcd", "", false, 0, 0},
+		{"bad-signature", signed, "", true, 1, 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := newReleaseFixture(t, []byte("synthetic payload"))
+			if test.tamper {
+				fixture.signature[0] ^= 1
+			}
+			fixture.serve(t, true, nil)
+			options := fixture.options()
+			options.ExpectedSourceCommit = test.expected
+			result, err := Inspect(context.Background(), options)
+			report := result.Verification
+			if (err != nil) != (test.requests == 0) || fixture.metadataRequests != test.requests ||
+				fixture.manifestRequests != test.requests || fixture.signatureRequests != test.requests ||
+				fixture.payloadRequests != test.payloads || report.SourceCommitStatus != test.status ||
+				report.Valid != (test.payloads == 1) || report.ArtifactsChecked != (test.payloads == 1) ||
+				report.InstallationAuthorized {
+				t.Fatalf("unexpected result=%+v err=%v payloads=%d", result, err, fixture.payloadRequests)
+			}
+			wantSource := ""
+			if test.status != "" {
+				wantSource = signed
+			}
+			if report.SourceCommit != wantSource {
+				t.Fatalf("report authenticated the wrong source: %+v", report)
+			}
+		})
+	}
+}
+
+func TestInspectExpectedManifestSHA256BeforePayloadDownload(t *testing.T) {
+	for _, test := range []struct {
+		name, status        string
+		requests, downloads int
+	}{
+		{"match", "matched", 1, 1},
+		{"different-signed-manifest", "mismatch", 1, 0},
+		{"bad-signature", "", 1, 0},
+		{"malformed-pin", "", 0, 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := newReleaseFixture(t, []byte("approved payload"))
+			pin := fmt.Sprintf("%x", sha256.Sum256(fixture.manifest))
+			switch test.name {
+			case "different-signed-manifest":
+				fixture = newReleaseFixture(t, []byte("different signed payload"))
+			case "bad-signature":
+				fixture.signature[0] ^= 1
+			case "malformed-pin":
+				pin = "bad-pin"
+			}
+			fixture.serve(t, true, nil)
+			options := fixture.options()
+			options.ExpectedManifestSHA256 = pin
+			result, err := Inspect(context.Background(), options)
+			report := result.Verification
+			if (err != nil) != (test.requests == 0) || fixture.metadataRequests != test.requests ||
+				fixture.manifestRequests != test.requests || fixture.signatureRequests != test.requests ||
+				fixture.payloadRequests != test.downloads || report.ManifestSHA256Status != test.status ||
+				report.Valid != (test.downloads == 1) || report.ArtifactsChecked != (test.downloads == 1) ||
+				report.SignatureValid != (test.status != "") || report.InstallationAuthorized {
+				t.Fatalf("unexpected manifest pin result: %+v err=%v downloads=%d", result, err, fixture.payloadRequests)
+			}
+			if test.requests != 0 && (report.ExpectedManifestSHA256 != pin || report.ManifestSHA256 != fmt.Sprintf("%x", sha256.Sum256(fixture.manifest))) {
+				t.Fatalf("manifest pin evidence differs: %+v", report)
+			}
+		})
+	}
+}
+
+func TestInspectExpectedChecksumsBeforePayloadDownload(t *testing.T) {
+	const payload = "synthetic payload"
+	matching := fmt.Sprintf("%x  firmware.swu\n", sha256.Sum256([]byte(payload)))
+	wrong := fmt.Sprintf("%x  firmware.swu\n", sha256.Sum256([]byte("other payload")))
+	for _, test := range []struct {
+		name, checksums, status                       string
+		badSignature, corruptPayload, wrongSource, ok bool
+		payloads                                      int
+	}{
+		{name: "match", checksums: matching, status: "matched", ok: true, payloads: 1},
+		{name: "digest differs", checksums: wrong, status: "mismatch"},
+		{name: "name differs", checksums: strings.ReplaceAll(matching, "firmware.swu", "other.swu"), status: "mismatch"},
+		{name: "extra name", checksums: matching + strings.ReplaceAll(wrong, "firmware.swu", "other.swu"), status: "mismatch"},
+		{name: "invalid signature", checksums: matching, badSignature: true},
+		{name: "wrong source commit", checksums: matching, wrongSource: true},
+		{name: "corrupt payload after match", checksums: matching, status: "matched", corruptPayload: true, payloads: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := newReleaseFixture(t, []byte(payload))
+			if test.badSignature {
+				fixture.signature[0] ^= 1
+			}
+			if test.corruptPayload {
+				fixture.payload[0] ^= 1
+			}
+			fixture.serve(t, true, nil)
+			options := fixture.options()
+			options.ExpectedArtifactChecksums, _ = releaseverify.ReadArtifactChecksums(strings.NewReader(test.checksums))
+			if options.ExpectedArtifactChecksums == nil {
+				t.Fatal("invalid fixture checksum roster")
+			}
+			if test.wrongSource {
+				options.ExpectedSourceCommit = strings.Repeat("b", 40)
+			}
+			result, err := Inspect(context.Background(), options)
+			report := result.Verification
+			if err != nil || fixture.metadataRequests != 1 || fixture.manifestRequests != 1 ||
+				fixture.signatureRequests != 1 || fixture.payloadRequests != test.payloads ||
+				report.ArtifactChecksumsStatus != test.status || report.SignatureValid == test.badSignature ||
+				report.Valid != test.ok || report.ArtifactsChecked != (test.payloads == 1) ||
+				report.InstallationAuthorized {
+				t.Fatalf("unexpected result=%+v err=%v payloads=%d", result, err, fixture.payloadRequests)
+			}
+			if test.status != "" && report.ExpectedArtifactChecksumsSHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(test.checksums))) {
+				t.Fatalf("checksum evidence was not retained: %+v", report)
+			}
+		})
+	}
+}
+
+func TestInspectExpectedComponentVersionsBeforePayloadDownload(t *testing.T) {
+	for _, test := range []struct {
+		name, buildroot, kernel, status string
+		payloads                        int
+	}{
+		{"match", "2025.02.18", "6.18.53", "matched", 1},
+		{"Buildroot differs", "2025.02.19", "6.18.53", "mismatch", 0},
+		{"kernel differs", "2025.02.18", "6.18.54", "mismatch", 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := newReleaseFixture(t, []byte("synthetic signed payload"))
+			fixture.serve(t, true, nil)
+			options := fixture.options()
+			options.ExpectedComponentVersions = &releaseverify.ComponentVersions{Buildroot: test.buildroot, Kernel: test.kernel}
+			result, err := Inspect(context.Background(), options)
+			report := result.Verification
+			if err != nil || !report.SignatureValid || fixture.manifestRequests != 1 || fixture.signatureRequests != 1 ||
+				fixture.payloadRequests != test.payloads || report.Valid != (test.payloads == 1) ||
+				report.ArtifactsChecked != (test.payloads == 1) || report.ComponentVersionsStatus != test.status ||
+				report.InstallationAuthorized {
+				t.Fatalf("unexpected result=%+v err=%v payloads=%d", result, err, fixture.payloadRequests)
+			}
+		})
+	}
 }

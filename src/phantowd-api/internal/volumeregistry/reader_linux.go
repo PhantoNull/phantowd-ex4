@@ -5,13 +5,18 @@ package volumeregistry
 
 import (
 	"context"
+	"errors"
 	"os"
 	"sync"
 
 	"golang.org/x/sys/unix"
 )
 
-const currentName = "volumes.json"
+const (
+	currentName = "volumes.json"
+	pendingName = ".volumes.pending"
+	intentName  = ".volumes.intent"
+)
 
 // Reader owns a separate descriptor/shared flock, not the caller's descriptor.
 // Its effective owner UID is bound at construction. All eventual writers must
@@ -152,7 +157,7 @@ func (r *Reader) observeLocked(ctx context.Context, afterRead func()) (Snapshot,
 	}
 	generation := r.generation
 	var directory, before unix.Stat_t
-	if unix.Fstat(r.dir, &directory) != nil || !r.privateDirectory(directory) ||
+	if unix.Fstat(r.dir, &directory) != nil || !r.privateDirectory(directory) || !r.registrationClean() ||
 		unix.Fstatat(r.dir, currentName, &before, unix.AT_SYMLINK_NOFOLLOW) != nil || !r.privateFile(before, directory) {
 		return Snapshot{}, ErrObservation
 	}
@@ -173,7 +178,7 @@ func (r *Reader) observeLocked(ctx context.Context, afterRead func()) (Snapshot,
 		afterRead()
 	}
 	var after, named, currentDirectory unix.Stat_t
-	if err != nil || ctx.Err() != nil || unix.Fstat(fd, &after) != nil ||
+	if err != nil || ctx.Err() != nil || !r.registrationClean() || unix.Fstat(fd, &after) != nil ||
 		unix.Fstatat(r.dir, currentName, &named, unix.AT_SYMLINK_NOFOLLOW) != nil ||
 		unix.Fstat(r.dir, &currentDirectory) != nil || !sameMetadata(opened, after) ||
 		!sameMetadata(after, named) || !sameMetadata(directory, currentDirectory) {
@@ -187,6 +192,16 @@ func (r *Reader) observeLocked(ctx context.Context, afterRead func()) (Snapshot,
 	}
 	return Snapshot{document: d, observed: true, origin: r.origin,
 		generation: generation, directory: metadataStamp(currentDirectory), file: metadataStamp(after)}, nil
+}
+
+func (r *Reader) registrationClean() bool {
+	for _, name := range []string{pendingName, intentName} {
+		var stat unix.Stat_t
+		if !errors.Is(unix.Fstatat(r.dir, name, &stat, unix.AT_SYMLINK_NOFOLLOW|unix.AT_NO_AUTOMOUNT), unix.ENOENT) {
+			return false
+		}
+	}
+	return true
 }
 
 func (r *Reader) Close() error {

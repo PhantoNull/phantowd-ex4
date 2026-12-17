@@ -59,7 +59,7 @@ func serveNASRestorePreview(w http.ResponseWriter, r *http.Request, auth *authCo
 		nasStateError(w, naspolicystore.ErrConflict)
 		return
 	}
-	if fileservice.ValidateRetainedNFSBindings(current.FileServices, candidate.FileServices) != nil {
+	if fileservice.ValidateTransition(current.FileServices, candidate.FileServices) != nil {
 		writeJSON(w, 422, map[string]string{"error": "invalid_nas_policy_backup"})
 		return
 	}

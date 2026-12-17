@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/PhantoNull/phantowd-ex4/phantowd-api/internal/testfixture"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/serviceaccounts"
 	"github.com/PhantoNull/phantowd-ex4/phantowd-api/unixidentity"
 	"golang.org/x/sys/unix"
@@ -38,11 +39,7 @@ func snapshot(t *testing.T, group, user bool) unixidentity.Snapshot {
 
 func testExecutor(t *testing.T) *Executor {
 	t.Helper()
-	path, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	f, st, err := pinBinary(path, uint32(os.Geteuid()))
+	f, st, err := pinBinary(testfixture.Executable(t), uint32(os.Geteuid()))
 	if err != nil {
 		t.Fatal(err)
 	}

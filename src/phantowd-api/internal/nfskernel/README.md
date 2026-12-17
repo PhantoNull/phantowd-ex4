@@ -1,23 +1,32 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- SPDX-FileCopyrightText: 2026 PhantoWD EX4 contributors -->
 
-# Retained disposable NFSD component
+# Retained NFSD component
 
-Ported from `fix/api-plaintext-listener-guard` at `17f929f`: ten existing
-files, adapted to the current integration tree. This package is available only
-with `qemu`; its controller additionally requires Linux, root, ARMv5,
-VersatilePB and one exact, mutually exclusive boot selector. Normal builds do
-not include it. It is not a production NFS backend or appliance activation.
+`OpenLinux` accepts the original NFSD mount and current network and mount
+namespace descriptors from a trusted platform owner. It keeps duplicates,
+verifies the exact stopped profile and holds a protected `/run` flock until
+verified closure. The platform establishes mount provenance and shares the
+protected runtime directory among cooperating controllers. The controller
+binds one admitted IPv4 address and reuses its original thread and socket
+checks. This layer controls the kernel listener and threads. RPC helpers,
+export policy and storage admission belong to the service runtime.
+
+The existing QEMU entry points require Linux, root, ARMv5, VersatilePB and an
+exact mutually exclusive boot selector. The guarded owner fixture also uses
+`OpenLinux`, rejects swapped grants and a conflicting lock, closes its
+original copies before starting, and stops and closes two successive kernel
+lifetimes.
 
 `OpenCodeQEMU` and `OpenRebootQEMU` preserve the original fixture admissions.
 `OpenSmokeQEMU` admits only `phantowd_nfs_kernel_smoke=1`. No constructor
 accepts a caller-selected path, command, privilege or replacement backend.
 
-`OpenPeerQEMU` additionally admits only `phantowd_nfs_peer=server`, with a fixed
-wildcard listener inside two isolated guests. The mutually exclusive client role
-cannot open the controller. A private inherited Unix socketpair connects their
-NICs; no host listener, user networking or LAN forwarding is used. The real
-client verifies NFSv3/TCP bytes, fsync and unmount before clean controller stop.
+The isolated peer fixture uses the ordinary managed owner and explicitly
+binds NFSD to the fixed address of its server guest. A private inherited Unix
+socketpair connects the NICs. The fixture uses separate kernel-command-line
+roles and a verified synthetic storage disk on the server. The real client
+verifies NFSv3/TCP access refusal, bytes, fsync and unmount before clean stop.
 
 The controller retains original NSFS network/mount references and the NFSD
 control directory's filesystem/device/inode/unique-mount identity. Operations
